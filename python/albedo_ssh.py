@@ -35,6 +35,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
 lazy import tarfile  # staging a host is rare; not worth every kernel's boot
+lazy import tomllib
 
 import albedo_bundle
 import albedo_uv
@@ -69,8 +70,8 @@ def multiplexing(target: str) -> tuple[str, str]:
     opened carries albedo too and albedo's carries theirs; else albedo's.
     `ssh -G` only reads the config."""
     try:
-        done = subprocess.run(
-            ["ssh", "-G", target],
+        done = subprocess.run(  # noqa: S603  # vetted ssh -G config query
+            ["ssh", "-G", target],  # noqa: S607  # ssh is resolved via PATH
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
@@ -369,7 +370,7 @@ def stage_script(remote: str) -> str:
 def run(
     target: str, script: str, timeout: float, data: bytes | None = None
 ) -> subprocess.CompletedProcess[bytes]:
-    return subprocess.run(
+    return subprocess.run(  # noqa: S603  # vetted ssh argv list
         [*base(target), target, script],
         input=data,
         stdin=None if data is not None else subprocess.DEVNULL,
@@ -402,8 +403,6 @@ def failure(stderr: str) -> tuple[Literal["needs_auth", "unreachable"], str]:
 
 def python_floor() -> tuple[int, int]:
     """The kernel project's inclusive major/minor floor also selects a fallback."""
-    import tomllib
-
     with (albedo_bundle.ROOT / "pyproject.toml").open("rb") as project:
         requirement = tomllib.load(project)["project"]["requires-python"]
     match = re.fullmatch(r">=([0-9]+)\.([0-9]+)", requirement)
@@ -811,7 +810,7 @@ def fetch_snapshot(target: str, source: str, archive: str, digest: str) -> None:
     fd, temporary = tempfile.mkstemp(dir=archive, prefix=".copy-")
     try:
         with os.fdopen(fd, "w+b") as out:
-            subprocess.run(
+            subprocess.run(  # noqa: S603  # vetted ssh argv list
                 [*base(target), target, "cat < " + shlex.quote(original)],
                 stdin=subprocess.DEVNULL,
                 stdout=out,

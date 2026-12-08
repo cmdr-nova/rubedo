@@ -39,7 +39,8 @@ def tree(daemon: int) -> dict[int, str]:
     rows = [
         line.strip().split(None, 2)
         for line in subprocess.check_output(
-            ["ps", "-axo", "pid=,ppid=,comm="], text=True
+            ["ps", "-axo", "pid=,ppid=,comm="],  # noqa: S607
+            text=True,
         ).splitlines()
     ]
     children: dict[int, list[int]] = {}

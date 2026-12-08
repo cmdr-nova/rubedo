@@ -149,7 +149,9 @@ class SimpleWebSocketClient:
                     resp_headers[hparts[0].strip().lower()] = hparts[1].strip()
 
             expected_accept = base64.b64encode(
-                hashlib.sha1((key + GUID).encode("ascii")).digest()
+                hashlib.sha1(
+                    (key + GUID).encode("ascii"), usedforsecurity=False
+                ).digest()
             ).decode("ascii")
             accept = resp_headers.get("sec-websocket-accept")
             if accept != expected_accept:

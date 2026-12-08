@@ -514,7 +514,7 @@ def kernels(home: Path) -> set[int]:
     """The kernel processes the daemon on `home` started: each runs from a
     directory under the home's `run`."""
     listing = subprocess.run(
-        ["ps", "-axww", "-o", "pid=,args="],
+        ["ps", "-axww", "-o", "pid=,args="],  # noqa: S607
         capture_output=True,
         text=True,
         check=True,

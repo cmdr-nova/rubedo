@@ -98,8 +98,8 @@ def start(stack: contextlib.ExitStack) -> Peers:
     gleam = stack.enter_context(GleamPeer())
     build = stack.enter_context(tempfile.TemporaryDirectory(prefix="mentioncheck-"))
     binary = Path(build) / "mentioncheck"
-    subprocess.run(
-        ["go", "build", "-o", str(binary), "./internal/tui/mentioncheck"],
+    subprocess.run(  # noqa: S603
+        ["go", "build", "-o", str(binary), "./internal/tui/mentioncheck"],  # noqa: S607
         cwd=ROOT / "cli",
         check=True,
         env=dict(os.environ, CGO_ENABLED="0"),

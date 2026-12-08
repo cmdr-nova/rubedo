@@ -55,7 +55,7 @@ def test_a_deaf_server_and_its_children_end_after_eof() -> None:
 
 def run_deaf_server(stack: contextlib.ExitStack) -> list[int] | None:
     """The server's process group members left once the launcher exits."""
-    launcher = subprocess.Popen(
+    launcher = subprocess.Popen(  # noqa: S603
         [sys.executable, "-c", LAUNCH, "", sys.executable, "-c", DEAF_SERVER],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,

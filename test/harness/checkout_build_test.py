@@ -70,7 +70,7 @@ class Checkout:
     def run_launcher(
         self, name: str, **environment: str
     ) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
+        return subprocess.run(  # noqa: S603
             [str(self.checkout / "priv" / "bin" / name)],
             env={**self.environment, **environment},
             capture_output=True,

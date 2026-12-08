@@ -45,6 +45,7 @@ select = [
   "RUF059",
   "RUF065",
   "RUF066",
+  "RUF067",
   "RUF069",
   "RUF070",
   "RUF072",
@@ -83,11 +84,13 @@ select = [
   "FURB188",
   "ISC003",
   "ISC004",
+  "PLC0415",
   "PLC2701",
   "PLR1714",
   "PLR1716",
   "PLR5501",
   "PLW0108",
+  "PLW0603",
   "PLW1510",
   "PLW1514",
   "PLW2901",
@@ -107,8 +110,27 @@ select = [
   "TID251",
   "TID252",
   "BLE001",
+  "S102",
+  "S103",
   "S110",
   "S112",
+  "S301",
+  "S307",
+  "S310",
+  "S324",
+  "S501",
+  "S502",
+  "S503",
+  "S504",
+  "S505",
+  "S506",
+  "S507",
+  "S508",
+  "S509",
+  "S602",
+  "S603",
+  "S607",
+  "S608",
   "TRY004",
   "TRY201",
   "TRY203",
@@ -124,20 +146,39 @@ external = ["AL"]
 max-complexity = 15
 
 [tool.ruff.lint.per-file-ignores]
-"test/**" = ["ANN401", "C901", "FBT", "PLC2701", "PLR0917", "RUF029", "SLF001"]
-"e2e/**" = ["ANN401", "C901", "FBT", "PLC2701", "PLR0917", "RUF029", "SLF001"]
+"test/**" = [
+  "ANN401",
+  "C901",
+  "FBT",
+  "PLC0415",
+  "PLC2701",
+  "PLR0917",
+  "RUF029",
+  "SLF001",
+]
+"e2e/**" = [
+  "ANN401",
+  "C901",
+  "FBT",
+  "PLC0415",
+  "PLC2701",
+  "PLR0917",
+  "RUF029",
+  "SLF001",
+]
 "extensions/*/e2e/**" = [
   "ANN401",
   "C901",
   "FBT",
+  "PLC0415",
   "PLC2701",
   "PLR0917",
   "RUF029",
   "SLF001",
 ]
 "perf/**" = ["ANN401"]
-"cli/test/**" = ["C901", "PLC2701", "RUF029", "SLF001"]
-"extensions/*/test/**" = ["C901", "PLC2701", "RUF029", "SLF001"]
+"cli/test/**" = ["C901", "PLC0415", "PLC2701", "RUF029", "SLF001"]
+"extensions/*/test/**" = ["C901", "PLC0415", "PLC2701", "RUF029", "SLF001"]
 "test/type_lint_scopes.py" = ["N802", "N815"]
 
 [tool.ruff.lint.flake8-builtins]

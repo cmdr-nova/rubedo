@@ -6,14 +6,27 @@ Binds `ask(...)` and `questions.*` to the `questions` extension's host route
 
 import builtins
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 
 from albedo_api import Host, PythonApi, Record
 
-host: Host
+
+@dataclass
+class _State:
+    host: Host | None = None
+
+
+_STATE = _State()
+
+
+def _host() -> Host:
+    if _STATE.host is None:
+        raise RuntimeError("questions plugin not initialized")
+    return _STATE.host
 
 
 async def _host_dict(method: str, args: dict[str, object]) -> dict[str, object]:
-    reply = await host(method, args)
+    reply = await _host()(method, args)
     if not isinstance(reply, dict):
         raise TypeError(f"expected dict from {method}, got {type(reply).__name__}")
     return reply
@@ -147,7 +160,7 @@ class Questions:
         payload: dict[str, object] = {"incoming": bool(incoming)}
         if status is not None:
             payload["status"] = status
-        raw = await host("questions.list", payload)
+        raw = await _host()("questions.list", payload)
         if not isinstance(raw, list):
             raise TypeError(
                 f"expected list from questions.list, got {type(raw).__name__}"
@@ -215,8 +228,7 @@ class Questions:
 
 
 def setup(api: PythonApi) -> dict[str, object]:
-    global host
-    host = api.host
+    _STATE.host = api.host
     return {
         "ask": ask,
         "questions": Questions(),

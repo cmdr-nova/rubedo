@@ -42,7 +42,7 @@ def main() -> int:
     erl = ["erl"]
     for directory in ebins:
         erl += ["-pa", directory]
-    gleam = subprocess.Popen(
+    gleam = subprocess.Popen(  # noqa: S603
         [*erl, "-noshell", "-noinput", "-eval", "albedo@contract@runner:main()"],
         env=env,
     )
@@ -55,7 +55,7 @@ def main() -> int:
     if tests:
         # One worker per file, which keeps a file's tests on the worker that
         # started its peers. pytest exits non-zero when it collects nothing.
-        python = subprocess.run(
+        python = subprocess.run(  # noqa: S603
             [
                 sys.executable,
                 "-m",

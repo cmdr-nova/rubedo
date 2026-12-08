@@ -83,8 +83,8 @@ class Meter:
         )
 
     def rss_mb(self) -> float:
-        out = subprocess.run(
-            ["ps", "-o", "rss=", "-p", str(self.pid)],
+        out = subprocess.run(  # noqa: S603
+            ["ps", "-o", "rss=", "-p", str(self.pid)],  # noqa: S607
             capture_output=True,
             text=True,
             check=False,
@@ -122,7 +122,7 @@ def load(app: Albedo, sessions: list[str], meter: Meter) -> tuple[float, float]:
 
 def measure(launcher: str, args: argparse.Namespace) -> list[dict[str, Any]]:
     """Boot one daemon from `launcher` and run the load: one row per run."""
-    harness._executable = launcher
+    harness._STATE.executable = launcher
     daemon = harness.Daemon("bench")
     daemon.env["ALBEDO_INSPECT"] = "1"
     provider = Provider(script(args.calls, cell(args.code_kb)), chunk_size=20)

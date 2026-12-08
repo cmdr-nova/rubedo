@@ -171,7 +171,7 @@ def _local(base: str) -> bool:
 def _step(argv: list[str], cwd: Path | None, what: str) -> str:
     """Return a helper's output; a timeout kills its whole process group."""
     try:
-        with subprocess.Popen(
+        with subprocess.Popen(  # noqa: S603  # vetted nix helper argv list
             argv,
             cwd=cwd,
             stdout=subprocess.PIPE,
@@ -555,7 +555,7 @@ def capture(nix: str, arguments: list[str], profile: Path, cwd: Path | None) -> 
     with tempfile.TemporaryDirectory(prefix="albedo-nix-") as scratch:
         script = Path(scratch, "rc")
         with script.open("w", encoding="utf-8") as out:
-            built = subprocess.run(
+            built = subprocess.run(  # noqa: S603  # vetted nix print-dev-env argv list
                 [
                     nix,
                     "print-dev-env",
@@ -577,7 +577,7 @@ def capture(nix: str, arguments: list[str], profile: Path, cwd: Path | None) -> 
         bash = variables.get("shell", {}).get("value", "")
         if Path(bash).name != "bash":
             bash = shutil.which("bash") or "bash"  # the script needs bash 4 or later
-        sourced = subprocess.run(
+        sourced = subprocess.run(  # noqa: S603  # vetted bash script sourcing nix dev env
             [
                 bash,
                 "--noprofile",

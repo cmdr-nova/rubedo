@@ -394,7 +394,7 @@ def test_importing_the_plugin_does_not_import_pydantic() -> None:
             "assert 'pydantic' in sys.modules, "
             "'assignment parse should build its models'\n"
         )
-        result = subprocess.run(
+        result = subprocess.run(  # noqa: S603
             [sys.executable, "-c", code],
             capture_output=True,
             text=True,

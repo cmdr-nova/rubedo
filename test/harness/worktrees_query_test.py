@@ -106,7 +106,7 @@ def test_query_keeps_exactly_the_worktrees_every_filter_matches(
     repo: str | None,
 ) -> None:
     stub = Stub({"worktrees": items, "sessions": owners})
-    worktrees.host = stub
+    worktrees._STATE.host = stub
     found = asyncio.run(worktrees.worktrees.query(query, kind=kind, repo=repo))
     ids = [wt.id for wt in cast("list[Any]", found.worktrees)]
     assert ids == expected(items, owners, query, kind, repo)

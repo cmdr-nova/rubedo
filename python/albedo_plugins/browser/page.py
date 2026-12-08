@@ -48,6 +48,7 @@ from albedo_plugins.browser.observation import (
 )
 from albedo_plugins.browser.recovery import PageCDPSession, RecoverySetting
 from albedo_plugins.browser.transport import JSON, CDPSession, positive
+lazy from albedo_plugins.browser.launch import _finish_cleanup
 lazy from albedo_plugins.browser.session import Browser
 
 # CALIBRATION frames learn how much each block moves on its own, then FLOOR
@@ -551,8 +552,6 @@ class Page:
             )
             self.invalidate()
             # Bounded cleanup survives repeated interruption. Never close the tab.
-            from albedo_plugins.browser.launch import _finish_cleanup
-
             await _finish_cleanup(
                 asyncio.create_task(
                     self._cleanup_failed_reattach(

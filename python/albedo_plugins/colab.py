@@ -15,11 +15,24 @@ import shlex
 import threading
 import urllib.parse
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol, override
 lazy import http.client
+lazy import urllib.error
+lazy import urllib.request
+lazy import uuid
 
-lazy from pydantic import ValidationError
+lazy from pydantic import (
+    AliasChoices,
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    TypeAdapter,
+    ValidationError,
+    field_validator,
+)
 
 import albedo_proc
 import albedo_proxy
@@ -184,9 +197,15 @@ type _AssignmentModels = tuple[
     type[ValidationError],
 ]
 
+
+@dataclass
+class _State:
+    # `(assignment, assignments, list adapter, ValidationError)` once built.
+    models_cache: _AssignmentModels | None = None
+
+
 _models_lock = threading.Lock()
-# `(assignment, assignments, list adapter, ValidationError)` once built.
-_models_cache: _AssignmentModels | None = None
+_STATE = _State()
 
 
 def _assignment_models() -> _AssignmentModels:
@@ -196,23 +215,12 @@ def _assignment_models() -> _AssignmentModels:
     or model build; only a caller that parses an assignment does. Pydantic
     stays bundled in the kernel environment for cells and for this parse.
     """
-    global _models_cache
-    cached = _models_cache
+    cached = _STATE.models_cache
     if cached is not None:
         return cached
     with _models_lock:
-        if _models_cache is not None:
-            return _models_cache
-        from pydantic import (
-            AliasChoices,
-            BaseModel,
-            ConfigDict,
-            Field,
-            SecretStr,
-            TypeAdapter,
-            ValidationError,
-            field_validator,
-        )
+        if _STATE.models_cache is not None:
+            return _STATE.models_cache
 
         class _RuntimeProxyInfo(BaseModel):
             model_config = ConfigDict(extra="ignore", populate_by_name=True)
@@ -275,7 +283,7 @@ def _assignment_models() -> _AssignmentModels:
             TypeAdapter(list[_AssignmentPayload]),
             ValidationError,
         )
-        _models_cache = built
+        _STATE.models_cache = built
         return built
 
 
@@ -363,10 +371,11 @@ def _send(
     *,
     route: albedo_proxy.Route | None,
 ) -> tuple[int, bytes]:
-    import urllib.error
-    import urllib.request
-
-    request = urllib.request.Request(url, data=body, headers=headers, method=method)
+    if urllib.parse.urlsplit(url).scheme not in {"http", "https"}:
+        raise ColabError(f"unsupported Colab URL scheme: {url}")
+    request = urllib.request.Request(  # noqa: S310  # http(s) scheme checked above
+        url, data=body, headers=headers, method=method
+    )
     try:
         with albedo_proxy_http.urlopen(request, route, timeout) as response:
             return response.status, response.read()
@@ -503,8 +512,6 @@ async def status(id: str | None = None) -> ColabStatus | ColabInstance:
 
 def _notebook_hash() -> str:
     """A 44-character web-safe Colab notebook hash (nbh)."""
-    import uuid
-
     text = str(uuid.uuid4()).replace("-", "_")
     return text + "." * (44 - len(text))
 
@@ -749,10 +756,9 @@ async def _runtime_url(instance: str | ColabInstance, path: str, **query: str) -
 def _runtime_open(
     url: str, route: albedo_proxy.Route | None, headers: dict[str, str] | None = None
 ) -> http.client.HTTPResponse:
-    import urllib.error
-    import urllib.request
-
-    request = urllib.request.Request(
+    if urllib.parse.urlsplit(url).scheme not in {"http", "https"}:
+        raise ColabError(f"unsupported Colab runtime URL scheme: {url}")
+    request = urllib.request.Request(  # noqa: S310  # http(s) scheme checked above
         url, headers={"X-Colab-Client-Agent": "colab-cli", **(headers or {})}
     )
     try:

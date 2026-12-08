@@ -102,8 +102,8 @@ def decode(family: str, fixture: Path, *, load_all: bool) -> str:
             + " io:put_chars(base64:encode(term_to_binary(Norm(Decoded),"
             " [deterministic]))), halt()."
         )
-        result = subprocess.run(
-            [
+        result = subprocess.run(  # noqa: S603
+            [  # noqa: S607
                 "erl",
                 "+S",
                 "2:2",
@@ -127,8 +127,8 @@ def decode(family: str, fixture: Path, *, load_all: bool) -> str:
 
 def show(encoded: str) -> str:
     """The term as Erlang prints it, for a failure message."""
-    result = subprocess.run(
-        [
+    result = subprocess.run(  # noqa: S603
+        [  # noqa: S607
             "erl",
             "-noshell",
             "-eval",

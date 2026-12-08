@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from io import BufferedReader
 from pathlib import Path, PurePosixPath
 from typing import NoReturn, override
+lazy import difflib  # only a failed edit or missing path asks
 
 import albedo_hook as hook
 import albedo_trace
@@ -26,7 +27,13 @@ from albedo_api import Host, HostError, PythonApi, Text, scoped_host
 from albedo_file_values import Rows, refuse_listing
 from albedo_plugins import run as jobs
 
-host: Host
+
+@dataclass
+class _State:
+    host: Host | None = None
+
+
+_STATE = _State()
 
 READ_LIMIT = 16_000
 READ_CHUNK_BYTES = 64 * 1024
@@ -286,9 +293,12 @@ class Files:
             raise ValueError("index must be a nonnegative integer")
         if entry is not None and (type(entry) is not int or entry < 1):
             raise ValueError("entry must be a positive transcript position")
+        host_call = _STATE.host
+        if host_call is None:
+            raise RuntimeError("files plugin not initialized")
         before = 0
         while True:
-            result = await host(
+            result = await host_call(
                 "files.image", {"entry": entry, "index": index, "before": before}
             )
             if not isinstance(result, dict):
@@ -1175,8 +1185,6 @@ def _words(text: str) -> str:
 
 
 def _closest(content: str, needle: str) -> str:
-    import difflib  # only a failed edit asks
-
     lines, needle_lines = content.splitlines(), needle.splitlines()
     head = next((line.strip() for line in needle_lines if line.strip()), "")
     if not lines or not head:
@@ -1227,8 +1235,6 @@ def _missing(target: Path, original: str | os.PathLike[str]) -> str:
     parent = target.parent
     if not parent.is_dir():
         return message
-    import difflib  # only a missing path asks
-
     close = difflib.get_close_matches(
         target.name, [entry.name for entry in parent.iterdir()], n=3, cutoff=0.35
     )
@@ -1244,6 +1250,5 @@ class FilesError(HostError):
 
 
 def setup(api: PythonApi) -> dict[str, object]:
-    global host
-    host = scoped_host(api.host, FilesError)
+    _STATE.host = scoped_host(api.host, FilesError)
     return {"files": Files(), "FilesError": FilesError}

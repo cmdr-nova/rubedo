@@ -37,7 +37,7 @@ def lint(files: dict[str, str]) -> list[tuple[str, str, int]]:
             target = root / path
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(source)
-        done = subprocess.run(
+        done = subprocess.run(  # noqa: S603
             [binary, "--project", directory, "--format", "json"],
             capture_output=True,
             text=True,

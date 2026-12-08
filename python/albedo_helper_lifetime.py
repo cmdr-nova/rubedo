@@ -64,7 +64,7 @@ class Commands:
         with self._lock:
             if self._cancelled:
                 raise RuntimeError("helper cancelled")
-            process = subprocess.Popen(
+            process = subprocess.Popen(  # noqa: S603  # runs caller-supplied helper command
                 command,
                 shell=isinstance(command, str),
                 cwd=cwd,

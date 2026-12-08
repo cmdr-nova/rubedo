@@ -1,3 +1,5 @@
+from dataclasses import dataclass
+
 import albedo_trace
 from albedo_api import Host, HostError, PythonApi, Record, scoped_host
 
@@ -21,11 +23,22 @@ class SkillPage(Record):
     size: int
 
 
-host: Host
+@dataclass
+class _State:
+    host: Host | None = None
+
+
+_STATE = _State()
+
+
+def _host() -> Host:
+    if _STATE.host is None:
+        raise RuntimeError("skills plugin not initialized")
+    return _STATE.host
 
 
 async def _host_dict(method: str, args: dict[str, object]) -> dict[str, object]:
-    reply = await host(method, args)
+    reply = await _host()(method, args)
     if not isinstance(reply, dict):
         raise TypeError(f"expected dict from {method}, got {type(reply).__name__}")
     return reply
@@ -63,6 +76,5 @@ class SkillsError(HostError):
 
 
 def setup(api: PythonApi) -> dict[str, object]:
-    global host
-    host = scoped_host(api.host, SkillsError)
+    _STATE.host = scoped_host(api.host, SkillsError)
     return {"skills": Skills(), "SkillsError": SkillsError}

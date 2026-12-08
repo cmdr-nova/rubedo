@@ -55,7 +55,8 @@ def record(protocol: str) -> tuple[set[str], set[str]]:
         remaining = [
             line
             for line in subprocess.check_output(
-                ["ps", "-axo", "pid=,command="], text=True
+                ["ps", "-axo", "pid=,command="],  # noqa: S607
+                text=True,
             ).splitlines()
             if str(daemon.home) in line
         ]

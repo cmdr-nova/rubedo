@@ -14,6 +14,10 @@ import types
 from collections.abc import Callable, Iterator, KeysView
 from pathlib import Path
 from typing import Any, BinaryIO, Literal, Protocol, TypeIs, cast, override
+lazy import ast
+lazy import dis
+lazy import hashlib
+lazy import pickletools
 lazy import threading
 lazy import weakref
 
@@ -42,7 +46,7 @@ class _Serialiser(Protocol):
 def engine() -> tuple[_Serialiser, Literal["dill", "pickle"]]:
     """Use optional dill for legacy snapshots and richer values when installed."""
     try:
-        import dill
+        import dill  # noqa: PLC0415  # optional dependency
 
         dill.settings["recurse"] = True
         return (
@@ -137,8 +141,6 @@ _PENDING_ORIGINALS: dict[str, str] = {}
 
 def preserve_original(path: str, file: BinaryIO, archive: str) -> str:
     """Publish the opened snapshot by content hash before a partial restore."""
-    import hashlib
-
     key = str(Path(path).resolve())
     archive_dir = Path(archive).resolve()
     _PENDING_ORIGINALS[key] = str(archive_dir)
@@ -445,8 +447,6 @@ class LazyNamespace(dict[str, object]):
     def prepare(self, code: types.CodeType) -> None:
         if not self.pending or self._prepared is None:
             return
-        import dis
-
         prepared = self._prepared.get(code)
         if prepared is None:
             names: set[str] = set()
@@ -477,8 +477,6 @@ class LazyNamespace(dict[str, object]):
     def prepare_global_code(self, code: types.CodeType) -> None:
         if not self.pending or self._global_codes is None or code in self._global_codes:
             return
-        import dis
-
         self._global_codes.add(code)
         for instruction in dis.get_instructions(code):
             if (
@@ -758,8 +756,6 @@ def save_state(
 
 def snapshot_writer(file: BinaryIO) -> str | None:
     """Read the writer's first dict key without executing the snapshot."""
-    import pickletools
-
     prefix = file.read(128)
     file.seek(0)
     # save_state uses the default binary pickle protocol. Only its leading
@@ -794,7 +790,7 @@ def _portable_type(name: str) -> type:
     raise IncompatibleValue(f"unsupported serialized type {name}")
 
 
-class _PortableUnpickler(pickle.Unpickler):
+class _PortableUnpickler(pickle.Unpickler):  # noqa: S301  # restricted Unpickler for local kernel snapshots
     @override
     def find_class(self, module: str, name: str) -> object:
         if module == "builtins" and name in {"complex", "bytearray"}:
@@ -810,8 +806,6 @@ class _PortableUnpickler(pickle.Unpickler):
 
 
 def _load_portable(file: BinaryIO) -> object:
-    import pickletools
-
     # EXT opcodes can fetch previously cached globals without find_class.
     for opcode, _, _ in pickletools.genops(file):
         if opcode.name in {"EXT1", "EXT2", "EXT4"}:
@@ -841,9 +835,9 @@ def _read_snapshot(
                 except BaseException as error:  # noqa: BLE001
                     _codec_fallback(log, "indexed restore", error)
                     file.seek(0)
-                    raw = pickle.load(file)
+                    raw = pickle.load(file)  # noqa: S301  # deserializes trusted local kernel snapshot
             else:
-                raw = pickle.load(file)
+                raw = pickle.load(file)  # noqa: S301  # deserializes trusted local kernel snapshot
         else:
             original = preserve_original(path, file, archive or path + ".originals")
             file.seek(0)
@@ -958,7 +952,9 @@ def _replay_definitions(
         if not isinstance(name, str) or not isinstance(source, str):
             continue
         try:
-            exec(compile(source, "<albedo:state>", "exec"), namespace)
+            exec(  # noqa: S102  # replays trusted kernel definition source
+                compile(source, "<albedo:state>", "exec"), namespace
+            )
         except BaseException as error:  # noqa: BLE001
             failed.append(
                 {"name": name, "reason": f"{type(error).__name__}: {error}"[:200]}
@@ -1124,8 +1120,6 @@ def _load_pending(saved: dict[str, object], namespace: LazyNamespace) -> None:
 
 
 def _defer_import(statement: object, namespace: LazyNamespace) -> bool:
-    import ast
-
     if not isinstance(statement, (ast.Import, ast.ImportFrom)):
         return False
     bound = {
@@ -1150,8 +1144,6 @@ def _restore_lazy(
     original: str | None,
     output_lost: list[str] | None,
 ) -> dict[str, object]:
-    import ast
-
     namespace.reset_lazy(serialiser)
     _load_pending(saved, namespace)
     available = set(namespace.pending)
@@ -1176,7 +1168,7 @@ def _restore_lazy(
             if not defer_import:
                 code = compile(tree, "<albedo:state>", "exec")
                 namespace.prepare_global_code(code)
-                exec(code, namespace)
+                exec(code, namespace)  # noqa: S102  # replays trusted kernel definition source
             if pending_class is not None and isinstance(statement, ast.ClassDef):
                 namespace.replayed[statement.name] = namespace[statement.name]
                 dict.__delitem__(namespace, statement.name)

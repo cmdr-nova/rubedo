@@ -84,8 +84,8 @@ print(_json.dumps(_result))
 
 
 def rss_kib(pid: int) -> int:
-    out = subprocess.run(
-        ["ps", "-o", "rss=", "-p", str(pid)],
+    out = subprocess.run(  # noqa: S603
+        ["ps", "-o", "rss=", "-p", str(pid)],  # noqa: S607
         capture_output=True,
         text=True,
         check=False,
@@ -95,7 +95,7 @@ def rss_kib(pid: int) -> int:
 
 class Kernel:
     def __init__(self, modules: list[str], cwd: str, kernel: Path = KERNEL) -> None:
-        self.process = subprocess.Popen(
+        self.process = subprocess.Popen(  # noqa: S603
             [sys.executable, "-u", str(kernel), json.dumps(modules)],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,

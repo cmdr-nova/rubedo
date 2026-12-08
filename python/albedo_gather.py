@@ -144,7 +144,7 @@ def run(
 ) -> tuple[str, str | None]:
     program, args, at = command
     try:
-        done = subprocess.run(
+        done = subprocess.run(  # noqa: S603  # vetted gather plan argv list
             [program, *args],
             cwd=root if at == "root" else directory,
             stdin=subprocess.DEVNULL,
@@ -227,7 +227,7 @@ def ran(
     command: list[str], root: str, deadline: float, cap: int
 ) -> CommandOutput | CommandTimedOut | CommandMissing:
     try:
-        done = subprocess.run(
+        done = subprocess.run(  # noqa: S603  # vetted gather command argv list
             command,
             cwd=root,
             stdin=subprocess.DEVNULL,

@@ -36,8 +36,8 @@ def test_host_failures_keep_their_code_and_plugin_type(message: str) -> None:
         raise HostError("unavailable", message)
 
     with (
-        patch.object(webhooks, "host", None, create=True),
-        patch.object(mail, "host", None, create=True),
+        patch.object(webhooks._STATE, "host", None),
+        patch.object(mail._STATE, "host", None),
     ):
         hooks = cast("webhooks.Webhooks", webhooks.setup(api(host))["webhooks"])
         mail.setup(api(host))
@@ -59,8 +59,8 @@ def test_webhook_keys_and_paperclip_namespace(hook_id: int, vent_id: int) -> Non
     vent = {"id": vent_id}
     host = AsyncMock(side_effect=[[data], vent, [vent], vent])
     with (
-        patch.object(webhooks, "host", None, create=True),
-        patch.object(paperclips, "host", None, create=True),
+        patch.object(webhooks._STATE, "host", None),
+        patch.object(paperclips._STATE, "host", None),
     ):
         hooks = cast("webhooks.Webhooks", webhooks.setup(api(host))["webhooks"])
         exports = paperclips.setup(api(host))
@@ -80,7 +80,7 @@ def test_webhook_keys_and_paperclip_namespace(hook_id: int, vent_id: int) -> Non
 
 def test_artifact_url_uses_daemon_origin() -> None:
     host = AsyncMock(side_effect=[{"path": "/frame"}, "http://localhost:8765/"])
-    with patch.object(artifacts, "host", None, create=True):
+    with patch.object(artifacts._STATE, "host", None):
         binding = cast("artifacts.Artifacts", artifacts.setup(api(host))["artifacts"])
         assert asyncio.run(binding.url("id")) == "http://localhost:8765/frame"
     assert host.await_args_list[-1].args == ("artifacts.web_origin", {})
@@ -115,7 +115,7 @@ def test_cua_and_remote_use_only_host_settings(
         return value
 
     with (
-        patch.object(plugin, "_settings_call", host),
+        patch.object(plugin._STATE, "settings_call", host),
         patch(
             "builtins.open",
             side_effect=AssertionError("kernel opened a settings file"),
@@ -147,7 +147,7 @@ def test_spare_imports_the_relocated_hook_module() -> None:
 
 def test_driver_control_eof_reaps_the_process_group() -> None:
     reading, writing = os.pipe()
-    with subprocess.Popen(
+    with subprocess.Popen(  # noqa: S603
         [
             sys.executable,
             albedo_helper_lifetime.__file__,

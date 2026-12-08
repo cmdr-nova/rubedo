@@ -1,5 +1,6 @@
 """worktrees: create, list, query, inspect, and remove isolated VCS worktrees."""
 
+from dataclasses import dataclass
 from pathlib import Path
 
 import albedo_worktree
@@ -7,11 +8,23 @@ from albedo_api import Host, PythonApi, Record, scoped_host
 from albedo_worktree import Worktree, WorktreeError
 from albedo_worktree import decode as _worktree
 
-host: Host
+
+@dataclass
+class _State:
+    host: Host | None = None
+
+
+_STATE = _State()
+
+
+def _host() -> Host:
+    if _STATE.host is None:
+        raise RuntimeError("worktrees plugin not initialized")
+    return _STATE.host
 
 
 async def _host_dict(method: str, args: dict[str, object]) -> dict[str, object]:
-    reply = await host(method, args)
+    reply = await _host()(method, args)
     if not isinstance(reply, dict):
         raise TypeError(f"expected dict from {method}, got {type(reply).__name__}")
     return reply
@@ -181,16 +194,16 @@ class Worktrees:
         Refuses mid-turn sessions without `force`.
         """
         arguments = _arguments(target=_target(target), force=force, cwd=_cwd(cwd))
-        return bool(await host("worktrees.remove", arguments))
+        return bool(await _host()("worktrees.remove", arguments))
 
 
 worktrees = Worktrees()
 
 
 def setup(api: PythonApi) -> dict[str, object]:
-    global host
-    host = scoped_host(api.host, WorktreeError)
-    albedo_worktree.host = host
+    scoped = scoped_host(api.host, WorktreeError)
+    _STATE.host = scoped
+    albedo_worktree.host = scoped
     return {
         "worktrees": worktrees,
         "Worktree": Worktree,

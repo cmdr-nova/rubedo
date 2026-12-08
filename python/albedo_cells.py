@@ -65,8 +65,6 @@ MAX_JOB_SOURCE = 16_384
 CELL: contextvars.ContextVar[Capture | None] = contextvars.ContextVar(
     "cell", default=None
 )
-LINK: albedo_link.StdioLink | albedo_link.SocketLink
-RUN_DIR: str | None = None  # a detached kernel's run directory, None over stdio
 WATCH_INTERVAL = 1.0  # seconds between a detached kernel's lifetime checks
 FIRST_ATTACH_GRACE = 60.0  # seconds a detached kernel waits for its first attach
 LOOP = asyncio.new_event_loop()
@@ -108,8 +106,6 @@ CLAIMS: dict[str, Callable[[], dict[str, object]]] = {}
 READ_CELLS: set[str] = set()
 CELL_NOTICES = albedo_notices.Notices("cells")
 NOTICED: set[str] = set()  # cells a stored notice names whose result is unread
-CELL_ANNOUNCER: asyncio.Task[None] | None = None
-interrupt_capture: Capture | None = None
 ARCHIVES: collections.OrderedDict[str, Capture] = collections.OrderedDict()
 # Finished executions by cell id: a replayed execute answers with its result
 # instead of running the cell twice. Queued or running ones are in EXECUTING.
@@ -120,7 +116,6 @@ FINISHED_IMAGE_BYTES = 8 * 1024 * 1024
 EXECUTING: set[str] = set()
 # Interrupts that arrived while their cell was still queued, by cell id.
 INTERRUPTS: dict[str, str] = {}
-QUIESCENCE: albedo_quiescence.Quiescence | None = None
 RESOURCE_OWNERS: list[Callable[[], bool]] = []
 # Tasks whose bounded() deadline passed: SIGINT interrupts the one holding the
 # loop, as it interrupts a cell.
@@ -129,12 +124,6 @@ EXPIRED_TASKS: set[asyncio.Task[object]] = set()
 CELL_JOBS: list[Callable[[str], list[tuple[str, str]]]] = []
 # Plugins' own saved state (the run plugin's job book), by plugin name.
 STATE_HOOKS: dict[str, tuple[albedo_api.SaveState, albedo_api.RestoreState]] = {}
-LAST_WORK: tuple[int, bool, bool, tuple[tuple[str, str, int], ...]] | None = None
-# Bumped by every message that may change what a snapshot writes: anything the
-# owner sends but a snapshot, a read, or an interrupt (whose cell already
-# counted), and every job start and end. A snapshot at an unchanged count, to
-# an unchanged file, answers with the last one.
-CHANGES = 0
 
 
 class SavedSnapshot(NamedTuple):
@@ -144,7 +133,37 @@ class SavedSnapshot(NamedTuple):
     report: dict[str, object]
 
 
-SAVED: SavedSnapshot | None = None
+@dataclasses.dataclass
+class _State:
+    link: albedo_link.StdioLink | albedo_link.SocketLink | None = None
+    run_dir: str | None = None  # a detached kernel's run directory, None over stdio
+    cell_announcer: asyncio.Task[None] | None = None
+    interrupt_capture: Capture | None = None
+    quiescence: albedo_quiescence.Quiescence | None = None
+    last_work: tuple[int, bool, bool, tuple[tuple[str, str, int], ...]] | None = None
+    # Bumped by every message that may change what a snapshot writes: anything the
+    # owner sends but a snapshot, a read, or an interrupt (whose cell already
+    # counted), and every job start and end. A snapshot at an unchanged count, to
+    # an unchanged file, answers with the last one.
+    changes: int = 0
+    saved: SavedSnapshot | None = None
+    native: Capture = dataclasses.field(
+        default_factory=lambda: Capture("native", "native")
+    )
+    native_fd: int = -1
+    death_fd: int | None = None
+    shutting_down: bool = False
+    recheck: asyncio.TimerHandle | None = None
+
+
+STATE = _State()
+
+
+def _link() -> albedo_link.StdioLink | albedo_link.SocketLink:
+    assert STATE.link is not None
+    return STATE.link
+
+
 UNCHANGING = frozenset(
     {"snapshot", "interrupt", "introspect", "job_list", "job_read", "event"}
 )
@@ -276,10 +295,9 @@ def show(value: object) -> str:
 
 
 def send(value: dict[str, object]) -> None:
-    global CHANGES
     if value.get("type") in ("job_start", "job", "jobs"):
-        CHANGES += 1
-    LINK.send(value)
+        STATE.changes += 1
+    _link().send(value)
 
 
 async def cleanup() -> None:
@@ -303,22 +321,24 @@ async def cleanup() -> None:
 
 
 def record_death(reason: str) -> None:
-    if DEATH_FD is not None:
+    if STATE.death_fd is not None:
         with contextlib.suppress(OSError):
-            _ = os.write(DEATH_FD, (reason.strip() + "\n").encode("utf-8", "replace"))
+            _ = os.write(
+                STATE.death_fd, (reason.strip() + "\n").encode("utf-8", "replace")
+            )
 
 
 def fatal_signal(signum: int, _frame: FrameType | None) -> None:
-    if SHUTTING_DOWN:
+    if STATE.shutting_down:
         return
     try:
         name = signal.Signals(signum).name
     except ValueError:
         name = f"signal {signum}"
     record_death(f"received {name}")
-    if RUN_DIR is not None:
+    if STATE.run_dir is not None:
         with contextlib.suppress(OSError):
-            (pathlib.Path(RUN_DIR) / "kernel.sock").unlink()
+            (pathlib.Path(STATE.run_dir) / "kernel.sock").unlink()
     os.killpg(os.getpid(), signal.SIGKILL)
 
 
@@ -328,8 +348,7 @@ def die() -> None:
     Called from the reader thread and from the main thread, never from a loop
     callback, so cleanup may await without deadlocking the interpreter.
     """
-    global SHUTTING_DOWN
-    SHUTTING_DOWN = True
+    STATE.shutting_down = True
     failure = None
     try:
         if LOOP.is_running():
@@ -352,16 +371,15 @@ def die() -> None:
                     "failures": [f"cleanup incomplete: {failure}"],
                 }
             )
-    if RUN_DIR is not None:
+    if STATE.run_dir is not None:
         # No socket left behind: an attach from now on learns we are gone.
-        shutil.rmtree(RUN_DIR, ignore_errors=True)
+        shutil.rmtree(STATE.run_dir, ignore_errors=True)
     # The interpreter and its subprocesses own a separate process group.
     os.killpg(os.getpid(), signal.SIGKILL)
 
 
 def receive(frame: object) -> None:
     """Act on one frame from the owner, on the link's reader thread."""
-    global interrupt_capture
     try:
         message = parse_incoming(frame)
     except ValueError:
@@ -370,14 +388,15 @@ def receive(frame: object) -> None:
     if message["type"] == "shutdown":
         die()
     elif message["type"] == "hook_scope":
-        ok = isinstance(LINK, albedo_link.SocketLink) and LINK.configure_hooks(
+        link = STATE.link
+        ok = isinstance(link, albedo_link.SocketLink) and link.configure_hooks(
             message["epoch"], message["names"]
         )
         send({"type": "hook_scope", "id": message["id"], "ok": ok})
     elif message["type"] == "interrupt":
         capture = CELL_CAPTURES.get(message["id"])
         if capture is not None:
-            interrupt_capture = capture
+            STATE.interrupt_capture = capture
             capture.interruption = message.get("reason", "cancelled")
             os.kill(os.getpid(), signal.SIGINT)
             _ = LOOP.call_soon_threadsafe(interrupt_queued, message)
@@ -418,7 +437,7 @@ def claim_reply(message: albedo_api.CellClaim) -> dict[str, object]:
 
 def reader() -> None:
     try:  # noqa: SIM105
-        LINK.serve(receive)
+        _link().serve(receive)
     except Exception:  # noqa: BLE001, S110
         pass
     die()
@@ -428,13 +447,15 @@ def watch() -> None:
     """A detached kernel ends itself: when its run directory is gone (its home
     was removed), or when nothing attached for the grace period and no job or
     cell is still running."""
-    assert isinstance(LINK, albedo_link.SocketLink) and RUN_DIR is not None
+    link = STATE.link
+    run_dir = STATE.run_dir
+    assert isinstance(link, albedo_link.SocketLink) and run_dir is not None
     while True:
         time.sleep(WATCH_INTERVAL)
-        if not pathlib.Path(RUN_DIR).is_dir():
+        if not pathlib.Path(run_dir).is_dir():
             die()
-        busy = bool(CELL_TASKS) or not QUEUE.empty() or LINK.jobs.live() > 0
-        if not busy and LINK.idle_for() > LINK.grace:
+        busy = bool(CELL_TASKS) or not QUEUE.empty() or link.jobs.live() > 0
+        if not busy and link.idle_for() > link.grace:
             die()
 
 
@@ -481,10 +502,11 @@ def guard_memory() -> None:
                 over = used > albedo_memory.LIMIT
                 stopping = over and stop_cell_threads() > 0
             if stopping and now - told >= albedo_memory.STOP_WAIT:
+                link = STATE.link
                 ENDED_WAITS[0] += albedo_memory.unblock_cell_threads(
                     unblocked,
-                    LINK.resources()[1]
-                    if isinstance(LINK, albedo_link.SocketLink)
+                    link.resources()[1]
+                    if isinstance(link, albedo_link.SocketLink)
                     else (),
                 )
         except Exception:  # noqa: BLE001, S112
@@ -520,8 +542,8 @@ def hello() -> dict[str, object]:
         "ready": READY.is_set(),
         "cells": len(CELL_TASKS),
         "background_cells": live_background_cells(),
-        "quiescent": LAST_WORK[1] if LAST_WORK is not None else False,
-        "bloated": LAST_WORK[2] if LAST_WORK is not None else False,
+        "quiescent": STATE.last_work[1] if STATE.last_work is not None else False,
+        "bloated": STATE.last_work[2] if STATE.last_work is not None else False,
     }
 
 
@@ -544,9 +566,8 @@ def _deliver_queued(message: albedo_api.Incoming) -> None:
 
 
 def deliver(message: albedo_api.Incoming) -> None:
-    global CHANGES
     if message["type"] not in UNCHANGING:
-        CHANGES += 1
+        STATE.changes += 1
     if message["type"] == "interrupt":
         interrupt_queued(message)
     elif message["type"] == "reply":
@@ -603,11 +624,12 @@ class WorkError(albedo_api.HostError):
 
 
 def unobserved_hook(method: str, args: dict[str, object]) -> bool:
+    link = STATE.link
     if method not in ("hook.call", "hook.called") or not isinstance(
-        LINK, albedo_link.SocketLink
+        link, albedo_link.SocketLink
     ):
         return False
-    names = LINK.inner_hooks
+    names = link.inner_hooks
     if names is None:
         return False
     call = args if method == "hook.call" else args.get("call")
@@ -667,21 +689,23 @@ def host_now(method: str, args: dict[str, object]) -> object:
 def result_images(capture: Capture) -> list[object]:
     """A result's images, each clip's bytes sent beside it where the link
     carries raw parts."""
-    ship = LINK.send_blob if isinstance(LINK, albedo_link.SocketLink) else None
+    link = STATE.link
+    ship = link.send_blob if isinstance(link, albedo_link.SocketLink) else None
     return capture.encoded_images(ship)
 
 
 def resend_clips(done: dict[str, object]) -> None:
     """Send again the parts of the clips a kept result names, which the
     owner may have lost since they first went out."""
-    if not isinstance(LINK, albedo_link.SocketLink):
+    link = STATE.link
+    if not isinstance(link, albedo_link.SocketLink):
         return
     images = done.get("images")
     if not isinstance(images, list):
         return
     for image in images:
         if isinstance(image, dict) and isinstance(digest := image.get("clip"), str):
-            LINK.resend_blob(str(done["id"]), digest)
+            link.resend_blob(str(done["id"]), digest)
 
 
 def attach_media(data: bytes, fps: float | None = None) -> str:
@@ -857,11 +881,7 @@ async def no_reply(reason: str = "", *, force: bool = False) -> None:
     await end_turn(reason, force=force)
 
 
-NATIVE = Capture("native", "native")
 NATIVE_LOCK = threading.RLock()
-NATIVE_FD = -1
-DEATH_FD: int | None = None
-SHUTTING_DOWN = False
 # Cells whose threads kept the kernel past its memory cap: a waiting caller's
 # result asks the owner to replace the kernel (stop_threads).
 HELD_PAST_CAP: set[str] = set()
@@ -971,7 +991,7 @@ class Stream(io.TextIOBase):
     def write(self, text: str) -> int:
         with NATIVE_LOCK:  # bytes already in the pipe were written first and stay first
             _ = drain()
-            (CELL.get() or NATIVE).write(text)
+            (CELL.get() or STATE.native).write(text)
         return len(text)
 
     @override
@@ -996,7 +1016,7 @@ def drain(*, final: bool = False) -> bool:
     with NATIVE_LOCK:
         while True:
             try:
-                data = os.read(NATIVE_FD, 65536)
+                data = os.read(STATE.native_fd, 65536)
                 pipe_open = bool(data)
             except BlockingIOError:
                 data, pipe_open = b"", True
@@ -1005,7 +1025,7 @@ def drain(*, final: bool = False) -> bool:
             text = DECODER.decode(data, final=not data and (final or not pipe_open))
             if text:
                 sinks = list(NATIVE_SINKS.values())
-                (sinks[0] if len(sinks) == 1 else NATIVE).write(text)
+                (sinks[0] if len(sinks) == 1 else STATE.native).write(text)
             if not data:
                 return pipe_open
 
@@ -1020,7 +1040,7 @@ def native_output(fd: int) -> None:
 
 
 def signal_if_active(capture: Capture) -> None:
-    if capture is interrupt_capture and capture.id in ACTIVE_CAPTURES:
+    if capture is STATE.interrupt_capture and capture.id in ACTIVE_CAPTURES:
         os.kill(os.getpid(), signal.SIGINT)
 
 
@@ -1037,7 +1057,7 @@ def interrupt(_signal: int, _frame: FrameType | None) -> None:
     # would escape execute_cell's cleanup and end the kernel.
     if (
         capture is not None
-        and capture is interrupt_capture
+        and capture is STATE.interrupt_capture
         and capture.id in ACTIVE_CAPTURES
     ):
         task = asyncio.current_task()
@@ -1761,11 +1781,11 @@ async def evaluate(
         NAMESPACE.prepare(prefix)
         if suffix is not None:
             NAMESPACE.prepare(suffix)
-        ran: object = eval(prefix, NAMESPACE)
+        ran: object = eval(prefix, NAMESPACE)  # noqa: S307  # executes compiled kernel cell bytecode
         if inspect.isawaitable(ran):
             _ = await ran
         if suffix is not None:
-            value = eval(suffix, NAMESPACE)
+            value = eval(suffix, NAMESPACE)  # noqa: S307  # executes compiled kernel cell bytecode
             if inspect.isawaitable(value) and not isinstance(value, tuple(HANDLES)):
                 value = await value
             NAMESPACE["_"] = value
@@ -2065,7 +2085,6 @@ def restore_kernel(saved: object) -> list[str]:
     """Revive retained output and the plugins' state; returns what was lost:
     output the save could not keep or whose file is gone, and plugin state
     that would not save or restore."""
-    global NATIVE
     if not isinstance(saved, dict):
         return []
     raw_lost = saved.get("lost")
@@ -2086,7 +2105,7 @@ def restore_kernel(saved: object) -> list[str]:
         captures[capture.id] = capture
         if capture.kind == "native":
             with NATIVE_LOCK:
-                NATIVE = capture
+                STATE.native = capture
                 remember(capture)
         elif capture.id not in ARCHIVES:
             remember(capture)
@@ -2108,22 +2127,21 @@ def restore_kernel(saved: object) -> list[str]:
 def snapshot(path: str) -> dict[str, object]:
     """Save the namespace to `path`, unless nothing changed since the last save
     there: an idle kernel kept for names it cannot save writes nothing."""
-    global SAVED
     if (
-        SAVED is not None
-        and SAVED.path == path
-        and SAVED.changes == CHANGES
-        and file_id(path) == SAVED.identity
+        STATE.saved is not None
+        and STATE.saved.path == path
+        and STATE.saved.changes == STATE.changes
+        and file_id(path) == STATE.saved.identity
     ):
-        return SAVED.report
-    changes = CHANGES
+        return STATE.saved.report
+    changes = STATE.changes
     kernel = save_kernel(path)
     state = albedo_state.save_state(
         path, NAMESPACE, DEFINITIONS, INJECTED, kernel, log=record_death
     )
     state["output_lost"] = kernel["lost"]
     written = file_id(path)
-    SAVED = (
+    STATE.saved = (
         None
         if "error" in state or written is None
         else SavedSnapshot(path, changes, written, state)
@@ -2142,7 +2160,6 @@ def file_id(path: str) -> tuple[int, int] | None:
 def state_reply(
     message: albedo_api.State, state: dict[str, object] | None = None
 ) -> dict[str, object]:
-    global SAVED
     if state is None:
         path = message["path"]
         state = (
@@ -2166,7 +2183,7 @@ def state_reply(
             if identity is not None:
                 report = dict(state)
                 report["saved"] = report.pop("restored", [])
-                SAVED = SavedSnapshot(path, CHANGES, identity, report)
+                STATE.saved = SavedSnapshot(path, STATE.changes, identity, report)
     return {
         "type": "done",
         "id": message["id"],
@@ -3216,7 +3233,6 @@ async def execute_cell(
 async def finish_background(
     message: albedo_api.Execute, task: asyncio.Task[dict[str, object]]
 ) -> None:
-    global CELL_ANNOUNCER
     _ = await asyncio.wait({task})
     capture = ARCHIVES[message["id"]]
     done = cell_outcome(task, capture)
@@ -3267,8 +3283,8 @@ async def finish_background(
         "summary": first_line(message["code"]),
         "journaled": journaled,
     }
-    if CELL_ANNOUNCER is None or CELL_ANNOUNCER.done():
-        CELL_ANNOUNCER = LOOP.create_task(announce_cells())
+    if STATE.cell_announcer is None or STATE.cell_announcer.done():
+        STATE.cell_announcer = LOOP.create_task(announce_cells())
 
 
 async def journal_result(id: str, done: dict[str, object]) -> str | None:
@@ -3302,35 +3318,31 @@ def own_resources() -> tuple[set[threading.Thread], set[int]]:
     """Threads and descriptors that are the kernel's own, not work it holds."""
     threads: set[threading.Thread] = set()
     descriptors: set[int] = set()
-    if isinstance(LINK, albedo_link.SocketLink):
-        threads, descriptors = LINK.resources()
+    link = STATE.link
+    if isinstance(link, albedo_link.SocketLink):
+        threads, descriptors = link.resources()
     # A snapshot stays open while values in it are unread.
     return threads, descriptors | NAMESPACE.descriptors()
 
 
-RECHECK: asyncio.TimerHandle | None = None
-
-
 def recheck_work() -> None:
-    global RECHECK
-    RECHECK = None
+    STATE.recheck = None
     publish_work()
 
 
 def publish_work() -> None:
-    global LAST_WORK, RECHECK
-    quiet = QUIESCENCE is not None and QUIESCENCE.ready()
+    quiet = STATE.quiescence is not None and STATE.quiescence.ready()
     bg_cells = live_background_cells()
     bg_key = tuple(
         (str(e["id"]), str(e["command"]), _int_field(e, "started_at")) for e in bg_cells
     )
     observation = (len(CELL_TASKS), quiet, albedo_memory.bloated(), bg_key)
-    if not quiet and not CELL_TASKS and RECHECK is None:
+    if not quiet and not CELL_TASKS and STATE.recheck is None:
         # A finishing cell's own task and timer thread are still unwinding;
         # sample again soon instead of waiting for the periodic refresh.
-        RECHECK = LOOP.call_later(0.05, recheck_work)
-    if observation != LAST_WORK:
-        LAST_WORK = observation
+        STATE.recheck = LOOP.call_later(0.05, recheck_work)
+    if observation != STATE.last_work:
+        STATE.last_work = observation
         send(
             {
                 "type": "cells",
@@ -3608,10 +3620,11 @@ def background_reply(
 def flush(timeout: float) -> None:
     """Give the owner a moment to attach and take what we sent, before a
     detached kernel that failed to start leaves."""
-    if isinstance(LINK, albedo_link.SocketLink):
+    link = STATE.link
+    if isinstance(link, albedo_link.SocketLink):
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline and (
-            not LINK.attached() or LINK.outbox.entries
+            not link.attached() or link.outbox.entries
         ):
             time.sleep(0.02)
 
@@ -3631,14 +3644,13 @@ def _parse_modules(raw: str) -> list[str]:
 def open_link(argv: list[str]) -> list[str]:
     """Stdio for `kernel.py <modules>`; a socket for `kernel.py --run <dir> <modules>`,
     whose bridge writes the attach token on our stdin. Returns the module list."""
-    global LINK, RUN_DIR
     if argv[1:2] != ["--run"]:
-        LINK = albedo_link.StdioLink()
+        STATE.link = albedo_link.StdioLink()
         return _parse_modules(argv[1])
-    RUN_DIR = argv[2]
+    STATE.run_dir = argv[2]
     token = sys.stdin.buffer.readline().decode().strip()
-    LINK = albedo_link.SocketLink(
-        RUN_DIR,
+    STATE.link = albedo_link.SocketLink(
+        STATE.run_dir,
         token,
         hello,
         bundle=albedo_bundle.digest(),
@@ -3732,15 +3744,14 @@ class CellMain(ModuleType):
 
 
 def main() -> None:
-    global DEATH_FD, NATIVE_FD, QUIESCENCE
     if os.getpgrp() != os.getpid():
         os.setsid()
     modules = open_link(sys.argv)
     # Beside the run directories: $ALBEDO_HOME/output, ~/.albedo-remote/output.
     # A shared /tmp directory another user created would refuse every spill.
     albedo_capture.prune_spills(
-        str(pathlib.Path(RUN_DIR).parent.parent / "output")
-        if RUN_DIR is not None
+        str(pathlib.Path(STATE.run_dir).parent.parent / "output")
+        if STATE.run_dir is not None
         else str(pathlib.Path.home() / ".albedo-remote" / "output")
         if os.environ.get("ALBEDO_REMOTE_TARGET")
         else str(pathlib.Path(tempfile.gettempdir()) / "albedo-output")
@@ -3756,24 +3767,24 @@ def main() -> None:
     _ = os.dup2(write_fd, 2)
     os.close(write_fd)
     os.set_blocking(read_fd, False)
-    NATIVE_FD = read_fd
-    remember(NATIVE)
+    STATE.native_fd = read_fd
+    remember(STATE.native)
     sys.stdin = pathlib.Path(os.devnull).open(encoding="utf-8")  # noqa: SIM115
     sys.stdout = sys.stderr = Stream()
     threading.Thread(target=native_output, args=(read_fd,), daemon=True).start()
     threading.Thread(target=reader, daemon=True).start()
-    if RUN_DIR is not None:
+    if STATE.run_dir is not None:
         threading.Thread(target=watch, daemon=True).start()
     threading.Thread(target=guard_memory, daemon=True).start()
     albedo_alarms.start()
-    if RUN_DIR is not None:
+    if STATE.run_dir is not None:
         with contextlib.suppress(OSError):
-            DEATH_FD = os.open(
-                pathlib.Path(RUN_DIR) / "kernel.log",
+            STATE.death_fd = os.open(
+                pathlib.Path(STATE.run_dir) / "kernel.log",
                 os.O_WRONLY | os.O_CREAT | os.O_APPEND,
                 0o600,
             )
-            faulthandler.enable(DEATH_FD)
+            faulthandler.enable(STATE.death_fd)
     _ = signal.signal(signal.SIGINT, interrupt)
     _ = signal.signal(signal.SIGTERM, fatal_signal)
     _ = signal.signal(signal.SIGHUP, fatal_signal)
@@ -3862,15 +3873,17 @@ def main() -> None:
     task = LOOP.create_task(serve())
     # Release eligibility is for the local owner; a remote kernel's stdio link
     # has nobody reading it, and the timer would wake it every second.
-    if RUN_DIR is not None:
-        QUIESCENCE = albedo_quiescence.Quiescence(LOOP, RESOURCE_OWNERS, own_resources)
+    if STATE.run_dir is not None:
+        STATE.quiescence = albedo_quiescence.Quiescence(
+            LOOP, RESOURCE_OWNERS, own_resources
+        )
         LOOP.call_soon(refresh_work)
     while not task.done():
         try:
             LOOP.run_until_complete(task)
         except KeyboardInterrupt:
-            if interrupt_capture is not None:
-                running = CELL_TASKS.get(interrupt_capture.id)
+            if STATE.interrupt_capture is not None:
+                running = CELL_TASKS.get(STATE.interrupt_capture.id)
                 if running is not None:
                     _ = running.cancel()
     die()

@@ -4,6 +4,7 @@ import contextlib
 import json
 import os
 import subprocess
+import sys
 import tempfile
 from collections.abc import Generator
 from datetime import datetime
@@ -26,7 +27,12 @@ WISP = (
 
 
 def git(*argv: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["git", *argv], capture_output=True, text=True, check=False)
+    return subprocess.run(  # noqa: S603  # fixed git helper
+        ["git", *argv],  # noqa: S607  # git from PATH
+        capture_output=True,
+        text=True,
+        check=False,
+    )
 
 
 def commit() -> str:
@@ -42,7 +48,16 @@ def measuring() -> Generator[tuple[Path, Path, Sandbox, dict[str, str]]]:
     """
     os.environ["ALBEDO_NO_BROWSER"] = "1"
     subprocess.run(
-        ["go", "-C", "cli", "build", "-o", "bin/", "./cmd/albedo..."], check=True
+        [  # noqa: S607  # Go toolchain from PATH
+            "go",
+            "-C",
+            "cli",
+            "build",
+            "-o",
+            "bin/",
+            "./cmd/albedo...",
+        ],
+        check=True,
     )
     try:
         sandbox = Sandbox.open(protected_pids=(os.getpid(), os.getppid()))
@@ -60,8 +75,12 @@ def measuring() -> Generator[tuple[Path, Path, Sandbox, dict[str, str]]]:
         # perf-agent reads the snapshot; it holds compiled code only.
         shared.chmod(0o755)
         try:
-            daemon = subprocess.check_output(
-                ["test/snapshot-daemon.sh", str(shared / "daemon")], text=True
+            daemon = subprocess.check_output(  # noqa: S603  # local snapshot script
+                [  # noqa: S607  # repo-relative script
+                    "test/snapshot-daemon.sh",
+                    str(shared / "daemon"),
+                ],
+                text=True,
             ).strip()
             if not sandbox.can_execute(daemon):
                 raise SystemExit(
@@ -158,7 +177,7 @@ def replay(
 
 def main() -> Never:
     # The measurement contract and report tests, every perf/**/*_test.py.
-    subprocess.run(["python3", "-m", "pytest", "-q", "perf"], check=True)
+    subprocess.run([sys.executable, "-m", "pytest", "-q", "perf"], check=True)
     with measuring() as (root, shared, sandbox, runner_env):
         measurement = replay(root, shared, sandbox, runner_env)
         result_path = root / "results.json"
@@ -191,8 +210,8 @@ def main() -> Never:
             build_site(root / "site")
             print("report build: complete", flush=True)
             if os.environ.get("WISP_APP_PASSWORD"):
-                publication = subprocess.run(
-                    [
+                publication = subprocess.run(  # noqa: S603  # fixed publish command
+                    [  # noqa: S607  # nix CLI from PATH
                         "nix",
                         "shell",
                         WISP,

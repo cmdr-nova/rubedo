@@ -20,7 +20,7 @@ from ws_support import handshake, read_frame, server_frame  # noqa: E402
 
 
 def test_browser_preload_leaves_http_client_unloaded() -> None:
-    subprocess.run(
+    subprocess.run(  # noqa: S603
         [
             sys.executable,
             "-I",

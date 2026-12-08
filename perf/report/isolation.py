@@ -27,7 +27,11 @@ class IsolationError(RuntimeError):
 def sudo(
     *argv: str, check: bool = False, **kwargs: Any
 ) -> subprocess.CompletedProcess[Any]:
-    return subprocess.run(["sudo", "-n", "-u", USER, *argv], check=check, **kwargs)
+    return subprocess.run(  # noqa: S603  # sandboxed perf-agent command
+        ["sudo", "-n", "-u", USER, *argv],  # noqa: S607  # sudo from PATH
+        check=check,
+        **kwargs,
+    )
 
 
 class Sandbox:

@@ -149,7 +149,7 @@ def run_line(config: bytes, event: str, subject: str, cwd: str) -> bytes:
         "input": {"hook_event_name": event, "cwd": cwd, "session_id": "s"},
     }
     try:
-        process = subprocess.Popen(
+        process = subprocess.Popen(  # noqa: S603
             [sys.executable, str(RUNNER)],
             cwd=ROOT / "python",
             stdin=subprocess.PIPE,

@@ -149,7 +149,7 @@ class Web:
             assert redirect.code == 302
             callback = redirect.headers["location"]
         try:
-            with urllib.request.urlopen(callback, timeout=10) as response:
+            with urllib.request.urlopen(callback, timeout=10) as response:  # noqa: S310
                 page = response.read()
         except urllib.error.HTTPError as failed:
             page = failed.read()

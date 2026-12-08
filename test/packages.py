@@ -515,7 +515,7 @@ def toolchain_key() -> str:
         return os.path.realpath(found) if found else "none"
 
     otp = subprocess.run(
-        [
+        [  # noqa: S607
             "erl",
             "-noshell",
             "-eval",
@@ -529,7 +529,10 @@ def toolchain_key() -> str:
         check=True,
     ).stdout
     gleam = subprocess.run(
-        ["gleam", "--version"], capture_output=True, text=True, check=True
+        ["gleam", "--version"],  # noqa: S607
+        capture_output=True,
+        text=True,
+        check=True,
     ).stdout
     parts = [
         MODE,
@@ -709,8 +712,8 @@ class Builder:
         self.stage(plan, wanted)
 
         def gleam(*args: str) -> bool:
-            result = subprocess.run(
-                ["gleam", *args],
+            result = subprocess.run(  # noqa: S603
+                ["gleam", *args],  # noqa: S607
                 cwd=plan.project.dir,
                 env=env,
                 stdout=subprocess.PIPE,
@@ -870,8 +873,8 @@ class Builder:
 def copy_tree(source: Path, destination: Path) -> None:
     """A copy that shares extents where the filesystem can; never a hard link,
     since gleam rewrites the files it compiles in place."""
-    subprocess.run(
-        [
+    subprocess.run(  # noqa: S603
+        [  # noqa: S607
             "cp",
             "-R",
             "--preserve=mode,timestamps",
@@ -1016,7 +1019,11 @@ def sync(workspace: Workspace, names: list[str]) -> None:
             "*.config_fingerprint"
         ):
             fingerprint.unlink()
-        subprocess.run(["gleam", "deps", "download"], cwd=package.dir, check=True)
+        subprocess.run(
+            ["gleam", "deps", "download"],  # noqa: S607
+            cwd=package.dir,
+            check=True,
+        )
 
 
 def main() -> int:
@@ -1060,8 +1067,9 @@ def main() -> int:
             if (p.dir / sub).is_dir()
         ]
         if (
-            subprocess.run(
-                ["gleam", "format", "--check", *dirs], check=False
+            subprocess.run(  # noqa: S603
+                ["gleam", "format", "--check", *dirs],  # noqa: S607
+                check=False,
             ).returncode
             != 0
         ):

@@ -161,7 +161,9 @@ def test_pages_from_any_offset_follow_the_stream_or_are_refused(
 ) -> None:
     with (
         tempfile.TemporaryDirectory() as spill_dir,
-        mock.patch.object(albedo_capture, "SPILL_DIR", spill_dir if spills else None),
+        mock.patch.object(
+            albedo_capture.STATE, "spill_dir", spill_dir if spills else None
+        ),
     ):
         capture, whole = written(writes)
         seen = len(whole)
@@ -216,7 +218,7 @@ def test_pages_from_any_offset_follow_the_stream_or_are_refused(
 def test_a_stream_that_fills_both_caps_exactly_has_no_gap() -> None:
     # The head ends where the tail begins: a page across that point reads
     # both, and is not refused as lost.
-    with mock.patch.object(albedo_capture, "SPILL_DIR", None):
+    with mock.patch.object(albedo_capture.STATE, "spill_dir", None):
         capture, _ = written([b"h" * RETAIN, b"t" * PREVIEW])
     assert read_window(capture, RETAIN - 2, 4, finished=False) == (
         RETAIN - 2,

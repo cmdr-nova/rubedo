@@ -128,12 +128,12 @@ def test_terminal_session_io_and_lifecycle() -> None:
         ws2.close()
 
         # 8. Explicit delete endpoint
-        req = urllib.request.Request(
+        req = urllib.request.Request(  # noqa: S310
             f"{app.base}/terminals/{tid}",
             headers={"Authorization": f"Bearer {app.connection['token']}"},
             method="DELETE",
         )
-        with urllib.request.urlopen(req, timeout=5) as resp:
+        with urllib.request.urlopen(req, timeout=5) as resp:  # noqa: S310
             assert resp.status == 200
             res = json.load(resp)
             assert res["closed"] == tid

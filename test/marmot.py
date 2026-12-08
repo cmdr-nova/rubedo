@@ -38,7 +38,7 @@ def bootstrap(
                 target.write_text(content)
                 paths.append(relative)
         with (home / "marmot-bootstrap.json").open("wb") as manifest:
-            subprocess.run(
+            subprocess.run(  # noqa: S603
                 [generator(), "bootstrap-manifest", *paths],
                 cwd=work,
                 stdin=subprocess.DEVNULL,
@@ -63,7 +63,7 @@ def bootstrap(
         ),
     }
     command = ["gleam", "run", "-m", "albedo/manual/marmot_schema"]
-    with subprocess.Popen(
+    with subprocess.Popen(  # noqa: S603
         command,
         cwd=APP,
         env=env,
@@ -113,7 +113,13 @@ def schema_sql(database: Path) -> str:
 @cache
 def generator() -> Path:
     built = subprocess.run(
-        ["nix", "build", "--no-link", "--print-out-paths", ".#albedo-marmot"],
+        [  # noqa: S607
+            "nix",
+            "build",
+            "--no-link",
+            "--print-out-paths",
+            ".#albedo-marmot",
+        ],
         cwd=ROOT,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
@@ -317,7 +323,7 @@ def generate(
         target = work / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content)
-    completed = subprocess.run(
+    completed = subprocess.run(  # noqa: S603
         [command, "--database", database.as_uri() + "?mode=ro"],
         cwd=work,
         stdin=subprocess.DEVNULL,

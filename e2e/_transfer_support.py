@@ -130,7 +130,10 @@ def drop_relays(remote_home: str | os.PathLike[str]) -> None:
     of other tests and other gates on the machine keep running: a pattern
     that matched every relay would end their moves mid-call."""
     listing = subprocess.run(
-        ["ps", "-ww", "-eo", "pid=,args="], capture_output=True, text=True, check=True
+        ["ps", "-ww", "-eo", "pid=,args="],  # noqa: S607
+        capture_output=True,
+        text=True,
+        check=True,
     ).stdout
     home = f"{str(Path(remote_home)).rstrip(os.sep)}{os.sep}"
     for line in listing.splitlines():
@@ -182,11 +185,11 @@ def request(
     sent = {"Authorization": f"Bearer {daemon.connection['token']}", **(headers or {})}
     if data is not None:
         sent["Content-Type"] = content_type
-    req = urllib.request.Request(
+    req = urllib.request.Request(  # noqa: S310
         daemon.base + path, data=data, method=method, headers=sent
     )
     try:
-        with urllib.request.urlopen(req, timeout=60) as response:
+        with urllib.request.urlopen(req, timeout=60) as response:  # noqa: S310
             return response.read()
     except urllib.error.HTTPError as failure:
         raise Refused(failure.code, json.loads(failure.read())) from None

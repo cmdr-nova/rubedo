@@ -37,12 +37,14 @@ import builtins
 import keyword
 import re
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import Protocol
 
 import albedo_hook as hook
 import albedo_trace
 from albedo_api import Host, HostError, PythonApi, Record, scoped_host
 from albedo_api import nested_record as _record
+lazy from albedo_plugins import mcp_filters
 
 Operation = dict[str, object]
 
@@ -66,13 +68,20 @@ SOURCES = ("mcp", "editor_mcp")
 # One deadline for a batch's filter calls: a filter may await tools, and it
 # never holds a batch forever.
 FILTER_TIMEOUT_S = 300.0
-# The host callable, for the event handler, which is a module function.
-_HOST: Host | None = None
+
+
+@dataclass
+class _State:
+    # The host callable, for the event handler, which is a module function.
+    host: Host | None = None
+    bounded: _Bounded | None = None
+    namespace: dict[str, object] | None = None  # noqa: AL026 -- live Python REPL namespace.
+
+
+_STATE = _State()
 # Installed filters by subscription id. The live callable is the kernel's
 # alone: the daemon keeps only its source, so a restart loses the callable.
 _FILTERS: dict[str, Callable[[object], object]] = {}
-_BOUNDED: _Bounded | None = None
-_NAMESPACE: dict[str, object] | None = None
 # Batch nonces being decided now, so a resent batch decides nothing twice.
 _INFLIGHT: set[str] = set()
 
@@ -108,12 +117,12 @@ def inflight_nonces() -> set[str]:
 
 def filter_namespace() -> dict[str, object] | None:
     """Session namespace used when rebuilding saved filters."""
-    return _NAMESPACE
+    return _STATE.namespace
 
 
 def filter_bounded() -> _Bounded | None:
     """Kernel-provided execution bound for filter evaluation, if available."""
-    return _BOUNDED
+    return _STATE.bounded
 
 
 async def _list_operations(host: Host, error_type: type[Exception]) -> list[Operation]:
@@ -183,11 +192,9 @@ async def _handle_batch(message: dict[str, object]) -> None:
     """Decide one `mcp_event_batch` frame with its subscription's filter. The
     code that does it loads with the first batch or `set_filter`, so a kernel
     that never filters keeps none of it."""
-    host = _HOST
+    host = _STATE.host
     if host is None:
         return  # nothing to report to; the subscription's next poll asks again
-    from albedo_plugins import mcp_filters
-
     await mcp_filters.decide(host, message)
 
 
@@ -373,7 +380,6 @@ class Events:
         host call raises McpError and installs nothing."""
         if not callable(fn):
             raise TypeError("a filter is a callable: filter(event) -> bool")
-        from albedo_plugins import mcp_filters
 
         record = await self._host(
             "mcp_events.set_filter", {"id": id, "source": mcp_filters.source(fn)}
@@ -499,10 +505,9 @@ async def setup(api: PythonApi) -> dict[str, object]:
     """Mint `mcp.<server>.<tool>` from the boot catalogue; an operation whose
     identifiers clash or are not mintable stays reachable through mcp.call.
     Event batches arrive as a daemon event, which the kernel runs here."""
-    global _HOST, _BOUNDED, _NAMESPACE
-    _HOST = api.host
-    _BOUNDED = getattr(api, "bounded", None)
-    _NAMESPACE = getattr(api, "namespace", None)
+    _STATE.host = api.host
+    _STATE.bounded = getattr(api, "bounded", None)
+    _STATE.namespace = getattr(api, "namespace", None)
     if api.on_event is not None:
         api.on_event("mcp_event_batch", _handle_batch)
     if api.owns_resources is not None:

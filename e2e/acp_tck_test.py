@@ -39,8 +39,8 @@ def run_kit(version: int) -> None:
         ) as report,
     ):
         print(f"ACP compatibility report: {report.name}", flush=True)
-        subprocess.run(
-            [
+        subprocess.run(  # noqa: S603
+            [  # noqa: S607
                 "acp-tck",
                 # The kit waits a tenth of this, from 0.5 to 2 seconds, after
                 # each probe to conclude that nothing more is coming. The

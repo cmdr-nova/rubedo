@@ -49,8 +49,8 @@ def erlang_windows(cases: list[dict[str, Any]]) -> list[object]:
         "|| C <- json:decode(B)], "
         "io:put_chars(json:encode(Out)), halt()."
     )
-    result = subprocess.run(
-        ["erl", "-noshell", "-pa", *beams.ebins(), "-eval", script],
+    result = subprocess.run(  # noqa: S603
+        ["erl", "-noshell", "-pa", *beams.ebins(), "-eval", script],  # noqa: S607
         capture_output=True,
         text=True,
         check=True,
@@ -76,9 +76,9 @@ class Spills:
                 pytest.skip("needs erl")
             self.spills = tempfile.mkdtemp(prefix="saved-window-")
             self.stack.callback(shutil.rmtree, self.spills)
-            previous = albedo_capture.SPILL_DIR
-            albedo_capture.SPILL_DIR = self.spills
-            self.stack.callback(setattr, albedo_capture, "SPILL_DIR", previous)
+            previous = albedo_capture.STATE.spill_dir
+            albedo_capture.STATE.spill_dir = self.spills
+            self.stack.callback(setattr, albedo_capture.STATE, "spill_dir", previous)
         except BaseException:
             self.stack.close()
             raise
@@ -90,11 +90,11 @@ class Spills:
     def revived(
         self, data: bytes, spills: bool = True
     ) -> tuple[Capture, Capture, dict[str, Any]]:
-        albedo_capture.SPILL_DIR = self.spills if spills else None
+        albedo_capture.STATE.spill_dir = self.spills if spills else None
         capture = Capture("job-" + str(len(data)), "job")
         capture.write_bytes(data)
         capture.end_spill()
-        albedo_capture.SPILL_DIR = self.spills
+        albedo_capture.STATE.spill_dir = self.spills
         saved = capture.persist()
         assert saved is not None
         return capture, Capture.revive(saved), saved

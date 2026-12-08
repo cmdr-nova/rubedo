@@ -16,9 +16,21 @@ from albedo_prompt_values import PromptLike, normalize
 from albedo_worktree import Worktree
 from albedo_worktree import decode as _worktree
 
-host: Host
-_models_seen = False
-_last_progress = 0.0
+
+@dataclass
+class _State:
+    host: Host | None = None
+    models_seen: bool = False
+    last_progress: float = 0.0
+
+
+_STATE = _State()
+
+
+def _host() -> Host:
+    if _STATE.host is None:
+        raise RuntimeError("agents plugin not initialized")
+    return _STATE.host
 
 
 def _as_dict(value: object, label: str) -> dict[str, object]:
@@ -91,7 +103,7 @@ def _agent_list(raw: object, method: str) -> list[Agent]:
 
 async def _act(method: str, args: dict[str, object]) -> object:
     """A host call that changes another session, reported to the hooks."""
-    return await hook.around(method, args, lambda given: host(method, given))
+    return await hook.around(method, args, lambda given: _host()(method, given))
 
 
 class MessagePage(Record):
@@ -174,7 +186,7 @@ class Agent:
         # list still spawns.
         if (
             model is not None
-            and not _models_seen
+            and not _STATE.models_seen
             and not _listed(model, await _offered())
         ):
             raise RuntimeError(
@@ -210,14 +222,14 @@ class Agent:
             raise PermissionError(
                 "children() lists your own: use agents.self.children()"
             )
-        return _agent_list(await host("agents.children", {}), "agents.children")
+        return _agent_list(await _host()("agents.children", {}), "agents.children")
 
     async def siblings(self) -> list[Agent]:
         if self.id != agents.self.id:
             raise PermissionError(
                 "siblings() lists your own: use agents.self.siblings()"
             )
-        return _agent_list(await host("agents.siblings", {}), "agents.siblings")
+        return _agent_list(await _host()("agents.siblings", {}), "agents.siblings")
 
     async def cancel(self, *, tree: bool = False) -> bool:
         """Stop this child's running turn; it keeps its session and work. With
@@ -287,7 +299,7 @@ class Agent:
         other."""
         return MessagePage(
             _as_dict(
-                await host(
+                await _host()(
                     "agents.messages",
                     {
                         "id": self.id,
@@ -316,7 +328,7 @@ class Agent:
         runs it."""
         return MessageMatches(
             _as_dict(
-                await host(
+                await _host()(
                     "agents.search_messages",
                     {
                         "id": self.id,
@@ -447,7 +459,7 @@ async def _offered(cyber_access: str | None = None) -> list[str]:
     arguments: dict[str, object] = (
         {"cyber_access": cyber_access} if cyber_access else {}
     )
-    raw_models = await host("agents.models", arguments)
+    raw_models = await _host()("agents.models", arguments)
     if not isinstance(raw_models, list):
         raise TypeError(
             f"expected list from agents.models, got {type(raw_models).__name__}"
@@ -456,7 +468,7 @@ async def _offered(cyber_access: str | None = None) -> list[str]:
     if all("/" in model for model in models):
         return models
     # An older daemon lists bare ids for the caller's own profile.
-    provider = _as_dict(await host("agents.self", {}), "agents.self").get("provider")
+    provider = _as_dict(await _host()("agents.self", {}), "agents.self").get("provider")
     return [
         model if "/" in model or not provider else f"{provider}/{model}"
         for model in models
@@ -476,8 +488,7 @@ class Agents:
         account-scoped Blue models."""
         if cyber_access not in (None, "daybreak_blue"):
             raise ValueError("cyber_access must be daybreak_blue or None")
-        global _models_seen
-        _models_seen = True
+        _STATE.models_seen = True
         return await _offered(cyber_access)
 
     async def start(
@@ -537,14 +548,13 @@ class Agents:
     async def progress(self, text: str) -> bool:
         """A short status (≤512 chars) the agents view shows without starting a
         turn. At most one per 10 seconds; returns False when throttled."""
-        global _last_progress
         if not isinstance(text, str) or not text.strip():
             raise TypeError("progress(text) takes a non-empty str")
         now = time.monotonic()
-        if now - _last_progress < 10:
+        if now - _STATE.last_progress < 10:
             return False
-        _last_progress = now
-        return bool(await host("agents.progress", {"text": text.strip()}))
+        _STATE.last_progress = now
+        return bool(await _host()("agents.progress", {"text": text.strip()}))
 
     async def get(self, to: object) -> Agent:
         """A live snapshot of "parent", a child or sibling by name, an agent
@@ -556,7 +566,7 @@ class Agents:
                 "a session id, or an agent handle"
             )
         return _agent(
-            _as_dict(await host("agents.get", {"to": target.strip()}), "agents.get")
+            _as_dict(await _host()("agents.get", {"to": target.strip()}), "agents.get")
         )
 
     async def sessions(
@@ -578,7 +588,7 @@ class Agents:
         sessions but includes idle ones; set it false for history.
         `top_level_only` keeps sessions with no parent. Both filters apply
         before limit and offset."""
-        found = await host(
+        found = await _host()(
             "agents.sessions",
             {
                 "query": query,
@@ -626,7 +636,7 @@ class Resources:
                     "a session id, or an agent handle"
                 )
             arguments["to"] = target.strip()
-        raw_owners = await host("agents.resources", arguments)
+        raw_owners = await _host()("agents.resources", arguments)
         if not isinstance(raw_owners, list):
             raise TypeError(
                 f"expected list from agents.resources, got {type(raw_owners).__name__}"
@@ -684,9 +694,8 @@ class AgentsError(HostError):
 
 
 async def setup(api: PythonApi) -> dict[str, object]:
-    global host
-    host = scoped_host(api.host, AgentsError)
-    agents.self = _agent(_as_dict(await host("agents.self", {}), "agents.self"))
+    _STATE.host = scoped_host(api.host, AgentsError)
+    agents.self = _agent(_as_dict(await _host()("agents.self", {}), "agents.self"))
     return {
         "agents": agents,
         "resources": resources,

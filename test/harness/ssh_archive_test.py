@@ -30,8 +30,8 @@ def test_read_only_source_directories_can_be_staged() -> None:
             for directory in (root, plugins):
                 directory.chmod(0o755)
         destination = Path(scratch) / "remote" / "digest"
-        subprocess.run(
-            ["sh", "-c", albedo_ssh.stage_script(str(destination))],
+        subprocess.run(  # noqa: S603
+            ["sh", "-c", albedo_ssh.stage_script(str(destination))],  # noqa: S607
             input=data,
             check=True,
         )

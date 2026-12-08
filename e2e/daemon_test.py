@@ -816,7 +816,12 @@ def test_boot_code_survives_install_changes() -> None:
     #   editor connection needs.
     root = Path(
         subprocess.run(
-            ["erl", "-noshell", "-eval", "io:put_chars(code:root_dir()), halt()."],
+            [  # noqa: S607
+                "erl",
+                "-noshell",
+                "-eval",
+                "io:put_chars(code:root_dir()), halt().",
+            ],
             capture_output=True,
             text=True,
             check=True,
@@ -830,7 +835,10 @@ def test_boot_code_survives_install_changes() -> None:
         )
         compiled = app.root / "compiled"
         compiled.mkdir(exist_ok=True)
-        subprocess.run(["erlc", "-o", str(compiled), str(source)], check=True)
+        subprocess.run(  # noqa: S603
+            ["erlc", "-o", str(compiled), str(source)],  # noqa: S607
+            check=True,
+        )
         (app.root / "probe/ebin/albedo_lazy_probe.beam").write_bytes(
             (compiled / "albedo_lazy_probe.beam").read_bytes()
         )

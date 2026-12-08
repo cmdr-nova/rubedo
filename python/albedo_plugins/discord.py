@@ -2,29 +2,43 @@ import base64
 import builtins
 import os
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
 from albedo_api import Host, HostError, HostMedia, PythonApi, Record, Text, scoped_host
 from albedo_plugins.questions import QuestionSet, wrap_set
 
-host: Host
-active_media_cell: Callable[[], str] | None = None
-attach_host_media: Callable[[str, HostMedia, float | None], str] | None = None
+
+@dataclass
+class _State:
+    host: Host | None = None
+    active_media_cell: Callable[[], str] | None = None
+    attach_host_media: Callable[[str, HostMedia, float | None], str] | None = None
+
+
+_STATE = _State()
+
+
+def _host() -> Host:
+    if _STATE.host is None:
+        raise RuntimeError("discord plugin not initialized")
+    return _STATE.host
+
 
 MAX_FILES = 10
 MAX_FILE_BYTES = 10 * 1024 * 1024
 
 
 async def _host_dict(method: str, args: dict[str, object]) -> dict[str, object]:
-    reply = await host(method, args)
+    reply = await _host()(method, args)
     if not isinstance(reply, dict):
         raise TypeError(f"expected dict from {method}, got {type(reply).__name__}")
     return reply
 
 
 async def _host_records(method: str, args: dict[str, object]) -> builtins.list[Record]:
-    raw = await host(method, args)
+    raw = await _host()(method, args)
     if not isinstance(raw, list):
         raise TypeError(f"expected list from {method}, got {type(raw).__name__}")
     records: builtins.list[Record] = []
@@ -147,14 +161,14 @@ class Discord:
         A saved nested cell keeps the attachment on its own result, not its
         caller's. If this cell is full, show the ref again in another cell.
         """
-        if active_media_cell is None or attach_host_media is None:
+        if _STATE.active_media_cell is None or _STATE.attach_host_media is None:
             raise RuntimeError("this kernel does not support discord media previews")
-        cell_id = active_media_cell()
+        cell_id = _STATE.active_media_cell()
         media = cast(  # noqa: AL027  # host RPC returns HostMedia
             "HostMedia",
-            await host("discord.show_media", {"cell_id": cell_id, "ref": ref}),
+            await _host()("discord.show_media", {"cell_id": cell_id, "ref": ref}),
         )
-        return Text(attach_host_media(cell_id, media, fps))
+        return Text(_STATE.attach_host_media(cell_id, media, fps))
 
     async def fetch_media(self, ref: str) -> bytes:
         """The bytes of one Discord media ref: an attachment, sticker, or custom
@@ -184,7 +198,7 @@ class Discord:
     async def react(self, channel: str, message: str | int, emoji: str) -> None:
         """React to a message number with a unicode emoji, or name:id for a
         custom one."""
-        await host(
+        await _host()(
             "discord.react",
             {"channel": channel, "message": str(message), "emoji": emoji},
         )
@@ -203,8 +217,7 @@ class DiscordError(HostError):
 
 
 def setup(api: PythonApi) -> dict[str, object]:
-    global host, active_media_cell, attach_host_media
-    host = scoped_host(api.host, DiscordError)
-    active_media_cell = api.active_media_cell
-    attach_host_media = api.attach_host_media
+    _STATE.host = scoped_host(api.host, DiscordError)
+    _STATE.active_media_cell = api.active_media_cell
+    _STATE.attach_host_media = api.attach_host_media
     return {"discord": Discord(), "DiscordError": DiscordError}

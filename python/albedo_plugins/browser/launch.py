@@ -18,7 +18,7 @@ import albedo_proc
 from albedo_plugins.browser import hooks, paths
 from albedo_plugins.browser.errors import LaunchError
 from albedo_plugins.browser.transport import DEFAULT_MAX_MESSAGE_BYTES, positive
-lazy from albedo_plugins.browser.session import Browser
+lazy from albedo_plugins.browser.session import Browser, connect
 
 _MARKER = ".albedo-browser-profile"
 _LOCK = ".albedo-browser-launch.lock"
@@ -267,7 +267,7 @@ class OwnedChrome:
         # Intentionally no await between process creation and taking ownership. A
         # cancelled create_subprocess_exec() can otherwise lose its returned handle.
         # Output goes to a temporary file: no pipe backpressure or kernel-stdout noise.
-        self.process = subprocess.Popen(
+        self.process = subprocess.Popen(  # noqa: S603  # vetted browser argv list
             command,
             stdin=subprocess.DEVNULL,
             stdout=self.log,
@@ -284,7 +284,7 @@ class OwnedChrome:
         assert self.process is not None
         reading, writing = os.pipe()
         try:
-            self._watchdog = subprocess.Popen(
+            self._watchdog = subprocess.Popen(  # noqa: S603  # vetted watchdog argv list
                 [
                     albedo_proc.named_python("watchdog"),
                     str(Path(__file__).with_name("watchdog.py")),
@@ -478,8 +478,6 @@ async def spawn(
     time. Exceptions include a diagnostic log tail. Cancelled startup is cleaned
     up before cancellation propagates; actions are never retried.
     """
-    from albedo_plugins.browser.session import connect
-
     positive(timeout, "timeout")
     if not isinstance(headless, bool) or not isinstance(sandbox, bool):
         raise TypeError("headless and sandbox must be booleans")

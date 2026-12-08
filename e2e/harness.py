@@ -64,6 +64,7 @@ import urllib.error
 import urllib.parse
 import uuid
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Never, Self, cast
 
@@ -130,9 +131,14 @@ def operation_id(timestamp: int | None = None) -> str:
     return str(uuid.UUID(int=bits))
 
 
+@dataclass
+class _State:
+    # The launcher of this run's daemon build; see snapshot_daemon().
+    executable: str | None = None
+
+
 _daemons: list[Daemon] = []
-# The launcher of this run's daemon build; see snapshot_daemon().
-_executable: str | None = None
+_STATE = _State()
 _daemons_lock = threading.RLock()
 # mist closes a keep-alive connection after 10 idle seconds; one idle for less
 # than this is reused, so a request never races the daemon closing it.
@@ -323,7 +329,7 @@ class Daemon:
     def start_launcher(self) -> subprocess.Popen[bytes]:
         """Run the real launcher directly, retaining its log and process owner."""
         with (self.home / "daemon.log").open("ab") as log:
-            process = subprocess.Popen(
+            process = subprocess.Popen(  # noqa: S603
                 [self.env["ALBEDO_DAEMON"]],
                 cwd=ROOT,
                 env=self.env,
@@ -352,7 +358,7 @@ class Daemon:
 
     def start_cli(self, *args: str, **streams: Any) -> subprocess.Popen[Any]:
         """Start a CLI command whose input or cancellation the fixture controls."""
-        process = subprocess.Popen(
+        process = subprocess.Popen(  # noqa: S603
             [self.env.get("ALBEDO_TEST_CLI", str(ROOT / "cli/bin/albedo")), *args],
             cwd=ROOT,
             env=self.env,
@@ -534,7 +540,7 @@ class Daemon:
                 *map(str, self.open_files),
                 *command,
             ]
-        result = subprocess.run(
+        result = subprocess.run(  # noqa: S603
             command,
             cwd=ROOT,
             env=self.env,
@@ -843,10 +849,9 @@ def snapshot_daemon() -> str:
     test to need it builds it: under pytest-xdist the workers share one build,
     kept beside the controller's scratch directory and removed with it.
     """
-    global _executable
-    if _executable is None:
-        _executable = os.environ.get("ALBEDO_TEST_DAEMON") or _shared_build()
-    return _executable
+    if _STATE.executable is None:
+        _STATE.executable = os.environ.get("ALBEDO_TEST_DAEMON") or _shared_build()
+    return _STATE.executable
 
 
 def _shared_build() -> str:
@@ -873,7 +878,7 @@ def _build(directory: Path) -> str:
     # The daemon checks a relay with the pairing helper. test.sh exports the
     # one it built; a direct run builds it the same way.
     if not os.environ.get("ALBEDO_IROH_BIN"):
-        helper = subprocess.run(
+        helper = subprocess.run(  # noqa: S603
             [str(ROOT / "test/iroh-helper.sh")],
             text=True,
             capture_output=True,
@@ -883,7 +888,7 @@ def _build(directory: Path) -> str:
             raise RuntimeError("building the pairing helper failed:\n" + helper.stderr)
         os.environ["ALBEDO_IROH_BIN"] = helper.stdout.strip()
     directory.mkdir(parents=True, exist_ok=True)
-    result = subprocess.run(
+    result = subprocess.run(  # noqa: S603
         [str(ROOT / "test/snapshot-daemon.sh"), str(directory)],
         text=True,
         capture_output=True,
@@ -913,8 +918,8 @@ def stop_standbys() -> None:
     for record in STANDBY_DIR.glob("*.json"):
         try:
             pid = json.loads(record.read_text())["pid"]
-            command = subprocess.run(
-                ["ps", "-o", "command=", "-p", str(pid)],
+            command = subprocess.run(  # noqa: S603
+                ["ps", "-o", "command=", "-p", str(pid)],  # noqa: S607
                 capture_output=True,
                 text=True,
                 check=False,

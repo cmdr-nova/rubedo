@@ -19,7 +19,7 @@ DEFAULT_MAX_BYTES = 1048576
 def accept_key(key: str) -> str:
     """The Sec-WebSocket-Accept a server must answer for ``key`` (RFC 6455 4.2.2)."""
     return base64.b64encode(
-        hashlib.sha1((key + _WEBSOCKET_GUID).encode()).digest()
+        hashlib.sha1((key + _WEBSOCKET_GUID).encode(), usedforsecurity=False).digest()
     ).decode()
 
 
@@ -67,7 +67,9 @@ class WebSocketClient:
                 name, value = line.decode().split(":", 1)
                 headers[name.lower()] = value.strip()
             expected = base64.b64encode(
-                hashlib.sha1((key + _WEBSOCKET_GUID).encode()).digest()
+                hashlib.sha1(
+                    (key + _WEBSOCKET_GUID).encode(), usedforsecurity=False
+                ).digest()
             ).decode()
             if headers.get("sec-websocket-accept") != expected:
                 raise AssertionError(f"bad WebSocket accept: {headers}")

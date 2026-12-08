@@ -30,13 +30,13 @@ RUNNER_ONLY = ("ALBEDO_PRELOAD=", "ALBEDO_IDLE_SECONDS=", "ALBEDO_MCP_SECRET=")
 
 
 def launchctl(*args: str, check: bool = False) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
+    return subprocess.run(  # noqa: S603
         [LAUNCHCTL, *args], capture_output=True, text=True, timeout=55, check=check
     )
 
 
 def process_environment(pid: int) -> str:
-    return subprocess.run(
+    return subprocess.run(  # noqa: S603
         ["/bin/ps", "eww", "-o", "command=", "-p", str(pid)],
         capture_output=True,
         text=True,
@@ -107,7 +107,7 @@ def test_production_lifecycle() -> None:
         )
 
         def must(*args: str) -> str:
-            result = subprocess.run(
+            result = subprocess.run(  # noqa: S603
                 [str(ROOT / "cli/bin/albedo"), *args],
                 env=app.env,
                 capture_output=True,
@@ -186,7 +186,7 @@ def test_production_lifecycle() -> None:
         try:
             if kernel_pid is not None and alive(kernel_pid):
                 # An idle agent needs a daemon to adopt and end its kernels.
-                result = subprocess.run(
+                result = subprocess.run(  # noqa: S603
                     [str(ROOT / "cli/bin/albedo"), "daemon"],
                     env=app.env,
                     capture_output=True,
@@ -198,7 +198,7 @@ def test_production_lifecycle() -> None:
                     f"exit {result.returncode}\n{result.stdout}{result.stderr}"
                 )
             if target is not None and launchctl("print", target).returncode != 113:
-                subprocess.run(
+                subprocess.run(  # noqa: S603
                     [str(ROOT / "cli/bin/albedo"), "daemon", "--stop", "--kernels"],
                     env=app.env,
                     capture_output=True,

@@ -33,7 +33,14 @@ MAX_CLIPS_BYTES = 40 * 1024 * 1024
 # and lifetime; the kernel sets the directory and prunes files past SPILL_KEEP.
 SPILL_LIMIT = 16 * 1024 * 1024
 SPILL_KEEP = 14 * 24 * 3600  # seconds, the python state expiry
-SPILL_DIR: str | None = None
+
+
+@dataclass
+class _State:
+    spill_dir: str | None = None
+
+
+STATE = _State()
 TEXT_ONLY = (
     "this model reads text only, so no image would reach it; "
     "review changes with `git diff` and read code with files.read"
@@ -42,8 +49,7 @@ TEXT_ONLY = (
 
 def prune_spills(directory: str) -> None:
     """Make `directory` the spill directory, without the files past SPILL_KEEP."""
-    global SPILL_DIR
-    SPILL_DIR = directory
+    STATE.spill_dir = directory
     try:
         Path(directory).mkdir(exist_ok=True, parents=True)
         with os.scandir(directory) as entries:
@@ -53,7 +59,7 @@ def prune_spills(directory: str) -> None:
                 if entry.is_file() and time.time() - entry.stat().st_mtime > SPILL_KEEP
             ]
     except OSError:
-        SPILL_DIR = None
+        STATE.spill_dir = None
         return
     for path in stale:
         with contextlib.suppress(OSError):
@@ -114,11 +120,11 @@ class Capture:
         readable = re.sub(r"[^a-zA-Z0-9_.-]", "_", self.id)[:40]
         digest = hashlib.sha256(self.id.encode()).hexdigest()[:16]
         return tempfile.mkstemp(
-            prefix=f"{readable}-{digest}-", suffix=".txt", dir=SPILL_DIR
+            prefix=f"{readable}-{digest}-", suffix=".txt", dir=STATE.spill_dir
         )
 
     def spills(self) -> bool:
-        return self.kind in {"cell", "job"} and SPILL_DIR is not None
+        return self.kind in {"cell", "job"} and STATE.spill_dir is not None
 
     def write(self, text: str) -> None:
         room = RETAIN - len(self.data)
@@ -158,7 +164,7 @@ class Capture:
         cell's file reads live. A file that will not open leaves `spill` unset."""
         try:
             if self._spill_file is None:
-                if self.spill is not None or self.spilled or SPILL_DIR is None:
+                if self.spill is not None or self.spilled or STATE.spill_dir is None:
                     return  # closed, full, refused, or failed
                 fd, path = self._new_spill_file()
                 self._spill_file = os.fdopen(fd, "wb", buffering=0)
@@ -225,7 +231,7 @@ class Capture:
         if spill is None and self.data:
             if self._copy is not None and self._copy[0] == self.seen:
                 spill = self._copy[1]
-            elif SPILL_DIR is None:
+            elif STATE.spill_dir is None:
                 return None
             else:
                 try:
@@ -516,7 +522,7 @@ class Capture:
         fd, path = tempfile.mkstemp(
             prefix="clip-" if image_type(data) is None else "image-",
             suffix=SUFFIXES[mime],
-            dir=SPILL_DIR,
+            dir=STATE.spill_dir,
         )
         try:
             with os.fdopen(fd, "wb") as destination:

@@ -25,6 +25,7 @@ import struct
 import time
 from collections.abc import Callable, Generator, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 from typing import Any, NotRequired, Protocol, TypedDict, cast, override
@@ -71,14 +72,22 @@ VIEW_TIMEOUT = 3.0  # seconds a host has to list or page its jobs; the daemon wa
 # one byte past the clip limit. an oversized file comes back over it.
 READ = MAX_CLIP_BYTES + 1
 
+
+@dataclass
+class _State:
+    settings_call: HostNow | None = None
+    send_frame: Send | None = None
+    attach_media: AttachMedia | None = None
+    session_modules: list[str] = field(default_factory=list)
+    current_cell: Callable[[], str | None] | None = None
+
+
+_STATE = _State()
+
 loop: asyncio.AbstractEventLoop
 host_call: Host
 HostErrorType: type[Exception]
 capture_factory: Callable[[str], OutputCapture]
-send_frame: Send
-attach_media: AttachMedia | None = None
-session_modules: list[str] = []
-current_cell: Callable[[], str | None] | None = None
 
 
 class LiveJob(TypedDict):
@@ -129,14 +138,15 @@ def _report_live() -> None:
             if c.closed:
                 continue
             live.extend(c.live_jobs())
-        send_frame(
-            {
-                "type": "jobs",
-                "live": len(live),
-                "awaited": sum(not job["service"] for job in live),
-                "items": live[:MAX_LISTED_JOBS],
-            }
-        )
+        if _STATE.send_frame is not None:
+            _STATE.send_frame(
+                {
+                    "type": "jobs",
+                    "live": len(live),
+                    "awaited": sum(not job["service"] for job in live),
+                    "items": live[:MAX_LISTED_JOBS],
+                }
+            )
     except Exception:  # noqa: BLE001, S110
         pass  # no channel or shutdown; the supervisor keeps the last count
 
@@ -208,14 +218,11 @@ def parse_target(arg: str) -> dict[str, str | None]:
     return {"host": arg if remote_cwd is None else head, "remote_cwd": remote_cwd}
 
 
-_settings_call: HostNow | None = None
-
-
 def _settings() -> dict[str, str]:
-    if _settings_call is None:
+    if _STATE.settings_call is None:
         return {}
     try:
-        section = _settings_call("remote.settings", {})
+        section = _STATE.settings_call("remote.settings", {})
     except HostError as error:
         raise RemoteError(str(error)) from error
     if not isinstance(section, dict):
@@ -360,7 +367,9 @@ class RemoteRef:
         self._withdrawn: bool = False
         self._awaited = False  # an await here returned, so its result reached this cell
         self._waiters = 0  # awaits here still waiting on it
-        self._cell = current_cell() if current_cell else None  # the cell that made it
+        self._cell = (
+            _STATE.current_cell() if _STATE.current_cell else None
+        )  # the cell that made it
 
     # --- mirrored job state: sync, like the local handle ---
 
@@ -1510,9 +1519,9 @@ class RemoteConnection:
         sampled at `fps` frames a second when given. The remote kernel has no
         cell of its own to carry one, so the bytes come here over the control
         connection."""
-        if attach_media is None:
+        if _STATE.attach_media is None:
             raise RemoteError("this kernel cannot attach images or clips")
-        return attach_media(await self._attachment(source, timeout), fps)
+        return _STATE.attach_media(await self._attachment(source, timeout), fps)
 
     show_image = show_media
 
@@ -1837,7 +1846,7 @@ class FallbackJob(JobOutput):
         self.started: float = loop.time()
         self.duration: float | None = None
         self.capture = capture_factory(self.id)
-        self.cell = current_cell() if current_cell else None
+        self.cell = _STATE.current_cell() if _STATE.current_cell else None
         self._awaited = False  # an await returned this job; its result reached them
         self._waiters = 0  # awaits still waiting; one cut short leaves the wake owed
         self._read = False
@@ -2071,7 +2080,7 @@ class FallbackJob(JobOutput):
 
 def default_modules() -> list[str]:
     """The session's tool selection, minus this plugin: what boots remotely."""
-    return [name for name in session_modules if name != "remote"]
+    return [name for name in _STATE.session_modules if name != "remote"]
 
 
 class Remote:
@@ -2257,15 +2266,13 @@ def cell_jobs(cell: str) -> list[tuple[str, str]]:
 
 
 def setup(api: PythonApi) -> dict[str, object]:
-    global _settings_call
-    _settings_call = api.host_now
-    global loop, host_call, HostErrorType, capture_factory, send_frame
-    global attach_media, session_modules, current_cell
+    global loop, host_call, HostErrorType, capture_factory
+    _STATE.settings_call = api.host_now
     loop, host_call = api.loop, api.host
     HostErrorType, capture_factory = api.HostError, api.capture
-    send_frame = api.send
-    attach_media = api.attach_media
-    session_modules = list(api.modules)
+    _STATE.send_frame = api.send
+    _STATE.attach_media = api.attach_media
+    _STATE.session_modules = list(api.modules)
     api.on_shutdown(Remote.close_all)
     if api.owns_resources is not None:
         api.owns_resources(
@@ -2275,7 +2282,7 @@ def setup(api: PythonApi) -> dict[str, object]:
         api.on_stop_job(stop_remote_job)
     if api.on_job_view is not None:
         api.on_job_view(view_jobs)
-    current_cell = api.cell
+    _STATE.current_cell = api.cell
     if api.on_cell_jobs is not None:
         api.on_cell_jobs(cell_jobs)
     return {"remote": remote, "RemoteError": RemoteError}

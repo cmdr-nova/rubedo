@@ -47,7 +47,7 @@ class Storage:
     def helper(
         self, app: Albedo, paths: Iterable[Path | str] = ()
     ) -> subprocess.Popen[str]:
-        helper = subprocess.Popen(
+        helper = subprocess.Popen(  # noqa: S603
             maintenance_command(app.home, app.env["ALBEDO_DAEMON"]),
             env=app.env,
             stdin=subprocess.PIPE,
@@ -88,7 +88,7 @@ class Storage:
         database = app.home / "albedo.sqlite"
         before = hashlib.sha256(database.read_bytes()).digest()
         helper = self.helper(app, [backup])
-        refused = subprocess.run(
+        refused = subprocess.run(  # noqa: S603
             [app.env["ALBEDO_DAEMON"]],
             env=dict(app.env, ALBEDO_TOKEN="x" * 32),
             cwd=ROOT,
@@ -99,7 +99,7 @@ class Storage:
         assert refused.returncode != 0
         assert b"storage is in use" in refused.stdout + refused.stderr
         assert hashlib.sha256(database.read_bytes()).digest() == before
-        cleanup = subprocess.run(
+        cleanup = subprocess.run(  # noqa: S603
             [
                 str(ROOT / "cli/bin/albedo"),
                 "storage",
@@ -141,7 +141,7 @@ class Storage:
             "*sys.argv[1:]])\n"
         )
         wrapper.chmod(0o700)
-        cleanup = subprocess.Popen(
+        cleanup = subprocess.Popen(  # noqa: S603
             [
                 str(ROOT / "cli/bin/albedo"),
                 "storage",
@@ -192,7 +192,7 @@ class Storage:
             before_bytes = [
                 hashlib.sha256(path.read_bytes()).digest() for path in database_files
             ]
-            unavailable = subprocess.run(
+            unavailable = subprocess.run(  # noqa: S603
                 [str(ROOT / "cli/bin/albedo"), "storage", "--json"],
                 env=dict(app.env, ALBEDO_DAEMON="/nonexistent/no-launch"),
                 cwd=ROOT,
@@ -202,7 +202,7 @@ class Storage:
             )
             assert unavailable.returncode != 0
             assert unavailable.stdout == b""
-            cleanup = subprocess.run(
+            cleanup = subprocess.run(  # noqa: S603
                 [
                     str(ROOT / "cli/bin/albedo"),
                     "storage",

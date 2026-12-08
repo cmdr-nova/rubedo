@@ -168,14 +168,18 @@ def proportional_usage(request_bytes: int, reply: Reply) -> dict[str, int]:
 _config_lock = threading.RLock()
 
 
+@dataclass
+class _State:
+    server: http.server.ThreadingHTTPServer | None = None
+
+
 _providers: dict[str, Provider] = {}
 _provider_ids = itertools.count(1)
-_server: http.server.ThreadingHTTPServer | None = None
+_STATE = _State()
 
 
 def _provider_server(port: int = 0) -> http.server.ThreadingHTTPServer:
-    global _server
-    if _server is None:
+    if _STATE.server is None:
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def log_message(self, *args: Any, **kwargs: Any) -> None:
@@ -199,10 +203,11 @@ def _provider_server(port: int = 0) -> http.server.ThreadingHTTPServer:
         class Server(http.server.ThreadingHTTPServer):
             request_queue_size = 128
 
-        _server = Server(("127.0.0.1", port), Handler)
-        _server.daemon_threads = True
-        threading.Thread(target=_server.serve_forever, daemon=True).start()
-    return _server
+        server = Server(("127.0.0.1", port), Handler)
+        server.daemon_threads = True
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        _STATE.server = server
+    return _STATE.server
 
 
 def count_path(path: str) -> bool:
@@ -403,11 +408,10 @@ class Provider:
 
 def close() -> None:
     """Stop the shared server and forget every provider."""
-    global _server
-    if _server is not None:
-        _server.shutdown()
-        _server.server_close()
-        _server = None
+    if _STATE.server is not None:
+        _STATE.server.shutdown()
+        _STATE.server.server_close()
+        _STATE.server = None
     with _config_lock:
         _providers.clear()
 

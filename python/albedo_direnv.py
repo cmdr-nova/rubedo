@@ -17,6 +17,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 
 import albedo_trace
@@ -26,11 +27,17 @@ TIMEOUT = 600
 COLOUR = re.compile(r"\x1b\[[0-9;]*m")
 BLOCKED = re.compile(r"direnv: error (.*) is blocked\..*")
 
-# the direnv this kernel runs, found once; "" when there is none
-_direnv: str | None = None
-# whether this kernel loaded an environment it may have to take back; one the
-# daemon inherited from the shell that started it stays alone
-_loaded = False
+
+@dataclass
+class _State:
+    # the direnv this kernel runs, found once; "" when there is none
+    direnv: str | None = None
+    # whether this kernel loaded an environment it may have to take back; one the
+    # daemon inherited from the shell that started it stays alone
+    loaded: bool = False
+
+
+_STATE = _State()
 
 
 def _decode_export(stdout: str) -> dict[str, object]:
@@ -45,17 +52,16 @@ def refresh() -> None:
     """Load, reload or unload the .envrc for the kernel's folder, printing what
     direnv says when something changed. Never raises: a job started without
     the environment beats no job."""
-    global _direnv, _loaded
-    if _direnv is None:
-        _direnv = shutil.which("direnv") or ""
+    if _STATE.direnv is None:
+        _STATE.direnv = shutil.which("direnv") or ""
     here = Path.cwd()
     # nothing to load here, and nothing loaded to take back
-    if not _direnv or not (_loaded or _has_envrc(here)):
+    if not _STATE.direnv or not (_STATE.loaded or _has_envrc(here)):
         return
     try:
         with albedo_trace.unobserved():
-            done = subprocess.run(
-                [_direnv, "export", "json"],
+            done = subprocess.run(  # noqa: S603  # vetted direnv export command
+                [_STATE.direnv, "export", "json"],
                 cwd=here,
                 env=dict(os.environ),
                 capture_output=True,
@@ -70,19 +76,19 @@ def refresh() -> None:
         )
         return
     except OSError as error:
-        print(f"direnv: could not run {_direnv}: {error}")
+        print(f"direnv: could not run {_STATE.direnv}: {error}")
         return
     stderr = COLOUR.sub("", done.stderr)
     lines = stderr.splitlines()
     blocked = any(BLOCKED.fullmatch(line.strip()) for line in lines)
-    if blocked and _loaded:
+    if blocked and _STATE.loaded:
         # A changed .envrc is blocked, but direnv's JSON still describes the
         # old environment. Ask direnv to leave it from a directory with no
         # .envrc before applying that stale export.
         try:
             with tempfile.TemporaryDirectory() as empty:
-                unload = subprocess.run(
-                    [_direnv, "export", "json"],
+                unload = subprocess.run(  # noqa: S603  # vetted direnv export command
+                    [_STATE.direnv, "export", "json"],
                     cwd=empty,
                     env=dict(os.environ),
                     capture_output=True,
@@ -100,7 +106,7 @@ def refresh() -> None:
             os.environ.pop(name, None)
         elif isinstance(value, str):
             os.environ[name] = value
-    _loaded = "DIRENV_DIR" in os.environ
+    _STATE.loaded = "DIRENV_DIR" in os.environ
     for line in lines:
         match = BLOCKED.fullmatch(line.strip())
         if match:

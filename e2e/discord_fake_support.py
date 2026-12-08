@@ -614,7 +614,10 @@ class FakeDiscord:
         headers: dict[str, str],
     ) -> None:
         accept = base64.b64encode(
-            hashlib.sha1((headers["sec-websocket-key"] + GUID).encode()).digest()
+            hashlib.sha1(
+                (headers["sec-websocket-key"] + GUID).encode(),
+                usedforsecurity=False,
+            ).digest()
         ).decode()
         writer.write(
             (

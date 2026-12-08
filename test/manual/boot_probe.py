@@ -30,7 +30,7 @@ with tempfile.TemporaryDirectory(prefix="albedo-boot-probe-") as parent:
             )
             with (home / "probe.log").open("w") as log:
                 began = time.monotonic()
-                process = subprocess.Popen(
+                process = subprocess.Popen(  # noqa: S603
                     [launcher],
                     env=env,
                     stdout=log,

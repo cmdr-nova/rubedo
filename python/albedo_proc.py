@@ -12,6 +12,7 @@ import contextvars
 import ctypes
 import os
 import signal
+import socket
 import struct
 import subprocess
 import sys
@@ -445,8 +446,6 @@ def _parse_linux_unix_peers(data: bytes, peers: dict[int, int]) -> bool | None:
 
 
 def _query_linux_unix_peers() -> dict[int, int] | None:
-    import socket
-
     peers: dict[int, int] = {}
     try:
         sock = socket.socket(socket.AF_NETLINK, socket.SOCK_DGRAM, 4)

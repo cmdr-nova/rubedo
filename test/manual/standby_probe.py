@@ -55,7 +55,7 @@ def main() -> None:
         )
         env = dict(base, ALBEDO_HOME=str(home), **extra)
         started = time.monotonic()
-        subprocess.run(
+        subprocess.run(  # noqa: S603
             [cli, "daemon"], env=env, check=True, capture_output=True, timeout=60
         )
         elapsed = time.monotonic() - started
@@ -63,7 +63,7 @@ def main() -> None:
         return elapsed * 1000, pid, env
 
     def stop(env: dict[str, str]) -> None:
-        subprocess.run(
+        subprocess.run(  # noqa: S603
             [cli, "daemon", "--stop"],
             env=dict(env, ALBEDO_STANDBY="0"),
             capture_output=True,

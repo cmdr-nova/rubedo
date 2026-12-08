@@ -301,7 +301,7 @@ class _ShellRunner:
         # group publication and leave a just-started child without cleanup.
         try:
             args, executable = shell_args(self.config["command"])
-            self.child = subprocess.Popen(
+            self.child = subprocess.Popen(  # noqa: S603  # runs user shell command via explicit argv
                 args,
                 executable=executable,
                 cwd=self.config["cwd"],

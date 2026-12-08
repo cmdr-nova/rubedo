@@ -2,12 +2,25 @@
 
 import builtins
 from collections.abc import Awaitable
+from dataclasses import dataclass
 
 from albedo_api import Host, PythonApi, Record
 from albedo_api import resolved as _resolved
 from albedo_prompt_values import CompactionPolicy, PromptSet, PromptSource, normalize
 
-host: Host
+
+@dataclass
+class _State:
+    host: Host | None = None
+
+
+_STATE = _State()
+
+
+def _host() -> Host:
+    if _STATE.host is None:
+        raise RuntimeError("personas plugin not initialized")
+    return _STATE.host
 
 
 def _as_dict(value: object, label: str) -> dict[str, object]:
@@ -56,7 +69,7 @@ class Personas:
         arguments: dict[str, object] = (
             {} if workspace is None else {"workspace": workspace}
         )
-        raw = await host("personas.list", arguments)
+        raw = await _host()("personas.list", arguments)
         if not isinstance(raw, list):
             raise TypeError(
                 f"expected list from personas.list, got {type(raw).__name__}"
@@ -70,7 +83,7 @@ class Personas:
         arguments: dict[str, object] = {"id": id.strip()}
         if workspace is not None:
             arguments["workspace"] = workspace
-        prompts = _as_dict(await host("personas.load", arguments), "personas.load")
+        prompts = _as_dict(await _host()("personas.load", arguments), "personas.load")
         raw_sources = prompts.get("sources", [])
         if not isinstance(raw_sources, list):
             raise TypeError("personas.load sources must be a list")
@@ -93,6 +106,5 @@ personas = Personas()
 
 
 def setup(api: PythonApi) -> Awaitable[dict[str, object]]:
-    global host
-    host = api.host
+    _STATE.host = api.host
     return _resolved({"personas": personas})

@@ -213,8 +213,8 @@ def test_only_active_units_of_this_package_restart() -> None:
         (runtimes / "1003").mkdir()
         restarts = root / "restarts"
         try:
-            result = subprocess.run(
-                ["sh", str(HOOK)],
+            result = subprocess.run(  # noqa: S603
+                ["sh", str(HOOK)],  # noqa: S607
                 env={
                     "PATH": f"{tools}:{os.environ['PATH']}",
                     "ALBEDO_USER_RUNTIME_ROOT": str(runtimes),

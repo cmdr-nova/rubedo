@@ -138,8 +138,8 @@ def write_shim() -> Path:
     """writes_shim.c built once per run, for LD_PRELOAD."""
     directory = Path(tempfile.mkdtemp(prefix="albedo-perf-shim-"))
     library = directory / "writes_shim.so"
-    subprocess.run(
-        [
+    subprocess.run(  # noqa: S603  # fixed local shim compile
+        [  # noqa: S607  # C compiler from PATH
             "cc",
             "-shared",
             "-fPIC",
@@ -363,8 +363,8 @@ class Probe:
             "R -> io:put_chars(R), io:nl() end, "
             f'io:put_chars("{self.MARK}\\n"), L() end end, Loop().'
         )
-        self.process = subprocess.Popen(
-            [
+        self.process = subprocess.Popen(  # noqa: S603  # fixed Erlang probe node
+            [  # noqa: S607  # BEAM runtime from PATH
                 "erl",
                 "+S",
                 "1:1",

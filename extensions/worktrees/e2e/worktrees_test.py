@@ -25,7 +25,12 @@ from harness import (
 
 
 def run_git(cwd: Path | str, *args: str) -> None:
-    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
+    subprocess.run(  # noqa: S603
+        ["git", *args],  # noqa: S607
+        cwd=cwd,
+        check=True,
+        capture_output=True,
+    )
 
 
 def system_text(request: dict[str, Any]) -> str:

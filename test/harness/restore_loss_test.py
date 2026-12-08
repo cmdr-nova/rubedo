@@ -30,9 +30,9 @@ class Saved:
         try:
             self.directory = tempfile.TemporaryDirectory()
             self.stack.callback(self.directory.cleanup)
-            previous = albedo_capture.SPILL_DIR
-            albedo_capture.SPILL_DIR = self.directory.name
-            self.stack.callback(setattr, albedo_capture, "SPILL_DIR", previous)
+            previous = albedo_capture.STATE.spill_dir
+            albedo_capture.STATE.spill_dir = self.directory.name
+            self.stack.callback(setattr, albedo_capture.STATE, "spill_dir", previous)
             albedo_cells.ARCHIVES.clear()
             self.stack.callback(albedo_cells.ARCHIVES.clear)
             self.path = str(Path(self.directory.name) / "session.state")
@@ -62,7 +62,7 @@ def test_snapshot_identifies_the_writer_and_legacy_snapshots_restore() -> None:
     with Saved() as fixture:
         path = Path(fixture.path)
         albedo_state.save_state(fixture.path, {"value": complex(3, 4)}, {}, set())
-        saved = pickle.loads(path.read_bytes())
+        saved = pickle.loads(path.read_bytes())  # noqa: S301
         assert saved.pop("writer_python") == sys.implementation.cache_tag
         path.write_bytes(pickle.dumps(saved))
         namespace = {}
@@ -88,7 +88,7 @@ def test_custom_plugin_value_requires_a_matching_writer() -> None:
             == []
         )
         assert seen == [value]
-        saved = pickle.loads(path.read_bytes())
+        saved = pickle.loads(path.read_bytes())  # noqa: S301
         saved["writer_python"] = "cpython-foreign"
         path.write_bytes(pickle.dumps(saved))
         assert "error" in albedo_state.load_state(fixture.path, {}, {}, restore_kernel)
@@ -98,7 +98,7 @@ def test_custom_plugin_value_requires_a_matching_writer() -> None:
 def test_checkpoint_waits_for_a_failed_original_copy() -> None:
     with Saved() as fixture:
         path = Path(fixture.path)
-        saved = pickle.loads(path.read_bytes())
+        saved = pickle.loads(path.read_bytes())  # noqa: S301
         del saved["writer_python"]
         original = pickle.dumps(saved)
         path.write_bytes(original)
@@ -113,7 +113,7 @@ def test_checkpoint_waits_for_a_failed_original_copy() -> None:
         (copy,) = archive.glob("*.state")
         assert copy.read_bytes() == original
         assert (
-            pickle.loads(path.read_bytes())["writer_python"]
+            pickle.loads(path.read_bytes())["writer_python"]  # noqa: S301
             == sys.implementation.cache_tag
         )
 
@@ -144,8 +144,8 @@ def test_long_provider_ids_keep_output_across_repeated_restores() -> None:
 
 def test_native_output_survives_and_accepts_later_writes() -> None:
     with Saved() as fixture:
-        previous = albedo_cells.NATIVE
-        fixture.stack.callback(setattr, albedo_cells, "NATIVE", previous)
+        previous = albedo_cells.STATE.native
+        fixture.stack.callback(setattr, albedo_cells.STATE, "native", previous)
         capture = albedo_capture.Capture("native", "native")
         capture.write("before\n")
         albedo_cells.remember(capture)
@@ -154,7 +154,7 @@ def test_native_output_survives_and_accepts_later_writes() -> None:
         )
         albedo_cells.ARCHIVES.clear()
         assert fixture.restore()["output_lost"] == []
-        albedo_cells.NATIVE.write("after\n")
+        albedo_cells.STATE.native.write("after\n")
         assert albedo_cells.retained("native").read() == "before\nafter\n"
 
 

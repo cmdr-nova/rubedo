@@ -43,7 +43,7 @@ def main(command: list[str]) -> int:
     for process in load:
         process.start()
     try:
-        return subprocess.run(
+        return subprocess.run(  # noqa: S603
             command
             or [sys.executable, "-m", "pytest", "-n", "auto", "e2e", "extensions"],
             check=False,

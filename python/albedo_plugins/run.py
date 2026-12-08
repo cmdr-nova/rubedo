@@ -33,6 +33,7 @@ import tempfile
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Coroutine, Generator, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import NoReturn, NotRequired, TypedDict, cast, override
 
@@ -57,6 +58,15 @@ from albedo_api import (
 )
 from albedo_output import JobOutput, plain, read_window
 
+
+@dataclass
+class _State:
+    announcer: asyncio.Task[None] | None = None
+    current_cell: Callable[[], str | None] | None = None
+
+
+_STATE = _State()
+
 loop: asyncio.AbstractEventLoop
 capture_factory: Callable[[str], OutputCapture]
 preview_limit: int  # internal file searches use the kernel preview budget
@@ -64,13 +74,11 @@ jobs: dict[str, Job] = {}  # every handle the session can address
 active: dict[str, Job] = {}  # unfinished work: the bounded resource
 retained: OrderedDict[str, Job] = OrderedDict()  # finished handles, completion order
 owed: dict[str, Job] = {}  # finished with results unread, not yet announced
-announcer: asyncio.Task[None] | None = None
 notices = albedo_notices.Notices("jobs")
 send: Send
 host: Host | None = None
 watch_output: Callable[[str, Callable[[], None]], None] | None = None
 forget_output: Callable[[str], None] | None = None
-current_cell: Callable[[], str | None] | None = None
 
 ACTIVE_LIMIT = 64  # active jobs in one kernel
 MAX_LISTED = 100  # jobs one `job_list` names, newest first
@@ -403,7 +411,9 @@ class Job(JobOutput):
         self.exit_code: int | None = None
         self.timed_out: bool = False
         self.timeout = timeout
-        self.cell = current_cell() if current_cell else None  # the cell that started it
+        self.cell = (
+            _STATE.current_cell() if _STATE.current_cell else None
+        )  # the cell that started it
         self._hooked: hook.Call | None = hooked  # set by run()
         self.started: float = loop.time()
         self.duration: float | None = None  # seconds it ran, once it ended
@@ -1132,10 +1142,9 @@ def forget(job: Job) -> None:
 def owe(job: Job) -> None:
     """Queue a finished job's wake. One announcer carries every owed result,
     so jobs that finish during a turn wake the session once, not once each."""
-    global announcer
     owed[job.id] = job
-    if announcer is None or announcer.done():
-        announcer = loop.create_task(_announce())
+    if _STATE.announcer is None or _STATE.announcer.done():
+        _STATE.announcer = loop.create_task(_announce())
 
 
 async def _announce() -> None:
@@ -1405,7 +1414,7 @@ async def _local_job_groups() -> dict[str, int]:
 
 def setup(api: PythonApi) -> dict[str, object]:
     global loop, capture_factory, preview_limit, jobs, active, retained, send
-    global host, watch_output, forget_output, current_cell
+    global host, watch_output, forget_output
     loop, capture_factory, preview_limit, send = (
         api.loop,
         api.capture,
@@ -1413,7 +1422,7 @@ def setup(api: PythonApi) -> dict[str, object]:
         api.send,
     )
     host, watch_output, forget_output = api.host, api.watch_output, api.forget_output
-    current_cell = api.cell
+    _STATE.current_cell = api.cell
 
     async def stop_local_job(job_id: str) -> dict[str, object] | None:
         job = jobs.get(job_id)

@@ -322,7 +322,7 @@ def test_uv_staging_when_ssh_loses_remote_exit_status() -> None:
             for release in ("1.2.3", "1.2.3", "1.2.4"):
                 path = albedo_uv.ensure_uv("loopback", "Linux", "x86_64", fx.home)
                 assert release in Path(path).parts
-                assert subprocess.check_output([path]) == b"staged-uv\n"
+                assert subprocess.check_output([path]) == b"staged-uv\n"  # noqa: S603
             assert fetch.call_count == 2
 
 
@@ -377,7 +377,7 @@ def test_host_defaults_preserve_target_precedence() -> None:
             "python": "python-custom",
         }
         fx.stack.enter_context(
-            patch.object(remote, "_settings_call", return_value=defaults)
+            patch.object(remote._STATE, "settings_call", return_value=defaults)
         )
         assert remote.resolve()["host"] == "loopback"
         remote.remote.configure("configured:/configured")
@@ -405,14 +405,14 @@ async def _workspace_python_sees_host_packages_after_locked_packages(
         workspace = Path(fx.workspace, "working directory")
         workspace.mkdir()
         host_env = workspace / "host venv"
-        subprocess.run(
-            ["uv", "venv", "--python", sys.executable, str(host_env)],
+        subprocess.run(  # noqa: S603
+            ["uv", "venv", "--python", sys.executable, str(host_env)],  # noqa: S607
             check=True,
             capture_output=True,
         )
         host_python = host_env / "bin/python"
         site = Path(
-            subprocess.check_output(
+            subprocess.check_output(  # noqa: S603
                 [
                     host_python,
                     "-c",
@@ -912,8 +912,8 @@ def test_a_job_read_through_text_knows_how_it_ended() -> None:
 async def _a_cells_running_remote_jobs_are_named_for_its_cancel(fx: Kernel) -> None:
     rem = await fx.connect()
     fx.add_cleanup(rem.close)
-    remote.current_cell = lambda: "cell-1"
-    fx.add_cleanup(setattr, remote, "current_cell", None)
+    remote._STATE.current_cell = lambda: "cell-1"
+    fx.add_cleanup(setattr, remote._STATE, "current_cell", None)
     job = rem.run("sleep", "30")
     for _ in range(100):
         if remote.cell_jobs("cell-1"):
@@ -1004,8 +1004,8 @@ def test_stop_remote_job_routes_to_connection_and_resolves() -> None:
 async def _remote_kernel_jobs_are_in_the_job_book(fx: Kernel) -> None:
     rem = await fx.connect()
     fx.add_cleanup(rem.close)
-    remote.current_cell = lambda: "cell-1"
-    fx.add_cleanup(setattr, remote, "current_cell", None)
+    remote._STATE.current_cell = lambda: "cell-1"
+    fx.add_cleanup(setattr, remote._STATE, "current_cell", None)
     done = rem.run("echo", "remote-book")
     await done
     running = rem.run("sleep", "30")
@@ -1229,7 +1229,7 @@ def end_processes(argv: list[bytes]) -> None:
     # Darwin has no /proc; ps prints the command line space-joined.
     want = b" ".join(argv)
     listing = subprocess.run(
-        ["ps", "-axww", "-o", "pid=", "-o", "command="],
+        ["ps", "-axww", "-o", "pid=", "-o", "command="],  # noqa: S607
         capture_output=True,
         check=False,
     )
@@ -1295,9 +1295,9 @@ class Hosts:
             self.stack.callback(self.loop.close)
             # Jobs capture as the kernel's do, spilling past 1 MiB to a directory
             # the kernel names at boot.
-            previous = albedo_capture.SPILL_DIR
+            previous = albedo_capture.STATE.spill_dir
             albedo_capture.prune_spills(tempfile.mkdtemp(prefix="albedo-spills-"))
-            self.stack.callback(setattr, albedo_capture, "SPILL_DIR", previous)
+            self.stack.callback(setattr, albedo_capture.STATE, "spill_dir", previous)
             api = PythonApi(
                 self.loop,
                 daemon_host,
@@ -1646,7 +1646,7 @@ def test_a_spill_reads_live_and_a_damaged_one_refuses() -> None:
         async def unopened_spill() -> None:
             blocked = hosts.workspace / "not-a-spill-directory"
             blocked.write_text("blocked")
-            with patch.object(albedo_capture, "SPILL_DIR", str(blocked)):
+            with patch.object(albedo_capture.STATE, "spill_dir", str(blocked)):
                 failed = local_run.run(
                     sys.executable, "-c", "print('f' * 2097152, end='')"
                 )
@@ -1688,7 +1688,9 @@ def test_pruning_removes_only_expired_spill_files(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # prune_spills names the spill directory; the test restores it.
-    monkeypatch.setattr(albedo_capture, "SPILL_DIR", albedo_capture.SPILL_DIR)
+    monkeypatch.setattr(
+        albedo_capture.STATE, "spill_dir", albedo_capture.STATE.spill_dir
+    )
     directory = Path(tempfile.mkdtemp(prefix="albedo-prune-"))
     old, fresh = directory / "old.txt", directory / "fresh.txt"
     old.write_text("old")

@@ -47,8 +47,8 @@ class PackageBuild:
         (self.package / "src/albedo_bytes/build_probe.gleam").write_text(
             f'pub fn value() -> String {{ "{value}" }}\n'
         )
-        subprocess.run(
-            [
+        subprocess.run(  # noqa: S603
+            [  # noqa: S607
                 "gleam",
                 "compile-package",
                 "--target",

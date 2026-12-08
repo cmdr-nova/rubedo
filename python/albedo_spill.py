@@ -193,7 +193,7 @@ class Paged:
 
 def _destination(name: str, suffix: str) -> tuple[BinaryIO, str]:
     handle, path = tempfile.mkstemp(
-        prefix=f"value-{name}-", suffix=suffix, dir=albedo_capture.SPILL_DIR
+        prefix=f"value-{name}-", suffix=suffix, dir=albedo_capture.STATE.spill_dir
     )
     return os.fdopen(handle, "wb"), path
 
@@ -217,7 +217,7 @@ def _is_lines(value: object) -> TypeGuard[list[str] | tuple[str, ...]]:
 def move(name: str, value: object) -> Paged | None:
     """`value` written to the output directory, or None when it cannot be
     (an unpicklable object, or no directory)."""
-    if albedo_capture.SPILL_DIR is None:
+    if albedo_capture.STATE.spill_dir is None:
         return None
     length = len(value) if isinstance(value, Sized) else None
     lines = value if _is_lines(value) else None

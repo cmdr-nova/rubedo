@@ -276,14 +276,14 @@ class Plugin(contextlib.ExitStack):
             self.driver.chmod(0o755)
             self.attached: list[bytes] = []
             cua_module.configured.clear()
-            previous = cua_module.attach_media
+            previous = cua_module._STATE.attach_media
 
             def attach(raw: bytes) -> str:
                 self.attached.append(raw)
                 return "attached"
 
-            cua_module.attach_media = attach
-            self.callback(setattr, cua_module, "attach_media", previous)
+            cua_module._STATE.attach_media = attach
+            self.callback(setattr, cua_module._STATE, "attach_media", previous)
             self.callback(cua_module.configured.clear)
         except BaseException:
             self.close()

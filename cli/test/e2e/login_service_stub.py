@@ -45,8 +45,8 @@ def started(pid: int) -> str | None:
     except OSError, IndexError:
         pass
     if sys.platform == "darwin":
-        found = subprocess.run(
-            ["ps", "-o", "lstart=", "-p", str(pid)],
+        found = subprocess.run(  # noqa: S603
+            ["ps", "-o", "lstart=", "-p", str(pid)],  # noqa: S607
             capture_output=True,
             text=True,
             check=False,
@@ -222,7 +222,7 @@ if role == "daemon" or command == "daemon-reload":
                     key, value = shlex.split(line[12:])[0].split("=", 1)
                     env[key] = value.replace("%%", "%")
             with (root / "daemon.log").open("ab") as log:
-                child = subprocess.Popen(
+                child = subprocess.Popen(  # noqa: S603
                     argv, env=env, stdout=log, stderr=log, start_new_session=True
                 )
             daemon_state.write_text(
@@ -330,7 +330,7 @@ else:
             env[key] = value.replace("%%", "%")
     argv = [arg.replace("%%", "%") for arg in argv]
 with (root / (role + ".log")).open("ab") as log:
-    process = subprocess.Popen(
+    process = subprocess.Popen(  # noqa: S603
         argv, env=env, stdout=log, stderr=log, start_new_session=True
     )
 state.write_text(json.dumps(recorded(process.pid) | {"path": str(path)}))

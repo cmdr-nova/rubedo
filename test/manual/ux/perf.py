@@ -228,8 +228,8 @@ def footprint(pid: int) -> int | None:
     """What the task manager calls a process's memory footprint, in bytes
     (macOS footprint); resident memory where that tool is missing."""
     try:
-        out = subprocess.run(
-            ["footprint", "-p", str(pid)],
+        out = subprocess.run(  # noqa: S603
+            ["footprint", "-p", str(pid)],  # noqa: S607
             capture_output=True,
             text=True,
             timeout=30,
@@ -241,8 +241,8 @@ def footprint(pid: int) -> int | None:
     if found:
         scale = {"KB": 1 << 10, "MB": 1 << 20, "GB": 1 << 30}[found.group(2)]
         return int(float(found.group(1)) * scale)
-    rss = subprocess.run(
-        ["ps", "-o", "rss=", "-p", str(pid)],
+    rss = subprocess.run(  # noqa: S603
+        ["ps", "-o", "rss=", "-p", str(pid)],  # noqa: S607
         capture_output=True,
         text=True,
         check=False,

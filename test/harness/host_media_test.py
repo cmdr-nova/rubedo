@@ -75,7 +75,7 @@ def test_mixed_results_preserve_order_and_only_ship_local_clip_bytes(
     assert shipped == [("cell", local_wav)]
     with (
         tempfile.TemporaryDirectory() as temp,
-        patch("albedo_capture.SPILL_DIR", temp),
+        patch("albedo_capture.STATE.spill_dir", temp),
     ):
         with pytest.raises(ValueError, match="another cell"):
             capture.attach_host(receipt("fifth", "image/png", 100, 5))

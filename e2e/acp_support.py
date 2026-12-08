@@ -59,7 +59,7 @@ class AcpClient:
         self._ids = itertools.count(1)
         self._reading = threading.Event()
         self._reading.set()
-        self.process = subprocess.Popen(
+        self.process = subprocess.Popen(  # noqa: S603
             [env.get("ALBEDO_TEST_CLI", str(CLI)), "acp"],
             cwd=ROOT,
             env=env,

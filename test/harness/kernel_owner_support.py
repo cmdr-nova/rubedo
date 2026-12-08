@@ -48,7 +48,7 @@ class OwnerChannel:
         self, modules: Sequence[str], env: Mapping[str, str] | None = None
     ) -> None:
         self.workspace = tempfile.mkdtemp(prefix="albedo-owner-")
-        self.process = subprocess.Popen(
+        self.process = subprocess.Popen(  # noqa: S603
             [sys.executable, "-u", str(KERNEL), json.dumps(modules)],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,

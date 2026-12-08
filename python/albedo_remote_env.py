@@ -28,7 +28,7 @@ _CHECK = (
 
 def _check(env: Path) -> str | None:
     try:
-        result = subprocess.run(
+        result = subprocess.run(  # noqa: S603  # vetted managed python probe argv
             [str(env / "bin/python"), "-E", "-P", "-c", _CHECK, str(env)],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
@@ -59,7 +59,7 @@ def _current(selector: Path, source: Source, identity_root: Path) -> Path | None
 
 def _run_uv(uv: str, args: list[str], project: Path, env: Path) -> None:
     command = [uv, *args]
-    result = subprocess.run(
+    result = subprocess.run(  # noqa: S603  # vetted uv invocation argv list
         command,
         cwd=project,
         env={
@@ -113,7 +113,7 @@ def _build(uv: str, env: Path, visible_sites: list[str]) -> None:
     # Private kernel launches ignore Python environment settings at startup.
     # Append project paths after the locked packages without removing
     # PYTHONPATH from the environment that commands inherit.
-    purelib = subprocess.check_output(
+    purelib = subprocess.check_output(  # noqa: S603  # vetted managed python sysconfig query
         [
             str(env / "bin/python"),
             "-I",

@@ -79,8 +79,8 @@ class Direnv:
         self.stack.close()
 
     def direnv(self, *args: str) -> None:
-        subprocess.run(
-            ["direnv", *args],
+        subprocess.run(  # noqa: S603
+            ["direnv", *args],  # noqa: S607
             env={**os.environ, **self.env},
             check=True,
             capture_output=True,

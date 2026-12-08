@@ -65,7 +65,7 @@ def execute(namespace: dict[str, Any], source: str) -> tuple[str, Any]:
     try:
         if isinstance(namespace, state.LazyNamespace):
             namespace.prepare(code)
-        exec(code, namespace)
+        exec(code, namespace)  # noqa: S102
         return "ok", namespace.get("_result")
     except (NameError, KeyError) as error:
         return type(error).__name__, None
@@ -105,7 +105,7 @@ def test_generated_cells_match_eager_restore(
         snap = Snapshot(Path(directory))
         initial = {"__name__": "__main__", "a": 1, "b": [2], "c": 3}
         for source in DEFINITIONS.values():
-            exec(source, initial)
+            exec(source, initial)  # noqa: S102
         snap.save(initial, DEFINITIONS)
         eager, _, _ = snap.load(False)
         lazy, definitions, _ = snap.load()
@@ -136,7 +136,7 @@ def test_untouched_bytes_survive_repeated_replacement_without_decoding(
 ) -> None:
     snap = Snapshot(tmp_path)
     snap.save({"cold": bytes(1024 * 1024), "small": 3})
-    original = pickle.loads(Path(snap.path).read_bytes())["names"]["cold"]
+    original = pickle.loads(Path(snap.path).read_bytes())["names"]["cold"]  # noqa: S301
     namespace, _, report = snap.load()
     assert report["lazy"] == ["cold", "small"]
     assert "cold" not in dict.keys(namespace)
@@ -145,7 +145,8 @@ def test_untouched_bytes_survive_repeated_replacement_without_decoding(
     ):
         for _ in range(3):
             snap.save(namespace)
-    assert pickle.loads(Path(snap.path).read_bytes())["names"]["cold"] == original
+    reloaded = pickle.loads(Path(snap.path).read_bytes())  # noqa: S301
+    assert reloaded["names"]["cold"] == original
     assert len(namespace["cold"]) == 1024 * 1024
 
 
@@ -153,7 +154,7 @@ def test_saving_a_replayed_function_keeps_its_cold_global_lazy(tmp_path: Path) -
     snap = Snapshot(tmp_path)
     definitions = {"read_cold": "def read_cold():\n    return cold"}
     initial = {"__name__": "__main__", "cold": bytes(100000)}
-    exec(definitions["read_cold"], initial)
+    exec(definitions["read_cold"], initial)  # noqa: S102
     snap.save(initial, definitions)
     namespace, definitions, _ = snap.load()
     with patch.object(
@@ -220,7 +221,7 @@ def test_stream_failure_saves_every_name_with_standard_pickle(tmp_path: Path) ->
     assert "changed pickle writer internals" in notices[0]
     assert isinstance(namespace.pending["cold"], state._Slice)
     with Path(snap.path).open("rb") as file:
-        pickle.load(file)
+        pickle.load(file)  # noqa: S301
         assert file.read() == b""
     # The old descriptor still works, and a new kernel reads the replacement.
     for name, value in values.items():
@@ -257,15 +258,15 @@ def test_cpython_private_pickle_contract(tmp_path: Path) -> None:
         assert callable(getattr(writer.framer, attr)), attr
     assert callable(writer.memoize)
     writer.dump(indexed)
-    standard = pickle.loads(output.getvalue())
-    assert standard == pickle.loads(Path(snap.path).read_bytes())
+    standard = pickle.loads(output.getvalue())  # noqa: S301
+    assert standard == pickle.loads(Path(snap.path).read_bytes())  # noqa: S301
 
 
 def test_a_user_reducer_can_read_a_still_pending_global(tmp_path: Path) -> None:
     snap = Snapshot(tmp_path)
     snap.save({"cold": [1, 2, 3]})
     namespace, _, _ = snap.load()
-    exec(
+    exec(  # noqa: S102
         "class Reader:\n"
         "    def __getstate__(self):\n"
         "        return {'size': len(cold)}\n"
@@ -285,7 +286,7 @@ def test_a_failed_value_is_named_once_and_skipped_by_the_next_snapshot(
 ) -> None:
     snap = Snapshot(tmp_path)
     snap.save({"broken": 4})
-    saved = pickle.loads(Path(snap.path).read_bytes())
+    saved = pickle.loads(Path(snap.path).read_bytes())  # noqa: S301
     saved["names"]["broken"] = b"invalid pickle"
     Path(snap.path).write_bytes(pickle.dumps(saved))
     namespace, _, _ = snap.load()
@@ -341,7 +342,7 @@ def test_foreign_restore_is_eager_then_saves_a_current_lazy_snapshot(
 ) -> None:
     snap = Snapshot(tmp_path)
     snap.save({"data": [1, 2], "module": os})
-    saved = pickle.loads(Path(snap.path).read_bytes())
+    saved = pickle.loads(Path(snap.path).read_bytes())  # noqa: S301
     saved["writer_python"] = "cpython-foreign"
     original = pickle.dumps(saved)
     Path(snap.path).write_bytes(original)
@@ -351,7 +352,7 @@ def test_foreign_restore_is_eager_then_saves_a_current_lazy_snapshot(
     assert namespace["module"] is os
     snap.save(namespace)
     assert (
-        pickle.loads(Path(snap.path).read_bytes())["writer_python"]
+        pickle.loads(Path(snap.path).read_bytes())["writer_python"]  # noqa: S301
         == sys.implementation.cache_tag
     )
     _, _, report = snap.load()

@@ -85,7 +85,9 @@ async def _reinstall(host: Host, id: str) -> Callable[[object], object] | None:
     if definition is None:
         return None
     scratch: dict[str, object] = {}
-    exec(compile(saved, f"<mcp filter {id}>", "exec"), namespace, scratch)
+    exec(  # noqa: S102  # compiles user-supplied MCP event filter
+        compile(saved, f"<mcp filter {id}>", "exec"), namespace, scratch
+    )
     fn = scratch.get(definition.name)
     if not callable(fn):
         return None

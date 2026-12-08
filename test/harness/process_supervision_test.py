@@ -367,7 +367,7 @@ def test_helper_watchdog_terminates_native_code_even_if_alarm_was_ignored() -> N
         "sys.argv = ['helper', '{\"targets\": []}']\n"
         f"runpy.run_path({str(helper)!r}, run_name='__main__')\n"
     )
-    with subprocess.Popen(
+    with subprocess.Popen(  # noqa: S603
         [sys.executable, "-c", code],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -416,7 +416,7 @@ def test_a_zombie_only_group_ends_without_the_process_table() -> None:
         "print(pid, flush=True)\n"
         "time.sleep(60)\n"
     )
-    parent = subprocess.Popen(
+    parent = subprocess.Popen(  # noqa: S603
         [sys.executable, "-c", script], stdout=subprocess.PIPE, text=True
     )
     assert parent.stdout is not None

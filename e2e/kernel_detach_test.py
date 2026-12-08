@@ -28,7 +28,10 @@ from harness import Albedo, Provider, Reply, alive, python, text
 def bridges(home: Path) -> list[int]:
     """Pids of the bridges whose kernel lives under this daemon's home."""
     listing = subprocess.run(
-        ["ps", "-axo", "pid=,command="], capture_output=True, text=True, check=True
+        ["ps", "-axo", "pid=,command="],  # noqa: S607
+        capture_output=True,
+        text=True,
+        check=True,
     ).stdout
     return [
         int(line.split(None, 1)[0])

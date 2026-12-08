@@ -80,7 +80,7 @@ def test_an_idle_closed_connection_saves_only_its_target_and_reason() -> None:
                 "connect again with remote.connect()"
             )
             packed = pickle.dumps(connection)
-            restored = pickle.loads(packed)
+            restored = pickle.loads(packed)  # noqa: S301
             assert len(packed) < 512
             assert restored.target == connection.target
             assert restored.lost == connection.lost

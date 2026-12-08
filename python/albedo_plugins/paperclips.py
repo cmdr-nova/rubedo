@@ -1,4 +1,5 @@
 import builtins
+from dataclasses import dataclass
 
 from albedo_api import Host, PythonApi, Record
 
@@ -18,7 +19,18 @@ class Vent(Record):
     resolved_by: str | None
 
 
-host: Host
+@dataclass
+class _State:
+    host: Host | None = None
+
+
+_STATE = _State()
+
+
+def _host() -> Host:
+    if _STATE.host is None:
+        raise RuntimeError("paperclips plugin not initialized")
+    return _STATE.host
 
 
 def _vent(value: object, method: str) -> Vent:
@@ -32,7 +44,7 @@ class Paperclips:
         self, topic: str, message: str, suggestion: str = "", title: str = ""
     ) -> Vent:
         """Record one complaint for the user to review in /paperclips."""
-        value = await host(
+        value = await _host()(
             "paperclips.vent",
             {
                 "topic": topic,
@@ -45,7 +57,7 @@ class Paperclips:
 
     async def list(self, limit: int = 20) -> builtins.list[Vent]:
         """Recent vents from every session, newest first."""
-        value = await host("paperclips.list", {"limit": limit})
+        value = await _host()("paperclips.list", {"limit": limit})
         if not isinstance(value, list):
             raise TypeError(
                 f"expected list from paperclips.list, got {type(value).__name__}"
@@ -54,11 +66,10 @@ class Paperclips:
 
     async def resolve(self, id: int, note: str) -> Vent:
         """Close an open or acknowledged vent your change fixed."""
-        value = await host("paperclips.resolve", {"id": id, "note": note})
+        value = await _host()("paperclips.resolve", {"id": id, "note": note})
         return _vent(value, "paperclips.resolve")
 
 
 def setup(api: PythonApi) -> dict[str, object]:
-    global host
-    host = api.host
+    _STATE.host = api.host
     return {"paperclips": Paperclips()}

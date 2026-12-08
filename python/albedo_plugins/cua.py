@@ -20,6 +20,7 @@ import tempfile
 import uuid
 import warnings
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, override
 
@@ -39,8 +40,20 @@ CALL_TIMEOUT = 60.0
 STDERR_TAIL = 8192
 STREAM_LIMIT = 16 * 1024 * 1024  # 16 MiB per JSON-RPC line
 
-attach_media: Callable[[bytes], str] | None = None
+
+@dataclass
+class _State:
+    attach_media: Callable[[bytes], str] | None = None
+    settings_call: HostNow | None = None
+
+
+_STATE = _State()
 configured: dict[str, str | None] = {}
+
+
+def current_attach_media() -> Callable[[bytes], str] | None:
+    """Active media attachment hook installed by `setup`, if any."""
+    return _STATE.attach_media
 
 
 class CuaError(RuntimeError):
@@ -431,15 +444,12 @@ def _as_observation(raw: Mapping[str, object]) -> Observation:
     return Observation(rec if isinstance(rec, dict) else {})
 
 
-_settings_call: HostNow | None = None
-
-
 def settings_section() -> dict[str, object]:
     """The `cua` settings the host reads from extensions.json (`cua.settings`)."""
-    if _settings_call is None:
+    if _STATE.settings_call is None:
         return {}
     try:
-        raw = _settings_call("cua.settings", {})
+        raw = _STATE.settings_call("cua.settings", {})
     except HostError as error:
         raise CuaError(str(error), code="invalid_settings") from error
     if not isinstance(raw, dict):
@@ -778,9 +788,9 @@ def _attach_from_result(
             if isinstance(b64, str) and b64:
                 with contextlib.suppress(binascii.Error, ValueError):
                     raw = base64.b64decode(b64)
-    if raw and attach_media is not None:
+    if raw and _STATE.attach_media is not None:
         try:
-            attach_media(raw)
+            _STATE.attach_media(raw)
         except Exception as error:  # noqa: BLE001
             warnings.warn(f"screenshot not attached: {error}", stacklevel=2)
     return raw
@@ -2262,10 +2272,8 @@ async def _cleanup() -> None:
 
 
 def setup(api: PythonApi) -> dict[str, object]:
-    global _settings_call
-    _settings_call = api.host_now
-    global attach_media
-    attach_media = api.attach_media
+    _STATE.settings_call = api.host_now
+    _STATE.attach_media = api.attach_media
     api.on_shutdown(_cleanup)
     if api.owns_resources is not None:
         api.owns_resources(_CLIENT.is_running)

@@ -226,7 +226,7 @@ def test_single_zombie_pid_with_whole_false_is_not_alive() -> None:
         "print(pid, flush=True)\n"
         "time.sleep(60)\n"
     )
-    parent = subprocess.Popen(
+    parent = subprocess.Popen(  # noqa: S603
         [sys.executable, "-c", script], stdout=subprocess.PIPE, text=True
     )
     assert parent.stdout is not None
@@ -299,7 +299,7 @@ def test_adopted_keeps_socketpair_proxy_reparented_to_pid_1_and_kills_orphan() -
         "time.sleep(0.05)\n"
         "os._exit(0)\n"
     )
-    proc = subprocess.Popen(
+    proc = subprocess.Popen(  # noqa: S603
         [sys.executable, "-c", script],
         stdout=subprocess.PIPE,
         text=True,
@@ -379,7 +379,7 @@ def test_adopted_keeps_pipe_proxy_reparented_to_pid_1_and_kills_shared_stdout_or
         "time.sleep(0.05)\n"
         "os._exit(0)\n"
     )
-    proc = subprocess.Popen(
+    proc = subprocess.Popen(  # noqa: S603
         [sys.executable, "-c", script],
         stdout=subprocess.PIPE,
         text=True,

@@ -195,7 +195,10 @@ def main(args: list[str]) -> int:
         if not png.exists() or png.stat().st_mtime < source.stat().st_mtime:
             drawn = to_svg(source.read_text(encoding="utf-8"), blockout=blockout)
             svg.write_text(drawn, encoding="utf-8")
-            subprocess.run(["rsvg-convert", str(svg), "-o", str(png)], check=True)
+            subprocess.run(  # noqa: S603
+                ["rsvg-convert", str(svg), "-o", str(png)],  # noqa: S607
+                check=True,
+            )
         screen = re.split("-", source.stem, maxsplit=1)[0] + suffix.replace(".", "-")
         sheets.setdefault((source.parent, screen), []).append(png)
     for (folder, screen), pngs in sheets.items():
@@ -214,7 +217,7 @@ def main(args: list[str]) -> int:
         ]
         for page, start in enumerate(range(0, len(pngs), SHEET_TILES), 1):
             sheet = folder / f"sheet-{screen}-{page}.png"
-            subprocess.run(
+            subprocess.run(  # noqa: S603
                 [*montage, *map(str, pngs[start : start + SHEET_TILES]), str(sheet)],
                 check=True,
             )

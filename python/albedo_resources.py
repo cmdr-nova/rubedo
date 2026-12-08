@@ -39,7 +39,7 @@ class Row:
 
 
 def _ps(*columns: str) -> list[str]:
-    result = subprocess.run(
+    result = subprocess.run(  # noqa: S603  # vetted ps argv list
         [PS, "-A", *(f"-o{column}=" for column in columns)],
         capture_output=True,
         text=True,

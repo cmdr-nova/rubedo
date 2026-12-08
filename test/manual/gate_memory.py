@@ -166,7 +166,7 @@ def main() -> int:
         (out / "output.log").open("w") as log,
         (out / "samples.jsonl").open("w") as samples,
     ):
-        child = subprocess.Popen(
+        child = subprocess.Popen(  # noqa: S603
             command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
         )
 

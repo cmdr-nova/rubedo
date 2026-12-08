@@ -37,13 +37,15 @@ def http(
     headers: Mapping[str, str] | None = None,
     method: str | None = None,
 ) -> bytes:
-    request = urllib.request.Request(
+    if not url.startswith(("https://", "http://")):
+        raise ValueError(f"unsupported URL scheme: {url!r}")
+    request = urllib.request.Request(  # noqa: S310  # scheme validated above
         url,
         data=body,
         method=method,
         headers={"User-Agent": USER_AGENT, **(headers or {})},
     )
-    with urllib.request.urlopen(request, timeout=60) as response:
+    with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310
         return response.read()
 
 

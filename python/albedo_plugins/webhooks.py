@@ -1,4 +1,5 @@
 import builtins
+from dataclasses import dataclass
 
 from albedo_api import Host, HostError, PythonApi, Record, scoped_host
 
@@ -15,11 +16,22 @@ class Hook(Record):
     revision: int
 
 
-host: Host
+@dataclass
+class _State:
+    host: Host | None = None
+
+
+_STATE = _State()
+
+
+def _host() -> Host:
+    if _STATE.host is None:
+        raise RuntimeError("webhooks plugin not initialized")
+    return _STATE.host
 
 
 async def _host_dict(method: str, args: dict[str, object]) -> dict[str, object]:
-    reply = await host(method, args)
+    reply = await _host()(method, args)
     if not isinstance(reply, dict):
         raise TypeError(f"expected dict from {method}, got {type(reply).__name__}")
     return reply
@@ -38,7 +50,7 @@ class Webhooks:
     async def list(self) -> builtins.list[Hook]:
         """Hooks targeting this session; a sender posts to `intake_url`. Agent
         management requires human opt-in."""
-        raw = await host("webhooks.list", {})
+        raw = await _host()("webhooks.list", {})
         if not isinstance(raw, list):
             raise TypeError(
                 f"expected list from webhooks.list, got {type(raw).__name__}"
@@ -102,6 +114,5 @@ class WebhookError(HostError):
 
 
 def setup(api: PythonApi) -> dict[str, object]:
-    global host
-    host = scoped_host(api.host, WebhookError)
+    _STATE.host = scoped_host(api.host, WebhookError)
     return {"webhooks": Webhooks(), "WebhookError": WebhookError}

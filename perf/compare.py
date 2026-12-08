@@ -12,9 +12,10 @@ from safety import SecretScanner
 
 
 def load(source: str | Path) -> Any:
-    if str(source).startswith("https://"):
+    url = str(source)
+    if url.startswith("https://"):
         try:
-            with urlopen(str(source), timeout=30) as response:
+            with urlopen(url, timeout=30) as response:  # noqa: S310  # https only
                 return json.load(response)
         except HTTPError as error:
             if error.code == 404:

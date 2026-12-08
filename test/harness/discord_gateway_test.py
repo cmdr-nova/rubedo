@@ -44,7 +44,7 @@ class BotProcess:
         env["ALBEDO_DISCORD_TOKEN"] = fake.token
         env["ALBEDO_DISCORD_API"] = fake.api_url
         env["ALBEDO_OUTBOUND_PROXY"] = json.dumps({"url": proxy.url} if proxy else None)
-        self.proc = subprocess.Popen(
+        self.proc = subprocess.Popen(  # noqa: S603
             [sys.executable, str(BOT)],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,

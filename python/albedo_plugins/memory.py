@@ -9,6 +9,7 @@ import re
 import time
 from collections.abc import Callable
 from contextlib import closing
+lazy import sqlite3  # only search needs it; not worth every kernel's boot
 
 from albedo_api import PythonApi, Text
 from albedo_file_values import Rows
@@ -92,7 +93,6 @@ class Memory:
         """FTS5 ranks paragraphs, including multiline entries, without a stale index."""
         if not query.strip() or not 1 <= limit <= 100:
             raise ValueError("query must be nonempty and 1 <= limit <= 100")
-        import sqlite3  # only search needs it; not worth every kernel's boot
 
         documents, cut = self._documents()
         with closing(sqlite3.connect(":memory:")) as db, db:

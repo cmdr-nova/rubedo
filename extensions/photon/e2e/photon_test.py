@@ -53,8 +53,8 @@ def respond(request: dict[str, Any]) -> Reply:
 @contextlib.contextmanager
 def provider_fixture(app: Albedo) -> Generator[tuple[str, str]]:
     """The fixture's address and cloud endpoints while it runs."""
-    server = subprocess.Popen(
-        ["node", FIXTURE / "server.cjs", app.root],
+    server = subprocess.Popen(  # noqa: S603
+        ["node", FIXTURE / "server.cjs", app.root],  # noqa: S607
         env={
             **os.environ,
             "NODE_PATH": os.environ.get("ALBEDO_PHOTON_FIXTURE_MODULES", ""),

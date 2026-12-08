@@ -11,15 +11,20 @@ errors load with the kernel; the rest loads on first use, so a kernel that
 never drives a browser does not hold it.
 """
 
-import sys
-from types import ModuleType
-from typing import override
-
-import albedo_trace
-
 # Lazy submodules use these after the kernel replaces its startup sys.path entry.
 from albedo_hook import reported as _reported  # noqa: F401
-from albedo_plugins.browser import hooks
+from albedo_plugins.browser.api import (
+    BrowserApi as BrowserApi,
+)
+from albedo_plugins.browser.api import (
+    browser as browser,
+)
+from albedo_plugins.browser.api import (
+    owns_resources as owns_resources,
+)
+from albedo_plugins.browser.api import (
+    setup as setup,
+)
 from albedo_plugins.browser.errors import (
     ActionOutcomeUnknown,
     BrowserError,
@@ -40,7 +45,6 @@ from albedo_plugins.browser.errors import (
 )
 from albedo_ws import ConnectionClosed as _ConnectionClosed  # noqa: F401
 from albedo_ws import SimpleWebSocketClient as _SimpleWebSocketClient  # noqa: F401
-lazy from albedo_api import PythonApi
 lazy from albedo_plugins.browser.events import EventScope
 lazy from albedo_plugins.browser.launch import cleanup_all as cleanup_all
 lazy from albedo_plugins.browser.launch import spawn
@@ -79,63 +83,3 @@ __all__ = [
     "render",
     "spawn",
 ]
-
-
-class BrowserApi:
-    """Browser CDP control for Chrome and Chromium."""
-
-    _METHODS = ("spawn", "connect", "render", "find", "one")
-
-    def __getattr__(self, name: str) -> object:
-        if name not in self._METHODS:
-            raise AttributeError(name)
-        return getattr(sys.modules[__name__], name)
-
-    @override
-    def __dir__(self) -> list[str]:
-        return [*super().__dir__(), *self._METHODS]
-
-    @override
-    def __repr__(self) -> str:
-        return "<browser api: spawn(), connect(), render(), find(), one()>"
-
-
-browser = BrowserApi()
-
-# Register module alias so `import browser` works alongside the `browser` binding
-sys.modules["browser"] = sys.modules[__name__]
-
-
-def _loaded_launch() -> ModuleType | None:
-    return sys.modules.get(f"{__name__}.launch")
-
-
-async def _cleanup() -> None:
-    """End the browsers this kernel launched, if it ever launched one."""
-    launch = _loaded_launch()
-    try:  # noqa: SIM105
-        await hooks.unregister_all()
-    except Exception:  # noqa: BLE001, S110
-        pass
-    if launch is not None:
-        await launch.cleanup_all()
-
-
-def owns_resources() -> bool:
-    launch = _loaded_launch()
-    return launch is not None and launch.owns_resources()
-
-
-def setup(api: PythonApi) -> dict[str, object]:
-    hooks.host = api.host
-    if api.on_attach is not None:
-        api.on_attach(hooks.register_again)
-    hooks.attach_media = api.attach_media
-    hooks.unobserved = albedo_trace.unobserved
-    api.on_shutdown(_cleanup)
-    if api.owns_resources is not None:
-        api.owns_resources(owns_resources)
-    return {
-        "browser": browser,
-        "BrowserError": BrowserError,
-    }

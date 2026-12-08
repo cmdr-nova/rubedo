@@ -98,13 +98,13 @@ def plugin_state(*, host: bool = False) -> Generator[Stub]:
     binding._INFLIGHT.clear()
     stub = Stub()
     if host:
-        binding._HOST = stub
+        binding._STATE.host = stub
     try:
         yield stub
     finally:
         binding._FILTERS.clear()
         binding._INFLIGHT.clear()
-        binding._HOST = None
+        binding._STATE.host = None
 
 
 def run(call: Any) -> Any:
@@ -366,7 +366,7 @@ def test_the_plugin_loads_no_filter_code_until_a_filter_is_used() -> None:
             "import sys; sys.path.insert(0, sys.argv[1]); import albedo_plugins.mcp; "
             "print('albedo_plugins.mcp_filters' in sys.modules)"
         )
-        result = subprocess.run(
+        result = subprocess.run(  # noqa: S603
             [sys.executable, "-c", probe, str(PYTHON)],
             capture_output=True,
             text=True,

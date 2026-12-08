@@ -51,8 +51,8 @@ def tree(out: Path) -> Path:
 
 def vm(out: Path, expression: str) -> None:
     ebins = sorted(str(path) for path in out.glob("*/ebin"))
-    result = subprocess.run(
-        [
+    result = subprocess.run(  # noqa: S603
+        [  # noqa: S607
             "erl",
             "+S",
             "2:2",

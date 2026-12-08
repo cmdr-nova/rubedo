@@ -22,7 +22,9 @@ def applications() -> Path:
     snapshot = os.environ.get("ALBEDO_TEST_DAEMON")
     if snapshot:
         return Path(snapshot).parent
-    subprocess.run([str(ROOT / "apps/albedo/priv/bin/albedo-build")], check=True)
+    subprocess.run(  # noqa: S603
+        [str(ROOT / "apps/albedo/priv/bin/albedo-build")], check=True
+    )
     return BUILD
 
 

@@ -36,8 +36,8 @@ class Inspection:
         self.app = app
         self.module = source.stem if source is not None else None
         if source is not None:
-            result = subprocess.run(
-                ["erlc", "-Werror", "-o", str(app.root), str(source)],
+            result = subprocess.run(  # noqa: S603
+                ["erlc", "-Werror", "-o", str(app.root), str(source)],  # noqa: S607
                 capture_output=True,
                 text=True,
                 timeout=30,
@@ -71,8 +71,8 @@ class Inspection:
                 f"_ -> ok end, "
             )
         try:
-            result = subprocess.run(
-                [
+            result = subprocess.run(  # noqa: S603
+                [  # noqa: S607
                     "erl",
                     "+S",
                     "2:2",

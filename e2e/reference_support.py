@@ -15,7 +15,7 @@ from harness import ROOT
 @functools.cache
 def reference() -> Path:
     """The reference build's directory, built on first use."""
-    built = subprocess.run(
+    built = subprocess.run(  # noqa: S603
         [str(ROOT / "test/reference-daemon.sh")],
         text=True,
         capture_output=True,

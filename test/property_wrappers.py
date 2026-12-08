@@ -122,8 +122,8 @@ def tracked() -> list[str]:
         "web/*.js",
         "web/*.ts",
     ]
-    git = subprocess.run(
-        ["git", "ls-files", *patterns],
+    git = subprocess.run(  # noqa: S603
+        ["git", "ls-files", *patterns],  # noqa: S607
         cwd=ROOT,
         capture_output=True,
         text=True,
@@ -134,7 +134,11 @@ def tracked() -> list[str]:
     # A jj workspace without .git: the working copy's tracked files, filtered
     # by the same pathspecs.
     out = subprocess.run(
-        ["jj", "file", "list"], cwd=ROOT, check=True, capture_output=True, text=True
+        ["jj", "file", "list"],  # noqa: S607
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
     ).stdout
     return [
         path

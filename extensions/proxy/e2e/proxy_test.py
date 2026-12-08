@@ -84,7 +84,7 @@ def accumulate_calls(deltas: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def post(app: Albedo, body: dict[str, Any]) -> HTTPResponse:
-    request = urllib.request.Request(
+    request = urllib.request.Request(  # noqa: S310
         app.base + "/extensions/proxy/v1/chat/completions",
         json.dumps(body).encode(),
         {
@@ -92,7 +92,7 @@ def post(app: Albedo, body: dict[str, Any]) -> HTTPResponse:
             "Authorization": "Bearer " + app.connection["token"],
         },
     )
-    return urllib.request.urlopen(request, timeout=30)
+    return urllib.request.urlopen(request, timeout=30)  # noqa: S310
 
 
 def last_sent(provider: Provider) -> tuple[str, dict[str, Any]]:

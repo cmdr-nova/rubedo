@@ -24,7 +24,7 @@ with tempfile.TemporaryDirectory(prefix="albedo-nix-smoke-") as directory:
         "TERM": "dumb",
     }
     try:
-        result = subprocess.run(
+        result = subprocess.run(  # noqa: S603
             [binary, "sessions", "--json"],
             cwd=base,
             env=env,
@@ -45,7 +45,7 @@ with tempfile.TemporaryDirectory(prefix="albedo-nix-smoke-") as directory:
             f"http://127.0.0.1:{record['port']}/server",
             headers={"Authorization": "Bearer " + record["token"]},
         )
-        with urllib.request.urlopen(req, timeout=5) as response:
+        with urllib.request.urlopen(req, timeout=5) as response:  # noqa: S310
             identity = json.load(response)
         assert identity["protocol"] == record["version"], identity
         assert identity["instance_id"], identity
@@ -55,7 +55,7 @@ with tempfile.TemporaryDirectory(prefix="albedo-nix-smoke-") as directory:
         assert identity["state"] == "ready", identity
         print(json.dumps({"binary": binary, "sessions": [], "server": identity}))
     finally:
-        stop = subprocess.run(
+        stop = subprocess.run(  # noqa: S603
             [binary, "daemon", "--stop"],
             cwd=base,
             env=env,

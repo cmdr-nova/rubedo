@@ -310,7 +310,7 @@ def main() -> int:
             fcntl.ioctl(0, termios.TIOCSCTTY, 0)
 
     try:
-        proc = subprocess.Popen(
+        proc = subprocess.Popen(  # noqa: S603  # launches user login shell in PTY
             [shell],
             stdin=slave_fd,
             stdout=slave_fd,

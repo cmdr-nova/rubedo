@@ -72,7 +72,7 @@ def test_a_delivery_through_a_walked_up_intake_wakes_its_session_once() -> None:
                     "X-Albedo-Event-Id": "alert-1",
                 },
             )
-            return urllib.request.urlopen(request, timeout=25)
+            return urllib.request.urlopen(request, timeout=25)  # noqa: S310
 
         with app.api(f"/extensions/webhooks/hooks?session_id={session}") as response:
             listed = json.load(response)["items"]

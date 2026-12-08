@@ -67,7 +67,7 @@ def changed() -> list[str]:
         ]
     paths = set()
     for command in commands:
-        result = subprocess.run(
+        result = subprocess.run(  # noqa: S603
             command, cwd=ROOT, text=True, capture_output=True, check=False
         )
         paths.update(line for line in result.stdout.splitlines() if line)

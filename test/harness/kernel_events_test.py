@@ -197,7 +197,7 @@ def test_a_late_deadline_cancel_does_not_cancel_the_next_await() -> None:
     with Events() as events:
         done = events.kernel.execute(
             "import sys, asyncio\n"
-            "B = sys.modules['albedo_plugins.mcp']._BOUNDED\n"
+            "B = sys.modules['albedo_plugins.mcp']._STATE.bounded\n"
             "async def probe():\n"
             "    async def call():\n"
             "        while True:\n"

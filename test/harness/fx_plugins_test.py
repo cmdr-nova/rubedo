@@ -319,18 +319,21 @@ def test_view_diff_in_jj_only_worktree_from_subdir_file_and_nested_cwd() -> None
         wt_repo = root / "wt"
         main_repo.mkdir()
         subprocess.run(
-            ["jj", "git", "init"], cwd=main_repo, check=True, capture_output=True
-        )
-        (main_repo / "sub" / "deep").mkdir(parents=True)
-        (main_repo / "sub" / "deep" / "note.txt").write_text("line1\nline2\n")
-        subprocess.run(
-            ["jj", "commit", "-m", "init"],
+            ["jj", "git", "init"],  # noqa: S607
             cwd=main_repo,
             check=True,
             capture_output=True,
         )
+        (main_repo / "sub" / "deep").mkdir(parents=True)
+        (main_repo / "sub" / "deep" / "note.txt").write_text("line1\nline2\n")
         subprocess.run(
-            ["jj", "workspace", "add", "--no-colocate", str(wt_repo)],
+            ["jj", "commit", "-m", "init"],  # noqa: S607
+            cwd=main_repo,
+            check=True,
+            capture_output=True,
+        )
+        subprocess.run(  # noqa: S603
+            ["jj", "workspace", "add", "--no-colocate", str(wt_repo)],  # noqa: S607
             cwd=main_repo,
             check=True,
             capture_output=True,
@@ -394,9 +397,9 @@ def test_restored_job_preserves_cell_and_resaves_without_attribute_error(
     tmp_path: Path,
 ) -> None:
     with ExitStack() as stack:
-        prev_spill = albedo_capture.SPILL_DIR
-        albedo_capture.SPILL_DIR = str(tmp_path)
-        stack.callback(setattr, albedo_capture, "SPILL_DIR", prev_spill)
+        prev_spill = albedo_capture.STATE.spill_dir
+        albedo_capture.STATE.spill_dir = str(tmp_path)
+        stack.callback(setattr, albedo_capture.STATE, "spill_dir", prev_spill)
         loop = stack.enter_context(closing(asyncio.new_event_loop()))
         prev_loop = getattr(run_plugin, "loop", None)
         prev_jobs = dict(run_plugin.jobs)
@@ -469,8 +472,8 @@ def test_restored_job_preserves_cell_and_resaves_without_attribute_error(
         assert [item["cell"] for item in resaved] == ["cell-abc", None]
 
         # Pickling a restored job resolves back to the live restored handle via _revive.
-        revived = pickle.loads(pickle.dumps(j1))
+        revived = pickle.loads(pickle.dumps(j1))  # noqa: S301
         assert revived is j1
         run_plugin.jobs.clear()
-        ended = pickle.loads(pickle.dumps(j1))
+        ended = pickle.loads(pickle.dumps(j1))  # noqa: S301
         assert isinstance(ended, run_plugin.EndedJob)

@@ -18,8 +18,17 @@ import beams  # noqa: E402
 
 
 def fresh_vm(expression: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["erl", "+S", "2:2", "-noshell", "-pa", *beams.ebins(), "-eval", expression],
+    return subprocess.run(  # noqa: S603
+        [  # noqa: S607
+            "erl",
+            "+S",
+            "2:2",
+            "-noshell",
+            "-pa",
+            *beams.ebins(),
+            "-eval",
+            expression,
+        ],
         capture_output=True,
         text=True,
         timeout=120,

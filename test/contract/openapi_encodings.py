@@ -13,29 +13,44 @@ import os
 import subprocess
 import tempfile
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-_checker: subprocess.Popen[str] | None = None
+
+
+@dataclass
+class _State:
+    checker: subprocess.Popen[str] | None = None
+
+
+_STATE = _State()
 
 
 def _start() -> subprocess.Popen[str]:
-    global _checker
-    if _checker is None:
+    checker = _STATE.checker
+    if checker is None:
         binary = Path(tempfile.mkdtemp(prefix="wirecheck-")) / "wirecheck"
-        subprocess.run(
-            ["go", "build", "-o", str(binary), "./internal/testwire/wirecheck"],
+        subprocess.run(  # noqa: S603
+            [  # noqa: S607
+                "go",
+                "build",
+                "-o",
+                str(binary),
+                "./internal/testwire/wirecheck",
+            ],
             cwd=ROOT / "cli",
             check=True,
             env=dict(os.environ, CGO_ENABLED="0"),
         )
-        _checker = subprocess.Popen(
+        checker = subprocess.Popen(  # noqa: S603
             [str(binary), str(ROOT)],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             text=True,
         )
-    return _checker
+        _STATE.checker = checker
+    return checker
 
 
 def _validate(cases: list[object]) -> list[object]:

@@ -36,7 +36,10 @@ IDLE_SECONDS = 2
 def kernels(home: Path) -> list[int]:
     """Pids of the kernels whose run directory is under this daemon's home."""
     listing = subprocess.run(
-        ["ps", "-axo", "pid=,command="], capture_output=True, text=True, check=True
+        ["ps", "-axo", "pid=,command="],  # noqa: S607
+        capture_output=True,
+        text=True,
+        check=True,
     ).stdout
     return [
         int(line.split(None, 1)[0])

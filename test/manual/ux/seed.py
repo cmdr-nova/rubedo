@@ -202,7 +202,7 @@ def operation_id() -> str:
 
 def sh(*argv: str | Path, **kwargs: Any) -> str:
     try:
-        return subprocess.run(
+        return subprocess.run(  # noqa: S603
             [str(a) for a in argv], check=True, capture_output=True, text=True, **kwargs
         ).stdout
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
@@ -262,7 +262,7 @@ class Daemon:
         body: dict[str, Any] | None = None,
         headers: dict[str, str] | None = None,
     ) -> tuple[Any, Any]:
-        request = urllib.request.Request(
+        request = urllib.request.Request(  # noqa: S310
             self.base + path,
             data=None if body is None else json.dumps(body).encode(),
             method=method,
@@ -274,7 +274,7 @@ class Daemon:
                 **(headers or {}),
             },
         )
-        with urllib.request.urlopen(request, timeout=30) as response:
+        with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310
             return json.load(response), response.headers
 
     def chat(self, workspace: Path) -> str:
@@ -335,7 +335,7 @@ class Daemon:
 def fake_model(env: dict[str, str]) -> tuple[subprocess.Popen[str], str]:
     """Start fake_provider.py on replies.py; returns it and its base URL."""
     argv, extra = fake_model_argv()
-    process = subprocess.Popen(
+    process = subprocess.Popen(  # noqa: S603
         [sys.executable, *argv],
         env={**env, **extra},
         stdout=subprocess.PIPE,

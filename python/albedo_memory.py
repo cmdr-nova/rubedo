@@ -19,9 +19,12 @@ import subprocess
 import sys
 import threading
 from collections.abc import Callable, Collection, Generator, Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from types import FrameType, TracebackType
 from typing import IO, Protocol
+lazy import concurrent.futures.thread as pools
+lazy import resource
 
 from albedo_shell import CELL_PREFIX
 
@@ -148,8 +151,6 @@ def address_space() -> int | None:
 
 
 def limit_resource() -> int | None:
-    import resource
-
     if sys.platform == "linux":
         return resource.RLIMIT_DATA
     if sys.platform == "darwin":
@@ -157,14 +158,17 @@ def limit_resource() -> int | None:
     return None
 
 
-_installed: int | None = None  # the soft limit enforce() set
-_lifts = 0
+@dataclass
+class _State:
+    installed: int | None = None  # the soft limit enforce() set
+    lifts: int = 0
+
+
+_STATE = _State()
 _lock = threading.RLock()
 
 
 def _set_soft(soft: int) -> None:
-    import resource
-
     res = limit_resource()
     if res is None:
         return
@@ -227,8 +231,6 @@ def pool_queue(
 ) -> queue.SimpleQueue[object] | None:
     """The task queue of the ThreadPoolExecutor worker whose stack `frame` is
     on; None for a thread that is no such worker, or whose executor is `spare`."""
-    import concurrent.futures.thread as pools
-
     worker = getattr(pools, "_worker", None)
     worker_code = getattr(worker, "__code__", None)
     if worker_code is None:
@@ -341,12 +343,9 @@ def enforce() -> int | None:
     """Sets the soft limit at the current address space plus the cap and
     MARGIN, so an allocation past it raises MemoryError in the cell. Returns
     the limit, or None where the platform or the environment refuses one."""
-    global _installed
     base = address_space()
     if base is None or LIMIT <= 0:
         return None
-    import resource
-
     res = limit_resource()
     assert res is not None
     _, hard = resource.getrlimit(res)
@@ -358,7 +357,7 @@ def enforce() -> int | None:
     except ValueError, OSError:
         return None
     with _lock:
-        _installed = target
+        _STATE.installed = target
     return target
 
 
@@ -366,45 +365,41 @@ def enforce() -> int | None:
 def lifted() -> Generator[None]:
     """The limit off, for a call that starts a process: children inherit
     the soft limit, and a build or a model they run is not the kernel's."""
-    global _lifts
-    import resource
-
     res = limit_resource()
-    if _installed is None or res is None:
+    if _STATE.installed is None or res is None:
         yield
         return
     with _lock:
-        if _lifts == 0:
+        if _STATE.lifts == 0:
             _set_soft(resource.getrlimit(res)[1])
-        _lifts += 1
+        _STATE.lifts += 1
     try:
         yield
     finally:
         with _lock:
-            _lifts -= 1
-            if _lifts == 0 and _installed is not None:
-                _set_soft(_installed)
+            _STATE.lifts -= 1
+            if _STATE.lifts == 0 and _STATE.installed is not None:
+                _set_soft(_STATE.installed)
 
 
 @contextlib.contextmanager
 def headroom() -> Generator[None]:
     """Room above the limit while a cell that hit it is reported, so the
     kernel can still build its reply."""
-    global _installed
-    if _installed is None:
+    if _STATE.installed is None:
         yield
         return
     with _lock:
-        previous = _installed
-        _installed = previous + HEADROOM
-        if _lifts == 0:
-            _set_soft(_installed)
+        previous = _STATE.installed
+        _STATE.installed = previous + HEADROOM
+        if _STATE.lifts == 0:
+            _set_soft(_STATE.installed)
     try:
         yield
     finally:
         with _lock:
-            _installed = previous
-            if _lifts == 0:
+            _STATE.installed = previous
+            if _STATE.lifts == 0:
                 _set_soft(previous)
 
 

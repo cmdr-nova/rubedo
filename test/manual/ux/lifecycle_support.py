@@ -39,7 +39,7 @@ def processes(home: Path) -> list[str]:
     args = ["ps", "-axeww", "-o", "pid=,command="]
     if sys.platform == "darwin":
         args.insert(2, "-E")
-    listing = subprocess.run(
+    listing = subprocess.run(  # noqa: S603
         args, capture_output=True, text=True, check=True, timeout=30
     )
     return [

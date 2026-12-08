@@ -33,7 +33,7 @@ def stand_in_shell(directory: Path, *, motd: str = "") -> str:
 def run_command(
     shell: str, command: str, **env: str
 ) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
+    return subprocess.run(  # noqa: S603
         ["/bin/sh", "-c", command],
         input="from-stdin\n",
         text=True,

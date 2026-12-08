@@ -448,7 +448,7 @@ def test_a_process_killed_outright_takes_its_browser_with_it() -> None:
             pytest.skip("No Chrome or Chromium installed on this system")
         home = tempfile.TemporaryDirectory()
         cleanup.callback(home.cleanup)
-        child = subprocess.Popen(
+        child = subprocess.Popen(  # noqa: S603
             [sys.executable, "-c", WATCHED_CHILD],
             stdout=subprocess.PIPE,
             env={

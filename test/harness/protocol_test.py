@@ -285,7 +285,7 @@ def test_validation_does_not_import_pydantic() -> None:
         "'protocol validation imported pydantic'\n"
         "assert 'pydantic_core' not in sys.modules\n"
     )
-    result = subprocess.run(
+    result = subprocess.run(  # noqa: S603
         [sys.executable, "-c", code],
         capture_output=True,
         text=True,

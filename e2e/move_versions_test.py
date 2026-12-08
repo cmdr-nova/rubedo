@@ -232,12 +232,12 @@ class Versions:
         signature = (
             "sha256=" + hmac.new(secret.encode(), DELIVERY, hashlib.sha256).hexdigest()
         )
-        request = urllib.request.Request(
+        request = urllib.request.Request(  # noqa: S310
             f"{daemon.base}/extensions/webhooks/hooks/{hook}/deliveries",
             data=DELIVERY,
             headers={"X-Albedo-Signature": signature, "X-Albedo-Event-Id": event},
         )
-        with urllib.request.urlopen(request, timeout=25) as response:
+        with urllib.request.urlopen(request, timeout=25) as response:  # noqa: S310
             assert response.status < 300
 
     def receipts(self, daemon: Daemon, hook: str) -> list[dict[str, Any]]:

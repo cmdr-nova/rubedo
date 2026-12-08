@@ -11,9 +11,11 @@ import shlex
 import sys
 import time
 from collections.abc import Awaitable, Callable, Generator
+from dataclasses import dataclass
 from enum import Enum, auto
 from pathlib import Path
 from typing import Protocol
+lazy import difflib  # 0.2 MB a kernel that edits no file never needs
 
 import albedo_shell
 
@@ -206,8 +208,6 @@ class Trace:
                     continue
                 old_text = before if isinstance(before, str) else None
                 after = after if isinstance(after, str) else ""
-                import difflib  # 0.2 MB a kernel that edits no file never needs
-
                 lines = list(
                     difflib.unified_diff(
                         (old_text or "").splitlines(keepends=True),
@@ -308,7 +308,16 @@ def _no_capture() -> None:
     return None
 
 
-current: Callable[[], TracedCapture | None] = _no_capture
+@dataclass
+class _State:
+    get_capture: Callable[[], TracedCapture | None] = _no_capture
+
+
+_STATE = _State()
+
+
+def current() -> TracedCapture | None:
+    return _STATE.get_capture()
 
 
 def note(kind: str, target: str, detail: str = "") -> Done:
@@ -397,8 +406,7 @@ def _audit_event(capture: TracedCapture, event: str, args: tuple[object, ...]) -
 
 
 def install(get_capture: Callable[[], TracedCapture | None]) -> None:
-    global current
-    current = get_capture
+    _STATE.get_capture = get_capture
 
     def audit(event: str, args: tuple[object, ...]) -> None:
         capture = get_capture()

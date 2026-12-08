@@ -56,7 +56,9 @@ def routes(script: str) -> Any:
     if node is None:
         pytest.skip("node is not on PATH (nix develop provides it)")
     program = f"const PerfRoutes = require({json.dumps(str(ROUTES))}).PerfRoutes;\n"
-    output = subprocess.check_output([node, "-e", program + script], text=True)
+    output = subprocess.check_output(  # noqa: S603  # fixed node route test
+        [node, "-e", program + script], text=True
+    )
     return json.loads(output)
 
 

@@ -54,7 +54,7 @@ print("\\n".join(failures))
 
 def test_lazy_plugin_modules_import_after_the_workspace_enters_sys_path() -> None:
     with tempfile.TemporaryDirectory() as workspace:
-        result = subprocess.run(
+        result = subprocess.run(  # noqa: S603
             [sys.executable, "-c", PROBE, str(PYTHON)],
             cwd=workspace,
             capture_output=True,

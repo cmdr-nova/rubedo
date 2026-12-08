@@ -5,6 +5,9 @@ import re
 import shlex
 import tempfile
 from pathlib import Path, PurePosixPath
+lazy from urllib.request import Request, urlopen
+
+lazy import albedo_ssh
 
 _ASSETS = {
     ("Darwin", "arm64"): "aarch64-apple-darwin",
@@ -15,10 +18,9 @@ _ASSETS = {
 
 
 def latest_release() -> str:
-    from urllib.request import Request, urlopen
-
     releases = "https://github.com/astral-sh/uv/releases"
-    with urlopen(Request(f"{releases}/latest", method="HEAD"), timeout=15) as response:
+    request = Request(f"{releases}/latest", method="HEAD")  # noqa: S310  # fixed GitHub HTTPS URL
+    with urlopen(request, timeout=15) as response:  # noqa: S310  # fixed GitHub HTTPS URL
         tag = response.geturl().removeprefix(f"{releases}/tag/")
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", tag):
         raise ValueError(f"unexpected uv release URL: {tag}")
@@ -26,8 +28,6 @@ def latest_release() -> str:
 
 
 def _archive(version: str, platform: str) -> bytes:
-    from urllib.request import urlopen
-
     name = f"uv-{platform}.tar.gz"
     home = Path(os.environ.get("ALBEDO_HOME") or "~/.albedo").expanduser()
     path = home / "cache" / "uv" / version / name
@@ -53,8 +53,6 @@ def _archive(version: str, platform: str) -> bytes:
 
 def ensure_uv(target: str, system: str, arch: str, home: str) -> str:
     """Return the absolute path of the atomically staged remote uv."""
-    import albedo_ssh
-
     platform = _ASSETS.get((system, arch))
     if platform is None:
         raise ValueError(f"no Albedo uv bootstrap for {system} {arch}")

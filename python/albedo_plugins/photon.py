@@ -1,10 +1,24 @@
+from dataclasses import dataclass
+
 from albedo_api import Host, HostError, PythonApi, scoped_host
 
-host: Host
+
+@dataclass
+class _State:
+    host: Host | None = None
+
+
+_STATE = _State()
+
+
+def _host() -> Host:
+    if _STATE.host is None:
+        raise RuntimeError("photon plugin not initialized")
+    return _STATE.host
 
 
 async def _call_str(method: str, args: dict[str, object]) -> str:
-    reply = await host(method, args)
+    reply = await _host()(method, args)
     if not isinstance(reply, str):
         raise TypeError(f"expected str from {method}, got {type(reply).__name__}")
     return reply
@@ -41,6 +55,5 @@ class PhotonError(HostError):
 
 
 def setup(api: PythonApi) -> dict[str, object]:
-    global host
-    host = scoped_host(api.host, PhotonError)
+    _STATE.host = scoped_host(api.host, PhotonError)
     return {"photon": Photon(), "PhotonError": PhotonError}

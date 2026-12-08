@@ -36,8 +36,8 @@ def compiled() -> str:
         "-module(albedo_code).\n-export([cleanup/0]).\n"
         "cleanup() -> receive stop -> ok end.\n"
     )
-    subprocess.run(
-        [
+    subprocess.run(  # noqa: S603
+        [  # noqa: S607
             "erlc",
             "-Wall",
             "-o",
@@ -53,8 +53,8 @@ def compiled() -> str:
 
 
 def run_vm(expression: str) -> subprocess.CompletedProcess[str]:
-    result = subprocess.run(
-        [
+    result = subprocess.run(  # noqa: S603
+        [  # noqa: S607
             "erl",
             "+S",
             "2:2",

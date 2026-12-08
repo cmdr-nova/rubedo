@@ -26,7 +26,7 @@ class Helper:
     def __enter__(self) -> Self:
         self.stack = contextlib.ExitStack()
         try:
-            self.helper = subprocess.Popen(
+            self.helper = subprocess.Popen(  # noqa: S603
                 [sys.executable, "-u", HELPER, "--serve"],
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
@@ -67,7 +67,9 @@ class Helper:
 def test_concurrent_stops_are_answered_by_the_same_helper() -> None:
     with Helper() as case:
         children = [
-            subprocess.Popen([sys.executable, "-c", SLEEPER], start_new_session=True)
+            subprocess.Popen(  # noqa: S603
+                [sys.executable, "-c", SLEEPER], start_new_session=True
+            )
             for _ in range(8)
         ]
         case.stack.callback(lambda: [c.kill() for c in children])

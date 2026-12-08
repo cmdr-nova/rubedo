@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 from typing import Never, SupportsIndex, Unpack, override
 from urllib.parse import urlsplit, urlunsplit
+lazy import urllib.request  # One GET at connect time; not worth every kernel's boot.
 
 from albedo_plugins.browser import hooks
 from albedo_plugins.browser.errors import (
@@ -24,7 +25,7 @@ from albedo_plugins.browser.transport import (
     Connection,
     positive,
 )
-lazy from albedo_plugins.browser.launch import OwnedChrome
+lazy from albedo_plugins.browser.launch import OwnedChrome, _finish_cleanup
 
 
 class Browser:
@@ -324,8 +325,6 @@ class Browser:
         Attached browsers are never terminated. Idempotent, including concurrent
         close calls. Cancellation propagates after bounded cleanup completes.
         """
-        from albedo_plugins.browser.launch import _finish_cleanup
-
         if self._close_task is None or (
             self._close_task.done()
             and (
@@ -380,10 +379,9 @@ async def connect(
         discovery = urlunsplit((parsed.scheme, parsed.netloc, path, parsed.query, ""))
 
         def _get_discovery() -> str:
-            # One GET at connect time; not worth every kernel's boot.
-            import urllib.request
-
-            req = urllib.request.Request(discovery, headers=headers or {})
+            req = urllib.request.Request(  # noqa: S310  # http(s) CDP discovery URL validated above
+                discovery, headers=headers or {}
+            )
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
             with opener.open(req, timeout=timeout) as resp:
                 data = json.loads(resp.read().decode("utf-8"))

@@ -607,7 +607,10 @@ def _initial_result(mode: str, names: list[str], *, record: bool) -> dict[str, A
     return {
         "schema": 1,
         "commit": os.environ.get("PERF_COMMIT")
-        or subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+        or subprocess.check_output(
+            ["git", "rev-parse", "HEAD"],  # noqa: S607  # git from PATH
+            text=True,
+        ).strip(),
         "base_commit": None,
         "ref": os.environ.get("TANGLED_REF", os.environ.get("GITHUB_REF", "local")),
         "event": os.environ.get(

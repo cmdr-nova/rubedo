@@ -351,7 +351,7 @@ class Oracle:
             "DO_NOT_TRACK": "1",
             "CUA_TELEMETRY": "0",
         }
-        self.worker = subprocess.Popen(
+        self.worker = subprocess.Popen(  # noqa: S603
             [os.environ["CUA_SDK_PYTHON"], "-c", WORKER],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,

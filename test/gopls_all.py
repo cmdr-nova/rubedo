@@ -42,7 +42,7 @@ def changed_files() -> list[str]:
             ["git", "-C", str(ROOT), "ls-files", "--others", "--exclude-standard"],
         ]
     for command in commands:
-        listed = subprocess.run(
+        listed = subprocess.run(  # noqa: S603
             command, capture_output=True, text=True, check=True
         ).stdout
         names.update(listed.split())
@@ -58,7 +58,7 @@ class Server:
         self.settings = settings
         self.diagnostics: dict[str, list[dict[str, Any]]] = {}
         self.process = subprocess.Popen(
-            ["gopls", "serve"],
+            ["gopls", "serve"],  # noqa: S607
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
@@ -105,7 +105,8 @@ def main(argv: list[str]) -> int:
     if not paths:
         print("no changed Go files")
         return 0
-    analyzers = json.loads(subprocess.check_output(["gopls", "api-json"]))["Analyzers"]
+    raw = subprocess.check_output(["gopls", "api-json"])  # noqa: S607
+    analyzers = json.loads(raw)["Analyzers"]
     settings = {
         "staticcheck": True,
         "analyses": {analyzer["Name"]: True for analyzer in analyzers},

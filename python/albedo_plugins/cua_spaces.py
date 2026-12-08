@@ -27,6 +27,7 @@ from typing import Any, Protocol, override
 from albedo_api import Record, check_timeout
 from albedo_api import nested_record as _record
 from albedo_ws import ConnectionClosed, SimpleWebSocketClient
+lazy from albedo_plugins import cua as _cua_module
 lazy from albedo_plugins.cua import CuaError as _CuaError
 
 CALL_TIMEOUT = 60.0
@@ -96,17 +97,14 @@ class _CuaModule(Protocol):
     @property
     def CuaError(self) -> type[_CuaError]: ...  # noqa: N802
 
-    @property
-    def attach_media(self) -> Callable[[bytes], str] | None: ...
+    def current_attach_media(self) -> Callable[[bytes], str] | None: ...
 
     def settings_section(self) -> dict[str, object]: ...
 
 
 def _cua() -> _CuaModule:
     """The cua binding module. It imports this one, so it is looked up at call time."""
-    from albedo_plugins import cua
-
-    return cua
+    return _cua_module
 
 
 def _error(message: str, *, code: str, **details: object) -> Exception:
@@ -1288,7 +1286,7 @@ class Space(Record):
         shot.width, shot.height = size.get("width", 0), size.get("height", 0)
         shot.scale, shot.id = answer.get("scale", 1.0), answer.get("screenshot_id", "")
         self._shot = shot.id or None
-        attach_media = _cua().attach_media
+        attach_media = _cua().current_attach_media()
         if attach and shot and attach_media is not None:
             try:
                 attach_media(bytes(shot))

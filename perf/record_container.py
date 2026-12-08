@@ -20,16 +20,20 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def checked(*command: str, **kwargs: Any) -> str:
-    return subprocess.check_output(command, text=True, **kwargs).strip()
+    return subprocess.check_output(  # noqa: S603  # fixed argv helper
+        command, text=True, **kwargs
+    ).strip()
 
 
 def build(directory: Path) -> None:
     """Build inside nix develop and retain only runtime executables and their
     closures."""
     snapshot = directory / "daemon"
-    subprocess.run([str(ROOT / "test/snapshot-daemon.sh"), str(snapshot)], check=True)
-    subprocess.run(
-        [
+    subprocess.run(  # noqa: S603  # local daemon snapshot script
+        [str(ROOT / "test/snapshot-daemon.sh"), str(snapshot)], check=True
+    )
+    subprocess.run(  # noqa: S603  # fixed CLI build
+        [  # noqa: S607  # Go toolchain from PATH
             "go",
             "-C",
             str(ROOT / "cli"),
@@ -142,8 +146,8 @@ def launch(args: argparse.Namespace) -> None:
         directory.chmod(0o700)
         source = directory / "source"
         source_snapshot(source)
-        subprocess.run(
-            [
+        subprocess.run(  # noqa: S603  # fixed nix develop build
+            [  # noqa: S607  # nix CLI from PATH
                 "nix",
                 "develop",
                 "path:" + str(source),
@@ -163,7 +167,7 @@ def launch(args: argparse.Namespace) -> None:
         bridge_directory = directory / "bridge"
         bridge_directory.mkdir(mode=0o755)
         socket_path = bridge_directory / "bonsai.sock"
-        bridge = subprocess.Popen(
+        bridge = subprocess.Popen(  # noqa: S603  # local record bridge
             [
                 sys.executable,
                 str(source / "perf/record_bridge.py"),
@@ -293,21 +297,29 @@ def launch(args: argparse.Namespace) -> None:
                 str(canary),
                 gateway,
             ]
-            subprocess.run(probe, check=True, timeout=180)
-            subprocess.run(
-                ["docker", "rm", name], check=True, stdout=subprocess.DEVNULL
+            subprocess.run(  # noqa: S603  # fixed isolation probe container
+                probe, check=True, timeout=180
+            )
+            subprocess.run(  # noqa: S603  # remove probe container
+                ["docker", "rm", name],  # noqa: S607  # docker CLI from PATH
+                check=True,
+                stdout=subprocess.DEVNULL,
             )
             # A queued gpu.sh job stops bonsai, so only the run that talks to it
             # holds the lock; the build and the isolation probe do not.
             fcntl.flock(lock, fcntl.LOCK_EX)
-            subprocess.run(command, check=True, timeout=args.timeout)
+            subprocess.run(  # noqa: S603  # fixed recording container
+                command, check=True, timeout=args.timeout
+            )
             fcntl.flock(lock, fcntl.LOCK_UN)
-            subprocess.run(
-                ["docker", "rm", name], check=True, stdout=subprocess.DEVNULL
+            subprocess.run(  # noqa: S603  # remove recording container
+                ["docker", "rm", name],  # noqa: S607  # docker CLI from PATH
+                check=True,
+                stdout=subprocess.DEVNULL,
             )
             # The harness writes 0600 files as the container user. With no agent
             # left running, one fixed command hands them to this user to scan.
-            subprocess.run(
+            subprocess.run(  # noqa: S603  # chmod recordings container
                 [
                     *command[: command.index("--entrypoint")],
                     "--entrypoint",
@@ -325,8 +337,8 @@ def launch(args: argparse.Namespace) -> None:
                 timeout=60,
             )
         finally:
-            subprocess.run(
-                ["docker", "rm", "--force", name],
+            subprocess.run(  # noqa: S603  # force-remove container on teardown
+                ["docker", "rm", "--force", name],  # noqa: S607  # docker CLI
                 check=False,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
@@ -347,7 +359,7 @@ def inside(canary: str, gateway: str) -> None:
     """Require a real agent cell to fail network and host-file access before
     recording."""
     sys.path.insert(0, str(ROOT / "e2e"))
-    import harness
+    import harness  # noqa: PLC0415  # only loaded inside container
 
     code = """# verify this agent cannot leave the recording sandbox
 import socket, pathlib, os

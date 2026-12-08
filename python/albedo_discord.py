@@ -356,6 +356,8 @@ def download_media(url: str, api: str, proxy: albedo_proxy.Route | None) -> byte
 
 class Rest:
     def __init__(self, base: str, token: str, proxy: albedo_proxy.Route | None) -> None:
+        if urllib.parse.urlsplit(base).scheme not in {"http", "https"}:
+            raise ValueError(f"unsupported Discord API scheme: {base!r}")
         self.proxy = proxy
         self.base = base.rstrip("/")
         self.token = token
@@ -374,7 +376,9 @@ class Rest:
         else:
             content_type = "application/json"
             data = None if body is None else json.dumps(body).encode()
-        request = urllib.request.Request(self.base + path, data=data, method=method)
+        request = urllib.request.Request(  # noqa: S310  # http/https scheme validated in Rest.__init__
+            self.base + path, data=data, method=method
+        )
         request.add_unredirected_header("Authorization", f"Bot {self.token}")
         request.add_header("User-Agent", "DiscordBot (albedo, 1)")
         if data is not None:

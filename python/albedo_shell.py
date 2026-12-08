@@ -16,6 +16,7 @@ import shlex
 import sys
 import threading
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from types import FrameType
 
@@ -215,7 +216,12 @@ def refusal(
     )
 
 
-installed = False
+@dataclass
+class _State:
+    installed: bool = False
+
+
+_STATE = _State()
 
 
 def _from_cell(skip: int) -> bool:
@@ -285,10 +291,9 @@ def guard(event: str, args: tuple[object, ...]) -> None:
 
 
 def install() -> None:
-    global installed
-    if not installed:
-        installed = True
-        import time as _time
+    if not _STATE.installed:
+        _STATE.installed = True
+        import time as _time  # noqa: PLC0415  # defer time import until audit hook install
 
         real_sleep = _time.sleep
 

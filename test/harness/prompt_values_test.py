@@ -148,8 +148,8 @@ def test_plugin_exports_and_named_load_produce_the_same_prompt_unit() -> None:
         assert facade.PromptSet is prompt_module.PromptSet
 
     with (
-        patch.object(prompt_module, "host", host, create=True),
-        patch.object(persona_module, "host", host, create=True),
+        patch.object(prompt_module._STATE, "host", host),
+        patch.object(persona_module._STATE, "host", host),
     ):
         asyncio.run(journey())
     assert calls == [("personas.load", {"id": "reviewer"})]
@@ -190,7 +190,7 @@ def test_compose_rejects_oversized_repetition_before_joining() -> None:
             print("returned")
         """
     )
-    result = subprocess.run(
+    result = subprocess.run(  # noqa: S603
         [sys.executable, "-c", worker, str(ROOT)],
         cwd=ROOT,
         capture_output=True,

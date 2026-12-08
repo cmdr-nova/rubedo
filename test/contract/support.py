@@ -86,7 +86,7 @@ class GleamPeer:
             args += ["-pa", directory]
         args += ["-noshell", "-noinput", "-eval", "albedo@contract@runner:serve()"]
         env = dict(os.environ, ALBEDO_CONTRACT_FDS=f"{requests_in},{answers_out}")
-        self._process = subprocess.Popen(
+        self._process = subprocess.Popen(  # noqa: S603
             args, pass_fds=(requests_in, answers_out), env=env
         )
         os.close(requests_in)
@@ -128,7 +128,7 @@ class LinePeer:
 
     def __init__(self, args: list[str], cwd: Path, exit_seconds: float = 30) -> None:
         self._exit_seconds = exit_seconds
-        self._process = subprocess.Popen(
+        self._process = subprocess.Popen(  # noqa: S603
             args, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
         )
 

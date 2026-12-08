@@ -59,7 +59,7 @@ def close_process(process: subprocess.Popen[Any]) -> None:
 @contextmanager
 def started(command: list[str], **options: Any) -> Generator[subprocess.Popen[str]]:
     """A process that is killed and reaped when the block ends."""
-    process = subprocess.Popen(command, text=True, **options)
+    process = subprocess.Popen(command, text=True, **options)  # noqa: S603
     try:
         yield process
     finally:

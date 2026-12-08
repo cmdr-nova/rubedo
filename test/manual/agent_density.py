@@ -19,6 +19,7 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -62,7 +63,8 @@ def processes(app: Albedo, others: bool = False) -> list[dict[str, Any]]:
     rows = [
         line.strip().split(None, 2)
         for line in subprocess.check_output(
-            ["ps", "-axo", "pid=,ppid=,command="], text=True
+            ["ps", "-axo", "pid=,ppid=,command="],  # noqa: S607
+            text=True,
         ).splitlines()
     ]
     rows = [(int(pid), int(ppid), command) for pid, ppid, command in rows]
@@ -136,24 +138,30 @@ def linux_home(pid: int) -> str | None:
     return None
 
 
-_TIMEBASE = None
+@dataclass
+class _State:
+    timebase: float | None = None
+
+
+_STATE = _State()
 
 
 def process_cpu(pid: int) -> float | None:
     """User plus system CPU seconds a live process has used, or None if gone."""
-    global _TIMEBASE
     if sys.platform == "darwin":
         buffer = ctypes.create_string_buffer(96)
         libproc = ctypes.CDLL("/usr/lib/libproc.dylib")
         if libproc.proc_pid_rusage(pid, 0, buffer) != 0:
             return None
         user, system = struct.unpack_from("=QQ", buffer.raw, 16)
-        if _TIMEBASE is None:
+        timebase = _STATE.timebase
+        if timebase is None:
             # rusage times are mach absolute ticks, not nanoseconds on arm64.
             info = (ctypes.c_uint32 * 2)()
             ctypes.CDLL("/usr/lib/libSystem.dylib").mach_timebase_info(info)
-            _TIMEBASE = info[0] / info[1]
-        return (user + system) * _TIMEBASE / 1e9
+            timebase = info[0] / info[1]
+            _STATE.timebase = timebase
+        return (user + system) * timebase / 1e9
     try:
         fields = (
             Path(f"/proc/{pid}/stat")
@@ -331,7 +339,9 @@ def main() -> None:
         # A synced copy without .git (a remote run) names its commit itself.
         "commit": os.environ.get("ALBEDO_DENSITY_COMMIT")
         or subprocess.check_output(
-            ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True
+            ["git", "rev-parse", "HEAD"],  # noqa: S607
+            cwd=ROOT,
+            text=True,
         ).strip(),
         "metric": "phys_footprint" if sys.platform == "darwin" else "pss",
         "options": {**vars(args), "output": str(args.output)},
@@ -491,7 +501,8 @@ def main() -> None:
         deadline = time.monotonic() + 10
         while True:
             leftovers = subprocess.check_output(
-                ["ps", "-axo", "pid=,command="], text=True
+                ["ps", "-axo", "pid=,command="],  # noqa: S607
+                text=True,
             )
             result["cleanup_remaining"] = [
                 line for line in leftovers.splitlines() if str(daemon.home) in line

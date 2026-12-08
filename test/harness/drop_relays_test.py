@@ -23,7 +23,9 @@ def relay(stack: ExitStack, home: Path) -> subprocess.Popen[bytes]:
     script = home / ".albedo-remote" / "albedo_transfer_relay.py"
     script.parent.mkdir(parents=True)
     script.write_text("import sys, time\nprint(flush=True)\ntime.sleep(60)\n")
-    process = subprocess.Popen([sys.executable, str(script)], stdout=subprocess.PIPE)
+    process = subprocess.Popen(  # noqa: S603
+        [sys.executable, str(script)], stdout=subprocess.PIPE
+    )
     stack.callback(process.wait)
     stack.callback(process.kill)
     assert process.stdout is not None

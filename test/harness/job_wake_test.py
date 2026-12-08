@@ -36,7 +36,7 @@ class Owner:
         self.workspace = tempfile.mkdtemp(prefix="albedo-wake-")
         environment = dict(os.environ)
         environment.update(env or {})
-        self.process = subprocess.Popen(
+        self.process = subprocess.Popen(  # noqa: S603
             [sys.executable, "-u", str(KERNEL), json.dumps(modules)],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,

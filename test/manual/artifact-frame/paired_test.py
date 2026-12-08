@@ -126,8 +126,8 @@ def test_a_paired_browser_shows_an_artifact_with_its_files() -> None:
             assert result["status"] == "ok", result
             return json.loads(result["output"])
 
-        browser = subprocess.Popen(
-            ["node", str(ROOT / "test/manual/artifact-frame/paired.mjs")],
+        browser = subprocess.Popen(  # noqa: S603
+            ["node", str(ROOT / "test/manual/artifact-frame/paired.mjs")],  # noqa: S607
             cwd=ROOT,
             env={
                 **app.env,

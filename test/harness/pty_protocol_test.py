@@ -26,7 +26,7 @@ class Helper:
 
     def __init__(self, **spec: Any) -> None:
         self.spec = spec
-        self.process = subprocess.Popen(
+        self.process = subprocess.Popen(  # noqa: S603
             [sys.executable, "-u", str(HELPER)],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,

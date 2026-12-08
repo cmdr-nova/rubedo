@@ -67,8 +67,8 @@ def main() -> None:
         'catch _:_ -> io_lib:format("~p~n", [Value]) end), '
         "halt()."
     )
-    result = subprocess.run(
-        [
+    result = subprocess.run(  # noqa: S603
+        [  # noqa: S607
             "erl",
             "+S",
             "1:1",

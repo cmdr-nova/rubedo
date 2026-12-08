@@ -20,7 +20,10 @@ async def handshake(
         name, _, value = line.decode("latin1").partition(":")
         headers[name.strip().lower()] = value.strip()
     accept = base64.b64encode(
-        hashlib.sha1((headers["sec-websocket-key"] + GUID).encode("ascii")).digest()
+        hashlib.sha1(
+            (headers["sec-websocket-key"] + GUID).encode("ascii"),
+            usedforsecurity=False,
+        ).digest()
     ).decode("ascii")
     writer.write(
         (

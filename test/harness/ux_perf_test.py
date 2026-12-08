@@ -83,7 +83,7 @@ def test_fixture_ignores_an_unavailable_inherited_user_manager() -> None:
         cli = os.environ.get("ALBEDO_TEST_CLI", str(ROOT / "cli/bin/albedo"))
 
         def status() -> dict[str, object]:
-            output = subprocess.check_output(
+            output = subprocess.check_output(  # noqa: S603
                 [cli, "daemon", "status", "--json"],
                 env=environment,
                 text=True,
