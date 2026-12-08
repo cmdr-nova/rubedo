@@ -1,4 +1,4 @@
-// niri's column commands on the tiled strip: widths, consuming and expelling.
+// niri's column commands on the tiled strip: widths, consuming and expelling, centering.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { check, fc } from './property.mjs';
@@ -7,6 +7,8 @@ import { close, columns, leaf, tree, widths } from './tiles-fixture.mjs';
 const {
   PRESETS,
   consume,
+  centerColumn,
+  centerVisible,
   consumeOrExpel,
   cycleWidth,
   expel,
@@ -306,4 +308,62 @@ test('consume-or-expel moves a stacked window out beside it, and a lone one into
       },
     ),
   );
+});
+
+/** Each column's left edge and width in the strip, as the browser lays them out. */
+const edges = (root, viewport) => {
+  let left = 0;
+  return pixelWidths(root, viewport).map((width) => {
+    const column = { left, width };
+    left += width + GUTTER;
+    return column;
+  });
+};
+
+test('centering puts the column in the middle of the view, or a wide one at its left edge, as far as the strip scrolls', () => {
+  check(
+    fc.property(strips, fc.nat(), ({ root, viewport, lengths }, pick) => {
+      const at = pick % lengths.length;
+      const offset = centerColumn(root, first(root.children[at]), viewport);
+      const end = root.span * viewport - viewport;
+      if (end <= 0.5) return assert.equal(offset, null);
+      assert.ok(offset >= -1e-6 && offset <= end + 1e-6);
+      const { left, width } = edges(root, viewport)[at];
+      // Where it would sit with the strip free to scroll anywhere.
+      const ideal = width >= viewport ? left : left + width / 2 - viewport / 2;
+      if (ideal >= 0 && ideal <= end) close(offset, ideal);
+      else close(offset, ideal < 0 ? 0 : end);
+    }),
+  );
+});
+
+test('centering the visible columns centres exactly those wholly in view', () => {
+  check(
+    fc.property(
+      strips,
+      fc.integer({ min: -400, max: 3000 }),
+      ({ root, viewport }, offset) => {
+        const shown = edges(root, viewport).filter(
+          ({ left, width }) =>
+            left >= offset - 0.5 && left + width <= offset + viewport + 0.5,
+        );
+        const next = centerVisible(root, offset, viewport);
+        const end = root.span * viewport - viewport;
+        if (!shown.length || end <= 0.5) return assert.equal(next, null);
+        assert.ok(next >= -1e-6 && next <= end + 1e-6);
+        const left = shown[0].left;
+        const right = shown.at(-1).left + shown.at(-1).width;
+        const ideal = (left + right) / 2 - viewport / 2;
+        if (ideal >= 0 && ideal <= end)
+          close(left - next, viewport - (right - next));
+        else close(next, ideal < 0 ? 0 : end);
+      },
+    ),
+  );
+});
+
+test('a board whose columns fit, without a scrolling strip, has nothing to centre', () => {
+  const root = tree.split('row', [leaf('a'), leaf('b')]);
+  assert.equal(centerColumn(root, 'a', 1000), null);
+  assert.equal(centerVisible(root, 0, 1000), null);
 });

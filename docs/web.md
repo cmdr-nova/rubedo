@@ -539,6 +539,9 @@ board as Alt+Shift+F does, and the other column keys do nothing.
   exactly.
 - **Alt+F** widens the column to fill the view, and pressing it again puts the
   column back to its earlier width.
+- **Alt+C** scrolls the column to the middle of the view, and **Alt+Ctrl+C**
+  centres every column that is wholly in view. The first and last columns stop
+  at the edges of the strip rather than the middle.
 - **Alt+,** (comma) brings the top window of the column to the right into the
   bottom of this one. **Alt+.** (period) moves this column's bottom window out
   into a column of its own on the right.

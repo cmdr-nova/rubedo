@@ -37,6 +37,7 @@
       keys: [
         [[option('R'), '⇧R'], 'next, previous width: ⅓, ½, ⅔ of the view'],
         [[option('F')], 'maximize the column, or put its width back'],
+        [[option('C'), '⌃C'], 'center the column, or every column in view'],
         [
           [option(','), '.'],
           'consume the window to the right, expel the bottom one',

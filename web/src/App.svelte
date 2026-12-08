@@ -461,6 +461,19 @@
       detail: 'into a column of its own to the right',
       run: () => expelWindow(),
     },
+    {
+      category: 'column',
+      label: 'center',
+      hint: option('C'),
+      detail: 'scroll it to the middle of the view',
+      run: () => centerColumnKey(),
+    },
+    {
+      category: 'column',
+      label: 'center the visible columns',
+      hint: option('⌃C'),
+      run: () => centerVisibleKey(),
+    },
     ...(['left', 'right'] as const).map((side) => ({
       category: 'column',
       label: `consume or expel ${side}`,
@@ -943,6 +956,23 @@
     arrange((board) => board.toggleMaximized(id), 'it fills the view already');
   }
 
+  function centerColumnKey() {
+    const board = boards.board;
+    const id = targetPane();
+    if (!board || !id) return say('select a window first');
+    if (paneOnCanvas(board, id)) return;
+    board.select(id);
+    if (!board.center(id)) say('the columns all fit: nothing to scroll');
+  }
+
+  function centerVisibleKey() {
+    const board = boards.board;
+    const id = targetPane();
+    if (!board || (id ? paneOnCanvas(board, id) : board.root.kind === 'canvas'))
+      return;
+    if (!board.center()) say('the columns all fit: nothing to scroll');
+  }
+
   function consumeWindow() {
     onColumn(consume, 'no column to the right');
   }
@@ -963,7 +993,7 @@
     if (problem) say(problem);
   }
 
-  /** The layout keys: ⌥⇧ and ⌥⌃ with an arrow or H J K L, ⌥/ and its letters, ⌥P and its arrow, ⌥G, niri's column keys (⌥F, ⌥R, ⌥, ⌥. ⌥[ ⌥]), ⌥⇧F, Esc. True when the key was theirs. */
+  /** The layout keys: ⌥⇧ and ⌥⌃ with an arrow or H J K L, ⌥/ and its letters, ⌥P and its arrow, ⌥G, niri's column keys (⌥F, ⌥R, ⌥C, ⌥, ⌥. ⌥[ ⌥]), ⌥⇧F, Esc. True when the key was theirs. */
   function layoutKey(event: KeyboardEvent): boolean {
     const toward = towardOf(event);
     if (event.key === 'Escape') {
@@ -1004,6 +1034,8 @@
       event.shiftKey ? toggleExpanded() : maximizeColumn();
     else if (event.code === 'KeyR' && !event.ctrlKey)
       cycleColumn(event.shiftKey ? -1 : 1);
+    else if (event.code === 'KeyC' && !event.shiftKey)
+      event.ctrlKey ? centerVisibleKey() : centerColumnKey();
     else if (event.shiftKey || event.ctrlKey) {
       if (toward && event.shiftKey && !event.ctrlKey) moveSelected(toward);
       else if (toward && event.ctrlKey && !event.shiftKey) swapWindow(toward);

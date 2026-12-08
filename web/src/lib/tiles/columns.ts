@@ -1,4 +1,5 @@
 import {
+  FRAME,
   GUTTER,
   columnRow,
   leastAlong,
@@ -277,4 +278,67 @@ function beside(
   children.splice(index, 0, own);
   kept.splice(index, 0, widths[at]);
   return stripWith(row, children, kept, viewport);
+}
+
+/** Where each column of a scrolling strip starts and how wide it is, in pixels from the strip's left. */
+function extents(root: Tile, viewport: number) {
+  const strip = stripOf(root, viewport);
+  if (!strip || !columnRow(root) || root.span === undefined) return null;
+  let left = root.name ? FRAME.row / 2 : 0;
+  return {
+    row: strip.row,
+    /** The farthest the strip scrolls, as BoardView keeps it. */
+    end: root.span * viewport - viewport,
+    columns: strip.widths.map((width) => {
+      const column = { left, width };
+      left += width + GUTTER;
+      return column;
+    }),
+  };
+}
+
+/**
+ * niri's `center-column`: the strip offset that puts the column holding
+ * `id` in the middle of the view, or at its left edge when it is wider than
+ * the view, as far as the strip scrolls. Null when the board does not scroll.
+ */
+export function centerColumn(
+  root: Tile,
+  id: string,
+  viewport: number,
+): number | null {
+  const strip = extents(root, viewport);
+  const at = strip ? columnAt(strip.row, id) : -1;
+  if (!strip || at < 0) return null;
+  const { left, width } = strip.columns[at];
+  return within(
+    strip.end,
+    width >= viewport ? left : left + width / 2 - viewport / 2,
+  );
+}
+
+/** `offset` kept to the strip, 0 to `end`: the first and last columns stop at its edges. Null when it does not scroll. */
+function within(end: number, offset: number): number | null {
+  return end > 0.5 ? Math.min(Math.max(offset, 0), end) : null;
+}
+
+/**
+ * niri's `center-visible-columns`: the strip offset that centres the columns
+ * wholly in view at `offset` as one block, as far as the strip scrolls. Null
+ * when the board does not scroll or none is wholly in view.
+ */
+export function centerVisible(
+  root: Tile,
+  offset: number,
+  viewport: number,
+): number | null {
+  const strip = extents(root, viewport);
+  const shown = strip?.columns.filter(
+    ({ left, width }) =>
+      left >= offset - 0.5 && left + width <= offset + viewport + 0.5,
+  );
+  if (!shown?.length) return null;
+  const left = shown[0].left;
+  const right = shown.at(-1)!.left + shown.at(-1)!.width;
+  return within(strip!.end, (left + right) / 2 - viewport / 2);
 }

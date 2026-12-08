@@ -57,6 +57,8 @@ import { loaders } from './nodes/loaders';
 import { hosts } from './tiles/hosts';
 import { GLIDE, reflow } from './tiles/reflow';
 import {
+  centerColumn,
+  centerVisible,
   columnTile,
   columnWidth,
   setColumnWidth,
@@ -3131,6 +3133,19 @@ export class Board {
     if (shape(next, false) === shape(this.root, false)) reflow(this.id, GLIDE);
     this.#remember();
     this.root = this.#settle(next);
+  }
+
+  /** niri's `center-column` and `center-visible-columns`: scrolls the strip to centre the column holding `id`, or with no `id` the columns wholly in view. False when the board does not scroll. */
+  center(id?: string): boolean {
+    const viewport = this.viewWidth();
+    if (!viewport) return false;
+    const offset = id
+      ? centerColumn(this.root, id, viewport)
+      : centerVisible(this.root, this.stripOffset, viewport);
+    if (offset === null) return false;
+    this.#slowNext(GLIDE);
+    this.stripOffset = offset;
+    return true;
   }
 
   /** How long the layout's next change slides, in ms, when a column key slows it; 0 is the usual pace. Not saved. */
