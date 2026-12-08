@@ -26,7 +26,7 @@ def cpu_count(*, include_quota: bool = True) -> int:
         cpus = min(cpus, len(os.sched_getaffinity(0)))
     for directory in cgroups() if include_quota else []:
         try:
-            quota, period = (directory / "cpu.max").read_text().split()
+            quota, period = (directory / "cpu.max").read_text(encoding="utf-8").split()
             if quota != "max":
                 cpus = min(cpus, max(1, (int(quota) + int(period) - 1) // int(period)))
         except OSError, ValueError:
@@ -40,7 +40,9 @@ def cgroups() -> list[Path]:
     try:
         entry = next(
             line[3:]
-            for line in Path("/proc/self/cgroup").read_text().splitlines()
+            for line in Path("/proc/self/cgroup")
+            .read_text(encoding="utf-8")
+            .splitlines()
             if line.startswith("0::")
         )
     except OSError, StopIteration:
@@ -59,7 +61,7 @@ def available_memory() -> int:
     """Return reclaimable host memory limited by cgroup headroom."""
     available = None
     try:
-        for line in Path("/proc/meminfo").read_text().splitlines():
+        for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
             if line.startswith("MemAvailable:"):
                 available = int(line.split()[1]) * 1024
                 break
@@ -82,9 +84,9 @@ def available_memory() -> int:
     available = 2048 * MIB if available is None else available
     for directory in cgroups():
         try:
-            limit = (directory / "memory.max").read_text().strip()
+            limit = (directory / "memory.max").read_text(encoding="utf-8").strip()
             if limit != "max":
-                used = int((directory / "memory.current").read_text())
+                used = int((directory / "memory.current").read_text(encoding="utf-8"))
                 available = min(available, max(0, int(limit) - used))
         except OSError, ValueError:
             pass
@@ -119,13 +121,13 @@ def plan(cpus: int, memory: int, quota_cpus: int) -> dict[str, int]:
         raise ValueError(f"test gate needs at least {needed} MiB of available memory")
     unit_budget = (budget - e2e_budget) // 3
     lanes = max(1, min(4, cpus // 4, e2e_budget // E2E_LANE_MEMORY))
-    return dict(
-        e2e=2 * lanes,
-        go=lanes,
-        gleam=max(1, min(128, quota_cpus * 4, unit_budget // (4 * MIB))),
-        harness=max(1, min(32, cpus * 2, unit_budget // (32 * MIB))),
-        build=max(1, min(8, quota_cpus, unit_budget // (128 * MIB))),
-    )
+    return {
+        "e2e": 2 * lanes,
+        "go": lanes,
+        "gleam": max(1, min(128, quota_cpus * 4, unit_budget // (4 * MIB))),
+        "harness": max(1, min(32, cpus * 2, unit_budget // (32 * MIB))),
+        "build": max(1, min(8, quota_cpus, unit_budget // (128 * MIB))),
+    }
 
 
 def limits() -> dict[str, int]:

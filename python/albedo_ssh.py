@@ -22,7 +22,6 @@ including bundles staged before managed environments. `hosts` lists the `Host`
 names of ~/.ssh/config and its includes, patterns left out.
 """
 
-import glob
 import hashlib
 import io
 import json
@@ -58,9 +57,9 @@ def control_dir() -> str:
     """Control sockets live under /tmp when it fits, else the temp dir: unix
     socket paths are capped (~104 bytes on macOS) and %C hashes to 40 more,
     so neither ALBEDO_HOME nor macOS's deep $TMPDIR may be on the path."""
-    control = os.path.join("/tmp", "albedo-ssh-cm")
+    control = str(Path("/tmp") / "albedo-ssh-cm")
     if len(control) + 42 > 104:
-        control = os.path.join(tempfile.gettempdir(), "albedo-ssh-cm")
+        control = str(Path(tempfile.gettempdir()) / "albedo-ssh-cm")
     return control
 
 
@@ -76,6 +75,7 @@ def multiplexing(target: str) -> tuple[str, str]:
             capture_output=True,
             text=True,
             timeout=5,
+            check=False,
         )
         lines = done.stdout.splitlines() if done.returncode == 0 else []
     except OSError, subprocess.SubprocessError:
@@ -129,7 +129,7 @@ def sign_in(target: str) -> list[str]:
 
 def options(control: str, persist: str) -> list[str]:
     """The ssh argv prefix riding the master at `control`."""
-    os.makedirs(control_dir(), exist_ok=True)
+    Path(control_dir()).mkdir(exist_ok=True, parents=True)
     return [
         "ssh",
         "-o",
@@ -153,13 +153,13 @@ def agent_socket() -> str | None:
     if "SSH_AUTH_SOCK" in os.environ:
         return os.environ["SSH_AUTH_SOCK"]
     for candidate in (
-        os.path.expanduser("~/.ssh/agent.sock"),
-        os.path.expanduser(
+        Path("~/.ssh/agent.sock").expanduser(),
+        Path(
             "~/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock"
-        ),
+        ).expanduser(),
     ):
-        if os.path.exists(candidate):
-            return candidate
+        if candidate.exists():
+            return str(candidate)
     return None
 
 
@@ -336,7 +336,7 @@ def _shipped(info: tarfile.TarInfo) -> tarfile.TarInfo | None:
     if info.name == "./package.nix":
         return None
     parts = info.name.split("/")
-    skipped = any(p == "__pycache__" or p.startswith(".") and p != "." for p in parts)
+    skipped = any(p == "__pycache__" or (p.startswith(".") and p != ".") for p in parts)
     if skipped:
         return None
     if info.isdir():
@@ -376,6 +376,7 @@ def run(
         capture_output=True,
         timeout=timeout,
         env=env(target),
+        check=False,
     )
 
 
@@ -744,10 +745,10 @@ def _read_lines(path: str) -> list[str]:
 def known_hosts(ssh_dir: str | None = None) -> list[str]:
     """Plain hostnames in ~/.ssh/known_hosts(2), skipping hashed entries,
     markers, wildcards and raw IP addresses."""
-    base_dir = ssh_dir or os.path.expanduser("~/.ssh")
+    base_dir = Path(ssh_dir) if ssh_dir else Path("~/.ssh").expanduser()
     names: list[str] = []
     for filename in ("known_hosts", "known_hosts2"):
-        for line in _read_lines(os.path.join(base_dir, filename)):
+        for line in _read_lines(str(base_dir / filename)):
             stripped = line.strip()
             if not stripped or stripped.startswith(("#", "@")):
                 continue
@@ -767,7 +768,7 @@ def config_hosts(path: str | None = None, seen: set[str] | None = None) -> list[
     """`Host` names in ~/.ssh/config (and its includes) followed by plain
     hostnames from ~/.ssh/known_hosts, in order, without patterns."""
     top = seen is None and path is None
-    path = path or os.path.expanduser("~/.ssh/config")
+    path = path or str(Path("~/.ssh/config").expanduser())
     seen = set() if seen is None else seen
     if path in seen:
         return []
@@ -783,13 +784,17 @@ def config_hosts(path: str | None = None, seen: set[str] | None = None) -> list[
             names += [w for w in words[1:] if not any(c in w for c in "*?!")]
         elif keyword == "include":
             for pattern in words[1:]:
-                expanded = os.path.expanduser(pattern)
-                if not os.path.isabs(expanded):
-                    expanded = os.path.join(os.path.expanduser("~/.ssh"), expanded)
-                for included in sorted(glob.glob(expanded)):
+                expanded = Path(pattern).expanduser()
+                if not expanded.is_absolute():
+                    expanded = Path("~/.ssh").expanduser() / expanded
+                expanded = Path(os.path.normpath(expanded))
+                anchor = expanded.anchor
+                rel = str(expanded)[len(anchor) :]
+                matches = Path(anchor).glob(rel) if rel else [expanded]
+                for included in sorted(str(p) for p in matches):
                     names += config_hosts(included, seen)
     if top:
-        names += known_hosts(os.path.dirname(path))
+        names += known_hosts(str(Path(path).parent))
     return list(dict.fromkeys(names))
 
 
@@ -801,8 +806,8 @@ def fetch_snapshot(target: str, source: str, archive: str, digest: str) -> None:
     """Copy the original from an SSH kernel before retiring its run directory."""
     if re.fullmatch("[0-9a-f]{64}", digest) is None:
         raise ValueError("invalid snapshot digest")
-    original = os.path.join(source + ".originals", digest + ".state")
-    os.makedirs(archive, mode=0o700, exist_ok=True)
+    original = str(Path(source + ".originals") / (digest + ".state"))
+    Path(archive).mkdir(mode=0o700, exist_ok=True, parents=True)
     fd, temporary = tempfile.mkstemp(dir=archive, prefix=".copy-")
     try:
         with os.fdopen(fd, "w+b") as out:
@@ -817,10 +822,10 @@ def fetch_snapshot(target: str, source: str, archive: str, digest: str) -> None:
             out.seek(0)
             if hashlib.file_digest(out, "sha256").hexdigest() != digest:
                 raise ValueError("incomplete or changed remote snapshot")
-        os.replace(temporary, os.path.join(archive, digest + ".state"))
+        Path(temporary).replace(Path(archive) / (digest + ".state"))
     finally:
-        if os.path.exists(temporary):
-            os.unlink(temporary)
+        if Path(temporary).exists():
+            Path(temporary).unlink()
 
 
 def main(argv: list[str]) -> int:

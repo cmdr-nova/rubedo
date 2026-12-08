@@ -20,6 +20,7 @@ import time
 from collections.abc import Iterable
 from contextlib import ExitStack, closing
 from pathlib import Path
+from types import TracebackType
 from typing import Any, Self
 
 import pytest
@@ -35,8 +36,13 @@ class Storage:
         self.stack = ExitStack()
         return self
 
-    def __exit__(self, *failure: Any) -> None:
-        self.stack.__exit__(*failure)
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        self.stack.__exit__(exc_type, exc, tb)
 
     def helper(
         self, app: Albedo, paths: Iterable[Path | str] = ()
@@ -88,6 +94,7 @@ class Storage:
             cwd=ROOT,
             capture_output=True,
             timeout=20,
+            check=False,
         )
         assert refused.returncode != 0
         assert b"storage is in use" in refused.stdout + refused.stderr
@@ -104,6 +111,7 @@ class Storage:
             cwd=ROOT,
             capture_output=True,
             timeout=20,
+            check=False,
         )
         assert cleanup.returncode != 0
         assert b"storage is in use" in cleanup.stderr
@@ -171,7 +179,7 @@ class Storage:
         try:
             deadline = time.monotonic() + 10
             while True:
-                with Path(f"/proc/{pid}/status").open() as status:
+                with Path(f"/proc/{pid}/status").open(encoding="utf-8") as status:
                     if "State:\tT" in status.read():
                         break
                 assert time.monotonic() < deadline, "daemon did not suspend"
@@ -190,6 +198,7 @@ class Storage:
                 cwd=ROOT,
                 capture_output=True,
                 timeout=30,
+                check=False,
             )
             assert unavailable.returncode != 0
             assert unavailable.stdout == b""
@@ -205,6 +214,7 @@ class Storage:
                 cwd=ROOT,
                 capture_output=True,
                 timeout=20,
+                check=False,
             )
             assert cleanup.returncode != 0
             assert backup.read_bytes() == b"approved backup"
@@ -220,7 +230,7 @@ class Storage:
 
 # startup against cleanup, and suspends it
 @pytest.mark.skipif(
-    not os.path.isdir("/proc/self"), reason="requires Linux process status"
+    not Path("/proc/self").is_dir(), reason="requires Linux process status"
 )
 def test_offline_maintenance_and_the_daemon_exclude_each_other() -> None:
     """The home lock, shared by the daemon's startup, the maintenance

@@ -5,9 +5,9 @@ import io
 import json
 import os
 import sys
+from collections.abc import Mapping
 from contextlib import aclosing
 from pathlib import Path
-from typing import Any
 
 from photon.content import Incoming, dump, event_frame, format_message, incoming
 from photon.spectrum import connect
@@ -21,28 +21,32 @@ def sequence(value: object) -> bool:
     return type(value) is int and 0 <= value < 2**53
 
 
-async def send(client: Client, chat: str, c: dict[str, Any]) -> dict[str, object]:
+async def send(client: Client, chat: str, c: Mapping[str, object]) -> dict[str, object]:
     op = c["op"]
     if op == "react":
         emoji = c["emoji"]
-        if emoji not in TAPBACKS and emoji not in EMOJI:
+        if not isinstance(emoji, str) or (emoji not in TAPBACKS and emoji not in EMOJI):
             return {"ok": False, "error": "Tapback needs a single emoji"}
+        guid = str(c["guid"])
         kind = TAPBACKS.get(emoji, 6)
         reaction = field(1, kind) + (field(2, emoji) if kind == 6 else b"")
         payload = (
-            field(1, field(1, chat) + field(2, c["guid"]))
+            field(1, field(1, chat) + field(2, guid))
             + field(2, reaction)
             + field(3, 1)
-            + field(100, "albedo-photon-tapback-" + c["guid"])
+            + field(100, "albedo-photon-tapback-" + guid)
         )
         method = "SetReaction"
     else:
-        text, spans = format_message(c["text"])
+        text, spans = format_message(str(c["text"]))
         payload = (
-            field(1, chat) + field(2, text) + spans + field(100, c["idempotencyKey"])
+            field(1, chat)
+            + field(2, text)
+            + spans
+            + field(100, str(c["idempotencyKey"]))
         )
         if op == "reply" and c.get("thread") is True:
-            payload += field(3, field(1, c["guid"]))
+            payload += field(3, field(1, str(c["guid"])))
         method = "SendTextMessage"
     try:
         result = await client.unary("MessageService/" + method, payload)
@@ -65,7 +69,7 @@ class Session:
         self.limits = limits
         self.waiting: int | None = None
         self.ack = asyncio.Event()
-        self.actions: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+        self.actions: asyncio.Queue[dict[str, object] | None] = asyncio.Queue()
 
     async def publish(self, cursor: int, msg: Incoming | None) -> None:
         self.waiting = cursor

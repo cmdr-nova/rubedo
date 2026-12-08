@@ -541,6 +541,7 @@ class Daemon:
             text=True,
             capture_output=True,
             timeout=45,
+            check=False,
         )
         if result.returncode:
             self._fail(result.stdout + result.stderr)
@@ -873,7 +874,10 @@ def _build(directory: Path) -> str:
     # one it built; a direct run builds it the same way.
     if not os.environ.get("ALBEDO_IROH_BIN"):
         helper = subprocess.run(
-            [str(ROOT / "test/iroh-helper.sh")], text=True, capture_output=True
+            [str(ROOT / "test/iroh-helper.sh")],
+            text=True,
+            capture_output=True,
+            check=False,
         )
         if helper.returncode:
             raise RuntimeError("building the pairing helper failed:\n" + helper.stderr)
@@ -883,6 +887,7 @@ def _build(directory: Path) -> str:
         [str(ROOT / "test/snapshot-daemon.sh"), str(directory)],
         text=True,
         capture_output=True,
+        check=False,
     )
     if result.returncode:
         raise RuntimeError("building the daemon failed:\n" + result.stderr)
@@ -909,7 +914,10 @@ def stop_standbys() -> None:
         try:
             pid = json.loads(record.read_text())["pid"]
             command = subprocess.run(
-                ["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True
+                ["ps", "-o", "command=", "-p", str(pid)],
+                capture_output=True,
+                text=True,
+                check=False,
             ).stdout
             # A record of a standby that died unannounced may name a reused pid.
             if "albedo@@main" in command:
@@ -923,10 +931,12 @@ atexit.register(shutdown)
 
 
 def _write_config(path: Path, value: Any) -> None:
-    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as output:
+    with tempfile.NamedTemporaryFile(
+        mode="w", encoding="utf-8", dir=path.parent, delete=False
+    ) as output:
         json.dump(value, output)
         temporary = output.name
-    os.replace(temporary, path)
+    Path(temporary).replace(path)
 
 
 class Albedo:
@@ -1136,7 +1146,7 @@ class Albedo:
                 ):
                     return snapshot
             time.sleep(0.05)
-        self._fail(f"session did not settle: {snapshot}")
+        return self._fail(f"session did not settle: {snapshot}")
 
     def stream_page(
         self,
@@ -1161,7 +1171,7 @@ class Albedo:
             for line in response:
                 if line.startswith(b"data: "):
                     return json.loads(line[6:])
-        self._fail("stream closed before its first batch")
+        return self._fail("stream closed before its first batch")
 
     def history(self, session_id: str) -> dict[str, Any]:
         with self.api(f"/sessions/{session_id}/history") as response:
@@ -1173,7 +1183,9 @@ class Albedo:
     def delete_tree(self, session: str) -> dict[str, Any] | None:
         return self.daemon.delete_tree(session)
 
-    def __exit__(self, _type: Any, failure: BaseException | None, _tb: Any) -> None:
+    def __exit__(
+        self, _type: object, failure: BaseException | None, _tb: object
+    ) -> None:
         if failure is not None:
             # Read before the homes go.
             for daemon in [self.daemon, *self.peers]:

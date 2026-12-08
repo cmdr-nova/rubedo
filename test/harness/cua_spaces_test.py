@@ -300,7 +300,7 @@ def test_responses_on_one_connection_come_back_whole(
     for body, chunked, cuts in responses:
         if chunked:
             pieces, pos = [], 0
-            for size in cuts + [len(body)]:
+            for size in [*cuts, len(body)]:
                 if pos < len(body):
                     pieces.append(body[pos : pos + size])
                     pos += size

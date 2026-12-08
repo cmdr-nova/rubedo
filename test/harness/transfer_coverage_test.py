@@ -57,13 +57,16 @@ def _imported(tokens: list[str]) -> set[str]:
     """Constructors `import albedo_sdk/transfer.{...}` brings in unqualified."""
     names: set[str] = set()
     for index, token in enumerate(tokens):
-        if token == "albedo_sdk/transfer" and tokens[index - 1] == "import":
-            if tokens[index + 1 : index + 3] == [".", "{"]:
-                at = index + 3
-                while tokens[at] != "}":
-                    if tokens[at] in ("Table", "Excluded") and tokens[at - 1] != "type":
-                        names.add(tokens[at])
-                    at += 1
+        if (
+            token == "albedo_sdk/transfer"
+            and tokens[index - 1] == "import"
+            and tokens[index + 1 : index + 3] == [".", "{"]
+        ):
+            at = index + 3
+            while tokens[at] != "}":
+                if tokens[at] in ("Table", "Excluded") and tokens[at - 1] != "type":
+                    names.add(tokens[at])
+                at += 1
     return names
 
 
@@ -85,7 +88,7 @@ class _Declarations:
 
     def __init__(self, path: Path) -> None:
         self.path = str(path.relative_to(ROOT))
-        self.tokens = _tokens(path.read_text())
+        self.tokens = _tokens(path.read_text(encoding="utf-8"))
         self.consts: dict[str, str] = {}
         self.at = 0
         self.modules = {
@@ -198,7 +201,7 @@ def declarations() -> tuple[
         if path.name != "transfer.gleam":
             tokens = _tokens(path.read_text())
             built = any(
-                tokens[index : index + 3] == ["transfer", "."] + [name]
+                tokens[index : index + 3] == ["transfer", ".", name]
                 and tokens[index + 3 : index + 4] == ["("]
                 for index in range(len(tokens))
                 for name in ("Table", "Excluded")

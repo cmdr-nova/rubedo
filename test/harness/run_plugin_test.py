@@ -35,10 +35,9 @@ class RunKernel:
         self.cells += 1
         id = f"c{self.cells}"
         self.owner.send({"type": "execute", "id": id, "code": code})
-        done = self.owner.wait_for(
+        return self.owner.wait_for(
             lambda f: f.get("type") == "done" and f.get("id") == id
         )
-        return done
 
 
 def test_a_pipe_carries_bytes_exactly_and_past_the_retention_cap() -> None:

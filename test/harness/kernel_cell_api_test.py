@@ -309,7 +309,7 @@ def test_a_result_the_journal_refuses_is_announced_as_not_journaled() -> None:
         calls.append((method, args))
         if method == "cells.finish":
             raise HostError("failed", "journal write refused")
-        return None
+        return
 
     with closing(
         Kernel(env={"ALBEDO_CELL_BACKGROUND_SECONDS": "0.5"}, host=host)

@@ -270,7 +270,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.refused():
             return
         if self.mcp_server.modern:
-            return self.empty(405)
+            self.empty(405)
+            return
         self.empty(200 if self.headers.get("mcp-session-id") else 400)
 
     def do_GET(self) -> None:
@@ -293,19 +294,23 @@ class Handler(BaseHTTPRequestHandler):
         if self.refused():
             return
         if self.mcp_server.modern or not self.mcp_server.get:
-            return self.empty(405)
+            self.empty(405)
+            return
         if self.headers.get("mcp-session-id") != SESSION:
-            return self.empty(400)
+            self.empty(400)
+            return
         last = self.headers.get("last-event-id") or ""
         if last.startswith("call-"):
-            return self.resume(last)
+            self.resume(last)
+            return
         self.start_events()
         self.stream(prefix="listen")
 
     def resume(self, last: str) -> None:
         events = self.mcp_server.replay.pop(last.rsplit("-", 1)[0], None)
         if events is None:
-            return self.empty(404)
+            self.empty(404)
+            return
         self.start_events()
         for event_id, message in events:
             self.event(message, event_id)
@@ -347,18 +352,21 @@ class Handler(BaseHTTPRequestHandler):
             with self.mcp_server.answered:
                 self.mcp_server.answers[id] = message
                 self.mcp_server.answered.notify_all()
-            return self.accepted()
+            self.accepted()
+            return
         if self.mcp_server.modern:
-            return self.modern(message)
+            self.modern(message)
+            return
         if id is None:
             if method == "notifications/cancelled":
                 key = ("cancelled", message["params"]["requestId"])
                 with self.mcp_server.answered:
                     self.mcp_server.answers[key] = message
                     self.mcp_server.answered.notify_all()
-            return self.accepted()
+            self.accepted()
+            return
         if method == "initialize":
-            return self.json(
+            self.json(
                 id,
                 {
                     "protocolVersion": "2025-06-18",
@@ -367,21 +375,26 @@ class Handler(BaseHTTPRequestHandler):
                 },
                 session=SESSION,
             )
+            return
         if method == "tools/call" and self.mcp_server.expire_next_call.is_set():
             self.mcp_server.expire_next_call.clear()
-            return self.empty(404)
+            self.empty(404)
+            return
         if self.headers.get("mcp-session-id") != SESSION:
             # What session-based SDK servers answer before initialize.
-            return self.json(
+            self.json(
                 None,
                 error={"code": -32000, "message": "Bad Request: No valid session"},
                 status=400,
             )
+            return
         if method == "tools/list":
-            return self.events([reply(id, self.page(message))])
+            self.events([reply(id, self.page(message))])
+            return
         if method == "tools/call":
-            return self.call(id, message["params"])
-        return self.events([reply(id, error={"code": -32601, "message": "no"})])
+            self.call(id, message["params"])
+            return
+        self.events([reply(id, error={"code": -32601, "message": "no"})])
 
     def page(self, message: dict[str, Any]) -> dict[str, Any]:
         cursor = (message.get("params") or {}).get("cursor")
@@ -398,7 +411,8 @@ class Handler(BaseHTTPRequestHandler):
             self.mcp_server.answer(("cancelled", id), timeout=20)
             return
         if message == "drop":
-            return self.drop(id, params)
+            self.drop(id, params)
+            return
         asked = f"roots-{id}"
         self.event(
             {
@@ -500,9 +514,12 @@ class Handler(BaseHTTPRequestHandler):
             asked = params.get("notifications") or {}
             acknowledged = {"toolsListChanged": True}
             # Only a server that declared events listChanged may echo it.
-            if self.mcp_server.events and asked.get("eventsListChanged"):
-                if self.mcp_server.event_list_changed:
-                    acknowledged["eventsListChanged"] = True
+            if (
+                self.mcp_server.events
+                and asked.get("eventsListChanged")
+                and self.mcp_server.event_list_changed
+            ):
+                acknowledged["eventsListChanged"] = True
             self.event(
                 {
                     "jsonrpc": "2.0",

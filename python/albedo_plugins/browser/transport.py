@@ -302,7 +302,7 @@ class Connection:
                 raw = await self.socket.recv_bytes()
                 message = json.loads(raw.decode("utf-8", errors="replace"))
                 if not isinstance(message, dict):
-                    raise ValueError("CDP message is not an object")
+                    raise TypeError("CDP message is not an object")
                 if "id" in message:
                     command = self._pending.get(message["id"])
                     if command is not None and not command.reply.done():

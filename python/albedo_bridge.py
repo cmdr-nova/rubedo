@@ -62,26 +62,27 @@ def connect(run_dir: str) -> socket.socket | None:
         raise
 
 
-KERNEL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "albedo_kernel.py")
+KERNEL = str(Path(__file__).resolve().parent / "albedo_kernel.py")
 
 
 def start(
     run_dir: str, modules: str, token: str, *, remote: bool = False
 ) -> socket.socket:
-    os.makedirs(run_dir, mode=0o700, exist_ok=True)
+    run_path = Path(run_dir)
+    run_path.mkdir(mode=0o700, exist_ok=True, parents=True)
     if remote:
         # Recovery starts this same interpreter and bridge after daemon
         # upgrades. Record both before the kernel can start owning jobs.
-        path = os.path.join(run_dir, "bridge-launch")
+        path = run_path / "bridge-launch"
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w") as launch:
-            launch.write(f"{sys.executable}\n{os.path.dirname(KERNEL)}\n")
-    log_path = Path(run_dir) / "kernel.log"
+            launch.write(f"{sys.executable}\n{Path(KERNEL).parent}\n")
+    log_path = run_path / "kernel.log"
     with log_path.open("ab") as log:
         kernel = subprocess.Popen(
             [
                 albedo_proc.named_python(
-                    "kernel", os.path.dirname(os.path.dirname(os.path.abspath(run_dir)))
+                    "kernel", str(run_path.resolve().parent.parent)
                 ),
                 *(["-E"] if remote else []),
                 "-u",

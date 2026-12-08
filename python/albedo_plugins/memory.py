@@ -9,7 +9,6 @@ import re
 import time
 from collections.abc import Callable
 from contextlib import closing
-from typing import Any, cast
 
 from albedo_api import PythonApi, Text
 from albedo_file_values import Rows
@@ -19,10 +18,16 @@ class Memory:
     def __init__(self, host: Callable[[str, dict[str, object]], object]) -> None:
         self._host = host
 
+    def _host_str(self, method: str, args: dict[str, object]) -> str:
+        reply = self._host(method, args)
+        if not isinstance(reply, str):
+            raise TypeError(f"expected str from {method}, got {type(reply).__name__}")
+        return reply
+
     def read(self, max_chars: int = 16000) -> Text:
         if not 0 < max_chars <= 200_000:
             raise ValueError("0 < max_chars <= 200000")
-        content = cast("str", self._host("memory.read", {}))
+        content = self._host_str("memory.read", {})
         suffix = (
             "\n[truncated; raise max_chars to read more]"
             if len(content) > max_chars
@@ -32,30 +37,41 @@ class Memory:
 
     def save(self, text: str) -> Text:
         """Atomically replace curated memory."""
-        return Text(cast("str", self._host("memory.save", {"text": text})))
+        return Text(self._host_str("memory.save", {"text": text}))
 
     def append(self, text: str) -> Text:
-        return Text(cast("str", self._host("memory.append", {"text": text})))
+        return Text(self._host_str("memory.append", {"text": text}))
 
     def journal(self, text: str) -> Text:
         day = time.strftime("%Y-%m-%d")
-        return Text(
-            cast("str", self._host("memory.journal", {"date": day, "text": text}))
-        )
+        return Text(self._host_str("memory.journal", {"date": day, "text": text}))
 
     def _documents(self) -> tuple[list[tuple[str, str]], bool]:
         """(name, text) for every memory and journal file this workspace
         reads; a linked workspace's names lead with it."""
-        answer = cast("dict[str, Any]", self._host("memory.documents", {}))
-        named = [
-            (
-                document["path"]
-                if document["workspace"] == answer["own"]
-                else f"[{document['workspace']}] {document['path']}",
-                document["text"],
+        answer = self._host("memory.documents", {})
+        if not isinstance(answer, dict):
+            raise TypeError(
+                f"expected dict from memory.documents, got {type(answer).__name__}"
             )
-            for document in answer["documents"]
-        ]
+        documents = answer["documents"]
+        if not isinstance(documents, list):
+            raise TypeError("malformed memory.documents reply")
+        named: list[tuple[str, str]] = []
+        for document in documents:
+            if not isinstance(document, dict):
+                raise TypeError("malformed memory document entry")
+            path = document["path"]
+            workspace = document["workspace"]
+            text = document["text"]
+            if (
+                not isinstance(path, str)
+                or not isinstance(workspace, str)
+                or not isinstance(text, str)
+            ):
+                raise TypeError("malformed memory document entry")
+            name = path if workspace == answer["own"] else f"[{workspace}] {path}"
+            named.append((name, text))
         return named, bool(answer["truncated"])
 
     def grep(self, term: str, limit: int = 20) -> Rows:

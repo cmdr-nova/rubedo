@@ -840,7 +840,7 @@ def test_boot_code_survives_install_changes() -> None:
         shutil.copytree(root, install, symlinks=True)
         # A copy of the nix store keeps its read-only directories.
         for directory, _, _ in os.walk(install):
-            os.chmod(directory, 0o755)
+            Path(directory).chmod(0o755)
         ebin = app.root / "probe/ebin"
         ebin.mkdir(parents=True)
         (ebin / "probe.app").write_text(

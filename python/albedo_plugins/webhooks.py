@@ -1,5 +1,4 @@
 import builtins
-from typing import TypedDict, cast
 
 from albedo_api import Host, HostError, PythonApi, Record, scoped_host
 
@@ -16,91 +15,85 @@ class Hook(Record):
     revision: int
 
 
-class _SecretReply(TypedDict):
-    hook: dict[str, object]
-    secret: str
-
-
 host: Host
+
+
+async def _host_dict(method: str, args: dict[str, object]) -> dict[str, object]:
+    reply = await host(method, args)
+    if not isinstance(reply, dict):
+        raise TypeError(f"expected dict from {method}, got {type(reply).__name__}")
+    return reply
+
+
+async def _secret_reply(method: str, args: dict[str, object]) -> Record:
+    value = await _host_dict(method, args)
+    hook = value["hook"]
+    secret = value["secret"]
+    if not isinstance(hook, dict) or not isinstance(secret, str):
+        raise TypeError(f"malformed {method} reply")
+    return Record({"hook": Hook(hook), "secret": secret})
 
 
 class Webhooks:
     async def list(self) -> builtins.list[Hook]:
         """Hooks targeting this session; a sender posts to `intake_url`. Agent
         management requires human opt-in."""
-        return [
-            Hook(item)
-            for item in cast(
-                "builtins.list[dict[str, object]]", await host("webhooks.list", {})
+        raw = await host("webhooks.list", {})
+        if not isinstance(raw, list):
+            raise TypeError(
+                f"expected list from webhooks.list, got {type(raw).__name__}"
             )
-        ]
+        hooks: builtins.list[Hook] = []
+        for item in raw:
+            if not isinstance(item, dict):
+                raise TypeError("malformed webhooks.list entry")
+            hooks.append(Hook(item))
+        return hooks
 
     async def delivery(self, id: str) -> Record:
         """Read one accepted payload for this session, even without management
         permission."""
-        return Record(
-            cast("dict[str, object]", await host("webhooks.delivery", {"id": id}))
-        )
+        return Record(await _host_dict("webhooks.delivery", {"id": id}))
 
     async def create(self, name: str, secret: str | None = None) -> Record:
         """Create a signed endpoint; returns a generated secret when omitted."""
-        value = cast(
-            "_SecretReply",
-            await host("webhooks.create", {"name": name, "secret": secret}),
-        )
-        return Record({"hook": Hook(value["hook"]), "secret": value["secret"]})
+        return await _secret_reply("webhooks.create", {"name": name, "secret": secret})
 
     async def rotate(
         self, id: str, *, revision: int, secret: str | None = None
     ) -> Record:
-        value = cast(
-            "_SecretReply",
-            await host(
-                "webhooks.rotate", {"id": id, "revision": revision, "secret": secret}
-            ),
+        return await _secret_reply(
+            "webhooks.rotate", {"id": id, "revision": revision, "secret": secret}
         )
-        return Record({"hook": Hook(value["hook"]), "secret": value["secret"]})
 
     async def configure(
         self, id: str, *, revision: int, header: str, prefix: str = "sha256="
     ) -> Hook:
         return Hook(
-            cast(
-                "dict[str, object]",
-                await host(
-                    "webhooks.configure",
-                    {
-                        "id": id,
-                        "revision": revision,
-                        "header": header,
-                        "prefix": prefix,
-                    },
-                ),
+            await _host_dict(
+                "webhooks.configure",
+                {
+                    "id": id,
+                    "revision": revision,
+                    "header": header,
+                    "prefix": prefix,
+                },
             )
         )
 
     async def enable(self, id: str, *, revision: int) -> Hook:
         return Hook(
-            cast(
-                "dict[str, object]",
-                await host("webhooks.enable", {"id": id, "revision": revision}),
-            )
+            await _host_dict("webhooks.enable", {"id": id, "revision": revision})
         )
 
     async def disable(self, id: str, *, revision: int) -> Hook:
         return Hook(
-            cast(
-                "dict[str, object]",
-                await host("webhooks.disable", {"id": id, "revision": revision}),
-            )
+            await _host_dict("webhooks.disable", {"id": id, "revision": revision})
         )
 
     async def delete(self, id: str, *, revision: int) -> Hook:
         return Hook(
-            cast(
-                "dict[str, object]",
-                await host("webhooks.delete", {"id": id, "revision": revision}),
-            )
+            await _host_dict("webhooks.delete", {"id": id, "revision": revision})
         )
 
 

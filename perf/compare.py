@@ -20,7 +20,7 @@ def load(source: str | Path) -> Any:
             if error.code == 404:
                 return None
             raise
-    return json.loads(Path(source).read_text())
+    return json.loads(Path(source).read_text(encoding="utf-8"))
 
 
 def accept_line(name: str, commit: str, value: float) -> str:

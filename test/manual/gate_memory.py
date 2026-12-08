@@ -35,23 +35,24 @@ DAEMON_MARK = "ALBEDO_HOME="
 def cgroup() -> Path:
     entry = next(
         line[3:]
-        for line in Path("/proc/self/cgroup").read_text().splitlines()
+        for line in Path("/proc/self/cgroup").read_text(encoding="utf-8").splitlines()
         if line.startswith("0::")
     )
     return Path("/sys/fs/cgroup") / entry.lstrip("/")
 
 
 def memory_stat(group: Path) -> dict[str, int]:
-    stat = dict(
-        (key, int(value))
+    stat = {
+        key: int(value)
         for key, value in (
-            line.split() for line in (group / "memory.stat").read_text().splitlines()
+            line.split()
+            for line in (group / "memory.stat").read_text(encoding="utf-8").splitlines()
         )
-    )
+    }
     out = {key: stat.get(key, 0) for key in STAT_KEYS}
     for name in ("memory.current", "memory.peak"):
         with contextlib.suppress(OSError):
-            out[name] = int((group / name).read_text())
+            out[name] = int((group / name).read_text(encoding="utf-8"))
     return out
 
 
@@ -111,24 +112,22 @@ def processes(
     totals: dict[str, dict[str, int]] = {}
     detail: list[list[int | str]] = []
     me = str(os.getpid())
-    own = Path("/proc/self/cgroup").read_text()
-    for pid in os.listdir("/proc"):
+    own = Path("/proc/self/cgroup").read_text(encoding="utf-8")
+    for proc in Path("/proc").iterdir():
+        pid = proc.name
         if not pid.isdigit() or pid == me:
             continue
         try:
-            if Path(f"/proc/{pid}/cgroup").read_text() != own:
+            if (proc / "cgroup").read_text(encoding="utf-8") != own:
                 continue
-            comm = Path(f"/proc/{pid}/comm").read_text().strip()
-            argv = (
-                Path(f"/proc/{pid}/cmdline")
-                .read_bytes()
-                .decode(errors="replace")
-                .split("\0")
-            )
-            rss = int(Path(f"/proc/{pid}/statm").read_text().split()[1]) * 4096
+            comm = (proc / "comm").read_text(encoding="utf-8").strip()
+            argv = (proc / "cmdline").read_bytes().decode(errors="replace").split("\0")
+            rss = int((proc / "statm").read_text(encoding="utf-8").split()[1]) * 4096
             pss = 0
             if with_pss:
-                for line in Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines():
+                for line in (
+                    (proc / "smaps_rollup").read_text(encoding="utf-8").splitlines()
+                ):
                     if line.startswith("Pss:"):
                         pss = int(line.split()[1]) * 1024
                         break
@@ -139,12 +138,12 @@ def processes(
         name = kind(pid, comm, argv)
         if name.startswith("kernel:") or name == "beam:test-daemon":
             try:
-                stat = Path(f"/proc/{pid}/stat").read_text()
+                stat = (proc / "stat").read_text(encoding="utf-8")
             except OSError:
                 continue
             ppid = int(stat.rsplit(")", 1)[1].split()[1])
             try:
-                cwd = os.readlink(f"/proc/{pid}/cwd")
+                cwd = str((proc / "cwd").readlink())
             except OSError:
                 cwd = ""
             detail.append(

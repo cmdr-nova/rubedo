@@ -19,7 +19,7 @@ from albedo_transfer_relay import record  # noqa: E402
 
 def write(home: Path, value: object) -> str:
     home.mkdir(exist_ok=True)
-    Path(home, "daemon.json").write_text(json.dumps(value))
+    Path(home, "daemon.json").write_text(json.dumps(value), encoding="utf-8")
     return str(home)
 
 

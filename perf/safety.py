@@ -98,6 +98,6 @@ class SecretScanner:
         try:
             with os.fdopen(descriptor, "w") as handle:
                 handle.write(text)
-            os.replace(temporary, path)
+            Path(temporary).replace(path)
         finally:
             Path(temporary).unlink(missing_ok=True)

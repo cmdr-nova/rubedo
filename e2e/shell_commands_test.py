@@ -15,6 +15,7 @@ import shutil
 import sys
 from contextlib import ExitStack
 from pathlib import Path
+from types import TracebackType
 from typing import Any, Self
 
 from harness import (
@@ -43,7 +44,10 @@ def process_running(pid: int) -> bool:
     try:
         os.kill(pid, 0)
         stat = Path(f"/proc/{pid}/stat")
-        return not stat.exists() or stat.read_text().rsplit(")", 1)[1].split()[0] != "Z"
+        return (
+            not stat.exists()
+            or stat.read_text(encoding="utf-8").rsplit(")", 1)[1].split()[0] != "Z"
+        )
     except ProcessLookupError, FileNotFoundError:
         return False
 
@@ -54,9 +58,11 @@ class Shell:
         self.stack = ExitStack()
         try:
             self.script = lambda _: text("reported")
-            self.provider = self.stack.enter_context(
-                Provider(lambda request: self.script(request))
-            )
+
+            def dispatch(request: dict[str, Any]) -> Any:
+                return self.script(request)
+
+            self.provider = self.stack.enter_context(Provider(dispatch))
 
             def prepare(app: Albedo) -> None:
                 app.daemon.env["HOME"] = str(app.home)
@@ -78,8 +84,13 @@ class Shell:
             raise
         return self
 
-    def __exit__(self, *failure: Any) -> None:
-        self.stack.__exit__(*failure)
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        self.stack.__exit__(exc_type, exc, tb)
 
     def url(self, command_id: str) -> str:
         return f"/sessions/{self.session}/shell-commands/{command_id}"

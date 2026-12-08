@@ -15,12 +15,16 @@ CHECKED_IMPORTS = {
     "typing",
     "typing.Annotated",
     "typing.Callable",
+    "typing.Dict",
     "typing.Literal",
+    "typing.Mapping",
+    "typing.MutableMapping",
     "typing.Any",
     "typing.Optional",
     "typing.TYPE_CHECKING",
     "typing.TypeAlias",
     "typing.Union",
+    "typing.cast",
     "typing_extensions",
     "typing_extensions.Annotated",
     "typing_extensions.Callable",
@@ -30,9 +34,12 @@ CHECKED_IMPORTS = {
     "typing_extensions.TYPE_CHECKING",
     "typing_extensions.TypeAlias",
     "typing_extensions.Union",
+    "typing_extensions.cast",
     "typing_extensions.sentinel",
     "collections.abc",
     "collections.abc.Callable",
+    "collections.abc.Mapping",
+    "collections.abc.MutableMapping",
     "builtins",
     "builtins.object",
     "builtins.Exception",
@@ -42,6 +49,8 @@ CHECKED_IMPORTS = {
     "builtins.set",
     "builtins.list",
     "builtins.dict",
+    "builtins.frozendict",
+    "builtins.str",
     "contextlib",
     "contextlib.suppress",
     "dataclasses",
@@ -49,6 +58,10 @@ CHECKED_IMPORTS = {
     "dataclasses.field",
     "logging",
     "logging.getLogger",
+    "pydantic",
+    "pydantic.BaseModel",
+    "pydantic_settings",
+    "pydantic_settings.BaseSettings",
 }
 
 
@@ -217,6 +230,8 @@ class Scopes(ast.NodeVisitor):
         self.scope.bindings.names.setdefault("set", "builtins.set")
         self.scope.bindings.names.setdefault("list", "builtins.list")
         self.scope.bindings.names.setdefault("dict", "builtins.dict")
+        self.scope.bindings.names.setdefault("frozendict", "builtins.frozendict")
+        self.scope.bindings.names.setdefault("str", "builtins.str")
         self.visit(tree)
         self.invalidate_nonlocal_writes()
         self.ambiguous = list(dict.fromkeys(self.ambiguous))

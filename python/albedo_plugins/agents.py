@@ -4,10 +4,10 @@ Talking is mail.submit. Spawn returns once the child exists; its answer
 arrives later as mail and starts your next turn."""
 
 import inspect
-import os
 import time
 from dataclasses import dataclass, field
-from typing import Any, cast
+from pathlib import Path
+from typing import TypedDict
 
 import albedo_hook as hook
 import albedo_resources
@@ -19,6 +19,74 @@ from albedo_worktree import decode as _worktree
 host: Host
 _models_seen = False
 _last_progress = 0.0
+
+
+def _as_dict(value: object, label: str) -> dict[str, object]:
+    if not isinstance(value, dict):
+        raise TypeError(f"expected dict from {label}, got {type(value).__name__}")
+    return value
+
+
+def _req_str(raw: dict[str, object], key: str) -> str:
+    value = raw[key]
+    if not isinstance(value, str):
+        raise TypeError(f"agent {key} must be str, got {type(value).__name__}")
+    return value
+
+
+def _opt_str(raw: dict[str, object], key: str) -> str | None:
+    value = raw.get(key)
+    if value is not None and not isinstance(value, str):
+        raise TypeError(f"agent {key} must be str or None, got {type(value).__name__}")
+    return value
+
+
+def _opt_bool(raw: dict[str, object], key: str) -> bool | None:
+    value = raw.get(key)
+    if value is not None and not isinstance(value, bool):
+        raise TypeError(f"agent {key} must be bool or None, got {type(value).__name__}")
+    return value
+
+
+def _req_int(raw: dict[str, object], key: str) -> int:
+    value = raw[key]
+    if type(value) is not int:
+        raise TypeError(f"agent {key} must be int, got {type(value).__name__}")
+    return value
+
+
+def _opt_int(raw: dict[str, object], key: str) -> int | None:
+    value = raw.get(key)
+    if value is not None and type(value) is not int:
+        raise TypeError(f"agent {key} must be int or None, got {type(value).__name__}")
+    return value
+
+
+class SessionMatch(TypedDict):
+    seq: int
+    preview: str
+
+
+def _session_matches(raw: object) -> list[SessionMatch] | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, list):
+        raise TypeError(f"agent matches must be list or None, got {type(raw).__name__}")
+    matches: list[SessionMatch] = []
+    for item in raw:
+        entry = _as_dict(item, "agent match")
+        seq = entry["seq"]
+        preview = entry["preview"]
+        if type(seq) is not int or not isinstance(preview, str):
+            raise TypeError("malformed agent match entry")
+        matches.append({"seq": seq, "preview": preview})
+    return matches
+
+
+def _agent_list(raw: object, method: str) -> list[Agent]:
+    if not isinstance(raw, list):
+        raise TypeError(f"expected list from {method}, got {type(raw).__name__}")
+    return [_agent(_as_dict(item, method)) for item in raw]
 
 
 async def _act(method: str, args: dict[str, object]) -> object:
@@ -67,7 +135,7 @@ class Agent:
     cwd: str | None = None
     model: str | None = None
     last_active: int | None = None
-    matches: list[dict[str, object]] | None = field(default=None, compare=False)
+    matches: list[SessionMatch] | None = field(default=None, compare=False)
     worktree: Worktree | None = None
     prompts: Record | None = field(default=None, compare=False)
     assistant_name: str | None = None
@@ -135,34 +203,28 @@ class Agent:
             payload["cyber_access"] = cyber_access
         if (wanted := _worktree_arg(worktree)) is not None:
             payload["worktree"] = wanted
-        return _agent(cast("dict[str, Any]", await _act("agents.spawn", payload)))
+        return _agent(_as_dict(await _act("agents.spawn", payload), "agents.spawn"))
 
     async def children(self) -> list[Agent]:
         if self.id != agents.self.id:
             raise PermissionError(
                 "children() lists your own: use agents.self.children()"
             )
-        return [
-            _agent(item)
-            for item in cast("list[dict[str, Any]]", await host("agents.children", {}))
-        ]
+        return _agent_list(await host("agents.children", {}), "agents.children")
 
     async def siblings(self) -> list[Agent]:
         if self.id != agents.self.id:
             raise PermissionError(
                 "siblings() lists your own: use agents.self.siblings()"
             )
-        return [
-            _agent(item)
-            for item in cast("list[dict[str, Any]]", await host("agents.siblings", {}))
-        ]
+        return _agent_list(await host("agents.siblings", {}), "agents.siblings")
 
     async def cancel(self, *, tree: bool = False) -> bool:
         """Stop this child's running turn; it keeps its session and work. With
         `tree=True` its own children, and theirs, are stopped too. True when a
         turn was running."""
         stopped = await _act("agents.cancel", {"id": self.id, "tree": tree})
-        return bool(cast("list[object]", stopped))
+        return bool(stopped)
 
     async def switch(self, model: str) -> Record:
         """Return {model: "provider/model", pending: bool} for an owned child's switch.
@@ -176,9 +238,9 @@ class Agent:
         if not isinstance(model, str) or not model.strip():
             raise TypeError("model must be a non-empty str")
         return Record(
-            cast(
-                "dict[str, object]",
+            _as_dict(
                 await _act("agents.switch", {"id": self.id, "model": model}),
+                "agents.switch",
             )
         )
 
@@ -224,8 +286,7 @@ class Agent:
         `limit` count characters, not rows (at most 8000). Any session may read any
         other."""
         return MessagePage(
-            cast(
-                "dict[str, object]",
+            _as_dict(
                 await host(
                     "agents.messages",
                     {
@@ -236,6 +297,7 @@ class Agent:
                         "limit": limit,
                     },
                 ),
+                "agents.messages",
             )
         )
 
@@ -253,8 +315,7 @@ class Agent:
         before a seq. A search of your own session does not count the call that
         runs it."""
         return MessageMatches(
-            cast(
-                "dict[str, object]",
+            _as_dict(
                 await host(
                     "agents.search_messages",
                     {
@@ -266,6 +327,7 @@ class Agent:
                         "before_seq": before_seq,
                     },
                 ),
+                "agents.search_messages",
             )
         )
 
@@ -273,26 +335,26 @@ class Agent:
         await _act("agents.delete", {"id": self.id})
 
 
-def _agent(raw: dict[str, Any]) -> Agent:
+def _agent(raw: dict[str, object]) -> Agent:
     parent = raw.get("parent")
     return Agent(
-        id=raw["id"],
-        name=raw["name"],
-        role=raw.get("role"),
-        started_by=raw.get("started_by"),
-        depth=raw["depth"],
+        id=_req_str(raw, "id"),
+        name=_req_str(raw, "name"),
+        role=_opt_str(raw, "role"),
+        started_by=_opt_str(raw, "started_by"),
+        depth=_req_int(raw, "depth"),
         parent=_agent(parent) if isinstance(parent, dict) else None,
-        running=raw.get("running"),
-        closed=raw.get("closed"),
-        cwd=raw.get("cwd"),
-        model=raw.get("model"),
-        last_active=raw.get("last_active"),
-        matches=raw.get("matches"),
+        running=_opt_bool(raw, "running"),
+        closed=_opt_bool(raw, "closed"),
+        cwd=_opt_str(raw, "cwd"),
+        model=_opt_str(raw, "model"),
+        last_active=_opt_int(raw, "last_active"),
+        matches=_session_matches(raw.get("matches")),
         worktree=_worktree(wt) if isinstance(wt := raw.get("worktree"), dict) else None,
         prompts=Record(value)
         if isinstance(value := raw.get("prompts"), dict)
         else None,
-        assistant_name=cast("str | None", raw.get("assistant_name")),
+        assistant_name=_opt_str(raw, "assistant_name"),
     )
 
 
@@ -336,10 +398,12 @@ def _worktree_arg(worktree: object) -> str | bool | None:
 
 def _directory(cwd: str | None) -> str:
     """A cwd filter as sessions store it: absolute, or "" for every directory."""
-    return os.path.abspath(os.path.expanduser(cwd)) if cwd else ""
+    return str(Path(cwd).expanduser().resolve()) if cwd else ""
 
 
-async def _processes(owners: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+async def _processes(
+    owners: list[dict[str, object]],
+) -> dict[str, list[dict[str, object]]]:
     """Live processes by session id. Jobs this kernel has just started are
     spawned first, so a run() on the previous line is already visible."""
     raw_jobs = albedo_resources.local_job_groups()
@@ -383,14 +447,16 @@ async def _offered(cyber_access: str | None = None) -> list[str]:
     arguments: dict[str, object] = (
         {"cyber_access": cyber_access} if cyber_access else {}
     )
-    models = [
-        str(model)
-        for model in cast("list[object]", await host("agents.models", arguments))
-    ]
+    raw_models = await host("agents.models", arguments)
+    if not isinstance(raw_models, list):
+        raise TypeError(
+            f"expected list from agents.models, got {type(raw_models).__name__}"
+        )
+    models = [str(model) for model in raw_models]
     if all("/" in model for model in models):
         return models
     # An older daemon lists bare ids for the caller's own profile.
-    provider = cast("dict[str, object]", await host("agents.self", {})).get("provider")
+    provider = _as_dict(await host("agents.self", {}), "agents.self").get("provider")
     return [
         model if "/" in model or not provider else f"{provider}/{model}"
         for model in models
@@ -447,14 +513,18 @@ class Agents:
             payload["effort"] = effort.strip().lower()
         if (wanted := _worktree_arg(worktree)) is not None:
             payload["worktree"] = wanted
-        return _agent(cast("dict[str, Any]", await _act("agents.start", payload)))
+        return _agent(_as_dict(await _act("agents.start", payload), "agents.start"))
 
     async def cancel_all(self, *, tree: bool = True) -> list[str]:
         """Stop the running turn of every one of your children, and with
         `tree=True` (the default) everything beneath them. Returns the ids of the
         sessions that were running. They keep their sessions and work."""
         stopped = await _act("agents.cancel_all", {"tree": tree})
-        return list(cast("list[str]", stopped))
+        if not isinstance(stopped, list):
+            raise TypeError(
+                f"expected list from agents.cancel_all, got {type(stopped).__name__}"
+            )
+        return [str(session_id) for session_id in stopped]
 
     async def set_role(self, text: str, id: str | None = None) -> bool:
         """Set trimmed free-form role metadata on self, a child, or started peer."""
@@ -486,7 +556,7 @@ class Agents:
                 "a session id, or an agent handle"
             )
         return _agent(
-            cast("dict[str, Any]", await host("agents.get", {"to": target.strip()}))
+            _as_dict(await host("agents.get", {"to": target.strip()}), "agents.get")
         )
 
     async def sessions(
@@ -519,7 +589,7 @@ class Agents:
                 "offset": offset,
             },
         )
-        return [_agent(item) for item in cast("list[dict[str, Any]]", found)]
+        return _agent_list(found, "agents.sessions")
 
     def spawn(self, *_: object, **__: object) -> None:
         raise AttributeError(
@@ -556,20 +626,27 @@ class Resources:
                     "a session id, or an agent handle"
                 )
             arguments["to"] = target.strip()
-        owners = cast("list[dict[str, Any]]", await host("agents.resources", arguments))
+        raw_owners = await host("agents.resources", arguments)
+        if not isinstance(raw_owners, list):
+            raise TypeError(
+                f"expected list from agents.resources, got {type(raw_owners).__name__}"
+            )
+        owners = [_as_dict(item, "agents.resources") for item in raw_owners]
         found = await _processes(owners)
         q = query.lower()
         proc = process.lower() if process else ""
         wanted = _directory(cwd)
-        sessions, matching = [], []
+        sessions: list[dict[str, object]] = []
+        matching: list[dict[str, object]] = []
         for owner in owners:
-            owner_text = f"{owner['name']}\n{owner['id']}".lower()
+            owner_id = str(owner["id"])
+            owner_text = f"{owner['name']}\n{owner_id}".lower()
             kept = [
                 p
-                for p in found.get(owner["id"], [])
+                for p in found.get(owner_id, [])
                 if (not q or q in f"{owner_text}\n{p['name']}\n{p['command']}".lower())
                 and (not proc or proc in f"{p['name']}\n{p['command']}".lower())
-                and _in_directory(p["cwd"], cwd, wanted)
+                and _in_directory(str(p["cwd"]), cwd, wanted)
             ]
             if kept or session is not None:
                 sessions.append(albedo_resources.session_record(owner, kept))
@@ -609,7 +686,7 @@ class AgentsError(HostError):
 async def setup(api: PythonApi) -> dict[str, object]:
     global host
     host = scoped_host(api.host, AgentsError)
-    agents.self = _agent(cast("dict[str, Any]", await host("agents.self", {})))
+    agents.self = _agent(_as_dict(await host("agents.self", {}), "agents.self"))
     return {
         "agents": agents,
         "resources": resources,

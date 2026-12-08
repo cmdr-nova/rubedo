@@ -18,7 +18,7 @@ from collections.abc import Awaitable, Callable, Generator, Iterator, Sequence
 from dataclasses import dataclass
 from io import BufferedReader
 from pathlib import Path, PurePosixPath
-from typing import NoReturn, cast, override
+from typing import NoReturn, override
 
 import albedo_hook as hook
 import albedo_trace
@@ -288,16 +288,20 @@ class Files:
             raise ValueError("entry must be a positive transcript position")
         before = 0
         while True:
-            result = cast(
-                "dict[str, str | int]",
-                await host(
-                    "files.image", {"entry": entry, "index": index, "before": before}
-                ),
+            result = await host(
+                "files.image", {"entry": entry, "index": index, "before": before}
             )
+            if not isinstance(result, dict):
+                raise TypeError(
+                    f"expected dict from files.image, got {type(result).__name__}"
+                )
             data = result.get("data")
             if isinstance(data, str):
                 return base64.b64decode(data, validate=True)
-            before = cast("int", result["before"])
+            next_before = result["before"]
+            if not isinstance(next_before, int):
+                raise TypeError("files.image before must be int")
+            before = next_before
 
     def read(
         self,
@@ -726,8 +730,8 @@ def _replace_one(
 
 def _secret(path: str | Path) -> bool:
     """Whether a path is the daemon's secret store, however it is spelled."""
-    home = os.environ.get("ALBEDO_HOME") or os.path.expanduser("~/.albedo")
-    return Path(path).expanduser().resolve() == (Path(home) / "creds.json").resolve()
+    home = Path(os.environ.get("ALBEDO_HOME") or "~/.albedo").expanduser()
+    return Path(path).expanduser().resolve() == (home / "creds.json").resolve()
 
 
 def _refuse_secrets(targets: list[Path]) -> None:
@@ -947,41 +951,46 @@ def _walk(path: Path, *, hidden: bool, ignored: bool) -> Iterator[Path]:
         yield path
         return
     # ripgrep also honours the ignore files of the directories above the root.
-    rules = {
-        os.path.dirname(path): [
+    rules: dict[Path, list[tuple[Path, str, bool]]] = {
+        path.parent: [
             rule
             for ancestor in reversed(path.absolute().parents)
-            for rule in _ignore_rules(str(ancestor))
+            for rule in _ignore_rules(ancestor)
         ]
     }
     for root, directories, names in os.walk(path):
+        root_path = Path(root)
         kept = names
         if not hidden:
             directories[:] = [name for name in directories if not name.startswith(".")]
             kept = [name for name in kept if not name.startswith(".")]
         if not ignored:
-            rules[root] = rules[os.path.dirname(root)] + _ignore_rules(root)
+            rules[root_path] = rules[root_path.parent] + _ignore_rules(root_path)
             directories[:] = [
                 name
                 for name in directories
-                if not _ignores(rules[root], os.path.join(root, name), directory=True)
+                if not _ignores(rules[root_path], root_path / name, directory=True)
             ]
             kept = [
                 name
                 for name in kept
-                if not _ignores(rules[root], os.path.join(root, name), directory=False)
+                if not _ignores(rules[root_path], root_path / name, directory=False)
             ]
         for name in sorted(kept):
-            yield Path(root) / name
+            yield root_path / name
 
 
-def _ignore_rules(directory: str) -> list[tuple[str, str, bool]]:
+def _ignore_rules(directory: Path) -> list[tuple[Path, str, bool]]:
     """(base, pattern, directories only) for each rule in a directory's
     .gitignore and .ignore."""
-    found = []
+    found: list[tuple[Path, str, bool]] = []
     for source in (".gitignore", ".ignore"):
         try:
-            lines = Path(directory, source).read_text(errors="replace").splitlines()
+            lines = (
+                (directory / source)
+                .read_text(encoding="utf-8", errors="replace")
+                .splitlines()
+            )
         except OSError:
             continue
         for line in lines:
@@ -992,7 +1001,9 @@ def _ignore_rules(directory: str) -> list[tuple[str, str, bool]]:
     return found
 
 
-def _ignores(rules: list[tuple[str, str, bool]], path: str, *, directory: bool) -> bool:
+def _ignores(
+    rules: list[tuple[Path, str, bool]], path: Path, *, directory: bool
+) -> bool:
     for base, pattern, directories_only in rules:
         if directories_only and not directory:
             continue
@@ -1000,7 +1011,7 @@ def _ignores(rules: list[tuple[str, str, bool]], path: str, *, directory: bool) 
         if "/" in pattern:
             if fnmatch.fnmatch(relative, pattern.lstrip("/")):
                 return True
-        elif fnmatch.fnmatch(os.path.basename(path), pattern):
+        elif fnmatch.fnmatch(path.name, pattern):
             return True
     return False
 
@@ -1063,7 +1074,7 @@ def _replace(
                 f"file changed while editing {target}; "
                 "refusing to overwrite concurrent changes"
             )
-        os.replace(temporary, target)
+        Path(temporary).replace(target)
     finally:
         temporary.unlink(missing_ok=True)
 

@@ -13,7 +13,7 @@ import time
 from collections.abc import Awaitable, Callable, Generator
 from enum import Enum, auto
 from pathlib import Path
-from typing import Protocol, cast
+from typing import Protocol
 
 import albedo_shell
 
@@ -60,7 +60,8 @@ def command(args: object) -> str:
     script = albedo_shell.shell_script(argv)
     if script is not None:
         return script
-    name = os.path.basename(argv[0]) if os.path.isabs(argv[0]) else argv[0]
+    first = Path(argv[0])
+    name = first.name if first.is_absolute() else argv[0]
     return shlex.join([name, *argv[1:]])
 
 
@@ -270,25 +271,23 @@ def scratch(path: str) -> bool:
     if root is None:
         return False
     try:
-        if real.startswith(os.path.realpath(os.getcwd()) + os.sep):
+        if real.startswith(str(Path.cwd().resolve()) + os.sep):
             return False
     except OSError:
         pass
-    folder = os.path.dirname(real)
-    while folder.startswith(root + os.sep):
-        if os.path.exists(os.path.join(folder, ".git")) or os.path.exists(
-            os.path.join(folder, ".jj")
-        ):
+    folder = Path(real).parent
+    while str(folder).startswith(root + os.sep):
+        if (folder / ".git").exists() or (folder / ".jj").exists():
             return False
-        folder = os.path.dirname(folder)
+        folder = folder.parent
     return True
 
 
 def snapshot(path: str) -> str | SnapshotState:
     try:
-        if not os.path.exists(path):
+        if not Path(path).exists():
             return SnapshotState.MISSING
-        if not os.path.isfile(path) or os.path.getsize(path) > LIMIT:
+        if not Path(path).is_file() or Path(path).stat().st_size > LIMIT:
             return SnapshotState.UNAVAILABLE
         with Path(path).open("rb") as file:
             value = file.read(LIMIT + 1)
@@ -366,6 +365,37 @@ async def noted[Result](
     return result
 
 
+def _fs_path(value: object, label: str) -> str:
+    if not isinstance(value, (str, bytes, os.PathLike)):
+        raise TypeError(f"invalid {label} path")
+    return os.fsdecode(value)
+
+
+def _audit_event(capture: TracedCapture, event: str, args: tuple[object, ...]) -> None:
+    if event == "open" and isinstance(args[0], (str, bytes)):
+        path = os.path.normpath(Path(os.fsdecode(args[0])).absolute())
+        if path == "/proc" or path.startswith("/proc/"):
+            # Process supervision is harness bookkeeping, not user exploration.
+            return
+        flags = args[2]
+        if not isinstance(flags, int):
+            raise TypeError("invalid open flags")
+        if flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND):
+            capture.trace.writing(path)
+        else:
+            capture.trace.activity("read", path)
+    elif event in ("os.rename", "os.replace") and len(args) >= 2:
+        source = os.path.normpath(Path(_fs_path(args[0], "rename")).absolute())
+        destination = os.path.normpath(Path(_fs_path(args[1], "rename")).absolute())
+        capture.trace.renamed(source, destination)
+    elif event in ("os.listdir", "os.scandir"):
+        path = _fs_path(args[0], "list") if args else "."
+        if path != "/proc" and not path.startswith("/proc/"):
+            capture.trace.activity("list", path)
+    elif event == "subprocess.Popen":
+        capture.trace.activity("run", command(args[1]))
+
+
 def install(get_capture: Callable[[], TracedCapture | None]) -> None:
     global current
     current = get_capture
@@ -376,32 +406,7 @@ def install(get_capture: Callable[[], TracedCapture | None]) -> None:
             return
         token = GUARD.set(True)
         try:
-            if event == "open" and isinstance(args[0], (str, bytes)):
-                path = os.path.abspath(os.fsdecode(args[0]))
-                if path == "/proc" or path.startswith("/proc/"):
-                    # Process supervision is harness bookkeeping, not user exploration.
-                    return
-                flags = args[2]
-                if not isinstance(flags, int):
-                    raise TypeError("invalid open flags")
-                if flags & (
-                    os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
-                ):
-                    capture.trace.writing(path)
-                else:
-                    capture.trace.activity("read", path)
-            elif event in ("os.rename", "os.replace") and len(args) >= 2:
-                source, destination = (
-                    os.path.abspath(os.fsdecode(cast("str | bytes", path)))
-                    for path in args[:2]
-                )
-                capture.trace.renamed(source, destination)
-            elif event in ("os.listdir", "os.scandir"):
-                path = os.fsdecode(cast("str | bytes", args[0])) if args else "."
-                if path != "/proc" and not path.startswith("/proc/"):
-                    capture.trace.activity("list", path)
-            elif event == "subprocess.Popen":
-                capture.trace.activity("run", command(args[1]))
+            _audit_event(capture, event, args)
         except Exception:  # noqa: BLE001
             if not capture.trace.sealed:
                 capture.trace.truncated = True

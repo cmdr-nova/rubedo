@@ -7,7 +7,6 @@ removes a spill file between save and restore, which E2E cannot time.
 """
 
 import contextlib
-import os
 import pickle
 import sys
 import tempfile
@@ -34,7 +33,7 @@ class Saved:
             self.stack.callback(setattr, albedo_capture, "SPILL_DIR", previous)
             albedo_cells.ARCHIVES.clear()
             self.stack.callback(albedo_cells.ARCHIVES.clear)
-            self.path = os.path.join(self.directory.name, "session.state")
+            self.path = str(Path(self.directory.name) / "session.state")
             capture = albedo_capture.Capture("cell-1", "cell")
             capture.write("kept output\n")
             albedo_cells.remember(capture)
@@ -138,7 +137,7 @@ def test_long_provider_ids_keep_output_across_repeated_restores() -> None:
             revived = albedo_cells.retained(id)
             assert revived.read(0, 100) == "long-id output\n"
             assert revived.spill is not None
-            assert len(os.path.basename(revived.spill).encode()) < 100
+            assert len(Path(revived.spill).name.encode()) < 100
 
 
 def test_native_output_survives_and_accepts_later_writes() -> None:
@@ -159,7 +158,7 @@ def test_native_output_survives_and_accepts_later_writes() -> None:
 
 def test_a_vanished_spill_file_is_named() -> None:
     with Saved() as fixture:
-        os.unlink(fixture.spill)
+        Path(fixture.spill).unlink()
         assert fixture.restore()["output_lost"] == ["cell-1"]
 
 

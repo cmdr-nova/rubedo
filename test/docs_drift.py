@@ -81,7 +81,7 @@ def anchors(page: Path) -> set[str]:
     seen: dict[str, int] = {}
     found = set()
     fenced = False
-    for line in page.read_text().splitlines():
+    for line in page.read_text(encoding="utf-8").splitlines():
         if line.startswith("```"):
             fenced = not fenced
         match = None if fenced else re.match(r"#{2,6}\s+(.*)", line)
@@ -98,11 +98,13 @@ def anchors(page: Path) -> set[str]:
 
 def prose(page: Path) -> str:
     """The page without fenced code, so shell comments aren't headings or links."""
-    return re.sub(r"^```.*?^```", "", page.read_text(), flags=re.S | re.M)
+    return re.sub(
+        r"^```.*?^```", "", page.read_text(encoding="utf-8"), flags=re.S | re.M
+    )
 
 
 def guide_pages() -> list[Path]:
-    text = (ROOT / "site/build-docs.mjs").read_text()
+    text = (ROOT / "site/build-docs.mjs").read_text(encoding="utf-8")
     listed = [
         match.group(1)
         for match in re.finditer(

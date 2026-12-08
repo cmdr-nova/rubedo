@@ -1,7 +1,6 @@
 """worktrees: create, list, query, inspect, and remove isolated VCS worktrees."""
 
-import os
-from typing import cast
+from pathlib import Path
 
 import albedo_worktree
 from albedo_api import Host, PythonApi, Record, scoped_host
@@ -9,6 +8,13 @@ from albedo_worktree import Worktree, WorktreeError
 from albedo_worktree import decode as _worktree
 
 host: Host
+
+
+async def _host_dict(method: str, args: dict[str, object]) -> dict[str, object]:
+    reply = await host(method, args)
+    if not isinstance(reply, dict):
+        raise TypeError(f"expected dict from {method}, got {type(reply).__name__}")
+    return reply
 
 
 def _target(target: Worktree | str) -> str:
@@ -19,7 +25,7 @@ def _target(target: Worktree | str) -> str:
 
 
 def _directory(path: str) -> str:
-    return os.path.abspath(os.path.expanduser(path))
+    return str(Path(path).expanduser().resolve())
 
 
 def _arguments(**given: object) -> dict[str, object]:
@@ -54,18 +60,14 @@ class Worktrees:
         arguments = _arguments(
             name=name, revision=revision, branch=branch, kind=kind, cwd=_cwd(cwd)
         )
-        return _worktree(
-            cast("dict[str, object]", await host("worktrees.create", arguments))
-        )
+        return _worktree(await _host_dict("worktrees.create", arguments))
 
     async def get(self, target: Worktree | str, *, cwd: str | None = None) -> Worktree:
         """The worktree with this id, name, or path; a Worktree is looked up afresh."""
         arguments = _arguments(target=_target(target), cwd=_cwd(cwd))
-        return _worktree(
-            cast("dict[str, object]", await host("worktrees.get", arguments))
-        )
+        return _worktree(await _host_dict("worktrees.get", arguments))
 
-    async def query(
+    async def _matching(
         self,
         query: str = "",
         *,
@@ -73,16 +75,7 @@ class Worktrees:
         kind: str | None = None,
         session: object = None,
         all: bool = False,  # noqa: A002
-    ) -> Record:
-        """Worktrees matching every filter given, as {worktrees, count}.
-
-        `query` matches, case-insensitively, the id, name, path, workspace,
-        repo, kind, revision, branch, and the owning session's name or id.
-        `repo` is a repository path, or a substring of one; `kind` is "jj",
-        "git", ...; `session` is "self", "parent", a name, a session id, or a
-        handle, and keeps the worktrees that session works in. Without `all` or
-        `repo` only your own repository is searched.
-        """
+    ) -> WorktreeList:
         arguments: dict[str, object] = {}
         substring = ""
         include_all = all
@@ -102,14 +95,26 @@ class Worktrees:
                     "or an agent handle"
                 )
             arguments["to"] = target.strip()
-        raw = cast("dict[str, object]", await host("worktrees.list", arguments))
-        sessions = cast("dict[str, dict[str, object]]", raw.get("sessions") or {})
+        raw = await _host_dict("worktrees.list", arguments)
+        raw_sessions = raw.get("sessions") or {}
+        if not isinstance(raw_sessions, dict):
+            raise TypeError("worktrees.list sessions must be a dict")
+        raw_worktrees = raw["worktrees"]
+        if not isinstance(raw_worktrees, list):
+            raise TypeError("worktrees.list worktrees must be a list")
         needle = query.casefold()
         wanted = None if kind is None else kind.casefold()
-        matched = []
-        for item in cast("list[dict[str, object]]", raw["worktrees"]):
+        matched: WorktreeList = []
+        for item in raw_worktrees:
+            if not isinstance(item, dict):
+                raise TypeError("malformed worktrees.list entry")
             wt = _worktree(item)
-            owner = str(sessions.get(wt.session or "", {}).get("name", ""))
+            session_info = raw_sessions.get(wt.session or "")
+            owner = (
+                str(session_info.get("name", ""))
+                if isinstance(session_info, dict)
+                else ""
+            )
             if wanted is not None and wt.kind.casefold() != wanted:
                 continue
             if substring and substring not in wt.repo.casefold():
@@ -129,6 +134,29 @@ class Worktrees:
             if needle and not any(needle in field.casefold() for field in fields):
                 continue
             matched.append(wt)
+        return matched
+
+    async def query(
+        self,
+        query: str = "",
+        *,
+        repo: str | None = None,
+        kind: str | None = None,
+        session: object = None,
+        all: bool = False,  # noqa: A002
+    ) -> Record:
+        """Worktrees matching every filter given, as {worktrees, count}.
+
+        `query` matches, case-insensitively, the id, name, path, workspace,
+        repo, kind, revision, branch, and the owning session's name or id.
+        `repo` is a repository path, or a substring of one; `kind` is "jj",
+        "git", ...; `session` is "self", "parent", a name, a session id, or a
+        handle, and keeps the worktrees that session works in. Without `all` or
+        `repo` only your own repository is searched.
+        """
+        matched = await self._matching(
+            query, repo=repo, kind=kind, session=session, all=all
+        )
         return Record({"worktrees": matched, "count": len(matched)})
 
     async def list(
@@ -141,8 +169,9 @@ class Worktrees:
         all: bool = False,  # noqa: A002
     ) -> WorktreeList:
         """The worktrees `query` finds, as a list."""
-        found = await self.query(query, repo=repo, kind=kind, session=session, all=all)
-        return cast("WorktreeList", found.worktrees)
+        return await self._matching(
+            query, repo=repo, kind=kind, session=session, all=all
+        )
 
     async def remove(
         self, target: Worktree | str, *, force: bool = False, cwd: str | None = None

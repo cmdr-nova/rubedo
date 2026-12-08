@@ -10,8 +10,7 @@ after boot stays callable through commands.invoke().
 
 import inspect
 import keyword
-from collections.abc import Callable, Coroutine
-from typing import Any, TypedDict, cast
+from typing import Protocol, TypedDict, cast
 
 import albedo_trace
 from albedo_api import Host, HostError, PythonApi, scoped_host
@@ -34,6 +33,10 @@ class CommandSummary(TypedDict):
     modelCallable: bool
     userTurn: bool
     skill: bool
+
+
+class _CommandMethod(Protocol):
+    async def __call__(self, *args: object, **kwargs: object) -> object: ...
 
 
 def _wire_value(value: object) -> str:
@@ -65,7 +68,7 @@ async def _run(host: Host, summary: CommandSummary, wire: dict[str, object]) -> 
     """Runs one command; a skill's activation is noted in the cell's trace."""
     result = await host("commands.run", wire)
     if summary.get("skill") and isinstance(result, dict):
-        albedo_trace.skill(cast("dict[str, str]", result))
+        albedo_trace.skill(result)
     return result
 
 
@@ -107,9 +110,7 @@ def _signature(spec: list[CommandArgument]) -> inspect.Signature | None:
     return inspect.Signature(parameters)
 
 
-def _method(
-    host: Host, summary: CommandSummary
-) -> Callable[..., Coroutine[Any, Any, object]]:
+def _method(host: Host, summary: CommandSummary) -> _CommandMethod:
     spec = summary["arguments"]
 
     async def run(*args: object, **kwargs: object) -> object:
@@ -135,7 +136,9 @@ class Commands:
 
     async def catalog(self) -> list[CommandSummary]:
         """This session's current command catalog, including reloaded ones."""
-        return cast("list[CommandSummary]", await self._host("commands.list", {}))
+        return cast(  # noqa: AL027  # host RPC returns list[CommandSummary]
+            "list[CommandSummary]", await self._host("commands.list", {})
+        )
 
     async def invoke(
         self, name: str, arguments: str | dict[str, object] = ""

@@ -1,5 +1,3 @@
-from typing import cast
-
 import albedo_trace
 from albedo_api import Host, HostError, PythonApi, Record, scoped_host
 
@@ -26,12 +24,17 @@ class SkillPage(Record):
 host: Host
 
 
+async def _host_dict(method: str, args: dict[str, object]) -> dict[str, object]:
+    reply = await host(method, args)
+    if not isinstance(reply, dict):
+        raise TypeError(f"expected dict from {method}, got {type(reply).__name__}")
+    return reply
+
+
 class Skills:
     async def resources(self, name: str) -> SkillResources:
         """List resource names without reading or executing their contents."""
-        return SkillResources(
-            cast("dict[str, object]", await host("skills.resources", {"name": name}))
-        )
+        return SkillResources(await _host_dict("skills.resources", {"name": name}))
 
     async def read(
         self,
@@ -42,17 +45,16 @@ class Skills:
         limit: int = 16_384,
     ) -> SkillPage:
         """Read one bounded page from a cataloged skill resource."""
-        page = cast(
-            "dict[str, object]",
-            await host(
-                "skills.read",
-                {"name": name, "resource": resource, "offset": offset, "limit": limit},
-            ),
+        page = await _host_dict(
+            "skills.read",
+            {"name": name, "resource": resource, "offset": offset, "limit": limit},
         )
         # the daemon names the skill when this read loads it
         loaded = page.pop("skill", None)
         if loaded is not None:
-            albedo_trace.skill(cast("dict[str, str]", loaded))
+            if not isinstance(loaded, dict):
+                raise TypeError("skills.read skill metadata must be a dict")
+            albedo_trace.skill(loaded)
         return SkillPage(page)
 
 

@@ -60,6 +60,7 @@ def test_lazy_plugin_modules_import_after_the_workspace_enters_sys_path() -> Non
             capture_output=True,
             text=True,
             timeout=120,
+            check=False,
         )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "", result.stdout

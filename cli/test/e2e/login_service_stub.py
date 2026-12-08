@@ -40,13 +40,16 @@ def started(pid: int) -> str | None:
     stub runs beside every other suite of the gate, and a stale pid could
     belong to any of their processes."""
     try:
-        stat = Path(f"/proc/{pid}/stat").read_text()
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
         return stat.rsplit(") ", 1)[1].split()[19]
     except OSError, IndexError:
         pass
     if sys.platform == "darwin":
         found = subprocess.run(
-            ["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True
+            ["ps", "-o", "lstart=", "-p", str(pid)],
+            capture_output=True,
+            text=True,
+            check=False,
         ).stdout.strip()
         return found or None
     return None
@@ -95,7 +98,12 @@ if role == "daemon" or command == "daemon-reload":
             # process that execs from a thread other than its leader shows the
             # leader as a zombie too, until the exec completes, but the exec'ing
             # thread still counts: systemd keeps that main PID running.
-            fields = Path(f"/proc/{pid}/stat").read_text().rsplit(") ", 1)[1].split()
+            fields = (
+                Path(f"/proc/{pid}/stat")
+                .read_text(encoding="utf-8")
+                .rsplit(") ", 1)[1]
+                .split()
+            )
             if fields[0] == "Z" and int(fields[17]) <= 1:
                 return False
         except FileNotFoundError:
@@ -267,7 +275,7 @@ if command == "print":
             lines += ["\tpath = " + str(plist), "\tenvironment = {"]
             lines += ["\t\t" + key + " => " + value for key, value in env.items()]
             lines.append("\t}")
-        print("\n".join(lines + ["}"]))
+        print("\n".join([*lines, "}"]))
     sys.exit(0 if record else 113)
 if command in {"stop", "bootout"}:
     if same(record):

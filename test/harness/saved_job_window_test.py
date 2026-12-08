@@ -8,7 +8,6 @@ repeat a byte. E2E reads one job; this pages every boundary through both.
 
 import contextlib
 import json
-import os
 import shutil
 import subprocess
 import sys
@@ -34,7 +33,9 @@ class Ended(JobOutput):
 
 
 def erlang_windows(cases: list[dict[str, Any]]) -> list[object]:
-    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as file:
+    with tempfile.NamedTemporaryFile(
+        "w", encoding="utf-8", suffix=".json", delete=False
+    ) as file:
         json.dump(cases, file)
     script = (
         f'{{ok, B}} = file:read_file("{file.name}"), '
@@ -49,12 +50,12 @@ def erlang_windows(cases: list[dict[str, Any]]) -> list[object]:
         "io:put_chars(json:encode(Out)), halt()."
     )
     result = subprocess.run(
-        ["erl", "-noshell", "-pa", *beams.ebins()] + ["-eval", script],
+        ["erl", "-noshell", "-pa", *beams.ebins(), "-eval", script],
         capture_output=True,
         text=True,
         check=True,
     )
-    os.unlink(file.name)
+    Path(file.name).unlink()
     return json.loads(result.stdout)
 
 

@@ -14,8 +14,9 @@ import secrets
 import shlex
 import threading
 import urllib.parse
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, Protocol, cast, override
+from typing import Any, Protocol, override
 lazy import http.client
 
 lazy from pydantic import ValidationError
@@ -65,7 +66,7 @@ class ColabInstance(Record):
     url: str | None
     token: str | None
     token_expires_in: int | None
-    raw: dict[str, Any]
+    raw: dict[str, object]
 
     @property
     def gpu(self) -> str | None:
@@ -136,28 +137,59 @@ class _SecretValue(Protocol):
 
 
 class _RuntimeProxyPayload(Protocol):
-    url: str | None
-    token: _SecretValue | None
-    token_expires_in: int | None
+    @property
+    def url(self) -> str | None: ...
+    @property
+    def token(self) -> _SecretValue | None: ...
+    @property
+    def token_expires_in(self) -> int | None: ...
 
 
 class _AssignmentPayloadProto(Protocol):
-    endpoint: str | None
-    id: str | None
-    name: str | None
-    variant: str
-    accelerator: str | None
-    shape: str
-    status: str
-    runtime_proxy_info: _RuntimeProxyPayload | None
+    @property
+    def endpoint(self) -> str | None: ...
+    @property
+    def id(self) -> str | None: ...
+    @property
+    def name(self) -> str | None: ...
+    @property
+    def variant(self) -> str: ...
+    @property
+    def accelerator(self) -> str | None: ...
+    @property
+    def shape(self) -> str: ...
+    @property
+    def status(self) -> str: ...
+    @property
+    def runtime_proxy_info(self) -> _RuntimeProxyPayload | None: ...
 
+
+class _AssignmentsEnvelopeProto(Protocol):
+    @property
+    def assignments(self) -> Sequence[_AssignmentPayloadProto]: ...
+
+
+class _ModelValidator[T](Protocol):
+    def model_validate(self, obj: object) -> T: ...
+
+
+class _ListAdapterProto(Protocol):
+    def validate_python(self, obj: object, /) -> Sequence[_AssignmentPayloadProto]: ...
+
+
+type _AssignmentModels = tuple[
+    _ModelValidator[_AssignmentPayloadProto],
+    _ModelValidator[_AssignmentsEnvelopeProto],
+    _ListAdapterProto,
+    type[ValidationError],
+]
 
 _models_lock = threading.Lock()
 # `(assignment, assignments, list adapter, ValidationError)` once built.
-_models_cache: tuple[Any, Any, Any, type[ValidationError]] | None = None
+_models_cache: _AssignmentModels | None = None
 
 
-def _assignment_models() -> tuple[Any, Any, Any, type[ValidationError]]:
+def _assignment_models() -> _AssignmentModels:
     """Build the assignment models on first use, once.
 
     Loading this plugin at kernel startup must not pay for Pydantic's import
@@ -237,16 +269,17 @@ def _assignment_models() -> tuple[Any, Any, Any, type[ValidationError]]:
 
             assignments: list[_AssignmentPayload]
 
-        _models_cache = (
+        built: _AssignmentModels = (
             _AssignmentPayload,
             _AssignmentsPayload,
             TypeAdapter(list[_AssignmentPayload]),
             ValidationError,
         )
-        return _models_cache
+        _models_cache = built
+        return built
 
 
-def _format_loc(loc: tuple[Any, ...]) -> str:
+def _format_loc(loc: tuple[int | str, ...]) -> str:
     text = ""
     for part in loc:
         if isinstance(part, int):
@@ -257,7 +290,7 @@ def _format_loc(loc: tuple[Any, ...]) -> str:
 
 
 def _validation_error(
-    error: ValidationError, context: str, prefix: tuple[Any, ...] = ()
+    error: ValidationError, context: str, prefix: tuple[int | str, ...] = ()
 ) -> ColabError:
     # Never include input values or context: they may carry the proxy token.
     details = "; ".join(
@@ -271,7 +304,7 @@ def _validation_error(
 
 def _instance_from_payload(
     payload: _AssignmentPayloadProto,
-    raw: dict[str, Any],
+    raw: dict[str, object],
     *,
     location: str = "endpoint",
 ) -> ColabInstance:
@@ -303,19 +336,20 @@ HostErrorType: type[Exception] = Exception
 
 async def _account() -> dict[str, str]:
     """The signed-in account: `access` token and `email`, refreshed by the daemon."""
+    assert host_call is not None
     try:
-        return cast(
-            "dict[str, str]", await cast("Host", host_call)("colab.account", {})
-        )
+        raw = await host_call("colab.account", {})
     except HostErrorType as error:
         raise ColabError(str(error)) from error
+    if not isinstance(raw, dict):
+        raise ColabError("invalid Colab account payload")
+    return {k: v for k, v in raw.items() if isinstance(k, str) and isinstance(v, str)}
 
 
 async def _route() -> albedo_proxy.Route | None:
+    assert host_call is not None
     try:
-        return albedo_proxy.Route.parse(
-            await cast("Host", host_call)("colab.route", {})
-        )
+        return albedo_proxy.Route.parse(await host_call("colab.route", {}))
     except (HostErrorType, ValueError) as error:
         raise ColabError(str(error)) from error
 
@@ -390,7 +424,7 @@ async def _request(
     raise ColabError(f"Colab {reason} ({status}): {text[:200]}", status)
 
 
-def _parse_instance(item: dict[str, Any]) -> ColabInstance:
+def _parse_instance(item: object) -> ColabInstance:
     if not isinstance(item, dict):
         raise ColabError(
             "invalid Colab assignment: assignment: Input should be a valid object"
@@ -735,9 +769,12 @@ def _runtime_open(
         ) from None
 
 
-def _runtime_json(url: str, route: albedo_proxy.Route | None) -> dict[str, Any]:
+def _runtime_json(url: str, route: albedo_proxy.Route | None) -> dict[str, object]:
     with _runtime_open(url, route) as response:
-        return json.load(response)
+        data = json.load(response)
+    if not isinstance(data, dict):
+        raise ColabError("invalid Colab runtime JSON response")
+    return data
 
 
 async def runtime_status(instance: str | ColabInstance) -> Record:

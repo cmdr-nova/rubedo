@@ -271,8 +271,7 @@ def pool_report(runs: list[dict[str, Any]]) -> dict[str, Any]:
         return next(p for p in run["checkpoints"] if p["label"] == label)
 
     def kernel(run: dict[str, Any], label: str, which: str) -> dict[str, Any]:
-        item = held_kernel(at(run, label), run["pool_sessions"][which])
-        return item
+        return held_kernel(at(run, label), run["pool_sessions"][which])
 
     return {
         "warm_pss": summary(

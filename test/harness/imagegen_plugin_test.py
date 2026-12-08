@@ -18,6 +18,7 @@ import os
 import struct
 import sys
 import tempfile
+import types
 import zlib
 from collections.abc import Awaitable, Callable
 from contextlib import redirect_stdout
@@ -139,7 +140,12 @@ class Saving:
     def __enter__(self) -> Saving:
         return self
 
-    def __exit__(self, kind: Any, value: Any, trace: Any) -> Any:
+    def __exit__(
+        self,
+        kind: type[BaseException] | None,
+        value: BaseException | None,
+        trace: types.TracebackType | None,
+    ) -> Any:
         result = self.file.__exit__(kind, value, trace)
         if kind is None and self.failure == "close":
             raise OSError(5, "injected close failure")
@@ -151,7 +157,7 @@ class Workspace:
 
     def __enter__(self) -> Path:
         self.directory = tempfile.TemporaryDirectory()
-        self.before = os.getcwd()
+        self.before = Path.cwd()
         os.chdir(self.directory.name)
         # The cwd is the real path; macOS's temporary directory is a symlink.
         return Path(self.directory.name).resolve()

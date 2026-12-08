@@ -5,6 +5,7 @@ import hashlib
 import os
 import threading
 from collections.abc import Callable
+from pathlib import Path
 
 
 def environment_hash() -> bytes:
@@ -23,7 +24,7 @@ _Descriptor = tuple[int, int, int, int]  # fd, device, inode, mode
 def descriptors() -> set[_Descriptor] | None:
     for directory in ("/proc/self/fd", "/dev/fd"):
         try:
-            names = os.listdir(directory)
+            names = [entry.name for entry in Path(directory).iterdir()]
         except OSError:
             continue
         result = set()

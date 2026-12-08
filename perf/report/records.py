@@ -66,7 +66,7 @@ ACCEPTED = Path(__file__).parents[1] / "accepted.toml"
 
 def accepted(path: str | Path = ACCEPTED) -> dict[str, Any]:
     """accepted.toml as {metric: {commit: {value, reason}}}."""
-    return tomllib.loads(Path(path).read_text())
+    return tomllib.loads(Path(path).read_text(encoding="utf-8"))
 
 
 def baseline(

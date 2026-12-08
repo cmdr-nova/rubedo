@@ -15,6 +15,7 @@ import shutil
 import tempfile
 from contextlib import ExitStack
 from pathlib import Path
+from types import TracebackType
 from typing import Any, Self
 
 from _transfer_support import (
@@ -96,8 +97,13 @@ class Checklist:
             raise
         return self
 
-    def __exit__(self, *failure: Any) -> None:
-        self.stack.__exit__(*failure)
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        self.stack.__exit__(exc_type, exc, tb)
 
     def schedule(
         self, kind: str, prompt: str, delay: int, every: int | None = None

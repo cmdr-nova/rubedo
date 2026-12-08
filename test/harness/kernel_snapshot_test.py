@@ -11,7 +11,6 @@ value is pickled on its own, which once made a restored instance's class a
 different object from its class's name (RestoredIdentityTest).
 """
 
-import os
 import sys
 import tempfile
 from pathlib import Path
@@ -133,7 +132,7 @@ def probe(kernel: Kernel) -> dict[str, str]:
 def test_a_restored_kernel_holds_what_the_saved_one_held(
     program: list[tuple[str, str, str]],
 ) -> None:
-    path = os.path.join(tempfile.mkdtemp(), "session.state")
+    path = str(Path(tempfile.mkdtemp()) / "session.state")
     saved = Kernel()
     try:
         assert saved.execute(SETUP)["status"] == "ok"
@@ -171,7 +170,7 @@ def test_a_restored_kernel_holds_what_the_saved_one_held(
 
 
 def restored(code: str, check: str) -> str:
-    path = os.path.join(tempfile.mkdtemp(), "session.state")
+    path = str(Path(tempfile.mkdtemp()) / "session.state")
     saved = Kernel()
     try:
         assert saved.execute(code)["status"] == "ok"

@@ -11,7 +11,7 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import BinaryIO, cast
+from typing import BinaryIO
 
 import albedo_api
 import albedo_trace
@@ -45,7 +45,7 @@ def prune_spills(directory: str) -> None:
     global SPILL_DIR
     SPILL_DIR = directory
     try:
-        os.makedirs(directory, exist_ok=True)
+        Path(directory).mkdir(exist_ok=True, parents=True)
         with os.scandir(directory) as entries:
             stale = [
                 entry.path
@@ -57,7 +57,7 @@ def prune_spills(directory: str) -> None:
         return
     for path in stale:
         with contextlib.suppress(OSError):
-            os.unlink(path)
+            Path(path).unlink()
 
 
 @dataclass(frozen=True)
@@ -250,10 +250,13 @@ class Capture:
     def revive(cls, saved: dict[str, object]) -> Capture:
         """Read cell/job output from disk; rehydrate the writable native channel."""
         capture = cls(str(saved["id"]), str(saved["kind"]))
-        capture.seen = int(cast("int", saved["seen"]))
+        seen = saved["seen"]
+        capture.seen = int(seen) if isinstance(seen, int | str) else 0
         capture.finished = capture.kind != "native"
-        capture.spill = cast("str | None", saved["spill"])
-        capture.spilled = int(cast("int", saved["spilled"]))
+        spill = saved["spill"]
+        capture.spill = spill if isinstance(spill, str) else None
+        spilled = saved["spilled"]
+        capture.spilled = int(spilled) if isinstance(spilled, int | str) else 0
         tail = saved.get("tail")
         if isinstance(tail, bytes):
             capture._tail = bytearray(tail)
@@ -519,7 +522,7 @@ class Capture:
             with os.fdopen(fd, "wb") as destination:
                 destination.write(data)
         except BaseException:
-            os.unlink(path)
+            Path(path).unlink()
             raise
         return (
             f"not attached, this cell's {full} is full: saved to {path}; "
@@ -574,10 +577,14 @@ def image_header(data: bytes) -> tuple[str, int, int, int] | None:
         return ("image/png", width, height, 8) if width > 0 and height > 0 else None
     if data[:2] == b"\xff\xd8":
         return jpeg_size(data, 2)
-    if data[:4] == b"RIFF" and data[8:12] == b"WEBP" and len(data) >= 12:
-        if struct.unpack("<I", data[4:8])[0] + 8 == len(data):
-            size = webp_size(data, 12)
-            return None if size is None else (*size, len(data))
+    if (
+        data[:4] == b"RIFF"
+        and data[8:12] == b"WEBP"
+        and len(data) >= 12
+        and struct.unpack("<I", data[4:8])[0] + 8 == len(data)
+    ):
+        size = webp_size(data, 12)
+        return None if size is None else (*size, len(data))
     return None
 
 
@@ -650,11 +657,15 @@ def webp_size(data: bytes, at: int) -> tuple[str, int, int] | None:
         if kind == b"VP8L" and size >= 5 and len(body) >= 5 and body[0] == 0x2F:
             bits = struct.unpack("<I", body[1:5])[0]
             return ("image/webp", (bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1)
-        if kind == b"VP8 " and size >= 10 and len(body) >= 10:
-            if body[3:6] == b"\x9d\x01\x2a":
-                width, height = struct.unpack("<HH", body[6:10])
-                width, height = width & 0x3FFF, height & 0x3FFF
-                return ("image/webp", width, height) if width and height else None
+        if (
+            kind == b"VP8 "
+            and size >= 10
+            and len(body) >= 10
+            and body[3:6] == b"\x9d\x01\x2a"
+        ):
+            width, height = struct.unpack("<HH", body[6:10])
+            width, height = width & 0x3FFF, height & 0x3FFF
+            return ("image/webp", width, height) if width and height else None
         at += 8 + size + size % 2
         if at > len(data):
             return None

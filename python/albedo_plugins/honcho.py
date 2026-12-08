@@ -1,7 +1,5 @@
 """Query the human peer bound to this session's Honcho enrollment."""
 
-from typing import cast
-
 from albedo_api import Host, HostError, PythonApi, scoped_host
 
 
@@ -11,11 +9,19 @@ class Honcho:
 
     async def ask(self, question: str) -> str:
         """Ask about remembered preferences or previous conversations."""
-        return cast("str", await self._host("honcho.ask", {"question": question}))
+        reply = await self._host("honcho.ask", {"question": question})
+        if not isinstance(reply, str):
+            raise TypeError(f"expected str from honcho.ask, got {type(reply).__name__}")
+        return reply
 
     async def status(self) -> dict[str, object]:
         """This session's enrollment, pending deliveries, and pause reason."""
-        return cast("dict[str, object]", await self._host("honcho.status", {}))
+        reply = await self._host("honcho.status", {})
+        if not isinstance(reply, dict):
+            raise TypeError(
+                f"expected dict from honcho.status, got {type(reply).__name__}"
+            )
+        return reply
 
 
 class HonchoError(HostError):

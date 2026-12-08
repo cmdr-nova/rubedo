@@ -283,11 +283,8 @@ def normal(type_name: str, value: dict[str, Any]) -> dict[str, Any]:
         else:
             item = one(field, item)
         default = (
-            item in ({}, [], 0, "", b"", False)
-            and field[TYPE] != spaces.MESSAGE
-            or item in ([], {})
-            and (field[REPEATED] or entry.get("map_entry"))
-        )
+            item in ({}, [], 0, "", b"", False) and field[TYPE] != spaces.MESSAGE
+        ) or (item in ([], {}) and (field[REPEATED] or entry.get("map_entry")))
         if field[TYPE] == spaces.ENUM and not field[REPEATED]:
             default = FIXTURE["enums"][field[TYPE_NAME]].get(item) == 0
         if default and not (field[ONEOF] or field[OPTIONAL]):

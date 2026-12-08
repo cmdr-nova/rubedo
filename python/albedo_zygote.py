@@ -16,6 +16,7 @@ import contextlib
 import gc
 import json
 import os
+import pathlib
 import select
 import signal
 import socket
@@ -65,10 +66,10 @@ def main(path: str, modules: list[str]) -> None:
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
         directory, name = os.path.split(path)
         os.chdir(directory)
-        if os.path.exists(name):
-            os.unlink(name)
+        if pathlib.Path(name).exists():
+            pathlib.Path(name).unlink()
         listener.bind(name)
-        os.chmod(name, 0o600)
+        pathlib.Path(name).chmod(0o600)
         listener.listen(64)
         # Children are reaped by the kernel; each resets this before running code.
         signal.signal(signal.SIGCHLD, signal.SIG_IGN)

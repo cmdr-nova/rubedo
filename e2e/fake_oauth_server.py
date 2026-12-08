@@ -24,7 +24,7 @@ from urllib.parse import parse_qs, urlencode, urlparse
 class AuthServer(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, expires_in: int | float = 3600) -> None:
+    def __init__(self, expires_in: float = 3600) -> None:
         super().__init__(("127.0.0.1", 0), Handler)
         self.expires_in = expires_in
         self.clients: dict[Any, dict[str, Any]] = {}
@@ -78,7 +78,7 @@ class AuthServer(ThreadingHTTPServer):
                 "scope": scope,
                 "resource": resource,
             }
-        tokens = {
+        return {
             "access_token": access,
             "token_type": "Bearer",
             "expires_in": self.expires_in,
@@ -86,7 +86,6 @@ class AuthServer(ThreadingHTTPServer):
             "scope": scope,
             "id_token": jwt({"sub": "u1", "email": "ana@example.com"}),
         }
-        return tokens
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -105,7 +104,7 @@ class Handler(BaseHTTPRequestHandler):
         self.auth_server.seen.append({"path": url.path, "query": query})
         if url.path == "/.well-known/oauth-authorization-server":
             issuer = self.auth_server.issuer
-            return self.json(
+            self.json(
                 200,
                 {
                     "issuer": issuer,
@@ -117,8 +116,10 @@ class Handler(BaseHTTPRequestHandler):
                     "authorization_response_iss_parameter_supported": True,
                 },
             )
+            return
         if url.path == "/authorize":
-            return self.authorize(query)
+            self.authorize(query)
+            return
         self.json(404, {"error": "not_found"})
 
     def authorize(self, query: dict[str, str]) -> None:
@@ -130,7 +131,8 @@ class Handler(BaseHTTPRequestHandler):
             or not query.get("code_challenge")
             or not query.get("resource")
         ):
-            return self.json(400, {"error": "invalid_request"})
+            self.json(400, {"error": "invalid_request"})
+            return
         code = secrets.token_hex(8)
         self.auth_server.codes[code] = query
         location = (
@@ -153,14 +155,16 @@ class Handler(BaseHTTPRequestHandler):
             self.auth_server.seen.append({"path": url.path, "body": request})
             client = f"client-{len(self.auth_server.clients) + 1}"
             self.auth_server.clients[client] = request
-            return self.json(
+            self.json(
                 201,
                 {"client_id": client, "token_endpoint_auth_method": "none", **request},
             )
+            return
         if url.path == "/token":
             form = {key: values[0] for key, values in parse_qs(body.decode()).items()}
             self.auth_server.seen.append({"path": url.path, "body": form})
-            return self.token(form)
+            self.token(form)
+            return
         self.json(404, {"error": "not_found"})
 
     def token(self, form: dict[str, str]) -> None:
@@ -179,23 +183,27 @@ class Handler(BaseHTTPRequestHandler):
                 or grant["client_id"] != form.get("client_id")
                 or grant["resource"] != form.get("resource")
             ):
-                return self.json(400, {"error": "invalid_grant"})
+                self.json(400, {"error": "invalid_grant"})
+                return
             scope = grant.get("scope", "")
-            return self.json(
+            self.json(
                 200,
                 self.auth_server.issue(grant["client_id"], scope, grant["resource"]),
             )
+            return
         if form.get("grant_type") == "refresh_token":
             with self.auth_server.lock:
                 grant = self.auth_server.refresh.pop(form.get("refresh_token"), None)
             if grant is None or grant["resource"] != form.get("resource"):
-                return self.json(400, {"error": "invalid_grant"})
-            return self.json(
+                self.json(400, {"error": "invalid_grant"})
+                return
+            self.json(
                 200,
                 self.auth_server.issue(
                     grant["client"], grant["scope"], grant["resource"]
                 ),
             )
+            return
         self.json(400, {"error": "unsupported_grant_type"})
 
     def json(self, status: int, value: Any) -> None:

@@ -43,6 +43,7 @@ def test_unused_spare_exits_cleanly_on_eof() -> None:
         input=b"",
         capture_output=True,
         timeout=30,
+        check=False,
     )
     assert "ready" in json.loads(result.stdout)
     assert result.returncode == 0, result.stderr.decode()
@@ -67,6 +68,7 @@ def test_spare_preloads_bare_and_qualified_module_names(modules: list[str]) -> N
         input=b"",
         capture_output=True,
         timeout=30,
+        check=False,
     )
     assert result.returncode == 0, result.stderr.decode()
     assert "ready" in json.loads(result.stdout)
@@ -80,6 +82,7 @@ def test_preimport_loads_bare_and_qualified_module_names() -> None:
             capture_output=True,
             text=True,
             timeout=30,
+            check=False,
         )
     assert result.returncode == 0, result.stderr
     report = json.loads(result.stdout)
@@ -93,6 +96,7 @@ def test_partial_adoption_is_still_an_error() -> None:
         input=b"{",
         capture_output=True,
         timeout=30,
+        check=False,
     )
     assert result.returncode != 0
     assert b"invalid spare adoption frame" in result.stderr

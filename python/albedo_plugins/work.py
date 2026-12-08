@@ -1,5 +1,4 @@
 import builtins
-from typing import cast
 
 from albedo_api import Host, HostError, PythonApi, Record, scoped_host
 
@@ -21,28 +20,34 @@ class WorkItem(Record):
 host: Host
 
 
+async def _host_dict(method: str, args: dict[str, object]) -> dict[str, object]:
+    reply = await host(method, args)
+    if not isinstance(reply, dict):
+        raise TypeError(f"expected dict from {method}, got {type(reply).__name__}")
+    return reply
+
+
 class Work:
     async def list(self, after: int = 0, limit: int = 50) -> builtins.list[WorkItem]:
-        return [
-            WorkItem(item)
-            for item in cast(
-                "builtins.list[dict[str, object]]",
-                await host("work.list", {"after": after, "limit": limit}),
-            )
-        ]
+        raw = await host("work.list", {"after": after, "limit": limit})
+        if not isinstance(raw, list):
+            raise TypeError(f"expected list from work.list, got {type(raw).__name__}")
+        items: builtins.list[WorkItem] = []
+        for item in raw:
+            if not isinstance(item, dict):
+                raise TypeError("malformed work.list entry")
+            items.append(WorkItem(item))
+        return items
 
     async def get(self, id: int) -> WorkItem:
-        return WorkItem(cast("dict[str, object]", await host("work.get", {"id": id})))
+        return WorkItem(await _host_dict("work.get", {"id": id}))
 
     async def create(
         self, title: str, notes: str = "", parent: int | None = None
     ) -> WorkItem:
         return WorkItem(
-            cast(
-                "dict[str, object]",
-                await host(
-                    "work.create", {"title": title, "notes": notes, "parent": parent}
-                ),
+            await _host_dict(
+                "work.create", {"title": title, "notes": notes, "parent": parent}
             )
         )
 
@@ -51,19 +56,13 @@ class Work:
         if unknown := changes.keys() - allowed:
             raise ValueError("unknown work fields: " + repr(unknown))
         return WorkItem(
-            cast(
-                "dict[str, object]",
-                await host("work.update", {"id": id, "revision": revision, **changes}),
-            )
+            await _host_dict("work.update", {"id": id, "revision": revision, **changes})
         )
 
     async def delete(self, id: int, *, revision: int) -> WorkItem:
         """Remove an item at the revision you last read; one with sub-items stays."""
         return WorkItem(
-            cast(
-                "dict[str, object]",
-                await host("work.delete", {"id": id, "revision": revision}),
-            )
+            await _host_dict("work.delete", {"id": id, "revision": revision})
         )
 
 

@@ -3,13 +3,12 @@ and prints their merged verdict as one JSON line (robot-docs/hooks.md). The
 hooks extension starts one per event, with the request on stdin."""
 
 import json
-import os
 import re
 import subprocess
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, TypedDict, Unpack
+from typing import TypedDict, Unpack
 
 from albedo_helper_lifetime import Commands, read_request
 
@@ -94,11 +93,12 @@ def matches(matcher: str, subject: str) -> bool:
 
 
 def execute(
-    commands: Commands, command: str, payload: dict[str, Any], timeout: float
+    commands: Commands, command: str, payload: dict[str, object], timeout: float
 ) -> tuple[int, str, str]:
     """One command in its own process group, the payload on stdin; output
     goes to files, so a backgrounded child holding a pipe cannot hang us."""
-    cwd = payload["cwd"] if os.path.isdir(payload["cwd"]) else None
+    raw_cwd = payload["cwd"]
+    cwd = raw_cwd if isinstance(raw_cwd, str) and Path(raw_cwd).is_dir() else None
     with (
         tempfile.TemporaryFile() as stdin,
         tempfile.TemporaryFile() as out,
@@ -126,16 +126,20 @@ def execute(
 
 
 def judge(
-    commands: Commands, definition: dict[str, Any], payload: dict[str, Any]
+    commands: Commands, definition: dict[str, object], payload: dict[str, object]
 ) -> Verdict:
     """What one command said, in the shape the hooks extension decodes. A
     command that fails or answers nonsense fails open with a note."""
-    event = payload["hook_event_name"]
+    event = str(payload["hook_event_name"])
     try:
         command, timeout = definition.get("command"), definition.get("timeout", 600)
         if definition.get("type") != "command" or not isinstance(command, str):
             raise ValueError("only command hooks are supported")
-        if type(timeout) not in (int, float) or not 0 < timeout < float("inf"):
+        if (
+            not isinstance(timeout, int | float)
+            or isinstance(timeout, bool)
+            or not 0 < timeout < float("inf")
+        ):
             raise ValueError("timeout must be a positive number of seconds")
         status, stdout, stderr = execute(commands, command, payload, timeout)
         if status == 2:
@@ -159,7 +163,7 @@ def judge(
 
 def answer(event: str, output: object) -> Verdict:
     if not isinstance(output, dict):
-        raise ValueError("hook output must be a JSON object")
+        raise TypeError("hook output must be a JSON object")
     specific = output.get("hookSpecificOutput") or {}
     result = verdict()
     if output.get("continue") is False:

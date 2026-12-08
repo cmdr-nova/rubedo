@@ -19,6 +19,7 @@ import sys
 import tempfile
 from contextlib import ExitStack, closing
 from pathlib import Path
+from types import TracebackType
 from typing import Any, Self
 
 from _transfer_support import (
@@ -112,8 +113,13 @@ class Forwarding:
             raise
         return self
 
-    def __exit__(self, *failure: Any) -> None:
-        self.stack.__exit__(*failure)
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        self.stack.__exit__(exc_type, exc, tb)
 
     def execute(self, daemon: Albedo | Daemon, session: str, source: str) -> str:
         """Runs one python cell in `session` on `daemon` (the app or the

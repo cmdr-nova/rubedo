@@ -18,6 +18,7 @@ import tempfile
 import threading
 from collections.abc import Collection
 from pathlib import Path
+from types import TracebackType
 from typing import Any, Self
 
 import harness
@@ -42,8 +43,13 @@ class Standbys:
         self.stack.callback(self.stop)
         return self
 
-    def __exit__(self, *failure: Any) -> None:
-        self.stack.__exit__(*failure)
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        self.stack.__exit__(exc_type, exc, tb)
 
     def daemon(self, name: str, **env: str) -> harness.Daemon:
         daemon = harness.Daemon(name)
@@ -70,7 +76,7 @@ class Standbys:
                     record["digest"] == digest
                     and record["pid"] not in other_than
                     and alive(record["pid"])
-                    and os.path.exists(record["socket"])
+                    and Path(record["socket"]).exists()
                 ):
                     found.update(record)
                     return True
@@ -98,7 +104,7 @@ def test_a_boot_through_a_standby_keeps_its_sessions_like_a_cold_one() -> None:
         second = standbys.daemon("second")
         second.boot()
         assert pid(second) == standby["pid"]
-        assert not os.path.exists(standby["socket"])
+        assert not Path(standby["socket"]).exists()
         record = json.loads((second.home / "daemon.json").read_text())
         assert record["digest"] == snapshot_digest()
         # The CLI left the next launch a standby of its own, and of two

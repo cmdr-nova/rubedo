@@ -18,7 +18,7 @@ import struct
 import time
 import urllib.parse
 import warnings
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from pathlib import Path
@@ -79,12 +79,12 @@ GRPC_CODES = dict(
 
 class _CuaModule(Protocol):
     @property
-    def CuaError(self) -> type[_CuaError]: ...
+    def CuaError(self) -> type[_CuaError]: ...  # noqa: N802
 
     @property
     def attach_media(self) -> Callable[[bytes], str] | None: ...
 
-    def settings_section(self) -> dict[str, Any]: ...
+    def settings_section(self) -> dict[str, object]: ...
 
 
 def _cua() -> _CuaModule:
@@ -226,7 +226,11 @@ class _Schema:
                 )
         return list(file.get("dependency", []))
 
-    def _add_message(self, scope: str, message: dict[str, Any]) -> None:
+    def _add_message(
+        self,
+        scope: str,
+        message: dict[str, Any],  # noqa: AL021
+    ) -> None:
         name = f"{scope}.{message['name']}"
         self.define(
             name,
@@ -248,17 +252,17 @@ class _Schema:
         for enum in message.get("enum_type", []):
             self._add_enum(name, enum)
 
-    def _add_enum(self, scope: str, enum: dict[str, Any]) -> None:
+    def _add_enum(self, scope: str, enum: dict[str, Any]) -> None:  # noqa: AL021
         self.enums[f"{scope}.{enum['name']}"] = {
             v["name"]: v.get("number", 0) for v in enum.get("value", [])
         }
 
     # decoding
 
-    def decode(self, type_name: str, data: bytes) -> dict[str, Any]:
+    def decode(self, type_name: str, data: bytes) -> dict[str, Any]:  # noqa: AL021
         """The message as a dict of the fields present on the wire, maps as dicts."""
         message = self.message(type_name)
-        out: dict[str, Any] = {}
+        out: dict[str, Any] = {}  # noqa: AL021
         for number, wire, value in _wire_fields(data):
             spec = message.fields.get(number)
             if spec is None:
@@ -286,7 +290,7 @@ class _Schema:
         target = self.messages.get(spec.type_name)
         return spec.type == MESSAGE and target is not None and target.map_entry
 
-    def _unpack(self, spec: _Field, data: bytes) -> list[Any]:
+    def _unpack(self, spec: _Field, data: bytes) -> list[object]:
         if spec.type in _FIXED:
             size = struct.calcsize(_FIXED[spec.type])
             return [
@@ -328,7 +332,7 @@ class _Schema:
 
     # encoding
 
-    def encode(self, type_name: str, value: Mapping[str, Any]) -> bytes:
+    def encode(self, type_name: str, value: Mapping[str, object]) -> bytes:
         """Serialize a dict keyed by proto (or JSON) field names; None values
         are skipped."""
         message = self.message(type_name)
@@ -344,9 +348,13 @@ class _Schema:
                     code="invalid_request",
                 )
             if self._is_map(spec):
-                items: list[Any] = [{"key": k, "value": v} for k, v in item.items()]
+                if not isinstance(item, Mapping):
+                    raise _error(f"{key} takes a mapping", code="invalid_request")
+                items: list[object] = [{"key": k, "value": v} for k, v in item.items()]
             elif spec.repeated:
-                if isinstance(item, (str, bytes, Mapping)):
+                if isinstance(item, (str, bytes, Mapping)) or not isinstance(
+                    item, Iterable
+                ):
                     raise _error(f"{key} takes a list", code="invalid_request")
                 items = list(item)
             else:
@@ -424,90 +432,113 @@ def _default(spec: _Field) -> object:
 
 def _bootstrap() -> _Schema:
     """descriptor.proto, reflection and google.rpc.Status: enough to read the rest."""
-    schema, F = _Schema(), _Field
+    schema, field = _Schema(), _Field
     g, r = ".google.protobuf.", ".grpc.reflection.v1."
     schema.define(
         g + "FileDescriptorProto",
-        F("name", 1, STRING),
-        F("package", 2, STRING),
-        F("dependency", 3, STRING, repeated=True),
-        F("message_type", 4, MESSAGE, repeated=True, type_name=g + "DescriptorProto"),
-        F("enum_type", 5, MESSAGE, repeated=True, type_name=g + "EnumDescriptorProto"),
-        F("service", 6, MESSAGE, repeated=True, type_name=g + "ServiceDescriptorProto"),
+        field("name", 1, STRING),
+        field("package", 2, STRING),
+        field("dependency", 3, STRING, repeated=True),
+        field(
+            "message_type", 4, MESSAGE, repeated=True, type_name=g + "DescriptorProto"
+        ),
+        field(
+            "enum_type", 5, MESSAGE, repeated=True, type_name=g + "EnumDescriptorProto"
+        ),
+        field(
+            "service", 6, MESSAGE, repeated=True, type_name=g + "ServiceDescriptorProto"
+        ),
     )
     schema.define(
         g + "DescriptorProto",
-        F("name", 1, STRING),
-        F("field", 2, MESSAGE, repeated=True, type_name=g + "FieldDescriptorProto"),
-        F("nested_type", 3, MESSAGE, repeated=True, type_name=g + "DescriptorProto"),
-        F("enum_type", 4, MESSAGE, repeated=True, type_name=g + "EnumDescriptorProto"),
-        F("options", 7, MESSAGE, type_name=g + "MessageOptions"),
+        field("name", 1, STRING),
+        field("field", 2, MESSAGE, repeated=True, type_name=g + "FieldDescriptorProto"),
+        field(
+            "nested_type", 3, MESSAGE, repeated=True, type_name=g + "DescriptorProto"
+        ),
+        field(
+            "enum_type", 4, MESSAGE, repeated=True, type_name=g + "EnumDescriptorProto"
+        ),
+        field("options", 7, MESSAGE, type_name=g + "MessageOptions"),
     )
-    schema.define(g + "MessageOptions", F("map_entry", 7, BOOL))
+    schema.define(g + "MessageOptions", field("map_entry", 7, BOOL))
     schema.define(
         g + "FieldDescriptorProto",
-        F("name", 1, STRING),
-        F("number", 3, INT32),
-        F("label", 4, INT32),
-        F("type", 5, INT32),
-        F("type_name", 6, STRING),
-        F("json_name", 10, STRING),
+        field("name", 1, STRING),
+        field("number", 3, INT32),
+        field("label", 4, INT32),
+        field("type", 5, INT32),
+        field("type_name", 6, STRING),
+        field("json_name", 10, STRING),
     )
     schema.define(
         g + "EnumDescriptorProto",
-        F("name", 1, STRING),
-        F("value", 2, MESSAGE, repeated=True, type_name=g + "EnumValueDescriptorProto"),
+        field("name", 1, STRING),
+        field(
+            "value", 2, MESSAGE, repeated=True, type_name=g + "EnumValueDescriptorProto"
+        ),
     )
     schema.define(
-        g + "EnumValueDescriptorProto", F("name", 1, STRING), F("number", 2, INT32)
+        g + "EnumValueDescriptorProto",
+        field("name", 1, STRING),
+        field("number", 2, INT32),
     )
     schema.define(
         g + "ServiceDescriptorProto",
-        F("name", 1, STRING),
-        F("method", 2, MESSAGE, repeated=True, type_name=g + "MethodDescriptorProto"),
+        field("name", 1, STRING),
+        field(
+            "method", 2, MESSAGE, repeated=True, type_name=g + "MethodDescriptorProto"
+        ),
     )
     schema.define(
         g + "MethodDescriptorProto",
-        F("name", 1, STRING),
-        F("input_type", 2, STRING),
-        F("output_type", 3, STRING),
+        field("name", 1, STRING),
+        field("input_type", 2, STRING),
+        field("output_type", 3, STRING),
     )
     schema.define(
         r + "ServerReflectionRequest",
-        F("file_by_filename", 3, STRING),
-        F("file_containing_symbol", 4, STRING),
-        F("list_services", 7, STRING),
+        field("file_by_filename", 3, STRING),
+        field("file_containing_symbol", 4, STRING),
+        field("list_services", 7, STRING),
     )
     schema.define(
         r + "ServerReflectionResponse",
-        F(
+        field(
             "file_descriptor_response",
             4,
             MESSAGE,
             type_name=r + "FileDescriptorResponse",
         ),
-        F("list_services_response", 6, MESSAGE, type_name=r + "ListServiceResponse"),
-        F("error_response", 7, MESSAGE, type_name=r + "ErrorResponse"),
+        field(
+            "list_services_response",
+            6,
+            MESSAGE,
+            type_name=r + "ListServiceResponse",
+        ),
+        field("error_response", 7, MESSAGE, type_name=r + "ErrorResponse"),
     )
     schema.define(
         r + "FileDescriptorResponse",
-        F("file_descriptor_proto", 1, BYTES, repeated=True),
+        field("file_descriptor_proto", 1, BYTES, repeated=True),
     )
     schema.define(
         r + "ListServiceResponse",
-        F("service", 1, MESSAGE, repeated=True, type_name=r + "ServiceResponse"),
+        field("service", 1, MESSAGE, repeated=True, type_name=r + "ServiceResponse"),
     )
-    schema.define(r + "ServiceResponse", F("name", 1, STRING))
+    schema.define(r + "ServiceResponse", field("name", 1, STRING))
     schema.define(
-        r + "ErrorResponse", F("error_code", 1, INT32), F("error_message", 2, STRING)
+        r + "ErrorResponse",
+        field("error_code", 1, INT32),
+        field("error_message", 2, STRING),
     )
     schema.define(
         ".google.rpc.Status",
-        F("code", 1, INT32),
-        F("message", 2, STRING),
-        F("details", 3, MESSAGE, repeated=True, type_name=g + "Any"),
+        field("code", 1, INT32),
+        field("message", 2, STRING),
+        field("details", 3, MESSAGE, repeated=True, type_name=g + "Any"),
     )
-    schema.define(g + "Any", F("type_url", 1, STRING), F("value", 2, BYTES))
+    schema.define(g + "Any", field("type_url", 1, STRING), field("value", 2, BYTES))
     return schema
 
 
@@ -688,7 +719,7 @@ def _status_error(
     if status == 0:
         return None
     message = urllib.parse.unquote(trailers.get("grpc-message", "")) or f"{rpc} failed"
-    details: dict[str, Any] = {}
+    details: dict[str, object] = {}
     packed = trailers.get("grpc-status-details-bin", "")
     if packed:
         with contextlib.suppress(ValueError, KeyError, IndexError):
@@ -737,7 +768,7 @@ class Endpoint:
         self.protocol: tuple[int, int] | None = None
 
     @override
-    def __getstate__(self) -> dict[str, Any]:
+    def __getstate__(self) -> dict[str, object]:
         # Connections do not survive a namespace save; the next request opens one.
         return {**self.__dict__, "_idle": []}
 
@@ -957,10 +988,10 @@ class Endpoint:
     async def call(
         self,
         name: str,
-        request: Mapping[str, Any] | None = None,
+        request: Mapping[str, object] | None = None,
         *,
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
-    ) -> list[dict[str, Any]]:
+    ) -> list[dict[str, Any]]:  # noqa: AL021
         """Every response message of one call; a unary call answers with one."""
         method = await self.method(name, timeout=timeout)
         if method.path != CAPABILITIES:
@@ -1119,7 +1150,7 @@ class Space(Record):
 
     def __init__(
         self,
-        info: Mapping[str, Any],
+        info: Mapping[str, object],
         *,
         endpoint: Endpoint | None = None,
         computer: Computer | None = None,
@@ -1153,7 +1184,7 @@ class Space(Record):
     async def call(
         self,
         method: str,
-        request: Mapping[str, Any] | None = None,
+        request: Mapping[str, object] | None = None,
         *,
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
         **fields: object,
@@ -1258,7 +1289,7 @@ class Space(Record):
     async def _pointer(
         self,
         action: str,
-        body: dict[str, Any],
+        body: Mapping[str, object],
         timeout: float,  # noqa: ASYNC109
     ) -> Record:
         return await self.call(
@@ -1270,7 +1301,7 @@ class Space(Record):
     async def _keyboard(
         self,
         action: str,
-        body: dict[str, Any],
+        body: Mapping[str, object],
         timeout: float,  # noqa: ASYNC109
     ) -> Record:
         return await self.call(
@@ -1515,7 +1546,7 @@ class Computer(Record):
     async def call(
         self,
         method: str,
-        request: Mapping[str, Any] | None = None,
+        request: Mapping[str, object] | None = None,
         *,
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
         **fields: object,
@@ -1536,8 +1567,9 @@ class Computer(Record):
     ) -> Record:
         return await self.call("SystemService/GetCapabilities", timeout=timeout)
 
-    def _space(self, info: Mapping[str, Any]) -> Space:
-        endpoint = _routes.get((self["url"], info.get("name", "")))
+    def _space(self, info: Mapping[str, object]) -> Space:
+        name = info.get("name")
+        endpoint = _routes.get((self["url"], name)) if isinstance(name, str) else None
         public = {
             k: v for k, v in info.items() if k not in ("direct_token", "direct_port")
         }

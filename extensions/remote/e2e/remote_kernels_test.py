@@ -63,7 +63,7 @@ exec /bin/sh "$@"
 
 
 def write(path: Path, content: str) -> None:
-    path.write_text(content)
+    path.write_text(content, encoding="utf-8")
     path.chmod(0o755)
 
 
@@ -98,7 +98,7 @@ class Remote:
             ),
         )
         write(remote / "loginsh", LOGIN_SHELL)
-        os.symlink(shutil.which("python3") or sys.executable, remote / "python3")
+        Path(remote / "python3").symlink_to(shutil.which("python3") or sys.executable)
         # Astral's release download goes to an offline fixture.
         app.daemon.env["PYTHONPATH"] = str(ROOT / "test/fixtures/uv_release")
         app.daemon.env["PATH"] = f"{local}{os.pathsep}{app.daemon.env['PATH']}"

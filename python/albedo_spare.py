@@ -4,8 +4,9 @@ import importlib
 import io
 import json
 import os
+import pathlib
 import sys
-from typing import NotRequired, TypedDict, cast
+from typing import NotRequired, TypedDict
 
 import albedo_api
 import albedo_bundle
@@ -29,9 +30,9 @@ def preload(argv: list[str]) -> list[str]:
     as session loading resolves them; none when it passed none."""
     names = json.loads(argv[0]) if argv else []
     if not isinstance(names, list):
-        raise ValueError(f"invalid spare preload list: {argv[0]!r}")
+        raise TypeError(f"invalid spare preload list: {argv[0]!r}")
     try:
-        return [albedo_api.plugin_module(name) for name in cast("list[object]", names)]
+        return [albedo_api.plugin_module(name) for name in names]
     except ValueError as error:
         raise ValueError(f"invalid spare preload list: {argv[0]!r}") from error
 
@@ -72,23 +73,44 @@ def main(bundle: str | None = None) -> None:
     spec = json.loads(line)
     if bundle != albedo_bundle.digest():
         raise ValueError("spare bundle changed before adoption")
-    if not isinstance(spec, dict) or not all(
-        isinstance(spec.get(key), str) for key in ("cwd", "run_dir", "modules", "token")
+    if not isinstance(spec, dict):
+        raise ValueError(  # noqa: TRY004 -- adoption frame validation raises ValueError
+            "invalid spare adoption identity"
+        )
+    cwd = spec.get("cwd")
+    run_dir = spec.get("run_dir")
+    modules = spec.get("modules")
+    token = spec.get("token")
+    if not (
+        isinstance(cwd, str)
+        and isinstance(run_dir, str)
+        and isinstance(modules, str)
+        and isinstance(token, str)
     ):
-        raise ValueError("invalid spare adoption identity")
-    identity = cast("_AdoptionIdentity", spec)
+        raise ValueError(  # noqa: TRY004 -- adoption frame validation raises ValueError
+            "invalid spare adoption identity"
+        )
+    identity: _AdoptionIdentity = {
+        "cwd": cwd,
+        "run_dir": run_dir,
+        "modules": modules,
+        "token": token,
+        "environment": spec.get("environment"),
+    }
     environment = identity.get("environment")
     if not isinstance(environment, dict) or not all(
         isinstance(key, str) and isinstance(value, str)
         for key, value in environment.items()
     ):
         raise ValueError("invalid spare adoption environment")
-    os.makedirs(identity["run_dir"], mode=0o700, exist_ok=True)
+    pathlib.Path(identity["run_dir"]).mkdir(mode=0o700, exist_ok=True, parents=True)
     os.chdir(identity["cwd"])
     os.environ.clear()
     os.environ.update(environment)
     # The ordinary detached handshake still reads the secret from stdin.
-    sys.stdin = io.TextIOWrapper(io.BytesIO((identity["token"] + "\n").encode()))
+    sys.stdin = io.TextIOWrapper(
+        io.BytesIO((identity["token"] + "\n").encode()), encoding="utf-8"
+    )
     sys.argv = [sys.argv[0], "--run", identity["run_dir"], identity["modules"]]
     albedo_proc.set_name("kernel")
     albedo_cells.main()

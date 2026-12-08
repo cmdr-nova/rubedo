@@ -52,6 +52,7 @@ async def serve(path: str, command: Sequence[str]) -> int | None:
     await asyncio.to_thread(Path(path).chmod, 0o666)
     async with server:
         await server.serve_forever()
+    return None
 
 
 def main() -> Never:

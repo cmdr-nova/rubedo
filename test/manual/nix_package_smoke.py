@@ -31,6 +31,7 @@ with tempfile.TemporaryDirectory(prefix="albedo-nix-smoke-") as directory:
             capture_output=True,
             text=True,
             timeout=45,
+            check=False,
         )
         if result.returncode:
             print(result.stdout, result.stderr)
@@ -61,5 +62,6 @@ with tempfile.TemporaryDirectory(prefix="albedo-nix-smoke-") as directory:
             capture_output=True,
             text=True,
             timeout=10,
+            check=False,
         )
         assert stop.returncode == 0, "shutdown error: " + stop.stderr

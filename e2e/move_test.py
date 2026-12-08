@@ -22,6 +22,7 @@ import tempfile
 import urllib.error
 from contextlib import ExitStack
 from pathlib import Path
+from types import TracebackType
 from typing import Any, Self
 
 import pytest
@@ -152,7 +153,7 @@ class Move:
             self.app = self.stack.enter_context(
                 Albedo(self.provider, protocol="responses", prepare=prepare)
             )
-            self.stack.callback(lambda: self.release.touch())
+            self.stack.callback(self.release.touch)
             # The target runs the source's profiles unless a test says otherwise.
             self.target = self.app.peer(
                 "move-target",
@@ -169,8 +170,13 @@ class Move:
             raise
         return self
 
-    def __exit__(self, *failure: Any) -> None:
-        self.stack.__exit__(*failure)
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        self.stack.__exit__(exc_type, exc, tb)
 
     def session(self) -> str:
         session = self.app.session()

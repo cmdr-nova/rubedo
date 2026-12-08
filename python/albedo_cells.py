@@ -37,7 +37,7 @@ from collections.abc import (
     Sequence,
 )
 from types import CodeType, FrameType, ModuleType
-from typing import Any, NamedTuple, cast, override
+from typing import NamedTuple, NoReturn, override
 
 import albedo_alarms
 import albedo_api
@@ -183,12 +183,19 @@ class Namespace(albedo_state.LazyNamespace):
 
     @override
     def pop(self, key: object, *default: object) -> object:
-        if isinstance(key, str) and key in self.protected:
+        if not isinstance(key, str):
+            if len(default) > 1:
+                raise TypeError(
+                    f"pop expected at most 2 arguments, got {1 + len(default)}"
+                )
+            if default:
+                return default[0]
+            raise KeyError(key)
+        if key in self.protected:
             raise albedo_shell.Refused(_cannot_delete_tool(key))
-        name = cast("str", key)
-        if name in self.pending:
-            self[name]
-        return super().pop(name, *default)
+        if key in self.pending:
+            self[key]
+        return super().pop(key, *default)
 
     @override
     def popitem(self) -> tuple[str, object]:
@@ -238,7 +245,7 @@ JOB_VIEWS: list[
 BACKGROUND_TASKS: set[asyncio.Task[None]] = set()
 
 
-def _spawn_task(coro: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
+def _spawn_task(coro: Coroutine[object, object, None]) -> asyncio.Task[None]:
     task = LOOP.create_task(coro)
     BACKGROUND_TASKS.add(task)
     task.add_done_callback(BACKGROUND_TASKS.discard)
@@ -311,7 +318,7 @@ def fatal_signal(signum: int, _frame: FrameType | None) -> None:
     record_death(f"received {name}")
     if RUN_DIR is not None:
         with contextlib.suppress(OSError):
-            os.unlink(os.path.join(RUN_DIR, "kernel.sock"))
+            (pathlib.Path(RUN_DIR) / "kernel.sock").unlink()
     os.killpg(os.getpid(), signal.SIGKILL)
 
 
@@ -393,7 +400,7 @@ def answer_claim(message: albedo_api.CellClaim) -> None:
     reply = claim_reply(message)
     done = reply.get("done")
     if isinstance(done, dict):
-        resend_clips(cast("dict[str, object]", done))
+        resend_clips(done)
     send(reply)
 
 
@@ -424,7 +431,7 @@ def watch() -> None:
     assert isinstance(LINK, albedo_link.SocketLink) and RUN_DIR is not None
     while True:
         time.sleep(WATCH_INTERVAL)
-        if not os.path.isdir(RUN_DIR):
+        if not pathlib.Path(RUN_DIR).is_dir():
             die()
         busy = bool(CELL_TASKS) or not QUEUE.empty() or LINK.jobs.live() > 0
         if not busy and LINK.idle_for() > LINK.grace:
@@ -518,6 +525,24 @@ def hello() -> dict[str, object]:
     }
 
 
+def _deliver_queued(message: albedo_api.Incoming) -> None:
+    if message["type"] == "snapshot":
+        if bool(CELL_TASKS) or not QUEUE.empty():
+            # A namespace mid-cell is no state to carry: the owner tries again later.
+            send(state_reply(message, {"error": "a cell is still running"}))
+        else:
+            QUEUE.put_nowait(message)
+    elif message["type"] == "restore":
+        QUEUE.put_nowait(message)
+    elif message["type"] == "execute":
+        if message["id"] in FINISHED:
+            resend_clips(FINISHED[message["id"]])
+            send(FINISHED[message["id"]])
+        elif message["id"] not in EXECUTING:
+            EXECUTING.add(message["id"])
+            QUEUE.put_nowait(message)
+
+
 def deliver(message: albedo_api.Incoming) -> None:
     global CHANGES
     if message["type"] not in UNCHANGING:
@@ -550,21 +575,11 @@ def deliver(message: albedo_api.Incoming) -> None:
     elif message["type"] == "job_stop":
         _spawn_task(serve_job_stop(message["id"]))
     elif message["type"] in ("job_list", "job_read"):
-        _spawn_task(serve_job_view(cast("dict[str, object]", message)))
+        _spawn_task(serve_job_view(dict(message)))
     elif message["type"] == "event":
-        serve_event(cast("dict[str, object]", message))
-    elif message["type"] == "snapshot" and (bool(CELL_TASKS) or not QUEUE.empty()):
-        # A namespace mid-cell is no state to carry: the owner tries again later.
-        send(state_reply(message, {"error": "a cell is still running"}))
-    elif message["type"] == "execute" and message["id"] in FINISHED:
-        resend_clips(FINISHED[message["id"]])
-        send(FINISHED[message["id"]])
-    elif message["type"] == "execute" and message["id"] in EXECUTING:
-        pass  # already queued or running; its done frame answers both
+        serve_event(dict(message))
     else:
-        if message["type"] == "execute":
-            EXECUTING.add(message["id"])
-        QUEUE.put_nowait(cast("albedo_api.Execute | albedo_api.State", message))
+        _deliver_queued(message)
 
 
 def interrupt_queued(message: albedo_api.Interrupt) -> None:
@@ -661,7 +676,10 @@ def resend_clips(done: dict[str, object]) -> None:
     owner may have lost since they first went out."""
     if not isinstance(LINK, albedo_link.SocketLink):
         return
-    for image in cast("list[object]", done.get("images", [])):
+    images = done.get("images")
+    if not isinstance(images, list):
+        return
+    for image in images:
         if isinstance(image, dict) and isinstance(digest := image.get("clip"), str):
             LINK.resend_blob(str(done["id"]), digest)
 
@@ -905,7 +923,9 @@ class Output:
         page = await host(
             "user_shell_output.read", {"id": id, "offset": offset, "limit": limit}
         )
-        return albedo_api.Record(cast("dict[str, object]", page))
+        if not isinstance(page, dict):
+            raise TypeError("expected page dict from user_shell_output.read")
+        return albedo_api.Record(page)
 
     def read(
         self, id: str, offset: int = 0, limit: int = 4000
@@ -1007,7 +1027,7 @@ def signal_if_active(capture: Capture) -> None:
 def interrupt(_signal: int, _frame: FrameType | None) -> None:
     with contextlib.suppress(RuntimeError):  # no running loop: not a bounded task
         if asyncio.current_task() in EXPIRED_TASKS:
-            raise KeyboardInterrupt()
+            raise KeyboardInterrupt
     # A job's supervising task inherits the cell's context; the interrupt is
     # for the cell, which the queued cancellation reaches either way.
     if albedo_proc.SUPERVISING.get():
@@ -1046,7 +1066,7 @@ def interrupt(_signal: int, _frame: FrameType | None) -> None:
                         dict.__setitem__(ns, key, cur.f_locals["value"])
                     break
                 cur = cur.f_back
-            raise KeyboardInterrupt()
+            raise KeyboardInterrupt
 
 
 async def bounded[T](call: Callable[[], Awaitable[T]], timeout: float) -> T:  # noqa: ASYNC109
@@ -1088,8 +1108,8 @@ async def bounded[T](call: Callable[[], Awaitable[T]], timeout: float) -> T:  # 
 
 
 KERNEL_DIRS = {
-    os.path.dirname(__file__) + os.sep,
-    os.path.dirname(os.path.realpath(__file__)) + os.sep,
+    str(pathlib.Path(__file__).parent) + os.sep,
+    str(pathlib.Path(os.path.realpath(__file__)).parent) + os.sep,
 }
 # Kernel frames a cell's code passes through without either raising there.
 PASSAGES = {os.path.realpath(__file__), os.path.realpath(albedo_memory.__file__)}
@@ -1179,10 +1199,7 @@ def _raise_tool(
 def _open_call(call: ast.Call) -> tuple[ast.AST | None, ast.AST | None]:
     target: ast.AST | None = None
     mode: ast.AST | None = None
-    if isinstance(call.func, ast.Name) and call.func.id == "open" and call.args:
-        target = call.args[0]
-        mode = call.args[1] if len(call.args) >= 2 else None
-    elif (
+    if (isinstance(call.func, ast.Name) and call.func.id == "open" and call.args) or (
         isinstance(call.func, ast.Attribute)
         and call.func.attr == "open"
         and isinstance(call.func.value, ast.Name)
@@ -1583,14 +1600,11 @@ def compile_cell(
         if isinstance(last, ast.Expr):
             _ = tree.body.pop()
             trailing = ast.Expression(last.value)
-        prefix = cast(
-            "CodeType", compile(tree, filename, "exec", ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)
+        prefix: CodeType = compile(
+            tree, filename, "exec", ast.PyCF_ALLOW_TOP_LEVEL_AWAIT
         )
-        suffix = (
-            cast(
-                "CodeType",
-                compile(trailing, filename, "eval", ast.PyCF_ALLOW_TOP_LEVEL_AWAIT),
-            )
+        suffix: CodeType | None = (
+            compile(trailing, filename, "eval", ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)
             if trailing
             else None
         )
@@ -1604,8 +1618,9 @@ def _bound_names(node: ast.AST) -> set[str]:
         if isinstance(item, ast.Name) and isinstance(item.ctx, (ast.Store, ast.Del))
     }
     for item in ast.walk(node):
-        if isinstance(item, ast.ExceptHandler) and item.name:
-            names.add(item.name)
+        if isinstance(item, ast.ExceptHandler):
+            if item.name:
+                names.add(item.name)
         elif isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             names.add(item.name)
     return names
@@ -1746,13 +1761,13 @@ async def evaluate(
         NAMESPACE.prepare(prefix)
         if suffix is not None:
             NAMESPACE.prepare(suffix)
-        ran = cast("object", eval(prefix, NAMESPACE))
+        ran: object = eval(prefix, NAMESPACE)
         if inspect.isawaitable(ran):
-            _ = await cast("Awaitable[object]", ran)
+            _ = await ran
         if suffix is not None:
-            value = cast("object", eval(suffix, NAMESPACE))
+            value = eval(suffix, NAMESPACE)
             if inspect.isawaitable(value) and not isinstance(value, tuple(HANDLES)):
-                value = await cast("Awaitable[object]", value)
+                value = await value
             NAMESPACE["_"] = value
         capture_definitions(source, tree)
         return value
@@ -1776,6 +1791,15 @@ async def evaluate(
     finally:
         NAMESPACE.reconcile()
         ACTIVE_CAPTURES.discard(cell_id)
+
+
+def _saved_cell_fields(raw: object, method: str) -> tuple[str, str]:
+    if not isinstance(raw, dict):
+        raise TypeError(f"expected cell dict from {method}")
+    cell_id, source = raw.get("id"), raw.get("source")
+    if not isinstance(cell_id, str) or not isinstance(source, str):
+        raise TypeError(f"expected id and source strings from {method}")
+    return cell_id, source
 
 
 class Cells:
@@ -1805,8 +1829,10 @@ class Cells:
         if not isinstance(limit, int) or limit < 1:
             raise ValueError("limit must be a positive byte count")
         cell_read(id)
-        cell = cast("albedo_api.SavedCell", await host("cells.read", {"id": id}))
-        lines = cell["source"].splitlines(keepends=True)
+        _, source = _saved_cell_fields(
+            await host("cells.read", {"id": id}), "cells.read"
+        )
+        lines = source.splitlines(keepends=True)
         data = "".join(lines[start_line - 1 : end_line]).encode(
             "utf-8", errors="replace"
         )
@@ -1822,9 +1848,11 @@ class Cells:
         parentage, whether the cell started, and how long a finished cell
         ran, without its source."""
         cell_read(id)
-        cell = cast("albedo_api.SavedCell", await host("cells.read", {"id": id}))
+        cell = await host("cells.read", {"id": id})
+        if not isinstance(cell, dict):
+            raise TypeError("expected cell dict from cells.read")
         return albedo_api.Record(
-            (key, value) for key, value in cell.items() if key != "source"
+            (str(key), value) for key, value in cell.items() if key != "source"
         )
 
     async def cancel(self, id: str) -> bool:
@@ -1834,10 +1862,10 @@ class Cells:
     async def list(self, limit: int = 20) -> albedo_api.ReadyList[albedo_api.Record]:
         """This session's cells, newest first: id, status, parent, and first line.
         Unlike output.list(), it reaches cells whose output has rolled out."""
-        cells = cast(
-            "list[dict[str, object]]", await host("cells.list", {"limit": limit})
+        cells = await host("cells.list", {"limit": limit})
+        return albedo_api.ReadyList(
+            albedo_api.Record(cell) for cell in _dict_items(cells)
         )
-        return albedo_api.ReadyList(albedo_api.Record(cell) for cell in cells)
 
     async def trace(self, id: str) -> dict[str, object]:
         """Recorded cell activity and file diffs, not a complete list of effects.
@@ -1845,7 +1873,10 @@ class Cells:
         Diffs can be large; inspect the fields rather than printing the whole trace.
         """
         cell_read(id)
-        return cast("dict[str, object]", await host("cells.trace", {"id": id}))
+        trace = await host("cells.trace", {"id": id})
+        if not isinstance(trace, dict):
+            raise TypeError("expected trace dict from cells.trace")
+        return trace
 
     async def run(
         self,
@@ -1869,9 +1900,9 @@ class Cells:
             if len(pair) != 2 or not all(isinstance(s, str) for s in pair):
                 raise ValueError("replacements must be (old, new) string pairs")
         if check:
-            source = cast(
-                "str", await host("cells.draft", {"id": id, "replacements": pairs})
-            )
+            source = await host("cells.draft", {"id": id, "replacements": pairs})
+            if not isinstance(source, str):
+                raise TypeError("expected source string from cells.draft")
             try:
                 _ = compile_cell(source, "<albedo:" + id + ":check>")
             except (SyntaxError, ValueError) as error:
@@ -1879,17 +1910,17 @@ class Cells:
                     traceback.format_exception_only(type(error), error)
                 ).strip()
             return None
-        cell = cast(
-            "albedo_api.SavedCell",
+        cell_id, cell_source = _saved_cell_fields(
             await host(
                 "cells.prepare",
                 {"id": id, "replacements": pairs, "allow_partial": allow_partial},
             ),
+            "cells.prepare",
         )
-        self.last_id = cell["id"]
+        self.last_id = cell_id
         outer = CELL.get()
         capture = Capture(
-            cell["id"],
+            cell_id,
             text_only=outer is not None and outer.text_only,
             media=() if outer is None else outer.media,
             max_fps=None if outer is None else outer.max_fps,
@@ -1905,7 +1936,7 @@ class Cells:
         error: BaseException | None = None
         status = "ok"
         try:
-            value = await evaluate(cell["source"], cell["id"], durable=True)
+            value = await evaluate(cell_source, cell_id, durable=True)
             text = "" if value is None else show(value)
         except BaseException as failure:  # noqa: BLE001
             error = failure
@@ -1927,9 +1958,7 @@ class Cells:
             _ = swap_sink(outer_sink)
             CELL.reset(token)
             if outer is not None:
-                outer.write(
-                    "[cell " + cell["id"] + "]\n" + capture.read(0, CELL_PREVIEW)
-                )
+                outer.write("[cell " + cell_id + "]\n" + capture.read(0, CELL_PREVIEW))
                 for item in capture.images:
                     # a saved cell's receipt can't attach to its caller.
                     if isinstance(item.payload, str):
@@ -1937,18 +1966,16 @@ class Cells:
                     try:
                         note = outer.attach(item.payload, item.fps)
                         if note.startswith("not attached"):
-                            outer.write(f"[image from cell {cell['id']} {note}]\n")
+                            outer.write(f"[image from cell {cell_id} {note}]\n")
                     except ValueError as dropped:
-                        outer.write(
-                            f"[image from cell {cell['id']} dropped: {dropped}]\n"
-                        )
+                        outer.write(f"[image from cell {cell_id} dropped: {dropped}]\n")
         deliver_trace(capture)
         _ = await host(
             "cells.finish",
             {
-                "id": cell["id"],
+                "id": cell_id,
                 "outcome": {
-                    "id": cell["id"],
+                    "id": cell_id,
                     "status": status,
                     "duration": round(LOOP.time() - began, 3),
                     "output": capture.preview(status),
@@ -1968,7 +1995,8 @@ INJECTED: set[str] = {"__name__", "__builtins__", "_"}
 
 
 def swap_sink(capture: Capture | None) -> Capture | None:
-    task = cast("asyncio.Task[object]", asyncio.current_task())
+    task = asyncio.current_task()
+    assert task is not None
     with NATIVE_LOCK:
         _ = drain(final=True)
         previous = NATIVE_SINKS.pop(task, None)
@@ -2040,12 +2068,17 @@ def restore_kernel(saved: object) -> list[str]:
     global NATIVE
     if not isinstance(saved, dict):
         return []
-    lost = list(cast("list[str]", saved.get("lost", [])))
+    raw_lost = saved.get("lost")
+    lost = (
+        [item for item in raw_lost if isinstance(item, str)]
+        if isinstance(raw_lost, list)
+        else []
+    )
     captures: dict[str, Capture] = {}
-    for entry in cast("list[dict[str, object]]", saved.get("archives", [])):
+    for entry in _dict_items(saved.get("archives")):
         try:
             capture = Capture.revive(entry)
-            if capture.spill is not None and not os.path.exists(capture.spill):
+            if capture.spill is not None and not pathlib.Path(capture.spill).exists():
                 raise FileNotFoundError(capture.spill)
         except OSError:
             lost.append(str(entry["id"]))
@@ -2058,10 +2091,11 @@ def restore_kernel(saved: object) -> list[str]:
         elif capture.id not in ARCHIVES:
             remember(capture)
     with BACKGROUNDED_LOCK:
-        for e in cast("list[dict[str, object]]", saved.get("backgrounded", [])):
+        for e in _dict_items(saved.get("backgrounded")):
             if (cid := str(e["id"])) in captures and cid not in BACKGROUNDED:
                 BACKGROUNDED[cid] = {**e, "state": "exited", "capture": captures[cid]}
-    plugins = cast("dict[str, object]", saved.get("plugins", {}))
+    raw_plugins = saved.get("plugins")
+    plugins = raw_plugins if isinstance(raw_plugins, dict) else {}
     for name, (_, restore) in STATE_HOOKS.items():
         if name in plugins:
             try:
@@ -2099,7 +2133,7 @@ def snapshot(path: str) -> dict[str, object]:
 
 def file_id(path: str) -> tuple[int, int] | None:
     try:
-        stat = os.stat(path)
+        stat = pathlib.Path(path).stat()
     except OSError:
         return None
     return stat.st_mtime_ns, stat.st_size
@@ -2169,10 +2203,15 @@ def retain(value: object) -> str:
     return key
 
 
-def _mirror_state(obj: object) -> dict[str, object]:
+def _raise_failed(value: object) -> NoReturn:
+    if isinstance(value, BaseException):
+        raise value
+    raise RuntimeError(str(value))
+
+
+def _mirror_state(obj: object, capture: Capture) -> dict[str, object]:
     """One snapshot of a captured object: what the owner's tail() and poll()
     answer from."""
-    capture = cast("Capture", getattr(obj, "capture"))  # noqa: B009
     tail = capture.tail(MIRROR_TAIL)
     return {
         "job": getattr(obj, "id", None),
@@ -2202,7 +2241,7 @@ async def _mirror(key: str, obj: object, capture: Capture) -> None:
             quiet += 1
         finished = getattr(obj, "exit_code", None)
         if changed or (finished is not None and quiet <= 1):
-            send({"type": "mirror", "handle": key, **_mirror_state(obj)})
+            send({"type": "mirror", "handle": key, **_mirror_state(obj, capture)})
         if finished is not None and quiet >= 3:
             return
 
@@ -2244,11 +2283,8 @@ def _invoke_reply(
                 "traceback": [],
             },
         }
-    typed = (
-        isinstance(result, list)
-        and type(result) is not list
-        or dataclasses.is_dataclass(result)
-        and not isinstance(result, type)
+    typed = (isinstance(result, list) and type(result) is not list) or (
+        dataclasses.is_dataclass(result) and not isinstance(result, type)
     )
     if typed:
         return {
@@ -2288,9 +2324,9 @@ async def _owner_args(value: object) -> object:
             future = PENDING_OBJECTS.get(pending)
             if future is None:
                 raise LookupError(f"pending call {pending!r} is gone")
-            ok, resolved = await cast("Awaitable[tuple[bool, object]]", future)
+            ok, resolved = await future
             if not ok:
-                raise cast("BaseException", resolved)
+                _raise_failed(resolved)
             return resolved
         if set(value) == {"__bytes__"} and isinstance(value.get("__bytes__"), str):
             return decode(value)
@@ -2346,9 +2382,9 @@ async def _target_object(target: object) -> object | None:
         future = PENDING_OBJECTS.get(pending)
         if future is None:
             raise LookupError(f"pending call {pending!r} is gone")
-        ok, value = await cast("Awaitable[tuple[bool, object]]", future)
+        ok, value = await future
         if not ok:
-            raise cast("BaseException", value)
+            _raise_failed(value)
         return value
     return None
 
@@ -2367,10 +2403,11 @@ def _method(base: object, name: str) -> object:
 def _mirror_base(base: object) -> None:
     """A call such as text() can see its job end, and the owner reads
     exit_code from the mirror, so the job's state goes ahead of the reply."""
-    if isinstance(getattr(base, "capture", None), Capture):
+    capture = getattr(base, "capture", None)
+    if isinstance(capture, Capture):
         key = next((key for key, held in LIVE.items() if held is base), None)
         if key is not None:
-            send({"type": "mirror", "handle": key, **_mirror_state(base)})
+            send({"type": "mirror", "handle": key, **_mirror_state(base, capture)})
 
 
 def _failed_reply(call_id: str, error: BaseException) -> dict[str, object]:
@@ -2436,16 +2473,13 @@ async def _finish_chained(
     result: object = None
     try:
         if not ok:
-            raise cast("BaseException", value)
+            _raise_failed(value)
         result = value
         if inspect.isawaitable(result) and not isinstance(result, tuple(HANDLES)):
-            result = await cast("Awaitable[object]", result)
+            result = await result
         _mirror_base(base)
-        state = (
-            _mirror_state(result)
-            if isinstance(getattr(result, "capture", None), Capture)
-            else None
-        )
+        capture = getattr(result, "capture", None)
+        state = _mirror_state(result, capture) if isinstance(capture, Capture) else None
         reply = _invoke_reply(call_id, result, state)
     except BaseException as error:  # noqa: BLE001
         failure = error
@@ -2475,7 +2509,9 @@ async def serve_invoke(message: albedo_api.Invoke) -> None:
     a pending target for method calls that raced ahead of the reply.
     """
     call_id = message["id"]
-    OWNER_TASKS[call_id] = cast("asyncio.Task[object]", asyncio.current_task())
+    task = asyncio.current_task()
+    assert task is not None
+    OWNER_TASKS[call_id] = task
     future: asyncio.Future[tuple[bool, object]] = LOOP.create_future()
     PENDING_OBJECTS[call_id] = future
     PENDING_OBJECTS.move_to_end(call_id)
@@ -2497,7 +2533,7 @@ async def serve_invoke(message: albedo_api.Invoke) -> None:
                 if base is None:
                     raise ValueError("await needs a live or pending reference target")
                 if inspect.isawaitable(base):
-                    result = await cast("Awaitable[object]", base)
+                    result = await base
                 else:
                     # A settled object that cannot be awaited (a spawned
                     # Browser) is the result itself; the reply retains it as
@@ -2506,10 +2542,7 @@ async def serve_invoke(message: albedo_api.Invoke) -> None:
             else:
                 name = message.get("name", "")
                 call = _resolve(name) if base is None else _method(base, name)
-                args = [
-                    await _owner_args(item)
-                    for item in cast("Sequence[object]", message.get("args", ()))
-                ]
+                args = [await _owner_args(item) for item in message.get("args", [])]
                 kwargs = {
                     key: await _owner_args(item)
                     for key, item in message.get("kwargs", {}).items()
@@ -2535,11 +2568,12 @@ async def serve_invoke(message: albedo_api.Invoke) -> None:
                 if inspect.isawaitable(result) and not isinstance(
                     result, tuple(HANDLES)
                 ):
-                    result = await cast("Awaitable[object]", result)
+                    result = await result
                 _mirror_base(base)
                 chained = _make_chain(call_id, (True, result), chain)
-            if isinstance(getattr(result, "capture", None), Capture):
-                state = _mirror_state(result)
+            capture = getattr(result, "capture", None)
+            if isinstance(capture, Capture):
+                state = _mirror_state(result, capture)
     except BaseException as error:  # noqa: BLE001
         failure = error
         reply = _failed_reply(call_id, error)
@@ -2579,7 +2613,7 @@ def cancel_cell(id: str, *, quiet: bool = False) -> bool:
     if task is asyncio.current_task():
         # task.cancel() would land only once the cell returns, ending the
         # task cancelled instead of interrupted, and serve() with it.
-        raise asyncio.CancelledError()
+        raise asyncio.CancelledError
     return task.cancel()
 
 
@@ -2616,9 +2650,21 @@ async def serve_job_stop(job_id: str) -> None:
     send(answer)
 
 
+def _int_field(record: dict[str, object], key: str) -> int:
+    value = record.get(key)
+    return value if isinstance(value, int) else 0
+
+
+def _capture_of(entry: dict[str, object]) -> Capture:
+    capture = entry["capture"]
+    if not isinstance(capture, Capture):
+        raise TypeError(f"expected Capture, got {type(capture).__name__}")
+    return capture
+
+
 def cell_job_record(entry: dict[str, object]) -> dict[str, object]:
     return {k: v for k, v in entry.items() if k not in ("capture", "source")} | {
-        "bytes": cast("Capture", entry["capture"]).seen
+        "bytes": _capture_of(entry).seen
     }
 
 
@@ -2676,13 +2722,19 @@ def view_background_cells(msg: dict[str, object]) -> dict[str, object] | None:
         if msg["type"] == "job_list":
             entries = list(BACKGROUNDED.values())
             return {"ok": True, "jobs": [cell_job_record(e) for e in reversed(entries)]}
-        e = BACKGROUNDED.get(cast("str", msg["job"]))
+        job_id = msg.get("job")
+        e = BACKGROUNDED.get(job_id) if isinstance(job_id, str) else None
     if e is None:
         return None
+    raw_offset = msg.get("offset")
+    offset = raw_offset if isinstance(raw_offset, int) else None
+    raw_limit = msg.get("limit")
+    if not isinstance(raw_limit, int):
+        raise TypeError("limit must be an integer")
     s, n, t = albedo_output.read_window(
-        cast("Capture", e["capture"]),
-        cast("int | None", msg.get("offset")),
-        cast("int", msg["limit"]),
+        _capture_of(e),
+        offset,
+        raw_limit,
         finished=e["state"] != "running",
     )
     return {
@@ -2700,7 +2752,7 @@ def save_backgrounded_jobs(path: str) -> list[dict[str, object]]:
         entries = [dict(e) for e in BACKGROUNDED.values() if e["state"] != "running"]
     saved, jobs = [], []
     for e in entries:
-        if p := cast("Capture", e["capture"]).persist():
+        if p := _capture_of(e).persist():
             rec, tail = cell_job_record(e), p.get("tail")
             source = e.get("source")
             saved.append({**rec, "source": source} if isinstance(source, str) else rec)
@@ -2717,7 +2769,7 @@ def save_backgrounded_jobs(path: str) -> list[dict[str, object]]:
             )
     sidecar, seen = path + ".jobs.json", {str(r["id"]) for r in jobs}
     with contextlib.suppress(OSError, ValueError):
-        with pathlib.Path(sidecar).open() as f:
+        with pathlib.Path(sidecar).open(encoding="utf-8") as f:
             raw = json.load(f)
         if isinstance(raw, dict) and isinstance(raw.get("jobs"), list):
             jobs += [
@@ -2726,18 +2778,25 @@ def save_backgrounded_jobs(path: str) -> list[dict[str, object]]:
                 if isinstance(i, dict) and str(i.get("id")) not in seen
             ]
     if jobs:
-        jobs.sort(key=lambda r: cast("int", r.get("started_at", 0)), reverse=True)
-        os.makedirs(os.path.dirname(sidecar) or ".", exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(sidecar) or ".", prefix=".jobs.")
+        jobs.sort(key=lambda r: _int_field(r, "started_at"), reverse=True)
+        sidecar_dir = pathlib.Path(sidecar).parent
+        sidecar_dir.mkdir(exist_ok=True, parents=True)
+        fd, tmp = tempfile.mkstemp(dir=sidecar_dir, prefix=".jobs.")
         try:
             with os.fdopen(fd, "w") as f:
                 json.dump({"jobs": jobs[:100]}, f)
-            os.replace(tmp, sidecar)
+            pathlib.Path(tmp).replace(sidecar)
         except BaseException:
             with contextlib.suppress(OSError):
-                os.unlink(tmp)
+                pathlib.Path(tmp).unlink()
             raise
     return saved
+
+
+def _dict_items(value: object) -> list[dict[str, object]]:
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, dict)]
 
 
 async def serve_job_view(message: dict[str, object]) -> None:
@@ -2766,17 +2825,19 @@ async def serve_job_view(message: dict[str, object]) -> None:
         if res is None:
             continue
         if not listing:
-            res["job"] = normalize_job_record(cast("dict[str, object]", res["job"]))
+            job_rec = res.get("job")
+            if isinstance(job_rec, dict):
+                res["job"] = normalize_job_record(job_rec)
             answer = res
             break
-        jobs.extend(cast("list[dict[str, object]]", res["jobs"]))
+        jobs.extend(_dict_items(res.get("jobs")))
     if listing and answer["ok"]:
         answer["jobs"] = sorted(
             (normalize_job_record(dict(i)) for i in jobs),
             key=lambda i: (
                 i.get("state") != "running",
                 i.get("kind") != "cell",
-                -cast("int", i["started_at"]),
+                -_int_field(i, "started_at"),
             ),
         )[:100]
     send({**answer, "type": message["type"], "id": message["id"]})
@@ -2786,8 +2847,10 @@ def serve_event(message: dict[str, object]) -> None:
     """Run every handler a plugin registered for one daemon event, each in its
     own task: a handler that fails or hangs never holds up another, and the
     daemon gets no answer at all, since a handler reports back by host route."""
-    for handler in list(EVENT_HANDLERS.get(cast("str", message["name"]), ())):
-        _spawn_task(serve_event_handler(handler, message))
+    name = message.get("name")
+    if isinstance(name, str):
+        for handler in list(EVENT_HANDLERS.get(name, ())):
+            _spawn_task(serve_event_handler(handler, message))
 
 
 async def serve_event_handler(
@@ -3001,7 +3064,7 @@ async def save_for_restart() -> str:
     try:
         path = await asyncio.wait_for(host("session.state", {}), STATE_PATH_WAIT)
         if not isinstance(path, str):
-            raise LookupError("the session has no state file")
+            raise LookupError("the session has no state file")  # noqa: TRY004
         # Past the cap already: the save needs room to serialise.
         with albedo_memory.headroom():
             state = snapshot(path)
@@ -3012,9 +3075,11 @@ async def save_for_restart() -> str:
             "the variables last saved to disk (saving them now failed:"
             f" {fault_description(error)})"
         )
+    raw_skipped = state.get("skipped")
     skipped = [
-        entry["name"]
-        for entry in cast("list[dict[str, str]]", state.get("skipped", []))
+        name
+        for entry in (raw_skipped if isinstance(raw_skipped, list) else ())
+        if isinstance(entry, dict) and isinstance(name := entry.get("name"), str)
     ]
     return "the variables this one holds, saved just now" + (
         f" (not saved: {', '.join(skipped[:10])})" if skipped else ""
@@ -3035,7 +3100,8 @@ def _record_cell_error(
     code: str,
     tail: contextlib.ExitStack,
 ) -> str:
-    failed = cast("str", getattr(error, "_albedo_cell_id", capture.id))
+    raw_failed = getattr(error, "_albedo_cell_id", capture.id)
+    failed = raw_failed if isinstance(raw_failed, str) else capture.id
     if isinstance(error, MemoryError):
         # The kernel must still be able to report: room above the limit
         # until the result is built.
@@ -3093,7 +3159,7 @@ async def execute_cell(
     _ = swap_sink(capture)
     try:
         if capture.interruption:
-            raise asyncio.CancelledError()
+            raise asyncio.CancelledError
         result = await evaluate(
             message["code"],
             capture.id,
@@ -3256,8 +3322,7 @@ def publish_work() -> None:
     quiet = QUIESCENCE is not None and QUIESCENCE.ready()
     bg_cells = live_background_cells()
     bg_key = tuple(
-        (str(e["id"]), str(e["command"]), int(cast("int", e["started_at"])))
-        for e in bg_cells
+        (str(e["id"]), str(e["command"]), _int_field(e, "started_at")) for e in bg_cells
     )
     observation = (len(CELL_TASKS), quiet, albedo_memory.bloated(), bg_key)
     if not quiet and not CELL_TASKS and RECHECK is None:
@@ -3329,7 +3394,8 @@ def retain_cell_result(id: str, done: dict[str, object]) -> None:
         READ_CELLS.discard(old)
     budget = FINISHED_IMAGE_BYTES
     for result in reversed(FINISHED.values()):
-        images = cast("list[object]", result.get("images", []))
+        raw_images = result.get("images")
+        images = raw_images if isinstance(raw_images, list) else []
         budget -= sum(len(image) for image in images if isinstance(image, str))
         if budget < 0 and images:
             result["images"] = []
@@ -3550,13 +3616,25 @@ def flush(timeout: float) -> None:
             time.sleep(0.02)
 
 
+def _parse_modules(raw: str) -> list[str]:
+    parsed = json.loads(raw)
+    if not isinstance(parsed, list):
+        raise TypeError("kernel module list must be a JSON list of strings")
+    modules: list[str] = []
+    for item in parsed:
+        if not isinstance(item, str):
+            raise TypeError("kernel module list must be a JSON list of strings")
+        modules.append(item)
+    return modules
+
+
 def open_link(argv: list[str]) -> list[str]:
     """Stdio for `kernel.py <modules>`; a socket for `kernel.py --run <dir> <modules>`,
     whose bridge writes the attach token on our stdin. Returns the module list."""
     global LINK, RUN_DIR
     if argv[1:2] != ["--run"]:
         LINK = albedo_link.StdioLink()
-        return cast("list[str]", json.loads(argv[1]))
+        return _parse_modules(argv[1])
     RUN_DIR = argv[2]
     token = sys.stdin.buffer.readline().decode().strip()
     LINK = albedo_link.SocketLink(
@@ -3567,7 +3645,7 @@ def open_link(argv: list[str]) -> list[str]:
         grace=FIRST_ATTACH_GRACE,
         attached=attached,
     )
-    return cast("list[str]", json.loads(argv[3]))
+    return _parse_modules(argv[3])
 
 
 PRELOADED = (
@@ -3648,11 +3726,11 @@ def main() -> None:
     # Beside the run directories: $ALBEDO_HOME/output, ~/.albedo-remote/output.
     # A shared /tmp directory another user created would refuse every spill.
     albedo_capture.prune_spills(
-        os.path.join(os.path.dirname(os.path.dirname(RUN_DIR)), "output")
+        str(pathlib.Path(RUN_DIR).parent.parent / "output")
         if RUN_DIR is not None
-        else os.path.join(os.path.expanduser("~"), ".albedo-remote", "output")
+        else str(pathlib.Path.home() / ".albedo-remote" / "output")
         if os.environ.get("ALBEDO_REMOTE_TARGET")
-        else os.path.join(tempfile.gettempdir(), "albedo-output")
+        else str(pathlib.Path(tempfile.gettempdir()) / "albedo-output")
     )
     null_fd = os.open(os.devnull, os.O_RDONLY)
     try:
@@ -3667,7 +3745,7 @@ def main() -> None:
     os.set_blocking(read_fd, False)
     NATIVE_FD = read_fd
     remember(NATIVE)
-    sys.stdin = pathlib.Path(os.devnull).open()  # noqa: SIM115
+    sys.stdin = pathlib.Path(os.devnull).open(encoding="utf-8")  # noqa: SIM115
     sys.stdout = sys.stderr = Stream()
     threading.Thread(target=native_output, args=(read_fd,), daemon=True).start()
     threading.Thread(target=reader, daemon=True).start()
@@ -3678,7 +3756,7 @@ def main() -> None:
     if RUN_DIR is not None:
         with contextlib.suppress(OSError):
             DEATH_FD = os.open(
-                os.path.join(RUN_DIR, "kernel.log"),
+                pathlib.Path(RUN_DIR) / "kernel.log",
                 os.O_WRONLY | os.O_CREAT | os.O_APPEND,
                 0o600,
             )

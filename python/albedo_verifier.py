@@ -3,6 +3,7 @@ when the command passes, or 1 with bounded failure detail on stdout."""
 
 import json
 import os
+import pathlib
 import subprocess
 import tempfile
 
@@ -25,7 +26,7 @@ def main() -> int:
     commands = Commands()
     command = str(request["command"])
     cwd = request.get("cwd")
-    cwd = cwd if isinstance(cwd, str) and os.path.isdir(cwd) else None
+    cwd = cwd if isinstance(cwd, str) and pathlib.Path(cwd).is_dir() else None
     with tempfile.TemporaryFile() as stdin, tempfile.TemporaryFile() as out:
         process = commands.start(
             command,

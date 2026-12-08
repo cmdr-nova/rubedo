@@ -116,6 +116,7 @@ def decode(family: str, fixture: Path, *, load_all: bool) -> str:
             capture_output=True,
             text=True,
             timeout=120,
+            check=False,
         )
     if result.returncode != 0:
         raise AssertionError(
@@ -139,6 +140,7 @@ def show(encoded: str) -> str:
         capture_output=True,
         text=True,
         timeout=60,
+        check=False,
     )
     return result.stdout
 

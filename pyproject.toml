@@ -21,11 +21,16 @@ select = [
   "E",
   "F",
   "I",
+  "N",
   "UP",
   "B",
+  "RUF005",
   "RUF006",
   "RUF013",
+  "RUF021",
+  "RUF022",
   "RUF029",
+  "RUF075",
   "RUF100",
   "ANN",
   "PIE",
@@ -40,17 +45,37 @@ select = [
   "RUF009",
   "RUF012",
   "TID255",
+  "RET",
+  "RSE",
+  "SIM102",
   "SIM103",
   "SIM105",
+  "SIM114",
   "SIM115",
   "SIM117",
-  "C420",
+  "C4",
   "C901",
   "FURB188",
+  "ISC003",
   "ISC004",
+  "PLC2701",
+  "PLR1714",
+  "PLR1716",
+  "PLR5501",
+  "PLW0108",
+  "PLW1510",
+  "PLW1514",
   "PLW2901",
+  "PYI016",
+  "PYI030",
+  "PYI036",
+  "PYI041",
+  "PYI051",
+  "PYI055",
+  "PYI064",
   "TC006",
-  "PTH123",
+  "TC008",
+  "PTH",
   "ASYNC",
   "FBT",
   "PLR0917",
@@ -59,21 +84,28 @@ select = [
   "BLE001",
   "S110",
   "S112",
+  "TRY004",
+  "TRY201",
+  "TRY203",
   "TRY400",
+  "TRY401",
   "SLF001",
+  "T10",
 ]
+ignore = ["N818"]
 external = ["AL"]
 
 [tool.ruff.lint.mccabe]
 max-complexity = 15
 
 [tool.ruff.lint.per-file-ignores]
-"test/**" = ["ANN401", "C901", "FBT", "PLR0917", "RUF029", "SLF001"]
-"e2e/**" = ["ANN401", "C901", "FBT", "PLR0917", "RUF029", "SLF001"]
-"extensions/*/e2e/**" = ["ANN401", "C901", "FBT", "PLR0917", "RUF029", "SLF001"]
+"test/**" = ["ANN401", "C901", "FBT", "PLC2701", "PLR0917", "RUF029", "SLF001"]
+"e2e/**" = ["ANN401", "C901", "FBT", "PLC2701", "PLR0917", "RUF029", "SLF001"]
+"extensions/*/e2e/**" = ["ANN401", "C901", "FBT", "PLC2701", "PLR0917", "RUF029", "SLF001"]
 "perf/**" = ["ANN401"]
-"cli/test/**" = ["C901", "RUF029", "SLF001"]
-"extensions/*/test/**" = ["C901", "RUF029", "SLF001"]
+"cli/test/**" = ["C901", "PLC2701", "RUF029", "SLF001"]
+"extensions/*/test/**" = ["C901", "PLC2701", "RUF029", "SLF001"]
+"test/type_lint_scopes.py" = ["N802", "N815"]
 
 [tool.ruff.lint.flake8-builtins]
 builtins-ignorelist = ["id"]
@@ -154,7 +186,7 @@ possibly-unresolved-reference = "error"
 missing-override-decorator = "error"
 
 [[tool.ty.overrides]]
-include = ["test/**", "e2e/**", "extensions/*/e2e/**"]
+include = ["test/**", "e2e/**", "extensions/*/e2e/**", "cli/test/**", "extensions/*/test/**"]
 
 [tool.ty.overrides.rules]
 missing-override-decorator = "ignore"

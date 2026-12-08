@@ -9,11 +9,12 @@ import subprocess
 import sys
 import time
 from collections.abc import Awaitable, Callable, Sequence
+from pathlib import Path
 from typing import Any, cast
 from unittest import mock
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path.insert(0, os.path.join(ROOT, "python"))
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "python"))
 
 import pytest  # noqa: E402
 
@@ -345,9 +346,9 @@ def test_a_stop_request_reports_a_group_that_survived() -> None:
 
 def test_helper_watchdog_terminates_native_code_even_if_alarm_was_ignored() -> None:
     fresh()
-    helper = os.path.join(ROOT, "python", "albedo_signal.py")
+    helper = ROOT / "python" / "albedo_signal.py"
     code = (
-        f"import sys; sys.path.insert(0, {os.path.dirname(helper)!r})\n"
+        f"import sys; sys.path.insert(0, {str(helper.parent)!r})\n"
         "import ctypes, runpy, signal, albedo_proc\n"
         "signal.signal(signal.SIGALRM, signal.SIG_IGN)\n"
         # Scale the helper's timer and start it at the native hold so
@@ -364,7 +365,7 @@ def test_helper_watchdog_terminates_native_code_even_if_alarm_was_ignored() -> N
         "    pause()\n"
         "albedo_proc.terminate = stuck\n"
         "sys.argv = ['helper', '{\"targets\": []}']\n"
-        f"runpy.run_path({helper!r}, run_name='__main__')\n"
+        f"runpy.run_path({str(helper)!r}, run_name='__main__')\n"
     )
     with subprocess.Popen(
         [sys.executable, "-c", code],

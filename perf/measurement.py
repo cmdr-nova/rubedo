@@ -34,7 +34,11 @@ def tree(app: Any, *, others: bool = False) -> list[dict[str, Any]]:
         # One read gives PSS and USS from the same instant. A process that
         # exits after listing is gone: missing, ESRCH, or an empty zombie rollup.
         try:
-            fields = Path(f"/proc/{item['pid']}/smaps_rollup").read_text().splitlines()
+            fields = (
+                Path(f"/proc/{item['pid']}/smaps_rollup")
+                .read_text(encoding="utf-8")
+                .splitlines()
+            )
         except FileNotFoundError, ProcessLookupError:
             fields = []
         sizes = {
@@ -62,7 +66,7 @@ def tree(app: Any, *, others: bool = False) -> list[dict[str, Any]]:
 def exited(pid: int) -> bool:
     """Whether a process has exited: gone, or a zombie awaiting its reaper."""
     try:
-        stat = Path(f"/proc/{pid}/stat").read_text()
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
     except FileNotFoundError, ProcessLookupError:
         return True
     return stat.rsplit(")", 1)[1].split()[0] in ("Z", "X")
@@ -119,7 +123,7 @@ def dump_smaps(directory: Path, items: list[dict[str, Any]]) -> None:
     count = len(list(directory.iterdir()))
     for item in items:
         try:
-            text = Path(f"/proc/{item['pid']}/smaps").read_text()
+            text = Path(f"/proc/{item['pid']}/smaps").read_text(encoding="utf-8")
         except OSError:
             continue
         (directory / f"{count:04d}-{item['kind']}-{item['pid']}").write_text(text)
@@ -155,7 +159,7 @@ def proc_io(pid: int | str) -> dict[str, int] | None:
     it is unreadable (mid-exec of a program with other credentials); its
     bytes reach its parent when it is reaped."""
     try:
-        lines = Path(f"/proc/{pid}/io").read_text().splitlines()
+        lines = Path(f"/proc/{pid}/io").read_text(encoding="utf-8").splitlines()
     except FileNotFoundError, ProcessLookupError, PermissionError:
         return None
     return {key: int(value) for key, value in (line.split(": ") for line in lines)}
@@ -231,7 +235,7 @@ class Writes:
             if not entry.name.isdigit():
                 continue
             try:
-                stat = Path(f"/proc/{entry.name}/stat").read_text()
+                stat = Path(f"/proc/{entry.name}/stat").read_text(encoding="utf-8")
             except OSError:
                 continue
             head, tail = stat.rsplit(")", 1)

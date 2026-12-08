@@ -41,6 +41,7 @@ class Inspection:
                 capture_output=True,
                 text=True,
                 timeout=30,
+                check=False,
             )
             if result.returncode != 0:
                 raise AssertionError(
@@ -87,6 +88,7 @@ class Inspection:
                 capture_output=True,
                 text=True,
                 timeout=timeout,
+                check=False,
             )
         except subprocess.TimeoutExpired as error:
             raise AssertionError(

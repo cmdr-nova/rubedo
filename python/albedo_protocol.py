@@ -20,7 +20,7 @@ and neither may appear in an error string.
 """
 
 from collections.abc import Callable
-from typing import Literal, NotRequired, TypedDict, cast
+from typing import Literal, NotRequired, TypedDict, TypeIs, cast
 
 
 class Execute(TypedDict):
@@ -353,17 +353,17 @@ def _is_float(value: object) -> bool:
     return isinstance(value, float) or _is_int(value)
 
 
-def _is_str_dict(value: object) -> bool:
+def _is_str_dict(value: object) -> TypeIs[dict[str, str]]:
     return isinstance(value, dict) and all(
         isinstance(key, str) and isinstance(item, str) for key, item in value.items()
     )
 
 
-def _is_str_key_dict(value: object) -> bool:
+def _is_str_key_dict(value: object) -> TypeIs[dict[str, object]]:
     return isinstance(value, dict) and all(isinstance(key, str) for key in value)
 
 
-def _is_str_list(value: object) -> bool:
+def _is_str_list(value: object) -> TypeIs[list[str]]:
     return isinstance(value, list) and all(isinstance(item, str) for item in value)
 
 
@@ -384,9 +384,9 @@ _CHECKS: dict[str, Callable[[object], bool]] = {
 
 
 def _object(value: object, context: str) -> dict[str, object]:
-    if not isinstance(value, dict) or not all(isinstance(key, str) for key in value):
+    if not _is_str_key_dict(value):
         raise ValueError(f"{context}: expected an object")
-    return cast("dict[str, object]", value)
+    return value
 
 
 def _field(
@@ -420,7 +420,10 @@ def _fields(
 def _envelope(value: object) -> tuple[dict[str, object], str]:
     message = _object(value, "message")
     _field(message, "type", "str", "message")
-    return message, cast("str", message["type"])
+    kind = message["type"]
+    if not isinstance(kind, str):
+        raise TypeError("message.type: invalid field type")
+    return message, kind
 
 
 def _validate_host_reply(value: object) -> None:
@@ -500,9 +503,9 @@ def _validate_invoke(message: dict[str, object], kind: str) -> None:
         # A target names exactly one live handle or one pending call; the
         # dictionary shape alone cannot say that.
         target = message["target"]
-        if not _CHECKS["str_dict"](target):
+        if not _is_str_dict(target):
             raise ValueError("invoke.target: invalid field type")
-        if set(cast("dict[str, object]", target)) not in ({"handle"}, {"pending"}):
+        if set(target) not in ({"handle"}, {"pending"}):
             raise ValueError("invoke.target: expected exactly one handle or pending")
     if "then" in message:
         # Each chained call names the call or earlier chained call it
@@ -510,23 +513,26 @@ def _validate_invoke(message: dict[str, object], kind: str) -> None:
         chain = message["then"]
         if not isinstance(chain, list):
             raise ValueError("invoke.then: invalid field type")
-        known = {cast("str", message["id"])}
-        for entry in cast("list[object]", chain):
-            if not isinstance(entry, dict):
+        known: set[object] = {message["id"]}
+        for entry in chain:
+            if not _is_str_key_dict(entry):
                 raise ValueError("invoke.then: invalid field type")
-            entry = cast("dict[str, object]", entry)
             _fields(
                 entry,
                 "invoke.then",
                 {"id": "str", "name": "str", "target": "str_dict"},
                 {"args": "list", "kwargs": "dict"},
             )
-            target = cast("dict[str, object]", entry["target"])
-            if set(target) != {"pending"} or target["pending"] not in known:
+            entry_target = entry["target"]
+            if (
+                not _is_str_dict(entry_target)
+                or set(entry_target) != {"pending"}
+                or entry_target["pending"] not in known
+            ):
                 raise ValueError(
                     "invoke.then.target: expected a pending id this frame carries"
                 )
-            known.add(cast("str", entry["id"]))
+            known.add(entry["id"])
 
 
 def _validate_hook_scope_in(message: dict[str, object], kind: str) -> None:
@@ -593,7 +599,7 @@ def parse_incoming(value: object) -> Incoming:
         "event",
     ):
         _INCOMING_VALIDATORS[kind](message, kind)
-        return cast("Incoming", message)
+        return cast("Incoming", message)  # noqa: AL027 -- validated against schema
     raise ValueError("message.type: unknown message type")
 
 
@@ -621,7 +627,10 @@ def _validate_invoked(message: dict[str, object], kind: str) -> None:
 
 def _validate_introspected(message: dict[str, object], kind: str) -> None:
     _fields(message, kind, {"id": "str", "names": "str_list", "handles": "list"})
-    for item in cast("list[object]", message["handles"]):
+    handles = message["handles"]
+    if not isinstance(handles, list):
+        raise TypeError("introspected.handles: invalid field type")
+    for item in handles:
         handle = _object(item, "introspected.handles")
         _fields(handle, "introspected.handles", {"id": "str", "repr": "str"})
 
@@ -695,5 +704,5 @@ def parse_remote(value: object) -> RemoteMessage:
         "cells",
     ):
         _REMOTE_VALIDATORS[kind](message, kind)
-        return cast("RemoteMessage", message)
+        return cast("RemoteMessage", message)  # noqa: AL027 -- validated against schema
     raise ValueError("message.type: unknown message type")

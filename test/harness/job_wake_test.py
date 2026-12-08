@@ -139,10 +139,9 @@ def start_job(owner: Owner, *argv: str) -> Any:
 def wait_job_done(owner: Owner) -> dict[str, Any]:
     """Wait on the raw completion frame; awaiting the job would retire the wake."""
     start = owner.wait_for(lambda f: f.get("type") == "job_start")
-    done = owner.wait_for(
+    return owner.wait_for(
         lambda f: f.get("type") == "job" and f.get("id") == start["id"]
     )
-    return done
 
 
 def reply(owner: Owner, frame: dict[str, Any], value: Any) -> None:

@@ -36,7 +36,7 @@ def test_mixed_burst() -> None:
             timeout=240,
         )
         summary = json.loads(result)
-        with report.open("a") as output:
+        with report.open("a", encoding="utf-8") as output:
             output.write(json.dumps({"event": "burst_outcomes", **summary}) + "\n")
         assert summary["failures"] == 0, summary["outcomes"]
         assert report.stat().st_size > 0

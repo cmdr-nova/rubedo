@@ -277,56 +277,58 @@ class Provider:
         self.url = f"http://127.0.0.1:{self.server.server_port}/t/{self.route}"
 
     def _count(
-        owner, self: http.server.BaseHTTPRequestHandler, request: dict[str, Any]
+        self, handler: http.server.BaseHTTPRequestHandler, request: dict[str, Any]
     ) -> None:
-        with owner._lock:
-            owner.counts.append({"path": self.path, "request": request})
-        if owner.count is None:
-            self.send_error(404)
+        with self._lock:
+            self.counts.append({"path": handler.path, "request": request})
+        if self.count is None:
+            handler.send_error(404)
             return
-        tokens = owner.count(request)
-        field = "totalTokens" if self.path.endswith(":countTokens") else "input_tokens"
+        tokens = self.count(request)
+        field = (
+            "totalTokens" if handler.path.endswith(":countTokens") else "input_tokens"
+        )
         payload = json.dumps({field: tokens}).encode()
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.end_headers()
-        self.wfile.write(payload)
+        handler.send_response(200)
+        handler.send_header("Content-Type", "application/json")
+        handler.end_headers()
+        handler.wfile.write(payload)
 
-    def _get(owner, self: http.server.BaseHTTPRequestHandler) -> None:
-        payload = json.dumps(owner.catalog).encode()
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.end_headers()
-        self.wfile.write(payload)
+    def _get(self, handler: http.server.BaseHTTPRequestHandler) -> None:
+        payload = json.dumps(self.catalog).encode()
+        handler.send_response(200)
+        handler.send_header("Content-Type", "application/json")
+        handler.end_headers()
+        handler.wfile.write(payload)
 
-    def _post(owner, self: http.server.BaseHTTPRequestHandler) -> None:
-        raw = self.rfile.read(int(self.headers["Content-Length"]))
+    def _post(self, handler: http.server.BaseHTTPRequestHandler) -> None:
+        raw = handler.rfile.read(int(handler.headers["Content-Length"]))
         request = json.loads(raw)
-        if count_path(self.path):
-            owner._count(self, request)
+        if count_path(handler.path):
+            self._count(handler, request)
             return
-        wire = wire_format(self.path)
+        wire = wire_format(handler.path)
         record = {
-            "path": self.path,
-            "authorization": self.headers.get("Authorization"),
-            "headers": {key.lower(): value for key, value in self.headers.items()},
-            "model": gemini_model(self.path) or request.get("model"),
+            "path": handler.path,
+            "authorization": handler.headers.get("Authorization"),
+            "headers": {key.lower(): value for key, value in handler.headers.items()},
+            "model": gemini_model(handler.path) or request.get("model"),
             "request": request,
         }
         title = title_input(request)
-        with owner._lock:
-            recorded = owner.title_requests if title is not None else owner.requests
+        with self._lock:
+            recorded = self.title_requests if title is not None else self.requests
             recorded.append(record)
             index = len(recorded) - 1
         reply = (
-            owner.title_script(request) if title is not None else owner.script(request)
+            self.title_script(request) if title is not None else self.script(request)
         )
         if isinstance(reply, (list, tuple)):
             reply = reply[min(index, len(reply) - 1)]
-        if owner.usage == "proportional" and isinstance(reply.usage, DefaultUsage):
+        if self.usage == "proportional" and isinstance(reply.usage, DefaultUsage):
             reply = replace(reply, usage=proportional_usage(len(raw), reply))
         if reply.silent:
-            owner._closed.wait(60)
+            self._closed.wait(60)
             return
         if reply.kind == "error":
             payload = json.dumps(
@@ -334,14 +336,14 @@ class Provider:
                 if reply.error_body is not None
                 else {"error": {"message": reply.value}}
             ).encode()
-            self.send_response(reply.status)
-            self.send_header("Content-Type", "application/json")
-            self.end_headers()
-            self.wfile.write(payload)
+            handler.send_response(reply.status)
+            handler.send_header("Content-Type", "application/json")
+            handler.end_headers()
+            handler.wfile.write(payload)
             return
-        self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream")
-        self.end_headers()
+        handler.send_response(200)
+        handler.send_header("Content-Type", "text/event-stream")
+        handler.end_headers()
 
         def emit(value: dict[str, Any]) -> None:
             if reply.delay:
@@ -349,16 +351,16 @@ class Provider:
             # Anthropic names each event, and repeats the name as its type.
             named = wire == "messages" and "type" in value
             name = f"event: {value['type']}\n" if named else ""
-            self.wfile.write((name + "data: " + json.dumps(value) + "\n\n").encode())
-            self.wfile.flush()
+            handler.wfile.write((name + "data: " + json.dumps(value) + "\n\n").encode())
+            handler.wfile.flush()
 
         try:
             if reply.hang:
                 if reply.disconnected is None:
-                    owner._closed.wait(60)
-                elif select.select([self.connection], [], [], 15)[0]:
+                    self._closed.wait(60)
+                elif select.select([handler.connection], [], [], 15)[0]:
                     try:
-                        if self.connection.recv(1) == b"":
+                        if handler.connection.recv(1) == b"":
                             reply.disconnected.set()
                     except ConnectionResetError:
                         reply.disconnected.set()
@@ -374,12 +376,12 @@ class Provider:
                         "timeout_ms": reply.timeout_ms or 60000,
                     }
                 )
-                events = EVENTS[wire](reply, arguments, call_id, owner.chunk_size)
+                events = EVENTS[wire](reply, arguments, call_id, self.chunk_size)
             for event in events:
                 emit(event)
             if wire in DONE_FORMATS:
-                self.wfile.write(b"data: [DONE]\n\n")
-                self.wfile.flush()
+                handler.wfile.write(b"data: [DONE]\n\n")
+                handler.wfile.flush()
         except BrokenPipeError, ConnectionResetError:
             pass
 

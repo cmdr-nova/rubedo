@@ -1,8 +1,13 @@
-from typing import cast
-
 from albedo_api import Host, HostError, PythonApi, scoped_host
 
 host: Host
+
+
+async def _call_str(method: str, args: dict[str, object]) -> str:
+    reply = await host(method, args)
+    if not isinstance(reply, str):
+        raise TypeError(f"expected str from {method}, got {type(reply).__name__}")
+    return reply
 
 
 class Photon:
@@ -15,25 +20,20 @@ class Photon:
         args: dict[str, object] = {"text": text}
         if key is not None:
             args["key"] = key
-        return cast("str", await host("photon.send", args))
+        return await _call_str("photon.send", args)
 
     async def reply(self, message_ref: str, text: str, *, thread: bool = False) -> str:
         """Reply to an incoming iMessage in the paired chat; return the sent GUID.
 
         thread=True shows the reply under the message it answers.
         """
-        return cast(
-            "str",
-            await host(
-                "photon.reply", {"guid": message_ref, "text": text, "thread": thread}
-            ),
+        return await _call_str(
+            "photon.reply", {"guid": message_ref, "text": text, "thread": thread}
         )
 
     async def react(self, message_ref: str, emoji: str) -> str:
         """Add a Tapback to a paired incoming message and return its GUID."""
-        return cast(
-            "str", await host("photon.react", {"guid": message_ref, "emoji": emoji})
-        )
+        return await _call_str("photon.react", {"guid": message_ref, "emoji": emoji})
 
 
 class PhotonError(HostError):

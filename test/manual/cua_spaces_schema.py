@@ -43,27 +43,27 @@ G = ".google.protobuf."
 
 def _descriptor_schema() -> spaces._Schema:
     """The binding's bootstrap plus the oneof fields it does not need itself."""
-    schema, F = spaces._Schema(spaces.BOOTSTRAP), spaces._Field
+    schema, field = spaces._Schema(spaces.BOOTSTRAP), spaces._Field
     schema.define(
         G + "DescriptorProto",
-        F("name", 1, spaces.STRING),
-        F("field", 2, spaces.MESSAGE, True, G + "FieldDescriptorProto"),
-        F("nested_type", 3, spaces.MESSAGE, True, G + "DescriptorProto"),
-        F("enum_type", 4, spaces.MESSAGE, True, G + "EnumDescriptorProto"),
-        F("options", 7, spaces.MESSAGE, False, G + "MessageOptions"),
-        F("oneof_decl", 8, spaces.MESSAGE, True, G + "OneofDescriptorProto"),
+        field("name", 1, spaces.STRING),
+        field("field", 2, spaces.MESSAGE, True, G + "FieldDescriptorProto"),
+        field("nested_type", 3, spaces.MESSAGE, True, G + "DescriptorProto"),
+        field("enum_type", 4, spaces.MESSAGE, True, G + "EnumDescriptorProto"),
+        field("options", 7, spaces.MESSAGE, False, G + "MessageOptions"),
+        field("oneof_decl", 8, spaces.MESSAGE, True, G + "OneofDescriptorProto"),
     )
-    schema.define(G + "OneofDescriptorProto", F("name", 1, spaces.STRING))
+    schema.define(G + "OneofDescriptorProto", field("name", 1, spaces.STRING))
     schema.define(
         G + "FieldDescriptorProto",
-        F("name", 1, spaces.STRING),
-        F("number", 3, spaces.INT32),
-        F("label", 4, spaces.INT32),
-        F("type", 5, spaces.INT32),
-        F("type_name", 6, spaces.STRING),
-        F("oneof_index", 9, spaces.INT32),
-        F("json_name", 10, spaces.STRING),
-        F("proto3_optional", 17, spaces.BOOL),
+        field("name", 1, spaces.STRING),
+        field("number", 3, spaces.INT32),
+        field("label", 4, spaces.INT32),
+        field("type", 5, spaces.INT32),
+        field("type_name", 6, spaces.STRING),
+        field("oneof_index", 9, spaces.INT32),
+        field("json_name", 10, spaces.STRING),
+        field("proto3_optional", 17, spaces.BOOL),
     )
     return schema
 

@@ -14,10 +14,10 @@ class Node(TypedDict):
     frame_id: str
     parent: str | None
     depth: int
-    value: NotRequired[Any]
+    value: NotRequired[object]
     href: NotRequired[str]
     disabled: NotRequired[bool]
-    checked: NotRequired[Any]
+    checked: NotRequired[object]
     selected: NotRequired[bool]
     expanded: NotRequired[bool]
     readonly: NotRequired[bool]
@@ -36,8 +36,8 @@ class Observation(TypedDict):
     captured_at: str
     capture_ms: float
     nodes: list[Node]
-    frames: list[dict[str, Any]]
-    coverage: dict[str, Any]
+    frames: list[dict[str, object]]
+    coverage: dict[str, object]
 
 
 # Deliberately exclude value, style, inline handlers and arbitrary data attributes.
@@ -52,7 +52,9 @@ IDENTITY_ATTRIBUTES = (
 )
 
 
-def attributes_from_snapshot(data: dict[str, Any]) -> dict[int, dict[str, str]]:
+def attributes_from_snapshot(
+    data: dict[str, Any],  # noqa: AL021
+) -> dict[int, dict[str, str]]:
     strings = data.get("strings", [])
     result: dict[int, dict[str, str]] = {}
     for document in data.get("documents", []):
@@ -70,25 +72,25 @@ def attributes_from_snapshot(data: dict[str, Any]) -> dict[int, dict[str, str]]:
     return result
 
 
-def attributes_from_node(node: dict[str, Any]) -> dict[str, str]:
+def attributes_from_node(node: dict[str, Any]) -> dict[str, str]:  # noqa: AL021
     flat = node.get("attributes", [])
     attrs = dict(zip(flat[::2], flat[1::2], strict=False))
     return {k: attrs[k] for k in IDENTITY_ATTRIBUTES if k in attrs}
 
 
-def ax_properties(node: dict[str, Any]) -> dict[str, Any]:
+def ax_properties(node: dict[str, Any]) -> dict[str, Any]:  # noqa: AL021
     return {
         p["name"]: p.get("value", {}).get("value") for p in node.get("properties", [])
     }
 
 
 def walk_ax(
-    nodes: list[dict[str, Any]],
-) -> list[tuple[dict[str, Any], str | None, int]]:
+    nodes: list[dict[str, Any]],  # noqa: AL021
+) -> list[tuple[dict[str, Any], str | None, int]]:  # noqa: AL021
     """Reorder Chrome's breadth-first response into reading order, keeping context."""
     by_id = {n["nodeId"]: n for n in nodes}
     roots = [n for n in nodes if n.get("parentId") not in by_id]
-    stack: list[tuple[dict[str, Any], str | None, int]] = [
+    stack: list[tuple[dict[str, Any], str | None, int]] = [  # noqa: AL021
         (node, None, 0) for node in reversed(roots)
     ]
     seen = set()

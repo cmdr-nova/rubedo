@@ -20,19 +20,20 @@ def phone(value: object) -> str:
 
 
 class Spectrum:
-    def __init__(self, pair: dict[str, Any]) -> None:
+    def __init__(self, pair: dict[str, object]) -> None:
         self.host = urlsplit(
             os.environ.get("PHOTON_SPECTRUM_HOST") or "https://spectrum.photon.codes"
         )
-        self.path = "/projects/" + quote(pair["projectId"], safe="") + "/"
+        project_id = str(pair["projectId"])
+        project_secret = str(pair["projectSecret"])
+        self.path = "/projects/" + quote(project_id, safe="") + "/"
         self.auth = (
             "Basic "
-            + base64.b64encode(
-                (pair["projectId"] + ":" + pair["projectSecret"]).encode()
-            ).decode()
+            + base64.b64encode((project_id + ":" + project_secret).encode()).decode()
         )
-        self.assigned = pair["assignedNumber"]
-        self.recipient = pair["recipient"]
+        assigned = pair["assignedNumber"]
+        self.assigned: str | None = assigned if isinstance(assigned, str) else None
+        self.recipient = str(pair["recipient"])
         self.plan = ""
         self.instance = ""
         self.cached = ""

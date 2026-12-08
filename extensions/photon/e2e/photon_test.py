@@ -113,7 +113,7 @@ class Photon:
 
     def wait_reply(self, guid: str) -> None:
         wait_until(
-            lambda: (self.app.workspace / guid).exists(),
+            (self.app.workspace / guid).exists,
             45,
             f"no iMessage reply for {guid}",
         )

@@ -46,7 +46,9 @@ def process_bytes(pid: int) -> int:
         if libproc.proc_pid_rusage(pid, 0, buffer) != 0:
             raise OSError(f"cannot read footprint of pid {pid}")
         return struct.unpack_from("=Q", buffer.raw, 72)[0]
-    for line in Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines():
+    for line in (
+        Path(f"/proc/{pid}/smaps_rollup").read_text(encoding="utf-8").splitlines()
+    ):
         if line.startswith("Pss:"):
             return int(line.split()[1]) * 1024
     raise RuntimeError(f"no PSS for pid {pid}")
@@ -106,7 +108,7 @@ def processes(app: Albedo, others: bool = False) -> list[dict[str, Any]]:
         elif role == "bridge" or "albedo_bridge.py" in command:
             kind = "bridge"
         elif others and pid in descendants:
-            kind = "other:" + os.path.basename(command.split()[0])
+            kind = "other:" + Path(command.split()[0]).name
         else:
             continue
         result.append({"pid": pid, "kind": kind})
@@ -116,7 +118,7 @@ def processes(app: Albedo, others: bool = False) -> list[dict[str, Any]]:
 def linux_role(pid: int) -> str | None:
     """The role a helper names itself on Linux (albedo-<role>), else None."""
     try:
-        name = Path(f"/proc/{pid}/comm").read_text().strip()
+        name = Path(f"/proc/{pid}/comm").read_text(encoding="utf-8").strip()
     except OSError:
         return None
     return name.removeprefix("albedo-") if name.startswith("albedo-") else None
@@ -153,7 +155,12 @@ def process_cpu(pid: int) -> float | None:
             _TIMEBASE = info[0] / info[1]
         return (user + system) * _TIMEBASE / 1e9
     try:
-        fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+        fields = (
+            Path(f"/proc/{pid}/stat")
+            .read_text(encoding="utf-8")
+            .rsplit(")", 1)[1]
+            .split()
+        )
     except OSError:
         return None
     return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")

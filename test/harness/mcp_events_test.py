@@ -371,6 +371,7 @@ def test_the_plugin_loads_no_filter_code_until_a_filter_is_used() -> None:
             capture_output=True,
             text=True,
             timeout=60,
+            check=False,
         )
         assert result.stdout.strip() == "False", result.stderr
 

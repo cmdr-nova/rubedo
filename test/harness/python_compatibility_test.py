@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def supported() -> tuple[int, int]:
-    config = json.loads((ROOT / "pyrightconfig.json").read_text())
+    config = json.loads((ROOT / "pyrightconfig.json").read_text(encoding="utf-8"))
     major, minor = config["pythonVersion"].split(".")
     return int(major), int(minor)
 
@@ -25,4 +25,8 @@ def supported() -> tuple[int, int]:
     ids=lambda path: str(path.relative_to(ROOT)),
 )
 def test_bundle_parses_on_supported_python(path: Path) -> None:
-    ast.parse(path.read_text(), filename=str(path), feature_version=supported())
+    ast.parse(
+        path.read_text(encoding="utf-8"),
+        filename=str(path),
+        feature_version=supported(),
+    )

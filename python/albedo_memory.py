@@ -21,7 +21,7 @@ import threading
 from collections.abc import Callable, Collection, Generator, Iterator
 from pathlib import Path
 from types import FrameType, TracebackType
-from typing import IO, Any, cast
+from typing import IO, Protocol
 
 from albedo_shell import CELL_PREFIX
 
@@ -209,15 +209,22 @@ def cell_threads() -> dict[int, FrameType]:
     if not callable(current_frames):
         return {}
     main = threading.main_thread().ident
-    frames = cast("dict[int, FrameType]", current_frames())
+    frames = current_frames()
+    if not isinstance(frames, dict):
+        return {}
     return {
         ident: frame
         for ident, frame in frames.items()
-        if ident != main and runs_cell_code(frame)
+        if isinstance(ident, int)
+        and isinstance(frame, FrameType)
+        and ident != main
+        and runs_cell_code(frame)
     }
 
 
-def pool_queue(frame: FrameType | None, spare: object) -> queue.SimpleQueue[Any] | None:
+def pool_queue(
+    frame: FrameType | None, spare: object
+) -> queue.SimpleQueue[object] | None:
     """The task queue of the ThreadPoolExecutor worker whose stack `frame` is
     on; None for a thread that is no such worker, or whose executor is `spare`."""
     import concurrent.futures.thread as pools
@@ -237,7 +244,7 @@ def pool_queue(frame: FrameType | None, spare: object) -> queue.SimpleQueue[Any]
     return waiting if isinstance(waiting, queue.SimpleQueue) else None
 
 
-def cancel_queued(waiting: queue.SimpleQueue[Any]) -> int:
+def cancel_queued(waiting: queue.SimpleQueue[object]) -> int:
     """Cancels every task waiting in a ThreadPoolExecutor's queue, as
     shutdown(cancel_futures=True) does, and leaves the pool open. Returns how
     many."""
@@ -249,7 +256,10 @@ def cancel_queued(waiting: queue.SimpleQueue[Any]) -> int:
             break
         if item is None:
             wakes += 1  # a worker's signal to look at its executor: put back
-        elif item.future.cancel():
+            continue
+        future = getattr(item, "future", None)
+        cancel = getattr(future, "cancel", None)
+        if callable(cancel) and cancel():
             cancelled += 1
     for _ in range(wakes):
         waiting.put(None)
@@ -409,7 +419,7 @@ def refusal(path: object, size: int) -> MemoryError:
 class LargeFile:
     """A file past the cap: read() without a size, and readlines(), refuse."""
 
-    def __init__(self, file: IO[Any], path: object, size: int) -> None:
+    def __init__(self, file: IO[str] | IO[bytes], path: object, size: int) -> None:
         self._file, self._path, self._size = file, path, size
 
     def __getattr__(self, name: str) -> object:
@@ -441,24 +451,66 @@ class LargeFile:
         return self._file.readlines(hint)
 
 
-def guard_open(
-    real: Callable[..., IO[Any]],
-) -> Callable[..., IO[Any] | LargeFile]:
+type _OpenPath = str | bytes | os.PathLike[str] | os.PathLike[bytes] | int
+
+
+class _OpenFn(Protocol):
+    def __call__(  # noqa: PLR0917 -- matches builtins.open signature
+        self,
+        file: _OpenPath,
+        mode: str,
+        buffering: int = ...,
+        encoding: str | None = ...,
+        errors: str | None = ...,
+        newline: str | None = ...,
+        closefd: bool = ...,  # noqa: FBT001 -- matches builtins.open signature
+        opener: Callable[[str, int], int] | None = ...,
+    ) -> IO[str] | IO[bytes]: ...
+
+
+class _GuardedOpen(Protocol):
+    def __call__(  # noqa: PLR0917 -- matches builtins.open signature
+        self,
+        file: _OpenPath,
+        mode: str = ...,
+        buffering: int = ...,
+        encoding: str | None = ...,
+        errors: str | None = ...,
+        newline: str | None = ...,
+        closefd: bool = ...,  # noqa: FBT001 -- matches builtins.open signature
+        opener: Callable[[str, int], int] | None = ...,
+    ) -> IO[str] | IO[bytes] | LargeFile: ...
+
+
+def guard_open(real: _OpenFn) -> _GuardedOpen:
     """open() that returns a LargeFile for a file past the cap opened for
     reading; every other file is returned as it is."""
 
-    def guarded(
-        file: str | bytes | os.PathLike[str] | os.PathLike[bytes] | int,
+    def guarded(  # noqa: PLR0917 -- matches builtins.open signature
+        file: _OpenPath,
         mode: str = "r",
-        *args: object,
-        **kwargs: object,
-    ) -> IO[Any] | LargeFile:
-        opened = real(file, mode, *args, **kwargs)
+        buffering: int = -1,
+        encoding: str | None = None,
+        errors: str | None = None,
+        newline: str | None = None,
+        closefd: bool = True,  # noqa: FBT001, FBT002 -- matches builtins.open signature
+        opener: Callable[[str, int], int] | None = None,
+    ) -> IO[str] | IO[bytes] | LargeFile:
+        opened = real(
+            file,
+            mode,
+            buffering,
+            encoding,
+            errors,
+            newline,
+            closefd,
+            opener,
+        )
         if isinstance(file, int) or "r" not in mode or "+" in mode:
             return opened
         try:
             size = os.fstat(opened.fileno()).st_size
-            regular = os.path.isfile(os.fspath(file))
+            regular = Path(os.fsdecode(file)).is_file()
         except OSError, TypeError, ValueError:
             return opened
         if regular and size > LIMIT:

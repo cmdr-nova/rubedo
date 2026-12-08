@@ -13,7 +13,6 @@ import stat
 import tempfile
 import uuid
 from pathlib import Path
-from typing import TypedDict, cast
 
 import albedo_hook as hook
 import albedo_trace
@@ -74,7 +73,7 @@ def _check_generate(
     ):
         raise ValueError("provider must be nonempty text of at most 128 UTF-8 bytes")
     if not isinstance(prompt, str):
-        raise ValueError("prompt must be nonempty text")
+        raise TypeError("prompt must be nonempty text")
     if len(prompt) > 32_768 or len(prompt.encode("utf-8")) > 32_768:
         raise ValueError("prompt exceeds 32768 UTF-8 bytes")
     if not prompt.strip():
@@ -104,7 +103,7 @@ def _reference(value: str | os.PathLike[str]) -> str | dict[str, str]:
     path = _reference_path(value)
     if path.startswith("transcript:"):
         return path
-    path = os.path.abspath(os.path.expanduser(path))
+    path = str(Path(path).expanduser().resolve())
     # O_NONBLOCK prevents a named pipe supplied as a path from hanging the kernel.
     descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
     with os.fdopen(descriptor, "rb") as source:
@@ -140,10 +139,11 @@ def _matches_output(temporary: str, expected: bytes) -> bool:
         return False
 
 
-class _ReferencePage(TypedDict):
-    images: list[dict[str, object]]
-    next_after: int
-    has_more: bool
+def _publish(temporary: str, destination: Path) -> None:
+    # Same-directory hard link publishes a complete file atomically and
+    # never replaces a destination, even if it appeared during generation.
+    os.link(temporary, destination)
+    Path(temporary).unlink()
 
 
 class Imagegen:
@@ -153,10 +153,17 @@ class Imagegen:
     @hook.reported("imagegen.providers", {})
     async def providers(self) -> list[Record]:
         """List only the drivers active in this session's loaded extensions."""
-        providers = cast(
-            "list[dict[str, object]]", await self._host("imagegen.providers", {})
-        )
-        return [Record(provider) for provider in providers]
+        raw = await self._host("imagegen.providers", {})
+        if not isinstance(raw, list):
+            raise TypeError(
+                f"expected list from imagegen.providers, got {type(raw).__name__}"
+            )
+        providers: list[Record] = []
+        for provider in raw:
+            if not isinstance(provider, dict):
+                raise TypeError("malformed imagegen.providers entry")
+            providers.append(Record(provider))
+        return providers
 
     async def references(self, after: int = 0, limit: int = 50) -> Record:
         """List explicit image references in a bounded page of this session's rows."""
@@ -166,12 +173,21 @@ class Imagegen:
     @hook.reported("imagegen.references", {"after": "after", "limit": "limit"})
     async def _references(self, after: int, limit: int) -> Record:
         _check_page(after, limit)
-        page = cast(
-            "_ReferencePage",
-            await self._host("imagegen.references", {"after": after, "limit": limit}),
-        )
+        page = await self._host("imagegen.references", {"after": after, "limit": limit})
+        if not isinstance(page, dict):
+            raise TypeError(
+                f"expected dict from imagegen.references, got {type(page).__name__}"
+            )
+        raw_images = page["images"]
+        if not isinstance(raw_images, list):
+            raise TypeError("malformed imagegen.references reply")
+        images: list[Record] = []
+        for image in raw_images:
+            if not isinstance(image, dict):
+                raise TypeError("malformed imagegen.references entry")
+            images.append(Record(image))
         return Record(
-            images=[Record(image) for image in page["images"]],
+            images=images,
             next_after=page["next_after"],
             has_more=page["has_more"],
         )
@@ -257,24 +273,25 @@ class Imagegen:
         try:
             with os.fdopen(descriptor, "wb") as target:
                 await self._host("imagegen.begin", {"call_id": call_id})
-                reply = cast(
-                    "dict[str, object]",
-                    await albedo_trace.noted(
-                        "imagegen",
-                        prompt,
-                        self._host(
-                            "imagegen.generate",
-                            {
-                                "prompt": prompt,
-                                "references": encoded,
-                                "transparent_background": transparent_background,
-                                "call_id": call_id,
-                                "provider": provider,
-                            },
-                        ),
+                reply = await albedo_trace.noted(
+                    "imagegen",
+                    prompt,
+                    self._host(
+                        "imagegen.generate",
+                        {
+                            "prompt": prompt,
+                            "references": encoded,
+                            "transparent_background": transparent_background,
+                            "call_id": call_id,
+                            "provider": provider,
+                        },
                     ),
                 )
                 try:
+                    if not isinstance(reply, dict):
+                        raise TypeError(
+                            f"expected dict reply, got {type(reply).__name__}"
+                        )
                     payload = reply["data"]
                     if not isinstance(payload, str) or len(payload) > _OUTPUT_ENCODED:
                         raise ValueError("image response exceeds 5 MiB")
@@ -292,10 +309,7 @@ class Imagegen:
                     raise OSError("incomplete image write")
                 target.flush()
                 os.fsync(target.fileno())
-            # Same-directory hard link publishes a complete file atomically and
-            # never replaces a destination, even if it appeared during generation.
-            os.link(temporary, destination)
-            os.unlink(temporary)
+            _publish(temporary, destination)
             return Record(
                 path=str(destination),
                 mime_type=mime,

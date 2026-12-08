@@ -384,14 +384,16 @@ def check_package(
             continue
         theirs = root.get(name)
         if entry.get("source") == "local":
-            if theirs is not None and theirs.get("source") == "local":
-                if (workspace.root.dir / theirs["path"]).resolve() != closure.paths.get(
-                    name
-                ):
-                    errors.append(
-                        f"{where}: takes {name} from"
-                        f" {rel(closure.paths[name])}, albedo from {theirs['path']}"
-                    )
+            if (
+                theirs is not None
+                and theirs.get("source") == "local"
+                and (workspace.root.dir / theirs["path"]).resolve()
+                != closure.paths.get(name)
+            ):
+                errors.append(
+                    f"{where}: takes {name} from"
+                    f" {rel(closure.paths[name])}, albedo from {theirs['path']}"
+                )
             continue
         if theirs is None:
             if name in closure.production:
@@ -475,12 +477,12 @@ def dependency_order(workspace: Workspace, errors: list[str]) -> list[str]:
         if state.get(name) == "open":
             errors.append(
                 "workspace packages depend on each other in a cycle: "
-                + " -> ".join(trail[trail.index(name) :] + [name])
+                + " -> ".join([*trail[trail.index(name) :], name])
             )
             return
         state[name] = "open"
         for dependency in edges[name]:
-            visit(dependency, trail + [name])
+            visit(dependency, [*trail, name])
         state[name] = "done"
         order.append(name)
 
@@ -563,8 +565,14 @@ def local_key(
 ) -> str:
     """The key of a path dependency: its sources and its closure's keys."""
     return digest(
-        [toolchain, "local", name, rel(directory), source_checksum(directory)]
-        + sorted(f"{child}={key}" for child, key in children.items())
+        [
+            toolchain,
+            "local",
+            name,
+            rel(directory),
+            source_checksum(directory),
+            *sorted(f"{child}={key}" for child, key in children.items()),
+        ]
     )
 
 
@@ -590,8 +598,8 @@ class Keys:
                         name,
                         entry["version"],
                         entry.get("outer_checksum", ""),
+                        *sorted(f"{child}={key}" for child, key in children.items()),
                     ]
-                    + sorted(f"{child}={key}" for child, key in children.items())
                 )
             else:
                 self.memo[name] = local_key(
@@ -656,7 +664,7 @@ class Builder:
                 # Resolve from the original location, including relative links.
                 private.unlink()
                 copy_tree((source / "priv").resolve(strict=True), private)
-            os.rename(tree, destination)
+            Path(tree).rename(destination)
         except OSError:
             if not destination.exists():
                 raise
@@ -708,6 +716,7 @@ class Builder:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
+                check=False,
             )
             log.append(f"$ gleam {' '.join(args)}\n{result.stdout}")
             return result.returncode == 0
@@ -841,7 +850,7 @@ class Builder:
             if not private.exists() and (plan.project.dir / "priv").is_dir():
                 copy_tree(plan.project.dir / "priv", private)
             try:
-                os.rename(tree, destination)
+                Path(tree).rename(destination)
             except OSError:
                 if not destination.exists():
                     raise
@@ -1035,7 +1044,7 @@ def main() -> int:
         if len(errors) > before:
             refused.append(name)
     if args.mode == "sync":
-        sync(workspace, [n for n in (args.packages or refused)])
+        sync(workspace, list(args.packages or refused))
         return 0
     check_direction(workspace, errors)
     order = dependency_order(workspace, errors)
@@ -1050,7 +1059,12 @@ def main() -> int:
             for sub in ("src", "test")
             if (p.dir / sub).is_dir()
         ]
-        if subprocess.run(["gleam", "format", "--check", *dirs]).returncode != 0:
+        if (
+            subprocess.run(
+                ["gleam", "format", "--check", *dirs], check=False
+            ).returncode
+            != 0
+        ):
             return 1
     ok = build_all(args.mode, workspace, order, closures, selected)
     status = "passed" if ok else "FAILED"

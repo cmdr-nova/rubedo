@@ -178,7 +178,9 @@ def test_the_pages_of_one_file_download_it_once() -> None:
                 second = await bot.op_media(request)
                 cdn.assert_called_once()
         assert first == second
-        assert base64.b64decode(second["data"]) == b"movie"
+        data = second["data"]
+        assert isinstance(data, str)
+        assert base64.b64decode(data) == b"movie"
 
     asyncio.run(run())
 

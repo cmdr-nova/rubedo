@@ -140,7 +140,7 @@ class Recordings:
     def __init__(self, path: Path, upstream: str | None = None) -> None:
         self.path, self.upstream, self.record = path, upstream, upstream is not None
         self.scanner = SecretScanner()
-        saved = {} if self.record else json.loads(path.read_text())
+        saved = {} if self.record else json.loads(path.read_text(encoding="utf-8"))
         self.responses = saved.get("responses", [])
         self.synthetic = saved.get("synthetic", False)
         self.recorded_at = saved.get("recorded_at", datetime.now(UTC).isoformat())

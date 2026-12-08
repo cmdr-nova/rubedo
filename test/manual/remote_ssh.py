@@ -51,8 +51,10 @@ async def main(host: str) -> int:
     print("run:", job.tail().strip(), "exit:", job.poll())
 
     listing = await rem.files.ls(".")
+    assert isinstance(listing, list)
     print("files.ls entries:", len(listing))
     relay = await rem.work.list()
+    assert isinstance(relay, list)
     print("relay answer:", relay[0])
 
     import time

@@ -9,14 +9,14 @@ arrange without daemon timing.
 
 import contextlib
 import json
-import os
 import signal
 import subprocess
 import sys
+from pathlib import Path
 from typing import Any, Self
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-HELPER = os.path.join(ROOT, "python", "albedo_signal.py")
+ROOT = Path(__file__).resolve().parents[2]
+HELPER = str(ROOT / "python" / "albedo_signal.py")
 SLEEPER = "import time\nwhile True: time.sleep(1)"
 
 

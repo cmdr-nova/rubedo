@@ -123,7 +123,11 @@ def tracked() -> list[str]:
         "web/*.ts",
     ]
     git = subprocess.run(
-        ["git", "ls-files", *patterns], cwd=ROOT, capture_output=True, text=True
+        ["git", "ls-files", *patterns],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
     )
     if git.returncode == 0:
         return git.stdout.splitlines()

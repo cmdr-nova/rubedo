@@ -290,7 +290,7 @@ def test_a_failing_pending_call_propagates_its_error() -> None:
 def test_typed_composites_carry_a_reference_and_their_value() -> None:
     with Channel() as case:
         Path(case.channel.workspace, "note.txt").write_text(
-            "needle one\nplain\nneedle two\n"
+            "needle one\nplain\nneedle two\n", encoding="utf-8"
         )
         reply = case.channel.invoke("i1", name="files.find", args=["needle", "."])
         assert reply["ok"]

@@ -248,7 +248,10 @@ def test_the_helper_reads_an_accepted_relay_in_the_daemon_spelling(
         assert isinstance(origin, str)
         for given_ in (value, origin):
             run = subprocess.run(
-                [peers().helper, "relay", given_], capture_output=True, text=True
+                [peers().helper, "relay", given_],
+                capture_output=True,
+                text=True,
+                check=False,
             )
             if run.returncode == 65 and a_label_host(given_):
                 continue
@@ -270,7 +273,10 @@ def test_the_helper_accepts_the_default_addresses() -> None:
         [accepted] = gleam.call("pairing_addresses", op, [{"value": value}])
         assert accepted == value
     run = subprocess.run(
-        [peers().helper, "relay", str(relay)], capture_output=True, text=True
+        [peers().helper, "relay", str(relay)],
+        capture_output=True,
+        text=True,
+        check=False,
     )
     assert run.returncode == 0, run.stderr
     assert run.stdout.strip() == relay
@@ -293,7 +299,10 @@ def test_the_helper_accepts_every_candidate_relay() -> None:
             "pairing_addresses", "relay_origin", [{"value": candidate}]
         )
         run = subprocess.run(
-            [peers().helper, "relay", candidate], capture_output=True, text=True
+            [peers().helper, "relay", candidate],
+            capture_output=True,
+            text=True,
+            check=False,
         )
         if (accepted, run.returncode, run.stdout.strip()) != (candidate, 0, candidate):
             failures.append((candidate, accepted, run.returncode, run.stderr))

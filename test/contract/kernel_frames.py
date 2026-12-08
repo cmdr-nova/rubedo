@@ -37,9 +37,9 @@ def read_daemon_packet(case: dict[str, object]) -> dict[str, object]:
     """What the kernel's session makes of one packet the daemon wrote.
 
     ``declared`` overrides the length prefix, as a short or lying stream would.
-    The session survives OSError, EOFError and ValueError by detaching, and the
-    kernel dies on a frame `parse_incoming` refuses. Any other exception
-    escapes the session thread, so it is reported as a crash.
+    The session survives OSError, EOFError, TypeError and ValueError by
+    detaching, and the kernel dies on a frame `parse_incoming` refuses. Any
+    other exception escapes the session thread, so it is reported as a crash.
     """
     data = base64.b64decode(cast_str(case["packet"]))
     declared = case.get("declared")
@@ -48,7 +48,7 @@ def read_daemon_packet(case: dict[str, object]) -> dict[str, object]:
     try:
         message = albedo_link.read_frame(stream.read)
         if not isinstance(message, dict):
-            raise ValueError("expected an envelope")
+            raise TypeError("expected an envelope")
         ping = message.get("ping")
         if _is_int(ping):
             return {"outcome": "ping", "ping": ping}
@@ -57,7 +57,7 @@ def read_daemon_packet(case: dict[str, object]) -> dict[str, object]:
         if not isinstance(seq, int) or isinstance(seq, bool):
             return {"outcome": "ack", "ack": ack if _is_int(ack) else None}
         frame = albedo_protocol.parse_incoming(message.get("frame"))
-    except (OSError, EOFError, ValueError) as error:
+    except (OSError, EOFError, TypeError, ValueError) as error:
         return {"outcome": "rejected", "error": f"{type(error).__name__}: {error}"}
     except Exception as error:  # noqa: BLE001  # the session thread would die on these
         return {"outcome": "crashed", "error": f"{type(error).__name__}: {error}"}

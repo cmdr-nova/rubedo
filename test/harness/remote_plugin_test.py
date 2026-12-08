@@ -124,7 +124,7 @@ class Kernel:
                     "PATH": str(Path(FAKE_SSH).parent)
                     + os.pathsep
                     + os.environ["PATH"],
-                    "ALBEDO_HOME": os.path.join(self.home, ".albedo"),
+                    "ALBEDO_HOME": str(Path(self.home) / ".albedo"),
                     "ALBEDO_SSH": "loopback",
                     "SHELL": "/bin/sh",
                 },
@@ -580,7 +580,8 @@ def test_failed_repair_reports_uv_error_and_preserves_previous_environment() -> 
             "#!/bin/sh\n"
             'if [ "$1" = sync ]; then '
             'echo "fixture wheel unavailable" >&2; exit 42; fi\n'
-            f'exec {shlex.quote(executable)} "$@"\n'
+            f'exec {shlex.quote(executable)} "$@"\n',
+            encoding="utf-8",
         )
         uv.chmod(0o755)
         with patch.object(albedo_uv, "ensure_uv", return_value=str(uv)):
@@ -600,7 +601,8 @@ def test_failed_repair_reports_uv_error_and_preserves_previous_environment() -> 
 async def _a_host_that_needs_a_sign_in_names_the_command_for_it(fx: Kernel) -> None:
     locked = Path(tempfile.mkdtemp(prefix="albedo-locked-ssh-")) / "ssh"
     locked.write_text(
-        "#!/bin/sh\necho 'box: Permission denied (publickey).' >&2\nexit 255\n"
+        "#!/bin/sh\necho 'box: Permission denied (publickey).' >&2\nexit 255\n",
+        encoding="utf-8",
     )
     locked.chmod(0o755)
     with (
@@ -623,7 +625,9 @@ async def _connect_boots_the_kernel_and_answers_every_tool(fx: Kernel) -> None:
     rem = await fx.connect()
     fx.add_cleanup(rem.close)
     assert "kernel" in repr(rem)
-    assert "run" in (await rem.tools())["names"]
+    names = (await rem.tools())["names"]
+    assert isinstance(names, list)
+    assert "run" in names
 
     text = await rem.files.read("/etc/hosts")
     assert isinstance(text, str)
@@ -805,6 +809,7 @@ async def _awaiting_a_non_awaitable_remote_object_keeps_its_reference(
     # jobs dict is the same shape: non-crossable, non-awaitable, retained.
     job = rem.run("echo", "vent-nine")
     live = await rem.jobs.copy()
+    assert isinstance(live, remote.RemoteRef)
     assert "remote reference" in repr(live)
     found = await live.get(job.id)  # a method call on the live object
     assert found.exit_code == 0
@@ -838,6 +843,8 @@ async def _session_tools_relay_to_this_daemon(fx: Kernel) -> None:
     rem = await fx.connect()
     fx.add_cleanup(rem.close)
     items = await rem.work.list()
+    assert isinstance(items, list)
+    assert isinstance(items[0], dict)
     assert items[0]["title"] == "from-the-daemon"
     with pytest.raises(remote.RemoteExecutionError) as raised:
         await rem.work.get(99)
@@ -855,7 +862,7 @@ async def _remote_jobs_pipe_and_read_lines_like_local_ones(fx: Kernel) -> None:
 
     def write_notes() -> None:
         Path(fx.workspace, "sub").mkdir()
-        Path(fx.workspace, "sub", "notes.txt").write_text("b\na\nb\n")
+        Path(fx.workspace, "sub", "notes.txt").write_text("b\na\nb\n", encoding="utf-8")
 
     await asyncio.to_thread(write_notes)
     job = await rem.run("cat", "notes.txt", cwd="sub").pipe("sort").pipe("uniq", "-c")
@@ -1222,7 +1229,9 @@ def end_processes(argv: list[bytes]) -> None:
     # Darwin has no /proc; ps prints the command line space-joined.
     want = b" ".join(argv)
     listing = subprocess.run(
-        ["ps", "-axww", "-o", "pid=", "-o", "command="], capture_output=True
+        ["ps", "-axww", "-o", "pid=", "-o", "command="],
+        capture_output=True,
+        check=False,
     )
     for line in listing.stdout.splitlines():
         pid, _, cmd = line.strip().partition(b" ")
@@ -1272,7 +1281,7 @@ class Hosts:
                     "PATH": str(Path(FAKE_SSH).parent)
                     + os.pathsep
                     + os.environ["PATH"],
-                    "ALBEDO_HOME": os.path.join(self.home, ".albedo"),
+                    "ALBEDO_HOME": str(Path(self.home) / ".albedo"),
                     "ALBEDO_SSH": "loopback",
                     "SHELL": "/bin/sh",
                 },

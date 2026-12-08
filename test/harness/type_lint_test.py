@@ -1,4 +1,4 @@
-"""Tests for Albedo's Python AST convention linter (AL000-AL019)."""
+"""Tests for Albedo's Python AST convention linter (AL000-AL027)."""
 
 import sys
 from pathlib import Path
@@ -151,7 +151,7 @@ def test_rebinding_checked_import_is_rejected() -> None:
         ("from typing import Any\nx: Any | None", ["AL008"]),
         ("from typing import Any, Optional\nx: Optional[Any]", ["AL008"]),
         ("from typing import Any, Union\nx: Union[int, Any]", ["AL008"]),
-        ("from typing import Any\nx: dict[str, Any]", []),
+        ("from typing import Any\nx: dict[str, Any]", ["AL021"]),
         ("x: object | None = None", []),
     ],
 )
@@ -197,7 +197,7 @@ def test_blind_suppress_al010(source: str, codes: list[str]) -> None:
     [
         ("from typing import Any\nx: Any = 1", ["AL011"]),
         ("from typing import Any\nclass C:\n    x: Any", ["AL011"]),
-        ("from typing import Any\nx: dict[str, Any] = {}", []),
+        ("from typing import Any\nx: dict[str, Any] = {}", ["AL021"]),
         ("x: object = 1", []),
         ("from typing import Any\nx: Any = 1  # noqa: AL011", []),
     ],
@@ -423,6 +423,150 @@ def test_narrowing_assert_al019(source: str, codes: list[str]) -> None:
     ],
 )
 def test_type_checking_blocks_al020(source: str, codes: list[str]) -> None:
+    assert [item.code for item in check(source)] == codes
+
+
+def test_str_enum_named_literal_al015() -> None:
+    aliases = lint_types.named_literal_aliases(
+        "from enum import StrEnum\n"
+        "class Outcome(StrEnum):\n"
+        "    OK = 'ok'\n"
+        "    FAIL = 'fail'\n",
+        module="albedo_api",
+    )
+    assert aliases == {("fail", "ok"): "albedo_api.Outcome"}
+    assert [
+        item.code
+        for item in check(
+            "from typing import Literal\n"
+            "def f(x: Literal['ok', 'fail']) -> None:\n    pass",
+            known_literals=aliases,
+        )
+    ] == ["AL015"]
+
+
+@pytest.mark.parametrize(
+    "source,codes",
+    [
+        (
+            "from typing import Any\ndef f(x: list[Any]) -> None:\n    pass",
+            ["AL021"],
+        ),
+        (
+            "from typing import Any\ndef f() -> dict[str, Any]:\n    return {}",
+            ["AL021"],
+        ),
+        (
+            (
+                "from typing import Any\n"
+                "def f(x: list[Any]) -> None:  # noqa: AL021\n    pass"
+            ),
+            [],
+        ),
+        ("def f(x: list[object]) -> None:\n    pass", []),
+    ],
+)
+def test_nested_any_al021(source: str, codes: list[str]) -> None:
+    assert [item.code for item in check(source)] == codes
+
+
+@pytest.mark.parametrize(
+    "source,codes",
+    [
+        (
+            (
+                "from collections.abc import Callable\n"
+                "def f(cb: Callable[..., int]) -> None:\n    pass"
+            ),
+            ["AL022"],
+        ),
+        (
+            (
+                "from typing import Callable\n"
+                "def f(cb: Callable[[int], str]) -> None:\n    pass"
+            ),
+            [],
+        ),
+        (
+            (
+                "from collections.abc import Callable\n"
+                "def f(cb: Callable[..., int]) -> None:  # noqa: AL022\n    pass"
+            ),
+            [],
+        ),
+    ],
+)
+def test_callable_ellipsis_al022(source: str, codes: list[str]) -> None:
+    assert [item.code for item in check(source)] == codes
+
+
+@pytest.mark.parametrize(
+    "source,codes",
+    [
+        ("Model.model_validate(item.model_dump())", ["AL025"]),
+        ("Model.model_validate({**item.model_dump(), 'x': 1})", ["AL025"]),
+        ("Thing(**dict(a=1, b=2))", ["AL025"]),
+        ("Thing(a=1, b=2)", []),
+        ("Model.model_validate(payload)", []),
+        ("Thing(**dict(a=1))  # noqa: AL025", []),
+    ],
+)
+def test_type_erasing_roundtrip_al025(source: str, codes: list[str]) -> None:
+    assert [item.code for item in check(source)] == codes
+
+
+@pytest.mark.parametrize(
+    "source,codes",
+    [
+        (
+            (
+                "from dataclasses import dataclass\n"
+                "@dataclass\nclass C:\n    extra: dict[str, object]\n"
+            ),
+            ["AL026"],
+        ),
+        (
+            (
+                "from pydantic import BaseModel\n"
+                "class M(BaseModel):\n    extra: dict[str, object] | None = None\n"
+            ),
+            ["AL026"],
+        ),
+        (
+            (
+                "from dataclasses import dataclass\n"
+                "@dataclass\nclass C:\n    extra: dict[str, str]\n"
+            ),
+            [],
+        ),
+        (
+            "class Plain:\n    extra: dict[str, object]\n",
+            [],
+        ),
+        (
+            (
+                "from dataclasses import dataclass\n"
+                "@dataclass\nclass C:\n"
+                "    extra: dict[str, object]  # noqa: AL026\n"
+            ),
+            [],
+        ),
+    ],
+)
+def test_object_mapping_field_al026(source: str, codes: list[str]) -> None:
+    assert [item.code for item in check(source)] == codes
+
+
+@pytest.mark.parametrize(
+    "source,codes",
+    [
+        ("from typing import cast\nx = cast(int, y)", ["AL027"]),
+        ("import typing\nx = typing.cast('str', y)", ["AL027"]),
+        ("from typing import cast\nx = cast(int, y)  # noqa: AL027", []),
+        ("x = int(y)", []),
+    ],
+)
+def test_typing_cast_al027(source: str, codes: list[str]) -> None:
     assert [item.code for item in check(source)] == codes
 
 

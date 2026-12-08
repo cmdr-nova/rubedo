@@ -14,7 +14,8 @@ import re
 import urllib.error
 import urllib.request
 from contextlib import ExitStack
-from typing import Any, Self
+from types import TracebackType
+from typing import Self
 
 import pytest
 
@@ -34,8 +35,13 @@ class Web:
             raise
         return self
 
-    def __exit__(self, *failure: Any) -> None:
-        self.stack.__exit__(*failure)
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        self.stack.__exit__(exc_type, exc, tb)
 
     def web(self, *args: str) -> str:
         # A gateway on this computer alone opens without sign-in unless asked.

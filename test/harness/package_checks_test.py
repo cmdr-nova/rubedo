@@ -30,12 +30,12 @@ def precedence(text: str) -> list[Any]:
     numbers = [int(part) for part in core.split(".")] + [0]
     key: list[Any] = [tuple(numbers[:3])]
     if not pre:
-        return key + [(1,)]
+        return [*key, (1,)]
     identifiers = [
         (0, int(part), "") if part.isdigit() else (1, 0, part)
         for part in pre.split(".")
     ]
-    return key + [(0,), tuple(identifiers)]
+    return [*key, (0,), tuple(identifiers)]
 
 
 def meets(version: str, operator: str, wanted: str) -> bool:

@@ -431,7 +431,7 @@ def test_fallback_search_globs_relative_and_absolute_targets() -> None:
         previous = Path.cwd()
         os.chdir(root)
         try:
-            for target, prefix in ((Path("."), "src"), (root, f"{root}/src")):
+            for target, prefix in ((Path(), "src"), (root, f"{root}/src")):
                 assert sorted(
                     files_plugin._fallback_paths(
                         None, [target], ["src/*.py"], 100, False

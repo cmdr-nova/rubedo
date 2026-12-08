@@ -34,10 +34,10 @@ import re
 import struct
 import sys
 import urllib.parse
-from collections.abc import Coroutine
-from typing import Any
+from collections.abc import Awaitable, Callable, Coroutine
+from pathlib import Path
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from albedo_ws import ConnectionClosed, SimpleWebSocketClient
 
@@ -65,7 +65,7 @@ class Out:
     def __init__(self) -> None:
         self.lock = asyncio.Lock()
 
-    async def text(self, value: dict[str, Any]) -> None:
+    async def text(self, value: dict[str, object]) -> None:
         await self.packet(FRAME_TEXT, json.dumps(value, separators=(",", ":")).encode())
 
     async def binary(self, payload: bytes) -> None:
@@ -117,15 +117,15 @@ class View:
         self.ws = ws
         self.out = out
         self.next_id = 0
-        self.pending: dict[int, asyncio.Future[dict[str, Any]]] = {}
+        self.pending: dict[int, asyncio.Future[dict[str, object]]] = {}
         self.closed = asyncio.Event()
         # Set when the browser itself went away, as against the viewer leaving.
         self.gone = False
         self.reported = False
         self.switching = asyncio.Lock()
-        self.tasks: set[asyncio.Future[Any]] = set()
+        self.tasks: set[asyncio.Future[object]] = set()
         self.started = False
-        self.pages: dict[str, dict[str, Any]] = {}
+        self.pages: dict[str, dict[str, str]] = {}
         self.order: list[str] = []
         # Pages some CDP client (the agent's kernel, at first) is attached to.
         self.attached: set[str] = set()
@@ -144,17 +144,17 @@ class View:
     async def send(
         self,
         method: str,
-        params: dict[str, Any] | None = None,
+        params: dict[str, object] | None = None,
         session: str | None = None,
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """Send one CDP command and wait for its reply, or refuse once closed."""
         self.next_id += 1
         message_id = self.next_id
-        future: asyncio.Future[dict[str, Any]] = (
+        future: asyncio.Future[dict[str, object]] = (
             asyncio.get_running_loop().create_future()
         )
         self.pending[message_id] = future
-        message: dict[str, Any] = {"id": message_id, "method": method}
+        message: dict[str, object] = {"id": message_id, "method": method}
         if params:
             message["params"] = params
         if session is not None:
@@ -181,9 +181,9 @@ class View:
     async def call(
         self,
         method: str,
-        params: dict[str, Any] | None = None,
+        params: dict[str, object] | None = None,
         session: str | None = None,
-    ) -> dict[str, Any] | None:
+    ) -> dict[str, object] | None:
         """`send`, with a failed or refused command reported and swallowed."""
         try:
             reply = await self.send(method, params, session)
@@ -253,7 +253,10 @@ class View:
         if not isinstance(message, dict):
             return
         if "id" in message:
-            pending = self.pending.pop(message["id"], None)
+            msg_id = message["id"]
+            pending = (
+                self.pending.pop(msg_id, None) if isinstance(msg_id, int) else None
+            )
             if pending is not None and not pending.done():
                 pending.set_result(message)
             return
@@ -272,14 +275,14 @@ class View:
         elif method == "Target.targetDestroyed":
             self.later(self.destroyed(params))
 
-    def later(self, work: Coroutine[Any, Any, object]) -> None:
+    def later(self, work: Coroutine[object, object, object]) -> None:
         """Run a handler beside the reader: a handler that sends a command
         waits for a reply, and only the reader can deliver one."""
         task = asyncio.create_task(work)
         self.tasks.add(task)
         task.add_done_callback(self.tasks.discard)
 
-    async def frame(self, params: dict[str, Any]) -> None:
+    async def frame(self, params: dict[str, object]) -> None:
         data = params.get("data")
         metadata = params.get("metadata")
         if not isinstance(data, str) or not isinstance(metadata, dict):
@@ -349,10 +352,10 @@ class View:
             return True
         return self.pages[target_id]["url"] in ("", "about:blank")
 
-    def targets(self) -> list[dict[str, Any]]:
+    def targets(self) -> list[dict[str, str]]:
         return [self.pages[target] for target in self.order if target in self.pages]
 
-    def note(self, info: dict[str, Any]) -> str | None:
+    def note(self, info: dict[str, object]) -> str | None:
         """Record one page target, answering its id, or None for another kind."""
         if info.get("type") != "page":
             return None
@@ -375,7 +378,7 @@ class View:
             self.order.append(target_id)
         return target_id
 
-    async def created(self, params: dict[str, Any]) -> None:
+    async def created(self, params: dict[str, object]) -> None:
         info = params.get("targetInfo")
         if not isinstance(info, dict):
             return
@@ -391,7 +394,7 @@ class View:
             return
         await self.announce()
 
-    async def changed(self, params: dict[str, Any]) -> None:
+    async def changed(self, params: dict[str, object]) -> None:
         info = params.get("targetInfo")
         if not isinstance(info, dict):
             return
@@ -402,7 +405,7 @@ class View:
         if self.started:
             await self.announce()
 
-    async def destroyed(self, params: dict[str, Any]) -> None:
+    async def destroyed(self, params: dict[str, object]) -> None:
         target_id = params.get("targetId")
         if not isinstance(target_id, str) or target_id not in self.pages:
             return
@@ -422,9 +425,11 @@ class View:
         # Discovery reports the targets that already exist; asking as well
         # seeds the list even on a browser that reports only new ones.
         reply = await self.call("Target.getTargets") or {}
-        for info in reply.get("targetInfos") or []:
-            if isinstance(info, dict):
-                self.note(info)
+        target_infos = reply.get("targetInfos")
+        if isinstance(target_infos, list):
+            for info in target_infos:
+                if isinstance(info, dict):
+                    self.note(info)
         newest = self.best()
         if newest is None:
             await self.announce("ready")
@@ -451,11 +456,8 @@ class View:
             if target_id is not None:
                 if target_id not in self.pages:
                     await self.error("that page is gone")
-                elif await self.attach_target(target_id):
-                    if activate:
-                        await self.call(
-                            "Target.activateTarget", {"targetId": target_id}
-                        )
+                elif await self.attach_target(target_id) and activate:
+                    await self.call("Target.activateTarget", {"targetId": target_id})
             await self.announce(kind)
 
     async def attach_target(self, target_id: str) -> bool:
@@ -519,7 +521,7 @@ class View:
             return
         await handler(message)
 
-    def handlers(self) -> dict[str, Any]:
+    def handlers(self) -> dict[str, Callable[[dict[str, object]], Awaitable[None]]]:
         return {
             "ack": self.on_ack,
             "resize": self.on_resize,
@@ -533,16 +535,16 @@ class View:
             "ping": self.on_ping,
         }
 
-    async def on_ping(self, _message: dict[str, Any]) -> None:
+    async def on_ping(self, _message: dict[str, object]) -> None:
         await self.out.text({"type": "pong"})
 
-    async def on_ack(self, message: dict[str, Any]) -> None:
+    async def on_ack(self, message: dict[str, object]) -> None:
         if self.sent is None or integer(message.get("seq"), -1) != self.sent:
             return
         self.sent = None
         await self.release()
 
-    async def on_resize(self, message: dict[str, Any]) -> None:
+    async def on_resize(self, message: dict[str, object]) -> None:
         width = message.get("width")
         height = message.get("height")
         if width is None or height is None:
@@ -557,14 +559,14 @@ class View:
             await self.call("Page.stopScreencast", session=session)
             await self.start_screencast()
 
-    async def on_target(self, message: dict[str, Any]) -> None:
+    async def on_target(self, message: dict[str, object]) -> None:
         target_id = message.get("id")
         if not isinstance(target_id, str) or not target_id:
             await self.error("a target needs an id")
             return
         await self.watch(target_id)
 
-    async def on_mouse(self, message: dict[str, Any]) -> None:
+    async def on_mouse(self, message: dict[str, object]) -> None:
         session = self.session
         if session is None:
             return
@@ -574,12 +576,13 @@ class View:
             "up": "mouseReleased",
             "wheel": "mouseWheel",
         }
-        kind = events.get(message.get("event"))
+        event_name = message.get("event")
+        kind = events.get(event_name) if isinstance(event_name, str) else None
         if kind is None:
             await self.error("mouse event is move, down, up or wheel")
             return
         button = message.get("button")
-        params: dict[str, Any] = {
+        params: dict[str, object] = {
             "type": kind,
             "x": number(message.get("x"), 0),
             "y": number(message.get("y"), 0),
@@ -593,7 +596,7 @@ class View:
             params["deltaY"] = number(message.get("deltaY"), 0)
         await self.call("Input.dispatchMouseEvent", params, session=session)
 
-    async def on_key(self, message: dict[str, Any]) -> None:
+    async def on_key(self, message: dict[str, object]) -> None:
         session = self.session
         if session is None:
             return
@@ -605,7 +608,7 @@ class View:
         text = text if isinstance(text, str) else ""
         key = message.get("key")
         code = message.get("code")
-        params: dict[str, Any] = {
+        params: dict[str, object] = {
             "modifiers": integer(message.get("modifiers"), 0),
             "key": key if isinstance(key, str) else "",
             "code": code if isinstance(code, str) else "",
@@ -624,14 +627,14 @@ class View:
             params["type"] = "rawKeyDown"
         await self.call("Input.dispatchKeyEvent", params, session=session)
 
-    async def on_text(self, message: dict[str, Any]) -> None:
+    async def on_text(self, message: dict[str, object]) -> None:
         session = self.session
         text = message.get("text")
         if session is None or not isinstance(text, str) or not text:
             return
         await self.call("Input.insertText", {"text": text}, session=session)
 
-    async def on_navigate(self, message: dict[str, Any]) -> None:
+    async def on_navigate(self, message: dict[str, object]) -> None:
         session = self.session
         url = navigate_url(message.get("url"))
         if url is None:
@@ -641,7 +644,7 @@ class View:
             return
         await self.call("Page.navigate", {"url": url}, session=session)
 
-    async def on_history(self, message: dict[str, Any]) -> None:
+    async def on_history(self, message: dict[str, object]) -> None:
         session = self.session
         delta = integer(message.get("delta"), 0)
         if delta not in (-1, 1):
@@ -668,7 +671,7 @@ class View:
             session=session,
         )
 
-    async def on_reload(self, _message: dict[str, Any]) -> None:
+    async def on_reload(self, _message: dict[str, object]) -> None:
         session = self.session
         if session is None:
             return

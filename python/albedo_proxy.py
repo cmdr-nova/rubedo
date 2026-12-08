@@ -27,10 +27,10 @@ class Route(NamedTuple):
         if value is None:
             return None
         if not isinstance(value, Mapping):
-            raise ValueError("invalid outbound proxy route")
+            raise ValueError("invalid outbound proxy route")  # noqa: TRY004 -- callers catch ValueError for invalid route JSON.
         raw_url = value.get("url")
         if not isinstance(raw_url, str):
-            raise ValueError("invalid outbound proxy route")
+            raise ValueError("invalid outbound proxy route")  # noqa: TRY004 -- callers catch ValueError for invalid route JSON.
         try:
             url = urllib.parse.urlsplit(raw_url)
             host, port = url.hostname or "", url.port or 0

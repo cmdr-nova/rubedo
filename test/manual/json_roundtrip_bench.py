@@ -84,7 +84,10 @@ class Meter:
 
     def rss_mb(self) -> float:
         out = subprocess.run(
-            ["ps", "-o", "rss=", "-p", str(self.pid)], capture_output=True, text=True
+            ["ps", "-o", "rss=", "-p", str(self.pid)],
+            capture_output=True,
+            text=True,
+            check=False,
         ).stdout
         return int(out) / 1024 if out.strip() else 0.0
 

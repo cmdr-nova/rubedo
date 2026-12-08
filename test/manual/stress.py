@@ -45,7 +45,8 @@ def main(command: list[str]) -> int:
     try:
         return subprocess.run(
             command
-            or [sys.executable, "-m", "pytest", "-n", "auto", "e2e", "extensions"]
+            or [sys.executable, "-m", "pytest", "-n", "auto", "e2e", "extensions"],
+            check=False,
         ).returncode
     finally:
         stop.set()

@@ -76,7 +76,7 @@ def fallback_connection() -> Generator[tuple[asyncio.AbstractEventLoop, Any]]:
                 {
                     "HOME": home,
                     "PATH": str(ssh_dir) + os.pathsep + os.environ["PATH"],
-                    "ALBEDO_HOME": os.path.join(home, ".albedo"),
+                    "ALBEDO_HOME": str(Path(home) / ".albedo"),
                     "ALBEDO_SSH": "loopback",
                     "SHELL": "/bin/sh",
                 },
@@ -222,7 +222,7 @@ def ssh_home() -> Generator[str]:
                 {
                     "HOME": home,
                     "PATH": str(ssh_dir) + os.pathsep + os.environ["PATH"],
-                    "ALBEDO_HOME": os.path.join(home, ".albedo"),
+                    "ALBEDO_HOME": str(Path(home) / ".albedo"),
                     "SHELL": "/bin/sh",
                 },
             )

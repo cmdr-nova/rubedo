@@ -53,7 +53,7 @@ def uses_snapshot(argv: Sequence[bytes], roots: tuple[bytes, ...]) -> bool:
     if from_snapshot(command):
         return True
 
-    executable = os.path.basename(command)
+    executable = command.rsplit(b"/", 1)[-1]
     if executable == b"beam.smp":
         # The snapshot launcher supplies the package ebin directories to -pa.
         for index, argument in enumerate(arguments[:-1]):
@@ -74,9 +74,10 @@ def uses_snapshot(argv: Sequence[bytes], roots: tuple[bytes, ...]) -> bool:
 
 
 def main() -> None:
-    root = os.path.abspath(sys.argv[1])
+    root = os.path.normpath(Path(sys.argv[1]).absolute())
     roots = tuple(
-        os.fsencode(path.rstrip("/") + "/") for path in (root, os.path.realpath(root))
+        os.fsencode(path.rstrip("/") + "/")
+        for path in (root, str(Path(root).resolve()))
     )
     for value in sys.argv[2:]:
         pid = int(value)

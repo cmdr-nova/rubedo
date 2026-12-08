@@ -37,7 +37,7 @@ import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, NoReturn, NotRequired, TypedDict, cast
+from typing import Any, NoReturn, NotRequired, TypedDict
 from urllib.parse import quote
 
 # the first line albedo_shims.NIX writes after its shebang, in every generation
@@ -196,7 +196,9 @@ def _step(argv: list[str], cwd: Path | None, what: str) -> str:
 
 
 def _home() -> Path:
-    return Path(os.environ.get("ALBEDO_HOME") or os.path.expanduser("~/.albedo"))
+    if home := os.environ.get("ALBEDO_HOME"):
+        return Path(home)
+    return Path("~/.albedo").expanduser()
 
 
 # ---- reading a command line ----
@@ -209,12 +211,13 @@ def flag_table(nix: str) -> FlagTable:
     cache = _home() / "cache" / "nix-cli"
     entry = cache / (hashlib.sha256(binary.encode()).hexdigest()[:32] + ".json")
     try:
-        return cast("FlagTable", json.loads(entry.read_text()))
+        loaded: FlagTable = json.loads(entry.read_text(encoding="utf-8"))
+        return loaded
     except OSError, ValueError:
         pass
     dump = json.loads(_step([binary, "__dump-cli"], None, "nix __dump-cli"))["args"]
 
-    def node(command: dict[str, Any]) -> FlagTable:
+    def node(command: dict[str, Any]) -> FlagTable:  # noqa: AL021 -- recursive nix __dump-cli JSON.
         flags = command.get("flags", {})
         return {
             "flags": {name: flag.get("arity") or 0 for name, flag in flags.items()},
@@ -353,7 +356,7 @@ def flake_ref(flake: Flake) -> str:
     repository = store.parent if store.name == ".git" else store
     ref = f"git+file://{quote(str(repository))}?rev={commit.group(1)}"
     relative = flake.directory.relative_to(flake.root)
-    return ref if relative == Path(".") else f"{ref}&dir={quote(relative.as_posix())}"
+    return ref if relative == Path() else f"{ref}&dir={quote(relative.as_posix())}"
 
 
 def _copied(word: str, cwd: Path) -> Flake | None:
@@ -469,7 +472,7 @@ def _shell_files(flake: Flake) -> list[str]:
     for directory, names, entries in os.walk(flake.root):
         names[:] = [n for n in names if not n.startswith(".") and n not in UNWALKED]
         found += [
-            os.path.relpath(os.path.join(directory, entry), flake.root)
+            os.path.relpath(Path(directory) / entry, flake.root)
             for entry in entries
             if any(fnmatch.fnmatch(entry, pattern) for pattern in SHELL_FILES)
         ]
@@ -551,7 +554,7 @@ def capture(nix: str, arguments: list[str], profile: Path, cwd: Path | None) -> 
     profile.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="albedo-nix-") as scratch:
         script = Path(scratch, "rc")
-        with script.open("w") as out:
+        with script.open("w", encoding="utf-8") as out:
             built = subprocess.run(
                 [
                     nix,
@@ -563,15 +566,16 @@ def capture(nix: str, arguments: list[str], profile: Path, cwd: Path | None) -> 
                 ],
                 cwd=cwd,
                 stdout=out,
+                check=False,
             )
         if built.returncode != 0:
             raise NixError(f"nix print-dev-env failed (exit {built.returncode})")
-        provided = exported(script.read_text())
-        variables = json.loads(Path(os.path.realpath(profile)).read_text()).get(
-            "variables", {}
-        )
+        provided = exported(script.read_text(encoding="utf-8"))
+        variables = json.loads(
+            Path(os.path.realpath(profile)).read_text(encoding="utf-8")
+        ).get("variables", {})
         bash = variables.get("shell", {}).get("value", "")
-        if os.path.basename(bash) != "bash":
+        if Path(bash).name != "bash":
             bash = shutil.which("bash") or "bash"  # the script needs bash 4 or later
         sourced = subprocess.run(
             [
@@ -586,6 +590,7 @@ def capture(nix: str, arguments: list[str], profile: Path, cwd: Path | None) -> 
             cwd=cwd,
             stdout=subprocess.PIPE,
             timeout=STEP_TIMEOUT,
+            check=False,
         )
         if sourced.returncode != 0:
             raise NixError(
@@ -611,14 +616,14 @@ def _cache() -> Path:
 def _cached(key: str, ttl: float | None) -> _ShellRecord | None:
     entry = _cache() / f"{key}.json"
     try:
-        record = cast("_ShellRecord", json.loads(entry.read_text()))
+        record: _ShellRecord = json.loads(entry.read_text(encoding="utf-8"))
     except OSError, ValueError:
         return None
     if record.get("format") != FORMAT:
         return None
     profile = _cache() / record.get("profile", key)
     stale = ttl is not None and time.time() - float(record.get("created", 0)) > ttl
-    if stale or not os.path.exists(profile):  # collected since, or never built
+    if stale or not Path(profile).exists():  # collected since, or never built
         return None
     os.utime(entry)
     return record
@@ -700,7 +705,7 @@ def _is_here(entry: str, here: str) -> bool:
     A symlinked home puts /home/me/.albedo/... on PATH while the shim runs from
     /local/home/me/...; a shim that misses itself runs itself, without end."""
     try:
-        return bool(entry) and os.path.samefile(entry, here)
+        return bool(entry) and Path(entry).samefile(here)
     except OSError:
         return False
 

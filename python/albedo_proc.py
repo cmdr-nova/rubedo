@@ -16,9 +16,10 @@ import struct
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Protocol
 
 TERM_GRACE = 0.25  # seconds a group gets to honour TERM
 KILL_GRACE = 2.0  # seconds a group gets to die after KILL
@@ -29,45 +30,49 @@ SUPERVISING = contextvars.ContextVar("albedo_proc_supervising", default=False)
 FRAMEWORK_APP = "Resources/Python.app/Contents/MacOS/Python"
 
 
+class _ExitCallback(Protocol):
+    def __call__(self, pid: int, returncode: int, *args: object) -> object: ...
+
+
 def named_python(role: str, home: str | None = None) -> str:
     """Return a role alias for this interpreter, or its path if linking fails."""
     executable = sys.executable
-    if os.path.basename(executable).startswith("albedo-"):
+    if Path(executable).name.startswith("albedo-"):
         with contextlib.suppress(OSError):
-            executable = os.path.join(
-                os.path.dirname(executable), os.readlink(executable)
-            )
+            executable = str(Path(executable).parent / Path(executable).readlink())
     executable = framework_app(executable)
     if home is None:
-        home = os.environ.get("ALBEDO_HOME", os.path.expanduser("~/.albedo"))
-    path = os.path.abspath(os.path.join(home, "bin", "albedo-" + role))
+        home = os.environ.get("ALBEDO_HOME", str(Path("~/.albedo").expanduser()))
+    target = Path(
+        os.path.normpath((Path(home) / "bin" / ("albedo-" + role)).absolute())
+    )
     if sys.prefix != sys.base_prefix:
         # CPython locates pyvenv.cfg relative to the executable it was given.
-        path = os.path.join(sys.prefix, "bin", "albedo-" + role)
+        target = Path(sys.prefix) / "bin" / ("albedo-" + role)
     temporary = None
     try:
-        if os.path.islink(path) and (
-            os.readlink(path) == executable
+        if target.is_symlink() and (
+            str(target.readlink()) == executable
             or (
                 sys.prefix != sys.base_prefix
-                and os.path.exists(path)
-                and os.path.samefile(path, executable)
+                and target.exists()
+                and target.samefile(executable)
             )
         ):
-            return path
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        fd, temporary = tempfile.mkstemp(prefix=".albedo-", dir=os.path.dirname(path))
+            return str(target)
+        target.parent.mkdir(exist_ok=True, parents=True)
+        fd, temporary = tempfile.mkstemp(prefix=".albedo-", dir=target.parent)
         os.close(fd)
-        os.unlink(temporary)
-        os.symlink(executable, temporary)
-        os.replace(temporary, path)
-        return path
+        Path(temporary).unlink()
+        Path(temporary).symlink_to(executable)
+        Path(temporary).replace(target)
+        return str(target)
     except OSError:
         return sys.executable
     finally:
         if temporary is not None:
             with contextlib.suppress(OSError):
-                os.unlink(temporary)
+                Path(temporary).unlink()
 
 
 def framework_app(executable: str) -> str:
@@ -78,14 +83,14 @@ def framework_app(executable: str) -> str:
     """
     if sys.platform != "darwin" or sys.prefix != sys.base_prefix:
         return executable
-    target = executable
+    target = Path(executable)
     for _ in range(40):
         try:
-            target = os.path.join(os.path.dirname(target), os.readlink(target))
+            target = target.parent / target.readlink()
         except OSError:
             break
-    app = os.path.join(os.path.dirname(os.path.dirname(target)), FRAMEWORK_APP)
-    return app if os.path.isfile(app) else executable
+    app = target.parent.parent / FRAMEWORK_APP
+    return str(app) if app.is_file() else executable
 
 
 def set_name(role: str) -> None:
@@ -118,7 +123,7 @@ def reap_stopped_safely(loop: asyncio.AbstractEventLoop) -> None:
             self,
             loop: asyncio.AbstractEventLoop,
             expected_pid: int,
-            callback: Callable[..., object],
+            callback: _ExitCallback,
             args: tuple[object, ...],
         ) -> None:
             try:
@@ -296,7 +301,7 @@ def table() -> list[tuple[int, int, int, bool]] | None:
     """Every process as (pid, ppid, pgid, zombie); None where the view is
     unavailable or incomplete."""
     try:
-        entries = os.listdir("/proc")
+        entries = [entry.name for entry in Path("/proc").iterdir()]
     except OSError:
         if sys.platform != "darwin":
             return None
@@ -402,17 +407,14 @@ def _darwin_peer_endpoints(pid: int) -> tuple[set[int], set[int]]:
                     if pcb and conn:
                         locals_set.add(pcb)
                         peers_set.add(conn)
-        elif fdtype == PROX_FDTYPE_PIPE:
-            if (
-                LIBC.proc_pidfdinfo(
-                    pid, fd, PROC_PIDFDPIPEINFO, pinfo, PIPE_FDINFO_SIZE
-                )
-                == PIPE_FDINFO_SIZE
-            ):
-                handle, peer = struct.unpack_from("=QQ", pinfo.raw, 160)
-                if handle and peer:
-                    locals_set.add(handle)
-                    peers_set.add(peer)
+        elif fdtype == PROX_FDTYPE_PIPE and (
+            LIBC.proc_pidfdinfo(pid, fd, PROC_PIDFDPIPEINFO, pinfo, PIPE_FDINFO_SIZE)
+            == PIPE_FDINFO_SIZE
+        ):
+            handle, peer = struct.unpack_from("=QQ", pinfo.raw, 160)
+            if handle and peer:
+                locals_set.add(handle)
+                peers_set.add(peer)
     return locals_set, peers_set
 
 
@@ -476,14 +478,14 @@ def _linux_unix_peers() -> dict[int, int]:
 def _linux_fds(pid: int) -> tuple[set[int], dict[int, set[int]]]:
     sockets: set[int] = set()
     pipes: dict[int, set[int]] = {}
-    fd_dir = f"/proc/{pid}/fd"
+    fd_dir = Path(f"/proc/{pid}/fd")
     try:
-        names = os.listdir(fd_dir)
+        entries = list(fd_dir.iterdir())
     except OSError:
         return sockets, pipes
-    for name in names:
+    for entry in entries:
         try:
-            target = os.readlink(f"{fd_dir}/{name}")
+            target = str(entry.readlink())
         except OSError:
             continue
         if target.startswith("socket:[") and target.endswith("]"):
@@ -496,7 +498,9 @@ def _linux_fds(pid: int) -> tuple[set[int], dict[int, set[int]]]:
                 continue
             mode = 2
             try:
-                with Path(f"/proc/{pid}/fdinfo/{name}").open() as info:
+                with Path(f"/proc/{pid}/fdinfo/{entry.name}").open(
+                    encoding="utf-8"
+                ) as info:
                     for line in info:
                         if line.startswith("flags:"):
                             mode = int(line.split()[1], 8) & 3

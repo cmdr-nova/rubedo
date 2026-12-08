@@ -330,7 +330,9 @@ class Crashes:
         deadline = time.monotonic() + 60
         while True:
             try:
-                resting = all([self.observe(session, model) for session in sessions])
+                resting = all(
+                    tuple(self.observe(session, model) for session in sessions)
+                )
                 resting = resting or until()
             except (OSError, http.client.HTTPException) as failure:
                 if isinstance(failure, urllib.error.HTTPError) and failure.code != 503:

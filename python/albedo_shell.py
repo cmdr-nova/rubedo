@@ -16,8 +16,8 @@ import shlex
 import sys
 import threading
 from collections.abc import Sequence
+from pathlib import Path
 from types import FrameType
-from typing import cast
 
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish", "nu"}
 CELL_PREFIX = "<albedo:"  # the filename every cell compiles under
@@ -31,7 +31,7 @@ SPAWN_EVENTS = {
 }
 # stdlib frames sit between a cell and the spawn it asked for; site-packages do
 # not. shlex is a plain stdlib source file: sysconfig would cost 2 MB per kernel.
-STDLIB = os.path.dirname(shlex.__file__)
+STDLIB = str(Path(shlex.__file__).parent)
 
 
 class Refused(PermissionError):
@@ -40,7 +40,7 @@ class Refused(PermissionError):
 
 def shell_script(argv: Sequence[str]) -> str | None:
     """The script of `sh -c script` and its spellings (`bash -lc`), else None."""
-    if not argv or os.path.basename(argv[0]) not in SHELLS:
+    if not argv or Path(argv[0]).name not in SHELLS:
         return None
     for index, arg in enumerate(argv[1:], 1):
         if arg.startswith("--"):
@@ -226,10 +226,10 @@ def _from_cell(skip: int) -> bool:
     if not callable(getframe):
         return False
     try:
-        frame = cast("FrameType | None", getframe(skip))
+        frame: object = getframe(skip)
     except ValueError:
         return False
-    while frame is not None:
+    while isinstance(frame, FrameType):
         name = frame.f_code.co_filename
         if name.startswith(CELL_PREFIX):
             return True

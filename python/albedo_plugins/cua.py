@@ -19,9 +19,9 @@ import sys
 import tempfile
 import uuid
 import warnings
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Any, cast, override
+from typing import Any, override
 
 import albedo_helper_lifetime
 import albedo_hook as hook
@@ -58,7 +58,7 @@ class CuaError(RuntimeError):
         self.code = code
         self.details = details
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> dict[str, object]:
         return {"code": self.code, "message": str(self), **self.details}
 
 
@@ -399,7 +399,7 @@ class Window(Record):
 
     async def verify(
         self,
-        expect: list[dict[str, Any]] | dict[str, Any],
+        expect: Sequence[Mapping[str, object]] | Mapping[str, object],
         *,
         timeout_ms: int | None = None,
         stable_samples: int | None = None,
@@ -416,12 +416,17 @@ class Window(Record):
         )
 
 
-def _as_window(raw: dict[str, Any]) -> Window:
+def _as_record(raw: Mapping[str, object]) -> Record:
+    rec = _record(raw)
+    return rec if isinstance(rec, Record) else Record(raw)
+
+
+def _as_window(raw: Mapping[str, object]) -> Window:
     rec = _record(raw)
     return Window(rec if isinstance(rec, dict) else {})
 
 
-def _as_observation(raw: dict[str, Any]) -> Observation:
+def _as_observation(raw: Mapping[str, object]) -> Observation:
     rec = _record(raw)
     return Observation(rec if isinstance(rec, dict) else {})
 
@@ -429,26 +434,33 @@ def _as_observation(raw: dict[str, Any]) -> Observation:
 _settings_call: HostNow | None = None
 
 
-def settings_section() -> dict[str, Any]:
+def settings_section() -> dict[str, object]:
     """The `cua` settings the host reads from extensions.json (`cua.settings`)."""
     if _settings_call is None:
         return {}
     try:
-        return cast("dict[str, Any]", _settings_call("cua.settings", {}))
+        raw = _settings_call("cua.settings", {})
     except HostError as error:
         raise CuaError(str(error), code="invalid_settings") from error
+    if not isinstance(raw, dict):
+        raise CuaError("cua settings must be an object", code="invalid_settings")
+    return raw
 
 
 def _settings() -> dict[str, str]:
     """The driver's executable and socket; a blank one raises CuaError."""
     section = settings_section()
-    settings = {key: section[key] for key in ("executable", "socket") if key in section}
-    for key, value in settings.items():
-        if not value.strip():
+    result: dict[str, str] = {}
+    for key in ("executable", "socket"):
+        if key not in section:
+            continue
+        value = section[key]
+        if not isinstance(value, str) or not value.strip():
             raise CuaError(
                 f"cua.{key} must be a non-empty string", code="invalid_settings"
             )
-    return {key: value.strip() for key, value in settings.items()}
+        result[key] = value.strip()
+    return result
 
 
 def _candidate_paths() -> list[Path]:
@@ -513,14 +525,19 @@ def _resolve_config(
         or settings.get("socket")
     )
     resolved_socket = (
-        os.path.expanduser(raw_socket.strip())
-        if raw_socket and raw_socket.strip()
-        else None
+        str(Path(raw_socket.strip()).expanduser())
+        if raw_socket and raw_socket.strip().startswith("~")
+        else (raw_socket.strip() if raw_socket and raw_socket.strip() else None)
     )
     if raw_exec and raw_exec.strip():
-        expanded = os.path.expanduser(raw_exec.strip())
+        raw_stripped = raw_exec.strip()
+        expanded = (
+            str(Path(raw_stripped).expanduser())
+            if raw_stripped.startswith("~")
+            else raw_stripped
+        )
         found = shutil.which(expanded)
-        if not found and os.path.isfile(expanded) and os.access(expanded, os.X_OK):
+        if not found and Path(expanded).is_file() and os.access(expanded, os.X_OK):
             found = str(Path(expanded).resolve())
         if found:
             return found, resolved_socket
@@ -550,7 +567,7 @@ def _resolve_config(
     )
 
 
-def _target_spec_str(target: str, window_id: int | None) -> dict[str, Any]:
+def _target_spec_str(target: str, window_id: int | None) -> dict[str, object]:
     if target in ("desktop", "primary"):
         if window_id is not None:
             raise ValueError("desktop target cannot be combined with window_id")
@@ -568,7 +585,7 @@ def _target_spec_str(target: str, window_id: int | None) -> dict[str, Any]:
 
 def _target_spec_dict(
     target: dict[object, object], window_id: int | None
-) -> dict[str, Any]:
+) -> dict[str, object]:
     if target.get("kind") == "desktop" or target.get("scope") == "desktop":
         if window_id is not None:
             raise ValueError("desktop target cannot be combined with window_id")
@@ -593,7 +610,7 @@ def _target_spec_dict(
 def _target_spec(
     target: object,
     window_id: int | None = None,
-) -> dict[str, Any]:
+) -> dict[str, object]:
     """Normalize a target into cua-driver's tagged `{kind, ...}` union."""
     if isinstance(target, str):
         return _target_spec_str(target, window_id)
@@ -623,6 +640,12 @@ def _target_spec(
     )
 
 
+def _as_float(value: object, name: str) -> float:
+    if isinstance(value, (int, float, str)) and not isinstance(value, bool):
+        return float(value)
+    raise TypeError(f"{name} must be a number")
+
+
 def _window_ids(target: object, window_id: int | None = None) -> tuple[int, int]:
     """Extract exact `(pid, window_id)` for window-only tools."""
     spec = _target_spec(target, window_id)
@@ -630,7 +653,9 @@ def _window_ids(target: object, window_id: int | None = None) -> tuple[int, int]
         raise ValueError(
             "this operation requires a window target (pid and window_id), not desktop"
         )
-    return int(spec["pid"]), int(spec["window_id"])
+    pid, wid = spec["pid"], spec["window_id"]
+    assert isinstance(pid, int) and isinstance(wid, int)
+    return pid, wid
 
 
 def _pid_and_optional_wid(
@@ -681,7 +706,9 @@ def _element_token(value: object) -> str | None:
     return None
 
 
-def _default_delivery(target_spec: dict[str, Any], delivery_mode: str | None) -> str:
+def _default_delivery(
+    target_spec: Mapping[str, object], delivery_mode: str | None
+) -> str:
     if delivery_mode is not None:
         if delivery_mode not in ("background", "foreground"):
             raise ValueError("delivery_mode must be 'background' or 'foreground'")
@@ -689,29 +716,32 @@ def _default_delivery(target_spec: dict[str, Any], delivery_mode: str | None) ->
     return "foreground" if target_spec.get("kind") == "desktop" else "background"
 
 
-def _extract_error(tool: str, result: dict[str, Any]) -> CuaError:
+def _extract_error(tool: str, result: Mapping[str, object]) -> CuaError:
     structured = result.get("structuredContent")
-    details: dict[str, Any] = dict(structured) if isinstance(structured, dict) else {}
+    details: dict[str, object] = (
+        dict(structured) if isinstance(structured, dict) else {}
+    )
     refusal = details.get("refusal")
     code = "tool_error"
     message = ""
     if isinstance(refusal, dict):
-        if isinstance(refusal.get("code"), str) and refusal["code"]:
-            code = refusal["code"]
-        if isinstance(refusal.get("message"), str) and refusal["message"]:
-            message = refusal["message"]
-    if (
-        code == "tool_error"
-        and isinstance(details.get("code"), str)
-        and details["code"]
-    ):
-        code = details["code"]
+        ref_code = refusal.get("code")
+        if isinstance(ref_code, str) and ref_code:
+            code = ref_code
+        ref_message = refusal.get("message")
+        if isinstance(ref_message, str) and ref_message:
+            message = ref_message
+    detail_code = details.get("code")
+    if code == "tool_error" and isinstance(detail_code, str) and detail_code:
+        code = detail_code
     texts: list[str] = []
-    for item in result.get("content") or []:
-        if isinstance(item, dict) and item.get("type") == "text":
-            text = item.get("text")
-            if isinstance(text, str) and text.strip():
-                texts.append(text.strip())
+    content = result.get("content")
+    if isinstance(content, list):
+        for item in content:
+            if isinstance(item, dict) and item.get("type") == "text":
+                text = item.get("text")
+                if isinstance(text, str) and text.strip():
+                    texts.append(text.strip())
     if not message:
         message = "\n".join(texts) if texts else f"cua-driver {tool} failed"
     details.pop("code", None)
@@ -720,7 +750,7 @@ def _extract_error(tool: str, result: dict[str, Any]) -> CuaError:
 
 
 def _attach_from_result(
-    result: dict[str, Any], out_file: Path | None = None
+    result: Mapping[str, object], out_file: Path | None = None
 ) -> bytes | None:
     """Read PNG/JPEG bytes from `out_file` or inline MCP image content and
     attach to the cell."""
@@ -732,12 +762,14 @@ def _attach_from_result(
                 if data:
                     raw = data
     if raw is None:
-        for item in result.get("content") or []:
-            if isinstance(item, dict) and item.get("type") == "image":
-                b64 = item.get("data")
-                if isinstance(b64, str) and b64:
-                    with contextlib.suppress(binascii.Error, ValueError):
-                        raw = base64.b64decode(b64)
+        content = result.get("content")
+        if isinstance(content, list):
+            for item in content:
+                if isinstance(item, dict) and item.get("type") == "image":
+                    b64 = item.get("data")
+                    if isinstance(b64, str) and b64:
+                        with contextlib.suppress(binascii.Error, ValueError):
+                            raw = base64.b64decode(b64)
                         break
     if raw is None:
         structured = result.get("structuredContent")
@@ -873,10 +905,10 @@ class _DriverClient:
     async def _rpc(
         self,
         method: str,
-        params: dict[str, Any],
+        params: Mapping[str, object],
         *,
         timeout: float,  # noqa: ASYNC109
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         assert self._process is not None
         assert self._process.stdin is not None
         assert self._process.stdout is not None
@@ -948,10 +980,10 @@ class _DriverClient:
     async def request(
         self,
         method: str,
-        params: dict[str, Any],
+        params: Mapping[str, object],
         *,
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         check_timeout(timeout)
         async with self._lock:
             await self._ensure_started(timeout)
@@ -960,14 +992,14 @@ class _DriverClient:
     async def call_tool(
         self,
         tool: str,
-        arguments: dict[str, Any] | None = None,
+        arguments: Mapping[str, object] | None = None,
         *,
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
         session_scoped: bool = True,
-    ) -> tuple[dict[str, Any], Record]:
+    ) -> tuple[dict[str, object], Record]:
         args = dict(arguments or {})
 
-        async def call(given: dict[str, object]) -> dict[str, Any]:
+        async def call(given: dict[str, object]) -> dict[str, object]:
             check_timeout(timeout)
             async with self._lock:
                 await self._ensure_started(timeout)
@@ -994,14 +1026,18 @@ class _DriverClient:
         if isinstance(structured, dict):
             payload = dict(structured)
             payload.pop("screenshot_png_b64", None)
-            record = cast("Record", _record(payload))
+            record = _as_record(payload)
         else:
+            content = envelope.get("content")
             texts = [
-                item.get("text", "")
-                for item in (envelope.get("content") or [])
-                if isinstance(item, dict) and item.get("type") == "text"
+                item_text
+                for item in (content if isinstance(content, list) else [])
+                if isinstance(item, dict)
+                and item.get("type") == "text"
+                and isinstance(item_text := item.get("text"), str)
+                and item_text
             ]
-            text = "\n".join(t for t in texts if t)
+            text = "\n".join(texts)
             if text:
                 try:
                     parsed = json.loads(text)
@@ -1009,7 +1045,7 @@ class _DriverClient:
                     record = Record({"text": text})
                 else:
                     record = (
-                        cast("Record", _record(parsed))
+                        _as_record(parsed)
                         if isinstance(parsed, dict)
                         else Record({"text": text, "value": _record(parsed)})
                     )
@@ -1097,7 +1133,7 @@ def _element_matches(
 
 
 def find(
-    observation: dict[str, Any],
+    observation: Mapping[str, object],
     *,
     role: str | None = None,
     label: str | None = None,
@@ -1113,7 +1149,7 @@ def find(
     value, or state."""
     elements = observation.get("elements")
     if not isinstance(elements, list):
-        raise ValueError(
+        raise TypeError(
             "observation has no elements list; call cua.observe(window) first"
         )
     wanted_label = label if label is not None else name
@@ -1121,7 +1157,7 @@ def find(
     for raw in elements:
         if not isinstance(raw, dict):
             continue
-        node = raw if isinstance(raw, Record) else cast("Record", _record(raw))
+        node = raw if isinstance(raw, Record) else _as_record(raw)
         if _element_matches(
             node,
             role=role,
@@ -1137,7 +1173,7 @@ def find(
     return matches
 
 
-def one(observation: dict[str, Any], **query: Any) -> Record:  # noqa: ANN401
+def one(observation: Mapping[str, object], **query: Any) -> Record:  # noqa: ANN401
     """Return the single matching element from `observation`, or raise CuaError."""
     matches = find(observation, **query)
     if len(matches) != 1:
@@ -1158,7 +1194,7 @@ def one(observation: dict[str, Any], **query: Any) -> Record:  # noqa: ANN401
     return matches[0]
 
 
-def _render_header(observation: dict[str, Any]) -> str:
+def _render_header(observation: Mapping[str, object]) -> str:
     header_parts: list[str] = []
     if observation.get("snapshot_id"):
         header_parts.append(f"Snapshot {observation['snapshot_id']}")
@@ -1179,8 +1215,9 @@ def _render_header(observation: dict[str, Any]) -> str:
     return " | ".join(header_parts) if header_parts else "Observation"
 
 
-def _render_element(item: dict[str, Any]) -> str:
-    depth = int(item.get("depth") or 0)
+def _render_element(item: Mapping[str, object]) -> str:
+    raw_depth = item.get("depth")
+    depth = raw_depth if isinstance(raw_depth, int) else 0
     token = item.get("element_token") or "-"
     role = item.get("role") or "element"
     label = item.get("label")
@@ -1196,7 +1233,7 @@ def _render_element(item: dict[str, Any]) -> str:
     return line
 
 
-def render(observation: dict[str, Any], *, max_chars: int = 8000) -> str:
+def render(observation: Mapping[str, object], *, max_chars: int = 8000) -> str:
     """Format a window or desktop observation as a bounded, human-readable tree."""
     if max_chars < 128:
         raise ValueError("max_chars must be at least 128")
@@ -1220,10 +1257,10 @@ def render(observation: dict[str, Any], *, max_chars: int = 8000) -> str:
             _render_element(item) for item in elements if isinstance(item, dict)
         )
     elif (
-        isinstance(observation.get("tree_markdown"), str)
-        and observation["tree_markdown"].strip()
+        isinstance(tree_markdown := observation.get("tree_markdown"), str)
+        and tree_markdown.strip()
     ):
-        lines.append(observation["tree_markdown"].strip())
+        lines.append(tree_markdown.strip())
     text = "\n".join(lines)
     if len(text) <= max_chars:
         return text
@@ -1282,7 +1319,7 @@ class Cua:
     async def call(
         self,
         tool: str,
-        arguments: dict[str, Any] | None = None,
+        arguments: Mapping[str, object] | None = None,
         *,
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
         **kwargs: object,
@@ -1313,17 +1350,18 @@ class Cua:
 
     async def windows(
         self,
-        pid: int | dict[str, Any] | None = None,
+        pid: int | Mapping[str, object] | None = None,
         *,
         on_screen_only: bool | None = None,
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
     ) -> list[Window]:
         """List desktop windows as bound `Window` handles, optionally filtered
         to one `pid`."""
-        args: dict[str, Any] = {}
-        if isinstance(pid, dict):
-            if "pid" in pid and pid["pid"] is not None:
-                args["pid"] = int(pid["pid"])
+        args: dict[str, object] = {}
+        if isinstance(pid, Mapping):
+            pid_val = pid.get("pid")
+            if isinstance(pid_val, (int, str)):
+                args["pid"] = int(pid_val)
         elif pid is not None:
             args["pid"] = int(pid)
         if on_screen_only is not None:
@@ -1381,7 +1419,7 @@ class Cua:
             win_app = str(win.get("app_name") or "")
             win_title = str(win.get("title") or "")
             if query_app is not None:
-                if exact and win_app != query_app and win_title != query_app:
+                if exact and query_app not in {win_app, win_title}:
                     continue
                 if (
                     not exact
@@ -1421,7 +1459,7 @@ class Cua:
     ) -> Record:
         """Launch an application in the background without stealing focus
         (`launch_app`)."""
-        args: dict[str, Any] = dict(options)
+        args: dict[str, object] = dict(options)
         if name_or_bundle_id is not None:
             if (
                 "." in name_or_bundle_id
@@ -1480,7 +1518,7 @@ class Cua:
         """Snapshot one window (`get_window_state`) and attach its screenshot
         to the cell."""
         pid, wid = _window_ids(window_or_pid, window_id)
-        args: dict[str, Any] = {
+        args: dict[str, object] = {
             "pid": pid,
             "window_id": wid,
             "include_screenshot": bool(include_screenshot),
@@ -1533,7 +1571,7 @@ class Cua:
     ) -> Observation:
         """Capture the primary desktop (`get_desktop_state`) and attach its
         screenshot."""
-        args: dict[str, Any] = {}
+        args: dict[str, object] = {}
         if max_image_dimension is not None:
             args["max_image_dimension"] = int(max_image_dimension)
         with albedo_trace.unobserved():
@@ -1599,7 +1637,7 @@ class Cua:
     ) -> Record:
         """Bring an application or window to the foreground (`bring_to_front`)."""
         pid, wid = _pid_and_optional_wid(target, window_id)
-        args: dict[str, Any] = {"pid": pid}
+        args: dict[str, object] = {"pid": pid}
         if wid is not None:
             args["window_id"] = wid
         _, result = await _CLIENT.call_tool("bring_to_front", args, timeout=timeout)
@@ -1641,7 +1679,7 @@ class Cua:
                 timeout=timeout,
             )
             return result
-        args: dict[str, Any] = {}
+        args: dict[str, object] = {}
         if text is not None:
             args["text"] = str(text)
         if file_path is not None:
@@ -1659,7 +1697,7 @@ class Cua:
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
     ) -> Record:
         """Inspect Accessibility and Screen Recording grants (`check_permissions`)."""
-        args: dict[str, Any] = {
+        args: dict[str, object] = {
             "prompt": bool(prompt),
         }
         if probe_direct_capture is not None:
@@ -1675,7 +1713,7 @@ class Cua:
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
     ) -> Record:
         """Run `cua-driver` health checks (`health_report`)."""
-        args: dict[str, Any] = {}
+        args: dict[str, object] = {}
         if include is not None:
             args["include"] = [str(item) for item in include]
         if skip is not None:
@@ -1695,7 +1733,7 @@ class Cua:
         """Start per-turn trajectory and optional ScreenCaptureKit MP4
         recording (`start_recording`)."""
         resolved_dir = await asyncio.to_thread(_resolve_path, output_dir)
-        args: dict[str, Any] = {
+        args: dict[str, object] = {
             "output_dir": resolved_dir,
             "record_video": bool(record_video),
             "include_accessibility_tree": bool(include_accessibility_tree),
@@ -1732,13 +1770,15 @@ class Cua:
         )
         return result
 
-    def render(self, observation: dict[str, Any], *, max_chars: int = 8000) -> str:
+    def render(
+        self, observation: Mapping[str, object], *, max_chars: int = 8000
+    ) -> str:
         """Render an observation's accessibility elements as bounded text."""
         return render(observation, max_chars=max_chars)
 
     def find(
         self,
-        observation: dict[str, Any],
+        observation: Mapping[str, object],
         **query: Any,  # noqa: ANN401
     ) -> list[Record]:
         """Find matching accessibility elements in a window observation."""
@@ -1746,7 +1786,7 @@ class Cua:
 
     def one(
         self,
-        observation: dict[str, Any],
+        observation: Mapping[str, object],
         **query: Any,  # noqa: ANN401
     ) -> Record:
         """Require exactly one matching accessibility element in a window
@@ -1768,7 +1808,7 @@ class Cua:
     ) -> Record:
         """Click an `element_token` (or element record) or `(x, y)` on `target`."""
         spec = _target_spec(target)
-        args: dict[str, Any] = {
+        args: dict[str, object] = {
             **options,
             "target": spec,
             "delivery_mode": _default_delivery(spec, delivery_mode),
@@ -1786,8 +1826,8 @@ class Cua:
             args["x"] = float(element_or_x)
             args["y"] = float(y)
         elif "x" in args and "y" in args:
-            args["x"] = float(args["x"])
-            args["y"] = float(args["y"])
+            args["x"] = _as_float(args["x"], "x")
+            args["y"] = _as_float(args["y"], "y")
         else:
             raise ValueError(
                 "click requires an element_token (or element record) "
@@ -1825,9 +1865,9 @@ class Cua:
                 timeout=timeout,
                 **options,
             )
-        args: dict[str, Any] = {
+        args: dict[str, object] = {
             **options,
-            "pid": int(spec["pid"]),
+            "pid": spec["pid"],
             "delivery_mode": _default_delivery(spec, delivery_mode),
         }
         token = element_token or _element_token(element_or_x)
@@ -1840,13 +1880,13 @@ class Cua:
             and not isinstance(element_or_x, bool)
             and y is not None
         ):
-            args["window_id"] = int(spec["window_id"])
+            args["window_id"] = spec["window_id"]
             args["x"] = float(element_or_x)
             args["y"] = float(y)
         elif "x" in args and "y" in args:
-            args["window_id"] = int(spec["window_id"])
-            args["x"] = float(args["x"])
-            args["y"] = float(args["y"])
+            args["window_id"] = spec["window_id"]
+            args["x"] = _as_float(args["x"], "x")
+            args["y"] = _as_float(args["y"], "y")
         else:
             raise ValueError(
                 f"{tool} requires an element_token (or element record) "
@@ -1912,7 +1952,7 @@ class Cua:
     ) -> Record:
         """Move the agent cursor to `(x, y)` on `target` (`move_cursor`)."""
         spec = _target_spec(target)
-        args: dict[str, Any] = {
+        args: dict[str, object] = {
             **options,
             "target": spec,
             "x": float(x),
@@ -1938,7 +1978,7 @@ class Cua:
     ) -> Record:
         """Drag from `(from_x, from_y)` to `(to_x, to_y)` on `target` (`drag`)."""
         spec = _target_spec(target)
-        args: dict[str, Any] = {
+        args: dict[str, object] = {
             **options,
             "target": spec,
             "from_x": float(from_x),
@@ -1973,7 +2013,7 @@ class Cua:
         """Scroll `up`, `down`, `left`, or `right` at `(x, y)` on `target`
         (`scroll`)."""
         spec = _target_spec(target)
-        args: dict[str, Any] = {
+        args: dict[str, object] = {
             **options,
             "target": spec,
             "x": float(x),
@@ -2004,7 +2044,7 @@ class Cua:
     ) -> Record:
         """Insert `text` into `target` (optionally addressing `element` or `(x, y)`)."""
         spec = _target_spec(target)
-        args: dict[str, Any] = {
+        args: dict[str, object] = {
             **options,
             "target": spec,
             "text": str(text),
@@ -2031,7 +2071,7 @@ class Cua:
         **options: object,
     ) -> Record:
         """Set a native control's value by `element_token` (`set_value`)."""
-        args: dict[str, Any] = {
+        args: dict[str, object] = {
             **options,
             "value": str(value),
         }
@@ -2064,7 +2104,7 @@ class Cua:
     ) -> Record:
         """Send one key press to `target` (`press_key`)."""
         spec = _target_spec(target)
-        args: dict[str, Any] = {
+        args: dict[str, object] = {
             **options,
             "target": spec,
             "key": str(key),
@@ -2095,7 +2135,7 @@ class Cua:
         if len(flat) < 2:
             raise ValueError("hotkey requires at least two keys")
         spec = _target_spec(target)
-        args: dict[str, Any] = {
+        args: dict[str, object] = {
             **options,
             "target": spec,
             "keys": flat,
@@ -2163,7 +2203,7 @@ class Cua:
     async def verify(
         self,
         target: object,
-        expect: list[dict[str, Any]] | dict[str, Any],
+        expect: Sequence[Mapping[str, object]] | Mapping[str, object],
         *,
         window_id: int | None = None,
         timeout_ms: int | None = None,
@@ -2173,10 +2213,10 @@ class Cua:
     ) -> Record:
         """Check 1..8 postcondition predicates against a window (`verify_state`)."""
         pid, wid = _window_ids(target, window_id)
-        predicates = [expect] if isinstance(expect, dict) else list(expect)
+        predicates = [expect] if isinstance(expect, Mapping) else list(expect)
         if not predicates:
             raise ValueError("verify requires at least one predicate in expect")
-        args: dict[str, Any] = {
+        args: dict[str, object] = {
             "pid": pid,
             "window_id": wid,
             "expect": predicates,

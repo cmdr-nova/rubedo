@@ -44,7 +44,7 @@ class MemorySampler:
 
     def sample(self) -> None:
         while not self.stop.is_set():
-            status = Path(f"/proc/{self.pid}/status").read_text()
+            status = Path(f"/proc/{self.pid}/status").read_text(encoding="utf-8")
             rss = next(
                 int(line.split()[1])
                 for line in status.splitlines()

@@ -37,7 +37,7 @@ def budget(request: Mapping[str, object], name: str, default: int) -> float:
 def target(spec: object) -> albedo_proc.Group:
     """One requested target: a process group, or one process that leads none."""
     if not isinstance(spec, dict):
-        raise ValueError("target must be an object")
+        raise TypeError("target must be an object")
     pgid = spec.get("pgid")
     operand = pgid if isinstance(pgid, int) else spec.get("pid")
     if not isinstance(operand, int) or operand <= 1:
@@ -54,7 +54,7 @@ def target(spec: object) -> albedo_proc.Group:
 
 async def supervise_async(request: object) -> dict[str, object]:
     if not isinstance(request, dict):
-        raise ValueError("request must be an object")
+        raise TypeError("request must be an object")
     if "discover" in request:
         home, known = request["discover"], request.get("known", [])
         if (
@@ -66,7 +66,7 @@ async def supervise_async(request: object) -> dict[str, object]:
         return {"kernels": albedo_identity.discover(home, known)}
     specs = request.get("targets")
     if not isinstance(specs, list):
-        raise ValueError("request needs a target list")
+        raise TypeError("request needs a target list")
     targets = [target(spec) for spec in specs]
     endings = await albedo_proc.terminate(
         targets,

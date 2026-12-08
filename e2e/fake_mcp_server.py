@@ -51,24 +51,24 @@ STRICT = os.environ.get("FAKE_MCP_STRICT") == "1"
 REFUSE = os.environ.get("FAKE_MCP_REFUSE_INITIALIZE") == "1"
 RECORD = os.environ.get("FAKE_MCP_RECORD")
 if os.environ.get("FAKE_MCP_PIDFILE"):
-    Path(os.environ["FAKE_MCP_PIDFILE"]).write_text(str(os.getpid()))
+    Path(os.environ["FAKE_MCP_PIDFILE"]).write_text(str(os.getpid()), encoding="utf-8")
 
 
 def control(name: str) -> str | None:
     path = CONTROL / name
-    return path.read_text() if path.exists() else None
+    return path.read_text(encoding="utf-8") if path.exists() else None
 
 
 MODE = control("mode")
 if MODE == "deaf":
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
 if CONTROL.exists():
-    (CONTROL / "pid").write_text(str(os.getpid()))
+    (CONTROL / "pid").write_text(str(os.getpid()), encoding="utf-8")
 
 
 def record(method: Any) -> None:
     if CONTROL.exists():
-        with (CONTROL / "seen").open("a") as seen:
+        with (CONTROL / "seen").open("a", encoding="utf-8") as seen:
             seen.write(f"{method}\n")
 
 
@@ -123,7 +123,7 @@ def pushes(write: Callable[[dict[str, Any]], None]) -> None:
                     {
                         "jsonrpc": "2.0",
                         "method": "notifications/claude/channel",
-                        "params": json.loads(path.read_text()),
+                        "params": json.loads(path.read_text(encoding="utf-8")),
                     }
                 )
         time.sleep(0.1)
@@ -178,7 +178,7 @@ def serve(lines: Iterable[str], out: TextIO) -> None:
                 time.sleep(0.05)
             params = message.get("params") or {}
             if RECORD:
-                with Path(RECORD).open("a") as record_file:
+                with Path(RECORD).open("a", encoding="utf-8") as record_file:
                     record_file.write(json.dumps(params) + chr(10))
             result, error = initialized(params)
             reply(id, result, error=error)
@@ -215,7 +215,7 @@ def serve(lines: Iterable[str], out: TextIO) -> None:
                                     "literal": os.environ.get("FAKE_LITERAL"),
                                     "referenced": os.environ.get("FAKE_REFERRED"),
                                     **(
-                                        {"cwd": os.getcwd()}
+                                        {"cwd": str(Path.cwd())}
                                         if os.environ.get("FAKE_REPORT_CWD")
                                         else {}
                                     ),
@@ -248,6 +248,6 @@ if sys.argv[1:2] == ["--socket"]:
 serve(sys.stdin, sys.stdout)
 
 if os.environ.get("FAKE_MCP_CLOSED"):
-    Path(os.environ["FAKE_MCP_CLOSED"]).write_text("closed")
+    Path(os.environ["FAKE_MCP_CLOSED"]).write_text("closed", encoding="utf-8")
 if MODE == "deaf":
     time.sleep(120)

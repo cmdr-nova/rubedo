@@ -13,7 +13,7 @@ import tempfile
 import types
 from collections.abc import Callable, Iterator, KeysView
 from pathlib import Path
-from typing import Any, BinaryIO, Literal, Protocol, cast, override
+from typing import Any, BinaryIO, Literal, Protocol, TypeIs, cast, override
 lazy import threading
 lazy import weakref
 
@@ -45,7 +45,10 @@ def engine() -> tuple[_Serialiser, Literal["dill", "pickle"]]:
         import dill
 
         dill.settings["recurse"] = True
-        return cast("_Serialiser", dill), "dill"
+        return (
+            cast("_Serialiser", dill),  # noqa: AL027 -- optional module satisfies Protocol
+            "dill",
+        )
     except ImportError:
         return pickle, "pickle"
 
@@ -136,21 +139,21 @@ def preserve_original(path: str, file: BinaryIO, archive: str) -> str:
     """Publish the opened snapshot by content hash before a partial restore."""
     import hashlib
 
-    key = os.path.abspath(path)
-    archive = os.path.abspath(archive)
-    _PENDING_ORIGINALS[key] = archive
-    os.makedirs(archive, mode=0o700, exist_ok=True)
+    key = str(Path(path).resolve())
+    archive_dir = Path(archive).resolve()
+    _PENDING_ORIGINALS[key] = str(archive_dir)
+    archive_dir.mkdir(mode=0o700, exist_ok=True, parents=True)
     digest = hashlib.sha256()
-    fd, temporary = tempfile.mkstemp(dir=archive, prefix=".copy-")
+    fd, temporary = tempfile.mkstemp(dir=archive_dir, prefix=".copy-")
     try:
         with os.fdopen(fd, "wb") as out:
             while chunk := file.read(256 * 1024):
                 digest.update(chunk)
                 out.write(chunk)
-        os.replace(temporary, os.path.join(archive, digest.hexdigest() + ".state"))
+        Path(temporary).replace(archive_dir / (digest.hexdigest() + ".state"))
     finally:
-        if os.path.exists(temporary):
-            os.unlink(temporary)
+        if Path(temporary).exists():
+            Path(temporary).unlink()
     del _PENDING_ORIGINALS[key]
     return digest.hexdigest()
 
@@ -186,7 +189,7 @@ _StreamBase = getattr(pickle, "_Pickler", object)
 
 
 class _IndexedUnpickler(_IndexBase):
-    dispatch: dict[object, Callable[..., None]] = getattr(
+    dispatch: dict[object, Callable[[_IndexedUnpickler], None]] = getattr(
         _IndexBase, "dispatch", {}
     ).copy()
 
@@ -248,7 +251,7 @@ class _IndexedUnpickler(_IndexBase):
 
 
 class _StreamingPickler(_StreamBase):
-    dispatch: dict[object, Callable[..., None]] = getattr(
+    dispatch: dict[object, Callable[[_StreamingPickler, _Slice], None]] = getattr(
         _StreamBase, "dispatch", {}
     ).copy()
 
@@ -428,8 +431,10 @@ class LazyNamespace(dict[str, object]):
 
     @override
     def get(self, key: object, default: object = None) -> object:
+        if not isinstance(key, str):
+            return default
         try:
-            return self[cast("str", key)]
+            return self[key]
         except KeyError:
             return default
 
@@ -476,9 +481,11 @@ class LazyNamespace(dict[str, object]):
 
         self._global_codes.add(code)
         for instruction in dis.get_instructions(code):
-            if instruction.opname in {"STORE_GLOBAL", "DELETE_GLOBAL"}:
-                if instruction.argval in self.pending:
-                    self[instruction.argval]
+            if (
+                instruction.opname in {"STORE_GLOBAL", "DELETE_GLOBAL"}
+                and instruction.argval in self.pending
+            ):
+                self[instruction.argval]
         for constant in code.co_consts:
             if isinstance(constant, types.CodeType):
                 self.prepare_global_code(constant)
@@ -651,15 +658,14 @@ def _write_snapshot(
     payload: dict[str, bytes | _Slice],
     log: Callable[[str], None] | None,
 ) -> str | None:
-    directory = os.path.dirname(path) or "."
+    target = Path(path)
+    directory = target.parent
     try:
-        if archive := _PENDING_ORIGINALS.get(os.path.abspath(path)):
-            with Path(path).open("rb") as original:
+        if archive := _PENDING_ORIGINALS.get(str(target.resolve())):
+            with target.open("rb") as original:
                 preserve_original(path, original, archive)
-        os.makedirs(directory, exist_ok=True)
-        handle, temporary = tempfile.mkstemp(
-            dir=directory, prefix=os.path.basename(path) + "."
-        )
+        directory.mkdir(exist_ok=True, parents=True)
+        handle, temporary = tempfile.mkstemp(dir=directory, prefix=target.name + ".")
         try:
             with os.fdopen(handle, "wb") as file:
                 try:
@@ -673,9 +679,9 @@ def _write_snapshot(
                     file.seek(0)
                     file.truncate()
                     pickle.dump(snapshot, file)
-            os.replace(temporary, path)
+            Path(temporary).replace(path)
         except BaseException:
-            os.unlink(temporary)
+            Path(temporary).unlink()
             raise
     except OSError as error:
         return f"could not write saved state: {error}"
@@ -715,7 +721,7 @@ def save_state(
     )
     saved_definitions = _collect_definitions(definitions, skipped)
     try:
-        cwd = os.getcwd()
+        cwd: str | None = str(Path.cwd())
     except FileNotFoundError:
         # The workspace was removed under the kernel; a restore keeps its own.
         cwd = None
@@ -814,6 +820,10 @@ def _load_portable(file: BinaryIO) -> object:
     return _PortableUnpickler(file).load()
 
 
+def _is_str_key_dict(value: object) -> TypeIs[dict[str, object]]:
+    return isinstance(value, dict) and all(isinstance(k, str) for k in value)
+
+
 def _read_snapshot(
     path: str,
     namespace: dict[str, object],
@@ -827,18 +837,20 @@ def _read_snapshot(
         if compatible:
             if isinstance(namespace, LazyNamespace):
                 try:
-                    saved = cast("dict[str, object]", _IndexedUnpickler(file).load())
+                    raw: object = _IndexedUnpickler(file).load()
                 except BaseException as error:  # noqa: BLE001
                     _codec_fallback(log, "indexed restore", error)
                     file.seek(0)
-                    saved = cast("dict[str, object]", pickle.load(file))
+                    raw = pickle.load(file)
             else:
-                saved = cast("dict[str, object]", pickle.load(file))
+                raw = pickle.load(file)
         else:
             original = preserve_original(path, file, archive or path + ".originals")
             file.seek(0)
-            saved = cast("dict[str, object]", _load_portable(file))
-    return saved, writer, compatible, original
+            raw = _load_portable(file)
+    if not _is_str_key_dict(raw):
+        raise pickle.UnpicklingError("saved state is not a mapping")
+    return raw, writer, compatible, original
 
 
 def _restore_modules(
@@ -851,7 +863,12 @@ def _restore_modules(
 ) -> None:
     if isinstance(namespace, LazyNamespace) and compatible:
         return
-    for name, module in cast("dict[str, str]", saved.get("modules", {})).items():
+    raw_modules = saved.get("modules", {})
+    if not isinstance(raw_modules, dict):
+        return
+    for name, module in raw_modules.items():
+        if not isinstance(name, str) or not isinstance(module, str):
+            continue
         try:
             namespace[name] = importlib.import_module(module)
         except BaseException as error:  # noqa: BLE001
@@ -876,7 +893,16 @@ def _load_eager_values(
     deferred: list[tuple[str, bytes]] = []
     # The values loaded, by name.
     values: dict[str, object] = {}
-    waiting = list(cast("dict[str, bytes]", saved.get("names", {})).items())
+    raw_names = saved.get("names", {})
+    waiting: list[tuple[str, bytes]] = (
+        [
+            (name, blob)
+            for name, blob in raw_names.items()
+            if isinstance(name, str) and isinstance(blob, bytes)
+        ]
+        if isinstance(raw_names, dict)
+        else []
+    )
     while waiting:
         # A value naming another saved value loads after it.
         progress, missing = False, []
@@ -922,14 +948,15 @@ def _replay_definitions(
     failed: list[dict[str, str]],
 ) -> list[str]:
     defs: list[str] = []
-    for item in cast("list[object]", saved.get("definitions", [])):
-        if (
-            not isinstance(item, dict)
-            or not isinstance(item.get("name"), str)
-            or not isinstance(item.get("source"), str)
-        ):
+    raw_defs = saved.get("definitions", [])
+    if not isinstance(raw_defs, list):
+        return defs
+    for item in raw_defs:
+        if not isinstance(item, dict):
             continue
-        name, source = item["name"], item["source"]
+        name, source = item.get("name"), item.get("source")
+        if not isinstance(name, str) or not isinstance(source, str):
+            continue
         try:
             exec(compile(source, "<albedo:state>", "exec"), namespace)
         except BaseException as error:  # noqa: BLE001
@@ -1003,9 +1030,11 @@ def load_state(
     serialiser, kind = engine()
     restored: list[str] = []
     failed: list[dict[str, str]] = []
-    for entry in reversed(cast("list[object]", saved.get("path", []))):
-        if isinstance(entry, str) and entry not in sys.path:
-            sys.path.insert(0, entry)
+    raw_path = saved.get("path", [])
+    if isinstance(raw_path, list):
+        for entry in reversed(raw_path):
+            if isinstance(entry, str) and entry not in sys.path:
+                sys.path.insert(0, entry)
     _restore_modules(saved, namespace, restored, failed, compatible=compatible)
     # Retained output and job book channels that did not come back; absent
     # when the state predates saving them.
@@ -1056,7 +1085,7 @@ def load_state(
         failed=failed,
     )
     directory = saved.get("cwd")
-    if isinstance(directory, str) and os.path.isdir(directory):
+    if isinstance(directory, str) and Path(directory).is_dir():
         os.chdir(directory)
     result: dict[str, object] = {
         "restored": sorted(set(restored)),
@@ -1073,6 +1102,44 @@ def load_state(
     return result
 
 
+def _load_pending(saved: dict[str, object], namespace: LazyNamespace) -> None:
+    raw_names = saved.get("names", {})
+    if isinstance(raw_names, dict):
+        namespace.pending.update(
+            {
+                name: entry
+                for name, entry in raw_names.items()
+                if isinstance(name, str) and isinstance(entry, (_Slice, bytes))
+            }
+        )
+    raw_modules = saved.get("modules", {})
+    if isinstance(raw_modules, dict):
+        namespace.pending.update(
+            {
+                name: mod
+                for name, mod in raw_modules.items()
+                if isinstance(name, str) and isinstance(mod, str)
+            }
+        )
+
+
+def _defer_import(statement: object, namespace: LazyNamespace) -> bool:
+    import ast
+
+    if not isinstance(statement, (ast.Import, ast.ImportFrom)):
+        return False
+    bound = {
+        alias.asname
+        or (
+            alias.name.split(".")[0]
+            if isinstance(statement, ast.Import)
+            else alias.name
+        )
+        for alias in statement.names
+    }
+    return all(isinstance(namespace.pending.get(n), str) for n in bound)
+
+
 def _restore_lazy(
     saved: dict[str, object],
     namespace: LazyNamespace,
@@ -1086,39 +1153,24 @@ def _restore_lazy(
     import ast
 
     namespace.reset_lazy(serialiser)
-    namespace.pending.update(cast("dict[str, _Slice | bytes]", saved.get("names", {})))
-    namespace.pending.update(cast("dict[str, str]", saved.get("modules", {})))
+    _load_pending(saved, namespace)
     available = set(namespace.pending)
     failed: list[dict[str, str]] = []
     defs: list[str] = []
-    for item in cast("list[dict[str, str]]", saved.get("definitions", [])):
-        if (
-            not isinstance(item, dict)
-            or not isinstance(item.get("name"), str)
-            or not isinstance(item.get("source"), str)
-        ):
+    raw_defs = saved.get("definitions", [])
+    items = raw_defs if isinstance(raw_defs, list) else []
+    for item in items:
+        if not isinstance(item, dict):
             continue
-        name, source = item["name"], item["source"]
+        name, source = item.get("name"), item.get("source")
+        if not isinstance(name, str) or not isinstance(source, str):
+            continue
         pending_class = None
         loaded_classes = {n: v for n, v in dict.items(namespace) if isinstance(v, type)}
         try:
             tree = ast.parse(source)
             statement = tree.body[0] if len(tree.body) == 1 else None
-            if isinstance(statement, (ast.Import, ast.ImportFrom)):
-                bound = {
-                    alias.asname
-                    or (
-                        alias.name.split(".")[0]
-                        if isinstance(statement, ast.Import)
-                        else alias.name
-                    )
-                    for alias in statement.names
-                }
-                defer_import = all(
-                    isinstance(namespace.pending.get(n), str) for n in bound
-                )
-            else:
-                defer_import = False
+            defer_import = _defer_import(statement, namespace)
             if isinstance(statement, ast.ClassDef):
                 pending_class = namespace.pending.pop(statement.name, None)
             if not defer_import:
@@ -1146,7 +1198,7 @@ def _restore_lazy(
             defs.append(name)
     namespace.reconcile()
     directory = saved.get("cwd")
-    if isinstance(directory, str) and os.path.isdir(directory):
+    if isinstance(directory, str) and Path(directory).is_dir():
         os.chdir(directory)
     result: dict[str, object] = {
         "restored": sorted(available - namespace.failures.keys()),

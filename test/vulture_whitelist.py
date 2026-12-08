@@ -40,7 +40,6 @@ from albedo_plugins import (
     run,
     skills,
     transcript,
-    web_search,
     webhooks,
     work,
     worktrees,
@@ -91,10 +90,6 @@ def _framework_and_api_symbols(
         albedo_api.PythonPlugin,
         albedo_spare._AdoptionIdentity,
         albedo_spill._SpillCodec,
-        artifacts._Manifest,
-        imagegen._ReferencePage,
-        web_search._SearchReply,
-        webhooks._SecretReply,
         # Protobuf field-type constants exercised by cua_spaces tests
         cua_spaces.UINT64,
         cua_spaces.UINT32,
@@ -212,7 +207,6 @@ def _typed_dict_wire_fields(
     obs: observation.Observation,
     checklist_item: checklist.ChecklistItem,
     command_summary: commands.CommandSummary,
-    reference_page: imagegen._ReferencePage,
 ) -> tuple[object, ...]:
     """Reference TypedDict wire keys validated by `ty check`."""
     mime_type = host_media["mime_type"]
@@ -235,10 +229,8 @@ def _typed_dict_wire_fields(
     coverage = obs["coverage"]
     created_at = checklist_item["created_at"]
     usage = command_summary.get("usage")
-    modelCallable = command_summary.get("modelCallable")
-    userTurn = command_summary.get("userTurn")
-    next_after = reference_page.get("next_after")
-    has_more = reference_page["has_more"]
+    modelCallable = command_summary.get("modelCallable")  # noqa: N806  # wire key
+    userTurn = command_summary.get("userTurn")  # noqa: N806  # wire key
     return (
         mime_type,
         block,
@@ -262,8 +254,6 @@ def _typed_dict_wire_fields(
         usage,
         modelCallable,
         userTurn,
-        next_after,
-        has_more,
     )
 
 

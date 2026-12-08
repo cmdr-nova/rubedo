@@ -69,6 +69,7 @@ def run_vm(expression: str) -> subprocess.CompletedProcess[str]:
         capture_output=True,
         text=True,
         timeout=20,
+        check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
     return result

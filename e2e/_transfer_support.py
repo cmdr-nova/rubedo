@@ -69,7 +69,7 @@ MOVE_SETTLED = ("checklist", "active", "failed")
 
 
 def executable(path: Path, content: str) -> Path:
-    path.write_text(content)
+    path.write_text(content, encoding="utf-8")
     path.chmod(0o755)
     return path
 
@@ -77,7 +77,7 @@ def executable(path: Path, content: str) -> Path:
 def remote_bin(directory: Path) -> Path:
     """The fake host's bin directory: python3 and nothing else of its own."""
     directory.mkdir(exist_ok=True)
-    os.symlink(shutil.which("python3") or sys.executable, directory / "python3")
+    Path(directory / "python3").symlink_to(shutil.which("python3") or sys.executable)
     return directory
 
 
@@ -132,7 +132,7 @@ def drop_relays(remote_home: str | os.PathLike[str]) -> None:
     listing = subprocess.run(
         ["ps", "-ww", "-eo", "pid=,args="], capture_output=True, text=True, check=True
     ).stdout
-    home = os.path.join(remote_home, "")
+    home = f"{str(Path(remote_home)).rstrip(os.sep)}{os.sep}"
     for line in listing.splitlines():
         pid, _, args = line.strip().partition(" ")
         if "albedo_transfer_relay" in args and home in args:

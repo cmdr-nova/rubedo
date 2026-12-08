@@ -416,13 +416,13 @@ def test_unchanged_kernel_snapshot_after_restore_writes_nothing(tmp_path: Path) 
     try:
         kernel.send({"type": "restore", "id": "restore", "path": snap.path})
         assert kernel.wait_for(lambda f: f.get("id") == "restore")["status"] == "ok"
-        before = os.stat(snap.path)
+        before = Path(snap.path).stat()
         kernel.send({"type": "snapshot", "id": "snap", "path": snap.path})
         snapshot = kernel.wait_for(lambda f: f.get("id") == "snap")
         assert snapshot["status"] == "ok"
         assert snapshot["state"]["saved"] == ["cold"]
         assert "restored" not in snapshot["state"]
-        after = os.stat(snap.path)
+        after = Path(snap.path).stat()
         assert (before.st_ino, before.st_mtime_ns, before.st_size) == (
             after.st_ino,
             after.st_mtime_ns,

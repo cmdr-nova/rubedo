@@ -2,7 +2,6 @@
 lifetime."""
 
 from dataclasses import dataclass
-from typing import Any
 
 from albedo_plugins.browser.errors import ProtocolError
 from albedo_plugins.browser.observation import (
@@ -63,7 +62,7 @@ _AX_PROP_KEYS = (
 
 
 async def _fetch_frame_ax(
-    frame: dict[str, Any],
+    frame: JSON,
     state: FrameSession,
     dom_by_session: dict[str, dict[int, dict[str, str]]],
     limits: CaptureLimits,
@@ -152,7 +151,7 @@ def _build_ax_row(
 
 
 async def capture_frames(
-    frames: list[dict[str, Any]],
+    frames: list[JSON],
     sessions: dict[str, FrameSession],
     limits: CaptureLimits,
 ) -> CapturedFrames:

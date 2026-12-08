@@ -6,7 +6,7 @@ import inspect
 import keyword
 from collections.abc import Awaitable, Callable, Generator, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Protocol, Self, TypedDict, TypeVar, cast, overload
+from typing import Any, Protocol, Self, TypedDict, TypeVar, overload
 
 from albedo_protocol import (
     CellClaim as CellClaim,
@@ -160,11 +160,11 @@ class Record(dict[str, Any]):
 
 
 @overload
-def nested_record(value: dict[str, Any]) -> Record: ...
+def nested_record[T](value: dict[str, T]) -> Record: ...
 
 
 @overload
-def nested_record(value: list[Any]) -> list[object]: ...
+def nested_record[T](value: list[T]) -> list[object]: ...
 
 
 @overload
@@ -270,6 +270,18 @@ class PartialSave(Exception):
 
 
 type RestoreState = Callable[[object, Mapping[str, OutputCapture]], None]
+type StopJobHandler = Callable[[str], Awaitable[dict[str, object] | None]]
+type EventHandler = Callable[[dict[str, object]], Awaitable[None]]
+type JobViewHandler = Callable[
+    [dict[str, object]],
+    dict[str, object] | None | Awaitable[dict[str, object] | None],
+]
+
+
+class Bounded(Protocol):
+    def __call__[T](
+        self, call: Callable[[], Awaitable[T]], seconds: float, /
+    ) -> Awaitable[T]: ...
 
 
 @dataclass(frozen=True)
@@ -307,9 +319,7 @@ class PythonApi:
     # Registers one handler to stop a background job (e.g. remote or fallback).
     # Handler returns {"ok": True} or {"ok": False, "error": "..."}, or None
     # if not found.
-    on_stop_job: (
-        Callable[[Callable[[str], Awaitable[dict[str, object] | None]]], None] | None
-    ) = None
+    on_stop_job: Callable[[StopJobHandler], None] | None = None
     # The id of the cell whose code is running, None outside one, so a plugin
     # can say which cell started its work. Absent when the host pre-dates it.
     cell: Callable[[], str | None] | None = None
@@ -321,24 +331,11 @@ class PythonApi:
     # an event frame and moves on, so a handler reports back through a host
     # route. A handler runs in its own task; one that fails is logged and the
     # loop keeps going. Absent when the host pre-dates the hook.
-    on_event: (
-        Callable[[str, Callable[[dict[str, object]], Awaitable[None]]], None] | None
-    ) = None
+    on_event: Callable[[str, EventHandler], None] | None = None
     # Registers one handler for the daemon's `job_list` and `job_read` requests.
     # It is given the request and returns the reply's fields, or None when the
     # request names no job of its own; a listing answers {"ok": True, "jobs": [...]}.
-    on_job_view: (
-        Callable[
-            [
-                Callable[
-                    [dict[str, object]],
-                    dict[str, object] | None | Awaitable[dict[str, object] | None],
-                ]
-            ],
-            None,
-        ]
-        | None
-    ) = None
+    on_job_view: Callable[[JobViewHandler], None] | None = None
     # Registers a coroutine function run after each attach of a daemon, so a
     # plugin can repeat what it told a daemon that has since restarted.
     on_attach: Callable[[Callable[[], Awaitable[None]]], None] | None = None
@@ -346,13 +343,11 @@ class PythonApi:
     owns_resources: Callable[[Callable[[], bool]], None] | None = None
     # The session's namespace, where a plugin may re-run source the session
     # itself wrote (an event filter saved before a kernel restart).
-    namespace: dict[str, object] | None = None
+    namespace: dict[str, object] | None = None  # noqa: AL026 -- live Python REPL namespace.
     # `await bounded(call, seconds)` awaits call() and raises TimeoutError once
     # the seconds pass, interrupting synchronous code that holds the loop, as a
     # cell's deadline does. For plugin work that runs user code outside a cell.
-    bounded: Callable[[Callable[[], Awaitable[Any]], float], Awaitable[Any]] | None = (
-        None
-    )
+    bounded: Bounded | None = None
     # Registers a plugin's own state under its name: save(state_path) returns
     # a picklable value, and a kernel restored from that state calls
     # restore(value, captures) before unpickling the namespace; captures are
@@ -415,12 +410,15 @@ async def load_plugins(
         modules[module] = None
     for module in modules:
         try:
-            plugin = cast(
-                "PythonPlugin", cast("object", importlib.import_module(module))
-            )
-            exports = plugin.setup(api)
+            loaded = importlib.import_module(module)
+            setup = getattr(loaded, "setup", None)
+            if not callable(setup):
+                raise ValueError(  # noqa: TRY004 -- plugin validation contract
+                    "plugin module must define setup(api)"
+                )
+            exports: object = setup(api)
             if inspect.isawaitable(exports):
-                exports = await cast("Awaitable[dict[str, object]]", exports)
+                exports = await exports
             if not isinstance(exports, dict) or not all(
                 isinstance(name, str)
                 and name.isidentifier()

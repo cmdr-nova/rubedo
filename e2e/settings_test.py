@@ -10,6 +10,7 @@ import json
 import urllib.error
 from contextlib import ExitStack
 from pathlib import Path
+from types import TracebackType
 from typing import Any, Self
 
 import pytest
@@ -31,8 +32,13 @@ class Settings:
             raise
         return self
 
-    def __exit__(self, *failure: Any) -> None:
-        self.stack.__exit__(*failure)
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        self.stack.__exit__(exc_type, exc, tb)
 
     def read(self, path: str) -> dict[str, Any]:
         with self.app.api(path) as response:

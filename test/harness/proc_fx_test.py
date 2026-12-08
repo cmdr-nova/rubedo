@@ -13,6 +13,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Generator, Sequence
+from pathlib import Path
 from typing import Any
 from unittest import mock
 
@@ -20,9 +21,9 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path.insert(0, os.path.join(ROOT, "test"))
-sys.path.insert(0, os.path.join(ROOT, "python"))
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "test"))
+sys.path.insert(0, str(ROOT / "python"))
 
 import albedo_proc  # noqa: E402
 import hypothesis_profiles  # noqa: E402
@@ -174,7 +175,7 @@ def test_p_wexit_outlasting_grace_still_terminates_as_non_running() -> None:
         nonlocal kill_calls
         kill_calls += 1
         if kill_calls <= 2:
-            return None
+            return
         raise PermissionError(1, "Operation not permitted")
 
     with (

@@ -16,7 +16,10 @@ from harness import ROOT
 def reference() -> Path:
     """The reference build's directory, built on first use."""
     built = subprocess.run(
-        [str(ROOT / "test/reference-daemon.sh")], text=True, capture_output=True
+        [str(ROOT / "test/reference-daemon.sh")],
+        text=True,
+        capture_output=True,
+        check=False,
     )
     if built.returncode:
         raise RuntimeError("building the reference daemon failed:\n" + built.stderr)

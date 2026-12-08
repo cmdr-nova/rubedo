@@ -73,13 +73,13 @@ class Message:
     def number(self, tag: int, default: int = 0) -> int:
         value = self.fields.get(tag, [default])[-1]
         if not isinstance(value, int):
-            raise ValueError("expected integer")
+            raise TypeError("expected integer")
         return value
 
     def binary(self, tag: int) -> bytes:
         value = self.fields.get(tag, [b""])[-1]
         if not isinstance(value, bytes):
-            raise ValueError("expected bytes")
+            raise TypeError("expected bytes")
         return value
 
     def text(self, tag: int) -> str:

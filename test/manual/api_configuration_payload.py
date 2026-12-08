@@ -52,7 +52,7 @@ def main() -> None:
                     "post_patch_configuration_reads": 0,
                 }
             Path("/tmp/albedo-api-configuration-payload.json").write_text(
-                json.dumps(measurements, indent=2)
+                json.dumps(measurements, indent=2), encoding="utf-8"
             )
     finally:
         provider.release()

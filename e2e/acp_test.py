@@ -20,6 +20,7 @@ import threading
 import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from types import TracebackType
 from typing import Any, Self
 from urllib.parse import quote
 
@@ -152,7 +153,9 @@ def text_then_tool(value: str, code: str) -> Reply:
 def wait_until_file(path: Path, timeout: float) -> str:
     """Read a file once it exists, for a server that writes it as it starts."""
     return wait_until(
-        lambda: path.exists() and path.stat().st_size and path.read_text(),
+        lambda: (
+            path.exists() and path.stat().st_size and path.read_text(encoding="utf-8")
+        ),
         timeout,
         f"{path} was not written",
     )
@@ -187,8 +190,13 @@ class AcpCase:
     def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, *failure: Any) -> None:
-        self.cleanup.__exit__(*failure)
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        self.cleanup.__exit__(exc_type, exc, tb)
 
     def connect(self, env: dict[str, str] | None = None) -> AcpClient:
         client = AcpClient(self.app.daemon.env if env is None else env)
@@ -232,9 +240,11 @@ class AcpSessionCase(AcpCase):
 
     def __enter__(self) -> Self:
         try:
-            self.provider = self.cleanup.enter_context(
-                Provider(lambda request: self.script(request))
-            )
+
+            def dispatch(request: dict[str, Any]) -> Reply:
+                return self.script(request)
+
+            self.provider = self.cleanup.enter_context(Provider(dispatch))
             self.app = self.cleanup.enter_context(
                 Albedo(self.provider, prepare=self.prepare)
             )

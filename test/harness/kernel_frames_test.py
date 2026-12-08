@@ -135,8 +135,7 @@ def test_python_request_handlers_match_types() -> None:
         ):
             for value in node.comparators:
                 handled |= strings(value)
-    # state_reply treats the non-snapshot branch as restore.
-    assert handled == incoming - {"restore"}
+    assert handled == incoming
     # Inbound validation dispatches on `type` in the two parsers, so
     # their branches must cover the typed members above (plus `cells`).
     _, outgoing = typed_frames()

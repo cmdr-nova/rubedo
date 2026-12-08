@@ -84,10 +84,13 @@ def _unpacked_update(value: ast.expr) -> bool:
         if key is None:
             if _unpacked_update(item):
                 return True
-        elif not isinstance(key, ast.Constant) or not isinstance(key.value, str):
-            return True
-        elif key.value == "update" and not (
-            isinstance(item, ast.Constant) and item.value is None
+        elif (
+            not isinstance(key, ast.Constant)
+            or not isinstance(key.value, str)
+            or (
+                key.value == "update"
+                and not (isinstance(item, ast.Constant) and item.value is None)
+            )
         ):
             return True
     return False
@@ -219,9 +222,33 @@ _TYPE_ALIAS_CONSTRUCTORS = frozenset(
 )
 
 
-def _literal_str_choices(
-    node: ast.expr, resolve: Callable[[ast.expr], str]
-) -> tuple[str, ...] | None:
+_CALLABLE_NAMES = frozenset(
+    {
+        "collections.abc.Callable",
+        "typing.Callable",
+        "typing_extensions.Callable",
+    }
+)
+_OBJECT_MAPPING_NAMES = frozenset(
+    {
+        "builtins.dict",
+        "builtins.frozendict",
+        "typing.Dict",
+        "collections.abc.Mapping",
+        "typing.Mapping",
+        "collections.abc.MutableMapping",
+        "typing.MutableMapping",
+    }
+)
+_PYDANTIC_MODEL_BASES = frozenset(
+    {"pydantic.BaseModel", "pydantic_settings.BaseSettings"}
+)
+
+type _Resolver = Callable[[ast.expr], str]
+type _Reporter = Callable[[ast.stmt | ast.expr, str, str], None]
+
+
+def _literal_str_choices(node: ast.expr, resolve: _Resolver) -> tuple[str, ...] | None:
     if (
         isinstance(node, ast.Subscript)
         and resolve(node.value) in {"typing.Literal", "typing_extensions.Literal"}
@@ -238,10 +265,48 @@ def _literal_str_choices(
     return None
 
 
+def _str_enum_choices(node: ast.ClassDef, resolve: _Resolver) -> tuple[str, ...] | None:
+    if not any(resolve(base) == "enum.StrEnum" for base in node.bases):
+        return None
+    ignored: set[str] = set()
+    for stmt in node.body:
+        if not isinstance(stmt, (ast.Assign, ast.AnnAssign)):
+            continue
+        targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
+        if not any(isinstance(t, ast.Name) and t.id == "_ignore_" for t in targets):
+            continue
+        value = stmt.value
+        if isinstance(value, ast.Constant) and isinstance(value.value, str):
+            ignored.update(value.value.split())
+        elif isinstance(value, (ast.List, ast.Tuple, ast.Set)):
+            ignored.update(
+                item.value
+                for item in value.elts
+                if isinstance(item, ast.Constant) and isinstance(item.value, str)
+            )
+    values: list[str] = []
+    for stmt in node.body:
+        if not isinstance(stmt, (ast.Assign, ast.AnnAssign)) or stmt.value is None:
+            continue
+        targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
+        if all(
+            isinstance(t, ast.Name) and (t.id in ignored or _enum_metadata(t.id))
+            for t in targets
+        ):
+            continue
+        if not (
+            isinstance(stmt.value, ast.Constant) and isinstance(stmt.value.value, str)
+        ):
+            return None
+        values.append(stmt.value.value)
+    unique = sorted(set(values))
+    return tuple(unique) if len(unique) > 1 else None
+
+
 def named_literal_aliases(
     source: str, *, module: str | None = None
 ) -> dict[tuple[str, ...], str]:
-    """Return multi-string Literal value sets named by PEP 695 type aliases."""
+    """Return multi-string value sets named by Literal aliases or StrEnums."""
     tree = ast.parse(source)
     scopes = Scopes(tree, module)
     resolve = scopes.resolve
@@ -252,7 +317,470 @@ def named_literal_aliases(
             key = _literal_str_choices(stmt.value, resolve)
             if key is not None:
                 found[key] = f"{prefix}{stmt.name.id}"
+        elif isinstance(stmt, ast.ClassDef):
+            key = _str_enum_choices(stmt, resolve)
+            if key is not None:
+                found.setdefault(key, f"{prefix}{stmt.name}")
     return found
+
+
+def _is_dataclass(node: ast.ClassDef, resolve: _Resolver) -> bool:
+    return any(
+        resolve(decorator) == "dataclasses.dataclass"
+        or (
+            isinstance(decorator, ast.Call)
+            and resolve(decorator.func) == "dataclasses.dataclass"
+        )
+        for decorator in node.decorator_list
+    )
+
+
+def _has_model_config(node: ast.ClassDef) -> bool:
+    for stmt in node.body:
+        if isinstance(stmt, ast.Assign) and any(
+            isinstance(t, ast.Name) and t.id == "model_config" for t in stmt.targets
+        ):
+            return True
+        if (
+            isinstance(stmt, ast.AnnAssign)
+            and isinstance(stmt.target, ast.Name)
+            and stmt.target.id == "model_config"
+        ):
+            return True
+    return False
+
+
+def _is_object_mapping(node: ast.expr, resolve: _Resolver) -> bool:
+    return (
+        isinstance(node, ast.Subscript)
+        and resolve(node.value) in _OBJECT_MAPPING_NAMES
+        and isinstance(node.slice, ast.Tuple)
+        and len(node.slice.elts) == 2
+        and resolve(node.slice.elts[0]) == "builtins.str"
+        and resolve(node.slice.elts[1]) == "builtins.object"
+    )
+
+
+def _check_module_statements(
+    tree: ast.Module, resolve: _Resolver, report: _Reporter
+) -> None:
+    for stmt in tree.body:
+        if isinstance(stmt, ast.If) and resolve(stmt.test) in {
+            "typing.TYPE_CHECKING",
+            "typing_extensions.TYPE_CHECKING",
+        }:
+            report(
+                stmt,
+                "AL020",
+                "Use PEP 810 lazy imports instead of module-level "
+                "if TYPE_CHECKING blocks.",
+            )
+        elif (
+            isinstance(stmt, ast.AnnAssign)
+            and stmt.value is not None
+            and resolve(stmt.annotation)
+            in {"typing.TypeAlias", "typing_extensions.TypeAlias"}
+        ) or (
+            isinstance(stmt, ast.Assign)
+            and len(stmt.targets) == 1
+            and isinstance(stmt.targets[0], ast.Name)
+            and isinstance(stmt.value, ast.Subscript)
+            and resolve(stmt.value.value) in _TYPE_ALIAS_CONSTRUCTORS
+        ):
+            report(
+                stmt,
+                "AL013",
+                "Use PEP 695 `type Name = ...` syntax for module-level type aliases.",
+            )
+
+
+_ANY_NAMES = frozenset({"typing.Any", "typing_extensions.Any"})
+_UNION_SUBSCRIPT_NAMES = frozenset(
+    {
+        "typing.Union",
+        "typing.Optional",
+        "typing_extensions.Union",
+        "typing_extensions.Optional",
+    }
+)
+
+
+def _iter_annotations(tree: ast.Module) -> list[ast.expr]:
+    annotations: list[ast.expr] = []
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for arg in (
+                *node.args.posonlyargs,
+                *node.args.args,
+                *node.args.kwonlyargs,
+            ):
+                if arg.annotation is not None:
+                    annotations.append(arg.annotation)
+            if node.args.vararg and node.args.vararg.annotation is not None:
+                annotations.append(node.args.vararg.annotation)
+            if node.args.kwarg and node.args.kwarg.annotation is not None:
+                annotations.append(node.args.kwarg.annotation)
+            if node.returns is not None:
+                annotations.append(node.returns)
+        elif isinstance(node, ast.AnnAssign):
+            annotations.append(node.annotation)
+        elif isinstance(node, ast.TypeAlias):
+            annotations.append(node.value)
+    return annotations
+
+
+def _check_nested_any(
+    tree: ast.Module,
+    resolve: _Resolver,
+    report: _Reporter,
+    excluded: set[int],
+) -> None:
+    reported: set[int] = set(excluded)
+    for annotation in _iter_annotations(tree):
+        for sub in ast.walk(annotation):
+            if (
+                not isinstance(sub, ast.Subscript)
+                or resolve(sub.value) in _UNION_SUBSCRIPT_NAMES
+            ):
+                continue
+            for inner in ast.walk(sub.slice):
+                if (
+                    isinstance(inner, (ast.Name, ast.Attribute))
+                    and id(inner) not in reported
+                    and resolve(inner) in _ANY_NAMES
+                ):
+                    reported.add(id(inner))
+                    report(
+                        inner,
+                        "AL021",
+                        "Avoid nested Any in production annotations; use a "
+                        "concrete type, object, or TypeVar, or document the "
+                        "boundary with # noqa: AL021.",
+                    )
+
+
+def _check_unions_and_literals(
+    tree: ast.Module,
+    resolve: _Resolver,
+    report: _Reporter,
+    known_literals: Mapping[tuple[str, ...], str] | None,
+) -> None:
+    aliases = {
+        id(node.value) for node in ast.walk(tree) if isinstance(node, ast.TypeAlias)
+    }
+    aliases.update(
+        id(node.value)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.AnnAssign)
+        and node.value is not None
+        and resolve(node.annotation)
+        in {"typing.TypeAlias", "typing_extensions.TypeAlias"}
+    )
+    direct_union_any: set[int] = set()
+    choices: dict[tuple[str, ...], list[ast.Subscript]] = defaultdict(list)
+    for node in ast.walk(tree):
+        alternatives: list[ast.expr] = []
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+            alternatives = [node.left, node.right]
+        elif (
+            isinstance(node, ast.Subscript)
+            and resolve(node.value) in _UNION_SUBSCRIPT_NAMES
+        ):
+            alternatives = (
+                node.slice.elts if isinstance(node.slice, ast.Tuple) else [node.slice]
+            )
+        for alternative in alternatives:
+            if resolve(alternative) in _ANY_NAMES:
+                direct_union_any.add(id(alternative))
+                report(
+                    alternative,
+                    "AL008",
+                    "Any as a union alternative discards the value contract; "
+                    "use object or the concrete type.",
+                )
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "model_construct"
+        ):
+            report(
+                node,
+                "AL006",
+                "Use a validated runtime model; model_construct bypasses validation.",
+            )
+        if isinstance(node, ast.Subscript):
+            if (
+                resolve(node.value) in _CALLABLE_NAMES
+                and isinstance(node.slice, ast.Tuple)
+                and len(node.slice.elts) == 2
+                and isinstance(node.slice.elts[0], ast.Constant)
+                and node.slice.elts[0].value is Ellipsis
+            ):
+                report(
+                    node,
+                    "AL022",
+                    "Use an explicit parameter list or Protocol instead of "
+                    "Callable[..., ...].",
+                )
+            key = _literal_str_choices(node, resolve)
+            if key is not None:
+                choices[key].append(node)
+    _check_nested_any(tree, resolve, report, direct_union_any)
+    for key, occurrences in choices.items():
+        if len(occurrences) > 1:
+            for node in occurrences:
+                if id(node) not in aliases:
+                    report(
+                        node,
+                        "AL004",
+                        "Name repeated Literal choices with a type alias; "
+                        "reuse it where the choices have the same meaning.",
+                    )
+        elif known_literals and key in known_literals:
+            for node in occurrences:
+                if id(node) not in aliases:
+                    report(
+                        node,
+                        "AL015",
+                        f"Reuse existing named Literal alias "
+                        f"{known_literals[key]} instead of duplicating the "
+                        "choices inline.",
+                    )
+
+
+def _collect_root_declarations(
+    tree: ast.Module,
+    scopes: Scopes,
+    resolve: _Resolver,
+    report: _Reporter,
+) -> tuple[set[str], set[int]]:
+    sentinels: set[str] = set()
+    valid_logger_calls: set[int] = set()
+    for node in ast.walk(tree):
+        if scopes.nodes.get(node) is not scopes.root or not isinstance(
+            node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)
+        ):
+            continue
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        value = node.value
+        if (
+            any(
+                isinstance(target, ast.Name) and target.id.isupper()
+                for target in targets
+            )
+            and isinstance(value, ast.Call)
+            and resolve(value.func) == "builtins.object"
+            and not value.args
+            and not value.keywords
+        ):
+            report(
+                node,
+                "AL001",
+                "Use a typed sentinel instead of an object() constant.",
+            )
+        if isinstance(value, ast.Call) and resolve(value.func) in {
+            "builtins.sentinel",
+            "typing_extensions.sentinel",
+        }:
+            for target in targets:
+                if isinstance(target, ast.Name):
+                    sentinels.add(target.id)
+        if (
+            isinstance(node, (ast.Assign, ast.AnnAssign))
+            and value is not None
+            and len(targets) == 1
+            and isinstance(targets[0], ast.Name)
+            and targets[0].id == "_LOGGER"
+            and _is_module_getlogger(value, resolve)
+        ):
+            valid_logger_calls.add(id(value))
+    return sentinels, valid_logger_calls
+
+
+def _check_call_node(
+    node: ast.Call,
+    resolve: _Resolver,
+    valid_logger_calls: set[int],
+    report: _Reporter,
+) -> None:
+    if _is_module_getlogger(node, resolve) and id(node) not in valid_logger_calls:
+        report(
+            node,
+            "AL016",
+            "Assign logging.getLogger(__name__) at module scope to _LOGGER.",
+        )
+    if (
+        isinstance(node.func, ast.Attribute)
+        and node.func.attr == "model_copy"
+        and any(
+            _unpacked_update(keyword.value)
+            if keyword.arg is None
+            else keyword.arg == "update"
+            and not (
+                isinstance(keyword.value, ast.Constant) and keyword.value.value is None
+            )
+            for keyword in node.keywords
+        )
+    ):
+        report(
+            node,
+            "AL005",
+            "Model updates must pass validation; "
+            "model_copy(update=...) bypasses model invariants.",
+        )
+    elif resolve(node.func) == "contextlib.suppress" and any(
+        resolve(arg) in {"builtins.Exception", "builtins.BaseException"}
+        for arg in node.args
+    ):
+        report(
+            node,
+            "AL010",
+            "Do not pass Exception or BaseException to "
+            "contextlib.suppress(); catch specific exceptions or log "
+            "the failure.",
+        )
+    elif (
+        isinstance(node.func, ast.Attribute)
+        and node.func.attr == "model_validate"
+        and any(
+            isinstance(sub, ast.Call)
+            and isinstance(sub.func, ast.Attribute)
+            and sub.func.attr == "model_dump"
+            for arg in (*node.args, *(kw.value for kw in node.keywords))
+            for sub in ast.walk(arg)
+        )
+    ):
+        report(
+            node,
+            "AL025",
+            "Avoid rebuilding models via model_validate(model_dump()); "
+            "pass explicit keyword arguments instead.",
+        )
+    elif resolve(node.func) in {"typing.cast", "typing_extensions.cast"}:
+        report(
+            node,
+            "AL027",
+            "Avoid unchecked typing.cast() in production code; narrow the "
+            "type directly or document the boundary with # noqa: AL027.",
+        )
+    elif any(
+        kw.arg is None
+        and isinstance(kw.value, ast.Call)
+        and resolve(kw.value.func) == "builtins.dict"
+        for kw in node.keywords
+    ):
+        report(
+            node,
+            "AL025",
+            "Avoid unpacking **dict(...) into calls; pass explicit "
+            "keyword arguments instead.",
+        )
+
+
+def _check_str_enum_class(
+    node: ast.ClassDef, scopes: Scopes, report: _Reporter
+) -> None:
+    members = [
+        member
+        for member in ast.walk(node)
+        if isinstance(member, (ast.Assign, ast.AnnAssign))
+        and scopes.nodes.get(member) is scopes.class_scopes[node]
+        and member.value is not None
+    ]
+    ignored: set[str] = set()
+    for member in members:
+        targets = member.targets if isinstance(member, ast.Assign) else [member.target]
+        if not any(
+            isinstance(target, ast.Name) and target.id == "_ignore_"
+            for target in targets
+        ):
+            continue
+        value = member.value
+        if member not in node.body:
+            report(
+                member,
+                "AL003",
+                "Declare enum _ignore_ directly with literal names.",
+            )
+        elif isinstance(value, ast.Constant) and isinstance(value.value, str):
+            ignored.update(value.value.split())
+        elif isinstance(value, (ast.List, ast.Tuple, ast.Set)) and all(
+            isinstance(item, ast.Constant) and isinstance(item.value, str)
+            for item in value.elts
+        ):
+            ignored.update(
+                item.value
+                for item in value.elts
+                if isinstance(item, ast.Constant) and isinstance(item.value, str)
+            )
+        else:
+            report(
+                member,
+                "AL003",
+                "Declare enum _ignore_ with literal names.",
+            )
+    for member in members:
+        targets = member.targets if isinstance(member, ast.Assign) else [member.target]
+        if all(
+            isinstance(target, ast.Name)
+            and (target.id in ignored or _enum_metadata(target.id))
+            for target in targets
+        ):
+            continue
+        if not (
+            isinstance(member.value, ast.Constant)
+            and isinstance(member.value.value, str)
+        ):
+            report(
+                member,
+                "AL003",
+                "Give StrEnum members explicit string values so "
+                "renaming a member cannot change stored/API values.",
+            )
+
+
+def _check_class_node(
+    node: ast.ClassDef,
+    scopes: Scopes,
+    resolve: _Resolver,
+    report: _Reporter,
+) -> None:
+    if any(kw.arg in _PYDANTIC_CONFIG_KWARGS for kw in node.keywords):
+        report(
+            node,
+            "AL012",
+            "Configure Pydantic models with "
+            "model_config = ConfigDict(...), not class keyword arguments.",
+        )
+    if _is_frozen_dataclass(node, resolve):
+        for stmt in node.body:
+            if _is_hidden_mutable_field(stmt, resolve):
+                report(
+                    stmt,
+                    "AL018",
+                    "Do not put hidden mutable containers "
+                    "(init=False, default_factory=set|list|dict) on "
+                    "a frozen dataclass; use a plain class or mutable dataclass.",
+                )
+    if (
+        _is_dataclass(node, resolve)
+        or _has_model_config(node)
+        or any(resolve(base) in _PYDANTIC_MODEL_BASES for base in node.bases)
+    ):
+        for stmt in node.body:
+            if not isinstance(stmt, ast.AnnAssign):
+                continue
+            for sub in ast.walk(stmt.annotation):
+                if isinstance(sub, ast.Subscript) and _is_object_mapping(sub, resolve):
+                    report(
+                        sub,
+                        "AL026",
+                        "Avoid untyped [str, object] mappings on model or "
+                        "dataclass fields; narrow to JsonValue, a TypedDict, "
+                        "or a model.",
+                    )
+    if any(resolve(base) == "enum.StrEnum" for base in node.bases):
+        _check_str_enum_class(node, scopes, report)
 
 
 def check(
@@ -277,148 +805,11 @@ def check(
             "Do not rebind imported type/sentinel names; use a distinct name.",
         )
 
-    for stmt in tree.body:
-        if isinstance(stmt, ast.If) and resolve(stmt.test) in {
-            "typing.TYPE_CHECKING",
-            "typing_extensions.TYPE_CHECKING",
-        }:
-            report(
-                stmt,
-                "AL020",
-                "Use PEP 810 lazy imports instead of module-level "
-                "if TYPE_CHECKING blocks.",
-            )
-        elif (
-            isinstance(stmt, ast.AnnAssign)
-            and stmt.value is not None
-            and resolve(stmt.annotation)
-            in {"typing.TypeAlias", "typing_extensions.TypeAlias"}
-        ):
-            report(
-                stmt,
-                "AL013",
-                "Use PEP 695 `type Name = ...` syntax for module-level type aliases.",
-            )
-        elif (
-            isinstance(stmt, ast.Assign)
-            and len(stmt.targets) == 1
-            and isinstance(stmt.targets[0], ast.Name)
-            and isinstance(stmt.value, ast.Subscript)
-            and resolve(stmt.value.value) in _TYPE_ALIAS_CONSTRUCTORS
-        ):
-            report(
-                stmt,
-                "AL013",
-                "Use PEP 695 `type Name = ...` syntax for module-level type aliases.",
-            )
-
-    aliases = {
-        id(node.value) for node in ast.walk(tree) if isinstance(node, ast.TypeAlias)
-    }
-    aliases.update(
-        id(node.value)
-        for node in ast.walk(tree)
-        if isinstance(node, ast.AnnAssign)
-        and node.value is not None
-        and resolve(node.annotation)
-        in {"typing.TypeAlias", "typing_extensions.TypeAlias"}
+    _check_module_statements(tree, resolve, report)
+    _check_unions_and_literals(tree, resolve, report, known_literals)
+    sentinels, valid_logger_calls = _collect_root_declarations(
+        tree, scopes, resolve, report
     )
-    choices: dict[tuple[str, ...], list[ast.Subscript]] = defaultdict(list)
-    for node in ast.walk(tree):
-        alternatives: list[ast.expr] = []
-        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
-            alternatives = [node.left, node.right]
-        elif isinstance(node, ast.Subscript) and resolve(node.value) in {
-            "typing.Union",
-            "typing.Optional",
-            "typing_extensions.Union",
-            "typing_extensions.Optional",
-        }:
-            alternatives = (
-                node.slice.elts if isinstance(node.slice, ast.Tuple) else [node.slice]
-            )
-        for alternative in alternatives:
-            if resolve(alternative) in {"typing.Any", "typing_extensions.Any"}:
-                report(
-                    alternative,
-                    "AL008",
-                    "Any as a union alternative discards the value contract; "
-                    "use object or the concrete type.",
-                )
-        if (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
-            and node.func.attr == "model_construct"
-        ):
-            report(
-                node,
-                "AL006",
-                "Use a validated runtime model; model_construct bypasses validation.",
-            )
-        if isinstance(node, ast.Subscript):
-            key = _literal_str_choices(node, resolve)
-            if key is not None:
-                choices[key].append(node)
-    for key, occurrences in choices.items():
-        if len(occurrences) > 1:
-            for node in occurrences:
-                if id(node) not in aliases:
-                    report(
-                        node,
-                        "AL004",
-                        "Name repeated Literal choices with a type alias; "
-                        "reuse it where the choices have the same meaning.",
-                    )
-        elif known_literals and key in known_literals:
-            for node in occurrences:
-                if id(node) not in aliases:
-                    report(
-                        node,
-                        "AL015",
-                        f"Reuse existing named Literal alias "
-                        f"{known_literals[key]} instead of duplicating the "
-                        "choices inline.",
-                    )
-
-    sentinels: set[str] = set()
-    valid_logger_calls: set[int] = set()
-    for node in ast.walk(tree):
-        if scopes.nodes.get(node) is scopes.root and isinstance(
-            node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)
-        ):
-            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            value = node.value
-            if (
-                any(
-                    isinstance(target, ast.Name) and target.id.isupper()
-                    for target in targets
-                )
-                and isinstance(value, ast.Call)
-                and resolve(value.func) == "builtins.object"
-                and not value.args
-                and not value.keywords
-            ):
-                report(
-                    node,
-                    "AL001",
-                    "Use a typed sentinel instead of an object() constant.",
-                )
-            if isinstance(value, ast.Call) and resolve(value.func) in {
-                "builtins.sentinel",
-                "typing_extensions.sentinel",
-            }:
-                for target in targets:
-                    if isinstance(target, ast.Name):
-                        sentinels.add(target.id)
-            if (
-                isinstance(node, (ast.Assign, ast.AnnAssign))
-                and value is not None
-                and len(targets) == 1
-                and isinstance(targets[0], ast.Name)
-                and targets[0].id == "_LOGGER"
-                and _is_module_getlogger(value, resolve)
-            ):
-                valid_logger_calls.add(id(value))
 
     for node in ast.walk(tree):
         if isinstance(node, ast.AnnAssign) and resolve(node.annotation) in {
@@ -431,7 +822,7 @@ def check(
                 "Avoid bare Any in variable annotations; use a concrete "
                 "type or object.",
             )
-        if isinstance(node, ast.Assert) and not _is_narrowing_assert(
+        elif isinstance(node, ast.Assert) and not _is_narrowing_assert(
             node.test, resolve
         ):
             report(
@@ -441,52 +832,8 @@ def check(
                 "(is, is not, isinstance); raise an explicit error for "
                 "runtime invariants.",
             )
-        if (
-            isinstance(node, ast.Call)
-            and _is_module_getlogger(node, resolve)
-            and id(node) not in valid_logger_calls
-        ):
-            report(
-                node,
-                "AL016",
-                "Assign logging.getLogger(__name__) at module scope to _LOGGER.",
-            )
-        if (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
-            and node.func.attr == "model_copy"
-        ):
-            if any(
-                _unpacked_update(keyword.value)
-                if keyword.arg is None
-                else keyword.arg == "update"
-                and not (
-                    isinstance(keyword.value, ast.Constant)
-                    and keyword.value.value is None
-                )
-                for keyword in node.keywords
-            ):
-                report(
-                    node,
-                    "AL005",
-                    "Model updates must pass validation; "
-                    "model_copy(update=...) bypasses model invariants.",
-                )
-        elif (
-            isinstance(node, ast.Call)
-            and resolve(node.func) == "contextlib.suppress"
-            and any(
-                resolve(arg) in {"builtins.Exception", "builtins.BaseException"}
-                for arg in node.args
-            )
-        ):
-            report(
-                node,
-                "AL010",
-                "Do not pass Exception or BaseException to "
-                "contextlib.suppress(); catch specific exceptions or log "
-                "the failure.",
-            )
+        elif isinstance(node, ast.Call):
+            _check_call_node(node, resolve, valid_logger_calls, report)
         elif isinstance(node, ast.Compare):
             operands = [node.left, *node.comparators]
             for left, operator, right in zip(
@@ -504,95 +851,7 @@ def check(
                     )
                     break
         elif isinstance(node, ast.ClassDef):
-            if any(kw.arg in _PYDANTIC_CONFIG_KWARGS for kw in node.keywords):
-                report(
-                    node,
-                    "AL012",
-                    "Configure Pydantic models with "
-                    "model_config = ConfigDict(...), not class keyword "
-                    "arguments.",
-                )
-            if _is_frozen_dataclass(node, resolve):
-                for stmt in node.body:
-                    if _is_hidden_mutable_field(stmt, resolve):
-                        report(
-                            stmt,
-                            "AL018",
-                            "Do not put hidden mutable containers "
-                            "(init=False, default_factory=set|list|dict) on "
-                            "a frozen dataclass; use a plain class or "
-                            "mutable dataclass.",
-                        )
-            if any(resolve(base) == "enum.StrEnum" for base in node.bases):
-                members = [
-                    member
-                    for member in ast.walk(node)
-                    if isinstance(member, (ast.Assign, ast.AnnAssign))
-                    and scopes.nodes.get(member) is scopes.class_scopes[node]
-                    and member.value is not None
-                ]
-                ignored: set[str] = set()
-                for member in members:
-                    targets = (
-                        member.targets
-                        if isinstance(member, ast.Assign)
-                        else [member.target]
-                    )
-                    if not any(
-                        isinstance(target, ast.Name) and target.id == "_ignore_"
-                        for target in targets
-                    ):
-                        continue
-                    value = member.value
-                    if member not in node.body:
-                        report(
-                            member,
-                            "AL003",
-                            "Declare enum _ignore_ directly with literal names.",
-                        )
-                    elif isinstance(value, ast.Constant) and isinstance(
-                        value.value, str
-                    ):
-                        ignored.update(value.value.split())
-                    elif isinstance(value, (ast.List, ast.Tuple, ast.Set)) and all(
-                        isinstance(item, ast.Constant) and isinstance(item.value, str)
-                        for item in value.elts
-                    ):
-                        ignored.update(
-                            item.value
-                            for item in value.elts
-                            if isinstance(item, ast.Constant)
-                            and isinstance(item.value, str)
-                        )
-                    else:
-                        report(
-                            member,
-                            "AL003",
-                            "Declare enum _ignore_ with literal names.",
-                        )
-                for member in members:
-                    targets = (
-                        member.targets
-                        if isinstance(member, ast.Assign)
-                        else [member.target]
-                    )
-                    if all(
-                        isinstance(target, ast.Name)
-                        and (target.id in ignored or _enum_metadata(target.id))
-                        for target in targets
-                    ):
-                        continue
-                    if not (
-                        isinstance(member.value, ast.Constant)
-                        and isinstance(member.value.value, str)
-                    ):
-                        report(
-                            member,
-                            "AL003",
-                            "Give StrEnum members explicit string values so "
-                            "renaming a member cannot change stored/API "
-                            "values.",
-                        )
+            _check_class_node(node, scopes, resolve, report)
     findings = _apply_suppressions(source, findings)
     return sorted(findings, key=lambda finding: (finding.line, finding.column))
 

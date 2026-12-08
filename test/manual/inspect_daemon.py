@@ -83,6 +83,7 @@ def main() -> None:
         capture_output=True,
         text=True,
         timeout=timeout + 15,
+        check=False,
     )
     sys.stdout.write(result.stdout)
     sys.stderr.write(result.stderr)

@@ -24,11 +24,11 @@ def write_file(path: str | Path, content: str | bytes) -> None:
     if isinstance(content, bytes):
         Path(path).write_bytes(content)
     else:
-        Path(path).write_text(content)
+        Path(path).write_text(content, encoding="utf-8")
 
 
 def read_result(path: str | Path) -> dict[str, Any]:
-    content = Path(path).read_text()
+    content = Path(path).read_text(encoding="utf-8")
     SCANNER.check(content, label=str(path))
     result = json.loads(content)
     if result["schema"] != 1 or result["mode"] != "replay":

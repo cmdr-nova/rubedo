@@ -26,7 +26,7 @@ WISP = (
 
 
 def git(*argv: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["git", *argv], capture_output=True, text=True)
+    return subprocess.run(["git", *argv], capture_output=True, text=True, check=False)
 
 
 def commit() -> str:
@@ -201,7 +201,8 @@ def main() -> Never:
                         "perf/report/publish.py",
                         "replay",
                         str(result_path),
-                    ]
+                    ],
+                    check=False,
                 ).returncode
                 print(f"publication process exit: {publication}", flush=True)
                 if publication:

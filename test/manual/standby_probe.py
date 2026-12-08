@@ -68,6 +68,7 @@ def main() -> None:
             env=dict(env, ALBEDO_STANDBY="0"),
             capture_output=True,
             timeout=60,
+            check=False,
         )
 
     def standby(timeout: float = 30) -> int:
@@ -79,7 +80,7 @@ def main() -> None:
                     os.kill(record["pid"], 0)
                 except OSError, ValueError, KeyError:
                     continue
-                if os.path.exists(record["socket"]):
+                if Path(record["socket"]).exists():
                     return record["pid"]
             time.sleep(0.02)
         raise SystemExit("no standby came up")
@@ -116,7 +117,7 @@ def main() -> None:
         }
         for kind, values in results.items()
     }
-    Path(output).write_text(json.dumps(summary, indent=2))
+    Path(output).write_text(json.dumps(summary, indent=2), encoding="utf-8")
     print(json.dumps({kind: value["median_ms"] for kind, value in summary.items()}))
 
 

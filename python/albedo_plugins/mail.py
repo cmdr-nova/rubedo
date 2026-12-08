@@ -1,8 +1,6 @@
 """mail.submit: one letter from this session to another. The daemon derives
 the sender, resolves the name, stores the letter, and delivers it."""
 
-from typing import cast
-
 import albedo_hook as hook
 from albedo_api import Host, HostError, PythonApi, Record, scoped_host
 
@@ -24,6 +22,13 @@ class Receipt(Record):
 host: Host
 
 
+async def _host_dict(method: str, args: dict[str, object]) -> dict[str, object]:
+    reply = await host(method, args)
+    if not isinstance(reply, dict):
+        raise TypeError(f"expected dict from {method}, got {type(reply).__name__}")
+    return reply
+
+
 class Mail:
     @hook.reported("mail.submit", {"to": "to", "body": "body", "blocker": "blocker"})
     async def submit(self, to: object, body: str, *, blocker: bool = False) -> Receipt:
@@ -43,7 +48,7 @@ class Mail:
         payload: dict[str, object] = {"to": target.strip(), "body": body}
         if blocker:
             payload["blocker"] = True
-        return Receipt(cast("dict[str, object]", await host("mail.submit", payload)))
+        return Receipt(await _host_dict("mail.submit", payload))
 
     @hook.reported("mail.request", {"to": "to", "body": "body"})
     async def request(self, to: object, body: str) -> Receipt:
@@ -56,15 +61,12 @@ class Mail:
         ):
             raise TypeError("mail.request(to, body) takes a target and string body")
         return Receipt(
-            cast(
-                "dict[str, object]",
-                await host("mail.request", {"to": target.strip(), "body": body}),
-            )
+            await _host_dict("mail.request", {"to": target.strip(), "body": body})
         )
 
     async def open(self) -> Record:
         """Return {owed, awaiting} open request summaries."""
-        return Record(cast("dict[str, object]", await host("mail.open", {})))
+        return Record(await _host_dict("mail.open", {}))
 
     def read(self, *_: object, **__: object) -> None:
         raise AttributeError(

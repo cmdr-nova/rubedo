@@ -13,7 +13,6 @@ and an unchanged file reported. The end-to-end cases wrote files around these
 limits through a real kernel.
 """
 
-import os
 import sys
 import tempfile
 from dataclasses import dataclass
@@ -68,21 +67,23 @@ def readable(content: bytes | None) -> bool:
 @given(st.lists(st.builds(File, CONTENT, CONTENT), min_size=2, max_size=5))
 def test_snapshots_follow_write_order_within_the_budget(files: list[File]) -> None:
     with tempfile.TemporaryDirectory() as root:
+        root_path = Path(root)
         # A checkout, so writes under the temporary directory are edits.
-        os.mkdir(os.path.join(root, ".git"))
+        (root_path / ".git").mkdir()
         trace = albedo_trace.Trace(snapshots=True)
         paths = []
         for index, file in enumerate(files):
-            path = os.path.join(root, f"f{index}")
+            path_obj = root_path / f"f{index}"
+            path = str(path_obj)
             paths.append(path)
             if file.before is not None:
-                Path(path).write_bytes(file.before)
+                path_obj.write_bytes(file.before)
             trace.writing(path)
             if file.after is None:
-                if os.path.exists(path):
-                    os.remove(path)
+                if path_obj.exists():
+                    path_obj.unlink()
             else:
-                Path(path).write_bytes(file.after)
+                path_obj.write_bytes(file.after)
         changes = trace.finish()["changes"]
         assert isinstance(changes, list)
 

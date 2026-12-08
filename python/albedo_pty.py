@@ -27,6 +27,7 @@ import errno
 import fcntl
 import json
 import os
+import pathlib
 import pty
 import select
 import shutil
@@ -130,11 +131,11 @@ def read_frame(fd: int) -> bytes | None:
 
 def resolve_cwd(requested: object) -> str:
     if isinstance(requested, str) and requested.strip():
-        expanded = os.path.abspath(os.path.expanduser(requested.strip()))
-        if os.path.isdir(expanded):
-            return expanded
-    home = os.path.expanduser("~")
-    return home if os.path.isdir(home) else "/"
+        expanded = pathlib.Path(requested.strip()).expanduser().resolve()
+        if expanded.is_dir():
+            return str(expanded)
+    home = pathlib.Path("~").expanduser()
+    return str(home) if home.is_dir() else "/"
 
 
 def resolve_shell(requested: object) -> str:
@@ -148,7 +149,7 @@ def resolve_shell(requested: object) -> str:
     for candidate in candidates:
         resolved = (
             candidate
-            if os.path.isabs(candidate) and os.access(candidate, os.X_OK)
+            if pathlib.Path(candidate).is_absolute() and os.access(candidate, os.X_OK)
             else shutil.which(candidate)
         )
         if resolved and os.access(resolved, os.X_OK):
@@ -163,7 +164,7 @@ def build_env(cwd: str, shell: str) -> dict[str, str]:
     env["TERM_PROGRAM"] = "albedo"
     env["PWD"] = cwd
     env["SHELL"] = shell
-    env.setdefault("HOME", os.path.expanduser("~"))
+    env.setdefault("HOME", str(pathlib.Path("~").expanduser()))
     env.setdefault("LANG", "en_US.UTF-8")
     return env
 
@@ -327,7 +328,7 @@ def main() -> int:
             os.close(slave_fd)
 
     ready_payload = json.dumps(
-        {"pid": proc.pid, "cwd": cwd, "shell": os.path.basename(shell)}
+        {"pid": proc.pid, "cwd": cwd, "shell": pathlib.Path(shell).name}
     ).encode("utf-8")
     if not send_frame(FRAME_READY, ready_payload):
         terminate_group(proc.pid)

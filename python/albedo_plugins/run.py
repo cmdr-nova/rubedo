@@ -179,11 +179,12 @@ class Command(asyncio.SubprocessProtocol):
 
     @override
     def connection_made(self, transport: asyncio.BaseTransport) -> None:
-        self.transport = cast("asyncio.SubprocessTransport", transport)
+        assert isinstance(transport, asyncio.SubprocessTransport)
+        self.transport = transport
         self.pid = self.transport.get_pid()
-        self.outlet.reading = cast(
-            "asyncio.ReadTransport", self.transport.get_pipe_transport(1)
-        )
+        pipe = self.transport.get_pipe_transport(1)
+        assert isinstance(pipe, asyncio.ReadTransport)
+        self.outlet.reading = pipe
 
     @property
     def returncode(self) -> int | None:
@@ -265,14 +266,13 @@ async def spawn(
             start_new_session=True,
             preexec_fn=_lower_priority,
         )
-    pipe = cast(
-        "asyncio.WriteTransport | None", process.transport.get_pipe_transport(0)
-    )
-    if pipe is not None and feed is not None:
-        feed.connect(pipe)
-    elif pipe is not None and isinstance(stdin, (str, bytes)):
-        pipe.write(stdin.encode() if isinstance(stdin, str) else stdin)
-        pipe.close()
+    pipe = process.transport.get_pipe_transport(0)
+    if isinstance(pipe, asyncio.WriteTransport):
+        if feed is not None:
+            feed.connect(pipe)
+        elif isinstance(stdin, (str, bytes)):
+            pipe.write(stdin.encode() if isinstance(stdin, str) else stdin)
+            pipe.close()
     return process
 
 
@@ -848,12 +848,9 @@ class Job(JobOutput):
         """A finished job as a later kernel restores it, or None when its
         output cannot be kept."""
         # Older capture implementations may not support snapshotting.
-        persist = cast(
-            "Callable[[], dict[str, object] | None] | None",
-            getattr(self.capture, "persist", None),
-        )
-        output = persist() if persist is not None else None
-        if output is None or self.duration is None:
+        persist = getattr(self.capture, "persist", None)
+        output = persist() if callable(persist) else None
+        if not isinstance(output, dict) or self.duration is None:
             return None
         return {
             "id": self.id,
@@ -1034,19 +1031,17 @@ def save_jobs(path: str) -> list[_SavedJob]:
             }
         )
     listing.reverse()  # newest first, as job_list answers
-    sidecar = path + ".jobs.json"
+    sidecar = Path(path + ".jobs.json")
     # The first save of a home runs before the state file's own directory exists.
-    os.makedirs(os.path.dirname(sidecar) or ".", exist_ok=True)
-    fd, temporary = tempfile.mkstemp(
-        dir=os.path.dirname(sidecar) or ".", prefix=".jobs."
-    )
+    sidecar.parent.mkdir(exist_ok=True, parents=True)
+    fd, temporary = tempfile.mkstemp(dir=sidecar.parent, prefix=".jobs.")
     try:
         with os.fdopen(fd, "w") as file:
             json.dump({"jobs": listing[:MAX_LISTED]}, file)
-        os.replace(temporary, sidecar)
+        Path(temporary).replace(sidecar)
     except BaseException:
         with contextlib.suppress(OSError):
-            os.unlink(temporary)
+            Path(temporary).unlink()
         raise
     if unsaved:
         raise PartialSave(book, unsaved)
@@ -1055,14 +1050,14 @@ def save_jobs(path: str) -> list[_SavedJob]:
 
 def restore_jobs(book: object, captures: Mapping[str, OutputCapture]) -> None:
     missing = []
-    for saved in cast("list[_SavedJob]", book):
+    for saved in cast("list[_SavedJob]", book):  # noqa: AL027
         id = saved["id"]
         if id in jobs:
             continue
         output = saved["output"]
         capture = captures.get(id) or albedo_capture.Capture.revive(output)
         spill = output.get("spill")
-        if isinstance(spill, str) and not os.path.exists(spill):
+        if isinstance(spill, str) and not Path(spill).exists():
             missing.append(id)
             continue
         job = Job._restored(saved, capture)  # noqa: SLF001  # internal Job restore
@@ -1100,13 +1095,17 @@ def view_jobs(request: dict[str, object]) -> dict[str, object] | None:
             reverse=True,
         )
         return {"ok": True, "jobs": [job_record(job) for job in shown[:MAX_LISTED]]}
-    job = jobs.get(cast("str", request["job"]))
+    job_id = request["job"]
+    job = jobs.get(job_id) if isinstance(job_id, str) else None
     if job is None or not job.traced:
         return None
-    offset, limit = request.get("offset"), cast("int", request["limit"])
+    offset, limit = request.get("offset"), request["limit"]
+    assert isinstance(limit, int)
+    if offset is not None:
+        assert isinstance(offset, int)
     start, end, text = read_window(
         job.capture,
-        cast("int | None", offset),
+        offset,
         limit,
         finished=job.duration is not None,
     )
@@ -1297,7 +1296,7 @@ def run(
     argv = albedo_shell.words((program, *args))
     script = albedo_shell.shell_script(argv)
     if script is not None:
-        raise albedo_shell.refusal(f"`{os.path.basename(argv[0])} -c`", script=script)
+        raise albedo_shell.refusal(f"`{Path(argv[0]).name} -c`", script=script)
     albedo_direnv.refresh()
     environment = albedo_shims.prepend(
         None

@@ -234,6 +234,7 @@ def test_symlinked_home_and_second_shim_reach_real_nix_once() -> None:
             capture_output=True,
             text=True,
             timeout=30,
+            check=False,
         )
         assert result.returncode == 0, result.stderr
         assert "REAL-NIX --version" in result.stdout
@@ -275,6 +276,7 @@ def test_a_timed_out_helper_does_not_leave_its_child_running() -> None:
                     capture_output=True,
                     text=True,
                     timeout=5,
+                    check=False,
                 ).stdout.strip()
                 # Gone, a zombie, or (macOS `E`) killed and still being torn down.
                 ended = not status or status.startswith("Z") or "E" in status
@@ -350,7 +352,7 @@ cat <<'RC'
 def test_a_capture_inside_the_shell_still_carries_its_exports() -> None:
     with tempfile.TemporaryDirectory() as scratch:
         fake = Path(scratch, "nix")
-        fake.write_text(FAKE + SCRIPT + "RC\n")
+        fake.write_text(FAKE + SCRIPT + "RC\n", encoding="utf-8")
         fake.chmod(0o755)
         with mock.patch.dict(os.environ, {"CGO_ENABLED": "1"}):
             change = albedo_nix.capture(

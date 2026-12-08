@@ -85,7 +85,10 @@ print(_json.dumps(_result))
 
 def rss_kib(pid: int) -> int:
     out = subprocess.run(
-        ["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True
+        ["ps", "-o", "rss=", "-p", str(pid)],
+        capture_output=True,
+        text=True,
+        check=False,
     )
     return int(out.stdout.strip() or 0)
 

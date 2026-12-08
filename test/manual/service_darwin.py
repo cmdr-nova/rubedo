@@ -113,6 +113,7 @@ def test_production_lifecycle() -> None:
                 capture_output=True,
                 text=True,
                 timeout=60,
+                check=False,
             )
             with (evidence / "commands.log").open("a") as log:
                 log.write(
@@ -191,6 +192,7 @@ def test_production_lifecycle() -> None:
                     capture_output=True,
                     text=True,
                     timeout=60,
+                    check=False,
                 )
                 (evidence / "cleanup-start.txt").write_text(
                     f"exit {result.returncode}\n{result.stdout}{result.stderr}"
@@ -201,6 +203,7 @@ def test_production_lifecycle() -> None:
                     env=app.env,
                     capture_output=True,
                     timeout=60,
+                    check=False,
                 )
         except (OSError, subprocess.SubprocessError) as error:
             cleanup_errors.append(str(error))

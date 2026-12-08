@@ -14,6 +14,7 @@ default, and a restart.
 
 import json
 from contextlib import ExitStack
+from types import TracebackType
 from typing import Any, Self
 
 from harness import Albedo, Provider, Reply
@@ -69,8 +70,13 @@ class Rename:
             raise
         return self
 
-    def __exit__(self, *failure: Any) -> None:
-        self.stack.__exit__(*failure)
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        self.stack.__exit__(exc_type, exc, tb)
 
     def read(self, path: str) -> tuple[dict[str, Any], str]:
         with self.app.api(path) as response:

@@ -229,7 +229,11 @@ def footprint(pid: int) -> int | None:
     (macOS footprint); resident memory where that tool is missing."""
     try:
         out = subprocess.run(
-            ["footprint", "-p", str(pid)], capture_output=True, text=True, timeout=30
+            ["footprint", "-p", str(pid)],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
         ).stdout
     except FileNotFoundError:
         out = ""
@@ -238,7 +242,10 @@ def footprint(pid: int) -> int | None:
         scale = {"KB": 1 << 10, "MB": 1 << 20, "GB": 1 << 30}[found.group(2)]
         return int(float(found.group(1)) * scale)
     rss = subprocess.run(
-        ["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True
+        ["ps", "-o", "rss=", "-p", str(pid)],
+        capture_output=True,
+        text=True,
+        check=False,
     ).stdout.strip()
     return int(rss) * 1024 if rss else None
 
@@ -324,7 +331,7 @@ _PY_DIR = str(Path(__file__).resolve().parents[3] / "python")
 
 def _open_write(target: Path) -> TextIO:
     target.parent.mkdir(parents=True, exist_ok=True)
-    return target.open("w")
+    return target.open("w", encoding="utf-8")
 
 
 async def snapshot(ui: Any, path: str | Path) -> Path:
@@ -942,7 +949,7 @@ async def check(
 
 def classes(path: Path) -> dict[str, list[int]]:
     """Self size and count per constructor or kind in a heap snapshot."""
-    data = json.loads(path.read_text())
+    data = json.loads(path.read_text(encoding="utf-8"))
     meta = data["snapshot"]["meta"]
     fields = meta["node_fields"]
     types = meta["node_types"][0]

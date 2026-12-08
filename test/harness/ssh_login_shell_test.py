@@ -40,6 +40,7 @@ def run_command(
         capture_output=True,
         env={**os.environ, "SHELL": shell, **env},
         timeout=30,
+        check=False,
     )
 
 

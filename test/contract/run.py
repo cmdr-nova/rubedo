@@ -69,6 +69,7 @@ def main() -> int:
             ],
             cwd=ROOT,
             env=env,
+            check=False,
         ).returncode
     return 1 if gleam.wait() or python else 0
 

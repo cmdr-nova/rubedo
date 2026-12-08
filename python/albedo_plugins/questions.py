@@ -6,11 +6,17 @@ Binds `ask(...)` and `questions.*` to the `questions` extension's host route
 
 import builtins
 from collections.abc import Mapping, Sequence
-from typing import cast
 
 from albedo_api import Host, PythonApi, Record
 
 host: Host
+
+
+async def _host_dict(method: str, args: dict[str, object]) -> dict[str, object]:
+    reply = await host(method, args)
+    if not isinstance(reply, dict):
+        raise TypeError(f"expected dict from {method}, got {type(reply).__name__}")
+    return reply
 
 
 class AnswerRecord(Record):
@@ -57,23 +63,18 @@ def wrap_set(raw: dict[str, object]) -> QuestionSet:
     data = dict(raw)
     raw_qs = data.get("questions")
     if isinstance(raw_qs, list):
-        data["questions"] = [
-            Record(cast("dict[str, object]", q)) if isinstance(q, dict) else q
-            for q in raw_qs
-        ]
+        data["questions"] = [Record(q) if isinstance(q, dict) else q for q in raw_qs]
     raw_answers = data.get("answers")
     if isinstance(raw_answers, dict):
         data["answers"] = Record(
             {
-                k: AnswerRecord(cast("dict[str, object]", v))
-                if isinstance(v, dict)
-                else v
+                k: AnswerRecord(v) if isinstance(v, dict) else v
                 for k, v in raw_answers.items()
             }
         )
     raw_resolved = data.get("resolved")
     if isinstance(raw_resolved, dict):
-        data["resolved"] = Record(cast("dict[str, object]", raw_resolved))
+        data["resolved"] = Record(raw_resolved)
     return QuestionSet(data)
 
 
@@ -119,8 +120,7 @@ async def ask(
     target = _normalize_target(to)
     if target is not None:
         payload["to"] = target
-    raw = cast("dict[str, object]", await host("questions.ask", payload))
-    return wrap_set(raw)
+    return wrap_set(await _host_dict("questions.ask", payload))
 
 
 class Questions:
@@ -147,18 +147,23 @@ class Questions:
         payload: dict[str, object] = {"incoming": bool(incoming)}
         if status is not None:
             payload["status"] = status
-        raw = cast(
-            "builtins.list[dict[str, object]]",
-            await host("questions.list", payload),
-        )
-        return [wrap_set(item) for item in raw]
+        raw = await host("questions.list", payload)
+        if not isinstance(raw, list):
+            raise TypeError(
+                f"expected list from questions.list, got {type(raw).__name__}"
+            )
+        sets: builtins.list[QuestionSet] = []
+        for item in raw:
+            if not isinstance(item, dict):
+                raise TypeError("malformed questions.list entry")
+            sets.append(wrap_set(item))
+        return sets
 
     async def get(self, id: str) -> QuestionSet:
         """Fetch one question set by id with typed `.resolved` and `.answers`."""
         if not isinstance(id, str) or not id.strip():
             raise TypeError("questions.get(id): id must be a non-empty string")
-        raw = cast("dict[str, object]", await host("questions.get", {"id": id.strip()}))
-        return wrap_set(raw)
+        return wrap_set(await _host_dict("questions.get", {"id": id.strip()}))
 
     async def answer(
         self,
@@ -177,45 +182,36 @@ class Questions:
             )
         if not isinstance(answers, Mapping):
             raise TypeError("questions.answer(id, answers): answers must be a mapping")
-        raw = cast(
-            "dict[str, object]",
-            await host(
+        return wrap_set(
+            await _host_dict(
                 "questions.answer",
                 {"id": id.strip(), "answers": dict(answers)},
-            ),
+            )
         )
-        return wrap_set(raw)
 
     async def dismiss(self, id: str, *, reason: str = "") -> QuestionSet:
         """Decline an open question set addressed to this agent."""
         if not isinstance(id, str) or not id.strip():
             raise TypeError("questions.dismiss(id): id must be a non-empty string")
-        raw = cast(
-            "dict[str, object]",
-            await host("questions.dismiss", {"id": id.strip(), "reason": reason}),
+        return wrap_set(
+            await _host_dict("questions.dismiss", {"id": id.strip(), "reason": reason})
         )
-        return wrap_set(raw)
 
     async def withdraw(self, id: str, *, reason: str = "") -> QuestionSet:
         """Withdraw an open question set you asked (e.g. an async question you
         resolved yourself)."""
         if not isinstance(id, str) or not id.strip():
             raise TypeError("questions.withdraw(id): id must be a non-empty string")
-        raw = cast(
-            "dict[str, object]",
-            await host("questions.withdraw", {"id": id.strip(), "reason": reason}),
+        return wrap_set(
+            await _host_dict("questions.withdraw", {"id": id.strip(), "reason": reason})
         )
-        return wrap_set(raw)
 
     async def wait(self, id: str) -> QuestionSet:
         """Promote an open async question set you asked to blocking and end
         this turn until it is answered."""
         if not isinstance(id, str) or not id.strip():
             raise TypeError("questions.wait(id): id must be a non-empty string")
-        raw = cast(
-            "dict[str, object]", await host("questions.wait", {"id": id.strip()})
-        )
-        return wrap_set(raw)
+        return wrap_set(await _host_dict("questions.wait", {"id": id.strip()}))
 
 
 def setup(api: PythonApi) -> dict[str, object]:

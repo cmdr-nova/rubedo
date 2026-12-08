@@ -13,9 +13,9 @@ import os
 import struct
 import subprocess
 import sys
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from pathlib import Path
 
 import albedo_memory
 import albedo_proc
@@ -64,7 +64,7 @@ def sample() -> list[Row]:
         pid = int(fields[0])
         if pid not in commands:
             continue
-        name = os.path.basename(fields[7].strip()) or fields[7].strip()
+        name = Path(fields[7].strip()).name or fields[7].strip()
         rows.append(
             Row(
                 pid,
@@ -109,7 +109,7 @@ def working_directory(pid: int) -> str | None:
         path = struct.unpack_from("1024s", buffer.raw, DARWIN_CWD_OFFSET)[0]
         return path.split(b"\0", 1)[0].decode(errors="replace") or None
     try:
-        return os.readlink(f"/proc/{pid}/cwd")
+        return str(Path(f"/proc/{pid}/cwd").readlink())
     except OSError:
         return None
 
@@ -120,18 +120,41 @@ def locality(cwd: str) -> str:
     return "" if cwd.startswith("/") or ":" not in cwd else cwd.split(":", 1)[0]
 
 
-def _jobs(owner: dict[str, Any], own_jobs: dict[str, int]) -> dict[str, dict[str, Any]]:
+def _str(value: object) -> str:
+    return value if isinstance(value, str) else ""
+
+
+def _int(value: object) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
+def _float(value: object) -> float:
+    return (
+        float(value)
+        if isinstance(value, (int, float)) and not isinstance(value, bool)
+        else 0.0
+    )
+
+
+def _jobs(
+    owner: Mapping[str, object], own_jobs: dict[str, int]
+) -> dict[str, dict[str, object]]:
     """The job groups a session's kernel reported, by job id. The calling
     kernel's own live jobs win: the daemon may not have heard of one yet."""
-    kernel = owner.get("kernel") or {}
+    kernel = owner.get("kernel")
+    raw_groups = kernel.get("groups") if isinstance(kernel, Mapping) else None
     try:
-        groups = json.loads(kernel.get("groups") or "{}")
+        groups = (
+            json.loads(raw_groups) if isinstance(raw_groups, str) and raw_groups else {}
+        )
     except ValueError:
         groups = {}
-    jobs = {
+    jobs: dict[str, dict[str, object]] = {
         job: group
         for job, group in groups.items()
-        if isinstance(group, dict) and isinstance(group.get("pgid"), int)
+        if isinstance(job, str)
+        and isinstance(group, dict)
+        and isinstance(group.get("pgid"), int)
     }
     for job, pgid in own_jobs.items():
         jobs[job] = {**jobs.get(job, {}), "pgid": pgid}
@@ -143,19 +166,52 @@ def _left_group(members: list[Row], groups: dict[int, int], pgid: int) -> bool:
     return any(groups.get(row.ppid, pgid) != pgid for row in members)
 
 
+def _attribute_owner(
+    owner: Mapping[str, object],
+    rows: list[Row],
+    own_jobs: dict[str, int],
+    *,
+    groups: dict[int, int],
+    members_by_group: dict[int, list[Row]],
+    owner_of: dict[int, tuple[str, str | None]],
+) -> set[int]:
+    excluded: set[int] = set()
+    owner_id = _str(owner["id"])
+    raw_kernel = owner.get("kernel")
+    kernel = raw_kernel if isinstance(raw_kernel, Mapping) else {}
+    for job, group in _jobs(owner, own_jobs).items():
+        pgid = group["pgid"]
+        if not isinstance(pgid, int):
+            continue
+        leader = group.get("leader")
+        members = members_by_group.get(pgid, [])
+        if _left_group(members, groups, pgid):
+            excluded |= albedo_proc.adopted(
+                albedo_proc.Group(pgid, leader if isinstance(leader, str) else None)
+            )
+        for row in members:
+            owner_of.setdefault(row.pid, (owner_id, job))
+    for row in rows:
+        if row.pgid == kernel.get("pgid") or row.pid == kernel.get("pid"):
+            owner_of.setdefault(row.pid, (owner_id, None))
+    return excluded
+
+
 def attribute(
-    owners: list[dict[str, Any]],
+    owners: Sequence[Mapping[str, object]],
     rows: list[Row],
     own_id: str,
     own_jobs: dict[str, int],
-) -> dict[str, list[dict[str, Any]]]:
+) -> dict[str, list[dict[str, object]]]:
     """Each session's live processes by session id. A process is a session's
     when it is in the group of one of its jobs or its kernel, or descends from
     one that is. A process that a job's member left the group still parents
     (ssh's ControlPersist proxy) is nobody's."""
-    own_locality = locality(next((o["cwd"] for o in owners if o["id"] == own_id), ""))
+    own_locality = locality(
+        next((_str(o["cwd"]) for o in owners if o["id"] == own_id), "")
+    )
     owner_of: dict[int, tuple[str, str | None]] = {}
-    by_session = {owner["id"]: owner for owner in owners}
+    by_session = {_str(owner["id"]): owner for owner in owners}
     excluded: set[int] = set()
     groups = {row.pid: row.pgid for row in rows}
     members_by_group: dict[int, list[Row]] = {}
@@ -164,23 +220,16 @@ def attribute(
         members_by_group.setdefault(row.pgid, []).append(row)
         children.setdefault(row.ppid, []).append(row)
     for owner in owners:
-        if locality(owner["cwd"]) != own_locality:
+        if locality(_str(owner["cwd"])) != own_locality:
             continue
-        kernel = owner.get("kernel") or {}
-        for job, group in _jobs(
-            owner, own_jobs if owner["id"] == own_id else {}
-        ).items():
-            pgid = group["pgid"]
-            members = members_by_group.get(pgid, [])
-            if _left_group(members, groups, pgid):
-                excluded |= albedo_proc.adopted(
-                    albedo_proc.Group(pgid, group.get("leader"))
-                )
-            for row in members:
-                owner_of.setdefault(row.pid, (owner["id"], job))
-        for row in rows:
-            if row.pgid == kernel.get("pgid") or row.pid == kernel.get("pid"):
-                owner_of.setdefault(row.pid, (owner["id"], None))
+        excluded |= _attribute_owner(
+            owner,
+            rows,
+            own_jobs if _str(owner["id"]) == own_id else {},
+            groups=groups,
+            members_by_group=members_by_group,
+            owner_of=owner_of,
+        )
     for pid in excluded:
         owner_of.pop(pid, None)
     queue = list(owner_of)
@@ -190,19 +239,19 @@ def attribute(
             if child.pid not in owner_of and child.pid not in excluded:
                 owner_of[child.pid] = owner_of[pid]
                 queue.append(child.pid)
-    found: dict[str, list[dict[str, Any]]] = {}
+    found: dict[str, list[dict[str, object]]] = {}
     for row in rows:
         if row.pid in owner_of:
             session, job = owner_of[row.pid]
             found.setdefault(session, []).append(
-                _process(row, session, job, by_session[session]["cwd"])
+                _process(row, session, job, _str(by_session[session]["cwd"]))
             )
     return found
 
 
 def _process(
     row: Row, session: str, job: str | None, fallback_cwd: str
-) -> dict[str, Any]:
+) -> dict[str, object]:
     rss = row.rss_kib * 1024
     memory = (
         albedo_memory.darwin_footprint(row.pid) if sys.platform == "darwin" else None
@@ -224,18 +273,18 @@ def _process(
     }
 
 
-def totals(processes: list[dict[str, Any]]) -> dict[str, float | int]:
+def totals(processes: Sequence[Mapping[str, object]]) -> dict[str, float | int]:
     return {
         "process_count": len(processes),
-        "cpu_percent": round(sum(p["cpu_percent"] for p in processes), 1),
-        "memory_bytes": sum(p["memory_bytes"] for p in processes),
-        "rss_bytes": sum(p["rss_bytes"] for p in processes),
+        "cpu_percent": round(sum(_float(p["cpu_percent"]) for p in processes), 1),
+        "memory_bytes": sum(_int(p["memory_bytes"]) for p in processes),
+        "rss_bytes": sum(_int(p["rss_bytes"]) for p in processes),
     }
 
 
 def session_record(
-    owner: dict[str, Any], processes: list[dict[str, Any]]
-) -> dict[str, Any]:
+    owner: Mapping[str, object], processes: Sequence[Mapping[str, object]]
+) -> dict[str, object]:
     total = totals(processes)
     return {
         "session": owner["id"],
@@ -243,7 +292,9 @@ def session_record(
         "cwd": owner["cwd"],
         **total,
         "total": total,
-        "processes": sorted(processes, key=lambda p: (p["job_id"] or "", p["pid"])),
+        "processes": sorted(
+            processes, key=lambda p: (_str(p["job_id"]), _int(p["pid"]))
+        ),
     }
 
 
@@ -256,7 +307,7 @@ local_job_groups: Callable[[], Awaitable[dict[str, int]] | dict[str, int]] = _no
 
 
 async def collect(
-    owners: list[dict[str, Any]], own_id: str, own_jobs: dict[str, int]
-) -> dict[str, list[dict[str, Any]]]:
+    owners: Sequence[Mapping[str, object]], own_id: str, own_jobs: dict[str, int]
+) -> dict[str, list[dict[str, object]]]:
     rows = await asyncio.to_thread(sample)
     return attribute(owners, rows, own_id, own_jobs)

@@ -42,14 +42,18 @@ async def _kept(fn: Callable[[object], object], events: list[object]) -> list[st
     """The ids of the occurrences `fn` accepts, in the batch's order."""
     keep: list[str] = []
     for ev in events:
-        occurrence = cast("dict[str, object]", ev)
-        result = fn(Record(occurrence))
+        if not isinstance(ev, dict):
+            raise TypeError(f"expected event dict, got {type(ev).__name__}")
+        result = fn(Record(ev))
         if inspect.isawaitable(result):
             result = await result
         if type(result) is not bool:
             raise TypeError(f"filter returned {type(result).__name__}, not bool")
         if result:
-            keep.append(cast("str", occurrence["eventId"]))
+            event_id = ev["eventId"]
+            if not isinstance(event_id, str):
+                raise TypeError("eventId must be str")
+            keep.append(event_id)
     return keep
 
 
@@ -61,8 +65,13 @@ async def _reinstall(host: Host, id: str) -> Callable[[object], object] | None:
     namespace = binding.filter_namespace()
     if namespace is None:
         return None
-    subs = cast("list[dict[str, object]]", await host("mcp_events.subscriptions", {}))
-    saved = next((s.get("filter") for s in subs if s.get("id") == id), None)
+    subs = await host("mcp_events.subscriptions", {})
+    if not isinstance(subs, list):
+        return None
+    saved = next(
+        (s.get("filter") for s in subs if isinstance(s, dict) and s.get("id") == id),
+        None,
+    )
     if not isinstance(saved, str):
         return None
     definition = next(
@@ -81,7 +90,9 @@ async def _reinstall(host: Host, id: str) -> Callable[[object], object] | None:
     if not callable(fn):
         return None
     registry = binding.filter_registry()
-    registry[id] = cast("Callable[[object], object]", fn)
+    registry[id] = cast(  # noqa: AL027  # exec-rebuilt user filter callable
+        "Callable[[object], object]", fn
+    )
     return registry[id]
 
 
@@ -92,7 +103,7 @@ async def _within[K](call: Callable[[], Awaitable[K]]) -> K:
     timeout = binding.FILTER_TIMEOUT_S
     bounded = binding.filter_bounded()
     if bounded is not None:
-        return cast("K", await bounded(call, timeout))
+        return await bounded(call, timeout)
     return await asyncio.wait_for(call(), timeout)
 
 
@@ -106,9 +117,16 @@ async def decide(host: Host, message: dict[str, object]) -> None:
     subscription and notifies the agent. A batch is known by its nonce, so a
     resend of one still being decided is dropped instead of run twice.
     """
-    payload = cast("dict[str, object]", message["payload"])
-    id, nonce = cast("str", payload["id"]), cast("str", payload["nonce"])
-    events = cast("list[object]", payload["events"])
+    payload = message["payload"]
+    if not isinstance(payload, dict):
+        raise TypeError(f"expected payload dict, got {type(payload).__name__}")
+    id, nonce, events = payload["id"], payload["nonce"], payload["events"]
+    if (
+        not isinstance(id, str)
+        or not isinstance(nonce, str)
+        or not isinstance(events, list)
+    ):
+        raise TypeError("malformed mcp_event_batch payload")
     inflight = binding.inflight_nonces()
     if nonce in inflight:
         return

@@ -20,7 +20,7 @@ def write(run_dir: str, groups: dict[str, dict[str, object]] | None = None) -> N
     identity = {
         "home": str(directory.parent.parent),
         "run_dir": str(directory),
-        "cwd": os.getcwd(),
+        "cwd": str(Path.cwd()),
         "pid": pid,
         "pgid": os.getpgrp(),
         "leader": albedo_proc.leader_token(pid),
@@ -33,7 +33,7 @@ def write(run_dir: str, groups: dict[str, dict[str, object]] | None = None) -> N
     try:
         with os.fdopen(fd, "w") as target:
             json.dump(identity, target)
-        os.replace(temporary, directory / NAME)
+        Path(temporary).replace(directory / NAME)
     finally:
         Path(temporary).unlink(missing_ok=True)
 

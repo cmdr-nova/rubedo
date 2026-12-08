@@ -29,6 +29,7 @@ import urllib.request
 from collections.abc import Callable
 from contextlib import ExitStack
 from pathlib import Path
+from types import TracebackType
 from typing import Any, Self
 
 import pytest
@@ -153,8 +154,13 @@ class Versions:
             raise
         return self
 
-    def __exit__(self, *failure: Any) -> None:
-        self.stack.__exit__(*failure)
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        self.stack.__exit__(exc_type, exc, tb)
 
     def daemon(self, name: str, prepare: Callable[[Daemon], Any]) -> Daemon:
         """Boot a daemon this fixture discards when its block ends, failed

@@ -1,7 +1,6 @@
 """Worktree handles shared by the worktrees and agents bindings."""
 
 from dataclasses import dataclass
-from typing import cast
 
 from albedo_api import Host, HostError
 
@@ -35,6 +34,10 @@ class Worktree:
         return bool(await host("worktrees.remove", {"target": self.id, "force": force}))
 
 
+def _opt_str(value: object) -> str | None:
+    return value if isinstance(value, str) else None
+
+
 def decode(raw: dict[str, object]) -> Worktree:
     return Worktree(
         id=str(raw["id"]),
@@ -44,8 +47,8 @@ def decode(raw: dict[str, object]) -> Worktree:
         repo=str(raw["repo"]),
         origin=str(raw.get("origin") or raw["repo"]),
         kind=str(raw["kind"]),
-        revision=cast("str | None", raw.get("revision")),
-        branch=cast("str | None", raw.get("branch")),
-        session=cast("str | None", raw.get("session")),
+        revision=_opt_str(raw.get("revision")),
+        branch=_opt_str(raw.get("branch")),
+        session=_opt_str(raw.get("session")),
         exists=bool(raw.get("exists", True)),
     )

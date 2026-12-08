@@ -18,7 +18,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import Any, TypedDict
 
@@ -77,34 +77,58 @@ INTERACTION_ACK_SECONDS = 2.0
 INTERACTION_FORGET_SECONDS = 900.0
 
 
-def interaction_view(data: dict[str, Any]) -> dict[str, Any] | None:
+def _dict(value: object) -> dict[str, object]:
+    return value if isinstance(value, dict) else {}
+
+
+def _list(value: object) -> list[object]:
+    return value if isinstance(value, list) else []
+
+
+def _str(value: object) -> str:
+    return value if isinstance(value, str) else ""
+
+
+def _opt_str(value: object) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def _str_list(value: object) -> list[str] | None:
+    if not isinstance(value, list):
+        return None
+    return [item for item in value if isinstance(item, str)]
+
+
+def interaction_view(data: dict[str, object]) -> dict[str, object] | None:
     """A component click or modal submit as the daemon reads it; None for the
     other kinds, which this bot registers nothing for."""
     kind = data.get("type")
     if kind not in (3, 5):
         return None
-    payload = data.get("data") or {}
-    user = data.get("user") or (data.get("member") or {}).get("user") or {}
+    payload = _dict(data.get("data"))
+    user = _dict(data.get("user") or _dict(data.get("member")).get("user"))
     text = ""
     if kind == 5:
         # A modal's fields come wrapped: a Label holds one `component`, and
         # the older Action Row a `components` list.
-        stack = list(payload.get("components") or [])
+        stack = list(_list(payload.get("components")))
         while stack:
             item = stack.pop()
             if not isinstance(item, dict):
                 continue
-            if isinstance(item.get("value"), str):
-                text = item["value"]
+            val = item.get("value")
+            if isinstance(val, str):
+                text = val
                 break
-            if isinstance(item.get("component"), dict):
-                stack.append(item["component"])
-            stack.extend(item.get("components") or [])
+            comp = item.get("component")
+            if isinstance(comp, dict):
+                stack.append(comp)
+            stack.extend(_list(item.get("components")))
     return {
         "id": str(data["id"]),
         "token": str(data["token"]),
         "custom_id": str(payload.get("custom_id") or ""),
-        "values": [str(value) for value in payload.get("values") or []],
+        "values": [str(value) for value in _list(payload.get("values"))],
         "text": text,
         "user_id": str(user.get("id") or ""),
     }
@@ -130,7 +154,7 @@ def log(text: str) -> None:
     sys.stderr.flush()
 
 
-def emit(line: dict[str, Any]) -> None:
+def emit(line: dict[str, object]) -> None:
     """Write one JSON line. The event loop is single-threaded, so lines never
     interleave."""
     sys.stdout.write(json.dumps(line, ensure_ascii=False) + "\n")
@@ -171,20 +195,23 @@ def recall_address(content: str) -> str | None:
     return (match.group(1) or "") if match else None
 
 
-def is_conversational(raw: dict[str, Any]) -> bool:
+def is_conversational(raw: dict[str, object]) -> bool:
     if raw.get("type", 0) not in CONVERSATIONAL_MESSAGE_TYPES:
         return False
-    author = raw.get("author") or {}
+    author = _dict(raw.get("author"))
     if not author.get("bot") or not raw.get("message_reference"):
         return True
     # The label survives deletion of the source and works across bot installs.
-    if (raw.get("content") or "").startswith(MEMORY_REPLY):
+    if _str(raw.get("content")).startswith(MEMORY_REPLY):
         return False
-    referenced = raw.get("referenced_message") or {}
-    return recall_address(referenced.get("content") or "") not in ("", author.get("id"))
+    referenced = _dict(raw.get("referenced_message"))
+    return recall_address(_str(referenced.get("content"))) not in (
+        "",
+        author.get("id"),
+    )
 
 
-def user_view(user: dict[str, Any]) -> dict[str, Any]:
+def user_view(user: dict[str, object]) -> dict[str, object]:
     return {
         "id": str(user.get("id")),
         "username": user.get("username"),
@@ -193,11 +220,12 @@ def user_view(user: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def multipart_body(boundary: str, payload: dict[str, Any], files: list[str]) -> bytes:
+def multipart_body(
+    boundary: str, payload: dict[str, object], files: list[str]
+) -> bytes:
     body = dict(payload)
     body["attachments"] = [
-        {"id": index, "filename": os.path.basename(path)}
-        for index, path in enumerate(files)
+        {"id": index, "filename": Path(path).name} for index, path in enumerate(files)
     ]
     sep = f"--{boundary}\r\n".encode()
     chunks = [
@@ -210,7 +238,7 @@ def multipart_body(boundary: str, payload: dict[str, Any], files: list[str]) -> 
         b"\r\n",
     ]
     for index, path in enumerate(files):
-        name = os.path.basename(path).replace('"', "_")
+        name = Path(path).name.replace('"', "_")
         mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
         with Path(path).open("rb") as handle:
             content = handle.read()
@@ -336,9 +364,9 @@ class Rest:
         self,
         method: str,
         path: str,
-        body: dict[str, Any] | None,
+        body: dict[str, object] | None,
         files: list[str] | None = None,
-    ) -> tuple[int, Any, dict[str, str]]:
+    ) -> tuple[int, object, dict[str, str]]:
         if files:
             boundary = f"albedo-{random.getrandbits(96):024x}"
             content_type = f"multipart/form-data; boundary={boundary}"
@@ -371,7 +399,7 @@ class Rest:
         self,
         method: str,
         path: str,
-        body: dict[str, Any] | None = None,
+        body: dict[str, object] | None = None,
         files: list[str] | None = None,
     ) -> Any:  # noqa: ANN401
         for _ in range(6):
@@ -388,7 +416,12 @@ class Rest:
                 continue
             if status >= 400:
                 message = parsed.get("message") if isinstance(parsed, dict) else None
-                raise RestError(status, message or "request failed")
+                raise RestError(
+                    status,
+                    message
+                    if isinstance(message, str) and message
+                    else "request failed",
+                )
             return parsed
         raise RestError(429, "rate limited")
 
@@ -397,55 +430,66 @@ class Cache:
     """Guild names, roles, and channels (threads included) from gateway events."""
 
     def __init__(self) -> None:
-        self.guilds: dict[str, dict[str, Any]] = {}
-        self.channels: dict[str, dict[str, Any]] = {}
+        self.guilds: dict[str, dict[str, object]] = {}
+        self.channels: dict[str, dict[str, object]] = {}
 
-    def put_channel(self, guild_id: str | None, channel: dict[str, Any]) -> None:
-        guild_id = guild_id or channel.get("guild_id")
-        entry = {
-            "id": str(channel["id"]),
+    def put_channel(self, guild_id: str | None, channel: dict[str, object]) -> None:
+        resolved_guild = guild_id or _opt_str(channel.get("guild_id"))
+        channel_id = str(channel["id"])
+        entry: dict[str, object] = {
+            "id": channel_id,
             "name": channel.get("name"),
             "type": channel.get("type"),
             "parent_id": channel.get("parent_id"),
             "position": channel.get("position", 0),
-            "guild_id": guild_id,
+            "guild_id": resolved_guild,
         }
-        self.channels[entry["id"]] = entry
+        self.channels[channel_id] = entry
 
     def drop_channel(self, channel_id: str) -> None:
         self.channels.pop(channel_id, None)
 
-    def guild_create(self, guild: dict[str, Any]) -> None:
+    def guild_create(self, guild: dict[str, object]) -> None:
         gid = str(guild["id"])
         self.guilds[gid] = {
             "id": gid,
             "name": guild.get("name"),
-            "roles": {str(r["id"]): r.get("name") for r in guild.get("roles") or []},
+            "roles": {
+                str(r["id"]): r.get("name")
+                for r in _list(guild.get("roles"))
+                if isinstance(r, dict)
+            },
         }
-        for channel in guild.get("channels") or []:
-            self.put_channel(gid, channel)
-        for thread in guild.get("threads") or []:
-            self.put_channel(gid, thread)
+        for channel in _list(guild.get("channels")):
+            if isinstance(channel, dict):
+                self.put_channel(gid, channel)
+        for thread in _list(guild.get("threads")):
+            if isinstance(thread, dict):
+                self.put_channel(gid, thread)
 
-    def put_role(self, guild_id: str, role: dict[str, Any]) -> None:
+    def put_role(self, guild_id: str, role: dict[str, object]) -> None:
         guild = self.guilds.get(guild_id)
         if guild is not None:
-            guild.setdefault("roles", {})[str(role["id"])] = role.get("name")
+            roles = guild.setdefault("roles", {})
+            if isinstance(roles, dict):
+                roles[str(role["id"])] = role.get("name")
 
     def drop_role(self, guild_id: str, role_id: str) -> None:
         guild = self.guilds.get(guild_id)
         if guild is not None:
-            guild.get("roles", {}).pop(role_id, None)
+            roles = guild.get("roles")
+            if isinstance(roles, dict):
+                roles.pop(role_id, None)
 
     def guild_delete(self, guild_id: str) -> None:
         self.guilds.pop(guild_id, None)
         for cid in [c for c, v in self.channels.items() if v["guild_id"] == guild_id]:
             del self.channels[cid]
 
-    def guild_view(self) -> list[dict[str, Any]]:
-        result = []
+    def guild_view(self) -> list[dict[str, object]]:
+        result: list[dict[str, object]] = []
         for gid, guild in self.guilds.items():
-            listed = [
+            listed: list[dict[str, object]] = [
                 {
                     "id": c["id"],
                     "name": c["name"],
@@ -456,7 +500,12 @@ class Cache:
                 for c in self.channels.values()
                 if c["guild_id"] == gid and c["type"] in LISTED_TYPES
             ]
-            listed.sort(key=lambda c: (c["position"] or 0, int(c["id"])))
+            listed.sort(
+                key=lambda c: (
+                    c["position"] if isinstance(c["position"], int) else 0,
+                    int(str(c["id"])),
+                )
+            )
             result.append({"id": gid, "name": guild["name"], "channels": listed})
         return result
 
@@ -503,7 +552,7 @@ class Bot:
         self.token = token
         self.cache = Cache()
         self.media = MediaCache()
-        self.user: dict[str, Any] | None = None
+        self.user: dict[str, object] | None = None
         self.application_id: str | None = None
         self.session_id: str | None = None
         self.resume_url: str | None = None
@@ -511,11 +560,11 @@ class Bot:
         self.state = "connecting"
         self.fatal = False
         self.dm_channels: set[str] = set()
-        self.people: dict[str, dict[str, Any]] = {}
+        self.people: dict[str, dict[str, object]] = {}
         self.typing_candidates: dict[tuple[str, str], None] = {}
         # Clicks the daemon has yet to answer: None while it may still answer
         # in time, then the helper's own acknowledgement.
-        self.interactions: dict[str, asyncio.Task[Any] | None] = {}
+        self.interactions: dict[str, asyncio.Task[object] | None] = {}
 
     # -- status ---------------------------------------------------------
 
@@ -667,7 +716,7 @@ class Bot:
             self.media.prune(time.monotonic())
             await asyncio.sleep(interval)
 
-    def _dispatch_channel_cache(self, name: str, data: dict[str, Any]) -> bool:
+    def _dispatch_channel_cache(self, name: str, data: dict[str, object]) -> bool:
         cache = self.cache
         if name in (
             "CHANNEL_CREATE",
@@ -682,13 +731,14 @@ class Bot:
         elif name in ("CHANNEL_DELETE", "THREAD_DELETE"):
             cache.drop_channel(str(data["id"]))
         elif name == "THREAD_LIST_SYNC":
-            for thread in data.get("threads") or []:
-                cache.put_channel(str(data["guild_id"]), thread)
+            for thread in _list(data.get("threads")):
+                if isinstance(thread, dict):
+                    cache.put_channel(str(data["guild_id"]), thread)
         else:
             return False
         return True
 
-    def _dispatch_cache(self, name: str, data: dict[str, Any]) -> bool:
+    def _dispatch_cache(self, name: str, data: dict[str, object]) -> bool:
         cache = self.cache
         if name == "GUILD_CREATE":
             cache.guild_create(data)
@@ -699,8 +749,9 @@ class Bot:
             if not data.get("unavailable"):
                 cache.guild_delete(str(data["id"]))
         elif name in ("GUILD_ROLE_CREATE", "GUILD_ROLE_UPDATE"):
-            if data.get("guild_id") and data.get("role"):
-                cache.put_role(str(data["guild_id"]), data["role"])
+            role = data.get("role")
+            if data.get("guild_id") and isinstance(role, dict):
+                cache.put_role(str(data["guild_id"]), role)
         elif name == "GUILD_ROLE_DELETE":
             if data.get("guild_id") and data.get("role_id"):
                 cache.drop_role(str(data["guild_id"]), str(data["role_id"]))
@@ -708,20 +759,20 @@ class Bot:
             return self._dispatch_channel_cache(name, data)
         return True
 
-    def _dispatch_message(self, data: dict[str, Any]) -> None:
+    def _dispatch_message(self, data: dict[str, object]) -> None:
         if not self.gateway_message(data):
             return
         message = self.normalize(data)
-        user_id = message["author"]["id"]
+        user_id = str(_dict(message["author"])["id"])
         if not self.user or user_id != str(self.user["id"]):
-            key = (message["channel_id"], user_id)
+            key = (str(message["channel_id"]), user_id)
             self.typing_candidates.pop(key, None)
             self.typing_candidates[key] = None
             if len(self.typing_candidates) > TYPING_CANDIDATES:
                 del self.typing_candidates[next(iter(self.typing_candidates))]
         emit({"type": "message", "backfill": False, "message": message})
 
-    def _dispatch_typing(self, data: dict[str, Any]) -> None:
+    def _dispatch_typing(self, data: dict[str, object]) -> None:
         channel_id, user_id = str(data["channel_id"]), str(data["user_id"])
         key = (channel_id, user_id)
         if key in self.typing_candidates:
@@ -734,13 +785,13 @@ class Bot:
                 }
             )
 
-    async def dispatch(self, name: str, data: dict[str, Any]) -> bool:
+    async def dispatch(self, name: str, data: dict[str, object]) -> bool:
         """Handle one event; True when it marks the session as live."""
         if name == "READY":
-            self.user = data["user"]
-            self.session_id = data["session_id"]
-            self.resume_url = data.get("resume_gateway_url")
-            self.application_id = (data.get("application") or {}).get("id")
+            self.user = _dict(data["user"])
+            self.session_id = _opt_str(data["session_id"])
+            self.resume_url = _opt_str(data.get("resume_gateway_url"))
+            self.application_id = _opt_str(_dict(data.get("application")).get("id"))
             self.status("online", None)
             return True
         if name == "RESUMED":
@@ -760,10 +811,10 @@ class Bot:
                 self.interaction(view)
         return False
 
-    def interaction(self, view: dict[str, Any]) -> None:
+    def interaction(self, view: dict[str, object]) -> None:
         """Hand a click to the daemon, and acknowledge it here if the daemon's
         reply has not come by the time Discord would call it failed."""
-        interaction_id = view["id"]
+        interaction_id = str(view["id"])
         loop = asyncio.get_running_loop()
 
         def late() -> None:
@@ -789,26 +840,31 @@ class Bot:
         )
         emit({"type": "interaction", "interaction": view})
 
-    async def reactor(self, user_id: str, member: dict[str, Any]) -> dict[str, Any]:
+    async def reactor(
+        self, user_id: str, member: dict[str, object]
+    ) -> dict[str, object]:
         """Who reacted: a server event says, a DM event does not, so ask once."""
-        if member.get("user"):
-            return member["user"]
+        user = member.get("user")
+        if isinstance(user, dict) and user:
+            return user
         if user_id not in self.people:
             try:
-                self.people[user_id] = await asyncio.wait_for(
-                    self.rest.call("GET", f"/users/{user_id}"), 5
+                self.people[user_id] = _dict(
+                    await asyncio.wait_for(
+                        self.rest.call("GET", f"/users/{user_id}"), 5
+                    )
                 )
             except (RestError, OSError, TimeoutError) as error:
                 log(f"reactor {user_id}: {error}")
                 return {}
         return self.people[user_id]
 
-    async def reaction(self, data: dict[str, Any]) -> None:
+    async def reaction(self, data: dict[str, object]) -> None:
         user_id = str(data["user_id"])
         if self.user and user_id == str(self.user["id"]):
             return
-        member = data.get("member") or {}
-        author = {
+        member = _dict(data.get("member"))
+        author: dict[str, object] = {
             "username": user_id,
             **await self.reactor(user_id, member),
             "id": user_id,
@@ -817,7 +873,7 @@ class Bot:
         channel = self.cache.channels.get(channel_id) or {}
         guild_id = data.get("guild_id")
         guild = self.cache.guilds.get(str(guild_id)) or {}
-        emoji = data["emoji"]
+        emoji = _dict(data["emoji"])
         symbol = emoji.get("name") or "unknown emoji"
         if emoji.get("id"):
             prefix = "a" if emoji.get("animated") else ""
@@ -845,33 +901,32 @@ class Bot:
 
     # -- messages -------------------------------------------------------
 
-    def normalize(self, raw: dict[str, Any]) -> dict[str, Any]:
+    def normalize(self, raw: dict[str, object]) -> dict[str, object]:
         channel_id = str(raw["channel_id"])
         cached = self.cache.channels.get(channel_id)
-        guild_id = raw.get("guild_id") or (cached["guild_id"] if cached else None)
-        guild_id = str(guild_id) if guild_id else None
+        guild_id_raw = raw.get("guild_id") or (cached["guild_id"] if cached else None)
+        guild_id = str(guild_id_raw) if guild_id_raw else None
         guild = self.cache.guilds.get(guild_id) if guild_id else None
         parent_id = None
         if cached and cached["type"] in THREAD_TYPES and cached["parent_id"]:
             parent_id = str(cached["parent_id"])
-        author = raw.get("author") or {}
+        author = _dict(raw.get("author"))
+        raw_mentions = [m for m in _list(raw.get("mentions")) if isinstance(m, dict)]
         mentions = [
             {
                 "id": str(m["id"]),
                 "username": m.get("username"),
                 "bot": bool(m.get("bot")),
             }
-            for m in raw.get("mentions") or []
+            for m in raw_mentions
         ]
         users = {
-            str(m["id"]): str(m["username"])
-            for m in raw.get("mentions") or []
-            if m.get("username")
+            str(m["id"]): str(m["username"]) for m in raw_mentions if m.get("username")
         }
         if self.user and self.user.get("username"):
             users.setdefault(str(self.user["id"]), str(self.user["username"]))
         me = str(self.user["id"]) if self.user else None
-        reference = raw.get("message_reference") or {}
+        reference = _dict(raw.get("message_reference"))
         reply_to = reference.get("message_id")
         return {
             "id": str(raw["id"]),
@@ -881,10 +936,10 @@ class Bot:
             "channel_name": cached["name"] if cached else None,
             "parent_id": parent_id,
             "is_dm": guild_id is None,
-            "content": self.format_mentions(raw.get("content") or "", users, guild_id),
+            "content": self.format_mentions(_str(raw.get("content")), users, guild_id),
             "timestamp": raw.get("timestamp"),
             "author": user_view(author),
-            "nick": (raw.get("member") or {}).get("nick"),
+            "nick": _dict(raw.get("member")).get("nick"),
             "mentions": mentions,
             "mentions_me": me is not None and any(m["id"] == me for m in mentions),
             "reply_to": str(reply_to) if reply_to else None,
@@ -896,7 +951,8 @@ class Bot:
                     "content_type": a.get("content_type"),
                     "size": a.get("size"),
                 }
-                for a in raw.get("attachments") or []
+                for a in _list(raw.get("attachments"))
+                if isinstance(a, dict)
             ],
             "sticker_items": [
                 {
@@ -904,7 +960,8 @@ class Bot:
                     "name": item.get("name") or "",
                     "format_type": item.get("format_type") or 0,
                 }
-                for item in raw.get("sticker_items") or []
+                for item in _list(raw.get("sticker_items"))
+                if isinstance(item, dict)
             ],
         }
 
@@ -914,12 +971,13 @@ class Bot:
         """Readable names beside mention ids for the model to read back."""
         if "<@" not in content and "<#" not in content:
             return content
-        roles = (self.cache.guilds.get(guild_id) or {}).get("roles") or {}
+        guild = self.cache.guilds.get(guild_id) if guild_id else None
+        roles = _dict(_dict(guild).get("roles"))
 
         def render(match: re.Match[str]) -> str:
             kind, snowflake = match.groups()
             if kind == "#":
-                name = (self.cache.channels.get(snowflake) or {}).get("name")
+                name: object = (self.cache.channels.get(snowflake) or {}).get("name")
             elif kind == "@&":
                 name = roles.get(snowflake)
             else:
@@ -942,8 +1000,8 @@ class Bot:
             self.dm_channels.add(channel_id)
 
     async def fetch_raw(
-        self, channel_id: str, query: dict[str, Any]
-    ) -> list[dict[str, Any]]:
+        self, channel_id: str, query: dict[str, object]
+    ) -> list[dict[str, object]]:
         """One page of messages, oldest first, system messages included."""
         await self.know_channel(channel_id)
         qs = urllib.parse.urlencode({k: v for k, v in query.items() if v is not None})
@@ -952,22 +1010,24 @@ class Bot:
         return raw
 
     async def fetch_messages(
-        self, channel_id: str, query: dict[str, Any]
-    ) -> list[dict[str, Any]]:
+        self, channel_id: str, query: dict[str, object]
+    ) -> list[dict[str, object]]:
         raw = await self.fetch_raw(channel_id, query)
         return [
             self.normalize(m)
             for m in raw
-            if is_conversational(m) and recall_address(m.get("content") or "") is None
+            if is_conversational(m) and recall_address(_str(m.get("content"))) is None
         ]
 
-    def gateway_message(self, message: dict[str, Any]) -> bool:
-        target = recall_address(message.get("content") or "")
+    def gateway_message(self, message: dict[str, object]) -> bool:
+        target = recall_address(_str(message.get("content")))
         return is_conversational(message) and (
             not target or (self.user is not None and target == self.user["id"])
         )
 
-    async def fetch_after(self, channel_id: str, cursor: str) -> list[dict[str, Any]]:
+    async def fetch_after(
+        self, channel_id: str, cursor: str
+    ) -> list[dict[str, object]]:
         """Up to CATCH_UP_LIMIT conversational messages newer than `cursor`.
 
         System messages do not move the daemon's cursor, so a page made only of
@@ -976,7 +1036,7 @@ class Bot:
         later catch_up, which restarts from the same cursor and so only gets
         past the burst once a conversational message has moved it.
         """
-        found: list[dict[str, Any]] = []
+        found: list[dict[str, object]] = []
         for _ in range(CATCH_UP_MAX_PAGES):
             raw = await self.fetch_raw(
                 channel_id, {"after": cursor, "limit": CATCH_UP_LIMIT}
@@ -1020,7 +1080,7 @@ class Bot:
         parts = split_content(content, MAX_CONTENT - len(prefix))
         for index, part in enumerate(parts):
             attached = files if files and index == len(parts) - 1 else None
-            body: dict[str, Any] = {
+            body: dict[str, object] = {
                 "content": prefix + part,
                 "allowed_mentions": ALLOWED_MENTIONS,
             }
@@ -1035,24 +1095,26 @@ class Bot:
             ids.append(str(sent["id"]))
         return {"ids": ids, "channel_id": channel_id}
 
-    async def op_send(self, req: dict[str, Any]) -> SentMessages:
+    async def op_send(self, req: dict[str, object]) -> SentMessages:
         return await self.post_parts(
             str(req["channel_id"]),
-            req["content"],
-            req.get("reply_to"),
-            req.get("files"),
+            str(req["content"]),
+            _opt_str(req.get("reply_to")),
+            _str_list(req.get("files")),
             require_reply=req.get("require_reply") is True,
         )
 
-    async def op_dm(self, req: dict[str, Any]) -> SentMessages:
+    async def op_dm(self, req: dict[str, object]) -> SentMessages:
         channel = await self.rest.call(
             "POST", "/users/@me/channels", {"recipient_id": str(req["user_id"])}
         )
         channel_id = str(channel["id"])
         self.dm_channels.add(channel_id)
-        return await self.post_parts(channel_id, req["content"], None, req.get("files"))
+        return await self.post_parts(
+            channel_id, str(req["content"]), None, _str_list(req.get("files"))
+        )
 
-    async def op_card(self, req: dict[str, Any]) -> dict[str, str]:
+    async def op_card(self, req: dict[str, object]) -> dict[str, str]:
         """Post a question card to a person's DM."""
         channel = await self.rest.call(
             "POST", "/users/@me/channels", {"recipient_id": str(req["user_id"])}
@@ -1070,7 +1132,7 @@ class Bot:
         )
         return {"id": str(sent["id"]), "channel_id": channel_id}
 
-    async def op_edit_card(self, req: dict[str, Any]) -> dict[str, bool]:
+    async def op_edit_card(self, req: dict[str, object]) -> dict[str, bool]:
         """Redraw a card. A message that is gone, or a DM the bot can no longer
         reach, answers `gone` so the daemon stops trying."""
         try:
@@ -1089,11 +1151,11 @@ class Bot:
             raise
         return {"gone": False}
 
-    async def op_interaction_reply(self, req: dict[str, Any]) -> dict[str, bool]:
+    async def op_interaction_reply(self, req: dict[str, object]) -> dict[str, bool]:
         """Answer a click. One the helper already acknowledged gets its card
         edited instead, and a modal that came too late is dropped."""
         interaction_id, token = str(req["interaction_id"]), str(req["token"])
-        response = req["response"]
+        response = _dict(req["response"])
         acknowledged = self.interactions.pop(interaction_id, None)
         if acknowledged is None:
             await self.rest.call(
@@ -1105,17 +1167,24 @@ class Bot:
             await self.rest.call(
                 "PATCH",
                 f"/webhooks/{self.application_id}/{token}/messages/@original",
-                response.get("data") or {},
+                _dict(response.get("data")),
             )
         return {"late": True}
 
-    async def op_history(self, req: dict[str, Any]) -> list[dict[str, Any]]:
-        limit = max(1, min(int(req.get("limit") or 20), 100))
+    async def op_history(self, req: dict[str, object]) -> list[dict[str, object]]:
+        raw_limit = req.get("limit")
+        limit = max(
+            1,
+            min(
+                int(raw_limit) if isinstance(raw_limit, (int, str)) else 20,
+                100,
+            ),
+        )
         return await self.fetch_messages(
             str(req["channel_id"]), {"limit": limit, "before": req.get("before")}
         )
 
-    async def op_media(self, req: dict[str, Any]) -> dict[str, Any]:
+    async def op_media(self, req: Mapping[str, object]) -> dict[str, object]:
         raw_offset = req.get("offset")
         offset = 0 if raw_offset is None else raw_offset
         if type(offset) is not int or offset < 0:
@@ -1179,23 +1248,25 @@ class Bot:
             "next_offset": next_offset,
         }
 
-    async def op_react(self, req: dict[str, Any]) -> None:
-        emoji = urllib.parse.quote(req["emoji"], safe="")
+    async def op_react(self, req: dict[str, object]) -> None:
+        emoji = urllib.parse.quote(str(req["emoji"]), safe="")
         await self.rest.call(
             "PUT",
             f"/channels/{req['channel_id']}/messages/{req['message_id']}/reactions/{emoji}/@me",
         )
-        return None
+        return
 
-    async def op_guilds(self, req: dict[str, Any]) -> list[dict[str, Any]]:
+    async def op_guilds(self, req: dict[str, object]) -> list[dict[str, object]]:
         return self.cache.guild_view()
 
-    async def op_user(self, req: dict[str, Any]) -> dict[str, Any]:
+    async def op_user(self, req: dict[str, object]) -> dict[str, object]:
         return user_view(await self.rest.call("GET", f"/users/{req['user_id']}"))
 
-    async def op_catch_up(self, req: dict[str, Any]) -> CatchUpResult:
+    async def op_catch_up(self, req: dict[str, object]) -> CatchUpResult:
         count = 0
-        for entry in req.get("channels") or []:
+        for entry in _list(req.get("channels")):
+            if not isinstance(entry, dict):
+                continue
             try:
                 messages = await self.fetch_after(
                     str(entry["channel_id"]), str(entry["after"])
@@ -1208,8 +1279,8 @@ class Bot:
                 count += 1
         return {"messages": count}
 
-    async def handle(self, req: dict[str, Any]) -> None:
-        handlers: dict[str, Callable[[dict[str, Any]], Awaitable[object]]] = {
+    async def handle(self, req: dict[str, object]) -> None:
+        handlers: dict[str, Callable[[dict[str, object]], Awaitable[object]]] = {
             "send": self.op_send,
             "dm": self.op_dm,
             "card": self.op_card,

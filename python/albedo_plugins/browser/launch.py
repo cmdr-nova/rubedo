@@ -56,7 +56,8 @@ def _executable(requested: str | os.PathLike[str] | None, *, headless: bool) -> 
         or os.environ.get("CHROME_PATH")
     )
     if explicit:
-        candidate = os.path.expanduser(os.fspath(explicit))
+        raw = os.fspath(explicit)
+        candidate = str(Path(raw).expanduser()) if raw.startswith("~") else raw
         found = shutil.which(candidate)
         if found:
             return found
@@ -118,7 +119,7 @@ def _executable(requested: str | os.PathLike[str] | None, *, headless: bool) -> 
 
 def _extra_args(args: Sequence[str]) -> list[str]:
     if isinstance(args, (str, bytes)):
-        raise ValueError(
+        raise TypeError(
             "args must be a sequence of separate --flag strings, not a shell command"
         )
     reserved = {
@@ -481,7 +482,7 @@ async def spawn(
 
     positive(timeout, "timeout")
     if not isinstance(headless, bool) or not isinstance(sandbox, bool):
-        raise ValueError("headless and sandbox must be booleans")
+        raise TypeError("headless and sandbox must be booleans")
     if (
         isinstance(max_message_bytes, bool)
         or not isinstance(max_message_bytes, int)

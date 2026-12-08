@@ -167,7 +167,7 @@ SCROLLER = (
 # Whenever the chat moves its scroll, consecutive rows must sit one gap apart.
 TORN = (
     f"() => {{ const view = {SCROLLER};"
-    + r"""
+    r"""
   const gap = parseFloat(getComputedStyle(view.querySelector('.rows')).rowGap) || 0;
   window.__torn = [];
   const own = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');

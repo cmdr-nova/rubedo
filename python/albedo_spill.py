@@ -16,7 +16,7 @@ import tempfile
 import types
 from collections.abc import Iterator, Sized
 from pathlib import Path
-from typing import BinaryIO, Protocol, TypeGuard, cast, override
+from typing import BinaryIO, Protocol, TypeGuard, override
 
 import albedo_api
 import albedo_capture
@@ -179,7 +179,7 @@ class Paged:
             )
         if self.kind == "pickle":
             with Path(self.path).open("rb") as file:
-                return cast("_SpillCodec", albedo_state.engine()[0]).load(file)
+                return albedo_state.engine()[0].load(file)
         with Path(self.path).open("rb") as file:
             data = file.read()
         if self.kind == "bytes":
@@ -243,11 +243,11 @@ def move(name: str, value: object) -> Paged | None:
                 for start in range(0, len(lines), 100_000):
                     _write_text(file, "\n".join(lines[start : start + 100_000]) + "\n")
             else:
-                cast("_SpillCodec", albedo_state.engine()[0]).dump(value, file)
-        return Paged(path, kind, os.path.getsize(path), length, container)
+                albedo_state.engine()[0].dump(value, file)
+        return Paged(path, kind, Path(path).stat().st_size, length, container)
     except BaseException:  # noqa: BLE001
         with contextlib.suppress(OSError):
-            os.unlink(path)
+            Path(path).unlink()
         return None
 
 

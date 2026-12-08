@@ -103,7 +103,7 @@ class Daemon:
 
 def main() -> int:
     source, sink = sys.stdin.buffer, sys.stdout.buffer
-    home = os.environ.get("ALBEDO_HOME") or os.path.expanduser("~/.albedo")
+    home = os.environ.get("ALBEDO_HOME") or str(Path("~/.albedo").expanduser())
     found = record(home)
     if isinstance(found, str):
         write_json(sink, {"error": found})

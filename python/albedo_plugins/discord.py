@@ -16,6 +16,25 @@ MAX_FILES = 10
 MAX_FILE_BYTES = 10 * 1024 * 1024
 
 
+async def _host_dict(method: str, args: dict[str, object]) -> dict[str, object]:
+    reply = await host(method, args)
+    if not isinstance(reply, dict):
+        raise TypeError(f"expected dict from {method}, got {type(reply).__name__}")
+    return reply
+
+
+async def _host_records(method: str, args: dict[str, object]) -> builtins.list[Record]:
+    raw = await host(method, args)
+    if not isinstance(raw, list):
+        raise TypeError(f"expected list from {method}, got {type(raw).__name__}")
+    records: builtins.list[Record] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            raise TypeError(f"malformed {method} entry")
+        records.append(Record(item))
+    return records
+
+
 def written(value: str | int | None) -> str | None:
     return None if value is None else str(value)
 
@@ -56,17 +75,14 @@ class Discord:
         paths = attachments(files)
         if not text and not paths:
             raise ValueError("send needs text or files")
-        value = cast(
-            "dict[str, object]",
-            await host(
-                "discord.send",
-                {
-                    "channel": channel,
-                    "text": text,
-                    "reply_to": written(reply_to),
-                    "files": paths,
-                },
-            ),
+        value = await _host_dict(
+            "discord.send",
+            {
+                "channel": channel,
+                "text": text,
+                "reply_to": written(reply_to),
+                "files": paths,
+            },
         )
         return Record(value)
 
@@ -82,10 +98,7 @@ class Discord:
         if not text and not paths:
             raise ValueError("dm needs text or files")
         return Record(
-            cast(
-                "dict[str, object]",
-                await host("discord.dm", {"user": user, "text": text, "files": paths}),
-            )
+            await _host_dict("discord.dm", {"user": user, "text": text, "files": paths})
         )
 
     async def ask(
@@ -113,7 +126,7 @@ class Discord:
         }
         if title is not None:
             payload["title"] = title
-        return wrap_set(cast("dict[str, object]", await host("discord.ask", payload)))
+        return wrap_set(await _host_dict("discord.ask", payload))
 
     async def history(
         self, channel: str, limit: int = 20, before: str | int | None = None
@@ -121,13 +134,10 @@ class Discord:
         """Recent messages, oldest first: Record(number, author, username, bot,
         content, timestamp, reply_to, attachments, sticker_items, emotes).
         Use their media refs with `show_media`. `before` is a message number."""
-        items = await host(
+        return await _host_records(
             "discord.history",
             {"channel": channel, "limit": limit, "before": written(before)},
         )
-        return [
-            Record(item) for item in cast("builtins.list[dict[str, object]]", items)
-        ]
 
     async def show_media(self, ref: str, *, fps: float | None = None) -> Text:
         """Attach one Discord media ref to the running cell's result, without
@@ -140,7 +150,7 @@ class Discord:
         if active_media_cell is None or attach_host_media is None:
             raise RuntimeError("this kernel does not support discord media previews")
         cell_id = active_media_cell()
-        media = cast(
+        media = cast(  # noqa: AL027  # host RPC returns HostMedia
             "HostMedia",
             await host("discord.show_media", {"cell_id": cell_id, "ref": ref}),
         )
@@ -157,9 +167,8 @@ class Discord:
         pages: builtins.list[bytes] = []
         offset = 0
         while True:
-            page = cast(
-                "dict[str, object]",
-                await host("discord.fetch_media", {"ref": ref, "offset": offset}),
+            page = await _host_dict(
+                "discord.fetch_media", {"ref": ref, "offset": offset}
             )
             data = page.get("data")
             if not isinstance(data, str):
@@ -168,7 +177,9 @@ class Discord:
             next_offset = page.get("next_offset")
             if next_offset is None:
                 return b"".join(pages)
-            offset = cast("int", next_offset)
+            if not isinstance(next_offset, int):
+                raise DiscordError("discord", "the host sent an invalid media offset")
+            offset = next_offset
 
     async def react(self, channel: str, message: str | int, emoji: str) -> None:
         """React to a message number with a unicode emoji, or name:id for a
@@ -180,14 +191,11 @@ class Discord:
 
     async def channels(self) -> builtins.list[Record]:
         """Channels the bot sees: handle, name, guild, delivery, mentions_only."""
-        items = await host("discord.channels", {})
-        return [
-            Record(item) for item in cast("builtins.list[dict[str, object]]", items)
-        ]
+        return await _host_records("discord.channels", {})
 
     async def status(self) -> Record:
         """The bot's name, state, detail, user, owner and invite_url."""
-        return Record(cast("dict[str, object]", await host("discord.status", {})))
+        return Record(await _host_dict("discord.status", {}))
 
 
 class DiscordError(HostError):

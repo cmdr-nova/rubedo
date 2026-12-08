@@ -47,12 +47,12 @@ with tempfile.TemporaryDirectory(prefix="albedo-boot-probe-") as parent:
                     if process.poll() is None:
                         os.killpg(process.pid, signal.SIGTERM)
                     process.wait(timeout=10)
-            record = dict(
-                repetition=repetition,
-                kind=kind,
-                elapsed_ms=elapsed,
-                log=(home / "probe.log").read_text(),
-            )
+            record = {
+                "repetition": repetition,
+                "kind": kind,
+                "elapsed_ms": elapsed,
+                "log": (home / "probe.log").read_text(encoding="utf-8"),
+            }
             records.append(record)
             print(json.dumps(record), flush=True)
-Path(destination).write_text(json.dumps(records, indent=2))
+Path(destination).write_text(json.dumps(records, indent=2), encoding="utf-8")

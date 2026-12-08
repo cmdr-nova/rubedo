@@ -66,6 +66,7 @@ def deploy(directory: str | Path, password: str) -> None:
                 "--quiet",
             ],
             timeout=600,
+            check=False,
         )
     except subprocess.TimeoutExpired:
         raise RuntimeError("wisp deploy timed out") from None

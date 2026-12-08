@@ -1,7 +1,5 @@
 """`lcm`: this session's stored LCM folds and the transcript rows they cover."""
 
-from typing import cast
-
 from albedo_api import Host, PythonApi, Record, nested_record
 
 
@@ -12,7 +10,12 @@ class Lcm:
         self._host = host
 
     async def _call(self, method: str, args: dict[str, object]) -> Record:
-        return cast("Record", nested_record(await self._host("lcm." + method, args)))
+        result = nested_record(await self._host("lcm." + method, args))
+        if not isinstance(result, Record):
+            raise TypeError(
+                f"expected Record from lcm.{method}, got {type(result).__name__}"
+            )
+        return result
 
     async def list(self, limit: int = 20, offset: int = 0) -> Record:
         """A page of every stored fold: id, depth, seq range, cut_off, when, preview."""

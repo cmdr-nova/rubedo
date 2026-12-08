@@ -52,11 +52,20 @@ def tree(out: Path) -> Path:
 def vm(out: Path, expression: str) -> None:
     ebins = sorted(str(path) for path in out.glob("*/ebin"))
     result = subprocess.run(
-        ["erl", "+S", "2:2", "-noshell", "-pa", *ebins]
-        + ["-eval", expression + ' io:put_chars(<<"ok">>), halt().'],
+        [
+            "erl",
+            "+S",
+            "2:2",
+            "-noshell",
+            "-pa",
+            *ebins,
+            "-eval",
+            expression + ' io:put_chars(<<"ok">>), halt().',
+        ],
         capture_output=True,
         text=True,
         timeout=120,
+        check=False,
     )
     assert (result.returncode, result.stdout[-2:]) == (0, "ok"), (
         result.stdout + result.stderr

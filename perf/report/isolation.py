@@ -24,8 +24,10 @@ class IsolationError(RuntimeError):
     pass
 
 
-def sudo(*argv: str, **kwargs: Any) -> subprocess.CompletedProcess[Any]:
-    return subprocess.run(["sudo", "-n", "-u", USER, *argv], **kwargs)
+def sudo(
+    *argv: str, check: bool = False, **kwargs: Any
+) -> subprocess.CompletedProcess[Any]:
+    return subprocess.run(["sudo", "-n", "-u", USER, *argv], check=check, **kwargs)
 
 
 class Sandbox:

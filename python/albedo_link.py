@@ -131,7 +131,7 @@ def read_exact(read: Callable[[int], bytes], size: int) -> bytes:
     while len(data) < size:
         chunk = read(size - len(data))
         if not chunk:
-            raise EOFError()
+            raise EOFError
         data.extend(chunk)
     return bytes(data)
 
@@ -348,13 +348,13 @@ class SocketLink:
         self.listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
             # Bind relative to the run directory because sun_path is short.
-            previous = os.getcwd()
+            previous = Path.cwd()
             os.chdir(run_dir)
             try:
-                if os.path.exists(SOCKET):
-                    os.unlink(SOCKET)
+                if Path(SOCKET).exists():
+                    Path(SOCKET).unlink()
                 self.listener.bind(SOCKET)
-                os.chmod(SOCKET, 0o600)
+                Path(SOCKET).chmod(0o600)
             finally:
                 os.chdir(previous)
             self.listener.listen(4)
@@ -383,7 +383,7 @@ class SocketLink:
         """Send a kept clip's parts again for cell `id`; a clip no longer kept
         reaches the owner as an image error."""
         try:
-            with Path(self._kept_path(digest)).open("rb") as kept:
+            with self._kept_path(digest).open("rb") as kept:
                 data = kept.read()
         except OSError:
             return
@@ -405,8 +405,8 @@ class SocketLink:
                 seq, header = self.outbox.add(frame, payload)
                 self._write(packet(seq, self.inbound.last, header, payload))
 
-    def _kept_path(self, digest: str) -> str:
-        return os.path.join(self.run_dir, "clips", digest)
+    def _kept_path(self, digest: str) -> Path:
+        return Path(self.run_dir) / "clips" / digest
 
     def _keep(self, digest: str, data: bytes) -> None:
         """Keep a clip on disk, dropping the ones sent longest ago past
@@ -417,11 +417,11 @@ class SocketLink:
                 self.kept.move_to_end(digest)
                 return
         try:
-            os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-            part = f"{path}.{threading.get_ident()}"
-            with Path(part).open("wb") as kept:
+            path.parent.mkdir(mode=0o700, exist_ok=True, parents=True)
+            part = Path(f"{path}.{threading.get_ident()}")
+            with part.open("wb") as kept:
                 kept.write(data)
-            os.replace(part, path)
+            part.replace(path)
         except OSError:
             return
         with self.lock:
@@ -429,7 +429,7 @@ class SocketLink:
             while sum(self.kept.values()) > KEPT_CLIP_BYTES and len(self.kept) > 1:
                 old, _ = self.kept.popitem(last=False)
                 with contextlib.suppress(OSError):
-                    os.unlink(self._kept_path(old))
+                    self._kept_path(old).unlink()
 
     def attached(self) -> bool:
         return self.connection is not None
@@ -538,7 +538,7 @@ class SocketLink:
             while True:
                 message = read_frame(connection.recv)
                 if not isinstance(message, dict):
-                    raise ValueError("expected an envelope")
+                    raise TypeError("expected an envelope")
                 # A liveness probe is answered here, on this thread, so the
                 # owner learns whether the interpreter can run Python at all:
                 # a cell blocking the loop still lets this thread take the GIL;
@@ -561,7 +561,7 @@ class SocketLink:
                     with self.lock:
                         if self.connection is connection:
                             self._write(encode({"ack": self.inbound.last}))
-        except OSError, EOFError, ValueError:
+        except OSError, EOFError, TypeError, ValueError:
             pass
         finally:
             self._detach(connection)

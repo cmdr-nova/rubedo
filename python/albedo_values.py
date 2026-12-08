@@ -5,7 +5,7 @@ import base64
 import dataclasses
 import importlib
 import math
-from typing import Any, cast
+from typing import cast
 
 import albedo_api
 
@@ -136,7 +136,7 @@ def _load_class(marker: str) -> type[object]:
         raise ModuleNotFoundError(marker)
     # Markers are expected to name classes. Preserve the constructor lookup
     # for existing peers, with the branch-specific fallback on call failure.
-    return cast("type[object]", obj)
+    return cast("type[object]", obj)  # noqa: AL027 -- dynamic class lookup from remote marker.
 
 
 def _decode_dict_pairs(raw: list[object], depth: int) -> dict[object, object]:
@@ -153,47 +153,77 @@ def _decode_dict_pairs(raw: list[object], depth: int) -> dict[object, object]:
         raise InvalidValue("unhashable remote dict key") from error
 
 
-def _decode_tagged_object(value: dict[str, Any], depth: int) -> tuple[bool, object]:
+def _decode_tagged_object(value: dict[str, object], depth: int) -> tuple[bool, object]:
     keys = set(value)
-    if keys == {"__class__", "fields"} and isinstance(value.get("__class__"), str):
-        fields = {key: decode(item, depth + 1) for key, item in value["fields"].items()}
+    cls_name = value.get("__class__")
+    raw_fields = value.get("fields")
+    if (
+        keys == {"__class__", "fields"}
+        and isinstance(cls_name, str)
+        and isinstance(raw_fields, dict)
+    ):
+        fields = {str(key): decode(item, depth + 1) for key, item in raw_fields.items()}
         try:
-            return True, _load_class(value["__class__"])(**fields)
+            return True, _load_class(cls_name)(**fields)
         except Exception:  # noqa: BLE001
             return True, fields
-    if keys == {"__record__", "fields"} and isinstance(value.get("__record__"), str):
-        fields = {key: decode(item, depth + 1) for key, item in value["fields"].items()}
+    rec_name = value.get("__record__")
+    if (
+        keys == {"__record__", "fields"}
+        and isinstance(rec_name, str)
+        and isinstance(raw_fields, dict)
+    ):
+        fields = {str(key): decode(item, depth + 1) for key, item in raw_fields.items()}
         try:
-            return True, _load_class(value["__record__"])(fields)
+            return True, _load_class(rec_name)(fields)
         except Exception:  # noqa: BLE001
             return True, fields
-    if keys == {"__list__", "items"} and isinstance(value.get("__list__"), str):
-        items = [decode(item, depth + 1) for item in value["items"]]
+    list_name = value.get("__list__")
+    raw_items = value.get("items")
+    if (
+        keys == {"__list__", "items"}
+        and isinstance(list_name, str)
+        and isinstance(raw_items, list)
+    ):
+        items = [decode(item, depth + 1) for item in raw_items]
         try:
-            return True, _load_class(value["__list__"])(items)
+            return True, _load_class(list_name)(items)
         except Exception:  # noqa: BLE001
             return True, items
     return False, None
 
 
-def _decode_dict(value: dict[str, Any], depth: int) -> object:
+def _decode_dict(value: dict[str, object], depth: int) -> object:
     keys = set(value)
-    if keys == {"__bytes__"} and isinstance(value.get("__bytes__"), str):
+    raw_bytes = value.get("__bytes__")
+    if keys == {"__bytes__"} and isinstance(raw_bytes, str):
         try:
-            return base64.b64decode(value["__bytes__"], validate=True)
+            return base64.b64decode(raw_bytes, validate=True)
         except ValueError as error:
             raise InvalidValue("invalid remote byte encoding") from error
-    if keys == {"__float__"} and value.get("__float__") in ("nan", "inf", "-inf"):
-        return float(value["__float__"])
-    if keys == {"__str__"} and isinstance(value.get("__str__"), str):
+    raw_float = value.get("__float__")
+    if (
+        keys == {"__float__"}
+        and isinstance(raw_float, str)
+        and raw_float
+        in (
+            "nan",
+            "inf",
+            "-inf",
+        )
+    ):
+        return float(raw_float)
+    raw_str = value.get("__str__")
+    if keys == {"__str__"} and isinstance(raw_str, str):
         try:
-            return base64.b64decode(value["__str__"], validate=True).decode(
+            return base64.b64decode(raw_str, validate=True).decode(
                 "utf-8", "surrogatepass"
             )
         except ValueError as error:
             raise InvalidValue("invalid remote text encoding") from error
-    if keys == {"__dict__"} and isinstance(value.get("__dict__"), list):
-        return _decode_dict_pairs(value["__dict__"], depth)
+    raw_dict = value.get("__dict__")
+    if keys == {"__dict__"} and isinstance(raw_dict, list):
+        return _decode_dict_pairs(raw_dict, depth)
     matched, decoded = _decode_tagged_object(value, depth)
     if matched:
         return decoded

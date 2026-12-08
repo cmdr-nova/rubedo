@@ -304,7 +304,7 @@ def test_jj_root_matches_vcs_precedence_for_abs_and_relative_cwd(
             prev = Path.cwd()
             try:
                 os.chdir(cur)
-                assert view._jj_root(Path(".")) == expected
+                assert view._jj_root(Path()) == expected
             finally:
                 os.chdir(prev)
         else:
@@ -464,7 +464,7 @@ def test_restored_job_preserves_cell_and_resaves_without_attribute_error(
         assert run_plugin.job_record(j2)["parent_id"] is None
 
         # Re-saving restored jobs must not raise AttributeError for missing cell.
-        state_path = os.path.join(tmp_path, "session.state")
+        state_path = str(tmp_path / "session.state")
         resaved = run_plugin.save_jobs(state_path)
         assert [item["cell"] for item in resaved] == ["cell-abc", None]
 

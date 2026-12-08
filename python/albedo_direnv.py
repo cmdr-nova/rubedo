@@ -48,9 +48,9 @@ def refresh() -> None:
     global _direnv, _loaded
     if _direnv is None:
         _direnv = shutil.which("direnv") or ""
-    here = os.getcwd()
+    here = Path.cwd()
     # nothing to load here, and nothing loaded to take back
-    if not _direnv or not (_loaded or _has_envrc(Path(here))):
+    if not _direnv or not (_loaded or _has_envrc(here)):
         return
     try:
         with albedo_trace.unobserved():
@@ -61,6 +61,7 @@ def refresh() -> None:
                 capture_output=True,
                 text=True,
                 timeout=TIMEOUT,
+                check=False,
             )
     except subprocess.TimeoutExpired:
         print(
@@ -87,6 +88,7 @@ def refresh() -> None:
                     capture_output=True,
                     text=True,
                     timeout=TIMEOUT,
+                    check=False,
                 )
             change = _decode_export(unload.stdout)
         except OSError, subprocess.TimeoutExpired:

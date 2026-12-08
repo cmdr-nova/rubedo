@@ -518,7 +518,7 @@ def test_spawn_launches_the_documented_executable(
             folder.mkdir(parents=True)
 
         def executable(path: Path) -> Path:
-            path.write_text("#!/bin/sh\nexit 23\n")
+            path.write_text("#!/bin/sh\nexit 23\n", encoding="utf-8")
             path.chmod(0o755)
             return path
 

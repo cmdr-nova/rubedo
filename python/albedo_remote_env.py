@@ -34,6 +34,7 @@ def _check(env: Path) -> str | None:
             stderr=subprocess.PIPE,
             text=True,
             errors="replace",
+            check=False,
         )
     except OSError as error:
         return str(error)
@@ -70,6 +71,7 @@ def _run_uv(uv: str, args: list[str], project: Path, env: Path) -> None:
         stderr=subprocess.STDOUT,
         text=True,
         errors="replace",
+        check=False,
     )
     if result.returncode:
         detail = result.stdout.strip()[-1200:]
@@ -134,7 +136,9 @@ def _build(uv: str, env: Path, visible_sites: list[str]) -> None:
         f"site.addsitedir({path!r}) if {path!r} not in sys.path else None"
         for path in visible_sites
     )
-    Path(purelib, "albedo_host.pth").write_text("; ".join(load_host_paths) + "\n")
+    Path(purelib, "albedo_host.pth").write_text(
+        "; ".join(load_host_paths) + "\n", encoding="utf-8"
+    )
     failure = _check(env)
     if failure is not None:
         raise RuntimeError(f"prepared Python failed its startup check\n{failure}")
@@ -191,7 +195,7 @@ def prepare(selector: Path, source: Source, uv: str | None) -> Path | None:
             ) as directory:
                 link = Path(directory) / "current"
                 link.symlink_to(env)
-                os.replace(link, selector)
+                Path(link).replace(selector)
         except OSError, RuntimeError, subprocess.SubprocessError:
             shutil.rmtree(env, ignore_errors=True)
             raise

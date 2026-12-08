@@ -198,17 +198,25 @@ def run() -> None:
                 )
             if unit is not None:
                 subprocess.run(
-                    ["systemctl", "--user", "stop", unit], capture_output=True
+                    ["systemctl", "--user", "stop", unit],
+                    capture_output=True,
+                    check=False,
                 )
                 subprocess.run(
-                    ["systemctl", "--user", "disable", unit], capture_output=True
+                    ["systemctl", "--user", "disable", unit],
+                    capture_output=True,
+                    check=False,
                 )
                 (actual_config / "systemd/user" / unit).unlink(missing_ok=True)
                 subprocess.run(
-                    ["systemctl", "--user", "daemon-reload"], capture_output=True
+                    ["systemctl", "--user", "daemon-reload"],
+                    capture_output=True,
+                    check=False,
                 )
                 subprocess.run(
-                    ["systemctl", "--user", "reset-failed", unit], capture_output=True
+                    ["systemctl", "--user", "reset-failed", unit],
+                    capture_output=True,
+                    check=False,
                 )
             app.__exit__(None, None, None)
             provider.release()

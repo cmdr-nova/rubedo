@@ -9,12 +9,15 @@ import json
 import secrets
 import time
 from collections.abc import Awaitable, Callable
-from typing import Any, TypeVar, cast
+from typing import Protocol, cast
 
 import albedo_trace
 from albedo_api import Host, PythonApi
 
-Method = TypeVar("Method", bound=Callable[..., Any])
+
+class _ReportedWrapper(Protocol):
+    def __call__[**P, R](self, method: Callable[P, R]) -> Callable[P, R]: ...
+
 
 # The most of a call's output hooks are told; a screenshot need not cross.
 OUTPUT_LIMIT = 65_536
@@ -84,11 +87,11 @@ class Call:
 
 
 def said(answer: dict[str, object], *, after: bool = False) -> list[str]:
-    lines = [
-        str(text)
-        for key in ("notes", "context")
-        for text in cast("list[object]", answer.get(key) or [])
-    ]
+    lines: list[str] = []
+    for key in ("notes", "context"):
+        items = answer.get(key)
+        if isinstance(items, list):
+            lines.extend(str(text) for text in items)
     if after and answer.get("block"):
         lines.append(f"a hook objected: {answer['block']}")
     return lines
@@ -155,12 +158,12 @@ async def around[Result](
     return result
 
 
-def reported(name: str, fields: dict[str, str]) -> Callable[[Method], Method]:
+def reported(name: str, fields: dict[str, str]) -> _ReportedWrapper:
     """Reports each call of a method, sync or async, as `name`: its
     parameters renamed by `fields` are the hook arguments, and it runs with
     the values the hooks left."""
 
-    def wrap(method: Method) -> Method:
+    def wrap[**P, R](method: Callable[P, R]) -> Callable[P, R]:
         signature = inspect.signature(method)
 
         def bind(
@@ -187,7 +190,7 @@ def reported(name: str, fields: dict[str, str]) -> Callable[[Method], Method]:
 
                 return await around(name, given, run)
 
-            return cast("Method", call_async)
+            return cast("Callable[P, R]", call_async)  # noqa: AL027 -- decorator wrapper preserves signature.
 
         @functools.wraps(method)
         def call(*args: object, **kwargs: object) -> object:
@@ -203,6 +206,6 @@ def reported(name: str, fields: dict[str, str]) -> Callable[[Method], Method]:
                 print(line)
             return result
 
-        return cast("Method", call)
+        return cast("Callable[P, R]", call)  # noqa: AL027 -- decorator wrapper preserves signature.
 
     return wrap

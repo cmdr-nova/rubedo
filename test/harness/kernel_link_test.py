@@ -194,9 +194,12 @@ class Link:
         )
         threading.Thread(target=self.serve, daemon=True).start()
 
+    def dispatch(self, frame: object) -> None:
+        self.handler(frame)
+
     def serve(self) -> None:
         with contextlib.suppress(OSError):
-            self.link.serve(lambda frame: self.handler(frame))
+            self.link.serve(self.dispatch)
 
     def __enter__(self) -> Self:
         return self
@@ -211,7 +214,7 @@ class Link:
         connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.connections.append(connection)
         connection.settimeout(5)
-        connection.connect(os.path.join(self.run_dir, albedo_link.SOCKET))
+        connection.connect(str(Path(self.run_dir) / albedo_link.SOCKET))
         attach = {"attach": {"token": token, "ack": ack, "grace": 30}}
         albedo_link.write_frame(connection.send, albedo_link.encode(attach))
         return connection, albedo_link.read_frame(connection.recv)
@@ -295,7 +298,9 @@ def test_a_kept_clip_goes_again_until_newer_ones_push_it_out() -> None:
             link.link.resend_blob("c1", old_digest)
         sent = [(seq, payload) for seq, _, payload in link.link.outbox.pending()]
         assert sent == [(2, old), (3, new)]
-        assert os.listdir(os.path.join(link.run_dir, "clips")) == [new_digest]
+        assert [p.name for p in (Path(link.run_dir) / "clips").iterdir()] == [
+            new_digest
+        ]
 
 
 def test_frames_sent_while_detached_wait_for_the_next_attach() -> None:

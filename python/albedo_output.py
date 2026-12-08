@@ -97,7 +97,7 @@ def read_window(
     Without `offset` the page is the end of the output. A `finished` writer
     adds no more, so a half character at the very end is shown, not held back.
     Raises ValueError for a bad window and LookupError for one that is lost."""
-    if offset is not None and offset < 0 or not 4 <= limit <= OUTPUT_PREVIEW:
+    if (offset is not None and offset < 0) or not 4 <= limit <= OUTPUT_PREVIEW:
         # Four bytes hold any character, so a page always makes progress.
         raise ValueError(f"offset >= 0 and 4 <= limit <= {OUTPUT_PREVIEW}")
     seen = capture.seen
@@ -225,7 +225,7 @@ class JobOutput:
             with os.fdopen(fd, "wb") as file:
                 for offset in range(0, self.capture.seen, OUTPUT_PREVIEW):
                     file.write(self.capture.read_bytes(offset, OUTPUT_PREVIEW))
-            os.replace(temporary, target)
+            Path(temporary).replace(target)
         finally:
             temporary.unlink(missing_ok=True)
         self._read = True

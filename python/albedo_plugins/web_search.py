@@ -1,4 +1,4 @@
-from typing import TypedDict, cast, override
+from typing import override
 
 import albedo_hook as hook
 import albedo_trace
@@ -31,11 +31,6 @@ class WebSearch(Record):
         return "\n".join(lines)
 
 
-class _SearchReply(TypedDict):
-    answer: str
-    sources: list[dict[str, object]]
-
-
 host: Host
 
 
@@ -44,13 +39,18 @@ async def web_search(query: str, limit: int = 8) -> WebSearch:
     """Search the web: a written answer and the sources behind it."""
 
     async def search() -> WebSearch:
-        found = cast(
-            "_SearchReply",
-            await host("web_search.search", {"query": query, "limit": limit}),
-        )
+        found = await host("web_search.search", {"query": query, "limit": limit})
+        if not isinstance(found, dict):
+            raise TypeError(
+                f"expected dict from web_search.search, got {type(found).__name__}"
+            )
+        answer = found["answer"]
+        sources = found["sources"]
+        if not isinstance(answer, str) or not isinstance(sources, list):
+            raise TypeError("malformed web_search.search reply")
         return WebSearch(
-            answer=found["answer"],
-            sources=[Record(source) for source in found["sources"]],
+            answer=answer,
+            sources=[Record(source) for source in sources if isinstance(source, dict)],
         )
 
     return await albedo_trace.noted(

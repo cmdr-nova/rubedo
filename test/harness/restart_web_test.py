@@ -223,6 +223,7 @@ def test_only_active_units_of_this_package_restart() -> None:
                 capture_output=True,
                 text=True,
                 timeout=30,
+                check=False,
             )
         finally:
             for listener in sockets:

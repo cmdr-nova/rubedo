@@ -23,6 +23,7 @@ def fresh_vm(expression: str) -> subprocess.CompletedProcess[str]:
         capture_output=True,
         text=True,
         timeout=120,
+        check=False,
     )
 
 

@@ -76,16 +76,16 @@ def _with_fallbacks(entries: list[str]) -> list[str]:
     for program, directories in FALLBACKS.items():
         if shutil.which(program, path=os.pathsep.join(entries)):
             continue
-        for directory in map(os.path.expanduser, directories):
-            if os.access(os.path.join(directory, program), os.X_OK):
-                entries = [*entries, directory]
+        for directory in (Path(d).expanduser() for d in directories):
+            if os.access(directory / program, os.X_OK):
+                entries = [*entries, str(directory)]
                 break
     return entries
 
 
 def _directory(needs: str) -> Path:
     """The directory of the shim that needs `needs`, written once per kernel."""
-    home = os.environ.get("ALBEDO_HOME") or os.path.expanduser("~/.albedo")
+    home = os.environ.get("ALBEDO_HOME") or str(Path("~/.albedo").expanduser())
     directory = Path(home, "shims", needs)
     if directory not in _written:
         name, script = SHIMS[needs]
@@ -95,7 +95,11 @@ def _directory(needs: str) -> Path:
             temporary: Path | None = None
             try:
                 with tempfile.NamedTemporaryFile(
-                    mode="w", prefix=f".{name}.", dir=directory, delete=False
+                    mode="w",
+                    encoding="utf-8",
+                    prefix=f".{name}.",
+                    dir=directory,
+                    delete=False,
                 ) as file:
                     temporary = Path(file.name)
                     file.write(script)

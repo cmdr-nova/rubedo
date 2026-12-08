@@ -83,15 +83,15 @@ def shown(name: str) -> bool:
 
 def entries(directory: str) -> list[list[object]]:
     try:
-        names = os.listdir(directory)
+        names = [entry.name for entry in Path(directory).iterdir()]
     except OSError:
         return []
     listed: list[list[object]] = []
     for name in filter(shown, names):
         path = child(directory, name)
-        symlink = os.path.islink(path)
+        symlink = Path(path).is_symlink()
         try:
-            info = os.stat(path)
+            info = Path(path).stat()
             listed.append(
                 [
                     name,
@@ -111,14 +111,14 @@ def marks(directory: str, exists: list[str]) -> str | None:
     found = None
     for marker in MARKERS:
         path = child(directory, marker)
-        if os.path.lexists(path) and (os.path.isfile(path) or os.path.isdir(path)):
+        if os.path.lexists(path) and (Path(path).is_file() or Path(path).is_dir()):
             exists.append(path)
             found = found or marker
     return found
 
 
 def parent(directory: str) -> str | None:
-    return None if directory == "/" else os.path.dirname(directory) or "/"
+    return None if directory == "/" else str(Path(directory).parent) or "/"
 
 
 def checkout(directory: str, exists: list[str]) -> tuple[str, str] | None:
@@ -137,7 +137,10 @@ def key(program: str, args: list[str]) -> str:
 
 
 def run(
-    command: PlanCommand | list[Any], root: str, directory: str, deadline: float
+    command: PlanCommand | list[Any],  # noqa: AL021 -- decoded JSON command tuple
+    root: str,
+    directory: str,
+    deadline: float,
 ) -> tuple[str, str | None]:
     program, args, at = command
     try:
@@ -147,6 +150,7 @@ def run(
             stdin=subprocess.DEVNULL,
             capture_output=True,
             timeout=deadline,
+            check=False,
         )
     except OSError, subprocess.TimeoutExpired:
         return key(program, args), None
@@ -160,18 +164,20 @@ def project(directory: str) -> dict[str, str]:
     for relative in ("", ".agents", ".albedo"):
         base = child(directory, relative) if relative else directory
         try:
-            names = sorted(filter(shown, os.listdir(base)))
+            names = sorted(
+                filter(shown, (entry.name for entry in Path(base).iterdir()))
+            )
         except OSError:
             continue
         for name in names:
-            if name.lower().endswith(".md") and os.path.isfile(child(base, name)):
+            if name.lower().endswith(".md") and Path(child(base, name)).is_file():
                 picked.append(f"{relative}/{name}" if relative else name)
     for relative in (".agents/skills", ".albedo/skills"):
         for root, directories, names in os.walk(child(directory, relative)):
             directories.sort()
             for name in sorted(filter(shown, names)):
-                path = os.path.join(root, name)
-                if os.path.isfile(path) and len(picked) < PROJECT_FILES:
+                path = Path(root) / name
+                if path.is_file() and len(picked) < PROJECT_FILES:
                     picked.append(os.path.relpath(path, directory))
     files: dict[str, str] = {}
     budget = PROJECT_BYTES
@@ -192,7 +198,7 @@ def read(path: str, limit: int) -> dict[str, object]:
     """A regular file's size, mtime and bytes: at most one byte past `limit`,
     so a file that grew since the stat still reads as too large."""
     try:
-        info = os.stat(path)
+        info = Path(path).stat()
     except FileNotFoundError, NotADirectoryError:
         return {"error": "does not exist"}
     except OSError:
@@ -228,6 +234,7 @@ def ran(
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             timeout=deadline,
+            check=False,
         )
     except subprocess.TimeoutExpired:
         return {"timed_out": True}
@@ -244,7 +251,7 @@ def head(path: str, limit: int, budget: int) -> tuple[FileHead | None, int]:
     """A file's size, line count and first bytes: all of them while it fits
     `limit` and `budget`, else enough to tell binary content."""
     try:
-        info = os.stat(path)
+        info = Path(path).stat()
     except OSError:
         return None, budget
     if not stat.S_ISREG(info.st_mode):
@@ -276,7 +283,7 @@ def head(path: str, limit: int, budget: int) -> tuple[FileHead | None, int]:
     return found, budget - (size if whole else 0)
 
 
-def changes(request: dict[str, Any]) -> dict[str, object]:
+def changes(request: dict[str, Any]) -> dict[str, object]:  # noqa: AL021 -- decoded stdin JSON request
     root, deadline = request["root"], float(request["deadline"])
     commands = request["commands"]
     with ThreadPoolExecutor(max_workers=max(1, len(commands))) as pool:
@@ -304,7 +311,7 @@ def _populate_preview_subdirs(
 
 
 def _collect_preview_sizes(
-    request: dict[str, Any],
+    request: dict[str, Any],  # noqa: AL021 -- decoded stdin JSON request
     kind: str,
     directory: str,
     outputs: dict[str, str],
@@ -321,7 +328,7 @@ def _collect_preview_sizes(
             continue
         path = child(directory, relative)
         try:
-            info = os.stat(path)
+            info = Path(path).stat()
         except OSError:
             continue
         if stat.S_ISREG(info.st_mode):
@@ -329,13 +336,13 @@ def _collect_preview_sizes(
     return sizes
 
 
-def gather(request: dict[str, Any]) -> dict[str, object]:
+def gather(request: dict[str, Any]) -> dict[str, object]:  # noqa: AL021 -- decoded stdin JSON request
     if request["route"] == "file":
         return read(request["path"], int(request["limit"]))
     if request["route"] == "run":
         return changes(request)
     route, directory = request["route"], request["dir"]
-    snapshot: dict[str, object] = {"directory": os.path.isdir(directory)}
+    snapshot: dict[str, object] = {"directory": Path(directory).is_dir()}
     if not snapshot["directory"] or route == "exists":
         return snapshot
     if route == "project":

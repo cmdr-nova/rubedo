@@ -32,6 +32,7 @@ def test_snapshot_path_is_literal() -> None:
                 capture_output=True,
                 text=True,
                 timeout=15,
+                check=False,
             )
             assert result.returncode == 1, result.stderr
             assert processes[0].poll() is not None, result.stderr
@@ -59,6 +60,7 @@ def test_calling_process_may_name_a_path_under_the_snapshot() -> None:
             capture_output=True,
             text=True,
             timeout=15,
+            check=False,
         )
         assert result.returncode == 0, result.stderr
 
@@ -80,6 +82,7 @@ def test_observer_naming_snapshot_script_survives_reaping() -> None:
                 capture_output=True,
                 text=True,
                 timeout=15,
+                check=False,
             )
             assert result.returncode == 1, result.stderr
             assert workload.poll() is not None, result.stderr
@@ -103,4 +106,4 @@ def test_beam_application_arguments_do_not_set_its_code_path() -> None:
     command = [b"/opt/erlang/bin/beam.smp", b"-noshell"]
     code_path = [b"-pa", b"/snapshot/albedo/ebin"]
     assert uses_snapshot(command + code_path, (b"/snapshot/",))
-    assert not uses_snapshot(command + [b"-extra"] + code_path, (b"/snapshot/",))
+    assert not uses_snapshot([*command, b"-extra", *code_path], (b"/snapshot/",))

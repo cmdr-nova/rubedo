@@ -134,7 +134,7 @@ def launch(args: argparse.Namespace) -> None:
     print(f"container runtime: {selected}", flush=True)
     image = checked("docker", "image", "inspect", args.image, "--format", "{{.Id}}")
     with (
-        Path("/tmp/bonsai-gpu.lock").open("a") as lock,
+        Path("/tmp/bonsai-gpu.lock").open("a", encoding="utf-8") as lock,
         tempfile.TemporaryDirectory(prefix="perf-record-") as temporary,
     ):
         # Only this user may reach the world-writable output directory inside.
