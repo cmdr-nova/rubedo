@@ -7,7 +7,8 @@
   import { focusToward, nearest, type Direction } from './lib/tiles/focus';
   import Marks from './lib/tiles/Marks.svelte';
   import { marks, moveToward, sideOf, type Mark } from './lib/tiles/moves';
-  import { frameOf, paneTrail } from './lib/tiles/tree';
+  import { canvasOf, frameOf, paneTrail, type Tile } from './lib/tiles/tree';
+  import { cycleWidth } from './lib/tiles/columns';
   import { ago, place, rank, sessionPlace } from './lib/format';
   import {
     altSwitchesTabs,
@@ -271,6 +272,8 @@
     KeyK: 'up',
     KeyL: 'right',
   };
+  /** The column keys that change the layout, which a held key does not repeat. */
+  const COLUMN_KEYS = new Set(['KeyF', 'KeyR']);
   const towardOf = (event: KeyboardEvent) =>
     TOWARD[event.key] ?? (event.altKey ? VIM[event.code] : undefined);
 
@@ -408,9 +411,29 @@
     {
       category: 'pane',
       label: 'focus',
-      hint: option('F'),
+      hint: option('⇧F'),
       detail: 'it fills the board for now; the rest waits behind it',
       run: () => toggleExpanded(),
+    },
+    {
+      category: 'column',
+      label: 'maximize',
+      hint: option('F'),
+      detail: 'the column fills the view, or goes back to its width',
+      run: () => maximizeColumn(),
+    },
+    {
+      category: 'column',
+      label: 'next width',
+      hint: option('R'),
+      detail: 'a third, half, two thirds of the view',
+      run: () => cycleColumn(1),
+    },
+    {
+      category: 'column',
+      label: 'previous width',
+      hint: option('⇧R'),
+      run: () => cycleColumn(-1),
     },
     {
       category: 'pane',
@@ -844,12 +867,55 @@
     board.toggleExpanded(id);
   }
 
+  /**
+   * A column command (tiles/columns.ts) on the column holding the target
+   * pane, which it selects; `nothing` says why it changed nothing.
+   */
+  function onColumn(
+    change: (root: Tile, id: string, viewport: number) => Tile | null,
+    nothing: string,
+  ) {
+    const board = boards.board;
+    const id = targetPane();
+    if (!board || !id) return say('select a window first');
+    if (paneOnCanvas(board, id)) return;
+    const viewport = board.viewWidth();
+    if (!viewport) return;
+    board.select(id);
+    arrange(
+      (board) => board.arrangeColumns(change(board.root, id, viewport)),
+      nothing,
+    );
+  }
+
+  function cycleColumn(step: 1 | -1) {
+    onColumn(
+      (root, id, viewport) => cycleWidth(root, id, viewport, step),
+      'no other width fits',
+    );
+  }
+
+  /** Whether pane `id` sits on a canvas, where the column keys do nothing: the board's own, or one in the tiles. */
+  function paneOnCanvas(board: Board, id: string): boolean {
+    return board.root.kind === 'canvas' || !!canvasOf(board.root, id);
+  }
+
+  /** niri's ⌥F on the tiles; on a canvas, which has no columns, it fills the board as ⌥⇧F does. */
+  function maximizeColumn() {
+    const board = boards.board;
+    const id = targetPane();
+    if (!board || !id) return say('select a window first');
+    if (paneOnCanvas(board, id)) return toggleExpanded();
+    board.select(id);
+    arrange((board) => board.toggleMaximized(id), 'it fills the view already');
+  }
+
   function makeSection() {
     const problem = boards.board?.makeSection();
     if (problem) say(problem);
   }
 
-  /** The layout keys: ⌥⇧ and ⌥⌃ with an arrow or H J K L, ⌥/ and its letters, ⌥P and its arrow, ⌥G, ⌥F, Esc. True when the key was theirs. */
+  /** The layout keys: ⌥⇧ and ⌥⌃ with an arrow or H J K L, ⌥/ and its letters, ⌥P and its arrow, ⌥G, niri's column keys (⌥F, ⌥R), ⌥⇧F, Esc. True when the key was theirs. */
   function layoutKey(event: KeyboardEvent): boolean {
     const toward = towardOf(event);
     if (event.key === 'Escape') {
@@ -880,12 +946,16 @@
       return true;
     }
     if (!event.altKey || event.metaKey) return false;
+    // Held down, a column key would cycle or restack on every repeat.
+    if (event.repeat && COLUMN_KEYS.has(event.code)) return true;
     if (event.code === 'Slash') startPick();
     else if (event.code === 'KeyP') arm();
     else if (event.code === 'KeyG' && !event.shiftKey && !event.ctrlKey)
       makeSection();
-    else if (event.code === 'KeyF' && !event.shiftKey && !event.ctrlKey)
-      toggleExpanded();
+    else if (event.code === 'KeyF' && !event.ctrlKey)
+      event.shiftKey ? toggleExpanded() : maximizeColumn();
+    else if (event.code === 'KeyR' && !event.ctrlKey)
+      cycleColumn(event.shiftKey ? -1 : 1);
     else if (toward && event.shiftKey && !event.ctrlKey) moveSelected(toward);
     else if (toward && event.ctrlKey && !event.shiftKey) swapWindow(toward);
     else return false;

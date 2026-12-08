@@ -27,9 +27,16 @@
         [[option('P'), '←→↑↓'], 'preselect where the next one goes'],
         [['W'], 'close it, with everything in it'],
         [[option('+'), '−', '0'], 'a window’s text zoom'],
-        [[option('F')], 'focus it: it fills the board, or goes back'],
+        [[option('⇧F')], 'focus it: it fills the board, or goes back'],
         [[option('esc')], 'leave a terminal'],
         [['esc'], 'let go of picks, preselection, focus'],
+      ],
+    },
+    {
+      name: 'columns',
+      keys: [
+        [[option('R'), '⇧R'], 'next, previous width: ⅓, ½, ⅔ of the view'],
+        [[option('F')], 'maximize the column, or put its width back'],
       ],
     },
     {

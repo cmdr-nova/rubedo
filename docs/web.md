@@ -520,10 +520,28 @@ Use these features and shortcuts across the web client:
   or up for the previous one. Alt with an arrow, or with H, J, K, or L, focuses
   the neighbouring window that way. Add Shift to move the window, or Ctrl to
   swap it. The view moves only far enough to show the selection.
+- **Fill the board.** Alt+Shift+F lets the selected pane fill the board, and
+  Alt+Shift+F or Escape puts it back.
 - **Switch boards.** Hold Ctrl+Shift and roll the wheel down or up to switch
   boards.
 - **Hover focus.** Turn on **Focus on hover** in browser settings to select a
   tile under the pointer without moving the view.
+
+### Work with columns
+
+The tiled board is a strip of columns that scrolls sideways. These keys follow
+[niri](https://github.com/YaLTeR/niri)'s defaults and act on the column that
+holds the selected window. On a canvas, which has no columns, Alt+F fills the
+board as Alt+Shift+F does, and the other column keys do nothing.
+
+- **Alt+R** cycles the column through a third, half, and two thirds of the view,
+  and **Alt+Shift+R** cycles back. Three columns at a third fill the view
+  exactly.
+- **Alt+F** widens the column to fill the view, and pressing it again puts the
+  column back to its earlier width.
+
+Other columns keep their widths, so the strip grows or shrinks instead. Each
+change is one step that Ctrl+Z undoes.
 
 ### Resize a tile
 

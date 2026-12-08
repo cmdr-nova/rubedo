@@ -242,7 +242,7 @@
         aria-pressed={expanded}
         title={expanded
           ? 'Back to the board (esc)'
-          : `Focus: fill the board with it (${option('F')})`}
+          : `Focus: fill the board with it (${option('⇧F')})`}
         onclick={() => board?.toggleExpanded(id)}
       >
         <ExpandIcon {expanded} />

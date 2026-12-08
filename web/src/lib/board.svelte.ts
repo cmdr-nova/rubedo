@@ -55,6 +55,12 @@ import {
 import { command } from './keys';
 import { loaders } from './nodes/loaders';
 import { hosts } from './tiles/hosts';
+import {
+  columnTile,
+  columnWidth,
+  setColumnWidth,
+  shareWidth,
+} from './tiles/columns';
 import { windowTitle } from './tiles/title';
 
 // A board is a set of windows and a layout that arranges them: tiles side by
@@ -3101,6 +3107,55 @@ export class Board {
     this.root = this.#settle(next);
     this.floats = this.floats.filter((float) => float.tile.window !== window);
     this.select(window);
+  }
+
+  /** The width of the view the tiles are laid out in, or null when they are not drawn. */
+  viewWidth(): number | null {
+    const inside =
+      tileElement(this.root.id) ??
+      windowsIn(this.root)
+        .map((window) => slotOf(window))
+        .find((slot) => slot !== null);
+    return inside?.closest('.layout')?.getBoundingClientRect().width || null;
+  }
+
+  /** Makes a column command's layout (tiles/columns.ts) the board's; returns what it would have squeezed, when it did not for that. */
+  arrangeColumns(next: Tile | null): Squeezed | undefined {
+    if (!next || next === this.root || !valid(next)) return;
+    const refused = this.squeeze(next);
+    if (refused) return refused;
+    this.#remember();
+    this.root = this.#settle(next);
+  }
+
+  /** Widths columns had before `toggleMaximized` filled the view with them, by the column's tile id; not saved. */
+  #unmaximized = new Map<string, number>();
+
+  /**
+   * niri's `maximize-column`: the column holding `id` fills the view, or,
+   * filling it already, goes back to the width it had (half the view when
+   * the board does not know one). Returns what it would have squeezed.
+   */
+  toggleMaximized(id: string): Squeezed | undefined {
+    const viewport = this.viewWidth();
+    const column = columnTile(this.root, id);
+    const now = viewport && columnWidth(this.root, id, viewport);
+    if (!viewport || !column || !now) return;
+    const full = shareWidth(1, viewport);
+    const filling = Math.abs(now - full) < 1;
+    const width = filling
+      ? (this.#unmaximized.get(column.id) ?? shareWidth(1 / 2, viewport))
+      : full;
+    const before = this.root;
+    const refused = this.arrangeColumns(
+      setColumnWidth(this.root, id, width, viewport),
+    );
+    // Remembered only once the change is made, so a refused one keeps it.
+    if (this.root !== before) {
+      if (filling) this.#unmaximized.delete(column.id);
+      else this.#unmaximized.set(column.id, now);
+    }
+    return refused;
   }
 
   /** Trades the places of two windows; returns what it would have squeezed, when it did not for that. */

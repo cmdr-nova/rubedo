@@ -1473,8 +1473,19 @@ window rather than the board. Ctrl+Shift with wheel down or up
 [steps through open boards](../web/src/lib/boards.svelte.ts), wrapping at both
 ends.
 
-Alt with H, J, K, or L matches the physical key, as the arrows do, for focus,
-move, and swap.
+[Column commands](../web/src/lib/tiles/columns.ts) follow niri's default
+bindings: Alt+R and Alt+Shift+R cycle the selected column through the `PRESETS`
+shares of the viewport, and Alt+F toggles it to the full viewport width. Each
+command keeps every other column's pixel width and changes the row's span, as a
+resize does, and wraps a root that is not yet a column row. Alt+Shift+F fills
+the board with the selected pane. For a pane on a canvas, the board's or one
+nested in the tiles, Alt+F does that instead and the other column keys do
+nothing. Held keys do not repeat a column command. The
+[board](../web/src/lib/board.svelte.ts) measures the viewport from the `.layout`
+element and remembers a maximized column's earlier width in memory only, keyed
+by its tile ID and written only when the change applies, so a reload or an undo
+restores half the viewport instead. Alt with H, J, K, or L matches the physical
+key, as the arrows do, for focus, move, and swap.
 
 The optional **Focus on hover** browser preference selects a tiled window when
 the mouse moves into it without revealing its column. Clicking the same tile
