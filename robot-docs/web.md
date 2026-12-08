@@ -1493,7 +1493,10 @@ key, as the arrows do, for focus, move, and swap.
 
 Width-only column changes call [`reflow`](../web/src/lib/tiles/reflow.ts)
 themselves, because the board view slides windows only when the arrangement
-changes.
+changes. Column commands set the board's `glide` for the change they make, so
+their windows and the strip's scroll slide at the slower `GLIDE` pace; the strip
+reads it as the `--glide` CSS variable inside its reduced-motion rule, and it
+clears two frames later, after the slides have started.
 
 The optional **Focus on hover** browser preference selects a tiled window when
 the mouse moves into it without revealing its column. Clicking the same tile

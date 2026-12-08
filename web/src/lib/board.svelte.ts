@@ -55,7 +55,7 @@ import {
 import { command } from './keys';
 import { loaders } from './nodes/loaders';
 import { hosts } from './tiles/hosts';
-import { reflow } from './tiles/reflow';
+import { GLIDE, reflow } from './tiles/reflow';
 import {
   columnTile,
   columnWidth,
@@ -3125,10 +3125,25 @@ export class Board {
     if (!next || next === this.root || !valid(next)) return;
     const refused = this.squeeze(next);
     if (refused) return refused;
-    // A new arrangement slides by itself (BoardView); new widths slide here.
-    if (shape(next, false) === shape(this.root, false)) reflow(this.id);
+    // A new arrangement slides by itself (BoardView), at this pace; new
+    // widths slide here.
+    this.#slowNext(GLIDE);
+    if (shape(next, false) === shape(this.root, false)) reflow(this.id, GLIDE);
     this.#remember();
     this.root = this.#settle(next);
+  }
+
+  /** How long the layout's next change slides, in ms, when a column key slows it; 0 is the usual pace. Not saved. */
+  glide = $state(0);
+  #glideFrame = 0;
+
+  /** Slows only the change made now: the pace goes back once the next frame has started its slides, which keep theirs. */
+  #slowNext(ms: number) {
+    cancelAnimationFrame(this.#glideFrame);
+    this.glide = ms;
+    this.#glideFrame = requestAnimationFrame(() => {
+      this.#glideFrame = requestAnimationFrame(() => (this.glide = 0));
+    });
   }
 
   /** Widths columns had before `toggleMaximized` filled the view with them, by the column's tile id; not saved. */

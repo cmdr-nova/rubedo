@@ -7,6 +7,8 @@
 // on a canvas is Svelte Flow's, and is left to it.
 
 const DURATION = 200;
+/** How long a column key's change glides (tiles/columns.ts): slower than a drop, so a width change reads. */
+export const GLIDE = 420;
 const EASING = 'cubic-bezier(0.23, 1, 0.32, 1)';
 const RADIUS = 14;
 
@@ -34,8 +36,8 @@ function same(a: DOMRect, b: DOMRect) {
   );
 }
 
-/** Measures `board`'s windows now, and slides each one that has moved by the next frame. */
-export function reflow(board: string) {
+/** Measures `board`'s windows now, and slides each one that has moved by the next frame, over `duration` ms. */
+export function reflow(board: string, duration = DURATION) {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const before = measure(board);
   if (!before.size) return;
@@ -61,7 +63,7 @@ export function reflow(board: string) {
           },
           { transform: 'none', clipPath: `inset(0px 0px round ${RADIUS}px)` },
         ],
-        { duration: DURATION, easing: EASING },
+        { duration, easing: EASING },
       );
     }
   });

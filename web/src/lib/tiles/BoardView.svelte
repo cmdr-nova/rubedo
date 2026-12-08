@@ -238,7 +238,7 @@
     if (next === arranged) return;
     arranged = next;
     untrack(() => {
-      if (!sizing) reflow(board.id);
+      if (!sizing) reflow(board.id, board.glide || undefined);
       hosts.shelter(board.id);
     });
   });
@@ -510,6 +510,7 @@
           ? `${-(sizing ? origin + sizing.shift : board.stripOffset)}px`
           : undefined}
         style:width={span && `${span * 100}%`}
+        style:--glide={board.glide ? `${board.glide}ms` : undefined}
       >
         <TileView {board} tile={shownRoot} />
       </div>
@@ -755,7 +756,7 @@
   }
   @media (prefers-reduced-motion: no-preference) {
     .board-view:not(.sizing) .scrolling > .strip-content {
-      transition: left 220ms cubic-bezier(0.22, 1, 0.36, 1);
+      transition: left var(--glide, 220ms) cubic-bezier(0.22, 1, 0.36, 1);
     }
   }
   .sizing,
