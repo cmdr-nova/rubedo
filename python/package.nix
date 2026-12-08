@@ -36,9 +36,31 @@
     testEnv = (pythonSet.mkVirtualEnv "albedo-kernel-python-test" {albedo-kernel = ["test"];}).overrideAttrs {
       postInstall = venvLinks;
     };
+    photonTestEnv = pythonSet.mkVirtualEnv "albedo-photon-python-test" workspace.deps.all;
+    uvLockSrc = lib.fileset.toSource {
+      root = ./.;
+      fileset = lib.fileset.unions [
+        ./pyproject.toml
+        ./uv.lock
+      ];
+    };
+    pythonSrc = lib.fileset.toSource {
+      root = ../.;
+      fileset = lib.fileset.unions [
+        ../pyproject.toml
+        (lib.fileset.fileFilter (file: file.hasExt "py") ../python)
+        (lib.fileset.fileFilter (file: file.hasExt "py") ../test)
+        (lib.fileset.fileFilter (file: file.hasExt "py") ../e2e)
+        (lib.fileset.fileFilter (file: file.hasExt "py") ../perf)
+        (lib.fileset.fileFilter (file: file.hasExt "py") ../extensions)
+        ../packages/albedo_file/priv/contained_read.py
+        ../scripts/api-reference.py
+        ../cli/test/e2e/login_service_stub.py
+      ];
+    };
   in {
     packages.albedo-photon-python = pythonSet.mkVirtualEnv "albedo-photon-python" {albedo-kernel = ["photon"];};
-    packages.albedo-photon-python-test = pythonSet.mkVirtualEnv "albedo-photon-python-test" workspace.deps.all;
+    packages.albedo-photon-python-test = photonTestEnv;
     packages.albedo-kernel-python-test = testEnv;
     packages.albedo-kernel-python = (pythonSet.mkVirtualEnv "albedo-kernel-python" workspace.deps.default).overrideAttrs {
       # The loopback SSH tests install from these same wheels without network.
@@ -54,6 +76,42 @@
         ) (pythonSet.resolveVirtualEnv workspace.deps.default)}
       '';
       postInstall = venvLinks;
+    };
+    checks = {
+      python-uv-lock =
+        pkgs.runCommand "albedo-python-uv-lock" {
+          nativeBuildInputs = [pkgs.uv];
+        } ''
+          export HOME=$(mktemp -d)
+          cd ${uvLockSrc}
+          uv lock --check --offline --no-cache \
+            --python ${python}/bin/python \
+            --python-preference only-system \
+            --no-python-downloads
+          touch "$out"
+        '';
+      python-types = pkgs.runCommand "albedo-python-types" {} ''
+        export HOME=$(mktemp -d)
+        cd ${pythonSrc}
+        ${photonTestEnv}/bin/ty check --python ${photonTestEnv}/bin/python3
+        touch "$out"
+      '';
+      python-lint-types = pkgs.runCommand "albedo-python-lint-types" {} ''
+        cd ${pythonSrc}
+        ${python}/bin/python3 test/lint_types.py
+        touch "$out"
+      '';
+      python-layers = pkgs.runCommand "albedo-python-layers" {} ''
+        export HOME=$(mktemp -d)
+        cd ${pythonSrc}
+        PYTHONPATH="$PWD/python" ${photonTestEnv}/bin/lint-imports --no-cache
+        touch "$out"
+      '';
+      python-dead-code = pkgs.runCommand "albedo-python-dead-code" {} ''
+        cd ${pythonSrc}
+        ${photonTestEnv}/bin/vulture
+        touch "$out"
+      '';
     };
   };
 }

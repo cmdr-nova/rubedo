@@ -29,6 +29,54 @@
       baseDaemon = daemon;
       inherit (daemon) extensions;
     };
+    goLintSrc = pkgs.lib.fileset.toSource {
+      root = ../..;
+      fileset = pkgs.lib.fileset.unions [
+        ../../cli/go.mod
+        ../../cli/go.sum
+        ../../cli/.golangci.yml
+        ../../cli/cmd
+        ../../cli/internal
+        ../../cli/test
+        ../../cli/third_party
+      ];
+    };
+    goLintCheck =
+      pkgs.runCommand "albedo-go-lint" {
+        nativeBuildInputs = [pkgs.go_1_27 pkgs.golangci-lint];
+      } ''
+        export HOME=$(mktemp -d)
+        export GOCACHE="$HOME/go-build"
+        export GOLANGCI_LINT_CACHE="$HOME/golangci-lint"
+        export CGO_ENABLED=0
+        export GOTOOLCHAIN=local
+        cp -r ${goLintSrc}/cli src
+        chmod -R u+w src
+        ln -s ${tui.goModules} src/vendor
+        cd src
+        golangci-lint run ./internal/... ./cmd/... ./test/...
+        go vet ./...
+        touch "$out"
+      '';
+    goDeadcodeCheck =
+      pkgs.runCommand "albedo-go-deadcode" {
+        nativeBuildInputs = [pkgs.go_1_27 pkgs.gotools];
+      } ''
+        export HOME=$(mktemp -d)
+        export GOCACHE="$HOME/go-build"
+        export CGO_ENABLED=0
+        export GOTOOLCHAIN=local
+        cp -r ${goLintSrc}/cli src
+        chmod -R u+w src
+        ln -s ${tui.goModules} src/vendor
+        cd src
+        findings=$(deadcode -test ./internal/... ./cmd/...)
+        if [ -n "$findings" ]; then
+          printf '%s\n' "$findings" >&2
+          exit 1
+        fi
+        touch "$out"
+      '';
   in {
     packages =
       {
@@ -41,5 +89,9 @@
       // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
         albedo-app = pkgs.callPackage ./albedo-app.nix {inherit albedo;};
       };
+    checks = {
+      go-lint = goLintCheck;
+      go-deadcode = goDeadcodeCheck;
+    };
   };
 }
