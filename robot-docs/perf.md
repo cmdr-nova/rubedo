@@ -9,20 +9,17 @@ not production performance.
 
 A full replay requires Linux `/proc` and derives gates. The default is five
 repetitions per scenario. Repetitions run concurrently unless `--jobs` limits
-them, except two scenarios that always run one repetition at a time. In the
-kernel cell-growth scenario, contention can make a model wait long enough to
-release the measured kernel. The `context` scenario counts the daemon's work,
-including timers that cost more reductions the longer the loop lasts.
+them, except `kernel`, which always runs one repetition at a time because
+contention can make a model wait long enough to release the measured kernel.
 
 ```sh
 nix develop -c python3 perf/run.py --mode replay --runs 5 --out /tmp/perf/results.json
 nix develop -c python3 perf/compare.py /tmp/perf/results.json --baseline /tmp/perf/baseline.json
 ```
 
-Use `--scenario NAME` to reproduce the gates for one workload, and repeat the
-flag to combine workloads. The two peak gates require `chat`, `coding`, and
-`long` together, while `agents` supplies diagnostic observations. Pass the same
-baseline JSON to reproduce historical comparisons. Record mode requires
+Use `--scenario NAME` to reproduce the gates for one workload (`boot`, `long`,
+`fan-out`, `kernel`, `pool`), and repeat the flag to combine workloads. Pass the
+same baseline JSON to reproduce historical comparisons. Record mode requires
 `--runs 1` and `--url`, and records responses instead of measuring.
 [`run.py`](../perf/run.py) defines the arguments and exit status, and
 [`scenarios.py`](../perf/scenarios.py) defines the workloads.
@@ -56,71 +53,12 @@ tolerance floor. Keep workload and calibration rationale with those entries.
 | Kernel and pool memory  | Kernel startup, retained cell growth, fork sharing, and pool observations have different scopes. Use the named gate's definition rather than summing tiles. Some pool comparisons are diagnostic rather than gated.                               |
 | Physical disk writes    | `measurement.Writes` totals `write_bytes` minus `cancelled_write_bytes` over the tracked process tree. Reaped child counters and last observations account for exited processes.                                                                  |
 | Per-file write activity | The preloaded write shim records bytes returned by intercepted write calls. The shim misses some writes and measures calls rather than physical page writeback. Its output identifies files, not an additive breakdown of physical disk totals.   |
-| Disk windows            | `write_window` applies workload-specific windows. Long-run disk gates exclude warm-up, and per-turn physical writes use a median because WAL checkpoints are lumpy. Other reports can exclude database backfill when measuring append growth.     |
+| Disk windows            | `write_window` applies workload-specific windows. Long-run disk gates exclude warm-up and count write calls to every file except `home/albedo.sqlite`, leaving lumpy WAL backfill timing out of `disk_appended_per_turn`.                         |
 | HTTP bytes              | [`transport.py`](../perf/transport.py) counts request and response bytes through the local proxy. Replay preserves response bytes, not provider latency or upstream packet timing.                                                                |
 
-The [scenario definitions](../perf/scenarios.py) set warm-up and scaled idle
-periods. A scaled idle experiment represents its configured duration, not an
-equal amount of wall-clock production observation. Read the metric and window
-together before comparing runs.
-
-## Large-context loop
-
-The `context` scenario warms one session's kernel, then runs 300 Python cells in
-one turn. Each cell prints 6144 characters. The final request is about 2 MB,
-spread across many medium tool results. The session window is set to one million
-tokens so compaction does not shorten the loop. Replay fails if the loop uses a
-different number of requests or if the final body is outside 1.8 to 2.5 MB.
-[`scenarios.py`](../perf/scenarios.py) owns those checks.
-
-[`recordings/generate_context.py`](../perf/recordings/generate_context.py)
-generates the synthetic SSE recording without an upstream. Regenerate it with
-`python3 perf/recordings/generate_context.py`. Synthetic recordings have no
-original request digests, so the runner checks their response count and workload
-size instead. The other recordings retain their digest checks.
-
-[`run.py`](../perf/run.py) reports the loop's costs in
-`scenarios.context.context`:
-
-- `peak_beam_blocks_per_mb` and `peak_daemon_uss_per_mb` subtract the warmed
-  pre-turn value from the peak over the whole turn.
-- `retained_beam_per_mb` and `retained_daemon_uss_per_mb` subtract the warmed
-  checkpoint from the settled checkpoint after the turn. BEAM retention uses
-  `beam_kept`, including its heap-slack and unowned-binary exclusions.
-- Each memory cost is divided by the final decompressed JSON request body's
-  decimal megabytes, not cumulative traffic or compressed wire bytes.
-- `reductions_per_step_per_mb` divides the daemon's work over the loop by the
-  number of cells and by the same megabytes. The work is reductions between the
-  two checkpoints, less those of the harness's sampler process. The
-  [probe](../perf/albedo_perf_probe.erl) reads the VM's `exact_reductions`, the
-  sampler's reductions, and the monotonic clock together in each snapshot. A
-  count that is not positive fails the run.
-- `total_reductions_per_step_per_mb` keeps the sampler's work in. Records made
-  before the `daemon-work-v2` measurement stored this total under the gated
-  name.
-- `work_seconds` is the time between the two counter readings.
-- `wall_ms_per_step` divides prompt-to-idle wall time by the number of cells.
-  That timing excludes checkpoint settling, inspection, and client history
-  reads, but includes local replay transport and tool execution. It is not
-  provider latency.
-
-Work that runs by the clock costs more reductions on a slow host, so the
-scenario keeps the harness's own clock out of the daemon during the loop. The
-harness waits for the replay to send the loop's last reply before it asks the
-daemon whether the session is idle, because the usual 50 ms idle poll cost the
-daemon about 0.9 million reductions a second. The sampler also stops listing the
-largest processes because that query asks every process for its size.
-
-Repetitions run one at a time because running five at once made each loop last
-four times as long. The daemon's own timers stay in the count, so a timer that
-does more work still raises the total. [`budgets.toml`](../perf/budgets.toml)
-keeps the quiet, loaded, and planted-regression measurements beside the gate.
-
-The reductions ratio has a blocking ceiling. The allocator-peak and
-retained-BEAM ratios have advisory ceilings until Linux CI records calibrate
-them because the allocator peak sums per-instance maxima and is noisy under
-concurrency. USS ratios and milliseconds per step are diagnostic only. Run
-`--scenario context --runs 5` to reproduce this workload alone.
+The [scenario definitions](../perf/scenarios.py) set warm-up periods and timer
+scaling for the kernel pool. Read the metric and window together before
+comparing runs.
 
 ## Kernel measurement boundaries
 
@@ -151,12 +89,20 @@ again. A held kernel that is still running but missing from the tree fails the
 run, as does one that stays held after it exits.
 [`measurement.py`](../perf/measurement.py) owns this check.
 
-`kernel_rest_anon`, `kernel_first_anon`, and `kernel_cell_slope` carry the
-`rested-kernel-v2` measurement tag. Older measurements could include late
-initialization or a replacement process and cannot supply their comparison
-baseline. The first passing result under this contract seeds later regression
-checks. `kernel_forked_anon` uses a fixed absolute cost cap for the configured
-sharing cohort and the default serializer environment.
+`kernel_rest_anon` and `kernel_cell_slope` carry the `rested-kernel-v2`
+measurement tag. Older measurements could include late initialization or a
+replacement process and cannot supply their comparison baseline. The first
+passing result under this contract seeds later regression checks.
+`kernel_forked_anon` uses a fixed absolute cost cap for the configured sharing
+cohort and the default serializer environment.
+
+Structural regressions that do not require a full replay run in the unit suites
+on every pull request:
+[`kernel_lazy_imports_test.py`](../test/harness/kernel_lazy_imports_test.py)
+verifies that default spare preloading keeps lazy and synchronous HTTP modules
+unloaded, and
+[`result_view_test.gleam`](../apps/albedo/test/albedo/kernel/result_view_test.gleam)
+verifies that reusing rendered tool outputs avoids re-parsing earlier cell JSON.
 
 ## Runtime admission measurements
 
@@ -234,11 +180,8 @@ the larger of three times baseline noise and the configured floor, and other
 metrics also include 5% of the baseline in that maximum. Candidate noise never
 widens its own tolerance.
 
-The `[required]` table pairs each PR workload with its blocking ceilings, while
-all other ceilings and historical increases are advisory. Main and manual runs
-also collect the remaining scenarios. To reproduce the PR workload, pass
-`--scenario fan-out --scenario pool --scenario kernel --scenario long --scenario context`
-with `--runs 5`.
+The `[required]` table pairs each workload with its blocking ceilings, while all
+other ceilings and historical increases are advisory.
 
 A metric's optional `measurement` tag identifies its workload contract, and
 missing tags mean `legacy`. Different tags skip the historical baseline
@@ -254,31 +197,13 @@ using `beam_kept`, leaving the process footprint visible alongside the retained
 BEAM measurement. Older records without `boot_beam` supply no baseline for that
 metric, so its first comparison uses only the ceiling.
 
-`retained_turn_tree_uss` also uses its fixed absolute ceiling. Unused allocator
-space and the SQLite writer cache can change its process-memory slope without
-matching retained BEAM growth. `retained_turn_beam` keeps its regression
-comparison and its ceiling as the precise retained-BEAM leak check. The idle
-session and transient peak comparisons retain their calibrated tolerances.
-
-`disk_written_boot` has an explicit fresh-home initialization allowance because
-its schema and migration writes accumulate as the supported database grows. The
-baseline regression check still detects large increases, while steady-state
-turn, append, backfill, and idle writes keep their own limits. Review an
-initialization increase against its schema changes and measured writes. Do not
-raise steady-state limits to accommodate it or let an initialization ceiling
-follow each passing measurement automatically.
+`retained_turn_beam` keeps its regression comparison and ceiling as the precise
+retained-BEAM leak check.
 
 The comparison output records each regression limit and prints the verdict,
 values, and limits before CI's full result JSON. A ceiling failure requires
 review of the budget. An entry in `accepted.toml` changes baseline eligibility
 and cannot clear a ceiling failure.
-
-The allocator peak from [`albedo_perf_probe`](../perf/albedo_perf_probe.erl)
-sums each allocator instance's high-water mark. Those maxima need not occur
-together, so the sum is an upper bound on simultaneous allocated memory. Its
-comparison floor accounts for variation between repeated batches on unchanged
-production code. Keep the calibration runs and environment beside its entry in
-`budgets.toml`.
 
 ## Output safety
 

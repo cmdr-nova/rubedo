@@ -35,9 +35,14 @@
       'the empty daemon without unused process heap space or unreferenced binaries',
     ],
     [
+      'idle_session_beam',
+      'BEAM memory per idle session',
+      'BEAM memory each extra idle session costs',
+    ],
+    [
       'idle_session_tree_uss',
       'Memory per idle session',
-      'what each extra idle session costs',
+      'private memory each extra idle session costs',
     ],
     [
       'retained_turn_beam',
@@ -45,9 +50,9 @@
       'BEAM memory each turn leaves after warm-up (leak gate)',
     ],
     [
-      'turn_peak_daemon_uss',
-      'Peak during a turn',
-      'the most a single turn adds to the daemon while it runs',
+      'disk_appended_per_turn',
+      'Appended per turn',
+      'bytes written per turn to WAL, logs, and state files',
     ],
     [
       'request_bytes_per_turn',
@@ -74,33 +79,20 @@
       'Kept per cell',
       'kernel memory each Python cell leaves behind',
     ],
-    [
-      'kernel_pool_pss',
-      'Kernel pool at rest',
-      'pre-started kernels waiting: zygote and spares',
-    ],
-    [
-      'disk_written_per_turn',
-      'Written per turn',
-      'bytes the daemon and its kernels write to disk each long-conversation turn',
-    ],
-    [
-      'disk_written_idle_hour',
-      'Written per idle hour',
-      'what a resting daemon with three sessions writes to disk in an hour',
-    ],
   ];
   const NAMES = Object.fromEntries([
     ...TILES.map(([key, name]) => [key, name]),
-    ['idle_session_beam', 'BEAM memory per idle session'],
+    ['turn_peak_daemon_uss', 'Peak during a turn'],
     ['turn_peak_beam_blocks', 'BEAM allocator peak during a turn'],
     ['kernel_start_daemon_uss', 'Daemon peak while a kernel starts'],
     ['kernel_first_anon', 'First kernel with its pool'],
+    ['kernel_pool_pss', 'Kernel pool at rest'],
     ['retained_turn_tree_uss', 'Process memory per turn'],
     ['request_bytes_slope', 'Request growth per turn'],
     ['disk_written_boot', 'Written at boot'],
-    ['disk_appended_per_turn', 'Appended per turn, without checkpoints'],
+    ['disk_written_per_turn', 'Written per turn'],
     ['disk_backfilled_per_turn', 'Copied into the database per turn'],
+    ['disk_written_idle_hour', 'Written per idle hour'],
   ]);
 
   const SCENARIOS = {
@@ -361,26 +353,6 @@
           warm.title = `memory after the first ${run.warmup.turns} turns minus before the first: ${exact(run.warmup.memory)}, not gated`;
           notes.append(warm);
         }
-      }
-      const appended = run.gated.disk_appended_per_turn;
-      if (key === 'disk_written_per_turn' && appended) {
-        const line = el(
-          'p',
-          null,
-          `${size(appended.value)} by write calls, without checkpoints`,
-        );
-        line.title = `${exact(appended.value)} per turn to every file but the database, which checkpoints copy into on a timer`;
-        notes.append(line);
-      }
-      const backfilled = run.gated.disk_backfilled_per_turn;
-      if (key === 'disk_written_per_turn' && backfilled) {
-        const line = el(
-          'p',
-          null,
-          `+${size(backfilled.value)} copied in by checkpoints`,
-        );
-        line.title = `${exact(backfilled.value)} per turn that WAL checkpoints copy into the database, up to 30 s after the turn`;
-        notes.append(line);
       }
       if (notes.childElementCount) tile.append(notes);
       if (metric.budget) {

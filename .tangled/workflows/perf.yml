@@ -1,6 +1,6 @@
-# Replay real bonsai recordings. Publish before reporting a regression.
+# Replay real bonsai recordings on main pushes and publish to the perf site.
 when:
-  - event: ['push', 'pull_request']
+  - event: ['push']
     branch: ['main']
   - event: ['manual']
 

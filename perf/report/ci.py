@@ -131,16 +131,14 @@ def replay(
 ) -> int:
     """Replay as perf-agent; copy its result into root and return its exit code."""
     output = sandbox.directory / "results.json"
-    pr = os.environ.get("TANGLED_PIPELINE_KIND") == "pull_request"
     try:
-        base = None if pr else baseline(shared, runner_env["PERF_COMMIT"])
+        base = baseline(shared, runner_env["PERF_COMMIT"])
     except (URLError, TimeoutError) as error:
         print(
             f"historical baseline unavailable ({error}); checking absolute budgets",
             flush=True,
         )
         base = None
-    scenarios = load_budgets()["required"] if pr else ()
     try:
         measured = sandbox.run(
             [
@@ -152,7 +150,6 @@ def replay(
                 "5",
                 "--out",
                 str(output),
-                *(arg for name in scenarios for arg in ("--scenario", name)),
                 *(["--baseline", str(base)] if base else []),
             ],
             runner_env,

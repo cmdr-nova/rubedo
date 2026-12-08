@@ -9,6 +9,7 @@ already be in sys.modules. Only the cells that drive the browser notice
 otherwise.
 """
 
+import json
 import subprocess
 import sys
 import tempfile
@@ -64,3 +65,66 @@ def test_lazy_plugin_modules_import_after_the_workspace_enters_sys_path() -> Non
         )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "", result.stdout
+
+
+# Heavy or lazy-only modules that default spare preloading must not pull into
+# every forked kernel's zygote. `colab` is opt-in (not in default preload) and
+# `cua_spaces` / `mcp_filters` are lazy helper submodules rather than plugins.
+FORBIDDEN_AT_PRELOAD = (
+    "urllib.request",
+    "http.client",
+    "albedo_proxy_http",
+    "albedo_plugins.cua_spaces",
+    "albedo_plugins.mcp_filters",
+    "albedo_plugins.browser.launch",
+    "albedo_plugins.browser.cdp",
+    "albedo_plugins.browser.page",
+    "difflib",
+    "dill",
+    "pydantic",
+    "sqlite3",
+)
+SKIP_PRELOAD = ("colab", "cua_spaces", "mcp_filters")
+
+PRELOAD_PROBE = """
+import json
+import pkgutil
+import sys
+
+sys.path.insert(0, sys.argv[1])
+import albedo_plugins
+import albedo_spare
+
+skip = set(json.loads(sys.argv[2]))
+forbidden = json.loads(sys.argv[3])
+plugins = [
+    info.name
+    for info in pkgutil.iter_modules(albedo_plugins.__path__)
+    if info.name not in skip
+]
+albedo_spare.preimport(plugins)
+print(json.dumps([name for name in forbidden if name in sys.modules]))
+"""
+
+
+def test_spare_preload_keeps_lazy_and_http_modules_unloaded() -> None:
+    """Catch an eager import in any preloaded plugin or kernel module that
+    would inflate every forked kernel's zygote."""
+    result = subprocess.run(  # noqa: S603
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            PRELOAD_PROBE,
+            str(PYTHON),
+            json.dumps(SKIP_PRELOAD),
+            json.dumps(FORBIDDEN_AT_PRELOAD),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    loaded = json.loads(result.stdout)
+    assert loaded == [], f"spare preload eagerly imported: {loaded}"

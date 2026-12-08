@@ -142,7 +142,6 @@ class Recordings:
         self.scanner = SecretScanner()
         saved = {} if self.record else json.loads(path.read_text(encoding="utf-8"))
         self.responses = saved.get("responses", [])
-        self.synthetic = saved.get("synthetic", False)
         self.recorded_at = saved.get("recorded_at", datetime.now(UTC).isoformat())
         self.stale_turns: list[dict[str, Any]] = []
         self.index = 0
@@ -249,15 +248,11 @@ class Recordings:
             self.index += 1
             if not self.record:
                 response = self.responses[index]
-                changes = (
-                    []
-                    if self.synthetic
-                    else [
-                        key
-                        for key, value in digests.items()
-                        if response["request_digests"].get(key) != value
-                    ]
-                )
+                changes = [
+                    key
+                    for key, value in digests.items()
+                    if response["request_digests"].get(key) != value
+                ]
                 if changes:
                     self.stale_turns.append({"turn": index + 1, "changed": changes})
             else:

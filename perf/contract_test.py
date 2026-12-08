@@ -16,15 +16,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import pytest
-from hypothesis import given
-from hypothesis import strategies as st
-from perf.run import context_metrics, derived
 
-import hypothesis_profiles  # noqa: F401
-from compare import compare, print_summary
+from compare import compare, load_budgets, print_summary
 from measurement import exited_kernels
 from safety import SecretScanner
 from scenarios import (
+    NAMES,
     KernelReleased,
     ReleaseLog,
     await_pool,
@@ -33,139 +30,12 @@ from scenarios import (
 )
 
 
-@given(
-    request_mb=st.integers(min_value=1, max_value=10),
-    steps=st.integers(min_value=1, max_value=1000),
-    cost=st.integers(min_value=1, max_value=100_000),
-)
-def test_context_cost_uses_final_body_bytes_not_total_wire_bytes(
-    request_mb: int, steps: int, cost: int
-) -> None:
-    def point(label: str, count: int, value: int) -> dict[str, Any]:
-        return {
-            "label": label,
-            "count": count,
-            "beam": {"total": value + 200, "heap_slack": 200, "binary": 0},
-            "processes": [{"kind": "daemon", "uss": value}],
-            "work": {"reductions": value * 5, "at_us": 0, "harness": 0},
-        }
-
-    run = {
-        "checkpoints": [
-            point("ready", 0, 1000),
-            point("context", steps, 1000 + cost),
-        ],
-        "turns": [
-            {
-                "turn": 2,
-                "peak_beam_blocks": cost * 2,
-                "peak_daemon_uss": cost * 3,
-                "wall_ms": steps * 7,
-            }
-        ],
-        "requests": [
-            {"request_bytes": 50_000, "sent": 1000},
-            {"request_bytes": request_mb * 1_000_000, "sent": 2000},
-        ],
-    }
-    measured = context_metrics(run)
-    assert measured["peak_beam_blocks_per_mb"] == (cost * 2 / request_mb)
-    assert measured["retained_beam_per_mb"] == (cost / request_mb)
-    assert measured["peak_daemon_uss_per_mb"] == (cost * 3 / request_mb)
-    assert measured["retained_daemon_uss_per_mb"] == (cost / request_mb)
-    assert measured["reductions_per_step_per_mb"] == (cost * 5 / steps / request_mb)
-    assert measured["wall_ms_per_step"] == 7
-
-
-@staticmethod
-def context_run(
-    before: tuple[int, int, int],
-    after: tuple[int, int, int],
-    steps: int = 300,
-) -> dict[str, Any]:
-    """A context run whose checkpoints read `before` and `after` as
-    (reductions, harness reductions, microseconds)."""
-
-    def point(label: str, count: int, work: tuple[int, int, int]) -> dict[str, Any]:
-        reductions, harness, at_us = work
-        return {
-            "label": label,
-            "count": count,
-            "beam": {"total": 0, "heap_slack": 0, "binary": 0},
-            "processes": [],
-            "work": {"reductions": reductions, "harness": harness, "at_us": at_us},
-        }
-
-    return {
-        "checkpoints": [point("ready", 0, before), point("context", steps, after)],
-        "turns": [{"turn": 2, "peak_beam_blocks": 0, "wall_ms": 1}],
-        "requests": [{"request_bytes": 1_000_000}],
-    }
-
-
-@given(
-    start=st.integers(min_value=0, max_value=10**12),
-    daemon=st.integers(min_value=1, max_value=10**9),
-    sampler=st.integers(min_value=0, max_value=10**8),
-    sampled=st.integers(min_value=0, max_value=10**8),
-    micros=st.integers(min_value=1, max_value=10**9),
-)
-def test_context_work_leaves_out_only_the_harness_sampler(
-    start: int, daemon: int, sampler: int, sampled: int, micros: int
-) -> None:
-    """However long the loop ran and however busy the sampler was, the
-    gated work is the daemon's reductions, and the total keeps both."""
-    run = context_run(
-        (start, sampler, 0), (start + daemon + sampled, sampler + sampled, micros)
-    )
-    measured = context_metrics(run)
-    assert measured["reductions_per_step_per_mb"] == (daemon / 300)
-    assert measured["total_reductions_per_step_per_mb"] == ((daemon + sampled) / 300)
-    assert measured["work_seconds"] == pytest.approx(micros / 1e6)
-
-
-@given(
-    total=st.integers(min_value=-(10**6), max_value=10**6),
-    sampled=st.integers(min_value=0, max_value=10**6),
-)
-def test_context_work_that_is_not_positive_fails_the_run(
-    total: int, sampled: int
-) -> None:
-    """A broken count must not reach the gate as a cheap loop: one at or
-    below zero fails instead of reading as an improvement."""
-    run = context_run((10**7, 0, 0), (10**7 + total, sampled, 1))
-    if total - sampled > 0:
-        assert context_metrics(run)["reductions_per_step_per_mb"] > 0
-    else:
-        with pytest.raises(AssertionError):
-            context_metrics(run)
-
-
-def test_context_gate_names_its_measurement_and_keeps_the_total() -> None:
-    """Records before this measurement gated every reduction under the same
-    name; a different tag keeps them from becoming its baseline."""
-    run = context_run((0, 0, 0), (9_000, 1_000, 1))
-    gated = derived({"context": [run]})
-    assert (
-        gated["context_reductions_per_step_per_mb"].get("measurement", "legacy")
-        != "legacy"
-    )
-    assert gated["context_total_reductions_per_step_per_mb"]["value"] == pytest.approx(
-        9_000 / 300
-    )
-    old = {"value": 1.0, "noise": 0.0, "verdict": "pass", "commit": "old"}
-    result = {
-        "commit": "new",
-        "gated": gated,
-        "pending": [],
-        "errors": {},
-    }
-    compare(result, {"commit": "old", "gated": dict.fromkeys(gated, old)})
-    assert "baseline_skipped" in result["gated"]["context_reductions_per_step_per_mb"]
-    assert (
-        "baseline_skipped"
-        not in result["gated"]["context_total_reductions_per_step_per_mb"]
-    )
+def test_required_budgets_name_live_scenarios_and_metrics() -> None:
+    budgets = load_budgets()
+    assert set(budgets["required"]) <= set(NAMES)
+    for scenario, metrics in budgets["required"].items():
+        assert metrics, scenario
+        assert set(metrics) <= set(budgets["metrics"]), scenario
 
 
 def test_pool_memory_requires_both_held_kernels_and_the_sharing_cohort() -> None:

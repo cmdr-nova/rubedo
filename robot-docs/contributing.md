@@ -214,8 +214,9 @@ before each wait.
 Do not rebuild a value from a turn's whole history on every request:
 [`result_view.request_entries`](../apps/albedo/src/albedo/kernel/result_view.gleam)
 hands back the tool output views it rendered, and the model loop passes them to
-the next request. The `context` scenario in the [performance harness](perf.md)
-measures what a turn costs per megabyte of request.
+the next request.
+[`result_view_test.gleam`](../apps/albedo/test/albedo/kernel/result_view_test.gleam)
+checks that reusing rendered views skips re-parsing earlier cell outputs.
 
 Use
 [`albedo_process/actor_call.try_call`](../packages/albedo_process/src/albedo_process/actor_call.gleam)

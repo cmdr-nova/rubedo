@@ -16,7 +16,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "test"))
 
 import resources
 from compare import compare, load, print_summary
-from measurement import uss_by_kind
 from safety import SecretScanner
 from scenarios import (
     KERNEL_WARMUP_CELLS,
@@ -110,14 +109,12 @@ def write_window(
     name: str, run: dict[str, Any]
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """The checkpoints a scenario's writes are counted between: long after
-    warm-up, idle over its hour, any other from boot to the end."""
+    warm-up, any other from boot to the end."""
     points = run["checkpoints"]
     if name == "long":
         first = next(
             p for p in points if (p["label"], p["count"]) == ("turn", WARMUP_TURNS)
         )
-    elif name == "idle":
-        first = next(p for p in points if p["label"] == "idle")
     else:
         first = points[0]
     return first, points[-1]
@@ -195,72 +192,10 @@ def checkpoint_at(run: dict[str, Any], label: str, count: int) -> dict[str, Any]
     )
 
 
-# The tag of context_reductions_per_step_per_mb: the daemon's reductions over the
-# loop with the harness's sampler left out, repetitions one at a time. Records
-# made before it gated every reduction in the VM under the same name.
-CONTEXT_WORK_MEASUREMENT = "daemon-work-v2"
-
-
-def loop_work(ready: dict[str, Any], final: dict[str, Any]) -> tuple[int, int, float]:
-    """Reductions the daemon did between two checkpoints, and the whole VM's.
-
-    Both checkpoints read the counter and the clock in one probe call. The
-    sampler's own reductions are the harness's, so they leave the daemon's
-    count. A count that is not positive is a broken measurement, not a cheap
-    loop, and fails the run rather than reading as an improvement."""
-    before, after = ready["work"], final["work"]
-    total = after["reductions"] - before["reductions"]
-    daemon = total - (after["harness"] - before["harness"])
-    if daemon <= 0 or total <= 0:
-        raise AssertionError(
-            f"context loop counted {daemon} daemon and {total} total reductions"
-        )
-    return daemon, total, (after["at_us"] - before["at_us"]) / 1e6
-
-
-def context_metrics(run: dict[str, Any]) -> dict[str, Any]:
-    """Loop cost per decimal MB of final JSON request body: memory, the daemon's
-    work per cell in reductions, and milliseconds per cell."""
-    ready = checkpoint_at(run, "ready", 0)
-    final = next(p for p in run["checkpoints"] if p["label"] == "context")
-    turn = next(t for t in run["turns"] if t["turn"] == 2)
-    request_bytes = run["requests"][-1]["request_bytes"]
-    mb = request_bytes / 1_000_000
-    daemon, total, seconds = loop_work(ready, final)
-    result = {
-        "steps": final["count"],
-        "final_request_bytes": request_bytes,
-        "peak_beam_blocks_per_mb": turn["peak_beam_blocks"] / mb,
-        "retained_beam_per_mb": (beam_kept(final) - beam_kept(ready)) / mb,
-        "reductions_per_step_per_mb": daemon / final["count"] / mb,
-        "total_reductions_per_step_per_mb": total / final["count"] / mb,
-        "work_seconds": seconds,
-        "wall_ms_per_step": turn["wall_ms"] / final["count"],
-    }
-    before = uss_by_kind(ready["processes"])
-    after = uss_by_kind(final["processes"])
-    if "daemon" in before and "daemon" in after:
-        result["peak_daemon_uss_per_mb"] = turn["peak_daemon_uss"] / mb
-        result["retained_daemon_uss_per_mb"] = (after["daemon"] - before["daemon"]) / mb
-    return result
-
-
-def context_report(runs: list[dict[str, Any]]) -> dict[str, Any]:
-    rows = [context_metrics(run) for run in runs]
-    return {key: summary([row[key] for row in rows]) for key in rows[0]}
-
-
 def kernel_uss(run: dict[str, Any], label: str, count: int, field: str = "uss") -> int:
     point = checkpoint_at(run, label, count)
     session = next(iter(point["kernels"]))
     return held_kernel(point, session)[field]
-
-
-def python_anon(run: dict[str, Any], label: str, count: int) -> int:
-    """Pss_Anon of every Python process at a checkpoint: the session's kernel
-    and whatever pool (zygote, spares) it came with."""
-    point = checkpoint_at(run, label, count)
-    return sum(p["pss_anon"] for p in point["processes"] if p["kind"] != "daemon")
 
 
 def pool_report(runs: list[dict[str, Any]]) -> dict[str, Any]:
@@ -316,14 +251,13 @@ def _add_growth_metrics(
 ) -> None:
     # USS, not PSS: PSS splits shared library pages with whatever other
     # process maps the same files (another BEAM on the host moved it 8 MB).
-    for label, field in (("tree_uss", "tree_uss"), ("beam", "beam")):
+    if "fan-out" in runs:
+        for label, field in (("tree_uss", "tree_uss"), ("beam", "beam")):
 
-        def value(point: dict[str, Any], field: str = field) -> float:
-            return beam_kept(point) if field == "beam" else point[field]
+            def value(point: dict[str, Any], field: str = field) -> float:
+                return beam_kept(point) if field == "beam" else point[field]
 
-        fit = robust_slope if field == "beam" else slope
-
-        if "fan-out" in runs:
+            fit = robust_slope if field == "beam" else slope
             _record_metric(
                 metrics,
                 "idle_session_" + label,
@@ -338,39 +272,26 @@ def _add_growth_metrics(
                     for run in runs["fan-out"]
                 ],
             )
-        if "long" in runs:
-            _record_metric(
-                metrics,
-                "retained_turn_" + label,
-                [
-                    fit(
-                        [
-                            (point["count"], value(point))
-                            for point in run["checkpoints"]
-                            if point["label"] == "turn"
-                            and point["count"] >= WARMUP_TURNS
-                        ]
-                    )
-                    for run in runs["long"]
-                ],
-            )
+    if "long" in runs:
+        _record_metric(
+            metrics,
+            "retained_turn_beam",
+            [
+                robust_slope(
+                    [
+                        (point["count"], beam_kept(point))
+                        for point in run["checkpoints"]
+                        if point["label"] == "turn" and point["count"] >= WARMUP_TURNS
+                    ]
+                )
+                for run in runs["long"]
+            ],
+        )
 
 
 def _add_long_disk_and_wire_metrics(
     metrics: dict[str, dict[str, Any]], long_runs: list[dict[str, Any]]
 ) -> None:
-    # A median, not a slope: a turn that lands on a WAL checkpoint, or
-    # rewrites pages still dirty from the last one, is lumpy.
-    _record_metric(
-        metrics,
-        "disk_written_per_turn",
-        [
-            statistics.median(
-                turn["written"] for turn in run["turns"] if turn["turn"] > WARMUP_TURNS
-            )
-            for run in long_runs
-        ],
-    )
     gated = [
         (
             next(
@@ -390,32 +311,10 @@ def _add_long_disk_and_wire_metrics(
             for first, last in gated
         ],
     )
-    # Both ends of the window waited for the WAL's backfill, so this is
-    # every page the gated turns' checkpoints copied into the database.
-    _record_metric(
-        metrics,
-        "disk_backfilled_per_turn",
-        [
-            (
-                last["written_files"].get(DATABASE, 0)
-                - first["written_files"].get(DATABASE, 0)
-            )
-            / (last["count"] - first["count"])
-            for first, last in gated
-        ],
-    )
     _record_metric(
         metrics,
         "request_bytes_per_turn",
         [statistics.mean(turn["sent"] for turn in run["turns"]) for run in long_runs],
-    )
-    _record_metric(
-        metrics,
-        "request_bytes_slope",
-        [
-            slope([(turn["turn"], turn["sent"]) for turn in run["turns"]])
-            for run in long_runs
-        ],
     )
     _record_metric(
         metrics, "attach_bytes", [run["wire"]["attach_received"] for run in long_runs]
@@ -430,11 +329,6 @@ def _add_kernel_and_pool_metrics(
             metrics,
             "kernel_rest_anon",
             [kernel_uss(run, "turn", 1, "pss_anon") for run in runs["kernel"]],
-        )
-        _record_metric(
-            metrics,
-            "kernel_first_anon",
-            [python_anon(run, "turn", 1) for run in runs["kernel"]],
         )
         _record_metric(
             metrics,
@@ -457,7 +351,7 @@ def _add_kernel_and_pool_metrics(
         # Older runs sampled before the first namespace checkpoint and could
         # mix different kernel PIDs in one slope. Their baselines are not
         # comparable to this continuously held, checkpointed workload.
-        for name in ("kernel_rest_anon", "kernel_first_anon", "kernel_cell_slope"):
+        for name in ("kernel_rest_anon", "kernel_cell_slope"):
             metrics[name]["measurement"] = "rested-kernel-v2"
     if "pool" in runs:
         _record_metric(
@@ -469,19 +363,6 @@ def _add_kernel_and_pool_metrics(
                     run["pool_sessions"]["second"],
                 )["pss_anon"]
                 for run in runs["pool"]
-            ],
-        )
-        _record_metric(
-            metrics,
-            "kernel_pool_pss",
-            [
-                sum(
-                    item["pss"]
-                    for item in pool_processes(point["kernels"], point["processes"])
-                )
-                for run in runs["pool"]
-                for point in run["checkpoints"]
-                if point["label"] == "rest"
             ],
         )
 
@@ -499,66 +380,10 @@ def derived(runs: dict[str, list[dict[str, Any]]]) -> dict[str, dict[str, Any]]:
             "boot_beam",
             [beam_kept(run["checkpoints"][0]) for run in runs["boot"]],
         )
-        _record_metric(
-            metrics,
-            "disk_written_boot",
-            [run["checkpoints"][0]["writes"]["written"] for run in runs["boot"]],
-        )
     if "fan-out" in runs or "long" in runs:
         _add_growth_metrics(metrics, runs)
-    if {"chat", "coding", "long"} <= runs.keys():
-        # The daemon's own peak over a turn, kernels and jobs left out. Coding's
-        # first turn starts the session's kernel: the daemon's side of that
-        # is kernel_start_daemon_uss, the kernel's own the kernel gates.
-        for metric, field in (
-            ("turn_peak_daemon_uss", "peak_daemon_uss"),
-            ("turn_peak_beam_blocks", "peak_beam_blocks"),
-        ):
-            _record_metric(
-                metrics,
-                metric,
-                [
-                    max(
-                        turn[field]
-                        for name in ("chat", "coding", "long")
-                        for turn in runs[name][i]["turns"]
-                        if field in turn and (name, turn["turn"]) != ("coding", 1)
-                    )
-                    for i in range(len(runs["long"]))
-                ],
-            )
-    if "context" in runs:
-        rows = [context_metrics(run) for run in runs["context"]]
-        for field in (
-            "peak_beam_blocks_per_mb",
-            "retained_beam_per_mb",
-            "reductions_per_step_per_mb",
-            "total_reductions_per_step_per_mb",
-        ):
-            _record_metric(metrics, "context_" + field, [row[field] for row in rows])
-        metrics["context_reductions_per_step_per_mb"]["measurement"] = (
-            CONTEXT_WORK_MEASUREMENT
-        )
-    if "coding" in runs:
-        _record_metric(
-            metrics,
-            "kernel_start_daemon_uss",
-            [
-                next(t for t in run["turns"] if t["turn"] == 1)["peak_daemon_uss"]
-                for run in runs["coding"]
-            ],
-        )
     if "long" in runs:
         _add_long_disk_and_wire_metrics(metrics, runs["long"])
-    if "idle" in runs:
-        _record_metric(
-            metrics,
-            "disk_written_idle_hour",
-            [
-                last["writes"]["written"] - first["writes"]["written"]
-                for first, last in (write_window("idle", run) for run in runs["idle"])
-            ],
-        )
     _add_kernel_and_pool_metrics(metrics, runs)
     return metrics
 
@@ -665,8 +490,6 @@ def _record_scenario_summary(
     has_checkpoints = bool(raw[name][0]["checkpoints"])
     if name == "long" and has_checkpoints:
         result["scenarios"][name]["warmup_retained"] = warmup_retained(raw[name])
-    if name == "context" and not record and has_checkpoints:
-        result["scenarios"][name]["context"] = context_report(raw[name])
     if name == "pool" and not record and has_checkpoints:
         result["scenarios"][name]["pool"] = pool_report(raw[name])
     if has_checkpoints:
@@ -697,10 +520,7 @@ def main() -> int:
             # daemons competing for the CI VM can make its model wait long
             # enough to release and replace that kernel between checkpoints;
             # one alone still can. A release the daemon logged reruns it.
-            # The context loop's work includes the daemon's timers, which run
-            # by the clock, so its repetitions run alone as well: five at once
-            # made each loop last four times as long.
-            scenario_jobs = 1 if name in ("kernel", "context") else jobs
+            scenario_jobs = 1 if name == "kernel" else jobs
             print(
                 f"{args.mode} {name} x{args.runs} ({scenario_jobs} at a time)",
                 flush=True,

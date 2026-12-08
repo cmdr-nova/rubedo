@@ -8,9 +8,13 @@ import albedo_model as types
 import albedo_property
 import albedo_sdk/transcript
 import gleam/dynamic
+import gleam/erlang/atom.{type Atom}
+import gleam/erlang/process.{type Pid}
+import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/string
 import qcheck.{type Generator}
 
 fn call(id: String, name: String) -> types.Input {
@@ -99,4 +103,49 @@ pub fn a_reused_view_is_the_text_a_fresh_render_gives_test() -> Nil {
     rendered
   })
   Nil
+}
+
+@external(erlang, "erlang", "process_info")
+fn process_info(pid: Pid, item: Atom) -> #(Atom, Int)
+
+fn reductions() -> Int {
+  process_info(process.self(), atom.create("reductions")).1
+}
+
+/// Reusing rendered views across a growing tool loop must skip re-parsing
+/// earlier cell JSON outputs rather than doing linear JSON work per step.
+pub fn reusing_rendered_views_avoids_reparsing_earlier_outputs_test() -> Nil {
+  let payload = string.repeat("line of cell output\n", 300)
+  let make_pair = fn(i: Int) -> List(transcript.Entry) {
+    let id = "cell_" <> int.to_string(i)
+    let stamp = Some(1_794_590_643_000 + i * 1000)
+    [
+      transcript.Entry(call(id, tool.name), stamp, None, None, None, None, True),
+      transcript.Entry(
+        types.ToolOutput(id, result(payload), []),
+        stamp,
+        None,
+        None,
+        None,
+        None,
+        True,
+      ),
+    ]
+  }
+  let initial =
+    int.range(from: 1, to: 201, with: [], run: fn(acc, i) { [i, ..acc] })
+    |> list.reverse
+    |> list.flat_map(make_pair)
+  let grown = list.append(initial, make_pair(201))
+
+  let cold_before = reductions()
+  let #(_, rendered) = result_view.request_entries(initial, result_view.fresh())
+  let cold = reductions() - cold_before
+
+  let warm_before = reductions()
+  let #(inputs, _) = result_view.request_entries(grown, rendered)
+  let warm = reductions() - warm_before
+
+  assert list.length(inputs) == list.length(grown)
+  assert warm * 10 < cold
 }

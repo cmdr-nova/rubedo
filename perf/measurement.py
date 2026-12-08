@@ -1,7 +1,6 @@
 """Retained major-GC BEAM bytes, Linux tree PSS/USS reusing density accounting,
 and bytes the tree writes to storage."""
 
-import ctypes
 import functools
 import json
 import os
@@ -128,9 +127,6 @@ def dump_smaps(directory: Path, items: list[dict[str, Any]]) -> None:
             continue
         (directory / f"{count:04d}-{item['kind']}-{item['pid']}").write_text(text)
         count += 1
-
-
-LIBC = ctypes.CDLL(None, use_errno=True)
 
 
 @functools.cache
@@ -307,35 +303,6 @@ class Writes:
             result[name] = result.get(name, 0) + size
         return result
 
-    def backfilled(self, timeout: float = 60) -> None:
-        """Wait until the store's checkpoint worker has copied every WAL frame
-        into the database, read from the wal-index in -shm: the backfilled
-        frame count (nBackfill) equals the last committed frame (mxFrame).
-        Closing a descriptor of -shm drops every POSIX lock the closing
-        process holds there, so this is safe only because the harness never
-        opens the database itself; the daemon's locks are its own."""
-        shm = self.app.home / "albedo.sqlite-shm"
-        deadline = time.monotonic() + timeout
-        while True:
-            data = shm.read_bytes()[:100]
-            # Two copies of the header; a writer between them is mid-update.
-            if len(data) == 100 and data[:48] == data[48:96]:
-                frames = struct.unpack_from("=I", data, 16)[0]
-                if struct.unpack_from("=I", data, 96)[0] == frames:
-                    return
-            if time.monotonic() > deadline:
-                raise AssertionError(f"WAL not backfilled after {timeout} s")
-            time.sleep(0.1)
-
-    def flush(self) -> None:
-        """Write back the home filesystem's dirty pages (syncfs)."""
-        handle = os.open(self.app.home, os.O_RDONLY)
-        try:
-            if LIBC.syncfs(handle) != 0:
-                raise OSError(ctypes.get_errno(), "syncfs")
-        finally:
-            os.close(handle)
-
     def close(self) -> None:
         self.table.unlink(missing_ok=True)
 
@@ -502,12 +469,6 @@ class Measurement:
     def written(self) -> int:
         """Bytes the tree has written so far, net of cancelled writes."""
         return self.writes.sample()["written"]
-
-    def flush(self) -> None:
-        self.writes.flush()
-
-    def backfilled(self) -> None:
-        self.writes.backfilled()
 
     def load_code(self) -> None:
         self.probe.call_json("load_code")

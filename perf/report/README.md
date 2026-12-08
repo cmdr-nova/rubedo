@@ -7,15 +7,12 @@ replay commands. This guide covers CI, publication, and interpretation.
 
 ## Run the CI gate
 
-The workflow runs on pushes to `main`, pull requests to `main`, and manual
-triggers. [`ci.py`](ci.py) runs the performance and report tests, builds the CLI
-and a snapshot daemon, and takes five fresh-home samples per selected scenario.
-It invokes measurement once in replay mode without retrying a failed
-measurement, though the runner also supports recording.
-
-Pull requests run the four required workloads and report their verdict in the
-job log. Main pushes and manual runs replay all nine scenarios and build the
-report.
+The workflow runs on pushes to `main` and manual triggers (not pull requests).
+[`ci.py`](ci.py) runs the performance and report tests, builds the CLI and a
+snapshot daemon, and takes five fresh-home samples per scenario (`boot`, `long`,
+`fan-out`, `kernel`, `pool`). It invokes measurement once in replay mode without
+retrying a failed measurement, though the runner also supports recording. It
+then builds the report and publishes it when credentials are set.
 
 The orchestration produces these outcomes:
 
