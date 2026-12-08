@@ -55,6 +55,7 @@ import {
 import { command } from './keys';
 import { loaders } from './nodes/loaders';
 import { hosts } from './tiles/hosts';
+import { reflow } from './tiles/reflow';
 import {
   columnTile,
   columnWidth,
@@ -3124,6 +3125,8 @@ export class Board {
     if (!next || next === this.root || !valid(next)) return;
     const refused = this.squeeze(next);
     if (refused) return refused;
+    // A new arrangement slides by itself (BoardView); new widths slide here.
+    if (shape(next, false) === shape(this.root, false)) reflow(this.id);
     this.#remember();
     this.root = this.#settle(next);
   }

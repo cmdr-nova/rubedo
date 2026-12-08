@@ -546,8 +546,8 @@ board as Alt+Shift+F does, and the other column keys do nothing.
   column on that side. A window that is already alone joins the bottom of the
   column on that side.
 
-Other columns keep their widths, so the strip grows or shrinks instead. Each
-change is one step that Ctrl+Z undoes.
+Other columns keep their widths, so the strip grows or shrinks instead, and the
+windows slide to their new sizes. Each change is one step that Ctrl+Z undoes.
 
 ### Resize a tile
 

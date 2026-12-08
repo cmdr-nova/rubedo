@@ -1491,6 +1491,10 @@ by its tile ID and written only when the change applies, so a reload or an undo
 restores half the viewport instead. Alt with H, J, K, or L matches the physical
 key, as the arrows do, for focus, move, and swap.
 
+Width-only column changes call [`reflow`](../web/src/lib/tiles/reflow.ts)
+themselves, because the board view slides windows only when the arrangement
+changes.
+
 The optional **Focus on hover** browser preference selects a tiled window when
 the mouse moves into it without revealing its column. Clicking the same tile
 still reveals it, editors keep typing focus, and moving the view under a
