@@ -1,97 +1,130 @@
 #!/usr/bin/env bash
-# The gate before a commit. ./test.sh runs every check but only the e2e tests
-# the change touches (e2e/e2e_select.py picks them, and Go e2e only for a
-# cli/ change, the web check only for a web/ change); ./test.sh --full runs everything, which CI does after a push to
-# main.
+# The gate before a commit (robot-docs/testing.md#the-gate).
 #
-# test/quick.sh runs first, then the other quick checks. Then the daemon is
-# compiled once. Each suite writes its own log,
-# which is printed only if that suite fails. The e2e suites boot their daemons
-# from that one snapshot (ALBEDO_TEST_DAEMON) instead of through gleam, so none
-# of them waits on the build lock `gleam test` holds for its whole run.
-# test/manual is opt-in and not run here; those harnesses need a provider, a
-# PTY, or artifacts from an earlier benchmark run.
+#   ./test.sh                   static checks, every unit suite, and the e2e
+#                               tests the change touches
+#   ./test.sh --full            static checks and every suite and e2e test
+#   ./test.sh contracts go-e2e  only the named suites, without static checks
+#   ./test.sh units | e2e       one group of suites (CI's tests.yml and e2e.yml)
+#   ./test.sh --no-static       the default suites without static checks
+#   ./test.sh --list            each suite, what it needs, and its command
+#
+# The default runs Go e2e only for a cli/ change, the web check only for a web/
+# change, and the Python e2e scenarios e2e/e2e_select.py picks; --full runs them
+# all. test/quick.sh runs the static checks first. Then the gate prepares only
+# what the chosen suites need: the pairing helper, the renderer, the CLI, the web
+# client's dependencies, and one daemon snapshot. The e2e suites boot their
+# daemons from that snapshot (ALBEDO_TEST_DAEMON) instead of through gleam, so
+# none of them waits on the build lock `gleam test` holds for its whole run. Each
+# suite writes its own log, printed only if that suite fails. test/manual is
+# opt-in and not run here; those harnesses need a provider, a PTY, or artifacts
+# from an earlier benchmark run.
 set -euo pipefail
 cd "$(dirname "$0")"
-full=false
-case "${1:-}" in
---full) full=true ;;
-"") ;;
-*)
-  echo "usage: $0 [--full]" >&2
-  exit 2
-  ;;
-esac
-source test/resources.sh
-export ALBEDO_NO_BROWSER=1
-# gleam test walks test/ while the Python suites run; bytecode written into the
-# tree can vanish mid-walk and fail it, so Python caches it outside.
-export PYTHONPYCACHEPREFIX="${ALBEDO_TEST_TMP:-/tmp/albedo-tests}/pycache"
-# a detached kernel a suite left behind ends soon after, not in an hour
-export ALBEDO_KERNEL_GRACE_SECONDS=20
 
-test/quick.sh
-cargo test --quiet --release --locked --manifest-path native/render/Cargo.toml
-cargo test --quiet --locked --manifest-path native/iroh/Cargo.toml
-# the daemon asks the pairing helper about a relay before it saves one; the
-# snapshot launcher, the e2e daemons, and the contracts all run this build
-ALBEDO_IROH_BIN="$(test/iroh-helper.sh)"
-export ALBEDO_IROH_BIN
-native/render/install.sh
-# the Python e2e suite drives the CLI through this binary
-go -C cli build -o bin/ ./cmd/albedo...
-
-scratch="${ALBEDO_TEST_TMP:-/tmp/albedo-tests}/gate-$$"
-mkdir -p "$scratch"
-# An interrupted gate still stops what it started before removing the snapshot.
-trap 'test/reap-daemons.sh "$scratch" || true; rm -rf "$scratch"' EXIT
-ALBEDO_TEST_DAEMON="$(test/snapshot-daemon.sh "$scratch/daemon")"
-export ALBEDO_TEST_DAEMON
-
-names=()
-pids=()
-log() {
-  echo "$scratch/${1//[\/ ]/-}.log"
-}
-suite() {
-  local name="$1"
-  shift
-  "$@" >"$(log "$name")" 2>&1 &
-  names+=("$name")
-  pids+=("$!")
-}
-failed=0
-# Names the suites still running every 30 s, so a long quiet stretch (CI's log
-# shows nothing until a suite ends) reads as progress rather than a stall.
-ticker() {
-  while sleep 30; do
-    local running=()
-    for i in "${!pids[@]}"; do
-      if kill -0 "${pids[$i]}" 2>/dev/null; then
-        running+=("${names[$i]}")
-      fi
-    done
-    echo "... ${SECONDS}s, still running: ${running[*]}"
-  done
-}
-# Waits for every suite started so far, printing each one's log if it failed.
-settle() {
-  ticker &
-  local ticking=$!
-  for i in "${!pids[@]}"; do
-    if wait "${pids[$i]}"; then
-      echo "ok      ${names[$i]}"
+# Each suite: name, what it needs prepared, and its command. A suite that boots
+# without a prepared need builds it itself; preparing it once keeps suites from
+# racing to build it.
+units=(rust gleam packages lint-rules harness go apigen contracts photon web web-check)
+e2e=(go-e2e python-e2e)
+suite_names=("${units[@]}" "${e2e[@]}")
+declare -A needs=(
+  [gleam]="render"
+  [harness]="iroh render cli snapshot"
+  [contracts]="iroh snapshot web-deps"
+  [web]="web-deps"
+  [web - check]="web-deps"
+  [go - e2e]="iroh render snapshot"
+  [python - e2e]="iroh render cli snapshot"
+)
+# Suites that run one at a time after the others under --full: the hosted VM
+# cannot hold the unit suites, TypeScript compiler, and both end-to-end harnesses
+# at once. Each harness still uses its lane plan.
+exclusive=(web-check go-e2e python-e2e)
+suite_command() {
+  case "$1" in
+  rust)
+    cargo test --quiet --release --locked --manifest-path native/render/Cargo.toml &&
+      cargo test --quiet --locked --manifest-path native/iroh/Cargo.toml
+    ;;
+  gleam) (cd apps/albedo && gleam test) ;;
+  packages) test/packages.sh test ;;
+  lint-rules) tools/lint/test.sh ;;
+  harness) python3 -m pytest -q -n "$ALBEDO_TEST_HARNESS_JOBS" test/harness perf/contract_test.py ;;
+  go) CGO_ENABLED=1 go -C cli test -race ./internal/... ./cmd/... ;;
+  apigen) go -C cli/tools/apigen test . ;;
+  # Each wire format two languages share, both directions, batched through one
+  # peer process per side (test/contract/run.py). It loads the snapshot's beams.
+  contracts) python3 test/contract/run.py ;;
+  photon) "${ALBEDO_PHOTON_TEST_PYTHON:-python3}" -m pytest -q test/photon ;;
+  web) node --test web/scripts/*.test.mjs ;;
+  web-check) npm --prefix web run check ;;
+  # The Go e2e suite builds its own CLI and boots a hermetic daemon, so it must
+  # never reuse a cached run. Bound parallel scenarios while the other suites run.
+  go-e2e) go -C cli test -count=1 -parallel="$ALBEDO_TEST_GO_JOBS" ./test/e2e ;;
+  python-e2e)
+    if $full; then
+      e2e/run.sh
     else
-      failed=1
-      echo "FAILED  ${names[$i]}"
-      cat "$(log "${names[$i]}")"
+      local selected
+      mapfile -t selected < <(python3 e2e/e2e_select.py --print-reasons)
+      e2e/run.sh "${selected[@]}"
     fi
-  done
-  kill "$ticking"
-  wait "$ticking" 2>/dev/null || true
-  names=()
-  pids=()
+    ;;
+  esac
 }
+
+usage() {
+  echo "usage: $0 [--full] [--no-static] [--list] [units | e2e | SUITE ...]" >&2
+  exit 2
+}
+known() {
+  local name
+  for name in "${suite_names[@]}"; do [[ $name == "$1" ]] && return 0; done
+  return 1
+}
+contains() {
+  local item="$1" name
+  shift
+  for name in "$@"; do [[ $name == "$item" ]] && return 0; done
+  return 1
+}
+
+full=false
+static=true
+chosen=()
+for arg in "$@"; do
+  case "$arg" in
+  --full) full=true ;;
+  --no-static) static=false ;;
+  --list)
+    for name in "${suite_names[@]}"; do
+      printf '%s%s\n' "$name" "${needs[$name]:+ (needs ${needs[$name]})}"
+      declare -f suite_command | awk -v name="$name" '
+        $0 ~ "^ *" name "\\)" { on = 1; next }
+        on && !/^ *;;$/ { sub(/^ */, "    "); print }
+        on && /^ *;;$/ { exit }'
+    done
+    exit 0
+    ;;
+  -*) usage ;;
+  units | e2e)
+    if [[ $arg == units ]]; then group=("${units[@]}"); else group=("${e2e[@]}"); fi
+    for name in "${group[@]}"; do
+      contains "$name" "${chosen[@]}" || chosen+=("$name")
+    done
+    static=false
+    ;;
+  *)
+    known "$arg" || {
+      echo "unknown suite: $arg ($0 --list names them)" >&2
+      exit 2
+    }
+    contains "$arg" "${chosen[@]}" || chosen+=("$arg")
+    static=false
+    ;;
+  esac
+done
 
 # Whether the change touches a path under $1, against main, staged or not, or new.
 changed() {
@@ -109,40 +142,126 @@ changed() {
   fi
 }
 
-suite "gleam test" sh -c 'cd apps/albedo && gleam test'
-suite "workspace packages" test/packages.sh test
-suite "lint rules" tools/lint/test.sh
-suite "python harness" python3 -m pytest -q -n "$ALBEDO_TEST_HARNESS_JOBS" test/harness perf/contract_test.py
-suite "go test" env CGO_ENABLED=1 go -C cli test -race ./internal/... ./cmd/...
-suite "API contract" go -C cli/tools/apigen test .
-# Each wire format two languages share, both directions, batched through one
-# peer process per side (test/contract/run.py). It loads the snapshot's beams.
-suite "contracts" python3 test/contract/run.py
-suite "Photon transport" "$ALBEDO_PHOTON_TEST_PYTHON" -m pytest -q test/photon
-suite "web client" node --test web/scripts/*.test.mjs
-# the Go e2e suite builds its own CLI and boots a hermetic daemon, so it must
-# never reuse a cached run. Bound parallel scenarios while the other suites run.
-go_parallel="$ALBEDO_TEST_GO_JOBS"
-if $full; then
-  # The hosted VM cannot hold the unit suites, TypeScript compiler, and
-  # both end-to-end harnesses at once. Each harness still uses its lane plan.
-  settle
-  suite "web check" npm --prefix web run check
-  settle
-  suite "go e2e" go -C cli test -count=1 -parallel="$go_parallel" ./test/e2e
-  settle
-  suite "python e2e" e2e/run.sh
-else
-  if changed cli/; then
-    suite "go e2e" go -C cli test -count=1 -parallel="$go_parallel" ./test/e2e
-  fi
-  if changed web/; then
-    suite "web check" npm --prefix web run check
-  fi
-  mapfile -t selected < <(python3 e2e/e2e_select.py --print-reasons)
-  suite "python e2e" e2e/run.sh "${selected[@]}"
+if ((${#chosen[@]} == 0)); then
+  for name in "${suite_names[@]}"; do
+    case "$name" in
+    web-check) { $full || changed web/; } && chosen+=("$name") ;;
+    go-e2e) { $full || changed cli/; } && chosen+=("$name") ;;
+    *) chosen+=("$name") ;;
+    esac
+  done
 fi
+
+# shellcheck source=/dev/null
+source test/resources.sh
+export ALBEDO_NO_BROWSER=1
+# gleam test walks test/ while the Python suites run; bytecode written into the
+# tree can vanish mid-walk and fail it, so Python caches it outside.
+export PYTHONPYCACHEPREFIX="${ALBEDO_TEST_TMP:-/tmp/albedo-tests}/pycache"
+# a detached kernel a suite left behind ends soon after, not in an hour
+export ALBEDO_KERNEL_GRACE_SECONDS=20
+
+scratch="${ALBEDO_TEST_TMP:-/tmp/albedo-tests}/gate-$$"
+mkdir -p "$scratch"
+# An interrupted gate still stops what it started before removing the snapshot.
+trap 'test/reap-daemons.sh "$scratch" || true; rm -rf "$scratch"' EXIT
+
+names=()
+pids=()
+failed=0
+log() {
+  echo "$scratch/$1.log"
+}
+start() {
+  suite_command "$1" >"$(log "$1")" 2>&1 &
+  names+=("$1")
+  pids+=("$!")
+}
+# Names the suites still running every 30 s, so a long quiet stretch (CI's log
+# shows nothing until a suite ends) reads as progress rather than a stall.
+ticker() {
+  while sleep 30; do
+    local running=()
+    for i in "${!pids[@]}"; do
+      if kill -0 "${pids[$i]}" 2>/dev/null; then
+        running+=("${names[$i]}")
+      fi
+    done
+    echo "... ${SECONDS}s, still running: ${running[*]}"
+  done
+}
+# Waits for every suite started so far, printing each one's log if it failed.
+settle() {
+  ((${#pids[@]})) || return 0
+  ticker &
+  local ticking=$!
+  for i in "${!pids[@]}"; do
+    if wait "${pids[$i]}"; then
+      echo "ok      ${names[$i]}"
+    else
+      failed=1
+      echo "FAILED  ${names[$i]}"
+      cat "$(log "${names[$i]}")"
+    fi
+  done
+  kill "$ticking"
+  wait "$ticking" 2>/dev/null || true
+  names=()
+  pids=()
+}
+
+# A static failure stops the gate before the suites spend their minutes.
+if $static; then
+  test/quick.sh
+fi
+# The Rust tests run before the pairing helper and renderer builds reuse their
+# compiled dependencies.
+if contains rust "${chosen[@]}"; then
+  start rust
+  settle
+fi
+
+wanted=" "
+for name in "${chosen[@]}"; do wanted+="${needs[$name]:-} "; done
+want() { [[ $wanted == *" $1 "* ]]; }
+if want web-deps; then
+  test -d web/node_modules || npm --prefix web ci --no-audit --no-fund
+fi
+if want iroh; then
+  # the daemon asks the pairing helper about a relay before it saves one; the
+  # snapshot launcher, the e2e daemons, and the contracts all run this build
+  ALBEDO_IROH_BIN="$(test/iroh-helper.sh)"
+  export ALBEDO_IROH_BIN
+fi
+if want render; then
+  native/render/install.sh
+fi
+if want cli; then
+  # the Python e2e suite drives the CLI through this binary
+  go -C cli build -o bin/ ./cmd/albedo...
+fi
+if want snapshot; then
+  ALBEDO_TEST_DAEMON="$(test/snapshot-daemon.sh "$scratch/daemon")"
+  export ALBEDO_TEST_DAEMON
+fi
+
+for name in "${chosen[@]}"; do
+  [[ $name == rust ]] && continue
+  if $full && contains "$name" "${exclusive[@]}"; then
+    continue
+  fi
+  start "$name"
+done
 settle
+if $full; then
+  for name in "${exclusive[@]}"; do
+    if contains "$name" "${chosen[@]}"; then
+      start "$name"
+      settle
+    fi
+  done
+fi
+
 # Kernels a suite detached get their grace period to leave; anything from this
 # gate's snapshot still running after that was leaked by a scenario.
 if ! test/reap-daemons.sh "$scratch" "$((ALBEDO_KERNEL_GRACE_SECONDS + 10))"; then

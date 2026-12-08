@@ -1,37 +1,156 @@
 #!/usr/bin/env bash
-# Run formatters, lint, type checks, and generated-code checks. Marmot checks
-# its bindings against fresh production storage. test.sh runs this first.
+# The static checks, in two groups (robot-docs/testing.md#static-checks):
 #
-# Run it before every commit. jj never runs git hooks, so pre-commit does not
-# guard a `jj commit`; this script is the hook for those.
+#   hygiene     formatting, lint, dead code, lockfiles, and documentation links
+#   compliance  types, import layers, generated code, package builds, and the
+#               property-wrapper rule
+#
+#   test/quick.sh                   every check
+#   test/quick.sh hygiene           one group (CI's checks.yml)
+#   test/quick.sh go-lint marmot    named checks
+#   test/quick.sh --list            each check, its group, and its command
+#
+# Each check runs the tools on PATH, so it works inside `nix develop` or with the
+# tools installed another way. format runs first because it rewrites what it
+# fixes; the rest run side by side, and every failing check prints its log.
+# test.sh runs every check before its suites. jj never runs git hooks, so run
+# this before a `jj commit`.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-source test/resources.sh
+hygiene=(format docs-links python-type-lint python-dead-code uv-lock gleam-lint go-lint go-deadcode)
+compliance=(python-types python-layers property-wrappers marmot packages api-generated web-generated)
 
-# treefmt runs the formatters and linters configured in nix/treefmt.nix.
-# It rewrites what it fixes and fails when it had to, so commit the result.
-nix fmt -- --fail-on-change --no-cache
-ty check --python "$ALBEDO_PHOTON_TEST_PYTHON"
-python3 test/lint_types.py
-vulture
-PYTHONPATH=python lint-imports --no-cache
-uv lock --check --offline --no-python-downloads --project python
-test/gleam-lint.sh
-python3 test/marmot.py --check
-test/packages.sh check
-go -C cli/tools/apigen run . -check
-test -d web/node_modules || npm --prefix web ci --no-audit --no-fund
-npm --prefix web run generate:check
-test/property_wrappers.py
-CGO_ENABLED=0 go -C cli vet ./...
-(cd cli && golangci-lint run ./internal/... ./cmd/... ./test/...)
-(cd cli/tools/apigen && golangci-lint run --config ../../.golangci.yml ./...)
-(
-  cd cli
-  out=$(CGO_ENABLED=0 deadcode -test ./internal/... ./cmd/...)
+# One function per check, named check_<name with - as _>. `--list` prints the body.
+check_format() {
+  # treefmt runs every formatter and linter configured in nix/treefmt.nix.
+  nix fmt -- --fail-on-change --no-cache
+}
+check_docs_links() {
+  python3 test/docs_drift.py
+}
+check_python_type_lint() {
+  python3 test/lint_types.py
+}
+check_python_dead_code() {
+  vulture
+}
+check_uv_lock() {
+  uv lock --check --offline --no-python-downloads --project python
+}
+check_gleam_lint() {
+  test/gleam-lint.sh
+}
+check_go_lint() {
+  CGO_ENABLED=0 go -C cli vet ./...
+  (cd cli && golangci-lint run ./internal/... ./cmd/... ./test/...)
+  (cd cli/tools/apigen && golangci-lint run --config ../../.golangci.yml ./...)
+}
+check_go_deadcode() {
+  local out
+  out=$(cd cli && CGO_ENABLED=0 deadcode -test ./internal/... ./cmd/...)
   if [[ -n $out ]]; then
     printf '%s\n' "$out" >&2
-    exit 1
+    return 1
   fi
-)
+}
+check_python_types() {
+  # The dev shell names the interpreter that has every optional dependency.
+  ty check ${ALBEDO_PHOTON_TEST_PYTHON:+--python "$ALBEDO_PHOTON_TEST_PYTHON"}
+}
+check_python_layers() {
+  PYTHONPATH=python lint-imports --no-cache
+}
+check_property_wrappers() {
+  test/property_wrappers.py
+}
+check_marmot() {
+  # Marmot checks its bindings against fresh production storage.
+  python3 test/marmot.py --check
+}
+check_packages() {
+  test/packages.sh check
+}
+check_api_generated() {
+  go -C cli/tools/apigen run . -check
+}
+check_web_generated() {
+  test -d web/node_modules || npm --prefix web ci --no-audit --no-fund
+  npm --prefix web run generate:check
+}
+
+usage() {
+  echo "usage: $0 [--list] [hygiene | compliance | CHECK ...]" >&2
+  exit 2
+}
+group_of() {
+  local name
+  for name in "${hygiene[@]}"; do [[ $name == "$1" ]] && echo hygiene && return; done
+  for name in "${compliance[@]}"; do [[ $name == "$1" ]] && echo compliance && return; done
+  return 1
+}
+
+selected=()
+for arg in "$@"; do
+  case "$arg" in
+  --list)
+    for name in "${hygiene[@]}" "${compliance[@]}"; do
+      printf '%s (%s)\n' "$name" "$(group_of "$name")"
+      declare -f "check_${name//-/_}" | sed '1,2d;$d'
+    done
+    exit 0
+    ;;
+  hygiene) selected+=("${hygiene[@]}") ;;
+  compliance) selected+=("${compliance[@]}") ;;
+  -*) usage ;;
+  *)
+    group_of "$arg" >/dev/null || {
+      echo "unknown check: $arg (test/quick.sh --list names them)" >&2
+      exit 2
+    }
+    selected+=("$arg")
+    ;;
+  esac
+done
+((${#selected[@]})) || selected=("${hygiene[@]}" "${compliance[@]}")
+
+# shellcheck source=/dev/null
+source test/resources.sh
+scratch="$(mktemp -d)"
+trap 'rm -rf "$scratch"' EXIT
+failed=()
+names=()
+pids=()
+
+finish() {
+  local name="$1" status="$2"
+  if ((status == 0)); then
+    echo "ok      $name"
+  else
+    echo "FAILED  $name"
+    cat "$scratch/$name.log"
+    failed+=("$name")
+  fi
+}
+
+for name in "${selected[@]}"; do
+  if [[ $name == format ]]; then
+    status=0
+    check_format >"$scratch/$name.log" 2>&1 || status=$?
+    finish format "$status"
+  else
+    ("check_${name//-/_}") >"$scratch/$name.log" 2>&1 &
+    names+=("$name")
+    pids+=("$!")
+  fi
+done
+for i in "${!pids[@]}"; do
+  status=0
+  wait "${pids[$i]}" || status=$?
+  finish "${names[$i]}" "$status"
+done
+
+if ((${#failed[@]})); then
+  echo "static checks failed: ${failed[*]}" >&2
+  exit 1
+fi

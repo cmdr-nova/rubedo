@@ -1,4 +1,6 @@
-# Enforces Conventional Commits on new commits via cocogitto.
+# Hygiene: Conventional Commits (cocogitto) and `test/quick.sh hygiene`, the
+# formatting, lint, dead-code, lockfile, and documentation-link checks.
+# tests.yml runs the compliance checks and the suites.
 when:
   - event: ['push', 'pull_request']
     branch: ['main']
@@ -15,6 +17,23 @@ environment:
     experimental-features = nix-command flakes
     extra-substituters = https://cache.nixos.org
     extra-trusted-public-keys = cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY=
+  # Caches live outside the checkout so treefmt and gleam never walk them.
+  GOCACHE: '/workspace/.cache/go-build'
+  GOMODCACHE: '/workspace/.cache/go-mod'
+  GOLANGCI_LINT_CACHE: '/workspace/.cache/golangci-lint'
+
+# Spindle keeps caches per workflow file, so these hold only lint builds.
+cache:
+  - key: go
+    hash: [cli/go.sum, cli/tools/apigen/go.sum, flake.lock]
+    fallback: true
+    when: always
+    paths:
+      [
+        /workspace/.cache/go-build,
+        /workspace/.cache/go-mod,
+        /workspace/.cache/golangci-lint,
+      ]
 
 steps:
   - name: check commit messages
@@ -27,7 +46,9 @@ steps:
       if git show-ref --verify --quiet refs/remotes/origin/main \
         && base_sha=$(git merge-base origin/main "$head_sha") \
         && [ "$base_sha" != "$head_sha" ]; then
-        nix shell --inputs-from . nixpkgs#cocogitto -c cog check "${base_sha}..${head_sha}"
+        nix develop -c cog check "${base_sha}..${head_sha}"
       else
-        git log -1 --format=%B "$head_sha" | nix shell --inputs-from . nixpkgs#cocogitto -c cog verify --file -
+        git log -1 --format=%B "$head_sha" | nix develop -c cog verify --file -
       fi
+  - name: hygiene checks
+    command: nix develop -c test/quick.sh hygiene

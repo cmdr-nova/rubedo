@@ -1,9 +1,10 @@
 # Test execution
 
-[test.sh](../test.sh) is the pre-commit gate. With no arguments, it selects
-Python end-to-end scenarios affected by the change and runs Go end-to-end tests
-for CLI changes. `./test.sh --full` runs all end-to-end scenarios and the web
-check. Manual tests under `test/manual` are opt-in.
+[test.sh](../test.sh) is the pre-commit gate. It runs the
+[static checks](#static-checks), then the [suites](#the-gate). With no
+arguments, it selects Python end-to-end scenarios affected by the change and
+runs Go end-to-end tests for CLI changes. `./test.sh --full` runs all end-to-end
+scenarios and the web check. Manual tests under `test/manual` are opt-in.
 
 Run repository scripts from the repository root inside `nix develop`. Run the
 daemon's `gleam test` from `apps/albedo`, or use
@@ -257,15 +258,68 @@ daemon reads at boot, set them in `prepare`, as the
 [event socket property](../e2e/events_test.py) does. Turn each confirmed failure
 into a named regression test and a fix.
 
-## Gate and resource limits
+## Static checks
 
-[test/quick.sh](../test/quick.sh) runs formatting, type, lint, generated-code,
-and Go vet checks before the suites. It also builds each
-[workspace package](workspace-packages.md) with warnings as errors, and the gate
-runs each package's own tests as a suite. The gate builds a daemon snapshot and
-launches suites concurrently. Its end-to-end selection and web checks depend on
-the changed paths or `--full`. See [test.sh](../test.sh) for that selection and
+[test/quick.sh](../test/quick.sh) defines every static check by name, in two
+groups:
+
+- `hygiene` checks formatting, lint, dead code, lockfiles, and documentation
+  links: `format` (treefmt), `docs-links`, `python-type-lint`,
+  `python-dead-code`, `uv-lock`, `gleam-lint`, `go-lint`, and `go-deadcode`.
+- `compliance` checks the code against its contracts and policies:
+  `python-types` (ty), `python-layers` (import-linter), `property-wrappers`,
+  `marmot` (bindings against fresh production storage), `packages` (each
+  [workspace package](workspace-packages.md) built with warnings as errors),
+  `api-generated`, and `web-generated`.
+
+Run `test/quick.sh` for every check, `test/quick.sh hygiene` or
+`test/quick.sh compliance` for one group, or name checks, as in
+`test/quick.sh go-lint marmot`. `test/quick.sh --list` prints each check's
+command. `format` runs first because it rewrites what it fixes. The other checks
+run side by side, and the script prints the log of each one that fails. See
 [Gleam lint](gleam-lint.md) for lint profiles.
+
+Each check runs the tools on `PATH`. Inside `nix develop` they are the pinned
+versions from the [development shell](../nix/devShells.nix). Without Nix,
+install the tools a check names and run that check by name. `format` needs Nix,
+because treefmt reads the configuration Nix generates from
+[nix/treefmt.nix](../nix/treefmt.nix); without it, run the formatters that file
+configures. `gleam-lint` builds `albedo-lint` with Nix when it can and otherwise
+uses `albedo-lint` from `PATH`. CI runs every check inside `nix develop`, so a
+check you cannot run locally still runs before merge.
+
+## The gate
+
+[test.sh](../test.sh) runs the static checks, then named suites. Run
+`./test.sh --list` for each suite, what it needs, and its command. Name suites
+to run only those, without static checks, as in `./test.sh contracts go-e2e`.
+`--no-static` keeps the default suites and skips the static checks. Static
+failures stop the gate before the suites start.
+
+The gate prepares only what the chosen suites need: the pairing helper, the
+renderer, the CLI, the web client's dependencies, and one daemon snapshot. A
+suite run outside the gate builds its own copy of a missing need, so preparing
+each once keeps the suites from building them side by side. It then launches the
+suites concurrently. The web check and Go end-to-end suite run by default only
+for changes under `web/` and `cli/`, and the Python end-to-end suite runs the
+scenarios [e2e/e2e_select.py](../e2e/e2e_select.py) picks. `--full` runs every
+suite and scenario. Under `--full`, the web check and the two end-to-end suites
+run one at a time after the others.
+
+`./test.sh` also takes two groups of suites: `units`, every suite but the
+end-to-end ones, and `e2e`, the Go and Python end-to-end suites.
+
+CI splits this work across three workflows that run side by side on pushes and
+pull requests. Spindle cannot order workflows or pass files between them, and
+keeps each workflow file's caches apart, so each workflow runs its steps one
+after the other on one VM and reuses its own compiled artefacts from earlier
+runs:
+
+- [checks.yml](../.tangled/workflows/checks.yml) checks commit messages against
+  Conventional Commits, then runs `test/quick.sh hygiene`.
+- [tests.yml](../.tangled/workflows/tests.yml) runs `test/quick.sh compliance`,
+  then `./test.sh --full units`.
+- [e2e.yml](../.tangled/workflows/e2e.yml) runs `./test.sh --full e2e`.
 
 The snapcompact tests in `gleam test` render frames through `albedo-render`. The
 daemon looks for `albedo-render` in `apps/albedo/priv/bin`, then on `PATH`. The
@@ -276,6 +330,8 @@ point,
 runs that script first. The script needs `cargo` from `nix develop`. Run the
 install script again after changing `native/render`, because `gleam test` does
 not rebuild a renderer that is already installed.
+
+## Resource limits
 
 [test/resources.py](../test/resources.py) calculates concurrency limits from CPU
 and available memory. It reserves one quarter of memory and gives half of the
@@ -306,9 +362,9 @@ add to theirs. See [Gleam lint memory](gleam-lint.md#memory).
 
 The full gate runs unit suites together, then the web check, Go end-to-end
 suite, and Python end-to-end suite one at a time. The selected local gate runs
-its suites together. CI's [workflow](../.tangled/workflows/test.yml) puts
-`TMPDIR` and `ALBEDO_TEST_TMP` under `/dev/shm`, so scratch files use the same
-memory.
+its suites together. CI's [tests](../.tangled/workflows/tests.yml) and
+[e2e](../.tangled/workflows/e2e.yml) workflows put `TMPDIR` and
+`ALBEDO_TEST_TMP` under `/dev/shm`, so scratch files use the same memory.
 
 Do not let a test start background work that it does not check. For example,
 [dev-proxy.test.mjs](../web/scripts/dev-proxy.test.mjs) loads only the server

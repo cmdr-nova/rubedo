@@ -293,11 +293,12 @@ Follow these conventions across the test suites:
   `with` block that started it. Never boot a daemon yourself. Read the
   [harness docstring](../e2e/harness.py) for the API.
 - Signal only processes the test can show are its own. See
-  [gate and resource limits](testing.md#gate-and-resource-limits).
+  [resource limits](testing.md#resource-limits).
 - Keep live network and credential experiments out of the suite. Those belong in
   `test/manual`.
-- Add new suites to [test.sh](../test.sh), which lists every check that must
-  pass.
+- Add a new suite to the list in [test.sh](../test.sh) with what it needs
+  prepared, and a new static check to its group in
+  [test/quick.sh](../test/quick.sh). See [the gate](testing.md#the-gate).
 - Run the affected suites and report real results before calling the work done.
 
 ## Related pages

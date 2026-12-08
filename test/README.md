@@ -8,8 +8,10 @@ supply shared test infrastructure and manual experiments.
 These scripts manage validation runs and test daemons:
 
 - [`test.sh`](../test.sh) is the repository-root commit gate. Its default
-  selects affected end-to-end scenarios, and `--full` selects the full set.
-- [`quick.sh`](quick.sh) runs static checks.
+  selects affected end-to-end scenarios, `--full` selects the full set, and
+  named suites run alone.
+- [`quick.sh`](quick.sh) runs the static checks, by group (`hygiene` or
+  `compliance`) or by name.
 - [`packages.sh`](packages.sh) checks or tests workspace packages and
   synchronizes manifests with `sync`.
 - [`snapshot-daemon.sh`](snapshot-daemon.sh) creates a private launcher.

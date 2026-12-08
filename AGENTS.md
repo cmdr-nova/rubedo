@@ -83,26 +83,33 @@ Run `nix fmt` before committing any change, including prose-only changes.
 and CI fails when formatting would change a file. Prettier rewraps Markdown at
 80 columns, so edited wiki and instruction pages usually need it too.
 
-Run the checks relevant to each changed language:
+Run the checks relevant to each changed language. `test/quick.sh` names each
+static check, and `./test.sh` names each suite; `--list` prints their commands.
 
 - For Gleam, run `(cd apps/albedo && gleam check)`,
-  `gleam format apps/albedo/src apps/albedo/test`, and `test/gleam-lint.sh`.
-- For Python, run `ruff format`, `ruff check`, `ty check`,
-  `python3 test/lint_types.py`, `vulture`, and
-  `PYTHONPATH=python lint-imports --no-cache`.
-- For Go, run `CGO_ENABLED=0 go -C cli vet ./...`,
-  `(cd cli && golangci-lint run ./internal/... ./cmd/... ./test/...)`,
-  `(cd cli && CGO_ENABLED=0 deadcode -test ./internal/... ./cmd/...)`,
-  `CGO_ENABLED=1 go -C cli test -race ./internal/... ./cmd/...`, and
+  `test/quick.sh format gleam-lint packages`, and the suites that cover the
+  change, such as `./test.sh gleam packages`.
+- For Python, run
+  `test/quick.sh format python-types python-type-lint python-dead-code python-layers`.
+- For Go, run `test/quick.sh go-lint go-deadcode`, `./test.sh go`, and
   `python3 test/gopls_all.py` inside `nix develop`.
-- For the renderer, run
-  `cargo test --release --locked --manifest-path native/render/Cargo.toml`.
+- For the renderer, run `./test.sh rust`.
 
-[test/quick.sh](test/quick.sh) runs the static checks, and [test.sh](test.sh)
-runs the pre-commit gate. By default, `test.sh` selects affected end-to-end
-tests. Use that default locally unless the task needs `./test.sh --full` for the
-full CI selection. [Gleam lint](robot-docs/gleam-lint.md) describes the lint
-script's optional `--review` and `--all` profiles.
+[test/quick.sh](test/quick.sh) runs the static checks in two groups: `hygiene`
+(formatting, lint, dead code, lockfiles, and doc links) and `compliance` (types,
+import layers, generated code, package builds, and the property-wrapper rule).
+[test.sh](test.sh) runs the pre-commit gate: every static check, then the
+suites. By default, `test.sh` selects affected end-to-end tests. Use that
+default locally unless the task needs `./test.sh --full` for the full CI
+selection. [Gleam lint](robot-docs/gleam-lint.md) describes the lint script's
+optional `--review` and `--all` profiles.
+
+Every check runs the tools on `PATH`, so a contributor without Nix can install a
+check's tools and run it by name. `format` needs Nix. CI runs every check inside
+`nix develop`: [checks.yml](.tangled/workflows/checks.yml) runs commit messages
+and hygiene, [tests.yml](.tangled/workflows/tests.yml) runs compliance and the
+unit suites, and [e2e.yml](.tangled/workflows/e2e.yml) runs the end-to-end
+suites. See [static checks](robot-docs/testing.md#static-checks).
 
 [test.sh](test.sh) runs from the checkout and does not evaluate the flake or
 build packaged outputs. When a change touches `flake.nix`, `flake.lock`,
