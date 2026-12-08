@@ -11,6 +11,7 @@
 //// reasons: `enoent` and other POSIX atoms, `invalid` for content that is not
 //// the expected JSON, and `busy` when the settings lock stays held.
 
+import albedo_bytes/text as native_text
 import albedo_clock
 import albedo_file
 import albedo_file/info as file_info
@@ -690,8 +691,9 @@ pub fn to_dynamic(value: a) -> Dynamic
 // ---- natives ----------------------------------------------------------------
 
 /// A path given as a binary or a character list, as a binary.
-@external(erlang, "unicode", "characters_to_binary")
-fn text_path(path: String) -> String
+fn text_path(path: String) -> String {
+  native_text.to_string(to_dynamic(path)) |> result.unwrap(path)
+}
 
 @external(erlang, "erlang", "is_binary")
 fn is_binary(value: Dynamic) -> Bool

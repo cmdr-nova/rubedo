@@ -21,6 +21,16 @@ pub fn from_characters(value: Dynamic) -> Result(Option(String), Nil) {
   }
 }
 
+/// Convert Unicode character data from a native caller to UTF-8 text.
+/// Incomplete or invalid encoded text and values the converter cannot accept
+/// are an error.
+pub fn to_string(value: Dynamic) -> Result(String, Nil) {
+  case from_characters(value) {
+    Ok(Some(text)) -> Ok(text)
+    Ok(None) | Error(Nil) -> Error(Nil)
+  }
+}
+
 @external(erlang, "unicode", "characters_to_binary")
 fn characters_to_binary(value: Dynamic) -> Dynamic
 

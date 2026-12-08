@@ -12,6 +12,7 @@
 //// each provider callback the runner it runs commands through.
 
 import albedo_bytes/scalars
+import albedo_bytes/text
 import albedo_file
 import albedo_file/info
 import albedo_sdk/local_command
@@ -627,17 +628,12 @@ fn link_target(path: String) -> Result(BitArray, Nil) {
   // characters, and any other as raw bytes.
   case decode.run(target, decode.bit_array) {
     Ok(bytes) -> Ok(bytes)
-    Error(_) ->
-      decode.run(characters_to_binary(target), decode.bit_array)
-      |> result.replace_error(Nil)
+    Error(_) -> text.to_string(target) |> result.map(bit_array.from_string)
   }
 }
 
 @external(erlang, "file", "read_link_all")
 fn read_link_all(path: String) -> Result(Dynamic, Dynamic)
-
-@external(erlang, "unicode", "characters_to_binary")
-fn characters_to_binary(characters: Dynamic) -> Dynamic
 
 /// Whether `left` and `right` name one directory: the same path, or the
 /// same device and inode, so a home reached through a symbolic link still

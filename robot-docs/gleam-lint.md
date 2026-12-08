@@ -28,6 +28,8 @@ the default gate.
 addition to glinter's rules. The rule implementations cover
 [clock access](#clock-rules) outside
 [`albedo_clock`](../packages/albedo_clock/src/albedo_clock.gleam),
+[runtime FFI ownership](#runtime-ffi-owner-rules) for environment variables,
+external terms, and native UTF-8 conversion,
 [text scalar operations](#text-and-token-rules) outside
 [`albedo_bytes/scalars`](../packages/albedo_bytes/src/albedo_bytes/scalars.gleam),
 [text decisions and token estimates](#text-and-token-rules),
@@ -131,6 +133,44 @@ and timer ownership outside
   `gleam/erlang/process.sleep` and `gleam/erlang/process.send_after`. Use
   `albedo_clock.sleep`, `albedo_clock.send_after`, or `albedo_clock.delay_ms` so
   simulated test time applies.
+
+## Runtime FFI owner rules
+
+Three rules keep shared Erlang runtime bindings inside their owning packages
+across `apps/albedo` and workspace packages. All three are errors in the default
+profile and filter `index.paths_of(index, source)` through `layout.is_source`
+and `layout.module_of` so a test file or an exempt edge never hides a finding in
+another source module.
+
+- [`albedo_env_owner`](../tools/lint/src/albedo_lint/rules/env_owner.gleam)
+  flags `@external(erlang, "os", ...)` bindings to `getenv`, `putenv`,
+  `unsetenv`, and `env` outside
+  [`albedo_env`](../packages/albedo_env/src/albedo_env.gleam).
+  `albedo_ports/subprocess` is an explicit edge for `os:env` only because
+  `albedo_ports` does not depend on `albedo_env`. Use `albedo_env` (`lookup`,
+  `get`, `set`, `unset`, or `all`).
+- [`albedo_term_codec`](../tools/lint/src/albedo_lint/rules/term_codec.gleam)
+  flags `@external(erlang, "erlang", ...)` bindings to `term_to_binary` and
+  `binary_to_term` outside
+  [`albedo_bytes/term_codec`](../packages/albedo_bytes/src/albedo_bytes/term_codec.gleam).
+  Explicit edges cover `albedo/composition/extension_cache` for `binary_to_term`
+  only (its sealed-build cache contains closures for unloaded beams, which
+  `binary_to_term([safe])` refuses) and `albedo_file/journal` for both (since
+  `albedo_file` does not depend on `albedo_bytes`).
+- [`albedo_unicode_owner`](../tools/lint/src/albedo_lint/rules/unicode_owner.gleam)
+  flags `@external(erlang, "unicode", "characters_to_binary")` outside
+  [`albedo_bytes`](../packages/albedo_bytes/src/albedo_bytes.gleam) and
+  [`albedo_bytes/text`](../packages/albedo_bytes/src/albedo_bytes/text.gleam).
+  Leaf packages that do not depend on `albedo_bytes` (`albedo_env`,
+  `albedo_file`, `albedo_file/info`, `albedo_ports/subprocess`,
+  `albedo_protect`, and `aws_event_stream`) are listed in the rule's `edges`.
+  Use `albedo_bytes/text` (`from_characters` or `to_string`),
+  `albedo_bytes.utf8`, or `gleam/erlang/charlist.to_string`.
+
+The rule tests in
+[runtime_ffi_owners_test.gleam](../tools/lint/test/albedo_lint/runtime_ffi_owners_test.gleam)
+verify violations, owner exemptions, per-function and leaf-package edges, and
+twin-file behavior.
 
 ## Text and token rules
 

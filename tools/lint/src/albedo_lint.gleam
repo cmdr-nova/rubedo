@@ -8,15 +8,18 @@ import albedo_lint/index
 import albedo_lint/registrations
 import albedo_lint/rules/clock
 import albedo_lint/rules/core_extension_import
+import albedo_lint/rules/env_owner
 import albedo_lint/rules/extension_capability
 import albedo_lint/rules/extension_external
 import albedo_lint/rules/extension_raw_store
 import albedo_lint/rules/package_external
 import albedo_lint/rules/process_registration
 import albedo_lint/rules/table_ownership
+import albedo_lint/rules/term_codec
 import albedo_lint/rules/text_decisions
 import albedo_lint/rules/text_scalars
 import albedo_lint/rules/token_estimates
+import albedo_lint/rules/unicode_owner
 import argv
 import gleam/io
 import gleam/list
@@ -47,6 +50,9 @@ pub fn main() -> Nil {
         text_decisions.rule(index),
         token_estimates.rule(index),
         clock.rule(index),
+        env_owner.rule(index),
+        term_codec.rule(index),
+        unicode_owner.rule(index),
         extension_external.rule(index),
         core_extension_import.rule(index),
         process_registration.rule(index),

@@ -5,6 +5,7 @@
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/charlist.{type Charlist}
+import gleam/list
 import gleam/option.{type Option, None, Some}
 
 /// The value of environment variable `name`, or `None` when it is unset.
@@ -33,6 +34,16 @@ pub fn unset(name: String) -> Nil {
   let _ = unsetenv(charlist.from_string(name))
   Nil
 }
+
+/// Every environment variable currently set in the VM, as `#(name, value)`.
+pub fn all() -> List(#(String, String)) {
+  list.map(os_env(), fn(entry) {
+    #(charlist.to_string(entry.0), charlist.to_string(entry.1))
+  })
+}
+
+@external(erlang, "os", "env")
+fn os_env() -> List(#(Charlist, Charlist))
 
 @external(erlang, "os", "putenv")
 fn putenv(name: Charlist, value: Charlist) -> Bool

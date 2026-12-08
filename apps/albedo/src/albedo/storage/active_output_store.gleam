@@ -8,6 +8,8 @@
 
 import albedo/workspace/disk
 import albedo_bytes/digest
+import albedo_bytes/term_codec
+import albedo_bytes/text
 import albedo_clock
 import albedo_protect
 import albedo_sdk/http_api
@@ -16,6 +18,7 @@ import gleam/crypto
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}
+import gleam/erlang/charlist.{type Charlist}
 import gleam/erlang/process.{type Pid}
 import gleam/int
 import gleam/json
@@ -703,8 +706,8 @@ fn disk_bytes(home: String) -> Int {
 fn usage(home: String) -> Int {
   case read_file(usage_path(home)) {
     Ok(bytes) -> {
-      let assert Ok(total) =
-        decode.run(binary_to_term(bytes, [atom("safe")]), decode.int)
+      let assert Ok(decoded) = term_codec.decode_safe(bytes)
+      let assert Ok(total) = decode.run(decoded, decode.int)
       total
     }
     Error(reason) -> {
@@ -725,7 +728,7 @@ fn new_meta(
 ) -> Dynamic {
   empty_map()
   |> map_put(atom("session"), session, _)
-  |> map_put(atom("owner"), term_to_binary(owner), _)
+  |> map_put(atom("owner"), term_codec.encode(owner), _)
   |> map_put(atom("instance"), instance, _)
   |> map_put(atom("expires"), expires, _)
   |> map_put(atom("created"), albedo_clock.system_ms(), _)
@@ -740,12 +743,14 @@ fn new_meta(
 fn metadata(home: String, id: String) -> Dynamic {
   let assert True = valid_id(id)
   let assert Ok(bytes) = read_file(meta_path(home, id))
-  binary_to_term(bytes, [atom("safe")])
+  let assert Ok(meta) = term_codec.decode_safe(bytes)
+  meta
 }
 
 fn read_metadata(home: String, id: String) -> Result(Dynamic, ReadFailure) {
   case read_file(meta_path(home, id)) {
-    Ok(bytes) -> Ok(binary_to_term(bytes, [atom("safe")]))
+    Ok(bytes) ->
+      term_codec.decode_safe(bytes) |> result.replace_error(Unreadable)
     Error(reason) ->
       case reason == atom.to_dynamic(atom("enoent")) {
         True -> Error(Expired)
@@ -788,7 +793,10 @@ fn meta_string(key: Atom, meta: Dynamic, default: String) -> String {
 /// dead distributed node atoms are never passed to `binary_to_term([safe])`.
 fn owner_alive(raw: Dynamic) -> Bool {
   let pid = case decode.run(raw, decode.bit_array) {
-    Ok(bytes) -> binary_to_term(bytes, [atom("safe")])
+    Ok(bytes) -> {
+      let assert Ok(decoded) = term_codec.decode_safe(bytes)
+      decoded
+    }
     Error(_) -> raw
   }
   is_pid(pid) && process.is_alive(unsafe_pid(pid))
@@ -856,7 +864,7 @@ fn draft_removable(bytes: BitArray, now: Int) -> Bool {
 
 /// Write `value` as an external term through a private temporary file.
 fn save(path: String, value: a) -> Nil {
-  save_bytes(path, term_to_binary(value))
+  save_bytes(path, term_codec.encode(value))
 }
 
 fn save_bytes(path: String, bytes: BitArray) -> Nil {
@@ -919,7 +927,7 @@ fn instance_hex() -> String {
 }
 
 fn pid_string(pid: Pid) -> String {
-  charlist_to_binary(erl_pid_to_list(pid))
+  charlist.to_string(erl_pid_to_list(pid))
 }
 
 fn pid_string_alive(text: String) -> Bool {
@@ -1029,11 +1037,8 @@ fn rootname(name: String) -> String
 fn list_dir_raw(directory: String) -> Result(List(Dynamic), Dynamic)
 
 fn list_dir(directory: String) -> Result(List(String), Dynamic) {
-  list_dir_raw(directory) |> result.map(list.map(_, characters_to_binary))
+  list_dir_raw(directory) |> result.map(list.filter_map(_, text.to_string))
 }
-
-@external(erlang, "unicode", "characters_to_binary")
-fn characters_to_binary(name: Dynamic) -> String
 
 @external(erlang, "file", "make_dir")
 fn make_dir(path: String) -> Dynamic
@@ -1074,12 +1079,6 @@ fn pread(file: File, offset: Int, size: Int) -> Dynamic
 @external(erlang, "file", "close")
 fn close(file: File) -> Dynamic
 
-@external(erlang, "erlang", "term_to_binary")
-fn term_to_binary(value: a) -> BitArray
-
-@external(erlang, "erlang", "binary_to_term")
-fn binary_to_term(bytes: BitArray, options: List(Atom)) -> Dynamic
-
 @external(erlang, "maps", "new")
 fn empty_map() -> Dynamic
 
@@ -1096,13 +1095,10 @@ fn map_get_strict(key: Atom, map: Dynamic) -> Dynamic
 fn is_pid(value: Dynamic) -> Bool
 
 @external(erlang, "erlang", "pid_to_list")
-fn erl_pid_to_list(pid: Pid) -> Dynamic
+fn erl_pid_to_list(pid: Pid) -> Charlist
 
 @external(erlang, "erlang", "list_to_pid")
 fn erl_list_to_pid(text: Dynamic) -> Pid
-
-@external(erlang, "unicode", "characters_to_binary")
-fn charlist_to_binary(chars: Dynamic) -> String
 
 @external(erlang, "unicode", "characters_to_list")
 fn binary_to_charlist(text: String) -> Dynamic

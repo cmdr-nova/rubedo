@@ -8,15 +8,18 @@ import albedo_lint/index
 import albedo_lint/layout
 import albedo_lint/rules/clock
 import albedo_lint/rules/core_extension_import
+import albedo_lint/rules/env_owner
 import albedo_lint/rules/extension_capability
 import albedo_lint/rules/extension_external
 import albedo_lint/rules/extension_raw_store
 import albedo_lint/rules/package_external
 import albedo_lint/rules/process_registration
 import albedo_lint/rules/table_ownership
+import albedo_lint/rules/term_codec
 import albedo_lint/rules/text_decisions
 import albedo_lint/rules/text_scalars
 import albedo_lint/rules/token_estimates
+import albedo_lint/rules/unicode_owner
 import argv
 import glance
 import gleam/bit_array
@@ -738,6 +741,12 @@ fn glinter_test_ignores_and_twins(root: String) -> Nil {
     <> "import gleam/string\n\n"
     <> "@external(erlang, \"erlang\", \"register\")\n"
     <> "fn register_raw(name: String, pid: Int) -> Bool\n\n"
+    <> "@external(erlang, \"os\", \"getenv\")\n"
+    <> "fn env_raw(name: String) -> String\n\n"
+    <> "@external(erlang, \"erlang\", \"term_to_binary\")\n"
+    <> "fn term_raw(value: a) -> BitArray\n\n"
+    <> "@external(erlang, \"unicode\", \"characters_to_binary\")\n"
+    <> "fn unicode_raw(value: String) -> String\n\n"
     <> "fn estimate_size(text: String) -> Int {\n"
     <> "  string.byte_size(text) / 4\n"
     <> "}\n\n"
@@ -750,6 +759,9 @@ fn glinter_test_ignores_and_twins(root: String) -> Nil {
     <> "  Int,\n"
     <> "  String,\n"
     <> "  Bool,\n"
+    <> "  String,\n"
+    <> "  BitArray,\n"
+    <> "  String,\n"
     <> "  a,\n"
     <> "  b,\n"
     <> "  Nil,\n"
@@ -761,6 +773,9 @@ fn glinter_test_ignores_and_twins(root: String) -> Nil {
     <> "    estimate_size(\"abc\"),\n"
     <> "    check_sql(),\n"
     <> "    register_raw(\"name\", 1),\n"
+    <> "    env_raw(\"HOME\"),\n"
+    <> "    term_raw(1),\n"
+    <> "    unicode_raw(\"abc\"),\n"
     <> "    feature.run(),\n"
     <> "    store.empty(),\n"
     <> "    process.sleep(1),\n"
@@ -855,6 +870,9 @@ fn all_project_rules(indexed: index.Index) -> List(rule.Rule) {
     text_decisions.rule(indexed),
     token_estimates.rule(indexed),
     clock.rule(indexed),
+    env_owner.rule(indexed),
+    term_codec.rule(indexed),
+    unicode_owner.rule(indexed),
     extension_external.rule(indexed),
     core_extension_import.rule(indexed),
     process_registration.rule(indexed),

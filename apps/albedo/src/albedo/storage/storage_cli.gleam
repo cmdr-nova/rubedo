@@ -7,6 +7,7 @@ import albedo/lifecycle/server
 import albedo/storage/session_bytes
 import albedo/storage/storage_report
 import albedo/workspace/disk
+import albedo_bytes/text
 import albedo_sdk/generated/sql/store_sql
 import albedo_sqlite
 import albedo_sqlite/generated/sql/schema_sql
@@ -32,7 +33,7 @@ pub opaque type FileIdentity {
 
 /// The command line's plain arguments.
 pub fn arguments() -> List(String) {
-  list.map(get_plain_arguments(), characters_to_binary)
+  list.map(get_plain_arguments(), charlist.to_string)
 }
 
 /// The identity of the regular file at `path`, without following a final
@@ -108,7 +109,11 @@ fn read_line() -> Result(Option(String), String) {
   case line == atom.to_dynamic(atom.create("eof")), error_reason(line) {
     True, _ -> Ok(None)
     False, Ok(reason) -> Error(reason_name(reason))
-    False, Error(Nil) -> Ok(Some(characters_to_binary(line)))
+    False, Error(Nil) ->
+      case text.to_string(line) {
+        Ok(decoded) -> Ok(Some(decoded))
+        Error(Nil) -> Error("invalid utf-8 input")
+      }
   }
 }
 
@@ -135,10 +140,7 @@ fn drain_owner() -> Nil {
 fn halt(code: Int) -> Nil
 
 @external(erlang, "init", "get_plain_arguments")
-fn get_plain_arguments() -> List(Dynamic)
-
-@external(erlang, "unicode", "characters_to_binary")
-fn characters_to_binary(characters: Dynamic) -> String
+fn get_plain_arguments() -> List(charlist.Charlist)
 
 @external(erlang, "file", "copy")
 fn copy_file(source: String, destination: String) -> Result(Int, Dynamic)

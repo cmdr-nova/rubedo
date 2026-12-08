@@ -3,9 +3,9 @@
 
 import albedo/settings/projection
 import albedo_bytes/digest
+import albedo_bytes/term_codec
 import albedo_sdk/settings_store
 import gleam/dict
-import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/list
 import gleam/result
@@ -56,8 +56,5 @@ pub fn composition_revision(home: String) -> Result(String, String) {
           |> result.unwrap(settings_store.to_dynamic(0)),
       )
     })
-  Ok(digest.hex(digest.sha256(term_to_binary(selected))))
+  Ok(digest.hex(digest.sha256(term_codec.encode(selected))))
 }
-
-@external(erlang, "erlang", "term_to_binary")
-fn term_to_binary(term: List(#(String, Dynamic, Dynamic))) -> BitArray

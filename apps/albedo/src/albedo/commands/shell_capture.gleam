@@ -2,6 +2,7 @@
 //// instead of raising: a POSIX error's name, such as `enospc`, `missing` for
 //// a file that is not there, or the Erlang term of any other reason.
 
+import albedo_bytes/text
 import albedo_file
 import gleam/bool
 import gleam/dynamic.{type Dynamic}
@@ -11,6 +12,7 @@ import gleam/erlang/charlist.{type Charlist}
 import gleam/int
 import gleam/list
 import gleam/result
+import gleam/string
 
 /// Write `bytes` at `offset`, creating the file (0600) and its directories
 /// (0700).
@@ -213,7 +215,9 @@ fn missing_or(reason: Dynamic) -> String {
 fn reason_text(reason: Dynamic) -> String {
   case decode.run(reason, atom.decoder()) {
     Ok(name) -> atom.to_string(name)
-    Error(_) -> characters_to_binary(format("~p", [reason]))
+    Error(_) ->
+      text.to_string(format("~p", [reason]))
+      |> result.lazy_unwrap(fn() { string.inspect(reason) })
   }
 }
 
@@ -294,9 +298,6 @@ fn binary_at(bytes: BitArray, at: Int) -> Int
 
 @external(erlang, "io_lib", "format")
 fn format(template: String, arguments: List(Dynamic)) -> Dynamic
-
-@external(erlang, "unicode", "characters_to_binary")
-fn characters_to_binary(characters: Dynamic) -> String
 
 @external(erlang, "gleam_stdlib", "identity")
 fn to_dynamic(value: a) -> Dynamic

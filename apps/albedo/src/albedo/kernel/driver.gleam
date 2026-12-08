@@ -49,6 +49,7 @@ import albedo/kernel/wedge
 import albedo/kernel/wire
 import albedo_bytes/scalars
 import albedo_bytes/term_codec
+import albedo_bytes/text
 import albedo_clock
 import albedo_json
 import albedo_process
@@ -4136,18 +4137,10 @@ fn none_atom() -> Dynamic {
 }
 
 fn one_decimal(value: Float) -> String {
-  case
-    bit_array.to_string(
-      characters_to_binary(
-        io_lib_format(charlist.from_string("~.1f"), [
-          to_dynamic(value),
-        ]),
-      ),
-    )
-  {
-    Ok(text) -> text
-    Error(Nil) -> float.to_string(value)
-  }
+  text.to_string(
+    io_lib_format(charlist.from_string("~.1f"), [to_dynamic(value)]),
+  )
+  |> result.lazy_unwrap(fn() { float.to_string(value) })
 }
 
 /// A decoded frame back to JSON text.
@@ -4179,9 +4172,6 @@ fn maps_without(keys: List(Dynamic), map: Dynamic) -> Dynamic
 
 @external(erlang, "maps", "put")
 fn maps_put(key: Dynamic, value: Dynamic, map: Dynamic) -> Dynamic
-
-@external(erlang, "unicode", "characters_to_binary")
-fn characters_to_binary(data: Dynamic) -> BitArray
 
 @external(erlang, "io_lib", "format")
 fn io_lib_format(format: Charlist, args: List(Dynamic)) -> Dynamic

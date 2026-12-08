@@ -4,6 +4,7 @@ import albedo_lint/capability_rules_test
 import albedo_lint/extension_boundary_test
 import albedo_lint/package_rules_test
 import albedo_lint/process_registration_test
+import albedo_lint/runtime_ffi_owners_test
 import albedo_lint/storage_rules_test
 import albedo_lint/text_decisions_test
 import albedo_lint/token_estimates_test
@@ -22,6 +23,7 @@ pub fn main() -> Nil {
   extension_boundary_test.run(root <> "/extension_boundary_test")
   package_rules_test.run(root <> "/package_rules_test")
   process_registration_test.run(root <> "/process_registration_test")
+  runtime_ffi_owners_test.run(root <> "/runtime_ffi_owners_test")
   storage_rules_test.run(root <> "/storage_rules_test")
   capability_rules_test.run(root <> "/capability_rules_test")
   text_decisions_test.run(root <> "/text_decisions_test")

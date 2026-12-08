@@ -35,10 +35,10 @@ const default_grace_seconds = 3600
 /// trusts the roots the daemon does.
 pub fn clean() -> List(#(Charlist, Dynamic)) {
   let removed =
-    os_env()
+    albedo_env.all()
     |> list.filter_map(fn(entry) {
-      case blocked(charlist.to_string(entry.0)) {
-        True -> Ok(#(entry.0, dynamic.bool(False)))
+      case blocked(entry.0) {
+        True -> Ok(#(charlist.from_string(entry.0), dynamic.bool(False)))
         False -> Error(Nil)
       }
     })
@@ -56,10 +56,7 @@ pub fn adopted() -> Dict(String, String) {
       #(charlist.to_string(entry.0), charlist.to_string(entry.1))
     })
   let overridden = list.map(trusted, fn(entry) { entry.0 })
-  os_env()
-  |> list.map(fn(entry) {
-    #(charlist.to_string(entry.0), charlist.to_string(entry.1))
-  })
+  albedo_env.all()
   |> list.filter(fn(entry) {
     !blocked(entry.0) && !list.contains(overridden, entry.0)
   })
@@ -89,9 +86,6 @@ pub fn grace() -> Int {
     None -> default_grace_seconds
   }
 }
-
-@external(erlang, "os", "env")
-fn os_env() -> List(#(Charlist, Charlist))
 
 /// `SSL_CERT_FILE` and `NIX_SSL_CERT_FILE` naming the filtered CA bundle.
 fn trust_environment() -> List(#(Charlist, Charlist)) {

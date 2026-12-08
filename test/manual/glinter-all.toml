@@ -40,6 +40,9 @@ ffi_usage = "off"
 # nested under src/ is production code.
 "apps/albedo/test/**/*.gleam" = [
   "albedo_clock",
+  "albedo_env_owner",
+  "albedo_term_codec",
+  "albedo_unicode_owner",
   "albedo_text_scalars",
   "albedo_text_decisions",
   "albedo_token_estimates",
@@ -53,6 +56,9 @@ ffi_usage = "off"
 ]
 "packages/*/test/**/*.gleam" = [
   "albedo_clock",
+  "albedo_env_owner",
+  "albedo_term_codec",
+  "albedo_unicode_owner",
   "albedo_text_scalars",
   "albedo_text_decisions",
   "albedo_token_estimates",
@@ -66,6 +72,9 @@ ffi_usage = "off"
 ]
 "extensions/*/test/**/*.gleam" = [
   "albedo_clock",
+  "albedo_env_owner",
+  "albedo_term_codec",
+  "albedo_unicode_owner",
   "albedo_text_scalars",
   "albedo_text_decisions",
   "albedo_token_estimates",

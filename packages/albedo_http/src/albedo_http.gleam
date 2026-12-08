@@ -15,6 +15,7 @@
 //// from a broken one. The socket closes when its owner exits. The
 //// per-socket receive is native, in `albedo_http_ffi.erl`.
 
+import albedo_bytes/text
 import albedo_clock
 import albedo_http/body as request_body
 import albedo_http/connect.{type Transport, Tcp, Tls}
@@ -36,6 +37,7 @@ import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
+import gleam/string
 import gleam/string_tree.{type StringTree}
 import gleam/uri
 
@@ -428,7 +430,7 @@ fn connect_socket(
       let endpoint =
         connect.Endpoint(
           request.transport,
-          characters_to_binary(host),
+          charlist.to_string(host),
           request.port,
         )
       case
@@ -1100,7 +1102,9 @@ fn request_target(path: String, query: Option(String)) -> String {
 }
 
 fn failure(context: String, reason: Dynamic) -> String {
-  let detail = characters_to_binary(io_lib_format("~0p", [reason]))
+  let detail =
+    text.to_string(io_lib_format("~0p", [reason]))
+    |> result.lazy_unwrap(fn() { string.inspect(reason) })
   let hint = case has_bytes(detail, "bad_record_mac") {
     True ->
       "TLS record authentication failed (network or TLS intermediary; not a Codex API error); "
@@ -1322,9 +1326,6 @@ fn is_atom(value: Dynamic) -> Bool
 
 @external(erlang, "erlang", "binary_to_list")
 fn binary_to_list(text: String) -> Charlist
-
-@external(erlang, "unicode", "characters_to_binary")
-fn characters_to_binary(characters: a) -> String
 
 @external(erlang, "io_lib", "format")
 fn io_lib_format(format: String, arguments: List(Dynamic)) -> Dynamic

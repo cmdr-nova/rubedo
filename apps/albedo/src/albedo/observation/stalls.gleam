@@ -13,6 +13,7 @@
 //// `erlang:system_monitor` and the process and term inspection behind each
 //// line have no Gleam library, so they are bound here directly.
 
+import albedo_bytes/text
 import albedo_clock
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -21,6 +22,7 @@ import gleam/erlang/charlist
 import gleam/erlang/process.{type Pid}
 import gleam/int
 import gleam/option.{type Option, None, Some}
+import gleam/result
 
 /// Above this many queued messages the monitor drops events instead of
 /// reporting them.
@@ -332,7 +334,7 @@ fn log(line: String) -> Nil {
 /// Erlang's own term formatting, which a stall line uses for pids, ports,
 /// and process labels.
 fn format(template: String, arguments: List(Dynamic)) -> String {
-  characters_to_binary(io_lib_format(template, arguments))
+  text.to_string(io_lib_format(template, arguments)) |> result.unwrap("")
 }
 
 fn message_queue_len() -> Int {
@@ -382,9 +384,6 @@ fn get_value(key: Atom, list: Dynamic, default: Dynamic) -> Dynamic
 
 @external(erlang, "io_lib", "format")
 fn io_lib_format(template: String, arguments: List(Dynamic)) -> Dynamic
-
-@external(erlang, "unicode", "characters_to_binary")
-fn characters_to_binary(characters: Dynamic) -> String
 
 @external(erlang, "logger", "warning")
 fn logger_warning(

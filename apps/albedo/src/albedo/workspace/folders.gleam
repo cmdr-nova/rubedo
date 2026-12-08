@@ -10,6 +10,7 @@ import albedo/workspace/languages.{type Language}
 import albedo/workspace/ssh
 import albedo/workspace/vcs
 import albedo_bytes/scalars
+import albedo_bytes/text
 import albedo_env
 import albedo_file
 import albedo_file/info as file_info
@@ -826,7 +827,7 @@ fn entries(dir: String) -> List(Entry) {
     Ok(names) ->
       list.filter_map(names, fn(name) {
         case is_list(name) {
-          True -> Ok(entry(dir, characters_to_binary(name)))
+          True -> text.to_string(name) |> result.map(entry(dir, _))
           False -> Error(Nil)
         }
       })
@@ -885,6 +886,3 @@ fn list_dir(dir: String) -> Result(List(Dynamic), Dynamic)
 
 @external(erlang, "erlang", "is_list")
 fn is_list(name: Dynamic) -> Bool
-
-@external(erlang, "unicode", "characters_to_binary")
-fn characters_to_binary(name: Dynamic) -> String

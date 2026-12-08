@@ -6,6 +6,7 @@
 //// The cache is only read beside the matching key its seal wrote.
 
 import albedo_bytes/term_codec
+import albedo_bytes/text
 import albedo_env
 import albedo_protect
 import gleam/dynamic.{type Dynamic}
@@ -93,7 +94,7 @@ pub fn write(
   case first == second {
     True -> {
       let stored =
-        written(join(app_dir, cache_name), term_to_binary(#(key, first)))
+        written(join(app_dir, cache_name), term_codec.encode(#(key, first)))
         |> result.try(fn(_) {
           written(join(app_dir, key_name), <<key:utf8, "\n">>)
         })
@@ -150,7 +151,7 @@ fn written(file: String, bytes: BitArray) -> Result(Nil, WriteError) {
 fn app_dir() -> Result(String, Nil) {
   let found = lib_dir(atom.create("albedo"))
   case decode.run(found, decode.list(decode.int)) {
-    Ok(_) -> Ok(characters_to_binary(found))
+    Ok(_) -> text.to_string(found)
     Error(_) -> Error(Nil)
   }
 }
@@ -166,9 +167,6 @@ fn restore(entry: #(String, Option(String))) -> Nil {
 @external(erlang, "code", "lib_dir")
 fn lib_dir(app: atom.Atom) -> Dynamic
 
-@external(erlang, "unicode", "characters_to_binary")
-fn characters_to_binary(characters: Dynamic) -> String
-
 @external(erlang, "filename", "join")
 fn join(directory: String, name: String) -> String
 
@@ -180,9 +178,6 @@ fn write_file(path: String, bytes: BitArray) -> Dynamic
 
 @external(erlang, "file", "delete")
 fn delete(path: String) -> Dynamic
-
-@external(erlang, "erlang", "term_to_binary")
-fn term_to_binary(value: a) -> BitArray
 
 @external(erlang, "erlang", "binary_to_term")
 fn binary_to_term(bytes: BitArray) -> Dynamic

@@ -15,7 +15,7 @@ import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}
-import gleam/erlang/charlist.{type Charlist}
+import gleam/erlang/charlist
 import gleam/erlang/port.{type Port}
 import gleam/int
 import gleam/json
@@ -190,7 +190,7 @@ type Request {
 pub fn environment(
   request: Dynamic,
   digest: String,
-  started: List(Charlist),
+  started: List(#(String, String)),
   launched: Dynamic,
 ) -> Result(#(List(#(String, String)), String), String) {
   let decoder = {
@@ -205,12 +205,7 @@ pub fn environment(
       case inspect_home(request.env), request.max_fds == max_fds() {
         False, _ -> Error("inspection needs the VM's -home")
         True, True -> {
-          let current =
-            started
-            |> list.filter_map(fn(entry) {
-              string.split_once(charlist.to_string(entry), "=")
-            })
-            |> dict.from_list
+          let current = dict.from_list(started)
           let assert Ok(launched) =
             decode.run(launched, decode.dict(decode.string, decode.string))
             as "launch environment is not a string map"

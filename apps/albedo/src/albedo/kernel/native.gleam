@@ -7,8 +7,8 @@
 
 import albedo/lifecycle/process_name as python_name
 import albedo_bytes/term_codec
+import albedo_bytes/text
 import albedo_protect
-import gleam/bit_array
 import gleam/bytes_tree.{type BytesTree}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -301,10 +301,8 @@ pub fn socket_to_dynamic(socket: Socket) -> Dynamic {
 
 /// A term as `~p` prints it, for error text.
 pub fn term_text(term: Dynamic) -> String {
-  case bit_array.to_string(format(charlist.from_string("~p"), [term])) {
-    Ok(text) -> text
-    Error(Nil) -> string.inspect(term)
-  }
+  text.to_string(io_lib_format(charlist.from_string("~p"), [term]))
+  |> result.lazy_unwrap(fn() { string.inspect(term) })
 }
 
 @external(erlang, "erlang", "open_port")
@@ -345,13 +343,6 @@ fn identity(value: a) -> Dynamic
 
 @external(erlang, "gleam_stdlib", "identity")
 fn pair(value: #(Atom, Dynamic)) -> Dynamic
-
-@external(erlang, "unicode", "characters_to_binary")
-fn chars(data: Dynamic) -> BitArray
-
-fn format(pattern: Charlist, args: List(Dynamic)) -> BitArray {
-  chars(io_lib_format(pattern, args))
-}
 
 @external(erlang, "io_lib", "format")
 fn io_lib_format(pattern: Charlist, args: List(Dynamic)) -> Dynamic

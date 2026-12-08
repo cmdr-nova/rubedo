@@ -2,10 +2,13 @@
 //// changing Python's arguments. The alias lives in the virtual environment's
 //// bin directory, or in `$ALBEDO_HOME/bin` for other interpreters.
 
+import albedo_bytes/text
 import albedo_sdk/settings
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom.{type Atom}
+import gleam/erlang/charlist.{type Charlist}
 import gleam/int
+import gleam/result
 
 /// The interpreter of a macOS framework build, relative to its prefix.
 const framework_app = "Resources/Python.app/Contents/MacOS/Python"
@@ -73,7 +76,7 @@ fn refresh(python: String, path: String) -> String {
   let temporary =
     path
     <> "."
-    <> characters_to_binary(os_getpid())
+    <> charlist.to_string(os_getpid())
     <> "."
     <> int.to_string(unique_integer([atom.create("positive")]))
   let ok = atom.to_dynamic(atom.create("ok"))
@@ -94,10 +97,9 @@ fn darwin() -> Bool {
 }
 
 fn read_link(path: String) -> Result(String, Nil) {
-  case file_read_link(path) {
-    Ok(target) -> Ok(characters_to_binary(target))
-    Error(_) -> Error(Nil)
-  }
+  file_read_link(path)
+  |> result.replace_error(Nil)
+  |> result.try(text.to_string)
 }
 
 @external(erlang, "file", "read_link")
@@ -134,10 +136,7 @@ fn delete(path: String) -> Dynamic
 fn os_type() -> #(Atom, Atom)
 
 @external(erlang, "os", "getpid")
-fn os_getpid() -> Dynamic
-
-@external(erlang, "unicode", "characters_to_binary")
-fn characters_to_binary(characters: Dynamic) -> String
+fn os_getpid() -> Charlist
 
 @external(erlang, "erlang", "unique_integer")
 fn unique_integer(options: List(Atom)) -> Int

@@ -11,6 +11,7 @@ import albedo_sdk/skills/catalog as skills_catalog
 import albedo/history/conversation
 import albedo/refusal.{type Refusal}
 import albedo/storage/operations
+import albedo_bytes/term_codec
 import albedo_model as types
 import albedo_sdk/compaction
 import gleam/bool
@@ -66,8 +67,9 @@ pub type Submission {
 }
 
 /// The bytes a submission is stored as in its inbox row's `payload`.
-@external(erlang, "erlang", "term_to_binary")
-pub fn encode(submission: Submission) -> BitArray
+pub fn encode(submission: Submission) -> BitArray {
+  term_codec.encode(submission)
+}
 
 /// Decode a saved submission. Submissions saved before title text, attached
 /// files or a loaded skill lack those fields, which read as absent.
@@ -114,16 +116,9 @@ fn safe_term(payload: BitArray) -> Dynamic {
   let _ = mail_value.preload()
   let _ = operations.preload()
   let _ = skills_catalog.preload()
-  binary_to_term(payload, [Safe])
+  let assert Ok(term) = term_codec.decode_safe(payload)
+  term
 }
-
-/// The `safe` option of `binary_to_term`.
-type DecodeOption {
-  Safe
-}
-
-@external(erlang, "erlang", "binary_to_term")
-fn binary_to_term(payload: BitArray, options: List(DecodeOption)) -> Dynamic
 
 @external(erlang, "erlang", "is_tuple")
 fn is_tuple(term: Dynamic) -> Bool

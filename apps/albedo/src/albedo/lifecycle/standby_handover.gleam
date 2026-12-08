@@ -64,7 +64,7 @@ fn serve(base: String) -> Nil {
   let assert Ok(log) = open_log(paths.log, [Append, Raw, Binary])
     as "standby log not opened"
   relay(log)
-  let started = os_environment()
+  let started = albedo_env.all()
   let launched = launch_environment(paths)
   let watcher = watch_parent(paths, albedo_env.lookup("ALBEDO_PARENT_PID"))
   case standby.owned(base, paths.log) {
@@ -147,7 +147,7 @@ fn leave(paths: Paths) -> a {
 fn handover(
   connection: Socket,
   digest: String,
-  started: List(Charlist),
+  started: List(#(String, String)),
   launched: Dynamic,
   watcher: Watcher,
   log: Dynamic,
@@ -233,11 +233,8 @@ fn start(
   paths: Paths,
 ) -> Nil {
   let wanted = dict.from_list(environment)
-  list.each(os_environment(), fn(entry) {
-    let name = case string.split_once(charlist.to_string(entry), "=") {
-      Ok(#(name, _)) -> name
-      Error(Nil) -> charlist.to_string(entry)
-    }
+  list.each(albedo_env.all(), fn(entry) {
+    let #(name, _) = entry
     case dict.has_key(wanted, name) {
       True -> Nil
       False -> {
@@ -696,9 +693,6 @@ fn join(directory: String, name: String) -> String
 
 @external(erlang, "os", "getpid")
 fn getpid() -> Charlist
-
-@external(erlang, "os", "getenv")
-fn os_environment() -> List(Charlist)
 
 @external(erlang, "erlang", "processes")
 fn processes() -> List(Pid)

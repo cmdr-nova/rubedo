@@ -16,6 +16,7 @@
 //// credentials with their origin and never continuing an HTTPS request over
 //// plain HTTP.
 
+import albedo_bytes/text
 import albedo_clock
 import albedo_http.{type Options}
 import albedo_http/route.{Direct}
@@ -66,7 +67,8 @@ pub fn describe(error: Error) -> String {
     Httpc(reason) -> reason
     Stream(error) -> to_dynamic(error)
   }
-  characters_to_binary(format(charlist.from_string("~0p"), [term]))
+  text.to_string(format(charlist.from_string("~0p"), [term]))
+  |> result.lazy_unwrap(fn() { string.inspect(term) })
 }
 
 /// Whether `send` accepts `method`, compared without case.
@@ -448,9 +450,6 @@ fn pkix_verify_hostname_match_fun(protocol: Protocol) -> Dynamic
 
 @external(erlang, "io_lib", "format")
 fn format(format: Charlist, arguments: List(Dynamic)) -> Dynamic
-
-@external(erlang, "unicode", "characters_to_binary")
-fn characters_to_binary(data: Dynamic) -> String
 
 // A request body is bytes; the streaming client writes a string tree as
 // iodata, so any bytes pass through unchanged.

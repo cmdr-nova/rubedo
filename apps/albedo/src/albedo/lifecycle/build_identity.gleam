@@ -8,6 +8,7 @@
 import albedo/composition/extension_cache
 import albedo/composition/extensions
 import albedo_bytes/digest
+import albedo_bytes/text
 import albedo_file
 import gleam/bit_array
 import gleam/crypto
@@ -39,7 +40,7 @@ pub fn build_digest() -> String {
 pub fn app_dir() -> Result(String, Nil) {
   let found = lib_dir(atom.create("albedo"))
   case decode.run(found, decode.list(decode.int)) {
-    Ok(_) -> Ok(characters_to_binary(found))
+    Ok(_) -> text.to_string(found)
     Error(_) -> Error(Nil)
   }
 }
@@ -158,7 +159,7 @@ pub fn applications_digest(output: String) -> String {
     Ok(names) -> {
       let roots =
         list.try_fold(names, [], fn(roots, name) {
-          let name = characters_to_binary(name)
+          use name <- result.try(text.to_string(name))
           let app = join(output, name)
           case read_file_info(join(app, "ebin")) {
             Ok(info) ->
@@ -235,7 +236,8 @@ fn walk(
     False -> Ok(Nil)
   })
   use names <- result.try(list_dir(directory) |> result.replace_error(Nil))
-  list.map(names, characters_to_binary)
+  use names <- result.try(list.try_map(names, text.to_string))
+  names
   |> list.filter(fn(name) {
     relative != "albedo/priv/python" || name != ".venv"
   })
@@ -300,9 +302,6 @@ type Mode {
 
 @external(erlang, "code", "lib_dir")
 fn lib_dir(app: Atom) -> Dynamic
-
-@external(erlang, "unicode", "characters_to_binary")
-fn characters_to_binary(characters: Dynamic) -> String
 
 @external(erlang, "filename", "join")
 fn join(directory: String, name: String) -> String

@@ -17,6 +17,7 @@
 //// failure into its message and any other crash, including a Gleam `panic`
 //// or failed `let assert`, into `"invalid settings"`.
 
+import albedo_bytes/text
 import albedo_file
 import albedo_file/info as file_info
 import albedo_file/journal
@@ -154,10 +155,10 @@ fn is_held(key: LockKey) -> Bool {
 /// The absolute form of `home` that keys its settings lock, so callers that
 /// track per-home state under the lock agree with it on which home is which.
 pub fn directory(home: String) -> String {
-  let home = characters_to_binary(home)
+  let home = text_path(home)
   case albedo_file.is_absolute(home) {
     True -> home
-    False -> characters_to_binary(albedo_file.absolute(home))
+    False -> text_path(albedo_file.absolute(home))
   }
 }
 
@@ -284,7 +285,7 @@ const locked_files = [
 /// the native reasons: `enoent` and other POSIX atoms, and `invalid` for
 /// content that is not JSON.
 pub fn read_json(path: String) -> Result(Dynamic, Atom) {
-  let path = characters_to_binary(path)
+  let path = text_path(path)
   case list.contains(locked_files, albedo_file.basename(path)) {
     True ->
       lock(albedo_file.dirname(path), fn() { read_json_unlocked(path) }, fn(_) {
@@ -519,5 +520,6 @@ fn unsafe_object(value: Dynamic) -> Dict(String, Dynamic)
 @external(erlang, "erlang", "is_map")
 fn is_map(value: Dynamic) -> Bool
 
-@external(erlang, "unicode", "characters_to_binary")
-fn characters_to_binary(path: String) -> String
+fn text_path(path: String) -> String {
+  text.to_string(to_dynamic(path)) |> result.unwrap(path)
+}

@@ -121,7 +121,7 @@ pub fn bind_failure(port: Int) -> Result(Nil, BindFailure) {
       case reason == atom.to_dynamic(atom.create("eaddrinuse")) {
         True -> Error(AddressInUse)
         False ->
-          Error(Unbindable(characters_to_binary(format_inet_error(reason))))
+          Error(Unbindable(charlist.to_string(format_inet_error(reason))))
       }
   }
 }
@@ -342,10 +342,7 @@ fn socket_port(socket: Socket) -> Result(Int, Dynamic)
 fn close_socket(socket: Socket) -> Dynamic
 
 @external(erlang, "inet", "format_error")
-fn format_inet_error(reason: Dynamic) -> Dynamic
-
-@external(erlang, "unicode", "characters_to_binary")
-fn characters_to_binary(characters: Dynamic) -> String
+fn format_inet_error(reason: Dynamic) -> Charlist
 
 @external(erlang, "filename", "absname")
 fn absname(path: String) -> String

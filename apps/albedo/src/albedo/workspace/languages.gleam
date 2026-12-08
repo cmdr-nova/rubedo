@@ -4,6 +4,7 @@
 //// language is asked for and kept in a persistent term from then on.
 
 import albedo_bytes/term
+import albedo_bytes/text as native_text
 import albedo_protect
 import albedo_sdk/priv
 import gleam/dict.{type Dict}
@@ -275,8 +276,10 @@ fn get_value(key: Dynamic, fields: Dynamic, default: Dynamic) -> Dynamic
 fn charlist(text: String) -> Dynamic
 
 /// yamerl's strings are character lists.
-@external(erlang, "unicode", "characters_to_binary")
-fn text(characters: Dynamic) -> String
+fn text(characters: Dynamic) -> String {
+  let assert Ok(decoded) = native_text.to_string(characters)
+  decoded
+}
 
 @external(erlang, "erlang", "is_list")
 fn is_list(value: Dynamic) -> Bool

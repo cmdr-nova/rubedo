@@ -6,12 +6,12 @@ import albedo/generated/sql/storage/operations_sql
 import albedo/generated/sql/storage/session_rows_sql
 import albedo/refusal.{type Refusal}
 import albedo/usage/usage
+import albedo_bytes/term_codec
 import albedo_sdk/http_api
 import albedo_sdk/store
 import albedo_sqlite
 import albedo_sqlite/generated/sql/schema_sql
 import albedo_web/etag
-import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
 import gleam/json
@@ -394,7 +394,7 @@ pub type Commit {
 }
 
 fn encode_display(display: Display) -> BitArray {
-  term_to_binary(#(
+  term_codec.encode(#(
     atom.create("display"),
     display.text,
     display_source_name(display.source),
@@ -406,9 +406,6 @@ fn encode_display(display: Display) -> BitArray {
   ))
 }
 
-@external(erlang, "erlang", "term_to_binary")
-fn term_to_binary(value: a) -> BitArray
-
 /// Decode a stored display, crashing on one that is not a display. Displays
 /// saved before messages held several images carry an option. Those saved
 /// before title text or attached files lack the field.
@@ -416,8 +413,8 @@ fn term_to_binary(value: a) -> BitArray
 /// A safe decode refuses an atom nobody created yet. This module constructs
 /// every record tag a display holds, so the tags exist once it is loaded.
 pub fn decode_display(payload: BitArray) -> Display {
-  let assert Ok(display) =
-    decode.run(binary_to_term(payload, [Safe]), saved_display())
+  let assert Ok(decoded) = term_codec.decode_safe(payload)
+  let assert Ok(display) = decode.run(decoded, saved_display())
   display
 }
 
@@ -497,14 +494,6 @@ fn saved_option(inner: decode.Decoder(a)) -> decode.Decoder(Option(a)) {
   }
   decode.one_of(none, [some])
 }
-
-/// The `safe` option of `binary_to_term`.
-type DecodeOption {
-  Safe
-}
-
-@external(erlang, "erlang", "binary_to_term")
-fn binary_to_term(payload: BitArray, options: List(DecodeOption)) -> Dynamic
 
 fn receipt(row: operations_sql.LookupReceiptRow) -> Result(Receipt, String) {
   use status <- result.try(parse_status(row.status))

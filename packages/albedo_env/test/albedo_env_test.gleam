@@ -2,6 +2,7 @@
 //// `unset` change what a lookup reads.
 
 import albedo_env
+import gleam/list
 import gleam/option.{None, Some}
 import gleeunit
 
@@ -18,7 +19,9 @@ pub fn unset_and_empty_variables_differ_test() -> Nil {
   let assert Some("") = albedo_env.lookup(name)
   albedo_env.set(name, "é")
   let assert Some("é") = albedo_env.lookup(name)
+  assert list.contains(albedo_env.all(), #(name, "é"))
   albedo_env.unset(name)
   let assert None = albedo_env.lookup(name)
+  assert !list.any(albedo_env.all(), fn(entry) { entry.0 == name })
   Nil
 }
