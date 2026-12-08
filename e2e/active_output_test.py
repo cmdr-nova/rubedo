@@ -12,7 +12,6 @@ import base64
 import json
 import threading
 import time
-import unittest
 import urllib.parse
 from collections.abc import Iterator
 from typing import Any
@@ -22,7 +21,6 @@ from harness import (
     Albedo,
     Provider,
     Reply,
-    exclusive,
     operation_id,
     text,
     wait_until,
@@ -88,11 +86,12 @@ class ActiveOutputProbe:
 
 
 class PausedOutput:
-    """One scripted response, with an actor-observed barrier and cleanup release."""
+    """One scripted response, with an actor-observed barrier. Its caller sets
+    `release` once done with it, failed or not; the provider waits a minute
+    for it otherwise."""
 
     def __init__(
         self,
-        test: unittest.TestCase,
         app: Albedo,
         provider: Provider,
         chunks: list[str],
@@ -105,7 +104,6 @@ class PausedOutput:
         self.release, self.ready, self.observed = (threading.Event() for _ in range(3))
         self.events, self.errors, self.initial = [], [], None
         self.first_text_at = self.prefix_at = None
-        test.addCleanup(self.release.set)
 
         def response() -> Iterator[dict[str, Any]]:
             if thinking:
@@ -162,40 +160,43 @@ class PausedOutput:
 
         self.thread = threading.Thread(target=observe, daemon=True)
         self.thread.start()
-        test.assertTrue(self.ready.wait(10), "subscriber did not attach")
+        assert self.ready.wait(10), "subscriber did not attach"
         app.api(
             f"/sessions/{self.session}/inputs/{self.input_id}",
             {"kind": "message", "text": "generate the fixture"},
             method="PUT",
         ).close()
-        test.assertTrue(self.observed.wait(20), "actor did not emit complete prefix")
-        test.assertFalse(self.errors)
+        assert self.observed.wait(20), "actor did not emit complete prefix"
+        self.raise_errors()
+
+    def raise_errors(self) -> None:
+        """Raise what the subscriber failed with, as it failed."""
+        if self.errors:
+            raise self.errors[0]
 
     def snapshot(self) -> dict[str, Any]:
         with self.app.api(f"/sessions/{self.session}?tail=20") as response:
             return json.load(response)
 
-    def finish(self, test: unittest.TestCase) -> None:
+    def finish(self) -> None:
         self.release.set()
         self.app.idle(self.session)
         self.thread.join(10)
-        test.assertFalse(self.thread.is_alive(), "subscriber did not see completion")
-        test.assertFalse(self.errors)
-        test.assertEqual(
-            self.events[-1]["type"],
-            "turn_completed",
-            "stream ended before turn_completed",
+        assert not self.thread.is_alive(), "subscriber did not see completion"
+        self.raise_errors()
+        assert self.events[-1]["type"] == "turn_completed", (
+            "stream ended before turn_completed"
         )
 
 
-@exclusive
-class ActiveOutputFailureTest(unittest.TestCase):
-    def test_crashed_daemon_recovers_spilled_text_output(self) -> None:
-        provider = Provider(lambda _: Reply("text", value="unused"))
-        self.addCleanup(provider.close)
-        with Albedo(provider) as app:
-            prefix = "spilled crash prefix " * 4000
-            paused = PausedOutput(self, app, provider, [prefix])
+def test_crashed_daemon_recovers_spilled_text_output() -> None:
+    with (
+        Provider(lambda _: Reply("text", value="unused")) as provider,
+        Albedo(provider) as app,
+    ):
+        prefix = "spilled crash prefix " * 4000
+        paused = PausedOutput(app, provider, [prefix])
+        try:
             wait_until(
                 lambda: list((app.home / "active-output").glob("*.data")),
                 10,
@@ -203,17 +204,18 @@ class ActiveOutputFailureTest(unittest.TestCase):
             )
             provider.script = lambda _: text("resumed reply")
             app.restart(crash=True)
+        finally:
             paused.release.set()
-            app.idle(paused.session)
-            history = app.history(paused.session)
-            recovered = next(
-                item
-                for item in history["items"]
-                if item["kind"] == "assistant" and not item["content_complete"]
-            )
-            ref = recovered["content"][0]["reference"]
-            self.assertEqual(ref["bytes"], len(prefix.encode()))
-            with app.api(ref["url"]) as response:
-                body = json.load(response)
-            self.assertIn("spilled crash prefix ", json.dumps(body))
-            self.assertEqual(list((app.home / "active-output").glob("*.data")), [])
+        app.idle(paused.session)
+        history = app.history(paused.session)
+        recovered = next(
+            item
+            for item in history["items"]
+            if item["kind"] == "assistant" and not item["content_complete"]
+        )
+        ref = recovered["content"][0]["reference"]
+        assert ref["bytes"] == len(prefix.encode())
+        with app.api(ref["url"]) as response:
+            body = json.load(response)
+        assert "spilled crash prefix " in json.dumps(body)
+        assert list((app.home / "active-output").glob("*.data")) == []

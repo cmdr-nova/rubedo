@@ -9,8 +9,8 @@ import subprocess
 import sys
 import tempfile
 import time
-import unittest
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -122,43 +122,47 @@ class Owner:
                 return reply
 
 
-class WakeProtocolTest(unittest.TestCase):
-    def setUp(self) -> None:
-        self.owner = Owner(["run"])
-        self.addCleanup(self.owner.close)
-        self.assertEqual(
-            self.owner.wait_for(lambda f: f.get("type") == "ready")["type"], "ready"
-        )
+@contextmanager
+def run_owner() -> Generator[Owner]:
+    """A ready kernel with the run plugin."""
+    with closing(Owner(["run"])) as owner:
+        assert owner.wait_for(lambda f: f.get("type") == "ready")["type"] == "ready"
+        yield owner
 
-    def start_job(self, *argv: str) -> Any:
-        reply = self.owner.invoke("j1", name="run", args=list(argv))
-        self.assertTrue(reply["ok"])
-        return reply["handle"]
 
-    def wait_job_done(self) -> dict[str, Any]:
-        """Wait on the raw completion frame; awaiting the job would retire the wake."""
-        start = self.owner.wait_for(lambda f: f.get("type") == "job_start")
-        done = self.owner.wait_for(
-            lambda f: f.get("type") == "job" and f.get("id") == start["id"]
-        )
-        return done
+def start_job(owner: Owner, *argv: str) -> Any:
+    reply = owner.invoke("j1", name="run", args=list(argv))
+    assert reply["ok"]
+    return reply["handle"]
 
-    def reply(self, frame: dict[str, Any], value: Any) -> None:
-        self.owner.send({"type": "reply", "id": frame["id"], "value": value})
 
-    def posted(self, timeout: float = 10.0) -> dict[str, Any]:
-        return self.owner.wait_for(
-            lambda f: f.get("type") == "call" and f.get("method") == "jobs.completed",
-            timeout=timeout,
-        )
+def wait_job_done(owner: Owner) -> dict[str, Any]:
+    """Wait on the raw completion frame; awaiting the job would retire the wake."""
+    start = owner.wait_for(lambda f: f.get("type") == "job_start")
+    done = owner.wait_for(
+        lambda f: f.get("type") == "job" and f.get("id") == start["id"]
+    )
+    return done
 
-    def test_a_post_cut_off_is_retried_under_its_key_and_a_refusal_gives_up(
-        self,
-    ) -> None:
-        self.start_job("echo", "retry-echo")
-        self.wait_job_done()
-        first = self.posted()
-        self.reply(
+
+def reply(owner: Owner, frame: dict[str, Any], value: Any) -> None:
+    owner.send({"type": "reply", "id": frame["id"], "value": value})
+
+
+def posted(owner: Owner, timeout: float = 10.0) -> dict[str, Any]:
+    return owner.wait_for(
+        lambda f: f.get("type") == "call" and f.get("method") == "jobs.completed",
+        timeout=timeout,
+    )
+
+
+def test_a_post_cut_off_is_retried_under_its_key_and_a_refusal_gives_up() -> None:
+    with run_owner() as owner:
+        start_job(owner, "echo", "retry-echo")
+        wait_job_done(owner)
+        first = posted(owner)
+        reply(
+            owner,
             first,
             {
                 "ok": False,
@@ -167,39 +171,41 @@ class WakeProtocolTest(unittest.TestCase):
             },
         )
         # It may have been stored already: the retry posts under the same key.
-        retry = self.posted(timeout=RETRY_WINDOW)
-        self.assertEqual(retry["args"]["key"], first["args"]["key"])
-        self.reply(retry, {"ok": False, "code": "unavailable", "message": "no session"})
-        self.owner.expect_no_call("jobs.completed")
+        retry = posted(owner, timeout=RETRY_WINDOW)
+        assert retry["args"]["key"] == first["args"]["key"]
+        reply(
+            owner, retry, {"ok": False, "code": "unavailable", "message": "no session"}
+        )
+        owner.expect_no_call("jobs.completed")
 
-    def test_a_job_finishing_while_a_notice_posts_gets_the_next_one(self) -> None:
-        self.start_job("echo", "first-echo")
-        self.wait_job_done()
-        first = self.posted()
-        self.assertEqual(len(first["args"]["jobs"]), 1)
-        self.start_job("echo", "second-echo")
-        self.wait_job_done()
-        self.reply(first, {"ok": True, "value": None})
-        second = self.posted()
-        self.assertEqual(len(second["args"]["jobs"]), 1)
-        self.assertIn("second-echo", second["args"]["display"])
-        self.assertNotEqual(second["args"]["key"], first["args"]["key"])
-        self.reply(second, {"ok": True, "value": None})
-        self.owner.expect_no_call("jobs.completed")
 
-    def test_reading_the_result_withdraws_its_notice(self) -> None:
-        handle = self.start_job("echo", "read-echo")
-        self.wait_job_done()
-        posted = self.posted()
-        self.reply(posted, {"ok": True, "value": None})
-        tail = self.owner.invoke("t1", target={"handle": handle}, name="tail")
-        self.assertIn("read-echo", tail["value"])
-        withdrawn = self.owner.wait_for(
+def test_a_job_finishing_while_a_notice_posts_gets_the_next_one() -> None:
+    with run_owner() as owner:
+        start_job(owner, "echo", "first-echo")
+        wait_job_done(owner)
+        first = posted(owner)
+        assert len(first["args"]["jobs"]) == 1
+        start_job(owner, "echo", "second-echo")
+        wait_job_done(owner)
+        reply(owner, first, {"ok": True, "value": None})
+        second = posted(owner)
+        assert len(second["args"]["jobs"]) == 1
+        assert "second-echo" in second["args"]["display"]
+        assert second["args"]["key"] != first["args"]["key"]
+        reply(owner, second, {"ok": True, "value": None})
+        owner.expect_no_call("jobs.completed")
+
+
+def test_reading_the_result_withdraws_its_notice() -> None:
+    with run_owner() as owner:
+        handle = start_job(owner, "echo", "read-echo")
+        wait_job_done(owner)
+        notice = posted(owner)
+        reply(owner, notice, {"ok": True, "value": None})
+        tail = owner.invoke("t1", target={"handle": handle}, name="tail")
+        assert "read-echo" in tail["value"]
+        withdrawn = owner.wait_for(
             lambda f: f.get("type") == "call" and f.get("method") == "jobs.withdraw"
         )
-        self.assertEqual(withdrawn["args"]["keys"], [posted["args"]["key"]])
-        self.reply(withdrawn, {"ok": True, "value": None})
-
-
-if __name__ == "__main__":
-    unittest.main()
+        assert withdrawn["args"]["keys"] == [notice["args"]["key"]]
+        reply(owner, withdrawn, {"ok": True, "value": None})

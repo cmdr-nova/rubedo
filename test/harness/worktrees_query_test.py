@@ -12,9 +12,10 @@ repositories is apps/albedo/test/albedo/workspace/worktree_vcs_test.gleam.
 
 import asyncio
 import sys
-import unittest
 from pathlib import Path
 from typing import Any, cast
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -89,46 +90,39 @@ def expected(
     return kept
 
 
-class WorktreeQueryTest(unittest.TestCase):
-    @settings(max_examples=hypothesis_profiles.cases(150))
-    @given(
-        st.lists(records, max_size=6),
-        sessions,
-        st.sampled_from(["", "feat", "FEAT", "ana", "zzz", "wt-fix"]),
-        st.none() | st.sampled_from(["git", "JJ", "darcs"]),
-        st.none() | st.sampled_from(["albedo", "OTHER", "nowhere"]),
-    )
-    def test_query_keeps_exactly_the_worktrees_every_filter_matches(
-        self,
-        items: list[dict[str, Any]],
-        owners: dict[str, dict[str, str]],
-        query: str,
-        kind: str | None,
-        repo: str | None,
-    ) -> None:
-        stub = Stub({"worktrees": items, "sessions": owners})
-        worktrees.host = stub
-        found = asyncio.run(worktrees.worktrees.query(query, kind=kind, repo=repo))
-        ids = [wt.id for wt in cast("list[Any]", found.worktrees)]
-        self.assertEqual(ids, expected(items, owners, query, kind, repo))
-        self.assertEqual(found.count, len(ids))
-        listed = asyncio.run(worktrees.worktrees.list(query, kind=kind, repo=repo))
-        self.assertEqual([wt.id for wt in listed], ids)
-        # One host call per question; a repository substring searches them all.
-        self.assertEqual(
-            [name for name, _ in stub.asked], ["worktrees.list", "worktrees.list"]
-        )
-        if repo is not None:
-            self.assertTrue(stub.asked[0][1].get("all"))
-
-    def test_spawn_refuses_a_worktree_that_is_not_a_worktree_or_bool(self) -> None:
-        for bad in ("bad", 1, {"id": "wt-1"}):
-            with self.assertRaises(TypeError) as refused:
-                agents._worktree_arg(bad)
-            self.assertIn("worktree must be a Worktree or bool", str(refused.exception))
-        self.assertIsNone(agents._worktree_arg(False))
-        self.assertIs(agents._worktree_arg(True), True)
+@settings(max_examples=hypothesis_profiles.cases(150))
+@given(
+    st.lists(records, max_size=6),
+    sessions,
+    st.sampled_from(["", "feat", "FEAT", "ana", "zzz", "wt-fix"]),
+    st.none() | st.sampled_from(["git", "JJ", "darcs"]),
+    st.none() | st.sampled_from(["albedo", "OTHER", "nowhere"]),
+)
+def test_query_keeps_exactly_the_worktrees_every_filter_matches(
+    items: list[dict[str, Any]],
+    owners: dict[str, dict[str, str]],
+    query: str,
+    kind: str | None,
+    repo: str | None,
+) -> None:
+    stub = Stub({"worktrees": items, "sessions": owners})
+    worktrees.host = stub
+    found = asyncio.run(worktrees.worktrees.query(query, kind=kind, repo=repo))
+    ids = [wt.id for wt in cast("list[Any]", found.worktrees)]
+    assert ids == expected(items, owners, query, kind, repo)
+    assert found.count == len(ids)
+    listed = asyncio.run(worktrees.worktrees.list(query, kind=kind, repo=repo))
+    assert [wt.id for wt in listed] == ids
+    # One host call per question; a repository substring searches them all.
+    assert [name for name, _ in stub.asked] == ["worktrees.list", "worktrees.list"]
+    if repo is not None:
+        assert stub.asked[0][1].get("all")
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_spawn_refuses_a_worktree_that_is_not_a_worktree_or_bool() -> None:
+    for bad in ("bad", 1, {"id": "wt-1"}):
+        with pytest.raises(TypeError) as refused:
+            agents._worktree_arg(bad)
+        assert "worktree must be a Worktree or bool" in str(refused.value)
+    assert agents._worktree_arg(False) is None
+    assert agents._worktree_arg(True) is True

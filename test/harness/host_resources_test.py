@@ -10,7 +10,6 @@ installs before it does anything else.
 
 import subprocess
 import sys
-import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -27,47 +26,42 @@ def fresh_vm(expression: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-class HostResourcesTest(unittest.TestCase):
-    def run_vm(self, expression: str) -> None:
-        result = fresh_vm(expression + ' io:put_chars(<<"ok">>), halt().')
-        self.assertEqual(
-            (result.returncode, result.stdout[-2:]),
-            (0, "ok"),
-            result.stdout + result.stderr,
-        )
-
-    def test_a_vm_without_an_install_gets_typed_errors(self) -> None:
-        self.run_vm(
-            "none = 'albedo_sdk@host_resources':assets(),"
-            " {error, nil} = 'albedo_sdk@priv':directory(),"
-            " none = 'albedo_sdk@priv':shipped(<<\"skills\">>),"
-            # No roots, so a TLS client fails its certificate check rather
-            # than trusting roots albedo's policy would leave out.
-            " [] = 'albedo_sdk@host_resources':trusted_roots(),"
-            ' Script = {python_script, <<"albedo_discord.py">>, <<"probe">>, [], []},'
-            " {error, not_installed} ="
-            "   'albedo_sdk@host_resources':open_python(Script),"
-            " {error, not_installed} ="
-            "   'albedo_sdk@host_resources':open_kernel_script(Script),"
-            ' {start_failed, <<"albedo\'s host resources are not installed">>} ='
-            "   'albedo_sdk@helper':run(<<\"albedo_hook_command.py\">>,"
-            '     <<"probe">>, <<"{}">>, 1000),'
-        )
-
-    def test_sealed_declarations_do_not_depend_on_an_install(self) -> None:
-        # What build_identity.seal_build caches, built before and after an
-        # install in one VM, as the sealing VM and the daemon would.
-        self.run_vm(
-            "{ok, _} = application:ensure_all_started(crypto),"
-            " Before = 'albedo@composition@extensions':declared(),"
-            " nil = 'albedo@lifecycle@host_install':install(),"
-            " After = 'albedo@composition@extensions':declared(),"
-            " true = Before =:= After,"
-            " {some, Assets} = 'albedo_sdk@host_resources':assets(),"
-            " {ok, Assets} = 'albedo_sdk@priv':directory(),"
-            " true = filelib:is_dir(Assets),"
-        )
+def run_vm(expression: str) -> None:
+    result = fresh_vm(expression + ' io:put_chars(<<"ok">>), halt().')
+    assert (result.returncode, result.stdout[-2:]) == (0, "ok"), (
+        result.stdout + result.stderr
+    )
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_a_vm_without_an_install_gets_typed_errors() -> None:
+    run_vm(
+        "none = 'albedo_sdk@host_resources':assets(),"
+        " {error, nil} = 'albedo_sdk@priv':directory(),"
+        " none = 'albedo_sdk@priv':shipped(<<\"skills\">>),"
+        # No roots, so a TLS client fails its certificate check rather
+        # than trusting roots albedo's policy would leave out.
+        " [] = 'albedo_sdk@host_resources':trusted_roots(),"
+        ' Script = {python_script, <<"albedo_discord.py">>, <<"probe">>, [], []},'
+        " {error, not_installed} ="
+        "   'albedo_sdk@host_resources':open_python(Script),"
+        " {error, not_installed} ="
+        "   'albedo_sdk@host_resources':open_kernel_script(Script),"
+        ' {start_failed, <<"albedo\'s host resources are not installed">>} ='
+        "   'albedo_sdk@helper':run(<<\"albedo_hook_command.py\">>,"
+        '     <<"probe">>, <<"{}">>, 1000),'
+    )
+
+
+def test_sealed_declarations_do_not_depend_on_an_install() -> None:
+    # What build_identity.seal_build caches, built before and after an
+    # install in one VM, as the sealing VM and the daemon would.
+    run_vm(
+        "{ok, _} = application:ensure_all_started(crypto),"
+        " Before = 'albedo@composition@extensions':declared(),"
+        " nil = 'albedo@lifecycle@host_install':install(),"
+        " After = 'albedo@composition@extensions':declared(),"
+        " true = Before =:= After,"
+        " {some, Assets} = 'albedo_sdk@host_resources':assets(),"
+        " {ok, Assets} = 'albedo_sdk@priv':directory(),"
+        " true = filelib:is_dir(Assets),"
+    )

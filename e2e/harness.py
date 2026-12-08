@@ -1,4 +1,4 @@
-"""Shared fixtures for offline end-to-end tests, run through ``run.py``.
+"""Fixtures for offline end-to-end tests, run by pytest.
 
 A provider is a scripted model (``fake_provider.py``, re-exported here): its
 callback receives each decoded request and returns ``text(...)``,
@@ -6,20 +6,17 @@ callback receives each decoded request and returns ``text(...)``,
 formats are served, picked by the request path: Chat Completions, OpenAI
 Responses, Anthropic Messages and Gemini ``generateContent``. Shared protocol
 tests do not establish provider authentication or service behaviour.
-``Provider(catalog=...)`` also serves a local models catalog. ``Albedo`` gives each
-fixture a separate workspace and provider route on one shared HTTP server, on the daemon
-the runner gave its test. Tests share one daemon and keep to their own profile; an
-``@exclusive`` test, which may change global settings or restart the daemon, gets a
-fresh one that boots after its fixture's ``prepare(app)`` and is discarded afterwards,
-so it never restores what it changed. An ``@exclusive_class`` class's tests take turns
-on private daemons instead: the first test's prepare boots one, each later test's
-prepare must leave its environment and settings as they are, and a test that restarts
-it, changes its settings or fails hands the next one a fresh daemon.
-``daemon_resource(name, make)`` gives the tests on one private daemon one fake server,
-so its address in their settings stays the same.
-``providers={}`` leaves it unconfigured.
-``peer_daemon(name)`` boots a second daemon for the running test, on any lane:
-its own home, from the same snapshot, discarded when the test ends.
+``Provider(catalog=...)`` also serves a local models catalog. A provider is a
+context manager; its route is released when its block ends.
+
+``Albedo`` boots a private daemon for its ``with`` block: its own home, booted
+from the run's snapshot after the fixture's ``prepare(app)``, and discarded
+when the block ends. A test may change global settings, the environment, or
+restart its daemon, and never restores what it changed. ``Albedo(daemon=...)``
+runs a fixture on a daemon the caller owns instead. ``app.peer(name)`` boots a
+second daemon, such as the target of a move, discarded with the fixture. When
+the block raises, the daemon's log and each peer's are attached to the error.
+``providers={}`` leaves the daemon unconfigured.
 Setting ``app.daemon.open_files = (soft, hard)`` in ``prepare`` boots that
 daemon under an open-file limit. Boot and restart use ``albedo daemon`` to
 validate readiness without listing or formatting every stored session; scenarios
@@ -36,25 +33,25 @@ Example::
 
     from harness import Albedo, Provider, text
 
-    provider = Provider(lambda request: text("hello"))
-    try:
-        with Albedo(provider) as app:
+    def test_hello() -> None:
+        reply = Provider(lambda request: text("hello"))
+        with reply as provider, Albedo(provider) as app:
             session = app.session()
             app.prompt(session, "say hello").close()
             app.idle(session)
             assert provider.requests
-    finally:
-        provider.close()
 """
 
 import atexit
 import contextlib
 import errno
+import fcntl
 import http.client
 import io
 import json
 import os
 import re
+import resource
 import secrets
 import shutil
 import signal
@@ -66,7 +63,7 @@ import time
 import urllib.error
 import urllib.parse
 import uuid
-from collections.abc import Callable, Generator, Iterable, Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Never, Self, cast
 
@@ -78,6 +75,11 @@ sys.path.insert(0, str(ROOT / "test"))
 import scratch  # noqa: E402
 
 scratch.claim("e2e")
+# Concurrent tests hold hundreds of connections between them, past the 256 open
+# files a macOS shell starts with. Like Go, lift the soft limit, to at most
+# macOS's OPEN_MAX. Daemons boot on it unless a test pins their own.
+_, _hard_files = resource.getrlimit(resource.RLIMIT_NOFILE)
+resource.setrlimit(resource.RLIMIT_NOFILE, (min(_hard_files, 10240), _hard_files))
 # A test daemon needs two schedulers, and busy-waiting ones make every boot
 # pin all cores of the machine.
 TEST_VM_FLAGS = "+S 2:2 +SDcpu 2:2 +sbwt none +sbwtdcpu none +sbwtdio none"
@@ -111,6 +113,13 @@ PROVIDER_ENVIRONMENT = (
 # Extension settings that keep a daemon off the network: the models catalog
 # never refreshes by itself and the model facts fetch no remote copy.
 OFFLINE: dict[str, Any] = {"models": {"refreshHours": 0}, "modelFacts": {"url": None}}
+# What every test daemon boots with unless its fixture writes its own: offline,
+# with the OpenAI-compatible proxy and webhook intake on. The file's `enabled`
+# section is what the settings API calls `defaults`.
+DEFAULT_EXTENSIONS: dict[str, Any] = {
+    **OFFLINE,
+    "enabled": {"proxy": True, "webhooks": True},
+}
 
 
 def operation_id(timestamp: int | None = None) -> str:
@@ -121,45 +130,10 @@ def operation_id(timestamp: int | None = None) -> str:
     return str(uuid.UUID(int=bits))
 
 
-def exclusive[T](target: T) -> T:
-    """Run the test, or every test of the class, on a daemon of its own that
-    boots after the fixture's prepare step and is discarded afterwards: it may
-    change global settings or restart the daemon."""
-    setattr(target, "_e2e_exclusive", True)  # noqa: B010
-    return target
-
-
-def daemon_resource[T](name: str, make: Callable[[], T]) -> T:
-    """The resource ``make()`` built for this test's private daemon, such as a
-    fake server whose address a prepare step writes into its settings: the
-    tests that take turns on one daemon share it, and it closes, if it can,
-    with the daemon. A test resets what it records before relying on it."""
-    daemon = current_daemon()
-    assert not daemon.concurrent, "a shared daemon's tests each own their servers"
-    with daemon.lock:
-        if name not in daemon.resources:
-            daemon.resources[name] = make()
-        return daemon.resources[name]
-
-
-def exclusive_class[T](target: T) -> T:
-    """Run the class's tests one after another on private daemons they share:
-    each test needs the daemon to itself (it reads the active provider or
-    every session), but its prepare step sets what the first test's did. A
-    test that restarts the daemon, changes a global settings file, or fails
-    hands the next test a fresh daemon; one that is @exclusive gets its own."""
-    setattr(target, "_e2e_class_daemon", True)  # noqa: B010
-    return target
-
-
 _daemons: list[Daemon] = []
 # The launcher of this run's daemon build; see snapshot_daemon().
 _executable: str | None = None
 _daemons_lock = threading.RLock()
-_current = threading.local()
-daemon_boots = 0
-boot_seconds = 0.0
-restart_seconds = 0.0
 # mist closes a keep-alive connection after 10 idle seconds; one idle for less
 # than this is reused, so a request never races the daemon closing it.
 KEEP_ALIVE_SECONDS = 5
@@ -168,13 +142,7 @@ KEEP_ALIVE_SECONDS = 5
 REQUEST_SECONDS: int = 20
 
 
-class Provider(fake_provider.Provider):
-    """A scripted model the running test owns: the runner releases its route once the
-    test's sessions stop."""
-
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        super().__init__(*args, **kwargs)
-        getattr(_current, "providers", []).append(self)
+Provider = fake_provider.Provider
 
 
 class _Connection(http.client.HTTPConnection):
@@ -243,27 +211,9 @@ def log_tail(path: Path, offset: int = 0) -> str:
 
 
 class Daemon:
-    """One daemon and its hermetic home. A concurrent daemon is shared by
-    tests that each keep to their own provider profile; any other serves one
-    test, which may change its global state or restart it."""
+    """One daemon and its hermetic home, stopping with this process."""
 
-    def __init__(
-        self, name: str, *, concurrent: bool = False, serial: bool = False
-    ) -> None:
-        if not hasattr(sys.modules["__main__"], "__file__"):
-            # A daemon lives until the process that booted it exits, which a
-            # long-lived interpreter or agent kernel never does.
-            raise RuntimeError(
-                "run E2E tests through e2e/run.py, not an interactive interpreter"
-            )
-        self.concurrent = concurrent
-        # A serial daemon serves one test at a time, a class's tests in turn.
-        self.serial = serial
-        # Whether a serial daemon must not serve another test.
-        self.spent = False
-        self._settings: dict[str, Any] | None = None
-        # What daemon_resource built for this daemon's tests, by name.
-        self.resources: dict[str, Any] = {}
+    def __init__(self, name: str) -> None:
         self.lock = threading.RLock()
         # Resolved, so a path the daemon reports through a symlink (macOS /tmp) matches.
         self.root = Path(tempfile.mkdtemp(prefix=f"{name}-")).resolve()
@@ -303,8 +253,7 @@ class Daemon:
             ALBEDO_MCP_CLOSED=str(self.root / "closed"),
             ALBEDO_MCP_AMBIENT="must-not-reach-the-server",
         )
-        if _executable:
-            self.env["ALBEDO_DAEMON"] = _executable
+        self.env["ALBEDO_DAEMON"] = snapshot_daemon()
         if "ALBEDO_TEST_CLI" in os.environ:
             self.env["ALBEDO_TEST_CLI"] = os.environ["ALBEDO_TEST_CLI"]
         # The pairing helper test.sh builds; the daemon runs it to check relays.
@@ -319,9 +268,8 @@ class Daemon:
         # A (soft, hard) open-file limit the CLI, and so the daemon it boots,
         # starts under; None passes on the test process's own.
         self.open_files: tuple[int, int] | None = None
-        # The environment before any fixture prepared it, and as it booted.
+        # The environment before any fixture prepared it.
         self.pristine_env = dict(self.env)
-        self.booted_env = dict(self.env)
         self.connection: Any = None
         self.base: Any = None
         self._pid: int | None = None
@@ -337,36 +285,14 @@ class Daemon:
         return self._pid is not None
 
     def boot(self) -> None:
-        """Start the daemon; the first fixture boots it after its prepare."""
-        global boot_seconds
+        """Start the daemon; its fixture boots it after its prepare."""
         extensions = self.home / "extensions.json"
         if not extensions.exists():
-            extensions.write_text(json.dumps(OFFLINE))
+            extensions.write_text(json.dumps(DEFAULT_EXTENSIONS))
         if self.boot_action is not None:
             self.boot_action(self)
-        started = time.monotonic()
         self.cli("daemon")
         self._refresh()
-        with _daemons_lock:
-            boot_seconds += time.monotonic() - started
-        self.booted_env = dict(self.env)
-        self._settings = self.settings()
-
-    def settings(self) -> dict[str, Any]:
-        """The global settings a test may change, by file name. Left out are
-        config.json, which every fixture writes for itself, and the model
-        catalogs and model facts the daemon refreshes on its own."""
-        settings: dict[str, Any] = {}
-        for path in self.home.glob("*.json"):
-            if path.name in ("config.json", "daemon.json", "model-facts-remote.json"):
-                continue
-            if path.name == "models.json" or path.name.endswith("-models.json"):
-                continue
-            try:
-                settings[path.name] = json.loads(path.read_bytes())
-            except OSError, ValueError:
-                settings[path.name] = None
-        return settings
 
     def family_revision(self, session_id: str) -> Any:
         """The family revision a workspace move or subtree deletion is
@@ -393,34 +319,6 @@ class Daemon:
             if refused.code in (404, 410):
                 return None
             raise
-
-    def reuse(self) -> None:
-        """Let a serial daemon serve its next test: stop the finished test's
-        sessions and commands, put back the environment it booted with, and
-        give the daemon up when the test changed its settings or process."""
-        for command in self._commands:
-            if command.poll() is None:
-                command.kill()
-            command.wait()
-        self._commands.clear()
-        try:
-            with self.api("/sessions?scope=all") as response:
-                listing = json.load(response)
-            for session in listing["items"]:
-                outcome = self.delete_tree(session["id"])
-                if outcome and outcome["state"] != "complete":
-                    self.spent = True
-            if listing.get("next"):
-                self.spent = True
-        except OSError, ValueError, http.client.HTTPException, urllib.error.URLError:
-            self.spent = True
-        # The CLI reads the environment too, so a test may change it; the
-        # running daemon never saw that.
-        self.env.clear()
-        self.env.update(self.booted_env)
-        settings = self.settings()
-        if settings != self._settings:
-            self.spent = True
 
     def start_launcher(self) -> subprocess.Popen[bytes]:
         """Run the real launcher directly, retaining its log and process owner."""
@@ -464,7 +362,6 @@ class Daemon:
         return process
 
     def _refresh(self) -> None:
-        global daemon_boots
         self.connection = json.loads((self.home / "daemon.json").read_text())
         self.base = f"http://127.0.0.1:{self.connection['port']}"
         if self.connection["pid"] != self._pid:
@@ -472,15 +369,11 @@ class Daemon:
             if self._pid is not None and alive(self._pid):
                 raise AssertionError(f"a second daemon started in {self.home}")
             self._pid = self.connection["pid"]
-            with _daemons_lock:
-                daemon_boots += 1
 
     def restart(
         self, *, crash: bool = False, prepare: Callable[[], Any] | None = None
     ) -> None:
         """Replace the daemon under the same home, preparing storage between."""
-        global restart_seconds
-        started = time.monotonic()
         if crash:
             assert self._pid is not None
             os.kill(self._pid, signal.SIGKILL)
@@ -494,10 +387,6 @@ class Daemon:
             prepare()
         self.cli("daemon")
         self._refresh()
-        # A daemon that restarted is no longer the one the class prepared.
-        self.spent = True
-        with _daemons_lock:
-            restart_seconds += time.monotonic() - started
 
     def _stop(self, timeout: float) -> bool:
         try:
@@ -544,10 +433,6 @@ class Daemon:
                 if command.poll() is None:
                     command.kill()
                 command.wait()
-            for resource in self.resources.values():
-                if hasattr(resource, "close"):
-                    resource.close()
-            self.resources.clear()
             shutil.rmtree(self.root, ignore_errors=True)
         with _daemons_lock:
             if self in _daemons:
@@ -561,7 +446,7 @@ class Daemon:
                 os.kill(pid, signal.SIGKILL)
 
     def discard(self) -> None:
-        """Discard a finished test's daemon before its worker admits another."""
+        """Kill the daemon and drop its home."""
         self.kill()
         self.shutdown()
 
@@ -660,22 +545,6 @@ class Daemon:
         if result.returncode:
             self._fail(result.stdout + result.stderr)
         return result.stdout
-
-    def install_shared_features(self) -> None:
-        """Enable the additive global gateways concurrent tests rely on, once,
-        before they start: none of them may change global state itself."""
-        settings = json.loads((self.home / "extensions.json").read_text())
-        settings.setdefault("enabled", {})["proxy"] = True
-        (self.home / "extensions.json").write_text(json.dumps(settings))
-        with self.api("/settings/extensions") as response:
-            validator = response.getheader("ETag")
-            response.read()
-        self.api(
-            "/settings/extensions",
-            {"defaults": {"webhooks": True}},
-            method="PATCH",
-            headers={"If-Match": validator},
-        ).close()
 
 
 # Runs a command under a (soft, hard) open-file limit, as a shell started with
@@ -964,14 +833,42 @@ def alive(pid: int) -> bool:
     return True
 
 
-def snapshot_daemon() -> None:
-    """Compile the daemon once for the run and boot every test daemon from a
-    copy, not through `gleam run` (see test/snapshot-daemon.sh). test.sh
-    snapshots once for every suite and passes it as ALBEDO_TEST_DAEMON."""
+def snapshot_daemon() -> str:
+    """The launcher every test daemon boots from, built once per run.
+
+    The daemon is compiled once and each test daemon boots from a copy, not
+    through `gleam run` (see test/snapshot-daemon.sh). test.sh snapshots once
+    for every suite and passes it as ALBEDO_TEST_DAEMON. Otherwise the first
+    test to need it builds it: under pytest-xdist the workers share one build,
+    kept beside the controller's scratch directory and removed with it.
+    """
     global _executable
-    _executable = os.environ.get("ALBEDO_TEST_DAEMON")
-    if _executable:
-        return
+    if _executable is None:
+        _executable = os.environ.get("ALBEDO_TEST_DAEMON") or _shared_build()
+    return _executable
+
+
+def _shared_build() -> str:
+    if "PYTEST_XDIST_WORKER" not in os.environ:
+        return _build(Path(tempfile.mkdtemp(prefix="daemon-")))
+    # A worker's parent is the run's controller; scratch.sweep removes this
+    # directory once the controller is gone.
+    shared = scratch.ROOT / f"e2e-build-{os.getppid()}"
+    shared.mkdir(parents=True, exist_ok=True)
+    built = shared / "built.json"
+    with (shared / "lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if built.exists():
+            record = json.loads(built.read_text())
+            os.environ.setdefault("ALBEDO_IROH_BIN", record["iroh"])
+            return record["daemon"]
+        launcher = _build(shared / "daemon")
+        record = {"daemon": launcher, "iroh": os.environ["ALBEDO_IROH_BIN"]}
+        built.write_text(json.dumps(record))
+        return launcher
+
+
+def _build(directory: Path) -> str:
     # The daemon checks a relay with the pairing helper. test.sh exports the
     # one it built; a direct run builds it the same way.
     if not os.environ.get("ALBEDO_IROH_BIN"):
@@ -981,99 +878,15 @@ def snapshot_daemon() -> None:
         if helper.returncode:
             raise RuntimeError("building the pairing helper failed:\n" + helper.stderr)
         os.environ["ALBEDO_IROH_BIN"] = helper.stdout.strip()
+    directory.mkdir(parents=True, exist_ok=True)
     result = subprocess.run(
-        [str(ROOT / "test/snapshot-daemon.sh"), tempfile.mkdtemp(prefix="daemon-")],
+        [str(ROOT / "test/snapshot-daemon.sh"), str(directory)],
         text=True,
         capture_output=True,
     )
     if result.returncode:
         raise RuntimeError("building the daemon failed:\n" + result.stderr)
-    _executable = result.stdout.strip()
-
-
-def current_daemon() -> Daemon:
-    """The daemon the runner gave this thread."""
-    daemon = getattr(_current, "daemon", None)
-    if daemon is None:
-        raise RuntimeError("run E2E tests through e2e/run.py")
-    return daemon
-
-
-def peer_daemon(name: str, prepare: Callable[[Daemon], Any] | None = None) -> Daemon:
-    """Boot and return a second daemon the running test owns, such as the
-    target of a move: a private home on the run's daemon snapshot, offline,
-    without a standby, stopping with this process. ``prepare(daemon)`` runs
-    before it boots. The runner discards it when the test ends, failed or not."""
-    current_daemon()
-    peer = Daemon(name)
-    peer.env["ALBEDO_STANDBY"] = "0"
-    peer.boot_action = prepare
-    # Owned before it boots, so a boot that fails half way is still discarded.
-    _current.peers.append(peer)
-    peer.boot()
-    return peer
-
-
-def failure_log(daemon: Daemon, offset: int) -> str:
-    """The daemon's log from offset on, then each peer's, read before
-    teardown removes their homes."""
-    tails = [log_tail(daemon.home / "daemon.log", offset)]
-    for peer in _current.peers:
-        tail = log_tail(peer.home / "daemon.log")
-        if tail:
-            tails.append(f"peer daemon {peer.root.name}:\n{tail}")
-    return "\n".join(tail for tail in tails if tail)
-
-
-@contextlib.contextmanager
-def on_daemon(daemon: Daemon) -> Generator[Daemon]:
-    """Run fixtures created on this thread against daemon."""
-    previous = getattr(_current, "daemon", None)
-    _current.daemon = daemon
-    _current.fixtures = []
-    _current.providers = []
-    _current.peers = []
-    try:
-        yield daemon
-    finally:
-        _current.daemon = previous
-        _current.fixtures = []
-        _current.providers = []
-        _current.peers = []
-
-
-def finish_test() -> None:
-    """Stop owned session trees before releasing their scripted providers."""
-    daemon = current_daemon()
-    failures = []
-    try:
-        if daemon.concurrent:
-            for fixture in _current.fixtures:
-                try:
-                    fixture.cleanup()
-                except Exception as error:  # noqa: BLE001
-                    failures.append(error)
-        elif daemon.serial and daemon.booted and not daemon.spent:
-            daemon.reuse()
-            for fixture in _current.fixtures:
-                shutil.rmtree(fixture.workspace, ignore_errors=True)
-        else:
-            daemon.discard()
-    except Exception as error:  # noqa: BLE001
-        failures.append(error)
-    finally:
-        for peer in _current.peers:
-            try:
-                peer.discard()
-            except Exception as error:  # noqa: BLE001
-                failures.append(error)
-        for provider in _current.providers:
-            try:
-                provider.release()
-            except Exception as error:  # noqa: BLE001
-                failures.append(error)
-    if failures:
-        raise ExceptionGroup("fixture teardown failed", failures)
+    return result.stdout.strip()
 
 
 def shutdown() -> None:
@@ -1117,7 +930,11 @@ def _write_config(path: Path, value: Any) -> None:
 
 
 class Albedo:
-    """A test's workspace and provider profile on the daemon the runner gave it."""
+    """A test's daemon, workspace and provider profile for one ``with`` block.
+
+    The fixture boots a private daemon after ``prepare(app)`` and discards it,
+    with its peers, when the block ends. Given ``daemon=``, it runs on that
+    daemon instead, booting it if it has not booted, and leaves it running."""
 
     def __init__(
         self,
@@ -1126,58 +943,32 @@ class Albedo:
         protocol: str = "chat_completions",
         providers: dict[str, Any] | None = None,
         prepare: Callable[[Albedo], Any] | None = None,
+        daemon: Daemon | None = None,
+        name: str = "albedo",
     ) -> None:
         self.provider = provider or Provider(lambda _request: text("ok"))
         self._owns_provider = provider is None
         self.protocol = protocol
         self.providers = providers
         self.prepare = prepare
-        self._sessions: set[str] = set()
+        self._owns_daemon = daemon is None
+        self.daemon = daemon or Daemon(name)
+        self.peers: list[Daemon] = []
 
     def __enter__(self) -> Self:
-        self.daemon = daemon = current_daemon()
-        with daemon.lock:
-            self.root, self.home, self.env = daemon.root, daemon.home, daemon.env
-            self.workspace = Path(tempfile.mkdtemp(prefix="workspace-", dir=self.root))
-            _current.fixtures.append(self)
-            self._concurrent = daemon.concurrent
-            before = None
-            if daemon.booted and daemon.serial:
-                # The prepare step must arrive where the first test's did,
-                # starting from where that one started.
-                before = daemon.settings()
-                daemon.env.clear()
-                daemon.env.update(daemon.pristine_env)
+        daemon = self.daemon
+        self.root, self.home, self.env = daemon.root, daemon.home, daemon.env
+        self.workspace = Path(tempfile.mkdtemp(prefix="workspace-", dir=self.root))
+        try:
             if self.prepare:
                 self.prepare(self)
-            if before is not None:
-                after = daemon.settings()
-                env = daemon.env.keys() | daemon.booted_env.keys()
-                changed = sorted(
-                    {k for k in env if daemon.env.get(k) != daemon.booted_env.get(k)}
-                    | {
-                        k
-                        for k in after.keys() | before.keys()
-                        if after.get(k) != before.get(k)
-                    }
-                )
-                daemon.env.clear()
-                daemon.env.update(daemon.booted_env)
-                if changed:
-                    raise AssertionError(
-                        f"prepare set {changed} unlike the first test on this "
-                        "daemon its class shares; mark the test @exclusive"
-                    )
             if not (self.home / "extensions.json").exists():
-                self.write_extensions({})
-            default_name = (
-                f"fixture-{self.provider.route}" if self._concurrent else "fixture"
-            )
+                self.write_extensions(DEFAULT_EXTENSIONS)
             configured: dict[str, Any] = (
                 self.providers
                 if self.providers is not None
                 else {
-                    default_name: {
+                    "fixture": {
                         "extension": "openai",
                         "baseUrl": self.provider.url,
                         "apiKey": "fixture-key",
@@ -1188,23 +979,31 @@ class Albedo:
             )
             self.profile = next(iter(configured), None)
             if configured:
-                current: dict[str, Any] = (
-                    json.loads((self.home / "config.json").read_text())
-                    if self._concurrent and (self.home / "config.json").exists()
-                    else {"providers": {}}
+                _write_config(
+                    self.home / "config.json",
+                    {"providers": configured, "active": self.profile},
                 )
-                current["providers"].update(configured)
-                current["active"] = (
-                    current.get("active", self.profile)
-                    if self._concurrent
-                    else self.profile
-                )
-                _write_config(self.home / "config.json", current)
-            elif not self._concurrent and (self.home / "config.json").exists():
+            elif (self.home / "config.json").exists():
                 (self.home / "config.json").unlink()
             if not daemon.booted:
                 daemon.boot()
-            return self
+        except BaseException as failure:
+            self.__exit__(type(failure), failure, failure.__traceback__)
+            raise
+        return self
+
+    def peer(self, name: str, prepare: Callable[[Daemon], Any] | None = None) -> Daemon:
+        """Boot and return a second daemon this fixture owns, such as the
+        target of a move: a private home on the run's daemon snapshot, offline,
+        without a standby. ``prepare(daemon)`` runs before it boots. It is
+        discarded with the fixture, failed or not."""
+        peer = Daemon(name)
+        peer.env["ALBEDO_STANDBY"] = "0"
+        peer.boot_action = prepare
+        # Owned before it boots, so a boot that fails half way is still discarded.
+        self.peers.append(peer)
+        peer.boot()
+        return peer
 
     @property
     def connection(self) -> Any:
@@ -1233,10 +1032,7 @@ class Albedo:
         method: str | None = None,
         headers: dict[str, Any] | None = None,
     ) -> http.client.HTTPResponse:
-        response = self.daemon.api(path, body, method=method, headers=headers)
-        if method == "PUT" and isinstance(body, dict) and body.get("kind") == "new":
-            self._sessions.add(path.split("?")[0].rsplit("/", 1)[-1])
-        return response
+        return self.daemon.api(path, body, method=method, headers=headers)
 
     def cli(self, *args: str) -> str:
         return self.daemon.cli(*args)
@@ -1377,33 +1173,21 @@ class Albedo:
     def delete_tree(self, session: str) -> dict[str, Any] | None:
         return self.daemon.delete_tree(session)
 
-    def cleanup(self) -> None:
-        failures = []
-
-        def delete(roots: Iterable[str]) -> None:
-            for session in roots:
-                try:
-                    outcome = self.delete_tree(session)
-                    if outcome and outcome["state"] != "complete":
-                        raise AssertionError(f"fixture deletion incomplete: {outcome}")
-                except Exception as failure:  # noqa: BLE001
-                    failures.append(failure)
-
-        delete(self._sessions)
-        # Peers its sessions started are roots of their own in its workspace.
-        try:
-            delete(self._workspace_roots())
-        except Exception as failure:  # noqa: BLE001
-            failures.append(failure)
-        if failures:
-            raise ExceptionGroup("session teardown failed", failures)
-        shutil.rmtree(self.workspace, ignore_errors=True)
-
-    def _workspace_roots(self) -> list[str]:
-        query = urllib.parse.urlencode({"workspace": str(self.workspace), "limit": 100})
-        with self.api(f"/sessions?{query}") as response:
-            return [item["id"] for item in json.load(response)["items"]]
-
-    def __exit__(self, *_exc: Any) -> None:
-        if self._owns_provider:
-            self.provider.close()
+    def __exit__(self, _type: Any, failure: BaseException | None, _tb: Any) -> None:
+        if failure is not None:
+            # Read before the homes go.
+            for daemon in [self.daemon, *self.peers]:
+                tail = log_tail(daemon.home / "daemon.log")
+                if tail:
+                    failure.add_note(f"daemon log of {daemon.root.name}:\n{tail}")
+        # Every resource is released even when another's release fails; the
+        # stack raises the first failure after the rest.
+        with contextlib.ExitStack() as stack:
+            if self._owns_provider:
+                stack.callback(self.provider.release)
+            if self._owns_daemon:
+                stack.callback(self.daemon.discard)
+            else:
+                stack.callback(shutil.rmtree, self.workspace, ignore_errors=True)
+            for peer in reversed(self.peers):
+                stack.callback(peer.discard)

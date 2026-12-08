@@ -16,7 +16,6 @@ limits through a real kernel.
 import os
 import sys
 import tempfile
-import unittest
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -65,66 +64,57 @@ def readable(content: bytes | None) -> bool:
     return True
 
 
-class TraceSnapshotsTest(unittest.TestCase):
-    @settings(max_examples=hypothesis_profiles.cases(60))
-    @given(st.lists(st.builds(File, CONTENT, CONTENT), min_size=2, max_size=5))
-    def test_snapshots_follow_write_order_within_the_budget(
-        self, files: list[File]
-    ) -> None:
-        with tempfile.TemporaryDirectory() as root:
-            # A checkout, so writes under the temporary directory are edits.
-            os.mkdir(os.path.join(root, ".git"))
-            trace = albedo_trace.Trace(snapshots=True)
-            paths = []
-            for index, file in enumerate(files):
-                path = os.path.join(root, f"f{index}")
-                paths.append(path)
-                if file.before is not None:
-                    Path(path).write_bytes(file.before)
-                trace.writing(path)
-                if file.after is None:
-                    if os.path.exists(path):
-                        os.remove(path)
-                else:
-                    Path(path).write_bytes(file.after)
-            changes = trace.finish()["changes"]
-            assert isinstance(changes, list)
-
-        expected = []
-        spent = False
-        used = 0
-        for path, file in zip(paths, files, strict=True):
-            if not (readable(file.before) and readable(file.after)):
-                expected.append((path, "unavailable", None))
-                continue
-            if file.before == file.after:
-                continue
-            old = None if file.before is None else file.before.decode()
-            new = "" if file.after is None else file.after.decode()
-            size = len((old or "").encode()) + len(new.encode())
-            snapshot = None
-            if not spent and used + size <= BUDGET:
-                snapshot = (old, new)
-                used += size
+@settings(max_examples=hypothesis_profiles.cases(60))
+@given(st.lists(st.builds(File, CONTENT, CONTENT), min_size=2, max_size=5))
+def test_snapshots_follow_write_order_within_the_budget(files: list[File]) -> None:
+    with tempfile.TemporaryDirectory() as root:
+        # A checkout, so writes under the temporary directory are edits.
+        os.mkdir(os.path.join(root, ".git"))
+        trace = albedo_trace.Trace(snapshots=True)
+        paths = []
+        for index, file in enumerate(files):
+            path = os.path.join(root, f"f{index}")
+            paths.append(path)
+            if file.before is not None:
+                Path(path).write_bytes(file.before)
+            trace.writing(path)
+            if file.after is None:
+                if os.path.exists(path):
+                    os.remove(path)
             else:
-                spent = True
-            expected.append((path, "diff", snapshot))
+                Path(path).write_bytes(file.after)
+        changes = trace.finish()["changes"]
+        assert isinstance(changes, list)
 
-        actual = []
-        for change in changes:
-            if change["kind"] == "unavailable":
-                self.assertTrue(change["reason"])
-                actual.append((change["path"], "unavailable", None))
-                continue
-            self.assertEqual("old_text" in change, "new_text" in change)
-            snapshot = (
-                (change["old_text"], change["new_text"])
-                if "new_text" in change
-                else None
-            )
-            actual.append((change["path"], change["kind"], snapshot))
-        self.assertEqual(actual, expected)
+    expected = []
+    spent = False
+    used = 0
+    for path, file in zip(paths, files, strict=True):
+        if not (readable(file.before) and readable(file.after)):
+            expected.append((path, "unavailable", None))
+            continue
+        if file.before == file.after:
+            continue
+        old = None if file.before is None else file.before.decode()
+        new = "" if file.after is None else file.after.decode()
+        size = len((old or "").encode()) + len(new.encode())
+        snapshot = None
+        if not spent and used + size <= BUDGET:
+            snapshot = (old, new)
+            used += size
+        else:
+            spent = True
+        expected.append((path, "diff", snapshot))
 
-
-if __name__ == "__main__":
-    unittest.main()
+    actual = []
+    for change in changes:
+        if change["kind"] == "unavailable":
+            assert change["reason"]
+            actual.append((change["path"], "unavailable", None))
+            continue
+        assert ("old_text" in change) == ("new_text" in change)
+        snapshot = (
+            (change["old_text"], change["new_text"]) if "new_text" in change else None
+        )
+        actual.append((change["path"], change["kind"], snapshot))
+    assert actual == expected

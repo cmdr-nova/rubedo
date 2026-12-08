@@ -766,7 +766,6 @@ def run_scenario(
 
     with (
         cleanup,
-        harness.on_daemon(daemon),
         Albedo(
             cast("harness.Provider", recording),
             providers={
@@ -779,6 +778,7 @@ def run_scenario(
                 }
             },
             prepare=runner.prepare,
+            daemon=daemon,
         ) as app,
     ):
         runner.app = app

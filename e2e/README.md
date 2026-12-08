@@ -9,19 +9,21 @@ Core scenarios live here. A scenario owned by one extension lives beside it, in
 `extensions/<name>/e2e/`, and imports the shared harness from this directory.
 Scenario basenames are unique across both places.
 
-From the repository root, run a single file with
-`nix develop -c python3 e2e/run.py python_test.py`. The suite uses these files:
+Scenarios are pytest functions. From the repository root, run one file, one
+scenario, or every scenario with `nix develop -c e2e/run.sh e2e/python_test.py`,
+`nix develop -c e2e/run.sh e2e/python_test.py::test_results_reach_the_model_as_a_json_line_then_the_output`,
+or `nix develop -c e2e/run.sh`. Plain `python3 -m pytest` works too. The suite
+uses these files:
 
-- [`run.py`](run.py) accepts files, `file:TestCase.test_method`, or area
-  targets, wherever the file lives, and consumes `ALBEDO_TEST_DAEMON` and the
-  built CLI.
+- [`run.sh`](run.sh) runs pytest-xdist with one scenario per worker, takes turns
+  with other runs on the machine, and records durations for selection.
+- [`harness.py`](harness.py) supplies `Albedo`, a fixture that owns a private
+  daemon for one `with` block, and `app.peer` for tests that need another
+  daemon. It compiles the daemon snapshot once per run unless
+  `ALBEDO_TEST_DAEMON` names one, as [`test.sh`](../test.sh) does.
 - [`scenario_files.py`](scenario_files.py) finds scenario files in both places.
-- [`test.sh`](../test.sh) builds the shared daemon snapshot before concurrent
-  suites start.
-- [`harness.py`](harness.py) supplies `Albedo`, exclusive execution modes, and
-  `peer_daemon` for tests that need another daemon.
-- [`e2e_select.py`](e2e_select.py) selects affected scenarios. A change inside
-  an extension selects that extension's scenarios, and
+- [`e2e_select.py`](e2e_select.py) selects affected scenarios as pytest node
+  ids. A change inside an extension selects that extension's scenarios, and
   [`areas.toml`](areas.toml) maps every other path.
 - [`fake_provider.py`](fake_provider.py) supplies controlled provider responses.
 

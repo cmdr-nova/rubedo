@@ -11,11 +11,10 @@ binding loads, and every shipped binding must have loaded."""
 import json
 import re
 import sys
-import unittest
 from pathlib import Path
 from typing import Any
 
-from harness import Albedo, Provider, Reply, cell_output, exclusive, python, text
+from harness import Albedo, Provider, Reply, cell_output, python, text
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGINS = ROOT / "python/albedo_plugins"
@@ -87,77 +86,68 @@ def shipped_bindings() -> list[str]:
     return names
 
 
-# exclusive: the fixture configures a global MCP server and enables every
-# extension's binding.
-@exclusive
-class ApiDocsTest(unittest.TestCase):
-    maxDiff = None
+def reply(request: dict[str, Any]) -> Reply:
+    last = request["input"][-1]
+    if last.get("type") == "function_call_output":
+        return text("done")
+    if MARKER in json.dumps(last.get("content", "")):
+        return python(PROBE)
+    return text("ok")
 
-    def setUp(self) -> None:
-        def reply(request: dict[str, Any]) -> Reply:
-            last = request["input"][-1]
-            if last.get("type") == "function_call_output":
-                return text("done")
-            if MARKER in json.dumps(last.get("content", "")):
-                return python(PROBE)
-            return text("ok")
 
-        def prepare(app: Albedo) -> None:
-            (app.home / "extensions.json").write_text(
-                json.dumps(
-                    {
-                        "models": {"refreshHours": 0},
-                        "mcp": {
-                            "servers": {
-                                "fake": {
-                                    "type": "stdio",
-                                    "command": sys.executable,
-                                    "args": [str(FAKE_MCP)],
-                                }
-                            }
-                        },
+def with_fake_mcp(app: Albedo) -> None:
+    (app.home / "extensions.json").write_text(
+        json.dumps(
+            {
+                "models": {"refreshHours": 0},
+                "mcp": {
+                    "servers": {
+                        "fake": {
+                            "type": "stdio",
+                            "command": sys.executable,
+                            "args": [str(FAKE_MCP)],
+                        }
                     }
-                )
-            )
+                },
+            }
+        )
+    )
 
-        self.provider = Provider(reply)
-        self.addCleanup(self.provider.close)
-        self.app = Albedo(self.provider, protocol="responses", prepare=prepare)
-        self.app.__enter__()
-        self.addCleanup(self.app.__exit__, None, None, None)
 
-    def catalog(self, session: str) -> dict[str, Any]:
-        with self.app.api(
-            f"/sessions/{session}/catalog?kind=extensions&limit=200"
-        ) as response:
-            return json.load(response)
+def catalog(app: Albedo, session: str) -> dict[str, Any]:
+    with app.api(f"/sessions/{session}/catalog?kind=extensions&limit=200") as response:
+        return json.load(response)
 
-    def extensions(self, catalog: dict[str, Any]) -> list[dict[str, Any]]:
-        """The installed extensions the daemon runs."""
-        return [
-            row
-            for row in catalog["discovery"]["candidates"]
-            if row["kind"] == "extension" and not row["quarantined"]
-        ]
 
-    def test_every_public_call_is_named_for_the_model(self) -> None:
-        session = self.app.session()
+def extensions(catalog: dict[str, Any]) -> list[dict[str, Any]]:
+    """The installed extensions the daemon runs."""
+    return [
+        row
+        for row in catalog["discovery"]["candidates"]
+        if row["kind"] == "extension" and not row["quarantined"]
+    ]
+
+
+def test_every_public_call_is_named_for_the_model() -> None:
+    with (
+        Provider(reply) as provider,
+        Albedo(provider, protocol="responses", prepare=with_fake_mcp) as app,
+    ):
+        session = app.session()
         # A session runs one compaction strategy; none declares a module.
         enabled = {
             row["preference_key"]: True
-            for row in self.extensions(self.catalog(session))
+            for row in extensions(catalog(app, session))
             if "compaction" not in row["extension"]["plugins"]
         }
-        self.app.patch_session(session, {"selection": {"extensions": enabled}})
-        with self.app.api(
-            f"/sessions/{session}/reload", {"target": "session"}
-        ) as response:
-            self.assertEqual(json.load(response)["session"]["state"], "applied")
-        before = len(self.provider.requests)
-        self.app.prompt(session, MARKER).close()
-        self.app.idle(session, timeout=60)
-        requests = [entry["request"] for entry in self.provider.requests[before:]]
-        self.assertEqual(len(requests), 2, requests)
+        app.patch_session(session, {"selection": {"extensions": enabled}})
+        with app.api(f"/sessions/{session}/reload", {"target": "session"}) as response:
+            assert json.load(response)["session"]["state"] == "applied"
+        before = len(provider.requests)
+        app.prompt(session, MARKER).close()
+        app.idle(session, timeout=60)
+        requests = [entry["request"] for entry in provider.requests[before:]]
+        assert len(requests) == 2, requests
         given = json.dumps(requests[0])
         probe = json.loads(
             cell_output(
@@ -169,18 +159,9 @@ class ApiDocsTest(unittest.TestCase):
             )
         )
 
-        self.assertEqual(
-            sorted(set(shipped_bindings()) - set(probe["loaded"])),
-            [],
-            "shipped bindings that no extension loaded",
-        )
+        unloaded = sorted(set(shipped_bindings()) - set(probe["loaded"]))
+        assert unloaded == [], "shipped bindings that no extension loaded"
         missing = [
             label for label, pattern in probe["needed"] if not re.search(pattern, given)
         ]
-        self.assertEqual(
-            sorted(set(missing)), [], "public API the model is never told about"
-        )
-
-
-if __name__ == "__main__":
-    unittest.main()
+        assert sorted(set(missing)) == [], "public API the model is never told about"

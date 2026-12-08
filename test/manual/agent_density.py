@@ -331,10 +331,9 @@ def main() -> None:
         "states": [],
     }
     try:
-        with (
-            harness.on_daemon(daemon),
-            Albedo(provider, protocol="responses", prepare=prepare) as app,
-        ):
+        with Albedo(
+            provider, protocol="responses", prepare=prepare, daemon=daemon
+        ) as app:
             recipient = app.session()
             turn_prompt = "cell:recipient"
             app.prompt(recipient, turn_prompt).close()

@@ -12,7 +12,6 @@ otherwise.
 import subprocess
 import sys
 import tempfile
-import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -53,21 +52,14 @@ print("\\n".join(failures))
 """
 
 
-class KernelLazyImportTests(unittest.TestCase):
-    def test_lazy_plugin_modules_import_after_the_workspace_enters_sys_path(
-        self,
-    ) -> None:
-        with tempfile.TemporaryDirectory() as workspace:
-            result = subprocess.run(
-                [sys.executable, "-c", PROBE, str(PYTHON)],
-                cwd=workspace,
-                capture_output=True,
-                text=True,
-                timeout=120,
-            )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), "", result.stdout)
-
-
-if __name__ == "__main__":
-    unittest.main()
+def test_lazy_plugin_modules_import_after_the_workspace_enters_sys_path() -> None:
+    with tempfile.TemporaryDirectory() as workspace:
+        result = subprocess.run(
+            [sys.executable, "-c", PROBE, str(PYTHON)],
+            cwd=workspace,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "", result.stdout

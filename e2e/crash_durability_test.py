@@ -36,7 +36,6 @@ import re
 import subprocess
 import sys
 import time
-import unittest
 import urllib.error
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -46,6 +45,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "test"))
 
+import pytest  # noqa: E402
 from hypothesis import example, given, settings  # noqa: E402
 from hypothesis import strategies as st  # noqa: E402
 
@@ -55,7 +55,6 @@ from harness import (  # noqa: E402
     Provider,
     Reply,
     alive,
-    exclusive_class,
     operation_id,
     python,
     text,
@@ -202,19 +201,37 @@ class Gone(Exception):
     """The daemon died under a request."""
 
 
-@exclusive_class
-class CrashDurabilityTest(unittest.TestCase):
-    def setUp(self) -> None:
-        self.provider = Provider(reply)
-        self.addCleanup(self.provider.close)
+def inspected(app: Albedo) -> None:
+    app.daemon.env["ALBEDO_INSPECT"] = "1"
 
-        def prepare(app: Albedo) -> None:
-            app.daemon.env["ALBEDO_INSPECT"] = "1"
 
-        self.app = self.enterContext(Albedo(self.provider, prepare=prepare))
-        self.probe = Inspection(self.app, ROOT / "e2e/albedo_crash_probe.erl")
+def test_acknowledged_work_survives_a_crash() -> None:
+    with Provider(reply) as provider, Albedo(provider, prepare=inspected) as app:
+        crashes = Crashes(app)
+        try:
+
+            @settings(max_examples=hypothesis_profiles.cases(1))
+            @example(case=AFTER_THE_CELL_IS_MARKED_STARTED)
+            @given(case=cases)
+            def survives(case: Case) -> None:
+                fired = crashes.crash(case)
+                if case == AFTER_THE_CELL_IS_MARKED_STARTED:
+                    assert fired, "the pinned crash point never fired"
+
+            survives()
+        finally:
+            crashes.report()
+
+
+class Crashes:
+    """Crashes of one daemon, one drawn case after another, and what each
+    left behind."""
+
+    def __init__(self, app: Albedo) -> None:
+        self.app = app
+        self.probe = Inspection(app, ROOT / "e2e/albedo_crash_probe.erl")
         points = ", ".join(f"{{{m}, {f}}}" for m, f, _ in POINTS.values())
-        self.assertEqual(self.probe.call("missing", f"[[{points}]]"), "")
+        assert self.probe.call("missing", f"[[{points}]]") == ""
         self.serial = 0
         # How often each point fired and was drawn, and how long each
         # restarted daemon took to settle its sessions, for inspecting what a
@@ -224,7 +241,6 @@ class CrashDurabilityTest(unittest.TestCase):
         # Cells that finished while the daemon was down but were answered
         # with a stand-in.
         self.stand_ins = 0
-        self.addCleanup(self.report)
 
     def report(self) -> None:
         resumed = sorted(self.resumed) or [0.0]
@@ -234,14 +250,6 @@ class CrashDurabilityTest(unittest.TestCase):
             f"cells answered by a stand-in: {self.stand_ins}",
             file=sys.stderr,
         )
-
-    @settings(max_examples=hypothesis_profiles.cases(1))
-    @example(case=AFTER_THE_CELL_IS_MARKED_STARTED)
-    @given(case=cases)
-    def test_acknowledged_work_survives_a_crash(self, case: Case) -> None:
-        fired = self.crash(case)
-        if case == AFTER_THE_CELL_IS_MARKED_STARTED:
-            self.assertTrue(fired, "the pinned crash point never fired")
 
     def crash(self, case: Case) -> bool:
         app = self.app
@@ -306,7 +314,7 @@ class CrashDurabilityTest(unittest.TestCase):
             with self.app.api(path, body, method="PUT") as response:
                 json.load(response)
         except urllib.error.HTTPError as failure:
-            self.fail(f"input refused: {failure}")
+            pytest.fail(f"input refused: {failure}")
         except (OSError, http.client.HTTPException) as failure:
             raise Gone from failure
         model.accepted.add(ident)
@@ -332,7 +340,7 @@ class CrashDurabilityTest(unittest.TestCase):
                 resting = False
             if resting:
                 return
-            self.assertLess(time.monotonic(), deadline, "the workload never settled")
+            assert time.monotonic() < deadline, "the workload never settled"
 
     def observe(self, session: str, model: Model) -> bool:
         app = self.app
@@ -362,13 +370,13 @@ class CrashDurabilityTest(unittest.TestCase):
         for ident in model.accepted:
             with app.api(model.sent[ident][0]) as response:
                 known = json.load(response)
-            self.assertEqual(known["admission"], "accepted", known)
+            assert known["admission"] == "accepted", known
         # Recovery resends the same PUT: an accepted input keeps its decision,
         # one the crash cut off is decided now, and neither runs twice.
         for path, body in model.sent.values():
             with app.api(path, body, method="PUT") as response:
                 decided = json.load(response)
-            self.assertEqual(decided["admission"], "accepted", decided)
+            assert decided["admission"] == "accepted", decided
         sessions = [main] + ([peer] if peer else [])
         for session in sessions:
             app.idle(session, timeout=60)
@@ -376,26 +384,24 @@ class CrashDurabilityTest(unittest.TestCase):
         for session in sessions:
             entries = history[session]
             ids = [entry["id"] for entry in entries]
-            self.assertEqual(len(ids), len(set(ids)), f"an entry repeats: {ids}")
+            assert len(ids) == len(set(ids)), f"an entry repeats: {ids}"
             after = {entry["id"]: entry for entry in entries}
             for ident, entry in model.seen[session].items():
-                self.assertIn(ident, after, f"acknowledged entry lost: {entry}")
+                assert ident in after, f"acknowledged entry lost: {entry}"
                 if entry.get("content_complete"):
-                    self.assertEqual(
-                        json.dumps(entry["content"], sort_keys=True),
-                        json.dumps(after[ident]["content"], sort_keys=True),
-                        f"acknowledged entry changed: {ident}",
-                    )
+                    assert json.dumps(entry["content"], sort_keys=True) == json.dumps(
+                        after[ident]["content"], sort_keys=True
+                    ), f"acknowledged entry changed: {ident}"
             self.paired(entries)
         for ident, (path, _) in model.sent.items():
             with app.api(path) as response:
                 outcome = json.load(response)
-            self.assertEqual(outcome["delivery"], "committed", outcome)
-            self.assertIn(outcome["turn"]["state"], TERMINAL, outcome)
+            assert outcome["delivery"] == "committed", outcome
+            assert outcome["turn"]["state"] in TERMINAL, outcome
             if ident in model.completed:
-                self.assertEqual(outcome["turn"]["state"], "completed", outcome)
+                assert outcome["turn"]["state"] == "completed", outcome
             copies = [e for e in history[main] if e.get("input_id") == ident]
-            self.assertEqual(len(copies), 1, f"input {ident} in history: {copies}")
+            assert len(copies) == 1, f"input {ident} in history: {copies}"
         self.effects(case, name, history, model)
         self.verify(name, main, before, peer is not None)
 
@@ -405,8 +411,8 @@ class CrashDurabilityTest(unittest.TestCase):
         results = [
             e["tool"]["tool_call_id"] for e in entries if e["kind"] == "tool_result"
         ]
-        self.assertEqual(sorted(calls), sorted(set(calls)), "a call repeats")
-        self.assertEqual(sorted(calls), sorted(results), "calls and results differ")
+        assert sorted(calls) == sorted(set(calls)), "a call repeats"
+        assert sorted(calls) == sorted(results), "calls and results differ"
 
     def effects(
         self,
@@ -433,10 +439,10 @@ class CrashDurabilityTest(unittest.TestCase):
                 ran = workspace / f"ran-{tag}-{cell}"
                 lines = ran.read_text().split() if ran.exists() else []
                 runs = lines.count("ran")
-                self.assertLessEqual(runs, 1, f"cell {tag}-{cell} ran {runs} times")
+                assert runs <= 1, f"cell {tag}-{cell} ran {runs} times"
                 # A result that reports the cell finished is that one run's.
                 if f"{tag}-{cell}" in finished:
-                    self.assertEqual(lines, ["ran", "done", "end"], f"{tag}-{cell}")
+                    assert lines == ["ran", "done", "end"], f"{tag}-{cell}"
                 # The kernel outlives the daemon, so a cell that ended while
                 # it was down can answer its call; a stand-in is documented
                 # only when it misses the claim deadline (robot-docs/kernel.md).
@@ -445,9 +451,9 @@ class CrashDurabilityTest(unittest.TestCase):
             if turn.mail:
                 copies = sum(f"letter {tag}" in letter for letter in letters)
                 if (workspace / f"sent-{tag}").exists():
-                    self.assertEqual(copies, 1, f"acknowledged letter {tag}")
+                    assert copies == 1, f"acknowledged letter {tag}"
                 else:
-                    self.assertLessEqual(copies, 1, f"letter {tag}")
+                    assert copies <= 1, f"letter {tag}"
 
     def verify(self, name: str, main: str, before: set[int], peer: bool) -> None:
         """The session takes a new prompt that runs a cell; once its kernel
@@ -458,25 +464,25 @@ class CrashDurabilityTest(unittest.TestCase):
         # reports its end and wakes the session.
         deadline = time.monotonic() + 30
         while running(app.workspace, name):
-            self.assertLess(time.monotonic(), deadline, "a cut-off cell never ended")
+            assert time.monotonic() < deadline, "a cut-off cell never ended"
             time.sleep(0.05)
         app.idle(main, timeout=60)
         app.prompt(main, f"crash verify {name}").close()
         app.idle(main, timeout=60)
         entries = app.history(main)["items"]
-        self.assertIn(f"verified {name}", json.dumps(entries[-1]))
+        assert f"verified {name}" in json.dumps(entries[-1])
         result = next(
             result for cell, result in results(entries) if cell == f"verify-{name}"
         )
-        self.assertEqual(result["status"], "ok", result)
+        assert result["status"] == "ok", result
         listing = json.loads(result["output"])
         for cell in listing["cells"]:
             if cell["first_line"].startswith(f"cell {name}t"):
-                self.assertNotEqual(cell["status"], "started", cell)
+                assert cell["status"] != "started", cell
         # Each session runs at most one kernel: the main session's is the
         # one that answered, and the peer may have booted one.
         started = kernels(app.home) - before - {listing["kernel_pid"]}
-        self.assertLessEqual(len(started), int(peer), f"orphaned kernels: {started}")
+        assert len(started) <= int(peer), f"orphaned kernels: {started}"
 
 
 def running(workspace: Path, name: str) -> bool:
@@ -516,7 +522,3 @@ def kernels(home: Path) -> set[int]:
         for line in listing.splitlines()
         if f" --run {home}/run/" in line
     }
-
-
-if __name__ == "__main__":
-    unittest.main()

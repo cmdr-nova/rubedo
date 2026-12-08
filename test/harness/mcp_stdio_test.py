@@ -16,12 +16,13 @@ import signal
 import subprocess
 import sys
 import time
-import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 PYTHON = ROOT / "python"
 sys.path.insert(0, str(PYTHON))
+
+import pytest  # noqa: E402
 
 import albedo_proc  # noqa: E402
 
@@ -44,38 +45,40 @@ mcp_stdio.main(sys.argv)
 """
 
 
-class LauncherTests(unittest.TestCase):
-    def test_a_deaf_server_and_its_children_end_after_eof(self) -> None:
-        launcher = subprocess.Popen(
-            [sys.executable, "-c", LAUNCH, "", sys.executable, "-c", DEAF_SERVER],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            env={**os.environ, "PYTHONPATH": str(PYTHON)},
-        )
-        self.addCleanup(launcher.kill)
-        assert launcher.stdin is not None and launcher.stdout is not None
-        server, child = map(int, launcher.stdout.readline().split())
-        self.addCleanup(self.kill_group, server)
-        self.assertEqual(os.getpgid(server), server)
-        self.assertEqual(os.getpgid(child), server)
-
-        launcher.stdin.close()
-        launcher.wait(timeout=20)
-
-        deadline = time.monotonic() + 10
-        while (members := albedo_proc.live_members(server)) and (
-            time.monotonic() < deadline
-        ):
-            time.sleep(0.05)
-        if members is None:
-            self.skipTest("the process table is unreadable here")
-        self.assertEqual(members, [])
-
-    @staticmethod
-    def kill_group(pgid: int) -> None:
-        with contextlib.suppress(ProcessLookupError, PermissionError):
-            os.killpg(pgid, signal.SIGKILL)
+def test_a_deaf_server_and_its_children_end_after_eof() -> None:
+    with contextlib.ExitStack() as stack:
+        members = run_deaf_server(stack)
+    if members is None:
+        pytest.skip("the process table is unreadable here")
+    assert members == []
 
 
-if __name__ == "__main__":
-    unittest.main()
+def run_deaf_server(stack: contextlib.ExitStack) -> list[int] | None:
+    """The server's process group members left once the launcher exits."""
+    launcher = subprocess.Popen(
+        [sys.executable, "-c", LAUNCH, "", sys.executable, "-c", DEAF_SERVER],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        env={**os.environ, "PYTHONPATH": str(PYTHON)},
+    )
+    stack.callback(launcher.kill)
+    assert launcher.stdin is not None and launcher.stdout is not None
+    server, child = map(int, launcher.stdout.readline().split())
+    stack.callback(kill_group, server)
+    assert os.getpgid(server) == server
+    assert os.getpgid(child) == server
+
+    launcher.stdin.close()
+    launcher.wait(timeout=20)
+
+    deadline = time.monotonic() + 10
+    while (members := albedo_proc.live_members(server)) and (
+        time.monotonic() < deadline
+    ):
+        time.sleep(0.05)
+    return members
+
+
+def kill_group(pgid: int) -> None:
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(pgid, signal.SIGKILL)

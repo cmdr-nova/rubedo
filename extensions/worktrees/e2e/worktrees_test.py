@@ -8,9 +8,7 @@ goes. Only a real repository, a real daemon and the kernel's `worktrees` and
 
 import json
 import os
-import shutil
 import subprocess
-import unittest
 from pathlib import Path
 from typing import Any
 
@@ -39,38 +37,24 @@ def system_text(request: dict[str, Any]) -> str:
     ) + json.dumps(system_prompt(request))
 
 
-class WorktreesTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.provider = Provider(lambda request: text("ok"))
-        self.addCleanup(self.provider.close)
-        self.app = Albedo(self.provider)
-        self.app.__enter__()
-        self.addCleanup(self.app.__exit__, None, None, None)
-        self.repo = str(self.app.workspace)
+class Worktrees:
+    """A repository in the fixture's workspace and the parent session that
+    runs cells in it."""
+
+    def __init__(self, app: Albedo, provider: Provider) -> None:
+        self.app = app
+        self.provider = provider
+        self.child_systems: list[str] = []
+        self.repo = str(app.workspace)
         run_git(self.repo, "init", "-q", "-b", "main")
         run_git(self.repo, "config", "user.email", "t@example.com")
         run_git(self.repo, "config", "user.name", "t")
         run_git(self.repo, "config", "commit.gpgsign", "false")
-        with (self.app.workspace / "README").open("w") as readme:
+        with (app.workspace / "README").open("w") as readme:
             readme.write("hello\n")
         run_git(self.repo, "add", "README")
         run_git(self.repo, "commit", "-q", "-m", "init")
-        self.parent = self.app.session()
-        self.addCleanup(self.drop_worktrees)
-
-    def drop_worktrees(self) -> None:
-        """Delete what a failed test left under the shared daemon's worktree dir."""
-        base = os.path.realpath(self.app.home / "wt")
-        listing = subprocess.run(
-            ["git", "worktree", "list", "--porcelain"],
-            cwd=self.repo,
-            capture_output=True,
-            text=True,
-        ).stdout
-        for line in listing.splitlines():
-            path = os.path.realpath(line.removeprefix("worktree "))
-            if line.startswith("worktree ") and path.startswith(base + os.sep):
-                shutil.rmtree(path, ignore_errors=True)
+        self.parent = app.session()
 
     def turn(self, session: str, source: str) -> str:
         """Run `source` as one python cell of `session` and return its output."""
@@ -101,7 +85,7 @@ class WorktreesTests(unittest.TestCase):
             for part in result["content"]
             if part["kind"] == "json" and part["field"] == "result"
         )
-        self.assertEqual(execution["status"], "ok", execution)
+        assert execution["status"] == "ok", execution
         return execution["output"]
 
     def cell(self, source: str) -> Any:
@@ -111,7 +95,7 @@ class WorktreesTests(unittest.TestCase):
 
     def child_probe_script(self, marker: str, source: str) -> None:
         answer = self.provider.script
-        self.child_systems: list[str] = []
+        self.child_systems.clear()
 
         def dispatch(request: dict[str, Any]) -> Reply:
             if marker in fresh_prompt(request):
@@ -120,7 +104,6 @@ class WorktreesTests(unittest.TestCase):
             return answer(request)
 
         self.provider.script = dispatch
-        self.addCleanup(setattr, self.provider, "script", answer)
 
     def spawn_in_worktree(self, argument: str, probe: str) -> dict[str, Any]:
         marker = "worktree child probe " + operation_id()
@@ -137,7 +120,13 @@ class WorktreesTests(unittest.TestCase):
         self.app.idle(out["kid"], timeout=60)
         return out
 
-    def test_a_child_runs_in_its_worktree_and_shares_work_and_memory(self) -> None:
+
+def test_a_child_runs_in_its_worktree_and_shares_work_and_memory() -> None:
+    with (
+        Provider(lambda request: text("ok")) as provider,
+        Albedo(provider) as app,
+    ):
+        worktrees = Worktrees(app, provider)
         probe = (
             "import json, os\n"
             "item = await work.create('filed in the worktree')\n"
@@ -147,32 +136,30 @@ class WorktreesTests(unittest.TestCase):
             "  origin='parent-origin-note' in origin)))\n"
             "await mail.submit('parent', 'done')\n"
         )
-        self.cell("await memory.append('parent-origin-note')\nprint('{}')\n")
-        out = self.spawn_in_worktree("wt", probe)
+        worktrees.cell("await memory.append('parent-origin-note')\nprint('{}')\n")
+        out = worktrees.spawn_in_worktree("wt", probe)
         h = out["h"]
-        self.assertEqual(h["id"], out["wt"])
-        self.assertEqual(h["session"], out["kid"])
-        self.assertEqual(h["path"], out["wt_path"])
-        self.assertEqual(h["workspace"], out["wt_workspace"])
-        self.assertEqual(h["repo"], out["repo"])
-        self.assertTrue(h["origin"] and h["kind"] and h["name"] == "kid-tree")
-        seen = json.loads(self.last_output(out["kid"]))
-        self.assertEqual(
-            os.path.realpath(seen["cwd"]), os.path.realpath(out["wt_workspace"])
-        )
-        self.assertTrue(seen["origin"])
-        self.assertTrue(any(out["wt"] in text_ for text_ in self.child_systems))
+        assert h["id"] == out["wt"]
+        assert h["session"] == out["kid"]
+        assert h["path"] == out["wt_path"]
+        assert h["workspace"] == out["wt_workspace"]
+        assert h["repo"] == out["repo"]
+        assert h["origin"] and h["kind"] and h["name"] == "kid-tree"
+        seen = json.loads(worktrees.last_output(out["kid"]))
+        assert os.path.realpath(seen["cwd"]) == os.path.realpath(out["wt_workspace"])
+        assert seen["origin"]
+        assert any(out["wt"] in text_ for text_ in worktrees.child_systems)
 
-        shared = self.cell(
+        shared = worktrees.cell(
             "import json\n"
             "items = await work.list()\n"
             "print(json.dumps(dict(titles=[i.title for i in items],\n"
             "  memory='worktree-memory-note' in str(memory.read()))))\n"
         )
-        self.assertIn("filed in the worktree", shared["titles"])
-        self.assertTrue(shared["memory"])
+        assert "filed in the worktree" in shared["titles"]
+        assert shared["memory"]
 
-        after = self.cell(
+        after = worktrees.cell(
             "import json\n"
             "await work.create('filed in the main checkout')\n"
             "before = {i.title: i.workspace for i in await work.list()}\n"
@@ -183,18 +170,13 @@ class WorktreesTests(unittest.TestCase):
             "print(json.dumps(dict(before=before, after=after,\n"
             "  memory=memory_after, origin=origin_after)))\n"
         )
-        self.assertTrue(after["memory"])
-        self.assertTrue(after["origin"])
+        assert after["memory"]
+        assert after["origin"]
         title = "filed in the worktree"
-        self.assertEqual(
-            os.path.realpath(after["before"][title]),
-            os.path.realpath(out["wt_workspace"]),
+        assert os.path.realpath(after["before"][title]) == os.path.realpath(
+            out["wt_workspace"]
         )
-        self.assertEqual(
-            os.path.realpath(after["after"][title]), os.path.realpath(self.repo)
+        assert os.path.realpath(after["after"][title]) == os.path.realpath(
+            worktrees.repo
         )
-        self.assertIn("filed in the main checkout", after["after"])
-
-
-if __name__ == "__main__":
-    unittest.main()
+        assert "filed in the main checkout" in after["after"]

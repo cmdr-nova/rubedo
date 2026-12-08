@@ -4,7 +4,6 @@ NIX_SSL_CERT_FILE, which Nix's OpenSSL reads first."""
 
 import ast
 import json
-import unittest
 from typing import Any
 
 from harness import Albedo, Provider, Reply, python, text
@@ -25,27 +24,20 @@ def reply(request: dict[str, Any]) -> Reply:
     return text("probed")
 
 
-class TrustTests(unittest.TestCase):
-    def test_kernel_openssl_reads_the_filtered_bundle(self) -> None:
-        provider = Provider(reply)
-        self.addCleanup(provider.close)
-        with Albedo(provider) as app:
-            session = app.session()
-            app.prompt(session, "probe the trust store").close()
-            app.idle(session)
-            result = next(
-                json.loads(part["value"])["value"]
-                for entry in app.history(session)["items"]
-                if entry["kind"] == "tool_result"
-                for part in entry["content"]
-                if part["kind"] == "json" and part["field"] == "result"
-            )
-            path, nix_path, roots, blocked = ast.literal_eval(result)
-            self.assertTrue(path.startswith(str(app.home / "cache")), path)
-            self.assertEqual(nix_path, path)
-            self.assertGreater(roots, 0)
-            self.assertEqual(blocked, [])
-
-
-if __name__ == "__main__":
-    unittest.main()
+def test_kernel_openssl_reads_the_filtered_bundle() -> None:
+    with Provider(reply) as provider, Albedo(provider) as app:
+        session = app.session()
+        app.prompt(session, "probe the trust store").close()
+        app.idle(session)
+        result = next(
+            json.loads(part["value"])["value"]
+            for entry in app.history(session)["items"]
+            if entry["kind"] == "tool_result"
+            for part in entry["content"]
+            if part["kind"] == "json" and part["field"] == "result"
+        )
+        path, nix_path, roots, blocked = ast.literal_eval(result)
+        assert path.startswith(str(app.home / "cache")), path
+        assert nix_path == path
+        assert roots > 0
+        assert blocked == []

@@ -9,7 +9,6 @@ the workspace, so the prefix/subpath mismatch stays invisible there.
 """
 
 import sys
-import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -18,29 +17,24 @@ sys.path.insert(0, str(ROOT / "python"))
 from albedo_plugins.remote import RemoteConnection, _remote_path  # noqa: E402
 
 
-class RemotePathTest(unittest.TestCase):
-    def test_a_workspace_file_maps_into_the_remote_root(self) -> None:
-        under = Path.cwd() / "notes" / "todo.md"
-        self.assertEqual(
-            _remote_path(RemoteConnection({"remote_cwd": "/remote/root"}), str(under)),
-            "/remote/root/notes/todo.md",
-        )
-
-    def test_a_sibling_of_the_workspace_passes_through(self) -> None:
-        sibling = str(Path.cwd()) + "-sibling/file.txt"
-        self.assertEqual(
-            _remote_path(RemoteConnection({"remote_cwd": "/remote/root"}), sibling),
-            sibling,
-        )
-
-    def test_an_unrelated_path_passes_through(self) -> None:
-        self.assertEqual(
-            _remote_path(
-                RemoteConnection({"remote_cwd": "/remote/root"}), "/etc/hostname"
-            ),
-            "/etc/hostname",
-        )
+def test_a_workspace_file_maps_into_the_remote_root() -> None:
+    under = Path.cwd() / "notes" / "todo.md"
+    assert (
+        _remote_path(RemoteConnection({"remote_cwd": "/remote/root"}), str(under))
+        == "/remote/root/notes/todo.md"
+    )
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_a_sibling_of_the_workspace_passes_through() -> None:
+    sibling = str(Path.cwd()) + "-sibling/file.txt"
+    assert (
+        _remote_path(RemoteConnection({"remote_cwd": "/remote/root"}), sibling)
+        == sibling
+    )
+
+
+def test_an_unrelated_path_passes_through() -> None:
+    assert (
+        _remote_path(RemoteConnection({"remote_cwd": "/remote/root"}), "/etc/hostname")
+        == "/etc/hostname"
+    )

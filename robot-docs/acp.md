@@ -301,7 +301,7 @@ To run it on its own after building the CLI:
 
 ```sh
 nix develop -c go -C cli build -o bin/ ./cmd/albedo...
-nix develop -c python3 e2e/run.py acp_tck_test.py
+nix develop -c e2e/run.sh e2e/acp_tck_test.py
 ```
 
 Test the adapter's own protocol and recovery rules against the fake daemon in

@@ -3,11 +3,11 @@ with the daemon, and its WebSocket relay streams frames and carries input. The
 helper's own CDP mapping is checked in test/harness/browser_view_test.py."""
 
 import base64
+import contextlib
 import json
 import secrets
 import socket
 import struct
-import unittest
 import urllib.parse
 from typing import Any
 
@@ -93,20 +93,16 @@ class ViewSocket:
                 return value
 
 
-class BrowserViewTest(unittest.TestCase):
-    def setUp(self) -> None:
+class Browser:
+    def __init__(self) -> None:
+        self.app: Albedo
+        self.provider: Provider
         self.code = ""
 
-        def script(request: dict[str, Any]) -> Reply:
-            if request["messages"][-1].get("role") == "user":
-                return python(self.code)
-            return text("done")
-
-        self.provider = Provider(script)
-        self.addCleanup(self.provider.close)
-        self.app = Albedo(self.provider)
-        self.app.__enter__()
-        self.addCleanup(self.app.__exit__, None, None, None)
+    def __call__(self, request: dict[str, Any]) -> Reply:
+        if request["messages"][-1].get("role") == "user":
+            return python(self.code)
+        return text("done")
 
     def cell(self, session: str, code: str) -> dict[str, Any]:
         self.code = code
@@ -119,81 +115,80 @@ class BrowserViewTest(unittest.TestCase):
             for part in entry["content"]
             if part["kind"] == "json" and part["field"] == "result"
         ]
-        self.assertEqual(results[-1]["status"], "ok", results[-1])
+        assert results[-1]["status"] == "ok", results[-1]
         return results[-1]
 
     def browsers(self, session: str) -> list[dict[str, Any]]:
         with self.app.api(f"/extensions/browser/sessions/{session}") as response:
             return json.loads(response.read())["browsers"]
 
-    def test_a_kernel_browser_streams_to_a_viewer_and_takes_input(self) -> None:
-        session = self.app.session()
-        self.assertEqual(self.browsers(session), [])
-        self.cell(
+
+def test_a_kernel_browser_streams_to_a_viewer_and_takes_input() -> None:
+    browser = Browser()
+    with Provider(browser) as provider, Albedo(provider) as app:
+        browser.app, browser.provider = app, provider
+        session = app.session()
+        assert browser.browsers(session) == []
+        browser.cell(
             session,
             "b = await browser.spawn()\n"
             "p = await b.new_page()\n"
             f"await p.goto({PAGE!r})\n",
         )
-        listed = self.browsers(session)
-        self.assertEqual(len(listed), 1, listed)
-        self.assertNotIn("endpoint", listed[0])
-        self.assertTrue(listed[0]["owned"])
+        listed = browser.browsers(session)
+        assert len(listed) == 1, listed
+        assert "endpoint" not in listed[0]
+        assert listed[0]["owned"]
 
-        view = ViewSocket(
-            self.app, f"/extensions/browser/view/{session}/{listed[0]['id']}"
-        )
-        self.addCleanup(view.close)
-        kind, ready = view.receive()
-        self.assertEqual((kind, ready["type"]), ("text", "ready"), ready)
-        meta, jpeg = view.next_frame()
-        self.assertTrue(jpeg.startswith(b"\xff\xd8"), jpeg[:4])
-        self.assertGreater(meta["width"], 0)
-        view.send(type="ack", seq=meta["seq"])
+        with contextlib.closing(
+            ViewSocket(app, f"/extensions/browser/view/{session}/{listed[0]['id']}")
+        ) as view:
+            kind, ready = view.receive()
+            assert (kind, ready["type"]) == ("text", "ready"), ready
+            meta, jpeg = view.next_frame()
+            assert jpeg.startswith(b"\xff\xd8"), jpeg[:4]
+            assert meta["width"] > 0
+            view.send(type="ack", seq=meta["seq"])
 
-        # A command outside the list is refused by the daemon, not forwarded.
-        view.send(type="evaluate", expression="1")
-        while True:
-            kind, message = view.receive()
-            if kind == "text" and message["type"] == "error":
-                break
+            # A command outside the list is refused by the daemon, not forwarded.
+            view.send(type="evaluate", expression="1")
+            while True:
+                kind, message = view.receive()
+                if kind == "text" and message["type"] == "error":
+                    break
 
-        for event in ("down", "up"):
-            view.send(
-                type="mouse",
-                event=event,
-                x=40,
-                y=20,
-                button="left",
-                buttons=1 if event == "down" else 0,
-                clickCount=1,
-                modifiers=0,
-                deltaX=0,
-                deltaY=0,
+            for event in ("down", "up"):
+                view.send(
+                    type="mouse",
+                    event=event,
+                    x=40,
+                    y=20,
+                    button="left",
+                    buttons=1 if event == "down" else 0,
+                    clickCount=1,
+                    modifiers=0,
+                    deltaX=0,
+                    deltaY=0,
+                )
+            view.send(type="text", text="from the viewer")
+            result = browser.cell(
+                session,
+                "import asyncio\n"
+                "for _ in range(50):\n"
+                "    v = await p.evaluate(\"document.getElementById('q').value\")\n"
+                "    if v: break\n"
+                "    await asyncio.sleep(0.1)\n"
+                "print(json.dumps([v, await p.evaluate('window.clicked || 0')]))\n",
             )
-        view.send(type="text", text="from the viewer")
-        result = self.cell(
-            session,
-            "import asyncio\n"
-            "for _ in range(50):\n"
-            "    v = await p.evaluate(\"document.getElementById('q').value\")\n"
-            "    if v: break\n"
-            "    await asyncio.sleep(0.1)\n"
-            "print(json.dumps([v, await p.evaluate('window.clicked || 0')]))\n",
-        )
-        self.assertEqual(json.loads(result["output"]), ["from the viewer", 1])
+            assert json.loads(result["output"]) == ["from the viewer", 1]
 
-        # A browser that dies under the kernel (so nothing unregisters it
-        # there) ends the view, and the daemon drops the registration before
-        # the viewer can hang up on hearing `closed`.
-        self.cell(session, "b._owner.process.kill()")
-        while True:
-            kind, message = view.receive()
-            if kind == "text" and message["type"] == "closed":
-                break
-        view.close()
-        self.assertEqual(self.browsers(session), [])
-
-
-if __name__ == "__main__":
-    unittest.main()
+            # A browser that dies under the kernel (so nothing unregisters it
+            # there) ends the view, and the daemon drops the registration before
+            # the viewer can hang up on hearing `closed`.
+            browser.cell(session, "b._owner.process.kill()")
+            while True:
+                kind, message = view.receive()
+                if kind == "text" and message["type"] == "closed":
+                    break
+            view.close()
+            assert browser.browsers(session) == []

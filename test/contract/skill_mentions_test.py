@@ -16,23 +16,21 @@ completed name is a mention; both composers must offer completion exactly
 then, with the typed prefix and the mention's span in their own units.
 """
 
+import contextlib
 import os
 import subprocess
-import sys
 import tempfile
-import unittest
+from dataclasses import dataclass
 from pathlib import Path
+
+from hypothesis import given, settings
+from hypothesis import strategies as st
+from support import GleamPeer, LinePeer, shared
+
+import hypothesis_profiles
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-sys.path.insert(0, str(HERE))
-sys.path.insert(0, str(HERE.parent))
-
-from hypothesis import given, settings  # noqa: E402
-from hypothesis import strategies as st  # noqa: E402
-from support import GleamPeer, LinePeer  # noqa: E402
-
-import hypothesis_profiles  # noqa: E402
 
 # No piece contains these, so a completed name is new to every draft.
 COMPLETION = "QZ"
@@ -89,66 +87,62 @@ def utf16(text: str) -> int:
     return len(text.encode("utf-16-le")) // 2
 
 
-class SkillMentionsTest(unittest.TestCase):
-    peer: GleamPeer
+@dataclass
+class Peers:
+    gleam: GleamPeer
     tui: LinePeer
     web: LinePeer
 
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.peer = GleamPeer()
-        cls.addClassCleanup(cls.peer.close)
-        binary = Path(tempfile.mkdtemp(prefix="mentioncheck-")) / "mentioncheck"
-        subprocess.run(
-            ["go", "build", "-o", str(binary), "./internal/tui/mentioncheck"],
-            cwd=ROOT / "cli",
-            check=True,
-            env=dict(os.environ, CGO_ENABLED="0"),
-        )
-        cls.tui = LinePeer([str(binary)], ROOT)
-        cls.addClassCleanup(cls.tui.close)
-        cls.web = LinePeer(["node", "web/scripts/skill-mentions-check.mjs"], ROOT)
-        cls.addClassCleanup(cls.web.close)
 
-    @settings(max_examples=hypothesis_profiles.cases(200))
-    @given(st.lists(drafts, min_size=1, max_size=40))
-    def test_composers_offer_completion_where_the_daemon_reads_a_mention(
-        self, texts: list[str]
-    ) -> None:
-        names = self.peer.call(
-            "skill_mentions", "names", [{"text": t + COMPLETION} for t in texts]
-        )
-        tui = self.tui.call([{"text": t, "cursor": len(t)} for t in texts])
-        web = self.web.call([{"text": t, "cursor": utf16(t)} for t in texts])
-        for text, read, offered_tui, offered_web in zip(
-            texts, names, tui, web, strict=True
-        ):
-            assert isinstance(read, list)
-            typed = len(text) - len(text.rstrip("".join(NAME)))
-            prefix = text[len(text) - typed :]
-            dollar = len(text) - typed - 1
-            mention = (
-                dollar >= 0 and text[dollar] == "$" and prefix + COMPLETION in read
-            )
-            if not mention:
-                self.assertIsNone(
-                    offered_tui, f"TUI offered in {text!r}; daemon reads {read}"
-                )
-                self.assertIsNone(
-                    offered_web, f"web offered in {text!r}; daemon reads {read}"
-                )
-                continue
-            self.assertEqual(
-                offered_tui,
-                {"prefix": prefix, "start": dollar, "end": len(text)},
-                f"TUI in {text!r}",
-            )
-            self.assertEqual(
-                offered_web,
-                {"prefix": prefix, "start": utf16(text[:dollar]), "end": utf16(text)},
-                f"web in {text!r}",
-            )
+def start(stack: contextlib.ExitStack) -> Peers:
+    gleam = stack.enter_context(GleamPeer())
+    build = stack.enter_context(tempfile.TemporaryDirectory(prefix="mentioncheck-"))
+    binary = Path(build) / "mentioncheck"
+    subprocess.run(
+        ["go", "build", "-o", str(binary), "./internal/tui/mentioncheck"],
+        cwd=ROOT / "cli",
+        check=True,
+        env=dict(os.environ, CGO_ENABLED="0"),
+    )
+    tui = LinePeer([str(binary)], ROOT)
+    stack.callback(tui.close)
+    web = LinePeer(["node", "web/scripts/skill-mentions-check.mjs"], ROOT)
+    stack.callback(web.close)
+    return Peers(gleam, tui, web)
 
 
-if __name__ == "__main__":
-    unittest.main()
+peers = shared(start)
+
+
+@settings(max_examples=hypothesis_profiles.cases(200))
+@given(st.lists(drafts, min_size=1, max_size=40))
+def test_composers_offer_completion_where_the_daemon_reads_a_mention(
+    texts: list[str],
+) -> None:
+    names = peers().gleam.call(
+        "skill_mentions", "names", [{"text": t + COMPLETION} for t in texts]
+    )
+    tui = peers().tui.call([{"text": t, "cursor": len(t)} for t in texts])
+    web = peers().web.call([{"text": t, "cursor": utf16(t)} for t in texts])
+    for text, read, offered_tui, offered_web in zip(
+        texts, names, tui, web, strict=True
+    ):
+        assert isinstance(read, list)
+        typed = len(text) - len(text.rstrip("".join(NAME)))
+        prefix = text[len(text) - typed :]
+        dollar = len(text) - typed - 1
+        mention = dollar >= 0 and text[dollar] == "$" and prefix + COMPLETION in read
+        if not mention:
+            assert offered_tui is None, f"TUI offered in {text!r}; daemon reads {read}"
+            assert offered_web is None, f"web offered in {text!r}; daemon reads {read}"
+            continue
+        assert offered_tui == {
+            "prefix": prefix,
+            "start": dollar,
+            "end": len(text),
+        }, f"TUI in {text!r}"
+        assert offered_web == {
+            "prefix": prefix,
+            "start": utf16(text[:dollar]),
+            "end": utf16(text),
+        }, f"web in {text!r}"

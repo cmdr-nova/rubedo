@@ -101,7 +101,7 @@ def loopback_ssh(app: Any, root: Path) -> Loopback:
     """Puts the `DOWN_SSH` loopback ssh ahead of the daemon's PATH, from an
     Albedo fixture's prepare. `root` holds the hosts and the down switch;
     the ssh, its login shell and the hosts' HOME stay under the daemon's
-    root for an exclusive class's later tests."""
+    root and go with it."""
     loopback = Loopback(app.root / "remote-home", root / "hosts", root / "down")
     loopback.hosts.mkdir()
     local = app.root / "local-bin"

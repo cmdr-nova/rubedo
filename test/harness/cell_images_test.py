@@ -4,8 +4,8 @@ The daemon cannot inspect archived captures or pause/refuse cells.finish, so
 these checks use the real kernel through the shared owner channel.
 """
 
-import unittest
-from typing import Any
+import contextlib
+from typing import Any, Self
 
 from kernel_owner_support import OwnerChannel
 from media_capture_support import IMAGE, PNG
@@ -22,12 +22,18 @@ def finished_images():
 """
 
 
-class CellImagesTest(unittest.TestCase):
-    def setUp(self) -> None:
-        self.channel = OwnerChannel([])
-        self.addCleanup(self.channel.close)
-        self.assertEqual(self.channel.recv()["type"], "ready")
-        self.execute("setup", INSPECT)
+class Owner(contextlib.ExitStack):
+    def __enter__(self) -> Self:
+        super().__enter__()
+        try:
+            self.channel = OwnerChannel([])
+            self.callback(self.channel.close)
+            assert self.channel.recv()["type"] == "ready"
+            self.execute("setup", INSPECT)
+        except BaseException:
+            self.close()
+            raise
+        return self
 
     def execute(self, id: str, code: str) -> dict[str, Any]:
         self.channel.send({"type": "execute", "id": id, "code": code})
@@ -37,7 +43,7 @@ class CellImagesTest(unittest.TestCase):
 
     def state(self, id: str) -> dict[str, Any]:
         reply = self.channel.invoke("inspect-" + id, name="capture_state", args=[id])
-        self.assertTrue(reply["ok"])
+        assert reply["ok"]
         return reply["value"]
 
     def acknowledge(
@@ -59,71 +65,72 @@ class CellImagesTest(unittest.TestCase):
             lambda frame: frame.get("method") == "cells.finish"
         )
 
-    def test_delivered_success_error_and_cancellation_release_images(self) -> None:
+
+def test_delivered_success_error_and_cancellation_release_images() -> None:
+    with Owner() as owner:
         for status, ending in (
             ("ok", ""),
             ("error", "raise ValueError('execution failed')"),
             ("interrupted", "raise __import__('asyncio').CancelledError()"),
         ):
-            with self.subTest(status=status):
-                done = self.execute(status, IMAGE + "print('retained text')\n" + ending)
-                self.assertEqual(done["status"], status)
-                self.assertEqual(done["images"], [PNG])
-                state = self.state(status)
-                self.assertEqual(state["images"], 0)
-                self.assertIn("retained text", state["text"])
+            done = owner.execute(status, IMAGE + "print('retained text')\n" + ending)
+            assert done["status"] == status
+            assert done["images"] == [PNG]
+            state = owner.state(status)
+            assert state["images"] == 0
+            assert "retained text" in state["text"]
 
-    def test_nested_images_wait_for_acknowledgement_and_survive_refusal(self) -> None:
+
+def test_nested_images_wait_for_acknowledgement_and_survive_refusal() -> None:
+    with Owner() as owner:
         for refused in (False, True):
-            with self.subTest(refused=refused):
-                child = f"child-{refused}"
-                parent = "parent-" + child
-                self.channel.send(
-                    {
-                        "type": "execute",
-                        "id": parent,
-                        "code": "await cells.run('saved')",
-                    }
+            child = f"child-{refused}"
+            parent = "parent-" + child
+            owner.channel.send(
+                {
+                    "type": "execute",
+                    "id": parent,
+                    "code": "await cells.run('saved')",
+                }
+            )
+            prepare = owner.channel.wait_for(
+                lambda frame: frame.get("method") == "cells.prepare"
+            )
+            owner.acknowledge(
+                prepare,
+                {"id": child, "source": IMAGE + "raise ValueError('child failed')"},
+            )
+            finish = owner.finish_call()
+            assert finish["args"]["outcome"]["status"] == "error"
+            assert finish["args"]["outcome"]["images"] == [PNG]
+            assert owner.state(child)["images"] == 1
+            assert owner.state(parent)["images"] == 1
+            owner.acknowledge(finish, refused=refused)
+            done = owner.channel.wait_for(
+                lambda frame, parent=parent: (
+                    frame["type"] == "done" and frame["id"] == parent
                 )
-                prepare = self.channel.wait_for(
-                    lambda frame: frame.get("method") == "cells.prepare"
-                )
-                self.acknowledge(
-                    prepare,
-                    {"id": child, "source": IMAGE + "raise ValueError('child failed')"},
-                )
-                finish = self.finish_call()
-                self.assertEqual(finish["args"]["outcome"]["status"], "error")
-                self.assertEqual(finish["args"]["outcome"]["images"], [PNG])
-                self.assertEqual(self.state(child)["images"], 1)
-                self.assertEqual(self.state(parent)["images"], 1)
-                self.acknowledge(finish, refused=refused)
-                done = self.channel.wait_for(
-                    lambda frame, parent=parent: (
-                        frame["type"] == "done" and frame["id"] == parent
-                    )
-                )
-                self.assertEqual(done["images"], [PNG])
-                self.assertEqual(self.state(child)["images"], int(refused))
-                self.assertEqual(self.state(parent)["images"], 0)
+            )
+            assert done["images"] == [PNG]
+            assert owner.state(child)["images"] == int(refused)
+            assert owner.state(parent)["images"] == 0
 
-    def test_replays_keep_images_within_a_budget_newest_first(self) -> None:
-        self.execute("budget", f"kernel.FINISHED_IMAGE_BYTES = {len(PNG) * 2}")
+
+def test_replays_keep_images_within_a_budget_newest_first() -> None:
+    with Owner() as owner:
+        owner.execute("budget", f"kernel.FINISHED_IMAGE_BYTES = {len(PNG) * 2}")
         for id in ("first", "second", "third"):
-            self.assertEqual(self.execute(id, IMAGE)["images"], [PNG])
-        reply = self.channel.invoke("finished", name="finished_images")
-        self.assertEqual(
-            {id: reply["value"][id] for id in ("first", "second", "third")},
-            {"first": 0, "second": 1, "third": 1},
-        )
-        self.channel.send({"type": "execute", "id": "first", "code": "unused"})
-        replayed = self.channel.wait_for(
+            assert owner.execute(id, IMAGE)["images"] == [PNG]
+        reply = owner.channel.invoke("finished", name="finished_images")
+        assert {id: reply["value"][id] for id in ("first", "second", "third")} == {
+            "first": 0,
+            "second": 1,
+            "third": 1,
+        }
+        owner.channel.send({"type": "execute", "id": "first", "code": "unused"})
+        replayed = owner.channel.wait_for(
             lambda frame: frame["type"] == "done" and frame["id"] == "first"
         )
-        self.assertEqual(replayed["images"], [])
-        self.assertIn("1 image(s) not kept for a replayed result", replayed["output"])
-        self.assertIn("attached image/png", replayed["value"])
-
-
-if __name__ == "__main__":
-    unittest.main()
+        assert replayed["images"] == []
+        assert "1 image(s) not kept for a replayed result" in replayed["output"]
+        assert "attached image/png" in replayed["value"]

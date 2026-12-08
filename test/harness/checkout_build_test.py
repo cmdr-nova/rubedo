@@ -12,8 +12,6 @@ stale beams as Gleam does."""
 import os
 import shutil
 import subprocess
-import tempfile
-import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -39,11 +37,11 @@ esac
 """
 
 
-class CheckoutBuildTest(unittest.TestCase):
-    def setUp(self) -> None:
-        scratch = tempfile.TemporaryDirectory()
-        self.addCleanup(scratch.cleanup)
-        self.checkout = Path(scratch.name).resolve() / "checkout"
+class Checkout:
+    """A scratch checkout with albedo's launchers and a fake `gleam`."""
+
+    def __init__(self, scratch: Path) -> None:
+        self.checkout = scratch.resolve() / "checkout"
         launchers = self.checkout / "priv" / "bin"
         launchers.mkdir(parents=True)
         for name in ("albedo-build", "albedo-daemon"):
@@ -80,31 +78,33 @@ class CheckoutBuildTest(unittest.TestCase):
             timeout=60,
         )
 
-    def test_the_launcher_starts_the_daemon_without_a_moved_modules_stale_beam(
-        self,
-    ) -> None:
-        self.beam("albedo", "albedo_http")
-        result = self.run_launcher("albedo-daemon")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual((self.checkout / "ran").read_text().split(), ["albedo.beam"])
-        self.assertIn("albedo_http", result.stderr)
-        self.assertTrue(self.beam("albedo_http", "albedo_http").exists())
 
-    def test_a_build_with_no_shared_module_is_left_as_it_is(self) -> None:
-        kept = self.beam("albedo", "albedo@lifecycle@server")
-        result = self.run_launcher("albedo-build")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue(kept.exists())
-        # A storage helper's stdout is its JSON answer, so the build stays off it.
-        self.assertEqual(result.stdout, "")
-
-    def test_a_module_a_rebuild_still_shares_refuses_the_launch(self) -> None:
-        self.beam("albedo", "albedo_http")
-        result = self.run_launcher("albedo-daemon", FAKE_STILL_STALE="1")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("still holds albedo_http", result.stderr)
-        self.assertFalse((self.checkout / "ran").exists())
+def test_the_launcher_starts_the_daemon_without_a_moved_modules_stale_beam(
+    tmp_path: Path,
+) -> None:
+    checkout = Checkout(tmp_path)
+    checkout.beam("albedo", "albedo_http")
+    result = checkout.run_launcher("albedo-daemon")
+    assert result.returncode == 0, result.stderr
+    assert (checkout.checkout / "ran").read_text().split() == ["albedo.beam"]
+    assert "albedo_http" in result.stderr
+    assert checkout.beam("albedo_http", "albedo_http").exists()
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_a_build_with_no_shared_module_is_left_as_it_is(tmp_path: Path) -> None:
+    checkout = Checkout(tmp_path)
+    kept = checkout.beam("albedo", "albedo@lifecycle@server")
+    result = checkout.run_launcher("albedo-build")
+    assert result.returncode == 0, result.stderr
+    assert kept.exists()
+    # A storage helper's stdout is its JSON answer, so the build stays off it.
+    assert result.stdout == ""
+
+
+def test_a_module_a_rebuild_still_shares_refuses_the_launch(tmp_path: Path) -> None:
+    checkout = Checkout(tmp_path)
+    checkout.beam("albedo", "albedo_http")
+    result = checkout.run_launcher("albedo-daemon", FAKE_STILL_STALE="1")
+    assert result.returncode != 0
+    assert "still holds albedo_http" in result.stderr
+    assert not (checkout.checkout / "ran").exists()

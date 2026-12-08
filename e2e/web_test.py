@@ -11,27 +11,37 @@ process, its manifest, and the sign-in cookie it hands a browser.
 import http.cookiejar
 import json
 import re
-import unittest
 import urllib.error
 import urllib.request
+from contextlib import ExitStack
+from typing import Any, Self
 
-from harness import Albedo, exclusive_class
+import pytest
+
+from harness import Albedo
 
 
-@exclusive_class
-class WebTest(unittest.TestCase):
-    def setUp(self) -> None:
-        self.app = Albedo(providers={}).__enter__()
-        self.addCleanup(self.app.__exit__, None, None, None)
-        self.addCleanup(self.app.cli, "web", "--stop")
-        (self.app.workspace / "index.html").write_text("<p>web fixture</p>")
-        self.app.env["ALBEDO_WEB_DIST"] = str(self.app.workspace)
+class Web:
+    def __enter__(self) -> Self:
+        self.stack = ExitStack()
+        try:
+            self.app = self.stack.enter_context(Albedo(providers={}))
+            self.stack.callback(self.app.cli, "web", "--stop")
+            (self.app.workspace / "index.html").write_text("<p>web fixture</p>")
+            self.app.env["ALBEDO_WEB_DIST"] = str(self.app.workspace)
+        except BaseException:
+            self.stack.close()
+            raise
+        return self
+
+    def __exit__(self, *failure: Any) -> None:
+        self.stack.__exit__(*failure)
 
     def web(self, *args: str) -> str:
         # A gateway on this computer alone opens without sign-in unless asked.
         out = self.app.cli("web", "--local", "--no-open", "--no-auth=false", *args)
         match = re.search(r"http://127\.0\.0\.1:\d+/\?key=\S+", out)
-        self.assertIsNotNone(match, out)
+        assert match is not None, out
         assert match is not None
         return match[0]
 
@@ -39,29 +49,31 @@ class WebTest(unittest.TestCase):
         jar = http.cookiejar.CookieJar()
         client = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
         with client.open(link, timeout=30) as response:
-            self.assertIn(b"web fixture", response.read())
+            assert b"web fixture" in response.read()
         # A browser closing must not sign it out: the cookie has an expiry.
         (cookie,) = list(jar)
-        self.assertIsNotNone(cookie.expires)
+        assert cookie.expires is not None
         return client
 
-    def test_background_lifecycle_and_sign_in(self) -> None:
-        link = self.web("--port", "0")
-        client = self.browser(link)
+
+def test_background_lifecycle_and_sign_in() -> None:
+    with Web() as gateway:
+        link = gateway.web("--port", "0")
+        client = gateway.browser(link)
         base = link.split("/?")[0]
         with client.open(base + "/api/server", timeout=30) as response:
-            self.assertEqual(json.load(response)["state"], "ready")
-        self.assertEqual(self.web(), link)
-        rotated = self.web("--new-link")
-        self.assertNotEqual(rotated, link)
-        with self.assertRaises(urllib.error.HTTPError) as caught:
+            assert json.load(response)["state"] == "ready"
+        assert gateway.web() == link
+        rotated = gateway.web("--new-link")
+        assert rotated != link
+        with pytest.raises(urllib.error.HTTPError) as caught:
             client.open(rotated.split("/?")[0] + "/api/sessions", timeout=30)
-        self.assertEqual(caught.exception.code, 401)
-        client = self.browser(rotated)
+        assert caught.value.code == 401
+        client = gateway.browser(rotated)
         link = rotated
         base = rotated.split("/?")[0]
-        self.app.cli("web", "--stop")
-        with self.assertRaises(urllib.error.URLError):
+        gateway.app.cli("web", "--stop")
+        with pytest.raises(urllib.error.URLError):
             client.open(base + "/api/sessions", timeout=3)
-        restarted = self.web("--port", "0")
-        self.assertEqual(restarted.split("key=")[1], link.split("key=")[1])
+        restarted = gateway.web("--port", "0")
+        assert restarted.split("key=")[1] == link.split("key=")[1]

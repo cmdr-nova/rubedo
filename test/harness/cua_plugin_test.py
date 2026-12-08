@@ -13,15 +13,15 @@ a daemon nor a kernel adds anything.
 
 import asyncio
 import base64
+import contextlib
 import json
 import os
 import struct
 import sys
 import tempfile
-import unittest
 import zlib
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Self, cast
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "python"))
@@ -263,34 +263,43 @@ for raw in sys.stdin:
 """
 
 
-class CuaPluginTests(unittest.TestCase):
-    def setUp(self) -> None:
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.workspace = Path(directory.name)
-        self.driver = self.workspace / "bin" / "cua-driver"
-        self.driver.parent.mkdir()
-        self.driver.write_text(FAKE_DRIVER, encoding="utf-8")
-        self.driver.chmod(0o755)
-        self.attached: list[bytes] = []
-        cua_module.configured.clear()
-        previous = cua_module.attach_media
+class Plugin(contextlib.ExitStack):
+    def __enter__(self) -> Self:
+        super().__enter__()
+        try:
+            directory = tempfile.TemporaryDirectory()
+            self.callback(directory.cleanup)
+            self.workspace = Path(directory.name)
+            self.driver = self.workspace / "bin" / "cua-driver"
+            self.driver.parent.mkdir()
+            self.driver.write_text(FAKE_DRIVER, encoding="utf-8")
+            self.driver.chmod(0o755)
+            self.attached: list[bytes] = []
+            cua_module.configured.clear()
+            previous = cua_module.attach_media
 
-        def attach(raw: bytes) -> str:
-            self.attached.append(raw)
-            return "attached"
+            def attach(raw: bytes) -> str:
+                self.attached.append(raw)
+                return "attached"
 
-        cua_module.attach_media = attach
-        self.addCleanup(setattr, cua_module, "attach_media", previous)
-        self.addCleanup(cua_module.configured.clear)
+            cua_module.attach_media = attach
+            self.callback(setattr, cua_module, "attach_media", previous)
+            self.callback(cua_module.configured.clear)
+        except BaseException:
+            self.close()
+            raise
+        return self
 
     def calls(self) -> list[dict[str, Any]]:
         log = self.driver.with_name("calls.jsonl").read_text(encoding="utf-8")
         return [json.loads(line) for line in log.splitlines() if line.strip()]
 
-    def test_calls_use_the_driver_session_that_close_ends(self) -> None:
+
+def test_calls_use_the_driver_session_that_close_ends() -> None:
+    with Plugin() as plugin:
+
         async def drive() -> None:
-            cua.configure(executable=str(self.driver))
+            cua.configure(executable=str(plugin.driver))
             await cua.call("health_report")
             await cua.health()
             await cua.call("health_report", session="caller-session")
@@ -301,35 +310,40 @@ class CuaPluginTests(unittest.TestCase):
             await cua.close()
 
         asyncio.run(drive())
-        entries = self.calls()
-        self.assertEqual(sum(e["method"] == "initialize" for e in entries), 2)
+        entries = plugin.calls()
+        assert sum(e["method"] == "initialize" for e in entries) == 2
         calls = [e["params"] for e in entries if e["method"] == "tools/call"]
-        self.assertEqual(
-            [call["name"] for call in calls],
-            [
-                "health_report",
-                "health_report",
-                "health_report",
-                "list_apps",
-                "end_session",
-                "health_report",
-                "health_report",
-                "end_session",
-            ],
-        )
+        assert [call["name"] for call in calls] == [
+            "health_report",
+            "health_report",
+            "health_report",
+            "list_apps",
+            "end_session",
+            "health_report",
+            "health_report",
+            "end_session",
+        ]
         sessions = [call["arguments"].get("session") for call in calls]
         first, reopened = sessions[4], sessions[7]
-        self.assertTrue(first)
-        self.assertTrue(reopened)
-        self.assertNotEqual(first, reopened)
-        self.assertEqual(
-            sessions,
-            [first, first, "caller-session", None, first, reopened, reopened, reopened],
-        )
+        assert first
+        assert reopened
+        assert first != reopened
+        assert sessions == [
+            first,
+            first,
+            "caller-session",
+            None,
+            first,
+            reopened,
+            reopened,
+            reopened,
+        ]
 
-    def test_helpers_send_their_tool_arguments_and_attach_screenshots(self) -> None:
-        driver_bin = self.driver
-        workspace = self.workspace
+
+def test_helpers_send_their_tool_arguments_and_attach_screenshots() -> None:
+    with Plugin() as plugin:
+        driver_bin = plugin.driver
+        workspace = plugin.workspace
 
         async def drive() -> None:
             # Results are records the binding builds at runtime.
@@ -520,12 +534,8 @@ class CuaPluginTests(unittest.TestCase):
                 await api.close()
 
         asyncio.run(drive())
-        self.assertEqual(self.attached, [WINDOW_PNG, ZOOM_PNG])
-        calls = self.calls()
-        self.assertEqual(calls[0]["method"], "initialize")
-        self.assertEqual(calls[0]["socket"], "/tmp/fake-api.sock")
-        self.assertEqual(calls[-1]["params"].get("name"), "end_session")
-
-
-if __name__ == "__main__":
-    unittest.main()
+        assert plugin.attached == [WINDOW_PNG, ZOOM_PNG]
+        calls = plugin.calls()
+        assert calls[0]["method"] == "initialize"
+        assert calls[0]["socket"] == "/tmp/fake-api.sock"
+        assert calls[-1]["params"].get("name") == "end_session"

@@ -5,81 +5,66 @@ its events into the session, and resumes it from its checkpoint after a
 restart. Formatting, frame budgets, photos, and refusal trailers are tested in
 test/photon, and the pairing and outbox rules in extensions/photon/test."""
 
+import contextlib
 import json
 import os
 import selectors
 import subprocess
-import unittest
+from collections.abc import Generator
 from pathlib import Path
 from typing import Any
 
-from harness import Albedo, Provider, Reply, exclusive, python, text, wait_until
+from harness import Albedo, Provider, Reply, python, text, wait_until
 
 FIXTURE = Path(__file__).resolve().parents[3] / "e2e" / "fixtures" / "photon"
 RECIPIENT = "+15550101111"
 
 
-@exclusive
-class PhotonTests(unittest.TestCase):
-    def respond(self, request: dict[str, Any]) -> Reply:
-        last = request["input"][-1]
-        if last.get("type") != "function_call_output":
-            # The first answer threads under its text; the second does not.
-            for guid, thread in (("first-text", True), ("offline-text", False)):
-                if f"iMessage [{guid}]" in json.dumps(last):
-                    return python(
-                        "from pathlib import Path\n"
-                        + (
-                            "assert await photon.react('first-text', '🎉') "
-                            "== 'reaction-guid'\n"
-                            if guid == "first-text"
-                            else ""
-                        )
-                        + "try:\n"
-                        "    await photon.react('first-text', '👍')\n"
-                        "except PhotonError:\n"
-                        "    pass\n"
-                        "else:\n"
-                        "    raise AssertionError('duplicate Tapback was accepted')\n"
-                        + f"receipt = await photon.reply({guid!r}, "
-                        f"'answer to {guid}', thread={thread})\n"
-                        "assert receipt == 'sent-guid', receipt\n"
-                        f"assert await photon.reply({guid!r}, "
-                        f"'answer to {guid}') == receipt\n"
-                        f"Path({guid!r}).write_text(receipt)\nawait end_turn()"
+def respond(request: dict[str, Any]) -> Reply:
+    last = request["input"][-1]
+    if last.get("type") != "function_call_output":
+        # The first answer threads under its text; the second does not.
+        for guid, thread in (("first-text", True), ("offline-text", False)):
+            if f"iMessage [{guid}]" in json.dumps(last):
+                return python(
+                    "from pathlib import Path\n"
+                    + (
+                        "assert await photon.react('first-text', '🎉') "
+                        "== 'reaction-guid'\n"
+                        if guid == "first-text"
+                        else ""
                     )
-        return text("done")
+                    + "try:\n"
+                    "    await photon.react('first-text', '👍')\n"
+                    "except PhotonError:\n"
+                    "    pass\n"
+                    "else:\n"
+                    "    raise AssertionError('duplicate Tapback was accepted')\n"
+                    + f"receipt = await photon.reply({guid!r}, "
+                    f"'answer to {guid}', thread={thread})\n"
+                    "assert receipt == 'sent-guid', receipt\n"
+                    f"assert await photon.reply({guid!r}, "
+                    f"'answer to {guid}') == receipt\n"
+                    f"Path({guid!r}).write_text(receipt)\nawait end_turn()"
+                )
+    return text("done")
 
-    def calls(self) -> list[dict[str, Any]]:
-        log = self.app.root / "calls"
-        return (
-            [json.loads(line) for line in log.read_text().splitlines()]
-            if log.exists()
-            else []
-        )
 
-    def publish(self, *events: dict[str, Any]) -> None:
-        self.events.extend(events)
-        path = self.app.root / "events"
-        temporary = path.with_suffix(".new")
-        temporary.write_text(json.dumps(self.events))
-        temporary.replace(path)
-
-    def start_provider_fixture(self, app: Albedo) -> tuple[str, str]:
-        server = subprocess.Popen(
-            ["node", FIXTURE / "server.cjs", app.root],
-            env={
-                **os.environ,
-                "NODE_PATH": os.environ.get("ALBEDO_PHOTON_FIXTURE_MODULES", ""),
-            },
-            stdout=subprocess.PIPE,
-            text=True,
-        )
-        output = server.stdout
-        assert output is not None
-        self.addCleanup(output.close)
-        self.addCleanup(server.wait)
-        self.addCleanup(server.terminate)
+@contextlib.contextmanager
+def provider_fixture(app: Albedo) -> Generator[tuple[str, str]]:
+    """The fixture's address and cloud endpoints while it runs."""
+    server = subprocess.Popen(
+        ["node", FIXTURE / "server.cjs", app.root],
+        env={
+            **os.environ,
+            "NODE_PATH": os.environ.get("ALBEDO_PHOTON_FIXTURE_MODULES", ""),
+        },
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    output = server.stdout
+    assert output is not None
+    try:
         # The fixture prints both endpoints once both listen, in about 0.1 s.
         # A wait on the pipe sees a line written before the deadline even
         # when this thread runs again only after it, and ends at once if the
@@ -97,17 +82,53 @@ class PhotonTests(unittest.TestCase):
             SSL_CERT_FILE=str(FIXTURE / "localhost.pem"),
             NIX_SSL_CERT_FILE=str(FIXTURE / "localhost.pem"),
         )
-        return bound["address"], bound["cloud"]
+        yield bound["address"], bound["cloud"]
+    finally:
+        server.terminate()
+        server.wait()
+        output.close()
 
-    def test_text_and_resume(self) -> None:
-        provider = Provider(self.respond)
-        self.addCleanup(provider.close)
-        with Albedo(provider, protocol="responses") as self.app:
-            session = self.app.session()
-            self.events: list[dict[str, Any]] = []
-            self.publish({"guid": "old", "text": "before pairing"})
-            address, _ = self.start_provider_fixture(self.app)
-            token_file = self.app.root / "photon-token"
+
+class Photon:
+    """A test's published iMessage events and the fixture's call log."""
+
+    def __init__(self, app: Albedo) -> None:
+        self.app = app
+        self.events: list[dict[str, Any]] = []
+
+    def calls(self) -> list[dict[str, Any]]:
+        log = self.app.root / "calls"
+        return (
+            [json.loads(line) for line in log.read_text().splitlines()]
+            if log.exists()
+            else []
+        )
+
+    def publish(self, *events: dict[str, Any]) -> None:
+        self.events.extend(events)
+        path = self.app.root / "events"
+        temporary = path.with_suffix(".new")
+        temporary.write_text(json.dumps(self.events))
+        temporary.replace(path)
+
+    def wait_reply(self, guid: str) -> None:
+        wait_until(
+            lambda: (self.app.workspace / guid).exists(),
+            45,
+            f"no iMessage reply for {guid}",
+        )
+
+
+def test_text_and_resume() -> None:
+    with (
+        Provider(respond) as provider,
+        Albedo(provider, protocol="responses") as app,
+    ):
+        photon = Photon(app)
+        session = app.session()
+        photon.publish({"guid": "old", "text": "before pairing"})
+        with provider_fixture(app) as (address, _):
+            token_file = app.root / "photon-token"
             token_file.write_text("local-fixture-token\n")
             token_file.chmod(0o600)
 
@@ -120,50 +141,41 @@ class PhotonTests(unittest.TestCase):
                     ALBEDO_PHOTON_SESSION_ID=session,
                 )
 
-            self.app.restart(prepare=pair)
+            app.restart(prepare=pair)
             wait_until(
-                lambda: any(c.get("after") == 1 for c in self.calls()),
+                lambda: any(c.get("after") == 1 for c in photon.calls()),
                 30,
                 "no initial Photon checkpoint",
             )
-            self.publish(
+            photon.publish(
                 {"guid": "echo", "text": "outgoing", "outgoing": True},
                 {"guid": "first-text", "text": "hello"},
             )
-            self.wait_reply("first-text")
-            self.app.restart(
-                prepare=lambda _: self.publish(
+            photon.wait_reply("first-text")
+            app.restart(
+                prepare=lambda _: photon.publish(
                     {"guid": "offline-text", "text": "hello again"}
                 )
             )
-            self.wait_reply("offline-text")
-            sends = [c for c in self.calls() if c["kind"] == "send"]
-            self.assertEqual(
-                [c["text"] for c in sends],
-                ["answer to first-text", "answer to offline-text"],
-            )
-            self.assertEqual({c["chatGuid"] for c in sends}, {f"any;-;{RECIPIENT}"})
-            self.assertEqual(
-                [c.get("replyTo") for c in sends],
-                [{"messageGuid": "first-text"}, None],
-            )
-            reactions = [c for c in self.calls() if c["kind"] == "react"]
-            self.assertEqual(
-                len(reactions), 1, "Tapback duplicated or missing across restart"
-            )
-            self.assertEqual(
-                reactions[0]["target"],
-                {"chatGuid": f"any;-;{RECIPIENT}", "messageGuid": "first-text"},
-            )
-            self.assertEqual(reactions[0]["reaction"], {"kind": 6, "emoji": "🎉"})
-            self.assertTrue(reactions[0]["isSet"])
+            photon.wait_reply("offline-text")
+            sends = [c for c in photon.calls() if c["kind"] == "send"]
+            assert [c["text"] for c in sends] == [
+                "answer to first-text",
+                "answer to offline-text",
+            ]
+            assert {c["chatGuid"] for c in sends} == {f"any;-;{RECIPIENT}"}
+            assert [c.get("replyTo") for c in sends] == [
+                {"messageGuid": "first-text"},
+                None,
+            ]
+            reactions = [c for c in photon.calls() if c["kind"] == "react"]
+            assert len(reactions) == 1, "Tapback duplicated or missing across restart"
+            assert reactions[0]["target"] == {
+                "chatGuid": f"any;-;{RECIPIENT}",
+                "messageGuid": "first-text",
+            }
+            assert reactions[0]["reaction"] == {"kind": 6, "emoji": "🎉"}
+            assert reactions[0]["isSet"]
             prompts = json.dumps(provider.requests)
-            self.assertNotIn("iMessage [old]", prompts)
-            self.assertNotIn("iMessage [echo]", prompts)
-
-    def wait_reply(self, guid: str) -> None:
-        wait_until(
-            lambda: (self.app.workspace / guid).exists(),
-            45,
-            f"no iMessage reply for {guid}",
-        )
+            assert "iMessage [old]" not in prompts
+            assert "iMessage [echo]" not in prompts

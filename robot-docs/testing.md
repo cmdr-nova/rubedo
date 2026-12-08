@@ -252,9 +252,10 @@ End-to-end properties run against a real daemon, so a case costs what its daemon
 work costs. A [crash-point case](../e2e/crash_durability_test.py) kills and
 restarts the daemon and takes about a second, so pass a smaller case count when
 a round must fit a short budget. An end-to-end property keeps one daemon for its
-whole run. When it needs settings the daemon reads at boot, mark it `@exclusive`
-and set them in `prepare`, as the [event socket property](../e2e/events_test.py)
-does. Turn each confirmed failure into a named regression test and a fix.
+whole run, opened outside the `@given` function. When it needs settings the
+daemon reads at boot, set them in `prepare`, as the
+[event socket property](../e2e/events_test.py) does. Turn each confirmed failure
+into a named regression test and a fix.
 
 ## Gate and resource limits
 
@@ -278,8 +279,8 @@ not rebuild a renderer that is already installed.
 
 [test/resources.py](../test/resources.py) calculates concurrency limits from CPU
 and available memory. It reserves one quarter of memory and gives half of the
-rest to end-to-end lanes. A lane is one test on the shared daemon, two exclusive
-daemons, and one Go scenario. `E2E_LANE_MEMORY` is what one lane adds to the
+rest to end-to-end lanes. A lane is two Python scenarios, each on its own
+daemon, and one Go scenario. `E2E_LANE_MEMORY` is what one lane adds to the
 gate's peak, and the plan rejects a host where one lane does not fit.
 
 End-to-end lanes follow the host's processor count because they mostly wait on
@@ -419,11 +420,11 @@ find the test that printed it before treating it as expected.
 
 ## Fixture teardown
 
-[e2e/harness.py](../e2e/harness.py) owns test daemons and fixtures.
-`peer_daemon(name, prepare=None)` starts a separate daemon for a test, and
-`finish_test` cleans up peers and registered resources. Use the shared harness
-for daemon scenarios. See [storage migrations](migrations.md) for upgrade
-coverage.
+[e2e/harness.py](../e2e/harness.py) owns test daemons and fixtures. An `Albedo`
+fixture discards its daemon and every daemon `app.peer(name)` started when its
+`with` block ends. It releases each one even when another's release fails, and
+attaches every daemon's log to a failing test. Use the shared harness for daemon
+scenarios. See [storage migrations](migrations.md) for upgrade coverage.
 
 A test daemon stops when the suite that started it exits, through
 `ALBEDO_PARENT_PID`. A daemon that a scenario installs as a service drops that
@@ -470,7 +471,7 @@ host, or when the reference falls back past a transfer protocol change:
 
 1. Set `REFERENCE` to the full commit hash.
 2. Run
-   `nix develop -c python3 e2e/run.py move_versions_test.py downgrade_test.py`.
+   `nix develop -c e2e/run.sh e2e/move_versions_test.py e2e/downgrade_test.py`.
 3. Report a failure of the supported move as an incompatibility between the two
    builds. Do not loosen an assertion to make it pass.
 

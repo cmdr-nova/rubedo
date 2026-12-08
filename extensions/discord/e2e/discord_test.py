@@ -11,11 +11,10 @@ bot, routes its lines to the session, and brings it back after a restart."""
 import json
 import re
 import time
-import unittest
 from typing import Any
 
 from discord_fake_support import FakeDiscord
-from harness import Albedo, Provider, Reply, exclusive, python, text
+from harness import Albedo, Provider, Reply, python, text
 
 OWNER = "100000000000000010"
 STRANGER = "100000000000000020"
@@ -26,26 +25,22 @@ def visible(item: Any) -> str:
     return json.dumps(item, ensure_ascii=False)
 
 
-# exclusive: the daemon's bot processes must reach this test's fake Discord
-# (ALBEDO_DISCORD_API), and the discord extension is enabled globally.
-@exclusive
-class DiscordTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.fake = FakeDiscord()
-        self.addCleanup(self.fake.stop)
+class Bot:
+    """A test's fake Discord, its scripted model, and the bot it creates."""
+
+    def __init__(self, fake: FakeDiscord) -> None:
+        self.fake = fake
         self.fake.add_user(OWNER, "ana", global_name="Ana")
         self.fake.add_user(STRANGER, "bob", global_name="Bob")
-        self.provider = Provider(self.script)
-        self.addCleanup(self.provider.close)
+        self.provider: Provider
+        self.app: Albedo
+        self.session = ""
+        self.route = ""
 
-        def prepare(app: Albedo) -> None:
-            app.env["ALBEDO_DISCORD_API"] = self.fake.api_url
-            app.write_extensions({"enabled": {"discord": True}})
-
-        self.app = Albedo(self.provider, protocol="responses", prepare=prepare)
-        self.app.__enter__()
-        self.addCleanup(self.app.__exit__, None, None, None)
-        self.session = self.app.session()
+    def prepare(self, app: Albedo) -> None:
+        # The daemon's bot processes reach this test's fake Discord.
+        app.env["ALBEDO_DISCORD_API"] = self.fake.api_url
+        app.write_extensions({"enabled": {"discord": True}})
 
     def script(self, request: dict[str, Any]) -> Reply:
         last = request["input"][-1]
@@ -81,9 +76,9 @@ class DiscordTests(unittest.TestCase):
                 "owner_id": OWNER,
             },
         ) as response:
-            self.assertEqual(response.status, 201)
+            assert response.status == 201
             bot = json.load(response)
-        self.assertNotIn(self.fake.token, json.dumps(bot))
+        assert self.fake.token not in json.dumps(bot)
         self.route = "/extensions/discord/bots/" + bot["id"]
         self.wait_state("online")
         self.fake.wait_for_gateway(timeout=10)
@@ -92,7 +87,7 @@ class DiscordTests(unittest.TestCase):
     def wait_state(self, state: str) -> None:
         deadline = time.monotonic() + 30
         while (bot := self.bot())["state"] != state:
-            self.assertLess(time.monotonic(), deadline, f"never {state}: {bot}")
+            assert time.monotonic() < deadline, f"never {state}: {bot}"
             time.sleep(0.1)
 
     def bot(self) -> dict[str, Any]:
@@ -111,33 +106,37 @@ class DiscordTests(unittest.TestCase):
             author={"id": OWNER, "username": "ana", "global_name": "Ana"},
         )
         sent = self.fake.wait_for_sent(sent_before + 1, timeout=40)[-1]
-        self.assertEqual(sent["content"], "pong")
-        self.assertEqual(sent["message_reference"]["message_id"], ping)
-        self.assertEqual(
-            [(a["filename"], a["data"]) for a in sent["attachments"]],
-            [("attached.txt", "for ana")],
-        )
+        assert sent["content"] == "pong"
+        assert sent["message_reference"]["message_id"] == ping
+        assert [(a["filename"], a["data"]) for a in sent["attachments"]] == [
+            ("attached.txt", "for ana")
+        ]
         self.app.idle(self.session, timeout=40)
         outputs = visible(self.requests()[-1])
-        self.assertIn("DM_REFUSED", outputs)
-        self.assertIn("SENT c1 online albedo-bot", outputs)
-
-    def test_a_bot_carries_dms_both_ways_before_and_after_a_restart(self) -> None:
-        # A graceful restart closes the store, which stops the manager it
-        # registered with, and boots a new store whose startup registers a
-        # new manager. The saved bot comes back online on the new manager
-        # and keeps delivering, as the same single bot.
-        bot = self.create_bot()
-        self.ping(0)
-        self.app.restart()
-        self.wait_state("online")
-        self.fake.wait_for_gateway(timeout=10)
-        with self.app.api("/extensions/discord/bots") as response:
-            listed = json.load(response)["items"]
-        self.assertEqual([item["id"] for item in listed], [bot["id"]])
-        self.assertNotIn(self.fake.token, json.dumps(listed))
-        self.ping(1)
+        assert "DM_REFUSED" in outputs
+        assert "SENT c1 online albedo-bot" in outputs
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_a_bot_carries_dms_both_ways_before_and_after_a_restart() -> None:
+    with FakeDiscord() as fake:
+        discord = Bot(fake)
+        with (
+            Provider(discord.script) as provider,
+            Albedo(provider, protocol="responses", prepare=discord.prepare) as app,
+        ):
+            discord.provider, discord.app = provider, app
+            discord.session = app.session()
+            # A graceful restart closes the store, which stops the manager it
+            # registered with, and boots a new store whose startup registers a
+            # new manager. The saved bot comes back online on the new manager
+            # and keeps delivering, as the same single bot.
+            bot = discord.create_bot()
+            discord.ping(0)
+            app.restart()
+            discord.wait_state("online")
+            discord.fake.wait_for_gateway(timeout=10)
+            with app.api("/extensions/discord/bots") as response:
+                listed = json.load(response)["items"]
+            assert [item["id"] for item in listed] == [bot["id"]]
+            assert discord.fake.token not in json.dumps(listed)
+            discord.ping(1)

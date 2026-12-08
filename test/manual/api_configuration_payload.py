@@ -1,7 +1,7 @@
 """Compare a narrow edit with the full snapshot formerly embedded in its reply.
 
 Run with a prebuilt ALBEDO_TEST_DAEMON and CLI, using nix develop:
-python3 e2e/run.py ../test/manual/api_configuration_payload.py
+python3 -m pytest test/manual/api_configuration_payload.py
 The measurement is written to /tmp/albedo-api-configuration-payload.json.
 
 The full snapshot is a lower bound on the former envelope, not a timed baseline.
@@ -10,7 +10,6 @@ The shared harness owns and stops the private daemon and provider.
 
 import json
 import sys
-import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "e2e"))
@@ -56,9 +55,8 @@ def main() -> None:
                 json.dumps(measurements, indent=2)
             )
     finally:
-        provider.close()
+        provider.release()
 
 
-class ConfigurationPayload(unittest.TestCase):
-    def test_measure_payload(self) -> None:
-        main()
+def test_measure_payload() -> None:
+    main()

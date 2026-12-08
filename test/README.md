@@ -20,8 +20,9 @@ These scripts manage validation runs and test daemons:
 These scripts and modules drive suites, cross-language checks, and property
 tests:
 
-- [`python_test_runner.py`](python_test_runner.py) runs the Python fixture
-  suites under [`harness`](harness). Real-daemon scenarios live in
+- pytest runs the Python suites under [`harness`](harness) with
+  `python3 -m pytest test/harness`, configured in the root
+  [`pyproject.toml`](../pyproject.toml). Real-daemon scenarios live in
   [`e2e`](../e2e/README.md).
 - [`contract/run.py`](contract/run.py) checks the wire formats two languages
   share, running batches through one peer per side.

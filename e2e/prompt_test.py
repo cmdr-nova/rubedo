@@ -11,7 +11,6 @@ request.
 """
 
 import re
-import unittest
 from collections.abc import Iterable, Iterator
 from typing import Any
 
@@ -45,34 +44,17 @@ def repeated(texts: Iterable[str]) -> list[str]:
     return sorted(twice)
 
 
-class PromptTest(unittest.TestCase):
-    def setUp(self) -> None:
-        self.provider = Provider(lambda request: text("done"))
-        self.addCleanup(self.provider.close)
-        self.app = Albedo(self.provider, protocol="responses")
-        self.app.__enter__()
-        self.addCleanup(self.app.__exit__, None, None, None)
-
-    def request(self) -> dict[str, Any]:
-        session = self.app.session()
-        self.app.prompt(session, "PROMPT_TEST_TURN").close()
-        self.app.idle(session)
-        return self.provider.requests[-1]["request"]
-
-    def test_the_composed_request_offers_python_alone_and_says_each_thing_once(
-        self,
-    ) -> None:
-        request = self.request()
-        self.assertEqual([tool["name"] for tool in request["tools"]], ["python"])
-        for tool in request["tools"]:
-            schema = tool["parameters"]
-            if tool["strict"]:
-                self.assertEqual(
-                    sorted(schema["required"]), sorted(schema["properties"]), tool
-                )
-        texts = [value for value in strings(request) if "PROMPT_TEST_TURN" not in value]
-        self.assertEqual(repeated(texts), [])
-
-
-if __name__ == "__main__":
-    unittest.main()
+def test_the_composed_request_offers_python_alone_and_says_each_thing_once() -> None:
+    reply = Provider(lambda request: text("done"))
+    with reply as provider, Albedo(provider, protocol="responses") as app:
+        session = app.session()
+        app.prompt(session, "PROMPT_TEST_TURN").close()
+        app.idle(session)
+        request = provider.requests[-1]["request"]
+    assert [tool["name"] for tool in request["tools"]] == ["python"]
+    for tool in request["tools"]:
+        schema = tool["parameters"]
+        if tool["strict"]:
+            assert sorted(schema["required"]) == sorted(schema["properties"]), tool
+    texts = [value for value in strings(request) if "PROMPT_TEST_TURN" not in value]
+    assert repeated(texts) == []

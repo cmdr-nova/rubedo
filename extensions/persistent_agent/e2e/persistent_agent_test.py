@@ -12,10 +12,9 @@ the stored memory nodes."""
 import json
 import sqlite3
 import time
-import unittest
 from typing import Any
 
-from harness import Albedo, Provider, exclusive, system_prompt, text
+from harness import Albedo, Provider, system_prompt, text
 
 FORM = "It is time to form a new memory"
 LONG = "lorem ipsum dolor sit amet " * 200
@@ -42,30 +41,20 @@ def contents(request: dict[str, Any]) -> list[tuple[Any, str]]:
     ]
 
 
-class Scenario(unittest.TestCase):
+class Agent:
     """A session on one daemon, with the fake provider's script and helpers."""
 
-    def start(self, settings: dict[str, Any]) -> None:
+    def __init__(self) -> None:
         self.formed = 0
+        self.provider: Provider
+        self.app: Albedo
+        self.session = ""
 
-        def reply(request: dict[str, Any]) -> Any:
-            if FORM in last_user(request):
-                self.formed += 1
-                return text(f"MEMORY-{self.formed}: what i lived")
-            return text("answer")
-
-        # Usage in proportion to what each reply read and wrote, so the sizes
-        # the daemon learns from it follow the text.
-        self.provider = Provider(reply, usage="proportional")
-        self.addCleanup(self.provider.close)
-
-        def prepare(app: Albedo) -> None:
-            app.write_extensions({"persistent-agent": settings})
-
-        self.app = Albedo(self.provider, protocol="responses", prepare=prepare)
-        self.app.__enter__()
-        self.addCleanup(self.app.__exit__, None, None, None)
-        self.session = self.app.session()
+    def __call__(self, request: dict[str, Any]) -> Any:
+        if FORM in last_user(request):
+            self.formed += 1
+            return text(f"MEMORY-{self.formed}: what i lived")
+        return text("answer")
 
     def select(self, name: str) -> None:
         route = f"/sessions/{self.session}/configuration"
@@ -97,7 +86,7 @@ class Scenario(unittest.TestCase):
     def await_formations(self, count: int) -> None:
         deadline = time.monotonic() + 30
         while len(self.formations()) < count:
-            self.assertLess(time.monotonic(), deadline, "no memory formed")
+            assert time.monotonic() < deadline, "no memory formed"
             time.sleep(0.1)
         self.app.idle(self.session)
 
@@ -109,49 +98,52 @@ class Scenario(unittest.TestCase):
             db.close()
 
 
-# exclusive: the fixture writes persistent-agent's settings into extensions.json
-@exclusive
-class PersistentAgentTests(Scenario):
-    def test_memories_form_through_the_turns_request_and_fold_in_as_its_turns(
-        self,
-    ) -> None:
-        self.start(SETTINGS)
-        self.select("persistent-agent")
+def prepare(app: Albedo) -> None:
+    app.write_extensions({"persistent-agent": SETTINGS})
+
+
+def test_memories_form_through_the_turns_request_and_fold_in_as_its_turns() -> None:
+    agent = Agent()
+    # Usage in proportion to what each reply read and wrote, so the sizes the
+    # daemon learns from it follow the text.
+    with (
+        Provider(agent, usage="proportional") as provider,
+        Albedo(provider, protocol="responses", prepare=prepare) as app,
+    ):
+        agent.provider, agent.app = provider, app
+        agent.session = app.session()
+        agent.select("persistent-agent")
         for n in range(3):
-            self.turn(f"prompt {n} " + LONG)
-        self.await_formations(3)
+            agent.turn(f"prompt {n} " + LONG)
+        agent.await_formations(3)
         # A memory forms through the request the turn just sent: same tools,
         # same instructions, the turn's input with one question appended.
-        formation = self.formations()[0]
+        formation = agent.formations()[0]
         turn = next(
             r
-            for r in reversed(self.requests())
+            for r in reversed(agent.requests())
             if FORM not in last_user(r) and r["input"] == formation["input"][:-1]
         )
-        self.assertEqual(turn["tools"], formation["tools"])
-        self.assertEqual(system_prompt(turn), system_prompt(formation))
-        self.assertIn("prompt 0 lorem ipsum", last_user(formation))
+        assert turn["tools"] == formation["tools"]
+        assert system_prompt(turn) == system_prompt(formation)
+        assert "prompt 0 lorem ipsum" in last_user(formation)
 
         # A fold shows the memories as the agent's own answers, without notes.
-        self.assertEqual(self.compact()["state"], "compacted")
-        self.turn("after the fold")
-        sent = contents(self.requests()[-1])
+        assert agent.compact()["state"] == "compacted"
+        agent.turn("after the fold")
+        sent = contents(agent.requests()[-1])
         first_memory = next(
             index
             for index, (role, content) in enumerate(sent)
             if role == "assistant" and "MEMORY-1" in content
         )
-        self.assertEqual(sent[first_memory - 1][0], "user")
-        self.assertNotIn("compaction notes", json.dumps(sent))
-        self.assertIn("after the fold", json.dumps(sent))
+        assert sent[first_memory - 1][0] == "user"
+        assert "compaction notes" not in json.dumps(sent)
+        assert "after the fold" in json.dumps(sent)
         voices = {
             voice
-            for (voice,) in self.rows(
-                "SELECT voice FROM lcm_compaction_node WHERE session=?", self.session
+            for (voice,) in agent.rows(
+                "SELECT voice FROM lcm_compaction_node WHERE session=?", agent.session
             )
         }
-        self.assertEqual(voices, {"memory"})
-
-
-if __name__ == "__main__":
-    unittest.main()
+        assert voices == {"memory"}

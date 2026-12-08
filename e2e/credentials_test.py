@@ -9,37 +9,26 @@ moved key proving itself in the request the provider receives.
 
 import json
 import stat
-import unittest
-from collections.abc import Callable
 from pathlib import Path
-from typing import Any
 
-from harness import Albedo, Provider, exclusive, text
+from harness import Albedo, Provider, text
 
 
-class CredentialsTest(unittest.TestCase):
-    def setUp(self) -> None:
-        self.provider = Provider(lambda _request: text("ok"))
-        self.addCleanup(self.provider.close)
+def authorization(app: Albedo, provider: Provider) -> str | None:
+    """The Authorization header of a turn on the active profile."""
+    start = len(provider.requests)
+    session = app.session()
+    app.prompt(session, "which key").close()
+    app.idle(session)
+    return provider.requests[start:][-1]["authorization"]
 
-    def app_for(self, prepare: Callable[[Albedo], Any] | None = None) -> Albedo:
-        app = Albedo(self.provider, prepare=prepare)
-        app.__enter__()
-        self.addCleanup(app.__exit__, None, None, None)
-        return app
 
-    def authorization(self, app: Albedo) -> str | None:
-        """The Authorization header of a turn on the active profile."""
-        start = len(self.provider.requests)
-        session = app.session()
-        app.prompt(session, "which key").close()
-        app.idle(session)
-        return self.provider.requests[start:][-1]["authorization"]
+def backups(app: Albedo) -> list[Path]:
+    return list((app.home / "backups").glob("*-before-creds-*"))
 
-    # exclusive: restarts the daemon to migrate global credential files
-    @exclusive
-    def test_a_boot_moves_every_secret_into_creds_json(self) -> None:
-        app = self.app_for()
+
+def test_a_boot_moves_every_secret_into_creds_json() -> None:
+    with Provider(lambda _request: text("ok")) as provider, Albedo(provider) as app:
         # Written while the daemon runs, so the restart below is what moves them.
         for name, content in {
             "auth.json": {"anthropic": [{"type": "oauth", "access": "old-access"}]},
@@ -54,37 +43,32 @@ class CredentialsTest(unittest.TestCase):
         creds = json.loads((app.home / "creds.json").read_text())
         anthropic = creds["accounts"]["anthropic"]
         anthropic = anthropic[0] if isinstance(anthropic, list) else anthropic
-        self.assertEqual(anthropic["access"], "old-access")
-        self.assertEqual(creds["mcp"]["docs"], {"bearerToken": "old-token"})
+        assert anthropic["access"] == "old-access"
+        assert creds["mcp"]["docs"] == {"bearerToken": "old-token"}
         accounts = creds["accounts"]["openai"]
         accounts = accounts if isinstance(accounts, list) else [accounts]
         key = next(value for value in accounts if value["apiKey"] == "fixture-key")
-        self.assertNotIn(app.profile, creds["providers"])
-        self.assertEqual(stat.S_IMODE((app.home / "creds.json").stat().st_mode), 0o600)
+        assert app.profile not in creds["providers"]
+        assert stat.S_IMODE((app.home / "creds.json").stat().st_mode) == 0o600
         config = json.loads((app.home / "config.json").read_text())
-        self.assertNotIn("apiKey", config["providers"][app.profile])
-        self.assertEqual(
-            config["providers"][app.profile]["accountId"], key["_albedo_account_id"]
+        assert "apiKey" not in config["providers"][app.profile]
+        assert (
+            config["providers"][app.profile]["accountId"] == key["_albedo_account_id"]
         )
-        self.assertFalse((app.home / "auth.json").exists())
-        self.assertFalse((app.home / "mcp-credentials.json").exists())
-        backups = {path.name.split("-before-creds-")[0] for path in self.backups(app)}
-        self.assertEqual(backups, {"auth.json", "mcp-credentials.json", "config.json"})
+        assert not (app.home / "auth.json").exists()
+        assert not (app.home / "mcp-credentials.json").exists()
+        moved = {path.name.split("-before-creds-")[0] for path in backups(app)}
+        assert moved == {"auth.json", "mcp-credentials.json", "config.json"}
         with app.api("/server") as response:
             notices = json.load(response)["notices"]
         migrated = " ".join(
             notice["message"] for notice in notices if notice["kind"] == "migration"
         )
         for name in ("auth.json", "mcp-credentials.json", "config.json"):
-            self.assertIn(name, migrated)
-        self.assertNotIn("old-access", migrated)
-        self.assertNotIn("old-token", migrated)
+            assert name in migrated
+        assert "old-access" not in migrated
+        assert "old-token" not in migrated
         # Not even their owner reads them without a chmod first.
-        self.assertEqual(
-            {stat.S_IMODE(path.stat().st_mode) for path in self.backups(app)}, {0}
-        )
+        assert {stat.S_IMODE(path.stat().st_mode) for path in backups(app)} == {0}
         # The moved key still reaches the provider.
-        self.assertEqual(self.authorization(app), "Bearer fixture-key")
-
-    def backups(self, app: Albedo) -> list[Path]:
-        return list((app.home / "backups").glob("*-before-creds-*"))
+        assert authorization(app, provider) == "Bearer fixture-key"

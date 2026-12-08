@@ -16,18 +16,16 @@ import shutil
 import signal
 import tempfile
 import threading
-import unittest
 from collections.abc import Collection
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 import harness
 from harness import Albedo, Provider, alive, text, wait_until
 
 
 def snapshot() -> Path:
-    assert harness._executable is not None, "the runner snapshots the daemon first"
-    return Path(harness._executable).parent
+    return Path(harness.snapshot_daemon()).parent
 
 
 def snapshot_digest() -> str:
@@ -35,18 +33,23 @@ def snapshot_digest() -> str:
 
 
 class Standbys:
-    """A private standby directory, so no other test takes this test's standby."""
+    """A private standby directory, so no other test takes this test's
+    standby. Its daemons and standbys are stopped when its block ends."""
 
-    def __init__(self, test: unittest.TestCase) -> None:
-        self.test = test
+    def __enter__(self) -> Self:
         self.dir = Path(tempfile.mkdtemp(prefix="sb-", dir="/tmp"))
-        test.addCleanup(self.stop)
+        self.stack = contextlib.ExitStack()
+        self.stack.callback(self.stop)
+        return self
+
+    def __exit__(self, *failure: Any) -> None:
+        self.stack.__exit__(*failure)
 
     def daemon(self, name: str, **env: str) -> harness.Daemon:
         daemon = harness.Daemon(name)
         daemon.env["ALBEDO_STANDBY_DIR"] = str(self.dir)
         daemon.env.update(env)
-        self.test.addCleanup(daemon.shutdown)
+        self.stack.callback(daemon.shutdown)
         return daemon
 
     def records(self) -> list[dict[str, Any]]:
@@ -87,24 +90,21 @@ def pid(daemon: harness.Daemon) -> int:
     return json.loads((daemon.home / "daemon.json").read_text())["pid"]
 
 
-class StandbyTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.standbys = Standbys(self)
-
-    def test_a_boot_through_a_standby_keeps_its_sessions_like_a_cold_one(self) -> None:
-        first = self.standbys.daemon("first")
+def test_a_boot_through_a_standby_keeps_its_sessions_like_a_cold_one() -> None:
+    with Standbys() as standbys:
+        first = standbys.daemon("first")
         first.boot()
-        standby = self.standbys.ready()
-        second = self.standbys.daemon("second")
+        standby = standbys.ready()
+        second = standbys.daemon("second")
         second.boot()
-        self.assertEqual(pid(second), standby["pid"])
-        self.assertFalse(os.path.exists(standby["socket"]))
+        assert pid(second) == standby["pid"]
+        assert not os.path.exists(standby["socket"])
         record = json.loads((second.home / "daemon.json").read_text())
-        self.assertEqual(record["digest"], snapshot_digest())
+        assert record["digest"] == snapshot_digest()
         # The CLI left the next launch a standby of its own, and of two
         # launches racing for it exactly one takes it.
-        left = self.standbys.ready(other_than={standby["pid"]})
-        racers = [self.standbys.daemon(f"racer-{n}") for n in range(2)]
+        left = standbys.ready(other_than={standby["pid"]})
+        racers = [standbys.daemon(f"racer-{n}") for n in range(2)]
         failures: list[BaseException] = []
 
         def boot(daemon: harness.Daemon) -> None:
@@ -118,29 +118,20 @@ class StandbyTests(unittest.TestCase):
             thread.start()
         for thread in threads:
             thread.join()
-        self.assertEqual(failures, [])
+        assert failures == []
         pids = [pid(daemon) for daemon in racers]
-        self.assertEqual(pids.count(left["pid"]), 1, pids)
-        self.assertEqual(len(set(pids)), 2, pids)
+        assert pids.count(left["pid"]) == 1, pids
+        assert len(set(pids)) == 2, pids
 
-        provider = Provider(lambda _: text("from the handed-over daemon"))
-        try:
-            with harness.on_daemon(second), Albedo(provider) as app:
-                session = app.session()
-                app.prompt(session, "hello").close()
-                app.idle(session)
-                self.assertTrue(provider.requests)
-                second.restart()
-                self.assertIn(
-                    "from the handed-over daemon", json.dumps(app.history(session))
-                )
-        finally:
-            provider.close()
-        self.assertTrue((second.home / "albedo.sqlite").exists())
+        reply = Provider(lambda _: text("from the handed-over daemon"))
+        with reply as provider, Albedo(provider, daemon=second) as app:
+            session = app.session()
+            app.prompt(session, "hello").close()
+            app.idle(session)
+            assert provider.requests
+            second.restart()
+            assert "from the handed-over daemon" in json.dumps(app.history(session))
+        assert (second.home / "albedo.sqlite").exists()
         log = (second.home / "daemon.log").read_bytes()
-        self.assertTrue(log)
-        self.assertNotIn(b"\0", log)
-
-
-if __name__ == "__main__":
-    unittest.main()
+        assert log
+        assert b"\0" not in log

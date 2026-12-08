@@ -10,11 +10,12 @@ import contextlib
 import json
 import math
 import sys
-import unittest
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -85,95 +86,103 @@ def nested(depth: int) -> object:
     return value
 
 
-class RemoteValuePropertyTests(unittest.TestCase):
-    @settings(max_examples=hypothesis_profiles.cases(300))
-    @given(values)
-    def test_a_value_crosses_the_link_unchanged_or_stays_a_reference(
-        self, value: object
-    ) -> None:
-        try:
-            wire = encode(value)
-        except Unencodable:
-            return
-        received = json.loads(albedo_link.encode(wire))
-        self.assertTrue(same(decode(received), value), (value, received))
+@settings(max_examples=hypothesis_profiles.cases(300))
+@given(values)
+def test_a_value_crosses_the_link_unchanged_or_stays_a_reference(value: object) -> None:
+    try:
+        wire = encode(value)
+    except Unencodable:
+        return
+    received = json.loads(albedo_link.encode(wire))
+    assert same(decode(received), value), (value, received)
 
-    @settings(max_examples=hypothesis_profiles.cases(200))
-    @given(
-        st.recursive(
-            st.none() | st.booleans() | st.integers() | st.floats() | texts,
-            lambda inner: (
-                st.lists(inner, max_size=3) | st.dictionaries(texts, inner, max_size=3)
-            ),
-            max_leaves=12,
-        )
+
+@settings(max_examples=hypothesis_profiles.cases(200))
+@given(
+    st.recursive(
+        st.none() | st.booleans() | st.integers() | st.floats() | texts,
+        lambda inner: (
+            st.lists(inner, max_size=3) | st.dictionaries(texts, inner, max_size=3)
+        ),
+        max_leaves=12,
     )
-    def test_whatever_a_peer_sends_decodes_or_is_invalid(self, wire: object) -> None:
-        with contextlib.suppress(InvalidValue):
-            decode(wire)
+)
+def test_whatever_a_peer_sends_decodes_or_is_invalid(wire: object) -> None:
+    with contextlib.suppress(InvalidValue):
+        decode(wire)
 
 
-class RemoteValueTests(unittest.TestCase):
-    def test_plain_dict_keeps_keys_that_resemble_output_page_fields(self) -> None:
-        value = {"__output_page__": "x", "next_offset": 4}
-        self.assertEqual(decode(json.loads(json.dumps(encode(value)))), value)
+def test_plain_dict_keeps_keys_that_resemble_output_page_fields() -> None:
+    value = {"__output_page__": "x", "next_offset": 4}
+    assert decode(json.loads(json.dumps(encode(value)))) == value
 
-    def test_a_dict_keeps_keys_json_objects_cannot_hold(self) -> None:
-        # A JSON object's keys are strings: these came back as {"None": 1},
-        # {"1": "a", "False": "b"} and a key the link refused.
-        for value in (
-            {None: 1},
-            {1: "a", False: "b", 2.5: "c", (1, "x"): "d", b"k": "e"},
-            {"/tmp/\udcff": None},
-        ):
-            with self.subTest(value=value):
-                wire = json.loads(albedo_link.encode(encode(value)))
-                self.assertEqual(decode(wire), value)
 
-    def test_a_dict_shaped_like_a_marker_stays_a_dict(self) -> None:
-        # These decoded as bytes, an object built from a class name, a
-        # record, or a list.
-        for value in (
-            {"__bytes__": ""},
-            {"__class__": "builtins.dict", "fields": {}},
-            {"__record__": "x", "fields": {}},
-            {"__list__": "builtins.list", "items": []},
-            {"__dict__": []},
-        ):
-            with self.subTest(value=value):
-                wire = json.loads(albedo_link.encode(encode(value)))
-                self.assertEqual(decode(wire), value)
+@pytest.mark.parametrize(
+    "value",
+    [
+        {None: 1},
+        {1: "a", False: "b", 2.5: "c", (1, "x"): "d", b"k": "e"},
+        {"/tmp/\udcff": None},
+    ],
+)
+def test_a_dict_keeps_keys_json_objects_cannot_hold(value: Any) -> None:
+    # A JSON object's keys are strings: these came back as {"None": 1},
+    # {"1": "a", "False": "b"} and a key the link refused.
+    wire = json.loads(albedo_link.encode(encode(value)))
+    assert decode(wire) == value
 
-    def test_a_peer_cannot_send_an_unhashable_dict_key(self) -> None:
-        with self.assertRaises(InvalidValue):
-            decode({"__dict__": [[[1], 2]]})
 
-    def test_whatever_nests_shallow_enough_to_encode_also_decodes(self) -> None:
-        # Every depth around the cap, as lists, dicts and typed values: an
-        # encode cap past the decoder's would send what the caller refuses.
-        for depth in range(28, 38):
-            for wrap in (lambda v: [v], lambda v: {"k": v}, Row):
-                value: object = "leaf"
-                for _ in range(depth):
-                    value = wrap(value)
-                try:
-                    wire = encode(value)
-                except Unencodable:
-                    continue
-                self.assertTrue(same(decode(json.loads(json.dumps(wire))), value))
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"__bytes__": ""},
+        {"__class__": "builtins.dict", "fields": {}},
+        {"__record__": "x", "fields": {}},
+        {"__list__": "builtins.list", "items": []},
+        {"__dict__": []},
+    ],
+)
+def test_a_dict_shaped_like_a_marker_stays_a_dict(value: Any) -> None:
+    # These decoded as bytes, an object built from a class name, a
+    # record, or a list.
+    wire = json.loads(albedo_link.encode(encode(value)))
+    assert decode(wire) == value
 
-    def test_nesting_beyond_the_encode_cap_cannot_encode(self) -> None:
-        with self.assertRaises(Unencodable):
-            encode(nested(40))
 
-    def test_deeply_nested_wire_input_raises_invalid_value(self) -> None:
-        # A hostile or buggy peer can send nesting `encode` never produces;
-        # decoding it must refuse, not exhaust the stack.
-        with self.assertRaises(InvalidValue) as raised:
-            decode(json.loads(json.dumps(nested(40))))
-        self.assertIn("nests too deeply", str(raised.exception))
+def test_a_peer_cannot_send_an_unhashable_dict_key() -> None:
+    with pytest.raises(InvalidValue):
+        decode({"__dict__": [[[1], 2]]})
 
-    def test_decode_of_legal_shapes_still_reaches_the_cap_and_no_earlier(self) -> None:
-        self.assertEqual(decode(nested(32)), nested(32))
-        with self.assertRaises(InvalidValue):
-            decode(nested(40))
+
+def test_whatever_nests_shallow_enough_to_encode_also_decodes() -> None:
+    # Every depth around the cap, as lists, dicts and typed values: an
+    # encode cap past the decoder's would send what the caller refuses.
+    for depth in range(28, 38):
+        for wrap in (lambda v: [v], lambda v: {"k": v}, Row):
+            value: object = "leaf"
+            for _ in range(depth):
+                value = wrap(value)
+            try:
+                wire = encode(value)
+            except Unencodable:
+                continue
+            assert same(decode(json.loads(json.dumps(wire))), value)
+
+
+def test_nesting_beyond_the_encode_cap_cannot_encode() -> None:
+    with pytest.raises(Unencodable):
+        encode(nested(40))
+
+
+def test_deeply_nested_wire_input_raises_invalid_value() -> None:
+    # A hostile or buggy peer can send nesting `encode` never produces;
+    # decoding it must refuse, not exhaust the stack.
+    with pytest.raises(InvalidValue) as raised:
+        decode(json.loads(json.dumps(nested(40))))
+    assert "nests too deeply" in str(raised.value)
+
+
+def test_decode_of_legal_shapes_still_reaches_the_cap_and_no_earlier() -> None:
+    assert decode(nested(32)) == nested(32)
+    with pytest.raises(InvalidValue):
+        decode(nested(40))

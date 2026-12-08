@@ -12,11 +12,12 @@ import base64
 import json
 import re
 import secrets
-import unittest
 import urllib.error
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
+
+import pytest
 
 from harness import (
     ROOT,
@@ -139,43 +140,35 @@ def session_read(app: Albedo, session_id: str) -> dict[str, Any]:
         return json.load(response)
 
 
-def refused(
-    test: unittest.TestCase, call: Callable[[], Any], status: int, code: str
-) -> None:
-    with test.assertRaises(urllib.error.HTTPError) as failure:
+def refused(call: Callable[[], Any], status: int, code: str) -> None:
+    with pytest.raises(urllib.error.HTTPError) as failure:
         call()
-    test.assertEqual(failure.exception.code, status)
-    test.assertEqual(json.load(failure.exception)["code"], code)
+    assert failure.value.code == status
+    assert json.load(failure.value)["code"] == code
 
 
-class AcpAttachmentTest(unittest.TestCase):
-    def setUp(self) -> None:
-        self.app = Albedo()
-        self.app.__enter__()
-        self.addCleanup(self.app.__exit__, None, None, None)
-
-    def test_other_clients_read_but_cannot_drive_an_acp_session(self) -> None:
-        editor, stranger = AcpClient(self.app), AcpClient(self.app)
+def test_other_clients_read_but_cannot_drive_an_acp_session() -> None:
+    with Albedo() as app:
+        editor, stranger = AcpClient(app), AcpClient(app)
         session_id, created = editor.create()
-        self.assertEqual(created["acp"]["attachment"], "attached")
+        assert created["acp"]["attachment"] == "attached"
         # A resent creation recovers the same session; another intent under
         # the same identity conflicts. The request decoding is
         # acp_creation_test's and the ledger rule operations_ledger_test's.
         _, again = editor.create(session_id)
-        self.assertEqual(again["id"], created["id"])
-        other = self.app.workspace / "other"
+        assert again["id"] == created["id"]
+        other = app.workspace / "other"
         other.mkdir()
         refused(
-            self,
             lambda: editor.create(session_id, workspace=other),
             409,
             "creation_conflict",
         )
         bodies = [json.dumps(created), json.dumps(again)]
-        snapshot = session_read(self.app, session_id)
+        snapshot = session_read(app, session_id)
         etag = snapshot["configuration_resource"]["etag"]
         VALID_BODY["moveSessionWorkspace"] = {
-            "workspace": str(self.app.workspace),
+            "workspace": str(app.workspace),
             "family_revision": snapshot["family_revision"],
         }
         swept = []
@@ -192,49 +185,41 @@ class AcpAttachmentTest(unittest.TestCase):
                 ({}, {"acp_owned"}),
                 (stranger.headers(), {"acp_owned", "attachment_lost"}),
             ):
-                with self.subTest(operation=operation, token=bool(token)):
-                    with self.assertRaises(urllib.error.HTTPError) as failure:
-                        self.app.api(
-                            path,
-                            VALID_BODY.get(operation, {}),
-                            method=method,
-                            headers={"If-Match": etag, **token},
-                        ).close()
-                    body = failure.exception.read()
-                    bodies.append(body.decode())
-                    self.assertEqual(failure.exception.code, 409, (operation, body))
-                    self.assertIn(json.loads(body)["code"], codes)
-        self.assertIn("putInput", swept)
+                with pytest.raises(urllib.error.HTTPError) as failure:
+                    app.api(
+                        path,
+                        VALID_BODY.get(operation, {}),
+                        method=method,
+                        headers={"If-Match": etag, **token},
+                    ).close()
+                body = failure.value.read()
+                bodies.append(body.decode())
+                assert failure.value.code == 409, (operation, bool(token), body)
+                assert json.loads(body)["code"] in codes, (operation, bool(token))
+        assert "putInput" in swept
         refused(
-            self,
             lambda: stranger.prompt(session_id, [{"type": "text", "text": "hi"}]),
             409,
             "attachment_lost",
         )
         refused(
-            self,
-            lambda: self.app.api(
-                f"/sessions/{session_id}/shell-commands/{operation_id()}"
-            ),
+            lambda: app.api(f"/sessions/{session_id}/shell-commands/{operation_id()}"),
             404,
             "shell_command_not_found",
         )
         # The holder may compact; afterwards others still may not read or
         # repeat its compaction.
         compaction = f"/sessions/{session_id}/compactions/{operation_id()}"
-        with self.app.api(compaction, {}, method="PUT", headers=editor.headers()):
+        with app.api(compaction, {}, method="PUT", headers=editor.headers()):
             pass
-        refused(self, lambda: self.app.api(compaction), 409, "acp_owned")
-        refused(
-            self, lambda: self.app.api(compaction, {}, method="PUT"), 409, "acp_owned"
-        )
-        with self.app.api(compaction, headers=editor.headers()):
+        refused(lambda: app.api(compaction), 409, "acp_owned")
+        refused(lambda: app.api(compaction, {}, method="PUT"), 409, "acp_owned")
+        with app.api(compaction, headers=editor.headers()):
             pass
-        with self.app.api(f"/sessions/{session_id}/configuration") as response:
+        with app.api(f"/sessions/{session_id}/configuration") as response:
             etag = response.headers["ETag"]
         refused(
-            self,
-            lambda: self.app.api(
+            lambda: app.api(
                 f"/sessions/{session_id}/configuration",
                 {
                     "model": "fixture-model",
@@ -247,8 +232,7 @@ class AcpAttachmentTest(unittest.TestCase):
             "acp_owned",
         )
         refused(
-            self,
-            lambda: self.app.api(
+            lambda: app.api(
                 f"/sessions/{session_id}/configuration",
                 {"model": "fixture-model"},
                 method="PATCH",
@@ -257,21 +241,17 @@ class AcpAttachmentTest(unittest.TestCase):
             409,
             "attachment_lost",
         )
-        with self.app.api(
+        with app.api(
             f"/sessions/{session_id}/configuration",
             {"name": "renamed by the operator"},
             method="PATCH",
             headers={"If-Match": etag},
         ):
             pass
-        snapshot = session_read(self.app, session_id)
-        self.assertEqual(snapshot["name"], "renamed by the operator")
+        snapshot = session_read(app, session_id)
+        assert snapshot["name"] == "renamed by the operator"
         # The daemon keeps only a digest of the token: no response and no file
         # in the home carries it.
         bodies += [json.dumps(editor.attach(session_id)), json.dumps(snapshot)]
-        self.assertFalse([body for body in bodies if editor.token in body])
-        self.assertEqual(stored_with(self.app.home, editor.token), [])
-
-
-if __name__ == "__main__":
-    unittest.main()
+        assert not [body for body in bodies if editor.token in body]
+        assert stored_with(app.home, editor.token) == []

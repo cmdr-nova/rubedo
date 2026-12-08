@@ -53,14 +53,21 @@ def main() -> int:
     )
     python = 0
     if tests:
+        # One worker per file, which keeps a file's tests on the worker that
+        # started its peers. pytest exits non-zero when it collects nothing.
         python = subprocess.run(
             [
                 sys.executable,
-                str(ROOT / "test" / "python_test_runner.py"),
-                "--jobs",
+                "-m",
+                "pytest",
+                "-q",
+                "-n",
                 str(len(tests)),
+                "--dist",
+                "loadfile",
                 *tests,
             ],
+            cwd=ROOT,
             env=env,
         ).returncode
     return 1 if gleam.wait() or python else 0

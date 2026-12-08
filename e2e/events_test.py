@@ -13,11 +13,11 @@ and apps/albedo/test/albedo/lifecycle/iroh_actor_test.gleam.
 
 import base64
 import binascii
+import contextlib
 import re
 import socket
 import sys
 import time
-import unittest
 import urllib.parse
 from collections import Counter
 from collections.abc import Callable, Container
@@ -25,6 +25,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, BinaryIO
 
+import pytest
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
@@ -32,7 +33,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "test"))
 
 import hypothesis_profiles
 from _ws_support import WebSocketClient, accept_key
-from harness import Albedo, Provider, exclusive, text
+from harness import Albedo, Provider, text
 
 # The operator's exact allowed browser origins (ALBEDO_HTTP_ORIGINS) on the
 # property's daemon.
@@ -277,26 +278,24 @@ def send_handshake(
     return status, headers, connection, reader
 
 
-def check_handshake(test: unittest.TestCase, app: Albedo, request: Handshake) -> int:
+def check_handshake(app: Albedo, request: Handshake) -> int:
     token = app.connection["token"]
     allowed = expected_statuses(request, token)
     status, headers, connection, reader = send_handshake(app, request)
     with WebSocketClient.adopt(connection, reader) as client:
-        test.assertIn(status, allowed, request)
+        assert status in allowed, request
         if status == 101:
             assert request.key is not None
-            test.assertEqual(
-                headers.get("sec-websocket-accept"), accept_key(request.key)
-            )
-            test.assertEqual(headers.get("upgrade", "").lower(), "websocket")
+            assert headers.get("sec-websocket-accept") == accept_key(request.key)
+            assert headers.get("upgrade", "").lower() == "websocket"
             client.send_json(type="ping")
-            test.assertEqual(client.receive_json(timeout=20), {"type": "pong"})
+            assert client.receive_json(timeout=20) == {"type": "pong"}
         else:
-            test.assertNotIn("sec-websocket-accept", headers, request)
+            assert "sec-websocket-accept" not in headers, request
         if status == 401:
-            test.assertRegex(headers.get("www-authenticate", ""), r"^Bearer")
+            assert re.search(r"^Bearer", headers.get("www-authenticate", ""))
         if status == 405:
-            test.assertIn("GET", headers.get("allow", ""))
+            assert "GET" in headers.get("allow", "")
     return status
 
 
@@ -323,152 +322,140 @@ def user_texts(batch: dict[str, Any]) -> list[str]:
     ]
 
 
-class EventsTest(unittest.TestCase):
-    def setUp(self) -> None:
-        self.provider = Provider(lambda _: text("socket answer"))
-        self.addCleanup(self.provider.close)
+def until(
+    connection: WebSocket,
+    predicate: Callable[[dict[str, Any]], Any],
+    *,
+    reject: Container[str | None] = (),
+) -> dict[str, Any]:
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        reply = connection.receive()
+        assert "failure" not in reply, reply
+        assert reply.get("key") not in reject, reply
+        if predicate(reply):
+            return reply
+    pytest.fail("event socket did not deliver the expected reply")
 
-    def connect(self, app: Albedo) -> WebSocket:
-        connection = WebSocket(app)
-        self.addCleanup(connection.close)
-        return connection
 
-    def until(
-        self,
-        connection: WebSocket,
-        predicate: Callable[[dict[str, Any]], Any],
-        *,
-        reject: Container[str] = (),
-    ) -> dict[str, Any]:
-        deadline = time.monotonic() + 20
-        while time.monotonic() < deadline:
+def test_multiplexes_sessions_and_list_and_ends_only_the_deleted_subscription() -> None:
+    with (
+        Provider(lambda _: text("socket answer")) as provider,
+        Albedo(provider) as app,
+        contextlib.closing(WebSocket(app)) as connection,
+    ):
+        sessions = {"left": app.session(), "right": app.session()}
+        for key, session in sessions.items():
+            connection.send(key=key, type="session", session_id=session, tail=0)
+        connection.send(key="roots", type="sessions", scope="roots")
+        initial = {}
+        while len(initial) < 3:
             reply = connection.receive()
-            self.assertNotIn("failure", reply, reply)
-            self.assertNotIn(reply.get("key"), reject, reply)
-            if predicate(reply):
-                return reply
-        self.fail("event socket did not deliver the expected reply")
+            assert "failure" not in reply, reply
+            initial[reply["key"]] = reply["batch"]
+        for key, session in sessions.items():
+            assert initial[key]["snapshot"]["id"] == session
+        assert [event["type"] for event in initial["roots"]["events"]] == [
+            "ready",
+            "reset",
+        ]
 
-    def test_multiplexes_sessions_and_list_and_ends_only_the_deleted_subscription(
-        self,
-    ) -> None:
-        with Albedo(self.provider) as app:
-            sessions = {"left": app.session(), "right": app.session()}
-            connection = self.connect(app)
-            for key, session in sessions.items():
-                connection.send(key=key, type="session", session_id=session, tail=0)
-            connection.send(key="roots", type="sessions", scope="roots")
-            initial = {}
-            while len(initial) < 3:
-                reply = connection.receive()
-                self.assertNotIn("failure", reply, reply)
-                initial[reply["key"]] = reply["batch"]
-            for key, session in sessions.items():
-                self.assertEqual(initial[key]["snapshot"]["id"], session)
-            self.assertEqual(
-                [event["type"] for event in initial["roots"]["events"]],
-                ["ready", "reset"],
-            )
+        for key, session in sessions.items():
+            app.prompt(session, f"question for {key}").close()
+        observed = {key: [] for key in sessions}
+        completed = set()
+        listed = set()
 
-            for key, session in sessions.items():
-                app.prompt(session, f"question for {key}").close()
-            observed = {key: [] for key in sessions}
-            completed = set()
-            listed = set()
+        def both_completed(reply: dict[str, Any]) -> bool:
+            key = reply["key"]
+            if key in sessions:
+                batch = reply["batch"]
+                observed[key].extend(user_texts(batch))
+                if any(e["type"] == "turn_completed" for e in batch["events"]):
+                    completed.add(key)
+            elif key == "roots":
+                for event in reply["batch"]["events"]:
+                    if event["type"] == "activity":
+                        listed.add(event["data"]["session_id"])
+                    elif event["type"] == "invalidate":
+                        listed.update(event["data"]["session_ids"])
+            return len(completed) == 2 and listed.issuperset(sessions.values())
 
-            def both_completed(reply: dict[str, Any]) -> bool:
-                key = reply["key"]
-                if key in sessions:
-                    batch = reply["batch"]
-                    observed[key].extend(user_texts(batch))
-                    if any(e["type"] == "turn_completed" for e in batch["events"]):
-                        completed.add(key)
-                elif key == "roots":
-                    for event in reply["batch"]["events"]:
-                        if event["type"] == "activity":
-                            listed.add(event["data"]["session_id"])
-                        elif event["type"] == "invalidate":
-                            listed.update(event["data"]["session_ids"])
-                return len(completed) == 2 and listed.issuperset(sessions.values())
+        until(connection, both_completed)
+        assert observed == {key: [f"question for {key}"] for key in sessions}
+        for session in sessions.values():
+            app.idle(session)
 
-            self.until(connection, both_completed)
-            self.assertEqual(
-                observed, {key: [f"question for {key}"] for key in sessions}
-            )
-            for session in sessions.values():
-                app.idle(session)
+        connection.send(key="left", type="stop")
+        until(connection, lambda reply: reply == {"key": "left", "end": True})
+        app.prompt(sessions["left"], "must not reach stopped subscription").close()
+        app.idle(sessions["left"])
+        app.prompt(sessions["right"], "right remains subscribed").close()
+        until(
+            connection,
+            lambda reply: (
+                reply.get("key") == "right"
+                and "right remains subscribed" in user_texts(reply["batch"])
+            ),
+            reject=("left",),
+        )
+        app.idle(sessions["right"])
+        resource = f"/sessions/{sessions['right']}/configuration"
+        with app.api(resource) as response:
+            validator = response.getheader("ETag")
+            response.read()
+        app.api(
+            resource.removesuffix("/configuration"),
+            method="DELETE",
+            headers={"If-Match": validator},
+        ).close()
+        until(
+            connection,
+            lambda reply: reply == {"key": "right", "end": True},
+            reject=("left",),
+        )
+        connection.send(type="ping")
+        until(
+            connection,
+            lambda reply: reply == {"type": "pong"},
+            reject=("left", "right"),
+        )
 
-            connection.send(key="left", type="stop")
-            self.until(connection, lambda reply: reply == {"key": "left", "end": True})
-            app.prompt(sessions["left"], "must not reach stopped subscription").close()
-            app.idle(sessions["left"])
-            app.prompt(sessions["right"], "right remains subscribed").close()
-            self.until(
-                connection,
-                lambda reply: (
-                    reply.get("key") == "right"
-                    and "right remains subscribed" in user_texts(reply["batch"])
-                ),
-                reject=("left",),
-            )
-            app.idle(sessions["right"])
-            resource = f"/sessions/{sessions['right']}/configuration"
-            with app.api(resource) as response:
-                validator = response.getheader("ETag")
-                response.read()
-            app.api(
-                resource.removesuffix("/configuration"),
-                method="DELETE",
-                headers={"If-Match": validator},
-            ).close()
-            self.until(
-                connection,
-                lambda reply: reply == {"key": "right", "end": True},
-                reject=("left",),
-            )
-            connection.send(type="ping")
-            self.until(
-                connection,
-                lambda reply: reply == {"type": "pong"},
-                reject=("left", "right"),
-            )
 
-    @exclusive
-    def test_upgrade_completes_exactly_when_the_contract_allows_it(self) -> None:
-        outcomes: Counter[int] = Counter()
-        with Albedo(
-            self.provider,
+def test_upgrade_completes_exactly_when_the_contract_allows_it() -> None:
+    outcomes: Counter[int] = Counter()
+    with (
+        Provider(lambda _: text("socket answer")) as provider,
+        Albedo(
+            provider,
             prepare=lambda app: app.env.update(
                 ALBEDO_HTTP_ORIGINS=",".join(ALLOWED_ORIGINS)
             ),
-        ) as app:
-            token = app.connection["token"]
+        ) as app,
+    ):
+        token = app.connection["token"]
 
-            @settings(max_examples=hypothesis_profiles.cases(60))
-            @given(request=handshakes())
-            # Shrunk counterexamples, each a fixed daemon bug.
-            # bearer_scheme_case: `bearer <token>` was refused with 401.
-            @example(request=Handshake(authorization="bearer {token}", key=NONCE))
-            # websocket_version_8: mist upgraded any version.
-            @example(request=Handshake(version="8", key=NONCE))
-            # repeated_origin: mist kept the last Origin line, so two passed
-            # as one allowed origin.
-            @example(
-                request=Handshake(
-                    authorization=None,
-                    origins=(ALLOWED_ORIGINS[0], ALLOWED_ORIGINS[0]),
-                    connection=None,
-                    key=NONCE,
-                )
+        @settings(max_examples=hypothesis_profiles.cases(60))
+        @given(request=handshakes())
+        # Shrunk counterexamples, each a fixed daemon bug.
+        # bearer_scheme_case: `bearer <token>` was refused with 401.
+        @example(request=Handshake(authorization="bearer {token}", key=NONCE))
+        # websocket_version_8: mist upgraded any version.
+        @example(request=Handshake(version="8", key=NONCE))
+        # repeated_origin: mist kept the last Origin line, so two passed
+        # as one allowed origin.
+        @example(
+            request=Handshake(
+                authorization=None,
+                origins=(ALLOWED_ORIGINS[0], ALLOWED_ORIGINS[0]),
+                connection=None,
+                key=NONCE,
             )
-            def upgrade(request: Handshake) -> None:
-                outcomes[check_handshake(self, app, request.resolve(token))] += 1
+        )
+        def upgrade(request: Handshake) -> None:
+            outcomes[check_handshake(app, request.resolve(token))] += 1
 
-            upgrade()
-        if hypothesis_profiles.PROFILE == "gate":
-            # The gate's seed must reach the upgrade and every refusal.
-            self.assertGreaterEqual(set(outcomes), {101, 400, 401, 403, 405}, outcomes)
-
-
-if __name__ == "__main__":
-    unittest.main()
+        upgrade()
+    if hypothesis_profiles.PROFILE == "gate":
+        # The gate's seed must reach the upgrade and every refusal.
+        assert set(outcomes) >= {101, 400, 401, 403, 405}, outcomes

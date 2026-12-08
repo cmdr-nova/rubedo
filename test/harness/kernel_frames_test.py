@@ -6,7 +6,6 @@ in an unvisited handler otherwise survives until that operation runs.
 
 import ast
 import re
-import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -112,84 +111,78 @@ def python_frame_literals() -> set[str]:
     return kinds
 
 
-class KernelFramesTest(unittest.TestCase):
-    def test_daemon_requests_have_python_types(self) -> None:
-        incoming, _ = typed_frames()
-        produced, _ = daemon_frames()
-        self.assertEqual(incoming - REMOTE_REQUESTS, produced)
-        remote = (PYTHON / "albedo_plugins/remote.py").read_text()
-        for kind in REMOTE_REQUESTS:
-            self.assertRegex(remote, rf'"type": "{kind}"')
-
-    def test_python_request_handlers_match_types(self) -> None:
-        incoming, _ = typed_frames()
-        tree = ast.parse((PYTHON / "albedo_cells.py").read_text())
-        handled: set[str] = set()
-        for node in ast.walk(tree):
-            if (
-                isinstance(node, ast.Compare)
-                and isinstance(node.left, ast.Subscript)
-                and isinstance(node.left.value, ast.Name)
-                and node.left.value.id == "message"
-                and isinstance(node.left.slice, ast.Constant)
-                and node.left.slice.value == "type"
-            ):
-                for value in node.comparators:
-                    handled |= strings(value)
-        # state_reply treats the non-snapshot branch as restore.
-        self.assertEqual(handled, incoming - {"restore"})
-        # Inbound validation dispatches on `type` in the two parsers, so
-        # their branches must cover the typed members above (plus `cells`).
-        _, outgoing = typed_frames()
-        protocol_tree = ast.parse((PYTHON / "albedo_protocol.py").read_text())
-
-        def branch_kinds(function_name: str) -> set[str]:
-            kinds: set[str] = set()
-            for node in ast.walk(protocol_tree):
-                if isinstance(node, ast.FunctionDef) and node.name == function_name:
-                    for child in ast.walk(node):
-                        if (
-                            isinstance(child, ast.Compare)
-                            and isinstance(child.left, ast.Name)
-                            and child.left.id == "kind"
-                            and any(
-                                isinstance(operator, (ast.Eq, ast.In))
-                                for operator in child.ops
-                            )
-                        ):
-                            kinds |= strings(child)
-            return kinds - {"type"}
-
-        self.assertEqual(branch_kinds("parse_incoming"), incoming)
-        self.assertEqual(branch_kinds("parse_remote"), outgoing | {"cells"})
-
-    def test_daemon_consumers_have_python_types(self) -> None:
-        _, outgoing = typed_frames()
-        _, consumed = daemon_frames()
-        self.assertEqual(consumed - outgoing, UNTYPED_OBSERVATIONS)
-        self.assertEqual(outgoing - consumed, REMOTE_REPLIES)
-        remote = (PYTHON / "albedo_plugins/remote.py").read_text()
-        for kind in REMOTE_REPLIES:
-            self.assertRegex(remote, rf'frame\["type"\] == "{kind}"')
-
-    def test_frame_literals_have_types_and_counterparts(self) -> None:
-        incoming, outgoing = typed_frames()
-        produced, consumed = daemon_frames()
-        literals = python_frame_literals()
-        self.assertEqual(literals - incoming - outgoing, UNTYPED_OBSERVATIONS)
-        self.assertEqual(
-            literals | produced,
-            incoming | outgoing | UNTYPED_OBSERVATIONS,
-        )
-        # Job view replies copy the request's type instead of using a literal,
-        # and remote.py sends its own `job_list` to the remote kernel.
-        job_views = {"job_list", "job_read"}
-        self.assertEqual(
-            ((literals - incoming - REMOTE_REPLIES) | (literals & outgoing & incoming))
-            - job_views,
-            consumed - job_views,
-        )
+def test_daemon_requests_have_python_types() -> None:
+    incoming, _ = typed_frames()
+    produced, _ = daemon_frames()
+    assert incoming - REMOTE_REQUESTS == produced
+    remote = (PYTHON / "albedo_plugins/remote.py").read_text()
+    for kind in REMOTE_REQUESTS:
+        assert re.search(rf'"type": "{kind}"', remote)
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_python_request_handlers_match_types() -> None:
+    incoming, _ = typed_frames()
+    tree = ast.parse((PYTHON / "albedo_cells.py").read_text())
+    handled: set[str] = set()
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Compare)
+            and isinstance(node.left, ast.Subscript)
+            and isinstance(node.left.value, ast.Name)
+            and node.left.value.id == "message"
+            and isinstance(node.left.slice, ast.Constant)
+            and node.left.slice.value == "type"
+        ):
+            for value in node.comparators:
+                handled |= strings(value)
+    # state_reply treats the non-snapshot branch as restore.
+    assert handled == incoming - {"restore"}
+    # Inbound validation dispatches on `type` in the two parsers, so
+    # their branches must cover the typed members above (plus `cells`).
+    _, outgoing = typed_frames()
+    protocol_tree = ast.parse((PYTHON / "albedo_protocol.py").read_text())
+
+    def branch_kinds(function_name: str) -> set[str]:
+        kinds: set[str] = set()
+        for node in ast.walk(protocol_tree):
+            if isinstance(node, ast.FunctionDef) and node.name == function_name:
+                for child in ast.walk(node):
+                    if (
+                        isinstance(child, ast.Compare)
+                        and isinstance(child.left, ast.Name)
+                        and child.left.id == "kind"
+                        and any(
+                            isinstance(operator, (ast.Eq, ast.In))
+                            for operator in child.ops
+                        )
+                    ):
+                        kinds |= strings(child)
+        return kinds - {"type"}
+
+    assert branch_kinds("parse_incoming") == incoming
+    assert branch_kinds("parse_remote") == outgoing | {"cells"}
+
+
+def test_daemon_consumers_have_python_types() -> None:
+    _, outgoing = typed_frames()
+    _, consumed = daemon_frames()
+    assert consumed - outgoing == UNTYPED_OBSERVATIONS
+    assert outgoing - consumed == REMOTE_REPLIES
+    remote = (PYTHON / "albedo_plugins/remote.py").read_text()
+    for kind in REMOTE_REPLIES:
+        assert re.search(rf'frame\["type"\] == "{kind}"', remote)
+
+
+def test_frame_literals_have_types_and_counterparts() -> None:
+    incoming, outgoing = typed_frames()
+    produced, consumed = daemon_frames()
+    literals = python_frame_literals()
+    assert literals - incoming - outgoing == UNTYPED_OBSERVATIONS
+    assert literals | produced == incoming | outgoing | UNTYPED_OBSERVATIONS
+    # Job view replies copy the request's type instead of using a literal,
+    # and remote.py sends its own `job_list` to the remote kernel.
+    job_views = {"job_list", "job_read"}
+    assert (
+        ((literals - incoming - REMOTE_REPLIES) | (literals & outgoing & incoming))
+        - job_views
+    ) == consumed - job_views

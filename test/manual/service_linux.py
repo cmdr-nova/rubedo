@@ -12,13 +12,14 @@ import subprocess
 import sys
 import tempfile
 import threading
-import unittest
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "e2e"))
-from harness import Albedo, Provider, alive, exclusive, python, text, wait_until  # noqa: E402
+from harness import Albedo, Provider, alive, python, text, wait_until  # noqa: E402
 
 
 def run() -> None:
@@ -210,22 +211,12 @@ def run() -> None:
                     ["systemctl", "--user", "reset-failed", unit], capture_output=True
                 )
             app.__exit__(None, None, None)
-            provider.close()
+            provider.release()
 
 
-@exclusive
-class RealServiceTests(unittest.TestCase):
-    def test_native_service_lifecycle(self) -> None:
-        run()
+def test_native_service_lifecycle() -> None:
+    run()
 
 
 if __name__ == "__main__":
-    raise SystemExit(
-        subprocess.run(
-            [
-                sys.executable,
-                str(ROOT / "e2e/run.py"),
-                str(Path(__file__).resolve()),
-            ]
-        ).returncode
-    )
+    raise SystemExit(pytest.main([__file__]))

@@ -3,9 +3,10 @@ cannot be read."""
 
 import os
 import sys
-import unittest
 from pathlib import Path
 from unittest import mock
+
+import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, "python"))
@@ -14,67 +15,67 @@ import albedo_helper_lifetime  # noqa: E402
 import albedo_proc  # noqa: E402
 
 
-class AwaitStoppedTests(unittest.TestCase):
-    def test_an_unreadable_process_table_ends_the_wait(self) -> None:
-        with mock.patch.object(albedo_proc, "live_members", return_value=None):
-            albedo_helper_lifetime.await_stopped(1)
-
-    def test_a_group_that_keeps_a_live_member_is_reported(self) -> None:
-        with (
-            mock.patch.object(albedo_proc, "live_members", return_value=[1]),
-            mock.patch.object(
-                albedo_helper_lifetime.time, "monotonic", side_effect=[0.0, 3.0]
-            ),
-            self.assertRaises(OSError),
-        ):
-            albedo_helper_lifetime.await_stopped(1)
-
-    def test_stopping_a_group_that_is_gone_is_not_an_error(self) -> None:
-        with mock.patch.object(os, "killpg", side_effect=ProcessLookupError):
-            albedo_helper_lifetime.stop(1)
-
-    def test_stopping_a_darwin_zombie_only_group_ignores_eperm(self) -> None:
-        with (
-            mock.patch.object(albedo_helper_lifetime.sys, "platform", "darwin"),
-            mock.patch.object(os, "killpg", side_effect=PermissionError),
-            mock.patch.object(albedo_proc, "live_members", return_value=[]),
-        ):
-            albedo_helper_lifetime.stop(1)
-
-    def test_stopping_a_live_group_that_returns_eperm_raises(self) -> None:
-        with (
-            mock.patch.object(albedo_helper_lifetime.sys, "platform", "darwin"),
-            mock.patch.object(os, "killpg", side_effect=PermissionError),
-            mock.patch.object(albedo_proc, "live_members", return_value=[1]),
-            self.assertRaises(PermissionError),
-        ):
-            albedo_helper_lifetime.stop(1)
+def test_an_unreadable_process_table_ends_the_wait() -> None:
+    with mock.patch.object(albedo_proc, "live_members", return_value=None):
+        albedo_helper_lifetime.await_stopped(1)
 
 
-class WaitTests(unittest.TestCase):
-    def test_wait_observes_exit_without_reaping_leader(self) -> None:
-        import subprocess
-
-        with mock.patch.object(albedo_helper_lifetime.threading, "Thread"):
-            commands = albedo_helper_lifetime.Commands()
-        with (
-            Path(os.devnull).open("rb") as devnull_in,
-            Path(os.devnull).open("wb") as devnull_out,
-        ):
-            proc = commands.start(
-                "exit 7",
-                cwd=None,
-                stdin=devnull_in,
-                stdout=devnull_out,
-                stderr=subprocess.STDOUT,
-            )
-            try:
-                commands.wait(proc, 5.0)
-                self.assertIsNone(proc.returncode)
-            finally:
-                commands.finish(proc)
-            self.assertEqual(proc.returncode, 7)
+def test_a_group_that_keeps_a_live_member_is_reported() -> None:
+    with (
+        mock.patch.object(albedo_proc, "live_members", return_value=[1]),
+        mock.patch.object(
+            albedo_helper_lifetime.time, "monotonic", side_effect=[0.0, 3.0]
+        ),
+        pytest.raises(OSError),
+    ):
+        albedo_helper_lifetime.await_stopped(1)
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_stopping_a_group_that_is_gone_is_not_an_error() -> None:
+    with mock.patch.object(os, "killpg", side_effect=ProcessLookupError):
+        albedo_helper_lifetime.stop(1)
+
+
+def test_stopping_a_darwin_zombie_only_group_ignores_eperm() -> None:
+    with (
+        mock.patch.object(albedo_helper_lifetime.sys, "platform", "darwin"),
+        mock.patch.object(os, "killpg", side_effect=PermissionError),
+        mock.patch.object(albedo_proc, "live_members", return_value=[]),
+    ):
+        albedo_helper_lifetime.stop(1)
+
+
+def test_stopping_a_live_group_that_returns_eperm_raises() -> None:
+    with (
+        mock.patch.object(albedo_helper_lifetime.sys, "platform", "darwin"),
+        mock.patch.object(os, "killpg", side_effect=PermissionError),
+        mock.patch.object(albedo_proc, "live_members", return_value=[1]),
+        pytest.raises(PermissionError),
+    ):
+        albedo_helper_lifetime.stop(1)
+
+
+def test_wait_observes_exit_without_reaping_leader() -> None:
+    import subprocess
+
+    # The watcher thread is mocked, so its control descriptor is never read;
+    # pytest's captured stdin has none to default to.
+    with mock.patch.object(albedo_helper_lifetime.threading, "Thread"):
+        commands = albedo_helper_lifetime.Commands(control=-1)
+    with (
+        Path(os.devnull).open("rb") as devnull_in,
+        Path(os.devnull).open("wb") as devnull_out,
+    ):
+        proc = commands.start(
+            "exit 7",
+            cwd=None,
+            stdin=devnull_in,
+            stdout=devnull_out,
+            stderr=subprocess.STDOUT,
+        )
+        try:
+            commands.wait(proc, 5.0)
+            assert proc.returncode is None
+        finally:
+            commands.finish(proc)
+        assert proc.returncode == 7

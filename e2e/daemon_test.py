@@ -9,6 +9,7 @@ framing and chunked decoding are checked without a daemon in
 apps/albedo/test/albedo/http and apps/albedo/test/albedo/lifecycle.
 """
 
+import contextlib
 import http.client
 import http.server
 import json
@@ -20,7 +21,6 @@ import subprocess
 import sys
 import threading
 import time
-import unittest
 import urllib.parse
 from collections import Counter
 from collections.abc import Callable
@@ -39,7 +39,6 @@ from harness import (
     Albedo,
     Provider,
     Reply,
-    exclusive,
     operation_id,
     python,
     text,
@@ -597,136 +596,129 @@ def served(app: Albedo) -> int:
         connection.close()
 
 
-class DaemonTest(unittest.TestCase):
-    # exclusive: holds the store's closing, shuts down and restarts the daemon
-    @exclusive
-    def test_restarts_under_load_leave_no_crash_loop(self) -> None:
-        # Shutdown closes each session and then the store before the VM halts,
-        # and work keeps running meanwhile. Each of these once crashed into a
-        # loop the log shows:
-        # - requests queued behind the drain died with the registry ("callee
-        #   exited"), and later ones found no registry at all;
-        # - the supervisor restarted the registry inside the window, and its
-        #   init panicked on the closed store until the supervisor gave up;
-        # - the Discord manager, which rereads its bots every two seconds,
-        #   read the closed store, crashed, and read again at once.
-        # Kernels make the drain take a while, a held catalog fetch keeps the
-        # VM up past the store, the probe holds the reader pool closing for
-        # three seconds so a timer tick lands in the close, and a second
-        # shutdown must not start a second drain. A second restart runs with
-        # the catalog still held.
-        def script(request: dict[str, Any]) -> Reply:
-            called = any(
-                message.get("role") == "tool" for message in request["messages"]
-            )
-            return text("done") if called else python("x = 1")
+def test_restarts_under_load_leave_no_crash_loop() -> None:
+    # Shutdown closes each session and then the store before the VM halts,
+    # and work keeps running meanwhile. Each of these once crashed into a
+    # loop the log shows:
+    # - requests queued behind the drain died with the registry ("callee
+    #   exited"), and later ones found no registry at all;
+    # - the supervisor restarted the registry inside the window, and its
+    #   init panicked on the closed store until the supervisor gave up;
+    # - the Discord manager, which rereads its bots every two seconds,
+    #   read the closed store, crashed, and read again at once.
+    # Kernels make the drain take a while, a held catalog fetch keeps the
+    # VM up past the store, the probe holds the reader pool closing for
+    # three seconds so a timer tick lands in the close, and a second
+    # shutdown must not start a second drain. A second restart runs with
+    # the catalog still held.
+    def script(request: dict[str, Any]) -> Reply:
+        called = any(message.get("role") == "tool" for message in request["messages"])
+        return text("done") if called else python("x = 1")
 
-        provider = Provider(script)
-        self.addCleanup(provider.close)
-        catalog = held_catalog()
-        self.addCleanup(catalog.release)
-        with Albedo(
-            provider, prepare=lambda app: app.env.update(ALBEDO_INSPECT="1")
-        ) as app:
-            settings = json.loads((app.home / "extensions.json").read_text())
-            settings["models"] = {"url": catalog.url}
-            (app.home / "extensions.json").write_text(json.dumps(settings))
-            (app.home / "models.json").unlink(missing_ok=True)
-            sessions = [app.session() for _ in range(3)]
-            for session in sessions:
-                app.prompt(session, "keep a variable").close()
-            for session in sessions:
-                app.idle(session)
-            log = app.home / "daemon.log"
-            before = log.stat().st_size if log.exists() else 0
-            probe = Inspection(
-                app, Path(__file__).with_name("albedo_store_close_probe.erl")
-            )
-            self.assertEqual(probe.call_json("hold_json"), {"held": True})
+    catalog = held_catalog()
+    with (
+        Provider(script) as provider,
+        contextlib.ExitStack() as cleanup,
+        Albedo(provider, prepare=lambda app: app.env.update(ALBEDO_INSPECT="1")) as app,
+    ):
+        cleanup.callback(catalog.release)
+        settings = json.loads((app.home / "extensions.json").read_text())
+        settings["models"] = {"url": catalog.url}
+        (app.home / "extensions.json").write_text(json.dumps(settings))
+        (app.home / "models.json").unlink(missing_ok=True)
+        sessions = [app.session() for _ in range(3)]
+        for session in sessions:
+            app.prompt(session, "keep a variable").close()
+        for session in sessions:
+            app.idle(session)
+        log = app.home / "daemon.log"
+        before = log.stat().st_size if log.exists() else 0
+        probe = Inspection(
+            app, Path(__file__).with_name("albedo_store_close_probe.erl")
+        )
+        assert probe.call_json("hold_json") == {"held": True}
 
-            stop = threading.Event()
-            paths = [
-                ("GET", "/sessions", None),
-                ("GET", "/providers/fixture/models", None),
+        stop = threading.Event()
+        paths = [
+            ("GET", "/sessions", None),
+            ("GET", "/providers/fixture/models", None),
+        ]
+        for session in sessions:
+            paths += [
+                ("GET", f"/sessions/{session}?tail=0", None),
+                ("GET", f"/sessions/{session}/history?view=checkpoints", None),
+                ("GET", f"/sessions?parent_id={session}", None),
+                ("GET", f"/sessions/{session}/configuration", None),
             ]
-            for session in sessions:
-                paths += [
-                    ("GET", f"/sessions/{session}?tail=0", None),
-                    ("GET", f"/sessions/{session}/history?view=checkpoints", None),
-                    ("GET", f"/sessions?parent_id={session}", None),
-                    ("GET", f"/sessions/{session}/configuration", None),
-                ]
 
-            # One kept-alive connection per worker, reopened only when the
-            # daemon drops it: a fresh socket per request exhausts the host's
-            # ephemeral ports within seconds, which fails every other
-            # connection on the machine, live sessions included.
-            def hammer(base: str, token: str) -> None:
-                address = urllib.parse.urlsplit(base)
-                assert address.hostname is not None
-                headers = {
-                    "Authorization": "Bearer " + token,
-                    "Content-Type": "application/json",
-                }
-                connection = None
-                while not stop.is_set():
-                    for method, path, body in paths:
-                        try:
-                            connection = connection or http.client.HTTPConnection(
-                                address.hostname, address.port, timeout=20
-                            )
-                            payload = None if body is None else json.dumps(body)
-                            connection.request(method, path, payload, headers)
-                            connection.getresponse().read()
-                        except http.client.HTTPException, OSError:
-                            if connection:
-                                connection.close()
-                            connection = None
-                            stop.wait(0.01)
-                if connection:
-                    connection.close()
+        # One kept-alive connection per worker, reopened only when the
+        # daemon drops it: a fresh socket per request exhausts the host's
+        # ephemeral ports within seconds, which fails every other
+        # connection on the machine, live sessions included.
+        def hammer(base: str, token: str) -> None:
+            address = urllib.parse.urlsplit(base)
+            assert address.hostname is not None
+            headers = {
+                "Authorization": "Bearer " + token,
+                "Content-Type": "application/json",
+            }
+            connection = None
+            while not stop.is_set():
+                for method, path, body in paths:
+                    try:
+                        connection = connection or http.client.HTTPConnection(
+                            address.hostname, address.port, timeout=20
+                        )
+                        payload = None if body is None else json.dumps(body)
+                        connection.request(method, path, payload, headers)
+                        connection.getresponse().read()
+                    except http.client.HTTPException, OSError:
+                        if connection:
+                            connection.close()
+                        connection = None
+                        stop.wait(0.01)
+            if connection:
+                connection.close()
 
-            workers = [
-                threading.Thread(
-                    target=hammer, args=(app.base, app.connection["token"])
-                )
-                for _ in range(6)
-            ]
-            for worker in workers:
-                worker.start()
-            try:
-                # restart() asks again while the first drain runs.
-                with app.api("/server") as response:
-                    instance_id = json.load(response)["instance_id"]
-                app.api("/server/shutdown", {"instance_id": instance_id}).close()
-                app.restart()
-            finally:
-                stop.set()
-                for worker in workers:
-                    worker.join()
+        workers = [
+            threading.Thread(target=hammer, args=(app.base, app.connection["token"]))
+            for _ in range(6)
+        ]
+        for worker in workers:
+            worker.start()
+        try:
+            # restart() asks again while the first drain runs.
+            with app.api("/server") as response:
+                instance_id = json.load(response)["instance_id"]
+            app.api("/server/shutdown", {"instance_id": instance_id}).close()
             app.restart()
-            tail = log.read_text(errors="replace")[before:]
-            for marker in (
-                "Noproc",
-                "callee exited",
-                "Callee subject had no owner",
-                "reached_max_restart_intensity",
-                "the store stopped",
-            ):
-                self.assertNotIn(marker, tail)
+        finally:
+            stop.set()
+            for worker in workers:
+                worker.join()
+        app.restart()
+        tail = log.read_text(errors="replace")[before:]
+        for marker in (
+            "Noproc",
+            "callee exited",
+            "Callee subject had no owner",
+            "reached_max_restart_intensity",
+            "the store stopped",
+        ):
+            assert marker not in tail
 
-    def test_request_framing_over_one_connection(self) -> None:
-        # Body framing, chunked decoding and their refusals are checked in
-        # process by body_framing_test.gleam and chunked_body_test.gleam. Only
-        # a socket into the assembled listener shows what mist and the router
-        # do with the bytes on one connection: which they answer, which they
-        # refuse, which they never read, and whether the daemon still serves
-        # afterwards. Generated exchanges pipeline requests, split writes at
-        # any byte, mix fixed-length and chunked bodies, and end in refusals,
-        # unparsable heads, cut bodies, half-closes and aborts; the reference
-        # model at `expected` and `mismatch` states what must come back.
-        provider = Provider(lambda _request: text("answer"))
-        self.addCleanup(provider.close)
+
+def test_request_framing_over_one_connection() -> None:
+    # Body framing, chunked decoding and their refusals are checked in
+    # process by body_framing_test.gleam and chunked_body_test.gleam. Only
+    # a socket into the assembled listener shows what mist and the router
+    # do with the bytes on one connection: which they answer, which they
+    # refuse, which they never read, and whether the daemon still serves
+    # afterwards. Generated exchanges pipeline requests, split writes at
+    # any byte, mix fixed-length and chunked bodies, and end in refusals,
+    # unparsable heads, cut bodies, half-closes and aborts; the reference
+    # model at `expected` and `mismatch` states what must come back.
+    with Provider(lambda _request: text("answer")) as provider:
         seen: Counter[str] = Counter()
         with Albedo(provider) as app:
             session = app.session()
@@ -751,7 +743,7 @@ class DaemonTest(unittest.TestCase):
                         if isinstance(outcome, Refuse)
                     )
                     seen["dropped"] += isinstance(outcomes[-1], Drop)
-                self.assertEqual(served(app), 200)
+                assert served(app) == 200
 
             # One property per fault, so the gate's budget reaches each.
             for fault in [None, *(f for faults in FAULTS.values() for f in faults)]:
@@ -769,8 +761,8 @@ class DaemonTest(unittest.TestCase):
 
                 framing()
             # No refused input started a turn.
-            self.assertEqual(app.history(session), before)
-        self.assertFalse(provider.requests)
+            assert app.history(session) == before
+        assert not provider.requests
         if (
             hypothesis_profiles.PROFILE == "gate"
             and "ALBEDO_PROPERTY_CASES" not in os.environ
@@ -779,196 +771,179 @@ class DaemonTest(unittest.TestCase):
             wanted = {"kept alive", "dropped"} | {
                 fault for faults in FAULTS.values() for fault in faults
             }
-            self.assertLessEqual(wanted, {key for key, count in seen.items() if count})
+            assert wanted <= {key for key, count in seen.items() if count}
 
-    # exclusive: changes daemon startup open-file limits
-    @exclusive
-    def test_a_daemon_started_from_a_macos_shell_answers_hundreds_of_connections(
-        self,
-    ) -> None:
-        # macOS starts a shell at a soft limit of 256 open files. The CLI, like
-        # any Go program, lifts its own limit but starts children on the
-        # original one, and a few hundred client connections would then run
-        # the daemon out of files and take its listener down mid-accept.
-        hard = resource.getrlimit(resource.RLIMIT_NOFILE)[1]
 
-        def prepare(app: Albedo) -> None:
-            app.daemon.open_files = (256, hard)
+def test_a_daemon_started_from_a_macos_shell_answers_hundreds_of_connections() -> None:
+    # macOS starts a shell at a soft limit of 256 open files. The CLI, like
+    # any Go program, lifts its own limit but starts children on the
+    # original one, and a few hundred client connections would then run
+    # the daemon out of files and take its listener down mid-accept.
+    hard = resource.getrlimit(resource.RLIMIT_NOFILE)[1]
 
-        with Albedo(prepare=prepare) as app:
-            headers = {"Authorization": "Bearer " + app.connection["token"]}
-            connections = []
-            for _ in range(CONNECTIONS):
-                connection = http.client.HTTPConnection(
-                    "127.0.0.1", app.connection["port"], timeout=20
-                )
-                connection.connect()
-                self.addCleanup(connection.close)
-                connections.append(connection)
-            for connection in connections:
-                connection.request("GET", "/server", headers=headers)
-                response = connection.getresponse()
-                response.read()
-                self.assertEqual(response.status, 200)
+    def prepare(app: Albedo) -> None:
+        app.daemon.open_files = (256, hard)
 
-    # exclusive: runs the daemon on a private Erlang install and deletes it,
-    # and overwrites a beam it has not loaded
-    @exclusive
-    def test_boot_code_survives_install_changes(self) -> None:
-        # Erlang loads modules on first call, so the daemon keeps a copy of
-        # the code it booted with (boot_code). Three changes under a running
-        # daemon each once broke it:
-        # - a package upgrade deletes the install it started from: the first
-        #   settings save afterwards needed a module nothing had loaded,
-        #   failed with undef halfway through its publication, and left every
-        #   settings read failing until a restart;
-        # - a build rewrites a beam in place (Gleam 1.19 writes its compiled
-        #   forms to the same inode): a module first loaded afterwards ran the
-        #   new code beside the old;
-        # - an ordinary text turn must not load the ACP stack, which only an
-        #   editor connection needs.
-        root = Path(
-            subprocess.run(
-                ["erl", "-noshell", "-eval", "io:put_chars(code:root_dir()), halt()."],
-                capture_output=True,
-                text=True,
-                check=True,
-            ).stdout
+    with Albedo(prepare=prepare) as app, contextlib.ExitStack() as cleanup:
+        headers = {"Authorization": "Bearer " + app.connection["token"]}
+        connections = []
+        for _ in range(CONNECTIONS):
+            connection = http.client.HTTPConnection(
+                "127.0.0.1", app.connection["port"], timeout=20
+            )
+            connection.connect()
+            cleanup.callback(connection.close)
+            connections.append(connection)
+        for connection in connections:
+            connection.request("GET", "/server", headers=headers)
+            response = connection.getresponse()
+            response.read()
+            assert response.status == 200
+
+
+def test_boot_code_survives_install_changes() -> None:
+    # Erlang loads modules on first call, so the daemon keeps a copy of
+    # the code it booted with (boot_code). Three changes under a running
+    # daemon each once broke it:
+    # - a package upgrade deletes the install it started from: the first
+    #   settings save afterwards needed a module nothing had loaded,
+    #   failed with undef halfway through its publication, and left every
+    #   settings read failing until a restart;
+    # - a build rewrites a beam in place (Gleam 1.19 writes its compiled
+    #   forms to the same inode): a module first loaded afterwards ran the
+    #   new code beside the old;
+    # - an ordinary text turn must not load the ACP stack, which only an
+    #   editor connection needs.
+    root = Path(
+        subprocess.run(
+            ["erl", "-noshell", "-eval", "io:put_chars(code:root_dir()), halt()."],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+    )
+
+    def compile_probe(app: Albedo, value: str) -> None:
+        source = app.root / "albedo_lazy_probe.erl"
+        source.write_text(
+            f"-module(albedo_lazy_probe). -export([value/0]). value() -> {value}.\n"
+        )
+        compiled = app.root / "compiled"
+        compiled.mkdir(exist_ok=True)
+        subprocess.run(["erlc", "-o", str(compiled), str(source)], check=True)
+        (app.root / "probe/ebin/albedo_lazy_probe.beam").write_bytes(
+            (compiled / "albedo_lazy_probe.beam").read_bytes()
         )
 
-        def compile_probe(app: Albedo, value: str) -> None:
-            source = app.root / "albedo_lazy_probe.erl"
-            source.write_text(
-                f"-module(albedo_lazy_probe). -export([value/0]). value() -> {value}.\n"
-            )
-            compiled = app.root / "compiled"
-            compiled.mkdir(exist_ok=True)
-            subprocess.run(["erlc", "-o", str(compiled), str(source)], check=True)
-            (app.root / "probe/ebin/albedo_lazy_probe.beam").write_bytes(
-                (compiled / "albedo_lazy_probe.beam").read_bytes()
-            )
+    def prepare(app: Albedo) -> None:
+        install = app.root / "erlang"
+        shutil.copytree(root, install, symlinks=True)
+        # A copy of the nix store keeps its read-only directories.
+        for directory, _, _ in os.walk(install):
+            os.chmod(directory, 0o755)
+        ebin = app.root / "probe/ebin"
+        ebin.mkdir(parents=True)
+        (ebin / "probe.app").write_text(
+            '{application, probe, [{vsn, "1"}, {modules, [albedo_lazy_probe]}]}.\n'
+        )
+        compile_probe(app, "before")
+        # erl finds its root from its own path, but nix's erl is a wrapper
+        # that runs the original by absolute path; ERL_ROOTDIR wins in both.
+        # This scenario verifies the real upgrade protection, not the test
+        # daemon's normal fast boot mode.
+        app.daemon.env.pop("ALBEDO_PRELOAD", None)
+        app.env["ERL_FLAGS"] += f" -pa {ebin}"
+        app.daemon.env.update(
+            ALBEDO_INSPECT="1",
+            ERL_ROOTDIR=str(install),
+            PATH=f"{install / 'bin'}{os.pathsep}{app.daemon.env['PATH']}",
+        )
 
-        def prepare(app: Albedo) -> None:
-            install = app.root / "erlang"
-            shutil.copytree(root, install, symlinks=True)
-            # A copy of the nix store keeps its read-only directories.
-            for directory, _, _ in os.walk(install):
-                os.chmod(directory, 0o755)
-            ebin = app.root / "probe/ebin"
-            ebin.mkdir(parents=True)
-            (ebin / "probe.app").write_text(
-                '{application, probe, [{vsn, "1"}, {modules, [albedo_lazy_probe]}]}.\n'
+    modules = "['albedo@acp@acp_session', 'albedo@http@http_acp']"
+    with Albedo(prepare=prepare) as app:
+        inspection = Inspection(app)
+        deadline = time.monotonic() + 60
+        while (
+            outcome := inspection.evaluate(
+                'io:format("~p", [Call(persistent_term, get, '
+                "[{albedo_code, preloaded}, pending])])"
             )
-            compile_probe(app, "before")
-            # erl finds its root from its own path, but nix's erl is a wrapper
-            # that runs the original by absolute path; ERL_ROOTDIR wins in both.
-            # This scenario verifies the real upgrade protection, not the test
-            # daemon's normal fast boot mode.
-            app.daemon.env.pop("ALBEDO_PRELOAD", None)
-            app.env["ERL_FLAGS"] += f" -pa {ebin}"
-            app.daemon.env.update(
-                ALBEDO_INSPECT="1",
-                ERL_ROOTDIR=str(install),
-                PATH=f"{install / 'bin'}{os.pathsep}{app.daemon.env['PATH']}",
-            )
+        ) == "pending":
+            assert time.monotonic() < deadline, "preload never finished"
+            time.sleep(0.2)
+        assert outcome.startswith("{ok,"), outcome
 
-        modules = "['albedo@acp@acp_session', 'albedo@http@http_acp']"
-        with Albedo(prepare=prepare) as app:
-            inspection = Inspection(app)
-            deadline = time.monotonic() + 60
-            while (
-                outcome := inspection.evaluate(
-                    'io:format("~p", [Call(persistent_term, get, '
-                    "[{albedo_code, preloaded}, pending])])"
-                )
-            ) == "pending":
-                self.assertLess(time.monotonic(), deadline, "preload never finished")
-                time.sleep(0.2)
-            self.assertTrue(outcome.startswith("{ok,"), outcome)
+        # A beam rewritten after boot: the first call loads the boot copy.
+        assert (
+            inspection.evaluate(
+                'io:format("~p", [Call(code, is_loaded, [albedo_lazy_probe])])'
+            )
+            == "false"
+        )
+        compile_probe(app, "updated")
+        assert (
+            inspection.evaluate('io:format("~p", [Call(albedo_lazy_probe, value, [])])')
+            == "before"
+        )
 
-            # A beam rewritten after boot: the first call loads the boot copy.
-            self.assertEqual(
-                inspection.evaluate(
-                    'io:format("~p", [Call(code, is_loaded, [albedo_lazy_probe])])'
-                ),
-                "false",
+        # An ordinary text turn leaves the ACP modules, which exist,
+        # unloaded.
+        unknown = json.loads(
+            inspection.evaluate(
+                "io:put_chars(json:encode([atom_to_binary(M) || M <- "
+                + modules
+                + ", Call(code, which, [M]) =:= non_existing]))"
             )
-            compile_probe(app, "updated")
-            self.assertEqual(
-                inspection.evaluate(
-                    'io:format("~p", [Call(albedo_lazy_probe, value, [])])'
-                ),
-                "before",
+        )
+        assert unknown == [], "ACP module names must refer to existing modules"
+        session = app.session()
+        app.prompt(session, "hello").close()
+        app.idle(session)
+        loaded = json.loads(
+            inspection.evaluate(
+                "io:put_chars(json:encode([atom_to_binary(M) || M <- "
+                + modules
+                + ", Call(code, is_loaded, [M]) =/= false]))"
             )
+        )
+        assert loaded == [], "ordinary text turns must not load the ACP stack"
 
-            # An ordinary text turn leaves the ACP modules, which exist,
-            # unloaded.
-            unknown = json.loads(
-                inspection.evaluate(
-                    "io:put_chars(json:encode([atom_to_binary(M) || M <- "
-                    + modules
-                    + ", Call(code, which, [M]) =:= non_existing]))"
-                )
+        # The install it started from disappears.
+        install = app.root / "erlang"
+        assert inspection.evaluate("io:put_chars(Call(code, root_dir, []))") == str(
+            install
+        )
+        shutil.rmtree(install)
+        # An unused OTP module stays unloaded, but its boot-time beam is
+        # still available after the install disappears.
+        assert (
+            inspection.evaluate('io:format("~p", [Call(code, is_loaded, [snmp_pdus])])')
+            == "false"
+        )
+        assert (
+            inspection.evaluate(
+                'io:format("~p", [Call(code, ensure_loaded, [snmp_pdus])])'
             )
-            self.assertEqual(
-                unknown, [], "ACP module names must refer to existing modules"
-            )
-            session = app.session()
-            app.prompt(session, "hello").close()
-            app.idle(session)
-            loaded = json.loads(
-                inspection.evaluate(
-                    "io:put_chars(json:encode([atom_to_binary(M) || M <- "
-                    + modules
-                    + ", Call(code, is_loaded, [M]) =/= false]))"
-                )
-            )
-            self.assertEqual(
-                loaded, [], "ordinary text turns must not load the ACP stack"
-            )
+            == "{module,snmp_pdus}"
+        )
 
-            # The install it started from disappears.
-            install = app.root / "erlang"
-            self.assertEqual(
-                inspection.evaluate("io:put_chars(Call(code, root_dir, []))"),
-                str(install),
-            )
-            shutil.rmtree(install)
-            # An unused OTP module stays unloaded, but its boot-time beam is
-            # still available after the install disappears.
-            self.assertEqual(
-                inspection.evaluate(
-                    'io:format("~p", [Call(code, is_loaded, [snmp_pdus])])'
-                ),
-                "false",
-            )
-            self.assertEqual(
-                inspection.evaluate(
-                    'io:format("~p", [Call(code, ensure_loaded, [snmp_pdus])])'
-                ),
-                "{module,snmp_pdus}",
-            )
-
-            route = "/settings/ui"
-            with app.api(route) as response:
-                tools = json.load(response)["tools"]
-                etag = response.headers["ETag"]
-            with app.api(
-                route, {"tools": not tools}, method="PATCH", headers={"If-Match": etag}
-            ) as response:
-                self.assertEqual(
-                    json.load(response)["resource"]["value"]["tools"], not tools
-                )
-            self.assertFalse((app.home / ".settings-recovery").exists())
-            with app.api("/server") as response:
-                notices = json.load(response)["notices"]
-            self.assertIn(
-                "warning",
-                [n["kind"] for n in notices if n["id"].startswith("runtime-removed-")],
-            )
-            # It still stops on its own and takes its copy of the code with
-            # it: the halt once needed an OTP module only the copy still had,
-            # after the copy was already deleted.
-            self.assertTrue((app.home / "code-cache").is_dir())
-            self.assertTrue(app.daemon._stop(timeout=10), "the daemon never halted")
-            self.assertFalse((app.home / "code-cache").exists())
+        route = "/settings/ui"
+        with app.api(route) as response:
+            tools = json.load(response)["tools"]
+            etag = response.headers["ETag"]
+        with app.api(
+            route, {"tools": not tools}, method="PATCH", headers={"If-Match": etag}
+        ) as response:
+            assert json.load(response)["resource"]["value"]["tools"] == (not tools)
+        assert not (app.home / ".settings-recovery").exists()
+        with app.api("/server") as response:
+            notices = json.load(response)["notices"]
+        assert "warning" in [
+            n["kind"] for n in notices if n["id"].startswith("runtime-removed-")
+        ]
+        # It still stops on its own and takes its copy of the code with
+        # it: the halt once needed an OTP module only the copy still had,
+        # after the copy was already deleted.
+        assert (app.home / "code-cache").is_dir()
+        assert app.daemon._stop(timeout=10), "the daemon never halted"
+        assert not (app.home / "code-cache").exists()

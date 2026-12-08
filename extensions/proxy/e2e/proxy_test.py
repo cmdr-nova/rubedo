@@ -8,7 +8,6 @@ in admission_test there.
 """
 
 import json
-import unittest
 import urllib.request
 from http.client import HTTPResponse
 from typing import Any
@@ -84,84 +83,73 @@ def accumulate_calls(deltas: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [calls[index] for index in sorted(calls)]
 
 
-class ProxyTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.provider = Provider(fixture)
-        self.addCleanup(self.provider.close)
-        self.chat = f"chat-{self.provider.route}"
+def post(app: Albedo, body: dict[str, Any]) -> HTTPResponse:
+    request = urllib.request.Request(
+        app.base + "/extensions/proxy/v1/chat/completions",
+        json.dumps(body).encode(),
+        {
+            "Content-Type": "application/json",
+            "Authorization": "Bearer " + app.connection["token"],
+        },
+    )
+    return urllib.request.urlopen(request, timeout=30)
+
+
+def last_sent(provider: Provider) -> tuple[str, dict[str, Any]]:
+    record = provider.requests[-1]
+    return record["path"], record["request"]
+
+
+def test_streamed_chat_deltas_usage_and_provider_routing() -> None:
+    with Provider(fixture) as provider:
+        chat = f"chat-{provider.route}"
         profiles = {
-            self.chat: {
-                "baseUrl": self.provider.url + "/v1",
+            chat: {
+                "baseUrl": provider.url + "/v1",
                 "apiKey": "k",
                 "model": "m-chat",
                 "protocol": "chat_completions",
             },
         }
-        self.app = Albedo(self.provider, providers=profiles)
-        self.app.__enter__()
-        self.addCleanup(self.app.__exit__, None, None, None)
-        self.base = self.app.base + "/extensions/proxy/v1"
-
-    def post(self, body: dict[str, Any]) -> HTTPResponse:
-        request = urllib.request.Request(
-            self.base + "/chat/completions",
-            json.dumps(body).encode(),
-            {
-                "Content-Type": "application/json",
-                "Authorization": "Bearer " + self.app.connection["token"],
-            },
-        )
-        return urllib.request.urlopen(request, timeout=30)
-
-    def sent(self) -> tuple[str, dict[str, Any]]:
-        record = self.provider.requests[-1]
-        return record["path"], record["request"]
-
-    def test_streamed_chat_deltas_usage_and_provider_routing(self) -> None:
-        with self.post(
-            {
-                "model": self.chat,
-                "messages": OPENING,
-                "tools": TOOLS,
-                "stream": True,
-                "stream_options": {"include_usage": True},
-            }
-        ) as response:
-            self.assertTrue(
-                response.headers["content-type"].startswith("text/event-stream")
-            )
-            lines = [
-                line[6:]
-                for line in response.read().decode().splitlines()
-                if line.startswith("data: ")
+        with Albedo(provider, providers=profiles) as app:
+            with post(
+                app,
+                {
+                    "model": chat,
+                    "messages": OPENING,
+                    "tools": TOOLS,
+                    "stream": True,
+                    "stream_options": {"include_usage": True},
+                },
+            ) as response:
+                assert response.headers["content-type"].startswith("text/event-stream")
+                lines = [
+                    line[6:]
+                    for line in response.read().decode().splitlines()
+                    if line.startswith("data: ")
+                ]
+            assert lines[-1] == "[DONE]"
+            stream = [json.loads(line) for line in lines[:-1]]
+            deltas = [
+                event["choices"][0]["delta"] for event in stream if event["choices"]
             ]
-        self.assertEqual(lines[-1], "[DONE]")
-        stream = [json.loads(line) for line in lines[:-1]]
-        deltas = [event["choices"][0]["delta"] for event in stream if event["choices"]]
-        self.assertEqual(deltas[0]["role"], "assistant")
-        self.assertEqual("".join(delta.get("content", "") for delta in deltas), "hel")
-        self.assertEqual(
-            "".join(delta.get("reasoning_content", "") for delta in deltas), "hmm"
-        )
-        [call] = accumulate_calls(deltas)
-        self.assertTrue(call["id"].startswith("call-1__albedo__"))
-        self.assertEqual(call["function"], CALL["function"])
-        self.assertEqual(
-            [
+            assert deltas[0]["role"] == "assistant"
+            assert "".join(delta.get("content", "") for delta in deltas) == "hel"
+            assert (
+                "".join(delta.get("reasoning_content", "") for delta in deltas) == "hmm"
+            )
+            [call] = accumulate_calls(deltas)
+            assert call["id"].startswith("call-1__albedo__")
+            assert call["function"] == CALL["function"]
+            assert [
                 event["choices"][0]["finish_reason"]
                 for event in stream
                 if event["choices"]
-            ][-1],
-            "tool_calls",
-        )
-        self.assertEqual(stream[-1]["usage"]["prompt_tokens"], 7)
-        self.assertEqual(stream[-1]["choices"], [])
-        self.assertTrue(all(event["model"] == self.chat for event in stream))
-        path, sent = self.sent()
-        self.assertTrue(path.endswith("/v1/chat/completions"), path)
-        self.assertEqual(sent["model"], "m-chat")
-        self.assertEqual(sent["messages"][0], OPENING[0])
-
-
-if __name__ == "__main__":
-    unittest.main()
+            ][-1] == "tool_calls"
+            assert stream[-1]["usage"]["prompt_tokens"] == 7
+            assert stream[-1]["choices"] == []
+            assert all(event["model"] == chat for event in stream)
+            path, sent = last_sent(provider)
+            assert path.endswith("/v1/chat/completions"), path
+            assert sent["model"] == "m-chat"
+            assert sent["messages"][0] == OPENING[0]

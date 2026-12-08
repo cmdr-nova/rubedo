@@ -124,30 +124,29 @@ def measure(launcher: str, args: argparse.Namespace) -> list[dict[str, Any]]:
     daemon.env["ALBEDO_INSPECT"] = "1"
     provider = Provider(script(args.calls, cell(args.code_kb)), chunk_size=20)
     rows = []
-    with harness.on_daemon(daemon):
-        app = Albedo(provider)
-        app.__enter__()
-        try:
-            meter = Meter(Inspection(app), daemon._pid)
-            for index in range(args.repeat + 1):
-                sessions = [app.session() for _ in range(args.sessions)]
-                before = meter.read()
-                wall, peak = load(app, sessions, meter)
-                after = meter.read()
-                if index:  # the first run warms the daemon
-                    rows.append(
-                        {
-                            "wall_s": wall,
-                            "cpu_ms": after[0] - before[0],
-                            "reductions": after[1] - before[1],
-                            "gc_words": after[2] - before[2],
-                            "peak_mb": peak,
-                        }
-                    )
-        finally:
-            app.__exit__(None, None, None)
-            provider.close()
-            daemon.discard()
+    app = Albedo(provider, daemon=daemon)
+    app.__enter__()
+    try:
+        meter = Meter(Inspection(app), daemon._pid)
+        for index in range(args.repeat + 1):
+            sessions = [app.session() for _ in range(args.sessions)]
+            before = meter.read()
+            wall, peak = load(app, sessions, meter)
+            after = meter.read()
+            if index:  # the first run warms the daemon
+                rows.append(
+                    {
+                        "wall_s": wall,
+                        "cpu_ms": after[0] - before[0],
+                        "reductions": after[1] - before[1],
+                        "gc_words": after[2] - before[2],
+                        "peak_mb": peak,
+                    }
+                )
+    finally:
+        app.__exit__(None, None, None)
+        provider.release()
+        daemon.discard()
     return rows
 
 

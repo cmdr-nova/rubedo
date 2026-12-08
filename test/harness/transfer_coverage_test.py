@@ -9,7 +9,6 @@ reads the schema from the production Marmot snapshot, without a build or daemon.
 
 import re
 import sqlite3
-import unittest
 from collections.abc import Callable, Iterator
 from contextlib import closing
 from functools import cache
@@ -220,41 +219,32 @@ def declarations() -> tuple[
     return tables, excluded
 
 
-class TransferCoverageTest(unittest.TestCase):
-    def test_every_table_is_declared_once(self) -> None:
-        schema = schemas()
-        tables, excluded = declarations()
-        declared = list(tables) + list(excluded)
-        twice = sorted(
-            name
-            for name in set(declared)
-            if len(tables.get(name, [])) + len(excluded.get(name, [])) > 1
-        )
-        self.assertEqual(twice, [], "tables declared more than once")
-        missing = sorted(set(schema) - set(declared))
-        self.assertEqual(
-            missing, [], "tables with no transfer.Table or transfer.Excluded"
-        )
-        unknown = sorted(set(declared) - set(schema))
-        self.assertEqual(
-            unknown, [], "transfer declarations for tables nothing creates"
-        )
-
-    def test_filters_are_scoped(self) -> None:
-        tables, _ = declarations()
-        for name, entries in tables.items():
-            _, filter_sql, source = entries[0]
-            with self.subTest(table=name, source=source):
-                self.assertRegex(filter_sql, r"\btransfer_(?:scope|workspace)\b")
-                self.assertNotRegex(filter_sql, r"'[0-9a-f]{8,}'", "literal ids")
-
-    def test_reasons_are_given(self) -> None:
-        _, excluded = declarations()
-        for name, entries in excluded.items():
-            self.assertTrue(
-                entries[0][0].strip(), f"{name} is excluded without a reason"
-            )
+def test_every_table_is_declared_once() -> None:
+    schema = schemas()
+    tables, excluded = declarations()
+    declared = list(tables) + list(excluded)
+    twice = sorted(
+        name
+        for name in set(declared)
+        if len(tables.get(name, [])) + len(excluded.get(name, [])) > 1
+    )
+    assert twice == [], "tables declared more than once"
+    missing = sorted(set(schema) - set(declared))
+    assert missing == [], "tables with no transfer.Table or transfer.Excluded"
+    unknown = sorted(set(declared) - set(schema))
+    assert unknown == [], "transfer declarations for tables nothing creates"
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_filters_are_scoped() -> None:
+    tables, _ = declarations()
+    for name, entries in tables.items():
+        _, filter_sql, source = entries[0]
+        where = f"{name} in {source}"
+        assert re.search(r"\btransfer_(?:scope|workspace)\b", filter_sql), where
+        assert not re.search(r"'[0-9a-f]{8,}'", filter_sql), f"literal ids: {where}"
+
+
+def test_reasons_are_given() -> None:
+    _, excluded = declarations()
+    for name, entries in excluded.items():
+        assert entries[0][0].strip(), f"{name} is excluded without a reason"

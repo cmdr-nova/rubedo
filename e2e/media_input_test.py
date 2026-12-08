@@ -22,9 +22,9 @@ import json
 import os
 import sys
 import time
-import unittest
 import urllib.error
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -40,7 +40,6 @@ from harness import (
     Provider,
     Reply,
     cell_result,
-    exclusive_class,
     operation_id,
     python,
     text,
@@ -327,61 +326,62 @@ def range_cases(draw: st.DrawFn, sizes: tuple[int, ...]) -> RangeCase:
     )
 
 
-@exclusive_class
-class MediaInputTests(unittest.TestCase):
-    def start(
-        self, model: str, script: Callable[[dict[str, Any]], Reply]
-    ) -> tuple[Albedo, Provider]:
-        provider = Provider(
-            script, catalog={"data": [{"id": model_id} for model_id in MODALITIES]}
-        )
-        self.addCleanup(provider.close)
+@contextmanager
+def start(
+    model: str, script: Callable[[dict[str, Any]], Reply]
+) -> Generator[tuple[Albedo, Provider]]:
+    """A daemon offline but for the provider, which serves `model` from a
+    models catalog, with ffmpeg replaced by FFMPEG."""
+    provider = Provider(
+        script, catalog={"data": [{"id": model_id} for model_id in MODALITIES]}
+    )
 
-        def offline(app: Albedo) -> None:
-            (app.home / "models.json").write_text(json.dumps(MODELS_DEV))
-            (app.home / "models.json.index").unlink(missing_ok=True)
-            app.write_extensions({"models": {"refreshHours": 0}})
-            tools = app.root / "media-tools"
-            tools.mkdir(exist_ok=True)
-            (tools / "ffmpeg").write_text(FFMPEG)
-            (tools / "ffmpeg").chmod(0o755)
-            app.env["PATH"] = str(tools) + os.pathsep + app.env["PATH"]
+    def offline(app: Albedo) -> None:
+        (app.home / "models.json").write_text(json.dumps(MODELS_DEV))
+        (app.home / "models.json.index").unlink(missing_ok=True)
+        app.write_extensions({"models": {"refreshHours": 0}})
+        tools = app.root / "media-tools"
+        tools.mkdir(exist_ok=True)
+        (tools / "ffmpeg").write_text(FFMPEG)
+        (tools / "ffmpeg").chmod(0o755)
+        app.env["PATH"] = str(tools) + os.pathsep + app.env["PATH"]
 
-        app = Albedo(
-            provider,
-            providers={
-                "go": {
-                    "extension": "opencode-go",
-                    "baseUrl": provider.url,
-                    "apiKey": "go-key",
-                    "model": model,
-                    "protocol": "chat_completions",
-                },
+    app = Albedo(
+        provider,
+        providers={
+            "go": {
+                "extension": "opencode-go",
+                "baseUrl": provider.url,
+                "apiKey": "go-key",
+                "model": model,
+                "protocol": "chat_completions",
             },
-            prepare=offline,
-        )
-        app.__enter__()
-        self.addCleanup(app.__exit__, None, None, None)
-        return app, provider
+        },
+        prepare=offline,
+    )
+    with provider, app:
+        yield app, provider
 
-    def attach(self, app: Albedo, session: str, mime: str, data: str) -> Any:
-        return app.api(
-            f"/sessions/{session}/inputs/{operation_id()}",
-            {
-                "kind": "message",
-                "text": "listen",
-                "images": [{"mime_type": mime, "data": data}],
-            },
-            method="PUT",
-        )
 
-    def test_uploaded_clips_are_served_and_reload_after_a_restart(self) -> None:
-        app, provider = self.start(GEMINI, lambda request: text("ok"))
+def attach(app: Albedo, session: str, mime: str, data: str) -> Any:
+    return app.api(
+        f"/sessions/{session}/inputs/{operation_id()}",
+        {
+            "kind": "message",
+            "text": "listen",
+            "images": [{"mime_type": mime, "data": data}],
+        },
+        method="PUT",
+    )
+
+
+def test_uploaded_clips_are_served_and_reload_after_a_restart() -> None:
+    with start(GEMINI, lambda request: text("ok")) as (app, provider):
         session = app.session()
-        with self.attach(app, session, "video/webm", WEBM_DATA) as response:
-            self.assertEqual(response.status, 202)
+        with attach(app, session, "video/webm", WEBM_DATA) as response:
+            assert response.status == 202
         app.idle(session)
-        self.attach(app, session, "audio/mpeg", LONG_MP3_DATA).close()
+        attach(app, session, "audio/mpeg", LONG_MP3_DATA).close()
         app.idle(session)
 
         [image, long] = [
@@ -391,36 +391,34 @@ class MediaInputTests(unittest.TestCase):
             for part in entry["content"]
             if part["kind"] == "image"
         ]
-        self.assertEqual(long["original_bytes"], len(LONG_MP3))
-        self.assertEqual(
-            (
-                image["mime_type"],
-                image["width"],
-                image["height"],
-                image["original_bytes"],
-            ),
-            ("video/webm", 0, 0, len(WEBM)),
-        )
+        assert long["original_bytes"] == len(LONG_MP3)
+        assert (
+            image["mime_type"],
+            image["width"],
+            image["height"],
+            image["original_bytes"],
+        ) == ("video/webm", 0, 0, len(WEBM))
         url = image["reference"]["url"]
         for query in ("", "?edge=256"):
             with app.api(url + query) as response:
-                self.assertEqual(response.headers["content-type"], "video/webm")
-                self.assertEqual(response.read(), WEBM)
+                assert response.headers["content-type"] == "video/webm"
+                assert response.read() == WEBM
 
         app.restart()
         app.prompt(session, "once more").close()
         app.idle(session)
-        self.assertEqual(
-            inline(asking(provider, "once more")[-1]),
-            [("video/webm", WEBM_DATA), ("audio/mpeg", LONG_MP3_DATA)],
-        )
+        assert inline(asking(provider, "once more")[-1]) == [
+            ("video/webm", WEBM_DATA),
+            ("audio/mpeg", LONG_MP3_DATA),
+        ]
         with app.api(url) as response:
-            self.assertEqual(response.read(), WEBM)
+            assert response.read() == WEBM
         with app.api(long["reference"]["url"]) as response:
-            self.assertEqual(response.read(), LONG_MP3)
+            assert response.read() == LONG_MP3
 
-    def test_stored_clips_answer_byte_ranges_as_rfc_9110_says(self) -> None:
-        app, _ = self.start(GEMINI, lambda request: text("ok"))
+
+def test_stored_clips_answer_byte_ranges_as_rfc_9110_says() -> None:
+    with start(GEMINI, lambda request: text("ok")) as (app, _):
         session = app.session()
         clips = [ranged_webm(size) for size in RANGED_SIZES]
         app.api(
@@ -443,7 +441,7 @@ class MediaInputTests(unittest.TestCase):
             for part in entry["content"]
             if part["kind"] == "image"
         ]
-        self.assertEqual(len(urls), len(clips))
+        assert len(urls) == len(clips)
         reached: set[tuple[int, int, bool]] = set()
 
         @settings(max_examples=hypothesis_profiles.cases(100))
@@ -473,22 +471,22 @@ class MediaInputTests(unittest.TestCase):
                 status, fields, body = refused.code, refused.headers, refused.read()
             want, positions = expected_range(case, len(clip))
             reached.add((status, case.clip, case.edge))
-            self.assertEqual(status, want, body[:200])
-            self.assertEqual(int(fields["content-length"]), len(body))
-            self.assertEqual(fields["accept-ranges"], "bytes")
+            assert status == want, body[:200]
+            assert int(fields["content-length"]) == len(body)
+            assert fields["accept-ranges"] == "bytes"
             if status == 200:
-                self.assertIsNone(fields["content-range"])
-                self.assertEqual(body, clip)
+                assert fields["content-range"] is None
+                assert body == clip
             elif status == 206:
-                self.assertEqual(
-                    fields["content-range"],
-                    f"bytes {positions[0]}-{positions[-1]}/{len(clip)}",
+                assert (
+                    fields["content-range"]
+                    == f"bytes {positions[0]}-{positions[-1]}/{len(clip)}"
                 )
-                self.assertEqual(fields["content-type"], "video/webm")
-                self.assertEqual(body, clip[positions[0] : positions[-1] + 1])
+                assert fields["content-type"] == "video/webm"
+                assert body == clip[positions[0] : positions[-1] + 1]
             else:
-                self.assertEqual(fields["content-range"], f"bytes */{len(clip)}")
-                self.assertEqual(body, b"")
+                assert fields["content-range"] == f"bytes */{len(clip)}"
+                assert body == b""
 
         served()
         if hypothesis_profiles.PROFILE == "gate":
@@ -496,14 +494,13 @@ class MediaInputTests(unittest.TestCase):
             for index, values in enumerate(
                 ({200, 206, 416}, set(range(len(clips))), {False, True})
             ):
-                self.assertEqual({key[index] for key in reached}, values)
+                assert {key[index] for key in reached} == values
 
-    def test_a_clip_a_cell_shows_while_albedo_is_down_survives_its_recovery(
-        self,
-    ) -> None:
-        # the kernel holds the parts in its outbox while no daemon listens.
-        video = long_webm(5 * 1024 * 1024)
-        app, provider = self.start(GEMINI, lambda request: text("ok"))
+
+def test_a_clip_a_cell_shows_while_albedo_is_down_survives_its_recovery() -> None:
+    # the kernel holds the parts in its outbox while no daemon listens.
+    video = long_webm(5 * 1024 * 1024)
+    with start(GEMINI, lambda request: text("ok")) as (app, provider):
         clip, started, release = (
             app.root / "down.webm",
             app.root / "down.started",
@@ -525,7 +522,7 @@ class MediaInputTests(unittest.TestCase):
         app.prompt(session, "show it while down").close()
         deadline = time.monotonic() + 30
         while not started.exists():
-            self.assertLess(time.monotonic(), deadline, "the cell never started")
+            assert time.monotonic() < deadline, "the cell never started"
             time.sleep(0.05)
 
         def finish(_: Albedo) -> None:
@@ -543,15 +540,11 @@ class MediaInputTests(unittest.TestCase):
         result = cell_result(
             next(part["value"] for part in entry["content"] if part["kind"] == "json")
         )
-        self.assertEqual(result["status"], "ok")
-        self.assertIn("shown while albedo was down", result["output"])
-        self.assertEqual(result.get("image_errors", []), [])
+        assert result["status"] == "ok"
+        assert "shown while albedo was down" in result["output"]
+        assert result.get("image_errors", []) == []
         [shown] = [
             part["image"] for part in entry["content"] if part["kind"] == "image"
         ]
         with app.api(shown["reference"]["url"]) as response:
-            self.assertEqual(response.read(), video)
-
-
-if __name__ == "__main__":
-    unittest.main()
+            assert response.read() == video

@@ -8,7 +8,6 @@ whose /proc has the counters, so it cannot reach the fallback.
 
 import io
 import sys
-import unittest
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -44,23 +43,21 @@ def proc(status: bytes | None) -> Any:
     return mock.patch.object(Path, "open", fake)
 
 
-class FootprintTest(unittest.TestCase):
-    def test_the_split_counters_are_summed(self) -> None:
-        with proc(FULL):
-            self.assertEqual(albedo_memory.footprint(), (1000 + 20 + 300) * 1024)
-
-    def test_a_status_without_them_falls_back_to_the_resident_set(self) -> None:
-        with proc(SPLIT_MISSING):
-            self.assertEqual(albedo_memory.footprint(), 1500 * albedo_memory.PAGE)
-
-    def test_an_unreadable_status_falls_back_to_the_resident_set(self) -> None:
-        with proc(None):
-            self.assertEqual(albedo_memory.footprint(), 1500 * albedo_memory.PAGE)
-
-    def test_a_malformed_counter_counts_as_missing(self) -> None:
-        with proc(FULL.replace(b"  300 kB", b"")):
-            self.assertEqual(albedo_memory.footprint(), 1500 * albedo_memory.PAGE)
+def test_the_split_counters_are_summed() -> None:
+    with proc(FULL):
+        assert albedo_memory.footprint() == (1000 + 20 + 300) * 1024
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_a_status_without_them_falls_back_to_the_resident_set() -> None:
+    with proc(SPLIT_MISSING):
+        assert albedo_memory.footprint() == 1500 * albedo_memory.PAGE
+
+
+def test_an_unreadable_status_falls_back_to_the_resident_set() -> None:
+    with proc(None):
+        assert albedo_memory.footprint() == 1500 * albedo_memory.PAGE
+
+
+def test_a_malformed_counter_counts_as_missing() -> None:
+    with proc(FULL.replace(b"  300 kB", b"")):
+        assert albedo_memory.footprint() == 1500 * albedo_memory.PAGE

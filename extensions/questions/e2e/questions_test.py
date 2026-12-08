@@ -8,9 +8,10 @@ extension's service and the answer back to the waiting cell."""
 
 import json
 import re
-import unittest
 from typing import Any
 from urllib.error import HTTPError
+
+import pytest
 
 from harness import Albedo, Provider, python, text, wait_until
 
@@ -32,34 +33,22 @@ def cell_outputs(history: dict[str, Any]) -> list[str]:
     ]
 
 
-class QuestionsTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.handler = lambda req: text("ok")
+def say(app: Albedo, session: str, words: str) -> None:
+    app.prompt(session, words).close()
+    app.idle(session)
 
-        def reply(request: dict[str, Any]) -> object:
-            return self.handler(request)
 
-        self.provider = Provider(reply)
-        self.addCleanup(self.provider.close)
-        self.app = Albedo(self.provider, protocol="responses")
-        self.app.__enter__()
-        self.addCleanup(self.app.__exit__, None, None, None)
+def test_blocking_question_pauses_turn_and_wakes_with_typed_answers() -> None:
+    asked_id: list[str] = []
 
-    def say(self, session: str, words: str) -> None:
-        self.app.prompt(session, words).close()
-        self.app.idle(session)
-
-    def test_blocking_question_pauses_turn_and_wakes_with_typed_answers(self) -> None:
-        asked_id: list[str] = []
-
-        def dispatch(request: dict[str, Any]) -> object:
-            last = request["input"][-1]
-            raw = json.dumps(last)
-            if last.get("type") == "function_call_output":
-                return text("all set")
-            if "ask me blocking" in raw:
-                return python(
-                    """
+    def dispatch(request: dict[str, Any]) -> object:
+        last = request["input"][-1]
+        raw = json.dumps(last)
+        if last.get("type") == "function_call_output":
+            return text("all set")
+        if "ask me blocking" in raw:
+            return python(
+                """
 q = await ask(
     [
         {
@@ -91,13 +80,13 @@ q = await ask(
 )
 print("ASKED:" + q.id)
 """
-                )
-            match = re.search(r'<answers id=\\?"(q_[0-9a-f]+)', raw)
-            if match:
-                qid = match.group(1)
-                asked_id.append(qid)
-                return python(
-                    f"""
+            )
+        match = re.search(r'<answers id=\\?"(q_[0-9a-f]+)', raw)
+        if match:
+            qid = match.group(1)
+            asked_id.append(qid)
+            return python(
+                f"""
 got = await questions.get({qid!r})
 assert got.status == "answered"
 assert got.resolved.auth == "Device code"
@@ -106,36 +95,36 @@ assert got.resolved.notes is None
 assert got.answers.notes.skipped is True
 print("VERIFIED:" + got.resolved.auth + ":" + ",".join(got.resolved.scopes))
 """
-                )
-            return text("ok")
+            )
+        return text("ok")
 
-        self.handler = dispatch
-        session = self.app.session()
-        self.say(session, "ask me blocking")
+    with Provider(dispatch) as provider, Albedo(provider, protocol="responses") as app:
+        session = app.session()
+        say(app, session, "ask me blocking")
 
         # Blocking ask ended the turn cleanly without waiting for another model reply.
         listed = api_json(
-            self.app, "GET", f"/extensions/questions/sessions/{session}?status=open"
+            app, "GET", f"/extensions/questions/sessions/{session}?status=open"
         )
-        self.assertEqual(len(listed["sets"]), 1)
+        assert len(listed["sets"]) == 1
         qset = listed["sets"][0]
-        self.assertTrue(qset["blocking"])
-        self.assertEqual(qset["title"], "CLI auth design")
-        self.assertEqual(qset["revision"], 1)
+        assert qset["blocking"]
+        assert qset["title"] == "CLI auth design"
+        assert qset["revision"] == 1
 
         # Stale revision is rejected with 409 conflict.
-        with self.assertRaises(HTTPError) as ctx:
+        with pytest.raises(HTTPError) as ctx:
             api_json(
-                self.app,
+                app,
                 "POST",
                 f"/extensions/questions/sets/{qset['id']}/answer",
                 {"answers": {"auth": "Device code"}, "revision": 999},
             )
-        self.assertEqual(ctx.exception.code, 409)
+        assert ctx.value.code == 409
 
         # Submitting with valid revision settles the set and wakes the session.
         settled = api_json(
-            self.app,
+            app,
             "POST",
             f"/extensions/questions/sets/{qset['id']}/answer",
             {
@@ -147,25 +136,21 @@ print("VERIFIED:" + got.resolved.auth + ":" + ",".join(got.resolved.scopes))
                 "revision": qset["revision"],
             },
         )
-        self.assertEqual(settled["status"], "answered")
-        self.assertEqual(settled["resolved"]["auth"], "Device code")
-        self.assertEqual(settled["resolved"]["scopes"], ["Read", "deploy:preview"])
-        self.assertIsNone(settled["resolved"]["notes"])
+        assert settled["status"] == "answered"
+        assert settled["resolved"]["auth"] == "Device code"
+        assert settled["resolved"]["scopes"] == ["Read", "deploy:preview"]
+        assert settled["resolved"]["notes"] is None
 
         wait_until(
             lambda: (
                 "VERIFIED:Device code:Read,deploy:preview"
-                in "\n".join(cell_outputs(self.app.history(session)))
+                in "\n".join(cell_outputs(app.history(session)))
             ),
             seconds=20,
             message="session did not wake with verified typed answers",
         )
         # No open sets remain after answering.
         after = api_json(
-            self.app, "GET", f"/extensions/questions/sessions/{session}?status=open"
+            app, "GET", f"/extensions/questions/sessions/{session}?status=open"
         )
-        self.assertEqual(after["sets"], [])
-
-
-if __name__ == "__main__":
-    unittest.main()
+        assert after["sets"] == []

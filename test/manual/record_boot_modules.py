@@ -43,10 +43,9 @@ def record(protocol: str) -> tuple[set[str], set[str]]:
                 daemon=daemon, root=daemon.root, home=daemon.home, env=daemon.env
             )
         )
-        with (
-            harness.on_daemon(daemon),
-            Albedo(Provider(lambda _: text("ok")), protocol=protocol) as app,
-        ):
+        with Albedo(
+            Provider(lambda _: text("ok")), protocol=protocol, daemon=daemon
+        ) as app:
             session = app.session()
             app.prompt(session, "hello").close()
             app.idle(session)

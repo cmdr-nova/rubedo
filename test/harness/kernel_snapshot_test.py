@@ -14,7 +14,6 @@ different object from its class's name (RestoredIdentityTest).
 import os
 import sys
 import tempfile
-import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -129,80 +128,73 @@ def probe(kernel: Kernel) -> dict[str, str]:
     return dict(line.split(" ", 1) for line in done["output"].splitlines())
 
 
-class SnapshotRoundTripTest(unittest.TestCase):
-    @settings(max_examples=hypothesis_profiles.cases(10))
-    @given(st.lists(statements(), min_size=1, max_size=6))
-    def test_a_restored_kernel_holds_what_the_saved_one_held(
-        self, program: list[tuple[str, str, str]]
-    ) -> None:
-        path = os.path.join(tempfile.mkdtemp(), "session.state")
-        saved = Kernel()
-        try:
-            self.assertEqual(saved.execute(SETUP)["status"], "ok")
-            # The kind of each name's last binding.
-            last: dict[str, str] = {}
-            for source, name, kind in program:
-                saved.execute(source)
-                last[name] = kind
-            before = probe(saved)
-            saved.send({"type": "snapshot", "id": "snap", "path": path})
-            state = saved.wait_for(lambda f: f.get("id") == "snap")["state"]
-        finally:
-            saved.close()
-        restored = Kernel()
-        try:
-            restored.send({"type": "restore", "id": "restore", "path": path})
-            report = restored.wait_for(lambda f: f.get("id") == "restore")["state"]
-            after = probe(restored)
-        finally:
-            restored.close()
-        self.assertEqual(report["failed"], [], report)
-        skipped = {item["name"] for item in state["skipped"]}
-        for name in NAMES:
-            kind = last.get(name)
-            if name.startswith("_") and kind not in DEFINED:
-                # A private name's value is never saved.
-                self.assertEqual(after[name], "missing", (program, name))
-            elif kind == "big":
-                self.assertIn(name, skipped, (program, state))
-                self.assertEqual(after[name], "missing", (program, name))
-            else:
-                # Definition source is replayed whatever its name, so a
-                # private helper a saved function calls comes back too.
-                self.assertEqual(after[name], before[name], (program, name))
+@settings(max_examples=hypothesis_profiles.cases(10))
+@given(st.lists(statements(), min_size=1, max_size=6))
+def test_a_restored_kernel_holds_what_the_saved_one_held(
+    program: list[tuple[str, str, str]],
+) -> None:
+    path = os.path.join(tempfile.mkdtemp(), "session.state")
+    saved = Kernel()
+    try:
+        assert saved.execute(SETUP)["status"] == "ok"
+        # The kind of each name's last binding.
+        last: dict[str, str] = {}
+        for source, name, kind in program:
+            saved.execute(source)
+            last[name] = kind
+        before = probe(saved)
+        saved.send({"type": "snapshot", "id": "snap", "path": path})
+        state = saved.wait_for(lambda f: f.get("id") == "snap")["state"]
+    finally:
+        saved.close()
+    restored = Kernel()
+    try:
+        restored.send({"type": "restore", "id": "restore", "path": path})
+        report = restored.wait_for(lambda f: f.get("id") == "restore")["state"]
+        after = probe(restored)
+    finally:
+        restored.close()
+    assert report["failed"] == [], report
+    skipped = {item["name"] for item in state["skipped"]}
+    for name in NAMES:
+        kind = last.get(name)
+        if name.startswith("_") and kind not in DEFINED:
+            # A private name's value is never saved.
+            assert after[name] == "missing", (program, name)
+        elif kind == "big":
+            assert name in skipped, (program, state)
+            assert after[name] == "missing", (program, name)
+        else:
+            # Definition source is replayed whatever its name, so a
+            # private helper a saved function calls comes back too.
+            assert after[name] == before[name], (program, name)
 
 
-class RestoredIdentityTest(unittest.TestCase):
-    def restored(self, code: str, check: str) -> str:
-        path = os.path.join(tempfile.mkdtemp(), "session.state")
-        saved = Kernel()
-        try:
-            self.assertEqual(saved.execute(code)["status"], "ok")
-            saved.send({"type": "snapshot", "id": "snap", "path": path})
-            saved.wait_for(lambda f: f.get("id") == "snap")
-        finally:
-            saved.close()
-        restored = Kernel()
-        try:
-            restored.send({"type": "restore", "id": "restore", "path": path})
-            restored.wait_for(lambda f: f.get("id") == "restore")
-            done = restored.execute(check)
-        finally:
-            restored.close()
-        self.assertEqual(done["status"], "ok", done)
-        return done["output"].strip()
-
-    def test_a_restored_instance_is_still_an_instance_of_its_class(self) -> None:
-        # Replaying Box's definition after its instances were restored bound
-        # the name to a new class, so isinstance(boxed, Box) was False.
-        self.assertEqual(
-            self.restored(
-                "class Box:\n    pass\nboxed = Box()",
-                "print(isinstance(boxed, Box), type(boxed) is Box)",
-            ),
-            "True True",
-        )
+def restored(code: str, check: str) -> str:
+    path = os.path.join(tempfile.mkdtemp(), "session.state")
+    saved = Kernel()
+    try:
+        assert saved.execute(code)["status"] == "ok"
+        saved.send({"type": "snapshot", "id": "snap", "path": path})
+        saved.wait_for(lambda f: f.get("id") == "snap")
+    finally:
+        saved.close()
+    restored = Kernel()
+    try:
+        restored.send({"type": "restore", "id": "restore", "path": path})
+        restored.wait_for(lambda f: f.get("id") == "restore")
+        done = restored.execute(check)
+    finally:
+        restored.close()
+    assert done["status"] == "ok", done
+    return done["output"].strip()
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_a_restored_instance_is_still_an_instance_of_its_class() -> None:
+    # Replaying Box's definition after its instances were restored bound
+    # the name to a new class, so isinstance(boxed, Box) was False.
+    identity = restored(
+        "class Box:\n    pass\nboxed = Box()",
+        "print(isinstance(boxed, Box), type(boxed) is Box)",
+    )
+    assert identity == "True True"

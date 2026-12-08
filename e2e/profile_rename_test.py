@@ -13,10 +13,10 @@ default, and a restart.
 """
 
 import json
-import unittest
-from typing import Any
+from contextlib import ExitStack
+from typing import Any, Self
 
-from harness import Albedo, Provider, Reply, exclusive
+from harness import Albedo, Provider, Reply
 
 
 def sealed_reply(sealed: str) -> Reply:
@@ -48,19 +48,29 @@ def sealed_reply(sealed: str) -> Reply:
     )
 
 
-# exclusive: renames a profile in config.json and restarts the daemon
-@exclusive
-class ProfileRenameTest(unittest.TestCase):
-    def setUp(self) -> None:
-        # Each turn seals its reasoning as sealed-<n>, n counting requests.
-        self.provider = Provider(
-            lambda _request: sealed_reply(f"sealed-{len(self.provider.requests)}")
-        )
-        self.addCleanup(self.provider.close)
-        self.app = Albedo(self.provider, protocol="responses").__enter__()
-        self.addCleanup(self.app.__exit__, None, None, None)
-        self.session = self.app.session()
-        self.turn()
+class Rename:
+    def __enter__(self) -> Self:
+        self.stack = ExitStack()
+        try:
+            self.provider = self.stack.enter_context(
+                Provider(
+                    lambda _request: sealed_reply(
+                        f"sealed-{len(self.provider.requests)}"
+                    )
+                )
+            )
+            self.app = self.stack.enter_context(
+                Albedo(self.provider, protocol="responses")
+            )
+            self.session = self.app.session()
+            self.turn()
+        except BaseException:
+            self.stack.close()
+            raise
+        return self
+
+    def __exit__(self, *failure: Any) -> None:
+        self.stack.__exit__(*failure)
 
     def read(self, path: str) -> tuple[dict[str, Any], str]:
         with self.app.api(path) as response:
@@ -91,32 +101,28 @@ class ProfileRenameTest(unittest.TestCase):
             item["encrypted_content"] for item in sent if "encrypted_content" in item
         }
 
-    def test_a_renamed_profile_keeps_its_key_default_and_loaded_sessions(self) -> None:
-        old = self.app.profile
+
+def test_a_renamed_profile_keeps_its_key_default_and_loaded_sessions() -> None:
+    with Rename() as profiles:
+        old = profiles.app.profile
         assert old is not None
-        self.rename({old: "renamed"})
+        profiles.rename({old: "renamed"})
 
-        providers, _ = self.read("/settings/providers")
-        self.assertEqual(providers["default_profile"], "renamed")
-        self.assertNotIn(old, providers["profiles"])
-        self.assertTrue(providers["profiles"]["renamed"]["has_key"])
-        configuration, _ = self.read(f"/sessions/{self.session}/configuration")
-        self.assertEqual(configuration["provider_profile"], "renamed")
+        providers, _ = profiles.read("/settings/providers")
+        assert providers["default_profile"] == "renamed"
+        assert old not in providers["profiles"]
+        assert providers["profiles"]["renamed"]["has_key"]
+        configuration, _ = profiles.read(f"/sessions/{profiles.session}/configuration")
+        assert configuration["provider_profile"] == "renamed"
 
-        self.turn()
-        self.assertEqual(
-            self.provider.requests[-1]["authorization"], "Bearer fixture-key"
-        )
-        self.assertEqual(self.replayed(), {"sealed-1"})
+        profiles.turn()
+        assert profiles.provider.requests[-1]["authorization"] == "Bearer fixture-key"
+        assert profiles.replayed() == {"sealed-1"}
 
         # Reloaded from storage, the session keeps the new name and its rows
         # still replay to it.
-        self.app.restart()
-        self.turn()
-        self.assertEqual(self.replayed(), {"sealed-1", "sealed-2"})
-        configuration, _ = self.read(f"/sessions/{self.session}/configuration")
-        self.assertEqual(configuration["provider_profile"], "renamed")
-
-
-if __name__ == "__main__":
-    unittest.main()
+        profiles.app.restart()
+        profiles.turn()
+        assert profiles.replayed() == {"sealed-1", "sealed-2"}
+        configuration, _ = profiles.read(f"/sessions/{profiles.session}/configuration")
+        assert configuration["provider_profile"] == "renamed"

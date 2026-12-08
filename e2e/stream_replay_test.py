@@ -19,7 +19,6 @@ listener shows what a reconnecting client receives on the socket.
 
 import json
 import sys
-import unittest
 import urllib.parse
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -31,7 +30,7 @@ from hypothesis import strategies as st
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "test"))
 
 import hypothesis_profiles
-from harness import Albedo, Provider, exclusive, latest_user, text
+from harness import Albedo, Provider, latest_user, text
 
 BASE64URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 
@@ -179,57 +178,14 @@ class Coverage:
     live_batches: int = 0
 
 
-class StreamReplayTest(unittest.TestCase):
-    def setUp(self) -> None:
-        self.provider = Provider(lambda request: text(answer(latest_user(request))))
-        self.addCleanup(self.provider.close)
+class Replay:
+    """Runs operation sequences against one daemon and checks each rebuild
+    against the model of what the session holds."""
+
+    def __init__(self, app: Albedo) -> None:
+        self.app = app
+        self.epoch = 0
         self.coverage = Coverage()
-
-    # exclusive: restarts the daemon
-    @exclusive
-    def test_rebuilt_transcript_survives_reconnects_and_restarts(self) -> None:
-        with Albedo(self.provider) as app:
-            self.app = app
-            self.epoch = 0
-
-            @settings(max_examples=hypothesis_profiles.cases(1))
-            @given(OPS)
-            # The example this suite held before, a cursor from a crashed
-            # daemon resetting onto durable history, with enough turns after
-            # the crash that the new process passes the old cursor's sequence.
-            @example(
-                [Turn(), Connect(False), Restart(True), Turn(), Turn(), Connect(False)]
-            )
-            # Shrunk from a daemon that replayed any cursor's sequence whatever
-            # its generation: a foreign cursor at the start of a fresh
-            # session's sequence must still reset.
-            @example([Bogus("dHAgdDFohWjRTS-0E28b4Z", 0)])
-            # A live reader across turns, same-generation replay from an older
-            # cursor, a JSON snapshot's cursor, a graceful restart and a
-            # cursor ahead of the session.
-            @example(
-                [
-                    Connect(True),
-                    Turn(),
-                    Snapshot(),
-                    Turn(),
-                    Rewind(1, False),
-                    Connect(True),
-                    Restart(False),
-                    Bogus(None, 7),
-                    Rewind(2, False),
-                ]
-            )
-            def sequence(ops: list[Op]) -> None:
-                self.run_sequence(ops)
-
-            sequence()
-        if hypothesis_profiles.PROFILE == "gate":
-            # The fixed examples reach these; another seed that misses one
-            # has found no defect.
-            self.assertGreater(self.coverage.replays, 0)
-            self.assertGreater(self.coverage.generation_resets, 0)
-            self.assertGreater(self.coverage.live_batches, 0)
 
     def run_sequence(self, ops: list[Op]) -> None:
         app = self.app
@@ -301,7 +257,7 @@ class StreamReplayTest(unittest.TestCase):
                 with self.app.api(f"/sessions/{self.session}?tail=100") as response:
                     snapshot = json.load(response)
                 history = snapshot["history"]
-                self.assertIsNone(history["older"], "history outgrew the tail")
+                assert history["older"] is None, "history outgrew the tail"
                 client.entries = list(history["items"])
                 cursor = snapshot["cursor"]
                 self.observe(cursor["generation"])
@@ -345,14 +301,14 @@ class StreamReplayTest(unittest.TestCase):
         events = first["events"]
         resets = bool(events) and events[0]["type"] == "reset"
         if after is None:
-            self.assertTrue(resets, f"first attachment without a reset: {events}")
-            self.assertEqual(events[0]["data"]["reason"], "initial")
+            assert resets, f"first attachment without a reset: {events}"
+            assert events[0]["data"]["reason"] == "initial"
         elif unavailable:
-            self.assertTrue(resets, f"{after} replayed instead of resetting: {events}")
+            assert resets, f"{after} replayed instead of resetting: {events}"
         elif after.epoch != self.epoch:
-            self.assertTrue(resets, f"{after} replayed instead of resetting: {events}")
-            self.assertNotEqual(first["generation"], after.generation)
-            self.assertEqual(events[0]["data"]["reason"], "generation_changed")
+            assert resets, f"{after} replayed instead of resetting: {events}"
+            assert first["generation"] != after.generation
+            assert events[0]["data"]["reason"] == "generation_changed"
             self.coverage.generation_resets += 1
         elif not resets:
             self.coverage.replays += any(e["type"] == "message" for e in events)
@@ -384,25 +340,21 @@ class StreamReplayTest(unittest.TestCase):
         self.observe(generation)
         if events and events[0]["type"] == "reset":
             history = batch["snapshot"]["history"]
-            self.assertIsNone(history["older"], "history outgrew the tail")
+            assert history["older"] is None, "history outgrew the tail"
             client.entries = list(history["items"])
             events = events[1:]
             start = sequence - len(events)
         else:
             assert client.cursor is not None, "first batch without a reset"
-            self.assertEqual(
-                generation,
-                client.cursor.generation,
-                "generation changed without a reset",
+            assert generation == client.cursor.generation, (
+                "generation changed without a reset"
             )
             start = client.cursor.sequence
         for event in events:
-            self.assertNotEqual(event["type"], "failure", event)
-        self.assertEqual(
-            [event["sequence"] for event in events],
-            list(range(start + 1, sequence + 1)),
-            "incremental events do not continue the cursor",
-        )
+            assert event["type"] != "failure", event
+        assert [event["sequence"] for event in events] == list(
+            range(start + 1, sequence + 1)
+        ), "incremental events do not continue the cursor"
         client.entries = client.entries + [
             event["data"]["entry"] for event in events if event["type"] == "message"
         ]
@@ -413,21 +365,60 @@ class StreamReplayTest(unittest.TestCase):
         """A generation belongs to one daemon process: a later one never
         reuses it."""
         epoch = self.generations.setdefault(generation, self.epoch)
-        self.assertEqual(
-            epoch, self.epoch, f"generation {generation} outlived a restart"
-        )
+        assert epoch == self.epoch, f"generation {generation} outlived a restart"
 
     def check(self) -> None:
         entries = self.client.entries
-        self.assertEqual(
-            len({entry["id"] for entry in entries}), len(entries), "duplicate entry"
+        assert len({entry["id"] for entry in entries}) == len(entries), (
+            "duplicate entry"
         )
-        self.assertEqual(project(entries), self.model())
+        assert project(entries) == self.model()
+
+
+def test_rebuilt_transcript_survives_reconnects_and_restarts() -> None:
+    reply = Provider(lambda request: text(answer(latest_user(request))))
+    with reply as provider, Albedo(provider) as app:
+        replay = Replay(app)
+
+        @settings(max_examples=hypothesis_profiles.cases(1))
+        @given(OPS)
+        # The example this suite held before, a cursor from a crashed
+        # daemon resetting onto durable history, with enough turns after
+        # the crash that the new process passes the old cursor's sequence.
+        @example(
+            [Turn(), Connect(False), Restart(True), Turn(), Turn(), Connect(False)]
+        )
+        # Shrunk from a daemon that replayed any cursor's sequence whatever
+        # its generation: a foreign cursor at the start of a fresh
+        # session's sequence must still reset.
+        @example([Bogus("dHAgdDFohWjRTS-0E28b4Z", 0)])
+        # A live reader across turns, same-generation replay from an older
+        # cursor, a JSON snapshot's cursor, a graceful restart and a
+        # cursor ahead of the session.
+        @example(
+            [
+                Connect(True),
+                Turn(),
+                Snapshot(),
+                Turn(),
+                Rewind(1, False),
+                Connect(True),
+                Restart(False),
+                Bogus(None, 7),
+                Rewind(2, False),
+            ]
+        )
+        def sequence(ops: list[Op]) -> None:
+            replay.run_sequence(ops)
+
+        sequence()
+    if hypothesis_profiles.PROFILE == "gate":
+        # The fixed examples reach these; another seed that misses one
+        # has found no defect.
+        assert replay.coverage.replays > 0
+        assert replay.coverage.generation_resets > 0
+        assert replay.coverage.live_batches > 0
 
 
 def answer(prompt: str) -> str:
     return "answer to " + prompt
-
-
-if __name__ == "__main__":
-    unittest.main()

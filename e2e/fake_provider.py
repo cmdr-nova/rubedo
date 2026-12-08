@@ -32,7 +32,7 @@ import threading
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
-from typing import Any, Literal
+from typing import Any, Literal, Self
 
 from provider_events import (
     chat_events,
@@ -383,11 +383,14 @@ class Provider:
         except BrokenPipeError, ConnectionResetError:
             pass
 
-    def close(self) -> None:
-        # The runner releases routes after stopping this test's sessions.
-        pass
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.release()
 
     def release(self) -> None:
+        """Forget the route; a late request gets the closed reply."""
         self._closed.set()
         with _config_lock:
             _providers.pop(self.route, None)

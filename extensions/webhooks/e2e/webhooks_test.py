@@ -11,47 +11,43 @@ gating in webhooks_test.gleam beside it, and secret storage in
 extensions/webhooks/test.
 """
 
+import contextlib
 import hashlib
 import hmac
 import json
 import random
 import socket
 import time
-import unittest
 import urllib.error
 import urllib.request
 from typing import Any
 
-from harness import Albedo, Provider, exclusive, text
+import pytest
+
+from harness import Albedo, Provider, text
 
 
-# exclusive: boots a daemon whose intake port a foreign socket already holds
-@exclusive
-class WebhookIntakeTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.held = held_run_below_a_free_port()
-        for sock in self.held:
-            self.addCleanup(sock.close)
-        self.taken = self.held[0].getsockname()[1]
-        self.provider = Provider(lambda _request: text("acknowledged"))
-        self.addCleanup(self.provider.close)
-        self.app = Albedo(
-            self.provider,
-            protocol="responses",
-            prepare=lambda app: app.env.update(ALBEDO_WEBHOOK_PORT=str(self.taken)),
+def test_a_delivery_through_a_walked_up_intake_wakes_its_session_once() -> None:
+    # The daemon boots with its intake port held by a foreign socket. Every
+    # test daemon takes webhook deliveries by default.
+    held = held_run_below_a_free_port()
+    taken = held[0].getsockname()[1]
+    with contextlib.ExitStack() as stack:
+        for sock in held:
+            stack.callback(sock.close)
+        provider = stack.enter_context(Provider(lambda _request: text("acknowledged")))
+        app = stack.enter_context(
+            Albedo(
+                provider,
+                protocol="responses",
+                prepare=lambda app: app.env.update(ALBEDO_WEBHOOK_PORT=str(taken)),
+            )
         )
-        self.app.__enter__()
-        self.addCleanup(self.app.__exit__, None, None, None)
-        self.app.daemon.install_shared_features()
-
-    def test_a_delivery_through_a_walked_up_intake_wakes_its_session_once(
-        self,
-    ) -> None:
-        intake_port = self.app.connection["webhook_port"]
-        self.assertEqual(intake_port, self.taken + len(self.held))
-        session = self.app.session()
-        name = f"walk-up-{self.provider.route}"
-        with self.app.api(
+        intake_port = app.connection["webhook_port"]
+        assert intake_port == taken + len(held)
+        session = app.session()
+        name = f"walk-up-{provider.route}"
+        with app.api(
             "/extensions/webhooks/hooks",
             {"name": name, "session_id": session},
         ) as response:
@@ -78,37 +74,34 @@ class WebhookIntakeTests(unittest.TestCase):
             )
             return urllib.request.urlopen(request, timeout=25)
 
-        with self.app.api(
-            f"/extensions/webhooks/hooks?session_id={session}"
-        ) as response:
+        with app.api(f"/extensions/webhooks/hooks?session_id={session}") as response:
             listed = json.load(response)["items"]
-        self.assertEqual(
-            [item["delivery_url"] for item in listed],
-            [f"http://127.0.0.1:{intake_port}{path}"],
-        )
+        assert [item["delivery_url"] for item in listed] == [
+            f"http://127.0.0.1:{intake_port}{path}"
+        ]
         with deliver(intake_port) as response:
-            self.assertEqual(response.status, 202)
+            assert response.status == 202
             delivery = json.load(response)["delivery_id"]
         with deliver(intake_port) as response:
-            self.assertEqual(json.load(response)["delivery_id"], delivery)
-        with self.assertRaises(urllib.error.HTTPError) as refused:
+            assert json.load(response)["delivery_id"] == delivery
+        with pytest.raises(urllib.error.HTTPError) as refused:
             urllib.request.urlopen(
                 f"http://127.0.0.1:{intake_port}{hook_route}", timeout=25
             )
-        self.assertEqual(refused.exception.code, 404)
-        for sock in self.held:
+        assert refused.value.code == 404
+        for sock in held:
             sock.close()
-        with self.assertRaises(urllib.error.URLError) as unbound:
-            deliver(self.taken)
-        self.assertIsInstance(unbound.exception.reason, ConnectionRefusedError)
+        with pytest.raises(urllib.error.URLError) as unbound:
+            deliver(taken)
+        assert isinstance(unbound.value.reason, ConnectionRefusedError)
 
         deadline = time.monotonic() + 40
-        while not self.provider.requests:
-            self.assertLess(time.monotonic(), deadline, "the delivery woke nothing")
+        while not provider.requests:
+            assert time.monotonic() < deadline, "the delivery woke nothing"
             time.sleep(0.25)
-        self.app.idle(session, timeout=40)
-        self.assertEqual(len(self.provider.requests), 1)
-        self.assertIn(name, json.dumps(self.provider.requests[0]))
+        app.idle(session, timeout=40)
+        assert len(provider.requests) == 1
+        assert name in json.dumps(provider.requests[0])
 
 
 def held_run_below_a_free_port(length: int = 3) -> list[socket.socket]:
@@ -134,7 +127,3 @@ def held_run_below_a_free_port(length: int = 3) -> list[socket.socket]:
             for sock in held:
                 sock.close()
     raise AssertionError("no free run of ports")
-
-
-if __name__ == "__main__":
-    unittest.main()

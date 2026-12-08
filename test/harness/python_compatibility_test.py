@@ -6,21 +6,23 @@ remote boot on older hosts. Check every module, including disabled plugins.
 
 import ast
 import json
-import unittest
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
-class PythonCompatibilityTest(unittest.TestCase):
-    def test_bundle_parses_on_supported_python(self) -> None:
-        config = json.loads((ROOT / "pyrightconfig.json").read_text())
-        major, minor = config["pythonVersion"].split(".")
-        version = (int(major), int(minor))
-        for path in sorted((ROOT / "python").rglob("*.py")):
-            with self.subTest(path=str(path.relative_to(ROOT))):
-                ast.parse(path.read_text(), filename=str(path), feature_version=version)
+def supported() -> tuple[int, int]:
+    config = json.loads((ROOT / "pyrightconfig.json").read_text())
+    major, minor = config["pythonVersion"].split(".")
+    return int(major), int(minor)
 
 
-if __name__ == "__main__":
-    unittest.main()
+@pytest.mark.parametrize(
+    "path",
+    sorted((ROOT / "python").rglob("*.py")),
+    ids=lambda path: str(path.relative_to(ROOT)),
+)
+def test_bundle_parses_on_supported_python(path: Path) -> None:
+    ast.parse(path.read_text(), filename=str(path), feature_version=supported())

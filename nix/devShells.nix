@@ -27,23 +27,36 @@ _: {
           (gopls.override {buildGoLatestModule = buildGo127Module;})
           uv
           python315
-          (python3Packages.buildPythonApplication {
-            pname = "acp-tck";
-            version = "0.5.0";
-            pyproject = true;
-            src = fetchFromGitHub {
-              owner = "agentclientprotocol";
-              repo = "acp-tck";
-              rev = "7c71c4d1af0994e73bdc100c9f7f6b98f2319cda";
-              hash = "sha256-DoZ+g5XDKKyb0zPzL2qvuFIC8W36Ieb3P30kWV4UuEs=";
+          # Only its executable, which wraps its own dependencies: as a Python
+          # package the shell would put them on PYTHONPATH, ahead of the locked
+          # kernel test environment's (python/uv.lock).
+          (let
+            acpTck = python3Packages.buildPythonApplication {
+              pname = "acp-tck";
+              version = "0.5.0";
+              pyproject = true;
+              src = fetchFromGitHub {
+                owner = "agentclientprotocol";
+                repo = "acp-tck";
+                rev = "7c71c4d1af0994e73bdc100c9f7f6b98f2319cda";
+                hash = "sha256-DoZ+g5XDKKyb0zPzL2qvuFIC8W36Ieb3P30kWV4UuEs=";
+              };
+              buildPhase = ''
+                mkdir -p dist
+                ${uv}/bin/uv build-backend build-wheel dist
+              '';
+              dependencies = with python3Packages; [jsonschema pytest];
             };
-            buildPhase = ''
-              mkdir -p dist
-              ${uv}/bin/uv build-backend build-wheel dist
-            '';
-            dependencies = with python3Packages; [jsonschema pytest];
-          })
-          pre-commit
+          in
+            runCommand "acp-tck-bin" {} ''
+              mkdir -p $out/bin
+              ln -s ${acpTck}/bin/acp-tck $out/bin/acp-tck
+            '')
+          # Its executable only, for the same reason.
+          (runCommand "pre-commit-bin" {} ''
+            mkdir -p $out/bin
+            ln -s ${pre-commit}/bin/pre-commit $out/bin/pre-commit
+          '')
           ruff
           cargo
           rustc

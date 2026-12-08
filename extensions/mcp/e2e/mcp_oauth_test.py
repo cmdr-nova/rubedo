@@ -14,13 +14,15 @@ extensions/mcp/test/albedo_ext_mcp/oauth_test.gleam. Only the assembled daemon
 runs the login route, the loopback callback listener, and the session's calls
 against one stored token."""
 
+import contextlib
 import json
 import time
-import unittest
 import urllib.error
 import urllib.request
 from typing import Any
 from urllib.parse import parse_qs, urlparse
+
+import pytest
 
 from fake_mcp_http_server import SCHEMA, Server
 from fake_oauth_server import AuthServer
@@ -29,7 +31,6 @@ from harness import (
     Provider,
     Reply,
     cell_output,
-    exclusive,
     mcp_call,
     mcp_operations,
     operation_id,
@@ -47,36 +48,29 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-# exclusive: configures global MCP servers and credentials
-@exclusive
-class McpOAuthTests(unittest.TestCase):
-    def setUp(self) -> None:
+def prepare(app: Albedo) -> None:
+    app.write_extensions({"mcp": {"retryMs": 100}})
+
+
+class Web:
+    """The model calls `web/<tool>` once the session lists it."""
+
+    def __init__(self, auth: AuthServer, server: Server) -> None:
         self.tool = "echo"
-        self.auth = AuthServer().start()
-        self.addCleanup(self.auth.stop)
-        self.server = Server(tools=TOOLS, oauth=self.auth).start()
-        self.addCleanup(self.server.stop)
+        self.auth = auth
+        self.server = server
+        self.provider: Provider
+        self.app: Albedo
+        self.session = ""
 
-        def script(request: dict[str, Any]) -> Reply:
-            called = any(
-                item.get("type") == "function_call_output"
-                for item in request["input"][-1:]
-            )
-            wanted = f"web/{self.tool}"
-            if wanted in mcp_operations(request) and not called:
-                return mcp_call(wanted, message="hi")
-            return text("done")
-
-        self.provider = Provider(script)
-        self.addCleanup(self.provider.close)
-
-        def prepare(app: Albedo) -> None:
-            app.write_extensions({"mcp": {"retryMs": 100}})
-
-        self.app = Albedo(self.provider, protocol="responses", prepare=prepare)
-        self.app.__enter__()
-        self.addCleanup(self.app.__exit__, None, None, None)
-        self.session = self.app.session()
+    def __call__(self, request: dict[str, Any]) -> Reply:
+        called = any(
+            item.get("type") == "function_call_output" for item in request["input"][-1:]
+        )
+        wanted = f"web/{self.tool}"
+        if wanted in mcp_operations(request) and not called:
+            return mcp_call(wanted, message="hi")
+        return text("done")
 
     def settings(self) -> tuple[dict[str, Any], str]:
         with self.app.api("/settings/mcp") as response:
@@ -133,7 +127,7 @@ class McpOAuthTests(unittest.TestCase):
         """Starts the sign-in, follows the authorization server's redirect to
         the daemon's callback as a browser would, and waits for it to end."""
         query, state, _ = self.browse()
-        self.assertEqual(state["state"], "complete", state)
+        assert state["state"] == "complete", state
         return query
 
     def browse(self) -> tuple[dict[str, str], dict[str, Any], bytes]:
@@ -150,9 +144,9 @@ class McpOAuthTests(unittest.TestCase):
         opener = urllib.request.build_opener(NoRedirect)
         try:
             opener.open(url, timeout=10)
-            self.fail("the authorization server did not redirect")
+            pytest.fail("the authorization server did not redirect")
         except urllib.error.HTTPError as redirect:
-            self.assertEqual(redirect.code, 302)
+            assert redirect.code == 302
             callback = redirect.headers["location"]
         try:
             with urllib.request.urlopen(callback, timeout=10) as response:
@@ -165,7 +159,7 @@ class McpOAuthTests(unittest.TestCase):
                 state = json.load(response)
             if state["state"] not in ("waiting", "exchanging"):
                 break
-            self.assertLess(time.monotonic(), deadline, state)
+            assert time.monotonic() < deadline, state
             time.sleep(0.05)
         query = {
             key: values[0] for key, values in parse_qs(urlparse(url).query).items()
@@ -175,82 +169,95 @@ class McpOAuthTests(unittest.TestCase):
     def bearers(self) -> list[str | None]:
         return [entry["authorization"] for entry in self.server.seen]
 
-    def test_sign_in_refresh_and_step_up(self) -> None:
-        # A server that answers 401 is saved anyway, needing a sign-in.
-        self.patch({"web": {"transport": "http", "url": self.server.url}})
-        auth = self.auth_state()
-        self.assertEqual(auth["state"], "needs_sign_in", auth)
-        self.set_mcp(True)
-        requests = self.turn("anything there?")
-        self.assertEqual(mcp_operations(requests[0]), [])
-        self.assertIn("needs the user to sign in", json.dumps(requests[0]))
 
-        query = self.sign_in()
-        self.assertEqual(query["code_challenge_method"], "S256")
-        self.assertEqual(query["resource"], self.server.url)
-        self.assertEqual(query["scope"], "read offline_access")
-        registration = self.auth.requests("/register")[0]["body"]
-        self.assertEqual(registration["application_type"], "native")
-        self.assertEqual(registration["redirect_uris"], [query["redirect_uri"]])
-        self.assertTrue(query["redirect_uri"].startswith("http://127.0.0.1:"))
-        exchange = self.auth.requests("/token")[0]["body"]
-        self.assertEqual(exchange["resource"], self.server.url)
-        auth = self.auth_state()
-        self.assertEqual(
-            (auth["state"], auth["account"], auth["client"]),
-            ("signed_in", "ana@example.com", "registered"),
+def test_sign_in_refresh_and_step_up() -> None:
+    with contextlib.ExitStack() as stack:
+        auth = AuthServer().start()
+        stack.callback(auth.stop)
+        server = Server(tools=TOOLS, oauth=auth).start()
+        stack.callback(server.stop)
+        web = Web(auth, server)
+        web.provider = provider = stack.enter_context(Provider(web))
+        web.app = app = stack.enter_context(
+            Albedo(provider, protocol="responses", prepare=prepare)
         )
-        creds = json.loads((self.app.home / "creds.json").read_text())
+        web.session = app.session()
+        # A server that answers 401 is saved anyway, needing a sign-in.
+        web.patch({"web": {"transport": "http", "url": web.server.url}})
+        auth = web.auth_state()
+        assert auth["state"] == "needs_sign_in", auth
+        web.set_mcp(True)
+        requests = web.turn("anything there?")
+        assert mcp_operations(requests[0]) == []
+        assert "needs the user to sign in" in json.dumps(requests[0])
+
+        query = web.sign_in()
+        assert query["code_challenge_method"] == "S256"
+        assert query["resource"] == web.server.url
+        assert query["scope"] == "read offline_access"
+        registration = web.auth.requests("/register")[0]["body"]
+        assert registration["application_type"] == "native"
+        assert registration["redirect_uris"] == [query["redirect_uri"]]
+        assert query["redirect_uri"].startswith("http://127.0.0.1:")
+        exchange = web.auth.requests("/token")[0]["body"]
+        assert exchange["resource"] == web.server.url
+        auth = web.auth_state()
+        assert (auth["state"], auth["account"], auth["client"]) == (
+            "signed_in",
+            "ana@example.com",
+            "registered",
+        )
+        creds = json.loads((app.home / "creds.json").read_text())
         token = creds["mcp"]["web"]["oauth"]["access"]
-        self.assertNotIn(token, json.dumps(self.settings()[0]))
+        assert token not in json.dumps(web.settings()[0])
 
         # Signed in, the server's tools join and calls carry the token.
-        self.reconnect()
-        self.assertIn("echoed", self.output(self.turn("echo")))
-        self.assertEqual(self.bearers()[-1], f"Bearer {token}")
+        web.reconnect()
+        assert "echoed" in web.output(web.turn("echo"))
+        assert web.bearers()[-1] == f"Bearer {token}"
 
         # A token about to expire is refreshed before it is sent.
         creds["mcp"]["web"]["oauth"]["expires"] = int(time.time() * 1000) + 1000
-        (self.app.home / "creds.json").write_text(json.dumps(creds))
-        seen = len(self.server.seen)
-        self.assertIn("echoed", self.output(self.turn("echo again")))
-        self.assertEqual(len(self.auth.requests("/token")), 2)
-        self.assertNotIn(None, self.bearers()[seen:])
+        (app.home / "creds.json").write_text(json.dumps(creds))
+        seen = len(web.server.seen)
+        assert "echoed" in web.output(web.turn("echo again"))
+        assert len(web.auth.requests("/token")) == 2
+        assert None not in web.bearers()[seen:]
 
         # A token the server refuses is refreshed once and the call retried.
-        self.auth.revoke_access()
-        self.assertIn("echoed", self.output(self.turn("after revocation")))
+        web.auth.revoke_access()
+        assert "echoed" in web.output(web.turn("after revocation"))
         refreshes = [
             r
-            for r in self.auth.requests("/token")
+            for r in web.auth.requests("/token")
             if r["body"]["grant_type"] == "refresh_token"
         ]
-        self.assertEqual(len(refreshes), 2)
-        self.assertEqual(refreshes[-1]["body"]["resource"], self.server.url)
+        assert len(refreshes) == 2
+        assert refreshes[-1]["body"]["resource"] == web.server.url
 
         # A wider scope is asked for with a new sign-in.
-        self.tool = "admin"
-        refused = self.output(self.turn("admin"))
-        self.assertIn("wider access", refused)
-        self.assertEqual(self.auth_state()["step_up"], "read offline_access admin")
-        self.assertEqual(self.sign_in()["scope"], "read offline_access admin")
-        self.assertIn("echoed", self.output(self.turn("admin again")))
-        self.assertIsNone(self.auth_state()["step_up"])
+        web.tool = "admin"
+        refused = web.output(web.turn("admin"))
+        assert "wider access" in refused
+        assert web.auth_state()["step_up"] == "read offline_access admin"
+        assert web.sign_in()["scope"] == "read offline_access admin"
+        assert "echoed" in web.output(web.turn("admin again"))
+        assert web.auth_state()["step_up"] is None
 
         # A refused refresh needs a new sign-in instead of trying again.
-        self.tool = "echo"
-        self.auth.revoke_refresh()
-        refused = self.output(self.turn("after the refresh token is gone"))
-        self.assertIn("needs the user to sign in", refused)
-        self.assertEqual(self.auth_state()["state"], "needs_sign_in")
-        tokens = len(self.auth.requests("/token"))
-        self.output(self.turn("still signed out"))
-        self.assertEqual(len(self.auth.requests("/token")), tokens)
+        web.tool = "echo"
+        web.auth.revoke_refresh()
+        refused = web.output(web.turn("after the refresh token is gone"))
+        assert "needs the user to sign in" in refused
+        assert web.auth_state()["state"] == "needs_sign_in"
+        tokens = len(web.auth.requests("/token"))
+        web.output(web.turn("still signed out"))
+        assert len(web.auth.requests("/token")) == tokens
 
         # Signing out drops the tokens and keeps the server.
-        self.sign_in()
-        self.patch({"web": {"secrets": {"oauth": None}}})
-        auth = self.auth_state()
-        self.assertEqual((auth["state"], auth["account"]), ("signed_out", None))
-        creds = json.loads((self.app.home / "creds.json").read_text())
-        self.assertNotIn("access", creds["mcp"]["web"]["oauth"])
+        web.sign_in()
+        web.patch({"web": {"secrets": {"oauth": None}}})
+        auth = web.auth_state()
+        assert (auth["state"], auth["account"]) == ("signed_out", None)
+        creds = json.loads((app.home / "creds.json").read_text())
+        assert "access" not in creds["mcp"]["web"]["oauth"]

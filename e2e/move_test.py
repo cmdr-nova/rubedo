@@ -19,10 +19,12 @@ import os
 import shlex
 import shutil
 import tempfile
-import unittest
 import urllib.error
+from contextlib import ExitStack
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
+
+import pytest
 
 from _transfer_support import (
     executable,
@@ -38,9 +40,7 @@ from harness import (
     ROOT,
     Albedo,
     Provider,
-    exclusive_class,
     operation_id,
-    peer_daemon,
     text,
 )
 
@@ -98,10 +98,7 @@ sys.exit(child.wait())
 """
 
 
-# exclusive: sets the daemon's PATH for the loopback ssh, and one test
-# restarts the source daemon
-@exclusive_class
-class MoveTests(unittest.TestCase):
+class Move:
     remote_home: Path
     hosts: Path
     ssh_log: Path
@@ -109,59 +106,71 @@ class MoveTests(unittest.TestCase):
     stalled: Path
     release: Path
 
-    def setUp(self) -> None:
-        def prepare(app: Albedo) -> None:
-            # The switches and logs are this test's; the ssh on the daemon's
-            # PATH, and the host's home the daemon remembers, stay put for the
-            # class's tests and are rewritten to point here.
-            root = Path(tempfile.mkdtemp(prefix="host-", dir=app.root))
-            self.remote_home = app.root / "remote-home"
-            self.hosts = root / "hosts"
-            self.ssh_log = root / "ssh.log"
-            self.stall = root / "stall"
-            self.stalled = root / "stalled"
-            self.release = root / "release"
-            self.hosts.mkdir()
-            local = app.root / "local-bin"
-            for directory in (self.remote_home, local):
-                directory.mkdir(exist_ok=True)
-            remote = remote_bin(root / "remote-bin")
-            hold = root / "hold.py"
-            hold.write_text(
-                HOLD.format(stalled=str(self.stalled), release=str(self.release))
+    def __enter__(self) -> Self:
+        self.stack = ExitStack()
+        try:
+
+            def prepare(app: Albedo) -> None:
+                # The switches and logs are this test's, beside the ssh on the
+                # daemon's PATH and the host's home the daemon remembers.
+                root = Path(tempfile.mkdtemp(prefix="host-", dir=app.root))
+                self.remote_home = app.root / "remote-home"
+                self.hosts = root / "hosts"
+                self.ssh_log = root / "ssh.log"
+                self.stall = root / "stall"
+                self.stalled = root / "stalled"
+                self.release = root / "release"
+                self.hosts.mkdir()
+                local = app.root / "local-bin"
+                for directory in (self.remote_home, local):
+                    directory.mkdir(exist_ok=True)
+                remote = remote_bin(root / "remote-bin")
+                hold = root / "hold.py"
+                hold.write_text(
+                    HOLD.format(stalled=str(self.stalled), release=str(self.release))
+                )
+                login = login_shell(local)
+                path = app.daemon.env["PATH"]
+                executable(
+                    local / "ssh",
+                    FAKE_SSH.format(
+                        log=self.ssh_log,
+                        hosts=self.hosts,
+                        stall=self.stall,
+                        hold=hold,
+                        home=self.remote_home,
+                        path=shlex.quote(f"{remote}{os.pathsep}{path}"),
+                        login=login,
+                    ),
+                )
+                app.daemon.env["PYTHONPATH"] = str(ROOT / "test/fixtures/uv_release")
+                app.daemon.env["PATH"] = f"{local}{os.pathsep}{path}"
+
+            self.provider = self.stack.enter_context(
+                Provider(lambda _request: text("done"))
             )
-            login = login_shell(local)
-            path = app.daemon.env["PATH"]
-            executable(
-                local / "ssh",
-                FAKE_SSH.format(
-                    log=self.ssh_log,
-                    hosts=self.hosts,
-                    stall=self.stall,
-                    hold=hold,
-                    home=self.remote_home,
-                    path=shlex.quote(f"{remote}{os.pathsep}{path}"),
-                    login=login,
+            self.app = self.stack.enter_context(
+                Albedo(self.provider, protocol="responses", prepare=prepare)
+            )
+            self.stack.callback(lambda: self.release.touch())
+            # The target runs the source's profiles unless a test says otherwise.
+            self.target = self.app.peer(
+                "move-target",
+                prepare=lambda peer: shutil.copy(
+                    self.app.home / "config.json", peer.home / "config.json"
                 ),
             )
-            app.daemon.env["PYTHONPATH"] = str(ROOT / "test/fixtures/uv_release")
-            app.daemon.env["PATH"] = f"{local}{os.pathsep}{path}"
+            (self.hosts / "vassago").write_text(str(self.target.home))
+            self.destination = Path(
+                tempfile.mkdtemp(prefix="dest-", dir=self.remote_home)
+            )
+        except BaseException:
+            self.stack.close()
+            raise
+        return self
 
-        self.provider = Provider(lambda _request: text("done"))
-        self.addCleanup(self.provider.close)
-        self.app = Albedo(self.provider, protocol="responses", prepare=prepare)
-        self.app.__enter__()
-        self.addCleanup(self.app.__exit__, None, None, None)
-        self.addCleanup(lambda: self.release.touch())
-        # The target runs the source's profiles unless a test says otherwise.
-        self.target = peer_daemon(
-            "move-target",
-            prepare=lambda peer: shutil.copy(
-                self.app.home / "config.json", peer.home / "config.json"
-            ),
-        )
-        (self.hosts / "vassago").write_text(str(self.target.home))
-        self.destination = Path(tempfile.mkdtemp(prefix="dest-", dir=self.remote_home))
+    def __exit__(self, *failure: Any) -> None:
+        self.stack.__exit__(*failure)
 
     def session(self) -> str:
         session = self.app.session()
@@ -181,85 +190,83 @@ class MoveTests(unittest.TestCase):
     def settled(self, transfer: str, timeout: float = 90) -> dict[str, Any]:
         return settled_move(self.app, transfer, timeout)
 
-    def test_a_session_moves_and_the_source_copy_refuses_input(self) -> None:
-        session = self.session()
-        target = f"vassago:{self.destination}"
-        found = self.preflight(session, target)
-        self.assertTrue(found["available"], found)
-        self.assertIsNone(found["reason"])
-        self.assertEqual(found["sessions"], [session])
-        self.assertEqual(found["target_daemon"]["host"], "vassago")
-        self.assertEqual(found["target_daemon"]["home"], str(self.target.home))
-        self.assertIsInstance(found["target_daemon"]["protocol"], int)
+
+def test_a_session_moves_and_the_source_copy_refuses_input() -> None:
+    with Move() as moves:
+        session = moves.session()
+        target = f"vassago:{moves.destination}"
+        found = moves.preflight(session, target)
+        assert found["available"], found
+        assert found["reason"] is None
+        assert found["sessions"] == [session]
+        assert found["target_daemon"]["host"] == "vassago"
+        assert found["target_daemon"]["home"] == str(moves.target.home)
+        assert isinstance(found["target_daemon"]["protocol"], int)
 
         transfer = operation_id()
-        started = self.move(session, transfer, target)
-        self.assertEqual(started["session_id"], session)
-        self.assertEqual(started["target"], target)
+        started = moves.move(session, transfer, target)
+        assert started["session_id"] == session
+        assert started["target"] == target
         # A repeat answers the same move.
-        self.assertEqual(self.move(session, transfer, target)["id"], transfer)
+        assert moves.move(session, transfer, target)["id"] == transfer
 
-        waiting = self.settled(transfer)
-        self.assertEqual(waiting["state"], "checklist", waiting)
-        self.assertEqual(waiting["bindings"], [])
-        with self.app.api(f"/transfers/{transfer}/finish", {}) as response:
+        waiting = moves.settled(transfer)
+        assert waiting["state"] == "checklist", waiting
+        assert waiting["bindings"] == []
+        with moves.app.api(f"/transfers/{transfer}/finish", {}) as response:
             moved = json.load(response)
-        self.assertEqual(moved["state"], "active", moved)
-        self.assertIsNone(moved["error"])
-        self.assertEqual(moved["target_session_id"], session)
-        self.assertEqual(moved["target_home"], str(self.target.home))
+        assert moved["state"] == "active", moved
+        assert moved["error"] is None
+        assert moved["target_session_id"] == session
+        assert moved["target_home"] == str(moves.target.home)
         progress = moved["progress"]
-        self.assertGreater(progress["bytes_total"], 0)
-        self.assertEqual(progress["bytes_done"], progress["bytes_total"])
+        assert progress["bytes_total"] > 0
+        assert progress["bytes_done"] == progress["bytes_total"]
 
-        with self.app.api(f"/sessions/{session}?tail=0") as response:
+        with moves.app.api(f"/sessions/{session}?tail=0") as response:
             record = json.load(response)["moved"]
-        self.assertEqual(record["host"], "vassago")
-        self.assertEqual(record["workspace"], target)
-        self.assertEqual(record["transfer_id"], transfer)
-        with self.app.api("/sessions") as response:
+        assert record["host"] == "vassago"
+        assert record["workspace"] == target
+        assert record["transfer_id"] == transfer
+        with moves.app.api("/sessions") as response:
             [listed] = [s for s in json.load(response)["items"] if s["id"] == session]
-        self.assertEqual(listed["moved"], record)
+        assert listed["moved"] == record
 
-        with self.assertRaises(urllib.error.HTTPError) as refused:
-            self.app.prompt(session, "still here?")
-        self.assertEqual(refused.exception.code, 409)
-        problem = json.load(refused.exception)
-        self.assertEqual(problem["code"], "session_moved")
-        self.assertIn("vassago", problem["detail"])
+        with pytest.raises(urllib.error.HTTPError) as refused:
+            moves.app.prompt(session, "still here?")
+        assert refused.value.code == 409
+        problem = json.load(refused.value)
+        assert problem["code"] == "session_moved"
+        assert "vassago" in problem["detail"]
 
-        with self.target.api(f"/sessions/{session}?tail=0") as response:
+        with moves.target.api(f"/sessions/{session}?tail=0") as response:
             arrived = json.load(response)
-        self.assertEqual(arrived["workspace"], str(self.destination))
-        self.assertIsNone(arrived["moved"])
+        assert arrived["workspace"] == str(moves.destination)
+        assert arrived["moved"] is None
         # The target's token stays on the target: never in an ssh command line.
-        self.assertNotIn(self.target.connection["token"], self.ssh_log.read_text())
+        assert moves.target.connection["token"] not in moves.ssh_log.read_text()
 
-    def test_a_move_resumes_its_copy_after_the_source_daemon_restarts(self) -> None:
-        session = self.session()
-        target = f"vassago:{self.destination}"
-        self.stall.touch()
+
+def test_a_move_resumes_its_copy_after_the_source_daemon_restarts() -> None:
+    with Move() as moves:
+        session = moves.session()
+        target = f"vassago:{moves.destination}"
+        moves.stall.touch()
         transfer = operation_id()
-        self.move(session, transfer, target)
-        wait_for(self.stalled.exists, message="the relay never forwarded a segment")
-        self.assertEqual(self.read(transfer)["state"], "copying")
-        self.stall.unlink()
-        self.app.restart(crash=True)
+        moves.move(session, transfer, target)
+        wait_for(moves.stalled.exists, message="the relay never forwarded a segment")
+        assert moves.read(transfer)["state"] == "copying"
+        moves.stall.unlink()
+        moves.app.restart(crash=True)
         # The restarted daemon reads the ledger, not a client, and goes on.
-        self.assertIn(
-            self.read(transfer)["state"], ("copying", "activating", "checklist")
-        )
-        moved = self.settled(transfer)
-        self.assertEqual(moved["state"], "checklist", moved)
+        assert moves.read(transfer)["state"] in ("copying", "activating", "checklist")
+        moved = moves.settled(transfer)
+        assert moved["state"] == "checklist", moved
         relays = [
             line
-            for line in self.ssh_log.read_text().splitlines()
+            for line in moves.ssh_log.read_text().splitlines()
             if "albedo_transfer_relay" in line
         ]
-        self.assertGreaterEqual(len(relays), 2)
-        with self.target.api(f"/sessions/{session}?tail=0") as response:
-            self.assertEqual(json.load(response)["id"], session)
-
-
-if __name__ == "__main__":
-    unittest.main()
+        assert len(relays) >= 2
+        with moves.target.api(f"/sessions/{session}?tail=0") as response:
+            assert json.load(response)["id"] == session

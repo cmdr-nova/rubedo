@@ -17,10 +17,9 @@ import shutil
 import sqlite3
 import sys
 import tempfile
-import unittest
-from contextlib import closing
+from contextlib import ExitStack, closing
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 from _transfer_support import (
     drop_relays,
@@ -36,10 +35,8 @@ from harness import (
     Daemon,
     Provider,
     Reply,
-    exclusive_class,
     fresh_prompt,
     operation_id,
-    peer_daemon,
     python,
     text,
 )
@@ -50,63 +47,73 @@ def rows(home: Path | str, sql: str, *args: Any) -> list[Any]:
         return db.execute(sql, args).fetchall()
 
 
-class Forwarding(unittest.TestCase):
+class Forwarding:
     """A parent here and its child moved to vassago, with what the tests
-    need to drive both daemons. It has no tests of its own."""
+    need to drive both daemons."""
 
     remote_home: Path
     hosts: Path
 
-    def setUp(self) -> None:
+    def __enter__(self) -> Self:
+        self.stack = ExitStack()
+        try:
 
-        def prepare(app: Albedo) -> None:
-            loopback = loopback_ssh(
-                app, Path(tempfile.mkdtemp(prefix="host-", dir=app.root))
+            def prepare(app: Albedo) -> None:
+                loopback = loopback_ssh(
+                    app, Path(tempfile.mkdtemp(prefix="host-", dir=app.root))
+                )
+                self.remote_home = loopback.remote_home
+                self.hosts = loopback.hosts
+
+            self.provider = self.stack.enter_context(
+                Provider(lambda _request: text("done"))
             )
-            self.remote_home = loopback.remote_home
-            self.hosts = loopback.hosts
+            self.app = self.stack.enter_context(
+                Albedo(self.provider, protocol="responses", prepare=prepare)
+            )
 
-        self.provider = Provider(lambda _request: text("done"))
-        self.addCleanup(self.provider.close)
-        self.app = Albedo(self.provider, protocol="responses", prepare=prepare)
-        self.app.__enter__()
-        self.addCleanup(self.app.__exit__, None, None, None)
+            def target_prepare(peer: Daemon) -> None:
+                # The source's profile, with its key: the moved child runs there.
+                for name in ("config.json", "creds.json"):
+                    if (self.app.home / name).exists():
+                        shutil.copy(self.app.home / name, peer.home / name)
 
-        def target_prepare(peer: Daemon) -> None:
-            # The source's profile, with its key: the moved child runs there.
-            for name in ("config.json", "creds.json"):
-                if (self.app.home / name).exists():
-                    shutil.copy(self.app.home / name, peer.home / name)
+            self.target = self.app.peer("forward-target", prepare=target_prepare)
+            (self.hosts / "vassago").write_text(str(self.target.home))
+            destination = Path(tempfile.mkdtemp(prefix="dest-", dir=self.remote_home))
 
-        self.target = peer_daemon("forward-target", prepare=target_prepare)
-        (self.hosts / "vassago").write_text(str(self.target.home))
-        destination = Path(tempfile.mkdtemp(prefix="dest-", dir=self.remote_home))
+            self.parent = self.app.session()
+            self.app.prompt(self.parent, "hello").close()
+            self.app.idle(self.parent)
+            self.child = operation_id()
+            self.app.api(
+                f"/sessions/{self.child}",
+                {
+                    "kind": "child",
+                    "parent_id": self.parent,
+                    "address": "kid",
+                    "name": "kid",
+                    "initial_input_id": operation_id(),
+                    "task": "wait for letters",
+                },
+                method="PUT",
+                headers={"If-None-Match": "*"},
+            ).close()
+            self.app.idle(self.child, timeout=60)
+            self.app.idle(self.parent, timeout=60)
 
-        self.parent = self.app.session()
-        self.app.prompt(self.parent, "hello").close()
-        self.app.idle(self.parent)
-        self.child = operation_id()
-        self.app.api(
-            f"/sessions/{self.child}",
-            {
-                "kind": "child",
-                "parent_id": self.parent,
-                "address": "kid",
-                "name": "kid",
-                "initial_input_id": operation_id(),
-                "task": "wait for letters",
-            },
-            method="PUT",
-            headers={"If-None-Match": "*"},
-        ).close()
-        self.app.idle(self.child, timeout=60)
-        self.app.idle(self.parent, timeout=60)
+            transfer = operation_id()
+            start_move(self.app, self.child, transfer, f"vassago:{destination}")
+            move = settled_move(self.app, transfer, 90)
+            assert move["state"] == "checklist", move
+            assert finish_move(self.app, transfer)["state"] == "active"
+        except BaseException:
+            self.stack.close()
+            raise
+        return self
 
-        transfer = operation_id()
-        start_move(self.app, self.child, transfer, f"vassago:{destination}")
-        move = settled_move(self.app, transfer, 90)
-        self.assertEqual(move["state"], "checklist", move)
-        self.assertEqual(finish_move(self.app, transfer)["state"], "active")
+    def __exit__(self, *failure: Any) -> None:
+        self.stack.__exit__(*failure)
 
     def execute(self, daemon: Albedo | Daemon, session: str, source: str) -> str:
         """Runs one python cell in `session` on `daemon` (the app or the
@@ -146,54 +153,62 @@ class Forwarding(unittest.TestCase):
         )
 
 
-# exclusive: the daemon's PATH holds the loopback ssh, and a test kills its
-# relays
-@exclusive_class
-class MoveForwardTests(Forwarding):
-    def test_a_moved_child_writes_to_its_parent_here(self) -> None:
-        self.execute(
-            self.app, self.parent, f"await mail.request({self.child!r}, 'report back')"
+def test_a_moved_child_writes_to_its_parent_here() -> None:
+    with Forwarding() as forwarding:
+        forwarding.execute(
+            forwarding.app,
+            forwarding.parent,
+            f"await mail.request({forwarding.child!r}, 'report back')",
         )
-        wait_for(lambda: self.arrived(self.target.home, self.child, "report back"), 30)
-        idle(self.target, self.child)
-        cell = self.execute(
-            self.target,
-            self.child,
+        wait_for(
+            lambda: forwarding.arrived(
+                forwarding.target.home, forwarding.child, "report back"
+            ),
+            30,
+        )
+        idle(forwarding.target, forwarding.child)
+        cell = forwarding.execute(
+            forwarding.target,
+            forwarding.child,
             "import time\n"
             "sent = time.time()\n"
             "r = await mail.submit('parent', 'reporting from vassago')\n"
             "print('SENT', sent, r.status, r.forwarding)",
         )
-        self.assertIn("SENT", cell)
+        assert "SENT" in cell
         sent = float(cell.split("SENT ", 1)[1].split(" ", 1)[0])
         [(_, sender, _, created)] = wait_for(
-            lambda: self.arrived(self.app.home, self.parent, "reporting from vassago"),
+            lambda: forwarding.arrived(
+                forwarding.app.home, forwarding.parent, "reporting from vassago"
+            ),
             30,
             "the parent never got the letter",
         )
-        self.assertEqual(sender, self.child)
+        assert sender == forwarding.child
         latency = created / 1000 - sent
         print(f"collect latency {latency:.3f}s", file=sys.stderr)
-        self.assertLess(latency, 5)
+        assert latency < 5
         # The answer closes the request on the side that opened it.
-        idle(self.app, self.parent)
-        cell = self.execute(
-            self.app, self.parent, "print('AWAITING', (await mail.open())['awaiting'])"
+        idle(forwarding.app, forwarding.parent)
+        cell = forwarding.execute(
+            forwarding.app,
+            forwarding.parent,
+            "print('AWAITING', (await mail.open())['awaiting'])",
         )
-        self.assertIn("AWAITING []", cell)
+        assert "AWAITING []" in cell
 
         # The long-poll survives its connection dying: the source opens it
         # again and the next letter still comes.
-        drop_relays(self.remote_home)
-        self.execute(
-            self.target, self.child, "await mail.submit('parent', 'after the drop')"
+        drop_relays(forwarding.remote_home)
+        forwarding.execute(
+            forwarding.target,
+            forwarding.child,
+            "await mail.submit('parent', 'after the drop')",
         )
         wait_for(
-            lambda: self.arrived(self.app.home, self.parent, "after the drop"),
+            lambda: forwarding.arrived(
+                forwarding.app.home, forwarding.parent, "after the drop"
+            ),
             60,
             "the parent never got the letter sent after the connection dropped",
         )
-
-
-if __name__ == "__main__":
-    unittest.main()

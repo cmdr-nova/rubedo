@@ -277,15 +277,21 @@ Follow these conventions across the test suites:
   end-to-end files by name, selects an extension's own scenarios for any change
   inside that extension, and selects core scenarios by
   [e2e/areas.toml](../e2e/areas.toml).
-- End-to-end tests share one daemon. Isolate each test with its own session,
-  workspace, and provider route. Mark a test `@exclusive` when it changes global
-  state (`config.json`, `extensions.json`, `creds`, or the environment) or
-  restarts the daemon. Mark a class `@exclusive_class` when its tests prepare
-  the same environment and only need to be alone on a daemon.
-- Use `daemon_resource(name, make)` for a fake server whose address goes into
-  settings, and use `peer_daemon(name)` for a second daemon. Never boot a daemon
-  yourself, and keep fixture state on the test instance rather than in module
-  globals. Read the [harness docstring](../e2e/harness.py) for the API.
+- Write Python tests as pytest functions with plain `assert`. Use
+  `pytest.mark.parametrize` for independent cases that are cheap to set up, and
+  a loop for cases that share an expensive kernel or daemon. Hold setup in
+  context managers, `contextlib.ExitStack`, or plain helper classes, never in
+  `conftest.py` or fixtures injected by name, so `ty` and the annotation rules
+  check every value. Built-in `tmp_path` and `monkeypatch` are fine. Keep state
+  in locals or helper objects, not module globals.
+- Each end-to-end test opens
+  `with Provider(...) as provider, Albedo(provider) as app:`, which boots a
+  private daemon from the run's snapshot and discards it afterwards. A test may
+  write `config.json`, `extensions.json`, or `creds`, change the environment in
+  `prepare`, or restart its daemon without affecting any other. Use
+  `app.peer(name)` for a second daemon, and stop a fake server in the same
+  `with` block that started it. Never boot a daemon yourself. Read the
+  [harness docstring](../e2e/harness.py) for the API.
 - Signal only processes the test can show are its own. See
   [gate and resource limits](testing.md#gate-and-resource-limits).
 - Keep live network and credential experiments out of the suite. Those belong in

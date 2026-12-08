@@ -7,136 +7,32 @@ from a save to the runtime's sessions, their catalogs and their next request.
 """
 
 import json
-import unittest
 import urllib.error
+from contextlib import ExitStack
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
-from harness import Albedo, Provider, exclusive, text
+import pytest
+
+from harness import Albedo, Provider, text
 
 
-class SettingsTest(unittest.TestCase):
-    def setUp(self) -> None:
-        self.provider = Provider(lambda _request: text("ok"))
-        self.addCleanup(self.provider.close)
-        self.app = Albedo(self.provider).__enter__()
-        self.addCleanup(self.app.__exit__, None, None, None)
-        self.session = self.app.session()
-
-    # exclusive: changes daemon-wide extension and capability defaults
-    @exclusive
-    def test_a_settings_save_reaches_sessions(self) -> None:
-        """A save reaches loaded sessions only by the paths settings.md names:
-        a declared setting at the session's next request, and a composition
-        or capability change once the session reloads, which the needs-reload
-        listing asks for. Nothing a save changes prepares a session."""
-        instruction, skill = "CAPABILITY_INSTRUCTION_MARKER", "CAPABILITY_SKILL_MARKER"
-        (self.app.workspace / "AGENTS.md").write_text(instruction)
-        self.write_skill("preference-demo", skill)
-        # More loaded sessions than one observation window, so the listing
-        # gathers several windows.
-        sessions = [self.session] + [self.app.session() for _ in range(3)]
-        contexts = [self.turn(session=session) for session in sessions]
-        self.assertIn(instruction, contexts[0])
-        self.assertIn(skill, contexts[0])
-        before = self.read(f"/sessions/{self.session}")
-
-        def pending() -> set[str]:
-            return {
-                row["id"]
-                for row in self.read("/sessions?scope=all&needs_reload=true")["items"]
-            }
-
-        def commands() -> set[str]:
-            return {row["slash_name"] for row in self.commands()}
-
-        # A group that never feeds composition reports no change.
-        ui = self.patch("ui", {"thinking": False})
-        self.assertFalse(ui["application"]["composition_changed"])
-        self.assertNotIn("needs_reload_count", ui["application"])
-        self.assertEqual(pending(), set())
-
-        # A refused default saves nothing.
-        extension_file = self.app.home / "extensions.json"
-        before_bytes = extension_file.read_bytes()
-        with self.assertRaises(urllib.error.HTTPError) as conflict:
-            self.patch(
-                "extensions", {"defaults": {"coding-lcm": True, "rolling": True}}
+class Settings:
+    def __enter__(self) -> Self:
+        self.stack = ExitStack()
+        try:
+            self.provider = self.stack.enter_context(
+                Provider(lambda _request: text("ok"))
             )
-        self.assertEqual(conflict.exception.code, 400)
-        self.assertEqual(json.load(conflict.exception)["code"], "selection_conflict")
-        self.assertEqual(extension_file.read_bytes(), before_bytes)
+            self.app = self.stack.enter_context(Albedo(self.provider))
+            self.session = self.app.session()
+        except BaseException:
+            self.stack.close()
+            raise
+        return self
 
-        # A default every session inherits changes the inventory and the
-        # desired composition, and lists the sessions behind it when asked,
-        # but prepares or reconfigures none of them.
-        self.assertNotIn("extension_inventory", self.read("/server"))
-        extensions = self.patch("extensions", {"defaults": {"view": True}})
-        self.assertTrue(extensions["application"]["composition_changed"])
-        inventory = self.read("/server?include=extensions")["extension_inventory"]
-        self.assertTrue(
-            next(item for item in inventory if item["id"] == "view")["enabled"]
-        )
-        after = self.read(f"/sessions/{self.session}")
-        self.assertEqual(
-            before["configuration_resource"], after["configuration_resource"]
-        )
-        self.assertEqual(before["kernel"], after["kernel"])
-        self.assertEqual(pending(), set(sessions))
-        # A reload brings one session up to date; the rest stay listed.
-        self.reload(session=sessions[0])
-        self.assertEqual(pending(), set(sessions[1:]))
-
-        # A capability default reaches the sessions created after it.
-        self.choice("project:AGENTS.md", global_default=True)
-        self.choice("preference-demo", kind="skills", global_default=True)
-        disabled = self.app.session()
-        context = self.turn(session=disabled)
-        self.assertNotIn(instruction, context)
-        self.assertNotIn(skill, context)
-
-        # A session's own choice leaves its prepared commands alone until it
-        # reloads.
-        self.choice("preference-demo", kind="skills", enabled=False)
-        self.assertIn("/preference-demo", commands())
-        self.assertEqual(self.reload()["session"]["state"], "applied")
-        self.assertNotIn("/preference-demo", commands())
-        self.choice("project:AGENTS.md", enabled=True)
-        self.choice("preference-demo", kind="skills", enabled=True)
-        self.reload()
-        context = self.turn()
-        self.assertIn(instruction, context)
-        self.assertIn(skill, context)
-        self.assertIn("/preference-demo", commands())
-        # A null choice inherits the default again, and reaches only this
-        # session.
-        self.choice("preference-demo", kind="skills", enabled=None)
-        self.reload()
-        self.assertNotIn("/preference-demo", commands())
-        self.assertNotIn(skill, self.turn(session=disabled))
-        # As a merge patch, an empty map keeps every choice of its kind and a
-        # null one clears them.
-        route = f"/sessions/{self.session}/configuration"
-        self.choice("preference-demo", kind="skills", enabled=True)
-        for patch, left in (({}, 1), (None, 0)):
-            self.change(
-                {
-                    "selection": {"skills": patch},
-                    "catalog_revision": self.discovery()["revision"],
-                }
-            )
-            self.assertEqual(len(self.read(route)["selection"]["skills"]), left)
-
-        # A declared setting reaches a loaded session at its next request,
-        # without a reload.
-        saved = self.patch(
-            "extension_settings",
-            {"values": {"rolling": {"contextWindowTokens": 120000}}},
-        )
-        self.assertFalse(saved["application"]["composition_changed"])
-        self.turn()
-        compaction = self.read(f"/sessions/{self.session}/context")["compaction"]
-        self.assertEqual(compaction["input_limit_tokens"], 120000)
+    def __exit__(self, *failure: Any) -> None:
+        self.stack.__exit__(*failure)
 
     def read(self, path: str) -> dict[str, Any]:
         with self.app.api(path) as response:
@@ -227,5 +123,116 @@ class SettingsTest(unittest.TestCase):
         return path
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_a_settings_save_reaches_sessions() -> None:
+    """A save reaches loaded sessions only by the paths settings.md names:
+    a declared setting at the session's next request, and a composition
+    or capability change once the session reloads, which the needs-reload
+    listing asks for. Nothing a save changes prepares a session."""
+    with Settings() as settings:
+        instruction, skill = "CAPABILITY_INSTRUCTION_MARKER", "CAPABILITY_SKILL_MARKER"
+        (settings.app.workspace / "AGENTS.md").write_text(instruction)
+        settings.write_skill("preference-demo", skill)
+        # More loaded sessions than one observation window, so the listing
+        # gathers several windows.
+        sessions = [settings.session] + [settings.app.session() for _ in range(3)]
+        contexts = [settings.turn(session=session) for session in sessions]
+        assert instruction in contexts[0]
+        assert skill in contexts[0]
+        before = settings.read(f"/sessions/{settings.session}")
+
+        def pending() -> set[str]:
+            return {
+                row["id"]
+                for row in settings.read("/sessions?scope=all&needs_reload=true")[
+                    "items"
+                ]
+            }
+
+        def commands() -> set[str]:
+            return {row["slash_name"] for row in settings.commands()}
+
+        # A group that never feeds composition reports no change.
+        ui = settings.patch("ui", {"thinking": False})
+        assert not ui["application"]["composition_changed"]
+        assert "needs_reload_count" not in ui["application"]
+        assert pending() == set()
+
+        # A refused default saves nothing.
+        extension_file = settings.app.home / "extensions.json"
+        before_bytes = extension_file.read_bytes()
+        with pytest.raises(urllib.error.HTTPError) as conflict:
+            settings.patch(
+                "extensions", {"defaults": {"coding-lcm": True, "rolling": True}}
+            )
+        assert conflict.value.code == 400
+        assert json.load(conflict.value)["code"] == "selection_conflict"
+        assert extension_file.read_bytes() == before_bytes
+
+        # A default every session inherits changes the inventory and the
+        # desired composition, and lists the sessions behind it when asked,
+        # but prepares or reconfigures none of them.
+        assert "extension_inventory" not in settings.read("/server")
+        extensions = settings.patch("extensions", {"defaults": {"view": True}})
+        assert extensions["application"]["composition_changed"]
+        inventory = settings.read("/server?include=extensions")["extension_inventory"]
+        assert next(item for item in inventory if item["id"] == "view")["enabled"]
+        after = settings.read(f"/sessions/{settings.session}")
+        assert before["configuration_resource"] == after["configuration_resource"]
+        assert before["kernel"] == after["kernel"]
+        assert pending() == set(sessions)
+        # A reload brings one session up to date; the rest stay listed.
+        settings.reload(session=sessions[0])
+        assert pending() == set(sessions[1:])
+
+        # A capability default reaches the sessions created after it.
+        settings.choice("project:AGENTS.md", global_default=True)
+        settings.choice("preference-demo", kind="skills", global_default=True)
+        disabled = settings.app.session()
+        context = settings.turn(session=disabled)
+        assert instruction not in context
+        assert skill not in context
+
+        # A session's own choice leaves its prepared commands alone until it
+        # reloads.
+        settings.choice("preference-demo", kind="skills", enabled=False)
+        assert "/preference-demo" in commands()
+        assert settings.reload()["session"]["state"] == "applied"
+        assert "/preference-demo" not in commands()
+        settings.choice("project:AGENTS.md", enabled=True)
+        settings.choice("preference-demo", kind="skills", enabled=True)
+        settings.reload()
+        context = settings.turn()
+        assert instruction in context
+        assert skill in context
+        assert "/preference-demo" in commands()
+        # A null choice inherits the default again, and reaches only this
+        # session.
+        settings.choice("preference-demo", kind="skills", enabled=None)
+        settings.reload()
+        assert "/preference-demo" not in commands()
+        assert skill not in settings.turn(session=disabled)
+        # As a merge patch, an empty map keeps every choice of its kind and a
+        # null one clears them.
+        route = f"/sessions/{settings.session}/configuration"
+        settings.choice("preference-demo", kind="skills", enabled=True)
+        for patch, left in (({}, 1), (None, 0)):
+            settings.change(
+                {
+                    "selection": {"skills": patch},
+                    "catalog_revision": settings.discovery()["revision"],
+                }
+            )
+            assert len(settings.read(route)["selection"]["skills"]) == left
+
+        # A declared setting reaches a loaded session at its next request,
+        # without a reload.
+        saved = settings.patch(
+            "extension_settings",
+            {"values": {"rolling": {"contextWindowTokens": 120000}}},
+        )
+        assert not saved["application"]["composition_changed"]
+        settings.turn()
+        compaction = settings.read(f"/sessions/{settings.session}/context")[
+            "compaction"
+        ]
+        assert compaction["input_limit_tokens"] == 120000

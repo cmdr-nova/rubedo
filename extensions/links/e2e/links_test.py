@@ -12,7 +12,6 @@ the link note each session receives in linked_summaries_test.
 
 import json
 import shutil
-import unittest
 import urllib.parse
 from pathlib import Path
 from typing import Any
@@ -29,20 +28,16 @@ from harness import (
 from memory_support import memory_dir
 
 
-class LinkTests(unittest.TestCase):
-    def setUp(self) -> None:
+class Links:
+    def __init__(self) -> None:
+        self.app: Albedo
+        self.provider: Provider
         self.cells: list[str] = []
 
-        def script(request: dict[str, Any]) -> Reply:
-            if request["input"][-1].get("role") == "user" and self.cells:
-                return python(self.cells.pop(0))
-            return text("ok")
-
-        self.provider = Provider(script)
-        self.addCleanup(self.provider.close)
-        self.app = Albedo(self.provider, protocol="responses")
-        self.app.__enter__()
-        self.addCleanup(self.app.__exit__, None, None, None)
+    def __call__(self, request: dict[str, Any]) -> Reply:
+        if request["input"][-1].get("role") == "user" and self.cells:
+            return python(self.cells.pop(0))
+        return text("ok")
 
     def cell(self, session: str, code: str) -> dict[str, Any]:
         self.cells.append(code)
@@ -55,7 +50,7 @@ class LinkTests(unittest.TestCase):
             for part in entry["content"]
             if part["kind"] == "json" and part["field"] == "result"
         ]
-        self.assertEqual(results[-1]["status"], "ok", results[-1])
+        assert results[-1]["status"] == "ok", results[-1]
         return results[-1]
 
     def group(self, workspace: Path | str) -> dict[str, Any]:
@@ -85,82 +80,72 @@ class LinkTests(unittest.TestCase):
     def memory_file(self, workspace: Path | str) -> Path:
         return memory_dir(self.app.home, str(workspace)) / "memory.md"
 
-    def test_linked_workspaces_read_each_other_and_write_their_own(self) -> None:
-        laptop, server = self.app.root / "laptop", self.app.root / "server"
+
+def test_linked_workspaces_read_each_other_and_write_their_own() -> None:
+    links = Links()
+    with Provider(links) as provider, Albedo(provider, protocol="responses") as app:
+        links.app, links.provider = app, provider
+        laptop, server = app.root / "laptop", app.root / "server"
         laptop.mkdir()
         server.mkdir()
-        first = self.app.session(laptop)
-        self.cell(
+        first = app.session(laptop)
+        links.cell(
             first,
             "memory.append('the cache key is the prefix hash')\n"
             "await work.create('ship the picker')",
         )
 
-        self.app.session(server)
-        added = self.merge(server, laptop)
-        self.assertEqual(
-            set(added["resource"]["value"]["members"]), {str(server), str(laptop)}
-        )
-        group = self.group(server)
-        self.assertEqual(
-            set(group["configuration_resource"]["value"]["members"]),
-            {str(server), str(laptop)},
-        )
+        app.session(server)
+        added = links.merge(server, laptop)
+        assert set(added["resource"]["value"]["members"]) == {str(server), str(laptop)}
+        group = links.group(server)
+        assert set(group["configuration_resource"]["value"]["members"]) == {
+            str(server),
+            str(laptop),
+        }
 
         # A session opened after the link starts with the linked memory and
         # is told it is linked.
-        later = self.app.session(server)
-        read = self.cell(
+        later = app.session(server)
+        read = links.cell(
             later,
             "memory.append('chernobog runs the gate')\n"
             "await work.create('profile the gate')\n"
             "print(memory.grep('cache key'))\n"
             "print(sorted((i.title, i.workspace) for i in await work.list()))",
         )
-        self.assertIn(
-            "[" + str(laptop) + "] memory.md:1: the cache key", read["output"]
-        )
-        self.assertIn(f"('ship the picker', '{laptop}')", read["output"])
-        self.assertIn(f"('profile the gate', '{server}')", read["output"])
-        request = self.provider.requests[-1]["request"]
-        self.assertIn(
-            "This workspace is linked with " + str(laptop), system_prompt(request)
-        )
+        assert "[" + str(laptop) + "] memory.md:1: the cache key" in read["output"]
+        assert f"('ship the picker', '{laptop}')" in read["output"]
+        assert f"('profile the gate', '{server}')" in read["output"]
+        request = provider.requests[-1]["request"]
+        assert "This workspace is linked with " + str(laptop) in system_prompt(request)
         # Linked memory is part of the notes the conversation opens with.
-        self.assertIn(
-            "the cache key is the prefix hash", json.dumps(conversation(request))
-        )
-        self.assertNotIn("the cache key", system_prompt(request))
+        assert "the cache key is the prefix hash" in json.dumps(conversation(request))
+        assert "the cache key" not in system_prompt(request)
         # Writes stayed where they were made.
-        self.assertEqual(
-            self.memory_file(server).read_text(), "chernobog runs the gate\n"
-        )
-        self.assertEqual(
-            self.memory_file(laptop).read_text(), "the cache key is the prefix hash\n"
+        assert links.memory_file(server).read_text() == "chernobog runs the gate\n"
+        assert (
+            links.memory_file(laptop).read_text()
+            == "the cache key is the prefix hash\n"
         )
 
         # The laptop checkout goes away: it is shown as gone and still read.
         shutil.rmtree(laptop)
-        presence = {item["workspace"]: item for item in self.group(server)["presence"]}
-        self.assertEqual(presence[str(laptop)]["exists"], False)
-        kept = self.cell(later, "print(memory.grep('cache key'))")
-        self.assertIn("the cache key", kept["output"])
+        presence = {item["workspace"]: item for item in links.group(server)["presence"]}
+        assert presence[str(laptop)]["exists"] is False
+        kept = links.cell(later, "print(memory.grep('cache key'))")
+        assert "the cache key" in kept["output"]
 
         # Removing it stops the reads and deletes nothing.
-        self.unlink(server, laptop)
-        self.assertEqual(
-            self.group(server)["configuration_resource"]["value"]["members"],
-            [str(server)],
-        )
-        alone = self.cell(
+        links.unlink(server, laptop)
+        assert links.group(server)["configuration_resource"]["value"]["members"] == [
+            str(server)
+        ]
+        alone = links.cell(
             later,
             "print(memory.grep('cache key'))\n"
             "print([i.title for i in await work.list()])",
         )
-        self.assertNotIn("the cache key", alone["output"])
-        self.assertNotIn("ship the picker", alone["output"])
-        self.assertTrue(self.memory_file(laptop).exists())
-
-
-if __name__ == "__main__":
-    unittest.main()
+        assert "the cache key" not in alone["output"]
+        assert "ship the picker" not in alone["output"]
+        assert links.memory_file(laptop).exists()

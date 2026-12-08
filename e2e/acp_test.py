@@ -11,18 +11,19 @@ selects the global default provider.
 """
 
 import base64
+import contextlib
 import http.server
 import json
 import os
 import sys
 import threading
 import time
-import unittest
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from types import MappingProxyType
-from typing import Any
+from typing import Any, Self
 from urllib.parse import quote
+
+import pytest
 
 from _imagegen_support import png
 from acp_support import AcpClient, Exchange, answered
@@ -31,8 +32,6 @@ from harness import (
     Provider,
     Reply,
     alive,
-    current_daemon,
-    exclusive_class,
     latest_user,
     mcp_call,
     mcp_operations,
@@ -176,15 +175,24 @@ def overlay_server(root: Path) -> Path:
     return script
 
 
-class AcpCase(unittest.TestCase):
-    """Shared helpers: an adapter per test, and the JSON-RPC results it returns."""
+class AcpCase:
+    """Shared helpers: an adapter per scenario, and the JSON-RPC results it
+    returns. A scenario's resources are released when its block ends."""
 
-    def setUp(self) -> None:
-        self.daemon = current_daemon()
+    app: Albedo
+
+    def __init__(self) -> None:
+        self.cleanup = contextlib.ExitStack()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *failure: Any) -> None:
+        self.cleanup.__exit__(*failure)
 
     def connect(self, env: dict[str, str] | None = None) -> AcpClient:
-        client = AcpClient(self.daemon.env if env is None else env)
-        self.addCleanup(client.kill)
+        client = AcpClient(self.app.daemon.env if env is None else env)
+        self.cleanup.callback(client.kill)
         return client
 
     def initialize(self, client: AcpClient) -> dict[str, Any]:
@@ -195,10 +203,10 @@ class AcpCase(unittest.TestCase):
         )
 
     def result(self, exchange: Exchange) -> dict[str, Any]:
-        self.assertNotIn("error", exchange.response, exchange.response)
+        assert "error" not in exchange.response, exchange.response
         return exchange.response["result"]
 
-    def assertError(
+    def expect_error(
         self,
         exchange: Exchange,
         code: int,
@@ -207,29 +215,34 @@ class AcpCase(unittest.TestCase):
         codes: Sequence[int] | None = None,
     ) -> dict[str, Any]:
         response = exchange.response
-        self.assertNotIn("result", response, response)
-        self.assertIn(response["error"]["code"], codes or (code,), response)
+        assert "result" not in response, response
+        assert response["error"]["code"] in (codes or (code,)), response
         if reason is not None:
-            self.assertEqual(
-                response["error"].get("data", {}).get("reason"), reason, response
-            )
+            assert response["error"].get("data", {}).get("reason") == reason, response
         return response["error"]
 
 
 class AcpSessionCase(AcpCase):
     """A daemon of its own, a scripted model, and a workspace for one scenario."""
 
-    albedo_options: Mapping[str, Any] = MappingProxyType({})
+    def __init__(self, prepare: Callable[[Albedo], Any] | None = None) -> None:
+        super().__init__()
+        self.prepare = prepare
+        self.script: Callable[[dict[str, Any]], Reply] = lambda request: text("ok")
 
-    def setUp(self) -> None:
-        super().setUp()
-        self.script = lambda request: text("ok")
-        self.provider = Provider(lambda request: self.script(request))
-        self.addCleanup(self.provider.close)
-        self.app = Albedo(self.provider, **self.albedo_options)
-        self.app.__enter__()
-        self.addCleanup(self.app.__exit__, None, None, None)
+    def __enter__(self) -> Self:
+        try:
+            self.provider = self.cleanup.enter_context(
+                Provider(lambda request: self.script(request))
+            )
+            self.app = self.cleanup.enter_context(
+                Albedo(self.provider, prepare=self.prepare)
+            )
+        except BaseException:
+            self.cleanup.close()
+            raise
         self.workspace = self.app.workspace
+        return self
 
     def new_session(
         self,
@@ -281,7 +294,7 @@ class AcpSessionCase(AcpCase):
             if state["attachment"] == attachment:
                 return state
             time.sleep(0.1)
-        self.fail(f"attachment is {state}, expected {attachment}")
+        pytest.fail(f"attachment is {state}, expected {attachment}")
 
     def release(self, gate: Path) -> None:
         wait_until(lambda: release_fifo(gate), 30, "the gated tool to start")
@@ -316,11 +329,20 @@ class AcpSessionCase(AcpCase):
         )
 
 
-@exclusive_class
-class AcpTurnTests(AcpSessionCase):
+def test_mixed_turns_stream_in_order_and_load_replays_them() -> None:
+    with AcpTurns() as case:
+        case.mixed_turns_stream_in_order_and_load_replays_them()
+
+
+def test_overlay_server_lifetime_follows_the_session() -> None:
+    with AcpMcp() as case:
+        case.overlay_server_lifetime_follows_the_session()
+
+
+class AcpTurns(AcpSessionCase):
     """J1: the updates of mixed turns, live and as session/load replays them."""
 
-    def setUp(self) -> None:
+    def __init__(self) -> None:
         def prepare(app: Albedo) -> None:
             app.provider.catalog = {
                 "data": [{"id": "fixture-model"}, {"id": "other-model"}]
@@ -336,8 +358,7 @@ class AcpTurnTests(AcpSessionCase):
                 for name in ("first", "second")
             }
 
-        self.albedo_options = {"prepare": prepare}
-        super().setUp()
+        super().__init__(prepare)
 
     def scripted(self, *replies: Reply) -> int:
         """The next turn's model requests answer ``replies`` in order, the last
@@ -354,7 +375,7 @@ class AcpTurnTests(AcpSessionCase):
         """Run one prompt; return its new updates and its final tool updates."""
         before = len(client.updates(session))
         response = self.prompt(client, session, *blocks)
-        self.assertEqual(self.stop_reason(response), "end_turn")
+        assert self.stop_reason(response) == "end_turn"
         new = client.updates(session)[before:]
         finals = [
             update
@@ -364,7 +385,7 @@ class AcpTurnTests(AcpSessionCase):
         ]
         return response, new, finals
 
-    def test_mixed_turns_stream_in_order_and_load_replays_them(self) -> None:
+    def mixed_turns_stream_in_order_and_load_replays_them(self) -> None:
         (self.workspace / "notes.txt").write_text("disk text\n")
         (self.workspace / "binary").write_bytes(bytes([0, 255]))
         linked = self.workspace / "with space" / "a+b 100%20.txt"
@@ -385,8 +406,8 @@ class AcpTurnTests(AcpSessionCase):
 
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        self.addCleanup(server.server_close)
-        self.addCleanup(server.shutdown)
+        self.cleanup.callback(server.server_close)
+        self.cleanup.callback(server.shutdown)
         remote_uri = f"http://127.0.0.1:{server.server_port}/fetch-me"
 
         marker = "ACP_SKILL_INSTRUCTIONS"
@@ -458,19 +479,16 @@ class AcpTurnTests(AcpSessionCase):
             for message in client.messages()[after:]
             if message.get("method") == "session/update"
         ]
-        self.assertEqual(turn_updates(late), [])
+        assert turn_updates(late) == []
 
         request = self.provider.requests[start]["request"]
         user = next(
             message for message in request["messages"] if message["role"] == "user"
         )
-        self.assertIn(
-            {
-                "type": "image_url",
-                "image_url": {"url": "data:image/png;base64," + image},
-            },
-            user["content"],
-        )
+        assert {
+            "type": "image_url",
+            "image_url": {"url": "data:image/png;base64," + image},
+        } in user["content"]
         sent = user_messages(request)
         for value in (
             "review",
@@ -484,13 +502,13 @@ class AcpTurnTests(AcpSessionCase):
             remote_uri,
             "trailing question",
         ):
-            self.assertIn(value, sent)
-        self.assertLess(sent.index("embedded-only text"), sent.index(blob))
-        self.assertLess(sent.index(blob), sent.index("trailing question"))
-        self.assertEqual(hits, [])
+            assert value in sent
+        assert sent.index("embedded-only text") < sent.index(blob)
+        assert sent.index(blob) < sent.index("trailing question")
+        assert hits == []
 
-        self.assertEqual(chunk_text(updates, "agent_thought_chunk"), "weighing options")
-        self.assertEqual(chunk_text(updates, "agent_message_chunk"), "both")
+        assert chunk_text(updates, "agent_thought_chunk") == "weighing options"
+        assert chunk_text(updates, "agent_message_chunk") == "both"
         calls = [
             update
             for update in updates
@@ -501,17 +519,17 @@ class AcpTurnTests(AcpSessionCase):
             for update in calls
             if update["sessionUpdate"] == "tool_call"
         ]
-        self.assertEqual(len(set(announced)), 2)
-        self.assertEqual(len(announced), 2)
+        assert len(set(announced)) == 2
+        assert len(announced) == 2
         for call in set(announced):
             mine = [update for update in calls if update["toolCallId"] == call]
-            self.assertEqual(mine[0]["sessionUpdate"], "tool_call")
-            self.assertEqual(mine[0]["name"], "python")
-        self.assertEqual({update["toolCallId"] for update in live}, set(announced))
-        self.assertEqual({update["status"] for update in live}, {"completed"})
-        self.assertIn("disk text", json.dumps(live))
-        self.assertEqual((self.workspace / "created.txt").read_text(), "one\n")
-        self.assertEqual(client.requests_from_adapter(), [])
+            assert mine[0]["sessionUpdate"] == "tool_call"
+            assert mine[0]["name"] == "python"
+        assert {update["toolCallId"] for update in live} == set(announced)
+        assert {update["status"] for update in live} == {"completed"}
+        assert "disk text" in json.dumps(live)
+        assert (self.workspace / "created.txt").read_text() == "one\n"
+        assert client.requests_from_adapter() == []
 
         # Turn 2: the same text before and after a tool call is two messages.
         self.scripted(
@@ -520,11 +538,11 @@ class AcpTurnTests(AcpSessionCase):
         )
         _, updates, finals = self.turn(client, session, text_block("twice"))
         live += finals
-        self.assertEqual(chunk_text(updates, "agent_message_chunk"), "samesame")
+        assert chunk_text(updates, "agent_message_chunk") == "samesame"
         message_ids = {
             update["messageId"] for update in chunks(updates, "agent_message_chunk")
         }
-        self.assertGreaterEqual(len(message_ids), 2)
+        assert len(message_ids) >= 2
         diffs = [
             (part["path"], part["oldText"], part["newText"])
             for update in live
@@ -532,8 +550,8 @@ class AcpTurnTests(AcpSessionCase):
             if part["type"] == "diff"
         ]
         created = str(self.workspace / "created.txt")
-        self.assertIn((created, None, "one\n"), diffs)
-        self.assertIn((created, "one\n", "two\n"), diffs)
+        assert (created, None, "one\n") in diffs
+        assert (created, "one\n", "two\n") in diffs
 
         # Turns 3 to 5: a tool-only turn whose output is truncated, a write to a
         # binary file (no diff), and a failed tool whose result is a reference.
@@ -545,38 +563,29 @@ class AcpTurnTests(AcpSessionCase):
         for code in programs:
             self.scripted(python(code), text(""))
             _, updates, finals = self.turn(client, session, text_block("run"))
-            self.assertEqual(len(finals), 1, updates)
+            assert len(finals) == 1, updates
             live += finals
             for update in updates:
-                self.assertLessEqual(
-                    len(json.dumps(update, separators=(",", ":")).encode()),
-                    256 * 1024,
+                assert len(json.dumps(update, separators=(",", ":")).encode()) <= (
+                    256 * 1024
                 )
         truncated, binary, failed = live[-3:]
-        self.assertIn(
-            "[albedo: tool output truncated to fit 256 KiB]", json.dumps(truncated)
+        assert "[albedo: tool output truncated to fit 256 KiB]" in json.dumps(truncated)
+        assert not any(part["type"] == "diff" for part in binary["content"])
+        assert any(
+            Path(location["path"]).name == "binary" for location in binary["locations"]
         )
-        self.assertFalse(any(part["type"] == "diff" for part in binary["content"]))
-        self.assertTrue(
-            any(
-                Path(location["path"]).name == "binary"
-                for location in binary["locations"]
-            )
-        )
-        self.assertEqual(failed["status"], "failed")
-        self.assertIn("tool-failure", json.dumps(failed))
+        assert failed["status"] == "failed"
+        assert "tool-failure" in json.dumps(failed)
         failure = next(
             row
             for row in self.app.history(session)["items"]
             if row["kind"] == "tool_result" and row["tool"]["status"] == "failed"
         )
-        self.assertTrue(
-            any(
-                part["kind"] == "reference" and part["reference"]["field"] == "result"
-                for part in failure["content"]
-            ),
-            failure,
-        )
+        assert any(
+            part["kind"] == "reference" and part["reference"]["field"] == "result"
+            for part in failure["content"]
+        ), failure
 
         # Live comes from actor events and replay from durable history: they
         # must agree. User blocks replay their URIs, never their payloads.
@@ -596,17 +605,17 @@ class AcpTurnTests(AcpSessionCase):
             if update["sessionUpdate"] == "tool_call_update"
             and update["status"] in ("completed", "failed")
         ]
-        self.assertEqual(loaded, live)
+        assert loaded == live
         replayed = chunk_text(replay.updates(session), "user_message_chunk")
         for value in ("review", image_uri, text_uri, blob_uri, "trailing question"):
-            self.assertIn(value, replayed)
+            assert value in replayed
         for payload in (image, "embedded-only text", blob):
-            self.assertNotIn(payload, replayed)
+            assert payload not in replayed
         self.scripted(text("noted"))
         self.turn(replay, session, text_block("follow up"))
         follow_up = user_messages(self.provider.requests[-1]["request"])
         for payload in (image, "embedded-only text", blob):
-            self.assertIn(payload, follow_up)
+            assert payload in follow_up
 
         # A load during a running turn replays history through its prompt,
         # then observes the rest of the turn live; a successor prompt sent
@@ -633,18 +642,15 @@ class AcpTurnTests(AcpSessionCase):
                 {"sessionId": session, "cwd": str(self.workspace), "mcpServers": []},
             )
         )
-        self.assertTrue(
-            chunk_text(loader.updates(session), "user_message_chunk").endswith(
-                "follow upwork"
-            )
+        assert chunk_text(loader.updates(session), "user_message_chunk").endswith(
+            "follow upwork"
         )
         replayed_text = chunk_text(loader.updates(session), "agent_message_chunk")
         successor = self.send_prompt(loader, session, text_block("after load"))
         self.release(gate)
-        self.assertEqual(self.stop_reason(loader.response(successor)), "end_turn")
-        self.assertEqual(
-            chunk_text(loader.updates(session), "agent_message_chunk"),
-            replayed_text + "after-load" * 2,
+        assert self.stop_reason(loader.response(successor)) == "end_turn"
+        assert chunk_text(loader.updates(session), "agent_message_chunk") == (
+            replayed_text + "after-load" * 2
         )
 
         # The editor's model choice is the session's alone and survives
@@ -654,22 +660,20 @@ class AcpTurnTests(AcpSessionCase):
             "configId": "model",
             "value": "second/other-model",
         }
-        self.assertError(
+        self.expect_error(
             loader.request(
                 "session/set_config_option", {**selection, "value": "missing/model"}
             ),
             -32602,
         )
         changed = self.result(loader.request("session/set_config_option", selection))
-        self.assertEqual(
-            changed["configOptions"][0]["currentValue"], selection["value"]
-        )
+        assert changed["configOptions"][0]["currentValue"] == selection["value"]
         self.scripted(text("switched"))
         self.turn(loader, session, text_block("use the selected model"))
-        self.assertEqual(self.provider.requests[-1]["model"], "other-model")
-        self.assertEqual(self.snapshot(session)["provider_profile"], "second")
+        assert self.provider.requests[-1]["model"] == "other-model"
+        assert self.snapshot(session)["provider_profile"] == "second"
         untouched = self.new_session(loader)
-        self.assertEqual(self.snapshot(untouched)["model"], "fixture-model")
+        assert self.snapshot(untouched)["model"] == "fixture-model"
         for method in ("session/resume", "session/load"):
             reattached = self.result(
                 loader.request(
@@ -681,9 +685,7 @@ class AcpTurnTests(AcpSessionCase):
                     },
                 )
             )
-            self.assertEqual(
-                reattached["configOptions"][0]["currentValue"], selection["value"]
-            )
+            assert reattached["configOptions"][0]["currentValue"] == selection["value"]
 
         # A workspace skill is a slash command and a $mention; only the exact
         # command or an unquoted mention activates it.
@@ -705,16 +707,15 @@ class AcpTurnTests(AcpSessionCase):
             before = len(self.provider.requests)
             self.turn(loader, session, text_block(message))
             submitted = latest_user(self.provider.requests[before]["request"])
-            self.assertEqual(marker in submitted, active, message)
+            assert (marker in submitted) == active, message
             if active and message.startswith("/"):
-                self.assertIn("check the prefix", submitted)
+                assert "check the prefix" in submitted
 
 
-@exclusive_class
-class AcpMcpTests(AcpSessionCase):
+class AcpMcp(AcpSessionCase):
     """The per-session MCP overlay: what the server sees, and what is never stored."""
 
-    def test_overlay_server_lifetime_follows_the_session(self) -> None:
+    def overlay_server_lifetime_follows_the_session(self) -> None:
         """J5: the overlay server runs in the workspace with the literal env and
         its tool reaches the model; a reattachment with the same servers keeps
         the same process, a reattachment whose server cannot start keeps it
@@ -724,25 +725,23 @@ class AcpMcpTests(AcpSessionCase):
         self.initialize(client)
         session, record_path = self.overlay(client)
         record = json.loads(wait_until_file(record_path, 30))
-        self.assertEqual(record["cwd"], str(self.workspace))
-        self.assertEqual(record["secret"], SECRET)
-        self.assertIsNone(record["ambient"])
-        self.assertEqual(
+        assert record["cwd"] == str(self.workspace)
+        assert record["secret"] == SECRET
+        assert record["ambient"] is None
+        assert (
             self.stop_reason(
                 self.prompt(client, session, text_block("use the overlay"))
-            ),
-            "end_turn",
+            )
+            == "end_turn"
         )
         request = self.provider.requests[0]["request"]
-        self.assertEqual(tool_names(request), ["python"])
-        self.assertIn("overlay/echo", mcp_operations(request))
+        assert tool_names(request) == ["python"]
+        assert "overlay/echo" in mcp_operations(request)
         # The call reached the server, which answered with its error.
         # The daemon reports an MCP error to the model without the server's text.
-        self.assertIn(
-            "MCP request failed", json.dumps(self.provider.requests[1]["request"])
-        )
+        assert "MCP request failed" in json.dumps(self.provider.requests[1]["request"])
         pid = int(wait_until_file(self.app.root / "overlay-pid", 30))
-        self.assertTrue(alive(pid))
+        assert alive(pid)
 
         # The server's state lives in the session composition, not in the
         # attachment, so a reattachment with the same servers keeps it.
@@ -762,23 +761,23 @@ class AcpMcpTests(AcpSessionCase):
             )
 
         broken = [{**self.overlay_servers[0], "command": "/nonexistent/editor-mcp"}]
-        self.assertError(resume(broken), -32602, "mcp_overlay_failed")
+        self.expect_error(resume(broken), -32602, "mcp_overlay_failed")
         self.result(resume(self.overlay_servers))
-        self.assertTrue(alive(pid), "the overlay server ended on reattachment")
-        self.assertEqual(
-            self.stop_reason(self.prompt(second, session, text_block("use it again"))),
-            "end_turn",
+        assert alive(pid), "the overlay server ended on reattachment"
+        assert (
+            self.stop_reason(self.prompt(second, session, text_block("use it again")))
+            == "end_turn"
         )
-        self.assertEqual(int((self.app.root / "overlay-pid").read_text()), pid)
+        assert int((self.app.root / "overlay-pid").read_text()) == pid
         self.app.idle(session)
-        self.assertEqual(stored_with(self.app.home, SECRET), [])
+        assert stored_with(self.app.home, SECRET) == []
 
         outcome = self.app.delete_tree(session)
         assert outcome is not None
-        self.assertEqual(outcome["state"], "complete")
+        assert outcome["state"] == "complete"
         wait_until(
             lambda: not alive(pid),
             30,
             "the overlay server outlived its forgotten session",
         )
-        self.assertTrue((self.app.root / "overlay-closed").exists())
+        assert (self.app.root / "overlay-closed").exists()

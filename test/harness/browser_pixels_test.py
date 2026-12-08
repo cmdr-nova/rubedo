@@ -2,7 +2,6 @@
 
 import struct
 import sys
-import unittest
 import zlib
 from collections.abc import Sequence
 from pathlib import Path
@@ -27,14 +26,9 @@ def png(colour: int, rows: Sequence[Sequence[int]]) -> bytes:
     )
 
 
-class PixelsTest(unittest.TestCase):
-    def test_gray_alpha_blocks_compare_gray_only(self) -> None:
-        # One gray level under two alphas: the same colour, seen twice.
-        opaque = png(4, [[90, 255] * 4] * 4)
-        clear = png(4, [[90, 0] * 4] * 4)
-        self.assertEqual(pixels.blocks(opaque), [(90.0,)])
-        self.assertEqual(pixels.blocks(opaque), pixels.blocks(clear))
-
-
-if __name__ == "__main__":
-    unittest.main()
+def test_gray_alpha_blocks_compare_gray_only() -> None:
+    # One gray level under two alphas: the same colour, seen twice.
+    opaque = png(4, [[90, 255] * 4] * 4)
+    clear = png(4, [[90, 0] * 4] * 4)
+    assert pixels.blocks(opaque) == [(90.0,)]
+    assert pixels.blocks(opaque) == pixels.blocks(clear)

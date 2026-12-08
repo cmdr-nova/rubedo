@@ -35,7 +35,6 @@ def main() -> None:
         Provider,
         Reply,
         latest_user,
-        on_daemon,
         operation_id,
         text,
     )
@@ -63,7 +62,7 @@ def main() -> None:
     provider = Provider(reply)
     daemon.boot()
     try:
-        with on_daemon(daemon), Albedo(provider, protocol="responses") as app:
+        with Albedo(provider, protocol="responses", daemon=daemon) as app:
             agents = app.workspace / "AGENTS.md"
             agents.write_text("FIRST_VERSION\n")
             session = app.session()
@@ -117,7 +116,7 @@ def main() -> None:
 
             app.restart(prepare=copy)
     finally:
-        provider.close()
+        provider.release()
         daemon.shutdown()
         daemon.discard()
     shutil.rmtree(OUT.parent / "__pycache__", ignore_errors=True)

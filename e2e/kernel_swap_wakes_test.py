@@ -17,61 +17,47 @@ keeps in test/harness/kernel_snapshot_test.py.
 
 import json
 import os
+import re
 import time
-import unittest
 from pathlib import Path
 from typing import Any
 
 import harness
-from harness import Albedo, Provider, Reply, exclusive, latest_user, python, text
+from harness import Albedo, Provider, Reply, latest_user, python, text
 from kernel_support import MARKER, ModelCells, editable_daemon
 
 
-# exclusive: boots an editable python bundle and restarts the daemon
-@exclusive
-class SwapWakeTests(ModelCells, unittest.TestCase):
+class SwapWake(ModelCells):
+    """A session on an editable python bundle, with cells run through the
+    model and a background deadline short enough to background a held job."""
+
     bundle: Path
 
-    def setUp(self) -> None:
-        self.cells = []
+    def script(self, request: dict[str, Any]) -> Reply:
+        user = latest_user(request)
+        if "background python cells finished" in user:
+            return text("wake seen")
+        if user.startswith("hold"):
+            return text("holding", delay=4.0)
+        if request["input"][-1].get("role") == "user" and self.cells:
+            return python(self.cells.pop(0))
+        return text("ok")
 
-        def script(request: dict[str, Any]) -> Reply:
-            user = latest_user(request)
-            if "background python cells finished" in user:
-                return text("wake seen")
-            if user.startswith("hold"):
-                return text("holding", delay=4.0)
-            if request["input"][-1].get("role") == "user" and self.cells:
-                return python(self.cells.pop(0))
-            return text("ok")
-
-        def prepare(app: Albedo) -> None:
-            launcher, self.bundle = editable_daemon(app.root)
-            app.env["ALBEDO_DAEMON"] = str(launcher)
-            app.env["ALBEDO_CELL_BACKGROUND_SECONDS"] = "0.5"
-
-        self.provider = Provider(script)
-        self.addCleanup(self.provider.close)
-        self.app = harness.Albedo(self.provider, protocol="responses", prepare=prepare)
-        self.app.__enter__()
-        self.addCleanup(self.app.__exit__, None, None, None)
-        self.session = self.app.session()
+    def prepare(self, app: Albedo) -> None:
+        launcher, self.bundle = editable_daemon(app.root)
+        app.env["ALBEDO_DAEMON"] = str(launcher)
+        app.env["ALBEDO_CELL_BACKGROUND_SECONDS"] = "0.5"
 
     def kernel(self) -> dict[str, Any]:
         with self.app.api(f"/sessions/{self.session}?tail=0") as response:
             return json.load(response)["kernel"]
 
-    def gate(self) -> Path:
-        gate = self.app.workspace / "cell-gate"
-        os.mkfifo(gate)
-        self.addCleanup(harness.release_fifo, gate)
-        return gate
-
     def held_cell(self) -> tuple[Path, str]:
         """Cell code whose backgrounded job runs until the gate is released:
         the cell finishes only when the test decides, like the incident's
         build, and the kernel's loop stays free to answer the daemon."""
-        gate = self.gate()
+        gate = self.app.workspace / "cell-gate"
+        os.mkfifo(gate)
         program = f"open({str(gate)!r}, 'rb').read(1)"
         code = (
             "import os, sys\nsurvivor = 41\n"
@@ -87,54 +73,64 @@ class SwapWakeTests(ModelCells, unittest.TestCase):
                 if "background python cells finished" in latest_user(record["request"]):
                     return latest_user(record["request"])
             time.sleep(0.1)
-        self.fail("the cell completion wake never reached the model")
-
-    @exclusive
-    def test_a_pending_cell_wake_survives_the_idle_kernel_swap(self) -> None:
-        gate, code = self.held_cell()
-        first, _ = self.cell(code)
-        self.assertEqual(first["status"], "backgrounded", first)
-
-        with (self.bundle / "albedo_bundle.py").open("a") as source:
-            source.write(MARKER)
-        self.app.restart()
-
-        # One slow turn on the still-stale kernel (its live job holds the
-        # swap). The gate is released mid-turn, so the background cell
-        # finishes and its wake retries while the session is busy, exactly as
-        # in the incident; the spurious park used to fire when this turn
-        # ended, starting a swap that killed the wake with the old kernel.
-        self.app.prompt(self.session, "hold").close()
-        harness.wait_until(
-            lambda: any(
-                harness.latest_user(r["request"]).startswith("hold")
-                for r in self.provider.requests
-            ),
-            30,
-            "hold turn never started",
-        )
-        harness.wait_until(
-            lambda: harness.release_fifo(gate), 10, "the held job never opened its gate"
-        )
-        self.app.idle(self.session)
-
-        self.wait_for_wake()
-        self.app.idle(self.session)
-
-        # The wake was admitted before the swap and survived it; the upgrade
-        # notice reaches the model with the next cell, which runs on the
-        # swapped kernel.
-        swapped, prompt = self.cell(
-            "import albedo_bundle, os\n"
-            "(survivor, getattr(albedo_bundle, 'MARKER', None), os.getpid())"
-        )
-        self.assertIn("The python kernel was upgraded to the new python bundle", prompt)
-        self.assertRegex(prompt, r"Restored: [^.]*\bsurvivor\b")
-        self.assertEqual(swapped.get("status"), "ok", swapped)
-        survivor, marker, _pid = swapped["value"].strip("()").split(", ")
-        self.assertEqual((survivor, marker), ("41", "'new bundle'"), swapped)
-        self.assertFalse(self.kernel()["stale"])
+        raise AssertionError("the cell completion wake never reached the model")
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_a_pending_cell_wake_survives_the_idle_kernel_swap() -> None:
+    swap = SwapWake()
+    with (
+        Provider(swap.script) as swap.provider,
+        Albedo(swap.provider, protocol="responses", prepare=swap.prepare) as swap.app,
+    ):
+        swap.session = swap.app.session()
+        gate, code = swap.held_cell()
+        try:
+            check_the_swap(swap, gate, code)
+        finally:
+            harness.release_fifo(gate)
+
+
+def check_the_swap(swap: SwapWake, gate: Path, code: str) -> None:
+    app, provider, session = swap.app, swap.provider, swap.session
+    first, _ = swap.cell(code)
+    assert first["status"] == "backgrounded", first
+
+    with (swap.bundle / "albedo_bundle.py").open("a") as source:
+        source.write(MARKER)
+    app.restart()
+
+    # One slow turn on the still-stale kernel (its live job holds the
+    # swap). The gate is released mid-turn, so the background cell
+    # finishes and its wake retries while the session is busy, exactly as
+    # in the incident; the spurious park used to fire when this turn
+    # ended, starting a swap that killed the wake with the old kernel.
+    app.prompt(session, "hold").close()
+    harness.wait_until(
+        lambda: any(
+            harness.latest_user(r["request"]).startswith("hold")
+            for r in provider.requests
+        ),
+        30,
+        "hold turn never started",
+    )
+    harness.wait_until(
+        lambda: harness.release_fifo(gate), 10, "the held job never opened its gate"
+    )
+    app.idle(session)
+
+    swap.wait_for_wake()
+    app.idle(session)
+
+    # The wake was admitted before the swap and survived it; the upgrade
+    # notice reaches the model with the next cell, which runs on the
+    # swapped kernel.
+    swapped, prompt = swap.cell(
+        "import albedo_bundle, os\n"
+        "(survivor, getattr(albedo_bundle, 'MARKER', None), os.getpid())"
+    )
+    assert "The python kernel was upgraded to the new python bundle" in prompt
+    assert re.search(r"Restored: [^.]*\bsurvivor\b", prompt), prompt
+    assert swapped.get("status") == "ok", swapped
+    survivor, marker, _pid = swapped["value"].strip("()").split(", ")
+    assert (survivor, marker) == ("41", "'new bundle'"), swapped
+    assert not swap.kernel()["stale"]

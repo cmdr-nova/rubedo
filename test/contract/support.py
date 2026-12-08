@@ -15,11 +15,15 @@ as `test/contract/run.py` sets, or else what `test/beams.py` finds, which
 builds the checkout first outside the gate, so a peer never runs stale code.
 """
 
+import atexit
+import contextlib
+import functools
 import json
 import os
 import struct
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, BinaryIO
 
@@ -47,6 +51,22 @@ def _read_exact(stream: BinaryIO, size: int) -> bytes:
             raise EOFError("contract peer closed its pipe")
         data.extend(chunk)
     return bytes(data)
+
+
+def shared[T](make: Callable[[contextlib.ExitStack], T]) -> Callable[[], T]:
+    """The peers one test module's tests share: started by the first test that
+    asks, with each close registered on the stack `make` receives, and closed
+    when the test process exits. A peer's process start is most of a
+    contract's cost, so it starts once per module, not once per test.
+    """
+    stack = contextlib.ExitStack()
+    atexit.register(stack.close)
+
+    @functools.cache
+    def get() -> T:
+        return make(stack)
+
+    return get
 
 
 def ebin_dirs() -> list[str]:

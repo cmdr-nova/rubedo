@@ -13,9 +13,9 @@ apps/albedo/test/albedo/composition/imagegen_plugin_test.gleam.
 """
 
 import base64
+import contextlib
 import json
 import time
-import unittest
 from pathlib import Path
 from typing import Any
 
@@ -24,56 +24,47 @@ from harness import (
     Albedo,
     Provider,
     Reply,
-    exclusive,
     latest_user,
     python,
     text,
 )
 
 
-@exclusive
-class ImagegenTest(unittest.TestCase):
-    def setUp(self) -> None:
-        self.service = ImageService()
-        self.addCleanup(self.service.close)
+class Images:
+    """A test's fake image service, its scripted model, and its session."""
+
+    def __init__(self, service: ImageService) -> None:
+        self.service = service
         self.code = ""
         self.pending_cell = False
+        self.app: Albedo
+        self.session = ""
 
-        def script(request: dict[str, Any]) -> Reply:
-            if (
-                self.pending_cell
-                and request["messages"][-1].get("role") == "user"
-                and latest_user(request).startswith("run image cell")
-            ):
-                self.pending_cell = False
-                return python(self.code)
-            return text("done")
+    def __call__(self, request: dict[str, Any]) -> Reply:
+        if (
+            self.pending_cell
+            and request["messages"][-1].get("role") == "user"
+            and latest_user(request).startswith("run image cell")
+        ):
+            self.pending_cell = False
+            return python(self.code)
+        return text("done")
 
-        self.provider = Provider(script)
-        self.addCleanup(self.provider.close)
-
-        def prepare(app: Albedo) -> None:
-            app.env["ALBEDO_TEST_CODEX_IMAGE_ENDPOINT"] = self.service.url
-            app.store_secrets(
-                "accounts",
-                {
-                    "openai-codex": {
-                        "type": "oauth",
-                        "access": "image-fixture-access",
-                        "refresh": "never-refresh-fixture",
-                        "expires": int(time.time() * 1000) + 86400000,
-                        "accountId": "image-fixture-account",
-                        "email": "image@example.invalid",
-                    }
-                },
-            )
-
-        self.app = Albedo(self.provider, prepare=prepare)
-        self.app.__enter__()
-        self.addCleanup(self.app.__exit__, None, None, None)
-        self.session = self.app.session()
-        self.select_extensions({"imagegen": True})
-        self.reload()
+    def prepare(self, app: Albedo) -> None:
+        app.env["ALBEDO_TEST_CODEX_IMAGE_ENDPOINT"] = self.service.url
+        app.store_secrets(
+            "accounts",
+            {
+                "openai-codex": {
+                    "type": "oauth",
+                    "access": "image-fixture-access",
+                    "refresh": "never-refresh-fixture",
+                    "expires": int(time.time() * 1000) + 86400000,
+                    "accountId": "image-fixture-account",
+                    "email": "image@example.invalid",
+                }
+            },
+        )
 
     def select_extensions(
         self, choices: dict[str, bool], session: str | None = None
@@ -95,7 +86,7 @@ class ImagegenTest(unittest.TestCase):
             f"/sessions/{session or self.session}/reload", {"target": "session"}
         ) as response:
             result = json.load(response)
-        self.assertEqual(result["session"]["state"], "applied", result)
+        assert result["session"]["state"] == "applied", result
 
     def cell(self, code: str, session: str | None = None) -> tuple[str, dict[str, Any]]:
         self.code = code
@@ -111,16 +102,14 @@ class ImagegenTest(unittest.TestCase):
             for item in self.app.history(session)["items"]
             if item["kind"] == "tool_result"
         ]
-        self.assertEqual(
-            len(tools), before + 1, "script did not execute exactly one new cell"
-        )
+        assert len(tools) == before + 1, "script did not execute exactly one new cell"
         tool = tools[-1]
         result = next(
             json.loads(part["value"])
             for part in tool["content"]
             if part["kind"] == "json" and part["field"] == "result"
         )
-        self.assertEqual(result["status"], "ok", result)
+        assert result["status"] == "ok", result
         return result["output"].strip(), tool
 
     def refused(self, expression: str, session: str | None = None) -> str:
@@ -136,67 +125,77 @@ else:
         )
         return output
 
-    def test_a_generation_reaches_codex_once_and_publishes_its_image(self) -> None:
-        # Large enough that its preview nears the kernel link's frame limit.
-        self.service.image = png(1200, 1200, noise=True)
-        self.assertGreater(len(self.service.image), 4 * 1024 * 1024)
-        self.service.body = {
-            "data": [
-                {
-                    "b64_json": base64.b64encode(self.service.image).decode(),
-                    "generation_id": "generation-fixture",
-                }
-            ]
-        }
-        local = self.app.workspace / "reference.png"
-        local.write_bytes(png(2, 4))
-        output, tool = self.cell(
-            "r = await imagegen.generate('repaint it amber', "
-            f"references=[{str(local)!r}], transparent_background=True)\n"
-            "print(json.dumps(r))\nshow_image(r.path)"
-        )
-        result = json.loads(output)
-        self.assertEqual(Path(result["path"]).read_bytes(), self.service.image)
-        self.assertEqual(
-            (result["mime_type"], result["width"], result["height"], result["bytes"]),
-            ("image/png", 1200, 1200, len(self.service.image)),
-        )
-        self.assertEqual(result["request_id"], "request-fixture")
-        self.assertEqual(result["generation_id"], "generation-fixture")
-        self.assertTrue(any(part["kind"] == "image" for part in tool["content"]), tool)
-        [request] = self.service.requests
-        self.assertEqual(request["path"], "/backend-api/codex/images/edits")
-        self.assertEqual(
-            request["headers"].get("authorization"), "Bearer image-fixture-access"
-        )
-        self.assertEqual(
-            request["headers"].get("chatgpt-account-id"), "image-fixture-account"
-        )
-        self.assertEqual(request["body"]["prompt"], "repaint it amber")
-        self.assertEqual(request["body"]["background"], "transparent")
-        self.assertEqual(
-            request["body"]["images"],
-            [
+
+def test_a_generation_reaches_codex_once_and_publishes_its_image() -> None:
+    with contextlib.closing(ImageService()) as service:
+        images = Images(service)
+        with (
+            Provider(images) as provider,
+            Albedo(provider, prepare=images.prepare) as app,
+        ):
+            images.app = app
+            images.session = app.session()
+            images.select_extensions({"imagegen": True})
+            images.reload()
+            # Large enough that its preview nears the kernel link's frame limit.
+            images.service.image = png(1200, 1200, noise=True)
+            assert len(images.service.image) > 4 * 1024 * 1024
+            images.service.body = {
+                "data": [
+                    {
+                        "b64_json": base64.b64encode(images.service.image).decode(),
+                        "generation_id": "generation-fixture",
+                    }
+                ]
+            }
+            local = app.workspace / "reference.png"
+            local.write_bytes(png(2, 4))
+            output, tool = images.cell(
+                "r = await imagegen.generate('repaint it amber', "
+                f"references=[{str(local)!r}], transparent_background=True)\n"
+                "print(json.dumps(r))\nshow_image(r.path)"
+            )
+            result = json.loads(output)
+            assert Path(result["path"]).read_bytes() == images.service.image
+            assert (
+                result["mime_type"],
+                result["width"],
+                result["height"],
+                result["bytes"],
+            ) == ("image/png", 1200, 1200, len(images.service.image))
+            assert result["request_id"] == "request-fixture"
+            assert result["generation_id"] == "generation-fixture"
+            assert any(part["kind"] == "image" for part in tool["content"]), tool
+            [request] = images.service.requests
+            assert request["path"] == "/backend-api/codex/images/edits"
+            assert (
+                request["headers"].get("authorization") == "Bearer image-fixture-access"
+            )
+            assert (
+                request["headers"].get("chatgpt-account-id") == "image-fixture-account"
+            )
+            assert request["body"]["prompt"] == "repaint it amber"
+            assert request["body"]["background"] == "transparent"
+            assert request["body"]["images"] == [
                 {
                     "image_url": "data:image/png;base64,"
                     + base64.b64encode(local.read_bytes()).decode()
                 }
-            ],
-        )
+            ]
 
-        # A refusal keeps its status and request id, and is not retried.
-        self.service.status = 401
-        self.service.body = {"error": {"message": "fixture refusal"}}
-        output = self.refused("imagegen.generate('one request only')")
-        self.assertIn("401", output)
-        self.assertIn("request-fixture", output)
-        self.assertEqual(len(self.service.requests), 2)
+            # A refusal keeps its status and request id, and is not retried.
+            images.service.status = 401
+            images.service.body = {"error": {"message": "fixture refusal"}}
+            output = images.refused("imagegen.generate('one request only')")
+            assert "401" in output
+            assert "request-fixture" in output
+            assert len(images.service.requests) == 2
 
-        # A request whose outcome is unknown is never sent again, by the
-        # binding or by a later turn.
-        self.service.drop = True
-        self.refused("imagegen.generate('accepted but outcome unknown')")
-        self.assertEqual(len(self.service.requests), 3)
-        self.app.prompt(self.session, "continue without generating").close()
-        self.app.idle(self.session)
-        self.assertEqual(len(self.service.requests), 3)
+            # A request whose outcome is unknown is never sent again, by the
+            # binding or by a later turn.
+            images.service.drop = True
+            images.refused("imagegen.generate('accepted but outcome unknown')")
+            assert len(images.service.requests) == 3
+            app.prompt(images.session, "continue without generating").close()
+            app.idle(images.session)
+            assert len(images.service.requests) == 3

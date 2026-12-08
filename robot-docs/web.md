@@ -254,7 +254,7 @@ daemon.
   helper, stale changes launch nothing. Do not run the helper through a port
   read without a deadline, or a stuck helper keeps running after the request
   ends. [`test/iroh-helper.sh`](../test/iroh-helper.sh) builds the helper and
-  prints its Cargo output path. `test.sh` and direct `e2e/run.py` runs export
+  prints its Cargo output path. `test.sh` and a direct end-to-end run export
   that path as `ALBEDO_IROH_BIN`, while a snapshot launcher uses it as a
   default.
 - **IDNA validation for web addresses.** Firefox checks each `xn--` label as

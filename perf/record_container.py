@@ -379,7 +379,7 @@ print(json.dumps(checks))
     provider = harness.Provider(script)
     daemon = harness.Daemon("perf-isolation")
     try:
-        with harness.on_daemon(daemon), harness.Albedo(provider) as app:
+        with harness.Albedo(provider, daemon=daemon) as app:
             session = app.session()
             app.prompt(session, "check isolation").close()
             app.idle(session, timeout=120)
@@ -397,7 +397,7 @@ print(json.dumps(checks))
             print("agent-cell isolation:", evidence, flush=True)
     finally:
         daemon.shutdown()
-        provider.close()
+        provider.release()
         harness.shutdown()
 
 

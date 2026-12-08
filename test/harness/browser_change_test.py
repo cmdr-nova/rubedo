@@ -11,7 +11,6 @@ sleeps.
 
 import random
 import sys
-import unittest
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -128,50 +127,45 @@ def run(scene: Scene, horizon: int) -> tuple[int | None, Any, ChangeDetector]:
     return None, None, detector
 
 
-class ChangeDetectorTests(unittest.TestCase):
-    @settings(max_examples=hypothesis_profiles.cases(400))
-    @given(scenes())
-    def test_a_change_counts_only_above_the_noise_floor(self, scene: Scene) -> None:
-        floor = len(scene.drift) / scene.blocks
-        changed = len(scene.change) / scene.blocks
-        horizon = scene.start + 6
-        found, fraction, detector = run(scene, horizon)
-        assert detector.floor is not None
-        self.assertAlmostEqual(detector.floor, floor)
-        if changed >= scene.min_change:
-            # Seen on the frame it happened, with the floor's blocks counted.
-            self.assertEqual(found, scene.start)
-            assert fraction is not None
-            self.assertAlmostEqual(fraction, changed + floor)
-        else:
-            self.assertIsNone(found)
-            self.assertAlmostEqual(detector.most, changed + floor)
-            self.assertEqual(
-                detector.shortfall(),
-                f"Region did not change enough: max change {changed + floor:.1%},"
-                f" noise floor {floor:.1%}, wanted {scene.min_change:.1%}.",
-            )
-
-    def test_a_timeout_during_calibration_reports_an_unmeasured_floor(self) -> None:
-        detector = ChangeDetector(0.02, 24, 4, 3)
-        detector.feed([(0.0,)])
-        self.assertIn("noise floor unmeasured", detector.shortfall())
-
-    def test_half_the_region_holds_to_min_change(self) -> None:
-        """The old browser case: half of a quiet region turns blue."""
-        quiet: Frame = [(0.0,)] * 8
-        half: Frame = [(200.0,)] * 4 + [(0.0,)] * 4
-        frames = [quiet] * 8 + [half]
-        short = ChangeDetector(0.6, 24, 4, 3)
-        self.assertEqual([short.feed(frame) for frame in frames][-1], None)
-        self.assertEqual(
-            short.shortfall(),
-            "Region did not change enough: max change 50.0%,"
-            " noise floor 0.0%, wanted 60.0%.",
+@settings(max_examples=hypothesis_profiles.cases(400))
+@given(scenes())
+def test_a_change_counts_only_above_the_noise_floor(scene: Scene) -> None:
+    floor = len(scene.drift) / scene.blocks
+    changed = len(scene.change) / scene.blocks
+    horizon = scene.start + 6
+    found, fraction, detector = run(scene, horizon)
+    assert detector.floor is not None
+    assert round(detector.floor - floor, 7) == 0
+    if changed >= scene.min_change:
+        # Seen on the frame it happened, with the floor's blocks counted.
+        assert found == scene.start
+        assert fraction is not None
+        assert round(fraction - (changed + floor), 7) == 0
+    else:
+        assert found is None
+        assert round(detector.most - (changed + floor), 7) == 0
+        assert detector.shortfall() == (
+            f"Region did not change enough: max change {changed + floor:.1%},"
+            f" noise floor {floor:.1%}, wanted {scene.min_change:.1%}."
         )
-        enough = ChangeDetector(0.4, 24, 4, 3)
-        self.assertEqual([enough.feed(frame) for frame in frames][-1], 0.5)
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_a_timeout_during_calibration_reports_an_unmeasured_floor() -> None:
+    detector = ChangeDetector(0.02, 24, 4, 3)
+    detector.feed([(0.0,)])
+    assert "noise floor unmeasured" in detector.shortfall()
+
+
+def test_half_the_region_holds_to_min_change() -> None:
+    """The old browser case: half of a quiet region turns blue."""
+    quiet: Frame = [(0.0,)] * 8
+    half: Frame = [(200.0,)] * 4 + [(0.0,)] * 4
+    frames = [quiet] * 8 + [half]
+    short = ChangeDetector(0.6, 24, 4, 3)
+    assert [short.feed(frame) for frame in frames][-1] is None
+    assert short.shortfall() == (
+        "Region did not change enough: max change 50.0%,"
+        " noise floor 0.0%, wanted 60.0%."
+    )
+    enough = ChangeDetector(0.4, 24, 4, 3)
+    assert [enough.feed(frame) for frame in frames][-1] == 0.5

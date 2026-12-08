@@ -11,8 +11,9 @@ through `compile_cell` directly.
 """
 
 import sys
-import unittest
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "python"))
@@ -95,21 +96,20 @@ ALLOWED = [
 ]
 
 
-class TruncateGuardTest(unittest.TestCase):
-    def test_writers_bound_by_with_statements_are_refused(self) -> None:
-        for source in REFUSED:
-            with self.subTest(source=source):
-                with self.assertRaises(SyntaxError) as raised:
-                    compile_cell(source, "<albedo:guard>")
-                self.assertEqual(GUIDANCE, raised.exception.msg)
+@pytest.mark.parametrize("source", REFUSED)
+def test_writers_bound_by_with_statements_are_refused(source: str) -> None:
+    with pytest.raises(SyntaxError) as raised:
+        compile_cell(source, "<albedo:guard>")
+    assert GUIDANCE == raised.value.msg
 
-    def test_safe_with_statements_still_compile(self) -> None:
-        for source in ALLOWED:
-            with self.subTest(source=source):
-                compile_cell(source, "<albedo:guard>")
 
-    def test_the_inline_form_is_still_refused(self) -> None:
-        source = "open('a.txt', 'w').write(open('a.txt').read())\nNone"
-        with self.assertRaises(SyntaxError) as raised:
-            compile_cell(source, "<albedo:guard>")
-        self.assertEqual(GUIDANCE, raised.exception.msg)
+@pytest.mark.parametrize("source", ALLOWED)
+def test_safe_with_statements_still_compile(source: str) -> None:
+    compile_cell(source, "<albedo:guard>")
+
+
+def test_the_inline_form_is_still_refused() -> None:
+    source = "open('a.txt', 'w').write(open('a.txt').read())\nNone"
+    with pytest.raises(SyntaxError) as raised:
+        compile_cell(source, "<albedo:guard>")
+    assert GUIDANCE == raised.value.msg

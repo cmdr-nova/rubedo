@@ -9,11 +9,11 @@ process with its jobs, which is all of it a daemon would add.
 """
 
 import os
-import shutil
 import sys
 import tempfile
-import unittest
 from pathlib import Path
+from types import TracebackType
+from typing import Self
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "python"))
@@ -22,18 +22,29 @@ from albedo_plugins import files as files_plugin  # noqa: E402
 from job_wake_test import Owner  # noqa: E402
 
 
-class FilesPluginTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.cells = 0
-        self.owner = self.start()
+class Workspace:
+    """A kernel with the files plugin, in a fresh workspace."""
 
-    def start(self, env: dict[str, str] | None = None) -> Owner:
-        """A kernel with the files plugin, in a fresh workspace."""
-        owner = Owner(["files", "run"], env)
-        self.addCleanup(owner.close)
-        owner.wait_for(lambda f: f.get("type") == "ready")
-        self.workspace = Path(owner.workspace)
-        return owner
+    def __init__(self, env: dict[str, str] | None = None) -> None:
+        self.cells = 0
+        self.owner = Owner(["files", "run"], env)
+
+    def __enter__(self) -> Self:
+        try:
+            self.owner.wait_for(lambda f: f.get("type") == "ready")
+        except BaseException:
+            self.owner.close()
+            raise
+        self.workspace = Path(self.owner.workspace)
+        return self
+
+    def __exit__(
+        self,
+        _type: type[BaseException] | None,
+        _error: BaseException | None,
+        _traceback: TracebackType | None,
+    ) -> None:
+        self.owner.close()
 
     def execute(self, code: str) -> str:
         """What the cell printed; it must succeed."""
@@ -43,70 +54,82 @@ class FilesPluginTests(unittest.TestCase):
         done = self.owner.wait_for(
             lambda f: f.get("type") == "done" and f.get("id") == id, timeout=60
         )
-        self.assertEqual(done["status"], "ok", done)
+        assert done["status"] == "ok", done
         return done["output"]
 
-    def test_a_clipped_search_returns_truncated_rows(self) -> None:
-        """A search whose output exceeds one preview page returns the rows
-        it kept and says it was truncated, instead of raising."""
-        (self.workspace / "note.txt").write_text(
+
+def test_a_clipped_search_returns_truncated_rows() -> None:
+    """A search whose output exceeds one preview page returns the rows
+    it kept and says it was truncated, instead of raising."""
+    with Workspace() as fx:
+        (fx.workspace / "note.txt").write_text(
             "pinned short\n" + "pinned " + "x" * 100_000
         )
-        output = self.execute(
+        output = fx.execute(
             "rows = await files.find('pinned', 'note.txt')\n"
             "print([row.line for row in rows], rows.truncated)"
         )
-        self.assertEqual(output.strip(), "[1] True")
+        assert output.strip() == "[1] True"
 
-    def test_an_edit_miss_says_when_only_whitespace_differs(self) -> None:
-        (self.workspace / "note.txt").write_text("if ok:\n    run()\n")
-        output = self.execute(
+
+def test_an_edit_miss_says_when_only_whitespace_differs() -> None:
+    with Workspace() as fx:
+        (fx.workspace / "note.txt").write_text("if ok:\n    run()\n")
+        output = fx.execute(
             "for old in ('if ok:\\n\\trun()', 'absent'):\n"
             "    try:\n        files.edit('note.txt', old, 'x')\n"
             "    except ValueError as error:\n        print(str(error).splitlines()[0])"
         )
         lines = output.splitlines()
-        self.assertIn("whitespace differs", lines[0])
-        self.assertNotIn("whitespace differs", lines[1])
+        assert "whitespace differs" in lines[0]
+        assert "whitespace differs" not in lines[1]
 
-    def test_find_searches_workspace_and_returns_context(self) -> None:
-        (self.workspace / "note.txt").write_text("before\nneedle\nafter\n")
-        output = self.execute(
+
+def test_find_searches_workspace_and_returns_context() -> None:
+    with Workspace() as fx:
+        (fx.workspace / "note.txt").write_text("before\nneedle\nafter\n")
+        output = fx.execute(
             "rows = await files.find('needle', '.', context=1)\n"
             "print(rows)\nprint(files.read('note.txt', start_line=2, end_line=2))"
         )
-        self.assertIn("note.txt", output)
-        self.assertIn("needle", output)
-        self.assertIn("before", output)
-        self.assertIn("after", output)
+        assert "note.txt" in output
+        assert "needle" in output
+        assert "before" in output
+        assert "after" in output
 
-    def test_an_empty_find_says_what_was_searched_and_skipped(self) -> None:
-        (self.workspace / ".ignore").write_text("ignored.txt\n")
-        (self.workspace / "ignored.txt").write_text("needle\n")
-        (self.workspace / ".dot.txt").write_text("needle\n")
-        (self.workspace / "plain.txt").write_text("nothing\n")
-        output = self.execute(
+
+def test_an_empty_find_says_what_was_searched_and_skipped() -> None:
+    with Workspace() as fx:
+        (fx.workspace / ".ignore").write_text("ignored.txt\n")
+        (fx.workspace / "ignored.txt").write_text("needle\n")
+        (fx.workspace / ".dot.txt").write_text("needle\n")
+        (fx.workspace / "plain.txt").write_text("nothing\n")
+        output = fx.execute(
             "print(await files.find('needle', '.'))\n"
             "print(await files.find('needle', '.', hidden=True, ignored=True))"
         )
-        self.assertIn("no matches for 'needle'", output)
-        self.assertIn("1 files searched", output)
-        self.assertIn("skipped hidden files, .gitignore/.ignore rules", output)
-        self.assertIn("ignored.txt", output)
-        self.assertIn("rerun with hidden=True and/or ignored=True", output)
-        self.assertEqual(output.count("no matches"), 1, output)
+        assert "no matches for 'needle'" in output
+        assert "1 files searched" in output
+        assert "skipped hidden files, .gitignore/.ignore rules" in output
+        assert "ignored.txt" in output
+        assert "rerun with hidden=True and/or ignored=True" in output
+        assert output.count("no matches") == 1, output
 
-    def test_find_in_a_missing_root_raises_instead_of_returning_nothing(self) -> None:
-        self.execute(
+
+def test_find_in_a_missing_root_raises_instead_of_returning_nothing() -> None:
+    with Workspace() as fx:
+        fx.execute(
             "try:\n    await files.find('needle', 'nowhere')\n"
             "except FileNotFoundError:\n    pass\n"
             "else:\n    raise AssertionError('missing search root accepted')"
         )
 
-    def test_cat_round_trips_text_and_write_refuses_a_read_listing(self) -> None:
-        (self.workspace / "note.txt").write_bytes(b"a\r\n\nb\n")
-        (self.workspace / "latin.txt").write_bytes(b"caf\xe9\n")
-        output = self.execute(
+
+def test_cat_round_trips_text_and_write_refuses_a_read_listing() -> None:
+    with Workspace() as fx:
+        (fx.workspace / "note.txt").write_bytes(b"a\r\n\nb\n")
+        (fx.workspace / "latin.txt").write_bytes(b"caf\xe9\n")
+        output = fx.execute(
             "text = await files.cat('note.txt')\n"
             "assert text == 'a\\r\\n\\nb\\n', repr(text)\n"
             "files.write('note.txt', text.replace('b', 'c'))\n"
@@ -118,21 +141,22 @@ class FilesPluginTests(unittest.TestCase):
             "try:\n    files.cat('latin.txt')\n"
             "except ValueError as error:\n    print('cat:', error)"
         )
-        self.assertEqual(output.count("refused: content is a files.read listing"), 2)
-        self.assertIn("numbered lines 1-3", output)
-        self.assertIn("cat: latin.txt is not UTF-8", output)
-        self.assertEqual((self.workspace / "note.txt").read_bytes(), b"a\r\n\nc\n")
-        self.assertEqual((self.workspace / "table.md").read_text(), "1 | a\n2 | b\n")
+        assert output.count("refused: content is a files.read listing") == 2
+        assert "numbered lines 1-3" in output
+        assert "cat: latin.txt is not UTF-8" in output
+        assert (fx.workspace / "note.txt").read_bytes() == b"a\r\n\nc\n"
+        assert (fx.workspace / "table.md").read_text() == "1 | a\n2 | b\n"
 
-    def test_reads_and_searches_refuse_the_secret_store(self) -> None:
-        """creds.json, named directly or through a symlink, is refused by
-        reads and searches, and a search over the home skips it."""
-        home = Path(tempfile.mkdtemp(prefix="albedo-home-"))
-        self.addCleanup(shutil.rmtree, home)
-        secret = "fixture-refresh-secret"
-        (home / "creds.json").write_text(f'{{"refresh": "{secret}"}}')
-        self.owner = self.start({"ALBEDO_HOME": str(home)})
-        output = self.execute(
+
+def test_reads_and_searches_refuse_the_secret_store(tmp_path: Path) -> None:
+    """creds.json, named directly or through a symlink, is refused by
+    reads and searches, and a search over the home skips it."""
+    home = tmp_path / "albedo-home"
+    home.mkdir()
+    secret = "fixture-refresh-secret"
+    (home / "creds.json").write_text(f'{{"refresh": "{secret}"}}')
+    with Workspace({"ALBEDO_HOME": str(home)}) as fx:
+        output = fx.execute(
             "import os\n"
             "home = os.environ['ALBEDO_HOME']\n"
             "os.symlink(f'{home}/creds.json', 'creds-link.json')\n"
@@ -144,51 +168,58 @@ class FilesPluginTests(unittest.TestCase):
             "print('home search', await files.find('fixture-refresh', home,"
             " hidden=True))"
         )
-        self.assertNotIn(secret, output)
-        self.assertEqual(output.count("refused read"), 2, output)
-        self.assertIn("refused find", output)
-        self.assertIn("home search []", output)
+        assert secret not in output
+        assert output.count("refused read") == 2, output
+        assert "refused find" in output
+        assert "home search []" in output
 
-    def test_a_file_result_is_awaitable_and_offers_content_and_text(self) -> None:
-        (self.workspace / "note.txt").write_text("hello\n")
-        output = self.execute(
+
+def test_a_file_result_is_awaitable_and_offers_content_and_text() -> None:
+    with Workspace() as fx:
+        (fx.workspace / "note.txt").write_text("hello\n")
+        output = fx.execute(
             "text = await files.read('note.txt')\n"
             "print('awaited:', text.strip())\n"
             "print('content:', (await files.read('note.txt')).content.strip())\n"
             "print('text:', files.read('note.txt').text.strip())"
         )
-        self.assertIn("awaited: 1 | hello", output)
-        self.assertIn("content: 1 | hello", output)
-        self.assertIn("text: 1 | hello", output)
+        assert "awaited: 1 | hello" in output
+        assert "content: 1 | hello" in output
+        assert "text: 1 | hello" in output
 
-    def test_paths_searches_a_list_of_directories_with_a_list_of_globs(self) -> None:
+
+def test_paths_searches_a_list_of_directories_with_a_list_of_globs() -> None:
+    with Workspace() as fx:
         for directory, name in [("a", "one.md"), ("b", "two.txt"), ("c", "three.md")]:
-            (self.workspace / directory).mkdir()
-            (self.workspace / directory / name).write_text("x")
-        output = self.execute(
+            (fx.workspace / directory).mkdir()
+            (fx.workspace / directory / name).write_text("x")
+        output = fx.execute(
             "rows = await files.paths(None, ['a', 'b'], glob=['*.md', '*.txt'])\n"
             "print(sorted(str(row) for row in rows))"
         )
-        self.assertIn("one.md", output)
-        self.assertIn("two.txt", output)
-        self.assertNotIn("three.md", output)
+        assert "one.md" in output
+        assert "two.txt" in output
+        assert "three.md" not in output
 
-    def test_paths_globs_with_color_enabled_in_ripgrep_config(self) -> None:
-        config = Path(self.enterContext(tempfile.TemporaryDirectory())) / "ripgrep.conf"
-        config.write_text("--pretty\n")
-        self.owner = self.start({"RIPGREP_CONFIG_PATH": str(config)})
-        (self.workspace / "src" / "deep").mkdir(parents=True)
-        (self.workspace / "src" / "deep" / "stream_test.go").write_text("x")
-        output = self.execute(
+
+def test_paths_globs_with_color_enabled_in_ripgrep_config(tmp_path: Path) -> None:
+    config = tmp_path / "ripgrep.conf"
+    config.write_text("--pretty\n")
+    with Workspace({"RIPGREP_CONFIG_PATH": str(config)}) as fx:
+        (fx.workspace / "src" / "deep").mkdir(parents=True)
+        (fx.workspace / "src" / "deep" / "stream_test.go").write_text("x")
+        output = fx.execute(
             "print([str(row) for row in await files.paths('src/*/*_test.go')])\n"
             "print([str(row) for row in await files.paths('./src/*/*_test.go')])"
         )
-        self.assertEqual(output.count("['src/deep/stream_test.go']"), 2, output)
+        assert output.count("['src/deep/stream_test.go']") == 2, output
 
-    def test_file_reads_enforce_budgets_and_character_limit_precedence(self) -> None:
-        (self.workspace / "budget.txt").write_text("a\nbb\nc\nd\n")
-        (self.workspace / "numbered.txt").write_text("\n" * 999_999 + "x\nz")
-        output = self.execute(
+
+def test_file_reads_enforce_budgets_and_character_limit_precedence() -> None:
+    with Workspace() as fx:
+        (fx.workspace / "budget.txt").write_text("a\nbb\nc\nd\n")
+        (fx.workspace / "numbered.txt").write_text("\n" * 999_999 + "x\nz")
+        output = fx.execute(
             "first = '     1 | a'\n"
             "second = '     2 | bb'\n"
             "both = first + '\\n' + second\n"
@@ -249,15 +280,17 @@ class FilesPluginTests(unittest.TestCase):
             ")\n"
             "print('budgets and numbering checked')"
         )
-        self.assertEqual(output.strip(), "budgets and numbering checked")
+        assert output.strip() == "budgets and numbering checked"
 
-    def test_file_reads_count_requested_windows_and_eof_exactly(self) -> None:
-        (self.workspace / "window.txt").write_text("a\nb\nc\nd")
+
+def test_file_reads_count_requested_windows_and_eof_exactly() -> None:
+    with Workspace() as fx:
+        (fx.workspace / "window.txt").write_text("a\nb\nc\nd")
         pattern = "a\r\nb\rc\nd\ve\ff\x1cg\x1dh\x1ei\x85j\u2028k\u2029last\n".encode()
-        (self.workspace / "bulk.txt").write_bytes(
+        (fx.workspace / "bulk.txt").write_bytes(
             b"head\r\n" + pattern * 10_000 + b"tail\xe2\x82"
         )
-        output = self.execute(
+        output = fx.execute(
             "assert (\n"
             "    files.read('window.txt', start_line=2, end_line=3)\n"
             "    == '     2 | b\\n     3 | c'\n"
@@ -322,14 +355,14 @@ class FilesPluginTests(unittest.TestCase):
             ")\n"
             "print('window counts checked')"
         )
-        self.assertEqual(output.strip(), "window counts checked")
+        assert output.strip() == "window counts checked"
 
-    def test_file_reads_count_giant_lines_without_shortening_them(self) -> None:
-        (self.workspace / "giant.txt").write_text(
-            "head\n" + "x" * 1_048_576 + "\ntail\n"
-        )
-        (self.workspace / "unicode.txt").write_text("é" * 110_000)
-        output = self.execute(
+
+def test_file_reads_count_giant_lines_without_shortening_them() -> None:
+    with Workspace() as fx:
+        (fx.workspace / "giant.txt").write_text("head\n" + "x" * 1_048_576 + "\ntail\n")
+        (fx.workspace / "unicode.txt").write_text("é" * 110_000)
+        output = fx.execute(
             "assert files.read('giant.txt', start_line=3) == '     3 | tail'\n"
             "assert files.read('giant.txt', end_line=1) == '     1 | head'\n"
             "rejected = files.read('giant.txt', start_line=2, end_line=2)\n"
@@ -369,75 +402,60 @@ class FilesPluginTests(unittest.TestCase):
             ")\n"
             "print('giant lines counted and returned intact')"
         )
-        self.assertEqual(output.strip(), "giant lines counted and returned intact")
+        assert output.strip() == "giant lines counted and returned intact"
 
 
-class GlobbedTests(unittest.TestCase):
-    def test_globbed_matches_ripgrep_relative_and_slashless_patterns(self) -> None:
-        self.assertTrue(files_plugin._globbed(Path("src/main.py"), ["src/**/*.py"]))
-        self.assertTrue(files_plugin._globbed(Path("src/a/b.py"), ["src/**/*.py"]))
-        self.assertTrue(files_plugin._globbed(Path("src/main.py"), ["src/*.py"]))
-        self.assertFalse(files_plugin._globbed(Path("src/a/b.py"), ["src/*.py"]))
-        self.assertTrue(files_plugin._globbed(Path("src/a/b.py"), ["*.py"]))
-        self.assertTrue(files_plugin._globbed(Path("a.py"), ["*.py"]))
-        self.assertTrue(files_plugin._globbed(Path("src/main.py"), ["./src/*.py"]))
-        self.assertFalse(files_plugin._globbed(Path("src/a/b.py"), ["./src/*.py"]))
-        self.assertTrue(files_plugin._globbed(Path("src/main.py"), ["/src/*.py"]))
-        self.assertFalse(
-            files_plugin._globbed(Path("other/src/main.py"), ["/src/*.py"])
-        )
-        self.assertTrue(files_plugin._globbed(Path("main.py"), ["/*.py"]))
-        self.assertFalse(files_plugin._globbed(Path("src/main.py"), ["/*.py"]))
+def test_globbed_matches_ripgrep_relative_and_slashless_patterns() -> None:
+    assert files_plugin._globbed(Path("src/main.py"), ["src/**/*.py"])
+    assert files_plugin._globbed(Path("src/a/b.py"), ["src/**/*.py"])
+    assert files_plugin._globbed(Path("src/main.py"), ["src/*.py"])
+    assert not files_plugin._globbed(Path("src/a/b.py"), ["src/*.py"])
+    assert files_plugin._globbed(Path("src/a/b.py"), ["*.py"])
+    assert files_plugin._globbed(Path("a.py"), ["*.py"])
+    assert files_plugin._globbed(Path("src/main.py"), ["./src/*.py"])
+    assert not files_plugin._globbed(Path("src/a/b.py"), ["./src/*.py"])
+    assert files_plugin._globbed(Path("src/main.py"), ["/src/*.py"])
+    assert not files_plugin._globbed(Path("other/src/main.py"), ["/src/*.py"])
+    assert files_plugin._globbed(Path("main.py"), ["/*.py"])
+    assert not files_plugin._globbed(Path("src/main.py"), ["/*.py"])
 
-    def test_fallback_search_globs_relative_and_absolute_targets(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
-            (root / "src" / "a").mkdir(parents=True)
-            main_py = root / "src" / "main.py"
-            nested_py = root / "src" / "a" / "b.py"
-            main_py.write_text("needle\n")
-            nested_py.write_text("needle\n")
-            previous = Path.cwd()
-            os.chdir(root)
-            try:
-                for target, prefix in ((Path("."), "src"), (root, f"{root}/src")):
-                    self.assertEqual(
-                        sorted(
-                            files_plugin._fallback_paths(
-                                None, [target], ["src/*.py"], 100, False
-                            ),
-                            key=str,
-                        ),
-                        [f"{prefix}/main.py"],
-                    )
-                    self.assertEqual(
-                        sorted(
-                            files_plugin._fallback_paths(
-                                None, [target], ["src/**/*.py"], 100, False
-                            ),
-                            key=str,
-                        ),
-                        sorted([f"{prefix}/main.py", f"{prefix}/a/b.py"]),
-                    )
-                    rows, _ = files_plugin._fallback_scan(
-                        "needle", [target], "src/*.py", 0, 50, True, True, False, False
-                    )
-                    paths: list[str] = []
-                    for row in rows:
-                        assert isinstance(row, files_plugin.Match)
-                        paths.append(row.path)
-                    self.assertEqual(paths, [f"{prefix}/main.py"])
-                self.assertEqual(
-                    list(
-                        files_plugin._fallback_paths(
-                            None, [root], [f"{root}/src/*.py"], 100, False
-                        )
+
+def test_fallback_search_globs_relative_and_absolute_targets() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve()
+        (root / "src" / "a").mkdir(parents=True)
+        main_py = root / "src" / "main.py"
+        nested_py = root / "src" / "a" / "b.py"
+        main_py.write_text("needle\n")
+        nested_py.write_text("needle\n")
+        previous = Path.cwd()
+        os.chdir(root)
+        try:
+            for target, prefix in ((Path("."), "src"), (root, f"{root}/src")):
+                assert sorted(
+                    files_plugin._fallback_paths(
+                        None, [target], ["src/*.py"], 100, False
                     ),
-                    [f"{root}/src/main.py"],
+                    key=str,
+                ) == [f"{prefix}/main.py"]
+                assert sorted(
+                    files_plugin._fallback_paths(
+                        None, [target], ["src/**/*.py"], 100, False
+                    ),
+                    key=str,
+                ) == sorted([f"{prefix}/main.py", f"{prefix}/a/b.py"])
+                rows, _ = files_plugin._fallback_scan(
+                    "needle", [target], "src/*.py", 0, 50, True, True, False, False
                 )
-            finally:
-                os.chdir(previous)
-
-
-if __name__ == "__main__":
-    unittest.main()
+                paths: list[str] = []
+                for row in rows:
+                    assert isinstance(row, files_plugin.Match)
+                    paths.append(row.path)
+                assert paths == [f"{prefix}/main.py"]
+            assert list(
+                files_plugin._fallback_paths(
+                    None, [root], [f"{root}/src/*.py"], 100, False
+                )
+            ) == [f"{root}/src/main.py"]
+        finally:
+            os.chdir(previous)

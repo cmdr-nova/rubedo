@@ -168,8 +168,8 @@ uses public runtime entrypoints. Run the same fixture normally and under CPU and
 disk contention:
 
 ```sh
-ALBEDO_ADMISSION_REPORT=/tmp/admission.jsonl nix develop -c python3 e2e/run.py "$PWD/test/manual/admission_measure_test.py"
-ALBEDO_ADMISSION_REPORT=/tmp/admission-stress.jsonl nix develop -c python3 test/manual/stress.py python3 e2e/run.py "$PWD/test/manual/admission_measure_test.py"
+ALBEDO_ADMISSION_REPORT=/tmp/admission.jsonl nix develop -c python3 -m pytest test/manual/admission_measure_test.py
+ALBEDO_ADMISSION_REPORT=/tmp/admission-stress.jsonl nix develop -c python3 test/manual/stress.py python3 -m pytest test/manual/admission_measure_test.py
 ```
 
 [`runtime/measurement`](../apps/albedo/src/albedo/runtime/measurement.gleam)

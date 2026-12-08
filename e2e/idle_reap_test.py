@@ -14,9 +14,7 @@ provider would read no cache on every resumed turn.
 
 import json
 import subprocess
-import tempfile
 import time
-import unittest
 from pathlib import Path
 from typing import Any
 
@@ -25,7 +23,6 @@ from harness import (
     Provider,
     Reply,
     before_note,
-    exclusive,
     latest_user,
     python,
     system_prompt,
@@ -48,77 +45,66 @@ def kernels(home: Path) -> list[int]:
     ]
 
 
-# exclusive: changes the daemon idle timeout and counts all its kernels
-@exclusive
-class IdleReapTests(unittest.TestCase):
-    def test_a_released_kernel_restores_its_state_and_the_request_extends(
-        self,
-    ) -> None:
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        modules = directory.name
-        (Path(modules) / "reap_helper.py").write_text("VALUE = 'helper'\n")
+def test_a_released_kernel_restores_its_state_and_the_request_extends(
+    tmp_path: Path,
+) -> None:
+    modules = str(tmp_path)
+    (tmp_path / "reap_helper.py").write_text("VALUE = 'helper'\n")
 
-        def script(request: dict[str, Any]) -> Reply:
-            if request["input"][-1].get("role") == "user":
-                prompt = before_note(latest_user(request))
-                if prompt == "remember handles":
-                    return python(
-                        "import sys, json\n"
-                        f"sys.path.insert(0, {modules!r})\n"
-                        "import reap_helper\n"
-                        "codec = json\n"
-                        "done = run('true')\n"
-                        "await done"
-                    )
-                if prompt == "recall handles":
-                    return python(
-                        "print('handles', reap_helper.VALUE, codec.dumps([1]), "
-                        "done.exit_code, done.command, type(done).__name__)"
-                    )
-            return text("ok")
+    def script(request: dict[str, Any]) -> Reply:
+        if request["input"][-1].get("role") == "user":
+            prompt = before_note(latest_user(request))
+            if prompt == "remember handles":
+                return python(
+                    "import sys, json\n"
+                    f"sys.path.insert(0, {modules!r})\n"
+                    "import reap_helper\n"
+                    "codec = json\n"
+                    "done = run('true')\n"
+                    "await done"
+                )
+            if prompt == "recall handles":
+                return python(
+                    "print('handles', reap_helper.VALUE, codec.dumps([1]), "
+                    "done.exit_code, done.command, type(done).__name__)"
+                )
+        return text("ok")
 
-        provider = Provider(script)
-        self.addCleanup(provider.close)
-        with Albedo(
+    with (
+        Provider(script) as provider,
+        Albedo(
             provider,
             protocol="responses",
             prepare=lambda app: app.env.update(
                 ALBEDO_TEST_TIME_SCALE="100",
                 ALBEDO_IDLE_SECONDS=str(IDLE_SECONDS),
             ),
-        ) as app:
-            existing = set(kernels(app.home))
-            session = app.session()
-            app.prompt(session, "remember handles").close()
-            app.idle(session)
-            before = len(provider.requests)
-            deadline = time.monotonic() + IDLE_SECONDS * 4
-            while time.monotonic() < deadline and set(kernels(app.home)) - existing:
-                time.sleep(0.1)
-            self.assertEqual(set(kernels(app.home)) - existing, set())
-            self.assertTrue((app.home / "kernels" / f"{session}.state").exists())
+        ) as app,
+    ):
+        existing = set(kernels(app.home))
+        session = app.session()
+        app.prompt(session, "remember handles").close()
+        app.idle(session)
+        before = len(provider.requests)
+        deadline = time.monotonic() + IDLE_SECONDS * 4
+        while time.monotonic() < deadline and set(kernels(app.home)) - existing:
+            time.sleep(0.1)
+        assert set(kernels(app.home)) - existing == set()
+        assert (app.home / "kernels" / f"{session}.state").exists()
 
-            app.prompt(session, "recall handles").close()
-            app.idle(session)
-            requests = [item["request"] for item in provider.requests]
-            # A lossless restore adds no note to the turn.
-            self.assertEqual(latest_user(requests[before]), "recall handles")
-            outputs = [item.get("output", "") for item in requests[-1]["input"]]
-            self.assertTrue(
-                any("handles helper [1] 0 true Job" in output for output in outputs),
-                outputs,
-            )
-            last_before, first_after = requests[before - 1], requests[before]
-            self.assertEqual(first_after["tools"], last_before["tools"])
-            self.assertEqual(system_prompt(first_after), system_prompt(last_before))
-            prefix = last_before["input"]
-            self.assertEqual(
-                json.dumps(first_after["input"][: len(prefix)], sort_keys=True),
-                json.dumps(prefix, sort_keys=True),
-                "history before the release changed",
-            )
-
-
-if __name__ == "__main__":
-    unittest.main()
+        app.prompt(session, "recall handles").close()
+        app.idle(session)
+        requests = [item["request"] for item in provider.requests]
+        # A lossless restore adds no note to the turn.
+        assert latest_user(requests[before]) == "recall handles"
+        outputs = [item.get("output", "") for item in requests[-1]["input"]]
+        assert any("handles helper [1] 0 true Job" in output for output in outputs), (
+            outputs
+        )
+        last_before, first_after = requests[before - 1], requests[before]
+        assert first_after["tools"] == last_before["tools"]
+        assert system_prompt(first_after) == system_prompt(last_before)
+        prefix = last_before["input"]
+        assert json.dumps(first_after["input"][: len(prefix)], sort_keys=True) == (
+            json.dumps(prefix, sort_keys=True)
+        ), "history before the release changed"

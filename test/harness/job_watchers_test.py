@@ -5,24 +5,40 @@ Daemon E2E cannot reliably provide that control.
 
 import sys
 import textwrap
-import unittest
 from pathlib import Path
-from typing import Any
+from types import TracebackType
+from typing import Any, Self
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from job_wake_test import Owner
 
 
-class JobWatchersTest(unittest.TestCase):
-    def setUp(self) -> None:
+class Kernel:
+    """A kernel with the run and files plugins, imported for its cells."""
+
+    def __init__(self) -> None:
         self.owner = Owner(["run", "files"])
-        self.addCleanup(self.owner.close)
-        self.owner.wait_for(lambda frame: frame.get("type") == "ready")
         self.cells = 0
-        self.cell(
-            "import albedo_cells as kernel, asyncio, gc, weakref\n"
-            "from albedo_plugins import run as runner, files as file_plugin"
-        )
+
+    def __enter__(self) -> Self:
+        try:
+            self.owner.wait_for(lambda frame: frame.get("type") == "ready")
+            self.cell(
+                "import albedo_cells as kernel, asyncio, gc, weakref\n"
+                "from albedo_plugins import run as runner, files as file_plugin"
+            )
+        except BaseException:
+            self.owner.close()
+            raise
+        return self
+
+    def __exit__(
+        self,
+        _type: type[BaseException] | None,
+        _error: BaseException | None,
+        _traceback: TracebackType | None,
+    ) -> None:
+        self.owner.close()
 
     def cell(self, code: str) -> dict[str, Any]:
         self.cells += 1
@@ -33,11 +49,13 @@ class JobWatchersTest(unittest.TestCase):
         done = self.owner.wait_for(
             lambda frame: frame.get("type") == "done" and frame.get("id") == cell_id
         )
-        self.assertEqual(done["status"], "ok", done)
+        assert done["status"] == "ok", done
         return done
 
-    def test_an_early_read_does_not_consume_the_completion_watcher(self) -> None:
-        self.cell("""
+
+def test_an_early_read_does_not_consume_the_completion_watcher() -> None:
+    with Kernel() as kernel:
+        kernel.cell("""
             job = run('echo', 'result')
             output.read(job.id)
             await asyncio.shield(job.task)
@@ -46,8 +64,10 @@ class JobWatchersTest(unittest.TestCase):
             assert job._read
         """)
 
-    def test_forgotten_jobs_and_internal_file_commands_release_watchers(self) -> None:
-        self.cell("""
+
+def test_forgotten_jobs_and_internal_file_commands_release_watchers() -> None:
+    with Kernel() as kernel:
+        kernel.cell("""
             job = run('true')
             await job
             reference = weakref.ref(job)
@@ -61,8 +81,10 @@ class JobWatchersTest(unittest.TestCase):
             assert not [c for c in kernel.ARCHIVES.values() if c.kind == 'job']
         """)
 
-    def test_eviction_releases_jobs_but_preserves_held_handles(self) -> None:
-        self.cell("""
+
+def test_eviction_releases_jobs_but_preserves_held_handles() -> None:
+    with Kernel() as kernel:
+        kernel.cell("""
             # Exercise eviction, not 64 process launches under the owner's wait.
             runner.RETAINED_LIMIT = kernel.LIMITS['job'] = 4
             held = run('echo', 'held output')
@@ -85,8 +107,10 @@ class JobWatchersTest(unittest.TestCase):
             assert held.tail().strip() == 'held output' and await held is held
         """)
 
-    def test_other_callables_and_replacement_watchers_remain_usable(self) -> None:
-        self.cell("""
+
+def test_other_callables_and_replacement_watchers_remain_usable() -> None:
+    with Kernel() as kernel:
+        kernel.cell("""
             capture = kernel.background_capture('callables')
             reads = []
             kernel.watch_output(capture.id, lambda: reads.append('function'))
@@ -107,7 +131,3 @@ class JobWatchersTest(unittest.TestCase):
             kernel.forget_output(capture.id)
             assert capture.id not in kernel.READ_WATCHERS
         """)
-
-
-if __name__ == "__main__":
-    unittest.main()

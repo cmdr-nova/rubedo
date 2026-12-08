@@ -7,31 +7,42 @@ process groups and one real helper process, which only a controlled test can
 arrange without daemon timing.
 """
 
+import contextlib
 import json
 import os
 import signal
 import subprocess
 import sys
-import unittest
-from typing import Any
+from typing import Any, Self
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 HELPER = os.path.join(ROOT, "python", "albedo_signal.py")
 SLEEPER = "import time\nwhile True: time.sleep(1)"
 
 
-class SignalHelperTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.helper = subprocess.Popen(
-            [sys.executable, "-u", HELPER, "--serve"],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            text=True,
-        )
-        assert self.helper.stdin is not None and self.helper.stdout is not None
-        self.stdin, self.stdout = self.helper.stdin, self.helper.stdout
-        self.addCleanup(self.finish)
-        self.assertEqual(json.loads(self.stdout.readline()), {"ready": True})
+class Helper:
+    """The signal helper serving on a pipe, ready."""
+
+    def __enter__(self) -> Self:
+        self.stack = contextlib.ExitStack()
+        try:
+            self.helper = subprocess.Popen(
+                [sys.executable, "-u", HELPER, "--serve"],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                text=True,
+            )
+            assert self.helper.stdin is not None and self.helper.stdout is not None
+            self.stdin, self.stdout = self.helper.stdin, self.helper.stdout
+            self.stack.callback(self.finish)
+            assert json.loads(self.stdout.readline()) == {"ready": True}
+        except BaseException:
+            self.stack.close()
+            raise
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.stack.close()
 
     def finish(self) -> None:
         if self.helper.poll() is None:
@@ -52,36 +63,38 @@ class SignalHelperTests(unittest.TestCase):
             for reply in (json.loads(self.stdout.readline()) for _ in range(count))
         }
 
-    def test_concurrent_stops_are_answered_by_the_same_helper(self) -> None:
+
+def test_concurrent_stops_are_answered_by_the_same_helper() -> None:
+    with Helper() as case:
         children = [
             subprocess.Popen([sys.executable, "-c", SLEEPER], start_new_session=True)
             for _ in range(8)
         ]
-        self.addCleanup(lambda: [c.kill() for c in children])
+        case.stack.callback(lambda: [c.kill() for c in children])
         for index, child in enumerate(children):
             target = {"pid": child.pid, "pgid": child.pid, "label": f"k{index}"}
-            self.ask(index, {"targets": [target], "term_ms": 250, "kill_ms": 1000})
-        answers = self.answers(len(children))
-        self.assertEqual(sorted(answers), list(range(8)))
+            case.ask(index, {"targets": [target], "term_ms": 250, "kill_ms": 1000})
+        answers = case.answers(len(children))
+        assert sorted(answers) == list(range(8))
         for index, child in enumerate(children):
             ending = answers[index]["targets"][0]
-            self.assertTrue(answers[index]["ok"], answers[index])
-            self.assertTrue(ending["gone"], ending)
-            self.assertEqual(ending["label"], f"k{index}")
-            self.assertEqual(child.wait(5), -signal.SIGTERM)
-        self.assertIsNone(self.helper.poll(), "the helper ended after its first stops")
-
-    def test_a_bad_request_is_answered_and_the_helper_keeps_serving(self) -> None:
-        self.ask(1, {"targets": "not a list"})
-        self.ask(2, {"targets": [{"pid": 999999, "label": "gone"}]})
-        answers = self.answers(2)
-        self.assertFalse(answers[1]["ok"])
-        self.assertTrue(answers[2]["ok"], answers[2])
-
-    def test_the_helper_exits_when_its_input_closes(self) -> None:
-        self.stdin.close()
-        self.assertEqual(self.helper.wait(10), 0)
+            assert answers[index]["ok"], answers[index]
+            assert ending["gone"], ending
+            assert ending["label"] == f"k{index}"
+            assert child.wait(5) == -signal.SIGTERM
+        assert case.helper.poll() is None, "the helper ended after its first stops"
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_a_bad_request_is_answered_and_the_helper_keeps_serving() -> None:
+    with Helper() as case:
+        case.ask(1, {"targets": "not a list"})
+        case.ask(2, {"targets": [{"pid": 999999, "label": "gone"}]})
+        answers = case.answers(2)
+        assert not answers[1]["ok"]
+        assert answers[2]["ok"], answers[2]
+
+
+def test_the_helper_exits_when_its_input_closes() -> None:
+    with Helper() as case:
+        case.stdin.close()
+        assert case.helper.wait(10) == 0

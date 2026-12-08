@@ -20,8 +20,9 @@ import concurrent.futures
 import subprocess
 import sys
 import tempfile
-import unittest
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "test"))
@@ -146,25 +147,25 @@ def expected_path(fixture: Path) -> Path:
     return fixture.with_suffix(".expected")
 
 
-class PersistedTermsTest(unittest.TestCase):
-    def test_each_fixture_decodes_first_in_a_fresh_vm(self) -> None:
-        cases = fixtures()
-        self.assertTrue(cases, "no persisted-term fixtures")
-        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
-            decoded = list(
-                pool.map(lambda case: decode(case[0], case[1], load_all=False), cases)
+def test_each_fixture_decodes_first_in_a_fresh_vm() -> None:
+    cases = fixtures()
+    assert cases, "no persisted-term fixtures"
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        decoded = list(
+            pool.map(lambda case: decode(case[0], case[1], load_all=False), cases)
+        )
+    # Every fixture that decodes differently is reported, not just the first.
+    differ = []
+    for (family, fixture), actual in zip(cases, decoded, strict=True):
+        expected = base64.b64encode(expected_path(fixture).read_bytes()).decode()
+        if actual != expected:
+            differ.append(
+                f"{family}: {fixture.relative_to(ROOT)} decodes differently in a"
+                f" fresh VM.\nexpected:\n{show(expected)}\n"
+                f"actual:\n{show(actual)}"
             )
-        for (family, fixture), actual in zip(cases, decoded, strict=True):
-            with self.subTest(family=family, fixture=fixture.name):
-                expected = base64.b64encode(
-                    expected_path(fixture).read_bytes()
-                ).decode()
-                if actual != expected:
-                    self.fail(
-                        f"{fixture.relative_to(ROOT)} decodes differently in a"
-                        f" fresh VM.\nexpected:\n{show(expected)}\n"
-                        f"actual:\n{show(actual)}"
-                    )
+    if differ:
+        pytest.fail("\n\n".join(differ))
 
 
 def record() -> None:
@@ -185,4 +186,4 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["--record"]:
         record()
     else:
-        unittest.main()
+        raise SystemExit(pytest.main([__file__]))

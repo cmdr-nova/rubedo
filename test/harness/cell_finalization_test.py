@@ -7,8 +7,8 @@ background cell never finished. E2E cannot make the kernel's own helpers raise,
 so these checks patch them inside a real kernel driven through its owner channel.
 """
 
-import unittest
-from typing import Any
+import contextlib
+from typing import Any, Self
 
 from kernel_owner_support import OwnerChannel
 
@@ -33,12 +33,18 @@ relieve, deliver_trace = kernel.albedo_spill.relieve, kernel.deliver_trace
 """
 
 
-class CellFinalizationTest(unittest.TestCase):
-    def setUp(self) -> None:
-        self.channel = OwnerChannel([])
-        self.addCleanup(self.channel.close)
-        self.assertEqual(self.channel.recv()["type"], "ready")
-        self.assertEqual(self.done("save", SAVE)["status"], "ok")
+class Owner(contextlib.ExitStack):
+    def __enter__(self) -> Self:
+        super().__enter__()
+        try:
+            self.channel = OwnerChannel([])
+            self.callback(self.channel.close)
+            assert self.channel.recv()["type"] == "ready"
+            assert self.done("save", SAVE)["status"] == "ok"
+        except BaseException:
+            self.close()
+            raise
+        return self
 
     def done(self, id: str, code: str, status: str | None = None) -> dict[str, Any]:
         self.channel.send({"type": "execute", "id": id, "code": code})
@@ -52,53 +58,59 @@ class CellFinalizationTest(unittest.TestCase):
 
     def assert_kernel_continues(self) -> None:
         restored = self.done("restore", RESTORE)
-        self.assertEqual(restored["status"], "ok", restored)
-        self.assertIn(f"pid {self.channel.process.pid} kept 42", restored["output"])
+        assert restored["status"] == "ok", restored
+        assert f"pid {self.channel.process.pid} kept 42" in restored["output"]
 
     def assert_finalizer_faults_reported(self, done: dict[str, Any]) -> None:
-        self.assertEqual(done["status"], "ok", done)
-        self.assertIn("large values were not moved to disk", done["output"])
-        self.assertIn("file-change trace not delivered", done["output"])
-        self.assertIn("forced finalizer fault", done["output"])
+        assert done["status"] == "ok", done
+        assert "large values were not moved to disk" in done["output"]
+        assert "file-change trace not delivered" in done["output"]
+        assert "forced finalizer fault" in done["output"]
 
-    def test_foreground_cell_keeps_its_status_when_finalizers_raise(self) -> None:
-        self.assert_finalizer_faults_reported(self.done("broken", BREAK_FINALIZERS))
-        self.assert_kernel_continues()
 
-    def test_background_cell_finishes_and_wakes_when_finalizers_raise(self) -> None:
-        self.done(
+def test_foreground_cell_keeps_its_status_when_finalizers_raise() -> None:
+    with Owner() as owner:
+        owner.assert_finalizer_faults_reported(owner.done("broken", BREAK_FINALIZERS))
+        owner.assert_kernel_continues()
+
+
+def test_background_cell_finishes_and_wakes_when_finalizers_raise() -> None:
+    with Owner() as owner:
+        owner.done(
             "fast", "import albedo_cells as kernel\nkernel.BACKGROUND_SECONDS = 0.05\n"
         )
-        self.channel.send(
+        owner.channel.send(
             {
                 "type": "execute",
                 "id": "broken",
                 "code": BREAK_FINALIZERS + "import time\ntime.sleep(0.5)\n",
             }
         )
-        self.channel.wait_for(
+        owner.channel.wait_for(
             lambda frame: frame["type"] == "done" and frame["status"] == "backgrounded"
         )
-        done = self.channel.wait_for(
+        done = owner.channel.wait_for(
             lambda frame: frame["type"] == "done" and frame["id"] == "broken"
         )
-        self.assert_finalizer_faults_reported(done)
-        self.channel.wait_for(
+        owner.assert_finalizer_faults_reported(done)
+        owner.channel.wait_for(
             lambda frame: frame["type"] == "cells" and frame["live"] == 0
         )
-        wake = self.channel.wait_for(
+        wake = owner.channel.wait_for(
             lambda frame: (
                 frame["type"] == "call" and frame.get("method") == "cells.completed"
             )
         )
-        self.assertIn("broken: status=ok", wake["args"]["text"])
-        self.channel.send(
+        assert "broken: status=ok" in wake["args"]["text"]
+        owner.channel.send(
             {"type": "reply", "id": wake["id"], "value": {"ok": True, "value": None}}
         )
-        self.assert_kernel_continues()
+        owner.assert_kernel_continues()
 
-    def test_a_done_frame_that_cannot_be_built_ends_the_cell_as_an_error(self) -> None:
-        done = self.done(
+
+def test_a_done_frame_that_cannot_be_built_ends_the_cell_as_an_error() -> None:
+    with Owner() as owner:
+        done = owner.done(
             "unbuildable",
             "import albedo_cells as kernel\n"
             "def boom(self, ship=None):\n"
@@ -106,34 +118,37 @@ class CellFinalizationTest(unittest.TestCase):
             "kernel.Capture.encoded_images = boom\n"
             "kept = 41\n",
         )
-        self.assertEqual(done["status"], "error", done)
-        self.assertIn("forced result fault", done["output"])
-        self.done(
+        assert done["status"] == "error", done
+        assert "forced result fault" in done["output"]
+        owner.done(
             "repair",
             "kernel.Capture.encoded_images = lambda self, ship=None: []\n",
         )
-        self.assert_kernel_continues()
+        owner.assert_kernel_continues()
 
-    def test_unprintable_result_fault_and_system_exit_are_contained(self) -> None:
+
+def test_unprintable_result_fault_and_system_exit_are_contained() -> None:
+    with Owner() as owner:
         for expression in ("SystemExit('result fault')", "Bad()"):
-            with self.subTest(expression=expression):
-                done = self.done(
-                    "bad-" + expression,
-                    "class Bad(Exception):\n"
-                    "    def __repr__(self): raise RuntimeError('repr failed')\n"
-                    "def boom(self, ship=None):\n"
-                    f"    raise {expression}\n"
-                    "kernel.Capture.encoded_images = boom\nkept = 41\n",
-                )
-                self.assertEqual(done["status"], "error", done)
-                self.done(
-                    "repair-" + expression,
-                    "kernel.Capture.encoded_images = lambda self, ship=None: []",
-                )
-                self.assert_kernel_continues()
+            done = owner.done(
+                "bad-" + expression,
+                "class Bad(Exception):\n"
+                "    def __repr__(self): raise RuntimeError('repr failed')\n"
+                "def boom(self, ship=None):\n"
+                f"    raise {expression}\n"
+                "kernel.Capture.encoded_images = boom\nkept = 41\n",
+            )
+            assert done["status"] == "error", done
+            owner.done(
+                "repair-" + expression,
+                "kernel.Capture.encoded_images = lambda self, ship=None: []",
+            )
+            owner.assert_kernel_continues()
 
-    def test_background_value_append_failure_still_retires_and_wakes(self) -> None:
-        self.done(
+
+def test_background_value_append_failure_still_retires_and_wakes() -> None:
+    with Owner() as owner:
+        owner.done(
             "append-setup",
             """
 original_write = kernel.Capture.write
@@ -145,39 +160,35 @@ kernel.Capture.write = fail_result
 kept = 41
 """,
         )
-        self.channel.send(
+        owner.channel.send(
             {
                 "type": "execute",
                 "id": "append",
                 "code": "await kernel.host('test.gate', {})\n42",
             }
         )
-        gate = self.channel.wait_for(
+        gate = owner.channel.wait_for(
             lambda f: f["type"] == "call" and f.get("method") == "test.gate"
         )
-        self.channel.send({"type": "cell_claim", "id": "claim", "cell": "append"})
-        claim = self.channel.wait_for(
+        owner.channel.send({"type": "cell_claim", "id": "claim", "cell": "append"})
+        claim = owner.channel.wait_for(
             lambda f: f["type"] == "cell_claim" and f["id"] == "claim"
         )
-        self.assertEqual(claim["done"]["status"], "backgrounded")
-        self.channel.send(
+        assert claim["done"]["status"] == "backgrounded"
+        owner.channel.send(
             {"type": "reply", "id": gate["id"], "value": {"ok": True, "value": None}}
         )
-        done = self.channel.wait_for(
+        done = owner.channel.wait_for(
             lambda f: f["type"] == "done" and f["id"] == "append"
         )
-        self.assertEqual(done["status"], "ok", done)
-        self.assertIn("result append failed", done["output"])
-        self.channel.wait_for(lambda f: f["type"] == "cells" and f["live"] == 0)
-        wake = self.channel.wait_for(
+        assert done["status"] == "ok", done
+        assert "result append failed" in done["output"]
+        owner.channel.wait_for(lambda f: f["type"] == "cells" and f["live"] == 0)
+        wake = owner.channel.wait_for(
             lambda f: f["type"] == "call" and f.get("method") == "cells.completed"
         )
-        self.channel.send(
+        owner.channel.send(
             {"type": "reply", "id": wake["id"], "value": {"ok": True, "value": None}}
         )
-        self.done("restore-write", "kernel.Capture.write = original_write")
-        self.assert_kernel_continues()
-
-
-if __name__ == "__main__":
-    unittest.main()
+        owner.done("restore-write", "kernel.Capture.write = original_write")
+        owner.assert_kernel_continues()

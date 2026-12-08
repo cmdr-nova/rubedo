@@ -10,14 +10,12 @@ was out of reach, are checked in process by
 apps/albedo/test/albedo/transfer/move_finish_test.gleam.
 """
 
-import atexit
 import json
 import shutil
 import tempfile
-import threading
-import unittest
+from contextlib import ExitStack
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 from _transfer_support import (
     finish_move,
@@ -31,35 +29,13 @@ from harness import (
     Albedo,
     Daemon,
     Provider,
-    current_daemon,
-    exclusive_class,
     operation_id,
-    peer_daemon,
     text,
 )
 
 OWNER = "100000000000000010"
 GUILD = "200000000000000001"
 CHANNEL = "300000000000000001"
-
-
-_fakes: dict[Daemon, FakeDiscord] = {}
-_fakes_lock = threading.Lock()
-
-
-def daemon_fake() -> FakeDiscord:
-    """The fake Discord of the daemon this test runs on. The tests a class
-    daemon serves in turn must prepare the same address for it, and the
-    runner runs the class's batches at once, each on a daemon of its own."""
-    daemon = current_daemon()
-    with _fakes_lock:
-        if daemon not in _fakes:
-            fake = FakeDiscord()
-            atexit.register(fake.stop)
-            fake.add_user(OWNER, "ana", global_name="Ana")
-            fake.add_guild(GUILD, "Lab", channels=[{"id": CHANNEL, "name": "general"}])
-            _fakes[daemon] = fake
-        return _fakes[daemon]
 
 
 def extensions(home: Path) -> None:
@@ -69,46 +45,59 @@ def extensions(home: Path) -> None:
     )
 
 
-# exclusive: the daemons' PATH holds the loopback ssh and their bots reach
-# their daemon's fake Discord
-@exclusive_class
-class MoveChecklistTests(unittest.TestCase):
+class Checklist:
     remote_home: Path
     hosts: Path
 
-    def setUp(self) -> None:
-        self.fake = daemon_fake()
-
-        def target_prepare(daemon: Daemon) -> None:
-            daemon.env["ALBEDO_DISCORD_API"] = self.fake.api_url
-            extensions(daemon.home)
-
-        self.target = peer_daemon("checklist-target", target_prepare)
-
-        def prepare(app: Albedo) -> None:
-            loopback = loopback_ssh(
-                app, Path(tempfile.mkdtemp(prefix="host-", dir=app.root))
+    def __enter__(self) -> Self:
+        self.stack = ExitStack()
+        try:
+            # The daemons' bots reach this test's own fake Discord.
+            self.fake = FakeDiscord()
+            self.stack.callback(self.fake.stop)
+            self.fake.add_user(OWNER, "ana", global_name="Ana")
+            self.fake.add_guild(
+                GUILD, "Lab", channels=[{"id": CHANNEL, "name": "general"}]
             )
-            self.remote_home = loopback.remote_home
-            self.hosts = loopback.hosts
-            app.env["ALBEDO_DISCORD_API"] = self.fake.api_url
-            app.write_extensions({"enabled": {"webhooks": True, "discord": True}})
 
-        self.provider = Provider(lambda _request: text("done"))
-        self.addCleanup(self.provider.close)
-        self.app = Albedo(self.provider, protocol="responses", prepare=prepare)
-        self.app.__enter__()
-        self.addCleanup(self.app.__exit__, None, None, None)
-        # The target runs the source's profile, so the sessions can move there.
-        shutil.copy(self.app.home / "config.json", self.target.home / "config.json")
-        (self.hosts / "vassago").write_text(str(self.target.home))
-        self.destination = Path(tempfile.mkdtemp(prefix="dest-", dir=self.remote_home))
-        self.where = f"vassago:{self.destination}"
-        self.session = self.app.session()
-        self.app.prompt(self.session, "hello").close()
-        self.app.idle(self.session)
+            def prepare(app: Albedo) -> None:
+                loopback = loopback_ssh(
+                    app, Path(tempfile.mkdtemp(prefix="host-", dir=app.root))
+                )
+                self.remote_home = loopback.remote_home
+                self.hosts = loopback.hosts
+                app.env["ALBEDO_DISCORD_API"] = self.fake.api_url
+                app.write_extensions({"enabled": {"webhooks": True, "discord": True}})
 
-    # -- fixtures -------------------------------------------------------
+            self.provider = self.stack.enter_context(
+                Provider(lambda _request: text("done"))
+            )
+            self.app = self.stack.enter_context(
+                Albedo(self.provider, protocol="responses", prepare=prepare)
+            )
+
+            def target_prepare(daemon: Daemon) -> None:
+                daemon.env["ALBEDO_DISCORD_API"] = self.fake.api_url
+                extensions(daemon.home)
+
+            self.target = self.app.peer("checklist-target", target_prepare)
+            # The target runs the source's profile, so the sessions can move there.
+            shutil.copy(self.app.home / "config.json", self.target.home / "config.json")
+            (self.hosts / "vassago").write_text(str(self.target.home))
+            self.destination = Path(
+                tempfile.mkdtemp(prefix="dest-", dir=self.remote_home)
+            )
+            self.where = f"vassago:{self.destination}"
+            self.session = self.app.session()
+            self.app.prompt(self.session, "hello").close()
+            self.app.idle(self.session)
+        except BaseException:
+            self.stack.close()
+            raise
+        return self
+
+    def __exit__(self, *failure: Any) -> None:
+        self.stack.__exit__(*failure)
 
     def schedule(
         self, kind: str, prompt: str, delay: int, every: int | None = None
@@ -122,7 +111,7 @@ class MoveChecklistTests(unittest.TestCase):
         if every is not None:
             job["every_seconds"] = every
         with self.app.api("/extensions/schedule/jobs", job) as response:
-            self.assertEqual(response.status, 201)
+            assert response.status == 201
 
     def jobs(self) -> list[dict[str, Any]]:
         with self.app.api(
@@ -167,7 +156,7 @@ class MoveChecklistTests(unittest.TestCase):
         transfer = operation_id()
         start_move(self.app, self.session, transfer, self.where)
         move = settled_move(self.app, transfer, 90)
-        self.assertEqual(move["state"], "checklist", move)
+        assert move["state"] == "checklist", move
         return transfer, move
 
     def finish(self, transfer: str) -> dict[str, Any]:
@@ -177,61 +166,55 @@ class MoveChecklistTests(unittest.TestCase):
         with self.app.api(f"/sessions/{self.session}?tail=0") as response:
             return json.load(response)
 
-    # -- scenarios ------------------------------------------------------
 
-    def test_the_checklist_lists_every_binding_and_finish_disarms_them(self) -> None:
-        self.schedule("recurring", "summarise the deploys", 3600, 3600)
-        self.schedule("heartbeat", "check the queue", 600, 600)
-        hook, _secret = self.hook()
-        bot = self.bot()
-        transfer, move = self.to_checklist()
+def test_the_checklist_lists_every_binding_and_finish_disarms_them() -> None:
+    with Checklist() as checklist:
+        checklist.schedule("recurring", "summarise the deploys", 3600, 3600)
+        checklist.schedule("heartbeat", "check the queue", 600, 600)
+        hook, _secret = checklist.hook()
+        bot = checklist.bot()
+        transfer, move = checklist.to_checklist()
 
         bindings = {binding["kind"]: binding for binding in move["bindings"]}
-        self.assertEqual(set(bindings), {"schedule", "heartbeat", "webhook", "discord"})
-        self.assertIn("summarise the deploys", bindings["schedule"]["detail"])
-        self.assertIn("every 1h", bindings["schedule"]["detail"])
-        self.assertIn("check the queue", bindings["heartbeat"]["detail"])
-        self.assertIn("every 10m", bindings["heartbeat"]["detail"])
+        assert set(bindings) == {"schedule", "heartbeat", "webhook", "discord"}
+        assert "summarise the deploys" in bindings["schedule"]["detail"]
+        assert "every 1h" in bindings["schedule"]["detail"]
+        assert "check the queue" in bindings["heartbeat"]["detail"]
+        assert "every 10m" in bindings["heartbeat"]["detail"]
         path = f"/extensions/webhooks/hooks/{hook}/deliveries"
         webhook = bindings["webhook"]
-        self.assertEqual(webhook["label"], "deploys")
-        self.assertEqual(
-            webhook["old_url"],
-            f"http://127.0.0.1:{self.app.connection['webhook_port']}{path}",
+        assert webhook["label"] == "deploys"
+        assert (
+            webhook["old_url"]
+            == f"http://127.0.0.1:{checklist.app.connection['webhook_port']}{path}"
         )
-        self.assertEqual(
-            webhook["new_url"],
-            f"http://127.0.0.1:{self.target.connection['webhook_port']}{path}",
+        assert (
+            webhook["new_url"]
+            == f"http://127.0.0.1:{checklist.target.connection['webhook_port']}{path}"
         )
-        self.assertEqual(bindings["discord"]["label"], "helper")
-        self.assertIn("general", bindings["discord"]["detail"])
-        self.assertEqual({b["status"] for b in move["bindings"]}, {"pending"})
+        assert bindings["discord"]["label"] == "helper"
+        assert "general" in bindings["discord"]["detail"]
+        assert {b["status"] for b in move["bindings"]} == {"pending"}
 
         # The source is still live, and labelled as moving.
-        shown = self.representation()
-        self.assertIsNone(shown["moved"])
-        self.assertEqual(
-            shown["move_pending"], {"transfer_id": transfer, "host": "vassago"}
-        )
-        with self.app.api("/sessions") as response:
+        shown = checklist.representation()
+        assert shown["moved"] is None
+        assert shown["move_pending"] == {"transfer_id": transfer, "host": "vassago"}
+        with checklist.app.api("/sessions") as response:
             [listed] = [
-                s for s in json.load(response)["items"] if s["id"] == self.session
+                s for s in json.load(response)["items"] if s["id"] == checklist.session
             ]
-        self.assertEqual(listed["move_pending"], shown["move_pending"])
+        assert listed["move_pending"] == shown["move_pending"]
 
-        finished = self.finish(transfer)
-        self.assertEqual(finished["state"], "active", finished)
-        self.assertIsNone(finished["error"])
-        self.assertEqual({b["status"] for b in finished["bindings"]}, {"disarmed"})
-        self.assertEqual(self.jobs(), [])
-        with self.app.api(bot) as response:
-            self.assertFalse(json.load(response)["enabled"])
-        shown = self.representation()
-        self.assertIsNone(shown["move_pending"])
-        self.assertEqual(shown["moved"]["transfer_id"], transfer)
+        finished = checklist.finish(transfer)
+        assert finished["state"] == "active", finished
+        assert finished["error"] is None
+        assert {b["status"] for b in finished["bindings"]} == {"disarmed"}
+        assert checklist.jobs() == []
+        with checklist.app.api(bot) as response:
+            assert not json.load(response)["enabled"]
+        shown = checklist.representation()
+        assert shown["move_pending"] is None
+        assert shown["moved"]["transfer_id"] == transfer
         # A repeat answers the finished move.
-        self.assertEqual(self.finish(transfer)["state"], "active")
-
-
-if __name__ == "__main__":
-    unittest.main()
+        assert checklist.finish(transfer)["state"] == "active"

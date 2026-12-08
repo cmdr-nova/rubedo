@@ -13,10 +13,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import unittest
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "python"))
@@ -64,15 +65,26 @@ def outcome(read: Callable[[Ended], object], capture: Capture) -> object:
         return str(error)
 
 
-class SavedJobWindowTest(unittest.TestCase):
-    def setUp(self) -> None:
-        if shutil.which("erl") is None:
-            self.skipTest("needs erl")
-        self.spills = tempfile.mkdtemp(prefix="saved-window-")
-        self.addCleanup(shutil.rmtree, self.spills)
-        previous = albedo_capture.SPILL_DIR
-        albedo_capture.SPILL_DIR = self.spills
-        self.addCleanup(setattr, albedo_capture, "SPILL_DIR", previous)
+class Spills:
+    """A private spill directory for job captures; needs erl."""
+
+    def __enter__(self) -> Self:
+        self.stack = contextlib.ExitStack()
+        try:
+            if shutil.which("erl") is None:
+                pytest.skip("needs erl")
+            self.spills = tempfile.mkdtemp(prefix="saved-window-")
+            self.stack.callback(shutil.rmtree, self.spills)
+            previous = albedo_capture.SPILL_DIR
+            albedo_capture.SPILL_DIR = self.spills
+            self.stack.callback(setattr, albedo_capture, "SPILL_DIR", previous)
+        except BaseException:
+            self.stack.close()
+            raise
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.stack.close()
 
     def revived(
         self, data: bytes, spills: bool = True
@@ -115,9 +127,10 @@ class SavedJobWindowTest(unittest.TestCase):
                 expected.append([start, end, text])
                 # A capture still in memory pages identically where it kept the bytes.
                 with contextlib.suppress(LookupError):
-                    self.assertEqual(
-                        read_window(live, offset, limit, finished=True),
-                        (start, end, text),
+                    assert read_window(live, offset, limit, finished=True) == (
+                        start,
+                        end,
+                        text,
                     )
             except LookupError:
                 expected.append("lost")
@@ -135,7 +148,7 @@ class SavedJobWindowTest(unittest.TestCase):
             }
             for offset, limit in requests
         ]
-        self.assertEqual(erlang_windows(cases), expected)
+        assert erlang_windows(cases) == expected
         for n in (1, 3, 100):
             for read in (
                 lambda job, n=n: job.tail(n),
@@ -143,27 +156,33 @@ class SavedJobWindowTest(unittest.TestCase):
                 lambda job, n=n: job.head(n),
                 lambda job, n=n: job.head(lines=n),
             ):
-                self.assertEqual(outcome(read, revived), outcome(read, live))
+                assert outcome(read, revived) == outcome(read, live)
 
-    def test_text_with_multibyte_characters(self) -> None:
-        self.compare(("héllo wörld — ✓ 漢字 🙂\n" * 40).encode())
 
-    def test_output_that_spilled_past_retention(self) -> None:
-        self.compare(("é" * (RETAIN // 2 + 3 * PREVIEW) + "漢\n").encode())
+def test_text_with_multibyte_characters() -> None:
+    with Spills() as case:
+        case.compare(("héllo wörld — ✓ 漢字 🙂\n" * 40).encode())
 
-    def test_output_whose_middle_was_lost(self) -> None:
+
+def test_output_that_spilled_past_retention() -> None:
+    with Spills() as case:
+        case.compare(("é" * (RETAIN // 2 + 3 * PREVIEW) + "漢\n").encode())
+
+
+def test_output_whose_middle_was_lost() -> None:
+    with Spills() as case:
         # Without a spill file only the first RETAIN bytes and the tail survive.
-        self.compare(b"x" * RETAIN + "漢".encode() * (PREVIEW // 2), spills=False)
+        case.compare(b"x" * RETAIN + "漢".encode() * (PREVIEW // 2), spills=False)
 
-    def test_invalid_utf8_is_replaced_the_same_way(self) -> None:
-        self.compare(
+
+def test_invalid_utf8_is_replaced_the_same_way() -> None:
+    with Spills() as case:
+        case.compare(
             b"ok \xff\xfe a\xe0\x80b \xed\xa0\x80 c\xf0\x90\x80d "
             b"\xf4\x90 e\xc0\xafz\xe6\xbc"
         )
 
-    def test_empty_output(self) -> None:
-        self.compare(b"")
 
-
-if __name__ == "__main__":
-    unittest.main()
+def test_empty_output() -> None:
+    with Spills() as case:
+        case.compare(b"")

@@ -7,14 +7,16 @@ and a denied file stays out. Runs the real direnv, with its allow list in the
 test's own XDG directories. See robot-docs/direnv.md."""
 
 import ast
+import contextlib
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
-import unittest
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from job_wake_test import Owner
@@ -30,9 +32,9 @@ mode=$MBX_CARGO_SHIM_MODE flags=$HOST_CFLAGS"
 class Kernel:
     """One kernel with the run plugin, driven a cell at a time."""
 
-    def __init__(self, test: unittest.TestCase, env: dict[str, str]) -> None:
+    def __init__(self, stack: contextlib.ExitStack, env: dict[str, str]) -> None:
         self.owner = Owner(["run"], env)
-        test.addCleanup(self.owner.close)
+        stack.callback(self.owner.close)
         self.owner.wait_for(lambda f: f.get("type") == "ready")
         self.workspace = Path(self.owner.workspace)
         self.cells = 0
@@ -55,16 +57,26 @@ class Kernel:
         )
 
 
-@unittest.skipUnless(shutil.which("direnv"), "needs direnv")
-class DirenvTests(unittest.TestCase):
-    def setUp(self) -> None:
-        xdg = Path(tempfile.mkdtemp(prefix="albedo-direnv-"))
-        self.addCleanup(shutil.rmtree, xdg, True)
-        self.env = {
-            name: str(xdg / name.lower())
-            for name in ("XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME")
-        }
-        self.kernel = Kernel(self, self.env)
+class Direnv:
+    """A run-plugin kernel whose direnv keeps its state in a private XDG tree."""
+
+    def __enter__(self) -> Self:
+        self.stack = contextlib.ExitStack()
+        try:
+            xdg = Path(tempfile.mkdtemp(prefix="albedo-direnv-"))
+            self.stack.callback(shutil.rmtree, xdg, True)
+            self.env = {
+                name: str(xdg / name.lower())
+                for name in ("XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME")
+            }
+            self.kernel = Kernel(self.stack, self.env)
+        except BaseException:
+            self.stack.close()
+            raise
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.stack.close()
 
     def direnv(self, *args: str) -> None:
         subprocess.run(
@@ -74,8 +86,11 @@ class DirenvTests(unittest.TestCase):
             capture_output=True,
         )
 
-    def test_jobs_load_only_the_envrc_direnv_allows(self) -> None:
-        project = self.kernel.workspace / "project"
+
+@pytest.mark.skipif(not shutil.which("direnv"), reason="needs direnv")
+def test_jobs_load_only_the_envrc_direnv_allows() -> None:
+    with Direnv() as case:
+        project = case.kernel.workspace / "project"
         (project / "bin").mkdir(parents=True)
         envrc = project / ".envrc"
         envrc.write_text(ENVRC)
@@ -84,35 +99,35 @@ class DirenvTests(unittest.TestCase):
         probe.chmod(0o755)
 
         # blocked: the job starts without it
-        self.assertTrue(self.kernel.job(str(probe), project).endswith("probe:unset"))
+        assert case.kernel.job(str(probe), project).endswith("probe:unset")
 
         # allowed: loaded, PATH_add included, and quiet while unchanged
-        self.direnv("allow", str(envrc))
-        self.assertTrue(self.kernel.job("probe", project).endswith("probe:from-envrc"))
-        self.assertEqual(self.kernel.job("probe", project), "probe:from-envrc")
+        case.direnv("allow", str(envrc))
+        assert case.kernel.job("probe", project).endswith("probe:from-envrc")
+        assert case.kernel.job("probe", project) == "probe:from-envrc"
 
         # an edit blocks it again. direnv stores watched mtimes at one-second
         # resolution, so the edit moves the mtime past the watched one.
         watched = envrc.stat().st_mtime
         envrc.write_text(ENVRC + "export SECOND=1\n")
         os.utime(envrc, (watched + 2, watched + 2))
-        self.assertTrue(self.kernel.job(str(probe), project).endswith("probe:unset"))
+        assert case.kernel.job(str(probe), project).endswith("probe:unset")
 
         # leaving the folder unloads it
-        self.direnv("allow", str(envrc))
-        self.assertTrue(self.kernel.job("probe", project).endswith("probe:from-envrc"))
-        elsewhere = self.kernel.workspace / "elsewhere"
+        case.direnv("allow", str(envrc))
+        assert case.kernel.job("probe", project).endswith("probe:from-envrc")
+        elsewhere = case.kernel.workspace / "elsewhere"
         elsewhere.mkdir()
-        self.assertTrue(self.kernel.job(str(probe), elsewhere).endswith("probe:unset"))
+        assert case.kernel.job(str(probe), elsewhere).endswith("probe:unset")
 
         # denied: never loads, and direnv has nothing to say
-        self.direnv("deny", str(envrc))
-        self.assertEqual(self.kernel.job(str(probe), project), "probe:unset")
+        case.direnv("deny", str(envrc))
+        assert case.kernel.job(str(probe), project) == "probe:unset"
 
 
-class CargoShimTests(unittest.TestCase):
-    def test_cargo_runs_through_mbx_without_what_keeps_builds_apart(self) -> None:
-        kernel = Kernel(self, {})
+def test_cargo_runs_through_mbx_without_what_keeps_builds_apart() -> None:
+    with contextlib.ExitStack() as stack:
+        kernel = Kernel(stack, {})
         bin_dir = kernel.workspace / "bin"
         bin_dir.mkdir()
         for name, script in (
@@ -136,18 +151,11 @@ class CargoShimTests(unittest.TestCase):
             "    lines.append(job.tail().strip())\n"
             "lines"
         )
-        self.assertEqual(
-            lines,
-            [
-                # outside a nix shell a chosen compiler stays
-                "mbx build sdk=unset cc=clang mode=1 flags=",
-                # inside one the shell's own cc goes to mbx, the wrapper keyed
-                "mbx build sdk=unset cc=unset mode=1 flags= -DALBEDO_NIX_ENV_abc",
-                # a shell that picks another compiler keeps it
-                "mbx build sdk=unset cc=gcc mode=1 flags= -DALBEDO_NIX_ENV_abc",
-            ],
-        )
-
-
-if __name__ == "__main__":
-    unittest.main()
+        assert lines == [
+            # outside a nix shell a chosen compiler stays
+            "mbx build sdk=unset cc=clang mode=1 flags=",
+            # inside one the shell's own cc goes to mbx, the wrapper keyed
+            "mbx build sdk=unset cc=unset mode=1 flags= -DALBEDO_NIX_ENV_abc",
+            # a shell that picks another compiler keeps it
+            "mbx build sdk=unset cc=gcc mode=1 flags= -DALBEDO_NIX_ENV_abc",
+        ]

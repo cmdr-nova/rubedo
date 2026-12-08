@@ -21,24 +21,23 @@ address the daemon's policy accepts only for a malformed `xn--` label, which
 the policy cannot judge, so a helper that refuses more fails the test.
 """
 
+import contextlib
 import os
 import subprocess
 import sys
 import tempfile
-import unittest
+from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from hypothesis import given, settings
+from hypothesis import strategies as st
+from support import GleamPeer, LinePeer, shared
+
+import hypothesis_profiles
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-sys.path.insert(0, str(HERE))
-sys.path.insert(0, str(HERE.parent))
-
-from hypothesis import given, settings  # noqa: E402
-from hypothesis import strategies as st  # noqa: E402
-from support import GleamPeer, LinePeer  # noqa: E402
-
-import hypothesis_profiles  # noqa: E402
 
 LABELS = [
     "example",
@@ -154,153 +153,148 @@ def pairing_helper() -> str:
     return built.stdout.strip()
 
 
-class PairingAddressesTest(unittest.TestCase):
-    peer: GleamPeer
+@dataclass
+class Peers:
+    gleam: GleamPeer
     links: LinePeer
     browsers: LinePeer | None
-    engines: list[str]
     helper: str
 
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.helper = pairing_helper()
-        # The peer asks the helper as the daemon does.
-        os.environ.setdefault("ALBEDO_IROH_BIN", cls.helper)
-        cls.peer = GleamPeer()
-        cls.addClassCleanup(cls.peer.close)
-        build = tempfile.TemporaryDirectory(prefix="pairlinkcheck-")
-        cls.addClassCleanup(build.cleanup)
-        binary = Path(build.name) / "pairlinkcheck"
-        subprocess.run(
-            ["go", "build", "-o", str(binary), "./internal/cli/pairlinkcheck"],
-            cwd=ROOT / "cli",
-            check=True,
-            env=dict(os.environ, CGO_ENABLED="0"),
-        )
-        cls.links = LinePeer([str(binary)], ROOT)
-        cls.addClassCleanup(cls.links.close)
-        cls.browsers, cls.engines = None, []
-        if not os.environ.get("PLAYWRIGHT_MODULE"):
-            print(
-                "pairing_addresses: PLAYWRIGHT_MODULE is unset, so no browser "
-                "opens the links; run inside nix develop",
-                file=sys.stderr,
-            )
-            return
-        cls.browsers = LinePeer(["node", str(HERE / "pairing_browsers.mjs")], ROOT)
-        cls.addClassCleanup(cls.browsers.close)
-        started = cls.browsers.line()
-        assert isinstance(started, dict)
-        cls.engines = started["engines"]
-        for engine, reason in started["skipped"].items():
-            print(
-                f"pairing_addresses: {engine} did not start, so it does not "
-                f"open the links ({reason}). Set PLAYWRIGHT_BROWSERS_PATH to "
-                "the Playwright browsers to include it.",
-                file=sys.stderr,
-            )
-        engines_label = ", ".join(cls.engines) or "no browser"
+
+def start(stack: contextlib.ExitStack) -> Peers:
+    helper = pairing_helper()
+    # The peer asks the helper as the daemon does.
+    os.environ.setdefault("ALBEDO_IROH_BIN", helper)
+    gleam = stack.enter_context(GleamPeer())
+    build = stack.enter_context(tempfile.TemporaryDirectory(prefix="pairlinkcheck-"))
+    binary = Path(build) / "pairlinkcheck"
+    subprocess.run(
+        ["go", "build", "-o", str(binary), "./internal/cli/pairlinkcheck"],
+        cwd=ROOT / "cli",
+        check=True,
+        env=dict(os.environ, CGO_ENABLED="0"),
+    )
+    links = LinePeer([str(binary)], ROOT)
+    stack.callback(links.close)
+    if not os.environ.get("PLAYWRIGHT_MODULE"):
         print(
-            f"pairing_addresses: links opened in {engines_label}",
+            "pairing_addresses: PLAYWRIGHT_MODULE is unset, so no browser "
+            "opens the links; run inside nix develop",
             file=sys.stderr,
         )
-
-    @settings(max_examples=hypothesis_profiles.cases(100))
-    @given(st.lists(address, min_size=1, max_size=40))
-    def test_an_accepted_web_address_gives_a_working_link(
-        self, values: list[str]
-    ) -> None:
-        cases: list[object] = [{"value": v} for v in values]
-        policy = self.peer.call("pairing_addresses", "web_address", cases)
-        accepted = self.peer.call("pairing_addresses", "web_address_checked", cases)
-        for value, allowed, chosen in zip(values, policy, accepted, strict=True):
-            if allowed is None:
-                self.assertIsNone(chosen, value)
-            elif chosen is None:
-                # Only the helper's IDNA check refuses what the policy allows.
-                self.assertTrue(a_label_host(value), f"the daemon refuses {value!r}")
-            else:
-                self.assertEqual(chosen, allowed, value)
-        kept = [a for a in accepted if isinstance(a, str)]
-        links = self.links.call([{"web_url": a} for a in kept])
-        for value, link in zip(kept, links, strict=True):
-            self.assertNotIn("error", link, f"the daemon accepts {value!r}")
-        if self.browsers is None or not kept:
-            return
-        opened = self.browsers.call(
-            [
-                {"link": link["link"], "page": value, "invitation": link["invitation"]}
-                for value, link in zip(kept, links, strict=True)
-            ]
+        return Peers(gleam, links, None, helper)
+    browsers = LinePeer(["node", str(HERE / "pairing_browsers.mjs")], ROOT)
+    stack.callback(browsers.close)
+    started = browsers.line()
+    assert isinstance(started, dict)
+    for engine, reason in started["skipped"].items():
+        print(
+            f"pairing_addresses: {engine} did not start, so it does not "
+            f"open the links ({reason}). Set PLAYWRIGHT_BROWSERS_PATH to "
+            "the Playwright browsers to include it.",
+            file=sys.stderr,
         )
-        for value, engines in zip(kept, opened, strict=True):
-            for engine, reason in engines.items():
-                self.assertIsNone(reason, f"{engine} cannot open {value!r}")
+    engines_label = ", ".join(started["engines"]) or "no browser"
+    print(f"pairing_addresses: links opened in {engines_label}", file=sys.stderr)
+    return Peers(gleam, links, browsers, helper)
 
-    @settings(max_examples=hypothesis_profiles.cases(100))
-    @given(st.lists(relay, min_size=1, max_size=20))
-    def test_the_helper_reads_an_accepted_relay_in_the_daemon_spelling(
-        self, values: list[str]
-    ) -> None:
-        accepted = self.peer.call(
-            "pairing_addresses", "relay_origin", [{"value": v} for v in values]
-        )
-        for value, origin in zip(values, accepted, strict=True):
-            if origin is None:
+
+peers = shared(start)
+
+
+@settings(max_examples=hypothesis_profiles.cases(100))
+@given(st.lists(address, min_size=1, max_size=40))
+def test_an_accepted_web_address_gives_a_working_link(values: list[str]) -> None:
+    gleam, links_peer, browsers = peers().gleam, peers().links, peers().browsers
+    cases: list[object] = [{"value": v} for v in values]
+    policy = gleam.call("pairing_addresses", "web_address", cases)
+    accepted = gleam.call("pairing_addresses", "web_address_checked", cases)
+    for value, allowed, chosen in zip(values, policy, accepted, strict=True):
+        if allowed is None:
+            assert chosen is None, value
+        elif chosen is None:
+            # Only the helper's IDNA check refuses what the policy allows.
+            assert a_label_host(value), f"the daemon refuses {value!r}"
+        else:
+            assert chosen == allowed, value
+    kept = [a for a in accepted if isinstance(a, str)]
+    links = links_peer.call([{"web_url": a} for a in kept])
+    for value, link in zip(kept, links, strict=True):
+        assert "error" not in link, f"the daemon accepts {value!r}"
+    if browsers is None or not kept:
+        return
+    opened = browsers.call(
+        [
+            {"link": link["link"], "page": value, "invitation": link["invitation"]}
+            for value, link in zip(kept, links, strict=True)
+        ]
+    )
+    for value, engines in zip(kept, opened, strict=True):
+        for engine, reason in engines.items():
+            assert reason is None, f"{engine} cannot open {value!r}"
+
+
+@settings(max_examples=hypothesis_profiles.cases(100))
+@given(st.lists(relay, min_size=1, max_size=20))
+def test_the_helper_reads_an_accepted_relay_in_the_daemon_spelling(
+    values: list[str],
+) -> None:
+    accepted = peers().gleam.call(
+        "pairing_addresses", "relay_origin", [{"value": v} for v in values]
+    )
+    for value, origin in zip(values, accepted, strict=True):
+        if origin is None:
+            continue
+        assert isinstance(origin, str)
+        for given_ in (value, origin):
+            run = subprocess.run(
+                [peers().helper, "relay", given_], capture_output=True, text=True
+            )
+            if run.returncode == 65 and a_label_host(given_):
                 continue
-            assert isinstance(origin, str)
-            for given_ in (value, origin):
-                run = subprocess.run(
-                    [self.helper, "relay", given_], capture_output=True, text=True
-                )
-                if run.returncode == 65 and a_label_host(given_):
-                    continue
-                self.assertEqual(run.returncode, 0, f"{given_!r}: {run.stderr}")
-                self.assertEqual(
-                    run.stdout.strip(), origin, f"{given_!r} from {value!r}"
-                )
+            assert run.returncode == 0, f"{given_!r}: {run.stderr}"
+            assert run.stdout.strip() == origin, f"{given_!r} from {value!r}"
 
-    def test_the_helper_accepts_the_default_addresses(self) -> None:
-        """A helper that refuses everything would pass the properties above
-        only for want of an accepted case. The defaults come from the daemon,
-        which is their only owner, so a changed default is checked too."""
-        web_url, relay = self.peer.call(
-            "pairing_addresses", "default", [{"value": "web_url"}, {"value": "relay"}]
+
+def test_the_helper_accepts_the_default_addresses() -> None:
+    """A helper that refuses everything would pass the properties above
+    only for want of an accepted case. The defaults come from the daemon,
+    which is their only owner, so a changed default is checked too."""
+    gleam = peers().gleam
+    web_url, relay = gleam.call(
+        "pairing_addresses", "default", [{"value": "web_url"}, {"value": "relay"}]
+    )
+    assert isinstance(web_url, str)
+    assert isinstance(relay, str)
+    for op, value in [("web_address_checked", web_url), ("relay_origin", relay)]:
+        [accepted] = gleam.call("pairing_addresses", op, [{"value": value}])
+        assert accepted == value
+    run = subprocess.run(
+        [peers().helper, "relay", str(relay)], capture_output=True, text=True
+    )
+    assert run.returncode == 0, run.stderr
+    assert run.stdout.strip() == relay
+
+
+def test_the_helper_accepts_every_candidate_relay() -> None:
+    """The daemon saves whichever candidate the helper measures closest,
+    in the daemon's spelling, and starts the helper on it. A candidate the
+    helper reads differently would read as a relay move, and one it
+    refuses would stop pairing."""
+    gleam = peers().gleam
+    [candidates] = gleam.call("pairing_addresses", "candidate_relays", [{}])
+    [relay] = gleam.call("pairing_addresses", "default", [{"value": "relay"}])
+    assert isinstance(candidates, list) and isinstance(relay, str)
+    assert relay in candidates
+    # Every candidate is checked, and each one that fails is reported.
+    failures = []
+    for candidate in map(str, candidates):
+        [accepted] = gleam.call(
+            "pairing_addresses", "relay_origin", [{"value": candidate}]
         )
-        self.assertIsInstance(web_url, str)
-        self.assertIsInstance(relay, str)
-        for op, value in [("web_address_checked", web_url), ("relay_origin", relay)]:
-            [accepted] = self.peer.call("pairing_addresses", op, [{"value": value}])
-            self.assertEqual(accepted, value)
         run = subprocess.run(
-            [self.helper, "relay", str(relay)], capture_output=True, text=True
+            [peers().helper, "relay", candidate], capture_output=True, text=True
         )
-        self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertEqual(run.stdout.strip(), relay)
-
-    def test_the_helper_accepts_every_candidate_relay(self) -> None:
-        """The daemon saves whichever candidate the helper measures closest,
-        in the daemon's spelling, and starts the helper on it. A candidate the
-        helper reads differently would read as a relay move, and one it
-        refuses would stop pairing."""
-        [candidates] = self.peer.call("pairing_addresses", "candidate_relays", [{}])
-        [relay] = self.peer.call("pairing_addresses", "default", [{"value": "relay"}])
-        assert isinstance(candidates, list) and isinstance(relay, str)
-        self.assertIn(relay, candidates)
-        for candidate in candidates:
-            with self.subTest(candidate=candidate):
-                [accepted] = self.peer.call(
-                    "pairing_addresses", "relay_origin", [{"value": candidate}]
-                )
-                self.assertEqual(accepted, candidate)
-                run = subprocess.run(
-                    [self.helper, "relay", str(candidate)],
-                    capture_output=True,
-                    text=True,
-                )
-                self.assertEqual(run.returncode, 0, run.stderr)
-                self.assertEqual(run.stdout.strip(), candidate)
-
-
-if __name__ == "__main__":
-    unittest.main()
+        if (accepted, run.returncode, run.stdout.strip()) != (candidate, 0, candidate):
+            failures.append((candidate, accepted, run.returncode, run.stderr))
+    assert failures == []

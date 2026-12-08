@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
-"""Select relevant Python E2E files for the local gate."""
+"""Select the Python E2E scenarios the local gate runs, as pytest node ids.
+
+Selections are named by file basename, or ``basename::test_function`` for one
+scenario; main() prints each as a path pytest accepts.
+"""
 
 import argparse
 import fnmatch
-import json
 import os
 import re
 import subprocess
 import sys
 import tomllib
+import xml.etree.ElementTree as ElementTree
 from collections.abc import Collection
 from pathlib import Path
 
@@ -16,18 +20,17 @@ import scenario_files
 
 ROOT = Path(__file__).resolve().parents[1]
 E2E = ROOT / "e2e"
-# run.py records each test's last duration here (test/scratch.py's root)
-DURATIONS = (
-    Path(os.environ.get("ALBEDO_TEST_TMP", "/tmp/albedo-tests")) / "e2e-durations.json"
-)
+# test.sh has pytest record each scenario's last duration here, in JUnit XML
+# (test/scratch.py's root).
+DURATIONS = Path(os.environ.get("ALBEDO_TEST_TMP", "/tmp/albedo-tests")) / "e2e.xml"
 CAP_SECONDS = 90.0
 SMOKE = [
-    "http_consumer_test.py:HTTPConsumerTest.test_identified_chat_reconnects_and_reconciles_durable_history",
-    "python_test.py:PythonToolsTests.test_results_reach_the_model_as_a_json_line_then_the_output",
-    "agents_test.py:AgentsTests.test_children_boot_answer_and_close_with_their_kernels",
-    "lifecycle_test.py:LifecycleTest.test_an_upgrade_offered_for_a_package_rebuild_keeps_sessions_and_effects",
+    "http_consumer_test.py::test_identified_chat_reconnects_and_reconciles_durable_history",
+    "python_test.py::test_results_reach_the_model_as_a_json_line_then_the_output",
+    "agents_test.py::test_children_boot_answer_and_close_with_their_kernels",
+    "lifecycle_test.py::test_an_upgrade_offered_for_a_package_rebuild_keeps_sessions_and_effects",
     # Every extension's instructions and every plugin module meet here.
-    "api_docs_test.py:ApiDocsTest.test_every_public_call_is_named_for_the_model",
+    "api_docs_test.py::test_every_public_call_is_named_for_the_model",
 ]
 IGNORED_TOKENS = {
     "src",
@@ -80,19 +83,25 @@ def tokens(path: str) -> set[str]:
 
 
 def durations() -> dict[str, float]:
+    """Each scenario's and each file's duration in the last recorded run."""
     try:
-        data = json.loads(DURATIONS.read_text())
-    except OSError, ValueError:
+        cases = ElementTree.parse(DURATIONS).iter("testcase")
+        recorded = [
+            (
+                case.get("classname", ""),
+                case.get("name", ""),
+                float(case.get("time", 0)),
+            )
+            for case in cases
+        ]
+    except OSError, ElementTree.ParseError, ValueError:
         return {}
     result: dict[str, float] = {}
-    for name in scenario_files.files():
-        prefix = name.stem + "."
-        result[name.name] = sum(
-            value for key, value in data.items() if key.startswith(prefix)
-        )
-        for key, value in data.items():
-            if key.startswith(prefix):
-                result[f"{name.name}:{key[len(prefix) :]}"] = value
+    for module, test, seconds in recorded:
+        # importlib mode names a module by its dotted path from the root.
+        name = module.rpartition(".")[2] + ".py"
+        result[name] = result.get(name, 0) + seconds
+        result[f"{name}::{test}"] = seconds
     return result
 
 
@@ -102,7 +111,7 @@ def select(paths: Collection[str]) -> tuple[list[str], dict[str, str]]:
     candidates = {}
     must_keep = set()
     for path in paths:
-        if path in {"e2e/harness.py", "e2e/run.py", "e2e/scenario_files.py"}:
+        if path in {"e2e/harness.py", "e2e/fake_provider.py", "e2e/scenario_files.py"}:
             for name in SMOKE:
                 reasons[name] = f"E2E infrastructure change {path}"
             continue
@@ -133,8 +142,8 @@ def select(paths: Collection[str]) -> tuple[list[str], dict[str, str]]:
                 )
     # A required whole file already includes its smoke method. Keep smoke
     # narrow for files that only matched heuristically.
-    smoke = {name for name in SMOKE if name.split(":", 1)[0] not in must_keep}
-    smoke_files = {name.split(":", 1)[0] for name in smoke}
+    smoke = {name for name in SMOKE if name.split("::", 1)[0] not in must_keep}
+    smoke_files = {name.split("::", 1)[0] for name in smoke}
     selected = smoke | (candidates.keys() - smoke_files)
     if not candidates and not paths:
         print("no changed paths; using smoke coverage", file=sys.stderr)
@@ -166,13 +175,21 @@ def select(paths: Collection[str]) -> tuple[list[str], dict[str, str]]:
     return sorted(selected), reasons
 
 
+def node_id(name: str) -> str:
+    """A selection as a pytest node id relative to the repository root."""
+    file, sep, test = name.partition("::")
+    path = scenario_files.find(file)
+    assert path is not None, file
+    return f"{path.relative_to(ROOT)}{sep}{test}"
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--print-reasons", action="store_true")
     args = parser.parse_args()
     names, reasons = select(changed())
     for name in names:
-        print(name)
+        print(node_id(name))
         if args.print_reasons:
             print(f"# {name}: {reasons[name]}", file=sys.stderr)
     print(f"selected e2e files ({len(names)}): {', '.join(names)}", file=sys.stderr)

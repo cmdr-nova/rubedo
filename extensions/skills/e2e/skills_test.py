@@ -9,40 +9,31 @@ bindings, and a daemon restart.
 """
 
 import json
-import unittest
+from pathlib import Path
 from typing import Any
 
 from harness import (
     Albedo,
     Provider,
     Reply,
-    exclusive,
     operation_id,
     python,
     text,
 )
 
 
-@exclusive
-class SkillLoadTests(unittest.TestCase):
+class Skills:
     """A skill load is a durable fact of the session: the cell that loaded it
     names it in its trace, a user's slash activation names it in its entry,
     and the session's list of loads survives a restart."""
 
-    def setUp(self) -> None:
+    def __init__(self) -> None:
         self.codes: list[str] = []
-        self.provider = Provider(self.reply)
-        self.addCleanup(self.provider.close)
-        self.app = Albedo(self.provider, protocol="responses")
-        self.app.__enter__()
-        self.addCleanup(self.app.__exit__, None, None, None)
-        self.source = self.app.workspace / ".agents/skills/demo/SKILL.md"
-        self.source.parent.mkdir(parents=True)
-        self.source.write_text("---\nname: demo\ndescription: demo\n---\nDEMO_BODY\n")
-        (self.source.parent / "notes.txt").write_text("NOTES")
-        self.session = self.app.session()
+        self.app: Albedo
+        self.source = Path()
+        self.session = ""
 
-    def reply(self, request: dict[str, Any]) -> Reply:
+    def __call__(self, request: dict[str, Any]) -> Reply:
         if request["input"][-1].get("type") == "function_call_output":
             return text("done")
         return python(self.codes.pop(0)) if self.codes else text("ok")
@@ -92,57 +83,62 @@ class SkillLoadTests(unittest.TestCase):
             glances = json.load(response)["glances"]
         return next(g for g in glances if g["title"] == "skills")
 
-    def test_loads_are_traced_listed_and_survive_a_restart(self) -> None:
-        expected = {"scope": "workspace", "source": str(self.source)}
+
+def test_loads_are_traced_listed_and_survive_a_restart() -> None:
+    skills = Skills()
+    with Provider(skills) as provider, Albedo(provider, protocol="responses") as app:
+        skills.app = app
+        skills.source = app.workspace / ".agents/skills/demo/SKILL.md"
+        skills.source.parent.mkdir(parents=True)
+        skills.source.write_text("---\nname: demo\ndescription: demo\n---\nDEMO_BODY\n")
+        (skills.source.parent / "notes.txt").write_text("NOTES")
+        skills.session = app.session()
+        expected = {"scope": "workspace", "source": str(skills.source)}
         # a resource, or a later page of SKILL.md, is no load
-        self.cell(
+        skills.cell(
             "await skills.read('demo', 'notes.txt')\n"
             "await skills.read('demo', offset=4)"
         )
-        self.assertEqual(self.skill_activities(self.traces()[-1]), [])
-        self.assertEqual(self.loads(), [])
+        assert skills.skill_activities(skills.traces()[-1]) == []
+        assert skills.loads() == []
         # reading SKILL.md from the start loads it, noted once per cell and
         # counted per read; the model's page carries nothing extra
-        self.cell(
+        skills.cell(
             "page = await skills.read('demo')\n"
             "assert 'DEMO_BODY' in page.content and 'skill' not in page, page\n"
             "await skills.read('demo')"
         )
-        self.assertEqual(
-            self.skill_activities(self.traces()[-1]),
-            [{"kind": "skill", "target": "demo", "skill": expected}],
-        )
-        self.cell(
+        assert skills.skill_activities(skills.traces()[-1]) == [
+            {"kind": "skill", "target": "demo", "skill": expected}
+        ]
+        skills.cell(
             "activation = await commands.demo()\n"
             "assert activation['scope'] == 'workspace', activation"
         )
-        self.assertEqual(
-            self.skill_activities(self.traces()[-1]),
-            [{"kind": "skill", "target": "demo", "skill": expected}],
-        )
+        assert skills.skill_activities(skills.traces()[-1]) == [
+            {"kind": "skill", "target": "demo", "skill": expected}
+        ]
         # a user's slash activation names the skill in its own entry
-        self.activate("go")
+        skills.activate("go")
 
         def user_skill() -> list[dict[str, Any]]:
             return [
                 part["value"]
-                for entry in self.app.history(self.session)["items"]
+                for entry in app.history(skills.session)["items"]
                 if entry["kind"] == "user"
                 for part in entry["content"]
                 if part["kind"] == "json" and part["field"] == "skill"
             ]
 
-        self.assertEqual(user_skill(), [{"name": "demo", **expected}])
-        self.assertEqual(
-            [(row["name"], row["scope"], row["count"]) for row in self.loads()],
-            [("demo", "workspace", 4)],
-        )
-        self.assertEqual(
-            [(row["text"], row["badge"]) for row in self.glance()["rows"]],
-            [("demo", "workspace")],
-        )
+        assert user_skill() == [{"name": "demo", **expected}]
+        assert [
+            (row["name"], row["scope"], row["count"]) for row in skills.loads()
+        ] == [("demo", "workspace", 4)]
+        assert [(row["text"], row["badge"]) for row in skills.glance()["rows"]] == [
+            ("demo", "workspace")
+        ]
 
-        self.app.restart()
-        self.assertEqual(len(self.skill_activities(self.traces()[1])), 1)
-        self.assertEqual(user_skill(), [{"name": "demo", **expected}])
-        self.assertEqual([row["name"] for row in self.loads()], ["demo"])
+        app.restart()
+        assert len(skills.skill_activities(skills.traces()[1])) == 1
+        assert user_skill() == [{"name": "demo", **expected}]
+        assert [row["name"] for row in skills.loads()] == ["demo"]

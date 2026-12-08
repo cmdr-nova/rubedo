@@ -4,8 +4,8 @@ The daemon cannot refuse trace writes or gate cells.finish acknowledgements,
 so these checks drive the real kernel through its owner channel.
 """
 
-import unittest
-from typing import Any
+import contextlib
+from typing import Any, Self
 
 from kernel_owner_support import OwnerChannel
 
@@ -26,23 +26,27 @@ async def release_late():
 EDIT = "open('note.txt', 'w').write('edited\\n')\nopen('note.txt').read()\n"
 
 
-class CellTracesTest(unittest.TestCase):
-    def setUp(self) -> None:
-        self.channel = OwnerChannel([])
-        self.addCleanup(self.channel.close)
-        self.assertEqual(self.channel.recv()["type"], "ready")
-        self.execute("setup", INSPECT)
+class Owner(contextlib.ExitStack):
+    def __enter__(self) -> Self:
+        super().__enter__()
+        try:
+            self.channel = OwnerChannel([])
+            self.callback(self.channel.close)
+            assert self.channel.recv()["type"] == "ready"
+            self.execute("setup", INSPECT)
+        except BaseException:
+            self.close()
+            raise
+        return self
 
     def execute(self, id: str, code: str) -> tuple[dict[str, Any], dict[str, Any]]:
         self.channel.send({"type": "execute", "id": id, "code": code})
         trace = self.channel.wait_for(
             lambda frame: frame["type"] == "trace" and frame["id"] == id
         )
-        self.assertFalse(
-            any(
-                frame["type"] == "done" and frame["id"] == id
-                for frame in self.channel.buffered
-            )
+        assert not any(
+            frame["type"] == "done" and frame["id"] == id
+            for frame in self.channel.buffered
         )
         done = self.channel.wait_for(
             lambda frame: frame["type"] == "done" and frame["id"] == id
@@ -51,7 +55,7 @@ class CellTracesTest(unittest.TestCase):
 
     def state(self, id: str) -> dict[str, Any]:
         reply = self.channel.invoke("inspect-" + id, name="trace_state", args=[id])
-        self.assertTrue(reply["ok"], reply)
+        assert reply["ok"], reply
         return reply["value"]
 
     def acknowledge(self, call: dict[str, Any], value: Any = None) -> None:
@@ -59,14 +63,16 @@ class CellTracesTest(unittest.TestCase):
             {"type": "reply", "id": call["id"], "value": {"ok": True, "value": value}}
         )
 
-    def test_nested_seals_before_ack_and_late_task_cannot_refill(self) -> None:
-        self.channel.send(
+
+def test_nested_seals_before_ack_and_late_task_cannot_refill() -> None:
+    with Owner() as owner:
+        owner.channel.send(
             {"type": "execute", "id": "parent", "code": "await cells.run('saved')"}
         )
-        prepare = self.channel.wait_for(
+        prepare = owner.channel.wait_for(
             lambda frame: frame.get("method") == "cells.prepare"
         )
-        self.acknowledge(
+        owner.acknowledge(
             prepare,
             {
                 "id": "child",
@@ -82,35 +88,35 @@ late_task = asyncio.create_task(late_edit())
 """,
             },
         )
-        started = self.channel.wait_for(
+        started = owner.channel.wait_for(
             lambda frame: frame.get("method") == "cells.started"
         )
-        self.acknowledge(started)
-        frame = self.channel.wait_for(
+        owner.acknowledge(started)
+        frame = owner.channel.wait_for(
             lambda frame: frame["type"] == "trace" and frame["id"] == "child"
         )
-        self.assertFalse(
-            any(
-                frame.get("method") == "cells.finish" for frame in self.channel.buffered
-            )
+        assert not any(
+            frame.get("method") == "cells.finish" for frame in owner.channel.buffered
         )
-        finish = self.channel.wait_for(
+        finish = owner.channel.wait_for(
             lambda frame: frame.get("method") == "cells.finish"
         )
         expected = {"sealed": True, "before": 0, "activities": 0, "truncated": False}
-        self.assertEqual(self.state("child"), expected)
-        reply = self.channel.invoke("late", name="release_late")
-        self.assertTrue(reply["ok"], reply)
-        self.assertEqual(reply["value"], expected)
-        self.assertIn("+edited", frame["trace"]["changes"][0]["diff"])
-        self.acknowledge(finish)
-        self.channel.wait_for(
+        assert owner.state("child") == expected
+        reply = owner.channel.invoke("late", name="release_late")
+        assert reply["ok"], reply
+        assert reply["value"] == expected
+        assert "+edited" in frame["trace"]["changes"][0]["diff"]
+        owner.acknowledge(finish)
+        owner.channel.wait_for(
             lambda frame: frame["type"] == "done" and frame["id"] == "parent"
         )
-        self.assertEqual(self.state("child"), expected)
+        assert owner.state("child") == expected
 
-    def test_delivery_failure_keeps_sealed_buffers_and_propagates(self) -> None:
-        _, done = self.execute(
+
+def test_delivery_failure_keeps_sealed_buffers_and_propagates() -> None:
+    with Owner() as owner:
+        _, done = owner.execute(
             "failures",
             """
 def fail_delivery(finalization=False):
@@ -151,10 +157,12 @@ fail_delivery()
 fail_delivery(True)
 """,
         )
-        self.assertEqual(done["status"], "ok", done)
+        assert done["status"] == "ok", done
 
-    def test_payload_is_detached_and_release_is_idempotent(self) -> None:
-        _, done = self.execute(
+
+def test_payload_is_detached_and_release_is_idempotent() -> None:
+    with Owner() as owner:
+        _, done = owner.execute(
             "detached",
             """
 trace = kernel.albedo_trace.Trace()
@@ -176,8 +184,4 @@ assert not trace.before and not trace.activities
 assert payload['truncated'] and trace.truncated
 """,
         )
-        self.assertEqual(done["status"], "ok", done)
-
-
-if __name__ == "__main__":
-    unittest.main()
+        assert done["status"] == "ok", done

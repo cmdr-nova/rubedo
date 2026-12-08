@@ -14,8 +14,10 @@ an interpreter that has it (`uv venv /tmp/cua-sdk && uv pip install --python
 /tmp/cua-sdk/bin/python cua`); without it these tests skip.
 """
 
+import atexit
 import base64
 import datetime
+import functools
 import json
 import os
 import re
@@ -23,9 +25,10 @@ import struct
 import subprocess
 import sys
 import tempfile
-import unittest
 from pathlib import Path
 from typing import IO, Any
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "python"))
@@ -325,143 +328,140 @@ asyncio.run(main())
 """
 
 
-@unittest.skipUnless(
-    os.environ.get("CUA_SDK_PYTHON"),
-    "set CUA_SDK_PYTHON to an interpreter with the cua SDK",
+pytestmark = pytest.mark.skipif(
+    not os.environ.get("CUA_SDK_PYTHON"),
+    reason="set CUA_SDK_PYTHON to an interpreter with the cua SDK",
 )
-class SdkOracleTest(unittest.TestCase):
+
+
+class Oracle:
+    """The fake spacesd and the SDK worker every oracle test shares."""
+
     server: FakeSpacesd
     worker: subprocess.Popen[str]
     to_worker: IO[str]
     from_worker: IO[str]
 
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.server = FakeSpacesd()
+    def __init__(self) -> None:
+        self.server = FakeSpacesd()
         home = tempfile.mkdtemp(prefix="cua-sdk-oracle-")
         env = {
             **os.environ,
             "CUA_HOME": home,
-            "ORACLE_URL": cls.server.url,
+            "ORACLE_URL": self.server.url,
             # No CLI download on import, no daemon started on demand, no telemetry.
             "CUA_BIN": "/usr/bin/false",
             "DO_NOT_TRACK": "1",
             "CUA_TELEMETRY": "0",
         }
-        cls.worker = subprocess.Popen(
+        self.worker = subprocess.Popen(
             [os.environ["CUA_SDK_PYTHON"], "-c", WORKER],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             text=True,
             env=env,
         )
-        assert cls.worker.stdin and cls.worker.stdout
-        cls.to_worker, cls.from_worker = cls.worker.stdin, cls.worker.stdout
+        assert self.worker.stdin and self.worker.stdout
+        self.to_worker, self.from_worker = self.worker.stdin, self.worker.stdout
 
-    @classmethod
-    def tearDownClass(cls) -> None:
-        cls.to_worker.close()
-        cls.worker.wait(10)
-        cls.server.close()
+    def close(self) -> None:
+        self.to_worker.close()
+        self.worker.wait(10)
+        self.server.close()
 
     def ask(self, **request: object) -> dict[str, Any]:
         self.to_worker.write(json.dumps(request) + "\n")
         self.to_worker.flush()
         line = self.from_worker.readline()
         if not line:
-            raise unittest.SkipTest(
+            pytest.skip(
                 "the cua SDK worker exited; is cua installed for CUA_SDK_PYTHON?"
             )
         return json.loads(line)
 
-    @settings(max_examples=hypothesis_profiles.cases(40))
-    @given(st.data())
-    def test_requests_the_sdk_encodes_decode_to_what_was_asked(
-        self, data: st.DataObject
-    ) -> None:
-        for method in UNARY:
-            request_type = FIXTURE["methods"][method][0]
-            request = data.draw(message(request_type))
-            answer = self.ask(
-                op="call", method=method, request=to_json(request_type, request)
-            )
-            self.assertNotIn("error", answer)
-            decoded = SCHEMA.decode(
-                request_type, self.server.received[f"cua.env.v1.{method}"]
-            )
-            self.assertEqual(
-                normal(request_type, decoded), normal(request_type, request), method
-            )
 
-    @settings(max_examples=hypothesis_profiles.cases(40))
-    @given(st.data())
-    def test_responses_we_encode_reach_the_sdk_unchanged(
-        self, data: st.DataObject
-    ) -> None:
-        for method in UNARY:
-            response_type = FIXTURE["methods"][method][1]
-            response = data.draw(message(response_type))
-            self.server.answers[f"cua.env.v1.{method}"] = [
-                SCHEMA.encode(response_type, response)
-            ]
-            answer = self.ask(op="call", method=method, request={})
-            self.assertNotIn("error", answer)
-            got = from_json(response_type, answer["json"])
-            self.assertEqual(
-                normal(response_type, got), normal(response_type, response), method
-            )
+@functools.cache
+def oracle() -> Oracle:
+    """The run's one oracle, started by the first test to ask, closed at exit."""
+    started = Oracle()
+    atexit.register(started.close)
+    return started
 
-    @settings(max_examples=hypothesis_profiles.cases(30))
-    @given(
-        st.text(min_size=1, max_size=8),
-        st.lists(st.text(max_size=6), max_size=3),
-        st.lists(
-            st.tuples(st.booleans(), st.binary(min_size=1, max_size=8)), max_size=4
-        ),
-        st.integers(-(2**31), 2**31 - 1),
-    )
-    def test_process_events_we_encode_fold_into_the_sdks_output(
-        self, program: str, args: list[str], chunks: list[tuple[bool, bytes]], code: int
-    ) -> None:
-        # Offsets count the bytes of both streams, as spacesd sends them; the SDK
-        # drops a chunk whose offset it has already seen.
-        events: list[dict[str, Any]] = [{"event": {"start": {"pid": 1}}}]
-        offset = 0
-        for err, chunk in chunks:
-            events.append(
-                {
-                    "event": {
-                        "data": {"offset": offset, "stderr" if err else "stdout": chunk}
-                    }
-                }
-            )
-            offset += len(chunk)
-        events.append({"event": {"end": {"exit_code": code}}})
-        self.server.answers["cua.env.v1.ProcessService/StartProcess"] = [
-            SCHEMA.encode(".cua.env.v1.StartProcessResponse", e) for e in events
+
+@settings(max_examples=hypothesis_profiles.cases(40))
+@given(st.data())
+def test_requests_the_sdk_encodes_decode_to_what_was_asked(data: st.DataObject) -> None:
+    for method in UNARY:
+        request_type = FIXTURE["methods"][method][0]
+        request = data.draw(message(request_type))
+        answer = oracle().ask(
+            op="call", method=method, request=to_json(request_type, request)
+        )
+        assert "error" not in answer
+        decoded = SCHEMA.decode(
+            request_type, oracle().server.received[f"cua.env.v1.{method}"]
+        )
+        assert normal(request_type, decoded) == normal(request_type, request), method
+
+
+@settings(max_examples=hypothesis_profiles.cases(40))
+@given(st.data())
+def test_responses_we_encode_reach_the_sdk_unchanged(data: st.DataObject) -> None:
+    for method in UNARY:
+        response_type = FIXTURE["methods"][method][1]
+        response = data.draw(message(response_type))
+        oracle().server.answers[f"cua.env.v1.{method}"] = [
+            SCHEMA.encode(response_type, response)
         ]
-        answer = self.ask(op="run", command={"program": program, "args": args})
-        self.assertNotIn("error", answer)
-        sent = SCHEMA.decode(
-            ".cua.env.v1.StartProcessRequest",
-            self.server.received["cua.env.v1.ProcessService/StartProcess"],
-        )
-        self.assertEqual(
-            (sent["config"]["command"], sent["config"].get("args", [])), (program, args)
-        )
-        self.assertEqual(
-            (
-                answer["code"],
-                base64.b64decode(answer["stdout"]),
-                base64.b64decode(answer["stderr"]),
-            ),
-            (
-                code,
-                b"".join(c for err, c in chunks if not err),
-                b"".join(c for err, c in chunks if err),
-            ),
-        )
+        answer = oracle().ask(op="call", method=method, request={})
+        assert "error" not in answer
+        got = from_json(response_type, answer["json"])
+        assert normal(response_type, got) == normal(response_type, response), method
 
 
-if __name__ == "__main__":
-    unittest.main()
+@settings(max_examples=hypothesis_profiles.cases(30))
+@given(
+    st.text(min_size=1, max_size=8),
+    st.lists(st.text(max_size=6), max_size=3),
+    st.lists(st.tuples(st.booleans(), st.binary(min_size=1, max_size=8)), max_size=4),
+    st.integers(-(2**31), 2**31 - 1),
+)
+def test_process_events_we_encode_fold_into_the_sdks_output(
+    program: str, args: list[str], chunks: list[tuple[bool, bytes]], code: int
+) -> None:
+    # Offsets count the bytes of both streams, as spacesd sends them; the SDK
+    # drops a chunk whose offset it has already seen.
+    events: list[dict[str, Any]] = [{"event": {"start": {"pid": 1}}}]
+    offset = 0
+    for err, chunk in chunks:
+        events.append(
+            {
+                "event": {
+                    "data": {"offset": offset, "stderr" if err else "stdout": chunk}
+                }
+            }
+        )
+        offset += len(chunk)
+    events.append({"event": {"end": {"exit_code": code}}})
+    oracle().server.answers["cua.env.v1.ProcessService/StartProcess"] = [
+        SCHEMA.encode(".cua.env.v1.StartProcessResponse", e) for e in events
+    ]
+    answer = oracle().ask(op="run", command={"program": program, "args": args})
+    assert "error" not in answer
+    sent = SCHEMA.decode(
+        ".cua.env.v1.StartProcessRequest",
+        oracle().server.received["cua.env.v1.ProcessService/StartProcess"],
+    )
+    assert (sent["config"]["command"], sent["config"].get("args", [])) == (
+        program,
+        args,
+    )
+    assert (
+        answer["code"],
+        base64.b64decode(answer["stdout"]),
+        base64.b64decode(answer["stderr"]),
+    ) == (
+        code,
+        b"".join(c for err, c in chunks if not err),
+        b"".join(c for err, c in chunks if err),
+    )

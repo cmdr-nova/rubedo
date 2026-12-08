@@ -138,10 +138,12 @@ wrapper, because `test/property_wrappers.py` refuses direct library calls. Plant
 the defect each test claims to catch to confirm it fails. When a test finds a
 product bug, fix the product and keep the case as a named regression.
 
-Keep reusable Python fixtures in `_support.py` modules and keep test state on
-the test instance. Use `e2e/harness.py` exclusive modes for global settings or
-daemon restarts, and use its `peer_daemon` support for additional test daemons.
-Do not duplicate daemon startup and cleanup code in individual tests.
+Write Python tests as pytest functions with plain `assert`. Hold setup in
+context managers or plain helpers rather than fixtures injected by name, and
+keep reusable ones in `_support.py` modules. Each `e2e/harness.py` `Albedo`
+fixture owns a private daemon, so a scenario may change settings or restart it
+freely. Use `app.peer` for additional test daemons. Do not duplicate daemon
+startup and cleanup code in individual tests.
 
 The gate creates a daemon snapshot before concurrent suites start. Do not start
 an end-to-end suite from inside `gleam test`, because `gleam test` holds the

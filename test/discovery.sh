@@ -42,9 +42,9 @@ run_suite() {
     cargo test --quiet --release --locked --manifest-path native/render/Cargo.toml &&
       cargo test --quiet --release --locked --manifest-path native/iroh/Cargo.toml -- --skip=transport_test
     ;;
-  python) python3 test/python_test_runner.py --jobs 4 "${python_suites[@]}" ;;
+  python) python3 -m pytest -q -n 4 "${python_suites[@]}" ;;
   go) go -C cli test -count=1 "${go_packages[@]}" ;;
-  photon) env PYTHONPATH=test:python "$ALBEDO_PHOTON_TEST_PYTHON" -m unittest discover -s test/photon -p '*_test.py' ;;
+  photon) "$ALBEDO_PHOTON_TEST_PYTHON" -m pytest -q test/photon ;;
   web) node --test "${web_suites[@]}" ;;
   esac
 }

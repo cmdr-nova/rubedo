@@ -17,7 +17,6 @@ import re
 import subprocess
 import sys
 import tempfile
-import unittest
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -169,178 +168,173 @@ def run_line(config: bytes, event: str, subject: str, cwd: str) -> bytes:
         Path(file.name).unlink()
 
 
-class HookCommandTests(unittest.TestCase):
-    @settings(max_examples=hypothesis_profiles.cases(40))
-    @given(groups, st.sampled_from(EVENTS), st.sampled_from(["python", "Bash"]))
-    def test_matching_hooks_merge_in_order_and_fail_open(
-        self, groups: list[tuple[str, list[Hook]]], event: str, subject: str
-    ) -> None:
-        config = {
-            "hooks": {
-                event: [
-                    {
-                        "matcher": matcher,
-                        "hooks": [
-                            {
-                                "type": "command",
-                                "command": hook.command,
-                                "timeout": hook.timeout,
-                            }
-                            for hook in hooks
-                        ],
-                    }
-                    for matcher, hooks in groups
-                ]
-            }
+@settings(max_examples=hypothesis_profiles.cases(40))
+@given(groups, st.sampled_from(EVENTS), st.sampled_from(["python", "Bash"]))
+def test_matching_hooks_merge_in_order_and_fail_open(
+    groups: list[tuple[str, list[Hook]]], event: str, subject: str
+) -> None:
+    config = {
+        "hooks": {
+            event: [
+                {
+                    "matcher": matcher,
+                    "hooks": [
+                        {
+                            "type": "command",
+                            "command": hook.command,
+                            "timeout": hook.timeout,
+                        }
+                        for hook in hooks
+                    ],
+                }
+                for matcher, hooks in groups
+            ]
         }
-        expected: dict[str, Any] = {
-            "block": None,
-            "halt": None,
-            "arguments": None,
-            "context": [],
-            "notes": [],
+    }
+    expected: dict[str, Any] = {
+        "block": None,
+        "halt": None,
+        "arguments": None,
+        "context": [],
+        "notes": [],
+    }
+    for matcher, hooks in groups:
+        if matcher not in ("", "*") and not re.search(matcher, subject):
+            continue
+        for hook in hooks:
+            for key, value in hook.expected(event).items():
+                if isinstance(value, list):
+                    expected[key] += value
+                elif expected[key] is None:
+                    expected[key] = value
+    if expected["block"] is not None and event in ("PostToolUse", "Stop"):
+        expected["block"] = f"[{event} hook] {expected['block']}"
+    with tempfile.TemporaryDirectory() as cwd:
+        assert run(config, event, subject, cwd) == expected
+
+
+def test_a_config_without_hooks_fails_open() -> None:
+    with tempfile.TemporaryDirectory() as cwd:
+        verdict = run([], "Stop", "", cwd)
+    assert verdict["block"] is None
+    assert len(verdict["notes"]) == 1
+    assert "failed open" in verdict["notes"][0]
+
+
+@settings(max_examples=hypothesis_profiles.cases(10))
+@given(st.sampled_from(["utf-16", "utf-16-le", "utf-16-be", "utf-32", "utf-8-sig"]))
+def test_a_config_that_is_not_plain_utf8_fails_open(encoding: str) -> None:
+    # Valid JSON in another encoding, or behind a byte-order mark, that
+    # would block if it were read. The runner reads the file as bounded
+    # bytes; handing those to `json.loads` would detect UTF-16 and UTF-32
+    # and strip the mark.
+    config = {
+        "hooks": {
+            "Stop": [{"hooks": [{"type": "command", "command": "echo NO >&2; exit 2"}]}]
         }
-        for matcher, hooks in groups:
-            if matcher not in ("", "*") and not re.search(matcher, subject):
-                continue
-            for hook in hooks:
-                for key, value in hook.expected(event).items():
-                    if isinstance(value, list):
-                        expected[key] += value
-                    elif expected[key] is None:
-                        expected[key] = value
-        if expected["block"] is not None and event in ("PostToolUse", "Stop"):
-            expected["block"] = f"[{event} hook] {expected['block']}"
-        with tempfile.TemporaryDirectory() as cwd:
-            self.assertEqual(run(config, event, subject, cwd), expected)
+    }
+    with tempfile.TemporaryDirectory() as cwd:
+        verdict = run_bytes(json.dumps(config).encode(encoding), "Stop", "", cwd)
+    assert verdict["block"] is None
+    assert len(verdict["notes"]) == 1
+    assert "failed open" in verdict["notes"][0]
 
-    def test_a_config_without_hooks_fails_open(self) -> None:
-        with tempfile.TemporaryDirectory() as cwd:
-            verdict = run([], "Stop", "", cwd)
-        self.assertIsNone(verdict["block"])
-        self.assertEqual(len(verdict["notes"]), 1)
-        self.assertIn("failed open", verdict["notes"][0])
 
-    @settings(max_examples=hypothesis_profiles.cases(10))
-    @given(st.sampled_from(["utf-16", "utf-16-le", "utf-16-be", "utf-32", "utf-8-sig"]))
-    def test_a_config_that_is_not_plain_utf8_fails_open(self, encoding: str) -> None:
-        # Valid JSON in another encoding, or behind a byte-order mark, that
-        # would block if it were read. The runner reads the file as bounded
-        # bytes; handing those to `json.loads` would detect UTF-16 and UTF-32
-        # and strip the mark.
-        config = {
-            "hooks": {
-                "Stop": [
-                    {"hooks": [{"type": "command", "command": "echo NO >&2; exit 2"}]}
-                ]
-            }
-        }
-        with tempfile.TemporaryDirectory() as cwd:
-            verdict = run_bytes(json.dumps(config).encode(encoding), "Stop", "", cwd)
-        self.assertIsNone(verdict["block"])
-        self.assertEqual(len(verdict["notes"]), 1)
-        self.assertIn("failed open", verdict["notes"][0])
-
-    @settings(max_examples=hypothesis_profiles.cases(200))
-    @given(
-        st.one_of(st.none(), st.text(max_size=300)),
-        st.one_of(st.none(), st.text(max_size=300)),
-        st.one_of(st.none(), st.text(max_size=300)),
-        st.lists(st.text(max_size=200), max_size=12),
-        st.lists(st.text(max_size=200), max_size=12),
-        st.integers(300, 4000),
+@settings(max_examples=hypothesis_profiles.cases(200))
+@given(
+    st.one_of(st.none(), st.text(max_size=300)),
+    st.one_of(st.none(), st.text(max_size=300)),
+    st.one_of(st.none(), st.text(max_size=300)),
+    st.lists(st.text(max_size=200), max_size=12),
+    st.lists(st.text(max_size=200), max_size=12),
+    st.integers(300, 4000),
+)
+def test_a_verdict_keeps_its_decisions_within_its_budget(
+    block: str | None,
+    halt: str | None,
+    arguments: str | None,
+    context: list[str],
+    notes: list[str],
+    limit: int,
+) -> None:
+    whole = verdict(
+        block=block, halt=halt, arguments=arguments, context=context, notes=notes
     )
-    def test_a_verdict_keeps_its_decisions_within_its_budget(
-        self,
-        block: str | None,
-        halt: str | None,
-        arguments: str | None,
-        context: list[str],
-        notes: list[str],
-        limit: int,
-    ) -> None:
-        whole = verdict(
-            block=block, halt=halt, arguments=arguments, context=context, notes=notes
-        )
-        out = bounded(whole, limit)
-        self.assertLessEqual(len(json.dumps(out)), limit)
-        if len(json.dumps(whole)) <= limit:
-            self.assertEqual(out, whole)
-            return
-        decisions = verdict(block=block, halt=halt, arguments=arguments)
-        if len(json.dumps(decisions)) + 256 <= limit:
-            self.assertEqual(
-                (out["block"], out["halt"], out["arguments"]), (block, halt, arguments)
-            )
-            self.assertTrue(is_subsequence(out["context"], context))
-            self.assertTrue(is_subsequence(out["notes"][:-1], notes))
-        else:
-            self.assertIsNotNone(out["halt"])
-            self.assertIsNone(out["block"])
+    out = bounded(whole, limit)
+    assert len(json.dumps(out)) <= limit
+    if len(json.dumps(whole)) <= limit:
+        assert out == whole
+        return
+    decisions = verdict(block=block, halt=halt, arguments=arguments)
+    if len(json.dumps(decisions)) + 256 <= limit:
+        assert (out["block"], out["halt"], out["arguments"]) == (block, halt, arguments)
+        assert is_subsequence(out["context"], context)
+        assert is_subsequence(out["notes"][:-1], notes)
+    else:
+        assert out["halt"] is not None
+        assert out["block"] is None
 
-    @settings(max_examples=hypothesis_profiles.cases(100))
-    @given(
-        st.lists(st.text(max_size=6), max_size=6),
-        st.lists(st.text(max_size=6), max_size=6),
-        st.integers(0, 150),
-        st.integers(0, 2000),
+
+@settings(max_examples=hypothesis_profiles.cases(100))
+@given(
+    st.lists(st.text(max_size=6), max_size=6),
+    st.lists(st.text(max_size=6), max_size=6),
+    st.integers(0, 150),
+    st.integers(0, 2000),
+)
+def test_a_verdict_of_many_entries_stays_within_its_budget(
+    context: list[str], notes: list[str], repeats: int, over: int
+) -> None:
+    # Hundreds of small entries, each budgeted with the ", " before it, at
+    # a limit from the whole verdict's own size down to 2000 bytes under.
+    whole = verdict(context=context * repeats, notes=notes * repeats)
+    limit = max(300, len(json.dumps(whole)) - over)
+    out = bounded(whole, limit)
+    assert len(json.dumps(out)) <= limit
+    if over == 0:
+        assert out == whole
+
+
+def test_five_thousand_empty_notes_stay_within_their_budget() -> None:
+    # A regression: budgeting one byte per ", " printed 1,034 bytes here.
+    out = bounded(verdict(notes=[""] * 5000), 1000)
+    assert len(json.dumps(out)) <= 1000
+
+
+def test_a_block_survives_notes_past_the_budget() -> None:
+    # Nine hooks each print a 1 MiB message beside one that blocks.
+    big = (
+        f"{sys.executable} -c "
+        '"import json; print(json.dumps({\\"systemMessage\\": \\"x\\" * 1000000}))"'
     )
-    def test_a_verdict_of_many_entries_stays_within_its_budget(
-        self, context: list[str], notes: list[str], repeats: int, over: int
-    ) -> None:
-        # Hundreds of small entries, each budgeted with the ", " before it, at
-        # a limit from the whole verdict's own size down to 2000 bytes under.
-        whole = verdict(context=context * repeats, notes=notes * repeats)
-        limit = max(300, len(json.dumps(whole)) - over)
-        out = bounded(whole, limit)
-        self.assertLessEqual(len(json.dumps(out)), limit)
-        if over == 0:
-            self.assertEqual(out, whole)
+    hooks = [{"type": "command", "command": big} for _ in range(9)]
+    hooks.append({"type": "command", "command": "echo NO >&2; exit 2"})
+    config = {"hooks": {"PreToolUse": [{"hooks": hooks}]}}
+    with tempfile.TemporaryDirectory() as cwd:
+        line = run_line(json.dumps(config).encode(), "PreToolUse", "x", cwd)
+    assert len(line) <= VERDICT_LIMIT + 1
+    assert json.loads(line)["block"] == "NO"
 
-    def test_five_thousand_empty_notes_stay_within_their_budget(self) -> None:
-        # A regression: budgeting one byte per ", " printed 1,034 bytes here.
-        out = bounded(verdict(notes=[""] * 5000), 1000)
-        self.assertLessEqual(len(json.dumps(out)), 1000)
 
-    def test_a_block_survives_notes_past_the_budget(self) -> None:
-        # Nine hooks each print a 1 MiB message beside one that blocks.
-        big = (
-            f"{sys.executable} -c "
-            '"import json; print(json.dumps({\\"systemMessage\\": \\"x\\" * 1000000}))"'
-        )
-        hooks = [{"type": "command", "command": big} for _ in range(9)]
-        hooks.append({"type": "command", "command": "echo NO >&2; exit 2"})
-        config = {"hooks": {"PreToolUse": [{"hooks": hooks}]}}
-        with tempfile.TemporaryDirectory() as cwd:
-            line = run_line(json.dumps(config).encode(), "PreToolUse", "x", cwd)
-        self.assertLessEqual(len(line), VERDICT_LIMIT + 1)
-        self.assertEqual(json.loads(line)["block"], "NO")
-
-    @settings(max_examples=hypothesis_profiles.cases(4))
-    @given(st.sampled_from([0, 1]))
-    def test_a_config_is_read_up_to_its_bound(self, over: int) -> None:
-        config = {
-            "hooks": {
-                "Stop": [
-                    {"hooks": [{"type": "command", "command": "echo NO >&2; exit 2"}]}
-                ]
-            }
+@settings(max_examples=hypothesis_profiles.cases(4))
+@given(st.sampled_from([0, 1]))
+def test_a_config_is_read_up_to_its_bound(over: int) -> None:
+    config = {
+        "hooks": {
+            "Stop": [{"hooks": [{"type": "command", "command": "echo NO >&2; exit 2"}]}]
         }
-        text = json.dumps(config).encode()
-        padded = text + b" " * (1_048_576 + over - len(text))
-        with tempfile.TemporaryDirectory() as cwd:
-            verdict_ = run_bytes(padded, "Stop", "", cwd)
-        if over:
-            self.assertIsNone(verdict_["block"])
-            self.assertEqual(len(verdict_["notes"]), 1)
-        else:
-            self.assertEqual(verdict_["block"], "[Stop hook] NO")
+    }
+    text = json.dumps(config).encode()
+    padded = text + b" " * (1_048_576 + over - len(text))
+    with tempfile.TemporaryDirectory() as cwd:
+        verdict_ = run_bytes(padded, "Stop", "", cwd)
+    if over:
+        assert verdict_["block"] is None
+        assert len(verdict_["notes"]) == 1
+    else:
+        assert verdict_["block"] == "[Stop hook] NO"
 
 
 def is_subsequence(part: list[str], whole: list[str]) -> bool:
     items = iter(whole)
     return all(any(item == candidate for candidate in items) for item in part)
-
-
-if __name__ == "__main__":
-    unittest.main()

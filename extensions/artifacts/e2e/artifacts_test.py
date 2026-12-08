@@ -10,9 +10,11 @@ extensions/artifacts/test, and the address and bridge rules there too. See
 extensions/artifacts/README.md."""
 
 import json
-import unittest
+import re
 import urllib.error
 from typing import Any
+
+import pytest
 
 from harness import Albedo, Provider, Reply, fresh_prompt, python, text
 
@@ -36,22 +38,20 @@ CELLS = {
 }
 
 
-class ArtifactsTest(unittest.TestCase):
-    def setUp(self) -> None:
+class Pages:
+    """The model runs the cell named by each prompt; `artifact` is the one the
+    test made first."""
+
+    def __init__(self) -> None:
         self.artifact = ""
+        self.app: Albedo
 
-        def script(request: dict[str, Any]) -> Reply:
-            prompt = fresh_prompt(request)
-            if prompt in CELLS:
-                prelude = f"import json\nPAGE = {PAGE!r}\nID = {self.artifact!r}\n"
-                return python(prelude + CELLS[prompt])
-            return text("done")
-
-        self.provider = Provider(script)
-        self.addCleanup(self.provider.close)
-        self.app = Albedo(self.provider)
-        self.app.__enter__()
-        self.addCleanup(self.app.__exit__, None, None, None)
+    def __call__(self, request: dict[str, Any]) -> Reply:
+        prompt = fresh_prompt(request)
+        if prompt in CELLS:
+            prelude = f"import json\nPAGE = {PAGE!r}\nID = {self.artifact!r}\n"
+            return python(prelude + CELLS[prompt])
+        return text("done")
 
     def run_cell(self, session: str, prompt: str) -> tuple[str, dict[str, Any]]:
         """The cell's printed output and the trace it left."""
@@ -67,7 +67,7 @@ class ArtifactsTest(unittest.TestCase):
             for part in tool["content"]
             if part["kind"] == "json" and part["field"] == "result"
         )
-        self.assertEqual(result["status"], "ok", result)
+        assert result["status"] == "ok", result
         trace = next(
             (part["trace"] for part in tool["content"] if part["kind"] == "trace"),
             {"activities": []},
@@ -85,92 +85,85 @@ class ArtifactsTest(unittest.TestCase):
             self.app.api(path, body, method=method).close()
         except urllib.error.HTTPError as error:
             return error.code
-        self.fail(f"{path} was served")
+        pytest.fail(f"{path} was served")
 
-    def test_an_artifact_is_made_revised_served_and_kept(self) -> None:
-        session = self.app.session()
-        output, trace = self.run_cell(session, "make")
+
+def test_an_artifact_is_made_revised_served_and_kept() -> None:
+    pages = Pages()
+    with Provider(pages) as provider, Albedo(provider) as app:
+        pages.app = app
+        session = app.session()
+        output, trace = pages.run_cell(session, "make")
         made = json.loads(output)
-        self.artifact = made["id"]
-        self.assertRegex(self.artifact, r"^[a-z0-9]{12}$")
-        self.assertEqual(made["version"], 1)
-        self.assertEqual(made["title"], "release timeline")
-        self.assertEqual(
-            [a for a in trace["activities"] if a["kind"] == "artifact"],
-            [
-                {
-                    "kind": "artifact",
-                    "target": "release timeline",
-                    "artifact": {"id": self.artifact, "version": 1},
-                }
-            ],
-        )
+        pages.artifact = made["id"]
+        assert re.search(r"^[a-z0-9]{12}$", pages.artifact)
+        assert made["version"] == 1
+        assert made["title"] == "release timeline"
+        assert [a for a in trace["activities"] if a["kind"] == "artifact"] == [
+            {
+                "kind": "artifact",
+                "target": "release timeline",
+                "artifact": {"id": pages.artifact, "version": 1},
+            }
+        ]
 
-        status, _, body = self.get(f"/extensions/artifacts/items?session={session}")
+        status, _, body = pages.get(f"/extensions/artifacts/items?session={session}")
         listed = json.loads(body)["items"]
-        self.assertEqual([item["id"] for item in listed], [self.artifact])
+        assert [item["id"] for item in listed] == [pages.artifact]
         item = listed[0]
-        self.assertRegex(item["key"], r"^[0-9a-f]{32}$")
-        self.assertFalse(item["session_deleted"])
-        self.assertEqual(item["entry"], "index.html")
-        frame = f"/extensions/artifacts/frame/{self.artifact}.{item['key']}"
+        assert re.search(r"^[0-9a-f]{32}$", item["key"])
+        assert not item["session_deleted"]
+        assert item["entry"] == "index.html"
+        frame = f"/extensions/artifacts/frame/{pages.artifact}.{item['key']}"
 
         # The entry page gets the bridge right after its head opens, in the
         # page's own bytes; other files are served as they are, for good.
-        status, headers, page = self.get(frame + "/1/")
-        self.assertEqual(status, 200)
-        self.assertTrue(headers["content-type"].startswith("text/html"))
-        self.assertTrue(
-            page.startswith(
-                b"<!doctype html><html><HEAD lang=en><script>window.__albedo="
-            )
+        status, headers, page = pages.get(frame + "/1/")
+        assert status == 200
+        assert headers["content-type"].startswith("text/html")
+        assert page.startswith(
+            b"<!doctype html><html><HEAD lang=en><script>window.__albedo="
         )
-        self.assertIn("hé".encode(), page)
-        self.assertIn(b"window.albedo", page)
-        status, headers, script = self.get(frame + "/1/app.js")
-        self.assertEqual(script, b"console.log(1)")
-        self.assertTrue(headers["content-type"].startswith("text/javascript"))
-        self.assertIn("immutable", headers["cache-control"])
-        self.assertEqual(self.get(frame + "/1/img/dot.bin")[2], bytes(range(256)))
-        self.assertEqual(self.get(frame + "/1/notes/a%20note.txt")[2], b"hi")
+        assert "hé".encode() in page
+        assert b"window.albedo" in page
+        status, headers, script = pages.get(frame + "/1/app.js")
+        assert script == b"console.log(1)"
+        assert headers["content-type"].startswith("text/javascript")
+        assert "immutable" in headers["cache-control"]
+        assert pages.get(frame + "/1/img/dot.bin")[2] == bytes(range(256))
+        assert pages.get(frame + "/1/notes/a%20note.txt")[2] == b"hi"
 
         # files= changes only what it names; the first version stays as it was.
-        output, trace = self.run_cell(session, "revise script")
-        self.assertEqual(json.loads(output)["version"], 2)
-        self.assertEqual(self.get(frame + "/2/app.js")[2], b"console.log(2)")
-        self.assertEqual(self.refused(frame + "/2/img/dot.bin"), 404)
-        self.assertEqual(self.get(frame + "/1/app.js")[2], b"console.log(1)")
+        output, trace = pages.run_cell(session, "revise script")
+        assert json.loads(output)["version"] == 2
+        assert pages.get(frame + "/2/app.js")[2] == b"console.log(2)"
+        assert pages.refused(frame + "/2/img/dot.bin") == 404
+        assert pages.get(frame + "/1/app.js")[2] == b"console.log(1)"
 
-        status, _, body = self.get(f"/extensions/artifacts/items/{self.artifact}")
+        status, _, body = pages.get(f"/extensions/artifacts/items/{pages.artifact}")
         detail = json.loads(body)
-        self.assertEqual([v["version"] for v in detail["history"]], [2, 1])
-        self.assertEqual(detail["versions"], 2)
+        assert [v["version"] for v in detail["history"]] == [2, 1]
+        assert detail["versions"] == 2
 
         # Deleting the session leaves the artifact, marked as from a deleted
         # session; deleting the artifact removes it and its pages.
         resource = f"/sessions/{session}/configuration"
-        with self.app.api(resource) as response:
+        with app.api(resource) as response:
             validator = response.getheader("ETag")
             response.read()
-        self.app.api(
+        app.api(
             resource.removesuffix("/configuration"),
             method="DELETE",
             headers={"If-Match": validator},
         ).close()
-        item = json.loads(self.get("/extensions/artifacts/items")[2])["items"]
-        mine = [entry for entry in item if entry["id"] == self.artifact][0]
-        self.assertTrue(mine["session_deleted"])
-        self.assertIsNone(mine["session_name"])
-        self.assertEqual(self.get(frame + "/1/app.js")[2], b"console.log(1)")
-        with self.app.api(
-            f"/extensions/artifacts/items/{self.artifact}", method="DELETE"
+        item = json.loads(pages.get("/extensions/artifacts/items")[2])["items"]
+        mine = [entry for entry in item if entry["id"] == pages.artifact][0]
+        assert mine["session_deleted"]
+        assert mine["session_name"] is None
+        assert pages.get(frame + "/1/app.js")[2] == b"console.log(1)"
+        with app.api(
+            f"/extensions/artifacts/items/{pages.artifact}", method="DELETE"
         ) as response:
-            self.assertEqual(response.status, 204)
-        self.assertEqual(
-            self.refused(f"/extensions/artifacts/items/{self.artifact}"), 404
-        )
-        self.assertEqual(self.refused(frame + "/1/app.js"), 404)
-
-
-if __name__ == "__main__":
-    unittest.main()
+            assert response.status == 204
+        assert pages.refused(f"/extensions/artifacts/items/{pages.artifact}") == 404
+        assert pages.refused(frame + "/1/app.js") == 404

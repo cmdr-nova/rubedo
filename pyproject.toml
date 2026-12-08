@@ -85,6 +85,33 @@ ban-relative-imports = "all"
 "__future__.annotations".msg = "Python 3.14+ defers annotations natively (PEP 649); remove `from __future__ import annotations`."
 "asyncio.ensure_future".msg = "Use `asyncio.create_task()` for coroutines, or suppress with `# noqa: TID251` when scheduling an arbitrary `Awaitable`."
 
+[tool.pytest.ini_options]
+minversion = "9.2"
+python_files = ["*_test.py"]
+python_classes = []
+python_functions = ["test_*"]
+# Test files share basenames across suites; importlib mode imports each by its
+# path. Helpers are imported from these directories instead.
+addopts = [
+  "--import-mode=importlib",
+  "--strict-markers",
+  "--strict-config",
+  "-ra",
+]
+pythonpath = ["python", "test", "test/harness", "test/contract", "e2e"]
+testpaths = ["test/harness", "test/contract", "e2e", "extensions"]
+norecursedirs = [
+  "*.egg",
+  ".*",
+  "build",
+  "dist",
+  "node_modules",
+  "venv",
+  "priv",
+  "src",
+]
+xfail_strict = true
+
 [tool.ty.environment]
 python-version = "3.15"
 # The tests use Linux-only calls, such as os.pidfd_open, behind a skip.

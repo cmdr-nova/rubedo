@@ -1,11 +1,12 @@
 """Inspection discovery must handle old announcements without loading huge logs."""
 
 import sys
-import unittest
 from io import BytesIO
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
+
+import pytest
 
 sys.path[:0] = [
     str(Path(__file__).resolve().parents[2] / "e2e"),
@@ -25,25 +26,23 @@ class BoundedLog(BytesIO):
         return super().read(size)
 
 
-class InspectionNodeTests(unittest.TestCase):
-    @settings(max_examples=hypothesis_profiles.cases(100))
-    @given(st.integers(0, 150000), st.integers(0, 150000))
-    def test_newest_matching_node_across_block_boundaries(
-        self, prefix: int, suffix: int
-    ) -> None:
-        data = (
-            b"inspect: node albedo_42@older\n"
-            + b"x" * prefix
-            + b"\ninspect: node albedo_42@newest\n"
-            + b"inspect: node albedo_7@other\n"
-            + b"x" * suffix
-        )
-        with patch.object(Path, "open", return_value=BoundedLog(data)):
-            self.assertEqual(inspection_node(Path("home"), 42), "albedo_42@newest")
+@settings(max_examples=hypothesis_profiles.cases(100))
+@given(st.integers(0, 150000), st.integers(0, 150000))
+def test_newest_matching_node_across_block_boundaries(prefix: int, suffix: int) -> None:
+    data = (
+        b"inspect: node albedo_42@older\n"
+        + b"x" * prefix
+        + b"\ninspect: node albedo_42@newest\n"
+        + b"inspect: node albedo_7@other\n"
+        + b"x" * suffix
+    )
+    with patch.object(Path, "open", return_value=BoundedLog(data)):
+        assert inspection_node(Path("home"), 42) == "albedo_42@newest"
 
-    def test_absent_node_is_refused(self) -> None:
-        with (
-            patch.object(Path, "open", return_value=BoundedLog(b"unrelated\n")),
-            self.assertRaises(ValueError),
-        ):
-            inspection_node(Path("home"), 42)
+
+def test_absent_node_is_refused() -> None:
+    with (
+        patch.object(Path, "open", return_value=BoundedLog(b"unrelated\n")),
+        pytest.raises(ValueError),
+    ):
+        inspection_node(Path("home"), 42)

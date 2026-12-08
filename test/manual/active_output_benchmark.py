@@ -18,7 +18,6 @@ import statistics
 import sys
 import threading
 import time
-import unittest
 from pathlib import Path
 from typing import Any
 
@@ -91,7 +90,7 @@ def main() -> None:
     args = parser.parse_args()
     if args.samples < 1 or args.trials < 1:
         parser.error("samples and trials must be positive")
-    test = unittest.TestCase()
+    outputs: list[PausedOutput] = []
     daemons, apps, samplers = {}, {}, {}
     reports = []
     try:
@@ -100,12 +99,12 @@ def main() -> None:
             harness.snapshot_daemon()
             daemon = harness.Daemon("exclusive")
             daemons[label] = daemon
-            with harness.on_daemon(daemon):
-                apps[label] = harness.Albedo(
-                    harness.Provider(lambda _: harness.Reply("text", value="unused")),
-                    prepare=lambda app: app.daemon.env.update(ALBEDO_INSPECT="1"),
-                )
-                apps[label].__enter__()
+            apps[label] = harness.Albedo(
+                harness.Provider(lambda _: harness.Reply("text", value="unused")),
+                prepare=lambda app: app.daemon.env.update(ALBEDO_INSPECT="1"),
+                daemon=daemon,
+            )
+            apps[label].__enter__()
             sampler = MemorySampler(daemon._pid)
             samplers[label] = sampler
             sampler.thread.start()
@@ -130,7 +129,8 @@ def main() -> None:
             }
             paused = {}
             for label, app in apps.items():
-                paused[label] = PausedOutput(test, app, app.provider, chunks, thinking)
+                paused[label] = PausedOutput(app, app.provider, chunks, thinking)
+                outputs.append(paused[label])
                 capture(app, paused[label])
                 case["builds"][label] = {
                     "capture_ms": [],
@@ -176,7 +176,7 @@ def main() -> None:
                 measurements["spill_bytes_before_commit"] = sum(
                     path.stat().st_size for path in spill.glob("*.data")
                 )
-                paused[label].finish(test)
+                paused[label].finish()
                 measurements["spill_bytes_after_commit"] = sum(
                     path.stat().st_size for path in spill.glob("*.data")
                 )
@@ -191,7 +191,8 @@ def main() -> None:
                     else ("candidate", "baseline")
                 ):
                     app = apps[label]
-                    output = PausedOutput(test, app, app.provider, chunks, thinking)
+                    output = PausedOutput(app, app.provider, chunks, thinking)
+                    outputs.append(output)
                     assert (
                         output.prefix_at is not None
                         and output.first_text_at is not None
@@ -199,7 +200,7 @@ def main() -> None:
                     case["builds"][label]["responsive_delivery_ms"].append(
                         (output.prefix_at - output.first_text_at) * 1000
                     )
-                    output.finish(test)
+                    output.finish()
                     delete_session(app, output.session)
             for measurements in case["builds"].values():
                 measurements["responsive_delivery"] = summary(
@@ -257,12 +258,13 @@ def main() -> None:
             + "\n"
         )
     finally:
-        test.doCleanups()
+        for output in outputs:
+            output.release.set()
         for sampler in samplers.values():
             sampler.stop.set()
             sampler.thread.join()
         for app in apps.values():
-            app.provider.close()
+            app.provider.release()
             app.__exit__()
         harness.shutdown()
 

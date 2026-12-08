@@ -14,7 +14,6 @@ import os
 import socket
 import subprocess
 import tempfile
-import unittest
 from pathlib import Path
 
 HOOK = Path(__file__).resolve().parents[2] / "release" / "packages" / "restart-web.sh"
@@ -157,87 +156,82 @@ echo "user$2"
 """
 
 
-class RestartWebTest(unittest.TestCase):
-    def test_only_active_units_of_this_package_restart(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="restart-web-") as directory:
-            root = Path(directory)
-            tools = root / "bin"
-            tools.mkdir()
-            for name, script in (
-                ("systemctl", SYSTEMCTL),
-                ("busctl", BUSCTL),
-                ("runuser", RUNUSER),
-                ("id", ID),
-            ):
-                path = tools / name
-                path.write_text(script)
-                path.chmod(0o755)
-            runtimes = root / "run"
-            sockets = []
+def test_only_active_units_of_this_package_restart() -> None:
+    with tempfile.TemporaryDirectory(prefix="restart-web-") as directory:
+        root = Path(directory)
+        tools = root / "bin"
+        tools.mkdir()
+        for name, script in (
+            ("systemctl", SYSTEMCTL),
+            ("busctl", BUSCTL),
+            ("runuser", RUNUSER),
+            ("id", ID),
+        ):
+            path = tools / name
+            path.write_text(script)
+            path.chmod(0o755)
+        runtimes = root / "run"
+        sockets = []
 
-            def listen(path: Path) -> None:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                listener = socket.socket(socket.AF_UNIX)
-                listener.bind(str(path))
-                sockets.append(listener)
+        def listen(path: Path) -> None:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            listener = socket.socket(socket.AF_UNIX)
+            listener.bind(str(path))
+            sockets.append(listener)
 
-            listen(runtimes / FAILING / "bus")
-            (runtimes / FAILING / "fail").touch()
-            for managers, bus in ((UNITS, True), (PRIVATE_ONLY, False)):
-                for uid, units in managers.items():
-                    runtime = runtimes / uid
-                    listen(runtime / "systemd" / "private")
-                    if bus:
-                        listen(runtime / "bus")
-                    (runtime / "units").write_text(
-                        "".join(f"{unit} {state}\n" for unit, state, _ in units)
-                    )
-                    for subdir in ("exec", "shown"):
-                        (runtime / subdir).mkdir()
-                    for unit, _, commands in units:
-                        (runtime / "shown" / unit).write_text(shown(commands) + "\n")
-                        if commands is None:
-                            continue
-                        (runtime / "exec" / object_name(unit)).write_text(
-                            json.dumps(
-                                {
-                                    "type": "a(sasbttttuii)",
-                                    "data": [
-                                        [path, argv, False, 0, 0, 0, 0, 0, 0, 0]
-                                        for path, argv in commands
-                                    ],
-                                },
-                                separators=(",", ":"),
-                            )
-                            + "\n"
-                        )
-            # A runtime directory without a manager is skipped.
-            (runtimes / "1003").mkdir()
-            restarts = root / "restarts"
-            try:
-                result = subprocess.run(
-                    ["sh", str(HOOK)],
-                    env={
-                        "PATH": f"{tools}:{os.environ['PATH']}",
-                        "ALBEDO_USER_RUNTIME_ROOT": str(runtimes),
-                        "RESTARTS": str(restarts),
-                    },
-                    capture_output=True,
-                    text=True,
-                    timeout=30,
+        listen(runtimes / FAILING / "bus")
+        (runtimes / FAILING / "fail").touch()
+        for managers, bus in ((UNITS, True), (PRIVATE_ONLY, False)):
+            for uid, units in managers.items():
+                runtime = runtimes / uid
+                listen(runtime / "systemd" / "private")
+                if bus:
+                    listen(runtime / "bus")
+                (runtime / "units").write_text(
+                    "".join(f"{unit} {state}\n" for unit, state, _ in units)
                 )
-            finally:
-                for listener in sockets:
-                    listener.close()
-            self.assertEqual(result.returncode, 0, result.stderr)
-            restarted = (
-                sorted(restarts.read_text().splitlines()) if restarts.exists() else []
+                for subdir in ("exec", "shown"):
+                    (runtime / subdir).mkdir()
+                for unit, _, commands in units:
+                    (runtime / "shown" / unit).write_text(shown(commands) + "\n")
+                    if commands is None:
+                        continue
+                    (runtime / "exec" / object_name(unit)).write_text(
+                        json.dumps(
+                            {
+                                "type": "a(sasbttttuii)",
+                                "data": [
+                                    [path, argv, False, 0, 0, 0, 0, 0, 0, 0]
+                                    for path, argv in commands
+                                ],
+                            },
+                            separators=(",", ":"),
+                        )
+                        + "\n"
+                    )
+        # A runtime directory without a manager is skipped.
+        (runtimes / "1003").mkdir()
+        restarts = root / "restarts"
+        try:
+            result = subprocess.run(
+                ["sh", str(HOOK)],
+                env={
+                    "PATH": f"{tools}:{os.environ['PATH']}",
+                    "ALBEDO_USER_RUNTIME_ROOT": str(runtimes),
+                    "RESTARTS": str(restarts),
+                },
+                capture_output=True,
+                text=True,
+                timeout=30,
             )
-            self.assertEqual(
-                restarted,
-                ["1000 systems.albedo.web-native.service", "1001 albedo-web.service"],
-            )
-
-
-if __name__ == "__main__":
-    unittest.main()
+        finally:
+            for listener in sockets:
+                listener.close()
+        assert result.returncode == 0, result.stderr
+        restarted = (
+            sorted(restarts.read_text().splitlines()) if restarts.exists() else []
+        )
+        assert restarted == [
+            "1000 systems.albedo.web-native.service",
+            "1001 albedo-web.service",
+        ]

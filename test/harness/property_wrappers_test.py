@@ -6,8 +6,9 @@ bypass per language beside the wrapped form it must accept.
 """
 
 import sys
-import unittest
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "test"))
@@ -57,17 +58,11 @@ ACCEPTED = {
 }
 
 
-class PropertyWrappersTest(unittest.TestCase):
-    def test_each_bypass_is_refused(self) -> None:
-        for path, text in REFUSED.items():
-            with self.subTest(path=path):
-                self.assertTrue(list(violations(path, text)))
-
-    def test_wrapped_properties_pass(self) -> None:
-        for path, text in ACCEPTED.items():
-            with self.subTest(path=path):
-                self.assertEqual(list(violations(path, text)), [])
+@pytest.mark.parametrize(("path", "text"), REFUSED.items())
+def test_each_bypass_is_refused(path: str, text: str) -> None:
+    assert list(violations(path, text))
 
 
-if __name__ == "__main__":
-    unittest.main()
+@pytest.mark.parametrize(("path", "text"), ACCEPTED.items())
+def test_wrapped_properties_pass(path: str, text: str) -> None:
+    assert list(violations(path, text)) == []

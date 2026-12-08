@@ -12,12 +12,12 @@ against `albedo_quiescence.Quiescence` on a real event loop, and each plugin's
 """
 
 import asyncio
+import contextlib
 import os
 import socket
 import sys
 import tempfile
 import threading
-import unittest
 from pathlib import Path
 from typing import cast
 
@@ -103,54 +103,53 @@ operations = st.lists(
 )
 
 
-class QuiescenceModelTest(unittest.TestCase):
-    @settings(max_examples=hypothesis_profiles.cases(150))
-    @given(operations)
-    def test_a_kernel_is_quiescent_exactly_when_nothing_it_opened_is_open(
-        self, history: list[tuple[str, int, bool]]
-    ) -> None:
-        loop = asyncio.new_event_loop()
-        resources = Resources(loop)
-        self.addCleanup(loop.close)
-        try:
-            quiescence = albedo_quiescence.Quiescence(
-                loop,
-                [lambda slot=slot: resources.owned[slot] for slot in range(SLOTS)],
-                lambda: (set(), set()),
-            )
-            self.assertTrue(quiescence.ready())
-            for kind, slot, read in history:
-                resources.toggle(kind, slot)
-                # Vary when it is read: a read must not cache the answer.
-                if read:
-                    self.assertEqual(
-                        quiescence.ready(),
-                        not resources.open,
-                        (history, sorted(resources.open)),
-                    )
-            self.assertEqual(quiescence.ready(), not resources.open)
-            resources.close_all()
-            self.assertTrue(quiescence.ready(), history)
-        finally:
-            resources.close_all()
+@settings(max_examples=hypothesis_profiles.cases(150))
+@given(operations)
+def test_a_kernel_is_quiescent_exactly_when_nothing_it_opened_is_open(
+    history: list[tuple[str, int, bool]],
+) -> None:
+    loop = asyncio.new_event_loop()
+    resources = Resources(loop)
+    try:
+        quiescence = albedo_quiescence.Quiescence(
+            loop,
+            [lambda slot=slot: resources.owned[slot] for slot in range(SLOTS)],
+            lambda: (set(), set()),
+        )
+        assert quiescence.ready()
+        for kind, slot, read in history:
+            resources.toggle(kind, slot)
+            # Vary when it is read: a read must not cache the answer.
+            if read:
+                assert quiescence.ready() == (not resources.open), (
+                    history,
+                    sorted(resources.open),
+                )
+        assert quiescence.ready() == (not resources.open)
+        resources.close_all()
+        assert quiescence.ready(), history
+    finally:
+        resources.close_all()
+        loop.close()
 
-    def test_internal_threads_and_descriptors_never_pin_a_kernel(self) -> None:
-        # The kernel's own link (a socket session and its thread) comes and
-        # goes with the daemon's connection.
+
+def test_internal_threads_and_descriptors_never_pin_a_kernel() -> None:
+    # The kernel's own link (a socket session and its thread) comes and
+    # goes with the daemon's connection.
+    with contextlib.ExitStack() as stack:
         loop = asyncio.new_event_loop()
-        self.addCleanup(loop.close)
+        stack.callback(loop.close)
         internal: tuple[set[threading.Thread], set[int]] = (set(), set())
         quiescence = albedo_quiescence.Quiescence(loop, [], lambda: internal)
         gate = threading.Event()
         worker = threading.Thread(target=gate.wait, daemon=True)
         worker.start()
-        link = socket.socket()
-        self.addCleanup(link.close)
-        self.addCleanup(worker.join)
-        self.addCleanup(gate.set)
-        self.assertFalse(quiescence.ready())
+        link = stack.enter_context(socket.socket())
+        stack.callback(worker.join)
+        stack.callback(gate.set)
+        assert not quiescence.ready()
         internal = ({worker}, {link.fileno()})
-        self.assertTrue(quiescence.ready())
+        assert quiescence.ready()
 
 
 # A cua-driver that answers MCP over stdio and runs until its stdin closes.
@@ -191,73 +190,70 @@ OWNED = (
 )
 
 
-class PluginOwnershipTest(unittest.TestCase):
-    """Each plugin that keeps a process or connection says so while it does."""
+# Each plugin that keeps a process or connection says so while it does.
+def owned(kernel: Kernel) -> bool:
+    done = kernel.execute(OWNED)
+    assert done["status"] == "ok", done
+    return str(done["output"]).strip() == "True"
 
-    def owned(self, kernel: Kernel) -> bool:
-        done = kernel.execute(OWNED)
-        self.assertEqual(done["status"], "ok", done)
-        return str(done["output"]).strip() == "True"
 
-    def run_ok(self, kernel: Kernel, code: str) -> None:
-        done = kernel.execute(code, timeout=60)
-        self.assertEqual(done["status"], "ok", done)
+def run_ok(kernel: Kernel, code: str) -> None:
+    done = kernel.execute(code, timeout=60)
+    assert done["status"] == "ok", done
 
-    def test_an_open_cua_driver_is_owned_until_closed(self) -> None:
-        kernel = Kernel(["cua"], host=lambda method, args: {})
-        self.addCleanup(kernel.close)
+
+def test_an_open_cua_driver_is_owned_until_closed() -> None:
+    with contextlib.closing(Kernel(["cua"], host=lambda method, args: {})) as kernel:
         driver = Path(kernel.workspace) / "fake-cua-driver"
         driver.write_text(FAKE_CUA_DRIVER)
         driver.chmod(0o755)
-        self.assertFalse(self.owned(kernel))
-        self.run_ok(
+        assert not owned(kernel)
+        run_ok(
             kernel,
             f"cua.configure(executable={str(driver)!r}, socket='/tmp/fake-cua.sock')\n"
             "await cua.health()",
         )
-        self.assertTrue(self.owned(kernel))
-        self.run_ok(kernel, "await cua.close()")
-        self.assertFalse(self.owned(kernel))
+        assert owned(kernel)
+        run_ok(kernel, "await cua.close()")
+        assert not owned(kernel)
 
-    def test_an_open_browser_is_owned_until_closed(self) -> None:
-        kernel = Kernel(["browser"])
-        self.addCleanup(kernel.close)
-        self.assertFalse(self.owned(kernel))
-        self.run_ok(kernel, "_browser = await browser.spawn()")
-        self.assertTrue(self.owned(kernel))
-        self.run_ok(kernel, "await _browser.close()")
-        self.assertFalse(self.owned(kernel))
 
-    def test_an_open_remote_connection_is_owned_until_closed(self) -> None:
-        root = Path(tempfile.mkdtemp(prefix="fake-host-"))
-        bin_, old, home = (root / name for name in ("bin", "old", "home"))
-        for directory in (bin_, old, home):
-            directory.mkdir()
-        (bin_ / "ssh").write_text(FAKE_SSH.format(home=home, old=old))
-        (old / "python3").write_text("#!/bin/sh\necho 3.9\n")
-        (old / "uname").write_text(
-            '#!/bin/sh\n[ "$1" = -m ] && echo unsupported || echo Linux\n'
-        )
-        # A login shell that sources no profile, which could reset PATH.
-        (old / "loginsh").write_text(
-            '#!/bin/sh\n[ "$1" = -l ] && shift\nexec /bin/sh "$@"\n'
-        )
-        for script in (bin_ / "ssh", old / "python3", old / "uname", old / "loginsh"):
-            script.chmod(0o755)
-        kernel = Kernel(
+def test_an_open_browser_is_owned_until_closed() -> None:
+    with contextlib.closing(Kernel(["browser"])) as kernel:
+        assert not owned(kernel)
+        run_ok(kernel, "_browser = await browser.spawn()")
+        assert owned(kernel)
+        run_ok(kernel, "await _browser.close()")
+        assert not owned(kernel)
+
+
+def test_an_open_remote_connection_is_owned_until_closed() -> None:
+    root = Path(tempfile.mkdtemp(prefix="fake-host-"))
+    bin_, old, home = (root / name for name in ("bin", "old", "home"))
+    for directory in (bin_, old, home):
+        directory.mkdir()
+    (bin_ / "ssh").write_text(FAKE_SSH.format(home=home, old=old))
+    (old / "python3").write_text("#!/bin/sh\necho 3.9\n")
+    (old / "uname").write_text(
+        '#!/bin/sh\n[ "$1" = -m ] && echo unsupported || echo Linux\n'
+    )
+    # A login shell that sources no profile, which could reset PATH.
+    (old / "loginsh").write_text(
+        '#!/bin/sh\n[ "$1" = -l ] && shift\nexec /bin/sh "$@"\n'
+    )
+    for script in (bin_ / "ssh", old / "python3", old / "uname", old / "loginsh"):
+        script.chmod(0o755)
+    with contextlib.closing(
+        Kernel(
             ["remote"],
             env={"PATH": f"{bin_}{os.pathsep}{os.environ['PATH']}"},
             host=lambda method, args: {},
         )
-        self.addCleanup(kernel.close)
-        self.assertFalse(self.owned(kernel))
-        self.run_ok(
+    ) as kernel:
+        assert not owned(kernel)
+        run_ok(
             kernel, "_rem = await remote.connect('oldhost')\nassert _rem._stdin is None"
         )
-        self.assertTrue(self.owned(kernel))
-        self.run_ok(kernel, "await _rem.close()")
-        self.assertFalse(self.owned(kernel))
-
-
-if __name__ == "__main__":
-    unittest.main()
+        assert owned(kernel)
+        run_ok(kernel, "await _rem.close()")
+        assert not owned(kernel)

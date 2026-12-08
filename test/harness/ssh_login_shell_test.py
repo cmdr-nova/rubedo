@@ -9,7 +9,6 @@ import shlex
 import subprocess
 import sys
 import tempfile
-import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
@@ -31,53 +30,49 @@ def stand_in_shell(directory: Path, *, motd: str = "") -> str:
     return str(path)
 
 
-class LoginShellTest(unittest.TestCase):
-    def run_command(
-        self, shell: str, command: str, **env: str
-    ) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            ["/bin/sh", "-c", command],
-            input="from-stdin\n",
-            text=True,
-            capture_output=True,
-            env={**os.environ, "SHELL": shell, **env},
-            timeout=30,
-        )
-
-    def test_a_login_shell_that_is_not_posix_still_runs_the_command(self) -> None:
-        with tempfile.TemporaryDirectory() as scratch:
-            shell = stand_in_shell(Path(scratch), motd="Welcome to astaroth")
-            done = self.run_command(shell, albedo_ssh.in_login_shell(SCRIPT))
-        self.assertEqual(done.returncode, 3, done.stderr)
-        self.assertEqual(done.stdout, "from-stdin\nto-stdout\n")
-        self.assertEqual(done.stderr, "to-stderr\n")
-
-    def test_a_posix_login_shell_still_passes_stdin_through(self) -> None:
-        done = self.run_command("/bin/sh", albedo_ssh.in_login_shell(SCRIPT))
-        self.assertEqual(done.returncode, 3)
-        self.assertEqual(done.stdout, "from-stdin\nto-stdout\n")
-        self.assertEqual(done.stderr, "to-stderr\n")
-
-    def test_the_script_leaves_no_temporary_file(self) -> None:
-        # A directory of its own: other suites run these scripts in /tmp too.
-        with tempfile.TemporaryDirectory() as scratch:
-            done = self.run_command(
-                "/bin/sh", albedo_ssh.in_login_shell("true"), TMPDIR=scratch
-            )
-            self.assertEqual(done.returncode, 0, done.stderr)
-            self.assertEqual(list(Path(scratch).iterdir()), [])
-
-    def test_a_script_holding_the_heredoc_delimiter_is_delivered_verbatim(self) -> None:
-        # The heredoc that carries the script ends at its delimiter on a line
-        # of its own, so a script that holds that line truncated delivery to
-        # an empty run. The delimiter must move out of the script's way.
-        payload = "before\nALBEDO-REMOTE\nALBEDO-REMOTE-x\nafter"
-        script = "printf %s " + shlex.quote(payload)
-        with self.subTest(script=script):
-            done = self.run_command("/bin/sh", albedo_ssh.in_login_shell(script))
-        self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(done.stdout, payload)
+def run_command(
+    shell: str, command: str, **env: str
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["/bin/sh", "-c", command],
+        input="from-stdin\n",
+        text=True,
+        capture_output=True,
+        env={**os.environ, "SHELL": shell, **env},
+        timeout=30,
+    )
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_a_login_shell_that_is_not_posix_still_runs_the_command() -> None:
+    with tempfile.TemporaryDirectory() as scratch:
+        shell = stand_in_shell(Path(scratch), motd="Welcome to astaroth")
+        done = run_command(shell, albedo_ssh.in_login_shell(SCRIPT))
+    assert done.returncode == 3, done.stderr
+    assert done.stdout == "from-stdin\nto-stdout\n"
+    assert done.stderr == "to-stderr\n"
+
+
+def test_a_posix_login_shell_still_passes_stdin_through() -> None:
+    done = run_command("/bin/sh", albedo_ssh.in_login_shell(SCRIPT))
+    assert done.returncode == 3
+    assert done.stdout == "from-stdin\nto-stdout\n"
+    assert done.stderr == "to-stderr\n"
+
+
+def test_the_script_leaves_no_temporary_file() -> None:
+    # A directory of its own: other suites run these scripts in /tmp too.
+    with tempfile.TemporaryDirectory() as scratch:
+        done = run_command("/bin/sh", albedo_ssh.in_login_shell("true"), TMPDIR=scratch)
+        assert done.returncode == 0, done.stderr
+        assert list(Path(scratch).iterdir()) == []
+
+
+def test_a_script_holding_the_heredoc_delimiter_is_delivered_verbatim() -> None:
+    # The heredoc that carries the script ends at its delimiter on a line
+    # of its own, so a script that holds that line truncated delivery to
+    # an empty run. The delimiter must move out of the script's way.
+    payload = "before\nALBEDO-REMOTE\nALBEDO-REMOTE-x\nafter"
+    script = "printf %s " + shlex.quote(payload)
+    done = run_command("/bin/sh", albedo_ssh.in_login_shell(script))
+    assert done.returncode == 0, done.stderr
+    assert done.stdout == payload

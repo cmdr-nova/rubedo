@@ -6,25 +6,27 @@ only lands inside a restart window, so E2E reaches it rarely; this drives the
 real connection against a socket that resets every request.
 """
 
+import contextlib
 import socket
 import struct
 import sys
 import threading
-import unittest
+from collections.abc import Generator
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "e2e"))
 import harness  # noqa: E402
 
 
-class ResetTest(unittest.TestCase):
-    def reset_server(self) -> int:
-        """Returns the port of a listener that resets each connection."""
-        server = socket.socket()
+@contextlib.contextmanager
+def reset_server() -> Generator[int]:
+    """Yields the port of a listener that resets each connection."""
+    with socket.socket() as server:
         server.bind(("127.0.0.1", 0))
         server.listen()
-        self.addCleanup(server.close)
 
         def reset_each_request() -> None:
             while True:
@@ -39,15 +41,15 @@ class ResetTest(unittest.TestCase):
                 peer.close()
 
         threading.Thread(target=reset_each_request, daemon=True).start()
-        return server.getsockname()[1]
-
-    def test_a_reset_before_the_status_line_is_raised_as_the_reset(self) -> None:
-        connection = harness._Connection(self.reset_server(), "token")
-        self.addCleanup(connection.close)
-        connection.request("GET", "/server")
-        with self.assertRaises(ConnectionError):
-            connection.getresponse()
+        yield server.getsockname()[1]
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_a_reset_before_the_status_line_is_raised_as_the_reset() -> None:
+    with reset_server() as port:
+        connection = harness._Connection(port, "token")
+        try:
+            connection.request("GET", "/server")
+            with pytest.raises(ConnectionError):
+                connection.getresponse()
+        finally:
+            connection.close()

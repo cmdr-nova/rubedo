@@ -9,7 +9,8 @@ meet in the assembled daemon.
 """
 
 import sys
-import unittest
+from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -25,7 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "test"))
 
 import hypothesis_profiles  # noqa: E402
-from harness import Albedo, exclusive, operation_id  # noqa: E402
+from harness import Albedo, operation_id  # noqa: E402
 
 OPENAPI_PATH = ROOT / "docs/openapi.yaml"
 
@@ -210,200 +211,202 @@ def _clamp_long_poll(case: Any) -> None:
         case.body = {**case.body, "wait_ms": 0}
 
 
-@exclusive
-class OpenAPIContractFuzzTest(unittest.TestCase):
-    def test_daemon_operations_conform_to_openapi(self) -> None:
-        schema = _load_schema()
-        with (
-            Albedo(prepare=_prepare_extensions) as app,
-            requests.Session() as http_session,
-        ):
-            auth_headers = {"Authorization": f"Bearer {app.connection['token']}"}
-            session_id = app.session(name="contract-fuzz")
+@contextmanager
+def checked(checks: list[str], label: str) -> Generator[None]:
+    """Record a failing check under `label` and go on to the next."""
+    try:
+        yield
+    except Exception as failure:  # noqa: BLE001
+        checks.append(f"{label}: {failure!r}")
 
-            # 1. Validate 200 JSON and SSE responses on real seeded resources.
-            for seeded in SEEDED_READ_REQUESTS:
-                operation = schema[seeded.path][seeded.method]
-                path_params = {"session_id": session_id} if seeded.needs_session else {}
-                query: dict[str, Any] = {}
-                if seeded.query_session:
-                    query["session_id"] = session_id
-                if seeded.query_workspace:
-                    query["workspace"] = str(app.workspace)
-                if seeded.query_profile and app.profile is not None:
-                    query["provider_profile"] = app.profile
-                headers = {**auth_headers, **(seeded.headers or {})}
-                case = operation.Case(
-                    path_parameters=path_params,
-                    query=query or None,
-                )
-                with self.subTest(seeded=f"{seeded.method} {seeded.path}"):
-                    response = case.call_and_validate(
-                        base_url=app.base,
-                        session=http_session,
-                        headers=headers,
-                        excluded_checks=EXCLUDED_CHECKS,
-                    )
-                    self.assertEqual(
-                        response.status_code,
-                        seeded.expected_status,
-                        f"{seeded.method} {seeded.path}: {response.content[:200]!r}",
-                    )
 
-            # 2. Named regressions for bugs discovered by contract fuzzing.
-            with self.subTest(regression="import_family_unknown_session"):
-                op = schema["/transfers/{transfer_id}/import/family"]["POST"]
-                case = op.Case(
-                    path_parameters={"transfer_id": operation_id()},
-                    body={
-                        "origin": "peer-origin",
-                        "host": "peer-host",
-                        "stubs": [
-                            {
-                                "session_id": operation_id(),
-                                "member": operation_id(),
-                                "relation": "parent",
-                                "name": "missing",
-                            }
-                        ],
-                    },
-                )
+def test_daemon_operations_conform_to_openapi() -> None:
+    schema = _load_schema()
+    with (
+        Albedo(prepare=_prepare_extensions) as app,
+        requests.Session() as http_session,
+    ):
+        # Each check below runs on after another fails; all are reported.
+        checks: list[str] = []
+        auth_headers = {"Authorization": f"Bearer {app.connection['token']}"}
+        session_id = app.session(name="contract-fuzz")
+
+        # 1. Validate 200 JSON and SSE responses on real seeded resources.
+        for seeded in SEEDED_READ_REQUESTS:
+            operation = schema[seeded.path][seeded.method]
+            path_params = {"session_id": session_id} if seeded.needs_session else {}
+            query: dict[str, Any] = {}
+            if seeded.query_session:
+                query["session_id"] = session_id
+            if seeded.query_workspace:
+                query["workspace"] = str(app.workspace)
+            if seeded.query_profile and app.profile is not None:
+                query["provider_profile"] = app.profile
+            headers = {**auth_headers, **(seeded.headers or {})}
+            case = operation.Case(
+                path_parameters=path_params,
+                query=query or None,
+            )
+            with checked(checks, f"{seeded.method} {seeded.path}"):
                 response = case.call_and_validate(
                     base_url=app.base,
                     session=http_session,
-                    headers=auth_headers,
+                    headers=headers,
                     excluded_checks=EXCLUDED_CHECKS,
                 )
-                self.assertEqual(response.status_code, 400)
-
-            with self.subTest(regression="terminal_non_websocket_problem400"):
-                op = schema["/terminals/{terminal_id}"]["GET"]
-                case = op.Case(path_parameters={"terminal_id": "fuzz-term"})
-                response = case.call_and_validate(
-                    base_url=app.base,
-                    session=http_session,
-                    headers=auth_headers,
-                    excluded_checks=EXCLUDED_CHECKS,
+                assert response.status_code == seeded.expected_status, (
+                    f"{seeded.method} {seeded.path}: {response.content[:200]!r}"
                 )
-                self.assertEqual(response.status_code, 400)
 
-            with self.subTest(regression="paperclips_nul_message_400"):
-                op = schema["/extensions/paperclips/items"]["POST"]
-                case = op.Case(body={"message": "\u0000"})
-                response = case.call_and_validate(
-                    base_url=app.base,
-                    session=http_session,
-                    headers=auth_headers,
-                    excluded_checks=EXCLUDED_CHECKS,
-                )
-                self.assertEqual(response.status_code, 400)
-
-            with self.subTest(regression="paperclips_huge_id_400"):
-                op = schema["/extensions/paperclips/items/{item_id}"]["DELETE"]
-                case = op.Case(
-                    path_parameters={"item_id": "999999999999999999999999999999"}
-                )
-                response = case.call_and_validate(
-                    base_url=app.base,
-                    session=http_session,
-                    headers=auth_headers,
-                    excluded_checks=EXCLUDED_CHECKS,
-                )
-                self.assertEqual(response.status_code, 400)
-
-            with self.subTest(regression="schedule_huge_id_400"):
-                op = schema["/extensions/schedule/jobs/{job_id}"]["PATCH"]
-                case = op.Case(
-                    path_parameters={"job_id": "999999999999999999999999999999"},
-                    body={"prompt": "ping"},
-                )
-                response = case.call_and_validate(
-                    base_url=app.base,
-                    session=http_session,
-                    headers=auth_headers,
-                    excluded_checks=EXCLUDED_CHECKS,
-                )
-                self.assertEqual(response.status_code, 400)
-
-            with self.subTest(regression="work_huge_id_400"):
-                op = schema["/extensions/work/items/{item_id}"]["GET"]
-                case = op.Case(
-                    path_parameters={"item_id": "999999999999999999999999999999"},
-                    query={"workspace": str(app.workspace)},
-                )
-                response = case.call_and_validate(
-                    base_url=app.base,
-                    session=http_session,
-                    headers=auth_headers,
-                    excluded_checks=EXCLUDED_CHECKS,
-                )
-                self.assertEqual(response.status_code, 400)
-
-            with self.subTest(regression="models_unknown_provider_profile_409"):
-                op = schema["/models"]["GET"]
-                case = op.Case(query={"provider_profile": "unknown-profile"})
-                response = case.call_and_validate(
-                    base_url=app.base,
-                    session=http_session,
-                    headers=auth_headers,
-                    excluded_checks=EXCLUDED_CHECKS,
-                )
-                self.assertEqual(response.status_code, 409)
-
-            # 3. Verify unauthenticated requests return schema-valid 401 on
-            # DaemonBearer routes.
-            for path in ("/server", "/sessions", "/settings", "/models"):
-                with self.subTest(unauthenticated=f"GET {path}"):
-                    case = schema[path]["GET"].Case()
-                    response = case.call_and_validate(
-                        base_url=app.base,
-                        session=http_session,
-                        excluded_checks=EXCLUDED_CHECKS,
-                    )
-                    self.assertEqual(response.status_code, 401)
-
-            # 4. Fuzz all non-excluded operations against the live daemon.
-            failures: list[str] = []
-            fuzzed = 0
-            for result in schema.get_all_operations():
-                self.assertIsInstance(result, Ok)
-                operation = result.ok()
-                key = (operation.method.upper(), operation.path)
-                if key in EXCLUDED_OPERATIONS:
-                    continue
-                fuzzed += 1
-
-                @settings(
-                    max_examples=hypothesis_profiles.cases(12),
-                    deadline=None,
-                    suppress_health_check=[
-                        HealthCheck.too_slow,
-                        HealthCheck.filter_too_much,
-                        HealthCheck.data_too_large,
+        # 2. Named regressions for bugs discovered by contract fuzzing.
+        with checked(checks, "import_family_unknown_session"):
+            op = schema["/transfers/{transfer_id}/import/family"]["POST"]
+            case = op.Case(
+                path_parameters={"transfer_id": operation_id()},
+                body={
+                    "origin": "peer-origin",
+                    "host": "peer-host",
+                    "stubs": [
+                        {
+                            "session_id": operation_id(),
+                            "member": operation_id(),
+                            "relation": "parent",
+                            "name": "missing",
+                        }
                     ],
+                },
+            )
+            response = case.call_and_validate(
+                base_url=app.base,
+                session=http_session,
+                headers=auth_headers,
+                excluded_checks=EXCLUDED_CHECKS,
+            )
+            assert response.status_code == 400
+
+        with checked(checks, "terminal_non_websocket_problem400"):
+            op = schema["/terminals/{terminal_id}"]["GET"]
+            case = op.Case(path_parameters={"terminal_id": "fuzz-term"})
+            response = case.call_and_validate(
+                base_url=app.base,
+                session=http_session,
+                headers=auth_headers,
+                excluded_checks=EXCLUDED_CHECKS,
+            )
+            assert response.status_code == 400
+
+        with checked(checks, "paperclips_nul_message_400"):
+            op = schema["/extensions/paperclips/items"]["POST"]
+            case = op.Case(body={"message": "\u0000"})
+            response = case.call_and_validate(
+                base_url=app.base,
+                session=http_session,
+                headers=auth_headers,
+                excluded_checks=EXCLUDED_CHECKS,
+            )
+            assert response.status_code == 400
+
+        with checked(checks, "paperclips_huge_id_400"):
+            op = schema["/extensions/paperclips/items/{item_id}"]["DELETE"]
+            case = op.Case(
+                path_parameters={"item_id": "999999999999999999999999999999"}
+            )
+            response = case.call_and_validate(
+                base_url=app.base,
+                session=http_session,
+                headers=auth_headers,
+                excluded_checks=EXCLUDED_CHECKS,
+            )
+            assert response.status_code == 400
+
+        with checked(checks, "schedule_huge_id_400"):
+            op = schema["/extensions/schedule/jobs/{job_id}"]["PATCH"]
+            case = op.Case(
+                path_parameters={"job_id": "999999999999999999999999999999"},
+                body={"prompt": "ping"},
+            )
+            response = case.call_and_validate(
+                base_url=app.base,
+                session=http_session,
+                headers=auth_headers,
+                excluded_checks=EXCLUDED_CHECKS,
+            )
+            assert response.status_code == 400
+
+        with checked(checks, "work_huge_id_400"):
+            op = schema["/extensions/work/items/{item_id}"]["GET"]
+            case = op.Case(
+                path_parameters={"item_id": "999999999999999999999999999999"},
+                query={"workspace": str(app.workspace)},
+            )
+            response = case.call_and_validate(
+                base_url=app.base,
+                session=http_session,
+                headers=auth_headers,
+                excluded_checks=EXCLUDED_CHECKS,
+            )
+            assert response.status_code == 400
+
+        with checked(checks, "models_unknown_provider_profile_409"):
+            op = schema["/models"]["GET"]
+            case = op.Case(query={"provider_profile": "unknown-profile"})
+            response = case.call_and_validate(
+                base_url=app.base,
+                session=http_session,
+                headers=auth_headers,
+                excluded_checks=EXCLUDED_CHECKS,
+            )
+            assert response.status_code == 409
+
+        # 3. Verify unauthenticated requests return schema-valid 401 on
+        # DaemonBearer routes.
+        for path in ("/server", "/sessions", "/settings", "/models"):
+            with checked(checks, f"GET {path}"):
+                case = schema[path]["GET"].Case()
+                response = case.call_and_validate(
+                    base_url=app.base,
+                    session=http_session,
+                    excluded_checks=EXCLUDED_CHECKS,
                 )
-                @given(case=operation.as_strategy())
-                def run_operation(case: Any) -> None:
-                    _clamp_long_poll(case)
-                    case.call_and_validate(
-                        base_url=app.base,
-                        session=http_session,
-                        headers=auth_headers,
-                        excluded_checks=EXCLUDED_CHECKS,
-                    )
+                assert response.status_code == 401
 
-                try:
-                    run_operation()
-                except BaseException as exc:  # noqa: BLE001
-                    failures.append(f"{key[0]} {key[1]}:\n{exc}")
+        # 4. Fuzz all non-excluded operations against the live daemon.
+        failures: list[str] = []
+        fuzzed = 0
+        for result in schema.get_all_operations():
+            assert isinstance(result, Ok)
+            operation = result.ok()
+            key = (operation.method.upper(), operation.path)
+            if key in EXCLUDED_OPERATIONS:
+                continue
+            fuzzed += 1
 
-            self.assertGreater(fuzzed, 180)
-            if failures:
-                self.fail(
-                    f"{len(failures)}/{fuzzed} operations failed:\n\n"
-                    + ("\n" + "=" * 72 + "\n").join(failures[:25])
+            @settings(
+                max_examples=hypothesis_profiles.cases(12),
+                deadline=None,
+                suppress_health_check=[
+                    HealthCheck.too_slow,
+                    HealthCheck.filter_too_much,
+                    HealthCheck.data_too_large,
+                ],
+            )
+            @given(case=operation.as_strategy())
+            def run_operation(case: Any) -> None:
+                _clamp_long_poll(case)
+                case.call_and_validate(
+                    base_url=app.base,
+                    session=http_session,
+                    headers=auth_headers,
+                    excluded_checks=EXCLUDED_CHECKS,
                 )
 
+            try:
+                run_operation()
+            except BaseException as exc:  # noqa: BLE001
+                failures.append(f"{key[0]} {key[1]}:\n{exc}")
 
-if __name__ == "__main__":
-    unittest.main()
+        assert checks == []
+        assert fuzzed > 180
+        assert not failures, f"{len(failures)}/{fuzzed} operations failed:\n\n" + (
+            "\n" + "=" * 72 + "\n"
+        ).join(failures[:25])

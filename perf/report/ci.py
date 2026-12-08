@@ -157,11 +157,8 @@ def replay(
 
 
 def main() -> Never:
-    subprocess.run(
-        ["python3", "-m", "unittest", "discover", "-s", "perf", "-p", "*_test.py"],
-        check=True,
-    )
-    subprocess.run(["python3", "perf/report/report_test.py"], check=True)
+    # The measurement contract and report tests, every perf/**/*_test.py.
+    subprocess.run(["python3", "-m", "pytest", "-q", "perf"], check=True)
     with measuring() as (root, shared, sandbox, runner_env):
         measurement = replay(root, shared, sandbox, runner_env)
         result_path = root / "results.json"

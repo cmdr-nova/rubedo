@@ -5,33 +5,30 @@ only a direct test of the shared helper can plant a peer that never exits.
 """
 
 import sys
-import unittest
 from pathlib import Path
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from contract.support import ROOT, LinePeer
 
 
-class LinePeerTest(unittest.TestCase):
-    def test_a_peer_that_does_not_exit_is_reaped_and_fails(self) -> None:
-        peer = LinePeer(
-            [sys.executable, "-c", "import time; time.sleep(60)"],
-            ROOT,
-            exit_seconds=0.2,
-        )
-        with self.assertRaises(AssertionError):
-            peer.close()
-        self.assertIsNotNone(peer._process.returncode)
-
-    def test_a_peer_that_exits_closes_quietly(self) -> None:
-        peer = LinePeer(
-            [sys.executable, "-c", "import sys; sys.stdin.read()"],
-            ROOT,
-            exit_seconds=10,
-        )
+def test_a_peer_that_does_not_exit_is_reaped_and_fails() -> None:
+    peer = LinePeer(
+        [sys.executable, "-c", "import time; time.sleep(60)"],
+        ROOT,
+        exit_seconds=0.2,
+    )
+    with pytest.raises(AssertionError):
         peer.close()
-        self.assertEqual(peer._process.returncode, 0)
+    assert peer._process.returncode is not None
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_a_peer_that_exits_closes_quietly() -> None:
+    peer = LinePeer(
+        [sys.executable, "-c", "import sys; sys.stdin.read()"],
+        ROOT,
+        exit_seconds=10,
+    )
+    peer.close()
+    assert peer._process.returncode == 0

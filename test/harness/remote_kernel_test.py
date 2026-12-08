@@ -4,12 +4,14 @@ The real kernel must clean up children on invalid input while preserving pending
 call races, live references and typed values without an SSH server.
 """
 
+import contextlib
 import json
+import re
 import struct
 import sys
 import time
-import unittest
 from pathlib import Path
+from typing import Self
 
 from kernel_owner_support import MAX_FRAME, ROOT, OwnerChannel
 
@@ -22,14 +24,27 @@ def python(source: str) -> list[str]:
     return [sys.executable, "-c", source]
 
 
-class KernelInvokeTest(unittest.TestCase):
-    def setUp(self) -> None:
-        self.channel = OwnerChannel(["run", "files"])
-        self.addCleanup(self.channel.close)
-        ready = self.channel.recv()
-        self.assertEqual(ready["type"], "ready")
+class Channel:
+    """An owner channel to a kernel with the run and files plugins, ready."""
 
-    def test_malformed_frames_shutdown_and_clean_up_a_child(self) -> None:
+    def __enter__(self) -> Self:
+        self.stack = contextlib.ExitStack()
+        try:
+            self.channel = OwnerChannel(["run", "files"])
+            self.stack.callback(self.channel.close)
+            ready = self.channel.recv()
+            assert ready["type"] == "ready"
+        except BaseException:
+            self.stack.close()
+            raise
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.stack.close()
+
+
+def test_malformed_frames_shutdown_and_clean_up_a_child() -> None:
+    with Channel():
         frames = [
             [],
             None,
@@ -58,45 +73,46 @@ class KernelInvokeTest(unittest.TestCase):
         wire_frames = [struct.pack(">I", len(data)) + data for data in payloads]
         wire_frames.append(struct.pack(">I", MAX_FRAME + 1))
         for wire in wire_frames:
-            with self.subTest(wire=wire[:160]):
-                channel = OwnerChannel(["run"])
-                try:
-                    self.assertEqual(channel.recv()["type"], "ready")
-                    channel.invoke(
-                        "child", name="run", args=python("import time; time.sleep(60)")
-                    )
-                    started = channel.wait_for(
-                        lambda frame: frame["type"] == "job_start"
-                    )
-                    assert channel.process.stdin is not None
-                    channel.process.stdin.write(wire)
-                    channel.process.stdin.flush()
-                    channel.process.wait(timeout=5)
-                    # Cleanup reaps the child before the kernel kills its own group.
-                    self.assertFalse(Path(f"/proc/{started['pgid']}").exists())
-                finally:
-                    channel.close()
+            channel = OwnerChannel(["run"])
+            try:
+                assert channel.recv()["type"] == "ready"
+                channel.invoke(
+                    "child", name="run", args=python("import time; time.sleep(60)")
+                )
+                started = channel.wait_for(lambda frame: frame["type"] == "job_start")
+                assert channel.process.stdin is not None
+                channel.process.stdin.write(wire)
+                channel.process.stdin.flush()
+                channel.process.wait(timeout=5)
+                # Cleanup reaps the child before the kernel kills its own group.
+                assert not Path(f"/proc/{started['pgid']}").exists()
+            finally:
+                channel.close()
 
-    def test_extra_fields_and_missing_methods_keep_the_channel_open(self) -> None:
-        reply = self.channel.invoke(
+
+def test_extra_fields_and_missing_methods_keep_the_channel_open() -> None:
+    with Channel() as case:
+        reply = case.channel.invoke(
             "extra", name="files.read", args=["missing"], extra=True
         )
-        self.assertFalse(reply["ok"])
-        self.assertFalse(self.channel.invoke("missing")["ok"])
-        self.channel.send({"type": "introspect", "id": "still-open", "extra": []})
-        self.assertIn("run", self.channel.recv_reply("still-open")["names"])
+        assert not reply["ok"]
+        assert not case.channel.invoke("missing")["ok"]
+        case.channel.send({"type": "introspect", "id": "still-open", "extra": []})
+        assert "run" in case.channel.recv_reply("still-open")["names"]
 
-    def test_a_dict_argument_arrives_as_the_dict_it_was(self) -> None:
+
+def test_a_dict_argument_arrives_as_the_dict_it_was() -> None:
+    with Channel() as case:
         # Keys came back as strings, and a dict shaped like a reference, a
         # pending call or bytes was read as one.
-        self.channel.send(
+        case.channel.send(
             {
                 "type": "execute",
                 "id": "echo",
                 "code": "def echo(x):\n    return repr(x)",
             }
         )
-        self.channel.wait_for(lambda f: f["type"] == "done" and f["id"] == "echo")
+        case.channel.wait_for(lambda f: f["type"] == "done" and f["id"] == "echo")
         for n, value in enumerate(
             (
                 {1: "a", None: "b", 2.5: "c", b"k": "d"},
@@ -106,14 +122,15 @@ class KernelInvokeTest(unittest.TestCase):
                 {"__dict__": []},
             )
         ):
-            with self.subTest(value=value):
-                wire = json.loads(json.dumps(_encode_arg(value)))
-                reply = self.channel.invoke(f"echo{n}", name="echo", args=[wire])
-                self.assertTrue(reply["ok"], reply)
-                self.assertEqual(reply["value"], repr(value))
+            wire = json.loads(json.dumps(_encode_arg(value)))
+            reply = case.channel.invoke(f"echo{n}", name="echo", args=[wire])
+            assert reply["ok"], reply
+            assert reply["value"] == repr(value)
 
-    def test_pending_targets_resolve_calls_raced_ahead_of_their_reply(self) -> None:
-        self.channel.send(
+
+def test_pending_targets_resolve_calls_raced_ahead_of_their_reply() -> None:
+    with Channel() as case:
+        case.channel.send(
             {
                 "type": "invoke",
                 "id": "r1",
@@ -125,24 +142,26 @@ class KernelInvokeTest(unittest.TestCase):
             }
         )
         # tail() is called before the run reply can exist; the pending target waits
-        raced = self.channel.invoke("r2", target={"pending": "r1"}, name="tail")
-        self.assertTrue(raced["ok"])
-        self.assertEqual(raced["value"], "")
-        reply = self.channel.recv_reply("r1")
-        self.assertTrue(reply["ok"])
-        done = self.channel.invoke(
+        raced = case.channel.invoke("r2", target={"pending": "r1"}, name="tail")
+        assert raced["ok"]
+        assert raced["value"] == ""
+        reply = case.channel.recv_reply("r1")
+        assert reply["ok"]
+        done = case.channel.invoke(
             "r3", target={"handle": reply["handle"]}, **{"await": True}
         )
-        self.assertEqual(done["state"]["tail"], "raced\ndone\n")
+        assert done["state"]["tail"] == "raced\ndone\n"
 
-    def test_interrupt_cancels_an_await_without_losing_the_reference(self) -> None:
-        reply = self.channel.invoke(
+
+def test_interrupt_cancels_an_await_without_losing_the_reference() -> None:
+    with Channel() as case:
+        reply = case.channel.invoke(
             "job",
             name="run",
             args=python("import time; time.sleep(1); print('finished')"),
         )
         handle = reply["handle"]
-        self.channel.send(
+        case.channel.send(
             {
                 "type": "invoke",
                 "id": "wait",
@@ -151,18 +170,20 @@ class KernelInvokeTest(unittest.TestCase):
             }
         )
         # A mirror arrives after the await task has had a loop turn to start.
-        self.channel.wait_for(lambda frame: frame["type"] == "mirror")
-        self.channel.send({"type": "interrupt", "id": "wait"})
-        cancelled = self.channel.recv_reply("wait")
-        self.assertFalse(cancelled["ok"])
-        self.assertTrue(cancelled["cancelled"])
-        finished = self.channel.invoke(
+        case.channel.wait_for(lambda frame: frame["type"] == "mirror")
+        case.channel.send({"type": "interrupt", "id": "wait"})
+        cancelled = case.channel.recv_reply("wait")
+        assert not cancelled["ok"]
+        assert cancelled["cancelled"]
+        finished = case.channel.invoke(
             "finish", target={"handle": handle}, **{"await": True}
         )
-        self.assertTrue(finished["ok"])
-        self.assertEqual(finished["state"]["tail"], "finished\n")
+        assert finished["ok"]
+        assert finished["state"]["tail"] == "finished\n"
 
-    def test_delayed_sigint_preserves_an_interrupted_job_await_note(self) -> None:
+
+def test_delayed_sigint_preserves_an_interrupted_job_await_note() -> None:
+    with Channel() as case:
         # A signal delayed until the deadline's cancellation reaches a job
         # await must not replace that cancellation. The owner sends the
         # deadline after job_start, when the cell is in that await; a short
@@ -179,19 +200,21 @@ class KernelInvokeTest(unittest.TestCase):
             "sys.settrace(delayed_signal)\n"
             "await run(sys.executable, '-c', 'import time; time.sleep(10)')\n"
         )
-        self.channel.send({"type": "execute", "id": "delayed-signal", "code": code})
-        self.channel.wait_for(lambda frame: frame["type"] == "job_start")
-        self.channel.send(
+        case.channel.send({"type": "execute", "id": "delayed-signal", "code": code})
+        case.channel.wait_for(lambda frame: frame["type"] == "job_start")
+        case.channel.send(
             {"type": "interrupt", "id": "delayed-signal", "reason": "deadline"}
         )
-        result = self.channel.wait_for(lambda frame: frame["type"] == "done")
-        self.assertEqual(result["status"], "interrupted", result)
-        self.assertIn("delayed signal", result["output"])
-        self.assertIn("cell deadline exceeded", result["output"])
-        self.assertRegex(result["output"], r"job [0-9a-f]+ is still running")
-        self.assertRegex(result["output"], r"jobs\['[0-9a-f]+'\]")
+        result = case.channel.wait_for(lambda frame: frame["type"] == "done")
+        assert result["status"] == "interrupted", result
+        assert "delayed signal" in result["output"]
+        assert "cell deadline exceeded" in result["output"]
+        assert re.search(r"job [0-9a-f]+ is still running", result["output"])
+        assert re.search(r"jobs\['[0-9a-f]+'\]", result["output"])
 
-    def test_a_deadline_landing_in_a_job_step_leaves_the_job_running(self) -> None:
+
+def test_a_deadline_landing_in_a_job_step_leaves_the_job_running() -> None:
+    with Channel() as case:
         # The deadline's SIGINT runs in whatever task holds the main thread. A
         # job's own step there (claiming its group, slowed here as by a loaded
         # machine) must not take the interrupt meant for the cell.
@@ -215,115 +238,122 @@ class KernelInvokeTest(unittest.TestCase):
             "job = run(sys.executable, '-c', 'import time; time.sleep(10)')\n"
             "await job\n"
         )
-        self.channel.send({"type": "execute", "id": "slow-step", "code": code})
-        marker = Path(self.channel.workspace, "job-step-ready")
+        case.channel.send({"type": "execute", "id": "slow-step", "code": code})
+        marker = Path(case.channel.workspace, "job-step-ready")
         deadline = time.monotonic() + 10
         while not marker.exists():
-            self.assertLess(time.monotonic(), deadline, "job never reached its step")
+            assert time.monotonic() < deadline, "job never reached its step"
             time.sleep(0.01)
-        self.channel.send(
+        case.channel.send(
             {"type": "interrupt", "id": "slow-step", "reason": "deadline"}
         )
-        result = self.channel.wait_for(lambda frame: frame["type"] == "done")
-        self.channel.send(
+        result = case.channel.wait_for(lambda frame: frame["type"] == "done")
+        case.channel.send(
             {
                 "type": "execute",
                 "id": "job-state",
                 "code": "albedo_proc.leader_token = token\n(steps, job.ending)",
             }
         )
-        state = self.channel.wait_for(lambda frame: frame["type"] == "done")
-        self.assertEqual(result["status"], "interrupted", result)
+        state = case.channel.wait_for(lambda frame: frame["type"] == "done")
+        assert result["status"] == "interrupted", result
         # True: the deadline arrived during the step, and the step finished.
-        self.assertEqual(state["value"], "([True], None)", state)
-        self.assertRegex(result["output"], r"job [0-9a-f]+ is still running", result)
+        assert state["value"] == "([True], None)", state
+        assert re.search(r"job [0-9a-f]+ is still running", result["output"]), result
 
-    def test_interrupt_for_a_queued_cell_lands_when_it_starts(self) -> None:
-        self.channel.send(
+
+def test_interrupt_for_a_queued_cell_lands_when_it_starts() -> None:
+    with Channel() as case:
+        case.channel.send(
             {"type": "execute", "id": "busy", "code": "import time; time.sleep(0.5)"}
         )
-        self.channel.send({"type": "execute", "id": "queued", "code": "ran = True"})
-        self.channel.send({"type": "interrupt", "id": "queued", "reason": "deadline"})
-        busy = self.channel.wait_for(lambda f: f["type"] == "done")
-        self.assertEqual((busy["id"], busy["status"]), ("busy", "ok"))
-        queued = self.channel.wait_for(lambda f: f["type"] == "done")
-        self.assertEqual((queued["id"], queued["status"]), ("queued", "interrupted"))
-        self.assertIn("deadline exceeded", queued["output"])
-        self.channel.send({"type": "execute", "id": "check", "code": "'ran' in dir()"})
-        check = self.channel.wait_for(lambda f: f["type"] == "done")
-        self.assertEqual(check["value"], "False")
+        case.channel.send({"type": "execute", "id": "queued", "code": "ran = True"})
+        case.channel.send({"type": "interrupt", "id": "queued", "reason": "deadline"})
+        busy = case.channel.wait_for(lambda f: f["type"] == "done")
+        assert (busy["id"], busy["status"]) == ("busy", "ok")
+        queued = case.channel.wait_for(lambda f: f["type"] == "done")
+        assert (queued["id"], queued["status"]) == ("queued", "interrupted")
+        assert "deadline exceeded" in queued["output"]
+        case.channel.send({"type": "execute", "id": "check", "code": "'ran' in dir()"})
+        check = case.channel.wait_for(lambda f: f["type"] == "done")
+        assert check["value"] == "False"
 
-    def test_a_failing_pending_call_propagates_its_error(self) -> None:
-        self.channel.send({"type": "invoke", "id": "f1", "name": "nope"})
-        failure = self.channel.invoke("f2", target={"pending": "f1"}, name="tail")
-        self.assertFalse(failure["ok"])
-        self.assertEqual(failure["error"]["ename"], "LookupError")
 
-    def test_typed_composites_carry_a_reference_and_their_value(self) -> None:
-        Path(self.channel.workspace, "note.txt").write_text(
+def test_a_failing_pending_call_propagates_its_error() -> None:
+    with Channel() as case:
+        case.channel.send({"type": "invoke", "id": "f1", "name": "nope"})
+        failure = case.channel.invoke("f2", target={"pending": "f1"}, name="tail")
+        assert not failure["ok"]
+        assert failure["error"]["ename"] == "LookupError"
+
+
+def test_typed_composites_carry_a_reference_and_their_value() -> None:
+    with Channel() as case:
+        Path(case.channel.workspace, "note.txt").write_text(
             "needle one\nplain\nneedle two\n"
         )
-        reply = self.channel.invoke("i1", name="files.find", args=["needle", "."])
-        self.assertTrue(reply["ok"])
-        self.assertIn("handle", reply)
+        reply = case.channel.invoke("i1", name="files.find", args=["needle", "."])
+        assert reply["ok"]
+        assert "handle" in reply
         value = reply["value"]
-        self.assertEqual(value["__list__"], "albedo_file_values.Rows")
-        self.assertEqual(value["items"][0]["__class__"], "albedo_plugins.files.Match")
-        self.assertEqual(value["items"][0]["fields"]["line"], 1)
-        self.assertEqual(len(value["items"]), 2)
+        assert value["__list__"] == "albedo_file_values.Rows"
+        assert value["items"][0]["__class__"] == "albedo_plugins.files.Match"
+        assert value["items"][0]["fields"]["line"] == 1
+        assert len(value["items"]) == 2
 
-    def test_reference_arguments_resolve_back_to_live_objects(self) -> None:
-        reply = self.channel.invoke("i1", name="run", args=["echo", "ref-roundtrip"])
+
+def test_reference_arguments_resolve_back_to_live_objects() -> None:
+    with Channel() as case:
+        reply = case.channel.invoke("i1", name="run", args=["echo", "ref-roundtrip"])
         handle = reply["handle"]
-        bad = self.channel.invoke(
+        bad = case.channel.invoke(
             "i2", name="files.read", args=[{"__ref__": "not-a-handle"}]
         )
-        self.assertFalse(bad["ok"])
-        self.assertEqual(bad["error"]["ename"], "LookupError")
+        assert not bad["ok"]
+        assert bad["error"]["ename"] == "LookupError"
         # A live reference resolves to the object itself; the failure that follows
         # is the call's own, proving the marker never leaked through as a dict.
-        answered = self.channel.invoke(
+        answered = case.channel.invoke(
             "i3", name="files.read", args=[{"__ref__": handle}]
         )
-        self.assertFalse(answered["ok"])
-        self.assertNotEqual(answered["error"]["ename"], "LookupError")
+        assert not answered["ok"]
+        assert answered["error"]["ename"] != "LookupError"
 
-    def test_release_forgets_the_reference(self) -> None:
-        reply = self.channel.invoke("i1", name="run", args=["true"])
+
+def test_release_forgets_the_reference() -> None:
+    with Channel() as case:
+        reply = case.channel.invoke("i1", name="run", args=["true"])
         handle = reply["handle"]
-        self.channel.send({"type": "release", "handle": handle})
-        gone = self.channel.invoke("i2", target={"handle": handle}, name="poll")
-        self.assertFalse(gone["ok"])
+        case.channel.send({"type": "release", "handle": handle})
+        gone = case.channel.invoke("i2", target={"handle": handle}, name="poll")
+        assert not gone["ok"]
 
-    def test_job_stop_unknown_job_answers_not_found(self) -> None:
-        self.channel.send({"type": "job_stop", "id": "unknown-job"})
-        reply = self.channel.wait_for(lambda f: f["type"] == "job_stop")
-        self.assertEqual(
-            reply,
-            {
-                "type": "job_stop",
-                "id": "unknown-job",
-                "ok": False,
-                "error": "job not found",
-                "code": "not_found",
-            },
-        )
 
-    def test_job_stop_running_job_stops_and_confirms(self) -> None:
-        self.channel.invoke(
+def test_job_stop_unknown_job_answers_not_found() -> None:
+    with Channel() as case:
+        case.channel.send({"type": "job_stop", "id": "unknown-job"})
+        reply = case.channel.wait_for(lambda f: f["type"] == "job_stop")
+        assert reply == {
+            "type": "job_stop",
+            "id": "unknown-job",
+            "ok": False,
+            "error": "job not found",
+            "code": "not_found",
+        }
+
+
+def test_job_stop_running_job_stops_and_confirms() -> None:
+    with Channel() as case:
+        case.channel.invoke(
             "child", name="run", args=python("import time; time.sleep(60)")
         )
-        started = self.channel.wait_for(lambda f: f["type"] == "job_start")
+        started = case.channel.wait_for(lambda f: f["type"] == "job_start")
         job_id = started["id"]
-        self.channel.send({"type": "job_stop", "id": job_id})
-        reply = self.channel.wait_for(lambda f: f["type"] == "job_stop")
-        self.assertEqual(reply, {"type": "job_stop", "id": job_id, "ok": True})
+        case.channel.send({"type": "job_stop", "id": job_id})
+        reply = case.channel.wait_for(lambda f: f["type"] == "job_stop")
+        assert reply == {"type": "job_stop", "id": job_id, "ok": True}
         # The job also announces its exit
-        ended = self.channel.wait_for(
+        ended = case.channel.wait_for(
             lambda f: f["type"] == "job" and f["id"] == job_id
         )
-        self.assertTrue(ended["cleanup"]["gone"])
-
-
-if __name__ == "__main__":
-    unittest.main()
+        assert ended["cleanup"]["gone"]

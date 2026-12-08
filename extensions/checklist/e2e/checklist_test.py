@@ -12,7 +12,6 @@ apps/albedo/test/albedo/session/session_delete_tables_test.gleam."""
 import ast
 import json
 import tempfile
-import unittest
 from pathlib import Path
 from typing import Any
 
@@ -29,7 +28,6 @@ from harness import (
     Provider,
     Reply,
     operation_id,
-    peer_daemon,
     python,
     text,
     wait_until,
@@ -61,28 +59,24 @@ def outputs(history: dict[str, Any]) -> list[str]:
     ]
 
 
-class ChecklistTests(unittest.TestCase):
-    def setUp(self) -> None:
+class Checklist:
+    def __init__(self) -> None:
+        self.app: Albedo
+        self.provider: Provider
         # Marker in the user's words -> the cell the model answers with.
         self.cells = {}
 
-        def reply(request: dict[str, Any]) -> Reply:
-            last = request["input"][-1]
-            if last.get("type") == "function_call_output":
-                return text("done")
-            said = json.dumps(last.get("content", ""))
-            if REMINDER in said:
-                return text("the CI item stays open until the run is green")
-            for marker, cell in self.cells.items():
-                if marker in said:
-                    return python(cell)
-            return text("ok")
-
-        self.provider = Provider(reply)
-        self.addCleanup(self.provider.close)
-        self.app = Albedo(self.provider, protocol="responses")
-        self.app.__enter__()
-        self.addCleanup(self.app.__exit__, None, None, None)
+    def __call__(self, request: dict[str, Any]) -> Reply:
+        last = request["input"][-1]
+        if last.get("type") == "function_call_output":
+            return text("done")
+        said = json.dumps(last.get("content", ""))
+        if REMINDER in said:
+            return text("the CI item stays open until the run is green")
+        for marker, cell in self.cells.items():
+            if marker in said:
+                return python(cell)
+        return text("ok")
 
     def session(self) -> str:
         session = self.app.session()
@@ -109,51 +103,6 @@ class ChecklistTests(unittest.TestCase):
             if item.get("role") == "user"
         ]
 
-    def test_items_move_with_their_session(self) -> None:
-        target = self.target()
-        destination = Path(tempfile.mkdtemp(prefix="moved-", dir=target.root))
-        self.cells = {
-            "travel": (
-                "a = await checklist.add('pack the bags')\n"
-                "b = await checklist.add('book the train')\n"
-                "await checklist.check(b['id'])\n"
-                "print(b['id'])"
-            ),
-            "after the move": (
-                "print(sorted((i['id'], i['text'], i['done'])"
-                " for i in await checklist.items()))"
-            ),
-        }
-        session = self.session()
-        top = int(self.said(session, "travel plans"))
-        # The target's own session numbers its items past the moved ones, so
-        # an import that kept the source's ids would collide with them.
-        self.cells["neighbour"] = (
-            f"for _ in range({top}):\n"
-            "    await checklist.check((await checklist.add('filler'))['id'])\n"
-            "print((await checklist.add('the target keeps this'))['id'])"
-        )
-        neighbour = self.target_session(target, destination)
-        self.say_on(target, neighbour, "neighbour items")
-        kept = int(outputs(self.history_on(target, neighbour))[-1])
-        self.assertGreater(kept, top)
-        self.move(target, session, destination)
-
-        self.say_on(target, session, "list after the move")
-        moved = ast.literal_eval(outputs(self.history_on(target, session))[-1])
-        self.assertEqual(
-            [(text, done) for _, text, done in moved],
-            [("pack the bags", False), ("book the train", True)],
-        )
-        self.assertTrue(all(row[0] > kept for row in moved), moved)
-        # The note activation posted rode with the moved session's next turn,
-        # naming only the open item.
-        notes = {said for said in self.user_texts() if MOVED in said}
-        self.assertEqual(len(notes), 1, notes)
-        note = notes.pop()
-        self.assertIn("pack the bags", note)
-        self.assertNotIn("book the train", note)
-
     # ---- the move ---------------------------------------------------------
 
     def target(self) -> Daemon:
@@ -175,7 +124,7 @@ class ChecklistTests(unittest.TestCase):
             }
             (daemon.home / "config.json").write_text(json.dumps(config))
 
-        return peer_daemon("checklist-target", prepare=configure)
+        return self.app.peer("checklist-target", prepare=configure)
 
     def target_session(self, target: Daemon, workspace: Path | str) -> str:
         session = operation_id()
@@ -222,7 +171,7 @@ class ChecklistTests(unittest.TestCase):
         ready = deliver(
             target, transfer, json.dumps(manifest).encode(), segments, destination
         )
-        self.assertEqual(ready["state"], "ready", ready)
+        assert ready["state"] == "ready", ready
         activate(target, transfer)
         seen = {}
 
@@ -232,8 +181,53 @@ class ChecklistTests(unittest.TestCase):
             return seen["state"] == "active" or seen["error"] is not None
 
         wait_until(settled, 120, f"transfer {transfer} did not settle")
-        self.assertEqual((seen["state"], seen["error"]), ("active", None))
+        assert (seen["state"], seen["error"]) == ("active", None)
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_items_move_with_their_session() -> None:
+    checklist = Checklist()
+    with Provider(checklist) as provider, Albedo(provider, protocol="responses") as app:
+        checklist.app, checklist.provider = app, provider
+        target = checklist.target()
+        destination = Path(tempfile.mkdtemp(prefix="moved-", dir=target.root))
+        checklist.cells = {
+            "travel": (
+                "a = await checklist.add('pack the bags')\n"
+                "b = await checklist.add('book the train')\n"
+                "await checklist.check(b['id'])\n"
+                "print(b['id'])"
+            ),
+            "after the move": (
+                "print(sorted((i['id'], i['text'], i['done'])"
+                " for i in await checklist.items()))"
+            ),
+        }
+        session = checklist.session()
+        top = int(checklist.said(session, "travel plans"))
+        # The target's own session numbers its items past the moved ones, so
+        # an import that kept the source's ids would collide with them.
+        checklist.cells["neighbour"] = (
+            f"for _ in range({top}):\n"
+            "    await checklist.check((await checklist.add('filler'))['id'])\n"
+            "print((await checklist.add('the target keeps this'))['id'])"
+        )
+        neighbour = checklist.target_session(target, destination)
+        checklist.say_on(target, neighbour, "neighbour items")
+        kept = int(outputs(checklist.history_on(target, neighbour))[-1])
+        assert kept > top
+        checklist.move(target, session, destination)
+
+        checklist.say_on(target, session, "list after the move")
+        moved = ast.literal_eval(outputs(checklist.history_on(target, session))[-1])
+        assert [(text, done) for _, text, done in moved] == [
+            ("pack the bags", False),
+            ("book the train", True),
+        ]
+        assert all(row[0] > kept for row in moved), moved
+        # The note activation posted rode with the moved session's next turn,
+        # naming only the open item.
+        notes = {said for said in checklist.user_texts() if MOVED in said}
+        assert len(notes) == 1, notes
+        note = notes.pop()
+        assert "pack the bags" in note
+        assert "book the train" not in note

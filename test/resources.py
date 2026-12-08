@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 MIB = 1024 * 1024
-# What each E2E lane (one shared-daemon test, two exclusive daemons, and one Go
+# What each E2E lane (two Python scenarios, each with its own daemon, and one Go
 # scenario) adds to the gate's peak memory. Measured at 31aed0fa with
 # `./test.sh --full` under CI's plan (12 CPUs, scratch in /dev/shm), each suite
 # in its own cgroup, sampling memory.current (robot-docs/testing.md). The gate
@@ -91,10 +91,9 @@ def available_memory() -> int:
     return available
 
 
-FIELDS = ("shared", "exclusive", "go", "gleam", "harness", "build")
+FIELDS = ("e2e", "go", "gleam", "harness", "build")
 ENVIRONMENT = (
-    "ALBEDO_TEST_JOBS",
-    "ALBEDO_TEST_EXCLUSIVE_JOBS",
+    "ALBEDO_TEST_E2E_JOBS",
     "ALBEDO_TEST_GO_JOBS",
     "ALBEDO_TEST_GLEAM_JOBS",
     "ALBEDO_TEST_HARNESS_JOBS",
@@ -121,8 +120,7 @@ def plan(cpus: int, memory: int, quota_cpus: int) -> dict[str, int]:
     unit_budget = (budget - e2e_budget) // 3
     lanes = max(1, min(4, cpus // 4, e2e_budget // E2E_LANE_MEMORY))
     return dict(
-        shared=lanes,
-        exclusive=2 * lanes,
+        e2e=2 * lanes,
         go=lanes,
         gleam=max(1, min(128, quota_cpus * 4, unit_budget // (4 * MIB))),
         harness=max(1, min(32, cpus * 2, unit_budget // (32 * MIB))),

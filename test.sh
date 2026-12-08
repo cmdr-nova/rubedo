@@ -112,13 +112,13 @@ changed() {
 suite "gleam test" sh -c 'cd apps/albedo && gleam test'
 suite "workspace packages" test/packages.sh test
 suite "lint rules" tools/lint/test.sh
-suite "python harness" python3 test/python_test_runner.py --jobs "$ALBEDO_TEST_HARNESS_JOBS" test/harness/*_test.py
+suite "python harness" python3 -m pytest -q -n "$ALBEDO_TEST_HARNESS_JOBS" test/harness perf/contract_test.py
 suite "go test" env CGO_ENABLED=1 go -C cli test -race ./internal/... ./cmd/...
 suite "API contract" go -C cli/tools/apigen test .
 # Each wire format two languages share, both directions, batched through one
 # peer process per side (test/contract/run.py). It loads the snapshot's beams.
 suite "contracts" python3 test/contract/run.py
-suite "Photon transport" env PYTHONPATH=test:python "$ALBEDO_PHOTON_TEST_PYTHON" -m unittest discover -s test/photon -p '*_test.py'
+suite "Photon transport" "$ALBEDO_PHOTON_TEST_PYTHON" -m pytest -q test/photon
 suite "web client" node --test web/scripts/*.test.mjs
 # the Go e2e suite builds its own CLI and boots a hermetic daemon, so it must
 # never reuse a cached run. Bound parallel scenarios while the other suites run.
@@ -131,7 +131,7 @@ if $full; then
   settle
   suite "go e2e" go -C cli test -count=1 -parallel="$go_parallel" ./test/e2e
   settle
-  suite "python e2e" python3 e2e/run.py
+  suite "python e2e" e2e/run.sh
 else
   if changed cli/; then
     suite "go e2e" go -C cli test -count=1 -parallel="$go_parallel" ./test/e2e
@@ -140,7 +140,7 @@ else
     suite "web check" npm --prefix web run check
   fi
   mapfile -t selected < <(python3 e2e/e2e_select.py --print-reasons)
-  suite "python e2e" python3 e2e/run.py "${selected[@]}"
+  suite "python e2e" e2e/run.sh "${selected[@]}"
 fi
 settle
 # Kernels a suite detached get their grace period to leave; anything from this

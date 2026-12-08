@@ -12,7 +12,7 @@ kernel's frames, with no daemon.
 
 import math
 import sys
-import unittest
+from contextlib import closing
 from typing import cast
 
 from kernel_owner_support import ROOT, Kernel
@@ -33,41 +33,35 @@ def fails():
 """
 
 
-class KernelFrameTextTest(unittest.TestCase):
-    def setUp(self) -> None:
-        self.kernel = Kernel(["run", "files"])
-        self.addCleanup(self.kernel.close)
-
-    def test_a_trace_naming_an_undecodable_path_is_delivered(self) -> None:
-        done = self.kernel.execute(
+def test_a_trace_naming_an_undecodable_path_is_delivered() -> None:
+    with closing(Kernel(["run", "files"])) as kernel:
+        done = kernel.execute(
             "import os\n"
             "try:\n"
             "    open(os.fsdecode(b'/nonexistent/\\xff'))\n"
             "except FileNotFoundError:\n"
             "    pass\n"
         )
-        self.assertEqual(done["status"], "ok", done)
-        self.assertNotIn("not delivered", done["output"])
-        [trace] = [f for f in self.kernel.observed("trace") if f["id"] == done["id"]]
+        assert done["status"] == "ok", done
+        assert "not delivered" not in done["output"]
+        [trace] = [f for f in kernel.observed("trace") if f["id"] == done["id"]]
         targets = [a["target"] for a in trace["trace"]["activities"]]
-        self.assertIn("/nonexistent/\ufffd", targets)
-
-    def test_a_remote_result_holding_nan_or_a_lone_surrogate_is_answered(self) -> None:
-        self.assertEqual(self.kernel.execute(FUNCTIONS)["status"], "ok")
-        nan = self.kernel.invoke("nan", name="nan")
-        self.assertTrue(nan["ok"], nan)
-        self.assertTrue(math.isnan(cast("float", albedo_values.decode(nan["value"]))))
-        infinities = self.kernel.invoke("inf", name="infinities")
-        self.assertEqual(
-            albedo_values.decode(infinities["value"]),
-            [math.inf, {"low": -math.inf}],
-        )
-        lone = self.kernel.invoke("lone", name="lone")
-        self.assertEqual(albedo_values.decode(lone["value"]), "/tmp/x\udcff")
-        failed = self.kernel.invoke("fails", name="fails")
-        self.assertFalse(failed["ok"])
-        self.assertEqual(failed["error"]["ename"], "FileNotFoundError")
+        assert "/nonexistent/\ufffd" in targets
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_a_remote_result_holding_nan_or_a_lone_surrogate_is_answered() -> None:
+    with closing(Kernel(["run", "files"])) as kernel:
+        assert kernel.execute(FUNCTIONS)["status"] == "ok"
+        nan = kernel.invoke("nan", name="nan")
+        assert nan["ok"], nan
+        assert math.isnan(cast("float", albedo_values.decode(nan["value"])))
+        infinities = kernel.invoke("inf", name="infinities")
+        assert albedo_values.decode(infinities["value"]) == [
+            math.inf,
+            {"low": -math.inf},
+        ]
+        lone = kernel.invoke("lone", name="lone")
+        assert albedo_values.decode(lone["value"]) == "/tmp/x\udcff"
+        failed = kernel.invoke("fails", name="fails")
+        assert not failed["ok"]
+        assert failed["error"]["ename"] == "FileNotFoundError"

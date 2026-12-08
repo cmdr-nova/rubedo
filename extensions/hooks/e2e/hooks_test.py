@@ -12,58 +12,55 @@ packages/albedo_sdk/test/albedo_sdk/hook_test.gleam. The test owns the
 global hooks.json."""
 
 import json
-import unittest
 from typing import Any
 
 from harness import (
     Albedo,
     Provider,
+    Reply,
     conversation,
-    exclusive,
     python,
     text,
 )
 
 
-@exclusive
-class HooksTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.replies = []
-        self.provider = Provider(
-            lambda _: self.replies.pop(0) if self.replies else text("done")
-        )
-        self.addCleanup(self.provider.close)
-        self.app = Albedo(self.provider, protocol="responses")
-        self.app.__enter__()
-        self.addCleanup(self.app.__exit__, None, None, None)
-        with self.app.api("/settings/extensions") as response:
+def configure(app: Albedo, *definitions: tuple[str, str, str, int]) -> None:
+    hooks = {}
+    for n, (event, matcher, body, timeout) in enumerate(definitions):
+        script = app.workspace / f"hook-{n}.sh"
+        script.write_text(body)
+        command = {"type": "command", "command": f"sh {script}", "timeout": timeout}
+        hooks.setdefault(event, []).append({"matcher": matcher, "hooks": [command]})
+    (app.home / "hooks.json").write_text(json.dumps({"hooks": hooks}))
+
+
+def turn(
+    app: Albedo, provider: Provider, sid: str, prompt: str
+) -> list[dict[str, Any]]:
+    before = len(provider.requests)
+    app.prompt(sid, prompt).close()
+    app.idle(sid)
+    return [r["request"] for r in provider.requests[before:]]
+
+
+def test_inner_calls_are_gated_and_rewritten() -> None:
+    replies: list[Reply] = []
+    with (
+        Provider(lambda _: replies.pop(0) if replies else text("done")) as provider,
+        Albedo(provider, protocol="responses") as app,
+    ):
+        with app.api("/settings/extensions") as response:
             validator = response.getheader("ETag")
             response.read()
-        self.app.api(
+        app.api(
             "/settings/extensions",
             {"defaults": {"hooks": True}},
             method="PATCH",
             headers={"If-Match": validator},
         ).close()
-        self.sid = self.app.session()
-
-    def configure(self, *definitions: tuple[str, str, str, int]) -> None:
-        hooks = {}
-        for n, (event, matcher, body, timeout) in enumerate(definitions):
-            script = self.app.workspace / f"hook-{n}.sh"
-            script.write_text(body)
-            command = {"type": "command", "command": f"sh {script}", "timeout": timeout}
-            hooks.setdefault(event, []).append({"matcher": matcher, "hooks": [command]})
-        (self.app.home / "hooks.json").write_text(json.dumps({"hooks": hooks}))
-
-    def turn(self, prompt: str = "test hooks") -> list[dict[str, Any]]:
-        before = len(self.provider.requests)
-        self.app.prompt(self.sid, prompt).close()
-        self.app.idle(self.sid)
-        return [r["request"] for r in self.provider.requests[before:]]
-
-    def test_inner_calls_are_gated_and_rewritten(self) -> None:
-        self.configure(
+        sid = app.session()
+        configure(
+            app,
             ("UserPromptSubmit", "", "cat > prompt-input", 5),
             ("PreToolUse", "^Bash$", "grep -q forbidden && exit 2; exit 0", 5),
             (
@@ -82,7 +79,7 @@ class HooksTests(unittest.TestCase):
                 5,
             ),
         )
-        self.replies[:] = [
+        replies[:] = [
             python(
                 "try:\n    run('touch', 'forbidden')\n"
                 "except PermissionError as e:\n    print('REFUSED', e)\n"
@@ -91,19 +88,15 @@ class HooksTests(unittest.TestCase):
             ),
             text("done"),
         ]
-        requests = self.turn("actual prompt")
-        payload = json.loads((self.app.workspace / "prompt-input").read_text())
-        self.assertEqual(payload["hook_event_name"], "UserPromptSubmit")
-        self.assertEqual(payload["prompt"], "actual prompt")
-        self.assertEqual(payload["session_id"], self.sid)
-        self.assertEqual(payload["cwd"], str(self.app.workspace))
-        self.assertFalse((self.app.workspace / "forbidden").exists())
-        self.assertFalse((self.app.workspace / "original").exists())
-        self.assertEqual((self.app.workspace / "rewritten").read_text(), "safe")
+        requests = turn(app, provider, sid, "actual prompt")
+        payload = json.loads((app.workspace / "prompt-input").read_text())
+        assert payload["hook_event_name"] == "UserPromptSubmit"
+        assert payload["prompt"] == "actual prompt"
+        assert payload["session_id"] == sid
+        assert payload["cwd"] == str(app.workspace)
+        assert not (app.workspace / "forbidden").exists()
+        assert not (app.workspace / "original").exists()
+        assert (app.workspace / "rewritten").read_text() == "safe"
         result = json.dumps(conversation(requests[-1]))
-        self.assertIn("REFUSED", result)
-        self.assertIn("POST_BASH", result)
-
-
-if __name__ == "__main__":
-    unittest.main()
+        assert "REFUSED" in result
+        assert "POST_BASH" in result

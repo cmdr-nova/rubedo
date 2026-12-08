@@ -8,7 +8,6 @@ versions and pre-releases meet.
 """
 
 import sys
-import unittest
 from pathlib import Path
 from typing import Any
 
@@ -89,23 +88,18 @@ cases = versions.flatmap(
 )
 
 
-class HexRequirementTest(unittest.TestCase):
-    @settings(max_examples=hypothesis_profiles.cases(400))
-    @given(cases, st.sampled_from([" or ", " || "]))
-    def test_a_version_meets_a_requirement_as_hex_reads_it(
-        self, case: tuple[str, list[list[tuple[str, str]]]], joiner: str
-    ) -> None:
-        version, alternatives = case
-        text = joiner.join(
-            " and ".join(f"{operator} {wanted}".strip() for operator, wanted in clauses)
-            for clauses in alternatives
-        )
-        expected = any(
-            all(meets(version, operator, wanted) for operator, wanted in clauses)
-            for clauses in alternatives
-        )
-        self.assertEqual(satisfies(version, text), expected, text)
-
-
-if __name__ == "__main__":
-    unittest.main()
+@settings(max_examples=hypothesis_profiles.cases(400))
+@given(cases, st.sampled_from([" or ", " || "]))
+def test_a_version_meets_a_requirement_as_hex_reads_it(
+    case: tuple[str, list[list[tuple[str, str]]]], joiner: str
+) -> None:
+    version, alternatives = case
+    text = joiner.join(
+        " and ".join(f"{operator} {wanted}".strip() for operator, wanted in clauses)
+        for clauses in alternatives
+    )
+    expected = any(
+        all(meets(version, operator, wanted) for operator, wanted in clauses)
+        for clauses in alternatives
+    )
+    assert satisfies(version, text) == expected, text

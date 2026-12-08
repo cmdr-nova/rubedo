@@ -15,8 +15,7 @@ MARKER = '\nMARKER = "new bundle"\n'
 def editable_daemon(root: str | Path) -> tuple[Path, Path]:
     """A copy of the test daemon whose python bundle is ours to edit: every
     package links back to the snapshot except albedo's priv/python."""
-    assert harness._executable is not None, "the runner snapshots the daemon first"
-    source = Path(harness._executable).parent
+    source = Path(harness.snapshot_daemon()).parent
     out = Path(tempfile.mkdtemp(prefix="daemon-", dir=root))
     for package in source.iterdir():
         if package.is_dir() and package.name != "albedo":
@@ -44,12 +43,14 @@ def editable_daemon(root: str | Path) -> tuple[Path, Path]:
 
 
 class ModelCells:
-    """Run queued Python cells through the fixture's provider and session."""
+    """Run queued Python cells through a fixture's provider and session. The
+    provider's script pops `cells` for each turn that should run one."""
 
-    cells: list[str]
-    app: Albedo
-    provider: Provider
-    session: str
+    def __init__(self) -> None:
+        self.cells: list[str] = []
+        self.app: Albedo
+        self.provider: Provider
+        self.session: str
 
     def cell(self, code: str) -> tuple[Any, str]:
         """Run one cell through a model turn; its result, and the turn's prompt

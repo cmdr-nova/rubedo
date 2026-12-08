@@ -421,22 +421,16 @@ replies to each user message with a Python cell chosen by a marker in the
 message. Enable the extension for a test's session with
 `app.patch_session(session, {"selection": {"extensions": {"checklist": True}}})`.
 
-The [shared harness](../e2e/harness.py) supplies the daemons. Run a file from
-the repository root with a compiled snapshot and CLI:
+The [shared harness](../e2e/harness.py) supplies the daemons. Run an extension's
+scenarios from the repository root with the built CLI:
 
 ```sh
-nix develop
-scratch=$(mktemp -d /tmp/albedo-checklist.XXXXXX)
-ALBEDO_TEST_DAEMON=$(test/snapshot-daemon.sh "$scratch/daemon")
-export ALBEDO_TEST_DAEMON ALBEDO_NO_BROWSER=1
-go -C cli build -o bin/ ./cmd/albedo...
-python3 e2e/run.py checklist_test.py
-test/reap-daemons.sh "$scratch"
-exit
+nix develop -c go -C cli build -o bin/ ./cmd/albedo...
+ALBEDO_NO_BROWSER=1 nix develop -c e2e/run.sh extensions/checklist/e2e
 ```
 
-Rebuild the snapshot after every Gleam or Python change. Run the cleanup command
-even if the scenario fails. Name the file after the extension, because
+The run compiles a daemon snapshot of the current checkout once and boots every
+scenario's daemon from it. Name the file after the extension, because
 `./test.sh` selects an end-to-end file whose name shares a word with a changed
 path. Check that each scenario fails when its contribution is removed. Follow
 the [test policy](../robot-docs/writing-tests.md).
@@ -487,8 +481,8 @@ put the account controls beside its workspace and peer fields.
 the section or key is missing. Invalid saved settings return an error instead of
 being replaced. Load settings in callbacks, not in the constructor, so a sealed
 build does not freeze one home's settings. A test that writes settings before
-the daemon boots uses `prepare=lambda app: app.write_extensions(...)` and is
-`@exclusive`. See [persisted settings](../robot-docs/settings.md).
+the daemon boots uses `prepare=lambda app: app.write_extensions(...)`. See
+[persisted settings](../robot-docs/settings.md).
 
 ## Choose the contributions
 
@@ -649,7 +643,7 @@ describes. Keep discovery read-only and ensure failed preparation leaves no
 callable contributions from the rejected bundle.
 
 Exercise the externally visible change through the
-[shared daemon harness](../robot-docs/testing.md). Cover the relevant
-activation, failure, and cleanup paths. Update the canonical feature page with
-the behavior, limits, and guidance callers need, then follow the
+[end-to-end harness](../robot-docs/testing.md). Cover the relevant activation,
+failure, and cleanup paths. Update the canonical feature page with the behavior,
+limits, and guidance callers need, then follow the
 [repository checks](../AGENTS.md#use-the-project-tools).

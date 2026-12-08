@@ -10,13 +10,15 @@ live session meets only by chance.
 """
 
 import asyncio
+import contextlib
 import json
 import struct
 import sys
-import unittest
 import warnings
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "python"))
@@ -34,18 +36,19 @@ from kernel_owner_support import Kernel  # noqa: E402
 F = spaces._Field
 
 
-class PreloadTest(unittest.TestCase):
-    def test_a_kernel_loads_cua_spaces_only_when_spaces_is_used(self) -> None:
-        """Importing cua_spaces with the cua plugin cost each kernel that loads
-        the plugin about 350 KB of heap, whether or not it uses Spaces."""
-        kernel = Kernel(modules=("cua",))
-        self.addCleanup(kernel.close)
+def test_a_kernel_loads_cua_spaces_only_when_spaces_is_used() -> None:
+    """Importing cua_spaces with the cua plugin cost each kernel that loads
+    the plugin about 350 KB of heap, whether or not it uses Spaces."""
+    kernel = Kernel(modules=("cua",))
+    try:
         loaded = "print('albedo_plugins.cua_spaces' in sys.modules)"
         boot = kernel.execute("import sys\n" + loaded)
-        self.assertEqual(boot["output"].strip(), "False", boot)
+        assert boot["output"].strip() == "False", boot
         used = kernel.execute("print(cua.spaces)\n" + loaded)
-        self.assertIn("<cua.spaces", used["output"], used)
-        self.assertTrue(used["output"].strip().endswith("True"), used)
+        assert "<cua.spaces" in used["output"], used
+        assert used["output"].strip().endswith("True"), used
+    finally:
+        kernel.close()
 
 
 T = ".test."
@@ -166,163 +169,165 @@ def _leb128(value: int) -> bytes:
             return bytes(out)
 
 
-class CodecTest(unittest.TestCase):
-    @settings(max_examples=hypothesis_profiles.cases(150))
-    @given(_message(2))
-    def test_every_field_type_survives_a_round_trip(
-        self, value: dict[str, Any]
-    ) -> None:
-        encoded = SCHEMA.encode(T + "All", value)
-        self.assertEqual(SCHEMA.decode(T + "All", encoded), value)
-
-    @settings(max_examples=hypothesis_profiles.cases(100))
-    @given(
-        st.sampled_from(
-            [
-                "int32",
-                "int64",
-                "uint64",
-                "sint32",
-                "sint64",
-                "bool",
-                "double",
-                "fixed32",
-            ]
-        ),
-        st.data(),
-    )
-    def test_packed_repeated_scalars_decode_like_unpacked_ones(
-        self, name: str, data: st.DataObject
-    ) -> None:
-        items = data.draw(st.lists(_scalar(name), min_size=1, max_size=8))
-        spec = SCHEMA.messages[T + "All"].by_name[f"many_{name}"]
-        if spec.type in spaces._FIXED:
-            body = b"".join(struct.pack(spaces._FIXED[spec.type], v) for v in items)
-        elif spec.type in (spaces.SINT32, spaces.SINT64):
-            body = b"".join(_leb128(2 * v if v >= 0 else -2 * v - 1) for v in items)
-        else:
-            body = b"".join(_leb128(int(v)) for v in items)
-        packed = _leb128(spec.number << 3 | 2) + _leb128(len(body)) + body
-        self.assertEqual(SCHEMA.decode(T + "All", packed), {spec.name: items})
-
-    def test_enums_take_short_names_and_durations_take_seconds(self) -> None:
-        encoded = SCHEMA.encode(T + "All", {"color": "deep_blue", "wait": 1.25})
-        self.assertEqual(
-            SCHEMA.decode(T + "All", encoded),
-            {"color": "COLOR_DEEP_BLUE", "wait": {"seconds": 1, "nanos": 250_000_000}},
-        )
-
-    def test_an_unknown_field_names_the_fields_there_are(self) -> None:
-        with self.assertRaises(CuaError) as raised:
-            SCHEMA.encode(T + "All", {"colour": "red"})
-        self.assertEqual(raised.exception.code, "invalid_request")
-        self.assertIn("color", str(raised.exception))
-
-    def test_a_status_from_spacesd_carries_its_error_info(self) -> None:
-        # The details vassago's spacesd sent for a request without a token,
-        # base64 without padding as gRPC metadata carries it.
-        packed = (
-            "CBASH21pc3Npbmcgb3IgaW52YWxpZCBiZWFyZXIgdG9rZW4aTwoodHlwZS5nb29nbGVhcGlz"
-            "LmNvbS9jdWEuZW52LnYxLkVycm9ySW5mbxIjCAESH21pc3Npbmcgb3IgaW52YWxpZCBiZWFyZXIgdG9rZW4"
-        )
-        schema = spaces._Schema(spaces.BOOTSTRAP)
-        schema.define(
-            ".cua.env.v1.ErrorInfo",
-            F("reason", 1, spaces.ENUM, False, ".cua.env.v1.ErrorReason"),
-            F("message", 2, spaces.STRING),
-        )
-        schema.enums[".cua.env.v1.ErrorReason"] = {"ERROR_REASON_UNAUTHENTICATED": 1}
-        trailers = {
-            "grpc-status": "16",
-            "grpc-message": "missing%20or%20invalid%20bearer%20token",
-            "grpc-status-details-bin": packed,
-        }
-        error = spaces._status_error(trailers, "SystemService/GetCapabilities", schema)
-        assert isinstance(error, CuaError)
-        self.assertEqual(str(error), "missing or invalid bearer token")
-        self.assertEqual(error.code, "unauthenticated")
-        self.assertEqual(error.details["reason"], "ERROR_REASON_UNAUTHENTICATED")
+@settings(max_examples=hypothesis_profiles.cases(150))
+@given(_message(2))
+def test_every_field_type_survives_a_round_trip(value: dict[str, Any]) -> None:
+    encoded = SCHEMA.encode(T + "All", value)
+    assert SCHEMA.decode(T + "All", encoded) == value
 
 
-class FramingTest(unittest.TestCase):
-    @settings(max_examples=hypothesis_profiles.cases(100))
-    @given(
-        st.lists(st.binary(max_size=64), max_size=5),
-        st.dictionaries(
-            st.from_regex(r"[a-z][a-z-]{0,10}", fullmatch=True),
-            st.from_regex(r"[ -~]{0,20}", fullmatch=True).map(str.strip),
-        ),
-    )
-    def test_grpc_web_frames_parse_back(
-        self, messages: list[bytes], trailers: dict[str, str]
-    ) -> None:
-        trailer = "\r\n".join(f"{k}: {v}" for k, v in trailers.items()).encode()
-        frames = [spaces.grpc_frame(m) for m in messages] + [
-            spaces.grpc_frame(trailer, trailer=True)
+@settings(max_examples=hypothesis_profiles.cases(100))
+@given(
+    st.sampled_from(
+        [
+            "int32",
+            "int64",
+            "uint64",
+            "sint32",
+            "sint64",
+            "bool",
+            "double",
+            "fixed32",
         ]
-        body = b"".join(frames)
-        self.assertEqual(spaces.grpc_frames(body), (messages, trailers))
+    ),
+    st.data(),
+)
+def test_packed_repeated_scalars_decode_like_unpacked_ones(
+    name: str, data: st.DataObject
+) -> None:
+    items = data.draw(st.lists(_scalar(name), min_size=1, max_size=8))
+    spec = SCHEMA.messages[T + "All"].by_name[f"many_{name}"]
+    if spec.type in spaces._FIXED:
+        body = b"".join(struct.pack(spaces._FIXED[spec.type], v) for v in items)
+    elif spec.type in (spaces.SINT32, spaces.SINT64):
+        body = b"".join(_leb128(2 * v if v >= 0 else -2 * v - 1) for v in items)
+    else:
+        body = b"".join(_leb128(int(v)) for v in items)
+    packed = _leb128(spec.number << 3 | 2) + _leb128(len(body)) + body
+    assert SCHEMA.decode(T + "All", packed) == {spec.name: items}
 
-    @settings(max_examples=hypothesis_profiles.cases(100))
-    @given(st.lists(st.binary(max_size=32), min_size=1, max_size=4), st.data())
-    def test_a_body_cut_inside_a_frame_is_refused(
-        self, messages: list[bytes], data: st.DataObject
-    ) -> None:
-        frames = [spaces.grpc_frame(m) for m in messages]
-        body = b"".join(frames)
-        boundaries = {sum(len(f) for f in frames[:i]) for i in range(len(frames) + 1)}
-        cut = data.draw(
-            st.integers(1, len(body) - 1).filter(lambda n: n not in boundaries)
-        )
-        with self.assertRaises(ValueError):
-            spaces.grpc_frames(body[:cut])
 
-    @settings(max_examples=hypothesis_profiles.cases(100))
-    @given(
-        st.lists(
-            st.tuples(
-                st.binary(max_size=200),
-                st.booleans(),
-                st.lists(st.integers(1, 64), max_size=6),
-            ),
-            min_size=1,
-            max_size=4,
-        ),
-        st.lists(st.integers(1, 97), max_size=40),
+def test_enums_take_short_names_and_durations_take_seconds() -> None:
+    encoded = SCHEMA.encode(T + "All", {"color": "deep_blue", "wait": 1.25})
+    assert SCHEMA.decode(T + "All", encoded) == {
+        "color": "COLOR_DEEP_BLUE",
+        "wait": {"seconds": 1, "nanos": 250_000_000},
+    }
+
+
+def test_an_unknown_field_names_the_fields_there_are() -> None:
+    with pytest.raises(CuaError) as raised:
+        SCHEMA.encode(T + "All", {"colour": "red"})
+    assert raised.value.code == "invalid_request"
+    assert "color" in str(raised.value)
+
+
+def test_a_status_from_spacesd_carries_its_error_info() -> None:
+    # The details vassago's spacesd sent for a request without a token,
+    # base64 without padding as gRPC metadata carries it.
+    packed = (
+        "CBASH21pc3Npbmcgb3IgaW52YWxpZCBiZWFyZXIgdG9rZW4aTwoodHlwZS5nb29nbGVhcGlz"
+        "LmNvbS9jdWEuZW52LnYxLkVycm9ySW5mbxIjCAESH21pc3Npbmcgb3IgaW52YWxpZCBiZWFyZXIgdG9rZW4"
     )
-    def test_responses_on_one_connection_come_back_whole(
-        self, responses: list[tuple[bytes, bool, list[int]]], deliveries: list[int]
-    ) -> None:
-        wire = b""
-        for body, chunked, cuts in responses:
-            if chunked:
-                pieces, pos = [], 0
-                for size in cuts + [len(body)]:
-                    if pos < len(body):
-                        pieces.append(body[pos : pos + size])
-                        pos += size
-                wire += b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
-                wire += b"".join(b"%x\r\n%s\r\n" % (len(p), p) for p in pieces)
-                wire += b"0\r\ngrpc-status: 0\r\n\r\n"
-            else:
-                wire += b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n%s" % (
-                    len(body),
-                    body,
-                )
-        connection = spaces._Connection(_Pieces(wire, deliveries))
-        got = [asyncio.run(connection.response())[2:] for _ in responses]
-        self.assertEqual(got, [(body, True) for body, _, _ in responses])
-        self.assertEqual(connection.buffer, b"")
+    schema = spaces._Schema(spaces.BOOTSTRAP)
+    schema.define(
+        ".cua.env.v1.ErrorInfo",
+        F("reason", 1, spaces.ENUM, False, ".cua.env.v1.ErrorReason"),
+        F("message", 2, spaces.STRING),
+    )
+    schema.enums[".cua.env.v1.ErrorReason"] = {"ERROR_REASON_UNAUTHENTICATED": 1}
+    trailers = {
+        "grpc-status": "16",
+        "grpc-message": "missing%20or%20invalid%20bearer%20token",
+        "grpc-status-details-bin": packed,
+    }
+    error = spaces._status_error(trailers, "SystemService/GetCapabilities", schema)
+    assert isinstance(error, CuaError)
+    assert str(error) == "missing or invalid bearer token"
+    assert error.code == "unauthenticated"
+    assert error.details["reason"] == "ERROR_REASON_UNAUTHENTICATED"
 
-    def test_a_response_cut_short_is_refused(self) -> None:
-        wire = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nabc"
-        with self.assertRaises(ConnectionError):
-            asyncio.run(spaces._Connection(_Pieces(wire, [])).response())
 
-    def test_a_response_without_length_ends_the_connection(self) -> None:
-        wire = b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nall of it"
-        answer = asyncio.run(spaces._Connection(_Pieces(wire, [4])).response())
-        self.assertEqual(answer[2:], (b"all of it", False))
+@settings(max_examples=hypothesis_profiles.cases(100))
+@given(
+    st.lists(st.binary(max_size=64), max_size=5),
+    st.dictionaries(
+        st.from_regex(r"[a-z][a-z-]{0,10}", fullmatch=True),
+        st.from_regex(r"[ -~]{0,20}", fullmatch=True).map(str.strip),
+    ),
+)
+def test_grpc_web_frames_parse_back(
+    messages: list[bytes], trailers: dict[str, str]
+) -> None:
+    trailer = "\r\n".join(f"{k}: {v}" for k, v in trailers.items()).encode()
+    frames = [spaces.grpc_frame(m) for m in messages] + [
+        spaces.grpc_frame(trailer, trailer=True)
+    ]
+    body = b"".join(frames)
+    assert spaces.grpc_frames(body) == (messages, trailers)
+
+
+@settings(max_examples=hypothesis_profiles.cases(100))
+@given(st.lists(st.binary(max_size=32), min_size=1, max_size=4), st.data())
+def test_a_body_cut_inside_a_frame_is_refused(
+    messages: list[bytes], data: st.DataObject
+) -> None:
+    frames = [spaces.grpc_frame(m) for m in messages]
+    body = b"".join(frames)
+    boundaries = {sum(len(f) for f in frames[:i]) for i in range(len(frames) + 1)}
+    cut = data.draw(st.integers(1, len(body) - 1).filter(lambda n: n not in boundaries))
+    with pytest.raises(ValueError):
+        spaces.grpc_frames(body[:cut])
+
+
+@settings(max_examples=hypothesis_profiles.cases(100))
+@given(
+    st.lists(
+        st.tuples(
+            st.binary(max_size=200),
+            st.booleans(),
+            st.lists(st.integers(1, 64), max_size=6),
+        ),
+        min_size=1,
+        max_size=4,
+    ),
+    st.lists(st.integers(1, 97), max_size=40),
+)
+def test_responses_on_one_connection_come_back_whole(
+    responses: list[tuple[bytes, bool, list[int]]], deliveries: list[int]
+) -> None:
+    wire = b""
+    for body, chunked, cuts in responses:
+        if chunked:
+            pieces, pos = [], 0
+            for size in cuts + [len(body)]:
+                if pos < len(body):
+                    pieces.append(body[pos : pos + size])
+                    pos += size
+            wire += b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+            wire += b"".join(b"%x\r\n%s\r\n" % (len(p), p) for p in pieces)
+            wire += b"0\r\ngrpc-status: 0\r\n\r\n"
+        else:
+            wire += b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n%s" % (
+                len(body),
+                body,
+            )
+    connection = spaces._Connection(_Pieces(wire, deliveries))
+    got = [asyncio.run(connection.response())[2:] for _ in responses]
+    assert got == [(body, True) for body, _, _ in responses]
+    assert connection.buffer == b""
+
+
+def test_a_response_cut_short_is_refused() -> None:
+    wire = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nabc"
+    with pytest.raises(ConnectionError):
+        asyncio.run(spaces._Connection(_Pieces(wire, [])).response())
+
+
+def test_a_response_without_length_ends_the_connection() -> None:
+    wire = b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nall of it"
+    answer = asyncio.run(spaces._Connection(_Pieces(wire, [4])).response())
+    assert answer[2:] == (b"all of it", False)
 
 
 class _Lost:
@@ -373,27 +378,22 @@ class _Pieces:
         pass
 
 
-class AddressTest(unittest.TestCase):
-    def test_addresses_default_to_the_spacesd_port(self) -> None:
-        self.assertEqual(spaces.normalize_url("100.64.0.16"), "http://100.64.0.16:3211")
-        self.assertEqual(spaces.normalize_url("box:4000"), "http://box:4000")
-        self.assertEqual(
-            spaces.normalize_url("http://[fd7a::1]"), "http://[fd7a::1]:3211"
-        )
-        with self.assertRaises(CuaError):
-            spaces.normalize_url("http://box:3211/m/relay-id")
+def test_addresses_default_to_the_spacesd_port() -> None:
+    assert spaces.normalize_url("100.64.0.16") == "http://100.64.0.16:3211"
+    assert spaces.normalize_url("box:4000") == "http://box:4000"
+    assert spaces.normalize_url("http://[fd7a::1]") == "http://[fd7a::1]:3211"
+    with pytest.raises(CuaError):
+        spaces.normalize_url("http://box:3211/m/relay-id")
 
-    def test_the_computers_table_must_map_names_to_addresses(self) -> None:
-        self.assertEqual(
-            spaces.parse_computers({"vassago": "100.64.0.16:3211"}),
-            {"vassago": "http://100.64.0.16:3211"},
-        )
-        for bad in ("vassago=100.64.0.16", {"vassago": 3211}):
-            with self.assertRaises(CuaError):
-                spaces.parse_computers(bad)
-        self.assertEqual(
-            spaces.token_variable("mac-mini.lan"), "CUA_ENV_TOKEN_MAC_MINI_LAN"
-        )
+
+def test_the_computers_table_must_map_names_to_addresses() -> None:
+    assert spaces.parse_computers({"vassago": "100.64.0.16:3211"}) == {
+        "vassago": "http://100.64.0.16:3211"
+    }
+    for bad in ("vassago=100.64.0.16", {"vassago": 3211}):
+        with pytest.raises(CuaError):
+            spaces.parse_computers(bad)
+    assert spaces.token_variable("mac-mini.lan") == "CUA_ENV_TOKEN_MAC_MINI_LAN"
 
 
 def _capabilities_file() -> bytes:
@@ -439,35 +439,43 @@ def _capabilities_file() -> bytes:
     )
 
 
-class ProtocolTest(unittest.TestCase):
+class Protocol(contextlib.ExitStack):
     server: FakeSpacesd
 
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.server = FakeSpacesd([_capabilities_file()])
+    def __enter__(self) -> Self:
+        super().__enter__()
+        try:
+            self.server = FakeSpacesd([_capabilities_file()])
+            self.callback(self.tear_down)
+        except BaseException:
+            self.close()
+            raise
+        return self
 
-    @classmethod
-    def tearDownClass(cls) -> None:
-        cls.server.close()
+    def tear_down(self) -> None:
+        self.server.close()
 
-    def test_the_fixture_was_read_from_the_protocol_the_binding_targets(self) -> None:
-        fixture = Path(__file__).with_name("cua_spaces_schema.jsonl")
-        first = json.loads(fixture.read_text().splitlines()[0])
-        self.assertEqual(tuple(first["protocol"]), spaces.PROTOCOL)
 
-    @settings(max_examples=hypothesis_profiles.cases(60))
-    @given(st.integers(0, 3), st.integers(0, 30))
-    @example(*spaces.PROTOCOL)
-    @example(spaces.PROTOCOL[0], spaces.PROTOCOL[1] + 1)
-    @example(spaces.PROTOCOL[0], spaces.PROTOCOL[1] - 1)
-    @example(spaces.PROTOCOL[0] + 1, spaces.PROTOCOL[1])
-    def test_a_server_protocol_is_read_once_and_judged_on_every_call(
-        self, version: int, revision: int
-    ) -> None:
+def test_the_fixture_was_read_from_the_protocol_the_binding_targets() -> None:
+    fixture = Path(__file__).with_name("cua_spaces_schema.jsonl")
+    first = json.loads(fixture.read_text().splitlines()[0])
+    assert tuple(first["protocol"]) == spaces.PROTOCOL
+
+
+@settings(max_examples=hypothesis_profiles.cases(60))
+@given(st.integers(0, 3), st.integers(0, 30))
+@example(*spaces.PROTOCOL)
+@example(spaces.PROTOCOL[0], spaces.PROTOCOL[1] + 1)
+@example(spaces.PROTOCOL[0], spaces.PROTOCOL[1] - 1)
+@example(spaces.PROTOCOL[0] + 1, spaces.PROTOCOL[1])
+def test_a_server_protocol_is_read_once_and_judged_on_every_call(
+    version: int, revision: int
+) -> None:
+    with Protocol() as protocol:
         caps = {"protocol_version": version, "protocol_revision": revision}
-        self.server.answers[spaces.CAPABILITIES] = [_encode_caps(caps)]
-        before = self.server.calls[spaces.CAPABILITIES]
-        endpoint = spaces.Endpoint(self.server.url, "token")
+        protocol.server.answers[spaces.CAPABILITIES] = [_encode_caps(caps)]
+        before = protocol.server.calls[spaces.CAPABILITIES]
+        endpoint = spaces.Endpoint(protocol.server.url, "token")
         newer = version == spaces.PROTOCOL[0] and revision > spaces.PROTOCOL[1]
         usable = version == spaces.PROTOCOL[0] and revision >= spaces.PROTOCOL[1]
 
@@ -487,22 +495,20 @@ class ProtocolTest(unittest.TestCase):
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             outcomes = asyncio.run(twice())
-        self.assertEqual(self.server.calls[spaces.CAPABILITIES] - before, 1)
-        self.assertEqual(
-            [w.category for w in caught], [RuntimeWarning] if newer else []
-        )
+        assert protocol.server.calls[spaces.CAPABILITIES] - before == 1
+        assert [w.category for w in caught] == ([RuntimeWarning] if newer else [])
         for outcome in outcomes:
             if usable:
-                self.assertEqual(outcome, [{}])
+                assert outcome == [{}]
             else:
                 assert isinstance(outcome, CuaError)
-                self.assertEqual(outcome.code, "protocol_mismatch")
-                self.assertEqual(
-                    (outcome.details["built_against"], outcome.details["server"]),
-                    (
-                        f"{spaces.PROTOCOL[0]}.{spaces.PROTOCOL[1]}",
-                        f"{version}.{revision}",
-                    ),
+                assert outcome.code == "protocol_mismatch"
+                assert (
+                    outcome.details["built_against"],
+                    outcome.details["server"],
+                ) == (
+                    f"{spaces.PROTOCOL[0]}.{spaces.PROTOCOL[1]}",
+                    f"{version}.{revision}",
                 )
 
 
@@ -510,25 +516,32 @@ READ = "HostSpacesService/GetHostSpaces"
 WRITE = "HostSpacesService/DeleteHostSpace"
 
 
-class RetryTest(unittest.TestCase):
+class Retry(contextlib.ExitStack):
     """A request lost with its connection is resent only when it cannot run twice."""
 
-    def setUp(self) -> None:
-        self.server = FakeSpacesd([_capabilities_file()])
-        self.server.answers[spaces.CAPABILITIES] = [
-            _encode_caps(
-                dict(
-                    zip(
-                        ("protocol_version", "protocol_revision"),
-                        spaces.PROTOCOL,
-                        strict=True,
+    def __enter__(self) -> Self:
+        super().__enter__()
+        try:
+            self.server = FakeSpacesd([_capabilities_file()])
+            self.server.answers[spaces.CAPABILITIES] = [
+                _encode_caps(
+                    dict(
+                        zip(
+                            ("protocol_version", "protocol_revision"),
+                            spaces.PROTOCOL,
+                            strict=True,
+                        )
                     )
                 )
-            )
-        ]
-        self.endpoint = spaces.Endpoint(self.server.url, "token")
+            ]
+            self.endpoint = spaces.Endpoint(self.server.url, "token")
+            self.callback(self.tear_down)
+        except BaseException:
+            self.close()
+            raise
+        return self
 
-    def tearDown(self) -> None:
+    def tear_down(self) -> None:
         asyncio.run(self.endpoint.close())
         self.server.close()
 
@@ -549,43 +562,52 @@ class RetryTest(unittest.TestCase):
 
         return asyncio.run(go())
 
-    def test_a_connection_closed_while_idle_is_replaced_before_sending(self) -> None:
-        self.server.close_after.add(f"cua.env.v1.{WRITE}")
-        self.assertEqual(self.run_calls(WRITE, WRITE, pause=0.2), [[{}], [{}]])
-        self.assertEqual(self.calls(WRITE), 2)
 
-    def test_a_mutating_request_lost_after_sending_is_not_sent_again(self) -> None:
-        self.server.drop[f"cua.env.v1.{WRITE}"] = 1
-        self.assertEqual(self.run_calls(READ, WRITE), [[{}], "unreachable"])
-        self.assertEqual(self.calls(WRITE), 1)
+def test_a_connection_closed_while_idle_is_replaced_before_sending() -> None:
+    with Retry() as retry:
+        retry.server.close_after.add(f"cua.env.v1.{WRITE}")
+        assert retry.run_calls(WRITE, WRITE, pause=0.2) == [[{}], [{}]]
+        assert retry.calls(WRITE) == 2
 
-    def test_a_read_only_request_lost_after_sending_is_sent_once_more(self) -> None:
-        self.server.drop[f"cua.env.v1.{READ}"] = 1
-        self.assertEqual(self.run_calls(READ, READ), [[{}], [{}]])
-        self.assertEqual(self.calls(READ), 3)
-        self.server.drop[f"cua.env.v1.{READ}"] = 2
-        self.assertEqual(self.run_calls(READ), ["unreachable"])
-        self.assertEqual(self.calls(READ), 5)
 
-    def test_only_an_unwritten_or_read_only_request_is_sent_again(self) -> None:
-        answered = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
-        for read_only, unwritten, expected in [
-            (False, True, (200, 2)),
-            (False, False, ("unreachable", 1)),
-            (True, True, (200, 2)),
-            (True, False, (200, 2)),
-        ]:
-            with self.subTest(read_only=read_only, unwritten=unwritten):
-                first = _Lost(unwritten)
-                endpoint = _Scripted([first, _Pieces(answered, [])])
-                try:
-                    outcome = asyncio.run(
-                        endpoint.request("POST", "/x", read_only=read_only)
-                    )[0]
-                except CuaError as error:
-                    outcome = error.code
-                self.assertEqual((outcome, endpoint.opened), expected)
-                self.assertEqual(first.written, not unwritten)
+def test_a_mutating_request_lost_after_sending_is_not_sent_again() -> None:
+    with Retry() as retry:
+        retry.server.drop[f"cua.env.v1.{WRITE}"] = 1
+        assert retry.run_calls(READ, WRITE) == [[{}], "unreachable"]
+        assert retry.calls(WRITE) == 1
+
+
+def test_a_read_only_request_lost_after_sending_is_sent_once_more() -> None:
+    with Retry() as retry:
+        retry.server.drop[f"cua.env.v1.{READ}"] = 1
+        assert retry.run_calls(READ, READ) == [[{}], [{}]]
+        assert retry.calls(READ) == 3
+        retry.server.drop[f"cua.env.v1.{READ}"] = 2
+        assert retry.run_calls(READ) == ["unreachable"]
+        assert retry.calls(READ) == 5
+
+
+@pytest.mark.parametrize(
+    ("read_only", "unwritten", "expected"),
+    [
+        (False, True, (200, 2)),
+        (False, False, ("unreachable", 1)),
+        (True, True, (200, 2)),
+        (True, False, (200, 2)),
+    ],
+)
+def test_only_an_unwritten_or_read_only_request_is_sent_again(
+    read_only: bool, unwritten: bool, expected: tuple[object, int]
+) -> None:
+    answered = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
+    first = _Lost(unwritten)
+    endpoint = _Scripted([first, _Pieces(answered, [])])
+    try:
+        outcome = asyncio.run(endpoint.request("POST", "/x", read_only=read_only))[0]
+    except CuaError as error:
+        outcome = error.code
+    assert (outcome, endpoint.opened) == expected
+    assert first.written == (not unwritten)
 
 
 def _encode_caps(caps: dict[str, int]) -> bytes:
@@ -596,7 +618,3 @@ def _encode_caps(caps: dict[str, int]) -> bytes:
     schema = spaces._Schema()
     schema.define(".caps", *fields)
     return schema.encode(".caps", caps)
-
-
-if __name__ == "__main__":
-    unittest.main()
