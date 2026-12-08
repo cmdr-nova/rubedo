@@ -127,6 +127,67 @@ def _stage(text: str) -> tuple[list[str], dict[str, str]]:
     raise ValueError("a stage with no program")
 
 
+def _parse_pipeline(script: str, plain: str) -> tuple[str | None, list[str]] | None:
+    cwd: str | None = None
+    stages: list[str] | None = None
+    for text, part in _split(script, plain, r"&&|;|\n"):
+        if not text.strip():
+            continue
+        piped = [stage for stage, _ in _split(text, part, r"\|")]
+        if any(not stage.strip() for stage in piped):
+            return None
+        words = shlex.split(piped[0])
+        if words[:1] == ["cd"] and stages is None:
+            if (
+                cwd is not None
+                or len(piped) != 1
+                or len(words) != 2
+                or not words[1]
+                or words[1].startswith("-")
+            ):
+                return None
+            cwd = words[1]
+        elif stages is None:
+            stages = piped
+        else:
+            return None
+    return None if stages is None else (cwd, stages)
+
+
+def _render_pipeline(stages: list[str], cwd: str | None) -> str | None:
+    limit = _LIMIT.match(stages[-1].strip()) if len(stages) > 1 else None
+    if limit is not None:
+        stages = stages[:-1]
+    calls = []
+    for index, stage in enumerate(stages):
+        words, env = _stage(stage)
+        inner = shell_script(words)
+        if inner is not None:  # a shell inside the line: read what it runs
+            return (
+                translate(inner)
+                if len(stages) == 1 and limit is None and not env and cwd is None
+                else None
+            )
+        call_text = call(words, cwd, env)
+        calls.append(
+            call_text if index == 0 else ".pipe" + call_text.removeprefix("run")
+        )
+    read = (
+        "tail()"
+        if limit is None
+        else f"{limit.group(1)}(lines={limit.group(2) or limit.group(3) or 10})"
+    )
+    return f"job = {''.join(calls)}\nawait job\njob.{read}"
+
+
+def _translate_pipeline(script: str, plain: str) -> str | None:
+    parsed = _parse_pipeline(script, plain)
+    if parsed is None:
+        return None
+    cwd, stages = parsed
+    return _render_pipeline(stages, cwd)
+
+
 def translate(script: str) -> str | None:
     """The run() code a simple shell line means, or None when it does more than
     start programs: `cd cli && go test ./... | tail -5` is
@@ -141,56 +202,10 @@ def translate(script: str) -> str | None:
         or "||" in plain
     ):
         return None
-    cwd, stages = None, None
     try:
-        for text, part in _split(script, plain, r"&&|;|\n"):
-            if not text.strip():
-                continue
-            piped = [stage for stage, _ in _split(text, part, r"\|")]
-            if any(not stage.strip() for stage in piped):
-                return None
-            words = shlex.split(piped[0])
-            if words[:1] == ["cd"] and stages is None:
-                if (
-                    cwd is not None
-                    or len(piped) != 1
-                    or len(words) != 2
-                    or not words[1]
-                    or words[1].startswith("-")
-                ):
-                    return None
-                cwd = words[1]
-            elif stages is None:
-                stages = piped
-            else:
-                return None
-        if stages is None:
-            return None
-        limit = _LIMIT.match(stages[-1].strip()) if len(stages) > 1 else None
-        if limit is not None:
-            stages = stages[:-1]
-        calls = []
-        for index, stage in enumerate(stages):
-            words, env = _stage(stage)
-            inner = shell_script(words)
-            if inner is not None:  # a shell inside the line: read what it runs
-                return (
-                    translate(inner)
-                    if len(stages) == 1 and limit is None and not env and cwd is None
-                    else None
-                )
-            call_text = call(words, cwd, env)
-            calls.append(
-                call_text if index == 0 else ".pipe" + call_text.removeprefix("run")
-            )
+        return _translate_pipeline(script, plain)
     except ValueError:
         return None
-    read = (
-        "tail()"
-        if limit is None
-        else f"{limit.group(1)}(lines={limit.group(2) or limit.group(3) or 10})"
-    )
-    return f"job = {''.join(calls)}\nawait job\njob.{read}"
 
 
 def refusal(

@@ -20,6 +20,26 @@ from urllib.parse import urlsplit
 from safety import SecretScanner
 
 
+def _relay_tcp(
+    client: socket.socket, host: str, port: int, row: dict[str, Any]
+) -> None:
+    with socket.create_connection((host, port), timeout=180) as upstream:
+        peers = {client: upstream, upstream: client}
+        while peers:
+            ready, _, _ = select.select(list(peers), [], [], 180)
+            if not ready:
+                raise TimeoutError("TCP measurement connection stalled")
+            for source in ready:
+                chunk = source.recv(65536)
+                if not chunk:
+                    peers.pop(source).shutdown(socket.SHUT_WR)
+                    continue
+                if source is client and row["sent"] == 0:
+                    row["method"] = chunk.split(b" ", 1)[0].decode("ascii")
+                row["sent" if source is client else "received"] += len(chunk)
+                peers[source].sendall(chunk)
+
+
 class TCPProxy:
     """One ledger entry per connection, including HTTP headers and chunk framing."""
 
@@ -34,27 +54,7 @@ class TCPProxy:
                 row: dict[str, Any] = {"sent": 0, "received": 0}
                 owner.rows.append(row)
                 try:
-                    with socket.create_connection(
-                        (host, port), timeout=180
-                    ) as upstream:
-                        peers = {self.request: upstream, upstream: self.request}
-                        while peers:
-                            ready, _, _ = select.select(list(peers), [], [], 180)
-                            if not ready:
-                                raise TimeoutError("TCP measurement connection stalled")
-                            for source in ready:
-                                chunk = source.recv(65536)
-                                if not chunk:
-                                    peers.pop(source).shutdown(socket.SHUT_WR)
-                                    continue
-                                if source is self.request and row["sent"] == 0:
-                                    row["method"] = chunk.split(b" ", 1)[0].decode(
-                                        "ascii"
-                                    )
-                                row[
-                                    "sent" if source is self.request else "received"
-                                ] += len(chunk)
-                                peers[source].sendall(chunk)
+                    _relay_tcp(self.request, host, port, row)
                 except ConnectionResetError, BrokenPipeError:
                     # SSE readers close after their first complete page.
                     pass
@@ -167,92 +167,30 @@ class Recordings:
                 self.end_headers()
                 self.wfile.write(body)
 
+            def _handle_post(self) -> None:
+                raw = self.rfile.read(int(self.headers["Content-Length"]))
+                if self.headers.get("Content-Encoding") == "gzip":
+                    raw = gzip.decompress(raw)
+                response, body = owner._resolve_response(raw)
+                self.send_response_only(response["status"])
+                for key, value in response["headers"]:
+                    if key.lower() not in (
+                        "content-length",
+                        "transfer-encoding",
+                        "connection",
+                    ):
+                        self.send_header(key, value)
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Connection", "close")
+                self.end_headers()
+                # Preserve every SSE byte, with bounded streaming writes.
+                for offset in range(0, len(body), 1024):
+                    self.wfile.write(body[offset : offset + 1024])
+                    self.wfile.flush()
+
             def do_POST(self) -> None:
                 try:
-                    raw = self.rfile.read(int(self.headers["Content-Length"]))
-                    if self.headers.get("Content-Encoding") == "gzip":
-                        raw = gzip.decompress(raw)
-                    request = json.loads(raw)
-                    digests = request_digests(request)
-                    with owner.lock:
-                        index = owner.index
-                        owner.index += 1
-                        if not owner.record:
-                            response = owner.responses[index]
-                            changes = (
-                                []
-                                if owner.synthetic
-                                else [
-                                    key
-                                    for key, value in digests.items()
-                                    if response["request_digests"].get(key) != value
-                                ]
-                            )
-                            if changes:
-                                owner.stale_turns.append(
-                                    {"turn": index + 1, "changed": changes}
-                                )
-                        else:
-                            request.update(temperature=0, seed=42, max_tokens=512)
-                            request["stream_options"] = {"include_usage": True}
-                            assert isinstance(owner.upstream, str)
-                            endpoint = urlsplit(owner.upstream)
-                            assert endpoint.hostname is not None
-                            cls = (
-                                http.client.HTTPSConnection
-                                if endpoint.scheme == "https"
-                                else http.client.HTTPConnection
-                            )
-                            connection = cls(
-                                endpoint.hostname, endpoint.port, timeout=180
-                            )
-                            try:
-                                connection.request(
-                                    "POST",
-                                    endpoint.path.rstrip("/") + "/chat/completions",
-                                    json.dumps(request),
-                                    {"Content-Type": "application/json"},
-                                )
-                                answer = connection.getresponse()
-                                body = answer.read()
-                                if answer.status != 200:
-                                    raise RuntimeError(
-                                        f"provider returned HTTP {answer.status}"
-                                    )
-                                response: dict[str, Any] = {
-                                    "request_digests": digests,
-                                    "status": answer.status,
-                                    "headers": list(answer.getheaders()),
-                                    "body": base64.b64encode(body).decode(),
-                                }
-                                owner.responses.append(response)
-                            finally:
-                                connection.close()
-                    owner.scanner.check(response, label="provider response")
-                    body = base64.b64decode(response["body"])
-                    owner.requests.append(
-                        {
-                            "ordinal": index,
-                            "turn": owner.turn,
-                            "request_bytes": len(raw),
-                            **usage(body),
-                        }
-                    )
-                    self.send_response_only(response["status"])
-                    for key, value in response["headers"]:
-                        if key.lower() not in (
-                            "content-length",
-                            "transfer-encoding",
-                            "connection",
-                        ):
-                            self.send_header(key, value)
-                    self.send_header("Content-Length", str(len(body)))
-                    self.send_header("Connection", "close")
-                    self.end_headers()
-                    # Preserve every SSE byte, with bounded streaming writes.
-                    for offset in range(0, len(body), 1024):
-                        self.wfile.write(body[offset : offset + 1024])
-                        self.wfile.flush()
+                    self._handle_post()
                 except Exception as error:  # noqa: BLE001
                     owner.errors.append(str(error))
                     # A non-retryable status stops the product transport from
@@ -265,6 +203,76 @@ class Recordings:
         self.thread.start()
         self.proxy = TCPProxy("127.0.0.1", self.server.server_address[1])
         self.url = self.proxy.url + "/v1"
+
+    def _record_upstream(
+        self, request: dict[str, Any], digests: dict[str, str]
+    ) -> dict[str, Any]:
+        request.update(temperature=0, seed=42, max_tokens=512)
+        request["stream_options"] = {"include_usage": True}
+        assert isinstance(self.upstream, str)
+        endpoint = urlsplit(self.upstream)
+        assert endpoint.hostname is not None
+        cls = (
+            http.client.HTTPSConnection
+            if endpoint.scheme == "https"
+            else http.client.HTTPConnection
+        )
+        connection = cls(endpoint.hostname, endpoint.port, timeout=180)
+        try:
+            connection.request(
+                "POST",
+                endpoint.path.rstrip("/") + "/chat/completions",
+                json.dumps(request),
+                {"Content-Type": "application/json"},
+            )
+            answer = connection.getresponse()
+            body = answer.read()
+            headers = list(answer.getheaders())
+        finally:
+            connection.close()
+        if answer.status != 200:
+            raise RuntimeError(f"provider returned HTTP {answer.status}")
+        response: dict[str, Any] = {
+            "request_digests": digests,
+            "status": answer.status,
+            "headers": headers,
+            "body": base64.b64encode(body).decode(),
+        }
+        self.responses.append(response)
+        return response
+
+    def _resolve_response(self, raw: bytes) -> tuple[dict[str, Any], bytes]:
+        request = json.loads(raw)
+        digests = request_digests(request)
+        with self.lock:
+            index = self.index
+            self.index += 1
+            if not self.record:
+                response = self.responses[index]
+                changes = (
+                    []
+                    if self.synthetic
+                    else [
+                        key
+                        for key, value in digests.items()
+                        if response["request_digests"].get(key) != value
+                    ]
+                )
+                if changes:
+                    self.stale_turns.append({"turn": index + 1, "changed": changes})
+            else:
+                response = self._record_upstream(request, digests)
+        self.scanner.check(response, label="provider response")
+        body = base64.b64decode(response["body"])
+        self.requests.append(
+            {
+                "ordinal": index,
+                "turn": self.turn,
+                "request_bytes": len(raw),
+                **usage(body),
+            }
+        )
+        return response, body
 
     def discover_model(self) -> str:
         assert isinstance(self.upstream, str)

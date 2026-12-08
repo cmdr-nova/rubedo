@@ -38,11 +38,42 @@ def write(run_dir: str, groups: dict[str, dict[str, object]] | None = None) -> N
         Path(temporary).unlink(missing_ok=True)
 
 
+def _verified_kernel_entry(
+    identity: dict[str, object], directory: Path, root: Path
+) -> dict[str, str] | None:
+    pid = identity.get("pid")
+    leader = identity.get("leader")
+    cwd = identity.get("cwd")
+    if not isinstance(pid, int) or pid <= 1 or identity.get("pgid") != pid:
+        return None
+    if not isinstance(leader, str) or not isinstance(cwd, str):
+        return None
+    if identity.get("home") != str(root) or identity.get("run_dir") != str(directory):
+        return None
+    if albedo_proc.leader_token(pid) != leader or os.getpgid(pid) != pid:
+        return None
+    os.kill(pid, 0)
+    owned = json.dumps(
+        {key: identity.get(key, {}) for key in (*GROUP_FIELDS, "groups")}
+    )
+    return {"run_dir": str(directory), "cwd": cwd, "owned": owned}
+
+
+def _load_verified_kernel(directory: Path, root: Path) -> dict[str, str] | None:
+    if not stat.S_ISSOCK((directory / SOCKET).stat().st_mode):
+        return None
+    with (directory / NAME).open() as source:
+        identity = json.loads(source.read(1024 * 1024 + 1))
+    if not isinstance(identity, dict):
+        return None
+    return _verified_kernel_entry(identity, directory, root)
+
+
 def discover(home: str, known: list[str]) -> list[dict[str, str]]:
     """Return verified local kernels absent from the daemon's ownership records."""
     root = Path(home).resolve()
     runs = root / "run"
-    found = []
+    found: list[dict[str, str]] = []
     excluded = {Path(path).resolve() for path in known}
     if not runs.is_dir():
         return found
@@ -50,33 +81,9 @@ def discover(home: str, known: list[str]) -> list[dict[str, str]]:
         if directory.is_symlink() or directory in excluded or not directory.is_dir():
             continue
         try:
-            if not stat.S_ISSOCK((directory / SOCKET).stat().st_mode):
-                continue
-            with (directory / NAME).open() as source:
-                identity = json.loads(source.read(1024 * 1024 + 1))
-            if not isinstance(identity, dict):
-                continue
-            pid = identity.get("pid")
-            leader = identity.get("leader")
-            if (
-                not isinstance(pid, int)
-                or pid <= 1
-                or identity.get("pgid") != pid
-                or not isinstance(leader, str)
-                or identity.get("home") != str(root)
-                or identity.get("run_dir") != str(directory)
-                or not isinstance(identity.get("cwd"), str)
-                or albedo_proc.leader_token(pid) != leader
-                or os.getpgid(pid) != pid
-            ):
-                continue
-            os.kill(pid, 0)
-            owned = json.dumps(
-                {key: identity.get(key, {}) for key in (*GROUP_FIELDS, "groups")}
-            )
-            found.append(
-                {"run_dir": str(directory), "cwd": identity["cwd"], "owned": owned}
-            )
+            entry = _load_verified_kernel(directory, root)
         except OSError, ValueError:
             continue
+        if entry is not None:
+            found.append(entry)
     return found

@@ -678,38 +678,43 @@ class View:
         await self.call("Page.reload", session=session)
 
 
-def navigate_url(value: object) -> str | None:
-    """An http(s) address, a bare host made https, or about:blank."""
+def _extract_url_text(value: object) -> str | None:
     if not isinstance(value, str):
         return None
     text = value.strip()
-    if not text or len(text) > 8192:
+    if (
+        not text
+        or len(text) > 8192
+        or any(character in text for character in " \t\r\n\x00")
+    ):
         return None
-    if any(character in text for character in " \t\r\n\x00"):
-        return None
-    if text == "about:blank":
+    return text
+
+
+def _is_valid_http_url(parts: urllib.parse.SplitResult) -> bool:
+    if parts.scheme not in ("http", "https") or "@" in parts.netloc:
+        return False
+    host = parts.hostname or ""
+    if not host or (not HOST_NAME.fullmatch(host) and not parts.netloc.startswith("[")):
+        return False
+    try:
+        port = parts.port
+    except ValueError:
+        return False
+    return port is None or 0 < port < 65536
+
+
+def navigate_url(value: object) -> str | None:
+    """An http(s) address, a bare host made https, or about:blank."""
+    text = _extract_url_text(value)
+    if text is None or text == "about:blank":
         return text
     url = text if "://" in text else "https://" + text
     try:
         parts = urllib.parse.urlsplit(url)
     except ValueError:
         return None
-    if parts.scheme not in ("http", "https"):
-        return None
-    if "@" in parts.netloc:
-        return None
-    host = parts.hostname or ""
-    if not host:
-        return None
-    if not HOST_NAME.fullmatch(host) and not parts.netloc.startswith("["):
-        return None
-    try:
-        port = parts.port
-    except ValueError:
-        return None
-    if port is not None and not 0 < port < 65536:
-        return None
-    return url
+    return url if _is_valid_http_url(parts) else None
 
 
 async def commands(view: View) -> None:

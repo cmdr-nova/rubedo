@@ -347,21 +347,24 @@ class SocketLink:
         self.detached_at = time.monotonic()
         self.listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
-            # Bind relative to the run directory because sun_path is short.
-            previous = Path.cwd()
-            os.chdir(run_dir)
-            try:
-                if Path(SOCKET).exists():
-                    Path(SOCKET).unlink()
-                self.listener.bind(SOCKET)
-                Path(SOCKET).chmod(0o600)
-            finally:
-                os.chdir(previous)
-            self.listener.listen(4)
-            albedo_identity.write(run_dir)
+            self._bind_listener(run_dir)
         except BaseException:
             self.listener.close()
             raise
+
+    def _bind_listener(self, run_dir: str) -> None:
+        # Bind relative to the run directory because sun_path is short.
+        previous = Path.cwd()
+        os.chdir(run_dir)
+        try:
+            if Path(SOCKET).exists():
+                Path(SOCKET).unlink()
+            self.listener.bind(SOCKET)
+            Path(SOCKET).chmod(0o600)
+        finally:
+            os.chdir(previous)
+        self.listener.listen(4)
+        albedo_identity.write(run_dir)
 
     def send(self, frame: dict[str, object]) -> None:
         with self.lock:
@@ -524,43 +527,58 @@ class SocketLink:
                 )
         return True
 
+    def _run_attached_hook(self) -> None:
+        if self.attached_hook is not None:
+            try:  # noqa: SIM105
+                self.attached_hook()
+            except Exception:  # noqa: BLE001, S110
+                pass  # a hook's fault never ends the link
+
+    def _handle_message(
+        self,
+        connection: socket.socket,
+        message: object,
+        dispatch: Callable[[object], None],
+    ) -> None:
+        if not isinstance(message, dict):
+            raise TypeError("expected an envelope")
+        # A liveness probe is answered here, on this thread, so the
+        # owner learns whether the interpreter can run Python at all:
+        # a cell blocking the loop still lets this thread take the GIL;
+        # native code that holds it, or a stopped process, does not.
+        ping = message.get("ping")
+        if isinstance(ping, int) and not isinstance(ping, bool):
+            with self.lock:
+                if self.connection is connection:
+                    self._write(encode({"pong": ping}))
+            return
+        ack = message.get("ack")
+        seq = message.get("seq")
+        with self.lock:
+            if isinstance(ack, int) and not isinstance(ack, bool):
+                self.outbox.ack(ack)
+            fresh = isinstance(seq, int) and self.inbound.accept(seq)
+        if fresh:
+            dispatch(message.get("frame"))
+        if isinstance(seq, int):
+            with self.lock:
+                if self.connection is connection:
+                    self._write(encode({"ack": self.inbound.last}))
+
+    def _run_session(
+        self, connection: socket.socket, dispatch: Callable[[object], None]
+    ) -> None:
+        if not self._attach(connection):
+            return
+        self._run_attached_hook()
+        while True:
+            self._handle_message(connection, read_frame(connection.recv), dispatch)
+
     def _session(
         self, connection: socket.socket, dispatch: Callable[[object], None]
     ) -> None:
         try:
-            if not self._attach(connection):
-                return
-            if self.attached_hook is not None:
-                try:  # noqa: SIM105
-                    self.attached_hook()
-                except Exception:  # noqa: BLE001, S110
-                    pass  # a hook's fault never ends the link
-            while True:
-                message = read_frame(connection.recv)
-                if not isinstance(message, dict):
-                    raise TypeError("expected an envelope")
-                # A liveness probe is answered here, on this thread, so the
-                # owner learns whether the interpreter can run Python at all:
-                # a cell blocking the loop still lets this thread take the GIL;
-                # native code that holds it, or a stopped process, does not.
-                ping = message.get("ping")
-                if isinstance(ping, int) and not isinstance(ping, bool):
-                    with self.lock:
-                        if self.connection is connection:
-                            self._write(encode({"pong": ping}))
-                    continue
-                ack = message.get("ack")
-                seq = message.get("seq")
-                with self.lock:
-                    if isinstance(ack, int) and not isinstance(ack, bool):
-                        self.outbox.ack(ack)
-                    fresh = isinstance(seq, int) and self.inbound.accept(seq)
-                if fresh:
-                    dispatch(message.get("frame"))
-                if isinstance(seq, int):
-                    with self.lock:
-                        if self.connection is connection:
-                            self._write(encode({"ack": self.inbound.last}))
+            self._run_session(connection, dispatch)
         except OSError, EOFError, TypeError, ValueError:
             pass
         finally:

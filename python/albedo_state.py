@@ -320,6 +320,13 @@ class LazyNamespace(dict[str, object]):
             if isinstance(entry, _Slice)
         }
 
+    def _load_pending_entry(self, entry: str | bytes | _Slice) -> object:
+        if isinstance(entry, str):
+            return importlib.import_module(entry)
+        blob = entry.read() if isinstance(entry, _Slice) else entry
+        assert self.serialiser is not None
+        return loads_shared(self.serialiser, blob, self)
+
     def __missing__(self, name: str) -> object:
         if self.lock is None:
             raise KeyError(name)
@@ -347,12 +354,7 @@ class LazyNamespace(dict[str, object]):
             self.loading.add(name)
             entry = self.pending[name]
             try:
-                if isinstance(entry, str):
-                    value = importlib.import_module(entry)
-                else:
-                    blob = entry.read() if isinstance(entry, _Slice) else entry
-                    assert self.serialiser is not None
-                    value = loads_shared(self.serialiser, blob, self)
+                value = self._load_pending_entry(entry)
             except BaseException as error:
                 if name in self.replayed:
                     value = self.replayed[name]
@@ -650,37 +652,55 @@ def _collect_definitions(
     return saved_definitions
 
 
+def _dump_snapshot_file(
+    file: BinaryIO,
+    snapshot: dict[str, object],
+    payload: dict[str, bytes | _Slice],
+    log: Callable[[str], None] | None,
+) -> None:
+    try:
+        _StreamingPickler(file).dump(snapshot)
+    except BaseException as error:  # noqa: BLE001
+        _codec_fallback(log, "streamed save", error)
+        snapshot["names"] = {
+            name: value.read() if isinstance(value, _Slice) else value
+            for name, value in payload.items()
+        }
+        file.seek(0)
+        file.truncate()
+        pickle.dump(snapshot, file)
+
+
+def _write_snapshot_atomic(
+    path: str,
+    snapshot: dict[str, object],
+    payload: dict[str, bytes | _Slice],
+    log: Callable[[str], None] | None,
+) -> None:
+    target = Path(path)
+    directory = target.parent
+    if archive := _PENDING_ORIGINALS.get(str(target.resolve())):
+        with target.open("rb") as original:
+            preserve_original(path, original, archive)
+    directory.mkdir(exist_ok=True, parents=True)
+    handle, temporary = tempfile.mkstemp(dir=directory, prefix=target.name + ".")
+    try:
+        with os.fdopen(handle, "wb") as file:
+            _dump_snapshot_file(file, snapshot, payload, log)
+        Path(temporary).replace(path)
+    except BaseException:
+        Path(temporary).unlink()
+        raise
+
+
 def _write_snapshot(
     path: str,
     snapshot: dict[str, object],
     payload: dict[str, bytes | _Slice],
     log: Callable[[str], None] | None,
 ) -> str | None:
-    target = Path(path)
-    directory = target.parent
     try:
-        if archive := _PENDING_ORIGINALS.get(str(target.resolve())):
-            with target.open("rb") as original:
-                preserve_original(path, original, archive)
-        directory.mkdir(exist_ok=True, parents=True)
-        handle, temporary = tempfile.mkstemp(dir=directory, prefix=target.name + ".")
-        try:
-            with os.fdopen(handle, "wb") as file:
-                try:
-                    _StreamingPickler(file).dump(snapshot)
-                except BaseException as error:  # noqa: BLE001
-                    _codec_fallback(log, "streamed save", error)
-                    snapshot["names"] = {
-                        name: value.read() if isinstance(value, _Slice) else value
-                        for name, value in payload.items()
-                    }
-                    file.seek(0)
-                    file.truncate()
-                    pickle.dump(snapshot, file)
-            Path(temporary).replace(path)
-        except BaseException:
-            Path(temporary).unlink()
-            raise
+        _write_snapshot_atomic(path, snapshot, payload, log)
     except OSError as error:
         return f"could not write saved state: {error}"
     return None
@@ -999,6 +1019,20 @@ def _finalize_eager_restore(
             failed.append({"name": name, "reason": reason})
 
 
+def _restore_sys_path(saved: dict[str, object]) -> None:
+    raw_path = saved.get("path", [])
+    if isinstance(raw_path, list):
+        for entry in reversed(raw_path):
+            if isinstance(entry, str) and entry not in sys.path:
+                sys.path.insert(0, entry)
+
+
+def _restore_cwd(saved: dict[str, object]) -> None:
+    directory = saved.get("cwd")
+    if isinstance(directory, str) and Path(directory).is_dir():
+        os.chdir(directory)
+
+
 def load_state(
     path: str,
     namespace: dict[str, object],
@@ -1026,11 +1060,7 @@ def load_state(
     serialiser, kind = engine()
     restored: list[str] = []
     failed: list[dict[str, str]] = []
-    raw_path = saved.get("path", [])
-    if isinstance(raw_path, list):
-        for entry in reversed(raw_path):
-            if isinstance(entry, str) and entry not in sys.path:
-                sys.path.insert(0, entry)
+    _restore_sys_path(saved)
     _restore_modules(saved, namespace, restored, failed, compatible=compatible)
     # Retained output and job book channels that did not come back; absent
     # when the state predates saving them.
@@ -1080,9 +1110,7 @@ def load_state(
         restored=restored,
         failed=failed,
     )
-    directory = saved.get("cwd")
-    if isinstance(directory, str) and Path(directory).is_dir():
-        os.chdir(directory)
+    _restore_cwd(saved)
     result: dict[str, object] = {
         "restored": sorted(set(restored)),
         "defs": defs,
@@ -1134,6 +1162,49 @@ def _defer_import(statement: object, namespace: LazyNamespace) -> bool:
     return all(isinstance(namespace.pending.get(n), str) for n in bound)
 
 
+def _run_lazy_statement(
+    namespace: LazyNamespace,
+    tree: ast.Module,
+    pending_class: bytes | _Slice | str | None,
+    loaded_classes: dict[str, object],
+) -> None:
+    statement = tree.body[0] if len(tree.body) == 1 else None
+    if not _defer_import(statement, namespace):
+        code = compile(tree, "<albedo:state>", "exec")
+        namespace.prepare_global_code(code)
+        exec(code, namespace)  # noqa: S102  # replays trusted kernel definition source
+    if pending_class is not None and isinstance(statement, ast.ClassDef):
+        namespace.replayed[statement.name] = namespace[statement.name]
+        dict.__delitem__(namespace, statement.name)  # noqa: PLC2801  # bypasses Namespace.__delitem__
+        namespace.pending[statement.name] = pending_class
+    dict.update(namespace, loaded_classes)
+
+
+def _replay_lazy_definition(
+    namespace: LazyNamespace,
+    name: str,
+    source: str,
+) -> str | None:
+    loaded_classes: dict[str, object] = {
+        n: v for n, v in dict.items(namespace) if isinstance(v, type)
+    }
+    pending_class: bytes | _Slice | str | None = None
+    try:
+        tree = ast.parse(source)
+        statement = tree.body[0] if len(tree.body) == 1 else None
+        pending_class = (
+            namespace.pending.pop(statement.name, None)
+            if isinstance(statement, ast.ClassDef)
+            else None
+        )
+        _run_lazy_statement(namespace, tree, pending_class, loaded_classes)
+    except BaseException as error:  # noqa: BLE001
+        if pending_class is not None:
+            namespace.pending[name] = pending_class
+        return f"{type(error).__name__}: {error}"[:200]
+    return None
+
+
 def _restore_lazy(
     saved: dict[str, object],
     namespace: LazyNamespace,
@@ -1157,41 +1228,19 @@ def _restore_lazy(
         name, source = item.get("name"), item.get("source")
         if not isinstance(name, str) or not isinstance(source, str):
             continue
-        pending_class = None
-        loaded_classes = {n: v for n, v in dict.items(namespace) if isinstance(v, type)}
-        try:
-            tree = ast.parse(source)
-            statement = tree.body[0] if len(tree.body) == 1 else None
-            defer_import = _defer_import(statement, namespace)
-            if isinstance(statement, ast.ClassDef):
-                pending_class = namespace.pending.pop(statement.name, None)
-            if not defer_import:
-                code = compile(tree, "<albedo:state>", "exec")
-                namespace.prepare_global_code(code)
-                exec(code, namespace)  # noqa: S102  # replays trusted kernel definition source
-            if pending_class is not None and isinstance(statement, ast.ClassDef):
-                namespace.replayed[statement.name] = namespace[statement.name]
-                dict.__delitem__(namespace, statement.name)  # noqa: PLC2801  # bypasses Namespace.__delitem__
-                namespace.pending[statement.name] = pending_class
-            dict.update(namespace, loaded_classes)
-        except BaseException as error:  # noqa: BLE001
-            failed.append(
-                {"name": name, "reason": f"{type(error).__name__}: {error}"[:200]}
-            )
-            if pending_class is not None:
-                namespace.pending[name] = pending_class
-        else:
-            if source not in definitions.values():
-                key = name
-                while key in definitions:
-                    key += "#2"
-                definitions[key] = source
-            available.add(name)
-            defs.append(name)
+        reason = _replay_lazy_definition(namespace, name, source)
+        if reason is not None:
+            failed.append({"name": name, "reason": reason})
+            continue
+        if source not in definitions.values():
+            key = name
+            while key in definitions:
+                key += "#2"
+            definitions[key] = source
+        available.add(name)
+        defs.append(name)
     namespace.reconcile()
-    directory = saved.get("cwd")
-    if isinstance(directory, str) and Path(directory).is_dir():
-        os.chdir(directory)
+    _restore_cwd(saved)
     result: dict[str, object] = {
         "restored": sorted(available - namespace.failures.keys()),
         "lazy": sorted(namespace.pending),

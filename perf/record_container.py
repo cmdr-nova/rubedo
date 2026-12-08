@@ -12,7 +12,7 @@ import tempfile
 import time
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 from safety import SecretScanner
 
@@ -126,6 +126,213 @@ def scan_and_copy(source: Path, destination: Path) -> None:
     shutil.copytree(source, destination)
 
 
+def _wait_for_bridge(bridge: subprocess.Popen[bytes], socket_path: Path) -> None:
+    deadline = time.monotonic() + 10
+    while not socket_path.exists():
+        if bridge.poll() is not None or time.monotonic() > deadline:
+            raise RuntimeError("bonsai bridge did not start")
+        time.sleep(0.02)
+
+
+def _docker_prefix(
+    args: argparse.Namespace,
+    *,
+    name: str,
+    selected: str,
+    directory: Path,
+    source: Path,
+    bridge_directory: Path,
+    output: Path,
+    closure: list[str],
+) -> list[str]:
+    command = [
+        "docker",
+        "run",
+        "--name",
+        name,
+        "--runtime",
+        selected,
+        "--user",
+        "65534:65534",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges",
+        "--read-only",
+        "--network",
+        "none",
+        "--pids-limit",
+        str(args.pids),
+        "--memory",
+        args.memory,
+        "--cpus",
+        str(args.cpus),
+        "--tmpfs",
+        "/tmp:rw,nosuid,nodev,size=4g,mode=1777",
+        "--tmpfs",
+        "/home:rw,nosuid,nodev,size=1g,mode=1777",
+        "--workdir",
+        str(source),
+    ]
+    mounts = [
+        (source, source, True),
+        (directory / "daemon", directory / "daemon", True),
+        *(
+            (binary, binary, True)
+            for binary in sorted(directory.glob("albedo*"))
+            if binary.is_file()
+        ),
+        (bridge_directory, Path("/bridge"), True),
+        (output, Path("/recordings"), False),
+        *((Path(path), Path(path), True) for path in closure),
+    ]
+    for host, target, readonly in mounts:
+        command += [
+            "--mount",
+            f"type=bind,src={host},dst={target}" + (",readonly" if readonly else ""),
+        ]
+    return command
+
+
+def _clean_entry(bins: dict[str, str], *, directory: Path, source: Path) -> list[str]:
+    environment = {
+        "PATH": ":".join(sorted({str(Path(path).parent) for path in bins.values()})),
+        "HOME": "/home",
+        "TMPDIR": "/tmp",
+        "LANG": "C.UTF-8",
+        "ALBEDO_TEST_TMP": "/tmp/perf",
+        "PERF_COMMIT": checked("git", "rev-parse", "HEAD", cwd=ROOT),
+        "ALBEDO_NO_BROWSER": "1",
+        "ALBEDO_TEST_DAEMON": str(directory / "daemon/albedo-daemon"),
+        "ALBEDO_TEST_CLI": str(directory / "albedo"),
+        "ALBEDO_STANDBY": "0",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": "safe.directory",
+        "GIT_CONFIG_VALUE_0": str(source),
+    }
+    return [
+        bins["env"],
+        "-i",
+        *[key + "=" + value for key, value in environment.items()],
+    ]
+
+
+def _run_recording_containers(
+    args: argparse.Namespace,
+    *,
+    lock: TextIO,
+    name: str,
+    selected: str,
+    image: str,
+    directory: Path,
+    source: Path,
+    bridge_directory: Path,
+    output: Path,
+    config: dict[str, Any],
+    canary: Path,
+) -> None:
+    gateway = json.loads(checked("docker", "network", "inspect", "bridge"))[0]["IPAM"][
+        "Config"
+    ][0]["Gateway"]
+    bins = config["bins"]
+    prefix = _docker_prefix(
+        args,
+        name=name,
+        selected=selected,
+        directory=directory,
+        source=source,
+        bridge_directory=bridge_directory,
+        output=output,
+        closure=config["closure"],
+    )
+    clean_entry = _clean_entry(bins, directory=directory, source=source)
+    runner = [
+        bins["python3"],
+        str(source / "perf/run.py"),
+        "--mode",
+        "record",
+        "--runs",
+        "1",
+        "--url",
+        "http://127.0.0.1:8899/v1",
+        "--out",
+        "/recordings/results.json",
+        "--recordings-dir",
+        "/recordings",
+        *(
+            item
+            for scenario in args.scenario or []
+            for item in ("--scenario", scenario)
+        ),
+    ]
+    command = [
+        *prefix,
+        "--entrypoint",
+        clean_entry[0],
+        image,
+        *clean_entry[1:],
+        bins["python3"],
+        str(source / "perf/record_bridge.py"),
+        "/bridge/bonsai.sock",
+        "--",
+        *runner,
+    ]
+    probe = [
+        *prefix,
+        "--entrypoint",
+        clean_entry[0],
+        image,
+        *clean_entry[1:],
+        bins["python3"],
+        str(source / "perf/record_container.py"),
+        "--inside",
+        str(canary),
+        gateway,
+    ]
+    subprocess.run(  # noqa: S603  # fixed isolation probe container
+        probe, check=True, timeout=180
+    )
+    subprocess.run(  # noqa: S603  # remove probe container
+        ["docker", "rm", name],  # noqa: S607  # docker CLI from PATH
+        check=True,
+        stdout=subprocess.DEVNULL,
+    )
+    # A queued gpu.sh job stops bonsai, so only the run that talks to it
+    # holds the lock; the build and the isolation probe do not.
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    subprocess.run(  # noqa: S603  # fixed recording container
+        command, check=True, timeout=args.timeout
+    )
+    fcntl.flock(lock, fcntl.LOCK_UN)
+    subprocess.run(  # noqa: S603  # remove recording container
+        ["docker", "rm", name],  # noqa: S607  # docker CLI from PATH
+        check=True,
+        stdout=subprocess.DEVNULL,
+    )
+    # The harness writes 0600 files as the container user. With no agent
+    # left running, one fixed command hands them to this user to scan.
+    subprocess.run(  # noqa: S603  # chmod recordings container
+        [
+            *prefix,
+            "--entrypoint",
+            bins["python3"],
+            image,
+            "-c",
+            (
+                "import os\n"
+                "for root, dirs, names in os.walk('/recordings'):\n"
+                "    for d in dirs: os.chmod(os.path.join(root, d), 0o777)\n"
+                "    for n in names: os.chmod(os.path.join(root, n), 0o666)\n"
+            ),
+        ],
+        check=True,
+        timeout=60,
+    )
+
+
 def launch(args: argparse.Namespace) -> None:
     if platform.system() != "Linux":
         raise RuntimeError(
@@ -160,7 +367,6 @@ def launch(args: argparse.Namespace) -> None:
             check=True,
         )
         config = json.loads((directory / "runtime.json").read_text())
-        bins = config["bins"]
         output = directory / "output"
         output.mkdir(mode=0o777)
         output.chmod(0o777)
@@ -178,163 +384,19 @@ def launch(args: argparse.Namespace) -> None:
         canary = directory / "host-only-file"
         canary.write_text("host canary, must not be visible in the container")
         try:
-            gateway = json.loads(checked("docker", "network", "inspect", "bridge"))[0][
-                "IPAM"
-            ]["Config"][0]["Gateway"]
-            deadline = time.monotonic() + 10
-            while not socket_path.exists():
-                if bridge.poll() is not None or time.monotonic() > deadline:
-                    raise RuntimeError("bonsai bridge did not start")
-                time.sleep(0.02)
-            command = [
-                "docker",
-                "run",
-                "--name",
-                name,
-                "--runtime",
-                selected,
-                "--user",
-                "65534:65534",
-                "--cap-drop",
-                "ALL",
-                "--security-opt",
-                "no-new-privileges",
-                "--read-only",
-                "--network",
-                "none",
-                "--pids-limit",
-                str(args.pids),
-                "--memory",
-                args.memory,
-                "--cpus",
-                str(args.cpus),
-                "--tmpfs",
-                "/tmp:rw,nosuid,nodev,size=4g,mode=1777",
-                "--tmpfs",
-                "/home:rw,nosuid,nodev,size=1g,mode=1777",
-                "--workdir",
-                str(source),
-            ]
-            mounts = [
-                (source, source, True),
-                (directory / "daemon", directory / "daemon", True),
-                *(
-                    (binary, binary, True)
-                    for binary in sorted(directory.glob("albedo*"))
-                    if binary.is_file()
-                ),
-                (bridge_directory, Path("/bridge"), True),
-                (output, Path("/recordings"), False),
-            ]
-            mounts += [(Path(path), Path(path), True) for path in config["closure"]]
-            for host, target, readonly in mounts:
-                command += [
-                    "--mount",
-                    f"type=bind,src={host},dst={target}"
-                    + (",readonly" if readonly else ""),
-                ]
-            environment = {
-                "PATH": ":".join(
-                    sorted({str(Path(path).parent) for path in bins.values()})
-                ),
-                "HOME": "/home",
-                "TMPDIR": "/tmp",
-                "LANG": "C.UTF-8",
-                "ALBEDO_TEST_TMP": "/tmp/perf",
-                "PERF_COMMIT": checked("git", "rev-parse", "HEAD", cwd=ROOT),
-                "ALBEDO_NO_BROWSER": "1",
-                "ALBEDO_TEST_DAEMON": str(directory / "daemon/albedo-daemon"),
-                "ALBEDO_TEST_CLI": str(directory / "albedo"),
-                "ALBEDO_STANDBY": "0",
-                "PYTHONDONTWRITEBYTECODE": "1",
-                "GIT_CONFIG_NOSYSTEM": "1",
-                "GIT_CONFIG_GLOBAL": "/dev/null",
-                "GIT_CONFIG_COUNT": "1",
-                "GIT_CONFIG_KEY_0": "safe.directory",
-                "GIT_CONFIG_VALUE_0": str(source),
-            }
-            clean_entry = [
-                bins["env"],
-                "-i",
-                *[key + "=" + value for key, value in environment.items()],
-            ]
-            runner = [
-                bins["python3"],
-                str(source / "perf/run.py"),
-                "--mode",
-                "record",
-                "--runs",
-                "1",
-                "--url",
-                "http://127.0.0.1:8899/v1",
-                "--out",
-                "/recordings/results.json",
-                "--recordings-dir",
-                "/recordings",
-            ]
-            for scenario in args.scenario or []:
-                runner += ["--scenario", scenario]
-            command += [
-                "--entrypoint",
-                clean_entry[0],
-                image,
-                *clean_entry[1:],
-                bins["python3"],
-                str(source / "perf/record_bridge.py"),
-                "/bridge/bonsai.sock",
-                "--",
-                *runner,
-            ]
-            probe = [
-                *command[: command.index("--entrypoint")],
-                "--entrypoint",
-                clean_entry[0],
-                image,
-                *clean_entry[1:],
-                bins["python3"],
-                str(source / "perf/record_container.py"),
-                "--inside",
-                str(canary),
-                gateway,
-            ]
-            subprocess.run(  # noqa: S603  # fixed isolation probe container
-                probe, check=True, timeout=180
-            )
-            subprocess.run(  # noqa: S603  # remove probe container
-                ["docker", "rm", name],  # noqa: S607  # docker CLI from PATH
-                check=True,
-                stdout=subprocess.DEVNULL,
-            )
-            # A queued gpu.sh job stops bonsai, so only the run that talks to it
-            # holds the lock; the build and the isolation probe do not.
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            subprocess.run(  # noqa: S603  # fixed recording container
-                command, check=True, timeout=args.timeout
-            )
-            fcntl.flock(lock, fcntl.LOCK_UN)
-            subprocess.run(  # noqa: S603  # remove recording container
-                ["docker", "rm", name],  # noqa: S607  # docker CLI from PATH
-                check=True,
-                stdout=subprocess.DEVNULL,
-            )
-            # The harness writes 0600 files as the container user. With no agent
-            # left running, one fixed command hands them to this user to scan.
-            subprocess.run(  # noqa: S603  # chmod recordings container
-                [
-                    *command[: command.index("--entrypoint")],
-                    "--entrypoint",
-                    bins["python3"],
-                    image,
-                    "-c",
-                    (
-                        "import os\n"
-                        "for root, dirs, names in os.walk('/recordings'):\n"
-                        "    for d in dirs: os.chmod(os.path.join(root, d), 0o777)\n"
-                        "    for n in names: os.chmod(os.path.join(root, n), 0o666)\n"
-                    ),
-                ],
-                check=True,
-                timeout=60,
+            _wait_for_bridge(bridge, socket_path)
+            _run_recording_containers(
+                args,
+                lock=lock,
+                name=name,
+                selected=selected,
+                image=image,
+                directory=directory,
+                source=source,
+                bridge_directory=bridge_directory,
+                output=output,
+                config=config,
+                canary=canary,
             )
         finally:
             subprocess.run(  # noqa: S603  # force-remove container on teardown

@@ -35,6 +35,29 @@ class _ExitCallback(Protocol):
     def __call__(self, pid: int, returncode: int, *args: object) -> object: ...
 
 
+def _link_python_alias(target: Path, executable: str) -> str:
+    if target.is_symlink() and (
+        str(target.readlink()) == executable
+        or (
+            sys.prefix != sys.base_prefix
+            and target.exists()
+            and target.samefile(executable)
+        )
+    ):
+        return str(target)
+    target.parent.mkdir(exist_ok=True, parents=True)
+    fd, temporary = tempfile.mkstemp(prefix=".albedo-", dir=target.parent)
+    try:
+        os.close(fd)
+        Path(temporary).unlink()
+        Path(temporary).symlink_to(executable)
+        Path(temporary).replace(target)
+    finally:
+        with contextlib.suppress(OSError):
+            Path(temporary).unlink()
+    return str(target)
+
+
 def named_python(role: str, home: str | None = None) -> str:
     """Return a role alias for this interpreter, or its path if linking fails."""
     executable = sys.executable
@@ -50,30 +73,10 @@ def named_python(role: str, home: str | None = None) -> str:
     if sys.prefix != sys.base_prefix:
         # CPython locates pyvenv.cfg relative to the executable it was given.
         target = Path(sys.prefix) / "bin" / ("albedo-" + role)
-    temporary = None
     try:
-        if target.is_symlink() and (
-            str(target.readlink()) == executable
-            or (
-                sys.prefix != sys.base_prefix
-                and target.exists()
-                and target.samefile(executable)
-            )
-        ):
-            return str(target)
-        target.parent.mkdir(exist_ok=True, parents=True)
-        fd, temporary = tempfile.mkstemp(prefix=".albedo-", dir=target.parent)
-        os.close(fd)
-        Path(temporary).unlink()
-        Path(temporary).symlink_to(executable)
-        Path(temporary).replace(target)
-        return str(target)
+        return _link_python_alias(target, executable)
     except OSError:
         return sys.executable
-    finally:
-        if temporary is not None:
-            with contextlib.suppress(OSError):
-                Path(temporary).unlink()
 
 
 def framework_app(executable: str) -> str:
@@ -445,25 +448,29 @@ def _parse_linux_unix_peers(data: bytes, peers: dict[int, int]) -> bool | None:
     return False
 
 
-def _query_linux_unix_peers() -> dict[int, int] | None:
+def _read_linux_unix_peers(sock: socket.socket) -> dict[int, int] | None:
     peers: dict[int, int] = {}
+    sock.settimeout(0.5)
+    sock.bind((0, 0))
+    req = struct.pack(
+        "=IHHIIBBHIIIII", 40, 20, 0x301, 1, 0, 1, 0, 0, 0xFFFFFFFF, 0, 0x04, 0, 0
+    )
+    sock.sendto(req, (0, 0))
+    while True:
+        step = _parse_linux_unix_peers(sock.recv(65536), peers)
+        if step is None:
+            return None
+        if step:
+            return peers
+
+
+def _query_linux_unix_peers() -> dict[int, int] | None:
     try:
         sock = socket.socket(socket.AF_NETLINK, socket.SOCK_DGRAM, 4)
     except OSError:
         return None
     try:
-        sock.settimeout(0.5)
-        sock.bind((0, 0))
-        req = struct.pack(
-            "=IHHIIBBHIIIII", 40, 20, 0x301, 1, 0, 1, 0, 0, 0xFFFFFFFF, 0, 0x04, 0, 0
-        )
-        sock.sendto(req, (0, 0))
-        while True:
-            step = _parse_linux_unix_peers(sock.recv(65536), peers)
-            if step is None:
-                return None
-            if step:
-                return peers
+        return _read_linux_unix_peers(sock)
     except OSError:
         return None
     finally:
@@ -472,6 +479,17 @@ def _query_linux_unix_peers() -> dict[int, int] | None:
 
 def _linux_unix_peers() -> dict[int, int]:
     return _query_linux_unix_peers() or {}
+
+
+def _linux_pipe_mode(pid: int, fd_name: str) -> int:
+    try:
+        with Path(f"/proc/{pid}/fdinfo/{fd_name}").open(encoding="utf-8") as info:
+            for line in info:
+                if line.startswith("flags:"):
+                    return int(line.split()[1], 8) & 3
+    except OSError:
+        pass
+    return 2
 
 
 def _linux_fds(pid: int) -> tuple[set[int], dict[int, set[int]]]:
@@ -495,39 +513,40 @@ def _linux_fds(pid: int) -> tuple[set[int], dict[int, set[int]]]:
                 ino = int(target[6:-1])
             except ValueError:
                 continue
-            mode = 2
-            try:
-                with Path(f"/proc/{pid}/fdinfo/{entry.name}").open(
-                    encoding="utf-8"
-                ) as info:
-                    for line in info:
-                        if line.startswith("flags:"):
-                            mode = int(line.split()[1], 8) & 3
-                            break
-            except OSError:
-                pass
-            pipes.setdefault(ino, set()).add(mode)
+            pipes.setdefault(ino, set()).add(_linux_pipe_mode(pid, entry.name))
     return sockets, pipes
 
 
-def _connected_to_movers(unkept: Sequence[int], movers: Sequence[int]) -> set[int]:
-    if not unkept or not movers:
+def _pipes_connected(modes: set[int], other: set[int]) -> bool:
+    if 2 in modes and 2 in other:
+        return True
+    if 0 in modes and bool(other & {1, 2}):
+        return True
+    return 0 in other and bool(modes & {1, 2})
+
+
+def _darwin_connected_to_movers(
+    unkept: Sequence[int], movers: Sequence[int]
+) -> set[int]:
+    mover_locals: set[int] = set()
+    mover_peers: set[int] = set()
+    for pid in movers:
+        locs, rems = _darwin_peer_endpoints(pid)
+        mover_locals |= locs
+        mover_peers |= rems
+    if not mover_locals or not mover_peers:
         return set()
-    if sys.platform == "darwin":
-        mover_locals: set[int] = set()
-        mover_peers: set[int] = set()
-        for pid in movers:
-            locs, rems = _darwin_peer_endpoints(pid)
-            mover_locals |= locs
-            mover_peers |= rems
-        if not mover_locals or not mover_peers:
-            return set()
-        matched: set[int] = set()
-        for pid in unkept:
-            locs, rems = _darwin_peer_endpoints(pid)
-            if (locs & mover_peers) and (rems & mover_locals):
-                matched.add(pid)
-        return matched
+    matched: set[int] = set()
+    for pid in unkept:
+        locs, rems = _darwin_peer_endpoints(pid)
+        if (locs & mover_peers) and (rems & mover_locals):
+            matched.add(pid)
+    return matched
+
+
+def _linux_connected_to_movers(
+    unkept: Sequence[int], movers: Sequence[int]
+) -> set[int]:
     unix_peers = _linux_unix_peers()
     mover_socks: set[int] = set()
     mover_pipes: dict[int, set[int]] = {}
@@ -536,24 +555,24 @@ def _connected_to_movers(unkept: Sequence[int], movers: Sequence[int]) -> set[in
         mover_socks |= socks
         for ino, modes in pipes.items():
             mover_pipes.setdefault(ino, set()).update(modes)
-    matched = set()
+    matched: set[int] = set()
     for pid in unkept:
         socks, pipes = _linux_fds(pid)
-        if any(unix_peers.get(ino) in mover_socks for ino in socks):
+        if any(unix_peers.get(ino) in mover_socks for ino in socks) or any(
+            (other := mover_pipes.get(ino)) is not None
+            and _pipes_connected(modes, other)
+            for ino, modes in pipes.items()
+        ):
             matched.add(pid)
-            continue
-        for ino, modes in pipes.items():
-            other = mover_pipes.get(ino)
-            if not other:
-                continue
-            if (
-                (0 in modes and (1 in other or 2 in other))
-                or (0 in other and (1 in modes or 2 in modes))
-                or (2 in modes and 2 in other)
-            ):
-                matched.add(pid)
-                break
     return matched
+
+
+def _connected_to_movers(unkept: Sequence[int], movers: Sequence[int]) -> set[int]:
+    if not unkept or not movers:
+        return set()
+    if sys.platform == "darwin":
+        return _darwin_connected_to_movers(unkept, movers)
+    return _linux_connected_to_movers(unkept, movers)
 
 
 def adopted(group: Group) -> set[int]:

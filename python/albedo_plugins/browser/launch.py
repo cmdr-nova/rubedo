@@ -48,6 +48,27 @@ async def _finish_cleanup[T](operation: Awaitable[T]) -> T:
     return result
 
 
+def _platform_chrome_candidates() -> list[Path]:
+    candidates: list[Path] = []
+    for root in (Path("/Applications"), Path.home() / "Applications"):
+        for app, binary in (
+            ("Google Chrome", "Google Chrome"),
+            ("Chromium", "Chromium"),
+            ("Google Chrome for Testing", "Google Chrome for Testing"),
+        ):
+            candidates.append(root / f"{app}.app/Contents/MacOS" / binary)
+    for variable in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"):
+        root_dir = os.environ.get(variable)
+        if root_dir:
+            candidates.extend(
+                (
+                    Path(root_dir) / "Google/Chrome/Application/chrome.exe",
+                    Path(root_dir) / "Chromium/Application/chrome.exe",
+                )
+            )
+    return candidates
+
+
 def _executable(requested: str | os.PathLike[str] | None, *, headless: bool) -> str:
     explicit = (
         requested
@@ -90,24 +111,7 @@ def _executable(requested: str | os.PathLike[str] | None, *, headless: bool) -> 
         found = shutil.which(name)
         if found:
             return found
-    candidates: list[Path] = []
-    for root in (Path("/Applications"), Path.home() / "Applications"):
-        for app, binary in (
-            ("Google Chrome", "Google Chrome"),
-            ("Chromium", "Chromium"),
-            ("Google Chrome for Testing", "Google Chrome for Testing"),
-        ):
-            candidates.append(root / f"{app}.app/Contents/MacOS" / binary)
-    for variable in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"):
-        root = os.environ.get(variable)
-        if root:
-            candidates.extend(
-                (
-                    Path(root) / "Google/Chrome/Application/chrome.exe",
-                    Path(root) / "Chromium/Application/chrome.exe",
-                )
-            )
-    for path in candidates:
+    for path in _platform_chrome_candidates():
         if path.is_file() and os.access(path, os.X_OK):
             return str(path)
     raise LaunchError(
@@ -200,63 +204,65 @@ class OwnedChrome:
         self._watchdog_fd: int | None = None
         self._released = False
         try:
-            # The profile's lock and marker are the browser's bookkeeping, not the
-            # cell's work, so they stay out of its file-change trace.
-            with hooks.unobserved():
-                self.profile.mkdir(parents=True, exist_ok=True, mode=0o700)
-                # O_EXCL closes the race between two spawn() calls using the
-                # same profile.
-                try:
-                    self._lock_fd = os.open(
-                        self.profile / _LOCK,
-                        os.O_CREAT | os.O_EXCL | os.O_WRONLY,
-                        0o600,
-                    )
-                    os.write(self._lock_fd, f"kernel_pid={os.getpid()}\n".encode())
-                except FileExistsError as exc:
-                    raise LaunchError(
-                        "This profile is already reserved by another spawn().",
-                        reason="profile_in_use",
-                        profile=str(self.profile),
-                        recovery=(
-                            "Use a different profile, or close its owning Browser. "
-                            "Do not delete a live lock."
-                        ),
-                    ) from exc
-                marker = self.profile / _MARKER
-                if not marker.is_file() and any(
-                    p.name != _LOCK for p in self.profile.iterdir()
-                ):
-                    raise LaunchError(
-                        "Refusing a nonempty profile not created for this skill.",
-                        reason="unsafe_profile",
-                        profile=str(self.profile),
-                        recovery=(
-                            "Use a new empty directory, "
-                            "not your normal browser profile."
-                        ),
-                    )
-                # lexists notices dangling singleton symlinks too: don't guess whether a
-                # previous Chrome crashed, or attach to somebody else's running process.
-                if any(
-                    os.path.lexists(self.profile / name)
-                    for name in ("SingletonLock", "SingletonSocket")
-                ):
-                    raise LaunchError(
-                        "Chrome has a singleton lock in this profile.",
-                        reason="profile_in_use",
-                        profile=str(self.profile),
-                    )
-                marker.touch(mode=0o600, exist_ok=True)
-                # After acquiring our exclusive lock, remove only stale
-                # discovery metadata.
-                (self.profile / "DevToolsActivePort").unlink(missing_ok=True)
-                self.log = tempfile.TemporaryFile(  # noqa: SIM115
-                    mode="w+b", prefix="prime-browser-log-"
-                )
+            self._acquire_profile()
         except BaseException:
             self._release()
             raise
+
+    def _acquire_profile(self) -> None:
+        # The profile's lock and marker are the browser's bookkeeping, not the
+        # cell's work, so they stay out of its file-change trace.
+        with hooks.unobserved():
+            self.profile.mkdir(parents=True, exist_ok=True, mode=0o700)
+            # O_EXCL closes the race between two spawn() calls using the
+            # same profile.
+            try:
+                self._lock_fd = os.open(
+                    self.profile / _LOCK,
+                    os.O_CREAT | os.O_EXCL | os.O_WRONLY,
+                    0o600,
+                )
+                os.write(self._lock_fd, f"kernel_pid={os.getpid()}\n".encode())
+            except FileExistsError as exc:
+                raise LaunchError(
+                    "This profile is already reserved by another spawn().",
+                    reason="profile_in_use",
+                    profile=str(self.profile),
+                    recovery=(
+                        "Use a different profile, or close its owning Browser. "
+                        "Do not delete a live lock."
+                    ),
+                ) from exc
+            marker = self.profile / _MARKER
+            if not marker.is_file() and any(
+                p.name != _LOCK for p in self.profile.iterdir()
+            ):
+                raise LaunchError(
+                    "Refusing a nonempty profile not created for this skill.",
+                    reason="unsafe_profile",
+                    profile=str(self.profile),
+                    recovery=(
+                        "Use a new empty directory, not your normal browser profile."
+                    ),
+                )
+            # lexists notices dangling singleton symlinks too: don't guess whether a
+            # previous Chrome crashed, or attach to somebody else's running process.
+            if any(
+                os.path.lexists(self.profile / name)
+                for name in ("SingletonLock", "SingletonSocket")
+            ):
+                raise LaunchError(
+                    "Chrome has a singleton lock in this profile.",
+                    reason="profile_in_use",
+                    profile=str(self.profile),
+                )
+            marker.touch(mode=0o600, exist_ok=True)
+            # After acquiring our exclusive lock, remove only stale
+            # discovery metadata.
+            (self.profile / "DevToolsActivePort").unlink(missing_ok=True)
+            self.log = tempfile.TemporaryFile(  # noqa: SIM115
+                mode="w+b", prefix="prime-browser-log-"
+            )
 
     def start(
         self, executable: str, *, headless: bool, sandbox: bool, args: list[str]
@@ -335,6 +341,9 @@ class OwnedChrome:
             try:
                 with active.open("rb") as stream:
                     lines = stream.read(4096).decode("ascii").splitlines()
+            except FileNotFoundError, UnicodeError:
+                pass  # The file may not exist yet, or Chrome may still be writing it.
+            else:
                 if len(lines) >= 2 and lines[0].isdigit():
                     port = int(lines[0])
                     path = lines[1]
@@ -342,8 +351,6 @@ class OwnedChrome:
                         r"/devtools/browser/[a-zA-Z0-9._-]+", path
                     ):
                         return f"ws://127.0.0.1:{port}{path}"
-            except FileNotFoundError, UnicodeError:
-                pass  # The file may not exist yet, or Chrome may still be writing it.
             await asyncio.sleep(0.05)
 
     def stderr_tail(self) -> str:
@@ -366,7 +373,7 @@ class OwnedChrome:
     def _signal(self, *, kill: bool) -> None:
         if self.process is None or self.process.poll() is not None:
             return
-        try:
+        with contextlib.suppress(ProcessLookupError):
             if os.name == "posix":
                 # Chrome children may inherit its process group. Never signal the
                 # kernel's group: start_new_session=True gave this launch its own.
@@ -375,8 +382,6 @@ class OwnedChrome:
                 self.process.kill()
             else:
                 self.process.terminate()
-        except ProcessLookupError:
-            pass
 
     def _release(self) -> None:
         if self._released:
@@ -430,16 +435,20 @@ class OwnedChrome:
             else:
                 return
 
+    def _wait_sync(self) -> None:
+        if self.process is None:
+            return
+        try:
+            self.process.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            self._signal(kill=True)
+            self.process.wait(timeout=1)
+
     def exit_cleanup(self) -> None:
         """Synchronous fallback for normal Python exit, not a hard-kill guarantee."""
         try:
             self._signal(kill=False)
-            if self.process is not None:
-                try:
-                    self.process.wait(timeout=1)
-                except subprocess.TimeoutExpired:
-                    self._signal(kill=True)
-                    self.process.wait(timeout=1)
+            self._wait_sync()
             self._release()
         except Exception:  # noqa: BLE001, S110
             pass
@@ -451,6 +460,18 @@ def _cleanup_at_exit() -> None:
 
 
 atexit.register(_cleanup_at_exit)
+
+
+async def _finalize_spawn(
+    owner: OwnedChrome, browser: Browser, *, headless: bool
+) -> Browser:
+    if owner.process is None or owner.process.poll() is not None:
+        raise LaunchError(
+            "Chrome exited during CDP initialization.", reason="process_exited"
+        )
+    browser.set_owner(owner)
+    await hooks.register(browser, owned=True, headless=headless)
+    return browser
 
 
 async def spawn(
@@ -511,13 +532,7 @@ async def spawn(
             browser = await connect(
                 endpoint, max_message_bytes=max_message_bytes, _view=False
             )
-            if owner.process is None or owner.process.poll() is not None:
-                raise LaunchError(
-                    "Chrome exited during CDP initialization.", reason="process_exited"
-                )
-            browser.set_owner(owner)
-            await hooks.register(browser, owned=True, headless=headless)
-            return browser
+            return await _finalize_spawn(owner, browser, headless=headless)
     except BaseException as exc:
         tail = owner.stderr_tail()
         code = owner.process.poll() if owner.process else None

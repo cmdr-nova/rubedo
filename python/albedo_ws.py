@@ -77,6 +77,75 @@ class SimpleWebSocketClient:
         self.close_code: int | None = None
         self.close_reason: str = ""
 
+    @staticmethod
+    def _build_handshake_request(
+        parsed: urllib.parse.SplitResult,
+        key: str,
+        headers: dict[str, str] | None,
+    ) -> bytes:
+        hostname = parsed.hostname or "127.0.0.1"
+        port = parsed.port or (443 if parsed.scheme == "wss" else 80)
+        path = parsed.path or "/"
+        if parsed.query:
+            path = f"{path}?{parsed.query}"
+        host_header = f"{hostname}:{port}" if parsed.port else hostname
+        lines = [
+            f"GET {path} HTTP/1.1",
+            f"Host: {host_header}",
+            "Upgrade: websocket",
+            "Connection: Upgrade",
+            f"Sec-WebSocket-Key: {key}",
+            "Sec-WebSocket-Version: 13",
+        ]
+        if headers:
+            lines.extend(f"{k}: {v}" for k, v in headers.items())
+        return ("\r\n".join(lines) + "\r\n\r\n").encode("ascii")
+
+    @staticmethod
+    async def _verify_handshake_response(
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+        key: str,
+    ) -> None:
+        status_line = await reader.readline()
+        if not status_line:
+            writer.close()
+            raise ConnectionClosed(1006, "EOF during WebSocket handshake")
+        parts = status_line.decode("latin1").split(" ", 2)
+        if len(parts) < 2 or parts[1] != "101":
+            body = await reader.read(4096)
+            writer.close()
+            raise ConnectionClosed(
+                1002,
+                (
+                    f"Handshake failed: {status_line.decode('latin1').strip()} "
+                    f"{body.decode('latin1', errors='replace')}"
+                ),
+            )
+
+        resp_headers: dict[str, str] = {}
+        while True:
+            line = await reader.readline()
+            if line in (b"\r\n", b"\n", b""):
+                break
+            hparts = line.decode("latin1").split(":", 1)
+            if len(hparts) == 2:
+                resp_headers[hparts[0].strip().lower()] = hparts[1].strip()
+
+        expected_accept = base64.b64encode(
+            hashlib.sha1((key + GUID).encode("ascii"), usedforsecurity=False).digest()
+        ).decode("ascii")
+        accept = resp_headers.get("sec-websocket-accept")
+        if accept != expected_accept:
+            writer.close()
+            raise ConnectionClosed(
+                1002,
+                (
+                    "Sec-WebSocket-Accept mismatch: "
+                    f"expected {expected_accept}, got {accept}"
+                ),
+            )
+
     @classmethod
     async def connect(
         cls,
@@ -103,67 +172,9 @@ class SimpleWebSocketClient:
                 limit=max(HTTP_READ_LIMIT, max_message_bytes),
             )
             key = base64.b64encode(os.urandom(16)).decode("ascii")
-            path = parsed.path or "/"
-            if parsed.query:
-                path = f"{path}?{parsed.query}"
-
-            host_header = f"{hostname}:{port}" if parsed.port else hostname
-            lines = [
-                f"GET {path} HTTP/1.1",
-                f"Host: {host_header}",
-                "Upgrade: websocket",
-                "Connection: Upgrade",
-                f"Sec-WebSocket-Key: {key}",
-                "Sec-WebSocket-Version: 13",
-            ]
-            if headers:
-                for k, v in headers.items():
-                    lines.append(f"{k}: {v}")
-            raw_req = "\r\n".join(lines) + "\r\n\r\n"
-            writer.write(raw_req.encode("ascii"))
+            writer.write(cls._build_handshake_request(parsed, key, headers))
             await writer.drain()
-
-            status_line = await reader.readline()
-            if not status_line:
-                writer.close()
-                raise ConnectionClosed(1006, "EOF during WebSocket handshake")
-            parts = status_line.decode("latin1").split(" ", 2)
-            if len(parts) < 2 or parts[1] != "101":
-                body = await reader.read(4096)
-                writer.close()
-                raise ConnectionClosed(
-                    1002,
-                    (
-                        f"Handshake failed: {status_line.decode('latin1').strip()} "
-                        f"{body.decode('latin1', errors='replace')}"
-                    ),
-                )
-
-            resp_headers: dict[str, str] = {}
-            while True:
-                line = await reader.readline()
-                if line in (b"\r\n", b"\n", b""):
-                    break
-                hparts = line.decode("latin1").split(":", 1)
-                if len(hparts) == 2:
-                    resp_headers[hparts[0].strip().lower()] = hparts[1].strip()
-
-            expected_accept = base64.b64encode(
-                hashlib.sha1(
-                    (key + GUID).encode("ascii"), usedforsecurity=False
-                ).digest()
-            ).decode("ascii")
-            accept = resp_headers.get("sec-websocket-accept")
-            if accept != expected_accept:
-                writer.close()
-                raise ConnectionClosed(
-                    1002,
-                    (
-                        "Sec-WebSocket-Accept mismatch: "
-                        f"expected {expected_accept}, got {accept}"
-                    ),
-                )
-
+            await cls._verify_handshake_response(reader, writer, key)
             return cls(reader, writer, max_message_bytes=max_message_bytes)
 
     async def send(self, data: str | bytes) -> None:
@@ -218,6 +229,29 @@ class SimpleWebSocketClient:
                 self.writer.close()
         return ConnectionClosed(code, reason)
 
+    async def _check_frame_size(
+        self, opcode: int, payload_len: int, total_len: int
+    ) -> int:
+        if opcode in (CLOSE, PING, PONG):
+            if payload_len > 125:
+                await self.close(1002, "Control frame exceeds size limit")
+                raise ConnectionClosed(1002, "Control frame exceeds size limit")
+            return total_len
+        total_len += payload_len
+        if total_len > self.max_message_bytes:
+            await self.close(1009, "Message exceeds size limit")
+            exc = ConnectionClosed(
+                1009, f"Message exceeded max_message_bytes {self.max_message_bytes}"
+            )
+            exc.sent = CloseFrame(1009, "Message exceeds size limit")
+            raise exc
+        return total_len
+
+    async def _read_frame_payload(self, *, is_masked: bool, payload_len: int) -> bytes:
+        key = await self.reader.readexactly(4) if is_masked else b""
+        payload = await self.reader.readexactly(payload_len)
+        return mask(payload, key) if is_masked else payload
+
     async def recv_bytes(self) -> bytes:
         """The next message's bytes; control frames are answered on the way."""
         fragments: list[bytes] = []
@@ -228,25 +262,10 @@ class SimpleWebSocketClient:
                 raise ConnectionClosed(self.close_code or 1000, self.close_reason)
 
             fin, opcode, is_masked, payload_len = await self._read_frame_header()
-
-            if opcode in (CLOSE, PING, PONG):
-                if payload_len > 125:
-                    await self.close(1002, "Control frame exceeds size limit")
-                    raise ConnectionClosed(1002, "Control frame exceeds size limit")
-            else:
-                total_len += payload_len
-            if total_len > self.max_message_bytes:
-                await self.close(1009, "Message exceeds size limit")
-                exc = ConnectionClosed(
-                    1009, f"Message exceeded max_message_bytes {self.max_message_bytes}"
-                )
-                exc.sent = CloseFrame(1009, "Message exceeds size limit")
-                raise exc
-
-            key = await self.reader.readexactly(4) if is_masked else b""
-            payload = await self.reader.readexactly(payload_len)
-            if is_masked:
-                payload = mask(payload, key)
+            total_len = await self._check_frame_size(opcode, payload_len, total_len)
+            payload = await self._read_frame_payload(
+                is_masked=is_masked, payload_len=payload_len
+            )
 
             if opcode == CLOSE:
                 raise await self._close_from_frame(payload)

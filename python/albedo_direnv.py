@@ -48,6 +48,50 @@ def _decode_export(stdout: str) -> dict[str, object]:
     return change if isinstance(change, dict) else {}
 
 
+def _unload_blocked_env(direnv: str) -> dict[str, object]:
+    # A changed .envrc is blocked, but direnv's JSON still describes the
+    # old environment. Ask direnv to leave it from a directory with no
+    # .envrc before applying that stale export.
+    try:
+        with tempfile.TemporaryDirectory() as empty:
+            unload = subprocess.run(  # noqa: S603  # vetted direnv export command
+                [direnv, "export", "json"],
+                cwd=empty,
+                env=dict(os.environ),
+                capture_output=True,
+                text=True,
+                timeout=TIMEOUT,
+                check=False,
+            )
+    except OSError, subprocess.TimeoutExpired:
+        return {}
+    return _decode_export(unload.stdout)
+
+
+def _apply_export(change: dict[str, object]) -> None:
+    for name, value in change.items():
+        if value is None:
+            os.environ.pop(name, None)
+        elif isinstance(value, str):
+            os.environ[name] = value
+    _STATE.loaded = "DIRENV_DIR" in os.environ
+
+
+def _report_direnv_lines(lines: list[str]) -> None:
+    for line in lines:
+        match = BLOCKED.fullmatch(line.strip())
+        if match:
+            # the person allows it, not the model
+            message = (
+                f"direnv: {match[1]} is not allowed, so jobs start without it "
+                "until the person allows it"
+            )
+        else:
+            message = line
+        if message.strip():
+            print(message)
+
+
 def refresh() -> None:
     """Load, reload or unload the .envrc for the kernel's folder, printing what
     direnv says when something changed. Never raises: a job started without
@@ -81,44 +125,13 @@ def refresh() -> None:
     stderr = COLOUR.sub("", done.stderr)
     lines = stderr.splitlines()
     blocked = any(BLOCKED.fullmatch(line.strip()) for line in lines)
-    if blocked and _STATE.loaded:
-        # A changed .envrc is blocked, but direnv's JSON still describes the
-        # old environment. Ask direnv to leave it from a directory with no
-        # .envrc before applying that stale export.
-        try:
-            with tempfile.TemporaryDirectory() as empty:
-                unload = subprocess.run(  # noqa: S603  # vetted direnv export command
-                    [_STATE.direnv, "export", "json"],
-                    cwd=empty,
-                    env=dict(os.environ),
-                    capture_output=True,
-                    text=True,
-                    timeout=TIMEOUT,
-                    check=False,
-                )
-            change = _decode_export(unload.stdout)
-        except OSError, subprocess.TimeoutExpired:
-            change = {}
-    else:
-        change = _decode_export(done.stdout)
-    for name, value in change.items():
-        if value is None:
-            os.environ.pop(name, None)
-        elif isinstance(value, str):
-            os.environ[name] = value
-    _STATE.loaded = "DIRENV_DIR" in os.environ
-    for line in lines:
-        match = BLOCKED.fullmatch(line.strip())
-        if match:
-            # the person allows it, not the model
-            message = (
-                f"direnv: {match[1]} is not allowed, so jobs start without it "
-                "until the person allows it"
-            )
-        else:
-            message = line
-        if message.strip():
-            print(message)
+    change = (
+        _unload_blocked_env(_STATE.direnv)
+        if blocked and _STATE.loaded
+        else _decode_export(done.stdout)
+    )
+    _apply_export(change)
+    _report_direnv_lines(lines)
 
 
 def _has_envrc(directory: Path) -> bool:

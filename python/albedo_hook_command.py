@@ -125,6 +125,37 @@ def execute(
         return process.returncode, text[0], text[1]
 
 
+def _evaluate_hook(
+    commands: Commands,
+    event: str,
+    definition: dict[str, object],
+    payload: dict[str, object],
+) -> Verdict:
+    command, timeout = definition.get("command"), definition.get("timeout", 600)
+    if definition.get("type") != "command" or not isinstance(command, str):
+        raise ValueError("only command hooks are supported")
+    if (
+        not isinstance(timeout, int | float)
+        or isinstance(timeout, bool)
+        or not 0 < timeout < float("inf")
+    ):
+        raise ValueError("timeout must be a positive number of seconds")
+    status, stdout, stderr = execute(commands, command, payload, timeout)
+    if status == 2:
+        return verdict(block=stderr.strip() or "blocked by a hook")
+    if status != 0:
+        raise ValueError(f"exited {status}: {stderr.strip()}")
+    if not stdout.strip():
+        return verdict()
+    try:
+        output = json.loads(stdout)
+    except ValueError:
+        if event != "UserPromptSubmit":
+            raise ValueError("invalid hook JSON") from None
+        output = {"hookSpecificOutput": {"additionalContext": stdout.strip()}}
+    return answer(event, output)
+
+
 def judge(
     commands: Commands, definition: dict[str, object], payload: dict[str, object]
 ) -> Verdict:
@@ -132,29 +163,7 @@ def judge(
     command that fails or answers nonsense fails open with a note."""
     event = str(payload["hook_event_name"])
     try:
-        command, timeout = definition.get("command"), definition.get("timeout", 600)
-        if definition.get("type") != "command" or not isinstance(command, str):
-            raise ValueError("only command hooks are supported")
-        if (
-            not isinstance(timeout, int | float)
-            or isinstance(timeout, bool)
-            or not 0 < timeout < float("inf")
-        ):
-            raise ValueError("timeout must be a positive number of seconds")
-        status, stdout, stderr = execute(commands, command, payload, timeout)
-        if status == 2:
-            return verdict(block=stderr.strip() or "blocked by a hook")
-        if status != 0:
-            raise ValueError(f"exited {status}: {stderr.strip()}")
-        if not stdout.strip():
-            return verdict()
-        try:
-            output = json.loads(stdout)
-        except ValueError:
-            if event != "UserPromptSubmit":
-                raise ValueError("invalid hook JSON") from None
-            output = {"hookSpecificOutput": {"additionalContext": stdout.strip()}}
-        return answer(event, output)
+        return _evaluate_hook(commands, event, definition, payload)
     except Exception as error:  # noqa: BLE001
         return verdict(
             notes=[f"{event} hook {definition.get('command')!r} failed open: {error}"]

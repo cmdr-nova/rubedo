@@ -157,13 +157,13 @@ class Session:
                 raise ValueError("invalid daemon command")
 
 
-async def run() -> None:
+def _read_start_frame() -> tuple[int | None, dict[str, int]] | None:
     # Read the start line before attaching the pipe so an empty smoke-test
     # stdin (which may be /dev/null) also exits cleanly.
     with io.FileIO(sys.stdin.fileno(), closefd=False) as stdin:
         first = stdin.readline()
     if not first:
-        return
+        return None
     start = json.loads(first)
     cursor = start["sequence"]
     limits = start["limits"]
@@ -175,17 +175,29 @@ async def run() -> None:
         )
     ):
         raise ValueError("invalid start frame")
+    return cursor, limits
+
+
+async def _ensure_chat(client: Client, chat: str, recipient: str) -> str:
+    if chat:
+        return chat
+    created = (
+        await client.unary("ChatService/CreateChat", field(1, recipient) + field(2, 1))
+    ).nested(1)
+    chat = created.text(1)
+    if not chat or created.number(5) or created.number(6) != 1:
+        raise ValueError("recipient needs a direct iMessage chat")
+    return chat
+
+
+async def run() -> None:
+    frame = _read_start_frame()
+    if frame is None:
+        return
+    cursor, limits = frame
     recipient = os.environ["PHOTON_RECIPIENT"]
     client, chat, assigned = await connect(recipient)
-    if not chat:
-        created = (
-            await client.unary(
-                "ChatService/CreateChat", field(1, recipient) + field(2, 1)
-            )
-        ).nested(1)
-        chat = created.text(1)
-        if not chat or created.number(5) or created.number(6) != 1:
-            raise ValueError("recipient needs a direct iMessage chat")
+    chat = await _ensure_chat(client, chat, recipient)
     reader = asyncio.StreamReader(limit=limits["frame"])
     transport, _ = await asyncio.get_running_loop().connect_read_pipe(
         lambda: asyncio.StreamReaderProtocol(reader), sys.stdin.buffer

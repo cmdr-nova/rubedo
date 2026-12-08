@@ -67,31 +67,35 @@ class Quiescence:
         self.tasks = asyncio.all_tasks(loop)
         self.timers = set(getattr(loop, "_scheduled", ()))
 
+    def _has_extra_timers(self) -> bool:
+        timers = getattr(self.loop, "_scheduled", None)
+        if timers is None:
+            return True
+        return any(
+            timer not in self.timers
+            and not timer.cancelled()
+            and getattr(getattr(timer, "_callback", None), "__name__", "")
+            not in ("refresh_work", "recheck_work")
+            for timer in timers
+        )
+
+    def _is_quiescent(self) -> bool:
+        if environment_hash() != self.environment:
+            return False
+        internal_threads, internal_fds = self.internal()
+        if (
+            set(threading.enumerate()) - self.threads - internal_threads
+            or asyncio.all_tasks(self.loop) - self.tasks
+            or self._has_extra_timers()
+        ):
+            return False
+        current = _external_descriptors(descriptors(), internal_fds)
+        if current is None or self.descriptors is None or current - self.descriptors:
+            return False
+        return not any(check() for check in self.owns)
+
     def ready(self) -> bool:
         try:
-            if environment_hash() != self.environment:
-                return False
-            internal_threads, internal_fds = self.internal()
-            if set(threading.enumerate()) - self.threads - internal_threads:
-                return False
-            if asyncio.all_tasks(self.loop) - self.tasks:
-                return False
-            timers = getattr(self.loop, "_scheduled", None)
-            if timers is None or any(
-                timer not in self.timers
-                and not timer.cancelled()
-                and getattr(getattr(timer, "_callback", None), "__name__", "")
-                not in ("refresh_work", "recheck_work")
-                for timer in timers
-            ):
-                return False
-            current = _external_descriptors(descriptors(), internal_fds)
-            if (
-                current is None
-                or self.descriptors is None
-                or current - self.descriptors
-            ):
-                return False
-            return not any(check() for check in self.owns)
+            return self._is_quiescent()
         except Exception:  # noqa: BLE001
             return False

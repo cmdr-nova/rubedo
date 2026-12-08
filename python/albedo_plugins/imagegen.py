@@ -12,7 +12,9 @@ import re
 import stat
 import tempfile
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
+from typing import BinaryIO
 
 import albedo_hook as hook
 import albedo_trace
@@ -146,6 +148,60 @@ def _publish(temporary: str, destination: Path) -> None:
     Path(temporary).unlink()
 
 
+@dataclass(frozen=True)
+class _DecodedImage:
+    data: bytes
+    mime: str
+    width: int
+    height: int
+    request_id: object
+    generation_id: object
+
+
+def _encode_references(
+    references: list[str | os.PathLike[str]] | None,
+) -> list[str | dict[str, str]]:
+    encoded = [_reference(value) for value in references or []]
+    # The kernel link accepts 8 MiB frames. Bound local inline input as a
+    # group before encoding the host frame; transcript refs resolve daemon-side.
+    inline_bytes = sum(
+        (len(value["data"]) // 4) * 3
+        - (len(value["data"]) - len(value["data"].rstrip("=")))
+        for value in encoded
+        if isinstance(value, dict)
+    )
+    if inline_bytes > _INPUT_BYTES:
+        raise ValueError("local reference images exceed the combined 5 MiB limit")
+    return encoded
+
+
+def _decode_reply(reply: object) -> _DecodedImage:
+    if not isinstance(reply, dict):
+        raise TypeError(f"expected dict reply, got {type(reply).__name__}")
+    payload = reply["data"]
+    if not isinstance(payload, str) or len(payload) > _OUTPUT_ENCODED:
+        raise ValueError("image response exceeds 5 MiB")
+    decoded = base64.b64decode(payload, validate=True)
+    mime, width, height = _inspect(decoded, _OUTPUT_BYTES)
+    if mime != "image/png" or reply.get("mime_type") != mime:
+        raise ValueError("image service did not return PNG")
+    return _DecodedImage(
+        data=decoded,
+        mime=mime,
+        width=width,
+        height=height,
+        request_id=reply.get("request_id"),
+        generation_id=reply.get("generation_id"),
+    )
+
+
+def _write_all(target: BinaryIO, data: bytes) -> None:
+    if target.write(data) != len(data):
+        raise OSError("incomplete image write")
+    target.flush()
+    os.fsync(target.fileno())
+
+
 class Imagegen:
     def __init__(self, host: Host) -> None:
         self._host = host
@@ -219,6 +275,38 @@ class Imagegen:
             provider=provider,
         )
 
+    async def _request_image(
+        self,
+        prompt: str,
+        *,
+        encoded: list[str | dict[str, str]],
+        transparent_background: bool,
+        call_id: str,
+        provider: str | None,
+    ) -> _DecodedImage:
+        await self._host("imagegen.begin", {"call_id": call_id})
+        reply = await albedo_trace.noted(
+            "imagegen",
+            prompt,
+            self._host(
+                "imagegen.generate",
+                {
+                    "prompt": prompt,
+                    "references": encoded,
+                    "transparent_background": transparent_background,
+                    "call_id": call_id,
+                    "provider": provider,
+                },
+            ),
+        )
+        try:
+            return _decode_reply(reply)
+        except (KeyError, TypeError, ValueError, binascii.Error) as error:
+            raise ValueError(
+                f"invalid image response: {error}; "
+                "generation may have used quota, not retried"
+            ) from None
+
     @hook.reported(
         "imagegen.generate",
         {
@@ -250,17 +338,7 @@ class Imagegen:
             output=output,
             provider=provider,
         )
-        encoded = [_reference(value) for value in references or []]
-        # The kernel link accepts 8 MiB frames. Bound local inline input as a
-        # group before encoding the host frame; transcript refs resolve daemon-side.
-        inline_bytes = sum(
-            (len(value["data"]) // 4) * 3
-            - (len(value["data"]) - len(value["data"].rstrip("=")))
-            for value in encoded
-            if isinstance(value, dict)
-        )
-        if inline_bytes > _INPUT_BYTES:
-            raise ValueError("local reference images exceed the combined 5 MiB limit")
+        encoded = _encode_references(references)
         destination = _destination(output)
         # Probe writability before consuming quota. The temp file also retains a
         # successful image if final publication fails (e.g. a competing writer).
@@ -272,53 +350,16 @@ class Imagegen:
         data: bytes | None = None
         try:
             with os.fdopen(descriptor, "wb") as target:
-                await self._host("imagegen.begin", {"call_id": call_id})
-                reply = await albedo_trace.noted(
-                    "imagegen",
+                image = await self._request_image(
                     prompt,
-                    self._host(
-                        "imagegen.generate",
-                        {
-                            "prompt": prompt,
-                            "references": encoded,
-                            "transparent_background": transparent_background,
-                            "call_id": call_id,
-                            "provider": provider,
-                        },
-                    ),
+                    encoded=encoded,
+                    transparent_background=transparent_background,
+                    call_id=call_id,
+                    provider=provider,
                 )
-                try:
-                    if not isinstance(reply, dict):
-                        raise TypeError(
-                            f"expected dict reply, got {type(reply).__name__}"
-                        )
-                    payload = reply["data"]
-                    if not isinstance(payload, str) or len(payload) > _OUTPUT_ENCODED:
-                        raise ValueError("image response exceeds 5 MiB")
-                    decoded = base64.b64decode(payload, validate=True)
-                    mime, width, height = _inspect(decoded, _OUTPUT_BYTES)
-                    if mime != "image/png" or reply.get("mime_type") != mime:
-                        raise ValueError("image service did not return PNG")
-                    data = decoded
-                except (KeyError, TypeError, ValueError, binascii.Error) as error:
-                    raise ValueError(
-                        f"invalid image response: {error}; "
-                        "generation may have used quota, not retried"
-                    ) from None
-                if target.write(data) != len(data):
-                    raise OSError("incomplete image write")
-                target.flush()
-                os.fsync(target.fileno())
+                data = image.data
+                _write_all(target, data)
             _publish(temporary, destination)
-            return Record(
-                path=str(destination),
-                mime_type=mime,
-                width=width,
-                height=height,
-                bytes=len(data),
-                request_id=reply.get("request_id"),
-                generation_id=reply.get("generation_id"),
-            )
         except asyncio.CancelledError:
             # Host workers outlive a Python cell unless explicitly cancelled.
             # A cancelled accepted request has an unknown outcome; never replay.
@@ -352,6 +393,15 @@ class Imagegen:
         finally:
             if not retained:
                 await asyncio.to_thread(Path(temporary).unlink, missing_ok=True)
+        return Record(
+            path=str(destination),
+            mime_type=image.mime,
+            width=image.width,
+            height=image.height,
+            bytes=len(image.data),
+            request_id=image.request_id,
+            generation_id=image.generation_id,
+        )
 
 
 class ImagegenError(HostError):

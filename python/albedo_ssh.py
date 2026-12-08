@@ -32,6 +32,7 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 lazy import tarfile  # staging a host is rare; not worth every kernel's boot
@@ -623,6 +624,142 @@ def _finish_probe_env(
     return {**answer, "state": "ready", "detail": ""}
 
 
+@dataclass(frozen=True)
+class _ProbeInfo:
+    system: str
+    arch: str
+    home: str
+    python: str
+    command: str
+    staged: str
+    supported: bool
+
+
+def _run_probe_script(
+    target: str,
+    bundle: str,
+    floor: tuple[int, int],
+    *,
+    candidate: str | None,
+    remote_cwd: str | None,
+) -> subprocess.CompletedProcess[bytes] | tuple[str, str]:
+    command = candidate if candidate is not None else "python3"
+    discover = _discover_python_script(candidate, floor)
+    directory = f"CDPATH= cd -- {shlex.quote(remote_cwd)} && " if remote_cwd else ""
+    script = PROBE.format(
+        bundle=bundle,
+        discover=discover,
+        default_cmd=shlex.quote(command),
+        directory=directory,
+    )
+    try:
+        return run(target, in_login_shell(script), PROBE_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return ("unreachable", "ssh timed out")
+    except OSError as error:
+        return ("unreachable", f"ssh: {error}")
+
+
+def _parse_probe_output(
+    done: subprocess.CompletedProcess[bytes],
+    floor: tuple[int, int],
+    answer: dict[str, object],
+    *,
+    candidate: str | None,
+    remote_cwd: str | None,
+) -> _ProbeInfo | dict[str, object]:
+    fields = [
+        line.strip() for line in done.stdout.decode(errors="replace").splitlines()
+    ]
+    if done.returncode == 255 or len(fields) != 7:
+        state, detail = failure(done.stderr.decode(errors="replace"))
+        return {**answer, "state": state, "detail": detail}
+    cpus, python, discovered = fields[3], fields[4], fields[5]
+    command = (
+        discovered
+        if candidate is None and discovered and python not in ("none", "invalid-cwd")
+        else (candidate if candidate is not None else "python3")
+    )
+    answer.update(
+        os=fields[0],
+        arch=fields[1],
+        home=fields[2],
+        cpus=int(cpus) if cpus.isdigit() and int(cpus) > 0 else 1,
+        python=python,
+    )
+    supported = supports_python(python, floor)
+    invalid = _validate_probe_python(
+        answer,
+        done,
+        python,
+        ".".join(map(str, floor)),
+        candidate=candidate,
+        remote_cwd=remote_cwd,
+        supported=supported,
+    )
+    if invalid is not None:
+        return invalid
+    return _ProbeInfo(
+        fields[0], fields[1], fields[2], python, command, fields[6], supported
+    )
+
+
+def _probe_env_check(
+    root: str,
+    command: str,
+    remote_cwd: str | None,
+    *,
+    supported: bool,
+) -> tuple[str, str]:
+    directory = f"CDPATH= cd -- {shlex.quote(remote_cwd)} && " if remote_cwd else ""
+    current = selector(root, command, remote_cwd)
+    source = "host" if supported else "managed"
+    setup = shlex.join([f"{root}/albedo_remote_env.py", current, source])
+    if supported:
+        return setup, f"{directory}{shlex.quote(command)} {setup}"
+    cached = shlex.quote(current)
+    check = (
+        f"if envdir=$(CDPATH= cd -P {cached} 2>/dev/null && pwd -P); then "
+        f'"$envdir/bin/python" -E {setup} 2>/dev/null '
+        "|| echo cold; else echo cold; fi"
+    )
+    return setup, check
+
+
+def _prepare_remote_env(
+    target: str,
+    info: _ProbeInfo,
+    root: str,
+    floor: tuple[int, int],
+    *,
+    step: Callable[[str], None],
+    remote_cwd: str | None,
+) -> subprocess.CompletedProcess[bytes]:
+    setup, check = _probe_env_check(
+        root, info.command, remote_cwd, supported=info.supported
+    )
+    prepared = run(target, in_login_shell(check), PROBE_TIMEOUT)
+    if prepared.stdout.strip() == b"cold" and prepared.returncode == 0:
+        step("staging")
+        tool = shlex.quote(
+            albedo_uv.ensure_uv(target, info.system, info.arch, info.home)
+        )
+        interpreter = (
+            shlex.quote(info.command)
+            if info.supported
+            else _managed_python_cmd(
+                info.home, floor, ".".join(map(str, floor)), tool, info.python
+            )
+        )
+        directory = f"CDPATH= cd -- {shlex.quote(remote_cwd)} && " if remote_cwd else ""
+        prepared = run(
+            target,
+            in_login_shell(f"{directory}{interpreter} {setup} {tool}"),
+            ENV_TIMEOUT,
+        )
+    return prepared
+
+
 def probe(
     target: str,
     step: Callable[[str], None] = lambda _: None,
@@ -638,96 +775,35 @@ def probe(
     }
     bundle = staged_name()
     floor = python_floor()
-    fallback = ".".join(map(str, floor))
-    command = candidate if candidate is not None else "python3"
-    discover = _discover_python_script(candidate, floor)
-    directory = f"CDPATH= cd -- {shlex.quote(remote_cwd)} && " if remote_cwd else ""
-    try:
-        done = run(
-            target,
-            in_login_shell(
-                PROBE.format(
-                    bundle=bundle,
-                    discover=discover,
-                    default_cmd=shlex.quote(command),
-                    directory=directory,
-                )
-            ),
-            PROBE_TIMEOUT,
-        )
-    except subprocess.TimeoutExpired:
-        return {**answer, "state": "unreachable", "detail": "ssh timed out"}
-    except OSError as error:
-        return {**answer, "state": "unreachable", "detail": f"ssh: {error}"}
-    fields = done.stdout.decode(errors="replace").splitlines()
-    if done.returncode == 255 or len(fields) != 7:
-        state, detail = failure(done.stderr.decode(errors="replace"))
-        return {**answer, "state": state, "detail": detail}
-    system, arch, home, cpus, python, discovered, staged = (
-        field.strip() for field in fields
+    probed = _run_probe_script(
+        target, bundle, floor, candidate=candidate, remote_cwd=remote_cwd
     )
-    if candidate is None and discovered and python not in ("none", "invalid-cwd"):
-        command = discovered
-    interpreter = shlex.quote(command)
-    answer.update(
-        os=system,
-        arch=arch,
-        home=home,
-        cpus=int(cpus) if cpus.isdigit() and int(cpus) > 0 else 1,
-        python=python,
+    if isinstance(probed, tuple):
+        return {**answer, "state": probed[0], "detail": probed[1]}
+    info = _parse_probe_output(
+        probed, floor, answer, candidate=candidate, remote_cwd=remote_cwd
     )
-    supported = supports_python(python, floor)
+    if not isinstance(info, _ProbeInfo):
+        return info
     if (
-        invalid := _validate_probe_python(
-            answer,
-            done,
-            python,
-            fallback,
-            candidate=candidate,
-            remote_cwd=remote_cwd,
-            supported=supported,
-        )
-    ) is not None:
-        return invalid
-    if (
-        staged != "staged"
+        info.staged != "staged"
         and (staged_error := _stage_bundle(target, bundle, answer, step)) is not None
     ):
         return staged_error
-    root = f"{home}/{bundle}"
-    current = selector(root, command, remote_cwd)
-    source = "host" if supported else "managed"
-    setup = shlex.join([f"{root}/albedo_remote_env.py", current, source])
-    if supported:
-        check = f"{directory}{interpreter} {setup}"
-    else:
-        cached = shlex.quote(current)
-        check = (
-            f"if envdir=$(CDPATH= cd -P {cached} 2>/dev/null && pwd -P); then "
-            f'"$envdir/bin/python" -E {setup} 2>/dev/null '
-            "|| echo cold; else echo cold; fi"
-        )
+    root = f"{info.home}/{bundle}"
     try:
-        prepared = run(target, in_login_shell(check), PROBE_TIMEOUT)
-        if prepared.stdout.strip() == b"cold" and prepared.returncode == 0:
-            step("staging")
-            tool = shlex.quote(albedo_uv.ensure_uv(target, system, arch, home))
-            if not supported:
-                interpreter = _managed_python_cmd(home, floor, fallback, tool, python)
-            prepared = run(
-                target,
-                in_login_shell(f"{directory}{interpreter} {setup} {tool}"),
-                ENV_TIMEOUT,
-            )
+        prepared = _prepare_remote_env(
+            target, info, root, floor, step=step, remote_cwd=remote_cwd
+        )
         return _finish_probe_env(
             prepared,
             target,
-            home,
+            info.home,
             root,
             answer,
-            python=python,
-            fallback=fallback,
-            supported=supported,
+            python=info.python,
+            fallback=".".join(map(str, floor)),
+            supported=info.supported,
         )
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         return {**answer, "state": "unsupported", "detail": str(error)}

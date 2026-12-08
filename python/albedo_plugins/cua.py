@@ -759,6 +759,27 @@ def _extract_error(tool: str, result: Mapping[str, object]) -> CuaError:
     return CuaError(message, code=code, tool=tool, **details)
 
 
+def _decode_b64_bytes(value: object) -> bytes | None:
+    if not isinstance(value, str) or not value:
+        return None
+    with contextlib.suppress(binascii.Error, ValueError):
+        return base64.b64decode(value)
+    return None
+
+
+def _decode_content_screenshot(result: Mapping[str, object]) -> bytes | None:
+    content = result.get("content")
+    if not isinstance(content, list):
+        return None
+    for item in content:
+        if not isinstance(item, dict) or item.get("type") != "image":
+            continue
+        b64 = item.get("data")
+        if isinstance(b64, str) and b64:
+            return _decode_b64_bytes(b64)
+    return None
+
+
 def _attach_from_result(
     result: Mapping[str, object], out_file: Path | None = None
 ) -> bytes | None:
@@ -772,22 +793,11 @@ def _attach_from_result(
                 if data:
                     raw = data
     if raw is None:
-        content = result.get("content")
-        if isinstance(content, list):
-            for item in content:
-                if isinstance(item, dict) and item.get("type") == "image":
-                    b64 = item.get("data")
-                    if isinstance(b64, str) and b64:
-                        with contextlib.suppress(binascii.Error, ValueError):
-                            raw = base64.b64decode(b64)
-                        break
+        raw = _decode_content_screenshot(result)
     if raw is None:
         structured = result.get("structuredContent")
         if isinstance(structured, dict):
-            b64 = structured.get("screenshot_png_b64")
-            if isinstance(b64, str) and b64:
-                with contextlib.suppress(binascii.Error, ValueError):
-                    raw = base64.b64decode(b64)
+            raw = _decode_b64_bytes(structured.get("screenshot_png_b64"))
     if raw and _STATE.attach_media is not None:
         try:
             _STATE.attach_media(raw)
@@ -912,6 +922,52 @@ class _DriverClient:
             await self._stop_process()
             raise
 
+    async def _write_and_read_rpc(
+        self, request_id: int, line: bytes, limit: float
+    ) -> dict[str, object]:
+        assert self._process is not None
+        assert self._process.stdin is not None
+        assert self._process.stdout is not None
+        self._process.stdin.write(line)
+        await asyncio.wait_for(self._process.stdin.drain(), timeout=limit)
+        while True:
+            raw_line = await asyncio.wait_for(
+                self._process.stdout.readline(), timeout=limit
+            )
+            if not raw_line:
+                stderr = self._stderr_text()
+                raise CuaError(
+                    "cua-driver exited unexpectedly"
+                    + (f": {stderr}" if stderr else ""),
+                    code="connection_lost",
+                    executable=self._executable,
+                    stderr_tail=stderr,
+                )
+            text = raw_line.decode("utf-8", errors="replace").strip()
+            if not text:
+                continue
+            try:
+                message = json.loads(text)
+            except json.JSONDecodeError as error:
+                raise CuaError(
+                    f"cua-driver returned invalid JSON: {text[:200]}",
+                    code="protocol_error",
+                ) from error
+            if not isinstance(message, dict) or message.get("id") != request_id:
+                continue
+            if "error" in message and message["error"] is not None:
+                err = message["error"]
+                msg = (
+                    err.get("message", str(err)) if isinstance(err, dict) else str(err)
+                )
+                raise CuaError(
+                    str(msg),
+                    code="rpc_error",
+                    rpc_code=err.get("code") if isinstance(err, dict) else None,
+                )
+            result = message.get("result")
+            return result if isinstance(result, dict) else {"value": result}
+
     async def _rpc(
         self,
         method: str,
@@ -919,9 +975,6 @@ class _DriverClient:
         *,
         timeout: float,  # noqa: ASYNC109
     ) -> dict[str, object]:
-        assert self._process is not None
-        assert self._process.stdin is not None
-        assert self._process.stdout is not None
         self._next_id += 1
         request_id = self._next_id
         line = (
@@ -937,49 +990,7 @@ class _DriverClient:
             + b"\n"
         )
         try:
-            self._process.stdin.write(line)
-            await asyncio.wait_for(self._process.stdin.drain(), timeout=timeout)
-            while True:
-                raw_line = await asyncio.wait_for(
-                    self._process.stdout.readline(), timeout=timeout
-                )
-                if not raw_line:
-                    stderr = self._stderr_text()
-                    raise CuaError(
-                        "cua-driver exited unexpectedly"
-                        + (f": {stderr}" if stderr else ""),
-                        code="connection_lost",
-                        executable=self._executable,
-                        stderr_tail=stderr,
-                    )
-                text = raw_line.decode("utf-8", errors="replace").strip()
-                if not text:
-                    continue
-                try:
-                    message = json.loads(text)
-                except json.JSONDecodeError as error:
-                    raise CuaError(
-                        f"cua-driver returned invalid JSON: {text[:200]}",
-                        code="protocol_error",
-                    ) from error
-                if not isinstance(message, dict):
-                    continue
-                if message.get("id") != request_id:
-                    continue
-                if "error" in message and message["error"] is not None:
-                    err = message["error"]
-                    msg = (
-                        err.get("message", str(err))
-                        if isinstance(err, dict)
-                        else str(err)
-                    )
-                    raise CuaError(
-                        str(msg),
-                        code="rpc_error",
-                        rpc_code=err.get("code") if isinstance(err, dict) else None,
-                    )
-                result = message.get("result")
-                return result if isinstance(result, dict) else {"value": result}
+            return await self._write_and_read_rpc(request_id, line, timeout)
         except TimeoutError:
             await self._stop_process()
             raise CuaError(
@@ -1125,20 +1136,21 @@ def _element_matches(
 ) -> bool:
     if role is not None and node.get("role") != role:
         return False
+    if enabled is not None and node.get("enabled") != enabled:
+        return False
+    if selected is not None and node.get("selected") != selected:
+        return False
     node_label = str(node.get("label") or "")
     node_value = str(node.get("value") or "")
-    if not _text_matches(node_label, wanted_label, exact=exact):
-        return False
-    if not _text_matches(node_value, value, exact=exact):
+    if not (
+        _text_matches(node_label, wanted_label, exact=exact)
+        and _text_matches(node_value, value, exact=exact)
+    ):
         return False
     if text is not None:
         needle = text.lower()
         if needle not in node_label.lower() and needle not in node_value.lower():
             return False
-    if enabled is not None and node.get("enabled") != enabled:
-        return False
-    if selected is not None and node.get("selected") != selected:
-        return False
     return all(node.get(k) == v for k, v in fields.items())
 
 
@@ -1384,6 +1396,26 @@ class Cua:
             return []
         return [_as_window(item) for item in items if isinstance(item, dict)]
 
+    @staticmethod
+    def _window_matches(
+        win: Window,
+        *,
+        window_id: int | None,
+        query_app: str | None,
+        title: str | None,
+        exact: bool,
+    ) -> bool:
+        if window_id is not None and win.get("window_id") != int(window_id):
+            return False
+        win_app = str(win.get("app_name") or "")
+        win_title = str(win.get("title") or "")
+        if query_app is not None and not (
+            _text_matches(win_app, query_app, exact=exact)
+            or _text_matches(win_title, query_app, exact=exact)
+        ):
+            return False
+        return _text_matches(win_title, title, exact=exact)
+
     async def window(
         self,
         target: object = None,
@@ -1422,27 +1454,17 @@ class Cua:
             app if app is not None else (target if isinstance(target, str) else None)
         )
         wins = await self.windows(pid, on_screen_only=on_screen_only, timeout=timeout)
-        matches: list[Window] = []
-        for win in wins:
-            if window_id is not None and win.get("window_id") != int(window_id):
-                continue
-            win_app = str(win.get("app_name") or "")
-            win_title = str(win.get("title") or "")
-            if query_app is not None:
-                if exact and query_app not in {win_app, win_title}:
-                    continue
-                if (
-                    not exact
-                    and query_app.lower() not in win_app.lower()
-                    and query_app.lower() not in win_title.lower()
-                ):
-                    continue
-            if title is not None:
-                if exact and win_title != title:
-                    continue
-                if not exact and title.lower() not in win_title.lower():
-                    continue
-            matches.append(win)
+        matches = [
+            win
+            for win in wins
+            if self._window_matches(
+                win,
+                window_id=window_id,
+                query_app=query_app,
+                title=title,
+                exact=exact,
+            )
+        ]
         if not matches:
             raise CuaError(
                 "no matching window found",

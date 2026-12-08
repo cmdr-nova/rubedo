@@ -20,8 +20,7 @@ def scale(width: float, height: float) -> float:
     return min(0.5, math.sqrt(SAMPLES / (width * height)))
 
 
-def decode(png: bytes) -> tuple[int, int, int, bytes]:
-    """Width, height, channels per pixel and raw rows of an 8-bit PNG."""
+def _parse_ihdr(png: bytes) -> tuple[int, int, int]:
     if png[:8] != b"\x89PNG\r\n\x1a\n" or png[12:16] != b"IHDR":
         raise ValueError("not a PNG")
     width, height, depth, colour, _, _, interlace = struct.unpack(
@@ -29,41 +28,57 @@ def decode(png: bytes) -> tuple[int, int, int, bytes]:
     )
     if depth != 8 or colour not in CHANNELS or interlace:
         raise ValueError("only 8-bit, non-interlaced, non-palette PNGs decode here")
+    return width, height, CHANNELS[colour]
+
+
+def _idat_payload(png: bytes) -> bytes:
     at, data = 8, bytearray()
     while at + 8 <= len(png):
         size, chunk = struct.unpack_from(">I4s", png, at)
         if chunk == b"IDAT":
             data += png[at + 8 : at + 8 + size]
         at += 12 + size
-    raw = zlib.decompress(data)
-    step = CHANNELS[colour]
+    return bytes(data)
+
+
+def _paeth(a: int, b: int, c: int) -> int:
+    p = a + b - c
+    pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+    if pa <= pb and pa <= pc:
+        return a
+    return b if pb <= pc else c
+
+
+def _unfilter_row(method: int, row: bytearray, prior: bytearray, step: int) -> None:
+    stride = len(row)
+    if method == 1:
+        for i in range(step, stride):
+            row[i] = (row[i] + row[i - step]) & 255
+    elif method == 2:
+        for i in range(stride):
+            row[i] = (row[i] + prior[i]) & 255
+    elif method == 3:
+        for i in range(stride):
+            left = row[i - step] if i >= step else 0
+            row[i] = (row[i] + ((left + prior[i]) >> 1)) & 255
+    elif method == 4:
+        for i in range(stride):
+            a = row[i - step] if i >= step else 0
+            c = prior[i - step] if i >= step else 0
+            row[i] = (row[i] + _paeth(a, prior[i], c)) & 255
+
+
+def decode(png: bytes) -> tuple[int, int, int, bytes]:
+    """Width, height, channels per pixel and raw rows of an 8-bit PNG."""
+    width, height, step = _parse_ihdr(png)
+    raw = zlib.decompress(_idat_payload(png))
     stride = width * step
     out = bytearray(stride * height)
     prior = bytearray(stride)
     for y in range(height):
         start = y * (stride + 1)
-        method = raw[start]
         row = bytearray(raw[start + 1 : start + 1 + stride])
-        if method == 1:
-            for i in range(step, stride):
-                row[i] = (row[i] + row[i - step]) & 255
-        elif method == 2:
-            for i in range(stride):
-                row[i] = (row[i] + prior[i]) & 255
-        elif method == 3:
-            for i in range(stride):
-                left = row[i - step] if i >= step else 0
-                row[i] = (row[i] + ((left + prior[i]) >> 1)) & 255
-        elif method == 4:
-            for i in range(stride):
-                a = row[i - step] if i >= step else 0
-                b = prior[i]
-                c = prior[i - step] if i >= step else 0
-                p = a + b - c
-                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
-                row[i] = (
-                    row[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)
-                ) & 255
+        _unfilter_row(raw[start], row, prior, step)
         out[y * stride : (y + 1) * stride] = row
         prior = row
     return width, height, step, bytes(out)

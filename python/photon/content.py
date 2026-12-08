@@ -219,6 +219,49 @@ def normalize(data: bytes, budget: int) -> bytes:
         return dest.getvalue()
 
 
+async def _download_photo(
+    client: Client, item: Message, guid: str, budget: int
+) -> bytes:
+    async with asyncio.timeout(30):
+        while item.number(8) in (0, 1):
+            await asyncio.sleep(0.5)
+            item = (
+                await client.unary(
+                    "AttachmentService/GetAttachmentInfo", field(1, guid)
+                )
+            ).nested(1)
+    if item.number(8) == 2 or budget <= 0 or item.number(6) > 25 << 20:
+        raise ValueError("photo unavailable")
+    raw = bytearray()
+    async with (
+        asyncio.timeout(15),
+        aclosing(
+            client.stream("AttachmentService/DownloadAttachment", field(1, guid))
+        ) as stream,
+    ):
+        async for frame in stream:
+            if 3 in frame.fields:
+                break
+            chunk = frame.binary(2)
+            if len(raw) + len(chunk) > 25 << 20:
+                raise ValueError("photo too large")
+            raw.extend(chunk)
+    if not raw:
+        raise ValueError("empty photo")
+    return bytes(raw)
+
+
+def _classify_photo(data: bytes, name: str, mime: str) -> tuple[bool, bool]:
+    known = data.startswith((b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n")) or (
+        data[:4] == b"RIFF" and data[8:12] == b"WEBP"
+    )
+    heic = is_heif(data) or (
+        not known
+        and (name.endswith((".heic", ".heif")) or mime in ("image/heic", "image/heif"))
+    )
+    return known, heic
+
+
 async def photo(client: Client, item: Message, budget: int) -> tuple[bytes, str]:
     guid = item.text(1)
     mime = item.text(4).lower()
@@ -232,43 +275,8 @@ async def photo(client: Client, item: Message, budget: int) -> tuple[bytes, str]
         return b"", "[Non-image attachment omitted.]"
     heic = False
     try:
-        async with asyncio.timeout(30):
-            while item.number(8) in (0, 1):
-                await asyncio.sleep(0.5)
-                item = (
-                    await client.unary(
-                        "AttachmentService/GetAttachmentInfo", field(1, guid)
-                    )
-                ).nested(1)
-        if item.number(8) == 2 or budget <= 0 or item.number(6) > 25 << 20:
-            raise ValueError("photo unavailable")
-        raw = bytearray()
-        async with (
-            asyncio.timeout(15),
-            aclosing(
-                client.stream("AttachmentService/DownloadAttachment", field(1, guid))
-            ) as stream,
-        ):
-            async for frame in stream:
-                if 3 in frame.fields:
-                    break
-                chunk = frame.binary(2)
-                if len(raw) + len(chunk) > 25 << 20:
-                    raise ValueError("photo too large")
-                raw.extend(chunk)
-        if not raw:
-            raise ValueError("empty photo")
-        data = bytes(raw)
-        known = data.startswith((b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n")) or (
-            data[:4] == b"RIFF" and data[8:12] == b"WEBP"
-        )
-        heic = is_heif(data) or (
-            not known
-            and (
-                name.endswith((".heic", ".heif"))
-                or mime in ("image/heic", "image/heif")
-            )
-        )
+        data = await _download_photo(client, item, guid, budget)
+        known, heic = _classify_photo(data, name, mime)
         if unknown and not heic and not known:
             return b"", "[Non-image attachment omitted.]"
         return await asyncio.to_thread(normalize, data, budget), ""
@@ -281,24 +289,27 @@ async def photo(client: Client, item: Message, budget: int) -> tuple[bytes, str]
         )
 
 
+def _is_direct_incoming(
+    change: Message, msg: Message, chat: str, recipient: str
+) -> bool:
+    if change.text(1).lower() != chat.lower() or change.number(4):
+        return False
+    if any(msg.number(tag) for tag in (21, 60, 42, 48)) or 82 in msg.fields:
+        return False
+    sender = msg.nested(20)
+    return (
+        sender.number(2) == 1
+        and sender.text(1).lower() == recipient.lower()
+        and bool(msg.text(1))
+    )
+
+
 async def incoming(
     client: Client, event: Message, chat: str, recipient: str
 ) -> Incoming | None:
     change = event.nested(10)
     msg = change.nested(10).nested(1)
-    sender = msg.nested(20)
-    if (
-        change.text(1).lower() != chat.lower()
-        or change.number(4)
-        or msg.number(21)
-        or msg.number(60)
-        or msg.number(42)
-        or msg.number(48)
-        or 82 in msg.fields
-        or sender.number(2) != 1
-        or sender.text(1).lower() != recipient.lower()
-        or not msg.text(1)
-    ):
+    if not _is_direct_incoming(change, msg, chat, recipient):
         return None
     content = msg.nested(2)
     notes: list[str] = []

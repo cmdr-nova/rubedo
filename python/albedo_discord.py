@@ -601,6 +601,15 @@ class Bot:
         info = await self.rest.call("GET", "/gateway/bot")
         return str(info["url"])
 
+    async def _run_gateway_once(self) -> bool:
+        base = self.resume_url if self.session_id else None
+        if base is None:
+            base = await self.gateway_url()
+        ws = await SimpleWebSocketClient.connect(
+            f"{base.rstrip('/')}/?v=10&encoding=json", proxy=self.proxy
+        )
+        return await self.session(ws)
+
     async def run_gateway(self) -> None:
         backoff = BACKOFF_MIN
         first = True
@@ -609,13 +618,7 @@ class Bot:
             first = False
             detail = None
             try:
-                base = self.resume_url if self.session_id else None
-                if base is None:
-                    base = await self.gateway_url()
-                ws = await SimpleWebSocketClient.connect(
-                    f"{base.rstrip('/')}/?v=10&encoding=json", proxy=self.proxy
-                )
-                if await self.session(ws):
+                if await self._run_gateway_once():
                     backoff = BACKOFF_MIN
             except ConnectionClosed as closed:
                 detail = f"gateway closed ({closed.code}) {closed.reason}".strip()
@@ -1188,7 +1191,8 @@ class Bot:
             str(req["channel_id"]), {"limit": limit, "before": req.get("before")}
         )
 
-    async def op_media(self, req: Mapping[str, object]) -> dict[str, object]:
+    @staticmethod
+    def _parse_media_slice(req: Mapping[str, object]) -> tuple[int, int]:
         raw_offset = req.get("offset")
         offset = 0 if raw_offset is None else raw_offset
         if type(offset) is not int or offset < 0:
@@ -1197,9 +1201,41 @@ class Bot:
         max_bytes = MEDIA_PAGE_BYTES if raw_max is None else raw_max
         if type(max_bytes) is not int or max_bytes <= 0:
             raise ValueError("max_bytes must be positive")
-        kind = req.get("kind")
-        asset_id = media_id(req.get("asset_id"))
-        apng = False
+        return offset, max_bytes
+
+    async def _resolve_message_media(
+        self, req: Mapping[str, object], kind: str, asset_id: str
+    ) -> tuple[str, bool]:
+        channel_id = media_id(req.get("channel_id"))
+        message_id = media_id(req.get("message_id"))
+        message = await self.rest.call(
+            "GET", f"/channels/{channel_id}/messages/{message_id}"
+        )
+        field = "attachments" if kind == "attachment" else "sticker_items"
+        asset = next(
+            (a for a in message.get(field) or [] if str(a.get("id")) == asset_id),
+            None,
+        )
+        if asset is None:
+            raise ValueError(f"that {kind} is no longer on the discord message")
+        if kind == "attachment":
+            size = asset.get("size")
+            if isinstance(size, int) and size > MAX_MEDIA_BYTES:
+                raise ValueError("that discord file is bigger than 20 MiB")
+            url = asset.get("url")
+            if not isinstance(url, str):
+                raise ValueError(
+                    "discord did not send a download url for that attachment"
+                )
+            return url, False
+        format_type = asset.get("format_type")
+        if format_type not in (1, 2):
+            raise ValueError("albedo can only preview png and apng stickers")
+        return f"{DISCORD_CDN}/stickers/{asset_id}.png", format_type == 2
+
+    async def _resolve_media_url(
+        self, req: Mapping[str, object], kind: object, asset_id: str
+    ) -> tuple[str, bool]:
         if kind == "emote":
             animated = req.get("animated", False)
             if not isinstance(animated, bool):
@@ -1209,38 +1245,18 @@ class Bot:
             url = f"{DISCORD_CDN}/emojis/{asset_id}.webp"
             if animated:
                 url += "?animated=false"
-        elif kind in ("attachment", "sticker"):
-            channel_id = media_id(req.get("channel_id"))
-            message_id = media_id(req.get("message_id"))
-            message = await self.rest.call(
-                "GET", f"/channels/{channel_id}/messages/{message_id}"
-            )
-            field = "attachments" if kind == "attachment" else "sticker_items"
-            asset = next(
-                (a for a in message.get(field) or [] if str(a.get("id")) == asset_id),
-                None,
-            )
-            if asset is None:
-                raise ValueError(f"that {kind} is no longer on the discord message")
-            if kind == "attachment":
-                size = asset.get("size")
-                if isinstance(size, int) and size > MAX_MEDIA_BYTES:
-                    raise ValueError("that discord file is bigger than 20 MiB")
-                url = asset.get("url")
-                if not isinstance(url, str):
-                    raise ValueError(
-                        "discord did not send a download url for that attachment"
-                    )
-            else:
-                format_type = asset.get("format_type")
-                if format_type not in (1, 2):
-                    raise ValueError("albedo can only preview png and apng stickers")
-                apng = format_type == 2
-                url = f"{DISCORD_CDN}/stickers/{asset_id}.png"
-        else:
-            raise ValueError(
-                "can only show discord attachments, stickers, and custom emotes"
-            )
+            return url, False
+        if kind in ("attachment", "sticker"):
+            assert isinstance(kind, str)
+            return await self._resolve_message_media(req, kind, asset_id)
+        raise ValueError(
+            "can only show discord attachments, stickers, and custom emotes"
+        )
+
+    async def op_media(self, req: Mapping[str, object]) -> dict[str, object]:
+        offset, max_bytes = self._parse_media_slice(req)
+        asset_id = media_id(req.get("asset_id"))
+        url, apng = await self._resolve_media_url(req, req.get("kind"), asset_id)
         data = await self.media_bytes(url, apng=apng)
         if offset > 0 and offset > len(data):
             raise ValueError("offset is past the end of that discord file")

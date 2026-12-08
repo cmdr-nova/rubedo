@@ -195,19 +195,26 @@ def project(directory: str) -> dict[str, str]:
     return files
 
 
-def read(path: str, limit: int) -> dict[str, object]:
-    """A regular file's size, mtime and bytes: at most one byte past `limit`,
-    so a file that grew since the stat still reads as too large."""
+def _stat_regular_file(path: str) -> os.stat_result | str:
     try:
         info = Path(path).stat()
     except FileNotFoundError, NotADirectoryError:
-        return {"error": "does not exist"}
+        return "does not exist"
     except OSError:
-        return {"error": "cannot be read"}
+        return "cannot be read"
     if stat.S_ISDIR(info.st_mode):
-        return {"error": "is a directory"}
+        return "is a directory"
     if not stat.S_ISREG(info.st_mode):
-        return {"error": "is not a regular file"}
+        return "is not a regular file"
+    return info
+
+
+def read(path: str, limit: int) -> dict[str, object]:
+    """A regular file's size, mtime and bytes: at most one byte past `limit`,
+    so a file that grew since the stat still reads as too large."""
+    info = _stat_regular_file(path)
+    if isinstance(info, str):
+        return {"error": info}
     found: dict[str, object] = {"size": info.st_size, "modified": int(info.st_mtime)}
     if info.st_size > limit:
         return found
@@ -248,6 +255,23 @@ def ran(
     }
 
 
+def _read_head_and_lines(path: str, size: int, want: int) -> tuple[bytearray, int]:
+    lines, last = 0, b""
+    kept = bytearray()
+    with Path(path).open("rb") as handle:
+        if size > COUNTED:
+            kept.extend(handle.read(want))
+        else:
+            while chunk := handle.read(1 << 20):
+                if len(kept) < want:
+                    kept.extend(chunk[: want - len(kept)])
+                lines += chunk.count(b"\n")
+                last = chunk[-1:]
+            if last not in (b"", b"\n"):
+                lines += 1
+    return kept, lines
+
+
 def head(path: str, limit: int, budget: int) -> tuple[FileHead | None, int]:
     """A file's size, line count and first bytes: all of them while it fits
     `limit` and `budget`, else enough to tell binary content."""
@@ -260,20 +284,8 @@ def head(path: str, limit: int, budget: int) -> tuple[FileHead | None, int]:
     size = info.st_size
     whole = size <= limit and size <= budget
     want = size if whole else min(size, SNIFF)
-    lines, last = 0, b""
-    kept = bytearray()
     try:
-        with Path(path).open("rb") as handle:
-            if size > COUNTED:
-                kept.extend(handle.read(want))
-            else:
-                while chunk := handle.read(1 << 20):
-                    if len(kept) < want:
-                        kept.extend(chunk[: want - len(kept)])
-                    lines += chunk.count(b"\n")
-                    last = chunk[-1:]
-                if last not in (b"", b"\n"):
-                    lines += 1
+        kept, lines = _read_head_and_lines(path, size, want)
     except OSError:
         return None, budget
     found: FileHead = {
@@ -337,6 +349,14 @@ def _collect_preview_sizes(
     return sizes
 
 
+def _mark_subdirs(
+    directory: str, listed: list[list[object]], exists: list[str]
+) -> None:
+    for name, is_directory, *_ in listed:
+        if is_directory:
+            marks(child(directory, str(name)), exists)
+
+
 def gather(request: dict[str, Any]) -> dict[str, object]:  # noqa: AL021 -- decoded stdin JSON request
     if request["route"] == "file":
         return read(request["path"], int(request["limit"]))
@@ -353,25 +373,24 @@ def gather(request: dict[str, Any]) -> dict[str, object]:  # noqa: AL021 -- deco
     listed = {directory: entries(directory)}
     snapshot.update(entries=listed, exists=exists)
     if route == "list":
-        for name, is_directory, *_ in listed[directory]:
-            if is_directory:
-                marks(child(directory, str(name)), exists)
+        _mark_subdirs(directory, listed[directory], exists)
         if not request.get("files"):
             return snapshot
     found = checkout(directory, exists)
     if route == "preview":
         _populate_preview_subdirs(directory, listed)
-    if found is None:
-        return snapshot
-    kind, root = found
-    deadline = float(request.get("deadline", 2.0))
-    plan = request.get("plans", {}).get(kind, [])
-    with ThreadPoolExecutor(max_workers=max(1, len(plan))) as pool:
-        answers = dict(pool.map(lambda c: run(c, root, directory, deadline), plan))
-    outputs = {k: v for k, v in answers.items() if v is not None}
-    snapshot["outputs"] = outputs
-    if route == "preview":
-        snapshot["sizes"] = _collect_preview_sizes(request, kind, directory, outputs)
+    if found is not None:
+        kind, root = found
+        deadline = float(request.get("deadline", 2.0))
+        plan = request.get("plans", {}).get(kind, [])
+        with ThreadPoolExecutor(max_workers=max(1, len(plan))) as pool:
+            answers = dict(pool.map(lambda c: run(c, root, directory, deadline), plan))
+        outputs = {k: v for k, v in answers.items() if v is not None}
+        snapshot["outputs"] = outputs
+        if route == "preview":
+            snapshot["sizes"] = _collect_preview_sizes(
+                request, kind, directory, outputs
+            )
     return snapshot
 
 

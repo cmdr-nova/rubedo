@@ -91,6 +91,21 @@ class Subscription:
         self._bytes = 0
         self._ready.set()
 
+    async def _next_matching(self, where: Callable[[JSON], bool] | None) -> JSON:
+        while True:
+            if self._error is not None:
+                raise self._error
+            if self._closed:
+                raise ConnectionLost("Event subscription is closed.")
+            if not self._queue:
+                self._ready.clear()
+                await self._ready.wait()
+                continue
+            params, size = self._queue.popleft()
+            self._bytes -= size
+            if where is None or where(params):
+                return params
+
     async def next(
         self,
         *,
@@ -101,19 +116,7 @@ class Subscription:
         positive(timeout, "timeout")
         try:
             async with asyncio.timeout(timeout):
-                while True:
-                    if self._error is not None:
-                        raise self._error
-                    if self._closed:
-                        raise ConnectionLost("Event subscription is closed.")
-                    if not self._queue:
-                        self._ready.clear()
-                        await self._ready.wait()
-                        continue
-                    params, size = self._queue.popleft()
-                    self._bytes -= size
-                    if where is None or where(params):
-                        return params
+                return await self._next_matching(where)
         except TimeoutError as exc:
             raise WaitTimeout(
                 "No matching event before the deadline.", method=self.method
@@ -245,15 +248,6 @@ class Connection:
                 sent = True
                 await self.socket.send(encoded)
                 reply = await future
-            if "error" in reply:
-                error = reply["error"]
-                raise ProtocolError(
-                    error.get("message", "CDP command failed"),
-                    method=method,
-                    code=error.get("code"),
-                    data=error.get("data"),
-                )
-            return reply.get("result", {})
         except TimeoutError as exc:
             raise CommandTimeout(
                 "CDP command exceeded its deadline; it was not replayed.",
@@ -271,6 +265,15 @@ class Connection:
                 future.cancel()
             elif not future.cancelled():
                 future.exception()
+        if "error" in reply:
+            error = reply["error"]
+            raise ProtocolError(
+                error.get("message", "CDP command failed"),
+                method=method,
+                code=error.get("code"),
+                data=error.get("data"),
+            )
+        return reply.get("result", {})
 
     def detach_session(self, session_id: str | None) -> None:
         if session_id is None:
@@ -296,52 +299,58 @@ class Connection:
         for sub in tuple(self._subscriptions):
             sub.fail(error)
 
+    def _dispatch_raw(self, raw: bytes) -> None:
+        message = json.loads(raw.decode("utf-8", errors="replace"))
+        if not isinstance(message, dict):
+            raise TypeError("CDP message is not an object")
+        if "id" in message:
+            command = self._pending.get(message["id"])
+            if command is not None and not command.reply.done():
+                command.reply.set_result(message)
+            return
+        method = message.get("method", "")
+        params = message.get("params", {})
+        session_id = message.get("sessionId")
+        if self.on_event is not None:
+            self.on_event(method, params, session_id)
+        for sub in tuple(self._subscriptions):
+            if sub.method == method and sub.session_id == session_id:
+                sub.push(params, len(raw))
+
+    def _read_connection_lost(self, exc: Exception) -> ConnectionLost:
+        details: JSON = {
+            "cause": type(exc).__name__,
+            "max_message_bytes": self.max_message_bytes,
+        }
+        if isinstance(exc, ConnectionClosed):
+            close = (
+                exc.sent
+                if exc.sent and exc.sent.code == 1009
+                else (exc.rcvd or exc.sent)
+            )
+            if close is not None:
+                details.update(close_code=close.code, close_reason=close.reason)
+        if details.get("close_code") == 1009:
+            message = (
+                "CDP message exceeded max_message_bytes; event history has a gap. "
+                "Reattach explicitly with a larger finite max_message_bytes budget."
+            )
+        else:
+            message = (
+                "CDP reader stopped; event history has a gap. "
+                "Use await page.reattach()."
+            )
+        return ConnectionLost(message, **details)
+
     async def _read(self) -> None:
         try:
             while True:
                 raw = await self.socket.recv_bytes()
-                message = json.loads(raw.decode("utf-8", errors="replace"))
-                if not isinstance(message, dict):
-                    raise TypeError("CDP message is not an object")
-                if "id" in message:
-                    command = self._pending.get(message["id"])
-                    if command is not None and not command.reply.done():
-                        command.reply.set_result(message)
-                    continue
-                method = message.get("method", "")
-                params = message.get("params", {})
-                session_id = message.get("sessionId")
-                if self.on_event is not None:
-                    self.on_event(method, params, session_id)
-                for sub in tuple(self._subscriptions):
-                    if sub.method == method and sub.session_id == session_id:
-                        sub.push(params, len(raw))
+                self._dispatch_raw(raw)
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001
-            details: JSON = {
-                "cause": type(exc).__name__,
-                "max_message_bytes": self.max_message_bytes,
-            }
-            if isinstance(exc, ConnectionClosed):
-                close = (
-                    exc.sent
-                    if exc.sent and exc.sent.code == 1009
-                    else (exc.rcvd or exc.sent)
-                )
-                if close is not None:
-                    details.update(close_code=close.code, close_reason=close.reason)
-            if details.get("close_code") == 1009:
-                message = (
-                    "CDP message exceeded max_message_bytes; event history has a gap. "
-                    "Reattach explicitly with a larger finite max_message_bytes budget."
-                )
-            else:
-                message = (
-                    "CDP reader stopped; event history has a gap. "
-                    "Use await page.reattach()."
-                )
-            self._fail(ConnectionLost(message, **details))
+            self._fail(self._read_connection_lost(exc))
         finally:
             self._fail(ConnectionLost("CDP disconnected; event history has a gap."))
             await self.socket.close()

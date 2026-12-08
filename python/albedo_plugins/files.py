@@ -211,6 +211,56 @@ class _ReadWindow:
         self.fragments.clear()
 
 
+def _count_line_separators(text: str) -> int:
+    if not any(separator in text for separator in LINE_SEPARATORS):
+        return 0
+    return sum(text.count(separator) for separator in LINE_SEPARATORS) - text.count(
+        "\r\n"
+    )
+
+
+def _scan_chunk(text: str, window: _ReadWindow, end_line: int | None) -> int | None:
+    separator_count = _count_line_separators(text)
+    window_complete = window.stopped_line is not None or (
+        window.last_line is not None and window.number > window.last_line
+    )
+    if not separator_count:
+        window.extend(text, 0, len(text))
+        return None
+    if window_complete or window.number + separator_count < window.start_line:
+        window.number += separator_count
+        if end_line is not None and window.number > end_line:
+            return end_line
+        # Skipped lines need only an unfinished-line flag for EOF.
+        # A requested line begins after a separator resets this state.
+        window.line_chars = int(text[-1] not in LINE_SEPARATORS)
+        return None
+    position = 0
+    for boundary in LINE_BOUNDARIES.finditer(text):
+        window.extend(text, position, boundary.start())
+        window.finish_line()
+        if end_line is not None and window.number > end_line:
+            return end_line
+        position = boundary.end()
+    window.extend(text, position, len(text))
+    return None
+
+
+def _validate_read_args(
+    start_line: int,
+    end_line: int | None,
+    limit: int | None,
+    max_chars: int,
+) -> None:
+    invalid_range = start_line < 1 or (end_line is not None and end_line < start_line)
+    invalid_limit = (limit is not None and limit < 1) or not 0 < max_chars <= 200_000
+    if invalid_range or invalid_limit:
+        raise ValueError(
+            "start_line >= 1, end_line >= start_line, limit >= 1 line, "
+            "0 < max_chars <= 200000"
+        )
+
+
 def _scan_read(
     source: BufferedReader, window: _ReadWindow, end_line: int | None
 ) -> int:
@@ -233,33 +283,9 @@ def _scan_read(
     while True:
         if skip_lf and text.startswith("\n"):
             text = text[1:]
-        separator_count = 0
-        if any(separator in text for separator in LINE_SEPARATORS):
-            separator_count = sum(
-                text.count(separator) for separator in LINE_SEPARATORS
-            )
-            separator_count -= text.count("\r\n")
-        window_complete = window.stopped_line is not None or (
-            window.last_line is not None and window.number > window.last_line
-        )
-        if not separator_count:
-            window.extend(text, 0, len(text))
-        elif window_complete or window.number + separator_count < window.start_line:
-            window.number += separator_count
-            if end_line is not None and window.number > end_line:
-                return end_line
-            # Skipped lines need only an unfinished-line flag for EOF.
-            # A requested line begins after a separator resets this state.
-            window.line_chars = int(text[-1] not in LINE_SEPARATORS)
-        else:
-            position = 0
-            for boundary in LINE_BOUNDARIES.finditer(text):
-                window.extend(text, position, boundary.start())
-                window.finish_line()
-                if end_line is not None and window.number > end_line:
-                    return end_line
-                position = boundary.end()
-            window.extend(text, position, len(text))
+        reached = _scan_chunk(text, window, end_line)
+        if reached is not None:
+            return reached
         skip_lf = text.endswith("\r")
         if at_eof:
             if window.line_chars:
@@ -333,16 +359,7 @@ class Files:
         takes. `$ALBEDO_HOME/creds.json` is refused: `commands.accounts()`
         lists its accounts without secrets.
         """
-        if (
-            start_line < 1
-            or (end_line is not None and end_line < start_line)
-            or (limit is not None and limit < 1)
-            or not 0 < max_chars <= 200_000
-        ):
-            raise ValueError(
-                "start_line >= 1, end_line >= start_line, limit >= 1 line, "
-                "0 < max_chars <= 200000"
-            )
+        _validate_read_args(start_line, end_line, limit, max_chars)
         target = _readable(path)
         last = end_line
         if limit is not None:

@@ -316,21 +316,25 @@ class _Schema:
             items.append(self._value(spec, 0, raw))
         return items
 
-    def _value(self, spec: _Field, wire: int, value: int | bytes) -> object:
+    def _decode_varint(self, spec: _Field, value: int) -> object:
         kind = spec.type
+        if kind == BOOL:
+            return bool(value)
+        if kind in (INT32, INT64):
+            return _signed(value)
+        if kind in (SINT32, SINT64):
+            return (value >> 1) ^ -(value & 1)
+        if kind == ENUM:
+            names = self.enums.get(spec.type_name, {})
+            return next(
+                (n for n, v in names.items() if v == _signed(value)), _signed(value)
+            )
+        return value
+
+    def _value(self, spec: _Field, wire: int, value: int | bytes) -> object:
         if isinstance(value, int):
-            if kind == BOOL:
-                return bool(value)
-            if kind in (INT32, INT64):
-                return _signed(value)
-            if kind in (SINT32, SINT64):
-                return (value >> 1) ^ -(value & 1)
-            if kind == ENUM:
-                names = self.enums.get(spec.type_name, {})
-                return next(
-                    (n for n, v in names.items() if v == _signed(value)), _signed(value)
-                )
-            return value
+            return self._decode_varint(spec, value)
+        kind = spec.type
         if kind in _FIXED:
             return struct.unpack(_FIXED[kind], value)[0]
         if kind == STRING:
@@ -382,25 +386,29 @@ class _Schema:
                     ) from error
         return bytes(out)
 
+    def _encode_delimited(self, spec: _Field, value: object) -> bytes:
+        kind = spec.type
+        if kind == MESSAGE:
+            if spec.type_name == ".google.protobuf.Duration" and isinstance(
+                value, (int, float)
+            ):
+                value = {"seconds": int(value), "nanos": round((value % 1) * 1e9)}
+            if not isinstance(value, Mapping):
+                raise TypeError(f"expected a dict, got {type(value).__name__}")
+            payload = self.encode(spec.type_name, value)
+        elif isinstance(value, str):
+            payload = value.encode("utf-8")
+        elif isinstance(value, (bytes, bytearray, memoryview)) and kind == BYTES:
+            payload = bytes(value)
+        else:
+            expected = "bytes" if kind == BYTES else "str"
+            raise TypeError(f"expected {expected}, got {type(value).__name__}")
+        return _varint(spec.number << 3 | 2) + _varint(len(payload)) + payload
+
     def _encode_field(self, spec: _Field, value: object) -> bytes:
         kind = spec.type
         if kind in _DELIMITED:
-            if kind == MESSAGE:
-                if spec.type_name == ".google.protobuf.Duration" and isinstance(
-                    value, (int, float)
-                ):
-                    value = {"seconds": int(value), "nanos": round((value % 1) * 1e9)}
-                if not isinstance(value, Mapping):
-                    raise TypeError(f"expected a dict, got {type(value).__name__}")
-                payload = self.encode(spec.type_name, value)
-            elif isinstance(value, str):
-                payload = value.encode("utf-8")
-            elif isinstance(value, (bytes, bytearray, memoryview)) and kind == BYTES:
-                payload = bytes(value)
-            else:
-                expected = "bytes" if kind == BYTES else "str"
-                raise TypeError(f"expected {expected}, got {type(value).__name__}")
-            return _varint(spec.number << 3 | 2) + _varint(len(payload)) + payload
+            return self._encode_delimited(spec, value)
         if kind in _FIXED:
             fmt = _FIXED[kind]
             return _varint(
@@ -836,6 +844,31 @@ class Endpoint:
             await connection.close()
         return _Connection(await self._open(timeout))
 
+    async def _send_with_retry(
+        self, message: bytes, *, read_only: bool, limit: float
+    ) -> tuple[int, dict[str, str], bytes]:
+        retried = False
+        while True:
+            connection = await self._checkout(limit)
+            try:
+                await connection.channel.send(message)
+                status, answer, data, reusable = await connection.response()
+            except BaseException as error:
+                # A cancelled request leaves its connection mid-response, and
+                # closing it is what makes spacesd stop the work.
+                await connection.close()
+                unsent = isinstance(error, _NotSent)
+                lost = isinstance(error, (OSError, ConnectionClosed))
+                if lost and not retried and (read_only or unsent):
+                    retried = True
+                    continue
+                raise
+            if reusable:
+                self._idle.append((connection, time.monotonic()))
+            else:
+                await connection.close()
+            return status, answer, data
+
     async def request(
         self,
         method: str,
@@ -867,29 +900,11 @@ class Endpoint:
         ]
         lines += [f"{k}: {v}" for k, v in (headers or {}).items()]
         message = "\r\n".join(lines).encode("latin-1") + b"\r\n\r\n" + body
-        retried = False
         try:
             async with asyncio.timeout(timeout):
-                while True:
-                    connection = await self._checkout(timeout)
-                    try:
-                        await connection.channel.send(message)
-                        status, answer, data, reusable = await connection.response()
-                    except BaseException as error:
-                        # A cancelled request leaves its connection mid-response, and
-                        # closing it is what makes spacesd stop the work.
-                        await connection.close()
-                        unsent = isinstance(error, _NotSent)
-                        lost = isinstance(error, (OSError, ConnectionClosed))
-                        if lost and not retried and (read_only or unsent):
-                            retried = True
-                            continue
-                        raise
-                    if reusable:
-                        self._idle.append((connection, time.monotonic()))
-                    else:
-                        await connection.close()
-                    return status, answer, data
+                return await self._send_with_retry(
+                    message, read_only=read_only, limit=timeout
+                )
         except TimeoutError:
             raise _error(
                 f"{path} timed out after {timeout:g}s", code="timeout", url=self.url

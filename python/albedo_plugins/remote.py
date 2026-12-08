@@ -123,6 +123,14 @@ def _live_job(
     }
 
 
+def _collect_live_jobs() -> list[LiveJob]:
+    live = [*_fallback_live.values()]
+    for c in connections:
+        if not c.closed:
+            live.extend(c.live_jobs())
+    return live
+
+
 def _report_live() -> None:
     """Tell the local supervisor which remote jobs are still live, so it lists
     them beside its own and knows which will wake the session: every one not
@@ -133,11 +141,7 @@ def _report_live() -> None:
     and the cache warmer keeps an idle session warm while one it awaits does.
     """
     try:
-        live = [*_fallback_live.values()]
-        for c in connections:
-            if c.closed:
-                continue
-            live.extend(c.live_jobs())
+        live = _collect_live_jobs()
         if _STATE.send_frame is not None:
             _STATE.send_frame(
                 {
@@ -896,16 +900,19 @@ class RemoteConnection:
 
     # --- frames ---
 
+    async def _read_frame_loop(self) -> None:
+        while True:
+            assert self._stdout is not None
+            header = await self._stdout.readexactly(4)
+            size = struct.unpack(">I", header)[0]
+            if size > MAX_FRAME:
+                raise RemoteLost("remote control frame exceeds the ceiling")
+            frame = parse_remote(json.loads(await self._stdout.readexactly(size)))
+            self._dispatch(frame)
+
     async def _read_frames(self) -> None:
         try:
-            while True:
-                assert self._stdout is not None
-                header = await self._stdout.readexactly(4)
-                size = struct.unpack(">I", header)[0]
-                if size > MAX_FRAME:
-                    raise RemoteLost("remote control frame exceeds the ceiling")
-                frame = parse_remote(json.loads(await self._stdout.readexactly(size)))
-                self._dispatch(frame)
+            await self._read_frame_loop()
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001, S110
@@ -1260,6 +1267,24 @@ class RemoteConnection:
         if placeholder is not None:
             self._placeholders[call_id] = placeholder
 
+    def _fail_chained_calls(
+        self, frame: dict[str, object], error: BaseException
+    ) -> None:
+        then = frame.get("then")
+        if not isinstance(then, list):
+            return
+        for entry in then:
+            if not isinstance(entry, dict):
+                continue
+            entry_id = entry.get("id")
+            if not isinstance(entry_id, str):
+                continue
+            waiting = self._pending.get(entry_id)
+            if waiting is not None and not waiting.done():
+                waiting.set_exception(
+                    RemoteLost(f"the call it follows was not sent: {error}")
+                )
+
     async def _exchange(
         self,
         call_id: str,
@@ -1281,19 +1306,7 @@ class RemoteConnection:
                 try:
                     await self._send(frame)
                 except BaseException as error:
-                    then = frame.get("then")
-                    if isinstance(then, list):
-                        for entry in then:
-                            if isinstance(entry, dict) and isinstance(
-                                entry_id := entry.get("id"), str
-                            ):
-                                waiting = self._pending.get(entry_id)
-                                if waiting is not None and not waiting.done():
-                                    waiting.set_exception(
-                                        RemoteLost(
-                                            f"the call it follows was not sent: {error}"
-                                        )
-                                    )
+                    self._fail_chained_calls(frame, error)
                     raise
             try:
                 reply = await asyncio.wait_for(future, timeout)
@@ -1744,6 +1757,23 @@ _ARG_MARKERS = {
 }
 
 
+def _encode_dict_arg(value: dict[object, object]) -> dict[str, object]:
+    if all(isinstance(key, str) for key in value) and (
+        frozenset(value) not in _ARG_MARKERS
+    ):
+        return {str(key): _encode_arg(item) for key, item in value.items()}
+    # Keys a JSON object cannot hold, or a key set the remote reads as a
+    # reference, a pending call or bytes: the pairs.
+    pairs = []
+    for key, item in value.items():
+        if not (isinstance(key, (str, int, float, bytes)) or key is None):
+            raise RemoteError(
+                f"cannot pass a dict keyed by {type(key).__name__} to a remote call"
+            )
+        pairs.append([_encode_arg(key), _encode_arg(item)])
+    return {"__dict__": pairs}
+
+
 def _encode_arg(value: object) -> object:
     """References pass as references; everything else must already be wire data."""
     if isinstance(value, RemoteRef):
@@ -1755,20 +1785,7 @@ def _encode_arg(value: object) -> object:
     if isinstance(value, list):
         return [_encode_arg(item) for item in value]
     if isinstance(value, dict) and type(value) is dict:
-        if all(isinstance(key, str) for key in value) and (
-            frozenset(value) not in _ARG_MARKERS
-        ):
-            return {key: _encode_arg(item) for key, item in value.items()}
-        # Keys a JSON object cannot hold, or a key set the remote reads as a
-        # reference, a pending call or bytes: the pairs.
-        pairs = []
-        for key, item in value.items():
-            if not (isinstance(key, (str, int, float, bytes)) or key is None):
-                raise RemoteError(
-                    f"cannot pass a dict keyed by {type(key).__name__} to a remote call"
-                )
-            pairs.append([_encode_arg(key), _encode_arg(item)])
-        return {"__dict__": pairs}
+        return _encode_dict_arg(value)
     try:
         json.dumps(value)
     except (TypeError, ValueError) as error:

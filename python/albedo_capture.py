@@ -158,27 +158,32 @@ class Capture:
         if self.seen > threshold and self.spills():
             self._spill(data, size)
 
+    def _append_spill(self, data: bytes | bytearray | memoryview, size: int) -> None:
+        if self._spill_file is None:
+            fd, path = self._new_spill_file()
+            self._spill_file = os.fdopen(fd, "wb", buffering=0)
+            self.spill = path
+            # Before this write the stream fit in `data` whole.
+            prefix = self.data[: self.seen - size]
+            self.spilled = self._spill_file.write(prefix)
+            if self.spilled != len(prefix):
+                raise OSError("incomplete output spill write")
+        piece = data[: SPILL_LIMIT - self.spilled]
+        written = self._spill_file.write(piece)
+        self.spilled += written
+        if written != len(piece):
+            raise OSError("incomplete output spill write")
+
     def _spill(self, data: bytes | bytearray | memoryview, size: int) -> None:
         """Append `data` to the spill file, opening it with everything before
         it on the first write past the spill threshold. Unbuffered, so a backgrounded
         cell's file reads live. A file that will not open leaves `spill` unset."""
+        if self._spill_file is None and (
+            self.spill is not None or self.spilled or STATE.spill_dir is None
+        ):
+            return  # closed, full, refused, or failed
         try:
-            if self._spill_file is None:
-                if self.spill is not None or self.spilled or STATE.spill_dir is None:
-                    return  # closed, full, refused, or failed
-                fd, path = self._new_spill_file()
-                self._spill_file = os.fdopen(fd, "wb", buffering=0)
-                self.spill = path
-                # Before this write the stream fit in `data` whole.
-                prefix = self.data[: self.seen - size]
-                self.spilled = self._spill_file.write(prefix)
-                if self.spilled != len(prefix):
-                    raise OSError("incomplete output spill write")
-            piece = data[: SPILL_LIMIT - self.spilled]
-            written = self._spill_file.write(piece)
-            self.spilled += written
-            if written != len(piece):
-                raise OSError("incomplete output spill write")
+            self._append_spill(data, size)
         except OSError:
             self.end_spill()
             self.spill = None  # a file missing its end is not offered
@@ -618,37 +623,39 @@ JPEG_FRAMES = {0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7}
 JPEG_FRAMES |= {0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF}
 
 
+def _jpeg_frame_size(frame: bytes, end: int) -> tuple[str, int, int, int] | None:
+    if len(frame) < 5:
+        return None
+    height, width = struct.unpack(">HH", frame[1:5])
+    return ("image/jpeg", width, height, end) if width > 0 and height > 0 else None
+
+
 def jpeg_size(data: bytes, at: int) -> tuple[str, int, int, int] | None:
     while True:
         at = data.find(b"\xff", at)
         if at < 0:
-            return None
+            break
         at += 1
         while at < len(data) and data[at] == 0xFF:
             at += 1
         if at >= len(data):
-            return None
+            break
         marker = data[at]
         if marker in (0xD8, 0x01) or 0xD0 <= marker <= 0xD7:
             at += 1
             continue
         if at + 3 > len(data):
-            return None
+            break
         length = struct.unpack(">H", data[at + 1 : at + 3])[0]
         end = at + 1 + length
         if length < 2 or end > len(data):
-            return None
+            break
         if marker in JPEG_FRAMES:
-            frame = data[at + 3 : end]
-            if len(frame) < 5:
-                return None
-            height, width = struct.unpack(">HH", frame[1:5])
-            if width > 0 and height > 0:
-                return ("image/jpeg", width, height, end)
-            return None
+            return _jpeg_frame_size(data[at + 3 : end], end)
         if marker in (0xDA, 0xD9):
-            return None
+            break
         at = end
+    return None
 
 
 def webp_size(data: bytes, at: int) -> tuple[str, int, int] | None:
@@ -817,28 +824,36 @@ def _known(data: bytes, at: int) -> tuple[int, int] | None:
     return found[1], found[1] + found[0]
 
 
+def _has_webm_doctype(header: bytes, start: int) -> bool:
+    end = len(header)
+    while start < end:
+        if header[start : start + 2] == b"\x42\x82":
+            body = _known(header, start + 2)
+            if body is None:
+                return False
+            if header[body[0] : body[1]] == b"webm":
+                return True
+            start = body[1]
+            continue
+        if header[start] < 0x10:
+            return False
+        start += 8 - header[start].bit_length() + 1
+        body = _known(header, start)
+        if body is None:
+            return False
+        start = body[1]
+    return False
+
+
 def _webm(data: bytes, at: int) -> str | None:
     header = _known(data, at)
     if header is None:
         return None
     start, end = header
-    doctype = False
-    while start < end and not doctype:
-        if data[start : start + 2] == b"\x42\x82":
-            body = _known(data[:end], start + 2)
-            doctype = body is not None and data[body[0] : body[1]] == b"webm"
-            if body is None:
-                return None
-            start = body[1]
-            continue
-        if start >= end or data[start] < 0x10:
-            return None
-        start += 8 - data[start].bit_length() + 1
-        body = _known(data[:end], start)
-        if body is None:
-            return None
-        start = body[1]
-    if not doctype or data[end : end + 4] != b"\x18\x53\x80\x67":
+    if (
+        not _has_webm_doctype(data[:end], start)
+        or data[end : end + 4] != b"\x18\x53\x80\x67"
+    ):
         return None
     segment = _vint(data, end + 4)
     if segment is None:
@@ -864,6 +879,20 @@ def _frame_type(second: int) -> str | None:
     return "audio/mpeg" if layer == 1 and version != 1 else None
 
 
+def _is_aac_stream(data: bytes, at: int) -> bool:
+    while at < len(data):
+        frame = data[at : at + 7]
+        if len(frame) < 7 or frame[0] != 0xFF or frame[1] & 0xF6 != 0xF0:
+            return False
+        if (frame[2] >> 2) & 0xF >= 13:
+            return False
+        length = ((frame[3] & 3) << 11) | (frame[4] << 3) | (frame[5] >> 5)
+        if length < 7:
+            return False
+        at += length
+    return at == len(data)
+
+
 def _mpeg_audio(data: bytes, at: int) -> str | None:
     if at + 4 > len(data) or data[at] != 0xFF:
         return None
@@ -872,15 +901,5 @@ def _mpeg_audio(data: bytes, at: int) -> str | None:
         rate, sample = data[at + 2] >> 4, (data[at + 2] >> 2) & 3
         return mime if rate != 15 and sample != 3 else None
     if mime == "audio/aac":
-        while at < len(data):
-            frame = data[at : at + 7]
-            if len(frame) < 7 or frame[0] != 0xFF or frame[1] & 0xF6 != 0xF0:
-                return None
-            if (frame[2] >> 2) & 0xF >= 13:
-                return None
-            length = ((frame[3] & 3) << 11) | (frame[4] << 3) | (frame[5] >> 5)
-            if length < 7:
-                return None
-            at += length
-        return mime if at == len(data) else None
+        return mime if _is_aac_stream(data, at) else None
     return None

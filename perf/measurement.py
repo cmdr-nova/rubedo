@@ -440,23 +440,24 @@ class Measurement:
                 self.errors.append(str(error))
                 return
 
+    def _sample_once(self) -> None:
+        items, others = split(tree(self.app, others=True))
+        kinds = uss_by_kind(items + others)
+        with self.lock:
+            self.peak_pss = max(self.peak_pss, sum(item["pss"] for item in items))
+            uss = sum(item["uss"] for item in items)
+            if uss > self.peak_uss:
+                self.peak_uss = uss
+                self.at_peak = kinds
+            for kind, value in kinds.items():
+                self.peak_kinds[kind] = max(self.peak_kinds.get(kind, 0), value)
+            self.samples += 1
+
     def sample(self) -> None:
         while not self.done.is_set():
             started = time.monotonic()
             try:
-                items, others = split(tree(self.app, others=True))
-                kinds = uss_by_kind(items + others)
-                with self.lock:
-                    self.peak_pss = max(
-                        self.peak_pss, sum(item["pss"] for item in items)
-                    )
-                    uss = sum(item["uss"] for item in items)
-                    if uss > self.peak_uss:
-                        self.peak_uss = uss
-                        self.at_peak = kinds
-                    for kind, value in kinds.items():
-                        self.peak_kinds[kind] = max(self.peak_kinds.get(kind, 0), value)
-                    self.samples += 1
+                self._sample_once()
             except Exception as error:  # noqa: BLE001
                 self.errors.append(str(error))
                 return

@@ -156,23 +156,26 @@ class Page:
         await self._init_session(self._sessions[session_id])
         self._main_frame = self._sessions[session_id].root_frame
 
+    async def _enable_frame_session(self, state: FrameSession) -> None:
+        for domain in ("Page", "DOM", "Runtime", "Accessibility"):
+            await state.cdp.send(f"{domain}.enable")
+        await state.cdp.send("Page.setLifecycleEventsEnabled", {"enabled": True})
+        tree = await state.cdp.send("Page.getFrameTree")
+        state.root_frame = tree["frameTree"]["frame"]["id"]
+        await state.cdp.send(
+            "Target.setAutoAttach",
+            {
+                "autoAttach": True,
+                "waitForDebuggerOnStart": False,
+                "flatten": True,
+                "filter": [{"type": "iframe", "exclude": False}, {"exclude": True}],
+            },
+        )
+        state.ready = True
+
     async def _init_session(self, state: FrameSession) -> None:
         try:
-            for domain in ("Page", "DOM", "Runtime", "Accessibility"):
-                await state.cdp.send(f"{domain}.enable")
-            await state.cdp.send("Page.setLifecycleEventsEnabled", {"enabled": True})
-            tree = await state.cdp.send("Page.getFrameTree")
-            state.root_frame = tree["frameTree"]["frame"]["id"]
-            await state.cdp.send(
-                "Target.setAutoAttach",
-                {
-                    "autoAttach": True,
-                    "waitForDebuggerOnStart": False,
-                    "flatten": True,
-                    "filter": [{"type": "iframe", "exclude": False}, {"exclude": True}],
-                },
-            )
-            state.ready = True
+            await self._enable_frame_session(state)
         except Exception as exc:
             state.error = type(exc).__name__ + ": " + str(exc)
             if state.cdp.session_id == self.cdp.session_id:
@@ -476,6 +479,57 @@ class Page:
             receipt["transport_disconnected_for_cleanup"] = True
             await self.browser.disconnect_locked()
 
+    async def _prepare_reattach(
+        self, receipt: JSON, max_message_bytes: int | None
+    ) -> None:
+        await self.stop_tasks()
+        receipt["transport_reconnected"] = await self.browser.ensure_connection(
+            max_message_bytes
+        )
+        targets = await self.browser.pages()
+        if not any(t["targetId"] == self.target_id for t in targets):
+            self._destroyed = True
+            raise TargetGone(
+                "The original target no longer exists; no new tab was created.",
+                target_id=self.target_id,
+            )
+
+    async def _complete_reattach(
+        self,
+        new_sid: str,
+        tab: str | None,
+        *,
+        restore_settings: bool,
+        receipt: JSON,
+    ) -> None:
+        if tab is not None:
+            self._tab = tab
+            self.browser.register_route(tab, self)
+        self.cdp = PageCDPSession(self, new_sid)
+        self._sessions = {new_sid: FrameSession(self.cdp, self.target_id)}
+        self.browser.register_page(self.target_id, self)
+        self.browser.register_route(new_sid, self)
+        # _closed stays True until initialization and settings both succeed.
+        await self.initialize()
+        if restore_settings:
+            await self._restore_recovery_settings(new_sid, receipt)
+        if (
+            self.cdp.connection.closed
+            or new_sid not in self._sessions
+            or self._destroyed
+        ):
+            raise ConnectionLost(
+                "Target detached again during reattachment.",
+                target_id=self.target_id,
+            )
+        self._closed = False
+        receipt.update(
+            status="reattached",
+            new_session_id=new_sid,
+            finished_at=now(),
+            settings_restored=restore_settings,
+        )
+
     async def _reattach_locked(
         self, *, restore_settings: bool, max_message_bytes: int | None
     ) -> Page:
@@ -497,51 +551,15 @@ class Page:
         # invalidate() kills the previous session's event streams and references.
         self.invalidate()
         try:
-            await self.stop_tasks()
-            receipt["transport_reconnected"] = await self.browser.ensure_connection(
-                max_message_bytes
-            )
-            targets = await self.browser.pages()
-            if not any(t["targetId"] == self.target_id for t in targets):
-                self._destroyed = True
-                raise TargetGone(
-                    "The original target no longer exists; no new tab was created.",
-                    target_id=self.target_id,
-                )
+            await self._prepare_reattach(receipt, max_message_bytes)
             attach_started = True
-            try:
-                new_sid, tab = await self._attach_for_reattach()
-            except ProtocolError, TargetGone:
-                attach_started = False
-                raise
-            if tab is not None:
-                self._tab = tab
-                self.browser.register_route(tab, self)
-            self.cdp = PageCDPSession(self, new_sid)
-            self._sessions = {new_sid: FrameSession(self.cdp, self.target_id)}
-            self.browser.register_page(self.target_id, self)
-            self.browser.register_route(new_sid, self)
-            # _closed stays True until initialization and settings both succeed.
-            await self.initialize()
-            if restore_settings:
-                await self._restore_recovery_settings(new_sid, receipt)
-            if (
-                self.cdp.connection.closed
-                or new_sid not in self._sessions
-                or self._destroyed
-            ):
-                raise ConnectionLost(
-                    "Target detached again during reattachment.",
-                    target_id=self.target_id,
-                )
-            self._closed = False
-            receipt.update(
-                status="reattached",
-                new_session_id=new_sid,
-                finished_at=now(),
-                settings_restored=restore_settings,
+            new_sid, tab = await self._attach_for_reattach()
+            await self._complete_reattach(
+                new_sid, tab, restore_settings=restore_settings, receipt=receipt
             )
         except BaseException as exc:
+            if isinstance(exc, (ProtocolError, TargetGone)) and new_sid is None:
+                attach_started = False
             receipt.update(
                 status="cancelled"
                 if isinstance(exc, asyncio.CancelledError)
@@ -749,6 +767,59 @@ class Page:
             )
         return result.get("value")
 
+    async def _verify_reference_identity(
+        self, key: str, record: Reference, state: FrameSession
+    ) -> None:
+        node = (
+            await state.cdp.send(
+                "DOM.describeNode", {"backendNodeId": record.backend_id}
+            )
+        )["node"]
+        if attributes_from_node(node) != record.attributes:
+            raise StaleReference("Element identity attributes changed.", ref=key)
+        ax = (
+            await state.cdp.send(
+                "Accessibility.getPartialAXTree",
+                {
+                    "backendNodeId": record.backend_id,
+                    "fetchRelatives": False,
+                },
+            )
+        )["nodes"]
+        current = next(
+            (n for n in ax if n.get("backendDOMNodeId") == record.backend_id),
+            None,
+        )
+        if (
+            current is None
+            or current.get("ignored")
+            or current.get("role", {}).get("value") != record.role
+            or current.get("name", {}).get("value", "") != record.name
+        ):
+            raise StaleReference("Element role or accessible name changed.", ref=key)
+
+    async def _resolve_object_id(
+        self, key: str, record: Reference, state: FrameSession
+    ) -> str:
+        obj = (
+            await state.cdp.send(
+                "DOM.resolveNode", {"backendNodeId": record.backend_id}
+            )
+        )["object"]
+        object_id = obj.get("objectId")
+        if not object_id:
+            raise StaleReference("Element no longer resolves.", ref=key)
+        return str(object_id)
+
+    async def _check_connected_state(
+        self, key: str, state: FrameSession, object_id: str
+    ) -> JSON:
+        status = await self._call(state.cdp, object_id, js.STATE)
+        self._ref(key)
+        if not status.get("connected"):
+            raise StaleReference("Element was detached.", ref=key)
+        return status
+
     @asynccontextmanager
     async def _resolved(
         self, ref: str | Node
@@ -757,49 +828,9 @@ class Page:
         object_id: str | None = None
         try:
             try:
-                node = (
-                    await state.cdp.send(
-                        "DOM.describeNode", {"backendNodeId": record.backend_id}
-                    )
-                )["node"]
-                if attributes_from_node(node) != record.attributes:
-                    raise StaleReference(
-                        "Element identity attributes changed.", ref=key
-                    )
-                ax = (
-                    await state.cdp.send(
-                        "Accessibility.getPartialAXTree",
-                        {
-                            "backendNodeId": record.backend_id,
-                            "fetchRelatives": False,
-                        },
-                    )
-                )["nodes"]
-                current = next(
-                    (n for n in ax if n.get("backendDOMNodeId") == record.backend_id),
-                    None,
-                )
-                if (
-                    current is None
-                    or current.get("ignored")
-                    or current.get("role", {}).get("value") != record.role
-                    or current.get("name", {}).get("value", "") != record.name
-                ):
-                    raise StaleReference(
-                        "Element role or accessible name changed.", ref=key
-                    )
-                obj = (
-                    await state.cdp.send(
-                        "DOM.resolveNode", {"backendNodeId": record.backend_id}
-                    )
-                )["object"]
-                object_id = obj.get("objectId")
-                if not object_id:
-                    raise StaleReference("Element no longer resolves.", ref=key)
-                status = await self._call(state.cdp, object_id, js.STATE)
-                self._ref(key)
-                if not status.get("connected"):
-                    raise StaleReference("Element was detached.", ref=key)
+                await self._verify_reference_identity(key, record, state)
+                object_id = await self._resolve_object_id(key, record, state)
+                status = await self._check_connected_state(key, state, object_id)
             except ProtocolError as exc:
                 raise StaleReference(
                     "Element no longer resolves in its original document.", ref=key
@@ -900,6 +931,29 @@ class Page:
             result = await cdp.send("Runtime.evaluate", params, timeout=timeout)
         return self._value(result)
 
+    async def _navigate_and_wait(
+        self, url: str, *, wait: str, limit: float, receipt: JSON
+    ) -> None:
+        # Subscribe first: lifecycle events may precede the navigate reply.
+        async with self.events("Page.lifecycleEvent", enable=False) as events:
+            receipt["may_have_executed"] = True
+            result = await self.cdp.send("Page.navigate", {"url": url}, timeout=limit)
+            if result.get("errorText") or result.get("isDownload"):
+                raise BrowserError(
+                    "Navigation failed or became a download.", result=result
+                )
+            loader = result.get("loaderId")
+            if wait != "commit" and loader:
+                milestone = "DOMContentLoaded" if wait == "domcontentloaded" else "load"
+                await events.next(
+                    where=lambda e: (
+                        e.get("loaderId") == loader and e.get("name") == milestone
+                    ),
+                    timeout=limit,
+                )
+            receipt["navigation"] = result
+            receipt["milestone"] = wait
+
     @reported("browser.goto", {"url": "url"})
     async def goto(
         self,
@@ -914,39 +968,46 @@ class Page:
         async with self._action("goto") as receipt:
             try:
                 async with asyncio.timeout(timeout):
-                    # Subscribe first: lifecycle events may precede the navigate reply.
-                    async with self.events(
-                        "Page.lifecycleEvent", enable=False
-                    ) as events:
-                        receipt["may_have_executed"] = True
-                        result = await self.cdp.send(
-                            "Page.navigate", {"url": url}, timeout=timeout
-                        )
-                        if result.get("errorText") or result.get("isDownload"):
-                            raise BrowserError(
-                                "Navigation failed or became a download.", result=result
-                            )
-                        loader = result.get("loaderId")
-                        if wait != "commit" and loader:
-                            milestone = (
-                                "DOMContentLoaded"
-                                if wait == "domcontentloaded"
-                                else "load"
-                            )
-                            await events.next(
-                                where=lambda e: (
-                                    e.get("loaderId") == loader
-                                    and e.get("name") == milestone
-                                ),
-                                timeout=timeout,
-                            )
-                        receipt["navigation"] = result
-                        receipt["milestone"] = wait
+                    await self._navigate_and_wait(
+                        url, wait=wait, limit=timeout, receipt=receipt
+                    )
             except TimeoutError as exc:
                 raise WaitTimeout(
                     "Navigation did not reach its milestone before the deadline."
                 ) from exc
         return copy.deepcopy(receipt)
+
+    async def _poll_semantic(
+        self,
+        *,
+        interval: float,
+        state: str,
+        query: JSON,
+        last_coverage: list[JSON],
+    ) -> Node | None:
+        while True:
+            try:
+                snapshot = await self.observe(frame_id=query.get("frame_id"))
+            except ConnectionLost:
+                # A prerender activation swaps the session under the poll.
+                if self._tab is None or not (self._prerenders or self.attached):
+                    raise
+                await asyncio.sleep(interval)
+                continue
+            matches = find(snapshot, **query)
+            last_coverage[:] = [snapshot["coverage"]]
+            if state == "absent" and not matches:
+                if last_coverage[0]["complete"]:
+                    return None
+            elif state == "present" and matches:
+                if len(matches) != 1:
+                    raise SelectionError(
+                        "State query is ambiguous.",
+                        count=len(matches),
+                        query=query,
+                    )
+                return matches[0]
+            await asyncio.sleep(interval)
 
     async def wait_for(
         self,
@@ -966,38 +1027,21 @@ class Page:
             raise ValueError(
                 "Supply a semantic query such as role='button', name='Save'"
             )
-        last_coverage = None
+        last_coverage: list[JSON] = []
         try:
             async with asyncio.timeout(timeout):
-                while True:
-                    try:
-                        snapshot = await self.observe(frame_id=query.get("frame_id"))
-                    except ConnectionLost:
-                        # A prerender activation swaps the session under the poll.
-                        if self._tab is None or not (self._prerenders or self.attached):
-                            raise
-                        await asyncio.sleep(interval)
-                        continue
-                    matches = find(snapshot, **query)
-                    last_coverage = snapshot["coverage"]
-                    if state == "absent" and not matches:
-                        if last_coverage["complete"]:
-                            return None
-                    elif state == "present" and matches:
-                        if len(matches) != 1:
-                            raise SelectionError(
-                                "State query is ambiguous.",
-                                count=len(matches),
-                                query=query,
-                            )
-                        return matches[0]
-                    await asyncio.sleep(interval)
+                return await self._poll_semantic(
+                    interval=interval,
+                    state=state,
+                    query=query,
+                    last_coverage=last_coverage,
+                )
         except TimeoutError as exc:
             raise WaitTimeout(
                 "Semantic condition was not met.",
                 query=query,
                 state=state,
-                last_coverage=last_coverage,
+                last_coverage=last_coverage[0] if last_coverage else None,
             ) from exc
 
     async def wait_for_change(
@@ -1038,23 +1082,28 @@ class Page:
             return pixels.blocks(base64.b64decode(shot["data"]))
 
         detector = pixels.ChangeDetector(min_change, tolerance, CALIBRATION, FLOOR)
+
+        async def poll() -> float:
+            detector.feed(await capture())
+            while True:
+                measuring = detector.measuring
+                await asyncio.sleep(CALIBRATION_STEP if measuring else interval)
+                fraction = detector.feed(await capture())
+                if fraction is not None:
+                    return fraction
+
         try:
             async with asyncio.timeout(timeout):
-                detector.feed(await capture())
-                while True:
-                    measuring = detector.measuring
-                    await asyncio.sleep(CALIBRATION_STEP if measuring else interval)
-                    fraction = detector.feed(await capture())
-                    if fraction is not None:
-                        return {
-                            "waited": round(time.monotonic() - started, 2),
-                            "changed": round(fraction, 4),
-                            "noise_floor": round(detector.floor or 0.0, 4),
-                        }
+                fraction = await poll()
         except TimeoutError as exc:
             raise WaitTimeout(
                 detector.shortfall(), region=region, timeout=timeout
             ) from exc
+        return {
+            "waited": round(time.monotonic() - started, 2),
+            "changed": round(fraction, 4),
+            "noise_floor": round(detector.floor or 0.0, 4),
+        }
 
     async def _hit(self, cdp: CDPSession, x: float, y: float, viewport: JSON) -> JSON:
         # DOM hit testing uses document coordinates; Input uses viewport coordinates.
@@ -1069,6 +1118,17 @@ class Page:
             )
         except ProtocolError as exc:
             raise NotActionable("No hit-testable node at this point.") from exc
+
+    @staticmethod
+    def _is_axis_aligned_box(box: list[float]) -> bool:
+        # Scale/translate are supported. Do not guess perspective/rotation geometry.
+        aligned = (
+            abs(box[0] - box[6]) <= 0.25
+            and abs(box[2] - box[4]) <= 0.25
+            and abs(box[1] - box[3]) <= 0.25
+            and abs(box[5] - box[7]) <= 0.25
+        )
+        return aligned and box[2] > box[0] and box[7] > box[1]
 
     async def _to_main_point(
         self, state: FrameSession, x: float, y: float
@@ -1095,15 +1155,7 @@ class Page:
                     "DOM.getBoxModel", {"backendNodeId": owner["backendNodeId"]}
                 )
             )["model"]["content"]
-            # Scale/translate are supported. Do not guess perspective/rotation geometry.
-            if (
-                abs(box[0] - box[6]) > 0.25
-                or abs(box[2] - box[4]) > 0.25
-                or abs(box[1] - box[3]) > 0.25
-                or abs(box[5] - box[7]) > 0.25
-                or box[2] <= box[0]
-                or box[7] <= box[1]
-            ):
+            if not self._is_axis_aligned_box(box):
                 raise UnsupportedOperation(
                     "Rotated, mirrored or perspective-transformed "
                     "cross-process frames are not supported."
@@ -1135,6 +1187,47 @@ class Page:
             state = parent
         return x, y
 
+    @staticmethod
+    def _quad_center(
+        quad: list[float], width: float, height: float
+    ) -> tuple[float, float] | None:
+        xs, ys = quad[0::2], quad[1::2]
+        left, right = max(0, min(xs)), min(width, max(xs))
+        top, bottom = max(0, min(ys)), min(height, max(ys))
+        if right - left < 1 or bottom - top < 1:
+            return None
+        return (left + right) / 2, (top + bottom) / 2
+
+    async def _hit_matches_target(
+        self,
+        state: FrameSession,
+        record: Reference,
+        object_id: str,
+        hit: JSON,
+    ) -> bool:
+        if hit.get("backendNodeId") == record.backend_id:
+            return True
+        obj = (
+            await state.cdp.send(
+                "DOM.resolveNode", {"backendNodeId": hit["backendNodeId"]}
+            )
+        )["object"].get("objectId")
+        if not obj:
+            return False
+        try:
+            return bool(
+                await self._call(
+                    state.cdp,
+                    object_id,
+                    js.CONTAINS,
+                    arguments=[{"objectId": obj}],
+                )
+            )
+        except JavaScriptError, ProtocolError:
+            return False
+        finally:
+            await state.cdp.send("Runtime.releaseObject", {"objectId": obj})
+
     async def _click_point(
         self,
         record: Reference,
@@ -1161,38 +1254,15 @@ class Page:
         width, height = viewport["clientWidth"], viewport["clientHeight"]
         covering: JSON = {}
         for quad in quads:
-            xs, ys = quad[0::2], quad[1::2]
-            left, right = max(0, min(xs)), min(width, max(xs))
-            top, bottom = max(0, min(ys)), min(height, max(ys))
-            if right - left < 1 or bottom - top < 1:
+            point = self._quad_center(quad, width, height)
+            if point is None:
                 continue
-            x, y = (left + right) / 2, (top + bottom) / 2
+            x, y = point
             try:
                 hit = await self._hit(state.cdp, x, y, viewport)
             except NotActionable:
                 continue
-            matched = hit.get("backendNodeId") == record.backend_id
-            if not matched:
-                obj = (
-                    await state.cdp.send(
-                        "DOM.resolveNode", {"backendNodeId": hit["backendNodeId"]}
-                    )
-                )["object"].get("objectId")
-                if obj:
-                    try:
-                        matched = bool(
-                            await self._call(
-                                state.cdp,
-                                object_id,
-                                js.CONTAINS,
-                                arguments=[{"objectId": obj}],
-                            )
-                        )
-                    except JavaScriptError, ProtocolError:
-                        pass
-                    finally:
-                        await state.cdp.send("Runtime.releaseObject", {"objectId": obj})
-            if matched:
+            if await self._hit_matches_target(state, record, object_id, hit):
                 return await self._to_main_point(state, x, y)
             covering = await self._ax_summary(state, hit.get("backendNodeId"))
         raise NotActionable(

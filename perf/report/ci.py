@@ -175,6 +175,38 @@ def replay(
     return measured.returncode
 
 
+def _publish_report(sandbox: Sandbox, root: Path, result_path: Path) -> None:
+    # Publication can expose a password in argv. End the model-controlled
+    # uid before starting the publisher, even after scenario teardown.
+    sandbox.close()
+    print("measurement cleanup: complete", flush=True)
+    # Build here too, so a site that cannot be built fails without secrets.
+    build_site(root / "site")
+    print("report build: complete", flush=True)
+    if os.environ.get("WISP_APP_PASSWORD"):
+        publication = subprocess.run(  # noqa: S603  # fixed publish command
+            [  # noqa: S607  # nix CLI from PATH
+                "nix",
+                "shell",
+                WISP,
+                "-c",
+                "python3",
+                "perf/report/publish.py",
+                "replay",
+                str(result_path),
+            ],
+            check=False,
+        ).returncode
+        print(f"publication process exit: {publication}", flush=True)
+        if publication:
+            print(
+                ("performance report publication failed; see publisher output above"),
+                flush=True,
+            )
+    else:
+        print("publish skipped: WISP_APP_PASSWORD is unset", flush=True)
+
+
 def main() -> Never:
     # The measurement contract and report tests, every perf/**/*_test.py.
     subprocess.run([sys.executable, "-m", "pytest", "-q", "perf"], check=True)
@@ -202,38 +234,7 @@ def main() -> Never:
         if result.get("subset"):
             raise SystemExit(measurement or (result["verdict"] != "pass"))
         try:
-            # Publication can expose a password in argv. End the model-controlled
-            # uid before starting the publisher, even after scenario teardown.
-            sandbox.close()
-            print("measurement cleanup: complete", flush=True)
-            # Build here too, so a site that cannot be built fails without secrets.
-            build_site(root / "site")
-            print("report build: complete", flush=True)
-            if os.environ.get("WISP_APP_PASSWORD"):
-                publication = subprocess.run(  # noqa: S603  # fixed publish command
-                    [  # noqa: S607  # nix CLI from PATH
-                        "nix",
-                        "shell",
-                        WISP,
-                        "-c",
-                        "python3",
-                        "perf/report/publish.py",
-                        "replay",
-                        str(result_path),
-                    ],
-                    check=False,
-                ).returncode
-                print(f"publication process exit: {publication}", flush=True)
-                if publication:
-                    print(
-                        (
-                            "performance report publication failed; see publisher "
-                            "output above"
-                        ),
-                        flush=True,
-                    )
-            else:
-                print("publish skipped: WISP_APP_PASSWORD is unset", flush=True)
+            _publish_report(sandbox, root, result_path)
         except Exception as error:
             print(f"performance report failed: {error}", flush=True)
             raise

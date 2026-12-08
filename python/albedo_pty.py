@@ -289,18 +289,14 @@ def _handle_frame(
     return True
 
 
-def main() -> int:
-    spec = _read_init_spec()
-    if spec is None:
-        return 1
+def _dimension(spec: dict[str, object], key: str, default: int) -> int:
+    value = spec.get(key)
+    return value if isinstance(value, int) else default
 
-    cwd = resolve_cwd(spec.get("cwd"))
-    shell = resolve_shell(spec.get("shell"))
-    raw_cols = spec.get("cols")
-    raw_rows = spec.get("rows")
-    cols = raw_cols if isinstance(raw_cols, int) else 80
-    rows = raw_rows if isinstance(raw_rows, int) else 24
 
+def _spawn_pty(
+    cwd: str, shell: str, cols: int, rows: int
+) -> tuple[int, subprocess.Popen[bytes]] | None:
     master_fd, slave_fd = pty.openpty()
     set_winsize(master_fd, cols, rows)
 
@@ -322,10 +318,44 @@ def main() -> int:
         )
     except OSError, ValueError, subprocess.SubprocessError:
         os.close(master_fd)
-        return 1
+        return None
     finally:
         with contextlib.suppress(OSError):
             os.close(slave_fd)
+    return master_fd, proc
+
+
+def _pump_input(
+    master_fd: int,
+    proc: subprocess.Popen[bytes],
+    credit: Credit,
+    reader: threading.Thread,
+) -> None:
+    while reader.is_alive():
+        try:
+            ready, _, _ = select.select([0], [], [], 0.2)
+        except OSError, ValueError:
+            break
+        if not ready:
+            continue
+        frame = read_frame(0)
+        if frame is None or not _handle_frame(frame, master_fd, proc, credit):
+            break
+
+
+def main() -> int:
+    spec = _read_init_spec()
+    if spec is None:
+        return 1
+
+    cwd = resolve_cwd(spec.get("cwd"))
+    shell = resolve_shell(spec.get("shell"))
+    spawned = _spawn_pty(
+        cwd, shell, _dimension(spec, "cols", 80), _dimension(spec, "rows", 24)
+    )
+    if spawned is None:
+        return 1
+    master_fd, proc = spawned
 
     ready_payload = json.dumps(
         {"pid": proc.pid, "cwd": cwd, "shell": pathlib.Path(shell).name}
@@ -343,16 +373,7 @@ def main() -> int:
     reader.start()
 
     try:
-        while reader.is_alive():
-            try:
-                ready, _, _ = select.select([0], [], [], 0.2)
-            except OSError, ValueError:
-                break
-            if not ready:
-                continue
-            frame = read_frame(0)
-            if frame is None or not _handle_frame(frame, master_fd, proc, credit):
-                break
+        _pump_input(master_fd, proc, credit, reader)
     finally:
         credit.close()
         terminate_group(proc.pid)

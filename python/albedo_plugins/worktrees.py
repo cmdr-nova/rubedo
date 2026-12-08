@@ -89,25 +89,9 @@ class Worktrees:
         session: object = None,
         all: bool = False,  # noqa: A002
     ) -> WorktreeList:
-        arguments: dict[str, object] = {}
-        substring = ""
-        include_all = all
-        if repo is not None:
-            if repo.startswith(("/", "~", "./", "../")) or repo in (".", ".."):
-                arguments["repo"] = _directory(repo)
-            else:
-                substring = repo.casefold()
-                include_all = True
-        if include_all:
-            arguments["all"] = True
-        if session is not None:
-            target = getattr(session, "id", session)
-            if not isinstance(target, str) or not target.strip():
-                raise TypeError(
-                    'session is "self", "parent", a name, a session id, '
-                    "or an agent handle"
-                )
-            arguments["to"] = target.strip()
+        arguments, substring = _list_arguments(
+            repo=repo, session=session, include_all=all
+        )
         raw = await _host_dict("worktrees.list", arguments)
         raw_sessions = raw.get("sessions") or {}
         if not isinstance(raw_sessions, dict):
@@ -128,25 +112,10 @@ class Worktrees:
                 if isinstance(session_info, dict)
                 else ""
             )
-            if wanted is not None and wt.kind.casefold() != wanted:
-                continue
-            if substring and substring not in wt.repo.casefold():
-                continue
-            fields = (
-                wt.id,
-                wt.name,
-                wt.path,
-                wt.workspace,
-                wt.repo,
-                wt.kind,
-                wt.revision or "",
-                wt.branch or "",
-                wt.session or "",
-                owner,
-            )
-            if needle and not any(needle in field.casefold() for field in fields):
-                continue
-            matched.append(wt)
+            if _matches_worktree(
+                wt, owner, needle=needle, wanted=wanted, substring=substring
+            ):
+                matched.append(wt)
         return matched
 
     async def query(
@@ -195,6 +164,61 @@ class Worktrees:
         """
         arguments = _arguments(target=_target(target), force=force, cwd=_cwd(cwd))
         return bool(await _host()("worktrees.remove", arguments))
+
+
+def _list_arguments(
+    *,
+    repo: str | None,
+    session: object,
+    include_all: bool,
+) -> tuple[dict[str, object], str]:
+    arguments: dict[str, object] = {}
+    substring = ""
+    if repo is not None:
+        if repo.startswith(("/", "~", "./", "../")) or repo in (".", ".."):
+            arguments["repo"] = _directory(repo)
+        else:
+            substring = repo.casefold()
+            include_all = True
+    if include_all:
+        arguments["all"] = True
+    if session is not None:
+        target = getattr(session, "id", session)
+        if not isinstance(target, str) or not target.strip():
+            raise TypeError(
+                'session is "self", "parent", a name, a session id, or an agent handle'
+            )
+        arguments["to"] = target.strip()
+    return arguments, substring
+
+
+def _matches_worktree(
+    wt: Worktree,
+    owner: str,
+    *,
+    needle: str,
+    wanted: str | None,
+    substring: str,
+) -> bool:
+    if wanted is not None and wt.kind.casefold() != wanted:
+        return False
+    if substring and substring not in wt.repo.casefold():
+        return False
+    if not needle:
+        return True
+    fields = (
+        wt.id,
+        wt.name,
+        wt.path,
+        wt.workspace,
+        wt.repo,
+        wt.kind,
+        wt.revision or "",
+        wt.branch or "",
+        wt.session or "",
+        owner,
+    )
+    return any(needle in field.casefold() for field in fields)
 
 
 worktrees = Worktrees()

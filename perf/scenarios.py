@@ -7,6 +7,7 @@ import sys
 import time
 from collections.abc import Callable, Mapping
 from contextlib import ExitStack
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol, cast
 
@@ -285,6 +286,34 @@ def measured_read(app: Albedo, proxy: TCPProxy, path: str) -> dict[str, int]:
     return {key: after[key] - before[key] for key in before}
 
 
+@dataclass(frozen=True)
+class _TurnBaseline:
+    wire: dict[str, int]
+    written: int | None
+    retained: dict[str, Any] | None
+    start: dict[str, Any] | None
+    tracing: bool
+
+
+def _populate_peak_metrics(
+    item: dict[str, Any],
+    *,
+    peak: dict[str, Any],
+    retained: dict[str, Any],
+    start: dict[str, Any],
+    gc_trace: Any,
+) -> None:
+    item["peak_tree_pss"] = max(0, peak["tree_pss"] - retained["tree_pss"])
+    item["peak_tree_uss"] = max(0, peak["tree_uss"] - retained["tree_uss"])
+    item["peak_beam"] = max(0, peak["beam"] - retained["beam"]["total"])
+    item["samples"] = peak["samples"]
+    item["peak_breakdown"] = breakdown = peak_breakdown(peak, retained, start)
+    item["peak_daemon_uss"] = max(0, breakdown["kinds"].get("daemon", 0))
+    item["peak_beam_blocks"] = max(0, breakdown["blocks"])
+    if gc_trace is not None:
+        item["gc_trace"] = gc_trace
+
+
 class _ScenarioRunner:
     def __init__(
         self,
@@ -349,6 +378,97 @@ class _ScenarioRunner:
                 {"label": label, "count": count, **self.meter.retained()}
             )
 
+    def _begin_turn(self, ordinal: int, *, measure: bool) -> _TurnBaseline:
+        meter = self.meter
+        before_wire = self.recording.proxy.totals()
+        # In long, whose writes are gated, pages a turn dirties are written
+        # back before the next one, as they would be between a person's
+        # turns. A flush can take seconds on a busy disk, longer than the
+        # pool's scaled kernel release, so the other scenarios skip it.
+        if self.name == "long" and meter:
+            meter.flush()
+        before_written = meter.written() if meter else None
+        self.recording.turn = ordinal
+        retained = meter.retained() if measure and meter else None
+        start = meter.peaks() if measure and meter else None
+        tracing = bool(measure and meter and os.environ.get("PERF_TRACE_GC"))
+        if tracing and meter:
+            meter.probe.call_json("trace_start")
+        return _TurnBaseline(
+            wire=before_wire,
+            written=before_written,
+            retained=retained,
+            start=start,
+            tracing=tracing,
+        )
+
+    def _run_turn_prompt(
+        self,
+        session: str,
+        prompt: str,
+        ordinal: int,
+        *,
+        timeout: float,
+        replies: int | None,
+    ) -> float:
+        app = self.app
+        assert app is not None
+        begun = time.monotonic()
+        app.prompt(session, prompt).close()
+        deadline = begun + timeout
+        while replies is not None and time.monotonic() < deadline:
+            if sum(r["turn"] == ordinal for r in self.recording.requests) >= replies:
+                break
+            time.sleep(0.05)
+        app.idle(session, timeout=max(1, deadline - time.monotonic()))
+        return (time.monotonic() - begun) * 1000
+
+    def _finish_turn(
+        self,
+        session: str,
+        ordinal: int,
+        wall_ms: float,
+        baseline: _TurnBaseline,
+        *,
+        measure: bool,
+    ) -> dict[str, Any]:
+        app = self.app
+        api = self.api
+        meter = self.meter
+        assert app is not None and api is not None
+        gc_trace = (
+            meter.probe.call_json("trace_stop") if baseline.tracing and meter else None
+        )
+        after_wire = self.recording.proxy.totals()
+        delta = {key: after_wire[key] - baseline.wire[key] for key in baseline.wire}
+        peak = meter.peaks() if measure and meter else None
+        client = measured_read(app, api, f"/sessions/{session}?tail=1")
+        item: dict[str, Any] = {
+            "turn": ordinal,
+            **delta,
+            "wall_ms": wall_ms,
+            "client_received": client["received"],
+        }
+        if self.name == "long" and meter:
+            meter.flush()
+        if meter:
+            assert baseline.written is not None
+            item["written"] = meter.written() - baseline.written
+        if measure:
+            assert (
+                peak is not None
+                and baseline.retained is not None
+                and baseline.start is not None
+            )
+            _populate_peak_metrics(
+                item,
+                peak=peak,
+                retained=baseline.retained,
+                start=baseline.start,
+                gc_trace=gc_trace,
+            )
+        return item
+
     def turn(
         self,
         session: str,
@@ -364,63 +484,15 @@ class _ScenarioRunner:
         With `replies`, the turn waits until the replay has sent that many
         before it asks the daemon whether the session is idle: each of those
         questions is daemon work on this harness's clock."""
-        app = self.app
-        meter = self.meter
-        api = self.api
-        assert app is not None and api is not None
-        measure = measure and meter is not None
-        before_wire = self.recording.proxy.totals()
-        # In long, whose writes are gated, pages a turn dirties are written
-        # back before the next one, as they would be between a person's
-        # turns. A flush can take seconds on a busy disk, longer than the
-        # pool's scaled kernel release, so the other scenarios skip it.
-        flushed = meter if self.name == "long" else None
-        if flushed:
-            flushed.flush()
-        before_written = meter.written() if meter else None
-        self.recording.turn = ordinal
-        retained = meter.retained() if measure and meter else None
-        start = meter.peaks() if measure and meter else None
-        tracing = measure and meter and os.environ.get("PERF_TRACE_GC")
-        if tracing and meter:
-            meter.probe.call_json("trace_start")
-        begun = time.monotonic()
-        app.prompt(session, prompt).close()
-        deadline = begun + timeout
-        while replies is not None and time.monotonic() < deadline:
-            if sum(r["turn"] == ordinal for r in self.recording.requests) >= replies:
-                break
-            time.sleep(0.05)
-        app.idle(session, timeout=max(1, deadline - time.monotonic()))
-        wall_ms = (time.monotonic() - begun) * 1000
-        gc_trace = meter.probe.call_json("trace_stop") if tracing and meter else None
-        after_wire = self.recording.proxy.totals()
-        delta = {key: after_wire[key] - before_wire[key] for key in before_wire}
-        peak = meter.peaks() if measure and meter else None
-        client = measured_read(app, api, f"/sessions/{session}?tail=1")
-        item: dict[str, Any] = {
-            "turn": ordinal,
-            **delta,
-            "wall_ms": wall_ms,
-            "client_received": client["received"],
-        }
-        if flushed:
-            flushed.flush()
-        if meter:
-            assert before_written is not None
-            item["written"] = meter.written() - before_written
-        if measure:
-            assert peak is not None and retained is not None and start is not None
-            item["peak_tree_pss"] = max(0, peak["tree_pss"] - retained["tree_pss"])
-            item["peak_tree_uss"] = max(0, peak["tree_uss"] - retained["tree_uss"])
-            item["peak_beam"] = max(0, peak["beam"] - retained["beam"]["total"])
-            item["samples"] = peak["samples"]
-            item["peak_breakdown"] = breakdown = peak_breakdown(peak, retained, start)
-            item["peak_daemon_uss"] = max(0, breakdown["kinds"].get("daemon", 0))
-            item["peak_beam_blocks"] = max(0, breakdown["blocks"])
-            if gc_trace is not None:
-                item["gc_trace"] = gc_trace
-        self.turns.append(item)
+        assert self.app is not None and self.api is not None
+        measure = measure and self.meter is not None
+        baseline = self._begin_turn(ordinal, measure=measure)
+        wall_ms = self._run_turn_prompt(
+            session, prompt, ordinal, timeout=timeout, replies=replies
+        )
+        self.turns.append(
+            self._finish_turn(session, ordinal, wall_ms, baseline, measure=measure)
+        )
 
     def _prompts_for_turn_scenario(self) -> list[str]:
         if self.name == "coding":

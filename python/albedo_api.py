@@ -391,6 +391,34 @@ def plugin_module(name: object) -> str:
     return name if "." in name else "albedo_plugins." + name
 
 
+async def _load_plugin_module(
+    module: str, api: PythonApi, namespace: dict[str, object]
+) -> None:
+    loaded = importlib.import_module(module)
+    setup = getattr(loaded, "setup", None)
+    if not callable(setup):
+        raise ValueError(  # noqa: TRY004 -- plugin validation contract
+            "plugin module must define setup(api)"
+        )
+    exports: object = setup(api)
+    if inspect.isawaitable(exports):
+        exports = await exports
+    if not isinstance(exports, dict) or not all(
+        isinstance(name, str)
+        and name.isidentifier()
+        and not name.startswith("_")
+        and not keyword.iskeyword(name)
+        for name in exports
+    ):
+        raise ValueError("setup(api) must return a dict of public Python bindings")
+    collisions = namespace.keys() & exports.keys()
+    if collisions:
+        raise ValueError(
+            f"duplicate or reserved bindings: {', '.join(sorted(collisions))}"
+        )
+    namespace.update(exports)
+
+
 async def load_plugins(
     names: Sequence[str], api: PythonApi, namespace: dict[str, object]
 ) -> None:
@@ -410,30 +438,6 @@ async def load_plugins(
         modules[module] = None
     for module in modules:
         try:
-            loaded = importlib.import_module(module)
-            setup = getattr(loaded, "setup", None)
-            if not callable(setup):
-                raise ValueError(  # noqa: TRY004 -- plugin validation contract
-                    "plugin module must define setup(api)"
-                )
-            exports: object = setup(api)
-            if inspect.isawaitable(exports):
-                exports = await exports
-            if not isinstance(exports, dict) or not all(
-                isinstance(name, str)
-                and name.isidentifier()
-                and not name.startswith("_")
-                and not keyword.iskeyword(name)
-                for name in exports
-            ):
-                raise ValueError(
-                    "setup(api) must return a dict of public Python bindings"
-                )
-            collisions = namespace.keys() & exports.keys()
-            if collisions:
-                raise ValueError(
-                    f"duplicate or reserved bindings: {', '.join(sorted(collisions))}"
-                )
-            namespace.update(exports)
+            await _load_plugin_module(module, api, namespace)
         except Exception as error:
             raise RuntimeError(f"Python plugin {module}: {error}") from error

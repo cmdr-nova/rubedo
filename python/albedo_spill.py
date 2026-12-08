@@ -214,6 +214,23 @@ def _is_lines(value: object) -> TypeGuard[list[str] | tuple[str, ...]]:
     )
 
 
+def _write_paged(
+    file: BinaryIO,
+    value: object,
+    lines: list[str] | tuple[str, ...] | None,
+) -> None:
+    with file:
+        if isinstance(value, str):
+            _write_text(file, value)
+        elif isinstance(value, (bytes, bytearray)):
+            _ = file.write(value)
+        elif lines is not None:
+            for start in range(0, len(lines), 100_000):
+                _write_text(file, "\n".join(lines[start : start + 100_000]) + "\n")
+        else:
+            albedo_state.engine()[0].dump(value, file)
+
+
 def move(name: str, value: object) -> Paged | None:
     """`value` written to the output directory, or None when it cannot be
     (an unpicklable object, or no directory)."""
@@ -234,16 +251,7 @@ def move(name: str, value: object) -> Paged | None:
     except OSError:
         return None
     try:
-        with file:
-            if isinstance(value, str):
-                _write_text(file, value)
-            elif isinstance(value, (bytes, bytearray)):
-                _ = file.write(value)
-            elif lines is not None:
-                for start in range(0, len(lines), 100_000):
-                    _write_text(file, "\n".join(lines[start : start + 100_000]) + "\n")
-            else:
-                albedo_state.engine()[0].dump(value, file)
+        _write_paged(file, value, lines)
         return Paged(path, kind, Path(path).stat().st_size, length, container)
     except BaseException:  # noqa: BLE001
         with contextlib.suppress(OSError):

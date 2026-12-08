@@ -184,14 +184,17 @@ class _ShellRunner:
         with contextlib.suppress(BlockingIOError):
             os.write(self.wake_write, b"\0")
 
+    def _handle_control(self, data: bytes) -> None:
+        if data == b"stop":
+            self.cancelled.set()
+            self.end_group()
+        elif data == b"ack":
+            self.acknowledged()
+
     def controls(self) -> None:
         try:
             while (data := packet()) is not None:
-                if data == b"stop":
-                    self.cancelled.set()
-                    self.end_group()
-                elif data == b"ack":
-                    self.acknowledged()
+                self._handle_control(data)
         except OSError, EOFError, ValueError:
             pass
         self.disconnected.set()
@@ -296,42 +299,45 @@ class _ShellRunner:
                 # output descriptors and keep running. Keep control alive.
                 output_eof = ended
 
+    def _execute(self) -> None:
+        args, executable = shell_args(self.config["command"])
+        self.child = subprocess.Popen(  # noqa: S603  # runs user shell command via explicit argv
+            args,
+            executable=executable,
+            cwd=self.config["cwd"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+        self.group = albedo_proc.Group(
+            self.child.pid, albedo_proc.leader_token(self.child.pid)
+        )
+        threading.Thread(target=self.controls, daemon=True).start()
+        assert self.child.stdout is not None
+        fd = self.child.stdout.fileno()
+        os.set_blocking(fd, False)
+        self._pump_output(self.child, fd)
+        self.capture(b"", final=True)
+        self.flush(wait=True)
+        self.end_group()
+        if self.cleanup_error is not None:
+            raise RuntimeError(self.cleanup_error)
+        code = self.child.wait()
+        self.emit(
+            {
+                "type": "ended",
+                "status": "cancelled" if self.cancelled.is_set() else "completed",
+                "exit_code": code,
+                "error": None,
+            }
+        )
+
     def run(self) -> None:
         # Start the child before the control reader so an immediate EOF cannot race
         # group publication and leave a just-started child without cleanup.
         try:
-            args, executable = shell_args(self.config["command"])
-            self.child = subprocess.Popen(  # noqa: S603  # runs user shell command via explicit argv
-                args,
-                executable=executable,
-                cwd=self.config["cwd"],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                start_new_session=True,
-            )
-            self.group = albedo_proc.Group(
-                self.child.pid, albedo_proc.leader_token(self.child.pid)
-            )
-            threading.Thread(target=self.controls, daemon=True).start()
-            assert self.child.stdout is not None
-            fd = self.child.stdout.fileno()
-            os.set_blocking(fd, False)
-            self._pump_output(self.child, fd)
-            self.capture(b"", final=True)
-            self.flush(wait=True)
-            self.end_group()
-            if self.cleanup_error is not None:
-                raise RuntimeError(self.cleanup_error)
-            code = self.child.wait()
-            self.emit(
-                {
-                    "type": "ended",
-                    "status": "cancelled" if self.cancelled.is_set() else "completed",
-                    "exit_code": code,
-                    "error": None,
-                }
-            )
+            self._execute()
         except BrokenPipeError:
             pass
         except Exception as error:  # noqa: BLE001

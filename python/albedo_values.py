@@ -18,6 +18,62 @@ class Unencodable(Exception):
     """The value cannot cross the connection; it stays a live remote reference."""
 
 
+def _encode_dict(value: dict[object, object], depth: int) -> object:
+    if all(isinstance(key, str) and _utf8(key) for key in value) and (
+        frozenset(value) not in _MARKERS
+    ):
+        return {key: encode(item, depth + 1) for key, item in value.items()}
+    # Keys a JSON object cannot hold as they are, or a key set the decoder
+    # reads as a marker: the pairs, each key encoded as a value.
+    return {
+        "__dict__": [
+            [encode(key, depth + 1), encode(item, depth + 1)]
+            for key, item in value.items()
+        ]
+    }
+
+
+def _encode_sequence(value: list[object] | tuple[object, ...], depth: int) -> object:
+    if type(value) is list:
+        return [encode(item, depth + 1) for item in value]
+    cls = type(value)
+    try:
+        return {
+            "__list__": cls.__module__ + "." + cls.__qualname__,
+            "items": [encode(item, depth + 1) for item in value],
+        }
+    except TypeError, ValueError:
+        raise Unencodable from None
+
+
+def _encode_structured(value: object, depth: int) -> object:
+    if isinstance(value, dict) and type(value) is dict:
+        return _encode_dict(value, depth)
+    if isinstance(value, albedo_api.Record):
+        cls = type(value)
+        return {
+            "__record__": cls.__module__ + "." + cls.__qualname__,
+            "fields": {
+                str(key): encode(item, depth + 1) for key, item in value.items()
+            },
+        }
+    if isinstance(value, (list, tuple)):
+        return _encode_sequence(value, depth)
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        cls = type(value)
+        try:
+            return {
+                "__class__": cls.__module__ + "." + cls.__qualname__,
+                "fields": {
+                    field.name: encode(getattr(value, field.name), depth + 1)
+                    for field in dataclasses.fields(value)
+                },
+            }
+        except TypeError, ValueError, AttributeError:
+            raise Unencodable from None
+    raise Unencodable
+
+
 def encode(value: object, depth: int = 0) -> object:
     """One value as connection-crossable JSON; Unencodable means a live reference.
 
@@ -45,51 +101,7 @@ def encode(value: object, depth: int = 0) -> object:
         return value
     if isinstance(value, (bytes, bytearray, memoryview)):
         return {"__bytes__": base64.b64encode(bytes(value)).decode("ascii")}
-    if isinstance(value, dict) and type(value) is dict:
-        if all(isinstance(key, str) and _utf8(key) for key in value) and (
-            frozenset(value) not in _MARKERS
-        ):
-            return {key: encode(item, depth + 1) for key, item in value.items()}
-        # Keys a JSON object cannot hold as they are, or a key set the decoder
-        # reads as a marker: the pairs, each key encoded as a value.
-        return {
-            "__dict__": [
-                [encode(key, depth + 1), encode(item, depth + 1)]
-                for key, item in value.items()
-            ]
-        }
-    if isinstance(value, albedo_api.Record):
-        cls = type(value)
-        return {
-            "__record__": cls.__module__ + "." + cls.__qualname__,
-            "fields": {
-                str(key): encode(item, depth + 1) for key, item in value.items()
-            },
-        }
-    if isinstance(value, (list, tuple)):
-        if type(value) is list:
-            return [encode(item, depth + 1) for item in value]
-        cls = type(value)
-        try:
-            return {
-                "__list__": cls.__module__ + "." + cls.__qualname__,
-                "items": [encode(item, depth + 1) for item in value],
-            }
-        except TypeError, ValueError:
-            raise Unencodable from None
-    if dataclasses.is_dataclass(value) and not isinstance(value, type):
-        cls = type(value)
-        try:
-            return {
-                "__class__": cls.__module__ + "." + cls.__qualname__,
-                "fields": {
-                    field.name: encode(getattr(value, field.name), depth + 1)
-                    for field in dataclasses.fields(value)
-                },
-            }
-        except TypeError, ValueError, AttributeError:
-            raise Unencodable from None
-    raise Unencodable
+    return _encode_structured(value, depth)
 
 
 # The key sets `decode` reads as something other than a plain dict.
@@ -153,6 +165,27 @@ def _decode_dict_pairs(raw: list[object], depth: int) -> dict[object, object]:
         raise InvalidValue("unhashable remote dict key") from error
 
 
+def _build_class(name: str, fields: dict[str, object]) -> object:
+    try:
+        return _load_class(name)(**fields)
+    except Exception:  # noqa: BLE001
+        return fields
+
+
+def _build_record(name: str, fields: dict[str, object]) -> object:
+    try:
+        return _load_class(name)(fields)
+    except Exception:  # noqa: BLE001
+        return fields
+
+
+def _build_list(name: str, items: list[object]) -> object:
+    try:
+        return _load_class(name)(items)
+    except Exception:  # noqa: BLE001
+        return items
+
+
 def _decode_tagged_object(value: dict[str, object], depth: int) -> tuple[bool, object]:
     keys = set(value)
     cls_name = value.get("__class__")
@@ -163,10 +196,7 @@ def _decode_tagged_object(value: dict[str, object], depth: int) -> tuple[bool, o
         and isinstance(raw_fields, dict)
     ):
         fields = {str(key): decode(item, depth + 1) for key, item in raw_fields.items()}
-        try:
-            return True, _load_class(cls_name)(**fields)
-        except Exception:  # noqa: BLE001
-            return True, fields
+        return True, _build_class(cls_name, fields)
     rec_name = value.get("__record__")
     if (
         keys == {"__record__", "fields"}
@@ -174,10 +204,7 @@ def _decode_tagged_object(value: dict[str, object], depth: int) -> tuple[bool, o
         and isinstance(raw_fields, dict)
     ):
         fields = {str(key): decode(item, depth + 1) for key, item in raw_fields.items()}
-        try:
-            return True, _load_class(rec_name)(fields)
-        except Exception:  # noqa: BLE001
-            return True, fields
+        return True, _build_record(rec_name, fields)
     list_name = value.get("__list__")
     raw_items = value.get("items")
     if (
@@ -186,10 +213,7 @@ def _decode_tagged_object(value: dict[str, object], depth: int) -> tuple[bool, o
         and isinstance(raw_items, list)
     ):
         items = [decode(item, depth + 1) for item in raw_items]
-        try:
-            return True, _load_class(list_name)(items)
-        except Exception:  # noqa: BLE001
-            return True, items
+        return True, _build_list(list_name, items)
     return False, None
 
 

@@ -134,6 +134,42 @@ def _drain_frames(pending: bytearray) -> list[Message]:
     return messages
 
 
+class _StreamState:
+    def __init__(self) -> None:
+        self.pending = bytearray()
+        self.status = ""
+        self.trailers: dict[str, str] = {}
+
+    def handle_event(
+        self, conn: h2.connection.H2Connection, event: h2.events.Event
+    ) -> tuple[list[Message], bool]:
+        messages: list[Message] = []
+        ended = False
+        if isinstance(event, h2.events.ResponseReceived):
+            metadata = {str(k): str(v) for k, v in event.headers}
+            self.status = metadata.get(":status", "")
+            # gRPC permits a single trailers-only HEADERS frame.
+            if event.stream_ended is not None:
+                self.trailers = metadata
+        elif isinstance(event, h2.events.TrailersReceived):
+            self.trailers = {str(k): str(v) for k, v in event.headers}
+        elif isinstance(event, h2.events.DataReceived):
+            conn.acknowledge_received_data(
+                event.flow_controlled_length, event.stream_id
+            )
+            self.pending.extend(event.data)
+            messages = _drain_frames(self.pending)
+        elif isinstance(event, h2.events.StreamEnded):
+            if self.status != "200" or self.pending:
+                raise ConnectionError("incomplete Photon response")
+            if self.trailers.get("grpc-status") != "0":
+                raise RpcError(self.trailers)
+            ended = True
+        elif isinstance(event, (h2.events.StreamReset, h2.events.ConnectionTerminated)):
+            raise ConnectionError("Photon stream closed")
+        return messages, ended
+
+
 class Client:
     def __init__(self, address: str, token: Callable[[], Awaitable[str]]) -> None:
         self.endpoint = urlsplit("//" + address)
@@ -174,9 +210,7 @@ class Client:
             if writer.get_extra_info("ssl_object").selected_alpn_protocol() != "h2":
                 raise ValueError("Photon endpoint requires HTTP/2")
             conn, body = self._open_h2_stream(method, token, request)
-            pending = bytearray()
-            status = ""
-            trailers: dict[str, str] = {}
+            state = _StreamState()
             last_ping = asyncio.get_running_loop().time()
             while True:
                 body = _send_body_chunks(conn, body)
@@ -191,31 +225,11 @@ class Client:
                 if not raw:
                     raise ConnectionError("Photon connection closed")
                 for event in conn.receive_data(raw):
-                    if isinstance(event, h2.events.ResponseReceived):
-                        metadata = {str(k): str(v) for k, v in event.headers}
-                        status = metadata.get(":status", "")
-                        # gRPC permits a single trailers-only HEADERS frame.
-                        if event.stream_ended is not None:
-                            trailers = metadata
-                    elif isinstance(event, h2.events.TrailersReceived):
-                        trailers = {str(k): str(v) for k, v in event.headers}
-                    elif isinstance(event, h2.events.DataReceived):
-                        conn.acknowledge_received_data(
-                            event.flow_controlled_length, event.stream_id
-                        )
-                        pending.extend(event.data)
-                        for message in _drain_frames(pending):
-                            yield message
-                    elif isinstance(event, h2.events.StreamEnded):
-                        if status != "200" or pending:
-                            raise ConnectionError("incomplete Photon response")
-                        if trailers.get("grpc-status") != "0":
-                            raise RpcError(trailers)
+                    messages, ended = state.handle_event(conn, event)
+                    for message in messages:
+                        yield message
+                    if ended:
                         return
-                    elif isinstance(
-                        event, (h2.events.StreamReset, h2.events.ConnectionTerminated)
-                    ):
-                        raise ConnectionError("Photon stream closed")
         finally:
             writer.close()
 

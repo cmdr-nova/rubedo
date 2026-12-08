@@ -98,49 +98,11 @@ def setup(api: PythonApi) -> dict[str, object]:
         async def run() -> Text:
             renderer, target = _renderer(attach, require_images), _existing(path)
             assert attach is not None
-            where = target if target.is_dir() else target.parent
             with tempfile.TemporaryDirectory(prefix="albedo-diff-") as scratch:
                 diff = Path(scratch) / "changes.diff"
-                jj_root = None if staged else _jj_root(where)
-                if jj_root is not None:
-                    jj_diff = [
-                        "jj",
-                        "-R",
-                        str(jj_root),
-                        "diff",
-                        "--git",
-                        "--no-pager",
-                        "--color=never",
-                        "--",
-                        str(target.resolve()),
-                    ]
-                    command = (
-                        " ".join(map(shlex.quote, jj_diff))
-                        + " > "
-                        + shlex.quote(str(diff))
-                    )
-                else:
-                    git = ["git", "-C", str(where)]
-                    changes = [
-                        *git,
-                        "diff",
-                        "--no-color",
-                        "--no-ext-diff",
-                        *(["--staged"] if staged else []),
-                        "--",
-                        str(target.resolve()),
-                    ]
-                    # Outside a repository git diff compares paths instead; ask first.
-                    command = (
-                        " ".join(map(shlex.quote, [*git, "rev-parse", "--git-dir"]))
-                        + " > /dev/null && "
-                        + " ".join(map(shlex.quote, changes))
-                        + " > "
-                        + shlex.quote(str(diff))
-                    )
+                tool, command = _diff_command(target, diff, staged=staged)
                 status, output, _ = await _run(command)
                 if status != 0:
-                    tool = "jj" if jj_root is not None else "git"
                     detail = output.strip()[-400:] or f"exit {status}"
                     raise RuntimeError(f"{tool} diff failed: {detail}")
                 if diff.stat().st_size == 0:
@@ -163,6 +125,44 @@ def setup(api: PythonApi) -> dict[str, object]:
         return Search("view_diff", run, "images")
 
     return {"view_code": view_code, "view_diff": view_diff}
+
+
+def _diff_command(target: Path, diff: Path, *, staged: bool) -> tuple[str, str]:
+    where = target if target.is_dir() else target.parent
+    jj_root = None if staged else _jj_root(where)
+    if jj_root is not None:
+        jj_diff = [
+            "jj",
+            "-R",
+            str(jj_root),
+            "diff",
+            "--git",
+            "--no-pager",
+            "--color=never",
+            "--",
+            str(target.resolve()),
+        ]
+        command = " ".join(map(shlex.quote, jj_diff)) + " > " + shlex.quote(str(diff))
+        return "jj", command
+    git = ["git", "-C", str(where)]
+    changes = [
+        *git,
+        "diff",
+        "--no-color",
+        "--no-ext-diff",
+        *(["--staged"] if staged else []),
+        "--",
+        str(target.resolve()),
+    ]
+    # Outside a repository git diff compares paths instead; ask first.
+    command = (
+        " ".join(map(shlex.quote, [*git, "rev-parse", "--git-dir"]))
+        + " > /dev/null && "
+        + " ".join(map(shlex.quote, changes))
+        + " > "
+        + shlex.quote(str(diff))
+    )
+    return "git", command
 
 
 def _jj_root(start: Path) -> Path | None:

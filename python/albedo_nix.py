@@ -168,6 +168,19 @@ def _local(base: str) -> bool:
     return base in ("", ".", "..") or base.startswith(("./", "../", "/", "path:"))
 
 
+def _communicate_step(process: subprocess.Popen[str], what: str) -> str:
+    try:
+        output, errors = process.communicate(timeout=STEP_TIMEOUT)
+    except subprocess.TimeoutExpired as error:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
+        process.communicate()
+        raise NixError(f"{what} failed: {error}") from error
+    if process.returncode != 0:
+        raise NixError(f"{what} failed (exit {process.returncode}):\n{errors[-4000:]}")
+    return output
+
+
 def _step(argv: list[str], cwd: Path | None, what: str) -> str:
     """Return a helper's output; a timeout kills its whole process group."""
     try:
@@ -179,18 +192,7 @@ def _step(argv: list[str], cwd: Path | None, what: str) -> str:
             text=True,
             start_new_session=True,
         ) as process:
-            try:
-                output, errors = process.communicate(timeout=STEP_TIMEOUT)
-            except subprocess.TimeoutExpired as error:
-                with contextlib.suppress(ProcessLookupError):
-                    os.killpg(process.pid, signal.SIGKILL)
-                process.communicate()
-                raise NixError(f"{what} failed: {error}") from error
-            if process.returncode != 0:
-                raise NixError(
-                    f"{what} failed (exit {process.returncode}):\n{errors[-4000:]}"
-                )
-            return output
+            return _communicate_step(process, what)
     except OSError as error:
         raise NixError(f"{what} failed: {error}") from error
 
@@ -265,6 +267,33 @@ class Command:
         return self.named[-1] + 1 if self.named else 0
 
 
+def _flag_name(word: str, node: FlagTable, table: FlagTable) -> str | None:
+    if word.startswith("--"):
+        return word[2:]
+    if word.startswith("-") and len(word) == 2:
+        return node["short"].get(word[1]) or table["short"].get(word[1], "")
+    if word.startswith("-") and word != "-":
+        raise Unreadable(word)
+    return None
+
+
+def _resolve_subcommand(
+    word: str, node: FlagTable, path: list[str]
+) -> tuple[FlagTable, list[str]]:
+    names = [word]
+    if word not in node["commands"]:
+        names = ALIASES.get(tuple(path), {}).get(word, names)
+    if names[0] not in node["commands"]:
+        raise Unreadable(word)
+    current = node
+    for name in names:
+        sub = current["commands"].get(name)
+        if sub is None:
+            raise Unreadable(word)
+        current = sub
+    return current, names
+
+
 def read(words: list[str], table: FlagTable) -> Command:
     """The command `words` (nix's arguments) spell, or Unreadable."""
     node, path, named = table, [], []
@@ -276,26 +305,14 @@ def read(words: list[str], table: FlagTable) -> Command:
         word = words[index]
         if word == "--":
             break
-        if word.startswith("--"):
-            name = word[2:]
-        elif word.startswith("-") and len(word) == 2:
-            name = node["short"].get(word[1]) or table["short"].get(word[1], "")
-        elif word.startswith("-") and word != "-":
-            raise Unreadable(word)
-        else:
-            names = [word]
-            if word not in node["commands"]:
-                names = ALIASES.get(tuple(path), {}).get(word, names)
-            if not positional and names[0] in node["commands"]:
-                for name in names:
-                    sub = node["commands"].get(name)
-                    if sub is None:
-                        raise Unreadable(word)
-                    node = sub
+        name = _flag_name(word, node, table)
+        if name is None:
+            if node["commands"]:
+                if positional:
+                    raise Unreadable(word)  # a command nix spells some other way
+                node, names = _resolve_subcommand(word, node, path)
                 path.extend(names)
                 named.append(index)
-            elif node["commands"]:
-                raise Unreadable(word)  # a command nix spells some other way
             else:
                 positional.append(index)
             index += 1

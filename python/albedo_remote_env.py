@@ -144,18 +144,29 @@ def _build(uv: str, env: Path, visible_sites: list[str]) -> None:
         raise RuntimeError(f"prepared Python failed its startup check\n{failure}")
 
 
+def _probe_warm_managed(selector: Path, source: Source) -> Path | None:
+    env = Path(sys.prefix).resolve()
+    if not env.is_relative_to(selector.parent.resolve()):
+        return None
+    try:
+        if (env / ".ready").read_text() != source:
+            return None
+    except OSError, UnicodeError:
+        return None
+    return env / "bin/python" if _check(env) is None else None
+
+
+def _publish_selector(root: Path, env: Path, selector: Path) -> None:
+    with tempfile.TemporaryDirectory(dir=root, ignore_cleanup_errors=True) as directory:
+        link = Path(directory) / "current"
+        link.symlink_to(env)
+        Path(link).replace(selector)
+
+
 def prepare(selector: Path, source: Source, uv: str | None) -> Path | None:
     # The warm managed probe starts this script inside the selected venv.
     if source == "managed" and uv is None:
-        env = Path(sys.prefix).resolve()
-        if not env.is_relative_to(selector.parent.resolve()):
-            return None
-        try:
-            if (env / ".ready").read_text() != source:
-                return None
-        except OSError, UnicodeError:
-            return None
-        return env / "bin/python" if _check(env) is None else None
+        return _probe_warm_managed(selector, source)
 
     visible_sites = _visible_sites() if source == "host" else []
     stat = Path(sys.executable).stat()
@@ -190,12 +201,7 @@ def prepare(selector: Path, source: Source, uv: str | None) -> Path | None:
         try:
             _build(uv, env, visible_sites)
             (env / ".ready").write_text(source)
-            with tempfile.TemporaryDirectory(
-                dir=root, ignore_cleanup_errors=True
-            ) as directory:
-                link = Path(directory) / "current"
-                link.symlink_to(env)
-                Path(link).replace(selector)
+            _publish_selector(root, env, selector)
         except OSError, RuntimeError, subprocess.SubprocessError:
             shutil.rmtree(env, ignore_errors=True)
             raise

@@ -37,6 +37,39 @@ def required_metrics(budgets: dict[str, Any]) -> set[str]:
     return {name for names in budgets["required"].values() for name in names}
 
 
+def _regression_tolerance(
+    rule: dict[str, Any], old: dict[str, Any], previous: float
+) -> float:
+    if rule["kind"] == "bytes":
+        return abs(previous) * 0.01
+    if rule["kind"] == "disk":
+        # Page counts, not allocator steps: no percentage share.
+        return max(old["noise"] * 3, rule["floor"])
+    # Candidate noise must never widen its own margin.
+    return max(old["noise"] * 3, abs(previous) * 0.05, rule["floor"])
+
+
+def _metric_verdict(
+    name: str,
+    value: float,
+    *,
+    ceiling: float,
+    previous: float | None,
+    tolerance: float | None,
+    commit: str,
+    advisory_drift: bool,
+) -> tuple[str, str | None]:
+    if value > ceiling:
+        return "over_budget", None
+    if tolerance is not None and previous is not None:
+        if value > previous + tolerance:
+            accept = None if advisory_drift else accept_line(name, commit, value)
+            return "regressed", accept
+        if value < previous - tolerance:
+            return "improved", None
+    return "pass", None
+
+
 def compare(
     result: dict[str, Any],
     baseline: dict[str, Any] | None = None,
@@ -45,6 +78,7 @@ def compare(
     limits = budgets or load_budgets()
     blocking = required_metrics(limits) if "required" in limits else limits["metrics"]
     old_metrics = baseline.get("gated", {}) if baseline else {}
+    advisory_drift = bool(limits.get("advisory_drift", False))
     failed = False
     for name, metric in result["gated"].items():
         rule = limits["metrics"][name]
@@ -76,26 +110,22 @@ def compare(
             and old is not None
             and previous is not None
         ):
-            if rule["kind"] == "bytes":
-                tolerance = abs(previous) * 0.01
-            elif rule["kind"] == "disk":
-                # Page counts, not allocator steps: no percentage share.
-                tolerance = max(old["noise"] * 3, rule["floor"])
-            else:
-                # Candidate noise must never widen its own margin.
-                tolerance = max(old["noise"] * 3, abs(previous) * 0.05, rule["floor"])
+            tolerance = _regression_tolerance(rule, old, previous)
             metric["regression_limit"] = previous + tolerance
-        if value > rule["ceiling"]:
-            metric["verdict"] = "over_budget"
-        elif tolerance is not None:
-            if value > previous + tolerance:
-                metric["verdict"] = "regressed"
-                if not limits.get("advisory_drift", False):
-                    metric["accept"] = accept_line(name, result["commit"], value)
-            elif value < previous - tolerance:
-                metric["verdict"] = "improved"
+        verdict, accept = _metric_verdict(
+            name,
+            value,
+            ceiling=rule["ceiling"],
+            previous=previous,
+            tolerance=tolerance,
+            commit=result["commit"],
+            advisory_drift=advisory_drift,
+        )
+        metric["verdict"] = verdict
+        if accept is not None:
+            metric["accept"] = accept
         metric["advisory"] = name not in blocking or (
-            metric["verdict"] == "regressed" and limits.get("advisory_drift", False)
+            metric["verdict"] == "regressed" and advisory_drift
         )
         failed |= not metric["advisory"] and metric["verdict"] in (
             "regressed",
