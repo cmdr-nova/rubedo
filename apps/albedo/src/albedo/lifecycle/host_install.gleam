@@ -21,6 +21,7 @@ import albedo/kernel/environment
 import albedo/kernel/python_tree
 import albedo/lifecycle/process_name
 import albedo/network/trust
+import albedo_bytes/term
 import albedo_bytes/text
 import albedo_file
 import albedo_ports
@@ -70,7 +71,7 @@ fn open_python(request: PythonScript) -> Result(Port, String) {
       let environment =
         list.append(
           list.map(trust.environment(), fn(entry) {
-            #(entry.0, to_dynamic(entry.1))
+            #(entry.0, term.to_dynamic(entry.1))
           }),
           additions(request),
         )
@@ -112,7 +113,7 @@ fn open_kernel_script(request: PythonScript) -> Result(Port, String) {
 
 fn additions(request: PythonScript) -> List(#(Charlist, Dynamic)) {
   list.map(request.environment, fn(entry) {
-    #(charlist.from_string(entry.0), to_dynamic(binary_to_list(entry.1)))
+    #(charlist.from_string(entry.0), term.to_dynamic(binary_to_list(entry.1)))
   })
 }
 
@@ -121,6 +122,3 @@ fn code_priv_dir(application: Atom) -> Dynamic
 
 @external(erlang, "erlang", "binary_to_list")
 fn binary_to_list(text: String) -> Charlist
-
-@external(erlang, "gleam_stdlib", "identity")
-fn to_dynamic(value: a) -> Dynamic

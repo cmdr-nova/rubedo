@@ -11,6 +11,8 @@
 //// reasons: `enoent` and other POSIX atoms, `invalid` for content that is not
 //// the expected JSON, and `busy` when the settings lock stays held.
 
+import albedo_bytes/term
+import albedo_bytes/term_codec
 import albedo_bytes/text as native_text
 import albedo_clock
 import albedo_file
@@ -53,9 +55,9 @@ fn config_path(home: String) -> String {
 /// encoded as JSON otherwise. An error is the file module's reason, such as
 /// `enospc`, or `invalid` when `data` cannot be JSON-encoded.
 pub fn write(path: String, data: Dynamic) -> Result(Nil, Dynamic) {
-  let encoded = case is_binary(data) {
-    True -> Ok(as_bytes(data))
-    False ->
+  let encoded = case term_codec.binary(data) {
+    Ok(bytes) -> Ok(bytes)
+    Error(Nil) ->
       albedo_protect.attempt(fn() {
         bit_array.from_string(albedo_json.encode(data))
       })
@@ -630,20 +632,11 @@ fn without_keys(config: Object) -> Object {
 
 // ---- values -----------------------------------------------------------------
 
-/// `value` as an object, or an error when it is any other JSON value. The
-/// object is the same term, not a copy.
+/// `value` as an object, or an error when it is any other JSON value.
 pub fn object(value: Dynamic) -> Result(Object, Nil) {
-  case is_map(value) {
-    True -> Ok(unsafe_object(value))
-    False -> Error(Nil)
-  }
+  decode.run(value, decode.dict(decode.string, decode.dynamic))
+  |> result.replace_error(Nil)
 }
-
-@external(erlang, "erlang", "is_map")
-fn is_map(value: Dynamic) -> Bool
-
-@external(erlang, "gleam_stdlib", "identity")
-fn unsafe_object(value: Dynamic) -> Object
 
 fn is_object(value: Dynamic) -> Bool {
   result.is_ok(object(value))
@@ -685,8 +678,9 @@ pub fn null() -> Dynamic {
 
 /// Any value as dynamic data. Gleam dicts, strings, ints, bools and lists are
 /// their JSON terms.
-@external(erlang, "gleam_stdlib", "identity")
-pub fn to_dynamic(value: a) -> Dynamic
+pub fn to_dynamic(value: a) -> Dynamic {
+  term.to_dynamic(value)
+}
 
 // ---- natives ----------------------------------------------------------------
 
@@ -694,9 +688,3 @@ pub fn to_dynamic(value: a) -> Dynamic
 fn text_path(path: String) -> String {
   native_text.to_string(to_dynamic(path)) |> result.unwrap(path)
 }
-
-@external(erlang, "erlang", "is_binary")
-fn is_binary(value: Dynamic) -> Bool
-
-@external(erlang, "gleam_stdlib", "identity")
-fn as_bytes(value: Dynamic) -> BitArray

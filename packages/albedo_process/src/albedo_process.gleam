@@ -5,6 +5,7 @@
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}
+import gleam/erlang/process
 import gleam/list
 import gleam/result
 
@@ -35,6 +36,24 @@ pub fn collect_over(words: Int) -> Nil {
     }
     False -> Nil
   }
+}
+
+/// Decodes an Erlang `pid()` from a dynamic term.
+pub fn decode_pid(value: Dynamic) -> Result(process.Pid, Nil) {
+  case is_pid(value) {
+    True -> Ok(unsafe_pid(value))
+    False -> Error(Nil)
+  }
+}
+
+/// A `gleam/dynamic/decode` decoder for Erlang process identifiers.
+pub fn pid_decoder() -> decode.Decoder(process.Pid) {
+  decode.new_primitive_decoder("Pid", fn(value) {
+    case decode_pid(value) {
+      Ok(pid) -> Ok(pid)
+      Error(Nil) -> Error(process.self())
+    }
+  })
 }
 
 /// The calling process's heap plus the binaries it references, in words, as
@@ -77,3 +96,9 @@ fn process_info(pid: Dynamic, item: Atom) -> Dynamic
 
 @external(erlang, "erlang", "garbage_collect")
 fn garbage_collect() -> Bool
+
+@external(erlang, "erlang", "is_pid")
+fn is_pid(value: Dynamic) -> Bool
+
+@external(erlang, "gleam_stdlib", "identity")
+fn unsafe_pid(value: Dynamic) -> process.Pid

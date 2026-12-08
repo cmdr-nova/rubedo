@@ -5,6 +5,7 @@
 
 import albedo/kernel/environment
 import albedo/kernel/native
+import albedo_bytes/term
 import albedo_clock
 import albedo_env
 import gleam/bytes_tree.{type BytesTree}
@@ -152,7 +153,7 @@ const gone = 3
 
 /// The subject a relay's owner writes to.
 pub fn commands(relay: Pid, owner: Pid) -> Subject(Command) {
-  process.unsafely_create_subject(relay, pid_to_dynamic(owner))
+  process.unsafely_create_subject(relay, term.to_dynamic(owner))
 }
 
 /// Owns a local kernel's socket for `owner` and speaks as a bridge port
@@ -161,7 +162,7 @@ pub fn commands(relay: Pid, owner: Pid) -> Subject(Command) {
 pub fn relay(owner: Pid, socket: String, start: fn() -> Int) -> Nil {
   let watch = process.monitor(owner)
   let to_owner =
-    process.unsafely_create_subject(owner, pid_to_dynamic(process.self()))
+    process.unsafely_create_subject(owner, term.to_dynamic(process.self()))
   case start() {
     0 ->
       case
@@ -222,6 +223,3 @@ fn relay_loop(
     }
   }
 }
-
-@external(erlang, "gleam_stdlib", "identity")
-fn pid_to_dynamic(pid: Pid) -> Dynamic

@@ -15,6 +15,7 @@
 //// the caller, which reads and closes it itself.
 
 import albedo_bytes
+import albedo_bytes/term
 import albedo_clock
 import albedo_ports
 import albedo_protect
@@ -216,7 +217,7 @@ fn events(port: Port, caller: Result(Monitor, Nil)) -> process.Selector(Event) {
       }
     })
     |> process.select_record(atom.create("EXIT"), 2, fn(message) {
-      let port = to_dynamic(port)
+      let port = term.to_dynamic(port)
       case decode.run(message, decode.at([1], decode.dynamic)) {
         Ok(from) if from == port ->
           case decode.run(message, decode.at([2], decode.dynamic)) {
@@ -354,6 +355,3 @@ fn command(port: Port, data: BitArray) -> Result(Nil, String) {
 fn close(port: Port) -> Nil {
   albedo_ports.close(port)
 }
-
-@external(erlang, "gleam_stdlib", "identity")
-fn to_dynamic(value: a) -> Dynamic

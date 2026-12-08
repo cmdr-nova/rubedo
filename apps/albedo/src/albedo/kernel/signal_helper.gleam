@@ -10,8 +10,10 @@
 import albedo/kernel/environment
 import albedo/kernel/python_tree
 import albedo/lifecycle/process_name as python_name
+import albedo_bytes/term
 import albedo_bytes/term_codec
 import albedo_file
+import albedo_process
 import albedo_protect
 import gleam/bit_array
 import gleam/dict.{type Dict}
@@ -127,10 +129,9 @@ fn received(reply: Reply) -> Answer {
 }
 
 fn ensure() -> Result(Pid, Nil) {
-  let found = whereis(name())
-  case is_pid(found) {
-    True -> Ok(unsafe_pid(found))
-    False -> start()
+  case albedo_process.decode_pid(whereis(name())) {
+    Ok(pid) -> Ok(pid)
+    Error(Nil) -> start()
   }
 }
 
@@ -355,7 +356,7 @@ fn exit_message(port: Port, message: Dynamic) -> Message {
   let exit = atom.to_dynamic(atom.create("EXIT"))
   case term_codec.tuple(message) {
     Ok([tag, from, _]) if tag == exit ->
-      case from == port_to_dynamic(port) {
+      case from == term.to_dynamic(port) {
         True -> PortExited
         False -> Ignored
       }
@@ -409,15 +410,6 @@ fn register(name: Atom, pid: Pid) -> Bool
 
 @external(erlang, "erlang", "whereis")
 fn whereis(name: Atom) -> Dynamic
-
-@external(erlang, "erlang", "is_pid")
-fn is_pid(value: Dynamic) -> Bool
-
-@external(erlang, "gleam_stdlib", "identity")
-fn unsafe_pid(value: Dynamic) -> Pid
-
-@external(erlang, "gleam_stdlib", "identity")
-fn port_to_dynamic(port: Port) -> Dynamic
 
 fn join(directory: String, name: String) -> String {
   albedo_file.join(directory, name)

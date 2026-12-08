@@ -6,6 +6,7 @@
 //// the halts.
 
 import albedo/lifecycle/build_identity
+import albedo_bytes/term
 import albedo_clock
 import albedo_env
 import albedo_file
@@ -218,7 +219,7 @@ fn inspect_home(given: Dict(String, String)) -> Bool {
     True -> {
       let home = dict.get(given, "HOME") |> result.unwrap("")
       let expected = #(atom.create("ok"), [[charlist.from_string(home)]])
-      init_argument(atom.create("home")) == to_dynamic(expected)
+      init_argument(atom.create("home")) == term.to_dynamic(expected)
     }
   }
 }
@@ -413,9 +414,6 @@ fn proplist_value(key: Atom, list: Dynamic) -> Dynamic
 
 @external(erlang, "init", "get_argument")
 fn init_argument(name: Atom) -> Dynamic
-
-@external(erlang, "gleam_stdlib", "identity")
-fn to_dynamic(value: a) -> Dynamic
 
 @external(erlang, "binary", "split")
 fn split_lines(

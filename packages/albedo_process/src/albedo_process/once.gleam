@@ -30,9 +30,9 @@
 //// owner except killing it by hand.
 
 import albedo_process/internal/table
-import gleam/dynamic.{type Dynamic}
+import albedo_process/internal/term
 import gleam/erlang/process.{type Pid, type Subject}
-import gleam/erlang/reference.{type Reference}
+import gleam/erlang/reference
 import gleam/option.{type Option, None, Some}
 import gleam/result
 
@@ -72,7 +72,7 @@ fn start_claim(
   let claim = #(once.namespace, key)
   let caller = process.self()
   let started = process.new_subject()
-  let go = reference_tag(reference.new())
+  let go = term.to_dynamic(reference.new())
   // The claimed process runs the job itself. A separate monitor only retires
   // the claim, so killing the returned process cannot leave an unlinked job
   // behind.
@@ -212,6 +212,3 @@ fn lookup(table: Table, claim: Claim) -> List(#(Claim, Pid))
 
 @external(erlang, "ets", "delete_object")
 fn delete_object(table: Table, row: #(Claim, Pid)) -> Bool
-
-@external(erlang, "gleam_stdlib", "identity")
-fn reference_tag(reference: Reference) -> Dynamic

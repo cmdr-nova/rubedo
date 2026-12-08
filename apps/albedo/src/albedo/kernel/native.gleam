@@ -6,8 +6,10 @@
 //// socket returns a value instead, so a dead peer never crashes its owner.
 
 import albedo/lifecycle/process_name as python_name
+import albedo_bytes/term
 import albedo_bytes/term_codec
 import albedo_bytes/text
+import albedo_process
 import albedo_protect
 import gleam/bytes_tree.{type BytesTree}
 import gleam/dynamic.{type Dynamic}
@@ -197,15 +199,16 @@ pub fn connect(
 }
 
 fn list_options(options: List(SocketOption)) -> List(Dynamic) {
-  let packet = fn(kind) { pair(#(atom.create("packet"), kind)) }
+  let packet = fn(kind) { term.to_dynamic(#(atom.create("packet"), kind)) }
   list.map(options, fn(option) {
     case option {
       Local -> atom.to_dynamic(atom.create("local"))
       SocketBinary -> atom.to_dynamic(atom.create("binary"))
       Framed -> packet(dynamic.int(4))
       Lines -> packet(atom.to_dynamic(atom.create("line")))
-      Active(on) -> pair(#(atom.create("active"), dynamic.bool(on)))
-      Buffer(bytes) -> pair(#(atom.create("buffer"), dynamic.int(bytes)))
+      Active(on) -> term.to_dynamic(#(atom.create("active"), dynamic.bool(on)))
+      Buffer(bytes) ->
+        term.to_dynamic(#(atom.create("buffer"), dynamic.int(bytes)))
     }
   })
 }
@@ -292,11 +295,11 @@ pub fn exit_of(message: Dynamic, from: Dynamic) -> Bool {
 }
 
 pub fn port_to_dynamic(port: Port) -> Dynamic {
-  identity(port)
+  term.to_dynamic(port)
 }
 
 pub fn socket_to_dynamic(socket: Socket) -> Dynamic {
-  identity(socket)
+  term.to_dynamic(socket)
 }
 
 /// A term as `~p` prints it, for error text.
@@ -338,12 +341,6 @@ fn gen_tcp_send(socket: Socket, data: BytesTree) -> Dynamic
 @external(erlang, "gen_tcp", "close")
 fn gen_tcp_close(socket: Socket) -> Dynamic
 
-@external(erlang, "gleam_stdlib", "identity")
-fn identity(value: a) -> Dynamic
-
-@external(erlang, "gleam_stdlib", "identity")
-fn pair(value: #(Atom, Dynamic)) -> Dynamic
-
 @external(erlang, "io_lib", "format")
 fn io_lib_format(pattern: Charlist, args: List(Dynamic)) -> Dynamic
 
@@ -356,7 +353,7 @@ pub fn log(event: a) -> Nil {
     albedo_protect.attempt(fn() {
       logger_error(
         charlist.from_string("albedo_python: ~0p"),
-        [identity(event)],
+        [term.to_dynamic(event)],
         dynamic.properties([
           #(atom.to_dynamic(atom.create("gl")), whereis(atom.create("user"))),
         ]),
@@ -376,10 +373,9 @@ fn process_name(python: String, role: Charlist) -> String {
 
 /// The registered process, when there is one.
 pub fn whereis_pid(name: Atom) -> Option(Pid) {
-  let found = whereis(name)
-  case is_pid(found) {
-    True -> Some(unsafe_pid(found))
-    False -> None
+  case albedo_process.decode_pid(whereis(name)) {
+    Ok(pid) -> Some(pid)
+    Error(Nil) -> None
   }
 }
 
@@ -400,12 +396,6 @@ fn whereis(name: Atom) -> Dynamic
 
 @external(erlang, "erlang", "register")
 fn erlang_register(name: Atom, pid: Pid) -> Bool
-
-@external(erlang, "erlang", "is_pid")
-fn is_pid(value: Dynamic) -> Bool
-
-@external(erlang, "gleam_stdlib", "identity")
-fn unsafe_pid(value: Dynamic) -> Pid
 
 @external(erlang, "logger", "error")
 fn logger_error(format: Charlist, args: List(Dynamic), meta: Dynamic) -> Dynamic

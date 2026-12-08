@@ -9,6 +9,7 @@ import albedo_lint/runtime_ffi_owners_test
 import albedo_lint/storage_rules_test
 import albedo_lint/text_decisions_test
 import albedo_lint/token_estimates_test
+import albedo_lint/unchecked_cast_test
 
 import argv
 import gleam/int
@@ -30,6 +31,7 @@ pub fn main() -> Nil {
   text_decisions_test.run(root <> "/text_decisions_test")
   token_estimates_test.run(root <> "/token_estimates_test")
   file_owner_test.run(root <> "/file_owner_test")
+  unchecked_cast_test.run(root <> "/unchecked_cast_test")
   let assert Ok(_) = simplifile.delete(root)
   Nil
 }

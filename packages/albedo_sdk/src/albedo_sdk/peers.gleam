@@ -9,6 +9,7 @@
 //// the survivors' services become visible, so no consumer can obtain a
 //// callback from a publisher that later fails startup.
 
+import albedo_bytes/term
 import albedo_process/actor_call
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -387,7 +388,7 @@ pub fn register(
   key: Key(service),
   service: service,
 ) -> Result(Nil, String) {
-  peers.register(spec(key), to_dynamic(service))
+  peers.register(spec(key), term.to_dynamic(service))
 }
 
 /// Look up a peer service registered under typed `key`.
@@ -407,9 +408,6 @@ pub fn lookup_status(peers: Peers, key: Key(service)) -> Status(service) {
     NotInstalled -> NotInstalled
   }
 }
-
-@external(erlang, "gleam_stdlib", "identity")
-fn to_dynamic(value: a) -> Dynamic
 
 @external(erlang, "gleam_stdlib", "identity")
 fn from_dynamic(value: Dynamic) -> a

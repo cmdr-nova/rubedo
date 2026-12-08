@@ -241,7 +241,9 @@ fn single_list(documents: List(Dynamic)) -> Result(List(Dynamic), Nil) {
   case documents {
     [document] ->
       case is_list(document) {
-        True -> Ok(as_list(document))
+        True ->
+          decode.run(document, decode.list(decode.dynamic))
+          |> result.replace_error(Nil)
         False -> Error(Nil)
       }
     _ -> Error(Nil)
@@ -287,6 +289,3 @@ fn tuple_size(value: Dynamic) -> Int
 
 @external(erlang, "erlang", "element")
 fn element(position: Int, tuple: Dynamic) -> Dynamic
-
-@external(erlang, "gleam_stdlib", "identity")
-fn as_list(value: Dynamic) -> List(Dynamic)

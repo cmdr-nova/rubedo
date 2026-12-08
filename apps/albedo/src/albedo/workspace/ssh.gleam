@@ -11,6 +11,8 @@
 import albedo/kernel/environment
 import albedo/kernel/python_tree
 import albedo/lifecycle/process_name
+import albedo_bytes
+import albedo_bytes/term
 import albedo_clock
 import albedo_file
 import albedo_ports
@@ -392,7 +394,7 @@ pub fn open_remote(
 }
 
 fn dynamic_charlist(text: String) -> Dynamic {
-  dynamic_from(charlist.from_string(text))
+  term.to_dynamic(charlist.from_string(text))
 }
 
 // ---------------------------------------------------------------------------
@@ -696,7 +698,8 @@ fn collect(
         }
       }
     Ok(albedo_ports.Exited(0)) ->
-      Ok(unchecked_text(bit_array.concat(list.reverse(output))))
+      albedo_bytes.utf8(bit_array.concat(list.reverse(output)))
+      |> result.replace_error("albedo_ssh.py wrote invalid UTF-8")
     Ok(albedo_ports.Exited(status)) ->
       Error("albedo_ssh.py exited " <> int.to_string(status))
     Ok(_) -> collect(port, output, deadline, on_line, partial)
@@ -707,12 +710,17 @@ fn collect(
   }
 }
 
-/// Hands every complete line in `bytes` to `each` and answers the
+/// Hands every complete valid UTF-8 line in `bytes` to `each` and answers the
 /// unfinished rest.
 fn lines(bytes: BitArray, each: fn(String) -> Nil) -> BitArray {
   let assert [rest, ..complete] =
     list.reverse(binary_split(bytes, <<"\n">>, [Global]))
-  list.each(list.reverse(complete), fn(line) { each(unchecked_text(line)) })
+  list.each(list.reverse(complete), fn(line) {
+    case albedo_bytes.utf8(line) {
+      Ok(text) -> each(text)
+      Error(Nil) -> Nil
+    }
+  })
   rest
 }
 
@@ -726,14 +734,6 @@ fn binary_split(
   pattern: BitArray,
   options: List(SplitOption),
 ) -> List(BitArray)
-
-/// What the helper or remote command wrote, as text. It is not checked:
-/// callers have always read the bytes the program wrote.
-@external(erlang, "gleam_stdlib", "identity")
-fn unchecked_text(bytes: BitArray) -> String
-
-@external(erlang, "gleam_stdlib", "identity")
-fn dynamic_from(value: a) -> Dynamic
 
 /// The cache's registered name, `albedo_ssh`, which every caller shares.
 @external(erlang, "gleam_stdlib", "identity")

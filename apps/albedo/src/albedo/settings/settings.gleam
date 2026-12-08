@@ -12,6 +12,7 @@
 //// is `503 settings_unavailable`.
 
 import albedo/settings/projection
+import albedo_bytes/term
 import albedo_json
 import albedo_model as types
 import albedo_protect
@@ -1714,10 +1715,8 @@ fn get_or(fields: Object, name: String, default: Dynamic) -> Dynamic {
 }
 
 fn object_or_invalid(value: Dynamic) -> Result(Object, Refusal) {
-  case is_map(value) {
-    True -> Ok(unsafe_object(value))
-    False -> Error(invalid())
-  }
+  decode.run(value, decode.dict(decode.string, decode.dynamic))
+  |> result.replace_error(invalid())
 }
 
 fn empty() -> Dynamic {
@@ -1734,14 +1733,9 @@ fn encode(value: Dynamic) -> String {
   albedo_json.encode(value)
 }
 
-@external(erlang, "gleam_stdlib", "identity")
-fn dynamic_of(value: a) -> Dynamic
-
-@external(erlang, "gleam_stdlib", "identity")
-fn unsafe_object(value: Dynamic) -> Object
-
-@external(erlang, "erlang", "is_map")
-fn is_map(value: Dynamic) -> Bool
+fn dynamic_of(value: a) -> Dynamic {
+  term.to_dynamic(value)
+}
 
 /// Distinct values by Erlang's term order, where `1` and `1.0` are equal.
 @external(erlang, "lists", "usort")

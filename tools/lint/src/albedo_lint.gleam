@@ -22,6 +22,7 @@ import albedo_lint/rules/term_codec
 import albedo_lint/rules/text_decisions
 import albedo_lint/rules/text_scalars
 import albedo_lint/rules/token_estimates
+import albedo_lint/rules/unchecked_cast
 import albedo_lint/rules/unicode_owner
 import argv
 import gleam/io
@@ -60,6 +61,7 @@ pub fn main() -> Nil {
         env_owner.rule(index),
         file_owner.rule(index),
         term_codec.rule(index),
+        unchecked_cast.rule(index),
         unicode_owner.rule(index),
         extension_external.rule(index),
         core_extension_import.rule(index),
@@ -82,6 +84,8 @@ fn check_allowlists_main(root: String) -> Nil {
         |> list.map(process_registration.describe_stale),
       file_owner.stale_edges(index, file_owner.edges)
         |> list.map(file_owner.describe_stale),
+      unchecked_cast.stale_entries(index, unchecked_cast.reviewed)
+        |> list.map(unchecked_cast.describe_stale),
     ])
   case messages {
     [] -> Nil

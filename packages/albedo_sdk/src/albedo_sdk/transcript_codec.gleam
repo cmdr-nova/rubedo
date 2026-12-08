@@ -142,9 +142,9 @@ pub fn unpack(
       #("user_image", [text, images]) -> {
         use text <- result.try(binary_text(text))
         // Rows from before multiple images hold one image, not a list.
-        let images = case is_list(images) {
-          True -> coerce(images)
-          False -> [images]
+        let images = case list_of(images) {
+          Ok(list) -> list
+          Error(Nil) -> [images]
         }
         use images <- result.map(image_codec.load_all(images, read))
         types.UserImage(text, images)
@@ -216,7 +216,10 @@ pub fn unpack_list(
   }
   case items {
     Ok(items) ->
-      list.map(items, fn(item) { unpack(coerce(item), read) }) |> result.all
+      list.map(items, fn(item) {
+        term_codec.binary(item) |> result.try(unpack(_, read))
+      })
+      |> result.all
     Error(Nil) -> Error(Nil)
   }
 }
@@ -296,9 +299,11 @@ fn binary_text(value: Dynamic) -> Result(String, Nil) {
 }
 
 fn list_of(value: Dynamic) -> Result(List(Dynamic), Nil) {
-  case is_list(value) {
-    True -> Ok(coerce(value))
-    False -> Error(Nil)
+  case albedo_protect.attempt(fn() { list_length(value) }) {
+    Ok(_) ->
+      decode.run(value, decode.list(decode.dynamic))
+      |> result.replace_error(Nil)
+    Error(_) -> Error(Nil)
   }
 }
 
@@ -312,11 +317,10 @@ fn map_field(value: Dynamic, key: String) -> Result(Dynamic, Nil) {
   }
 }
 
-@external(erlang, "erlang", "is_list")
-fn is_list(value: Dynamic) -> Bool
+/// `erlang:length/1` returns the length of a proper list and raises `badarg`
+/// on improper lists and non-lists.
+@external(erlang, "erlang", "length")
+fn list_length(value: Dynamic) -> Int
 
 @external(erlang, "erlang", "is_map")
 fn is_map(value: Dynamic) -> Bool
-
-@external(erlang, "gleam_stdlib", "identity")
-fn coerce(value: a) -> b

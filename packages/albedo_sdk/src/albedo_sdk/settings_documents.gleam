@@ -4,6 +4,7 @@
 //// together and recovers after a crash. Hold `with_lock` across a read and the
 //// commit that depends on it.
 
+import albedo_bytes/term
 import albedo_sdk/credential_store
 import albedo_sdk/settings_store
 import gleam/dict.{type Dict}
@@ -15,7 +16,7 @@ import gleam/result
 /// The JSON object saved as `file` under `home`, or an empty object when the
 /// file is absent. A file that is not a readable JSON object is an error.
 pub fn read(home: String, file: String) -> Result(Dynamic, String) {
-  settings_store.load(home, file) |> result.map(dynamic_object)
+  settings_store.load(home, file) |> result.map(term.to_dynamic)
 }
 
 /// The object under `key` in a document, or an empty one when it is absent.
@@ -60,6 +61,3 @@ pub fn commit_group(
 pub fn mcp_secrets(home: String) -> Result(Dict(String, Dynamic), Dynamic) {
   credential_store.mcp(home) |> result.map_error(atom.to_dynamic)
 }
-
-@external(erlang, "gleam_stdlib", "identity")
-fn dynamic_object(document: Dict(String, Dynamic)) -> Dynamic

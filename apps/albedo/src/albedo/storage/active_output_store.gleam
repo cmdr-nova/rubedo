@@ -8,10 +8,12 @@
 
 import albedo/workspace/disk
 import albedo_bytes/digest
+import albedo_bytes/term
 import albedo_bytes/term_codec
 import albedo_clock
 import albedo_file
 import albedo_file/info as file_info
+import albedo_process
 import albedo_process/pinned
 import albedo_protect
 import albedo_sdk/http_api
@@ -787,7 +789,10 @@ fn owner_alive(raw: Dynamic) -> Bool {
     }
     Error(_) -> raw
   }
-  is_pid(pid) && process.is_alive(unsafe_pid(pid))
+  case albedo_process.decode_pid(pid) {
+    Ok(pid) -> process.is_alive(pid)
+    Error(Nil) -> False
+  }
 }
 
 fn decode_valid_utf8(bytes: BitArray, attempts: Int) -> String {
@@ -1051,9 +1056,6 @@ fn map_get(key: Atom, map: Dynamic, default: Dynamic) -> Dynamic
 @external(erlang, "maps", "get")
 fn map_get_strict(key: Atom, map: Dynamic) -> Dynamic
 
-@external(erlang, "erlang", "is_pid")
-fn is_pid(value: Dynamic) -> Bool
-
 @external(erlang, "erlang", "pid_to_list")
 fn erl_pid_to_list(pid: Pid) -> Charlist
 
@@ -1064,10 +1066,8 @@ fn erl_list_to_pid(text: Dynamic) -> Pid
 fn binary_to_charlist(text: String) -> Dynamic
 
 @external(erlang, "gleam_stdlib", "identity")
-fn unsafe_pid(value: Dynamic) -> Pid
-
-@external(erlang, "gleam_stdlib", "identity")
 fn unsafe_text(bytes: BitArray) -> String
 
-@external(erlang, "gleam_stdlib", "identity")
-fn to_dynamic(value: a) -> Dynamic
+fn to_dynamic(value: a) -> Dynamic {
+  term.to_dynamic(value)
+}

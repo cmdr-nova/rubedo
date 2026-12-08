@@ -11,6 +11,7 @@
 //// process they are connected to, and the halts.
 
 import albedo/lifecycle/standby
+import albedo_bytes/term
 import albedo_env
 import albedo_file
 import albedo_ports
@@ -114,8 +115,8 @@ fn listen(path: String) -> Socket {
     as "standby socket not opened"
   let address =
     dict.from_list([
-      #(atom.create("family"), to_dynamic(Local)),
-      #(atom.create("path"), to_dynamic(path)),
+      #(atom.create("family"), term.to_dynamic(Local)),
+      #(atom.create("path"), term.to_dynamic(path)),
     ])
   let assert True = socket_bind(socket, address) == ok()
     as "standby socket not bound"
@@ -703,6 +704,3 @@ fn put_chars(device: Device, data: BitArray) -> Atom
 
 @external(erlang, "gleam_stdlib", "identity")
 fn unsafe_name(name: Atom) -> process.Name(message)
-
-@external(erlang, "gleam_stdlib", "identity")
-fn to_dynamic(value: a) -> Dynamic

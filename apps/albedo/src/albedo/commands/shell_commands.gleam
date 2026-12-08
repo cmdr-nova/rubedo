@@ -9,6 +9,8 @@ import albedo/kernel/python_tree
 import albedo/refusal.{type Refusal}
 import albedo/storage/operations
 import albedo/usage/usage
+import albedo_bytes
+import albedo_bytes/term
 import albedo_file
 import albedo_ports
 import albedo_protect
@@ -888,7 +890,7 @@ type WorkerEvent {
 
 fn worker_events(worker: Worker) -> process.Selector(WorkerEvent) {
   let port = worker.port
-  let port_term = dynamic_from(port)
+  let port_term = term.to_dynamic(port)
   process.new_selector()
   |> albedo_ports.select(port, fn(event) {
     case event {
@@ -915,16 +917,23 @@ fn worker_events(worker: Worker) -> process.Selector(WorkerEvent) {
 fn serve(worker: Worker, ended: Bool) -> Nil {
   case process.selector_receive_forever(worker_events(worker)) {
     Frame(data) -> {
-      let text = unchecked_text(data)
-      let stored = case albedo_protect.rescue(fn() { worker.receive(text) }) {
-        Ok(stored) -> stored
-        Error(crash) ->
-          Error(
-            "shell capture "
-            <> atom.to_string(crash.class)
-            <> ": "
-            <> albedo_protect.describe(crash.reason),
-          )
+      let #(text, stored) = case albedo_bytes.utf8(data) {
+        Ok(text) -> {
+          let stored = case
+            albedo_protect.rescue(fn() { worker.receive(text) })
+          {
+            Ok(stored) -> stored
+            Error(crash) ->
+              Error(
+                "shell capture "
+                <> atom.to_string(crash.class)
+                <> ": "
+                <> albedo_protect.describe(crash.reason),
+              )
+          }
+          #(text, stored)
+        }
+        Error(Nil) -> #("", Error("shell capture frame is not valid UTF-8"))
       }
       case stored {
         Ok(Nil) -> {
@@ -985,14 +994,6 @@ fn drain(worker: Worker, reason: String) -> Nil {
     Ignored -> drain(worker, reason)
   }
 }
-
-/// A frame as the capture callback reads it. It is not checked here: the
-/// callback decodes it and refuses what is not a valid frame.
-@external(erlang, "gleam_stdlib", "identity")
-fn unchecked_text(bytes: BitArray) -> String
-
-@external(erlang, "gleam_stdlib", "identity")
-fn dynamic_from(value: a) -> Dynamic
 
 fn filename_join(directory: String, name: String) -> String {
   albedo_file.join(directory, name)

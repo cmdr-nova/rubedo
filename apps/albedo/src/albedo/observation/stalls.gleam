@@ -13,8 +13,10 @@
 //// `erlang:system_monitor` and the process and term inspection behind each
 //// line have no Gleam library, so they are bound here directly.
 
+import albedo_bytes/term
 import albedo_bytes/text
 import albedo_clock
+import albedo_process
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}
@@ -347,11 +349,7 @@ fn message_queue_len() -> Int {
 }
 
 fn whereis(name: Atom) -> Result(Pid, Nil) {
-  let found = erlang_whereis(name)
-  case is_pid(found) {
-    True -> Ok(unsafe_coerce(found))
-    False -> Error(Nil)
-  }
+  albedo_process.decode_pid(erlang_whereis(name))
 }
 
 fn self_info(item: Atom) -> Dynamic {
@@ -391,8 +389,6 @@ fn logger_warning(
   arguments: List(Dynamic),
 ) -> Dynamic
 
-@external(erlang, "gleam_stdlib", "identity")
-fn to_dynamic(value: a) -> Dynamic
-
-@external(erlang, "gleam_stdlib", "identity")
-fn unsafe_coerce(value: Dynamic) -> a
+fn to_dynamic(value: a) -> Dynamic {
+  term.to_dynamic(value)
+}

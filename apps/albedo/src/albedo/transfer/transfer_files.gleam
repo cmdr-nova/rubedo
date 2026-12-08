@@ -3,11 +3,13 @@
 ////
 //// Errors name the path and the posix reason, as in `"/path: enoent"`.
 
+import albedo_bytes
 import albedo_bytes/digest
 import albedo_bytes/term
 import albedo_file
 import albedo_file/info
 import albedo_ports
+import albedo_process
 import gleam/bit_array
 import gleam/bool
 import gleam/crypto
@@ -312,7 +314,10 @@ fn free_line(output: BitArray) -> Result(Int, String) {
 pub fn identity(home: String) -> Result(String, String) {
   let path = albedo_file.join(home, "identity")
   case albedo_file.read_detailed(path) {
-    Ok(bytes) -> Ok(string.trim(bytes_text(bytes)))
+    Ok(bytes) ->
+      albedo_bytes.utf8(bytes)
+      |> result.map(string.trim)
+      |> result.replace_error(path <> ": invalid utf-8")
     Error(info.Unreadable(reason)) ->
       Error(path <> ": " <> atom.to_string(reason))
     Error(info.Missing) -> {
@@ -477,7 +482,10 @@ fn collect_wakes(wakers: List(Pid)) -> List(Pid) {
 
 fn wake(key: String, work: fn() -> Nil) -> Nil {
   process.spawn_unlinked(fn() {
-    case whereis_name(AlbedoTransfer(key)) |> decode.run(pid_decoder()) {
+    case
+      whereis_name(AlbedoTransfer(key))
+      |> decode.run(albedo_process.pid_decoder())
+    {
       Error(_) -> {
         let _ = run_once(key, work)
         Nil
@@ -524,17 +532,8 @@ type AckOutcome {
 }
 
 fn signal_pid(message: Dynamic) -> Result(Pid, Nil) {
-  decode.run(message, decode.at([1], pid_decoder()))
+  decode.run(message, decode.at([1], albedo_process.pid_decoder()))
   |> result.replace_error(Nil)
-}
-
-fn pid_decoder() -> decode.Decoder(Pid) {
-  decode.new_primitive_decoder("Pid", fn(value) {
-    case is_pid(value) {
-      True -> Ok(unsafe_pid(value))
-      False -> Error(process.self())
-    }
-  })
 }
 
 // ---- helpers -------------------------------------------------------------------
@@ -576,7 +575,7 @@ fn ok_bytes() -> decode.Decoder(BitArray) {
 }
 
 fn bytes_text(bytes: BitArray) -> String {
-  unsafe_text(bytes)
+  albedo_bytes.utf8_lossy(bytes)
 }
 
 @external(erlang, "file", "open")
@@ -606,9 +605,6 @@ fn datasync(device: Device) -> Dynamic
 @external(erlang, "erlang", "atom_to_binary")
 fn atom_to_binary(reason: Dynamic) -> String
 
-@external(erlang, "gleam_stdlib", "identity")
-fn unsafe_text(bytes: BitArray) -> String
-
 @external(erlang, "binary", "split")
 fn split_bytes(
   bytes: BitArray,
@@ -630,9 +626,3 @@ fn whereis_name(name: WorkerName) -> Dynamic
 
 @external(erlang, "erlang", "send")
 fn send(pid: Pid, message: Signal) -> Signal
-
-@external(erlang, "erlang", "is_pid")
-fn is_pid(value: Dynamic) -> Bool
-
-@external(erlang, "gleam_stdlib", "identity")
-fn unsafe_pid(value: Dynamic) -> Pid

@@ -5,7 +5,7 @@ import albedo_json/fields
 import albedo_model as types
 import albedo_model/reasoning
 import albedo_protect
-import gleam/dict.{type Dict}
+import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/json.{type Json}
@@ -275,9 +275,9 @@ fn rewrite_arguments(
 }
 
 fn put(object: Dynamic, key: String, value: Dynamic) -> Dynamic {
-  let map: Dict(String, Dynamic) = coerce(object)
-  coerce(dict.insert(map, key, value))
+  let assert Ok(map) = fields.object_fields(object)
+  dict.insert(map, key, value)
+  |> dict.to_list
+  |> list.map(fn(entry) { #(dynamic.string(entry.0), entry.1) })
+  |> dynamic.properties
 }
-
-@external(erlang, "gleam_stdlib", "identity")
-fn coerce(value: a) -> b

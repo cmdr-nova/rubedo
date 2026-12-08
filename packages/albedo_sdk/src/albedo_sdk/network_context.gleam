@@ -1,5 +1,6 @@
 //// Outbound routing is local to the calling process, not inherited by children.
 
+import albedo_bytes/term
 import albedo_env
 import albedo_http
 import albedo_http/route.{type Route, Direct}
@@ -21,7 +22,7 @@ pub fn current() -> Route {
   let route = get(key)
   case route == atom.to_dynamic(atom.create("undefined")) {
     True -> Direct
-    False -> coerce(route)
+    False -> unsafe_route(route)
   }
 }
 
@@ -56,7 +57,7 @@ fn provider_timeout_cap() -> Option(Int) {
 /// Restore the outer route on return or exception. Spawned workers do not
 /// inherit it; wrap their function with `carried`.
 pub fn with_route(route: Route, run: fn() -> value) -> value {
-  let previous = put(key, coerce(route))
+  let previous = put(key, term.to_dynamic(route))
   albedo_protect.finally(run, fn() {
     put(key, previous)
     Nil
@@ -86,4 +87,4 @@ fn get(key: String) -> Dynamic
 fn put(key: String, value: Dynamic) -> Dynamic
 
 @external(erlang, "gleam_stdlib", "identity")
-fn coerce(value: a) -> b
+fn unsafe_route(value: Dynamic) -> Route

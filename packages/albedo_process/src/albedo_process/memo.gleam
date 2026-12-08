@@ -21,6 +21,7 @@
 //// leave one of the values; there is no read-modify-write operation.
 
 import albedo_clock
+import albedo_process/internal/term
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -99,7 +100,7 @@ fn native_put(
   process.call(owner(), call_timeout_ms, Put(
     namespace,
     key,
-    #(to_dynamic(value), deadline),
+    #(term.to_dynamic(value), deadline),
     _,
   ))
 }
@@ -281,6 +282,3 @@ fn owner_name() -> process.Name(Message) {
 
 @external(erlang, "erlang", "binary_to_atom")
 fn binary_to_atom(name: String) -> process.Name(Message)
-
-@external(erlang, "gleam_stdlib", "identity")
-fn to_dynamic(value: a) -> Dynamic

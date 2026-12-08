@@ -16,7 +16,9 @@ import gleam/erlang/charlist.{type Charlist}
 import gleam/erlang/port.{type Port}
 import gleam/erlang/process.{type Selector}
 import gleam/int
+import gleam/list
 import gleam/result
+import gleam/string
 
 /// `open_port` settings, spelled as the Erlang terms they encode.
 pub type Setting {
@@ -215,7 +217,9 @@ pub fn find_executable(name: String) -> Result(String, Nil) {
   // `os:find_executable` answers `false` when nothing matches, so convert
   // only after the result decodes as a charlist.
   case decode.run(found, decode.list(decode.int)) {
-    Ok(_) -> Ok(charlist.to_string(unsafe_charlist(found)))
+    Ok(codepoints) ->
+      list.try_map(codepoints, string.utf_codepoint)
+      |> result.map(string.from_utf_codepoints)
     Error(_) -> Error(Nil)
   }
 }
@@ -276,6 +280,3 @@ fn port_info(port: Port, item: atom.Atom) -> Dynamic
 
 @external(erlang, "os", "find_executable")
 fn find(name: Charlist) -> Dynamic
-
-@external(erlang, "gleam_stdlib", "identity")
-fn unsafe_charlist(value: Dynamic) -> Charlist

@@ -16,6 +16,7 @@
 //// credentials with their origin and never continuing an HTTPS request over
 //// plain HTTP.
 
+import albedo_bytes/term
 import albedo_bytes/text
 import albedo_clock
 import albedo_http.{type Options}
@@ -63,9 +64,9 @@ pub type Error {
 /// The error's term printed on one line, as `io_lib`'s `~0p` prints it.
 pub fn describe(error: Error) -> String {
   let term = case error {
-    UnsupportedMethod -> to_dynamic(atom.create("unsupported_method"))
+    UnsupportedMethod -> atom.to_dynamic(atom.create("unsupported_method"))
     Httpc(reason) -> reason
-    Stream(error) -> to_dynamic(error)
+    Stream(error) -> term.to_dynamic(error)
   }
   text.to_string(format(charlist.from_string("~0p"), [term]))
   |> result.lazy_unwrap(fn() { string.inspect(term) })
@@ -213,9 +214,14 @@ fn direct(
       #(charlist.from_string(header.0), charlist.from_string(header.1))
     })
   let request = case body {
-    None -> to_dynamic(#(target, headers))
+    None -> term.to_dynamic(#(target, headers))
     Some(Body(content_type, bytes)) ->
-      to_dynamic(#(target, headers, charlist.from_string(content_type), bytes))
+      term.to_dynamic(#(
+        target,
+        headers,
+        charlist.from_string(content_type),
+        bytes,
+      ))
   }
   let redirect = case follow {
     True -> []
@@ -455,6 +461,3 @@ fn format(format: Charlist, arguments: List(Dynamic)) -> Dynamic
 // iodata, so any bytes pass through unchanged.
 @external(erlang, "gleam_stdlib", "identity")
 fn unchecked_text(bytes: BitArray) -> String
-
-@external(erlang, "gleam_stdlib", "identity")
-fn to_dynamic(value: a) -> Dynamic

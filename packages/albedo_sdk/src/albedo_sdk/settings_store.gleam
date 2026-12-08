@@ -17,6 +17,7 @@
 //// failure into its message and any other crash, including a Gleam `panic`
 //// or failed `let assert`, into `"invalid settings"`.
 
+import albedo_bytes/term
 import albedo_bytes/text
 import albedo_file
 import albedo_file/info as file_info
@@ -385,13 +386,10 @@ pub fn section(
   }
 }
 
-/// `value` as an object without copying it, or an error for any other JSON
-/// value.
+/// `value` as an object, or an error for any other JSON value.
 fn as_object(value: Dynamic) -> Result(Dict(String, Dynamic), Nil) {
-  case is_map(value) {
-    True -> Ok(unsafe_object(value))
-    False -> Error(Nil)
-  }
+  decode.run(value, decode.dict(decode.string, decode.dynamic))
+  |> result.replace_error(Nil)
 }
 
 /// A value as compact JSON, encoded as the native JSON codec does.
@@ -485,8 +483,9 @@ pub fn null() -> Dynamic {
 
 /// Any Gleam value as dynamic data, for documents passed to the store. Gleam
 /// dicts, strings, ints, floats, bools and lists are their JSON terms.
-@external(erlang, "gleam_stdlib", "identity")
-pub fn to_dynamic(value: a) -> Dynamic
+pub fn to_dynamic(value: a) -> Dynamic {
+  term.to_dynamic(value)
+}
 
 // ---- natives ----------------------------------------------------------------
 
@@ -513,9 +512,6 @@ fn throw(raised: Raised) -> a
 
 @external(erlang, "erlang", "error")
 fn erlang_error(refusal: Refusal) -> a
-
-@external(erlang, "gleam_stdlib", "identity")
-fn unsafe_object(value: Dynamic) -> Dict(String, Dynamic)
 
 @external(erlang, "erlang", "is_map")
 fn is_map(value: Dynamic) -> Bool

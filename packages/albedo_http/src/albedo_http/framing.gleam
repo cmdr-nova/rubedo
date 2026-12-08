@@ -7,6 +7,8 @@
 
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
+import gleam/dynamic/decode
+import gleam/erlang/atom
 import gleam/list
 import gleam/string
 
@@ -49,13 +51,9 @@ pub fn of(status: Int, headers: List(#(String, String))) -> Framing {
           case list.key_find(headers, "content-length") {
             Ok(value) -> {
               let #(size, rest) = to_integer(trim(value))
-              case is_integer(size), rest == dynamic.string("") {
-                True, True ->
-                  case coerce(size) {
-                    0 -> Done
-                    size if size > 0 -> Length(size)
-                    _ -> Close
-                  }
+              case decode.run(size, decode.int), rest == dynamic.string("") {
+                Ok(0), True -> Done
+                Ok(size), True if size > 0 -> Length(size)
                 _, _ -> Close
               }
             }
@@ -77,8 +75,9 @@ pub fn closing(headers: List(#(String, String))) -> Bool {
 
 // Whether any header named `name` contains `token`, case-insensitively.
 fn has(headers: List(#(String, String)), name: String, token: String) -> Bool {
+  let nomatch = atom.to_dynamic(atom.create("nomatch"))
   list.any(headers, fn(header) {
-    header.0 == name && find(lowercase(header.1), token) != coerce(Nomatch)
+    header.0 == name && find(lowercase(header.1), token) != nomatch
   })
 }
 
@@ -145,7 +144,7 @@ fn line(
 ) -> Result(#(List(BitArray), Framing, BitArray), String) {
   // A one-byte pattern is a memchr; a two-byte one is compiled per call.
   let found = match(buffer, <<"\n":utf8>>)
-  case found == coerce(Nomatch) {
+  case found == atom.to_dynamic(atom.create("nomatch")) {
     True ->
       case bit_array.byte_size(buffer) {
         size if size > max_chunk_line && chunk == Size ->
@@ -193,10 +192,6 @@ fn chunk_size(text: BitArray, size: Int, digits: Int) -> Result(Int, Nil) {
   }
 }
 
-type Nomatch {
-  Nomatch
-}
-
 @external(erlang, "binary", "match")
 fn match(subject: BitArray, pattern: BitArray) -> Dynamic
 
@@ -205,9 +200,6 @@ fn binary_part(subject: BitArray, start: Int, length: Int) -> BitArray
 
 @external(erlang, "erlang", "element")
 fn element(index: Int, tuple: Dynamic) -> Int
-
-@external(erlang, "erlang", "is_integer")
-fn is_integer(value: Dynamic) -> Bool
 
 // OTP's `string` functions, which the content-length and token checks have
 // always used: Unicode case folding, whitespace trimming, and a leading
@@ -223,6 +215,3 @@ fn trim(text: String) -> String
 
 @external(erlang, "string", "to_integer")
 fn to_integer(text: String) -> #(Dynamic, Dynamic)
-
-@external(erlang, "gleam_stdlib", "identity")
-fn coerce(value: a) -> b

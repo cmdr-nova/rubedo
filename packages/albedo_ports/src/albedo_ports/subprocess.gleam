@@ -52,7 +52,7 @@ pub fn run_with_environment(
 ) -> #(Int, String) {
   let environment =
     list.map(environment, fn(entry) {
-      #(binary_to_list(entry.0), to_dynamic(binary_to_list(entry.1)))
+      #(binary_to_list(entry.0), charlist_to_dynamic(binary_to_list(entry.1)))
     })
   run_bounded(program, args, stdin, timeout_ms, environment)
 }
@@ -105,8 +105,8 @@ pub fn command_environment() -> List(#(Charlist, Dynamic)) {
   os_env()
   |> list.map(fn(entry) {
     case list.contains(allowed_environment, charlist.to_string(entry.0)) {
-      True -> #(entry.0, to_dynamic(entry.1))
-      False -> #(entry.0, to_dynamic(False))
+      True -> #(entry.0, charlist_to_dynamic(entry.1))
+      False -> #(entry.0, dynamic.bool(False))
     }
   })
 }
@@ -125,7 +125,7 @@ pub fn exact_environment(
 ) -> PortEnvironment {
   let set =
     list.map(given, fn(entry) {
-      #(binary_to_list(entry.0), to_dynamic(binary_to_list(entry.1)))
+      #(binary_to_list(entry.0), charlist_to_dynamic(binary_to_list(entry.1)))
     })
   let names =
     list.append(
@@ -135,7 +135,7 @@ pub fn exact_environment(
   let removed =
     os_env()
     |> list.filter(fn(entry) { !list.contains(names, entry.0) })
-    |> list.map(fn(entry) { #(entry.0, to_dynamic(False)) })
+    |> list.map(fn(entry) { #(entry.0, dynamic.bool(False)) })
   list.append(removed, set)
 }
 
@@ -247,4 +247,4 @@ fn is_file(path: String) -> Bool
 fn characters_to_binary(characters: Dynamic) -> String
 
 @external(erlang, "gleam_stdlib", "identity")
-fn to_dynamic(value: a) -> Dynamic
+fn charlist_to_dynamic(value: Charlist) -> Dynamic

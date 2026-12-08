@@ -7,6 +7,7 @@
 //// only when a layer's revision or report changes. Both caches live in
 //// persistent terms, so a lookup costs one stat per layer.
 
+import albedo_bytes/term
 import albedo_file/info as file_info
 import albedo_protect
 import albedo_sdk/settings_store
@@ -262,5 +263,6 @@ fn put(key: CacheKey, value: Option(a)) -> Dynamic
 fn erase(key: CacheKey) -> Bool
 
 /// An entry map is already a dynamic value, which the table decoders read.
-@external(erlang, "gleam_stdlib", "identity")
-pub fn entry_value(entry: Dict(String, Dynamic)) -> Dynamic
+pub fn entry_value(entry: Dict(String, Dynamic)) -> Dynamic {
+  term.to_dynamic(entry)
+}

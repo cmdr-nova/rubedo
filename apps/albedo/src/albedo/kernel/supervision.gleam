@@ -13,9 +13,11 @@ import albedo/kernel/python_tree
 import albedo/kernel/signal_helper
 import albedo/kernel/termination
 import albedo/workspace/ssh
+import albedo_bytes/term
 import albedo_clock
 import albedo_file
 import albedo_file/info as file_info
+import albedo_ports
 import gleam/bit_array
 import gleam/bytes_tree
 import gleam/dict.{type Dict}
@@ -353,16 +355,12 @@ pub fn ssh_command(
     [ssh, ..options] -> #(ssh, options)
     [] -> #("ssh", [])
   }
-  let found = find_executable(charlist.from_string(ssh))
-  let executable = case found == atom.to_dynamic(atom.create("false")) {
-    True -> ssh
-    False -> charlist.to_string(unsafe_charlist(found))
-  }
+  let executable = albedo_ports.find_executable(ssh) |> result.unwrap(ssh)
   let environment = case commands.auth_sock {
     Some(socket) -> [
       #(
         charlist.from_string("SSH_AUTH_SOCK"),
-        to_dynamic(charlist.from_string(socket)),
+        term.to_dynamic(charlist.from_string(socket)),
       ),
       ..environment.clean()
     ]
@@ -508,11 +506,6 @@ fn list_dir(path: String) -> Result(List(String), ListFailure) {
   }
 }
 
-@external(erlang, "os", "find_executable")
-fn find_executable(name: Charlist) -> Dynamic
-
-@external(erlang, "gleam_stdlib", "identity")
-fn unsafe_charlist(value: Dynamic) -> Charlist
-
-@external(erlang, "gleam_stdlib", "identity")
-fn to_dynamic(value: a) -> Dynamic
+fn to_dynamic(value: a) -> Dynamic {
+  term.to_dynamic(value)
+}

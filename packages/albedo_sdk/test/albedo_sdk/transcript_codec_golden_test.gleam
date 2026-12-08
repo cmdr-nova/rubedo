@@ -308,6 +308,17 @@ fn outcome(result: Result(String, Nil)) -> String {
   result.unwrap(result, "error")
 }
 
+pub fn unpack_list_rejects_improper_list_test() -> Nil {
+  let assert Ok(packed_row) =
+    term_codec.decode_safe(transcript_codec.pack(types.User("hello")))
+  let improper = lists_append([packed_row], dynamic.int(42))
+  let payload = term_codec.encode(improper)
+  assert transcript_codec.unpack_list(payload, read) == Error(Nil)
+}
+
+@external(erlang, "lists", "append")
+fn lists_append(head: List(Dynamic), tail: Dynamic) -> Dynamic
+
 fn joined(hashes: List(String)) -> String {
   case hashes {
     [] -> "-"

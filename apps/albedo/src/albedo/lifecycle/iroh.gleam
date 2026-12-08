@@ -105,6 +105,7 @@ import albedo/storage/iroh_grants.{type Browser, type Grants, Grants}
 import albedo/transfer/forwarding
 import albedo_bytes/digest
 import albedo_bytes/ids
+import albedo_bytes/term
 import albedo_clock
 import albedo_env
 import albedo_file
@@ -114,9 +115,8 @@ import albedo_process/pinned
 import albedo_protect
 import gleam/bit_array
 import gleam/dict
-import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom
-import gleam/erlang/charlist.{type Charlist}
+import gleam/erlang/charlist
 import gleam/erlang/port.{type Port}
 import gleam/erlang/process.{type Name, type Selector, type Subject, type Timer}
 import gleam/erlang/reference.{type Reference}
@@ -985,7 +985,7 @@ fn spawn(
       fn(pair) {
         #(
           charlist.from_string(pair.0),
-          environment_value(charlist.from_string(pair.1)),
+          term.to_dynamic(charlist.from_string(pair.1)),
         )
       },
     )
@@ -1848,6 +1848,3 @@ fn abandon_move(state: State, reason: Refusal) -> State {
     }
   }
 }
-
-@external(erlang, "gleam_stdlib", "identity")
-fn environment_value(value: Charlist) -> Dynamic

@@ -2,6 +2,7 @@
 //// tool, and how long a kernel outlives its daemon.
 
 import albedo/network/trust
+import albedo_bytes/term
 import albedo_env
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -43,7 +44,7 @@ pub fn clean() -> List(#(Charlist, Dynamic)) {
       }
     })
   trust_environment()
-  |> list.map(fn(entry) { #(entry.0, charlist_to_dynamic(entry.1)) })
+  |> list.map(fn(entry) { #(entry.0, term.to_dynamic(entry.1)) })
   |> list.append(removed)
 }
 
@@ -91,6 +92,3 @@ pub fn grace() -> Int {
 fn trust_environment() -> List(#(Charlist, Charlist)) {
   trust.environment()
 }
-
-@external(erlang, "gleam_stdlib", "identity")
-fn charlist_to_dynamic(value: Charlist) -> Dynamic

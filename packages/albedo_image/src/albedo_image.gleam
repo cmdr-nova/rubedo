@@ -74,7 +74,7 @@ fn media_header(bytes: BitArray, size: Int) -> Result(Image, Nil) {
 pub fn matches(data: String, image: Image, max_bytes: Int) -> Bool {
   case canonical_size(data, max_bytes) {
     Ok(size) if size == image.bytes && image.width == 0 && image.height == 0 ->
-      clip.kind(decode_base64(prefix(data))) == Ok(image.mime_type)
+      clip.kind(decode_base64_bytes(prefix_bytes(data))) == Ok(image.mime_type)
     Ok(size) if size == image.bytes ->
       header_dimensions(data)
       == Ok(#(image.mime_type, image.width, image.height))
@@ -95,7 +95,7 @@ const header_chars = 65_536
 fn header_dimensions(data: String) -> Result(#(String, Int, Int), Nil) {
   case <<data:utf8>> {
     <<prefix:bytes-size(header_chars), rest:bytes>> if rest != <<>> ->
-      case dimensions(decode_base64(as_text(prefix))) {
+      case dimensions(decode_base64_bytes(prefix)) {
         Ok(#("image/webp", _, _)) | Error(_) -> dimensions(decode_base64(data))
         found -> found
       }
@@ -103,19 +103,18 @@ fn header_dimensions(data: String) -> Result(#(String, Int, Int), Nil) {
   }
 }
 
-fn prefix(data: String) -> String {
+fn prefix_bytes(data: String) -> BitArray {
   case <<data:utf8>> {
-    <<prefix:bytes-size(header_chars), _:bytes>> -> as_text(prefix)
-    _ -> data
+    <<prefix:bytes-size(header_chars), _:bytes>> -> prefix
+    bytes -> bytes
   }
 }
 
 @external(erlang, "base64", "decode")
 fn decode_base64(data: String) -> BitArray
 
-// The slice consists of complete four-character base64 quads.
-@external(erlang, "gleam_stdlib", "identity")
-fn as_text(bytes: BitArray) -> String
+@external(erlang, "base64", "decode")
+fn decode_base64_bytes(data: BitArray) -> BitArray
 
 fn canonical_size(data: String, max_bytes: Int) -> Result(Int, Nil) {
   let size = string.code_unit_size(data)

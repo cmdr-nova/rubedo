@@ -32,6 +32,7 @@ addition to glinter's rules. The rule implementations cover
 external terms, and native UTF-8 conversion,
 [file and path bindings](#file-ownership-rule) outside
 [`albedo_file`](../packages/albedo_file/src/albedo_file.gleam),
+[unchecked identity casts](#unchecked-cast-rule),
 [text scalar operations](#text-and-token-rules) outside
 [`albedo_bytes/scalars`](../packages/albedo_bytes/src/albedo_bytes/scalars.gleam),
 [text decisions and token estimates](#text-and-token-rules),
@@ -197,6 +198,36 @@ module outside `albedo_file` and `albedo_file/*`.
   [file_owner_test.gleam](../tools/lint/test/albedo_lint/file_owner_test.gleam)
   for the rule tests.
 
+## Unchecked cast rule
+
+[`albedo_unchecked_cast`](../tools/lint/src/albedo_lint/rules/unchecked_cast.gleam)
+flags `@external(erlang, "gleam_stdlib", "identity")` bindings in first-party
+source modules (`layout.is_source` over `index.paths_of`, covering `apps/*/src`,
+`packages/*/src`, and `extensions/*/src`). It is an error in the default
+profile.
+
+- Use
+  [`albedo_bytes/term.to_dynamic`](../packages/albedo_bytes/src/albedo_bytes/term.gleam)
+  for upcasts to `Dynamic`, `gleam/dynamic/decode` for decoding dynamic terms,
+  [`albedo_process.decode_pid`](../packages/albedo_process/src/albedo_process.gleam)
+  and `albedo_process.pid_decoder` for Erlang pids, and
+  [`albedo_bytes.utf8`](../packages/albedo_bytes/src/albedo_bytes.gleam) or
+  `albedo_bytes.utf8_lossy` for UTF-8 text.
+- Genuinely unavoidable FFI coercions are listed in `reviewed` per
+  `#(module, function, signature)` with a one-line reason, so an allow-listed
+  module cannot add a second unreviewed cast or widen an allow-listed cast's
+  type signature.
+- `test/gleam-lint.sh` runs `albedo-lint --check-allowlists`, which calls
+  `unchecked_cast.stale_entries` and fails on any allow-list entry whose module
+  is missing, cannot be parsed, or no longer declares that
+  `gleam_stdlib:identity` binding with its reviewed signature. Delete or update
+  the entry when changing a cast.
+- See
+  [`unchecked_cast.gleam`](../tools/lint/src/albedo_lint/rules/unchecked_cast.gleam)
+  for the current allow-list and
+  [unchecked_cast_test.gleam](../tools/lint/test/albedo_lint/unchecked_cast_test.gleam)
+  for the rule tests.
+
 ## Text and token rules
 
 Three rules keep text slicing, text decisions, and token estimates in their
@@ -223,11 +254,11 @@ named `estimate_*`, outside
 [`albedo_model/size`](../packages/albedo_model/src/albedo_model/size.gleam),
 which owns the bytes-per-token figure.
 
-`albedo_clock`, `albedo_file_owner`, `albedo_extension_raw_store`,
-`albedo_text_decisions`, `albedo_text_scalars`, and `albedo_token_estimates` all
-filter `index.paths_of(index, source)` with `layout.is_source` so test files
-never mask a `src/` finding. Meanwhile, the top-level test directory ignores in
-[gleam.toml](../apps/albedo/gleam.toml),
+`albedo_clock`, `albedo_file_owner`, `albedo_unchecked_cast`,
+`albedo_extension_raw_store`, `albedo_text_decisions`, `albedo_text_scalars`,
+and `albedo_token_estimates` all filter `index.paths_of(index, source)` with
+`layout.is_source` so test files never mask a `src/` finding. Meanwhile, the
+top-level test directory ignores in [gleam.toml](../apps/albedo/gleam.toml),
 [glinter-review.toml](../test/manual/glinter-review.toml), and
 [glinter-all.toml](../test/manual/glinter-all.toml) disable the project's
 `albedo_*` rules on test files directly, except `albedo_package_external`, which
@@ -767,9 +798,9 @@ reasons are `Cache`, `SingleFlight`, `Subscriptions`, `Lock`, `Setting`,
 
 For keyed values kept for the VM's lifetime, use
 [`albedo_process/pinned`](../packages/albedo_process/src/albedo_process/pinned.gleam)
-rather than binding `persistent_term` directly. Do not store a behavior
-callback or handler in `pinned`; keep a daemon-owned dispatcher callback visible
-to `albedo_process_registration` and allow-listed under `DaemonService`. For
+rather than binding `persistent_term` directly. Do not store a behavior callback
+or handler in `pinned`; keep a daemon-owned dispatcher callback visible to
+`albedo_process_registration` and allow-listed under `DaemonService`. For
 per-process boolean flags in the process dictionary, use
 [`albedo_process/flag`](../packages/albedo_process/src/albedo_process/flag.gleam).
 

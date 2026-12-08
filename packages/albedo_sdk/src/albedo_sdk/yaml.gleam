@@ -83,7 +83,11 @@ pub fn reject_anchors_and_aliases(data: String) -> Result(Nil, Error) {
 
 fn node(value: Dynamic) -> Node {
   case is_list(value) {
-    True -> Items(list.map(as_list(value), node))
+    True ->
+      case decode.run(value, decode.list(decode.dynamic)) {
+        Ok(items) -> Items(list.map(items, node))
+        Error(_) -> Other
+      }
     False ->
       case is_tuple(value) && tuple_size(value) == 2 {
         True -> Pair(node(element(1, value)), node(element(2, value)))
@@ -131,9 +135,6 @@ fn throw_reason(reason: Atom) -> Atom
 
 @external(erlang, "erlang", "is_list")
 fn is_list(value: Dynamic) -> Bool
-
-@external(erlang, "gleam_stdlib", "identity")
-fn as_list(value: Dynamic) -> List(Dynamic)
 
 @external(erlang, "erlang", "is_tuple")
 fn is_tuple(value: Dynamic) -> Bool

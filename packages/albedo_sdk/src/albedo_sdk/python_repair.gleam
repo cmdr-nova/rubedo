@@ -12,11 +12,13 @@
 //// `binary` and `string` modules do, so the verdict matches across releases.
 
 import albedo_bytes/scalars
+import albedo_bytes/term
 import albedo_json/fields
 import albedo_model.{type Input, type ReplayItem} as types
 import albedo_model/replay
-import gleam/dict.{type Dict}
+import gleam/dict
 import gleam/dynamic.{type Dynamic}
+import gleam/erlang/atom
 import gleam/list
 import gleam/result
 import gleam/string
@@ -166,19 +168,15 @@ fn first_comment_line(lines: List(String)) -> String {
 // Whether `text` holds the bytes of `part`. `string.contains` matches whole
 // grapheme clusters, and a NUL byte must count wherever it is.
 fn has_bytes(text: String, part: String) -> Bool {
-  binary_match(text, part) != coerce(Nomatch)
-}
-
-type Nomatch {
-  Nomatch
+  binary_match(text, part) != atom.to_dynamic(atom.create("nomatch"))
 }
 
 @external(erlang, "binary", "match")
 fn binary_match(subject: String, pattern: String) -> Dynamic
 
 fn put(object: Dynamic, key: String, value: Dynamic) -> Dynamic {
-  let map: Dict(String, Dynamic) = coerce(object)
-  coerce(dict.insert(map, key, value))
+  let assert Ok(map) = fields.object_fields(object)
+  term.to_dynamic(dict.insert(map, key, value))
 }
 
 fn trim(text: String, direction: Direction, characters: String) -> String {
@@ -214,6 +212,3 @@ fn re_replace(
 
 @external(erlang, "erlang", "iolist_to_binary")
 fn iolist_to_string(data: Dynamic) -> String
-
-@external(erlang, "gleam_stdlib", "identity")
-fn coerce(value: a) -> b

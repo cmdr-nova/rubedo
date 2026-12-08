@@ -6,9 +6,11 @@
 
 import albedo_http/connect.{type Transport}
 import gleam/dynamic.{type Dynamic}
+import gleam/dynamic/decode
 import gleam/erlang/atom
 import gleam/erlang/process.{type Pid}
 import gleam/option.{type Option}
+import gleam/result
 import gleam/string_tree.{type StringTree}
 
 /// A `gen_tcp` port or an `ssl` socket, as `Transport` says.
@@ -27,10 +29,6 @@ pub type Event {
 
 type SocketOption {
   Active(mode: Dynamic)
-}
-
-type Mode {
-  Once
 }
 
 /// Waits at most `wait` ms, or forever for `None`, for the socket's next
@@ -64,7 +62,7 @@ pub fn active_once(
   transport: Transport,
   socket: Socket,
 ) -> Result(Nil, Dynamic) {
-  setopts(transport, socket, [Active(coerce(Once))])
+  setopts(transport, socket, [Active(atom.to_dynamic(atom.create("once")))])
 }
 
 /// Delivers nothing until the next `active` call.
@@ -122,10 +120,10 @@ fn setopts(
 fn answer(outcome: Dynamic) -> Result(Nil, Dynamic) {
   case outcome == atom.to_dynamic(atom.create("ok")) {
     True -> Ok(Nil)
-    False -> {
-      let #(_, reason): #(Dynamic, Dynamic) = coerce(outcome)
-      Error(reason)
-    }
+    False ->
+      decode.run(outcome, decode.at([1], decode.dynamic))
+      |> result.unwrap(outcome)
+      |> Error
   }
 }
 
@@ -152,6 +150,3 @@ fn gen_tcp_close(socket: Socket) -> Dynamic
 
 @external(erlang, "ssl", "close")
 fn ssl_close(socket: Socket) -> Dynamic
-
-@external(erlang, "gleam_stdlib", "identity")
-fn coerce(value: a) -> b

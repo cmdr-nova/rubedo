@@ -24,6 +24,7 @@ import albedo/transfer/relays
 import albedo/transfer/transfer_files
 import albedo/workspace/ssh
 import albedo_clock
+import albedo_process
 import albedo_process/registry.{type Registry}
 import albedo_sdk/family
 import albedo_sdk/letter as mail_value
@@ -827,13 +828,12 @@ fn start(name: String, work: fn() -> Nil) -> Nil {
 
 /// Wakes the worker registered as `name`. False when none runs.
 fn poke(name: String) -> Bool {
-  let worker = global_whereis(AlbedoForwarding(name))
-  case worker == undefined() {
-    True -> False
-    False -> {
-      let _ = send_raw(unsafe_coerce(worker), poke_message())
+  case albedo_process.decode_pid(global_whereis(AlbedoForwarding(name))) {
+    Ok(worker) -> {
+      let _ = send_raw(worker, poke_message())
       True
     }
+    Error(Nil) -> False
   }
 }
 
@@ -889,9 +889,6 @@ fn register_name(name: WorkerName, pid: process.Pid) -> Dynamic
 
 @external(erlang, "erlang", "send")
 fn send_raw(pid: process.Pid, message: message) -> message
-
-@external(erlang, "gleam_stdlib", "identity")
-fn unsafe_coerce(value: Dynamic) -> a
 
 @external(erlang, "inet", "gethostname")
 fn gethostname() -> Result(charlist.Charlist, Dynamic)

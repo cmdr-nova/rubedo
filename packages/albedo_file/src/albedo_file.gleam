@@ -52,9 +52,9 @@ pub fn read_link_bytes(path: String) -> Result(BitArray, info.Error) {
   case read_link_raw(path) {
     Error(reason) -> Error(info_error(reason))
     Ok(target) ->
-      case is_binary(target) {
-        True -> Ok(to_bit_array(target))
-        False ->
+      case decode.run(target, decode.bit_array) {
+        Ok(bytes) -> Ok(bytes)
+        Error(_) ->
           case is_list(target) {
             False -> Error(info.Unreadable(atom.create("eilseq")))
             True -> {
@@ -1004,12 +1004,6 @@ fn characters_to_binary_encoding(
 
 @external(erlang, "erlang", "is_list")
 fn is_list(value: Dynamic) -> Bool
-
-@external(erlang, "erlang", "is_binary")
-fn is_binary(value: Dynamic) -> Bool
-
-@external(erlang, "gleam_stdlib", "identity")
-fn to_bit_array(value: Dynamic) -> BitArray
 
 @external(erlang, "filename", "join")
 fn join_list(parts: List(String)) -> String

@@ -48,6 +48,7 @@ import albedo/kernel/supervision.{
 import albedo/kernel/wedge
 import albedo/kernel/wire
 import albedo_bytes/scalars
+import albedo_bytes/term
 import albedo_bytes/term_codec
 import albedo_bytes/text
 import albedo_clock
@@ -4165,8 +4166,9 @@ fn watchers() -> Registry(Pid, fn() -> Nil) {
   registry.new(atom.create("albedo_kernel_watch"))
 }
 
-@external(erlang, "gleam_stdlib", "identity")
-fn to_dynamic(value: a) -> Dynamic
+fn to_dynamic(value: a) -> Dynamic {
+  term.to_dynamic(value)
+}
 
 @external(erlang, "gleam_stdlib", "identity")
 fn unsafe_table(value: Dynamic) -> Table

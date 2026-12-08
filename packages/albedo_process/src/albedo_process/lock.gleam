@@ -8,6 +8,8 @@
 //// The first caller that needs it starts it. Keys are compared as terms, so
 //// give each use a key type its module owns.
 
+import albedo_process
+import albedo_process/internal/term
 import albedo_protect
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -53,7 +55,7 @@ pub type Wait {
 /// when its holder exits. The wait does not limit a `run` that has started.
 /// Nested holds of one key in one process wait for themselves.
 pub fn hold(key: key, wait: Wait, run: fn() -> a) -> Result(a, Nil) {
-  let key = coerce(key)
+  let key = term.to_dynamic(key)
   let server = server()
   let server_monitor = process.monitor(server)
   let tag = reference.new()
@@ -95,15 +97,17 @@ pub fn hold(key: key, wait: Wait, run: fn() -> a) -> Result(a, Nil) {
 
 /// Requests reach the owner tagged with its registered name.
 fn requests(owner: Pid) -> Subject(Request) {
-  process.unsafely_create_subject(owner, coerce(AlbedoProcessLock))
+  process.unsafely_create_subject(
+    owner,
+    atom.to_dynamic(atom.create("albedo_process_lock")),
+  )
 }
 
 /// The registered owner, started by whichever caller needs it first.
 fn server() -> Pid {
-  let found = whereis(AlbedoProcessLock)
-  case found == atom.to_dynamic(atom.create("undefined")) {
-    False -> coerce(found)
-    True -> {
+  case albedo_process.decode_pid(whereis(AlbedoProcessLock)) {
+    Ok(pid) -> pid
+    Error(Nil) -> {
       let ready = process.new_subject()
       let owner = process.spawn_unlinked(fn() { owner(ready) })
       let monitor = process.monitor(owner)
@@ -234,6 +238,3 @@ fn whereis(name: Name) -> Dynamic
 
 @external(erlang, "erlang", "register")
 fn register(name: Name, pid: Pid) -> Bool
-
-@external(erlang, "gleam_stdlib", "identity")
-fn coerce(value: a) -> b

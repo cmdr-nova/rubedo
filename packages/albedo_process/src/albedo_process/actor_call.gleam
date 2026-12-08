@@ -1,5 +1,6 @@
 //// Monitored calls shared by actors and their clients.
 
+import albedo_process/internal/term
 import albedo_protect
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/process.{type Subject}
@@ -105,7 +106,7 @@ fn send_to_owner(
   message: message,
 ) -> Nil {
   let tag = case process.subject_name(subject) {
-    Ok(name) -> to_dynamic(name)
+    Ok(name) -> term.to_dynamic(name)
     // `{subject, Owner, Tag}`: its tag is the third element.
     Error(Nil) -> element(3, subject)
   }
@@ -145,9 +146,6 @@ fn alias_address(alias: Dynamic) -> process.Pid
 /// The alias is the monitor's reference, so its DOWN message selects too.
 @external(erlang, "gleam_stdlib", "identity")
 fn alias_monitor(alias: Dynamic) -> process.Monitor
-
-@external(erlang, "gleam_stdlib", "identity")
-fn to_dynamic(value: a) -> Dynamic
 
 @external(erlang, "erlang", "element")
 fn element(index: Int, subject: Subject(message)) -> Dynamic

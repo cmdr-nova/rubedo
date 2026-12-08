@@ -18,6 +18,7 @@ import albedo/workspace/folders
 import albedo/workspace/ssh
 import albedo/workspace/vcs
 import albedo_bytes/scalars
+import albedo_bytes/term
 import albedo_clock
 import albedo_file
 import albedo_ports
@@ -1358,7 +1359,7 @@ fn open_file(
     list.map(options, fn(option) {
       case option {
         BinaryMode -> atom.to_dynamic(atom.create("binary"))
-        _ -> to_dynamic(option)
+        _ -> term.to_dynamic(option)
       }
     })
   erlang_open(path, options)
@@ -1366,9 +1367,6 @@ fn open_file(
 
 @external(erlang, "file", "open")
 fn erlang_open(path: String, options: List(Dynamic)) -> Result(Device, Dynamic)
-
-@external(erlang, "gleam_stdlib", "identity")
-fn to_dynamic(value: a) -> Dynamic
 
 @external(erlang, "file", "read")
 fn file_read(device: Device, size: Int) -> Dynamic

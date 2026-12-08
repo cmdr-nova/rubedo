@@ -543,9 +543,9 @@ fn alibaba(
 /// Saved keys as objects: a bare string is an `apiKey`, anything else
 /// that is not an object is empty.
 fn legacy_values(values: Dynamic) -> List(Object) {
-  case is_list(values) {
-    True -> list.map(as_list(values), legacy_value)
-    False -> [legacy_value(values)]
+  case decode.run(values, decode.list(decode.dynamic)) {
+    Ok(items) -> list.map(items, legacy_value)
+    Error(_) -> [legacy_value(values)]
   }
 }
 
@@ -595,14 +595,15 @@ fn dyn(value: a) -> Dynamic {
 /// A JSON object. A value that is not one crashes into `guarded`'s
 /// "invalid settings", as a malformed document always has.
 fn object(value: Dynamic) -> Object {
-  let assert True = is_map(value)
-  coerce(value)
+  let assert Ok(found) =
+    decode.run(value, decode.dict(decode.string, decode.dynamic))
+  found
 }
 
 /// A JSON string. Anything else crashes into `guarded`.
 fn text(value: Dynamic) -> String {
-  let assert True = is_binary(value)
-  coerce(value)
+  let assert Ok(found) = decode.run(value, decode.string)
+  found
 }
 
 @external(erlang, "erlang", "<")
@@ -611,17 +612,8 @@ fn less_than(left: Dynamic, right: Dynamic) -> Bool
 @external(erlang, "erlang", "is_map")
 fn is_map(value: Dynamic) -> Bool
 
-@external(erlang, "erlang", "is_list")
-fn is_list(value: Dynamic) -> Bool
-
 @external(erlang, "erlang", "is_binary")
 fn is_binary(value: Dynamic) -> Bool
 
 @external(erlang, "erlang", "byte_size")
 fn byte_size(value: Dynamic) -> Int
-
-@external(erlang, "gleam_stdlib", "identity")
-fn as_list(value: Dynamic) -> List(Dynamic)
-
-@external(erlang, "gleam_stdlib", "identity")
-fn coerce(value: Dynamic) -> a
