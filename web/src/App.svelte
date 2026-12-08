@@ -8,6 +8,7 @@
   import Marks from './lib/tiles/Marks.svelte';
   import { marks, moveToward, sideOf, type Mark } from './lib/tiles/moves';
   import { canvasOf, frameOf, paneTrail, type Tile } from './lib/tiles/tree';
+  import { fieldChord } from './lib/tiles/chords';
   import {
     consume,
     consumeOrExpel,
@@ -18,6 +19,7 @@
   import {
     altSwitchesTabs,
     boardJumpKey,
+    mac,
     command,
     commandsOnAlt,
     option,
@@ -288,6 +290,23 @@
   ]);
   const towardOf = (event: KeyboardEvent) =>
     TOWARD[event.key] ?? (event.altKey ? VIM[event.code] : undefined);
+
+  /**
+   * Whether a key typed in a field is a board chord, which works there too
+   * (tiles/chords.ts): only in a window's text field, never a terminal's or
+   * the agent's browser, which keep every key.
+   */
+  function boardTakes(event: KeyboardEvent): boolean {
+    const target = event.target as HTMLElement | null;
+    if (!target?.closest('.window-slot')) return false;
+    if (target.closest('.pty-view, .browser-view')) return false;
+    const text =
+      target.isContentEditable ||
+      target instanceof HTMLTextAreaElement ||
+      (target instanceof HTMLInputElement &&
+        /^(text|search|url|email|tel|password)$/.test(target.type));
+    return text && fieldChord(event, mac);
+  }
 
   /** `canvas`: only offered on a board with a canvas, which it works on. */
   const commands: (Omit<Item, 'kind' | 'key'> & {
@@ -795,7 +814,24 @@
   function focusWindow(direction: 'left' | 'right' | 'up' | 'down') {
     const board = boards.board;
     const id = board && focusToward(board, direction);
-    if (id) board.reveal(id);
+    if (!id) return;
+    board.reveal(id);
+    carryTyping(id);
+  }
+
+  /** Typing goes with the selection: from a field in another window into `id`'s, or nowhere when it has none. */
+  function carryTyping(id: string) {
+    const focused = document.activeElement;
+    if (
+      !(focused instanceof HTMLElement) ||
+      !focused.closest('.window-slot') ||
+      slotOf(id)?.contains(focused)
+    )
+      return;
+    const field =
+      focused.isContentEditable ||
+      /^(INPUT|TEXTAREA|SELECT)$/.test(focused.tagName);
+    if (!(field && focusSelectedWindow())) focused.blur();
   }
 
   function say(text: string) {
@@ -1191,8 +1227,9 @@
 
   function keydown(event: KeyboardEvent) {
     if (settingsOpen) return;
-    if (paletteOpen || gallery || newOpen || layout.focus || typing(event))
-      return;
+    if (paletteOpen || gallery || newOpen || layout.focus) return;
+    // A key the field acted on is its own.
+    if (typing(event) && (event.defaultPrevented || !boardTakes(event))) return;
     if (layoutKey(event) || undoKey(event)) return event.preventDefault();
     if (event.metaKey || event.ctrlKey) return;
     if (event.altKey) {

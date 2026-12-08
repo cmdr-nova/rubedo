@@ -552,6 +552,16 @@ board as Alt+Shift+F does, and the other column keys do nothing.
 Other columns keep their widths, so the strip grows or shrinks instead, and the
 windows slide to their new sizes. Each change is one step that Ctrl+Z undoes.
 
+These keys, and the other Alt keys for moving between and arranging windows,
+also work while you type in a chat or another text field. When focus moves to
+another window, typing moves into that window's text field. Terminals and the
+agent's browser keep all their keys. Alt keys that type a character stay with
+the field: on a Mac only Alt with H, J, K, L, R, or F moves windows from a
+field, so quotes, dashes, and accented letters still type. On other systems a
+layout's Alt or AltGr characters stay with the field too. Alt with an arrow
+always stays with the field, so use Alt with H, J, K, or L there, and the window
+zoom keys work only outside it.
+
 ### Resize a tile
 
 - **Resize one side.** Hold Ctrl and right-drag from the left or right third of

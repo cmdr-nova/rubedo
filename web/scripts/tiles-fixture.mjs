@@ -39,6 +39,7 @@ export const resize = await import(
 export const columns = await import(
   await tileURL('columns', { './tree': treeURL })
 );
+export const chords = await import(await tileURL('chords'));
 
 export async function loadMoves() {
   const imports = { './tree': treeURL, '../board.svelte': boards };

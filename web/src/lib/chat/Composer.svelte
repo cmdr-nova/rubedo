@@ -638,7 +638,10 @@
         ? commandLabel(menu[highlighted]) ===
           text.slice(mention.start, mention.end)
         : menu[highlighted]?.slash_name === text;
-      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      if (
+        (event.key === 'ArrowDown' || event.key === 'ArrowUp') &&
+        !event.altKey
+      ) {
         event.preventDefault();
         highlighted =
           (highlighted + (event.key === 'ArrowDown' ? 1 : menu.length - 1)) %
@@ -667,6 +670,9 @@
     }
     if (
       event.key === 'ArrowUp' &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
       !text &&
       !editing &&
       !editPending &&

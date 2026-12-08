@@ -1506,6 +1506,17 @@ its shell; see the board) shrinks its box only every `BUFFER_STEP` (100 ms)
 while its clip and position move on every frame, so its process gets a few
 resizes per slide instead of one per frame.
 
+In a window's text field, [App.svelte](../web/src/App.svelte) still takes the
+board's Alt chords that [`fieldChord`](../web/src/lib/tiles/chords.ts) allows:
+off a Mac, Alt (without Ctrl, which is AltGr on Windows) with a key that still
+reads as its plain character; on a Mac, only H, J, K, L, R, and F with their US
+Alt characters, since every other US Alt character is something people write.
+Alt with an arrow is never taken, so a field keeps its own word and line
+movement. Composition, keys the field already handled (`defaultPrevented`),
+selects and other non-text inputs, fields outside windows, terminals, and the
+browser view keep their keys. Focus moved from a field carries typing into the
+new window's field, or blurs.
+
 The optional **Focus on hover** browser preference selects a tiled window when
 the mouse moves into it without revealing its column. Clicking the same tile
 still reveals it, editors keep typing focus, and moving the view under a
