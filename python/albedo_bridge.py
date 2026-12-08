@@ -51,6 +51,7 @@ START_TIMEOUT = 120.0
 def connect(run_dir: str) -> socket.socket | None:
     """The kernel's socket, or None when nothing listens there."""
     connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    previous = Path.cwd()
     try:
         os.chdir(run_dir)
         connection.connect(albedo_link.SOCKET)
@@ -60,6 +61,8 @@ def connect(run_dir: str) -> socket.socket | None:
         if error.errno in (errno.ENOENT, errno.ECONNREFUSED, errno.ENOTDIR):
             return None
         raise
+    finally:
+        os.chdir(previous)
 
 
 KERNEL = str(Path(__file__).resolve().parent / "albedo_kernel.py")
