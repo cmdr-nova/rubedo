@@ -8,7 +8,12 @@
   import Marks from './lib/tiles/Marks.svelte';
   import { marks, moveToward, sideOf, type Mark } from './lib/tiles/moves';
   import { canvasOf, frameOf, paneTrail, type Tile } from './lib/tiles/tree';
-  import { cycleWidth } from './lib/tiles/columns';
+  import {
+    consume,
+    consumeOrExpel,
+    cycleWidth,
+    expel,
+  } from './lib/tiles/columns';
   import { ago, place, rank, sessionPlace } from './lib/format';
   import {
     altSwitchesTabs,
@@ -273,7 +278,14 @@
     KeyL: 'right',
   };
   /** The column keys that change the layout, which a held key does not repeat. */
-  const COLUMN_KEYS = new Set(['KeyF', 'KeyR']);
+  const COLUMN_KEYS = new Set([
+    'KeyF',
+    'KeyR',
+    'Comma',
+    'Period',
+    'BracketLeft',
+    'BracketRight',
+  ]);
   const towardOf = (event: KeyboardEvent) =>
     TOWARD[event.key] ?? (event.altKey ? VIM[event.code] : undefined);
 
@@ -435,6 +447,27 @@
       hint: option('⇧R'),
       run: () => cycleColumn(-1),
     },
+    {
+      category: 'column',
+      label: 'consume the window to the right',
+      hint: option(','),
+      detail: 'its top window joins the bottom of this column',
+      run: () => consumeWindow(),
+    },
+    {
+      category: 'column',
+      label: 'expel the bottom window',
+      hint: option('.'),
+      detail: 'into a column of its own to the right',
+      run: () => expelWindow(),
+    },
+    ...(['left', 'right'] as const).map((side) => ({
+      category: 'column',
+      label: `consume or expel ${side}`,
+      hint: option(side === 'left' ? '[' : ']'),
+      detail: `out to its own column ${side}, or alone, into the column ${side}`,
+      run: () => consumeOrExpelWindow(side),
+    })),
     {
       category: 'pane',
       label: 'unfocus',
@@ -910,12 +943,27 @@
     arrange((board) => board.toggleMaximized(id), 'it fills the view already');
   }
 
+  function consumeWindow() {
+    onColumn(consume, 'no column to the right');
+  }
+
+  function expelWindow() {
+    onColumn(expel, 'only one window in this column');
+  }
+
+  function consumeOrExpelWindow(side: 'left' | 'right') {
+    onColumn(
+      (root, id, viewport) => consumeOrExpel(root, id, side, viewport),
+      `no column to the ${side}`,
+    );
+  }
+
   function makeSection() {
     const problem = boards.board?.makeSection();
     if (problem) say(problem);
   }
 
-  /** The layout keys: ⌥⇧ and ⌥⌃ with an arrow or H J K L, ⌥/ and its letters, ⌥P and its arrow, ⌥G, niri's column keys (⌥F, ⌥R), ⌥⇧F, Esc. True when the key was theirs. */
+  /** The layout keys: ⌥⇧ and ⌥⌃ with an arrow or H J K L, ⌥/ and its letters, ⌥P and its arrow, ⌥G, niri's column keys (⌥F, ⌥R, ⌥, ⌥. ⌥[ ⌥]), ⌥⇧F, Esc. True when the key was theirs. */
   function layoutKey(event: KeyboardEvent): boolean {
     const toward = towardOf(event);
     if (event.key === 'Escape') {
@@ -956,8 +1004,14 @@
       event.shiftKey ? toggleExpanded() : maximizeColumn();
     else if (event.code === 'KeyR' && !event.ctrlKey)
       cycleColumn(event.shiftKey ? -1 : 1);
-    else if (toward && event.shiftKey && !event.ctrlKey) moveSelected(toward);
-    else if (toward && event.ctrlKey && !event.shiftKey) swapWindow(toward);
+    else if (event.shiftKey || event.ctrlKey) {
+      if (toward && event.shiftKey && !event.ctrlKey) moveSelected(toward);
+      else if (toward && event.ctrlKey && !event.shiftKey) swapWindow(toward);
+      else return false;
+    } else if (event.code === 'Comma') consumeWindow();
+    else if (event.code === 'Period') expelWindow();
+    else if (event.code === 'BracketLeft') consumeOrExpelWindow('left');
+    else if (event.code === 'BracketRight') consumeOrExpelWindow('right');
     else return false;
     return true;
   }

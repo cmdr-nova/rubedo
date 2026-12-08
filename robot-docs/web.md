@@ -1475,12 +1475,16 @@ ends.
 
 [Column commands](../web/src/lib/tiles/columns.ts) follow niri's default
 bindings: Alt+R and Alt+Shift+R cycle the selected column through the `PRESETS`
-shares of the viewport, and Alt+F toggles it to the full viewport width. Each
-command keeps every other column's pixel width and changes the row's span, as a
-resize does, and wraps a root that is not yet a column row. Alt+Shift+F fills
-the board with the selected pane. For a pane on a canvas, the board's or one
-nested in the tiles, Alt+F does that instead and the other column keys do
-nothing. Held keys do not repeat a column command. The
+shares of the viewport, Alt+F toggles it to the full viewport width, and Alt+,
+(comma), Alt+. (period), Alt+[, and Alt+] consume and expel windows. For Alt+,
+and Alt+., a column's windows are the children of an unnamed stack or tabs
+block, and any other column, including a section, counts as one window. Alt+[
+and Alt+] move the selected pane itself, even out of a side-by-side pair or a
+section. Each command keeps every other column's pixel width and changes the
+row's span, as a resize does, and wraps a root that is not yet a column row.
+Alt+Shift+F fills the board with the selected pane. For a pane on a canvas, the
+board's or one nested in the tiles, Alt+F does that instead and the other column
+keys do nothing. Held keys do not repeat a column command. The
 [board](../web/src/lib/board.svelte.ts) measures the viewport from the `.layout`
 element and remembers a maximized column's earlier width in memory only, keyed
 by its tile ID and written only when the change applies, so a reload or an undo

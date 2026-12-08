@@ -7,7 +7,11 @@ import {
   rowAvailable,
   rowOverhead,
   split,
+  update,
+  windows,
+  type Side,
   type Split,
+  type Tabs,
   type Tile,
 } from './tree';
 
@@ -63,6 +67,48 @@ function stripWith(
 function columnAt(row: Split, id: string): number {
   const column = paneTrail(row, id)?.[1];
   return column ? row.children.indexOf(column) : -1;
+}
+
+function stacked(tile: Tile): tile is Split | Tabs {
+  return (
+    !tile.name &&
+    (tile.kind === 'tabs' || (tile.kind === 'split' && tile.axis === 'column'))
+  );
+}
+
+/** A column's windows, top to bottom (or its tabs, in order). */
+function windowsOf(column: Tile): Tile[] {
+  return stacked(column) ? column.children : [column];
+}
+
+/** The column without its `at`th window; one left stands alone. */
+function without(column: Split | Tabs, at: number): Tile {
+  const children = column.children.filter((_, index) => index !== at);
+  return normalize(
+    column.kind === 'split'
+      ? {
+          ...column,
+          children,
+          sizes: column.sizes.filter((_, index) => index !== at),
+        }
+      : { ...column, children },
+  )!;
+}
+
+/** The column with `tile` at its bottom (a tab at its end), taking an even share of its height. */
+function appended(column: Tile, tile: Tile): Tile {
+  if (!stacked(column)) return split('column', [column, tile]);
+  if (column.kind === 'tabs')
+    return { ...column, children: [...column.children, tile] };
+  const count = column.children.length;
+  return {
+    ...column,
+    children: [...column.children, tile],
+    sizes: [
+      ...column.sizes.map((size) => (size * count) / (count + 1)),
+      1 / (count + 1),
+    ],
+  };
 }
 
 /** The column holding pane `id`: a child of the strip, or the whole root before it is one; null when it is in none or the board is a canvas. */
@@ -128,4 +174,107 @@ export function cycleWidth(
       ? (stops.find((stop) => stop > now + 1) ?? stops[0])
       : (stops.findLast((stop) => stop < now - 1) ?? stops.at(-1));
   return width === undefined ? null : setColumnWidth(root, id, width, viewport);
+}
+
+/**
+ * niri's `consume-window-into-column`: the top window of the column to the
+ * right of the one holding `id` goes to the bottom of it. That column closes
+ * when it held only that one. Null at the right end.
+ */
+export function consume(root: Tile, id: string, viewport: number): Tile | null {
+  const strip = stripOf(root, viewport);
+  const at = strip ? columnAt(strip.row, id) : -1;
+  if (!strip || at < 0 || at + 1 >= strip.row.children.length) return null;
+  const { row, widths } = strip;
+  const next = row.children[at + 1];
+  const taken = windowsOf(next);
+  const children = [...row.children];
+  const kept = [...widths];
+  children[at] = appended(children[at], taken[0]);
+  if (taken.length > 1) children[at + 1] = without(next as Split | Tabs, 0);
+  else {
+    children.splice(at + 1, 1);
+    kept.splice(at + 1, 1);
+  }
+  return stripWith(row, children, kept, viewport);
+}
+
+/**
+ * niri's `expel-window-from-column`: the bottom window of the column holding
+ * `id` becomes a column of its own just right of it, as wide. Null when that
+ * column has only one window.
+ */
+export function expel(root: Tile, id: string, viewport: number): Tile | null {
+  const strip = stripOf(root, viewport);
+  const at = strip ? columnAt(strip.row, id) : -1;
+  if (!strip || at < 0) return null;
+  const column = strip.row.children[at];
+  const inside = windowsOf(column);
+  if (inside.length < 2) return null;
+  const last = inside.length - 1;
+  return beside(
+    strip,
+    at,
+    without(column as Split | Tabs, last),
+    inside[last],
+    'right',
+    viewport,
+  );
+}
+
+/**
+ * niri's `consume-or-expel-window-left` and `-right` for pane `id` (a
+ * window, or a section or canvas by its tile's id): when its column holds
+ * more, it leaves for a column of its own on `side`, as wide as the one it
+ * left, even from inside a side-by-side pair or a section; alone, it goes to
+ * the bottom of the column on `side`, and its own closes. Null when there is
+ * no column that way.
+ */
+export function consumeOrExpel(
+  root: Tile,
+  id: string,
+  side: Extract<Side, 'left' | 'right'>,
+  viewport: number,
+): Tile | null {
+  const strip = stripOf(root, viewport);
+  const at = strip ? columnAt(strip.row, id) : -1;
+  if (!strip || at < 0) return null;
+  const { row, widths } = strip;
+  const column = row.children[at];
+  const trail = paneTrail(column, id);
+  const own = trail?.at(-1);
+  // A pane on a canvas keeps its place there.
+  if (!own || trail!.slice(0, -1).some((tile) => tile.kind === 'canvas'))
+    return null;
+  // What its column keeps without it: nothing left (a section holding only
+  // it) leaves it alone in the column.
+  const rest = own === column ? null : update(column, own.id, () => null);
+  if (rest && windows(rest).length)
+    return beside(strip, at, rest, own, side, viewport);
+  const to = side === 'left' ? at - 1 : at + 1;
+  if (to < 0 || to >= row.children.length) return null;
+  const children = [...row.children];
+  const kept = [...widths];
+  children[to] = appended(children[to], column);
+  children.splice(at, 1);
+  kept.splice(at, 1);
+  return stripWith(row, children, kept, viewport);
+}
+
+/** The strip with column `at` left as `rest` and `own`, taken from it, in a column of its own on `side` of it, as wide. */
+function beside(
+  { row, widths }: Strip,
+  at: number,
+  rest: Tile,
+  own: Tile,
+  side: 'left' | 'right',
+  viewport: number,
+): Tile {
+  const children = [...row.children];
+  const kept = [...widths];
+  children[at] = rest;
+  const index = side === 'left' ? at : at + 1;
+  children.splice(index, 0, own);
+  kept.splice(index, 0, widths[at]);
+  return stripWith(row, children, kept, viewport);
 }

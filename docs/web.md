@@ -539,6 +539,12 @@ board as Alt+Shift+F does, and the other column keys do nothing.
   exactly.
 - **Alt+F** widens the column to fill the view, and pressing it again puts the
   column back to its earlier width.
+- **Alt+,** (comma) brings the top window of the column to the right into the
+  bottom of this one. **Alt+.** (period) moves this column's bottom window out
+  into a column of its own on the right.
+- **Alt+[** and **Alt+]** move the selected window out of a stack into its own
+  column on that side. A window that is already alone joins the bottom of the
+  column on that side.
 
 Other columns keep their widths, so the strip grows or shrinks instead. Each
 change is one step that Ctrl+Z undoes.
