@@ -1355,7 +1355,10 @@ fn mailboxes() -> Registry(String, fn() -> Bool) {
   registry.new(atom.create("albedo_mailbox"))
 }
 
-/// The persistent term key for the daemon's dispatcher.
+/// The persistent term key for the daemon's dispatcher. Kept as a direct
+/// persistent_term binding rather than `albedo_process/pinned` because it holds
+/// a behavior callback and stays reviewed under `DaemonService` in
+/// `registrations.gleam`.
 type DispatcherKey {
   AlbedoMailboxDispatcher
 }

@@ -1,21 +1,21 @@
-//// Process-wide registration facilities, and the reviewed uses of them in
-//// SDK, extension, and workspace package code (robot-docs/extensions.md,
-//// "SDK imports and native bindings"). That code must not find a process,
-//// handler, or callback that carries daemon or extension behavior through a
-//// registered name, registry key, persistent term, or named table. It
-//// receives a capability in a context instead. Caches, single-flight claims,
-//// subscriptions, locks, and plain VM-wide settings may stay process-wide,
-//// and so may the fresh name an opaque handle uses to reach its supervised
-//// process.
+//// Process-wide registration facilities, and the reviewed uses of them across
+//// the daemon (`apps/albedo/src`), SDK, extension, and workspace package code
+//// (robot-docs/extensions.md, "SDK imports and native bindings"). SDK,
+//// extension, and library code must not find a process, handler, or callback
+//// that carries daemon or extension behavior through a registered name,
+//// registry key, persistent term, or named table. It receives a capability in
+//// a context instead. Caches, single-flight claims, subscriptions, locks, and
+//// plain VM-wide settings may stay process-wide, and so may the fresh name an
+//// opaque handle uses to reach its supervised process. Daemon-owned services
+//// and host dispatch tables under `apps/albedo/src` are reviewed under
+//// `DaemonService`.
 ////
 //// Both the `albedo_process_registration` glinter rule and the Erlang source
 //// check (`albedo-lint --erlang-registrations`) read this allow-list. Add an
-//// entry only after review shows the use hands out no behavior. Fix anything
-//// else by passing a capability.
+//// entry only after review.
 
 import albedo_lint/layout
 import gleam/list
-import gleam/result
 
 /// Why a reviewed use may stay process-wide.
 pub type Reason {
@@ -39,6 +39,10 @@ pub type Reason {
   /// such as `albedo_process/registry` creating the table a caller names. The
   /// use is reviewed where it happens.
   Facility
+  /// A daemon-owned singleton service or host dispatch table under
+  /// `apps/albedo/src`, such as the session actor table or host command
+  /// dispatch. Never use this for SDK, extension, or library packages.
+  DaemonService
 }
 
 /// One reviewed use: a call or binding of `target` in the file at `path`.
@@ -77,6 +81,49 @@ const process_table =
   "packages/albedo_process/src/albedo_process/internal/table.gleam"
 
 const http_pool = "packages/albedo_http/src/albedo_http/pool.gleam"
+
+const app = "apps/albedo/src/albedo/"
+
+const acp_attachments = "apps/albedo/src/albedo/acp/acp_attachments.gleam"
+
+const terminals = "apps/albedo/src/albedo/commands/terminals.gleam"
+
+const kernel_driver = "apps/albedo/src/albedo/kernel/driver.gleam"
+
+const kernel_native = "apps/albedo/src/albedo/kernel/native.gleam"
+
+const signal_helper = "apps/albedo/src/albedo/kernel/signal_helper.gleam"
+
+const boot_code = "apps/albedo/src/albedo/lifecycle/boot_code.gleam"
+
+const standby_handover =
+  "apps/albedo/src/albedo/lifecycle/standby_handover.gleam"
+
+const bus_queues = "apps/albedo/src/albedo/observation/bus_queues.gleam"
+
+const stalls = "apps/albedo/src/albedo/observation/stalls.gleam"
+
+const admission = "apps/albedo/src/albedo/runtime/admission.gleam"
+
+const runtime_shared = "apps/albedo/src/albedo/runtime/shared.gleam"
+
+const session = "apps/albedo/src/albedo/session.gleam"
+
+const command_state = "apps/albedo/src/albedo/session/command_state.gleam"
+
+const session_registry = "apps/albedo/src/albedo/session/registry.gleam"
+
+const session_control = "apps/albedo/src/albedo/session/session_control.gleam"
+
+const storage_mail = "apps/albedo/src/albedo/storage/mail.gleam"
+
+const forwarding = "apps/albedo/src/albedo/transfer/forwarding.gleam"
+
+const moves = "apps/albedo/src/albedo/transfer/moves.gleam"
+
+const transfer_files = "apps/albedo/src/albedo/transfer/transfer_files.gleam"
+
+const workspace_ssh = "apps/albedo/src/albedo/workspace/ssh.gleam"
 
 /// Reviewed uses that hand out no daemon or extension behavior.
 pub const reviewed = [
@@ -242,13 +289,6 @@ pub const reviewed = [
   ),
   Allowed(
     sdk
-    <> "model_lists.gleam",
-    "albedo_process/registry.forget",
-    Cache,
-    "drops a model list before a forced refetch",
-  ),
-  Allowed(
-    sdk
     <> "layered_table.gleam",
     "persistent_term:get",
     Cache,
@@ -348,11 +388,421 @@ pub const reviewed = [
     "probes whether a named ETS facility table already exists before create",
   ),
   Allowed(
-    sdk
-    <> "model_lists.gleam",
+    acp_attachments,
+    "gleam/erlang/process.named_subject",
+    DaemonService,
+    "reaches the daemon-lifetime ACP attachment actor across supervisor restarts",
+  ),
+  Allowed(
+    acp_attachments,
+    "gleam/otp/actor.named",
+    DaemonService,
+    "registers the ACP attachment actor under albedo_acp_attachments",
+  ),
+  Allowed(
+    terminals,
+    "gleam/erlang/process.named",
+    DaemonService,
+    "checks whether the daemon-lifetime terminal manager is running",
+  ),
+  Allowed(
+    terminals,
+    "gleam/erlang/process.named_subject",
+    DaemonService,
+    "reaches the daemon-lifetime terminal manager under albedo_terminals_manager",
+  ),
+  Allowed(
+    terminals,
+    "gleam/erlang/process.register",
+    DaemonService,
+    "registers the daemon-lifetime terminal manager under albedo_terminals_manager",
+  ),
+  Allowed(
+    kernel_driver,
+    "albedo_process/registry.register",
+    Subscriptions,
+    "registers job-fact change watchers in albedo_kernel_watch",
+  ),
+  Allowed(
+    kernel_driver,
+    "albedo_process/registry.forget",
+    Subscriptions,
+    "removes a dropped kernel's watcher from albedo_kernel_watch",
+  ),
+  Allowed(
+    kernel_driver,
+    "albedo_process/registry.call",
+    Subscriptions,
+    "notifies the watcher in albedo_kernel_watch when kernel job facts change",
+  ),
+  Allowed(
+    kernel_driver,
+    "ets:new",
+    Cache,
+    "creates a driver's unnamed observation cache table read without messaging the driver",
+  ),
+  Allowed(
+    kernel_driver,
+    "ets:insert",
+    Cache,
+    "publishes a driver's latest observation facts to its unnamed cache table",
+  ),
+  Allowed(
+    kernel_driver,
     "ets:lookup",
     Cache,
-    "looks up cached model lists before launching a refresh",
+    "reads a driver's latest observation facts from its unnamed cache table",
+  ),
+  Allowed(
+    kernel_native,
+    "erlang:whereis",
+    Facility,
+    "looks up the logger group leader and the registered kernel zygote process",
+  ),
+  Allowed(
+    kernel_native,
+    "erlang:register",
+    Facility,
+    "registers a kernel helper process under its fixed atom name",
+  ),
+  Allowed(
+    signal_helper,
+    "erlang:register",
+    DaemonService,
+    "registers the singleton termination helper port owner under albedo_signal_helper",
+  ),
+  Allowed(
+    signal_helper,
+    "erlang:whereis",
+    DaemonService,
+    "finds the running termination helper before starting a new one",
+  ),
+  Allowed(
+    boot_code,
+    "persistent_term:put",
+    Setting,
+    "records the boot code snapshot path, preload outcome ({albedo_code, preloaded} probed by e2e), and warmed modules once per VM",
+  ),
+  Allowed(
+    boot_code,
+    "persistent_term:get",
+    Setting,
+    "reads the boot code snapshot path recorded once at startup",
+  ),
+  Allowed(
+    app
+    <> "lifecycle/iroh.gleam",
+    "gleam/otp/actor.named",
+    HandleName,
+    "registers the supervised iroh pairing actor under its fresh per-daemon name",
+  ),
+  Allowed(
+    app
+    <> "lifecycle/server.gleam",
+    "gleam/erlang/process.named_subject",
+    HandleName,
+    "reaches the supervised session registry and iroh actors through their fresh names across restarts",
+  ),
+  Allowed(
+    standby_handover,
+    "gleam/erlang/process.register",
+    DaemonService,
+    "registers the standby stdout/stderr relay under albedo_standby_relay",
+  ),
+  Allowed(
+    standby_handover,
+    "gleam/erlang/process.named",
+    DaemonService,
+    "checks whether the standby stdout/stderr relay is running before handover or flush",
+  ),
+  Allowed(
+    standby_handover,
+    "gleam/erlang/process.named_subject",
+    DaemonService,
+    "sends sink handover and flush requests to albedo_standby_relay",
+  ),
+  Allowed(
+    bus_queues,
+    "albedo_process/registry.register",
+    Subscriptions,
+    "registers event bus queues, subscribers, active-turn owners, and progress notifiers",
+  ),
+  Allowed(
+    bus_queues,
+    "albedo_process/registry.lookup",
+    Subscriptions,
+    "looks up active-turn owners in albedo_running and progress notifiers in albedo_session_progress",
+  ),
+  Allowed(
+    bus_queues,
+    "ets:whereis",
+    Subscriptions,
+    "checks whether a bus's subscriber table exists before fanning out an event",
+  ),
+  Allowed(
+    bus_queues,
+    "ets:tab2list",
+    Subscriptions,
+    "enumerates current event bus subscribers when publishing an event",
+  ),
+  Allowed(
+    bus_queues,
+    "ets:lookup",
+    Subscriptions,
+    "reads a subscriber entry or its pending event queue from the bus's ETS tables",
+  ),
+  Allowed(
+    stalls,
+    "erlang:whereis",
+    DaemonService,
+    "checks whether the singleton stall monitor is already running",
+  ),
+  Allowed(
+    stalls,
+    "erlang:register",
+    DaemonService,
+    "registers the singleton BEAM stall monitor under albedo_stalls",
+  ),
+  Allowed(
+    admission,
+    "ets:new",
+    Facility,
+    "creates an admission pool's unnamed ETS reservation table",
+  ),
+  Allowed(
+    admission,
+    "ets:insert",
+    Facility,
+    "initializes free slot and counter rows in an admission pool's unnamed ETS table",
+  ),
+  Allowed(
+    admission,
+    "ets:lookup",
+    Facility,
+    "reads a slot or counter row from an admission pool's unnamed ETS table",
+  ),
+  Allowed(
+    runtime_shared,
+    "persistent_term:put",
+    Facility,
+    "stores a handle-released shared value in persistent_term under a fresh reference key",
+  ),
+  Allowed(
+    runtime_shared,
+    "persistent_term:get",
+    Facility,
+    "reads a handle-released shared value from persistent_term",
+  ),
+  Allowed(
+    runtime_shared,
+    "persistent_term:erase",
+    Facility,
+    "releases a handle-released shared value from persistent_term",
+  ),
+  Allowed(
+    session,
+    "albedo_process/registry.register",
+    DaemonService,
+    "registers a live session actor in albedo_sessions so a restarted registry adopts it",
+  ),
+  Allowed(
+    session,
+    "albedo_process/registry.forget",
+    DaemonService,
+    "forgets a closed session actor from albedo_sessions",
+  ),
+  Allowed(
+    session,
+    "albedo_process/registry.lookup",
+    DaemonService,
+    "looks up a live session actor in albedo_sessions",
+  ),
+  Allowed(
+    command_state,
+    "albedo_process/registry.register",
+    DaemonService,
+    "registers a session actor's state-op closure in albedo_commands",
+  ),
+  Allowed(
+    command_state,
+    "albedo_process/registry.forget",
+    DaemonService,
+    "forgets a stopped session actor's state-op closure from albedo_commands",
+  ),
+  Allowed(
+    command_state,
+    "albedo_process/registry.call_with",
+    DaemonService,
+    "routes host-bound command state operations to the target session actor via albedo_commands",
+  ),
+  Allowed(
+    session_registry,
+    "gleam/otp/actor.named",
+    HandleName,
+    "registers the supervised session registry under its fresh per-daemon name",
+  ),
+  Allowed(
+    session_registry,
+    "albedo_process/registry.register",
+    DaemonService,
+    "maps each session registry pid to its runtime host in albedo_registry_host",
+  ),
+  Allowed(
+    session_registry,
+    "albedo_process/registry.forget",
+    DaemonService,
+    "removes a stopped session registry's host entry from albedo_registry_host",
+  ),
+  Allowed(
+    session_registry,
+    "albedo_process/registry.lookup",
+    DaemonService,
+    "reads a session registry's runtime host from albedo_registry_host",
+  ),
+  Allowed(
+    session_control,
+    "albedo_process/registry.call_with",
+    DaemonService,
+    "routes host-bound session control operations to the coordinator via albedo_agents",
+  ),
+  Allowed(
+    session_control,
+    "albedo_process/registry.register",
+    DaemonService,
+    "installs the session registry's coordinator handler in albedo_agents",
+  ),
+  Allowed(
+    app
+    <> "storage/active_output_store.gleam",
+    "global:trans",
+    Lock,
+    "serializes per-home and per-draft active-output disk updates and VM instance-id initialization",
+  ),
+  Allowed(
+    storage_mail,
+    "albedo_process/registry.register",
+    Subscriptions,
+    "registers a session actor's inbox wake closure in albedo_mailbox",
+  ),
+  Allowed(
+    storage_mail,
+    "albedo_process/registry.forget",
+    Subscriptions,
+    "forgets a stopped session actor from albedo_mailbox",
+  ),
+  Allowed(
+    storage_mail,
+    "albedo_process/registry.call",
+    Subscriptions,
+    "wakes a live session actor through albedo_mailbox after an inbox commit",
+  ),
+  Allowed(
+    storage_mail,
+    "albedo_process/registry.lookup",
+    Subscriptions,
+    "checks whether a session actor is registered in albedo_mailbox",
+  ),
+  Allowed(
+    storage_mail,
+    "persistent_term:get",
+    DaemonService,
+    "reads the daemon mailbox dispatcher wake callback stored in persistent_term",
+  ),
+  Allowed(
+    storage_mail,
+    "persistent_term:put",
+    DaemonService,
+    "installs the daemon mailbox dispatcher wake callback in persistent_term",
+  ),
+  Allowed(
+    forwarding,
+    "albedo_process/registry.call",
+    Subscriptions,
+    "wakes a peer's forwarding listener in albedo_forward_listeners",
+  ),
+  Allowed(
+    forwarding,
+    "albedo_process/registry.register",
+    Subscriptions,
+    "registers a peer's forwarding wake callback in albedo_forward_listeners",
+  ),
+  Allowed(
+    forwarding,
+    "albedo_process/registry.forget",
+    Subscriptions,
+    "forgets a stopped forwarding listener from albedo_forward_listeners",
+  ),
+  Allowed(
+    forwarding,
+    "global:whereis_name",
+    SingleFlight,
+    "checks whether a peer already has a running forwarding worker",
+  ),
+  Allowed(
+    forwarding,
+    "global:register_name",
+    SingleFlight,
+    "claims the single forwarding worker slot for a peer",
+  ),
+  Allowed(
+    moves,
+    "albedo_process/registry.call_with",
+    Subscriptions,
+    "notifies session watchers in albedo_session_moves after a move completes",
+  ),
+  Allowed(
+    moves,
+    "albedo_process/registry.register",
+    Subscriptions,
+    "registers a session move watcher in albedo_session_moves",
+  ),
+  Allowed(
+    moves,
+    "albedo_process/registry.forget",
+    Subscriptions,
+    "forgets a session move watcher from albedo_session_moves",
+  ),
+  Allowed(
+    moves,
+    "global:register_name",
+    SingleFlight,
+    "claims exclusive execution of a move by id",
+  ),
+  Allowed(
+    transfer_files,
+    "global:register_name",
+    SingleFlight,
+    "claims the single file-transfer worker slot per transfer key",
+  ),
+  Allowed(
+    transfer_files,
+    "global:unregister_name",
+    SingleFlight,
+    "releases a file-transfer worker slot on exit",
+  ),
+  Allowed(
+    transfer_files,
+    "global:whereis_name",
+    SingleFlight,
+    "finds an existing file-transfer worker for a transfer key",
+  ),
+  Allowed(
+    workspace_ssh,
+    "gleam/erlang/process.named",
+    Cache,
+    "checks whether the singleton SSH probe cache actor albedo_ssh has started",
+  ),
+  Allowed(
+    workspace_ssh,
+    "gleam/otp/actor.named",
+    Cache,
+    "registers the singleton SSH probe cache actor under albedo_ssh",
+  ),
+  Allowed(
+    workspace_ssh,
+    "gleam/erlang/process.named_subject",
+    Cache,
+    "reaches the singleton SSH probe cache actor albedo_ssh",
   ),
 ]
 
@@ -361,22 +811,11 @@ pub fn entries() -> List(Allowed) {
   reviewed
 }
 
-/// Whether the checks cover a file at this project path: the SDK and the
-/// extensions, by module path wherever their source lives, and each
-/// workspace package's `src/`.
+/// Whether the checks cover a file at this project path: every first-party
+/// source file under `apps/*/src`, `packages/*/src`, `extensions/*/src`, or
+/// root `src/` (skipping tests and `build/`).
 pub fn in_scope(path: String) -> Bool {
-  case layout.module_of(path) {
-    Ok(module) ->
-      layout.is_sdk_module(module)
-      || result.is_ok(layout.extension_of(path))
-      || {
-        case layout.package_of(path) {
-          Ok(#("apps/albedo", _)) | Error(Nil) -> False
-          Ok(_) -> True
-        }
-      }
-    Error(Nil) -> False
-  }
+  layout.is_source(path)
 }
 
 /// Whether this use was reviewed.

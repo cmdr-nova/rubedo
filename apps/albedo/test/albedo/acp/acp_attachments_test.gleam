@@ -23,6 +23,7 @@ import albedo/refusal
 import albedo/session/family
 import albedo/storage/core_store
 import albedo/support/store_fixture
+import albedo_process/pinned
 import albedo_property
 import albedo_sdk/editor_mcp
 import albedo_sdk/history
@@ -704,7 +705,7 @@ fn step(
     }
     DaemonRestart -> {
       stop(pid)
-      let _ = erase_started(#("albedo_acp_attachments", "started"))
+      pinned.erase(pinned.new("albedo_acp_attachments"), "started")
       let assert Ok(started) =
         attachments.start_with_clock(fn() { read_clock(clock) })
       #(
@@ -855,10 +856,6 @@ fn set_clock(clock: Clock, value: Int) -> Nil {
   let _ = atomics_put(clock, 1, value)
   Nil
 }
-
-/// Forget that the actor started in this VM, as a new daemon would.
-@external(erlang, "persistent_term", "erase")
-fn erase_started(key: #(String, String)) -> Bool
 
 @external(erlang, "atomics", "new")
 fn atomics_new(size: Int, options: List(Nil)) -> Clock

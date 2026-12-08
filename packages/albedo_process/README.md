@@ -23,6 +23,8 @@ These modules label processes, bound calls, and coordinate concurrent work:
 
 These modules manage shared process state, registries, and one-shot wakeups:
 
+- [`albedo_process/flag`](src/albedo_process/flag.gleam) stores per-process
+  boolean flags in the calling process's dictionary.
 - [`albedo_process/memo`](src/albedo_process/memo.gleam) stores expiring values.
 - [`albedo_process/pinned`](src/albedo_process/pinned.gleam) stores rarely
   changed values for the VM lifetime.

@@ -15,6 +15,7 @@
 import albedo_clock
 import albedo_process
 import albedo_process/actor_call
+import albedo_process/pinned
 import albedo_protect
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -510,11 +511,11 @@ fn order(row: SlotRow) -> Int {
 /// Repeated scans project metadata in ETS: callbacks and queued payloads are
 /// copied only for forwarding or terminal delivery, not on every sweep.
 fn rows(pool: Pool) -> List(#(Ticket, SlotRow)) {
-  let spec = case persistent_get(AdmissionMetadataSpec, None) {
-    Some(spec) -> spec
-    None -> {
+  let spec = case pinned.get(metadata_spec_pin(), "metadata_spec") {
+    Ok(spec) -> spec
+    Error(Nil) -> {
       let spec = metadata_spec()
-      persistent_put(AdmissionMetadataSpec, Some(spec))
+      pinned.put(metadata_spec_pin(), "metadata_spec", spec)
       spec
     }
   }
@@ -532,8 +533,10 @@ fn rows(pool: Pool) -> List(#(Ticket, SlotRow)) {
   })
 }
 
-type MetadataKey {
-  AdmissionMetadataSpec
+fn metadata_spec_pin() -> pinned.Pinned(
+  List(#(SlotRow, List(Nil), List(#(SlotRow)))),
+) {
+  pinned.new("albedo/runtime/admission")
 }
 
 /// Selects every slot row with its payload and failure callback blanked. The
@@ -1549,12 +1552,6 @@ fn try_lookup(table: Table, key: key) -> List(row)
 
 @external(erlang, "albedo_runtime_admission", "swap")
 fn try_swap(table: Table, old: row, new: row) -> Bool
-
-@external(erlang, "persistent_term", "get")
-fn persistent_get(key: key, default: Option(value)) -> Option(value)
-
-@external(erlang, "persistent_term", "put")
-fn persistent_put(key: key, value: Option(value)) -> Nil
 
 @external(erlang, "albedo_runtime_admission", "delete")
 fn try_delete(table: Table, row: row) -> Bool

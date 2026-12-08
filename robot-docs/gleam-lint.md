@@ -277,9 +277,10 @@ same source, the rules check each owner and deduplicate equivalent diagnostics.
 
 The index discovers projects under `apps/`, `packages/`, and `extensions/`. The
 daemon application `apps/albedo` retains its host bindings and remains outside
-the package-native binding and package-registration rules, though its core
-extension-import checks still apply. Moving the app does not grant those host
-bindings to libraries or extensions.
+the package-native binding rule, while its core extension-import checks and
+[process-wide registration checks](#process-wide-registration-checks) still
+apply. Moving the app does not grant those host bindings to libraries or
+extensions.
 
 [`albedo_package_external`](../tools/lint/src/albedo_lint/rules/package_external.gleam)
 enforces the [package binding rule](workspace-packages.md#dependency-direction)
@@ -640,16 +641,15 @@ parses fixtures for each case.
 
 Two checks enforce the
 [process-wide registration rule](extensions.md#sdk-imports-and-native-bindings):
-`registrations.in_scope` checks Gleam modules for the SDK and extensions
-wherever their source lives plus every workspace package's `src/` other than
-`apps/albedo` (skipping package tests and `build/`), while
+`registrations.in_scope` checks every first-party Gleam source file
+(`layout.is_source`, covering `apps/*/src`, `packages/*/src`, and
+`extensions/*/src`, while skipping tests and `build/`), and
 `erlang_registrations` scans `.erl` and `.hrl` sources across every workspace
 package's `src/`, including `apps/albedo/src`. Allow-list entries name files by
 path, so a commit that moves a file with an entry must update the entry. Both
 checks read one [allow-list](../tools/lint/src/albedo_lint/registrations.gleam),
-which also defines the facilities they match and includes
-`albedo_runtime_admission.erl`'s `ets:lookup` inside a `badarg` guard under
-`Facility`.
+which also defines the facilities they match and rejects stale allow-list
+entries for both Gleam and Erlang files.
 
 [`albedo_process_registration`](../tools/lint/src/albedo_lint/rules/process_registration.gleam)
 checks Gleam modules and is an error in the default and review profiles. It
@@ -667,7 +667,13 @@ The rule also flags `register`, `unregister`, `named`, and `named_subject` from
 `get_by_name` from `gleam/otp/factory_supervisor`. It flags every function of
 [`albedo_process/registry`](../packages/albedo_process/src/albedo_process/registry.gleam)
 except `new`, which only builds a handle. It resolves import aliases and
-unqualified imports.
+unqualified imports, reading expressions through
+[`expressions.gleam`](../tools/lint/src/albedo_lint/expressions.gleam).
+[test/gleam-lint.sh](../test/gleam-lint.sh) also runs
+`albedo-lint --check-allowlists`, which calls
+`process_registration.stale_entries` and fails on any `.gleam` allow-list entry
+whose file is missing, out of scope, unreadable, unparseable, or no longer
+contains that binding or call.
 
 The
 [Erlang registration check](../tools/lint/src/albedo_lint/erlang_registrations.gleam)
@@ -715,11 +721,12 @@ entry that matches no call, so delete an entry when removing the use it covered.
 Each allow-list entry names a file, a target (`module:function` for Erlang and
 `gleam/module.function` for Gleam APIs), a reason, and a short note. Allowed
 reasons are `Cache`, `SingleFlight`, `Subscriptions`, `Lock`, `Setting`,
-`HandleName`, and `Facility`:
+`HandleName`, `Facility`, and `DaemonService`:
 
 - **`Facility`.** Covers the module that implements a facility flagged at each
   use, such as the `ets:new` in `albedo_process/registry` that creates the table
-  its caller names. Each use is reviewed where it happens.
+  its caller names, or `albedo/runtime/shared`'s handle-released persistent
+  terms. Each use is reviewed where it happens.
 - **`Setting`.** Covers a plain value set once for the whole VM, such as the
   timer scale
   [`albedo_clock.set_scale`](../packages/albedo_clock/src/albedo_clock.gleam)
@@ -729,12 +736,25 @@ reasons are `Cache`, `SingleFlight`, `Subscriptions`, `Lock`, `Setting`,
   The handle is the application interface, not enforced isolation, because the
   actor still registers the name and any Erlang code can find it in
   `registered()`.
+- **`DaemonService`.** Covers a daemon-owned singleton service or host dispatch
+  table under `apps/albedo/src`, such as the session actor table or host command
+  dispatch. Never use it in SDK, extension, or library packages.
 
-Do not allow a registered name, registry key, or persistent term that finds a
-process, handler, or callback carrying behavior, and do not find a process by
-enumerating registered names. Pass a capability or opaque handle in a context
-instead. Test probes under `test/` are outside these checks and may enumerate
-names to inspect a running daemon. The rule tests in
+For keyed values kept for the VM's lifetime, use
+[`albedo_process/pinned`](../packages/albedo_process/src/albedo_process/pinned.gleam)
+rather than binding `persistent_term` directly. Do not store a behavior
+callback or handler in `pinned`; keep a daemon-owned dispatcher callback visible
+to `albedo_process_registration` and allow-listed under `DaemonService`. For
+per-process boolean flags in the process dictionary, use
+[`albedo_process/flag`](../packages/albedo_process/src/albedo_process/flag.gleam).
+
+In SDK, extension, and library packages, do not allow a registered name,
+registry key, or persistent term that finds a process, handler, or callback
+carrying behavior, and do not find a process by enumerating registered names.
+Pass a capability or opaque handle in a context instead. Daemon-owned singletons
+and dispatchers under `apps/albedo/src` require explicit `DaemonService` entries
+in `registrations.gleam`. Test probes under `test/` are outside these checks and
+may enumerate names to inspect a running daemon. The rule tests in
 [process_registration_test.gleam](../tools/lint/test/albedo_lint/process_registration_test.gleam)
 run both checks on fixtures.
 

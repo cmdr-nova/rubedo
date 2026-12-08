@@ -28,7 +28,8 @@ if command -v nix >/dev/null 2>&1 &&
   built="$(nix build --no-link --print-out-paths "$root#albedo-lint" 2>/dev/null)"; then
   lint="$built/bin/albedo-lint"
 fi
-# glinter reads only Gleam. This checks SDK and extension Erlang sources for
-# process-wide registrations outside the reviewed allow-list.
+# glinter reads only Gleam. This checks Erlang sources for process-wide
+# registrations and verifies the Gleam allow-lists have no stale entries.
 "$lint" --erlang-registrations --project "$root"
+"$lint" --check-allowlists --project "$root"
 "$lint" --project "$project" "$@"

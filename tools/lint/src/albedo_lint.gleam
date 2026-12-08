@@ -1,7 +1,9 @@
 //// glinter with albedo's own rules. `test/gleam-lint.sh` runs it against the
 //// checkout; the rules are configured in the root gleam.toml next to the
 //// built-in ones. `--erlang-registrations` runs the Erlang source check from
-//// `albedo_lint/erlang_registrations` instead of glinter.
+//// `albedo_lint/erlang_registrations`, and `--check-allowlists` verifies that
+//// the Gleam allow-lists in `tools/lint` have no stale entries or parse errors
+//// against the checkout.
 
 import albedo_lint/erlang_registrations
 import albedo_lint/index
@@ -29,9 +31,13 @@ import glinter/rule
 pub fn main() -> Nil {
   let arguments = argv.load().arguments
   let root = project_root(arguments)
-  case list.contains(arguments, "--erlang-registrations") {
-    True -> erlang_registrations_main(root)
-    False -> {
+  case
+    list.contains(arguments, "--erlang-registrations"),
+    list.contains(arguments, "--check-allowlists")
+  {
+    True, _ -> erlang_registrations_main(root)
+    _, True -> check_allowlists_main(root)
+    False, False -> {
       use index <- index.scoped(root)
       case table_ownership.sql_source_errors(index) {
         [] -> Nil
@@ -62,6 +68,19 @@ pub fn main() -> Nil {
         table_ownership.runtime_sql_rule(index),
         extension_capability.rule(index),
       ])
+    }
+  }
+}
+
+fn check_allowlists_main(root: String) -> Nil {
+  let messages =
+    process_registration.stale_entries(root, registrations.entries())
+    |> list.map(process_registration.describe_stale)
+  case messages {
+    [] -> Nil
+    _ -> {
+      list.each(messages, io.println_error)
+      halt(1)
     }
   }
 }

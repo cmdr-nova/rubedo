@@ -5,6 +5,7 @@
 
 import albedo_bytes/term
 import albedo_bytes/text as native_text
+import albedo_process/pinned
 import albedo_protect
 import albedo_sdk/priv
 import gleam/dict.{type Dict}
@@ -82,22 +83,22 @@ fn by_extension(
   |> option.from_result
 }
 
-type TableKey {
-  LanguagesTable
+fn table_pin() -> pinned.Pinned(Table) {
+  pinned.new("albedo/workspace/languages")
 }
 
 /// The table, loaded once. A table that will not load is not retried for
 /// every file.
 fn table() -> Table {
-  case cached(LanguagesTable, None) {
-    Some(table) -> table
-    None -> {
+  case pinned.get(table_pin(), "table") {
+    Ok(table) -> table
+    Error(Nil) -> {
       let table =
         albedo_protect.attempt(load)
         |> result.replace_error(Nil)
         |> result.flatten
         |> result.unwrap(Table(dict.new(), dict.new(), dict.new()))
-      let _ = cache(LanguagesTable, Some(table))
+      pinned.put(table_pin(), "table", table)
       table
     }
   }
@@ -256,12 +257,6 @@ type ParseOption {
   Schema(atom.Atom)
   NodeMods(List(Dynamic))
 }
-
-@external(erlang, "persistent_term", "get")
-fn cached(key: TableKey, default: Option(Table)) -> Option(Table)
-
-@external(erlang, "persistent_term", "put")
-fn cache(key: TableKey, table: Option(Table)) -> Dynamic
 
 @external(erlang, "application", "ensure_all_started")
 fn ensure_all_started(application: atom.Atom) -> Dynamic

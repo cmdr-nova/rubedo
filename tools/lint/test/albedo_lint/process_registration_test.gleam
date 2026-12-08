@@ -4,7 +4,7 @@
 
 import albedo_lint/erlang_registrations.{Stale, Unreviewed}
 import albedo_lint/index
-import albedo_lint/registrations.{Allowed, Cache, Facility, Lock}
+import albedo_lint/registrations.{Allowed, Cache, DaemonService, Facility, Lock}
 import albedo_lint/rules/process_registration
 import argv
 import glance
@@ -222,13 +222,123 @@ fn gleam_rule(root: String) {
     "import gleam/erlang/process\n// process.named_subject(name)\npub fn a() { \"@external(erlang, \\\"global\\\", \\\"register_name\\\")\" }",
     0,
   )
-  // Core modules outside the SDK and extensions are out of scope.
+  // Daemon sources under apps/albedo/src are in scope; reviewed uses pass,
+  // and tests under apps/albedo/test are out of scope.
+  write(root, "apps/albedo/gleam.toml", "name = \"albedo\"\n")
+  let daemon_allowed = [
+    Allowed(
+      "apps/albedo/src/albedo/session/reviewed.gleam",
+      "gleam/erlang/process.named_subject",
+      DaemonService,
+      "test",
+    ),
+    ..allowed
+  ]
   gleam(
     root,
-    allowed,
-    "src/albedo/session/names.gleam",
+    daemon_allowed,
+    "apps/albedo/src/albedo/session/names.gleam",
     "import gleam/erlang/process\n@external(erlang, \"global\", \"register_name\")\nfn a() -> Nil\npub fn b(n) { process.named_subject(n) }",
+    2,
+  )
+  gleam(
+    root,
+    daemon_allowed,
+    "apps/albedo/src/albedo/session/reviewed.gleam",
+    "import gleam/erlang/process\npub fn b(n) { process.named_subject(n) }",
     0,
+  )
+  gleam(
+    root,
+    daemon_allowed,
+    "apps/albedo/test/albedo/session/names_test.gleam",
+    "@external(erlang, \"persistent_term\", \"erase\")\nfn forget() -> Nil",
+    0,
+  )
+  // Stale Gleam allow-list entries are reported; matching entries and Erlang
+  // entries are left alone.
+  let stale_target =
+    Allowed(
+      "apps/albedo/src/albedo/session/reviewed.gleam",
+      "persistent_term:put",
+      Cache,
+      "stale target",
+    )
+  let missing_file =
+    Allowed(
+      "apps/albedo/src/albedo/session/deleted.gleam",
+      "persistent_term:get",
+      Cache,
+      "missing file",
+    )
+  let erlang_entry =
+    Allowed(
+      "apps/albedo/src/albedo/runtime/albedo_runtime_admission.erl",
+      "ets:lookup",
+      Facility,
+      "erlang entry",
+    )
+  let assert True =
+    process_registration.stale_entries(root, [
+      Allowed(
+        "apps/albedo/src/albedo/session/reviewed.gleam",
+        "gleam/erlang/process.named_subject",
+        DaemonService,
+        "test",
+      ),
+      stale_target,
+      missing_file,
+      erlang_entry,
+    ])
+    == [
+      process_registration.StaleEntry(stale_target),
+      process_registration.StaleEntry(missing_file),
+    ]
+  let assert True =
+    string.contains(
+      process_registration.describe_stale(process_registration.StaleEntry(
+        stale_target,
+      )),
+      "registrations.gleam",
+    )
+  // A parse error is reported distinctly instead of telling the caller to
+  // delete a valid allow-list entry.
+  write(root, "apps/albedo/src/albedo/session/broken.gleam", "pub fn (\n")
+  let broken_entry =
+    Allowed(
+      "apps/albedo/src/albedo/session/broken.gleam",
+      "gleam/erlang/process.named_subject",
+      DaemonService,
+      "broken file",
+    )
+  let assert True =
+    process_registration.stale_entries(root, [broken_entry])
+    == [
+      process_registration.ParseError(
+        "apps/albedo/src/albedo/session/broken.gleam",
+      ),
+    ]
+  let assert True =
+    !string.contains(
+      process_registration.describe_stale(process_registration.ParseError(
+        "apps/albedo/src/albedo/session/broken.gleam",
+      )),
+      "Delete it",
+    )
+  // A typed local record parameter whose field matches a registration function
+  // name is resolved as a record field, while non-field labels still fall back
+  // to the imported module.
+  gleam_errors(
+    root,
+    [],
+    "apps/albedo/src/albedo/session/record_field.gleam",
+    "import gleam/erlang/process\npub type Local { Local(named: String) }\npub fn ok(process: Local) { process.named }\npub fn bad(process: Local, n) { #(process.named, process.named_subject(n)) }",
+    [
+      #(
+        "gleam/erlang/process.named_subject reaches a process-wide registration",
+        "process.named_subject",
+      ),
+    ],
   )
   // A workspace package's sources are in scope, and its tests are not.
   write(root, package <> "gleam.toml", "name = \"beta\"\n")

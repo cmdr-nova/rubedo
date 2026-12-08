@@ -3,6 +3,7 @@
 //// collection.
 
 import albedo_ports
+import albedo_process/pinned
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -87,17 +88,19 @@ const average_cell = 3
 
 type Cells
 
+fn pressure_pin() -> pinned.Pinned(Cells) {
+  pinned.new("albedo/lifecycle/host_memory")
+}
+
 fn cells() -> Cells {
-  let key = atom.create("albedo_kernel_pressure")
-  let found = get_term(key, atom.create("undefined"))
-  case decode.run(found, atom.decoder()) {
-    Ok(_) -> {
+  case pinned.get(pressure_pin(), "kernel_pressure") {
+    Ok(cells) -> cells
+    Error(Nil) -> {
       let cells = new_atomics(3, [])
       let _ = atomics_put(cells, average_cell, 30 * 1024)
-      let _ = put_term(key, cells)
+      pinned.put(pressure_pin(), "kernel_pressure", cells)
       cells
     }
-    Error(_) -> unsafe_cells(found)
   }
 }
 
@@ -261,15 +264,6 @@ fn atomics_get(cells: Cells, index: Int) -> Int
 
 @external(erlang, "atomics", "put")
 fn atomics_put(cells: Cells, index: Int, value: Int) -> Dynamic
-
-@external(erlang, "persistent_term", "get")
-fn get_term(key: Atom, default: Atom) -> Dynamic
-
-@external(erlang, "persistent_term", "put")
-fn put_term(key: Atom, value: Cells) -> Dynamic
-
-@external(erlang, "gleam_stdlib", "identity")
-fn unsafe_cells(value: Dynamic) -> Cells
 
 @external(erlang, "erlang", "processes")
 fn processes() -> List(Pid)

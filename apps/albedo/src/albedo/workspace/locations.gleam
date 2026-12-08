@@ -6,6 +6,7 @@
 
 import albedo/workspace/local_run
 import albedo/workspace/ssh
+import albedo_process/pinned
 import albedo_sdk/hosts
 import albedo_sdk/local_command
 import albedo_sdk/location.{
@@ -15,7 +16,7 @@ import gleam/dynamic/decode
 import gleam/erlang/atom
 import gleam/json.{type Json}
 import gleam/list
-import gleam/option.{type Option, None, Some}
+import gleam/option.{type Option}
 import gleam/result
 import gleam/string
 
@@ -85,17 +86,20 @@ fn is_directory(path: String) -> Bool {
   pathtype(path) == atom.create("absolute") && is_dir(path)
 }
 
+fn ssh_user_pin() -> pinned.Pinned(Result(String, Nil)) {
+  pinned.new("albedo/workspace/locations/ssh_user")
+}
+
 /// The user `ssh -G` resolves for `host`, for host labels. It is kept in a
 /// persistent term for the daemon's life, a miss included: there are a
 /// handful of hosts, ssh config rarely changes, and a label is cosmetic, so
 /// it never pays to ask again.
 fn ssh_user(host: String) -> Result(String, Nil) {
-  let key = LocationSshUser(host)
-  case cached_user(key, None) {
-    Some(user) -> user
-    None -> {
+  case pinned.get(ssh_user_pin(), host) {
+    Ok(user) -> user
+    Error(Nil) -> {
       let user = configured_user(host)
-      let _ = cache_user(key, Some(user))
+      pinned.put(ssh_user_pin(), host, user)
       user
     }
   }
@@ -124,19 +128,6 @@ fn configured_user(host: String) -> Result(String, Nil) {
     _ -> Error(Nil)
   }
 }
-
-type CachedUser {
-  LocationSshUser(host: String)
-}
-
-@external(erlang, "persistent_term", "get")
-fn cached_user(
-  key: CachedUser,
-  default: Option(Result(String, Nil)),
-) -> Option(Result(String, Nil))
-
-@external(erlang, "persistent_term", "put")
-fn cache_user(key: CachedUser, value: Option(Result(String, Nil))) -> atom.Atom
 
 @external(erlang, "filename", "pathtype")
 fn pathtype(path: String) -> atom.Atom

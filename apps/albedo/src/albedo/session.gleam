@@ -78,6 +78,7 @@ import albedo/workspace/ssh
 import albedo_model as types
 import albedo_model/size
 import albedo_process
+import albedo_process/flag
 import albedo_process/registry.{type Registry}
 import albedo_protect
 import albedo_sdk/auth_accounts
@@ -4320,11 +4321,11 @@ fn collect() -> Nil {
 /// dirty and never add timers. The flags live in the process dictionary, so
 /// marking costs no state update on every message.
 fn activity(subject: Subject(Message), message: Message) -> Nil {
-  let _ = put_flag(AlbedoSessionDirty, True)
-  case get_flag(AlbedoSessionCollecting) == dynamic.bool(True) {
+  flag.set(AlbedoSessionDirty)
+  case flag.is_set(AlbedoSessionCollecting) {
     True -> Nil
     False -> {
-      let _ = put_flag(AlbedoSessionCollecting, True)
+      flag.set(AlbedoSessionCollecting)
       later(subject, message)
     }
   }
@@ -4333,10 +4334,10 @@ fn activity(subject: Subject(Message), message: Message) -> Nil {
 /// The burst timer fired. Wait for another quiet period when messages arrived
 /// since. Otherwise hibernate, which collects the heap.
 fn quiet(subject: Subject(Message), message: Message) -> Nil {
-  case erase_flag(AlbedoSessionDirty) == dynamic.bool(True) {
+  case flag.clear(AlbedoSessionDirty) {
     True -> later(subject, message)
     False -> {
-      let _ = erase_flag(AlbedoSessionCollecting)
+      let _ = flag.clear(AlbedoSessionCollecting)
       let _ = hibernate()
       Nil
     }
@@ -4353,15 +4354,6 @@ type Flag {
   AlbedoSessionDirty
   AlbedoSessionCollecting
 }
-
-@external(erlang, "erlang", "put")
-fn put_flag(key: Flag, value: Bool) -> Dynamic
-
-@external(erlang, "erlang", "get")
-fn get_flag(key: Flag) -> Dynamic
-
-@external(erlang, "erlang", "erase")
-fn erase_flag(key: Flag) -> Dynamic
 
 @external(erlang, "erlang", "hibernate")
 fn hibernate() -> Dynamic

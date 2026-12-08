@@ -10,6 +10,7 @@ import albedo/composition/extensions
 import albedo_bytes/digest
 import albedo_bytes/text
 import albedo_file
+import albedo_process/pinned
 import gleam/bit_array
 import gleam/crypto
 import gleam/dynamic.{type Dynamic}
@@ -26,13 +27,13 @@ const seal_name = ".build-digest-v2"
 /// Capture once for the VM's life, before code-cache relocation. Even an
 /// unreadable build stays unknown rather than acquiring a later tree's identity.
 pub fn build_digest() -> String {
-  case get_term(memo_key(), "uninitialized") {
-    "uninitialized" -> {
+  case pinned.get(digest_pin(), "digest") {
+    Ok(digest) -> digest
+    Error(Nil) -> {
       let digest = compute()
-      let _ = put_term(memo_key(), digest)
+      pinned.put(digest_pin(), "digest", digest)
       digest
     }
-    digest -> digest
   }
 }
 
@@ -288,8 +289,8 @@ fn ok_bytes() -> decode.Decoder(BitArray) {
   }
 }
 
-fn memo_key() -> Atom {
-  atom.create("albedo_build_digest")
+fn digest_pin() -> pinned.Pinned(String) {
+  pinned.new("albedo/lifecycle/build_identity")
 }
 
 type File
@@ -326,12 +327,6 @@ fn read_file_info(path: String) -> Result(Dynamic, Atom)
 
 @external(erlang, "file", "list_dir")
 fn list_dir(directory: String) -> Result(List(Dynamic), Dynamic)
-
-@external(erlang, "persistent_term", "get")
-fn get_term(key: Atom, default: String) -> String
-
-@external(erlang, "persistent_term", "put")
-fn put_term(key: Atom, value: String) -> Dynamic
 
 @external(erlang, "file", "delete")
 fn delete(path: String) -> Dynamic

@@ -11,6 +11,7 @@ import albedo_bytes/digest
 import albedo_bytes/term_codec
 import albedo_bytes/text
 import albedo_clock
+import albedo_process/pinned
 import albedo_protect
 import albedo_sdk/http_api
 import gleam/bit_array
@@ -358,10 +359,9 @@ pub fn maintenance(home: String) -> Nil {
 
 /// `maintenance` at wall-clock time `now`.
 pub fn maintenance_at(home: String, now: Int) -> Nil {
-  let recovered = #(atom("albedo_active_output"), atom("recovered"), home)
   let _ =
     albedo_protect.attempt(fn() {
-      case get_recovered(recovered, False) {
+      case pinned.get(recovered_pin(), home) == Ok(True) {
         False ->
           locked(home, fn() {
             cleanup(home, now)
@@ -369,8 +369,7 @@ pub fn maintenance_at(home: String, now: Int) -> Nil {
               True -> save(usage_path(home), disk_bytes(home))
               False -> Nil
             }
-            let _ = put_recovered(recovered, True)
-            Nil
+            pinned.put(recovered_pin(), home, True)
           })
         True ->
           case list_dir(directory(home)) {
@@ -878,35 +877,36 @@ fn save_bytes(path: String, bytes: BitArray) -> Nil {
 
 /// One rarely installed immutable token distinguishes owner pids across VMs.
 fn instance() -> Dynamic {
-  let key = #(atom("albedo_active_output"), atom("instance"))
-  let none = atom.to_dynamic(atom("none"))
-  case get_instance(key, none) {
-    found if found == none ->
-      trans(#(key, process.self()), fn() {
-        case get_instance(key, none) {
-          found if found == none -> {
-            let id = to_dynamic(crypto.strong_random_bytes(16))
-            let _ = put_instance(key, id)
-            id
+  let lock = #(atom("albedo_active_output"), atom("instance"))
+  case pinned.get(instance_pin(), "instance") {
+    Ok(id) -> to_dynamic(id)
+    Error(Nil) ->
+      trans(#(lock, process.self()), fn() {
+        case pinned.get(instance_pin(), "instance") {
+          Ok(id) -> to_dynamic(id)
+          Error(Nil) -> {
+            let id = crypto.strong_random_bytes(16)
+            pinned.put(instance_pin(), "instance", id)
+            to_dynamic(id)
           }
-          found -> found
         }
       })
-    found -> found
   }
 }
 
 // ---- helpers --------------------------------------------------------------------
 
-// Keys are plain tuples, so the lock ids and persistent terms keep the names
-// the native module used: `{{albedo_active_output, Home}, Pid}`,
-// `{albedo_active_output, instance}` and
-// `{albedo_active_output, recovered, Home}`.
-type InstanceKey =
-  #(Atom, Atom)
+fn recovered_pin() -> pinned.Pinned(Bool) {
+  pinned.new("albedo/storage/active_output_store/recovered")
+}
 
-type Recovered =
-  #(Atom, Atom, String)
+fn instance_pin() -> pinned.Pinned(BitArray) {
+  pinned.new("albedo/storage/active_output_store/instance")
+}
+
+// Lock ids keep the plain tuples the native module used:
+// `{{albedo_active_output, Home}, Pid}` and
+// `{{albedo_active_output_draft, Home, Session}, Pid}`.
 
 fn locked(home: String, run: fn() -> a) -> a {
   trans(#(#(atom("albedo_active_output"), home), process.self()), run)
@@ -1111,15 +1111,3 @@ fn unsafe_text(bytes: BitArray) -> String
 
 @external(erlang, "gleam_stdlib", "identity")
 fn to_dynamic(value: a) -> Dynamic
-
-@external(erlang, "persistent_term", "get")
-fn get_recovered(key: Recovered, default: Bool) -> Bool
-
-@external(erlang, "persistent_term", "put")
-fn put_recovered(key: Recovered, value: Bool) -> Dynamic
-
-@external(erlang, "persistent_term", "get")
-fn get_instance(key: InstanceKey, default: Dynamic) -> Dynamic
-
-@external(erlang, "persistent_term", "put")
-fn put_instance(key: InstanceKey, value: Dynamic) -> Dynamic

@@ -13,6 +13,7 @@
 import albedo/lifecycle/standby
 import albedo_env
 import albedo_ports
+import albedo_process/pinned
 import gleam/bit_array
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
@@ -252,14 +253,13 @@ fn start(
   let assert True =
     socket_setopt(connection, #(Otp, ControllingProcess), holder) == ok()
     as "handover connection not handed to its holder"
-  persistent_term_put(AlbedoStandby(Connection), connection)
-  Nil
+  pinned.put(handover_connection(), "connection", connection)
 }
 
 /// The CLI closes its end once the daemon is ready.
 fn hold(connection: Socket) -> Nil {
   let _ = socket_recv_forever(connection, 0, Infinity)
-  let _ = persistent_term_erase(AlbedoStandby(Connection))
+  pinned.erase(handover_connection(), "connection")
   let _ = socket_close(connection)
   Nil
 }
@@ -267,15 +267,18 @@ fn hold(connection: Socket) -> Nil {
 /// Tells a CLI still waiting on the handover why the daemon is about to
 /// halt, which it cannot learn from a process it did not start.
 pub fn exiting(status: Int) -> Nil {
-  let found = persistent_term_get(AlbedoStandby(Connection), nil())
-  case found != nil() {
-    True -> {
+  case pinned.get(handover_connection(), "connection") {
+    Ok(connection) -> {
       let message = "exit " <> int.to_string(status) <> "\n"
-      let _ = socket_send(unsafe_socket(found), bit_array.from_string(message))
+      let _ = socket_send(connection, bit_array.from_string(message))
       Nil
     }
-    False -> Nil
+    Error(Nil) -> Nil
   }
+}
+
+fn handover_connection() -> pinned.Pinned(Socket) {
+  pinned.new("albedo/lifecycle/standby_handover")
 }
 
 // ---- the parent watcher ---------------------------------------------------
@@ -588,22 +591,8 @@ type Device {
   StandardError
 }
 
-/// The persistent term that holds the handover connection while the CLI
-/// waits for the daemon, `{albedo_standby, connection}`.
-type ConnectionKey {
-  AlbedoStandby(ConnectionField)
-}
-
-type ConnectionField {
-  Connection
-}
-
 fn ok() -> Dynamic {
   atom.to_dynamic(atom.create("ok"))
-}
-
-fn nil() -> Dynamic {
-  to_dynamic(Nil)
 }
 
 @external(erlang, "socket", "open")
@@ -709,20 +698,8 @@ fn strong_rand_bytes(count: Int) -> BitArray
 @external(erlang, "io", "put_chars")
 fn put_chars(device: Device, data: BitArray) -> Atom
 
-@external(erlang, "persistent_term", "put")
-fn persistent_term_put(key: ConnectionKey, value: Socket) -> Atom
-
-@external(erlang, "persistent_term", "get")
-fn persistent_term_get(key: ConnectionKey, default: Dynamic) -> Dynamic
-
-@external(erlang, "persistent_term", "erase")
-fn persistent_term_erase(key: ConnectionKey) -> Bool
-
 @external(erlang, "gleam_stdlib", "identity")
 fn unsafe_name(name: Atom) -> process.Name(message)
-
-@external(erlang, "gleam_stdlib", "identity")
-fn unsafe_socket(value: Dynamic) -> Socket
 
 @external(erlang, "gleam_stdlib", "identity")
 fn to_dynamic(value: a) -> Dynamic

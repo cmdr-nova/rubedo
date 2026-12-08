@@ -10,6 +10,7 @@ import albedo/refusal.{type Refusal}
 import albedo/session/family
 import albedo_clock
 import albedo_process/actor_call
+import albedo_process/pinned
 import albedo_sdk/editor_mcp
 import albedo_sdk/store
 import gleam/dict.{type Dict}
@@ -137,11 +138,9 @@ fn subject() -> Subject(Message) {
   process.named_subject(name())
 }
 
-@external(erlang, "persistent_term", "get")
-fn started(key: #(String, String), default: Bool) -> Bool
-
-@external(erlang, "persistent_term", "put")
-fn mark_started(key: #(String, String), value: Bool) -> Atom
+fn started_pin() -> pinned.Pinned(Bool) {
+  pinned.new("albedo_acp_attachments")
+}
 
 pub fn start() -> Result(actor.Started(Subject(Message)), actor.StartError) {
   start_with_clock(albedo_clock.monotonic_ms)
@@ -152,12 +151,11 @@ pub fn start() -> Result(actor.Started(Subject(Message)), actor.StartError) {
 pub fn start_with_clock(
   now: fn() -> Int,
 ) -> Result(actor.Started(Subject(Message)), actor.StartError) {
-  let key = #("albedo_acp_attachments", "started")
   // Cached runtimes survive this actor's restart, but never a new daemon VM.
-  let default_readiness = case started(key, False) {
-    True -> ReattachRequired
-    False -> {
-      let _ = mark_started(key, True)
+  let default_readiness = case pinned.get(started_pin(), "started") {
+    Ok(True) -> ReattachRequired
+    _ -> {
+      pinned.put(started_pin(), "started", True)
       Ready
     }
   }

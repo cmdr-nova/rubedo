@@ -12,6 +12,7 @@
 import albedo_bytes/digest
 import albedo_bytes/term_codec
 import albedo_env
+import albedo_process/pinned
 import albedo_protect
 import albedo_sdk/settings
 import gleam/bit_array
@@ -40,20 +41,18 @@ const blocked = [
 /// whenever the store changes (`public_key:cacerts_load/1`).
 pub fn cacerts() -> List(Dynamic) {
   let store = cacerts_get()
-  case decode.run(persistent_get(AlbedoTrustCacerts, Nil), cached_store()) {
+  case pinned.get(cacerts_pin(), "store") {
     Ok(#(cached, trusted)) if cached == store -> trusted
     _ -> {
       let trusted = without_blocked(store)
-      let _ = persistent_put(AlbedoTrustCacerts, #(store, trusted))
+      pinned.put(cacerts_pin(), "store", #(store, trusted))
       trusted
     }
   }
 }
 
-fn cached_store() -> decode.Decoder(#(List(Dynamic), List(Dynamic))) {
-  use store <- decode.field(0, decode.list(decode.dynamic))
-  use trusted <- decode.field(1, decode.list(decode.dynamic))
-  decode.success(#(store, trusted))
+fn cacerts_pin() -> pinned.Pinned(#(List(Dynamic), List(Dynamic))) {
+  pinned.new("albedo/network/trust/cacerts")
 }
 
 /// `SSL_CERT_FILE` and `NIX_SSL_CERT_FILE` for the programs albedo starts,
@@ -168,31 +167,18 @@ fn spki_hash(der: Dynamic) -> Result(BitArray, Nil) {
 }
 
 fn cached_bundle() -> Result(#(String, BitArray), Nil) {
-  let found = persistent_get(AlbedoTrustBundle, Nil)
-  case found == dynamic.nil() {
-    False -> decode.run(found, bundle_decoder()) |> result.replace_error(Nil)
-    True -> {
+  case pinned.get(bundle_pin(), "bundle") {
+    Ok(cached) -> cached
+    Error(Nil) -> {
       let made = bundle()
-      let _ =
-        persistent_put(AlbedoTrustBundle, case made {
-          Ok(#(path, pem)) -> #(atom.create("ok"), coerce(#(path, pem)))
-          Error(Nil) -> #(atom.create("none"), dynamic.nil())
-        })
+      pinned.put(bundle_pin(), "bundle", made)
       made
     }
   }
 }
 
-fn bundle_decoder() -> decode.Decoder(#(String, BitArray)) {
-  use tag <- decode.field(0, atom.decoder())
-  case atom.to_string(tag) {
-    "ok" -> {
-      use path <- decode.subfield([1, 0], decode.string)
-      use pem <- decode.subfield([1, 1], decode.bit_array)
-      decode.success(#(path, pem))
-    }
-    _ -> decode.failure(#("", <<>>), "bundle")
-  }
+fn bundle_pin() -> pinned.Pinned(Result(#(String, BitArray), Nil)) {
+  pinned.new("albedo/network/trust/bundle")
 }
 
 fn bundle() -> Result(#(String, BitArray), Nil) {
@@ -249,13 +235,6 @@ fn ok() -> Dynamic {
   atom.to_dynamic(atom.create("ok"))
 }
 
-/// The persistent-term keys, the atoms `albedo_trust_cacerts` and
-/// `albedo_trust_bundle`.
-type Key {
-  AlbedoTrustCacerts
-  AlbedoTrustBundle
-}
-
 type Decoding {
   Otp
 }
@@ -300,12 +279,6 @@ fn re_run(
   options: List(ReOption),
 ) -> Dynamic
 
-@external(erlang, "persistent_term", "get")
-fn persistent_get(key: Key, default: Nil) -> Dynamic
-
-@external(erlang, "persistent_term", "put")
-fn persistent_put(key: Key, value: a) -> Dynamic
-
 @external(erlang, "filelib", "is_regular")
 fn is_regular(path: String) -> Bool
 
@@ -326,6 +299,3 @@ fn join(parts: List(String)) -> String
 
 @external(erlang, "erlang", "unique_integer")
 fn unique_integer(options: List(UniqueOption)) -> Int
-
-@external(erlang, "gleam_stdlib", "identity")
-fn coerce(value: a) -> Dynamic

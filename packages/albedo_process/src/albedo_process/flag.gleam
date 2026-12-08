@@ -16,8 +16,16 @@ pub fn is_set(key: key) -> Bool {
   decode.run(get(key), decode.bool) == Ok(True)
 }
 
+/// Clears the flag `key` for the calling process, returning whether it was set.
+pub fn clear(key: key) -> Bool {
+  decode.run(erase(key), decode.bool) == Ok(True)
+}
+
 @external(erlang, "erlang", "put")
 fn put(key: key, value: Bool) -> Dynamic
 
 @external(erlang, "erlang", "get")
 fn get(key: key) -> Dynamic
+
+@external(erlang, "erlang", "erase")
+fn erase(key: key) -> Dynamic
