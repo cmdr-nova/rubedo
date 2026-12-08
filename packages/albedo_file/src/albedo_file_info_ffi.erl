@@ -13,5 +13,6 @@ fields(#file_info{} = Info) ->
         Info#file_info.mode,
         Info#file_info.major_device,
         Info#file_info.minor_device,
-        Info#file_info.inode
+        Info#file_info.inode,
+        Info#file_info.uid
     }.

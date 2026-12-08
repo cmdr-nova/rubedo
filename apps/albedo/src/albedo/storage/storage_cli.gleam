@@ -8,6 +8,7 @@ import albedo/storage/session_bytes
 import albedo/storage/storage_report
 import albedo/workspace/disk
 import albedo_bytes/text
+import albedo_file
 import albedo_sdk/generated/sql/store_sql
 import albedo_sqlite
 import albedo_sqlite/generated/sql/schema_sql
@@ -53,17 +54,13 @@ fn bytes(identity: FileIdentity) -> Int {
 }
 
 fn copy(source: String, destination: String) -> Result(Nil, String) {
-  case copy_file(source, destination) {
-    Ok(_) -> Ok(Nil)
-    Error(reason) -> failure(source, reason)
-  }
+  albedo_file.copy(source, destination)
+  |> result.map_error(fn(err) { atom.to_string(err.reason) <> ": " <> source })
 }
 
 pub fn remove(path: String) -> Result(Nil, String) {
-  case error_reason(delete_file(path)) {
-    Ok(reason) -> failure(path, reason)
-    Error(Nil) -> Ok(Nil)
-  }
+  albedo_file.remove(path)
+  |> result.map_error(fn(err) { atom.to_string(err.reason) <> ": " <> path })
 }
 
 /// The reason of an `{error, Reason}` answer.
@@ -82,11 +79,6 @@ fn error_reason(answer: Dynamic) -> Result(Dynamic, Nil) {
   }
 }
 
-/// `"<reason>: <path>"`, such as `"eacces: /home/me/.albedo/albedo.db"`.
-fn failure(path: String, reason: Dynamic) -> Result(a, String) {
-  Error(reason_name(reason) <> ": " <> path)
-}
-
 fn reason_name(reason: Dynamic) -> String {
   case decode.run(reason, atom.decoder()) {
     Ok(name) -> atom.to_string(name)
@@ -95,11 +87,11 @@ fn reason_name(reason: Dynamic) -> String {
 }
 
 fn lock_path(database: String) -> String {
-  join_path(dirname(database), "daemon.lock")
+  albedo_file.join(albedo_file.dirname(database), "daemon.lock")
 }
 
 fn database_uri(path: String, mode: String) -> String {
-  let encoded = quote(absname(path), charlist.from_string("/"))
+  let encoded = quote(albedo_file.absolute(path), charlist.from_string("/"))
   "file:" <> encoded <> "?mode=" <> mode
 }
 
@@ -141,21 +133,6 @@ fn halt(code: Int) -> Nil
 
 @external(erlang, "init", "get_plain_arguments")
 fn get_plain_arguments() -> List(charlist.Charlist)
-
-@external(erlang, "file", "copy")
-fn copy_file(source: String, destination: String) -> Result(Int, Dynamic)
-
-@external(erlang, "file", "delete")
-fn delete_file(path: String) -> Dynamic
-
-@external(erlang, "filename", "join")
-fn join_path(directory: String, name: String) -> String
-
-@external(erlang, "filename", "dirname")
-fn dirname(path: String) -> String
-
-@external(erlang, "filename", "absname")
-fn absname(path: String) -> String
 
 @external(erlang, "uri_string", "quote")
 fn quote(text: String, safe: charlist.Charlist) -> String

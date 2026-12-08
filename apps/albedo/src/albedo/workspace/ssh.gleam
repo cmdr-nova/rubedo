@@ -12,6 +12,7 @@ import albedo/kernel/environment
 import albedo/kernel/python_tree
 import albedo/lifecycle/process_name
 import albedo_clock
+import albedo_file
 import albedo_ports
 import albedo_process/actor_call
 import albedo_sdk/hosts.{
@@ -657,7 +658,8 @@ fn helper(
   case python_tree.local_paths() {
     Error(python_tree.Unavailable(why)) -> Error(why)
     Ok(#(python, kernel)) -> {
-      let script = filename_join(filename_dirname(kernel), "albedo_ssh.py")
+      let script =
+        albedo_file.join(albedo_file.dirname(kernel), "albedo_ssh.py")
       let executable = process_name.python(python, "ssh")
       let opened =
         albedo_ports.start(executable, [
@@ -732,12 +734,6 @@ fn unchecked_text(bytes: BitArray) -> String
 
 @external(erlang, "gleam_stdlib", "identity")
 fn dynamic_from(value: a) -> Dynamic
-
-@external(erlang, "filename", "join")
-fn filename_join(directory: String, name: String) -> String
-
-@external(erlang, "filename", "dirname")
-fn filename_dirname(path: String) -> String
 
 /// The cache's registered name, `albedo_ssh`, which every caller shares.
 @external(erlang, "gleam_stdlib", "identity")

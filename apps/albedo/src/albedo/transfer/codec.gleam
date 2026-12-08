@@ -15,6 +15,7 @@
 //// reset and every file closed whether the work returns or crashes.
 
 import albedo/generated/sql/transfer/codec_sql
+import albedo_file
 import albedo_protect
 import albedo_sdk/transfer.{type Segment, type Table, Segment}
 import albedo_sqlite/generated/sql/schema_sql
@@ -275,7 +276,7 @@ fn export_file(
     Ok(written) -> Ok(written)
     Error(message) -> {
       file_close(file)
-      file_delete(path)
+      albedo_file.delete(path)
       Error(message)
     }
   }
@@ -1227,6 +1228,3 @@ fn file_sync(file: File) -> Dynamic
 
 @external(erlang, "file", "close")
 fn file_close(file: File) -> Dynamic
-
-@external(erlang, "file", "delete")
-fn file_delete(path: String) -> Dynamic

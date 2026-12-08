@@ -4,6 +4,7 @@ import albedo/settings/capability_preferences
 import albedo/workspace/instruction_files
 import albedo_bytes/digest
 import albedo_bytes/term_codec
+import albedo_file
 import albedo_sdk/capabilities
 import albedo_sdk/extension
 import albedo_sdk/skills/catalog as skills
@@ -193,14 +194,8 @@ fn fingerprint(value: a) -> String {
 /// A skill's directory name when the source is its `SKILL.md`, else the
 /// source's own file name.
 fn source_title(source: String) -> String {
-  case basename(source) {
-    "SKILL.md" -> basename(dirname(source))
+  case albedo_file.basename(source) {
+    "SKILL.md" -> albedo_file.basename(albedo_file.dirname(source))
     name -> name
   }
 }
-
-@external(erlang, "filename", "basename")
-fn basename(path: String) -> String
-
-@external(erlang, "filename", "dirname")
-fn dirname(path: String) -> String

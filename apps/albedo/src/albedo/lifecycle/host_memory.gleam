@@ -2,6 +2,7 @@
 //// memory, kernel resident sizes, the kernel pressure flag, and idle heap
 //// collection.
 
+import albedo_file
 import albedo_ports
 import albedo_process/pinned
 import gleam/bit_array
@@ -21,7 +22,7 @@ pub fn physical_memory_mb() -> Int {
     #(_, family) ->
       case atom.to_string(family) {
         "linux" ->
-          case read_file("/proc/meminfo") {
+          case albedo_file.read("/proc/meminfo") {
             Ok(info) ->
               case
                 run_regex(info, "MemTotal:\\s+(\\d+) kB", [
@@ -242,9 +243,6 @@ type CaptureType {
 
 @external(erlang, "os", "type")
 fn os_type() -> #(Atom, Atom)
-
-@external(erlang, "file", "read_file")
-fn read_file(path: String) -> Result(BitArray, Dynamic)
 
 @external(erlang, "re", "run")
 fn run_regex(

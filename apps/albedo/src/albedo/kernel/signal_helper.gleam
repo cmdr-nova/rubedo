@@ -11,6 +11,7 @@ import albedo/kernel/environment
 import albedo/kernel/python_tree
 import albedo/lifecycle/process_name as python_name
 import albedo_bytes/term_codec
+import albedo_file
 import albedo_protect
 import gleam/bit_array
 import gleam/dict.{type Dict}
@@ -418,11 +419,13 @@ fn unsafe_pid(value: Dynamic) -> Pid
 @external(erlang, "gleam_stdlib", "identity")
 fn port_to_dynamic(port: Port) -> Dynamic
 
-@external(erlang, "filename", "join")
-fn join(directory: String, name: String) -> String
+fn join(directory: String, name: String) -> String {
+  albedo_file.join(directory, name)
+}
 
-@external(erlang, "filename", "dirname")
-fn dirname(path: String) -> String
+fn dirname(path: String) -> String {
+  albedo_file.dirname(path)
+}
 
 fn process_name(python: String, role: Charlist) -> String {
   python_name.python(python, charlist.to_string(role))

@@ -3,6 +3,8 @@
 //// this module owns their validation, durable identity, and the text the
 //// model reads. See robot-docs/acp.md.
 
+import albedo_file
+import albedo_file/info as file_info
 import albedo_model
 import albedo_sdk/editor_mcp
 import albedo_sdk/image
@@ -126,18 +128,15 @@ fn hmac(key: BitArray, data: BitArray) -> BitArray {
 /// 32 random bytes, created once with mode 0600 and never rotated: creation
 /// receipts outlive daemon restarts, and their fingerprints must still match.
 fn fingerprint_key(home: String) -> Result(BitArray, String) {
-  let path = join_path(home, "acp-fingerprint.key")
-  case read_file(path) {
+  let path = albedo_file.join(home, "acp-fingerprint.key")
+  case albedo_file.read_detailed(path) {
     Ok(key) ->
       case bit_array.byte_size(key) == 32 {
         True -> Ok(key)
         False -> Error("ACP fingerprint key is malformed")
       }
-    Error(reason) ->
-      case reason == atom.to_dynamic(atom.create("enoent")) {
-        True -> create_key(path)
-        False -> Error("ACP fingerprint key is unreadable")
-      }
+    Error(file_info.Missing) -> create_key(path)
+    Error(file_info.Unreadable(_)) -> Error("ACP fingerprint key is unreadable")
   }
 }
 
@@ -149,7 +148,7 @@ fn create_key(path: String) -> Result(BitArray, String) {
   let temporary = path <> ".tmp." <> int.to_string(unique_integer([Positive]))
   let written = case open_file(temporary, [Write, Raw, Binary, Exclusive]) {
     Ok(device) -> {
-      let assert True = change_mode(temporary, 0o600) == file_ok()
+      let assert Ok(Nil) = albedo_file.change_mode(temporary, 0o600)
       let written = write_file(device, key)
       let _ = sync_file(device)
       let assert True = close_file(device) == file_ok()
@@ -159,28 +158,28 @@ fn create_key(path: String) -> Result(BitArray, String) {
   }
   let outcome = case written {
     False -> Error("ACP fingerprint key cannot be created")
-    True -> {
-      let linked = make_link(temporary, path)
-      let exists = #(atom.create("error"), atom.create("eexist"))
-      case linked == file_ok(), linked == to_dynamic(exists) {
-        True, _ -> Ok(key)
-        False, True -> existing_key(path)
-        False, False -> Error("ACP fingerprint key cannot be created")
+    True ->
+      case albedo_file.make_link(temporary, path) {
+        Ok(Nil) -> Ok(key)
+        Error(albedo_file.WriteError(reason:)) ->
+          case reason == atom.create("eexist") {
+            True -> existing_key(path)
+            False -> Error("ACP fingerprint key cannot be created")
+          }
       }
-    }
   }
-  let _ = delete_file(temporary)
+  albedo_file.delete(temporary)
   outcome
 }
 
 fn existing_key(path: String) -> Result(BitArray, String) {
-  case read_file(path) {
+  case albedo_file.read(path) {
     Ok(key) ->
       case bit_array.byte_size(key) == 32 {
         True -> Ok(key)
         False -> Error("ACP fingerprint key is unreadable")
       }
-    Error(_) -> Error("ACP fingerprint key is unreadable")
+    Error(Nil) -> Error("ACP fingerprint key is unreadable")
   }
 }
 
@@ -199,17 +198,8 @@ type FileOption {
   Positive
 }
 
-@external(erlang, "filename", "join")
-fn join_path(directory: String, name: String) -> String
-
-@external(erlang, "file", "read_file")
-fn read_file(path: String) -> Result(BitArray, Dynamic)
-
 @external(erlang, "file", "open")
 fn open_file(path: String, modes: List(FileOption)) -> Result(Device, Dynamic)
-
-@external(erlang, "file", "change_mode")
-fn change_mode(path: String, mode: Int) -> Dynamic
 
 @external(erlang, "file", "write")
 fn write_file(device: Device, bytes: BitArray) -> Dynamic
@@ -220,17 +210,8 @@ fn sync_file(device: Device) -> Dynamic
 @external(erlang, "file", "close")
 fn close_file(device: Device) -> Dynamic
 
-@external(erlang, "file", "make_link")
-fn make_link(existing: String, new: String) -> Dynamic
-
-@external(erlang, "file", "delete")
-fn delete_file(path: String) -> Dynamic
-
 @external(erlang, "erlang", "unique_integer")
 fn unique_integer(options: List(FileOption)) -> Int
-
-@external(erlang, "gleam_stdlib", "identity")
-fn to_dynamic(value: a) -> Dynamic
 
 /// Why a server list cannot be an overlay; `Conflict` is a 409.
 pub type Rejection {

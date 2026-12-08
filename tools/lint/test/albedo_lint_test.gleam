@@ -2,6 +2,7 @@
 
 import albedo_lint/capability_rules_test
 import albedo_lint/extension_boundary_test
+import albedo_lint/file_owner_test
 import albedo_lint/package_rules_test
 import albedo_lint/process_registration_test
 import albedo_lint/runtime_ffi_owners_test
@@ -28,6 +29,7 @@ pub fn main() -> Nil {
   capability_rules_test.run(root <> "/capability_rules_test")
   text_decisions_test.run(root <> "/text_decisions_test")
   token_estimates_test.run(root <> "/token_estimates_test")
+  file_owner_test.run(root <> "/file_owner_test")
   let assert Ok(_) = simplifile.delete(root)
   Nil
 }

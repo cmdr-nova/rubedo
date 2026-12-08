@@ -5,6 +5,7 @@
 
 import albedo_bytes/digest
 import albedo_bytes/term
+import albedo_file
 import albedo_file/info
 import albedo_ports
 import gleam/bit_array
@@ -54,7 +55,9 @@ pub fn regular_files(directory: String) -> Result(List(String), String) {
       })
       |> result.map(fn(names) {
         names
-        |> list.filter(fn(name) { is_regular(join(directory, name)) })
+        |> list.filter(fn(name) {
+          is_regular(albedo_file.join(directory, name))
+        })
         |> term.sort
       })
     Ok(_) -> Error(directory <> " is not a directory")
@@ -83,8 +86,8 @@ pub fn copy_file(
       let copied = case open(target, [Write, Exclusive, Raw, Binary]) {
         Error(reason) -> Ok(Error(reason_text(target, reason)))
         Ok(output) -> {
-          let copied = case is_ok(change_mode(target, 0o600)) {
-            True ->
+          let copied = case albedo_file.change_mode(target, 0o600) {
+            Ok(Nil) ->
               copy(
                 input,
                 output,
@@ -92,12 +95,12 @@ pub fn copy_file(
                 0,
                 max_bytes,
               )
-            False -> Error(Nil)
+            Error(_) -> Error(Nil)
           }
           let _ = close(output)
           case copied {
             Ok(Error(_)) -> {
-              let _ = delete(target)
+              albedo_file.delete(target)
               copied
             }
             _ -> copied
@@ -159,7 +162,7 @@ pub fn write_file(
     Error(reason) -> Error(reason_text(target, reason))
     Ok(output) -> {
       let written =
-        is_ok(change_mode(target, 0o600))
+        result.is_ok(albedo_file.change_mode(target, 0o600))
         && is_ok(write(output, bytes))
         && is_ok(sync(output))
       let _ = close(output)
@@ -202,12 +205,10 @@ pub fn append_at(
   bytes: BitArray,
   limit: Int,
 ) -> Result(Int, String) {
-  let size = case read_file_info(path) {
-    Ok(info) -> info_size(info)
-    Error(reason) -> {
-      let assert True = reason == enoent() as "partial file not readable"
-      0
-    }
+  let size = case info.read(path) {
+    Ok(found) -> found.size
+    Error(info.Missing) -> 0
+    Error(info.Unreadable(_)) -> panic as "partial file not readable"
   }
   let length = bit_array.byte_size(bytes)
   let end = offset + length
@@ -224,7 +225,7 @@ pub fn append_at(
         as "partial file not writable"
       case size == 0 {
         True -> {
-          let _ = change_mode(path, 0o600)
+          let _ = albedo_file.change_mode(path, 0o600)
           Nil
         }
         False -> Nil
@@ -258,8 +259,8 @@ fn check_overlap(
 
 /// The size of the file at `path`, or 0 when it cannot be read.
 pub fn file_size(path: String) -> Int {
-  case read_file_info(path) {
-    Ok(info) -> info_size(info)
+  case info.read(path) {
+    Ok(found) -> found.size
     Error(_) -> 0
   }
 }
@@ -309,60 +310,61 @@ fn free_line(output: BitArray) -> Result(Int, String) {
 /// write their own candidate and link it into place. The one that loses reads
 /// the winner's.
 pub fn identity(home: String) -> Result(String, String) {
-  let path = join(home, "identity")
-  case read_text(path) {
-    Ok(id) -> Ok(string.trim(id))
-    Error(reason) ->
-      case reason == enoent() {
-        False -> Error(reason_text(path, reason))
-        True -> {
-          let id = digest.hex(crypto.strong_random_bytes(16))
-          let partial = path <> "." <> id
-          let assert True =
-            is_ok(write_synced(partial, id, [atom.create("sync")]))
-            as "identity candidate not written"
-          let linked = make_link(partial, path)
-          let _ = delete(partial)
-          case is_ok(linked) {
-            True -> Ok(id)
-            False ->
-              case error_reason(linked) == eexist() {
-                True -> identity(home)
-                False -> Error(reason_text(path, error_reason(linked)))
-              }
+  let path = albedo_file.join(home, "identity")
+  case albedo_file.read_detailed(path) {
+    Ok(bytes) -> Ok(string.trim(bytes_text(bytes)))
+    Error(info.Unreadable(reason)) ->
+      Error(path <> ": " <> atom.to_string(reason))
+    Error(info.Missing) -> {
+      let id = digest.hex(crypto.strong_random_bytes(16))
+      let partial = path <> "." <> id
+      let assert Ok(Nil) =
+        albedo_file.write_synced(partial, bit_array.from_string(id))
+        as "identity candidate not written"
+      let linked = albedo_file.make_link(partial, path)
+      albedo_file.delete(partial)
+      case linked {
+        Ok(Nil) -> Ok(id)
+        Error(albedo_file.WriteError(reason:)) ->
+          case reason == atom.create("eexist") {
+            True -> identity(home)
+            False -> Error(path <> ": " <> atom.to_string(reason))
           }
-        }
       }
+    }
   }
 }
 
 /// Remove `path` and everything below it. A missing path is already removed.
 pub fn remove_tree(path: String) -> Result(Nil, String) {
-  let removed = del_dir_r(path)
-  case is_ok(removed) || error_reason(removed) == enoent() {
-    True -> Ok(Nil)
-    False -> Error(reason_text(path, error_reason(removed)))
+  case albedo_file.delete_tree(path) {
+    Ok(Nil) -> Ok(Nil)
+    Error(albedo_file.WriteError(reason:)) ->
+      case reason == atom.create("enoent") {
+        True -> Ok(Nil)
+        False -> Error(path <> ": " <> atom.to_string(reason))
+      }
   }
 }
 
 /// Make `path` and its parents. Staging holds session rows and secrets, so
 /// every directory up to `transfers` is made private to the owner.
 pub fn ensure_dir(path: String) -> Result(Nil, String) {
-  let made = ensure_path(path)
-  case is_ok(made) {
-    True -> {
+  case albedo_file.ensure_directory(path) {
+    Ok(Nil) -> {
       private_dirs(path)
       Ok(Nil)
     }
-    False -> Error(reason_text(path, error_reason(made)))
+    Error(albedo_file.WriteError(reason:)) ->
+      Error(path <> ": " <> atom.to_string(reason))
   }
 }
 
 fn private_dirs(path: String) -> Nil {
-  let parent = dirname(path)
-  let assert True = is_ok(change_mode(path, 0o700))
+  let parent = albedo_file.dirname(path)
+  let assert Ok(Nil) = albedo_file.change_mode(path, 0o700)
     as "staging directory mode not set"
-  case basename(path) == "transfers" || parent == path {
+  case albedo_file.basename(path) == "transfers" || parent == path {
     True -> Nil
     False -> private_dirs(parent)
   }
@@ -370,20 +372,14 @@ fn private_dirs(path: String) -> Nil {
 
 /// Make the file at `path` readable and writable by its owner alone.
 pub fn private(path: String) -> Result(Nil, String) {
-  let changed = change_mode(path, 0o600)
-  case is_ok(changed) {
-    True -> Ok(Nil)
-    False -> Error(reason_text(path, error_reason(changed)))
-  }
+  albedo_file.change_mode(path, 0o600)
+  |> result.map_error(fn(err) { path <> ": " <> atom.to_string(err.reason) })
 }
 
 /// Rename `from` to `to`.
 pub fn rename(from: String, to: String) -> Result(Nil, String) {
-  let renamed = rename_file(from, to)
-  case is_ok(renamed) {
-    True -> Ok(Nil)
-    False -> Error(reason_text(from, error_reason(renamed)))
-  }
+  albedo_file.move(from, to)
+  |> result.map_error(fn(err) { from <> ": " <> atom.to_string(err.reason) })
 }
 
 /// Copy `from` to `to` through a temporary name, unless `to` already exists.
@@ -393,13 +389,13 @@ pub fn install_file(from: String, to: String) -> Result(Nil, String) {
     True -> Ok(Nil)
     False -> {
       let partial = to <> ".part"
-      let _ = delete(partial)
-      let parents = ensure_parent(to)
-      case is_ok(parents) {
-        True ->
+      albedo_file.delete(partial)
+      case albedo_file.make_parent(to) {
+        Ok(Nil) ->
           copy_file(from, partial, 9_223_372_036_854_775_807)
           |> result.try(fn(_) { rename(partial, to) })
-        False -> Error(reason_text(to, error_reason(parents)))
+        Error(albedo_file.WriteError(reason:)) ->
+          Error(to <> ": " <> atom.to_string(reason))
       }
     }
   }
@@ -557,14 +553,6 @@ fn error_reason(answer: Dynamic) -> Dynamic {
   |> result.unwrap(answer)
 }
 
-fn enoent() -> Dynamic {
-  atom.to_dynamic(atom.create("enoent"))
-}
-
-fn eexist() -> Dynamic {
-  atom.to_dynamic(atom.create("eexist"))
-}
-
 fn read(device: Device) -> Chunk {
   let answer = read_device(device, chunk)
   case decode.run(answer, ok_bytes()) {
@@ -587,25 +575,9 @@ fn ok_bytes() -> decode.Decoder(BitArray) {
   }
 }
 
-/// Field 1 of OTP's `#file_info{}` record.
-fn info_size(info: Dynamic) -> Int {
-  let assert Ok(size) = decode.run(info, decode.at([1], decode.int))
-    as "file_info without a size"
-  size
-}
-
 fn bytes_text(bytes: BitArray) -> String {
   unsafe_text(bytes)
 }
-
-@external(erlang, "filename", "join")
-fn join(directory: String, name: String) -> String
-
-@external(erlang, "filename", "dirname")
-fn dirname(path: String) -> String
-
-@external(erlang, "filename", "basename")
-fn basename(path: String) -> String
 
 @external(erlang, "file", "open")
 fn open(path: String, modes: List(Mode)) -> Result(Device, Dynamic)
@@ -630,36 +602,6 @@ fn sync(device: Device) -> Dynamic
 
 @external(erlang, "file", "datasync")
 fn datasync(device: Device) -> Dynamic
-
-@external(erlang, "file", "change_mode")
-fn change_mode(path: String, mode: Int) -> Dynamic
-
-@external(erlang, "file", "delete")
-fn delete(path: String) -> Dynamic
-
-@external(erlang, "file", "read_file_info")
-fn read_file_info(path: String) -> Result(Dynamic, Dynamic)
-
-@external(erlang, "file", "read_file")
-fn read_text(path: String) -> Result(String, Dynamic)
-
-@external(erlang, "file", "write_file")
-fn write_synced(path: String, text: String, modes: List(Atom)) -> Dynamic
-
-@external(erlang, "file", "make_link")
-fn make_link(existing: String, new: String) -> Dynamic
-
-@external(erlang, "file", "del_dir_r")
-fn del_dir_r(path: String) -> Dynamic
-
-@external(erlang, "file", "rename")
-fn rename_file(from: String, to: String) -> Dynamic
-
-@external(erlang, "filelib", "ensure_path")
-fn ensure_path(path: String) -> Dynamic
-
-@external(erlang, "filelib", "ensure_dir")
-fn ensure_parent(path: String) -> Dynamic
 
 @external(erlang, "erlang", "atom_to_binary")
 fn atom_to_binary(reason: Dynamic) -> String

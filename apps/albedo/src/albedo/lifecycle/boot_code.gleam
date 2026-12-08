@@ -8,9 +8,12 @@ import albedo/composition/extension_cache
 import albedo/kernel/python_tree
 import albedo_bytes/term
 import albedo_env
+import albedo_file
+import albedo_file/native_path
 import albedo_ports
 import albedo_protect
 import albedo_sdk/priv
+import gleam/bit_array
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -132,8 +135,10 @@ pub fn start() -> Nil {
 /// module that will not load, renamed or removed since the manifest was
 /// recorded, is logged and skipped. The rest of the manifest still loads.
 fn warm() -> Nil {
-  let path = charlist.from_string(priv.path(["boot-modules.txt"]))
-  case read_file(path) {
+  case
+    albedo_file.read(priv.path(["boot-modules.txt"]))
+    |> result.try(bit_array.to_string)
+  {
     Ok(text) -> {
       let modules =
         text
@@ -341,7 +346,7 @@ fn clone_paths(
         })
         |> dict.from_list
       dict.each(targets, fn(_, target) {
-        let assert True = ensure_parent(target) == ok() as "clone target"
+        let assert Ok(Nil) = ensure_parent(target) as "clone target"
         Nil
       })
       let arguments =
@@ -478,8 +483,8 @@ fn app_ebin(cache: Charlist, app: Atom) -> Charlist {
 
 fn snapshot_app(app: Atom, ebin: Charlist, cache: Charlist) -> Nil {
   let destination = app_ebin(cache, app)
-  let assert True =
-    ensure_parent(join(destination, charlist.from_string(".keep"))) == ok()
+  let assert Ok(Nil) =
+    ensure_parent(join(destination, charlist.from_string(".keep")))
     as "snapshot directory not made"
   let installed = lists_prefix(root_dir(), ebin)
   list.append(
@@ -488,7 +493,7 @@ fn snapshot_app(app: Atom, ebin: Charlist, cache: Charlist) -> Nil {
   )
   |> list.each(fn(source) {
     let target = join(destination, basename_only(source))
-    case installed && make_link(source, target) == ok() {
+    case installed && result.is_ok(make_link(source, target)) {
       True -> Nil
       False -> {
         let assert Ok(_) = copy_raw(#(source, [Raw]), #(target, [Raw]))
@@ -500,12 +505,11 @@ fn snapshot_app(app: Atom, ebin: Charlist, cache: Charlist) -> Nil {
   let priv = join(dirname(ebin), charlist.from_string("priv"))
   case is_dir(priv) {
     True -> {
-      let assert True =
+      let assert Ok(Nil) =
         make_symlink(
           priv,
           join(dirname(destination), charlist.from_string("priv")),
         )
-        == ok()
         as "priv not linked"
       Nil
     }
@@ -649,7 +653,53 @@ fn reason_text(reason: Dynamic) -> String {
 }
 
 fn join_all(parts: List(Charlist)) -> Charlist {
-  join_list(parts)
+  native_path.join_all(parts)
+}
+
+fn join(directory: Charlist, name: Charlist) -> Charlist {
+  native_path.join(directory, name)
+}
+
+fn split(path: Charlist) -> List(Charlist) {
+  native_path.split(path)
+}
+
+fn dirname(path: Charlist) -> Charlist {
+  native_path.dirname(path)
+}
+
+fn basename(path: Charlist, extension: Charlist) -> Charlist {
+  native_path.basename_without(path, extension)
+}
+
+fn basename_only(path: Charlist) -> Charlist {
+  native_path.basename(path)
+}
+
+fn is_dir(path: Charlist) -> Bool {
+  native_path.is_directory(path)
+}
+
+fn ensure_parent(path: Charlist) -> Result(Nil, albedo_file.WriteError) {
+  native_path.make_parent(path)
+}
+
+fn del_dir_r(path: Charlist) -> Result(Nil, albedo_file.WriteError) {
+  native_path.delete_tree(path)
+}
+
+fn make_link(
+  existing: Charlist,
+  new: Charlist,
+) -> Result(Nil, albedo_file.WriteError) {
+  native_path.make_link(existing, new)
+}
+
+fn make_symlink(
+  existing: Charlist,
+  new: Charlist,
+) -> Result(Nil, albedo_file.WriteError) {
+  native_path.make_symlink(existing, new)
 }
 
 type File
@@ -698,47 +748,11 @@ fn get_key(app: Atom, key: Atom) -> Dynamic
 @external(erlang, "unicode", "characters_to_list")
 fn characters_to_list(text: String) -> Charlist
 
-@external(erlang, "filename", "join")
-fn join(directory: Charlist, name: Charlist) -> Charlist
-
-@external(erlang, "filename", "join")
-fn join_list(parts: List(Charlist)) -> Charlist
-
-@external(erlang, "filename", "split")
-fn split(path: Charlist) -> List(Charlist)
-
-@external(erlang, "filename", "dirname")
-fn dirname(path: Charlist) -> Charlist
-
-@external(erlang, "filename", "basename")
-fn basename(path: Charlist, extension: Charlist) -> Charlist
-
-@external(erlang, "filename", "basename")
-fn basename_only(path: Charlist) -> Charlist
-
 @external(erlang, "filelib", "wildcard")
 fn wildcard(pattern: Charlist) -> List(Charlist)
 
-@external(erlang, "filelib", "is_dir")
-fn is_dir(path: Charlist) -> Bool
-
-@external(erlang, "filelib", "ensure_dir")
-fn ensure_parent(path: Charlist) -> Dynamic
-
-@external(erlang, "file", "del_dir_r")
-fn del_dir_r(path: Charlist) -> Dynamic
-
 @external(erlang, "file", "open")
 fn open(path: Charlist, modes: List(Mode)) -> Result(File, Dynamic)
-
-@external(erlang, "file", "read_file")
-fn read_file(path: Charlist) -> Result(String, Dynamic)
-
-@external(erlang, "file", "make_link")
-fn make_link(existing: Charlist, new: Charlist) -> Dynamic
-
-@external(erlang, "file", "make_symlink")
-fn make_symlink(existing: Charlist, new: Charlist) -> Dynamic
 
 @external(erlang, "file", "copy")
 fn copy_raw(

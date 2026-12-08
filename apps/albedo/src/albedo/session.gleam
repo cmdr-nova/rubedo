@@ -11,6 +11,7 @@ import albedo_sdk/session_control as agents
 import albedo_sdk/session_info
 
 import albedo_clock
+import albedo_file
 import albedo_process/actor_call
 import albedo_sqlite
 
@@ -4402,12 +4403,9 @@ pub fn live(id: String) -> Option(Session) {
 
 /// Delete the namespace checkpoint and its session-owned sidecars.
 fn discard(path: String) -> Nil {
-  let _ = delete_file(path)
+  albedo_file.delete(path)
   state_file.discard_sidecars(path)
 }
-
-@external(erlang, "file", "delete")
-fn delete_file(path: String) -> Dynamic
 
 fn prepare_submission(
   state: State,

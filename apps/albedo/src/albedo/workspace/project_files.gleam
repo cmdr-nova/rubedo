@@ -15,7 +15,6 @@ import albedo_sdk/location
 import albedo_sdk/settings
 import gleam/bit_array
 import gleam/dict
-import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
 import gleam/int
@@ -23,7 +22,6 @@ import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
-import gleam/string
 
 /// Observe an existing mirror without contacting its host or refreshing files.
 /// A missing mirror leaves only the daemon's home sources for inspection.
@@ -140,25 +138,25 @@ fn replace(
   files: List(#(String, BitArray)),
 ) -> Result(Nil, String) {
   let next = mirror <> ".next"
-  let _ = del_dir_r(next)
+  let _ = albedo_file.delete_tree(next)
   let replaced = {
-    use _ <- result.try(file_result(ensure_path(next)))
+    use _ <- result.try(file_result(albedo_file.ensure_directory(next)))
     use _ <- result.try(
       list.filter(files, fn(entry) { safe(entry.0) })
       |> list.try_each(fn(entry) {
         let path = albedo_file.join(next, entry.0)
-        use _ <- result.try(file_result(ensure_dir(path)))
-        file_result(write_file(path, entry.1))
+        use _ <- result.try(file_result(albedo_file.make_parent(path)))
+        file_result(albedo_file.write(path, entry.1))
       }),
     )
-    use _ <- result.try(file_result(write_file(stamp(next), <<>>)))
-    let _ = del_dir_r(mirror)
-    file_result(rename(next, mirror))
+    use _ <- result.try(file_result(albedo_file.write(stamp(next), <<>>)))
+    let _ = albedo_file.delete_tree(mirror)
+    file_result(albedo_file.move(next, mirror))
   }
   case replaced {
     Ok(Nil) -> Ok(Nil)
     Error(reason) -> {
-      let _ = del_dir_r(next)
+      let _ = albedo_file.delete_tree(next)
       Error("mirroring project files failed: " <> reason)
     }
   }
@@ -166,44 +164,13 @@ fn replace(
 
 fn safe(relative: String) -> Bool {
   relative != ""
-  && pathtype(relative) == atom.create("relative")
-  && !list.contains(split(relative), "..")
+  && albedo_file.is_relative(relative)
+  && !list.contains(albedo_file.split(relative), "..")
 }
 
-/// OTP's `ok`, or the reason of its `{error, Reason}` as text.
-fn file_result(answer: Dynamic) -> Result(Nil, String) {
-  case answer == atom.to_dynamic(atom.create("ok")) {
-    True -> Ok(Nil)
-    False -> {
-      let reason = element(2, answer)
-      case decode.run(reason, atom.decoder()) {
-        Ok(name) -> Error(atom.to_string(name))
-        Error(_) -> Error(string.inspect(reason))
-      }
-    }
-  }
+/// The POSIX reason of a failed file write as text.
+fn file_result(
+  answer: Result(Nil, albedo_file.WriteError),
+) -> Result(Nil, String) {
+  result.map_error(answer, fn(err) { atom.to_string(err.reason) })
 }
-
-@external(erlang, "erlang", "element")
-fn element(index: Int, tuple: Dynamic) -> Dynamic
-
-@external(erlang, "file", "del_dir_r")
-fn del_dir_r(path: String) -> Dynamic
-
-@external(erlang, "filelib", "ensure_path")
-fn ensure_path(path: String) -> Dynamic
-
-@external(erlang, "filelib", "ensure_dir")
-fn ensure_dir(path: String) -> Dynamic
-
-@external(erlang, "file", "write_file")
-fn write_file(path: String, data: BitArray) -> Dynamic
-
-@external(erlang, "file", "rename")
-fn rename(from: String, to: String) -> Dynamic
-
-@external(erlang, "filename", "pathtype")
-fn pathtype(path: String) -> atom.Atom
-
-@external(erlang, "filename", "split")
-fn split(path: String) -> List(String)

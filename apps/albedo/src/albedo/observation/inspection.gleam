@@ -12,6 +12,7 @@ import albedo/lifecycle/lifecycle
 import albedo_bytes/digest
 import albedo_clock
 import albedo_env
+import albedo_file
 import gleam/bit_array
 import gleam/crypto
 import gleam/dict
@@ -32,7 +33,7 @@ pub fn start(home: String) -> Nil {
   case albedo_env.lookup("ALBEDO_INSPECT") {
     None | Some("") | Some("0") -> Nil
     Some(_) -> {
-      let cookie = cookie(join(home, "inspect.cookie"))
+      let cookie = cookie(albedo_file.join(home, "inspect.cookie"))
       let name = atom.create("albedo_" <> int.to_string(lifecycle.os_pid()))
       case epmd() {
         Error(reason) ->
@@ -58,7 +59,7 @@ pub fn start(home: String) -> Nil {
         Some(every) ->
           case int.parse(every) {
             Ok(seconds) if seconds > 0 -> {
-              let log = join(home, "inspect.log")
+              let log = albedo_file.join(home, "inspect.log")
               process.spawn_unlinked(fn() { periodic(log, seconds * 1000) })
               Nil
             }
@@ -108,12 +109,13 @@ fn epmd_answers() -> Bool {
 
 /// The saved cookie, or a fresh one saved private to the owner.
 fn cookie(path: String) -> Atom {
-  case read_file(path) {
+  case albedo_file.read(path) {
     Ok(<<existing:bytes-size(32), _:bits>>) -> binary_to_atom(existing)
     _ -> {
       let fresh = digest.hex(crypto.strong_random_bytes(16))
-      let assert True = write_file(path, fresh) == ok() as "cookie not written"
-      let assert True = change_mode(path, 0o600) == ok() as "cookie mode"
+      let assert Ok(Nil) = albedo_file.write(path, bit_array.from_string(fresh))
+        as "cookie not written"
+      let assert Ok(Nil) = albedo_file.change_mode(path, 0o600) as "cookie mode"
       binary_to_atom(bit_array.from_string(fresh))
     }
   }
@@ -123,33 +125,17 @@ fn periodic(log: String, every: Int) -> Nil {
   process.sleep(every)
   let stamp = rfc3339(albedo_clock.system_seconds())
   let _ =
-    append_file(log, ["=== ", charlist.to_string(stamp), "\n", report(), "\n"], [
-      atom.create("append"),
-    ])
+    albedo_file.append(
+      log,
+      bit_array.from_string(
+        "=== " <> charlist.to_string(stamp) <> "\n" <> report() <> "\n",
+      ),
+    )
   periodic(log, every)
-}
-
-fn ok() -> Dynamic {
-  atom.to_dynamic(atom.create("ok"))
 }
 
 @external(erlang, "albedo_inspect", "report")
 fn report() -> String
-
-@external(erlang, "filename", "join")
-fn join(directory: String, name: String) -> String
-
-@external(erlang, "file", "read_file")
-fn read_file(path: String) -> Result(BitArray, Dynamic)
-
-@external(erlang, "file", "write_file")
-fn write_file(path: String, text: String) -> Dynamic
-
-@external(erlang, "file", "write_file")
-fn append_file(path: String, parts: List(String), modes: List(Atom)) -> Dynamic
-
-@external(erlang, "file", "change_mode")
-fn change_mode(path: String, mode: Int) -> Dynamic
 
 @external(erlang, "erlang", "binary_to_atom")
 fn binary_to_atom(name: BitArray) -> Atom

@@ -2,9 +2,8 @@
 //// changing Python's arguments. The alias lives in the virtual environment's
 //// bin directory, or in `$ALBEDO_HOME/bin` for other interpreters.
 
-import albedo_bytes/text
+import albedo_file
 import albedo_sdk/settings
-import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom.{type Atom}
 import gleam/erlang/charlist.{type Charlist}
 import gleam/int
@@ -28,15 +27,16 @@ pub fn python(python: String, role: String) -> String {
   // CPython looks for pyvenv.cfg beside the invoked executable or its
   // parent. An alias outside the venv would silently lose its dependencies.
   let bin = case venv {
-    True -> dirname(python)
-    False -> join(settings.home(), "bin")
+    True -> albedo_file.dirname(python)
+    False -> albedo_file.join(settings.home(), "bin")
   }
-  let path = absname(join(bin, name))
-  case read_link(path) {
+  let path = albedo_file.absolute(albedo_file.join(bin, name))
+  case albedo_file.read_link(path) {
     Ok(link) if link == python -> path
     Ok(link) if venv ->
       case
-        target(absname_from(link, bin), link_hops) == target(python, link_hops)
+        target(albedo_file.absolute_from(link, bin), link_hops)
+        == target(python, link_hops)
       {
         True -> path
         False -> refresh(python, path)
@@ -49,24 +49,35 @@ pub fn python(python: String, role: String) -> String {
 /// executable, which then shows as "Python". The alias points at that one
 /// instead. A venv keeps its stub, which tells the interpreter where it is.
 fn interpreter(python: String, venv: Bool) -> String {
-  let app = join(dirname(dirname(target(python, link_hops))), framework_app)
-  case darwin() && !venv && is_regular(app) {
+  let app =
+    albedo_file.join(
+      albedo_file.dirname(albedo_file.dirname(target(python, link_hops))),
+      framework_app,
+    )
+  case darwin() && !venv && albedo_file.is_regular(app) {
     True -> app
     False -> python
   }
 }
 
 fn in_venv(python: String) -> Bool {
-  let bin = dirname(python)
-  is_regular(join(bin, "pyvenv.cfg"))
-  || is_regular(join(dirname(bin), "pyvenv.cfg"))
+  let bin = albedo_file.dirname(python)
+  albedo_file.is_regular(albedo_file.join(bin, "pyvenv.cfg"))
+  || albedo_file.is_regular(albedo_file.join(
+    albedo_file.dirname(bin),
+    "pyvenv.cfg",
+  ))
 }
 
 fn target(path: String, hops: Int) -> String {
-  case hops, read_link(path) {
+  case hops, albedo_file.read_link(path) {
     0, _ -> path
-    _, Ok(link) -> target(absname_from(link, dirname(path)), hops - 1)
-    _, Error(Nil) -> path
+    _, Ok(link) ->
+      target(
+        albedo_file.absolute_from(link, albedo_file.dirname(path)),
+        hops - 1,
+      )
+    _, Error(_) -> path
   }
 }
 
@@ -79,58 +90,21 @@ fn refresh(python: String, path: String) -> String {
     <> charlist.to_string(os_getpid())
     <> "."
     <> int.to_string(unique_integer([atom.create("positive")]))
-  let ok = atom.to_dynamic(atom.create("ok"))
   let answer = case
-    ensure_dir(path) == ok
-    && make_symlink(python, temporary) == ok
-    && rename(temporary, path) == ok
+    result.is_ok(albedo_file.make_parent(path))
+    && result.is_ok(albedo_file.make_symlink(python, temporary))
+    && result.is_ok(albedo_file.move(temporary, path))
   {
     True -> path
     False -> python
   }
-  let _ = delete(temporary)
+  albedo_file.delete(temporary)
   answer
 }
 
 fn darwin() -> Bool {
   os_type() == #(atom.create("unix"), atom.create("darwin"))
 }
-
-fn read_link(path: String) -> Result(String, Nil) {
-  file_read_link(path)
-  |> result.replace_error(Nil)
-  |> result.try(text.to_string)
-}
-
-@external(erlang, "file", "read_link")
-fn file_read_link(path: String) -> Result(Dynamic, Dynamic)
-
-@external(erlang, "filename", "join")
-fn join(directory: String, name: String) -> String
-
-@external(erlang, "filename", "dirname")
-fn dirname(path: String) -> String
-
-@external(erlang, "filename", "absname")
-fn absname(path: String) -> String
-
-@external(erlang, "filename", "absname")
-fn absname_from(path: String, directory: String) -> String
-
-@external(erlang, "filelib", "is_regular")
-fn is_regular(path: String) -> Bool
-
-@external(erlang, "filelib", "ensure_dir")
-fn ensure_dir(path: String) -> Dynamic
-
-@external(erlang, "file", "make_symlink")
-fn make_symlink(existing: String, new: String) -> Dynamic
-
-@external(erlang, "file", "rename")
-fn rename(source: String, destination: String) -> Dynamic
-
-@external(erlang, "file", "delete")
-fn delete(path: String) -> Dynamic
 
 @external(erlang, "os", "type")
 fn os_type() -> #(Atom, Atom)

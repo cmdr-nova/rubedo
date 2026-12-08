@@ -600,11 +600,14 @@ fn read_text(file: Candidate, limit: ReadLimit) -> Result(String, Unread) {
   }
 }
 
-@external(erlang, "filename", "join")
-fn join(parts: List(String)) -> String
+fn join(parts: List(String)) -> String {
+  albedo_file.join_all(parts)
+}
 
-@external(erlang, "filename", "absname")
-fn absname(path: String) -> String
+fn absname(path: String) -> String {
+  albedo_file.absolute(path)
+}
 
-@external(erlang, "filename", "extension")
-fn extension(name: String) -> String
+fn extension(name: String) -> String {
+  albedo_file.extension(name)
+}

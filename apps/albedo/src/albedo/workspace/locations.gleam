@@ -6,6 +6,7 @@
 
 import albedo/workspace/local_run
 import albedo/workspace/ssh
+import albedo_file
 import albedo_process/pinned
 import albedo_sdk/hosts
 import albedo_sdk/local_command
@@ -13,7 +14,6 @@ import albedo_sdk/location.{
   type Failure, type Location, Invalid, Local, Remote, Unavailable,
 }
 import gleam/dynamic/decode
-import gleam/erlang/atom
 import gleam/json.{type Json}
 import gleam/list
 import gleam/option.{type Option}
@@ -83,7 +83,7 @@ pub fn to_json(at: Location) -> Json {
 }
 
 fn is_directory(path: String) -> Bool {
-  pathtype(path) == atom.create("absolute") && is_dir(path)
+  albedo_file.is_absolute(path) && albedo_file.is_directory(path)
 }
 
 fn ssh_user_pin() -> pinned.Pinned(Result(String, Nil)) {
@@ -129,12 +129,6 @@ fn configured_user(host: String) -> Result(String, Nil) {
   }
 }
 
-@external(erlang, "filename", "pathtype")
-fn pathtype(path: String) -> atom.Atom
-
-@external(erlang, "filelib", "is_dir")
-fn is_dir(path: String) -> Bool
-
 /// Whether a workspace's folder exists. A remote one is asked on its host
 /// over the shared ControlMaster; a host not ready within `wait_ms` answers
 /// why instead (0 takes only a recent probe, starting one in the background),
@@ -171,5 +165,6 @@ pub fn exists(
 
 // Observation accepts the Location value as supplied, including relative local
 // paths. workspace() separately enforces the absolute-path creation contract.
-@external(erlang, "filelib", "is_dir")
-fn directory_exists(path: String) -> Bool
+fn directory_exists(path: String) -> Bool {
+  albedo_file.is_directory(path)
+}

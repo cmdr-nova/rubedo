@@ -12,6 +12,7 @@
 import albedo_bytes/digest
 import albedo_bytes/term_codec
 import albedo_env
+import albedo_file
 import albedo_process/pinned
 import albedo_protect
 import albedo_sdk/settings
@@ -20,8 +21,8 @@ import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}
 import gleam/erlang/charlist.{type Charlist}
-import gleam/int
 import gleam/list
+import gleam/option.{None}
 import gleam/result
 
 /// SHA-256 of each blocked root's SubjectPublicKeyInfo, so every
@@ -65,15 +66,10 @@ pub fn environment() -> List(#(Charlist, Charlist)) {
   case cached_bundle() {
     Error(Nil) -> []
     Ok(#(path, pem)) -> {
-      let written = case is_regular(path) {
+      let written = case albedo_file.is_regular(path) {
         True -> True
-        False -> {
-          let temporary =
-            path <> "." <> int.to_string(unique_integer([Positive]))
-          ensure_dir(path) == ok()
-          && write_file(temporary, pem) == ok()
-          && rename(temporary, path) == ok()
-        }
+        False ->
+          result.is_ok(albedo_file.replace(path, pem, sync: False, mode: None))
       }
       case written {
         True -> {
@@ -192,7 +188,7 @@ fn bundle() -> Result(#(String, BitArray), Nil) {
           }
         })
       Ok(given) ->
-        case read_file(given) {
+        case albedo_file.read(given) {
           Ok(bundle) ->
             certificates(bundle)
             |> list.map(dynamic.bit_array)
@@ -212,7 +208,7 @@ fn bundle() -> Result(#(String, BitArray), Nil) {
           )
         let assert Ok(prefix) = bit_array.slice(digest.sha256(pem), 0, 8)
         let name = "ca-" <> digest.hex(prefix) <> ".pem"
-        Ok(#(join([settings.home(), "cache", name]), pem))
+        Ok(#(albedo_file.join_all([settings.home(), "cache", name]), pem))
       }
     }
   })
@@ -231,10 +227,6 @@ fn given_bundle() -> Result(String, Nil) {
   })
 }
 
-fn ok() -> Dynamic {
-  atom.to_dynamic(atom.create("ok"))
-}
-
 type Decoding {
   Otp
 }
@@ -251,10 +243,6 @@ type CapturePart {
 
 type CaptureKind {
   Binary
-}
-
-type UniqueOption {
-  Positive
 }
 
 @external(erlang, "public_key", "cacerts_get")
@@ -278,24 +266,3 @@ fn re_run(
   pattern: BitArray,
   options: List(ReOption),
 ) -> Dynamic
-
-@external(erlang, "filelib", "is_regular")
-fn is_regular(path: String) -> Bool
-
-@external(erlang, "filelib", "ensure_dir")
-fn ensure_dir(path: String) -> Dynamic
-
-@external(erlang, "file", "write_file")
-fn write_file(path: String, bytes: BitArray) -> Dynamic
-
-@external(erlang, "file", "rename")
-fn rename(source: String, destination: String) -> Dynamic
-
-@external(erlang, "file", "read_file")
-fn read_file(path: String) -> Result(BitArray, Dynamic)
-
-@external(erlang, "filename", "join")
-fn join(parts: List(String)) -> String
-
-@external(erlang, "erlang", "unique_integer")
-fn unique_integer(options: List(UniqueOption)) -> Int

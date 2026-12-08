@@ -14,6 +14,7 @@ import albedo_lint/rules/env_owner
 import albedo_lint/rules/extension_capability
 import albedo_lint/rules/extension_external
 import albedo_lint/rules/extension_raw_store
+import albedo_lint/rules/file_owner
 import albedo_lint/rules/package_external
 import albedo_lint/rules/process_registration
 import albedo_lint/rules/table_ownership
@@ -57,6 +58,7 @@ pub fn main() -> Nil {
         token_estimates.rule(index),
         clock.rule(index),
         env_owner.rule(index),
+        file_owner.rule(index),
         term_codec.rule(index),
         unicode_owner.rule(index),
         extension_external.rule(index),
@@ -73,9 +75,14 @@ pub fn main() -> Nil {
 }
 
 fn check_allowlists_main(root: String) -> Nil {
+  use index <- index.scoped(root)
   let messages =
-    process_registration.stale_entries(root, registrations.entries())
-    |> list.map(process_registration.describe_stale)
+    list.flatten([
+      process_registration.stale_entries(root, registrations.entries())
+        |> list.map(process_registration.describe_stale),
+      file_owner.stale_edges(index, file_owner.edges)
+        |> list.map(file_owner.describe_stale),
+    ])
   case messages {
     [] -> Nil
     _ -> {

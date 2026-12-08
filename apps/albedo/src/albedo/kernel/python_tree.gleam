@@ -22,12 +22,12 @@ import albedo_env
 import albedo_env/log
 import albedo_file
 import albedo_file/info as file_info
+import albedo_file/revision
 import albedo_ports/subprocess
 import albedo_sdk/priv
 import albedo_sdk/settings
 import gleam/bit_array
 import gleam/crypto
-import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom
 import gleam/erlang/process
 import gleam/int
@@ -387,29 +387,31 @@ fn store(
   let target = join(root, bundle)
   case is_dir(target) {
     True -> {
-      let now = albedo_clock.local_parts(albedo_clock.system_ms())
-      let _ = change_time(target, #(now.date, now.time))
+      let _ = revision.set_modified(target, albedo_clock.system_seconds())
       Ok(Nil)
     }
     False -> {
       let copy = join(root, ".copy-" <> unique())
-      use _ <- result.try(written(ensure_dir(join(copy, "x")), "make " <> copy))
+      use _ <- result.try(written(
+        albedo_file.make_parent(join(copy, "x")),
+        "make " <> copy,
+      ))
       use _ <- result.try(copy_tree(directory, copy))
       // An edit while copying makes another tree than the one that booted.
       case digest(copy) == Some(bundle) {
         True -> {
-          case rename(copy, target) == ok() {
-            True -> Nil
+          case albedo_file.move(copy, target) {
+            Ok(Nil) -> Nil
             // Another boot saved it first.
-            False -> {
-              let _ = del_dir_r(copy)
+            Error(_) -> {
+              let _ = albedo_file.delete_tree(copy)
               Nil
             }
           }
           Ok(Nil)
         }
         False -> {
-          let _ = del_dir_r(copy)
+          let _ = albedo_file.delete_tree(copy)
           Error(Changed)
         }
       }
@@ -441,11 +443,11 @@ fn copy_tree(from: String, to: String) -> Result(Nil, Saved) {
             copy_tree(source, destination)
           }
           False ->
-            case copy(source, destination) {
-              Ok(_) -> Ok(Nil)
-              Error(reason) ->
+            case albedo_file.copy(source, destination) {
+              Ok(Nil) -> Ok(Nil)
+              Error(err) ->
                 Error(Failed(
-                  "copy " <> source <> ": " <> string.inspect(reason),
+                  "copy " <> source <> ": " <> atom.to_string(err.reason),
                 ))
             }
         }
@@ -491,7 +493,10 @@ fn prune_unclaimed(root: String, keep: String) -> Result(Nil, Saved) {
     }
   })
   |> list.drop(good_kept)
-  |> list.each(fn(old) { del_dir_r(join(root, old.1)) })
+  |> list.each(fn(old) {
+    let _ = albedo_file.delete_tree(join(root, old.1))
+    Nil
+  })
   Ok(Nil)
 }
 
@@ -502,19 +507,18 @@ fn modified(path: String) -> Int {
   }
 }
 
-fn written(answer: Dynamic, action: String) -> Result(Nil, Saved) {
-  case answer == ok() {
-    True -> Ok(Nil)
-    False -> Error(Failed(action <> ": " <> string.inspect(answer)))
+fn written(
+  answer: Result(Nil, albedo_file.WriteError),
+  action: String,
+) -> Result(Nil, Saved) {
+  case answer {
+    Ok(Nil) -> Ok(Nil)
+    Error(err) -> Error(Failed(action <> ": " <> atom.to_string(err.reason)))
   }
 }
 
 fn unique() -> String {
   int.to_string(unique_integer([Positive]))
-}
-
-fn ok() -> Dynamic {
-  atom.to_dynamic(atom.create("ok"))
 }
 
 fn join_all(root: String, parts: List(String)) -> String {
@@ -528,41 +532,41 @@ type UniqueOption {
 @external(erlang, "erlang", "unique_integer")
 fn unique_integer(options: List(UniqueOption)) -> Int
 
-@external(erlang, "filename", "join")
-fn join(directory: String, name: String) -> String
+fn join(directory: String, name: String) -> String {
+  albedo_file.join(directory, name)
+}
 
-@external(erlang, "filename", "dirname")
-fn dirname(path: String) -> String
+fn dirname(path: String) -> String {
+  albedo_file.dirname(path)
+}
 
-@external(erlang, "filename", "basename")
-fn basename(path: String) -> String
+fn basename(path: String) -> String {
+  albedo_file.basename(path)
+}
 
-@external(erlang, "filename", "absname")
-fn absname(path: String) -> String
+fn absname(path: String) -> String {
+  albedo_file.absolute(path)
+}
 
-@external(erlang, "filelib", "is_dir")
-fn is_dir(path: String) -> Bool
+fn is_dir(path: String) -> Bool {
+  albedo_file.is_directory(path)
+}
 
-@external(erlang, "filelib", "ensure_dir")
-fn ensure_dir(path: String) -> Dynamic
+fn ensure_dir(path: String) -> Result(Nil, albedo_file.WriteError) {
+  albedo_file.make_parent(path)
+}
 
-@external(erlang, "file", "make_dir")
-fn make_dir(path: String) -> Dynamic
+fn make_dir(path: String) -> Result(Nil, albedo_file.WriteError) {
+  albedo_file.make_directory(path)
+}
 
-@external(erlang, "file", "copy")
-fn copy(source: String, destination: String) -> Result(Int, Dynamic)
+fn rename(from: String, to: String) -> Result(Nil, albedo_file.WriteError) {
+  albedo_file.move(from, to)
+}
 
-@external(erlang, "file", "rename")
-fn rename(from: String, to: String) -> Dynamic
-
-@external(erlang, "file", "write_file")
-fn file_write(path: String, bytes: BitArray) -> Dynamic
-
-@external(erlang, "file", "del_dir_r")
-fn del_dir_r(path: String) -> Dynamic
-
-@external(erlang, "file", "change_time")
-fn change_time(
+fn file_write(
   path: String,
-  time: #(#(Int, Int, Int), #(Int, Int, Int)),
-) -> Dynamic
+  bytes: BitArray,
+) -> Result(Nil, albedo_file.WriteError) {
+  albedo_file.write(path, bytes)
+}

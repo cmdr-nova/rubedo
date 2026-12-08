@@ -14,6 +14,8 @@ import albedo/kernel/signal_helper
 import albedo/kernel/termination
 import albedo/workspace/ssh
 import albedo_clock
+import albedo_file
+import albedo_file/info as file_info
 import gleam/bit_array
 import gleam/bytes_tree
 import gleam/dict.{type Dict}
@@ -269,7 +271,10 @@ fn supervise_targets(
                 native.python(python, "signal"),
                 [
                   "-u",
-                  native.join(native.dirname(script), "albedo_signal.py"),
+                  albedo_file.join(
+                    albedo_file.dirname(script),
+                    "albedo_signal.py",
+                  ),
                   request,
                 ],
                 environment.clean(),
@@ -290,7 +295,7 @@ pub fn discover(
   home: String,
   known: List(String),
 ) -> Result(List(Dynamic), String) {
-  let runs = native.join(home, "run")
+  let runs = albedo_file.join(home, "run")
   case list_dir(runs) {
     Error(NoDirectory) -> Ok([])
     Ok(entries) -> {
@@ -298,7 +303,7 @@ pub fn discover(
         list.map(known, fn(path) { #(path, Nil) }) |> dict.from_list
       case
         list.all(entries, fn(entry) {
-          dict.has_key(recorded, native.join(runs, entry))
+          dict.has_key(recorded, albedo_file.join(runs, entry))
         })
       {
         True -> Ok([])
@@ -323,7 +328,11 @@ fn discover_unknown(
         |> json.to_string
       run_helper(
         native.python(python, "signal"),
-        ["-u", native.join(native.dirname(script), "albedo_signal.py"), "-"],
+        [
+          "-u",
+          albedo_file.join(albedo_file.dirname(script), "albedo_signal.py"),
+          "-",
+        ],
         environment.clean(),
         helper_wait_ms,
         Some(request <> "\n"),
@@ -382,7 +391,7 @@ pub fn remove_run_dir(remote: Option(Remote), run_dir: String) -> Nil {
       Nil
     }
     None -> {
-      let _ = native.delete_tree(run_dir)
+      let _ = albedo_file.delete_tree(run_dir)
       // Callers have confirmed the kernel and its jobs gone, so nothing runs
       // from the saved python tree it may have claimed.
       python_tree.release(run_dir)
@@ -492,18 +501,12 @@ type ListFailure {
 }
 
 fn list_dir(path: String) -> Result(List(String), ListFailure) {
-  case file_list_dir(path) {
-    Ok(entries) -> Ok(list.map(entries, charlist.to_string))
-    Error(reason) ->
-      case reason == atom.to_dynamic(atom.create("enoent")) {
-        True -> Error(NoDirectory)
-        False -> Error(Unlistable)
-      }
+  case file_info.list(path) {
+    Ok(entries) -> Ok(entries)
+    Error(file_info.Missing) -> Error(NoDirectory)
+    Error(file_info.Unreadable(_)) -> Error(Unlistable)
   }
 }
-
-@external(erlang, "file", "list_dir")
-fn file_list_dir(path: String) -> Result(List(Charlist), Dynamic)
 
 @external(erlang, "os", "find_executable")
 fn find_executable(name: Charlist) -> Dynamic

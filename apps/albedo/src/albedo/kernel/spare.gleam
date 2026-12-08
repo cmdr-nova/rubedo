@@ -14,6 +14,7 @@ import albedo/kernel/native
 import albedo/kernel/python_tree
 import albedo_clock
 import albedo_env
+import albedo_file
 import albedo_process
 import gleam/bit_array
 import gleam/bytes_tree
@@ -264,7 +265,8 @@ fn spare_port(modules: List(String)) -> Result(Channel, String) {
   case python_tree.paths() {
     Error(python_tree.Unavailable(reason)) -> Error(reason)
     Ok(#(python, bridge)) -> {
-      let script = native.join(native.dirname(bridge), "albedo_spare.py")
+      let script =
+        albedo_file.join(albedo_file.dirname(bridge), "albedo_spare.py")
       native.open(native.python(python, "spare"), [
         native.Binary,
         native.Line(1_048_576),
@@ -734,16 +736,17 @@ fn zygote_start(owner: Pid, modules: List(String)) -> Nil {
   albedo_process.label("albedo_zygote", "")
   let watch = process.monitor(owner)
   let directory =
-    native.join(
+    albedo_file.join(
       albedo_env.lookup("TMPDIR") |> option.unwrap("/tmp"),
       "albedo-z-" <> native.os_getpid() <> "-" <> int.to_string(native.unique()),
     )
-  let path = native.join(directory, "s")
-  let made = native.make_dir(directory)
-  case native.ok(made), python_tree.paths() {
-    True, Ok(#(python, bridge)) -> {
-      let _ = native.change_mode(directory, 0o700)
-      let script = native.join(native.dirname(bridge), "albedo_zygote.py")
+  let path = albedo_file.join(directory, "s")
+  let made = albedo_file.make_directory(directory)
+  case made, python_tree.paths() {
+    Ok(Nil), Ok(#(python, bridge)) -> {
+      let _ = albedo_file.change_mode(directory, 0o700)
+      let script =
+        albedo_file.join(albedo_file.dirname(bridge), "albedo_zygote.py")
       case
         native.open(native.python(python, "zygote"), [
           native.Binary,
@@ -777,14 +780,14 @@ fn zygote_start(owner: Pid, modules: List(String)) -> Nil {
         Error(reason) -> native.log(ZygoteFailed(reason))
       }
     }
-    False, _ ->
+    Error(err), _ ->
       native.log(ZygoteFailed(
-        "make_dir " <> directory <> ": " <> native.term_text(made),
+        "make_dir " <> directory <> ": " <> atom.to_string(err.reason),
       ))
     _, Error(python_tree.Unavailable(reason)) ->
       native.log(ZygoteFailed(reason))
   }
-  let _ = native.delete_tree(directory)
+  let _ = albedo_file.delete_tree(directory)
   Nil
 }
 

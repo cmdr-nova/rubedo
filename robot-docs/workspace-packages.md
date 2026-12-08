@@ -96,24 +96,29 @@ package's name, so the module `albedo_process/memo` compiles to the atom
   socket one newline-delimited line at a time.
 - [`albedo_file`](../packages/albedo_file/src/albedo_file.gleam) provides whole,
   optional, reason-preserving (`read_detailed`), and byte-bounded reads by path,
-  plus `read_link` for symbolic link targets. It also provides canonical
-  root-contained resolution and bounded reads (`canonicalize`, `resolve_within`,
-  and `read_within`), and `with_lock` per absolute path waiting `Forever` or
-  `Within` a limit. For writes, it provides `write`, `append`, and atomic
-  replacement (`replace` and synced 0600 `write_private`) through an exclusive
-  temporary file whose mode is set before writing. It also provides directory,
+  plus `read_link` and raw-byte `read_link_bytes` for symbolic link targets. It
+  also provides canonical root-contained resolution and bounded reads
+  (`canonicalize`, `resolve_within`, and `read_within`), and `with_lock` per
+  absolute path waiting `Forever` or `Within` a limit. For writes, it provides
+  `write`, `write_synced`, `create_exclusive`, `append`, and atomic replacement
+  (`replace` and synced 0600 `write_private`) through an exclusive temporary
+  file whose mode is set before writing. It also provides directory, link,
   permission, and file helpers (`ensure_directory`, `make_parent`,
-  `make_directory`, `change_mode`, `move`, `copy`, and `delete_tree`), plus path
-  helpers such as `join`, `dirname`, and `absolute`. A failed write returns a
-  typed `WriteError`, and `describe` formats its reason (or an
-  `albedo_file/info` error's reason) as OTP does.
+  `make_directory`, `change_mode`, `move`, `copy`, `make_link`, `make_symlink`,
+  `remove`, `delete_directory`, and `delete_tree`), plus path helpers such as
+  `join`, `dirname`, `basename`, `basename_without`, `rootname`,
+  `rootname_without`, `absolute`, `absolute_from`, `is_absolute`, and
+  `is_relative`. A failed write returns a typed `WriteError`, and `describe`
+  formats its reason (or an `albedo_file/info` error's reason) as OTP does.
   - [`albedo_file/info`](../packages/albedo_file/src/albedo_file/info.gleam)
     performs one OTP metadata lookup per read, with or without following
     symbolic links, and lists directories (`list` decodes valid UTF-8 entry
-    names and skips entries whose bytes are not valid UTF-8). A
+    names and skips entries whose bytes are not valid UTF-8, while `list_strict`
+    fails with `Unreadable(eilseq)` on any non-UTF-8 entry). A
     [thin binding](../packages/albedo_file/src/albedo_file_info_ffi.erl)
-    extracts named fields from OTP's `#file_info{}` record. OTP's `enoent` maps
-    to `Missing`, while other failures return `Unreadable(reason)`.
+    extracts named fields (including `uid`) from OTP's `#file_info{}` record.
+    OTP's `enoent` maps to `Missing`, while other failures return
+    `Unreadable(reason)`.
   - [`albedo_file/revision`](../packages/albedo_file/src/albedo_file/revision.gleam)
     reads and sets a file's size and modification time.
   - [`albedo_file/journal`](../packages/albedo_file/src/albedo_file/journal.gleam)

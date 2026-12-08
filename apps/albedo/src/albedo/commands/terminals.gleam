@@ -13,6 +13,7 @@ import albedo/kernel/environment
 import albedo/kernel/python_tree
 import albedo/lifecycle/process_name as python_name
 import albedo_clock
+import albedo_file
 import albedo_ports
 import albedo_process/actor_call
 import albedo_protect
@@ -1011,8 +1012,10 @@ fn process_name(python: String, role: Charlist) -> String {
   python_name.python(python, charlist.to_string(role))
 }
 
-@external(erlang, "filename", "dirname")
-fn dirname(path: String) -> String
+fn dirname(path: String) -> String {
+  albedo_file.dirname(path)
+}
 
-@external(erlang, "filename", "join")
-fn join(directory: String, name: String) -> String
+fn join(directory: String, name: String) -> String {
+  albedo_file.join(directory, name)
+}

@@ -164,8 +164,18 @@ pub fn info_list_skips_non_utf8_and_maps_errors_test() -> Nil {
   let assert Ok(names) = listed
   assert list.sort(names, string.compare)
     == ["café.txt", "plain.txt", "日本語.txt"]
+  assert info.list_strict(home) == Error(info.Unreadable(atom.create("eilseq")))
+  let clean_dir = albedo_file.join(home, "clean")
+  assert albedo_file.make_directory(clean_dir) == Ok(Nil)
+  assert albedo_file.write(albedo_file.join(clean_dir, "café.txt"), <<"ok">>)
+    == Ok(Nil)
+  assert info.list_strict(clean_dir) == Ok(["café.txt"])
   assert info.list(albedo_file.join(home, "missing")) == Error(info.Missing)
+  assert info.list_strict(albedo_file.join(home, "missing"))
+    == Error(info.Missing)
   assert info.list(plain) == Error(info.Unreadable(atom.create("enotdir")))
+  assert info.list_strict(plain)
+    == Error(info.Unreadable(atom.create("enotdir")))
 }
 
 pub fn file_and_directory_primitives_test() -> Nil {
@@ -173,11 +183,22 @@ pub fn file_and_directory_primitives_test() -> Nil {
   assert albedo_file.join_all([]) == ""
   assert albedo_file.join_all([home, "a", "b.txt"]) == home <> "/a/b.txt"
   assert albedo_file.basename(home <> "/a/b.txt") == "b.txt"
+  assert albedo_file.basename_without(home <> "/a/b.txt", ".txt") == "b"
+  assert albedo_file.basename_without(home <> "/a/b.txt", ".md") == "b.txt"
   assert albedo_file.extension(home <> "/a/b.txt") == ".txt"
   assert albedo_file.extension(home <> "/a/plain") == ""
+  assert albedo_file.rootname(home <> "/a/b.txt") == home <> "/a/b"
+  assert albedo_file.rootname_without(home <> "/a/b.state.orig", ".state.orig")
+    == home <> "/a/b"
+  assert albedo_file.rootname_without(home <> "/a/b.txt", ".md")
+    == home <> "/a/b.txt"
   assert albedo_file.split("a/b/c") == ["a", "b", "c"]
+  assert albedo_file.absolute_from("rel/file", home) == home <> "/rel/file"
+  assert albedo_file.absolute_from("/abs/file", home) == "/abs/file"
   assert albedo_file.is_absolute(home) == True
   assert albedo_file.is_absolute("rel/path") == False
+  assert albedo_file.is_relative("rel/path") == True
+  assert albedo_file.is_relative(home) == False
 
   let nested = albedo_file.join_all([home, "one", "two"])
   assert albedo_file.ensure_directory(nested) == Ok(Nil)
@@ -196,8 +217,18 @@ pub fn file_and_directory_primitives_test() -> Nil {
   assert albedo_file.write(made_parent, <<"hello">>) == Ok(Nil)
   assert albedo_file.append(made_parent, <<" world">>) == Ok(Nil)
   assert albedo_file.read_detailed(made_parent) == Ok(<<"hello world">>)
+  assert albedo_file.write_synced(made_parent, <<"synced">>) == Ok(Nil)
+  assert albedo_file.read_detailed(made_parent) == Ok(<<"synced">>)
   assert albedo_file.write(made_parent, <<"reset">>) == Ok(Nil)
   assert albedo_file.read_detailed(made_parent) == Ok(<<"reset">>)
+  let exclusive_file = albedo_file.join(home, "exclusive.dat")
+  assert albedo_file.create_exclusive(exclusive_file, <<"first">>) == Ok(Nil)
+  assert albedo_file.create_exclusive(exclusive_file, <<"second">>)
+    == Error(albedo_file.WriteError(atom.create("eexist")))
+  assert albedo_file.read_detailed(exclusive_file) == Ok(<<"first">>)
+  assert albedo_file.remove(exclusive_file) == Ok(Nil)
+  assert albedo_file.remove(exclusive_file)
+    == Error(albedo_file.WriteError(atom.create("enoent")))
   assert albedo_file.read_detailed(albedo_file.join(home, "missing"))
     == Error(info.Missing)
   assert albedo_file.read_detailed(nested)
@@ -217,17 +248,39 @@ pub fn file_and_directory_primitives_test() -> Nil {
   assert albedo_file.read_detailed(copied) == Error(info.Missing)
   assert albedo_file.read_detailed(moved) == Ok(<<"reset">>)
 
+  let hard_link = albedo_file.join(home, "hard_link.txt")
+  assert albedo_file.make_link(moved, hard_link) == Ok(Nil)
+  assert albedo_file.make_link(moved, hard_link)
+    == Error(albedo_file.WriteError(atom.create("eexist")))
+  assert albedo_file.read_detailed(hard_link) == Ok(<<"reset">>)
+  let assert Ok(moved_info) = info.read(moved)
+  let assert Ok(hard_info) = info.read(hard_link)
+  assert moved_info.inode == hard_info.inode
+  assert moved_info.uid == hard_info.uid
+
   let utf8_link = albedo_file.join(home, "utf8_link")
-  let assert True = make_symlink("café/target", utf8_link) == ok()
+  assert albedo_file.make_symlink("café/target", utf8_link) == Ok(Nil)
   assert albedo_file.read_link(utf8_link) == Ok("café/target")
+  assert albedo_file.read_link_bytes(utf8_link) == Ok(<<"café/target":utf8>>)
   let raw_link = albedo_file.join(home, "raw_link")
   let assert True = make_symlink_raw(<<"bad", 0xFF>>, raw_link) == ok()
   assert albedo_file.read_link(raw_link)
     == Error(info.Unreadable(atom.create("eilseq")))
+  assert albedo_file.read_link_bytes(raw_link) == Ok(<<"bad", 0xFF>>)
   assert albedo_file.read_link(moved)
     == Error(info.Unreadable(atom.create("einval")))
   assert albedo_file.read_link(albedo_file.join(home, "missing"))
     == Error(info.Missing)
+
+  let empty_dir = albedo_file.join(home, "empty_dir")
+  assert albedo_file.make_directory(empty_dir) == Ok(Nil)
+  assert albedo_file.delete_directory(empty_dir) == Ok(Nil)
+  assert albedo_file.delete_directory(empty_dir)
+    == Error(albedo_file.WriteError(atom.create("enoent")))
+  assert albedo_file.delete_directory(albedo_file.join(home, "one"))
+    == Error(albedo_file.WriteError(atom.create("eexist")))
+    || albedo_file.delete_directory(albedo_file.join(home, "one"))
+    == Error(albedo_file.WriteError(atom.create("enotempty")))
 
   assert albedo_file.delete_tree(albedo_file.join(home, "one")) == Ok(Nil)
   assert albedo_file.is_directory(nested) == False

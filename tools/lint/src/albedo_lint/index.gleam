@@ -581,6 +581,16 @@ pub fn paths_of(index: Index, source: String) -> List(String) {
   dict.get(facts(index).paths, source) |> result.unwrap([])
 }
 
+/// Every indexed Gleam file, as `#(path, source)` pairs.
+pub fn sources(index: Index) -> List(#(String, String)) {
+  facts(index).paths
+  |> dict.to_list
+  |> list.flat_map(fn(entry) {
+    let #(source, paths) = entry
+    list.map(paths, fn(path) { #(path, source) })
+  })
+}
+
 pub fn sql_sources(index: Index) -> List(#(String, String)) {
   facts(index).sql_sources
 }

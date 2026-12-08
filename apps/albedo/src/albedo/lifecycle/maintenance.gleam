@@ -20,6 +20,7 @@ import albedo/storage/state_expiry
 import albedo/storage/transcript_text
 import albedo/workspace/disk
 import albedo_clock
+import albedo_file
 import albedo_process/actor_call
 import albedo_sdk/store
 import gleam/int
@@ -542,8 +543,10 @@ fn reclaim_files(
   })
 }
 
-@external(erlang, "filename", "extension")
-fn filename_extension(name: String) -> String
+fn filename_extension(name: String) -> String {
+  albedo_file.extension(name)
+}
 
-@external(erlang, "filename", "rootname")
-fn filename_rootname(name: String, extension: String) -> String
+fn filename_rootname(name: String, extension: String) -> String {
+  albedo_file.rootname_without(name, extension)
+}

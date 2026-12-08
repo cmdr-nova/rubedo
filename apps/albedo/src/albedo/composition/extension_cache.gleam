@@ -8,6 +8,7 @@
 import albedo_bytes/term_codec
 import albedo_bytes/text
 import albedo_env
+import albedo_file
 import albedo_protect
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -41,8 +42,8 @@ pub type WriteError {
 pub fn load() -> Result(config, Nil) {
   use app_dir <- result.try(app_dir())
   case
-    read_file(join(app_dir, key_name)),
-    read_file(join(app_dir, cache_name))
+    albedo_file.read(albedo_file.join(app_dir, key_name)),
+    albedo_file.read(albedo_file.join(app_dir, cache_name))
   {
     Ok(<<key:bytes-size(64), "\n">>), Ok(cached) -> {
       // The cache holds functions of the sealed beams, which `safe` decoding
@@ -94,9 +95,12 @@ pub fn write(
   case first == second {
     True -> {
       let stored =
-        written(join(app_dir, cache_name), term_codec.encode(#(key, first)))
+        written(
+          albedo_file.join(app_dir, cache_name),
+          term_codec.encode(#(key, first)),
+        )
         |> result.try(fn(_) {
-          written(join(app_dir, key_name), <<key:utf8, "\n">>)
+          written(albedo_file.join(app_dir, key_name), <<key:utf8, "\n">>)
         })
       case stored {
         Ok(Nil) -> Ok(Nil)
@@ -115,11 +119,14 @@ pub fn write(
 /// were sealed with. Copies nothing when `from` holds no keyed cache, and a
 /// failed copy leaves `to` without one.
 pub fn carry(from: String, to: String) -> Nil {
-  case read_file(join(from, cache_name)), read_file(join(from, key_name)) {
+  case
+    albedo_file.read(albedo_file.join(from, cache_name)),
+    albedo_file.read(albedo_file.join(from, key_name))
+  {
     Ok(cache), Ok(key) -> {
       let copied =
-        written(join(to, cache_name), cache)
-        |> result.try(fn(_) { written(join(to, key_name), key) })
+        written(albedo_file.join(to, cache_name), cache)
+        |> result.try(fn(_) { written(albedo_file.join(to, key_name), key) })
       case copied {
         Ok(Nil) -> Nil
         Error(_) -> clear(to)
@@ -131,21 +138,13 @@ pub fn carry(from: String, to: String) -> Nil {
 
 /// Removes the cache and its key from `app_dir`, if they are there.
 pub fn clear(app_dir: String) -> Nil {
-  let _ = delete(join(app_dir, key_name))
-  let _ = delete(join(app_dir, cache_name))
-  Nil
+  albedo_file.delete(albedo_file.join(app_dir, key_name))
+  albedo_file.delete(albedo_file.join(app_dir, cache_name))
 }
 
 fn written(file: String, bytes: BitArray) -> Result(Nil, WriteError) {
-  let answer = write_file(file, bytes)
-  case answer == atom.to_dynamic(atom.create("ok")) {
-    True -> Ok(Nil)
-    False ->
-      Error(NotWritten(
-        decode.run(answer, decode.at([1], decode.dynamic))
-        |> result.unwrap(answer),
-      ))
-  }
+  albedo_file.write(file, bytes)
+  |> result.map_error(fn(err) { NotWritten(atom.to_dynamic(err.reason)) })
 }
 
 fn app_dir() -> Result(String, Nil) {
@@ -166,18 +165,6 @@ fn restore(entry: #(String, Option(String))) -> Nil {
 
 @external(erlang, "code", "lib_dir")
 fn lib_dir(app: atom.Atom) -> Dynamic
-
-@external(erlang, "filename", "join")
-fn join(directory: String, name: String) -> String
-
-@external(erlang, "file", "read_file")
-fn read_file(path: String) -> Result(BitArray, Dynamic)
-
-@external(erlang, "file", "write_file")
-fn write_file(path: String, bytes: BitArray) -> Dynamic
-
-@external(erlang, "file", "delete")
-fn delete(path: String) -> Dynamic
 
 @external(erlang, "erlang", "binary_to_term")
 fn binary_to_term(bytes: BitArray) -> Dynamic

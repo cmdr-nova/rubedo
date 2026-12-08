@@ -425,26 +425,3 @@ pub fn os_getpid() -> String {
 
 @external(erlang, "os", "getpid")
 fn getpid() -> Charlist
-
-@external(erlang, "file", "make_dir")
-pub fn make_dir(path: String) -> Dynamic
-
-@external(erlang, "file", "change_mode")
-pub fn change_mode(path: String, mode: Int) -> Dynamic
-
-@external(erlang, "file", "del_dir_r")
-pub fn delete_tree(path: String) -> Dynamic
-
-@external(erlang, "filelib", "ensure_dir")
-pub fn ensure_dir(path: String) -> Dynamic
-
-/// Whether a file call answered `ok`.
-pub fn ok(answer: Dynamic) -> Bool {
-  answer == atom.to_dynamic(atom.create("ok"))
-}
-
-@external(erlang, "filename", "join")
-pub fn join(directory: String, name: String) -> String
-
-@external(erlang, "filename", "dirname")
-pub fn dirname(path: String) -> String

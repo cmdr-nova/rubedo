@@ -10,7 +10,6 @@ import albedo/workspace/languages.{type Language}
 import albedo/workspace/ssh
 import albedo/workspace/vcs
 import albedo_bytes/scalars
-import albedo_bytes/text
 import albedo_env
 import albedo_file
 import albedo_file/info as file_info
@@ -19,7 +18,6 @@ import albedo_sdk/location
 import gleam/bit_array
 import gleam/bool
 import gleam/dict.{type Dict}
-import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json.{type Json}
@@ -815,22 +813,17 @@ fn home() -> String {
   albedo_env.lookup("HOME") |> option.unwrap("/")
 }
 
-@external(erlang, "filelib", "is_dir")
-fn is_directory(path: String) -> Bool
+fn is_directory(path: String) -> Bool {
+  albedo_file.is_directory(path)
+}
 
 /// Every entry of `dir`, none when it cannot be read. A name that is not
 /// valid UTF-8 cannot be shown or passed back, so it is left out. A symbolic
 /// link keeps its identity while its directory target still opens for `cd`.
 fn entries(dir: String) -> List(Entry) {
-  case list_dir(dir) {
+  case file_info.list(dir) {
     Error(_) -> []
-    Ok(names) ->
-      list.filter_map(names, fn(name) {
-        case is_list(name) {
-          True -> text.to_string(name) |> result.map(entry(dir, _))
-          False -> Error(Nil)
-        }
-      })
+    Ok(names) -> list.map(names, entry(dir, _))
   }
 }
 
@@ -878,11 +871,3 @@ fn read_local(path: String, limit: Int) -> Read {
     Error(_) -> Error("cannot be read")
   }
 }
-
-/// `file:list_dir` answers each name as a character list, or as a binary
-/// when it is not valid in the file name encoding.
-@external(erlang, "file", "list_dir")
-fn list_dir(dir: String) -> Result(List(Dynamic), Dynamic)
-
-@external(erlang, "erlang", "is_list")
-fn is_list(name: Dynamic) -> Bool

@@ -40,20 +40,39 @@ pub fn read_detailed(path: String) -> Result(BitArray, info.Error) {
 /// Read the target stored in the symbolic link at `path` as UTF-8 text.
 /// Returns `Unreadable(eilseq)` when the link target is not valid UTF-8.
 pub fn read_link(path: String) -> Result(String, info.Error) {
+  use bytes <- result.try(read_link_bytes(path))
+  bit_array.to_string(bytes)
+  |> result.replace_error(info.Unreadable(atom.create("eilseq")))
+}
+
+/// Read the raw target bytes stored in the symbolic link at `path`, preserving
+/// non-UTF-8 targets as raw bytes under both UTF-8 and Latin-1 native filename
+/// encodings.
+pub fn read_link_bytes(path: String) -> Result(BitArray, info.Error) {
   case read_link_raw(path) {
     Error(reason) -> Error(info_error(reason))
     Ok(target) ->
-      case is_list(target) || is_binary(target) {
-        False -> Error(info.Unreadable(atom.create("eilseq")))
-        True -> {
-          let converted = characters_to_binary_dynamic(target)
-          case is_binary(converted) {
+      case is_binary(target) {
+        True -> Ok(to_bit_array(target))
+        False ->
+          case is_list(target) {
             False -> Error(info.Unreadable(atom.create("eilseq")))
-            True ->
-              bit_array.to_string(to_bit_array(converted))
-              |> result.replace_error(info.Unreadable(atom.create("eilseq")))
+            True -> {
+              let converted = case
+                native_name_encoding() == atom.create("latin1")
+              {
+                True -> {
+                  let latin1 = atom.create("latin1")
+                  characters_to_binary_encoding(target, latin1, latin1)
+                }
+                False -> characters_to_binary_dynamic(target)
+              }
+              case decode.run(converted, decode.bit_array) {
+                Ok(bytes) -> Ok(bytes)
+                Error(_) -> Error(info.Unreadable(atom.create("eilseq")))
+              }
+            }
           }
-        }
       }
   }
 }
@@ -225,6 +244,16 @@ pub fn delete(path: String) -> Nil {
   Nil
 }
 
+/// Remove the file at `path`, reporting any POSIX error.
+pub fn remove(path: String) -> Result(Nil, WriteError) {
+  posix(delete_file(path))
+}
+
+/// Remove the empty directory at `directory`.
+pub fn delete_directory(directory: String) -> Result(Nil, WriteError) {
+  posix(del_dir(directory))
+}
+
 /// Ensure the parent directories of a file path exist. A failure is left for
 /// the file operation that follows to report.
 pub fn ensure_parent(path: String) -> Nil {
@@ -237,9 +266,33 @@ pub fn write(path: String, bytes: BitArray) -> Result(Nil, WriteError) {
   posix(write_file_bytes(path, bytes))
 }
 
+/// Write `bytes` directly to `path` and sync it to storage before closing.
+pub fn write_synced(path: String, bytes: BitArray) -> Result(Nil, WriteError) {
+  posix(write_file_modes(path, bytes, [Write, Sync]))
+}
+
+/// Create `path` exclusively with `bytes`, failing with `eexist` if it already
+/// exists.
+pub fn create_exclusive(
+  path: String,
+  bytes: BitArray,
+) -> Result(Nil, WriteError) {
+  posix(write_file_modes(path, bytes, [Exclusive]))
+}
+
 /// Append `bytes` to `path`, creating the file if it does not exist.
 pub fn append(path: String, bytes: BitArray) -> Result(Nil, WriteError) {
   posix(write_file_modes(path, bytes, [Append]))
+}
+
+/// Create a hard link at `new` pointing to `existing`.
+pub fn make_link(existing: String, new: String) -> Result(Nil, WriteError) {
+  posix(make_hard_link(existing, new))
+}
+
+/// Create a symbolic link at `new` pointing to `existing`.
+pub fn make_symlink(existing: String, new: String) -> Result(Nil, WriteError) {
+  posix(make_sym_link(existing, new))
 }
 
 /// Ensure `directory` and all missing parent directories exist.
@@ -300,9 +353,22 @@ pub fn dirname(path: String) -> String
 @external(erlang, "filename", "basename")
 pub fn basename(path: String) -> String
 
+/// The final component of `path`, with a trailing `extension` stripped when
+/// present.
+@external(erlang, "filename", "basename")
+pub fn basename_without(path: String, extension: String) -> String
+
 /// The file extension of `path`, including the leading `.`, or `""`.
 @external(erlang, "filename", "extension")
 pub fn extension(path: String) -> String
+
+/// `path` with its file extension stripped.
+@external(erlang, "filename", "rootname")
+pub fn rootname(path: String) -> String
+
+/// `path` with a trailing `extension` stripped when present.
+@external(erlang, "filename", "rootname")
+pub fn rootname_without(path: String, extension: String) -> String
 
 /// `path` split into its path components.
 @external(erlang, "filename", "split")
@@ -312,9 +378,18 @@ pub fn split(path: String) -> List(String)
 @external(erlang, "filename", "absname")
 pub fn absolute(path: String) -> String
 
+/// `path` resolved to an absolute path against `directory`.
+@external(erlang, "filename", "absname")
+pub fn absolute_from(path: String, directory: String) -> String
+
 /// Whether `path` is an absolute path.
 pub fn is_absolute(path: String) -> Bool {
   pathtype(path) == atom.create("absolute")
+}
+
+/// Whether `path` is a relative path.
+pub fn is_relative(path: String) -> Bool {
+  pathtype(path) == atom.create("relative")
 }
 
 /// Whether `path` names a regular file.
@@ -899,6 +974,7 @@ type Mode {
   Exclusive
   Directory
   Append
+  Sync
 }
 
 @external(erlang, "file", "read_file")
@@ -913,8 +989,18 @@ fn format_error(reason: Atom) -> Charlist
 @external(erlang, "unicode", "characters_to_binary")
 fn characters_to_binary(characters: Charlist) -> String
 
+@external(erlang, "file", "native_name_encoding")
+fn native_name_encoding() -> Atom
+
 @external(erlang, "unicode", "characters_to_binary")
 fn characters_to_binary_dynamic(data: Dynamic) -> Dynamic
+
+@external(erlang, "unicode", "characters_to_binary")
+fn characters_to_binary_encoding(
+  data: Dynamic,
+  in_encoding: Atom,
+  out_encoding: Atom,
+) -> Dynamic
 
 @external(erlang, "erlang", "is_list")
 fn is_list(value: Dynamic) -> Bool
@@ -943,8 +1029,17 @@ fn make_dir(directory: String) -> Dynamic
 @external(erlang, "file", "delete")
 fn delete_file(path: String) -> Dynamic
 
+@external(erlang, "file", "del_dir")
+fn del_dir(directory: String) -> Dynamic
+
 @external(erlang, "file", "del_dir_r")
 fn del_dir_r(path: String) -> Dynamic
+
+@external(erlang, "file", "make_link")
+fn make_hard_link(existing: String, new: String) -> Dynamic
+
+@external(erlang, "file", "make_symlink")
+fn make_sym_link(existing: String, new: String) -> Dynamic
 
 @external(erlang, "file", "open")
 fn open_file(path: String, modes: List(Mode)) -> Result(File, Dynamic)

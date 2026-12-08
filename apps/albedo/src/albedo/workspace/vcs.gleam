@@ -11,6 +11,7 @@
 //// answers are read by the same code below.
 
 import albedo/workspace/local_run
+import albedo_file
 import albedo_sdk/local_command
 import gleam/int
 import gleam/list
@@ -443,8 +444,9 @@ fn parent(dir: String) -> Option(String) {
 }
 
 /// A file or directory: `.git` is a file in a worktree.
-@external(erlang, "filelib", "is_file")
-fn exists(path: String) -> Bool
+fn exists(path: String) -> Bool {
+  albedo_file.is_file(path)
+}
 
 /// Large enough for the file list of a big checkout, small enough that a
 /// runaway listing cannot fill memory. Output past it is discarded.

@@ -9,6 +9,7 @@ import albedo/runtime/admission
 import albedo/runtime/state as runtime_state
 import albedo_clock
 import albedo_env
+import albedo_file
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom
@@ -186,9 +187,7 @@ fn reservations(pool: admission.Pool) -> Json {
 
 fn emit(path: String, event: List(#(String, Json))) -> Nil {
   let _ =
-    append_file(path, <<json.to_string(json.object(event)):utf8, "\n">>, [
-      Append,
-    ])
+    albedo_file.append(path, <<json.to_string(json.object(event)):utf8, "\n">>)
   Nil
 }
 
@@ -240,10 +239,6 @@ type InfoItem {
   Memory
 }
 
-type WriteMode {
-  Append
-}
-
 @external(erlang, "erlang", "get")
 fn dictionary_get(slot: Slot) -> Dynamic
 
@@ -265,9 +260,6 @@ fn external_size(value: a) -> Int
 
 @external(erlang, "erlang", "ref_to_list")
 fn ref_to_list(reference: Reference) -> Charlist
-
-@external(erlang, "file", "write_file")
-fn append_file(path: String, bytes: BitArray, modes: List(WriteMode)) -> Dynamic
 
 /// Worker completion describes its result, rather than merely its arrival.
 pub fn outcome(message: runtime_state.Message) -> String {

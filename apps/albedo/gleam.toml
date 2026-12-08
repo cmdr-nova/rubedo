@@ -165,6 +165,7 @@ ffi_usage = "off"
 # albedo's own rules (tools/lint).
 albedo_clock = "error"
 albedo_env_owner = "error"
+albedo_file_owner = "error"
 albedo_term_codec = "error"
 albedo_unicode_owner = "error"
 albedo_text_scalars = "error"
@@ -179,6 +180,7 @@ albedo_extension_capability = "error"
 "apps/albedo/test/**/*.gleam" = [
   "albedo_clock",
   "albedo_env_owner",
+  "albedo_file_owner",
   "albedo_term_codec",
   "albedo_unicode_owner",
   "albedo_text_scalars",
@@ -195,6 +197,7 @@ albedo_extension_capability = "error"
 "packages/*/test/**/*.gleam" = [
   "albedo_clock",
   "albedo_env_owner",
+  "albedo_file_owner",
   "albedo_term_codec",
   "albedo_unicode_owner",
   "albedo_text_scalars",
@@ -211,6 +214,7 @@ albedo_extension_capability = "error"
 "extensions/*/test/**/*.gleam" = [
   "albedo_clock",
   "albedo_env_owner",
+  "albedo_file_owner",
   "albedo_term_codec",
   "albedo_unicode_owner",
   "albedo_text_scalars",

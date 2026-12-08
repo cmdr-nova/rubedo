@@ -19,6 +19,7 @@ import albedo/workspace/ssh
 import albedo/workspace/vcs
 import albedo_bytes/scalars
 import albedo_clock
+import albedo_file
 import albedo_ports
 import albedo_ports/subprocess
 import albedo_sdk/location
@@ -1375,5 +1376,6 @@ fn file_read(device: Device, size: Int) -> Dynamic
 @external(erlang, "file", "close")
 fn close_file(device: Device) -> Dynamic
 
-@external(erlang, "filelib", "is_dir")
-fn is_directory(path: String) -> Bool
+fn is_directory(path: String) -> Bool {
+  albedo_file.is_directory(path)
+}

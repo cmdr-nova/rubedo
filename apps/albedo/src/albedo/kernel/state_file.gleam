@@ -1,7 +1,7 @@
 //// The session's durable namespace and accompanying files.
 
-import albedo/kernel/native
 import albedo/workspace/disk
+import albedo_file
 import gleam/option.{type Option, None, Some}
 import gleam/string
 
@@ -22,6 +22,6 @@ pub fn originals(path: String) -> String {
 
 pub fn discard_sidecars(path: String) -> Nil {
   let _ = disk.delete(path <> ".jobs.json")
-  let _ = native.delete_tree(originals(path))
+  let _ = albedo_file.delete_tree(originals(path))
   Nil
 }

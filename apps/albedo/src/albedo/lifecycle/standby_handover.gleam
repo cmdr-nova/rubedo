@@ -12,6 +12,7 @@
 
 import albedo/lifecycle/standby
 import albedo_env
+import albedo_file
 import albedo_ports
 import albedo_process/pinned
 import gleam/bit_array
@@ -668,8 +669,9 @@ fn write_file(device: Dynamic, bytes: BitArray) -> Dynamic
 @external(erlang, "file", "close")
 fn close_file(device: Dynamic) -> Dynamic
 
-@external(erlang, "file", "delete")
-fn delete_file(path: String) -> Dynamic
+fn delete_file(path: String) -> Nil {
+  albedo_file.delete(path)
+}
 
 @external(erlang, "file", "set_cwd")
 fn set_cwd(path: String) -> Dynamic
@@ -677,8 +679,9 @@ fn set_cwd(path: String) -> Dynamic
 @external(erlang, "binary", "part")
 fn binary_part(text: String, start: Int, length: Int) -> String
 
-@external(erlang, "filename", "join")
-fn join(directory: String, name: String) -> String
+fn join(directory: String, name: String) -> String {
+  albedo_file.join(directory, name)
+}
 
 @external(erlang, "os", "getpid")
 fn getpid() -> Charlist

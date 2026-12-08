@@ -9,8 +9,9 @@
 import albedo/workspace/disk
 import albedo_bytes/digest
 import albedo_bytes/term_codec
-import albedo_bytes/text
 import albedo_clock
+import albedo_file
+import albedo_file/info as file_info
 import albedo_process/pinned
 import albedo_protect
 import albedo_sdk/http_api
@@ -120,15 +121,14 @@ pub fn create(
         meta_path(home, id),
         new_meta(session, process.self(), instance(), 0, origin),
       )
-      case
-        write_file_modes(data_path(home, id), <<>>, [atom("exclusive")]) == ok()
-      {
-        True -> {
-          let assert True = change_mode(data_path(home, id), 0o600) == ok()
+      case albedo_file.create_exclusive(data_path(home, id), <<>>) {
+        Ok(Nil) -> {
+          let assert Ok(Nil) =
+            albedo_file.change_mode(data_path(home, id), 0o600)
           Ok(id)
         }
-        False -> {
-          let _ = delete(meta_path(home, id))
+        Error(_) -> {
+          albedo_file.delete(meta_path(home, id))
           panic as "active output data not made"
         }
       }
@@ -138,23 +138,25 @@ pub fn create(
 
 fn ensure_directory(home: String) -> Nil {
   let directory = directory(home)
-  let made = make_dir(directory)
-  case made == ok(), error_reason(made) == atom.to_dynamic(atom("eexist")) {
-    True, _ -> {
-      let assert True = change_mode(directory, 0o700) == ok()
+  case albedo_file.make_directory(directory) {
+    Ok(Nil) -> {
+      let assert Ok(Nil) = albedo_file.change_mode(directory, 0o700)
       Nil
     }
-    False, True -> {
-      let assert True = is_dir(directory)
-      Nil
-    }
-    False, False -> panic as "active output directory not made"
+    Error(albedo_file.WriteError(reason:)) ->
+      case reason == atom("eexist") {
+        True -> {
+          let assert True = albedo_file.is_directory(directory)
+          Nil
+        }
+        False -> panic as "active output directory not made"
+      }
   }
 }
 
 fn meta_count(home: String) -> Int {
-  let assert Ok(names) = list_dir(directory(home))
-  list.count(names, fn(name) { extension(name) == ".meta" })
+  let assert Ok(names) = file_info.list(directory(home))
+  list.count(names, fn(name) { albedo_file.extension(name) == ".meta" })
 }
 
 /// Store the bytes of `text` beyond what is already stored at `offset`. A
@@ -193,15 +195,9 @@ pub fn append(
               let reserved = base + size
               let assert True = reserved <= disk
               save(usage_path(home), reserved)
-              case
-                write_file_modes(data_path(home, id), suffix, [
-                  atom("append"),
-                  atom("binary"),
-                ])
-                == ok()
-              {
-                True -> Ok(Nil)
-                False -> {
+              case albedo_file.append(data_path(home, id), suffix) {
+                Ok(Nil) -> Ok(Nil)
+                Error(_) -> {
                   let after = file_size(data_path(home, id))
                   save(usage_path(home), base + after - existing)
                   panic as "active output not appended"
@@ -660,59 +656,55 @@ fn cleanup_file(home: String, name: String, now: Int) -> Nil {
 }
 
 fn delete_content(home: String, id: String) -> Nil {
-  let bytes = case read_file_info(data_path(home, id)) {
-    Ok(info) -> info_size(info)
+  let bytes = case file_info.read(data_path(home, id)) {
+    Ok(info) -> info.size
     Error(_) -> 0
   }
   let total = usage(home)
-  let deleted = delete(data_path(home, id))
-  case
-    deleted == ok(),
-    error_reason(deleted) == atom.to_dynamic(atom("enoent"))
-  {
-    True, _ -> save(usage_path(home), int.max(0, total - bytes))
-    False, True -> Nil
-    False, False -> panic as "active output data not deleted"
+  case albedo_file.remove(data_path(home, id)) {
+    Ok(Nil) -> save(usage_path(home), int.max(0, total - bytes))
+    Error(albedo_file.WriteError(reason:)) ->
+      case reason == atom("enoent") {
+        True -> Nil
+        False -> panic as "active output data not deleted"
+      }
   }
-  let deleted = delete(meta_path(home, id))
-  case
-    deleted == ok() || error_reason(deleted) == atom.to_dynamic(atom("enoent"))
-  {
-    True -> Nil
-    False -> panic as "active output lease not deleted"
+  case albedo_file.remove(meta_path(home, id)) {
+    Ok(Nil) -> Nil
+    Error(albedo_file.WriteError(reason:)) ->
+      case reason == atom("enoent") {
+        True -> Nil
+        False -> panic as "active output lease not deleted"
+      }
   }
 }
 
 fn disk_bytes(home: String) -> Int {
-  case list_dir(directory(home)) {
+  case file_info.list(directory(home)) {
     Ok(names) ->
       names
-      |> list.filter(fn(name) { extension(name) == ".data" })
+      |> list.filter(fn(name) { albedo_file.extension(name) == ".data" })
       |> list.map(fn(name) {
-        case read_file_info(join(directory(home), name)) {
-          Ok(info) -> info_size(info)
+        case file_info.read(albedo_file.join(directory(home), name)) {
+          Ok(info) -> info.size
           Error(_) -> 0
         }
       })
       |> int.sum
-    Error(reason) -> {
-      let assert True = reason == atom.to_dynamic(atom("enoent"))
-      0
-    }
+    Error(file_info.Missing) -> 0
+    Error(file_info.Unreadable(_)) -> panic as "active output dir unreadable"
   }
 }
 
 fn usage(home: String) -> Int {
-  case read_file(usage_path(home)) {
+  case albedo_file.read_detailed(usage_path(home)) {
     Ok(bytes) -> {
       let assert Ok(decoded) = term_codec.decode_safe(bytes)
       let assert Ok(total) = decode.run(decoded, decode.int)
       total
     }
-    Error(reason) -> {
-      let assert True = reason == atom.to_dynamic(atom("enoent"))
-      disk_bytes(home)
-    }
+    Error(file_info.Missing) -> disk_bytes(home)
+    Error(file_info.Unreadable(_)) -> panic as "active output usage unreadable"
   }
 }
 
@@ -741,20 +733,17 @@ fn new_meta(
 
 fn metadata(home: String, id: String) -> Dynamic {
   let assert True = valid_id(id)
-  let assert Ok(bytes) = read_file(meta_path(home, id))
+  let assert Ok(bytes) = albedo_file.read(meta_path(home, id))
   let assert Ok(meta) = term_codec.decode_safe(bytes)
   meta
 }
 
 fn read_metadata(home: String, id: String) -> Result(Dynamic, ReadFailure) {
-  case read_file(meta_path(home, id)) {
+  case albedo_file.read_detailed(meta_path(home, id)) {
     Ok(bytes) ->
       term_codec.decode_safe(bytes) |> result.replace_error(Unreadable)
-    Error(reason) ->
-      case reason == atom.to_dynamic(atom("enoent")) {
-        True -> Error(Expired)
-        False -> Error(Unreadable)
-      }
+    Error(file_info.Missing) -> Error(Expired)
+    Error(file_info.Unreadable(_)) -> Error(Unreadable)
   }
 }
 
@@ -868,10 +857,10 @@ fn save(path: String, value: a) -> Nil {
 
 fn save_bytes(path: String, bytes: BitArray) -> Nil {
   let temporary = path <> ".tmp"
-  let assert True = write_file(temporary, <<>>) == ok()
-  let assert True = change_mode(temporary, 0o600) == ok()
-  let assert True = write_file(temporary, bytes) == ok()
-  let assert True = rename(temporary, path) == ok()
+  let assert Ok(Nil) = albedo_file.write(temporary, <<>>)
+  let assert Ok(Nil) = albedo_file.change_mode(temporary, 0o600)
+  let assert Ok(Nil) = albedo_file.write(temporary, bytes)
+  let assert Ok(Nil) = albedo_file.move(temporary, path)
   Nil
 }
 
@@ -986,31 +975,16 @@ fn valid_id(id: String) -> Bool {
 }
 
 fn file_size(path: String) -> Int {
-  let assert Ok(info) = read_file_info(path)
-  info_size(info)
-}
-
-/// Field 1 of OTP's `#file_info{}` record.
-fn info_size(info: Dynamic) -> Int {
-  let assert Ok(size) = decode.run(info, decode.at([1], decode.int))
-  size
+  let assert Ok(info) = file_info.read(path)
+  info.size
 }
 
 fn text_bytes() -> decode.Decoder(String) {
   decode.bit_array |> decode.map(unsafe_text)
 }
 
-fn ok() -> Dynamic {
-  atom.to_dynamic(atom("ok"))
-}
-
 fn atom(name: String) -> Atom {
   atom.create(name)
-}
-
-/// `Reason` of `{error, Reason}`, or the answer itself.
-fn error_reason(answer: Dynamic) -> Dynamic {
-  decode.run(answer, decode.at([1], decode.dynamic)) |> result.unwrap(answer)
 }
 
 type File
@@ -1024,51 +998,37 @@ type Mode {
 @external(erlang, "global", "trans")
 fn trans(id: #(key, Pid), run: fn() -> a) -> a
 
-@external(erlang, "filename", "join")
-fn join(directory: String, name: String) -> String
-
-@external(erlang, "filename", "extension")
-fn extension(name: String) -> String
-
-@external(erlang, "filename", "rootname")
-fn rootname(name: String) -> String
-
-@external(erlang, "file", "list_dir")
-fn list_dir_raw(directory: String) -> Result(List(Dynamic), Dynamic)
-
-fn list_dir(directory: String) -> Result(List(String), Dynamic) {
-  list_dir_raw(directory) |> result.map(list.filter_map(_, text.to_string))
+fn join(directory: String, name: String) -> String {
+  albedo_file.join(directory, name)
 }
 
-@external(erlang, "file", "make_dir")
-fn make_dir(path: String) -> Dynamic
+fn extension(name: String) -> String {
+  albedo_file.extension(name)
+}
 
-@external(erlang, "filelib", "is_dir")
-fn is_dir(path: String) -> Bool
+fn rootname(name: String) -> String {
+  albedo_file.rootname(name)
+}
 
-@external(erlang, "filelib", "is_file")
-fn is_file(path: String) -> Bool
+fn list_dir(directory: String) -> Result(List(String), file_info.Error) {
+  file_info.list(directory)
+}
 
-@external(erlang, "file", "change_mode")
-fn change_mode(path: String, mode: Int) -> Dynamic
+fn is_dir(path: String) -> Bool {
+  albedo_file.is_directory(path)
+}
 
-@external(erlang, "file", "write_file")
-fn write_file(path: String, bytes: BitArray) -> Dynamic
+fn is_file(path: String) -> Bool {
+  albedo_file.is_file(path)
+}
 
-@external(erlang, "file", "write_file")
-fn write_file_modes(path: String, bytes: BitArray, modes: List(Atom)) -> Dynamic
+fn read_file(path: String) -> Result(BitArray, Nil) {
+  albedo_file.read(path)
+}
 
-@external(erlang, "file", "read_file")
-fn read_file(path: String) -> Result(BitArray, Dynamic)
-
-@external(erlang, "file", "read_file_info")
-fn read_file_info(path: String) -> Result(Dynamic, Dynamic)
-
-@external(erlang, "file", "rename")
-fn rename(from: String, to: String) -> Dynamic
-
-@external(erlang, "file", "delete")
-fn delete(path: String) -> Dynamic
+fn delete(path: String) -> Nil {
+  albedo_file.delete(path)
+}
 
 @external(erlang, "file", "open")
 fn open(path: String, modes: List(Mode)) -> Result(File, Dynamic)

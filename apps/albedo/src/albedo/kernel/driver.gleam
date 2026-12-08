@@ -51,6 +51,7 @@ import albedo_bytes/scalars
 import albedo_bytes/term_codec
 import albedo_bytes/text
 import albedo_clock
+import albedo_file
 import albedo_json
 import albedo_process
 import albedo_process/registry.{type Registry}
@@ -1242,7 +1243,7 @@ fn boot_driver(boot: Boot, reply: Subject(Result(Kernel, Error))) -> Nil {
       // An attach may use any compatible staged bridge. Compare the kernel
       // with the daemon's build even when the current bundle is not staged.
       expected_bundle: case boot.remote, boot.fresh {
-        Some(_), False -> python_tree.digest(native.dirname(boot.bridge))
+        Some(_), False -> python_tree.digest(albedo_file.dirname(boot.bridge))
         _, _ -> None
       },
     )
@@ -1326,7 +1327,10 @@ fn open_relay(state: State, mode: Mode) -> State {
         state.python,
         [
           "-u",
-          native.join(native.dirname(state.bridge), "albedo_kernel.py"),
+          albedo_file.join(
+            albedo_file.dirname(state.bridge),
+            "albedo_kernel.py",
+          ),
           "--run",
           state.run_dir,
           state.modules,
@@ -1354,7 +1358,10 @@ fn open_relay(state: State, mode: Mode) -> State {
       })
     })
   handshake(
-    State(..state, bundle: python_tree.digest(native.dirname(state.bridge))),
+    State(
+      ..state,
+      bundle: python_tree.digest(albedo_file.dirname(state.bridge)),
+    ),
     Relay(relay),
     [],
   )
@@ -1399,9 +1406,9 @@ fn remember_launch(owner: Pid, fields: Dynamic) -> Result(Nil, Nil) {
 /// daemon makes it rather than trusting the entry script to: a replaced or
 /// older entry script skips that step.
 fn ensure_run_dir(run_dir: String) -> Nil {
-  let assert True = native.ok(native.ensure_dir(native.join(run_dir, "x")))
+  let assert Ok(Nil) = albedo_file.make_parent(albedo_file.join(run_dir, "x"))
     as "kernel run directory could not be made"
-  let _ = native.change_mode(run_dir, 0o700)
+  let _ = albedo_file.change_mode(run_dir, 0o700)
   Nil
 }
 
@@ -1674,7 +1681,7 @@ fn read_log(state: State) -> Result(String, Nil) {
   case state.remote {
     Some(_) -> Error(Nil)
     None ->
-      case read_file(native.join(state.run_dir, "kernel.log")) {
+      case albedo_file.read(albedo_file.join(state.run_dir, "kernel.log")) {
         Ok(log) if log != <<>> -> Ok(log_tail(log))
         _ -> Error(Nil)
       }
@@ -4178,9 +4185,6 @@ fn io_lib_format(format: Charlist, args: List(Dynamic)) -> Dynamic
 
 @external(erlang, "binary", "split")
 fn binary_split(data: BitArray, pattern: BitArray) -> List(BitArray)
-
-@external(erlang, "file", "read_file")
-fn read_file(path: String) -> Result(BitArray, Dynamic)
 
 @external(erlang, "erlang", "process_info")
 fn process_info(pid: Pid, item: #(Atom, Atom)) -> Dynamic

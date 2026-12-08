@@ -10,6 +10,7 @@ import albedo/composition/extensions
 import albedo_bytes/digest
 import albedo_bytes/text
 import albedo_file
+import albedo_file/info as file_info
 import albedo_process/pinned
 import gleam/bit_array
 import gleam/crypto
@@ -75,14 +76,8 @@ fn compute() -> String {
 
 /// The first 66 bytes of the seal, read without loading a larger file.
 fn read_head(app_dir: String) -> Result(BitArray, Nil) {
-  case open(join(app_dir, seal_name), [Read, Raw, Binary]) {
-    Error(_) -> Error(Nil)
-    Ok(file) -> {
-      let head = read(file, 66)
-      let _ = close(file)
-      decode.run(head, ok_bytes()) |> result.replace_error(Nil)
-    }
-  }
+  albedo_file.read_prefix(albedo_file.join(app_dir, seal_name), 66)
+  |> result.replace_error(Nil)
 }
 
 fn valid_digest(text: String) -> Bool {
@@ -94,8 +89,8 @@ fn valid_digest(text: String) -> Bool {
 /// Seal only after every application's files and helper fixups are final.
 /// Invalidate previous sidecars first; write the cache, then publish the seal.
 pub fn seal_build(app_dir: String) -> Result(Nil, String) {
-  use _ <- result.try(remove_seal(join(app_dir, seal_name)))
-  use _ <- result.try(remove_seal(join(app_dir, ".build-digest")))
+  use _ <- result.try(remove_seal(albedo_file.join(app_dir, seal_name)))
+  use _ <- result.try(remove_seal(albedo_file.join(app_dir, ".build-digest")))
   extension_cache.clear(app_dir)
   case tree_digest(app_dir) {
     "" -> Error("unreadable_build")
@@ -108,7 +103,7 @@ pub fn seal_build(app_dir: String) -> Result(Nil, String) {
           )
       }
       albedo_file.replace(
-        join(app_dir, seal_name),
+        albedo_file.join(app_dir, seal_name),
         <<digest:utf8, "\n">>,
         sync: False,
         mode: None,
@@ -119,17 +114,12 @@ pub fn seal_build(app_dir: String) -> Result(Nil, String) {
 }
 
 fn remove_seal(path: String) -> Result(Nil, String) {
-  let removed = delete(path)
-  case removed == atom.to_dynamic(atom.create("ok")) {
-    True -> Ok(Nil)
-    False ->
-      case decode.run(removed, decode.at([1], atom.decoder())) {
-        Ok(reason) ->
-          case reason == atom.create("enoent") {
-            True -> Ok(Nil)
-            False -> Error("cannot remove build seal")
-          }
-        Error(_) -> Error("cannot remove build seal")
+  case albedo_file.remove(path) {
+    Ok(Nil) -> Ok(Nil)
+    Error(albedo_file.WriteError(reason:)) ->
+      case reason == atom.create("enoent") {
+        True -> Ok(Nil)
+        False -> Error("cannot remove build seal")
       }
   }
 }
@@ -137,13 +127,10 @@ fn remove_seal(path: String) -> Result(Nil, String) {
 /// Hash the runtime output containing `app_dir`, including its dependencies.
 /// A missing albedo ebin or unreadable output fails the identity.
 pub fn tree_digest(app_dir: String) -> String {
-  case read_file_info(join(app_dir, "ebin")) {
-    Ok(info) ->
-      case info_type(info) {
-        "directory" -> applications_digest(dirname(app_dir))
-        _ -> ""
-      }
-    Error(_) -> ""
+  case file_info.read(albedo_file.join(app_dir, "ebin")) {
+    Ok(file_info.Info(kind: file_info.Directory, ..)) ->
+      applications_digest(albedo_file.dirname(app_dir))
+    _ -> ""
   }
 }
 
@@ -155,31 +142,23 @@ pub fn tree_digest(app_dir: String) -> String {
 /// all of them, as is the build identity. The seal and
 /// cache sidecars sit beside `ebin`, so they are never hashed.
 pub fn applications_digest(output: String) -> String {
-  case list_dir(output) {
+  case file_info.list_strict(output) {
     Error(_) -> ""
     Ok(names) -> {
       let roots =
         list.try_fold(names, [], fn(roots, name) {
-          use name <- result.try(text.to_string(name))
-          let app = join(output, name)
-          case read_file_info(join(app, "ebin")) {
-            Ok(info) ->
-              case info_type(info) {
-                "directory" ->
-                  Ok([
-                    #(join(app, "ebin"), name <> "/ebin"),
-                    #(join(app, "priv"), name <> "/priv"),
-                    ..roots
-                  ])
-                _ -> Ok(roots)
-              }
-            Error(reason) ->
-              case
-                list.contains(
-                  [atom.create("enoent"), atom.create("enotdir")],
-                  reason,
-                )
-              {
+          let app = albedo_file.join(output, name)
+          case file_info.read(albedo_file.join(app, "ebin")) {
+            Ok(file_info.Info(kind: file_info.Directory, ..)) ->
+              Ok([
+                #(albedo_file.join(app, "ebin"), name <> "/ebin"),
+                #(albedo_file.join(app, "priv"), name <> "/priv"),
+                ..roots
+              ])
+            Ok(_) -> Ok(roots)
+            Error(file_info.Missing) -> Ok(roots)
+            Error(file_info.Unreadable(reason)) ->
+              case reason == atom.create("enotdir") {
                 True -> Ok(roots)
                 False -> Error(Nil)
               }
@@ -212,17 +191,12 @@ fn build_files(
   root: #(String, String),
 ) -> Result(List(#(String, String)), Nil) {
   let #(root, relative) = root
-  case read_file_info(root) {
-    Ok(info) ->
-      case info_type(info) {
-        "directory" -> walk(root, relative, files, 0)
-        _ -> Ok(files)
-      }
-    Error(reason) ->
-      case reason == atom.create("enoent") {
-        True -> Ok(files)
-        False -> Error(Nil)
-      }
+  case file_info.read(root) {
+    Ok(file_info.Info(kind: file_info.Directory, ..)) ->
+      walk(root, relative, files, 0)
+    Ok(_) -> Ok(files)
+    Error(file_info.Missing) -> Ok(files)
+    Error(file_info.Unreadable(_)) -> Error(Nil)
   }
 }
 
@@ -236,23 +210,23 @@ fn walk(
     True -> Error(Nil)
     False -> Ok(Nil)
   })
-  use names <- result.try(list_dir(directory) |> result.replace_error(Nil))
-  use names <- result.try(list.try_map(names, text.to_string))
+  use names <- result.try(
+    file_info.list_strict(directory) |> result.replace_error(Nil),
+  )
   names
   |> list.filter(fn(name) {
     relative != "albedo/priv/python" || name != ".venv"
   })
   |> list.try_fold(files, fn(files, name) {
-    let path = join(directory, name)
+    let path = albedo_file.join(directory, name)
     let child = relative <> "/" <> name
-    case read_file_info(path) {
+    case file_info.read(path) {
       Error(_) -> Error(Nil)
-      Ok(info) ->
-        case info_type(info) {
-          "directory" -> walk(path, child, files, depth + 1)
-          "regular" -> Ok([#(child, path), ..files])
-          _ -> Ok(files)
-        }
+      Ok(file_info.Info(kind: file_info.Directory, ..)) ->
+        walk(path, child, files, depth + 1)
+      Ok(file_info.Info(kind: file_info.Regular, ..)) ->
+        Ok([#(child, path), ..files])
+      Ok(_) -> Ok(files)
     }
   })
 }
@@ -261,31 +235,14 @@ fn hash_files(files: List(#(String, String)), hasher: crypto.Hasher) -> String {
   case files {
     [] -> digest.hex(crypto.digest(hasher))
     [#(relative, path), ..rest] ->
-      case read_file(path) {
+      case albedo_file.read(path) {
         Ok(bytes) ->
           hasher
           |> crypto.hash_chunk(<<relative:utf8>>)
           |> crypto.hash_chunk(bytes)
           |> hash_files(rest, _)
-        Error(_) -> ""
+        Error(Nil) -> ""
       }
-  }
-}
-
-/// Field 2 of OTP's `#file_info{}` record.
-fn info_type(info: Dynamic) -> String {
-  decode.run(info, decode.at([2], atom.decoder()))
-  |> result.map(atom.to_string)
-  |> result.unwrap("")
-}
-
-/// `{ok, Bytes}`.
-fn ok_bytes() -> decode.Decoder(BitArray) {
-  use tag <- decode.field(0, atom.decoder())
-  use bytes <- decode.field(1, decode.bit_array)
-  case atom.to_string(tag) {
-    "ok" -> decode.success(bytes)
-    _ -> decode.failure(bytes, "ok")
   }
 }
 
@@ -293,40 +250,5 @@ fn digest_pin() -> pinned.Pinned(String) {
   pinned.new("albedo/lifecycle/build_identity")
 }
 
-type File
-
-type Mode {
-  Read
-  Raw
-  Binary
-}
-
 @external(erlang, "code", "lib_dir")
 fn lib_dir(app: Atom) -> Dynamic
-
-@external(erlang, "filename", "join")
-fn join(directory: String, name: String) -> String
-
-@external(erlang, "filename", "dirname")
-fn dirname(path: String) -> String
-
-@external(erlang, "file", "open")
-fn open(path: String, modes: List(Mode)) -> Result(File, Dynamic)
-
-@external(erlang, "file", "read")
-fn read(file: File, size: Int) -> Dynamic
-
-@external(erlang, "file", "close")
-fn close(file: File) -> Dynamic
-
-@external(erlang, "file", "read_file")
-fn read_file(path: String) -> Result(BitArray, Dynamic)
-
-@external(erlang, "file", "read_file_info")
-fn read_file_info(path: String) -> Result(Dynamic, Atom)
-
-@external(erlang, "file", "list_dir")
-fn list_dir(directory: String) -> Result(List(Dynamic), Dynamic)
-
-@external(erlang, "file", "delete")
-fn delete(path: String) -> Dynamic

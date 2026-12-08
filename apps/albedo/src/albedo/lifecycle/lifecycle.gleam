@@ -6,6 +6,7 @@ import albedo/lifecycle/build_identity
 import albedo/lifecycle/standby_handover
 import albedo_bytes/digest
 import albedo_env
+import albedo_file
 import albedo_json
 import albedo_ports
 import albedo_protect
@@ -30,16 +31,16 @@ pub fn defaults() -> Result(#(String, String), String) {
   let failed = fn(reason) { "daemon defaults failed: error:" <> reason }
   use home <- result.try(case albedo_env.get("ALBEDO_HOME") {
     "" -> home_default() |> result.replace_error(failed("badarg"))
-    specified -> Ok(absname(specified))
+    specified -> Ok(albedo_file.absolute(specified))
   })
   use _ <- result.try(
-    ensure_dir(join(home, "daemon.lock"))
-    |> posix
+    albedo_file.make_parent(albedo_file.join(home, "daemon.lock"))
+    |> write_result
     |> result.map_error(fn(reason) { failed(badmatch(reason)) }),
   )
   use _ <- result.try(
-    change_mode(home, 0o700)
-    |> posix
+    albedo_file.change_mode(home, 0o700)
+    |> write_result
     |> result.map_error(fn(reason) { failed(badmatch(reason)) }),
   )
   use token <- result.try(case albedo_env.get("ALBEDO_TOKEN") {
@@ -65,7 +66,7 @@ pub fn default_home() -> String {
 
 fn home_default() -> Result(String, Nil) {
   case albedo_env.lookup("HOME") {
-    Some(home) -> Ok(absname(join(home, ".albedo")))
+    Some(home) -> Ok(albedo_file.absolute(albedo_file.join(home, ".albedo")))
     None -> Error(Nil)
   }
 }
@@ -128,7 +129,7 @@ pub fn bind_failure(port: Int) -> Result(Nil, BindFailure) {
 
 /// Whether `path` is an absolute path to a directory.
 pub fn directory(path: String) -> Bool {
-  pathtype(path) == atom.create("absolute") && is_dir(path)
+  albedo_file.is_absolute(path) && albedo_file.is_directory(path)
 }
 
 /// This VM's OS process id.
@@ -170,7 +171,7 @@ pub fn ready(
 /// The intake port `daemon.json` still records from this home's last daemon.
 pub fn recorded_webhook_port(home: String) -> Result(Int, Nil) {
   use bytes <- result.try(
-    read_file(join(home, "daemon.json")) |> result.replace_error(Nil),
+    albedo_file.read(albedo_file.join(home, "daemon.json")),
   )
   use text <- result.try(bit_array.to_string(bytes))
   case json.parse(text, decode.at(["webhook_port"], decode.int)) {
@@ -182,7 +183,7 @@ pub fn recorded_webhook_port(home: String) -> Result(Int, Nil) {
 /// `daemon.json` without the intake port, once no listener holds it. A
 /// record that is not a JSON object raises, as a corrupted home.
 pub fn forget_webhook_port(home: String) -> Nil {
-  case read_file(join(home, "daemon.json")) {
+  case albedo_file.read(albedo_file.join(home, "daemon.json")) {
     Ok(bytes) -> {
       let record = map_remove("webhook_port", json_decode(bytes))
       let _ = write_record(home, albedo_json.encode(record))
@@ -193,14 +194,14 @@ pub fn forget_webhook_port(home: String) -> Nil {
 }
 
 fn write_record(home: String, text: String) -> Result(Nil, String) {
-  let file = join(home, "daemon.json")
+  let file = albedo_file.join(home, "daemon.json")
   let temporary = file <> ".tmp"
   use _ <- result.try(
-    write_file(temporary, text, [atom.create("write"), atom.create("sync")])
-    |> posix,
+    albedo_file.write_synced(temporary, bit_array.from_string(text))
+    |> write_result,
   )
-  use _ <- result.try(change_mode(temporary, 0o600) |> posix)
-  rename(temporary, file) |> posix
+  use _ <- result.try(albedo_file.change_mode(temporary, 0o600) |> write_result)
+  albedo_file.move(temporary, file) |> write_result
 }
 
 /// Keep the home lock connection reachable from the calling process. A
@@ -303,17 +304,11 @@ fn std_handler() -> decode.Decoder(Dynamic) {
   }
 }
 
-/// `ok`, or the posix reason of `{error, Reason}`.
-fn posix(answer: Dynamic) -> Result(Nil, String) {
-  case answer == ok() {
-    True -> Ok(Nil)
-    False ->
-      Error(
-        decode.run(answer, decode.at([1], decode.dynamic))
-        |> result.unwrap(answer)
-        |> atom_to_binary,
-      )
-  }
+/// The POSIX reason of a failed file operation.
+fn write_result(
+  answer: Result(Nil, albedo_file.WriteError),
+) -> Result(Nil, String) {
+  result.map_error(answer, fn(err) { atom.to_string(err.reason) })
 }
 
 fn ok() -> Dynamic {
@@ -344,41 +339,11 @@ fn close_socket(socket: Socket) -> Dynamic
 @external(erlang, "inet", "format_error")
 fn format_inet_error(reason: Dynamic) -> Charlist
 
-@external(erlang, "filename", "absname")
-fn absname(path: String) -> String
-
-@external(erlang, "filename", "join")
-fn join(directory: String, name: String) -> String
-
-@external(erlang, "filename", "pathtype")
-fn pathtype(path: String) -> Atom
-
-@external(erlang, "filelib", "is_dir")
-fn is_dir(path: String) -> Bool
-
-@external(erlang, "filelib", "ensure_dir")
-fn ensure_dir(path: String) -> Dynamic
-
-@external(erlang, "file", "change_mode")
-fn change_mode(path: String, mode: Int) -> Dynamic
-
-@external(erlang, "file", "read_file")
-fn read_file(path: String) -> Result(BitArray, Dynamic)
-
-@external(erlang, "file", "write_file")
-fn write_file(path: String, text: String, modes: List(Atom)) -> Dynamic
-
-@external(erlang, "file", "rename")
-fn rename(from: String, to: String) -> Dynamic
-
 @external(erlang, "json", "decode")
 fn json_decode(bytes: BitArray) -> Dynamic
 
 @external(erlang, "maps", "remove")
 fn map_remove(key: String, map: Dynamic) -> Dynamic
-
-@external(erlang, "erlang", "atom_to_binary")
-fn atom_to_binary(reason: Dynamic) -> String
 
 @external(erlang, "os", "getpid")
 fn getpid() -> Charlist

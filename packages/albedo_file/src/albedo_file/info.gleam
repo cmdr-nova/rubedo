@@ -26,6 +26,7 @@ pub type Info {
     major_device: Int,
     minor_device: Int,
     inode: Int,
+    uid: Int,
   )
 }
 
@@ -73,16 +74,37 @@ pub fn list(directory: String) -> Result(List(String), Error) {
   }
 }
 
+/// Every name in a directory, unsorted. Fails with `Unreadable(eilseq)` if any
+/// entry is not valid UTF-8, rather than skipping it.
+pub fn list_strict(directory: String) -> Result(List(String), Error) {
+  case list_dir_all(directory) {
+    Ok(entries) ->
+      list.try_map(entries, decode_entry)
+      |> result.replace_error(Unreadable(atom.create("eilseq")))
+    Error(reason) -> Error(error(decode_reason(reason)))
+  }
+}
+
 fn decode_entry(entry: Dynamic) -> Result(String, Nil) {
-  case is_list(entry) || is_binary(entry) {
-    False -> Error(Nil)
-    True -> {
-      let converted = characters_to_binary(entry)
-      case is_binary(converted) {
-        True -> bit_array.to_string(to_bit_array(converted))
+  case decode.run(entry, decode.bit_array) {
+    Ok(bytes) -> bit_array.to_string(bytes)
+    Error(_) ->
+      case is_list(entry) {
         False -> Error(Nil)
+        True -> {
+          let converted = case native_name_encoding() == atom.create("latin1") {
+            True -> {
+              let latin1 = atom.create("latin1")
+              characters_to_binary_encoding(entry, latin1, latin1)
+            }
+            False -> characters_to_binary(entry)
+          }
+          case decode.run(converted, decode.bit_array) {
+            Ok(bytes) -> bit_array.to_string(bytes)
+            Error(_) -> Error(Nil)
+          }
+        }
       }
-    }
   }
 }
 
@@ -94,8 +116,17 @@ fn decode_reason(reason: Dynamic) -> Atom {
 fn answer(found: Result(FileInfo, Atom)) -> Result(Info, Error) {
   case found {
     Ok(record) -> {
-      let #(type_, size, mtime, ctime, mode, major_device, minor_device, inode) =
-        file_info_fields(record)
+      let #(
+        type_,
+        size,
+        mtime,
+        ctime,
+        mode,
+        major_device,
+        minor_device,
+        inode,
+        uid,
+      ) = file_info_fields(record)
       Ok(Info(
         kind: kind(type_),
         size:,
@@ -105,6 +136,7 @@ fn answer(found: Result(FileInfo, Atom)) -> Result(Info, Error) {
         major_device:,
         minor_device:,
         inode:,
+        uid:,
       ))
     }
     Error(reason) -> Error(error(reason))
@@ -161,19 +193,23 @@ fn read_handle_info(
 @external(erlang, "file", "list_dir_all")
 fn list_dir_all(directory: String) -> Result(List(Dynamic), Dynamic)
 
+@external(erlang, "file", "native_name_encoding")
+fn native_name_encoding() -> Atom
+
 @external(erlang, "unicode", "characters_to_binary")
 fn characters_to_binary(data: Dynamic) -> Dynamic
+
+@external(erlang, "unicode", "characters_to_binary")
+fn characters_to_binary_encoding(
+  data: Dynamic,
+  in_encoding: Atom,
+  out_encoding: Atom,
+) -> Dynamic
 
 @external(erlang, "erlang", "is_list")
 fn is_list(value: Dynamic) -> Bool
 
-@external(erlang, "erlang", "is_binary")
-fn is_binary(value: Dynamic) -> Bool
-
-@external(erlang, "gleam_stdlib", "identity")
-fn to_bit_array(value: Dynamic) -> BitArray
-
 @external(erlang, "albedo_file_info_ffi", "fields")
 fn file_info_fields(
   record: FileInfo,
-) -> #(Atom, Int, Int, Int, Int, Int, Int, Int)
+) -> #(Atom, Int, Int, Int, Int, Int, Int, Int, Int)

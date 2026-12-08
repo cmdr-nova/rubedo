@@ -8,6 +8,8 @@
 import albedo/lifecycle/build_identity
 import albedo_clock
 import albedo_env
+import albedo_file
+import albedo_file/info as file_info
 import albedo_ports
 import albedo_sdk/priv
 import gleam/bit_array
@@ -41,21 +43,13 @@ pub fn sealed_digest() -> Result(String, Nil) {
 /// standby checks it still is, owned by whoever owns `probe`, a file it
 /// wrote.
 pub fn owned(base: String, probe: String) -> Bool {
-  case read_link_info(base), read_file_info(probe) {
+  case file_info.read_link(base), file_info.read(probe) {
     Ok(directory), Ok(file) ->
-      field(directory, 2) == atom.to_dynamic(atom.create("directory"))
-      && field(directory, 12) == field(file, 12)
-      && case decode.run(field(directory, 7), decode.int) {
-        Ok(mode) -> int.bitwise_and(mode, 0o077) == 0
-        Error(_) -> False
-      }
+      directory.kind == file_info.Directory
+      && directory.uid == file.uid
+      && int.bitwise_and(directory.mode, 0o077) == 0
     _, _ -> False
   }
-}
-
-fn field(info: Dynamic, index: Int) -> Dynamic {
-  decode.run(info, decode.at([index], decode.dynamic))
-  |> result.unwrap(to_dynamic(Nil))
 }
 
 /// Whether another live standby already advertises this build in `record`.
@@ -68,7 +62,7 @@ pub fn live_record(record: String) -> Bool {
 
 /// The `pid` an advertisement record names.
 pub fn record_pid(record: String) -> Result(Int, Nil) {
-  use bytes <- result.try(read_file(record) |> result.replace_error(Nil))
+  use bytes <- result.try(albedo_file.read(record))
   use text <- result.try(bit_array.to_string(bytes))
   json.parse(text, decode.at(["pid"], decode.int))
   |> result.replace_error(Nil)
@@ -112,11 +106,9 @@ pub fn write_record(
     ])
     |> json.to_string
   let temporary = record <> "." <> pid
-  let assert True = write_file(temporary, body) == ok() as "record not written"
-  case rename(temporary, record) == ok() {
-    True -> Ok(Nil)
-    False -> Error(Nil)
-  }
+  let assert Ok(Nil) = albedo_file.write(temporary, bit_array.from_string(body))
+    as "record not written"
+  albedo_file.move(temporary, record) |> result.replace_error(Nil)
 }
 
 /// Load the modules a ready daemon has loaded and those its post-ready warm
@@ -147,17 +139,13 @@ fn load_batches(modules: List(Atom)) -> Nil {
 }
 
 fn manifest(name: String) -> List(Atom) {
-  case read_manifest(priv.path([name])) {
+  case albedo_file.read(priv.path([name])) {
     Ok(bytes) ->
       split_lines(bytes, <<"\n">>, [atom.create("global")])
       |> list.filter(fn(line) { line != <<>> })
       |> list.map(binary_to_atom)
     Error(_) -> []
   }
-}
-
-fn ok() -> Dynamic {
-  atom.to_dynamic(atom.create("ok"))
 }
 
 /// How long a standby waits for a CLI, from `ALBEDO_STANDBY_IDLE` seconds.
@@ -428,24 +416,6 @@ fn init_argument(name: Atom) -> Dynamic
 
 @external(erlang, "gleam_stdlib", "identity")
 fn to_dynamic(value: a) -> Dynamic
-
-@external(erlang, "file", "read_link_info")
-fn read_link_info(path: String) -> Result(Dynamic, Dynamic)
-
-@external(erlang, "file", "read_file_info")
-fn read_file_info(path: String) -> Result(Dynamic, Dynamic)
-
-@external(erlang, "file", "read_file")
-fn read_file(path: String) -> Result(BitArray, Dynamic)
-
-@external(erlang, "file", "read_file")
-fn read_manifest(path: String) -> Result(BitArray, Dynamic)
-
-@external(erlang, "file", "write_file")
-fn write_file(path: String, text: String) -> Dynamic
-
-@external(erlang, "file", "rename")
-fn rename(from: String, to: String) -> Dynamic
 
 @external(erlang, "binary", "split")
 fn split_lines(

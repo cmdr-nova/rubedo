@@ -22,6 +22,7 @@ import albedo/kernel/python_tree
 import albedo/lifecycle/process_name
 import albedo/network/trust
 import albedo_bytes/text
+import albedo_file
 import albedo_ports
 import albedo_sdk/host_resources.{type PythonScript, Resources}
 import gleam/dynamic.{type Dynamic}
@@ -49,12 +50,9 @@ pub fn install() -> Nil {
 fn priv_directory() -> Option(String) {
   case text.from_characters(code_priv_dir(atom.create("albedo"))) {
     Ok(Some(priv)) ->
-      case read_link(priv) {
+      case albedo_file.read_link(priv) {
         Ok(target) ->
-          case text.from_characters(absname(target, filename_dirname(priv))) {
-            Ok(Some(resolved)) -> Some(resolved)
-            _ -> Some(priv)
-          }
+          Some(albedo_file.absolute_from(target, albedo_file.dirname(priv)))
         Error(_) -> Some(priv)
       }
     _ -> None
@@ -68,7 +66,7 @@ fn open_python(request: PythonScript) -> Result(Port, String) {
   case python_tree.local_paths() {
     Error(python_tree.Unavailable(reason)) -> Error(reason)
     Ok(#(python, kernel)) -> {
-      let path = filename_join(filename_dirname(kernel), request.script)
+      let path = albedo_file.join(albedo_file.dirname(kernel), request.script)
       let environment =
         list.append(
           list.map(trust.environment(), fn(entry) {
@@ -82,7 +80,7 @@ fn open_python(request: PythonScript) -> Result(Port, String) {
         albedo_ports.UseStdio,
         albedo_ports.Hide,
         albedo_ports.Args(["-u", path]),
-        albedo_ports.Cd(filename_dirname(path)),
+        albedo_ports.Cd(albedo_file.dirname(path)),
         albedo_ports.Env(environment),
         ..request.settings
       ])
@@ -104,7 +102,7 @@ fn open_kernel_script(request: PythonScript) -> Result(Port, String) {
         albedo_ports.Hide,
         albedo_ports.Args([
           "-u",
-          filename_join(filename_dirname(kernel), request.script),
+          albedo_file.join(albedo_file.dirname(kernel), request.script),
         ]),
         albedo_ports.Env(list.append(environment.clean(), additions(request))),
         ..request.settings
@@ -120,18 +118,6 @@ fn additions(request: PythonScript) -> List(#(Charlist, Dynamic)) {
 
 @external(erlang, "code", "priv_dir")
 fn code_priv_dir(application: Atom) -> Dynamic
-
-@external(erlang, "file", "read_link")
-fn read_link(path: String) -> Result(Dynamic, Dynamic)
-
-@external(erlang, "filename", "absname")
-fn absname(path: Dynamic, directory: String) -> Dynamic
-
-@external(erlang, "filename", "join")
-fn filename_join(directory: String, name: String) -> String
-
-@external(erlang, "filename", "dirname")
-fn filename_dirname(path: String) -> String
 
 @external(erlang, "erlang", "binary_to_list")
 fn binary_to_list(text: String) -> Charlist

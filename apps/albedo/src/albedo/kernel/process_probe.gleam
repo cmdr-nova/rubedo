@@ -3,6 +3,7 @@
 //// driver never asks about one.
 
 import albedo/kernel/recovery
+import albedo_file
 import albedo_protect
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
@@ -138,10 +139,10 @@ type Read {
 }
 
 fn read(pid: Int) -> Read {
-  case read_file("/proc/" <> int.to_string(pid) <> "/stat") {
+  case albedo_file.read_optional("/proc/" <> int.to_string(pid) <> "/stat") {
     // The command name in parentheses may itself hold spaces, ")", or bytes
     // that are not UTF-8, so the stat is split as bytes after its last ")".
-    Ok(bytes) ->
+    Ok(Some(bytes)) ->
       case split_bytes(bytes, <<")">>, [Global]) |> list.reverse {
         [after, _, ..] ->
           case bit_array.to_string(after) {
@@ -150,15 +151,12 @@ fn read(pid: Int) -> Read {
           }
         _ -> Unreadable
       }
-    Error(reason) ->
-      case reason == atom.to_dynamic(atom.create("enoent")) {
-        True ->
-          case is_dir("/proc/self") {
-            True -> Absent
-            False -> NoProc
-          }
-        False -> Unreadable
+    Ok(None) ->
+      case albedo_file.is_directory("/proc/self") {
+        True -> Absent
+        False -> NoProc
       }
+    Error(Nil) -> Unreadable
   }
 }
 
@@ -271,12 +269,6 @@ fn open_port(name: PortName, settings: List(Setting)) -> Port
 
 @external(erlang, "erlang", "port_close")
 fn port_close(port: Port) -> Bool
-
-@external(erlang, "file", "read_file")
-fn read_file(path: String) -> Result(BitArray, Dynamic)
-
-@external(erlang, "filelib", "is_dir")
-fn is_dir(path: String) -> Bool
 
 type SplitOption {
   Global

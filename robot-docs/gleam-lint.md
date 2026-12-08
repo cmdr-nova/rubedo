@@ -30,6 +30,8 @@ addition to glinter's rules. The rule implementations cover
 [`albedo_clock`](../packages/albedo_clock/src/albedo_clock.gleam),
 [runtime FFI ownership](#runtime-ffi-owner-rules) for environment variables,
 external terms, and native UTF-8 conversion,
+[file and path bindings](#file-ownership-rule) outside
+[`albedo_file`](../packages/albedo_file/src/albedo_file.gleam),
 [text scalar operations](#text-and-token-rules) outside
 [`albedo_bytes/scalars`](../packages/albedo_bytes/src/albedo_bytes/scalars.gleam),
 [text decisions and token estimates](#text-and-token-rules),
@@ -172,6 +174,29 @@ The rule tests in
 verify violations, owner exemptions, per-function and leaf-package edges, and
 twin-file behavior.
 
+## File ownership rule
+
+[`albedo_file_owner`](../tools/lint/src/albedo_lint/rules/file_owner.gleam)
+enforces [`albedo_file`](../packages/albedo_file/src/albedo_file.gleam) as the
+single owner of Erlang file and path bindings (`file:*`, `filename:*`, and
+`filelib:*`). It is an error in the default profile and checks every source
+module outside `albedo_file` and `albedo_file/*`.
+
+- It flags `@external(erlang, "file"|"filename"|"filelib", _)` in any source
+  module (`layout.is_source` over `index.paths_of`), so an identical file in
+  `test/`, in `albedo_file`, or in an edge module never hides a source finding.
+- Modules that require low-level descriptor I/O, `file:set_cwd`,
+  `filelib:wildcard`, raw-mode `file:copy`, or sit below `albedo_file` in the
+  package dependency graph are listed in `edges` per
+  `#(erlang_module, erlang_function)` with a one-line reason. Even an edge
+  module cannot bind high-level path or whole-file operations outside its listed
+  functions, and `albedo-lint --check-allowlists` fails if any listed edge no
+  longer matches a declaration. See
+  [`file_owner.gleam`](../tools/lint/src/albedo_lint/rules/file_owner.gleam) for
+  the current allow-list and
+  [file_owner_test.gleam](../tools/lint/test/albedo_lint/file_owner_test.gleam)
+  for the rule tests.
+
 ## Text and token rules
 
 Three rules keep text slicing, text decisions, and token estimates in their
@@ -198,15 +223,15 @@ named `estimate_*`, outside
 [`albedo_model/size`](../packages/albedo_model/src/albedo_model/size.gleam),
 which owns the bytes-per-token figure.
 
-`albedo_clock`, `albedo_extension_raw_store`, `albedo_text_decisions`,
-`albedo_text_scalars`, and `albedo_token_estimates` all filter
-`index.paths_of(index, source)` with `layout.is_source` so test files never mask
-a `src/` finding. Meanwhile, the top-level test directory ignores in
+`albedo_clock`, `albedo_file_owner`, `albedo_extension_raw_store`,
+`albedo_text_decisions`, `albedo_text_scalars`, and `albedo_token_estimates` all
+filter `index.paths_of(index, source)` with `layout.is_source` so test files
+never mask a `src/` finding. Meanwhile, the top-level test directory ignores in
 [gleam.toml](../apps/albedo/gleam.toml),
 [glinter-review.toml](../test/manual/glinter-review.toml), and
 [glinter-all.toml](../test/manual/glinter-all.toml) disable the project's
 `albedo_*` rules on test files directly, except `albedo_package_external`, which
-still checks test bindings. The four non-extension rules resolve source modules
+still checks test bindings. The five non-extension rules resolve source modules
 through `layout.module_of` and run whenever any `src/` module with that source
 text is outside its owner or edge list (and `albedo_clock` enables the
 `process.sleep` and `process.send_after` check whenever any such module is

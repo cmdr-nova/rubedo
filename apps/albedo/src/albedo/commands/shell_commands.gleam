@@ -9,6 +9,7 @@ import albedo/kernel/python_tree
 import albedo/refusal.{type Refusal}
 import albedo/storage/operations
 import albedo/usage/usage
+import albedo_file
 import albedo_ports
 import albedo_protect
 import albedo_sdk/input
@@ -511,8 +512,9 @@ fn with_root(
   }
 }
 
-@external(erlang, "filename", "dirname")
-fn directory_of(path: String) -> String
+fn directory_of(path: String) -> String {
+  albedo_file.dirname(path)
+}
 
 fn write_at(path: String, offset: Int, bytes: BitArray) -> Result(Nil, String) {
   shell_capture.write_at(path, offset, bytes)
@@ -992,11 +994,13 @@ fn unchecked_text(bytes: BitArray) -> String
 @external(erlang, "gleam_stdlib", "identity")
 fn dynamic_from(value: a) -> Dynamic
 
-@external(erlang, "filename", "join")
-fn filename_join(directory: String, name: String) -> String
+fn filename_join(directory: String, name: String) -> String {
+  albedo_file.join(directory, name)
+}
 
-@external(erlang, "filename", "dirname")
-fn filename_dirname(path: String) -> String
+fn filename_dirname(path: String) -> String {
+  albedo_file.dirname(path)
+}
 
 /// A fork owns an independent retained copy, mapped by canonical row position.
 /// A capture file is immutable once its command is attached to the

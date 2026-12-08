@@ -12,7 +12,6 @@
 //// each provider callback the runner it runs commands through.
 
 import albedo_bytes/scalars
-import albedo_bytes/text
 import albedo_file
 import albedo_file/info
 import albedo_sdk/local_command
@@ -21,8 +20,6 @@ import albedo_sdk/storage
 import gleam/bit_array
 import gleam/crypto
 import gleam/dict.{type Dict}
-import gleam/dynamic.{type Dynamic}
-import gleam/dynamic/decode
 import gleam/erlang/atom
 import gleam/int
 import gleam/json.{type Json}
@@ -400,32 +397,19 @@ fn walk_dir(
 /// is an error rather than skipped, as OTP's `list_dir` would skip it: a
 /// caller comparing a directory with what a commit tracks must see it.
 fn list_names(dir: String) -> Result(List(String), String) {
-  case list_dir_all(dir) {
-    Error(reason) ->
-      Error(albedo_file.describe(atom_reason(reason)) <> ": " <> dir)
-    Ok(names) ->
-      list.try_map(names, fn(name) {
-        case decode.run(name, decode.list(decode.int)) {
-          Ok(codes) ->
-            list.try_map(codes, string.utf_codepoint)
-            |> result.map(string.from_utf_codepoints)
-            |> result.replace_error("unreadable file name in " <> dir)
-          Error(_) ->
-            Error(
-              dir
-              <> " holds a file name that is not valid UTF-8, which this check cannot compare",
-            )
-        }
-      })
+  case info.list_strict(dir) {
+    Ok(names) -> Ok(names)
+    Error(info.Unreadable(reason)) ->
+      case reason == atom.create("eilseq") {
+        True ->
+          Error(
+            dir
+            <> " holds a file name that is not valid UTF-8, which this check cannot compare",
+          )
+        False -> Error(albedo_file.describe(reason) <> ": " <> dir)
+      }
+    Error(err) -> Error(albedo_file.describe(info.reason(err)) <> ": " <> dir)
   }
-}
-
-@external(erlang, "file", "list_dir_all")
-fn list_dir_all(dir: String) -> Result(List(Dynamic), Dynamic)
-
-fn atom_reason(reason: Dynamic) -> atom.Atom {
-  decode.run(reason, atom.decoder())
-  |> result.unwrap(atom.create("unknown"))
 }
 
 /// Which directory a path is, by device and inode, so a directory checked
@@ -623,17 +607,8 @@ pub fn disk_entry(path: String) -> Result(DiskEntry, Nil) {
 }
 
 fn link_target(path: String) -> Result(BitArray, Nil) {
-  use target <- result.try(read_link_all(path) |> result.replace_error(Nil))
-  // OTP answers a target that is valid in the file name encoding as
-  // characters, and any other as raw bytes.
-  case decode.run(target, decode.bit_array) {
-    Ok(bytes) -> Ok(bytes)
-    Error(_) -> text.to_string(target) |> result.map(bit_array.from_string)
-  }
+  albedo_file.read_link_bytes(path) |> result.replace_error(Nil)
 }
-
-@external(erlang, "file", "read_link_all")
-fn read_link_all(path: String) -> Result(Dynamic, Dynamic)
 
 /// Whether `left` and `right` name one directory: the same path, or the
 /// same device and inode, so a home reached through a symbolic link still
