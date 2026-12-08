@@ -8,8 +8,10 @@ calls run in the real kernel, so only the assembled system shows them. The
 loop's handling of verdicts is tested in
 apps/albedo/test/albedo/model_loop/hook_verdicts_test.gleam, the command
 runner in test/harness/hook_command_test.py, and verdict merging in
-packages/albedo_sdk/test/albedo_sdk/hook_test.gleam. The test owns the
-global hooks.json."""
+packages/albedo_sdk/test/albedo_sdk/hook_test.gleam. Compaction hooks are
+here for the same reason: the helper is asked mid-fold, and its context
+must reach the summarizer's request and never the transcript. The test owns
+the global hooks.json."""
 
 import json
 from typing import Any
@@ -34,6 +36,18 @@ def configure(app: Albedo, *definitions: tuple[str, str, str, int]) -> None:
     (app.home / "hooks.json").write_text(json.dumps({"hooks": hooks}))
 
 
+def enable(app: Albedo) -> None:
+    with app.api("/settings/extensions") as response:
+        validator = response.getheader("ETag")
+        response.read()
+    app.api(
+        "/settings/extensions",
+        {"defaults": {"hooks": True}},
+        method="PATCH",
+        headers={"If-Match": validator},
+    ).close()
+
+
 def turn(
     app: Albedo, provider: Provider, sid: str, prompt: str
 ) -> list[dict[str, Any]]:
@@ -49,15 +63,7 @@ def test_inner_calls_are_gated_and_rewritten() -> None:
         Provider(lambda _: replies.pop(0) if replies else text("done")) as provider,
         Albedo(provider, protocol="responses") as app,
     ):
-        with app.api("/settings/extensions") as response:
-            validator = response.getheader("ETag")
-            response.read()
-        app.api(
-            "/settings/extensions",
-            {"defaults": {"hooks": True}},
-            method="PATCH",
-            headers={"If-Match": validator},
-        ).close()
+        enable(app)
         sid = app.session()
         configure(
             app,
@@ -100,3 +106,36 @@ def test_inner_calls_are_gated_and_rewritten() -> None:
         result = json.dumps(conversation(requests[-1]))
         assert "REFUSED" in result
         assert "POST_BASH" in result
+
+
+def test_compaction_hooks_steer_the_fold_and_hear_its_outcome() -> None:
+    with (
+        Provider(lambda _: text("done")) as provider,
+        Albedo(provider, protocol="responses") as app,
+    ):
+        enable(app)
+        sid = app.session()
+        context = """'{"hookSpecificOutput":{"additionalContext":"FOLD_THIS_FACT"}}'"""
+        configure(
+            app,
+            ("PreCompact", "^manual$", f"cat > pre-compact; echo {context}", 5),
+            ("PostCompact", "^manual$", "cat > post-compact", 5),
+        )
+        for index in range(4):
+            turn(app, provider, sid, f"history {index}")
+        before = len(provider.requests)
+        result = app.compact(sid, {"strategy": "rolling"})
+        assert result["state"] == "compacted", result
+        app.idle(sid)
+        assert "FOLD_THIS_FACT" in json.dumps(provider.requests[before:])
+        assert "FOLD_THIS_FACT" not in json.dumps(app.history(sid))
+        payload = json.loads((app.workspace / "pre-compact").read_text())
+        assert payload["hook_event_name"] == "PreCompact"
+        assert payload["session_id"] == sid
+        assert payload["strategy"] == "rolling"
+        assert payload["trigger"] == "manual"
+        assert payload["history_items"] >= 8
+        outcome = json.loads((app.workspace / "post-compact").read_text())
+        assert outcome["hook_event_name"] == "PostCompact"
+        assert outcome["folds"] > 0
+        assert outcome["remaining_items"] < payload["history_items"]

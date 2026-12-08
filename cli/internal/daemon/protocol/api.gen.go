@@ -792,10 +792,13 @@ type CompactionObservation struct {
 type CompactionProgress struct {
 	Active    *int64 `json:"active,omitempty"`
 	Completed int64  `json:"completed"`
-	Stage     string `json:"stage"`
-	StartedAt string `json:"started_at"`
-	Strategy  string `json:"strategy"`
-	Total     *int64 `json:"total" nullable:"true"`
+
+	// Hook The hook a pre_compact_hook or post_compact_hook stage is running; hooks.json's commands run as one, named hooks.json.
+	Hook      *string `json:"hook,omitempty"`
+	Stage     string  `json:"stage"`
+	StartedAt string  `json:"started_at"`
+	Strategy  string  `json:"strategy"`
+	Total     *int64  `json:"total" nullable:"true"`
 }
 
 // CompactionReceipt defines model for CompactionReceipt.

@@ -259,6 +259,11 @@ reported usage rather than from its text. Nodes written before the column stay
 unlinked, and nothing guesses a link for them. A transfer shifts the column with
 the requests it moves.
 
+Albedo asks [compaction hooks](hooks.md#events) before a fold and after it
+commits. Read-only projections do not run hooks. A pre-hook note reaches every
+summary, merge, and notes rewrite of that fold, after the instructions of each.
+Neither phase can block compaction.
+
 Compaction exposes progress stages and updates through `ProgressUpdate`.
 Consumers must handle failure as well as progress. A compacted request is a
 projection, not a replacement for the durable transcript.

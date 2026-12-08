@@ -43,6 +43,18 @@ func TestCompactionStatusShowsStageCountAndElapsed(t *testing.T) {
 	if got := m.statusLine(); !strings.Contains(got, "rewriting notes 2/5") {
 		t.Fatalf("notes status = %q", got)
 	}
+	m.Status.Compaction.Completed, m.Status.Compaction.Total = 0, nil
+	for _, stage := range []string{"pre", "post"} {
+		m.Status.Compaction.Stage = stage + "_compact_hook"
+		m.Status.Compaction.Hook = nil
+		if got := m.statusLine(); !strings.Contains(got, "running "+stage+"-compaction hooks") {
+			t.Errorf("%s-compaction hook status = %q", stage, got)
+		}
+		m.Status.Compaction.Hook = new("keep-tasks")
+		if got := m.statusLine(); !strings.Contains(got, "running "+stage+"-compaction hook keep-tasks") {
+			t.Errorf("named %s-compaction hook status = %q", stage, got)
+		}
+	}
 	m.Status.Compaction = nil
 	if got := m.statusLine(); got != "compacting context" {
 		t.Fatalf("legacy status = %q", got)

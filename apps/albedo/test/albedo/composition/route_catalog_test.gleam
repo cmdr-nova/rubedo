@@ -52,6 +52,7 @@ pub fn snapcompact_folds_for_the_images_its_route_sends_test() -> Nil {
         compaction.unprojected,
         fn() { False },
         None,
+        compaction.no_lifecycle,
       )
     folded.inputs
   }

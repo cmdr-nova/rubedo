@@ -8,6 +8,7 @@ import albedo/history/conversation
 import albedo/kernel as python
 import albedo/kernel/journal
 import albedo/kernel/result_view as python_view
+import albedo/model_loop/compaction_hooks
 import albedo/model_loop/history_prefix
 import albedo/model_loop/measured
 import albedo/model_loop/model_request.{type Prompt}
@@ -399,7 +400,9 @@ fn converse(
   inputs: List(transcript.Entry),
   step: Int,
 ) -> Result(Option(String), Failure) {
-  use prepared <- result.try(plain(prepare(state, list.reverse(inputs), False)))
+  use prepared <- result.try(
+    plain(prepare(state, list.reverse(inputs), hook.Automatic)),
+  )
   use #(state, inputs) <- result.try(
     plain(exact(state, inputs, prepared.inputs)),
   )
@@ -847,13 +850,21 @@ pub fn compact(
   state: Loop,
   inputs: List(transcript.Entry),
 ) -> Result(Nil, String) {
+  force_compact(state, inputs, hook.Manual)
+}
+
+fn force_compact(
+  state: Loop,
+  inputs: List(transcript.Entry),
+  trigger: hook.CompactionTrigger,
+) -> Result(Nil, String) {
   use _ <- result.try(checkpoint(state))
   // A forced compaction may size the whole history.
   use #(state, inputs) <- result.try(read_whole(state, inputs))
   // `inputs` accumulates newest-first; strategies read chronological history.
   let original_entries = list.reverse(inputs)
   let original = list.map(original_entries, fn(entry) { entry.input })
-  use prepared <- result.try(prepare(state, original_entries, True))
+  use prepared <- result.try(prepare(state, original_entries, trigger))
   let history = prepared.inputs
   // The projection keeps a verbatim tail, so everything before the shared
   // suffix is what the strategy's replacement stands in for.
@@ -1368,7 +1379,7 @@ fn warn_small(
 fn prepare(
   state: Loop,
   original_entries: List(transcript.Entry),
-  force: Bool,
+  trigger: hook.CompactionTrigger,
 ) -> Result(compaction.Prepared, String) {
   let original = list.map(original_entries, fn(entry) { entry.input })
   runtime.prepare_view_scoped(
@@ -1380,7 +1391,7 @@ fn prepare(
     model_request.prompt_text(request_prompt(state)),
     summarize(state, original_entries, _),
     original,
-    force,
+    trigger != hook.Automatic,
     state.report_compacting,
     fn(rows) {
       rows
@@ -1400,6 +1411,15 @@ fn prepare(
     },
     fn() { cached(state) },
     Some(sizing(state, original_entries)),
+    compaction_hooks.lifecycle(
+      compaction_hooks.Session(
+        state.prepared,
+        state.publish,
+        state.report_compacting,
+      ),
+      trigger,
+      list.length(original),
+    ),
   )
 }
 
@@ -1748,7 +1768,7 @@ fn overflowed(
           "the provider said the request is too long for the model; compacting and sending it again",
         ))
       let state = Loop(..state, overflowed: True)
-      case compact(state, inputs) {
+      case force_compact(state, inputs, hook.Overflow) {
         Ok(Nil) -> converse(Loop(..state, reported: None), id, inputs, step)
         Error(_) -> Error(failure)
       }

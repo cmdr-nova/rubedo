@@ -467,10 +467,21 @@
     if (!compaction) return '';
     const stages = {
       preparing: 'preparing history',
+      pre_compact_hook: 'running pre-compaction hooks',
+      post_compact_hook: 'running post-compaction hooks',
       summarizing: 'summarizing chunks',
       merging: 'combining summaries',
       notes: 'rewriting notes',
     };
+    const hookPhase: Partial<Record<typeof compaction.stage, string>> = {
+      pre_compact_hook: 'pre-compaction hook',
+      post_compact_hook: 'post-compaction hook',
+    };
+    const phase = hookPhase[compaction.stage];
+    const stage =
+      phase && compaction.hook
+        ? `running ${phase} ${compaction.hook}`
+        : stages[compaction.stage];
     const hasBatchCount =
       compaction.total !== null &&
       (compaction.stage === 'summarizing' || compaction.total > 1);
@@ -482,7 +493,7 @@
     const active =
       (compaction.active ?? 0) > 0 ? ` · ${compaction.active} active` : '';
     const strategy = compaction.strategy ? ` · ${compaction.strategy}` : '';
-    return `compacting${strategy} · ${stages[compaction.stage]}${count}${active}${compactionElapsed ? ` · ${compactionElapsed}` : ''}`;
+    return `compacting${strategy} · ${stage}${count}${active}${compactionElapsed ? ` · ${compactionElapsed}` : ''}`;
   });
   $effect(() => {
     if (compaction) return clock.use();

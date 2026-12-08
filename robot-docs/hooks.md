@@ -19,6 +19,12 @@ to turns and kernel calls.
   `awaiting` (pending background wake). It runs only when no steering input
   continues the turn.
 
+- `PreCompact` observes an ordinary or forced fold before the strategy changes
+  saved state. Its context reaches the fold's summaries, merges, and notes
+  rewrites, never the transcript, and it cannot stop the fold.
+- `PostCompact` observes a committed fold before the next request is prepared.
+  It cannot stop the request or add model context.
+
 See
 [`hook.Event` and `hook.Call`](../packages/albedo_sdk/src/albedo_sdk/hook.gleam),
 [the model loop](../apps/albedo/src/albedo/model_loop/loop.gleam), and
@@ -71,11 +77,16 @@ async reporting waits without that timeout. Ordinary errors fail open.
 
 The [hooks extension](../extensions/hooks/README.md) reads
 `$ALBEDO_HOME/hooks.json`, at most 1 MiB of UTF-8 JSON, and maps events to
-`UserPromptSubmit`, `PreToolUse`, `PostToolUse`, and `Stop`. It runs matching
-shell commands via [`albedo_hook_command.py`](../python/albedo_hook_command.py)
-with process-group cleanup (600 s per-command default timeout, 660 s extension
-helper timeout) and fails open on non-2 errors or invalid output. It fails
-closed, ending the turn, when the helper's verdict is too large to read whole.
+`UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`, `PreCompact`, and
+`PostCompact`. It runs matching shell commands via
+[`albedo_hook_command.py`](../python/albedo_hook_command.py) with process-group
+cleanup (600 s per-command default timeout, 660 s extension helper timeout) and
+fails open on non-2 errors or invalid output. It fails closed, ending the turn,
+when the helper's verdict is too large to read whole, except for compaction
+hooks. Compaction hooks report progress in the compaction status and cannot veto
+a fold. See the extension's
+[compaction hook contract](../extensions/hooks/README.md#compaction-hooks) for
+payloads, output, and deadlines.
 
 ## Related pages
 

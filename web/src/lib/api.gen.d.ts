@@ -4203,7 +4203,9 @@ export interface components {
         CompactionProgress: {
             strategy: string;
             /** @enum {string} */
-            stage: "preparing" | "summarizing" | "merging" | "notes";
+            stage: "preparing" | "pre_compact_hook" | "summarizing" | "merging" | "notes" | "post_compact_hook";
+            /** @description The hook a pre_compact_hook or post_compact_hook stage is running; hooks.json's commands run as one, named hooks.json. */
+            hook?: string;
             completed: number;
             total: number | null;
             active?: number;

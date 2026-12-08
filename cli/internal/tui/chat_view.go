@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/daemon/protocol"
 	"albedo/cli/internal/terminalui"
 
 	"albedo/cli/internal/tui/chrome"
@@ -238,7 +239,7 @@ func (m *ChatModel) compactionStatusLine() string {
 	if progress == nil {
 		return "compacting context"
 	}
-	label, shortStage := compactionStageLabels(progress.Stage)
+	label, shortStage := compactionStageLabels(progress)
 	if count := compactionCountLabel(progress.Stage, progress.Completed, progress.Total); count != "" {
 		if m.Width > 0 && m.Width <= 80 {
 			label = shortStage
@@ -260,10 +261,14 @@ func (m *ChatModel) compactionStatusLine() string {
 	return title + " · " + label
 }
 
-func compactionStageLabels(stage string) (longLabel, shortLabel string) {
-	switch stage {
+func compactionStageLabels(progress *protocol.CompactionProgress) (longLabel, shortLabel string) {
+	switch progress.Stage {
 	case "preparing":
 		return "preparing history", "preparing"
+	case "pre_compact_hook":
+		return compactionHookLabels("pre-compaction hook", progress)
+	case "post_compact_hook":
+		return compactionHookLabels("post-compaction hook", progress)
 	case "summarizing":
 		return "summarizing chunks", "summarizing"
 	case "merging":
@@ -273,6 +278,14 @@ func compactionStageLabels(stage string) (longLabel, shortLabel string) {
 	default:
 		return "compacting history", "history"
 	}
+}
+
+// compactionHookLabels names the hook running, when the daemon says which.
+func compactionHookLabels(phase string, progress *protocol.CompactionProgress) (longLabel, shortLabel string) {
+	if progress.Hook == nil || *progress.Hook == "" {
+		return "running " + phase + "s", phase + "s"
+	}
+	return "running " + phase + " " + *progress.Hook, phase + " " + *progress.Hook
 }
 
 func compactionCountLabel(stage string, completed int64, total *int64) string {

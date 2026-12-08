@@ -36,6 +36,52 @@ pub type Event {
   /// `awaiting` is true when a live non-service background job or
   /// backgrounded cell has a completion wake pending.
   Stopping(reply: String, held: Int, quieted: Bool, awaiting: Bool)
+  /// A strategy is about to fold history. Context a hook gives reaches the
+  /// summaries, merges and notes rewrites of this fold, never the
+  /// transcript; a block or halt cannot stop it. A hook reports its own
+  /// work through `running` so clients show it.
+  PreCompact(
+    strategy: String,
+    trigger: CompactionTrigger,
+    history_items: Int,
+    before_tokens: Option(Int),
+    running: fn(Running) -> Nil,
+  )
+  /// A fold changed the saved state; the counts are None when the request
+  /// after it could not be projected.
+  PostCompact(
+    strategy: String,
+    trigger: CompactionTrigger,
+    before_tokens: Option(Int),
+    after_tokens: Option(Int),
+    folds: Option(Int),
+    remaining_items: Option(Int),
+    running: fn(Running) -> Nil,
+  )
+}
+
+/// What the hooks around a fold are doing: the hook `name` started
+/// (hooks.json's commands run as one, "hooks.json"), or all of them finished.
+pub type Running {
+  Started(name: String)
+  Finished
+}
+
+/// What started a fold: the user's /compact, the request reaching its
+/// strategy's trigger, or the provider refusing it as too long.
+pub type CompactionTrigger {
+  Manual
+  Automatic
+  Overflow
+}
+
+/// The trigger as Claude Code's hooks name it, which their matchers match.
+pub fn compaction_trigger(trigger: CompactionTrigger) -> String {
+  case trigger {
+    Manual -> "manual"
+    Automatic -> "auto"
+    Overflow -> "overflow"
+  }
 }
 
 /// A model tool call, or `run`, `files.edit` or `files.write` inside a cell,

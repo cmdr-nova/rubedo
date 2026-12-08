@@ -3,9 +3,12 @@
 //// that compacts twice, a projection that runs forced, a summary offered the
 //// cached request when the cache has lapsed (or denied it while cached), a
 //// forced compaction given up because the replay projection failed, a layer
-//// that rewrites its notes when the strategy changed nothing, and a cache
-//// question asked when no compaction runs. Every real strategy reaches these
-//// rules only through `prepare`, so a fake strategy sees them all.
+//// that rewrites its notes when the strategy changed nothing, a cache
+//// question asked when no compaction runs, hooks around a fold asked out of
+//// order or for a fold that changed nothing, and hook context that misses a
+//// summary, a merge or a notes rewrite, planned folds' included. Every real
+//// strategy reaches these rules only through `prepare`, so a fake strategy
+//// sees them all.
 
 import albedo/storage/core_store
 import albedo/support/store_fixture
@@ -20,6 +23,7 @@ import gleam/erlang/process.{type Subject}
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/string
 import gleeunit/should
 import qcheck
 
@@ -28,6 +32,12 @@ type Call {
   Projected(force: Bool, current: Option(List(types.Input)))
   Compacted(force: Bool, current: Option(List(types.Input)))
   AskedCache
+  Before(summarizes: Bool, shown: Bool)
+  After(projected: Bool)
+  Advanced
+  /// What the strategy's summarizer was asked, and whether the hooks'
+  /// context reached it.
+  Summarized(purpose: compaction.SummaryPurpose, steered: Bool)
   LayerProjected(layer: Int)
   LayerCompacted(layer: Int, current: Option(List(types.Input)))
 }
@@ -43,6 +53,10 @@ type Scenario {
     compacts: Result(Bool, Nil),
     layers: Int,
     policy: Option(compaction_prompt.Mode),
+    /// A snapcompact-style fold, planned by the projection.
+    planned: Bool,
+    /// Whether the hooks before a fold give context.
+    steer: Bool,
   )
 }
 
@@ -61,16 +75,32 @@ fn scenario_generator() -> qcheck.Generator(Scenario) {
     ]),
   )
   use layers <- qcheck.bind(qcheck.bounded_int(0, 2))
+  use planned <- qcheck.bind(qcheck.bool())
+  use steer <- qcheck.bind(qcheck.bool())
   use policy <- qcheck.map(
     qcheck.from_generators(qcheck.return(None), [
       qcheck.return(Some(compaction_prompt.Augment)),
       qcheck.return(Some(compaction_prompt.ReplaceSystem)),
     ]),
   )
-  Scenario(force, replayable, due, failing, compacts, layers, policy)
+  Scenario(
+    force,
+    replayable,
+    due,
+    failing,
+    compacts,
+    layers,
+    policy,
+    planned,
+    steer,
+  )
 }
 
 const history = [types.User("old"), types.User("new")]
+
+/// What the strategy's own fold asks its summarizer for; a notes layer asks
+/// for its rewrite.
+const purposes = [compaction.HistorySummary, compaction.SummaryMerge]
 
 /// The strategy's own projection, and what each layer adds after it.
 fn view_inputs() -> List(types.Input) {
@@ -103,9 +133,20 @@ fn run(
         process.send(log, Projected(context.force, context.current))
         let assert Ok(count) = process.receive(projections, 0)
         process.send(projections, count + 1)
-        case list.contains(scenario.failing, count + 1) {
-          True -> Error("projection failed")
-          False -> Ok(compaction.View(view_inputs(), None, scenario.due, 0))
+        case list.contains(scenario.failing, count + 1), scenario.planned {
+          True, _ -> Error("projection failed")
+          False, False ->
+            Ok(compaction.View(view_inputs(), None, scenario.due, 0))
+          False, True ->
+            Ok(
+              compaction.Planned(view_inputs(), None, scenario.due, 0, fn() {
+                process.send(log, Advanced)
+                case scenario.compacts {
+                  Ok(_) -> Ok(compaction.View(view_inputs(), None, False, 0))
+                  Error(Nil) -> Error("planned compaction failed")
+                }
+              }),
+            )
         }
       },
       compact: fn(context: Context, _) {
@@ -116,6 +157,7 @@ fn run(
           _ -> Nil
         }
         process.send(log, Compacted(context.force, context.current))
+        list.each(purposes, summarize(context, _))
         case scenario.compacts {
           Ok(changed) -> Ok(changed)
           Error(Nil) -> Error("compaction failed")
@@ -141,18 +183,48 @@ fn run(
         },
         compact: fn(context, _, prepared) {
           process.send(log, LayerCompacted(layer, context.current))
+          summarize(context, compaction.NotesRewrite)
           Ok(add(prepared, layer))
         },
       )
     })
   let result =
-    compaction.prepare(
+    compaction.prepare_with(
       strategy,
       layers,
       context(scenario, ledger, log),
       history,
+      compaction.Lifecycle(
+        before: fn(folding: compaction.Folding) {
+          process.send(
+            log,
+            Before(folding.summarizes, option.is_some(folding.shown)),
+          )
+          case scenario.steer {
+            True -> Some("STEER")
+            False -> None
+          }
+        },
+        after: fn(_, prepared) {
+          process.send(log, After(option.is_some(prepared)))
+        },
+      ),
     )
   #(result, drain(log, []))
+}
+
+fn summarize(context: Context, purpose: compaction.SummaryPurpose) -> Nil {
+  let _ =
+    context.summarize(compaction.SummaryRequest(
+      "model",
+      None,
+      [],
+      100,
+      "summarize",
+      None,
+      purpose,
+    ))
+  Nil
 }
 
 fn add(prepared: Prepared, layer: Int) -> Prepared {
@@ -182,7 +254,16 @@ fn context(
     capacity: None,
     session_window: Some(1000),
     force: scenario.force,
-    summarize: fn(_) { Ok(compaction.Summary("summary", False, None)) },
+    summarize: fn(request: compaction.SummaryRequest) {
+      process.send(
+        log,
+        Summarized(
+          request.purpose,
+          string.contains(request.instructions, "STEER"),
+        ),
+      )
+      Ok(compaction.Summary("summary", False, None))
+    },
     prior: compaction.no_prior,
     images: types.any_images,
     compacting: fn(_) { Nil },
@@ -204,7 +285,8 @@ fn context(
 /// The calls the contract allows, worked out from the doc comments on
 /// `prepare`, `Context.replayable`, `Context.current` and `Notes`.
 fn expected(scenario: Scenario) -> #(Result(Prepared, Nil), List(Call)) {
-  let Scenario(force:, replayable:, due:, failing:, layers:, ..) = scenario
+  let Scenario(force:, replayable:, due:, failing:, layers:, planned:, ..) =
+    scenario
   let fails = fn(n) { list.contains(failing, n) }
   let layer_projections = list.map(int_range(layers), LayerProjected)
   // A compaction, then the projection the provider has not seen, numbered
@@ -240,7 +322,25 @@ fn expected(scenario: Scenario) -> #(Result(Prepared, Nil), List(Call)) {
             True -> Some(shown(layers))
             False -> None
           }
-          compact(current, 2, list.append(first, [AskedCache]))
+          let calls = list.append(first, [AskedCache])
+          // A planned fold summarizes only through its notes layers.
+          let before = Before(layers > 0, True)
+          case planned, scenario.compacts {
+            False, _ -> compact(current, 2, calls)
+            True, Error(Nil) -> #(
+              Error(Nil),
+              list.append(calls, [before, Advanced]),
+            )
+            True, Ok(_) -> #(
+              Ok(compaction.Prepared(shown(layers), None, True, 0)),
+              list.flatten([
+                calls,
+                [before, Advanced],
+                layer_compactions(scenario, current),
+                [After(True)],
+              ]),
+            )
+          }
         }
       }
     }
@@ -257,20 +357,30 @@ fn expected_compaction(
     Some(compaction_prompt.ReplaceSystem) -> None
     _ -> current
   }
-  let layer_compactions =
-    list.map(int_range(scenario.layers), fn(layer) {
-      LayerCompacted(layer, current)
-    })
-  let calls = list.append(before, [Compacted(scenario.force, offered)])
+  let summaries = list.map(purposes, Summarized(_, scenario.steer))
+  let calls =
+    list.flatten([
+      before,
+      [
+        Before(True, !scenario.force || option.is_some(current)),
+        Compacted(scenario.force, offered),
+      ],
+      summaries,
+    ])
   case scenario.compacts {
     Error(Nil) -> #(Error(Nil), calls)
     Ok(changed) -> {
       let calls = list.append(calls, [Projected(False, None)])
       case list.contains(scenario.failing, n), changed {
-        True, _ -> #(Error(Nil), calls)
+        True, True -> #(Error(Nil), list.append(calls, [After(False)]))
+        True, False -> #(Error(Nil), calls)
         False, True -> #(
           Ok(compaction.Prepared(shown(scenario.layers), None, True, 0)),
-          list.append(calls, layer_compactions),
+          list.flatten([
+            calls,
+            layer_compactions(scenario, current),
+            [After(True)],
+          ]),
         )
         False, False -> #(
           Ok(compaction.Prepared(shown(scenario.layers), None, False, 0)),
@@ -282,6 +392,20 @@ fn expected_compaction(
       }
     }
   }
+}
+
+/// Each layer rewriting its notes, steered by the hooks' context as the
+/// strategy's own summaries are.
+fn layer_compactions(
+  scenario: Scenario,
+  current: Option(List(types.Input)),
+) -> List(Call) {
+  list.flat_map(int_range(scenario.layers), fn(layer) {
+    [
+      LayerCompacted(layer, current),
+      Summarized(compaction.NotesRewrite, scenario.steer),
+    ]
+  })
 }
 
 pub fn prepare_follows_its_contract_test() -> Nil {

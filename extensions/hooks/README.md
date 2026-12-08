@@ -43,4 +43,34 @@ extension stops waiting for the helper after 660 s, using the SDK helper owner's
 5 s cancellation handshake and returning `StartFailed` on cleanup failure,
 unless the helper had already overflowed.
 
+## Compaction hooks
+
+Use `PreCompact` and `PostCompact` in the same `hooks.json`. A matcher tests the
+trigger: `manual` for `/compact`, `auto` for the strategy's threshold, or
+`overflow` when a provider refuses a request that is too large. Omit the matcher
+to run for all three.
+
+- `PreCompact` runs before the strategy folds. Its JSON includes `strategy`,
+  `trigger`, `history_items` (the number of history inputs, not the number to
+  evict), and `before_tokens`. A command can return
+  `{"hookSpecificOutput":{"additionalContext":"Saved a helper at bin/check"}}`.
+  Albedo passes up to 4,000 characters of combined context to every summary,
+  merge, and notes rewrite in that fold, after its own instructions. It does
+  not add that text to the transcript. A fold that does not use a summarizer,
+  such as a visual archive without a notes layer, ignores it.
+- `PostCompact` runs after a new fold is committed, before the next main request
+  is built. Its JSON includes `strategy`, `trigger`, `before_tokens`,
+  `after_tokens`, `folds` (leading stored-fold inputs), and `remaining_items`
+  (all inputs in the new projection, including folds). A token count is null
+  when the strategy did not measure or estimate it. If a committed fold could
+  not be projected, all three fields about the new projection are null. No post
+  hook runs for a no-op or a failed fold.
+
+Both events include the usual `session_id`, `cwd`, and `hook_event_name`, not
+raw transcript text. Both fail open, even on a denial or output overflow. The
+command timeout is capped at 10 s and the whole helper has 12 s per phase, plus
+its existing cleanup wait. `systemMessage` and failure notes use the hook note
+channel. Compaction progress shows the phase running and the hook running in it;
+hooks.json's commands run as one hook, named `hooks.json`.
+
 See [the core hooks contract](../../robot-docs/hooks.md).

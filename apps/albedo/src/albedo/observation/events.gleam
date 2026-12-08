@@ -500,10 +500,23 @@ pub fn status(value: session_activity.Status) -> json.Json {
           #("total", json.nullable(progress.total, json.int)),
           #("active", json.int(progress.active)),
           #("started_at", timestamp(progress.started_at)),
+          ..compaction_hook(progress.stage)
         ])
       }),
     ),
   ])
+}
+
+/// The hook a compaction hook stage is running.
+fn compaction_hook(
+  stage: compaction.ProgressStage,
+) -> List(#(String, json.Json)) {
+  case stage {
+    compaction.PreCompactHook(hook:) | compaction.PostCompactHook(hook:) -> [
+      #("hook", json.string(hook)),
+    ]
+    _ -> []
+  }
 }
 
 pub fn activity(value: session_activity.Projection) -> json.Json {

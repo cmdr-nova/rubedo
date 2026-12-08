@@ -1261,6 +1261,7 @@ pub fn prepare_history_with(
     compaction.unprojected,
     fn() { False },
     None,
+    compaction.no_lifecycle,
   )
   |> result.map(fn(prepared) { prepared.inputs })
 }
@@ -2119,6 +2120,7 @@ pub fn compact_history_scoped(
     compaction.unprojected,
     fn() { False },
     None,
+    compaction.no_lifecycle,
   )
   |> result.map(fn(prepared) { prepared.inputs })
 }
@@ -2143,6 +2145,7 @@ pub fn prepare_view_scoped(
   project: compaction.Project,
   replayable: fn() -> Bool,
   sizing: Option(compaction.Sizing),
+  lifecycle: compaction.Lifecycle,
 ) -> Result(compaction.Prepared, String) {
   view_scoped(
     runtime,
@@ -2159,7 +2162,9 @@ pub fn prepare_view_scoped(
     replayable,
     sizing,
     None,
-    compaction.prepare,
+    fn(strategy, layers, context, history) {
+      compaction.prepare_with(strategy, layers, context, history, lifecycle)
+    },
   )
 }
 

@@ -65,6 +65,28 @@ fn fire(
       #("stop_hook_active", json.to_string(json.bool(held > 0))),
       #("last_assistant_message", quote(reply)),
     ])
+    hook.PreCompact(strategy, trigger, history_items, before_tokens, _) -> #(
+      "PreCompact",
+      hook.compaction_trigger(trigger),
+      [
+        #("history_items", int.to_string(history_items)),
+        ..compaction_fields(strategy, trigger, before_tokens)
+      ],
+    )
+    hook.PostCompact(
+      strategy,
+      trigger,
+      before_tokens,
+      after_tokens,
+      folds,
+      remaining_items,
+      _,
+    ) -> #("PostCompact", hook.compaction_trigger(trigger), [
+      #("after_tokens", nullable_int(after_tokens)),
+      #("folds", nullable_int(folds)),
+      #("remaining_items", nullable_int(remaining_items)),
+      ..compaction_fields(strategy, trigger, before_tokens)
+    ])
   }
   let input =
     object([
@@ -82,7 +104,27 @@ fn fire(
       #("subject", quote(subject)),
       #("input", input),
     ])
-  evaluate(config, name, request)
+  case event {
+    hook.PreCompact(running:, ..) | hook.PostCompact(running:, ..) ->
+      evaluate_with(config, name, request, Some(running))
+    _ -> evaluate(config, name, request)
+  }
+}
+
+fn compaction_fields(
+  strategy: String,
+  trigger: hook.CompactionTrigger,
+  before_tokens: option.Option(Int),
+) -> List(#(String, String)) {
+  [
+    #("strategy", quote(strategy)),
+    #("trigger", quote(hook.compaction_trigger(trigger))),
+    #("before_tokens", nullable_int(before_tokens)),
+  ]
+}
+
+fn nullable_int(value: option.Option(Int)) -> String {
+  json.to_string(json.nullable(value, json.int))
 }
 
 /// Runs the commands `config` sets for `event`, answering the helper's
@@ -94,6 +136,15 @@ pub fn evaluate(
   event: String,
   request: String,
 ) -> hook.Verdict {
+  evaluate_with(config, event, request, None)
+}
+
+fn evaluate_with(
+  config: String,
+  event: String,
+  request: String,
+  progress: option.Option(fn(hook.Running) -> Nil),
+) -> hook.Verdict {
   case config_state(config, event) {
     Absent | Unconfigured -> hook.proceed
     Oversized ->
@@ -102,8 +153,28 @@ pub fn evaluate(
       )
     // The helper enforces each command's own timeout; this only stops
     // waiting on a helper that outlives every one of them.
-    Configured ->
-      answer(helper.run("albedo_hook_command.py", "hook", request, 660_000))
+    Configured -> {
+      let run = helper.run("albedo_hook_command.py", "hook", request, _)
+      case progress {
+        None -> answer(run(660_000))
+        Some(running) -> compacting(run, running)
+      }
+    }
+  }
+}
+
+/// A compaction phase waits at most 12 s on its helper and fails open even
+/// on a verdict too large to read, since nothing in it could stop the fold.
+fn compacting(
+  run: fn(Int) -> helper.Outcome,
+  running: fn(hook.Running) -> Nil,
+) -> hook.Verdict {
+  running(hook.Started("hooks.json"))
+  let outcome = run(12_000)
+  running(hook.Finished)
+  case outcome {
+    helper.Overflowed(_) -> failed("its helper's verdict was too large to read")
+    _ -> answer(outcome)
   }
 }
 

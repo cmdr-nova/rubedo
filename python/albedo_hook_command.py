@@ -140,6 +140,9 @@ def _evaluate_hook(
         or not 0 < timeout < float("inf")
     ):
         raise ValueError("timeout must be a positive number of seconds")
+    # A compaction waits on its hooks, so they get at most 10 seconds.
+    if event in ("PreCompact", "PostCompact"):
+        timeout = min(timeout, 10)
     status, stdout, stderr = execute(commands, command, payload, timeout)
     if status == 2:
         return verdict(block=stderr.strip() or "blocked by a hook")

@@ -602,7 +602,7 @@ pub fn display_text(items: List(types.Input)) -> String {
 }
 
 /// Truncated views of oversized text: `limit` scalars, then why it ends.
-fn bounded(text: String, limit: Int, note: String) -> String {
+pub fn bounded(text: String, limit: Int, note: String) -> String {
   use <- bool.guard(when: scalars.length(text) <= limit, return: text)
   scalars.take(text, limit) <> note
 }

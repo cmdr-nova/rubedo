@@ -13926,7 +13926,20 @@ components:
           type: string
         stage:
           type: string
-          enum: [preparing, summarizing, merging, notes]
+          enum:
+            [
+              preparing,
+              pre_compact_hook,
+              summarizing,
+              merging,
+              notes,
+              post_compact_hook,
+            ]
+        hook:
+          description:
+            The hook a pre_compact_hook or post_compact_hook stage is running;
+            hooks.json's commands run as one, named hooks.json.
+          type: string
         completed:
           type: integer
           minimum: 0

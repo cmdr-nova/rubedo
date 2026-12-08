@@ -519,6 +519,10 @@
           sub = `${progress.completed}/${progress.total}`;
         else if (progress.completed > 0) sub = `${progress.completed} done`;
         else if ((progress.active ?? 0) > 0) sub = `${progress.active} active`;
+        else if (progress.stage === 'pre_compact_hook')
+          sub = progress.hook ? `pre-hook · ${progress.hook}` : 'pre-hooks';
+        else if (progress.stage === 'post_compact_hook')
+          sub = progress.hook ? `post-hook · ${progress.hook}` : 'post-hooks';
         else sub = progress.stage;
       }
       return { state: 'compacting', top: '(>_<)', sub };

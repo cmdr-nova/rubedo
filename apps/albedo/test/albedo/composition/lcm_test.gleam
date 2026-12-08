@@ -833,6 +833,7 @@ pub fn the_trigger_reads_the_tokens_the_provider_reported_test() -> Nil {
       compaction.unprojected,
       fn() { False },
       option.map(reported, reported_sizing),
+      compaction.no_lifecycle,
     )
   }
   // Under the 90% trigger by albedo's own count, over it by the provider's.
@@ -882,6 +883,7 @@ pub fn a_leaf_summarizes_its_rows_as_the_requests_provider_reads_them_test() -> 
       },
       fn() { False },
       None,
+      compaction.no_lifecycle,
     )
   runtime.stop(host)
 }
@@ -1244,6 +1246,7 @@ pub fn the_tail_is_the_uncovered_rows_as_the_provider_reads_them_test() -> Nil {
       project,
       fn() { False },
       None,
+      compaction.no_lifecycle,
     )
   let assert [_, ..tail] = prepared.inputs
   tail
@@ -1317,6 +1320,7 @@ fn prepare_reported(
     compaction.unprojected,
     fn() { False },
     Some(reported_sizing(reported)),
+    compaction.no_lifecycle,
   )
 }
 
@@ -1404,6 +1408,7 @@ pub fn only_the_fold_sizes_the_prompt_alone_test() -> Nil {
       compaction.unprojected,
       fn() { False },
       Some(counted),
+      compaction.no_lifecycle,
     )
   prepared.compacted |> should.be_true
   drain(asked, 0) |> should.equal(1)
