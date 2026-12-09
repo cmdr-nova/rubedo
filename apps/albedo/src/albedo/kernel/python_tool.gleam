@@ -107,27 +107,7 @@ fn invoke(
   context: extension.Context,
   arguments: String,
 ) -> Result(extension.Output, extension.Failure) {
-  let bad_timeout =
-    decode.one_of(
-      decode.map(decode.string, fn(s) { json.to_string(json.string(s)) }),
-      [
-        decode.map(decode.float, float.to_string),
-        decode.map(decode.bool, fn(b) { string.lowercase(bool.to_string(b)) }),
-        decode.map(decode.dynamic, string.inspect),
-      ],
-    )
-  let decoder = {
-    use code <- decode.field("code", decode.string)
-    use timeout <- decode.optional_field(
-      "timeout_ms",
-      Ok(default_timeout_ms),
-      decode.one_of(decode.map(decode.int, Ok), [
-        decode.map(bad_timeout, Error),
-      ]),
-    )
-    decode.success(#(code, timeout))
-  }
-  case json.parse(arguments, decoder) {
+  case json.parse(arguments, cell_arguments()) {
     Ok(#(code, timeout)) -> {
       use id <- result.try(
         journal.name_call(
@@ -201,6 +181,27 @@ fn invoke(
         True,
       ))
   }
+}
+
+fn cell_arguments() -> decode.Decoder(#(String, Result(Int, String))) {
+  let bad_timeout =
+    decode.one_of(
+      decode.map(decode.string, fn(s) { json.to_string(json.string(s)) }),
+      [
+        decode.map(decode.float, float.to_string),
+        decode.map(decode.bool, fn(b) { string.lowercase(bool.to_string(b)) }),
+        decode.map(decode.dynamic, string.inspect),
+      ],
+    )
+  use code <- decode.field("code", decode.string)
+  use timeout <- decode.optional_field(
+    "timeout_ms",
+    Ok(default_timeout_ms),
+    decode.one_of(decode.map(decode.int, Ok), [
+      decode.map(bad_timeout, Error),
+    ]),
+  )
+  decode.success(#(code, timeout))
 }
 
 fn outcome_output(
