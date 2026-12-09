@@ -407,93 +407,32 @@ fn real_step(
   model: Model,
   operation: Op,
 ) -> #(Real, Option(Result(#(List(String), Bool), Nil))) {
-  // Event names come from the model's counter before the step, so the real
-  // side publishes the same bytes the model admitted.
-  let events = fn(count, size) {
-    upto(model.next_event - count, model.next_event - 1)
-    |> list.map(event(_, size))
-  }
   case operation {
     Subscribe(slot, indexes) ->
-      case dict.get(real.subs, slot), dict.get(model.subs, slot) {
-        Error(Nil), Ok(sub) -> {
-          let subscription =
-            bus_queues.subscribe_filtered(
-              bus,
-              process.self(),
-              fn() { process.send(wakes, sub.id) },
-              members(indexes),
-            )
-          #(Real(dict.insert(real.subs, slot, #(subscription, None))), None)
-        }
-        _, _ -> #(real, None)
-      }
-    Unsubscribe(slot) ->
-      case dict.get(real.subs, slot) {
-        Ok(#(subscription, _)) -> {
-          bus_queues.unsubscribe(subscription)
-          #(Real(dict.delete(real.subs, slot)), None)
-        }
-        Error(Nil) -> #(real, None)
-      }
+      subscribe_slot(bus, wakes, real, model, slot, indexes)
+    Unsubscribe(slot) -> #(unsubscribe_slot(real, slot), None)
     Invalidate(indexes, size) -> {
-      list.each(events(1, size), bus_queues.publish_invalidate(
-        bus,
-        _,
-        members(indexes),
-      ))
+      publish_invalidation(bus, step_events(model, 1, size), indexes)
       #(real, None)
     }
     Activity(index, size) -> {
-      list.each(events(1, size), bus_queues.publish_activity(
-        bus,
-        session(index),
-        _,
-      ))
+      publish_activity(bus, step_events(model, 1, size), index)
       #(real, None)
     }
     Mail(sender, recipient, size) -> {
-      list.each(events(1, size), bus_queues.publish_mail(
-        bus,
-        option.map(sender, session),
-        session(recipient),
-        _,
-      ))
+      publish_mail(bus, step_events(model, 1, size), sender, recipient)
       #(real, None)
     }
     Burst(count, size, None) -> {
-      list.each(events(count, size), bus_queues.publish_invalidate(bus, _, []))
+      publish_invalidation(bus, step_events(model, count, size), [])
       #(real, None)
     }
     Burst(count, size, Some(index)) -> {
-      list.each(events(count, size), bus_queues.publish_activity(
-        bus,
-        session(index),
-        _,
-      ))
+      publish_activity(bus, step_events(model, count, size), index)
       #(real, None)
     }
-    Capture(slot) ->
-      case dict.get(real.subs, slot) {
-        Ok(#(subscription, _)) -> #(
-          Real(
-            dict.insert(real.subs, slot, #(
-              subscription,
-              Some(bus_queues.filter_revision(subscription)),
-            )),
-          ),
-          None,
-        )
-        Error(Nil) -> #(real, None)
-      }
-    Refresh(slot, indexes) ->
-      case dict.get(real.subs, slot) {
-        Ok(#(subscription, Some(revision))) -> {
-          bus_queues.set_filter(subscription, revision, members(indexes))
-          #(Real(dict.insert(real.subs, slot, #(subscription, None))), None)
-        }
-        _ -> #(real, None)
-      }
+    Capture(slot) -> capture_revision(real, slot)
+    Refresh(slot, indexes) -> refresh_filter(real, slot, indexes)
     Drain(slot) ->
       case dict.get(real.subs, slot) {
         Ok(#(subscription, _)) -> #(real, Some(bus_queues.drain(subscription)))
@@ -852,3 +791,100 @@ type Positive {
 
 @external(erlang, "erlang", "unique_integer")
 fn unique_integer(options: List(Positive)) -> Int
+
+fn subscribe_slot(
+  bus: Bus,
+  wakes: Subject(Int),
+  real: Real,
+  model: Model,
+  slot: Int,
+  indexes: List(Int),
+) -> #(Real, Option(Result(#(List(String), Bool), Nil))) {
+  case dict.get(real.subs, slot), dict.get(model.subs, slot) {
+    Error(Nil), Ok(sub) -> {
+      let subscription =
+        bus_queues.subscribe_filtered(
+          bus,
+          process.self(),
+          fn() { process.send(wakes, sub.id) },
+          members(indexes),
+        )
+      #(Real(dict.insert(real.subs, slot, #(subscription, None))), None)
+    }
+    _, _ -> #(real, None)
+  }
+}
+
+fn capture_revision(
+  real: Real,
+  slot: Int,
+) -> #(Real, Option(Result(#(List(String), Bool), Nil))) {
+  case dict.get(real.subs, slot) {
+    Ok(#(subscription, _)) -> #(
+      Real(
+        dict.insert(real.subs, slot, #(
+          subscription,
+          Some(bus_queues.filter_revision(subscription)),
+        )),
+      ),
+      None,
+    )
+    Error(Nil) -> #(real, None)
+  }
+}
+
+fn refresh_filter(
+  real: Real,
+  slot: Int,
+  indexes: List(Int),
+) -> #(Real, Option(Result(#(List(String), Bool), Nil))) {
+  case dict.get(real.subs, slot) {
+    Ok(#(subscription, Some(revision))) -> {
+      bus_queues.set_filter(subscription, revision, members(indexes))
+      #(Real(dict.insert(real.subs, slot, #(subscription, None))), None)
+    }
+    _ -> #(real, None)
+  }
+}
+
+fn publish_invalidation(
+  bus: Bus,
+  events: List(String),
+  indexes: List(Int),
+) -> Nil {
+  list.each(events, bus_queues.publish_invalidate(bus, _, members(indexes)))
+}
+
+fn publish_activity(bus: Bus, events: List(String), index: Int) -> Nil {
+  list.each(events, bus_queues.publish_activity(bus, session(index), _))
+}
+
+fn publish_mail(
+  bus: Bus,
+  events: List(String),
+  sender: Option(Int),
+  recipient: Int,
+) -> Nil {
+  list.each(events, bus_queues.publish_mail(
+    bus,
+    option.map(sender, session),
+    session(recipient),
+    _,
+  ))
+}
+
+/// Event names use the model counter after admission, so both sides see the same bytes.
+fn step_events(model: Model, count: Int, size: Int) -> List(String) {
+  upto(model.next_event - count, model.next_event - 1)
+  |> list.map(event(_, size))
+}
+
+fn unsubscribe_slot(real: Real, slot: Int) -> Real {
+  case dict.get(real.subs, slot) {
+    Ok(#(subscription, _)) -> {
+      bus_queues.unsubscribe(subscription)
+      Real(dict.delete(real.subs, slot))
+    }
+    Error(Nil) -> real
+  }
+}
