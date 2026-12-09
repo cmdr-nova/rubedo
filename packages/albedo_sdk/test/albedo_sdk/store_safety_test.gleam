@@ -176,38 +176,81 @@ fn run_step(
   step: Step,
 ) -> Model {
   case step {
-    WriteOk(tag, register_callback) -> {
-      let assert Ok(Nil) =
-        store.writing(db_store, fn(db: sqlight.Connection) -> Result(
-          Nil,
-          String,
-        ) {
-          let assert Ok(Nil) =
-            albedo_sqlite.run(
-              "INSERT INTO items (val) VALUES (?1)",
-              on: db,
-              with: [sqlight.text(tag)],
-            )
-          case register_callback {
-            True ->
-              store.after_commit(db, fn() -> Nil { process.send(events, tag) })
-            False -> Nil
-          }
-          Ok(Nil)
-        })
-      let next_events = case register_callback {
-        True -> [tag, ..model.events]
-        False -> model.events
-      }
-      Model(rows: [tag, ..model.rows], events: next_events)
-    }
+    WriteOk(tag, register_callback) ->
+      write_ok(db_store, events, model, tag, register_callback)
 
-    WriteErrAfterCallback(tag) -> {
-      let assert Error("write-failed") =
-        store.writing(db_store, fn(db: sqlight.Connection) -> Result(
-          Nil,
-          String,
-        ) {
+    WriteErrAfterCallback(tag) ->
+      write_err_after_callback(db_store, events, model, tag)
+
+    TxCommittedThenErr(tag) ->
+      tx_committed_then_err(db_store, events, model, tag)
+
+    TxErrAfterCallback(tag) ->
+      tx_err_after_callback(db_store, events, model, tag)
+
+    ReentrantOk(outer_tag, inner_tag) ->
+      reentrant_ok(db_store, events, model, outer_tag, inner_tag)
+
+    ReentrantErr(outer_tag, inner_tag) ->
+      reentrant_err(db_store, events, model, outer_tag, inner_tag)
+  }
+}
+
+fn write_ok(
+  db_store: store.Store,
+  events: process.Subject(String),
+  model: Model,
+  tag: String,
+  register_callback: Bool,
+) -> Model {
+  let assert Ok(Nil) =
+    store.writing(db_store, fn(db: sqlight.Connection) -> Result(Nil, String) {
+      let assert Ok(Nil) =
+        albedo_sqlite.run("INSERT INTO items (val) VALUES (?1)", on: db, with: [
+          sqlight.text(tag),
+        ])
+      case register_callback {
+        True ->
+          store.after_commit(db, fn() -> Nil { process.send(events, tag) })
+        False -> Nil
+      }
+      Ok(Nil)
+    })
+  let next_events = case register_callback {
+    True -> [tag, ..model.events]
+    False -> model.events
+  }
+  Model(rows: [tag, ..model.rows], events: next_events)
+}
+
+fn write_err_after_callback(
+  db_store: store.Store,
+  events: process.Subject(String),
+  model: Model,
+  tag: String,
+) -> Model {
+  let assert Error("write-failed") =
+    store.writing(db_store, fn(db: sqlight.Connection) -> Result(Nil, String) {
+      let assert Ok(Nil) =
+        albedo_sqlite.run("INSERT INTO items (val) VALUES (?1)", on: db, with: [
+          sqlight.text(tag),
+        ])
+      store.after_commit(db, fn() -> Nil { process.send(events, tag) })
+      Error("write-failed")
+    })
+  Model(rows: [tag, ..model.rows], events: [tag, ..model.events])
+}
+
+fn tx_committed_then_err(
+  db_store: store.Store,
+  events: process.Subject(String),
+  model: Model,
+  tag: String,
+) -> Model {
+  let assert Error("after-commit-failed") =
+    store.writing(db_store, fn(db: sqlight.Connection) -> Result(Nil, String) {
+      let assert Ok(Nil) =
+        store.transaction(db, fn() -> Result(Nil, String) {
           let assert Ok(Nil) =
             albedo_sqlite.run(
               "INSERT INTO items (val) VALUES (?1)",
@@ -215,105 +258,97 @@ fn run_step(
               with: [sqlight.text(tag)],
             )
           store.after_commit(db, fn() -> Nil { process.send(events, tag) })
-          Error("write-failed")
+          Ok(Nil)
         })
-      Model(rows: [tag, ..model.rows], events: [tag, ..model.events])
-    }
+      Error("after-commit-failed")
+    })
+  Model(rows: [tag, ..model.rows], events: [tag, ..model.events])
+}
 
-    TxCommittedThenErr(tag) -> {
-      let assert Error("after-commit-failed") =
-        store.writing(db_store, fn(db: sqlight.Connection) -> Result(
+fn tx_err_after_callback(
+  db_store: store.Store,
+  events: process.Subject(String),
+  model: Model,
+  tag: String,
+) -> Model {
+  let assert Error("tx-failed") =
+    store.writing(db_store, fn(db: sqlight.Connection) -> Result(Nil, String) {
+      store.transaction(db, fn() -> Result(Nil, String) {
+        let assert Ok(Nil) =
+          albedo_sqlite.run(
+            "INSERT INTO items (val) VALUES (?1)",
+            on: db,
+            with: [sqlight.text(tag)],
+          )
+        store.after_commit(db, fn() -> Nil { process.send(events, tag) })
+        Error("tx-failed")
+      })
+    })
+  model
+}
+
+fn reentrant_ok(
+  db_store: store.Store,
+  events: process.Subject(String),
+  model: Model,
+  outer_tag: String,
+  inner_tag: String,
+) -> Model {
+  let _: Nil =
+    store.query(db_store, fn(outer_db: sqlight.Connection) -> Nil {
+      store.after_commit(outer_db, fn() -> Nil {
+        process.send(events, outer_tag)
+      })
+      let assert Ok(Nil) =
+        store.writing(db_store, fn(inner_db: sqlight.Connection) -> Result(
           Nil,
           String,
         ) {
           let assert Ok(Nil) =
-            store.transaction(db, fn() -> Result(Nil, String) {
-              let assert Ok(Nil) =
-                albedo_sqlite.run(
-                  "INSERT INTO items (val) VALUES (?1)",
-                  on: db,
-                  with: [sqlight.text(tag)],
-                )
-              store.after_commit(db, fn() -> Nil { process.send(events, tag) })
-              Ok(Nil)
-            })
-          Error("after-commit-failed")
+            albedo_sqlite.run(
+              "INSERT INTO items (val) VALUES (?1)",
+              on: inner_db,
+              with: [sqlight.text(inner_tag)],
+            )
+          store.after_commit(inner_db, fn() -> Nil {
+            process.send(events, inner_tag)
+          })
+          Ok(Nil)
         })
-      Model(rows: [tag, ..model.rows], events: [tag, ..model.events])
-    }
+      Nil
+    })
+  Model(rows: [inner_tag, ..model.rows], events: [
+    inner_tag,
+    outer_tag,
+    ..model.events
+  ])
+}
 
-    TxErrAfterCallback(tag) -> {
-      let assert Error("tx-failed") =
-        store.writing(db_store, fn(db: sqlight.Connection) -> Result(
+fn reentrant_err(
+  db_store: store.Store,
+  events: process.Subject(String),
+  model: Model,
+  outer_tag: String,
+  inner_tag: String,
+) -> Model {
+  let _: Nil =
+    store.query(db_store, fn(outer_db: sqlight.Connection) -> Nil {
+      store.after_commit(outer_db, fn() -> Nil {
+        process.send(events, outer_tag)
+      })
+      let assert Error("reentrant-failed") =
+        store.writing(db_store, fn(inner_db: sqlight.Connection) -> Result(
           Nil,
           String,
         ) {
-          store.transaction(db, fn() -> Result(Nil, String) {
-            let assert Ok(Nil) =
-              albedo_sqlite.run(
-                "INSERT INTO items (val) VALUES (?1)",
-                on: db,
-                with: [sqlight.text(tag)],
-              )
-            store.after_commit(db, fn() -> Nil { process.send(events, tag) })
-            Error("tx-failed")
+          store.after_commit(inner_db, fn() -> Nil {
+            process.send(events, inner_tag)
           })
+          Error("reentrant-failed")
         })
-      model
-    }
-
-    ReentrantOk(outer_tag, inner_tag) -> {
-      let _: Nil =
-        store.query(db_store, fn(outer_db: sqlight.Connection) -> Nil {
-          store.after_commit(outer_db, fn() -> Nil {
-            process.send(events, outer_tag)
-          })
-          let assert Ok(Nil) =
-            store.writing(db_store, fn(inner_db: sqlight.Connection) -> Result(
-              Nil,
-              String,
-            ) {
-              let assert Ok(Nil) =
-                albedo_sqlite.run(
-                  "INSERT INTO items (val) VALUES (?1)",
-                  on: inner_db,
-                  with: [sqlight.text(inner_tag)],
-                )
-              store.after_commit(inner_db, fn() -> Nil {
-                process.send(events, inner_tag)
-              })
-              Ok(Nil)
-            })
-          Nil
-        })
-      Model(rows: [inner_tag, ..model.rows], events: [
-        inner_tag,
-        outer_tag,
-        ..model.events
-      ])
-    }
-
-    ReentrantErr(outer_tag, inner_tag) -> {
-      let _: Nil =
-        store.query(db_store, fn(outer_db: sqlight.Connection) -> Nil {
-          store.after_commit(outer_db, fn() -> Nil {
-            process.send(events, outer_tag)
-          })
-          let assert Error("reentrant-failed") =
-            store.writing(db_store, fn(inner_db: sqlight.Connection) -> Result(
-              Nil,
-              String,
-            ) {
-              store.after_commit(inner_db, fn() -> Nil {
-                process.send(events, inner_tag)
-              })
-              Error("reentrant-failed")
-            })
-          Nil
-        })
-      Model(rows: model.rows, events: [inner_tag, outer_tag, ..model.events])
-    }
-  }
+      Nil
+    })
+  Model(rows: model.rows, events: [inner_tag, outer_tag, ..model.events])
 }
 
 pub fn store_close_idempotent_and_concurrent_test() -> Nil {
