@@ -1099,6 +1099,37 @@ pub fn settings_and_credentials_section_helpers_test() -> Nil {
     credentials.update_section(home, "honcho", fn(s) { Ok(s) })
   assert read_file(home <> "/creds.json") |> result.is_error
 
+  assert_section_writes(home)
+
+  // Sections the host's credential store owns, and unknown ones, refuse.
+  let assert Error(_) =
+    credentials.update_section(home, "accounts", fn(s) {
+      Ok(dict.insert(s, "x", dynamic.string("y")))
+    })
+  let assert Error(_) =
+    credentials.update_section(home, "other", fn(s) {
+      Ok(dict.insert(s, "x", dynamic.string("y")))
+    })
+
+  assert_nested_updates(home)
+  assert_nested_alias_updates()
+
+  assert_section_promotion(home)
+
+  assert_promotion_keeps_nested_write(home)
+
+  // An emptied section is removed, so a service reading it finds none.
+  let assert Ok(Nil) =
+    credentials.update_section(home, "honcho", fn(_) { Ok(dict.new()) })
+  let assert Error(_) = credentials.service(home, "honcho", decode.dynamic)
+  let assert Ok(mcp) = credentials.mcp_secrets(home)
+  assert dict.has_key(mcp, "kept")
+
+  let _ = del_dir_r(home)
+  Nil
+}
+
+fn assert_section_writes(home: String) -> Nil {
   // Changed section writes creds.json and preserves other sections.
   let _ =
     write_file(
@@ -1130,17 +1161,9 @@ pub fn settings_and_credentials_section_helpers_test() -> Nil {
   let assert Ok(honcho) =
     credentials.service(home, "honcho", decode.at(["token"], decode.string))
   assert honcho == "abc"
+}
 
-  // Sections the host's credential store owns, and unknown ones, refuse.
-  let assert Error(_) =
-    credentials.update_section(home, "accounts", fn(s) {
-      Ok(dict.insert(s, "x", dynamic.string("y")))
-    })
-  let assert Error(_) =
-    credentials.update_section(home, "other", fn(s) {
-      Ok(dict.insert(s, "x", dynamic.string("y")))
-    })
-
+fn assert_nested_updates(home: String) -> Nil {
   // A nested update to another section survives the outer commit, and a
   // nested update to the same section is refused before it runs, so only the
   // outer update writes.
@@ -1172,6 +1195,10 @@ pub fn settings_and_credentials_section_helpers_test() -> Nil {
     })
   let assert Ok("outer") =
     credentials.service(home, "honcho", decode.at(["token"], decode.string))
+  Nil
+}
+
+fn assert_nested_alias_updates() -> Nil {
   // A home spelled relative to the working directory is the same section,
   // so the nested update is still refused. A spelling the lock does not
   // recognise takes its own lock, and the outer update then fails rather than
@@ -1202,7 +1229,10 @@ pub fn settings_and_credentials_section_helpers_test() -> Nil {
     })
   let assert Ok("nested") = token(absolute)
   let _ = del_dir_r(relative)
+  Nil
+}
 
+fn assert_section_promotion(home: String) -> Nil {
   // Promotion moves an extension's legacy section into its saved accounts in
   // one write, appending after accounts already saved; host sections refuse.
   let assert Error(_) =
@@ -1224,7 +1254,9 @@ pub fn settings_and_credentials_section_helpers_test() -> Nil {
   let assert Ok(promoted) =
     credentials.accounts(home, "honcho", decode.at(["token"], decode.string))
   assert list.map(promoted, credentials.value) == ["outer", "second", "third"]
+}
 
+fn assert_promotion_keeps_nested_write(home: String) -> Nil {
   // Regression: `account` runs under the reentrant lock and may write other
   // sections. Promotion used to merge into the document it read before the
   // callback, dropping those writes.
@@ -1248,16 +1280,6 @@ pub fn settings_and_credentials_section_helpers_test() -> Nil {
     })
   let assert Ok(mcp) = credentials.mcp_secrets(home)
   assert dict.has_key(mcp, "beside")
-
-  // An emptied section is removed, so a service reading it finds none.
-  let assert Ok(Nil) =
-    credentials.update_section(home, "honcho", fn(_) { Ok(dict.new()) })
-  let assert Error(_) = credentials.service(home, "honcho", decode.dynamic)
-  let assert Ok(mcp) = credentials.mcp_secrets(home)
-  assert dict.has_key(mcp, "kept")
-
-  let _ = del_dir_r(home)
-  Nil
 }
 
 @external(erlang, "file", "make_dir")
