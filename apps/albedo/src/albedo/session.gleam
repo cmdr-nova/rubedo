@@ -6014,33 +6014,7 @@ fn finished_turn(
     }
     _, _, _, _ -> state
   }
-  case run.work {
-    turn.Compaction(action_id, reply, report) -> {
-      let failure = case persisted, run.cancelled, outcome {
-        Error(error), _, _ -> Some(error)
-        _, True, _ -> Some("compaction interrupted")
-        _, _, Error(error) -> Some(error)
-        _, _, Ok(_) -> None
-      }
-      finish_compaction(
-        state,
-        action_id,
-        reply,
-        Ok(
-          turn.CompactionReport(
-            ..report,
-            state: case failure, report.observation {
-              Some(_), _ -> "failed"
-              None, Some(_) -> "compacted"
-              None, None -> "unchanged"
-            },
-            failure: failure,
-          ),
-        ),
-      )
-    }
-    _ -> Nil
-  }
+  report_finished_compaction(state, run, outcome, persisted)
   let state = case run.work, persisted {
     turn.Turn(..), Ok(_) -> {
       let ids = turn.operations(state.active_submissions)
@@ -6068,6 +6042,41 @@ fn finished_turn(
   report_end(state, run)
   process.send(state.self, Collect)
   start_queued(state) |> request_resting_release
+}
+
+fn report_finished_compaction(
+  state: State,
+  run: turn.Run,
+  outcome: Result(Nil, String),
+  persisted: Result(Int, String),
+) -> Nil {
+  case run.work {
+    turn.Compaction(action_id, reply, report) -> {
+      let failure = case persisted, run.cancelled, outcome {
+        Error(error), _, _ -> Some(error)
+        _, True, _ -> Some("compaction interrupted")
+        _, _, Error(error) -> Some(error)
+        _, _, Ok(_) -> None
+      }
+      finish_compaction(
+        state,
+        action_id,
+        reply,
+        Ok(
+          turn.CompactionReport(
+            ..report,
+            state: case failure, report.observation {
+              Some(_), _ -> "failed"
+              None, Some(_) -> "compacted"
+              None, None -> "unchanged"
+            },
+            failure: failure,
+          ),
+        ),
+      )
+    }
+    _ -> Nil
+  }
 }
 
 /// Released now: live kernels are near the memory budget, or this one holds
