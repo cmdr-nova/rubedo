@@ -178,23 +178,8 @@ fn project(
   let total = context.sizing.request(current.inputs)
   let measured = size.total_tokens(total)
   let measure = size.describe_total(total)
-  // A saved projection this history still matches is already a compaction.
-  let status_of = fn(when_absent) {
-    case resumed {
-      Some(_) -> "compacted"
-      None -> when_absent
-    }
-  }
   let view = fn(status, source, capacity, due) {
-    let history_source = case status, carries_folds {
-      "compacted", True ->
-        "durable transcript through stored folds, rolling summary, recent user recap, and verbatim tail"
-      "compacted", False ->
-        "durable transcript through rolling summary + recent user recap + verbatim tail"
-      _, True ->
-        "durable transcript through stored folds and verbatim tail; rolling observation attached"
-      _, False -> "durable transcript; rolling compaction observation attached"
-    }
+    let history_source = history_description(status, carries_folds)
     let folded = case resumed {
       None -> list.length(folds)
       Some(_) -> list.length(current.summary) + list.length(current.recap)
@@ -223,7 +208,7 @@ fn project(
       // Without a window there is no threshold to compare, but a saved
       // projection is still the user's standing instruction: honor it.
       Ok(view(
-        status_of("unknown"),
+        projection_status(resumed, "unknown"),
         measure <> "; no configured or catalogued context window",
         None,
         False,
@@ -269,13 +254,34 @@ fn project(
       Ok(view(
         case over && !due {
           True -> "window_too_small"
-          False -> status_of("not_needed")
+          False -> projection_status(resumed, "not_needed")
         },
         source <> "; window from " <> capacity_source,
         Some(capacity),
         due,
       ))
     }
+  }
+}
+
+fn history_description(status: String, carries_folds: Bool) -> String {
+  case status, carries_folds {
+    "compacted", True ->
+      "durable transcript through stored folds, rolling summary, recent user recap, and verbatim tail"
+    "compacted", False ->
+      "durable transcript through rolling summary + recent user recap + verbatim tail"
+    _, True ->
+      "durable transcript through stored folds and verbatim tail; rolling observation attached"
+    _, False -> "durable transcript; rolling compaction observation attached"
+  }
+}
+
+fn projection_status(resumed: Option(Resumed), when_absent: String) -> String {
+  // A saved projection this history still matches is already a compaction.
+
+  case resumed {
+    Some(_) -> "compacted"
+    None -> when_absent
   }
 }
 
