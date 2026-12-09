@@ -82,9 +82,8 @@ Give each contract a canonical page. Link related pages with descriptive labels
 and link back when the relationship is useful. Add new topic pages to
 [the index](README.md).
 
-Before moving or deleting content, find incoming links and references. Update
-them or retain an anchor that still leads to relevant content. Do not leave a
-compatibility anchor pointing at an unrelated topic.
+When moving or deleting content, do not leave a compatibility anchor pointing at
+an unrelated topic.
 
 Keep implementation detail that helps a reader make a correct change. Shortening
 a page is not a reason to remove relevant ownership rules, failure behavior, or
@@ -95,9 +94,9 @@ source evidence and temporary audit reports outside the wiki.
 
 ## Check the result
 
-Run `git diff --check`. Check local paths, fragment links, incoming links,
-heading structure, and index coverage. Read the final pages together to catch
-conflicting terminology and duplicated contracts.
+Run `test/quick.sh format docs-links`. Check heading structure and index
+coverage. Read the final pages together to catch conflicting terminology and
+duplicated contracts.
 
 Do not add tests that assert prose or headings. Run implementation tests when
 behavior changes. In the change summary, state what was verified, what was

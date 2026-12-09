@@ -50,8 +50,7 @@ those contributions too. For tools discovered from users' workspaces or MCP
 servers, document how the model gets their names and schemas at runtime.
 
 Keep one owner for each contract. Add new pages to the index and link related
-pages in both directions. Check incoming links before renaming a page or
-changing its headings. Do not keep unsupported claims just to preserve old
+pages in both directions. Do not keep unsupported claims just to preserve old
 prose.
 
 ## Use the project tools
@@ -78,10 +77,8 @@ the same pinned toolchain. The declared versions and settings live in
 [kernel project](python/pyproject.toml), [Python tooling](pyproject.toml), and
 the [Nix development shell](nix/devShells.nix).
 
-Run `nix fmt` before committing any change, including prose-only changes.
-`nix fmt` runs every formatter configured in [nix/treefmt.nix](nix/treefmt.nix),
-and CI fails when formatting would change a file. Prettier rewraps Markdown at
-80 columns, so edited wiki and instruction pages usually need it too.
+Run `nix fmt` to apply the formatters in [nix/treefmt.nix](nix/treefmt.nix) when
+the `format` check fails.
 
 Run the checks relevant to each changed language. `test/quick.sh` names each
 static check, and `./test.sh` names each suite; `--list` prints their commands.
@@ -140,10 +137,9 @@ list those integration points and the lower tier for everything else. Put an
 extension's tests beside it: package tests in `extensions/<name>/test`, and any
 scenario it still needs in `extensions/<name>/e2e`.
 
-Write logic tests as property or model tests through each language's property
-wrapper, because `test/property_wrappers.py` refuses direct library calls. Plant
-the defect each test claims to catch to confirm it fails. When a test finds a
-product bug, fix the product and keep the case as a named regression.
+Write logic tests as property or model tests. Plant the defect each test claims
+to catch to confirm it fails. When a test finds a product bug, fix the product
+and keep the case as a named regression.
 
 Write Python tests as pytest functions with plain `assert`. Hold setup in
 context managers or plain helpers rather than fixtures injected by name, and

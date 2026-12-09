@@ -128,13 +128,10 @@ Write a hand-picked example only in these cases:
 When you change an area whose tests are lists of examples, replace them with a
 property and keep the regressions among them as named examples.
 
-Do not call a library directly, and do not add another property library. The
-wrappers apply the gate's fixed seed and budget, the discovery overrides, and
-the rule that no failure store enters the tree. A direct call runs with a random
-seed in the gate, so you cannot replay its CI failure from the log.
+Call each library through its wrapper.
 [test/property_wrappers.py](../test/property_wrappers.py) refuses a direct call
-or another library, and [test/quick.sh](../test/quick.sh) runs it. See
-[seeds and budgets](testing.md#seeds-and-budgets) for each wrapper's API.
+or another library. See [seeds and budgets](testing.md#seeds-and-budgets) for
+each wrapper's API.
 
 ## Choose the oracle
 

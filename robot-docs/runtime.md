@@ -282,7 +282,7 @@ in
 Use [`albedo_clock`](../packages/albedo_clock/src/albedo_clock.gleam), a
 [workspace package](workspace-packages.md), for Gleam clock access. Use
 `system_ms` or `system_seconds` for stored timestamps and `monotonic_ms` for
-elapsed time and deadlines. Do not add local clock externals. The
+elapsed time and deadlines. The
 [`albedo_clock` lint rule](../tools/lint/src/albedo_lint/rules/clock.gleam)
 checks this boundary. See
 [runtime-helper guidance](contributing.md#reuse-runtime-helpers) for timer and

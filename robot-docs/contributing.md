@@ -7,23 +7,19 @@ describe current behavior and its limits.
 
 Define each query in a Marmot SQL source beside its owning feature. Use its
 generated operation directly. Put reusable execution behavior in the shared
-store or generator. Do not embed SQL in application code, handwrite query
-callers, or build per-feature query orchestration. Keep each extension's SQL,
-generated bindings, schema, and migrations in its own package.
+store or generator. Do not build per-feature query orchestration. Keep each
+extension's SQL, generated bindings, schema, and migrations in its own package.
 
 Preserve the transaction or snapshot required by the operation. When generation
 cannot express a required operation, address the gap in the shared tooling and
 verify the database behavior. Track existing raw paths as unfinished migration
 work. See [Generate typed queries](migrations.md#generate-typed-queries).
 
-Run a read that writes nothing on a reader. Use `storage.reading` for a single
-query and `storage.snapshot` when several queries must see one state. Keep
-`storage.query` for writes and for reads inside a write transaction, because it
-queues behind the shared writer. Read a set of sessions with one batched query,
-such as `sessions.agent_snapshots`, `sessions.in_origins`,
-`sessions.counts_by_cwd`, `mail.open_counts`, or `worktree.for_sessions`,
-instead of one query per session or a scan of every session. See
-[extension storage](extensions.md#extension-storage).
+Use `storage.snapshot` when several reads must see one state. Read a set of
+sessions with one batched query, such as `sessions.agent_snapshots`,
+`sessions.in_origins`, `sessions.counts_by_cwd`, `mail.open_counts`, or
+`worktree.for_sessions`, instead of one query per session or a scan of every
+session. See [extension storage](extensions.md#extension-storage).
 
 Give a table keyed by session `REFERENCES sessions(id) ON DELETE CASCADE`, so
 deleting the session removes its rows in the same transaction. Register a
@@ -60,9 +56,7 @@ supplied session callbacks to reach session behavior. Do not mutate a session's
 state from an extension. Resolve cross-extension dependencies from the
 applicable active selection, using
 [`host.Context`](../packages/albedo_sdk/src/albedo_sdk/host.gleam) or
-`extension.Daemon` rather than a captured installation registry. Declare each
-context capability the extension reads in its `uses`, and only those, as
-[extension capabilities](extensions.md#extension-capabilities) describes. See
+`extension.Daemon` rather than a captured installation registry. See
 [commands](commands.md) and [extensions](extensions.md).
 
 Add an actor when ordering, concurrency, or resource lifetime requires one. A
@@ -100,17 +94,8 @@ Carry a refusal as a typed value from the place that decides it. Daemon
 operations return a [`Refusal`](../apps/albedo/src/albedo/refusal.gleam)
 variant, and `refusal.failure` is the only place that chooses its HTTP status,
 problem code, and sentence. A storage or dependency failure that no caller
-treats specially travels as `Unavailable`. Do not branch on the text of an
-error, and do not build a `Failure` from a code string. Add a variant when a
-caller needs to tell the failure apart. The `albedo_refusal_owner`
-[lint](gleam-lint.md#refusal-ownership-rule) refuses direct
-`albedo_sdk/http_api.Failure` construction anywhere in `apps/albedo/src/`
-outside `albedo/refusal` and `albedo/http/http_api`.
-
-The `albedo_text_decisions` [lint](gleam-lint.md#text-and-token-rules) refuses a
-search, a literal `case` arm, or a literal comparison on a value named like an
-error or a message. A module that decodes outside text once, such as a provider
-wire decoder, is listed in the rule's `edges` with the reason.
+treats specially travels as `Unavailable`. Add a variant when a caller needs to
+tell the failure apart.
 
 Keep unfinished-output projection policy in
 [`active_output.gleam`](../apps/albedo/src/albedo/observation/active_output.gleam).
@@ -122,13 +107,10 @@ projection is available.
 
 Code with no dependency on albedo that other projects could use, such as a wire
 protocol, can live in a [workspace package](workspace-packages.md) under
-`packages/`. A package never imports albedo. Keep albedo policy in the albedo
-module that calls it. Packages are organized in
-[layers](workspace-packages.md#layers). A package depends only on layers below
-its own, and only albedo depends on an extension package. Run
-`test/packages.sh check` after changing a package or its `gleam.toml`, and
-re-lock a refused manifest with `test/packages.sh sync`, never by hand. Rebuild
-before attaching a CLI to test package changes. The
+`packages/`, organized in [layers](workspace-packages.md#layers). Keep albedo
+policy in the albedo module that calls it. Re-lock a manifest that
+`test/packages.sh check` refuses with `test/packages.sh sync`, never by hand.
+Rebuild before attaching a CLI to test package changes. The
 [build identity](../docs/daemon-lifecycle.md#build-identity) covers every
 runtime application.
 
@@ -153,10 +135,10 @@ For extension imports and native bindings, follow the
 shared extension helpers in the SDK,
 [`packages/albedo_sdk`](../packages/albedo_sdk), and call their Gleam APIs.
 
-Use [`albedo_clock`](../packages/albedo_clock/src/albedo_clock.gleam) for
-timestamps and deadlines. Use system time for durable timestamps and monotonic
-time for elapsed durations. Request an explicit native time unit. Keep a scaled
-test timer and the deadline it checks consistent.
+With [`albedo_clock`](../packages/albedo_clock/src/albedo_clock.gleam), use
+system time for durable timestamps and monotonic time for elapsed durations.
+Request an explicit native time unit. Keep a scaled test timer and the deadline
+it checks consistent.
 
 Use
 [`albedo_bytes/scalars`](../packages/albedo_bytes/src/albedo_bytes/scalars.gleam)
@@ -180,8 +162,7 @@ component and symbolic link inside the canonical root, requires a regular file,
 and returns `TooLarge` when the file exceeds the byte limit. The reader opens
 each component relative to a directory descriptor with no-follow and nonblocking
 flags. It checks the opened file's type and identity before reading. A FIFO is
-refused as `NotRegular` without waiting for a writer. Do not resolve a path with
-`resolve_within` and then open the result by name yourself.
+refused as `NotRegular` without waiting for a writer.
 
 Keep a path's identity out of lossily decoded text. A lossy decode turns each
 invalid UTF-8 sequence into U+FFFD, so a decoded name can spell another file's
@@ -189,11 +170,6 @@ name. [`vcs`](../apps/albedo/src/albedo/workspace/vcs.gleam) leaves a record
 that holds U+FFFD out of tracked, ignored, and changed paths for that reason. It
 still counts such a record in a repository's `changed` count, so a checkout
 whose only change has such a name does not look clean.
-
-Take a token estimate from
-[`size`](../packages/albedo_model/src/albedo_model/size.gleam). The
-`albedo_token_estimates` [lint](gleam-lint.md#text-and-token-rules) refuses a
-length divided by 3 or 4, and an `estimate_*` function, anywhere else.
 
 Use [`shared`](../apps/albedo/src/albedo/runtime/shared.gleam) for long-lived
 immutable values shared across processes. Release a handle at the end of its
@@ -250,10 +226,10 @@ real error. The workspace routes refuse a local folder read after 30 seconds.
 
 ## Preserve extension lifecycle boundaries
 
-Do not make core depend on extension internals. Core and SDK modules reach
-extension behavior through plugin contracts in the active composition. The
-kernel runtime under [`albedo/kernel`](../apps/albedo/src/albedo/kernel) is
-core-owned, and the skills catalog under
+Core and SDK modules reach extension behavior through plugin contracts in the
+active composition. The kernel runtime under
+[`albedo/kernel`](../apps/albedo/src/albedo/kernel) is core-owned, and the
+skills catalog under
 [`albedo_sdk/skills/`](../packages/albedo_sdk/src/albedo_sdk/skills) is
 SDK-owned. Extensions import only the parts the
 [SDK import contract](extensions.md#sdk-imports-and-native-bindings) allows.
@@ -295,15 +271,14 @@ run outside the actor whose state operations they call. A handler that waits on
 its own actor deadlocks. See [commands](commands.md) and
 [`session.gleam`](../apps/albedo/src/albedo/session.gleam).
 
-Use
-[`store.reading` or `snapshot`](../packages/albedo_sdk/src/albedo_sdk/store.gleam)
-for pure observations. Keep mutations and read-modify-write work on the writer
-through `query`. Use `query_then` when an actor must remain responsive while a
-write commits. Publish the result after commit, not after enqueueing. Call
-`store.after_commit` inside a `query` or `query_then` run to send post-commit
-notifications on the writer. A rolled-back transaction drops registered
-callbacks. A run that returns an error without rolling back keeps them, because
-what it wrote has committed. Each callback must only send.
+Keep read-modify-write work on the writer through
+[`store.query`](../packages/albedo_sdk/src/albedo_sdk/store.gleam). Use
+`query_then` when an actor must remain responsive while a write commits. Publish
+the result after commit, not after enqueueing. Call `store.after_commit` inside
+a `query` or `query_then` run to send post-commit notifications on the writer. A
+rolled-back transaction drops registered callbacks. A run that returns an error
+without rolling back keeps them, because what it wrote has committed. Each
+callback must only send.
 
 Never read settings or take the settings lock inside a writer callback. The only
 lock order is settings lock, then writer: core configuration, default
@@ -382,13 +357,6 @@ such as a session actor running a capture on a lent reader, call
 `albedo_sqlite.release` before handing the connection back, because the owner's
 close collects garbage only in the owner process.
 
-Do not use `sqlight.close`. It leaves a connection open while a statement waits
-for the garbage collector. If that connection is the database's last connection,
-closing it removes the `-shm` and `-wal` files later, while other code may be
-reading them. Collecting garbage right before `sqlight.close` does not avoid
-that race, because the VM runs the queued finalizers on a scheduler after the
-close may have already started.
-
 For schema changes, preserve the
 [foreign-key indexing rule](migrations.md#foreign-key-indexes). Unindexed child
 lookups can make deletion block the writer.
@@ -462,8 +430,7 @@ assembled system. Do not copy daemon startup setup into a test. Keep upgrade
 scenarios while their old formats remain supported. See [testing](testing.md)
 and [migrations](migrations.md).
 
-Write tests of logic as property or model tests through the project's property
-wrappers, as the
+Write tests of logic as property or model tests, as the
 [property frameworks](writing-tests.md#use-the-property-frameworks) rule
 describes. Keep hand-picked examples for named regressions. Do not add tests
 that only restate constants, static text, or record wiring. Keep live-provider

@@ -617,8 +617,7 @@ check matches.
 General BEAM helpers live in
 [workspace packages](workspace-packages.md#current-packages) under `packages/`.
 They sit below `albedo_sdk` and import nothing from Albedo or extensions.
-Extensions, the SDK, and the daemon import their Gleam APIs directly. Do not
-bind a package's Erlang modules with `@external` from an extension.
+Extensions, the SDK, and the daemon import their Gleam APIs directly.
 
 Use these workspace packages for shared operations:
 
@@ -627,8 +626,7 @@ Use these workspace packages for shared operations:
 - Slice text by scalar through `albedo_bytes/scalars`.
 - Parse strict JSON through `albedo_json`.
 - Open outbound HTTP connections via
-  [`network_context.connection_options()`](../packages/albedo_sdk/src/albedo_sdk/network_context.gleam),
-  never raw `albedo_http.options()`.
+  [`network_context.connection_options()`](../packages/albedo_sdk/src/albedo_sdk/network_context.gleam).
 - Save extension settings through `sdk/settings` rather than
   `albedo_file/journal` directly.
 - Use `albedo_model` and `sdk/image` for provider types and image validation.
