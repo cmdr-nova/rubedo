@@ -18,6 +18,7 @@ import albedo/workspace/instruction_files
 import albedo/workspace/project_files
 import albedo/workspace/worktree
 import albedo_sdk/command
+import albedo_sdk/compaction_prompt
 import albedo_sdk/context_block
 import albedo_sdk/extension
 import albedo_sdk/location
@@ -51,14 +52,7 @@ pub fn build_cached(
 ) -> Result(runtime_state.Cached, String) {
   // Actual preparation refreshes the remote mirror before capturing its basis.
   // Observation paths only read an existing mirror and never contact a host.
-  let run_dir = case location.parse(cwd) {
-    Ok(location.Remote(..)) ->
-      case link.find(inventory.ledger, id) {
-        Some(record) if record.cwd == cwd -> Some(record.run_dir)
-        _ -> None
-      }
-    _ -> None
-  }
+  let run_dir = mirror_run_dir(inventory, id, cwd)
   let project = project_files.readable(cwd, run_dir)
   use basis <- result.try(observation.composition_basis(inventory, id, retained))
   use selected <- result.try(case selected {
@@ -100,58 +94,9 @@ pub fn build_cached(
       }
     }),
   )
-  let prompts = {
-    use selected <- result.try(session_prompts.read(inventory.ledger, id))
-    let prompt_set = option.then(selected, fn(snapshot) { snapshot.prompts })
-    let system = option.then(prompt_set, fn(value) { value.system })
-    let policy = option.then(prompt_set, fn(value) { value.compaction })
-    case system {
-      Some(text) ->
-        Ok(#(
-          Some(
-            base_instructions
-            <> case string.starts_with(text, "\n") {
-              True -> text
-              False -> "\n" <> text
-            },
-          ),
-          None,
-          policy,
-        ))
-      None -> {
-        let home = instruction_files.home()
-        use replacement <- result.try(instruction_files.named(
-          project,
-          home,
-          "SYSTEM.md",
-          instruction_files.First,
-        ))
-        use appended <- result.try(instruction_files.named(
-          project,
-          home,
-          "APPEND_SYSTEM.md",
-          instruction_files.All,
-        ))
-        Ok(#(replacement, appended, policy))
-      }
-    }
-  }
-
   let prepared = {
-    use prompts <- result.try(prompts)
-    use _ <- result.try(case basis {
-      None -> Ok(Nil)
-      Some(observed) -> {
-        use after <- result.try(
-          session_catalog.inputs(settings.home(), inventory, id)
-          |> result.map_error(session_catalog.failure_text),
-        )
-        case after.key == observed.inputs {
-          True -> Ok(Nil)
-          False -> Error("composition inputs changed during preparation")
-        }
-      }
-    })
+    use prompts <- result.try(composition_prompts(inventory, id, project))
+    use _ <- result.try(verify_preparation_basis(inventory, id, basis))
     Ok(prompts)
   }
   case prepared {
@@ -175,6 +120,85 @@ pub fn build_cached(
     Error(error) -> {
       composition.close(composed)
       Error(error)
+    }
+  }
+}
+
+fn mirror_run_dir(
+  inventory: session_catalog.Inventory,
+  id: String,
+  cwd: String,
+) -> Option(String) {
+  case location.parse(cwd) {
+    Ok(location.Remote(..)) ->
+      case link.find(inventory.ledger, id) {
+        Some(record) if record.cwd == cwd -> Some(record.run_dir)
+        _ -> None
+      }
+    _ -> None
+  }
+}
+
+fn composition_prompts(
+  inventory: session_catalog.Inventory,
+  id: String,
+  project: Result(String, String),
+) -> Result(
+  #(Option(String), Option(String), Option(compaction_prompt.Policy)),
+  String,
+) {
+  use selected <- result.try(session_prompts.read(inventory.ledger, id))
+  let prompt_set = option.then(selected, fn(snapshot) { snapshot.prompts })
+  let system = option.then(prompt_set, fn(value) { value.system })
+  let policy = option.then(prompt_set, fn(value) { value.compaction })
+  case system {
+    Some(text) ->
+      Ok(#(
+        Some(
+          base_instructions
+          <> case string.starts_with(text, "\n") {
+            True -> text
+            False -> "\n" <> text
+          },
+        ),
+        None,
+        policy,
+      ))
+    None -> {
+      let home = instruction_files.home()
+      use replacement <- result.try(instruction_files.named(
+        project,
+        home,
+        "SYSTEM.md",
+        instruction_files.First,
+      ))
+      use appended <- result.try(instruction_files.named(
+        project,
+        home,
+        "APPEND_SYSTEM.md",
+        instruction_files.All,
+      ))
+      Ok(#(replacement, appended, policy))
+    }
+  }
+}
+
+fn verify_preparation_basis(
+  inventory: session_catalog.Inventory,
+  id: String,
+  basis: Option(runtime_state.Desired),
+) -> Result(Nil, String) {
+  case basis {
+    None -> Ok(Nil)
+    Some(observed) -> {
+      use after <- result.try(
+        session_catalog.inputs(settings.home(), inventory, id)
+        |> result.map_error(session_catalog.failure_text),
+      )
+      case after.key == observed.inputs {
+        True -> Ok(Nil)
+        False -> Error("composition inputs changed during preparation")
+      }
     }
   }
 }
