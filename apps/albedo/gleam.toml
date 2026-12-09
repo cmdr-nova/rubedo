@@ -178,6 +178,7 @@ ffi_usage = "off"
 # albedo's own rules (tools/lint).
 albedo_actor_call = "error"
 albedo_clock = "error"
+albedo_dynamic_atom = "error"
 albedo_env_owner = "error"
 albedo_file_owner = "error"
 albedo_logging_owner = "error"
@@ -214,6 +215,7 @@ albedo_unused_exports = "error"
   "trailing_underscore",
   "albedo_actor_call",
   "albedo_clock",
+  "albedo_dynamic_atom",
   "albedo_env_owner",
   "albedo_file_owner",
   "albedo_logging_owner",
@@ -254,6 +256,7 @@ albedo_unused_exports = "error"
   "trailing_underscore",
   "albedo_actor_call",
   "albedo_clock",
+  "albedo_dynamic_atom",
   "albedo_env_owner",
   "albedo_file_owner",
   "albedo_logging_owner",
@@ -294,6 +297,7 @@ albedo_unused_exports = "error"
   "trailing_underscore",
   "albedo_actor_call",
   "albedo_clock",
+  "albedo_dynamic_atom",
   "albedo_env_owner",
   "albedo_file_owner",
   "albedo_logging_owner",
@@ -334,6 +338,7 @@ albedo_unused_exports = "error"
   "trailing_underscore",
   "albedo_actor_call",
   "albedo_clock",
+  "albedo_dynamic_atom",
   "albedo_env_owner",
   "albedo_file_owner",
   "albedo_logging_owner",

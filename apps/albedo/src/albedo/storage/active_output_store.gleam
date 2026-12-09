@@ -147,7 +147,9 @@ fn ensure_directory(home: String) -> Result(Nil, String) {
       albedo_file.change_mode(directory, 0o700)
       |> result.replace_error(unavailable)
     Error(albedo_file.WriteError(reason:)) ->
-      case reason == atom("eexist") && albedo_file.is_directory(directory) {
+      case
+        reason == atom.create("eexist") && albedo_file.is_directory(directory)
+      {
         True -> Ok(Nil)
         False -> Error("active output directory not made")
       }
@@ -242,7 +244,10 @@ pub fn lease_at(
         when: owner_session != session,
         return: Error(unavailable),
       )
-      save(meta_path(home, id), map_put(atom("expires"), now + lease_ms, meta))
+      save(
+        meta_path(home, id),
+        map_put(atom.create("expires"), now + lease_ms, meta),
+      )
     })
   })
 }
@@ -270,8 +275,12 @@ fn release_unlocked(home: String, id: String, now: Int) -> Nil {
       True -> {
         let updated =
           meta
-          |> map_put(atom("owner"), atom.to_dynamic(atom("none")), _)
-          |> map_put(atom("recoverable"), False, _)
+          |> map_put(
+            atom.create("owner"),
+            atom.to_dynamic(atom.create("none")),
+            _,
+          )
+          |> map_put(atom.create("recoverable"), False, _)
         save(meta_path(home, id), updated)
       }
       False -> delete_content(home, id)
@@ -329,12 +338,14 @@ pub fn read_at(
       )
       let answer = pread(file, offset, int.min(limit + 4, cutoff - offset))
       let _closed = close(file)
-      use bytes <- result.try(case answer == atom.to_dynamic(atom("eof")) {
-        True -> Ok("")
-        False ->
-          decode.run(answer, decode.at([1], text_bytes()))
-          |> result.replace_error(Unreadable)
-      })
+      use bytes <- result.try(
+        case answer == atom.to_dynamic(atom.create("eof")) {
+          True -> Ok("")
+          False ->
+            decode.run(answer, decode.at([1], text_bytes()))
+            |> result.replace_error(Unreadable)
+        },
+      )
       // The store holds whole characters, so only an offset inside one
       // starts on a continuation byte.
       case
@@ -527,14 +538,14 @@ fn read_spill_meta(
   use <- bool.guard(when: owner_session != session, return: Error(Nil))
   Ok(SpillMeta(
     id: id,
-    run_id: meta_string(atom("run_id"), meta, ""),
-    message_id: meta_string(atom("message_id"), meta, id),
-    kind: meta_string(atom("kind"), meta, "")
+    run_id: meta_string(atom.create("run_id"), meta, ""),
+    message_id: meta_string(atom.create("message_id"), meta, id),
+    kind: meta_string(atom.create("kind"), meta, "")
       |> parse_kind
       |> option.from_result,
-    order: meta_int(atom("order"), meta, 0),
-    high_water: meta_int(atom("high_water"), meta, -1),
-    recoverable: meta_bool(atom("recoverable"), meta, False),
+    order: meta_int(atom.create("order"), meta, 0),
+    high_water: meta_int(atom.create("high_water"), meta, -1),
+    recoverable: meta_bool(atom.create("recoverable"), meta, False),
   ))
 }
 
@@ -652,15 +663,19 @@ fn meta_removable(home: String, id: String, now: Int) -> Bool {
     Error(_) -> True
     Ok(meta) -> {
       let alive =
-        map_get(atom("instance"), meta, atom.to_dynamic(atom("none")))
+        map_get(
+          atom.create("instance"),
+          meta,
+          atom.to_dynamic(atom.create("none")),
+        )
         == instance()
         && owner_alive(map_get(
-          atom("owner"),
+          atom.create("owner"),
           meta,
-          atom.to_dynamic(atom("none")),
+          atom.to_dynamic(atom.create("none")),
         ))
       let keep_recoverable =
-        meta_bool(atom("recoverable"), meta, False)
+        meta_bool(atom.create("recoverable"), meta, False)
         && spill_fresh(data_path(home, id), meta, now)
       use <- bool.guard(when: alive || keep_recoverable, return: False)
       case meta_expires(meta) {
@@ -675,7 +690,7 @@ fn spill_fresh(path: String, meta: Dynamic, now: Int) -> Bool {
   case disk.info(path) {
     Ok(info) if info.size > 0 ->
       info.modified_seconds + lease_ms / 1000 > now / 1000
-    _ -> meta_int(atom("created"), meta, 0) + lease_ms > now
+    _ -> meta_int(atom.create("created"), meta, 0) + lease_ms > now
   }
 }
 
@@ -699,7 +714,7 @@ fn delete_content(home: String, id: String) -> Result(Nil, String) {
   use _ <- result.try(case albedo_file.remove(data_path(home, id)) {
     Ok(Nil) -> save(usage_path(home), int.max(0, total - bytes))
     Error(albedo_file.WriteError(reason:)) ->
-      case reason == atom("enoent") {
+      case reason == atom.create("enoent") {
         True -> Ok(Nil)
         False -> Error("active output data not deleted")
       }
@@ -707,7 +722,7 @@ fn delete_content(home: String, id: String) -> Result(Nil, String) {
   case albedo_file.remove(meta_path(home, id)) {
     Ok(Nil) -> Ok(Nil)
     Error(albedo_file.WriteError(reason:)) ->
-      case reason == atom("enoent") {
+      case reason == atom.create("enoent") {
         True -> Ok(Nil)
         False -> Error("active output lease not deleted")
       }
@@ -755,17 +770,17 @@ fn new_meta(
   origin: SegmentOrigin,
 ) -> Dynamic {
   empty_map()
-  |> map_put(atom("session"), session, _)
-  |> map_put(atom("owner"), term_codec.encode(owner), _)
-  |> map_put(atom("instance"), instance, _)
-  |> map_put(atom("expires"), expires, _)
-  |> map_put(atom("created"), albedo_clock.system_ms(), _)
-  |> map_put(atom("recoverable"), origin.recoverable, _)
-  |> map_put(atom("run_id"), origin.run_id, _)
-  |> map_put(atom("message_id"), origin.message_id, _)
-  |> map_put(atom("kind"), kind_name(origin.kind), _)
-  |> map_put(atom("order"), origin.order, _)
-  |> map_put(atom("high_water"), origin.high_water, _)
+  |> map_put(atom.create("session"), session, _)
+  |> map_put(atom.create("owner"), term_codec.encode(owner), _)
+  |> map_put(atom.create("instance"), instance, _)
+  |> map_put(atom.create("expires"), expires, _)
+  |> map_put(atom.create("created"), albedo_clock.system_ms(), _)
+  |> map_put(atom.create("recoverable"), origin.recoverable, _)
+  |> map_put(atom.create("run_id"), origin.run_id, _)
+  |> map_put(atom.create("message_id"), origin.message_id, _)
+  |> map_put(atom.create("kind"), kind_name(origin.kind), _)
+  |> map_put(atom.create("order"), origin.order, _)
+  |> map_put(atom.create("high_water"), origin.high_water, _)
 }
 
 fn metadata(home: String, id: String) -> Result(Dynamic, String) {
@@ -787,7 +802,7 @@ fn read_metadata(home: String, id: String) -> Result(Dynamic, ReadFailure) {
 
 fn meta_session(meta: Dynamic) -> Result(String, String) {
   use raw <- result.try(
-    albedo_protect.attempt(fn() { map_get_strict(atom("session"), meta) })
+    albedo_protect.attempt(fn() { map_get_strict(atom.create("session"), meta) })
     |> result.replace_error(unavailable),
   )
   decode.run(raw, decode.string) |> result.replace_error(unavailable)
@@ -795,7 +810,7 @@ fn meta_session(meta: Dynamic) -> Result(String, String) {
 
 fn meta_expires(meta: Dynamic) -> Result(Int, String) {
   use raw <- result.try(
-    albedo_protect.attempt(fn() { map_get_strict(atom("expires"), meta) })
+    albedo_protect.attempt(fn() { map_get_strict(atom.create("expires"), meta) })
     |> result.replace_error(unavailable),
   )
   decode.run(raw, decode.int) |> result.replace_error(unavailable)
@@ -914,7 +929,7 @@ fn save_bytes(path: String, bytes: BitArray) -> Result(Nil, String) {
 
 /// One rarely installed immutable token distinguishes owner pids across VMs.
 fn instance() -> Dynamic {
-  let lock = #(atom("albedo_active_output"), atom("instance"))
+  let lock = #(atom.create("albedo_active_output"), atom.create("instance"))
   case pinned.get(instance_pin(), "instance") {
     Ok(id) -> to_dynamic(id)
     Error(Nil) ->
@@ -946,12 +961,15 @@ fn instance_pin() -> pinned.Pinned(BitArray) {
 // `{{albedo_active_output_draft, Home, Session}, Pid}`.
 
 fn locked(home: String, run: fn() -> a) -> a {
-  trans(#(#(atom("albedo_active_output"), home), process.self()), run)
+  trans(#(#(atom.create("albedo_active_output"), home), process.self()), run)
 }
 
 fn draft_locked(home: String, session: String, run: fn() -> a) -> a {
   trans(
-    #(#(atom("albedo_active_output_draft"), home, session), process.self()),
+    #(
+      #(atom.create("albedo_active_output_draft"), home, session),
+      process.self(),
+    ),
     run,
   )
 }
@@ -1025,10 +1043,6 @@ fn file_size(path: String) -> Result(Int, String) {
 
 fn text_bytes() -> decode.Decoder(String) {
   decode.bit_array |> decode.map(unsafe_text)
-}
-
-fn atom(name: String) -> Atom {
-  atom.create(name)
 }
 
 type File

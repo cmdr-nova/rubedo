@@ -56,6 +56,7 @@ import albedo_sdk/transcript
 import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
+import gleam/erlang/atom
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/erlang/reference
 import gleam/int
@@ -298,7 +299,7 @@ pub fn start_with_options(
   // Extension setup includes schema creation and may wait on a busy disk.
   // Keep startup finite, but allow slow machines enough time to finish.
   actor.new_with_initialiser(60_000, fn(subject) {
-    albedo_process.label("albedo_runtime", database)
+    albedo_process.label(atom.create("albedo_runtime"), database)
     use ledger <- result.try(
       startup.measure("open connections", fn() {
         store.start(database, runtime_sql.configure_store, core_store.tables())

@@ -111,9 +111,17 @@ fn epmd_answers() -> Bool {
 
 /// The saved cookie, or a fresh one saved private to the owner.
 fn cookie(path: String) -> Result(Atom, String) {
-  case albedo_file.read(path) {
-    Ok(<<existing:bytes-size(32), _:bits>>) -> Ok(binary_to_atom(existing))
-    _ -> {
+  case
+    albedo_file.read(path)
+    |> result.try(fn(bytes) {
+      case bytes {
+        <<existing:bytes-size(32), _:bits>> -> bit_array.to_string(existing)
+        _ -> Error(Nil)
+      }
+    })
+  {
+    Ok(existing) -> Ok(atom.create(existing))
+    Error(Nil) -> {
       let fresh = digest.hex(crypto.strong_random_bytes(16))
       let bytes = bit_array.from_string(fresh)
       use _ <- result.try(
@@ -124,7 +132,7 @@ fn cookie(path: String) -> Result(Atom, String) {
         albedo_file.change_mode(path, 0o600)
         |> result.replace_error("cookie mode"),
       )
-      Ok(binary_to_atom(bytes))
+      Ok(atom.create(fresh))
     }
   }
 }
@@ -144,9 +152,6 @@ fn periodic(log: String, every: Int) -> Nil {
 
 @external(erlang, "albedo_inspect", "report")
 fn report() -> String
-
-@external(erlang, "erlang", "binary_to_atom")
-fn binary_to_atom(name: BitArray) -> Atom
 
 @external(erlang, "erl_epmd", "names")
 fn epmd_names(address: #(Int, Int, Int, Int)) -> Dynamic

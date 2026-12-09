@@ -1212,7 +1212,7 @@ type Mode {
 }
 
 fn boot_driver(boot: Boot, reply: Subject(Result(Kernel, Error))) -> Nil {
-  albedo_process.label("albedo_kernel", boot.kernel)
+  albedo_process.label(atom.create("albedo_kernel"), boot.kernel)
   process.trap_exits(True)
   let _monitor = process.monitor(boot.owner)
   // What the record says the kernel owned, so a kernel found dead at this
@@ -1346,7 +1346,7 @@ fn open_relay(state: State, mode: Mode) -> Result(State, String) {
   let kernel = state.kernel
   let relay =
     process.spawn_unlinked(fn() {
-      albedo_process.label("albedo_relay", kernel)
+      albedo_process.label(atom.create("albedo_relay"), kernel)
       launch.relay(owner, socket, fn() {
         case cold {
           None -> 0

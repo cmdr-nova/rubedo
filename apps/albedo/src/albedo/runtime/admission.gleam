@@ -258,7 +258,7 @@ pub fn start(
     case process.subject_owner(owner) {
       Error(Nil) -> finish_owner(pool)
       Ok(runtime) -> {
-        albedo_process.label("albedo_runtime_admission", runtime)
+        albedo_process.label(atom.create("albedo_runtime_admission"), runtime)
         let monitor = process.monitor(runtime)
         insert(table, RuntimeRow(RuntimeKey, runtime))
         loop(Owner(
@@ -571,24 +571,24 @@ fn metadata_spec_pin() -> pinned.Pinned(
 fn metadata_spec() -> List(#(SlotRow, List(Nil), List(#(SlotRow)))) {
   let head =
     Slot(
-      key: variable("$1"),
-      gate: variable("$2"),
-      reference: variable("$3"),
-      requester: variable("$4"),
-      phase: variable("$5"),
-      delivered: variable("$6"),
-      failed: variable("_"),
-      payload: variable("_"),
-      bytes: variable("$7"),
-      id: variable("$8"),
-      generation: variable("$9"),
-      since: variable("$10"),
-      relay: variable("$11"),
-      order: variable("$12"),
-      owned: variable("$13"),
-      worker: variable("$14"),
-      worker_monitor: variable("$15"),
-      anchor: variable("_"),
+      key: variable(atom.create("$1")),
+      gate: variable(atom.create("$2")),
+      reference: variable(atom.create("$3")),
+      requester: variable(atom.create("$4")),
+      phase: variable(atom.create("$5")),
+      delivered: variable(atom.create("$6")),
+      failed: wildcard(),
+      payload: wildcard(),
+      bytes: variable(atom.create("$7")),
+      id: variable(atom.create("$8")),
+      generation: variable(atom.create("$9")),
+      since: variable(atom.create("$10")),
+      relay: variable(atom.create("$11")),
+      order: variable(atom.create("$12")),
+      owned: variable(atom.create("$13")),
+      worker: variable(atom.create("$14")),
+      worker_monitor: variable(atom.create("$15")),
+      anchor: wildcard(),
     )
   let projection = Slot(..head, failed: None, payload: Cleared, anchor: None)
   [#(head, [], [#(projection)])]
@@ -857,8 +857,8 @@ pub fn stats(pool: Pool) -> Dict(String, Int) {
     #("public_reserved", count(fn(row) { !owned(row) })),
     #("cleanup_anchors", phase_in([Retained])),
     #("owned_reserved", count(owned)),
-    #("pool_mailbox", info(owner, "message_queue_len")),
-    #("pool_bytes", info(owner, "memory")),
+    #("pool_mailbox", info(owner, atom.create("message_queue_len"))),
+    #("pool_bytes", info(owner, atom.create("memory"))),
     #(
       "table_bytes",
       ets_info(table, atom.create("memory"))
@@ -1224,7 +1224,7 @@ fn subject_message(
     let watch = process.monitor(requester)
     let pool_watch = process.monitor(owner(pool))
     let runtime = lookup_element(pool.table, RuntimeKey, 3)
-    albedo_process.label("albedo_runtime_reply", runtime)
+    albedo_process.label(atom.create("albedo_runtime_reply"), runtime)
     let runtime_watch = process.monitor(runtime)
     let inbox = process.new_subject()
     let cancel = process.new_subject()
@@ -1533,10 +1533,8 @@ fn exchanged(result: Dynamic) -> Bool {
   result == atom.to_dynamic(atom.create("ok"))
 }
 
-fn info(pid: Pid, item: String) -> Int {
-  case
-    decode.run(process_info(pid, atom.create(item)), decode.at([1], decode.int))
-  {
+fn info(pid: Pid, item: Atom) -> Int {
+  case decode.run(process_info(pid, item), decode.at([1], decode.int)) {
     Ok(value) -> value
     Error(_) -> 0
   }
@@ -1547,12 +1545,12 @@ fn unique_order() -> Int {
 }
 
 /// A match-spec variable or wildcard, placed in a typed row pattern.
-fn variable(name: String) -> a {
-  coerce(atom.create(name))
+fn variable(name: Atom) -> a {
+  coerce(name)
 }
 
 fn wildcard() -> a {
-  variable("_")
+  variable(atom.create("_"))
 }
 
 fn undefined() -> Dynamic {

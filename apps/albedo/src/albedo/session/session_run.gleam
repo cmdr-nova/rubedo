@@ -23,6 +23,7 @@ import albedo_sdk/extension
 import albedo_sdk/store
 import albedo_sdk/transcript
 import gleam/bool
+import gleam/erlang/atom
 import gleam/erlang/process.{type Subject}
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -629,7 +630,7 @@ pub fn start(
     )
   let pid =
     process.spawn_unlinked(fn() {
-      albedo_process.label("albedo_worker", run_id)
+      albedo_process.label(atom.create("albedo_worker"), run_id)
       process.send(
         owner,
         messages.finished(run_id, case work {
@@ -730,7 +731,7 @@ pub fn start_background(
     )
   let pid =
     process.spawn_unlinked(fn() {
-      albedo_process.label("albedo_background", run_id)
+      albedo_process.label(atom.create("albedo_background"), run_id)
       let started = usage.now()
       let outcome = loop.auxiliary(worker, request, prefix, requests.Background)
       process.send(owner, finished(run_id, started, outcome))

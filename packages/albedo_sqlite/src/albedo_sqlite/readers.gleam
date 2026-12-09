@@ -8,6 +8,7 @@ import albedo_process
 import albedo_process/actor_call
 import albedo_sqlite
 import albedo_sqlite/generated/sql/readers_sql
+import gleam/erlang/atom
 import gleam/erlang/process.{type Subject}
 import gleam/int
 import gleam/list
@@ -61,7 +62,7 @@ pub fn start(
   let writer = process.self()
   actor.new_with_initialiser(60_000, fn(self) {
     albedo_process.label(
-      "albedo_sqlite_readers",
+      atom.create("albedo_sqlite_readers"),
       path <> ":" <> int.to_string(connection_count),
     )
     use started_readers <- result.try(open(path, connection_count, []))

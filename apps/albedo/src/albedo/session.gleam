@@ -599,7 +599,7 @@ pub fn start(
   home: String,
 ) -> Result(Session, actor.StartError) {
   actor.new_with_initialiser(10_000, fn(self) {
-    albedo_process.label("albedo_session", info.id)
+    albedo_process.label(atom.create("albedo_session"), info.id)
     // The one write a start waits for: registration is ordered with deletion
     // claims on the writer. Orphaned shell commands end in the same turn.
     use interrupted <- result.try(

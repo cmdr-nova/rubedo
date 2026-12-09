@@ -50,6 +50,7 @@ ffi_usage = "off"
 "apps/albedo/test/**/*.gleam" = [
   "albedo_clock",
   "albedo_actor_call",
+  "albedo_dynamic_atom",
   "albedo_env_owner",
   "albedo_file_owner",
   "albedo_logging_owner",
@@ -82,6 +83,7 @@ ffi_usage = "off"
 "packages/*/test/**/*.gleam" = [
   "albedo_clock",
   "albedo_actor_call",
+  "albedo_dynamic_atom",
   "albedo_env_owner",
   "albedo_file_owner",
   "albedo_logging_owner",
@@ -114,6 +116,7 @@ ffi_usage = "off"
 "extensions/*/test/**/*.gleam" = [
   "albedo_clock",
   "albedo_actor_call",
+  "albedo_dynamic_atom",
   "albedo_env_owner",
   "albedo_file_owner",
   "albedo_logging_owner",
@@ -146,6 +149,7 @@ ffi_usage = "off"
 "tools/*/test/**/*.gleam" = [
   "albedo_actor_call",
   "albedo_clock",
+  "albedo_dynamic_atom",
   "albedo_env_owner",
   "albedo_file_owner",
   "albedo_logging_owner",

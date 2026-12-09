@@ -40,7 +40,7 @@ pub fn read_at(
     Ok(device) -> {
       let answer = pread(device, offset, length)
       let _closed = close(device)
-      case answer == atom_value("eof") {
+      case answer == atom.to_dynamic(atom.create("eof")) {
         True -> Ok(<<>>)
         False ->
           case decode.run(answer, decode.at([1], decode.bit_array)) {
@@ -191,7 +191,10 @@ fn open(path: String, modes: List(Mode)) -> Result(Device, String) {
 
 /// `ok`, or the reason of `{error, Reason}`.
 fn checked(answer: Dynamic) -> Result(Nil, String) {
-  use <- bool.guard(when: answer == atom_value("ok"), return: Ok(Nil))
+  use <- bool.guard(
+    when: answer == atom.to_dynamic(atom.create("ok")),
+    return: Ok(Nil),
+  )
   Error(error_reason(answer))
 }
 
@@ -203,7 +206,10 @@ fn error_reason(answer: Dynamic) -> String {
 }
 
 fn missing_or(reason: Dynamic) -> String {
-  use <- bool.guard(when: reason == atom_value("enoent"), return: "missing")
+  use <- bool.guard(
+    when: reason == atom.to_dynamic(atom.create("enoent")),
+    return: "missing",
+  )
   reason_text(reason)
 }
 
@@ -212,10 +218,6 @@ fn reason_text(reason: Dynamic) -> String {
     Ok(name) -> atom.to_string(name)
     Error(_) -> albedo_protect.describe(reason)
   }
-}
-
-fn atom_value(name: String) -> Dynamic {
-  atom.to_dynamic(atom.create(name))
 }
 
 type Device

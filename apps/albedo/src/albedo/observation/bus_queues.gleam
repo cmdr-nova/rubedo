@@ -57,13 +57,10 @@ pub fn daemon() -> Bus {
   Bus(atom.create("albedo_bus"), atom.create("albedo_bus_queues"))
 }
 
-/// A bus of its own, on tables named after `name`, for a test that must see
-/// only its own publications. The tables live as long as the VM.
-pub fn private(name: String) -> Bus {
-  Bus(
-    atom.create("albedo_bus_" <> name),
-    atom.create("albedo_bus_queues_" <> name),
-  )
+/// A bus of its own, on the given subscriber and queue tables, for a test that
+/// must see only its own publications. The tables live as long as the VM.
+pub fn private(subscribers: Atom, queues: Atom) -> Bus {
+  Bus(subscribers:, queues:)
 }
 
 /// One subscriber's queue and the watcher that removes it when its owner

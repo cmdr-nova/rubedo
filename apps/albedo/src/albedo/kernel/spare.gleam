@@ -226,7 +226,10 @@ fn custody(
   parent: Subject(Result(Spare, String)),
 ) -> Nil {
   let pid = decode.run(fields, decode.at(["pid"], decode.int))
-  albedo_process.label("albedo_spare", int.to_string(result.unwrap(pid, 0)))
+  albedo_process.label(
+    atom.create("albedo_spare"),
+    int.to_string(result.unwrap(pid, 0)),
+  )
   let settled = atomics_new(1, [])
   let checked = fn(value) {
     case cleanup(value) {
@@ -733,7 +736,7 @@ fn zygote_holder(owner: Pid, modules: List(String)) -> Pid {
 }
 
 fn zygote_start(owner: Pid, modules: List(String)) -> Nil {
-  albedo_process.label("albedo_zygote", "")
+  albedo_process.label(atom.create("albedo_zygote"), "")
   let watch = process.monitor(owner)
   let directory =
     albedo_file.join(

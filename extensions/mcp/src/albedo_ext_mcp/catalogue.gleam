@@ -571,7 +571,7 @@ pub fn saved(value: Option(BitArray)) -> Option(#(List(Operation), Summary)) {
       // Safe decoding refuses atoms this node has not created. Create the
       // cache's atoms here rather than rely on the compiler keeping them as
       // this module's literals. Any other atom still rejects the row.
-      list.each(cache_atoms, atom.create)
+      let _created = cache_atoms()
       case term_codec.decode_safe(encoded) {
         Error(Nil) -> None
         Ok(term) -> decode.run(term, saved_decoder()) |> option.from_result
@@ -581,33 +581,59 @@ pub fn saved(value: Option(BitArray)) -> Option(#(List(Operation), Summary)) {
 }
 
 /// Every atom a version 2 cache holds: the map keys and operation kinds.
-/// `key` names only these. Public so a test can hold the encoder to it.
-pub const cache_atoms = [
-  "advertised", "server", "kind", "raw", "timeout", "description", "schema",
-  "headers", "resources", "resource_templates", "prompts", "tool", "resource",
-  "prompt",
-]
+/// `saved` calls this before safe decode, and tests hold the encoder to it.
+pub fn cache_atoms() -> List(atom.Atom) {
+  [
+    atom.create("advertised"),
+    atom.create("server"),
+    atom.create("kind"),
+    atom.create("raw"),
+    atom.create("timeout"),
+    atom.create("description"),
+    atom.create("schema"),
+    atom.create("headers"),
+    atom.create("resources"),
+    atom.create("resource_templates"),
+    atom.create("prompts"),
+    atom.create("tool"),
+    atom.create("resource"),
+    atom.create("prompt"),
+  ]
+}
 
-fn key(name: String) -> Dynamic {
-  atom.to_dynamic(atom.create(name))
+fn kind_atom(kind: Kind) -> atom.Atom {
+  case kind {
+    Tool -> atom.create("tool")
+    Resource -> atom.create("resource")
+    Prompt -> atom.create("prompt")
+  }
 }
 
 fn saved_operation(operation: Operation) -> Dynamic {
   let fields = [
-    #(key("advertised"), dynamic.string(operation.advertised)),
-    #(key("server"), dynamic.string(operation.server)),
-    #(key("kind"), key(kind_name(operation.kind))),
-    #(key("raw"), dynamic.string(operation.raw)),
-    #(key("timeout"), dynamic.int(operation.timeout)),
-    #(key("description"), dynamic.string(operation.description)),
-    #(key("schema"), operation.schema),
+    #(
+      atom.to_dynamic(atom.create("advertised")),
+      dynamic.string(operation.advertised),
+    ),
+    #(atom.to_dynamic(atom.create("server")), dynamic.string(operation.server)),
+    #(
+      atom.to_dynamic(atom.create("kind")),
+      atom.to_dynamic(kind_atom(operation.kind)),
+    ),
+    #(atom.to_dynamic(atom.create("raw")), dynamic.string(operation.raw)),
+    #(atom.to_dynamic(atom.create("timeout")), dynamic.int(operation.timeout)),
+    #(
+      atom.to_dynamic(atom.create("description")),
+      dynamic.string(operation.description),
+    ),
+    #(atom.to_dynamic(atom.create("schema")), operation.schema),
   ]
   case operation.headers {
     [] -> dynamic.properties(fields)
     headers ->
       dynamic.properties([
         #(
-          key("headers"),
+          atom.to_dynamic(atom.create("headers")),
           dynamic.list(
             list.map(headers, fn(header) {
               dynamic.array([
@@ -624,13 +650,22 @@ fn saved_operation(operation: Operation) -> Dynamic {
 
 fn saved_summary(summary: Summary) -> Dynamic {
   dynamic.properties([
-    #(key("description"), dynamic.string(summary.description)),
-    #(key("resources"), saved_items(summary.resources, "uri")),
     #(
-      key("resource_templates"),
+      atom.to_dynamic(atom.create("description")),
+      dynamic.string(summary.description),
+    ),
+    #(
+      atom.to_dynamic(atom.create("resources")),
+      saved_items(summary.resources, "uri"),
+    ),
+    #(
+      atom.to_dynamic(atom.create("resource_templates")),
       saved_items(summary.resource_templates, "uriTemplate"),
     ),
-    #(key("prompts"), saved_items(summary.prompts, "name")),
+    #(
+      atom.to_dynamic(atom.create("prompts")),
+      saved_items(summary.prompts, "name"),
+    ),
   ])
 }
 
@@ -670,15 +705,30 @@ fn tuple(size: Int, next: fn() -> decode.Decoder(a)) -> decode.Decoder(a) {
 }
 
 fn saved_operation_decoder() -> decode.Decoder(Operation) {
-  use advertised <- decode.field(key("advertised"), decode.string)
-  use server <- decode.field(key("server"), decode.string)
-  use kind <- decode.field(key("kind"), kind_decoder())
-  use raw <- decode.field(key("raw"), decode.string)
-  use timeout <- decode.field(key("timeout"), decode.int)
-  use description <- decode.field(key("description"), decode.string)
-  use schema <- decode.field(key("schema"), decode.dynamic)
+  use advertised <- decode.field(
+    atom.to_dynamic(atom.create("advertised")),
+    decode.string,
+  )
+  use server <- decode.field(
+    atom.to_dynamic(atom.create("server")),
+    decode.string,
+  )
+  use kind <- decode.field(atom.to_dynamic(atom.create("kind")), kind_decoder())
+  use raw <- decode.field(atom.to_dynamic(atom.create("raw")), decode.string)
+  use timeout <- decode.field(
+    atom.to_dynamic(atom.create("timeout")),
+    decode.int,
+  )
+  use description <- decode.field(
+    atom.to_dynamic(atom.create("description")),
+    decode.string,
+  )
+  use schema <- decode.field(
+    atom.to_dynamic(atom.create("schema")),
+    decode.dynamic,
+  )
   use headers <- decode.optional_field(
-    key("headers"),
+    atom.to_dynamic(atom.create("headers")),
     [],
     decode.list({
       use <- tuple(2)
@@ -729,22 +779,22 @@ fn kind_decoder() -> decode.Decoder(Kind) {
 fn saved_summary_decoder() -> decode.Decoder(Summary) {
   use _ <- decode.then(decode.dict(decode.dynamic, decode.dynamic))
   use description <- decode.optional_field(
-    key("description"),
+    atom.to_dynamic(atom.create("description")),
     "",
     decode.string,
   )
   use resources <- decode.optional_field(
-    key("resources"),
+    atom.to_dynamic(atom.create("resources")),
     [],
     decode.list(saved_item_decoder("uri")),
   )
   use templates <- decode.optional_field(
-    key("resource_templates"),
+    atom.to_dynamic(atom.create("resource_templates")),
     [],
     decode.list(saved_item_decoder("uriTemplate")),
   )
   use prompts <- decode.optional_field(
-    key("prompts"),
+    atom.to_dynamic(atom.create("prompts")),
     [],
     decode.list(saved_item_decoder("name")),
   )

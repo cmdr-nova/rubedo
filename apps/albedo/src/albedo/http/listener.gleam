@@ -11,6 +11,7 @@ import albedo_clock
 import albedo_env/log
 import albedo_process
 import gleam/bool
+import gleam/erlang/atom
 import gleam/erlang/process.{type Pid}
 import gleam/int
 import gleam/otp/actor
@@ -62,7 +63,7 @@ pub fn keep(
   let keeper =
     process.spawn(fn() {
       process.trap_exits(True)
-      albedo_process.label("albedo_listener", int.to_string(port))
+      albedo_process.label(atom.create("albedo_listener"), int.to_string(port))
       case start() {
         Ok(started) -> {
           process.send(outcome, Ok(Nil))

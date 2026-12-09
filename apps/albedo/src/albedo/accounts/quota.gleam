@@ -27,6 +27,7 @@ import albedo_sdk/store
 import albedo_sdk/usage_feed.{type Limit, type Report, type Target}
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
+import gleam/erlang/atom
 import gleam/erlang/process.{type Subject}
 import gleam/int
 import gleam/json
@@ -162,7 +163,7 @@ pub fn start(
   keys: KeyEnvironment,
 ) -> Result(actor.Started(Subject(Message)), actor.StartError) {
   actor.new_with_initialiser(30_000, fn(self) {
-    albedo_process.label("albedo_quota", home)
+    albedo_process.label(atom.create("albedo_quota"), home)
     let _timer = albedo_clock.send_after(self, 0, Tick)
     Ok(
       actor.initialised(State(

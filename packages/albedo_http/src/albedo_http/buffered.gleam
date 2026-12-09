@@ -125,7 +125,7 @@ pub fn get_validated(
   allow_redirect: fn(String) -> Bool,
 ) -> Result(Response, Error) {
   let deadline = albedo_clock.monotonic_ms() + timeout_ms
-  routed(options, "GET", url, headers, None, deadline, #(5, allow_redirect))
+  routed(options, Get, url, headers, None, deadline, #(5, allow_redirect))
   |> result.map_error(Stream)
 }
 
@@ -185,16 +185,54 @@ fn location(
   }
 }
 
-fn native_method(method: String) -> Result(String, Nil) {
-  let method = string.lowercase(method)
-  case
-    list.contains(
-      ["get", "head", "post", "put", "patch", "delete", "options", "trace"],
-      method,
-    )
-  {
-    True -> Ok(method)
-    False -> Error(Nil)
+type Method {
+  Get
+  Head
+  Post
+  Put
+  Patch
+  Delete
+  HttpOptions
+  Trace
+}
+
+fn native_method(method: String) -> Result(Method, Nil) {
+  case string.lowercase(method) {
+    "get" -> Ok(Get)
+    "head" -> Ok(Head)
+    "post" -> Ok(Post)
+    "put" -> Ok(Put)
+    "patch" -> Ok(Patch)
+    "delete" -> Ok(Delete)
+    "options" -> Ok(HttpOptions)
+    "trace" -> Ok(Trace)
+    _ -> Error(Nil)
+  }
+}
+
+fn method_atom(method: Method) -> Atom {
+  case method {
+    Get -> atom.create("get")
+    Head -> atom.create("head")
+    Post -> atom.create("post")
+    Put -> atom.create("put")
+    Patch -> atom.create("patch")
+    Delete -> atom.create("delete")
+    HttpOptions -> atom.create("options")
+    Trace -> atom.create("trace")
+  }
+}
+
+fn method_name(method: Method) -> String {
+  case method {
+    Get -> "GET"
+    Head -> "HEAD"
+    Post -> "POST"
+    Put -> "PUT"
+    Patch -> "PATCH"
+    Delete -> "DELETE"
+    HttpOptions -> "OPTIONS"
+    Trace -> "TRACE"
   }
 }
 
@@ -202,7 +240,7 @@ fn native_method(method: String) -> Result(String, Nil) {
 
 fn direct(
   options: Options,
-  method: String,
+  method: Method,
   url: String,
   headers: List(#(String, String)),
   body: Option(Body),
@@ -252,7 +290,7 @@ fn direct(
       transport,
     ])
   use #(#(_, status, _), headers, body) <- result.map(exchange(
-    atom.create(method),
+    method_atom(method),
     request,
     http_options,
   ))
@@ -334,7 +372,7 @@ type Family {
 // One deadline covers connecting and the whole response.
 fn routed(
   options: Options,
-  method: String,
+  method: Method,
   url: String,
   headers: List(#(String, String)),
   body: Option(Body),
@@ -342,7 +380,7 @@ fn routed(
   redirect_policy: #(Int, fn(String) -> Bool),
 ) -> Result(Response, albedo_http.Error) {
   let #(redirects, allowed) = redirect_policy
-  let name = string.uppercase(method)
+  let name = method_name(method)
   let #(sent, bytes) = case body {
     None -> #(headers, <<>>)
     Some(Body(content_type, bytes)) -> #(

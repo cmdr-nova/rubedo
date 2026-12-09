@@ -7,6 +7,7 @@ import albedo_clock
 import albedo_process
 import albedo_protect
 import gleam/dynamic.{type Dynamic}
+import gleam/erlang/atom
 import gleam/erlang/process.{type Subject}
 import gleam/int
 import gleam/list
@@ -61,7 +62,7 @@ pub fn names_the_process_with_a_large_heap_test() -> Nil {
     )
   use <- with_monitor(options)
   process.spawn_unlinked(fn() {
-    albedo_process.label("albedo_session", "stalled-fixture")
+    albedo_process.label(atom.create("albedo_session"), "stalled-fixture")
     let big = list.repeat(0, 2_000_000)
     let _ = garbage_collect()
     let _ = list.length(big)

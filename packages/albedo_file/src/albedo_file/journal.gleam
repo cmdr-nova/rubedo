@@ -34,7 +34,7 @@ pub type Journal(refusal) {
     /// The record's file name within `directory`.
     record: String,
     /// The atom that tags the record term.
-    tag: String,
+    tag: Atom,
     /// The largest record `recover` reads, in bytes.
     limit: Int,
     /// Checks a group's files, by name, before it is recorded and again
@@ -129,9 +129,9 @@ fn decode_record(
   journal: Journal(refusal),
   bytes: BitArray,
 ) -> Result(Dict(String, BitArray), RecoveryError(refusal)) {
-  // A safe decode refuses atoms this VM has not made, and a fresh VM
-  // recovering an earlier one's record has not made the tag yet.
-  let expected = atom.create(journal.tag)
+  // Constructing `Journal` already created `journal.tag` as an atom, so safe
+  // decoding accepts records written by an earlier VM while still rejecting
+  // any unknown atom.
   use term <- result.try(
     albedo_protect.attempt(fn() { binary_to_term(bytes, [Safe]) })
     |> result.replace_error(InvalidRecord),
@@ -140,7 +140,7 @@ fn decode_record(
     use tag <- decode.field(0, atom.decoder())
     use version <- decode.field(1, decode.int)
     use files <- decode.field(2, decode.dict(decode.string, decode.bit_array))
-    case tag == expected && version == 1 {
+    case tag == journal.tag && version == 1 {
       True -> decode.success(files)
       False -> decode.failure(files, "journal record")
     }
@@ -183,7 +183,7 @@ pub fn commit(
   use _ <- result.try(
     albedo_file.write_private(
       albedo_file.join(journal.directory, journal.record),
-      term_to_binary(#(atom.create(journal.tag), 1, files)),
+      term_to_binary(#(journal.tag, 1, files)),
     )
     |> result.map_error(fn(error) { Failed(WriteRecord, error.reason) }),
   )

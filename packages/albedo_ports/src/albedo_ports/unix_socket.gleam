@@ -42,9 +42,9 @@ pub fn connect(
   let settings = [
     atom.to_dynamic(atom.create("local")),
     atom.to_dynamic(atom.create("binary")),
-    setting("packet", atom.to_dynamic(atom.create("line"))),
-    setting("buffer", dynamic.int(line_bytes)),
-    setting("active", dynamic.bool(False)),
+    setting(atom.create("packet"), atom.to_dynamic(atom.create("line"))),
+    setting(atom.create("buffer"), dynamic.int(line_bytes)),
+    setting(atom.create("active"), dynamic.bool(False)),
   ]
   let address = #(atom.create("local"), path)
   case
@@ -61,7 +61,9 @@ pub fn connect(
 /// Asks `socket` for its next event. Asking again before it arrives changes
 /// nothing, and a closed socket is left alone.
 pub fn ready(socket: Socket) -> Nil {
-  let once = [setting("active", atom.to_dynamic(atom.create("once")))]
+  let once = [
+    setting(atom.create("active"), atom.to_dynamic(atom.create("once"))),
+  ]
   let _ignored_setopts =
     albedo_protect.rescue(fn() { inet_setopts(socket, once) })
   Nil
@@ -134,8 +136,8 @@ pub fn close(socket: Socket) -> Nil {
   Nil
 }
 
-fn setting(name: String, value: Dynamic) -> Dynamic {
-  term(#(atom.create(name), value))
+fn setting(name: Atom, value: Dynamic) -> Dynamic {
+  term(#(name, value))
 }
 
 @external(erlang, "gen_tcp", "connect")

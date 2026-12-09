@@ -18,6 +18,7 @@ import albedo_sqlite/readers
 import albedo_sqlite/schema
 import gleam/bool
 import gleam/dynamic
+import gleam/erlang/atom
 import gleam/erlang/process.{type Subject}
 import gleam/int
 import gleam/list
@@ -88,7 +89,7 @@ pub fn start(
 ) -> Result(Store, actor.StartError) {
   let closed = new_closed()
   actor.new_with_initialiser(60_000, fn(subject) {
-    albedo_process.label("albedo_store", path)
+    albedo_process.label(atom.create("albedo_store"), path)
     use db <- result.try(sqlight.open(path) |> result.map_error(string.inspect))
     hold_connection(db)
     let prepared = {

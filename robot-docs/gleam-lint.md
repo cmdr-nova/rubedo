@@ -49,6 +49,7 @@ and
 [`albedo_process/flag`](../packages/albedo_process/src/albedo_process/flag.gleam),
 [store lock order and SQL read/write separation](#store-discipline-rule),
 [unchecked identity casts](#unchecked-cast-rule),
+[dynamic atom creation](#dynamic-atom-creation-rule),
 [text scalar operations](#text-and-token-rules) outside
 [`albedo_bytes/scalars`](../packages/albedo_bytes/src/albedo_bytes/scalars.gleam),
 [text decisions and token estimates](#text-and-token-rules),
@@ -397,6 +398,46 @@ profile.
   [unchecked_cast_test.gleam](../tools/lint/test/albedo_lint/unchecked_cast_test.gleam)
   for the rule tests.
 
+## Dynamic atom creation rule
+
+[`albedo_dynamic_atom`](../tools/lint/src/albedo_lint/rules/dynamic_atom.gleam)
+guards against unbounded BEAM atom table growth across first-party source
+modules (`layout.is_source` over `index.paths_of`, covering `apps/*/src`,
+`packages/*/src`, and `extensions/*/src`). It is an error in the default and
+review profiles.
+
+- It flags any call to `gleam/erlang/atom.create` (qualified, aliased, or
+  unqualified, including pipes `expr |> atom.create` / `expr |> atom.create(_)`)
+  whose argument is not a plain string literal, any standalone capture
+  (`atom.create(_)`) or value reference (`atom.create`, shorthand fields,
+  constants, `assert` / `let assert` / `echo` messages, bit-array size options),
+  and any `@external(erlang, "erlang", "binary_to_atom" | "list_to_atom")`
+  declaration outside its explicit `edges` list.
+- Plain literal calls (`atom.create("ok")`, `"ok" |> atom.create`) and
+  `atom.get(name)` (`erlang:binary_to_existing_atom`) are allowed. For closed
+  sets of names, map a typed enum to literal `atom.create("...")` arms or pass
+  `Atom` directly from callers instead of wrapping `atom.create(name)` in a
+  string helper.
+- Genuinely unavoidable bounded VM-lifetime atom creations (such as boot-time
+  module manifests, opt-in distribution node/cookie setup, and a fixed process
+  name binding) are listed in `edges` per exact module path and `Target`
+  (`AtomCreate`, `BinaryToAtom`, `ListToAtom`) with a one-line reason.
+- `albedo-lint --check-allowlists` calls `dynamic_atom.stale_edges` and fails if
+  any listed edge module is unreadable, cannot be parsed, is missing, or no
+  longer performs that dynamic atom creation. Both the lint rule and
+  `stale_edges` handle lexical shadowing of unqualified imports and local
+  record-field shadowing consistently (checking `create` per constructor and
+  requiring every variant of a typed local record to share `create`). Because
+  the rule is syntax-only, a local variable named `atom` holding an imported
+  record type or a function return value with a `.create` field can still match
+  `atom.create`; alias `gleam/erlang/atom` or rename the local to avoid the
+  ambiguity.
+- See
+  [`dynamic_atom.gleam`](../tools/lint/src/albedo_lint/rules/dynamic_atom.gleam)
+  for the current allow-list and
+  [dynamic_atom_test.gleam](../tools/lint/test/albedo_lint/dynamic_atom_test.gleam)
+  for the rule tests.
+
 ## Nolint reason rule
 
 [`albedo_nolint_reason`](../tools/lint/src/albedo_lint/rules/nolint_reason.gleam)
@@ -546,7 +587,7 @@ named `estimate_*`, outside
 [`albedo_model/size`](../packages/albedo_model/src/albedo_model/size.gleam),
 which owns the bytes-per-token figure.
 
-`albedo_actor_call`, `albedo_clock`, `albedo_file_owner`,
+`albedo_actor_call`, `albedo_clock`, `albedo_dynamic_atom`, `albedo_file_owner`,
 `albedo_logging_owner`, `albedo_process_local_owner`, `albedo_refusal_owner`,
 `albedo_store_discipline`, `albedo_unchecked_cast`,
 `albedo_extension_raw_store`, `albedo_extension_spawn`, `albedo_text_decisions`,

@@ -15,8 +15,8 @@ import gleam/result
 
 /// Names the calling process for observation, as `{Kind, Id}`, the label
 /// `proc_lib` reports and an operator's inspection can find it by.
-pub fn label(kind: String, id: id) -> Nil {
-  set_label(#(atom.create(kind), id))
+pub fn label(kind: Atom, id: id) -> Nil {
+  set_label(#(kind, id))
   Nil
 }
 

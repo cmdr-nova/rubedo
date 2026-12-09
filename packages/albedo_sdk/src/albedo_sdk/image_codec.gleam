@@ -346,7 +346,11 @@ fn transform(
         Ok(_), Ok(image) ->
           transform(image, replace)
           |> result.map(fn(image) {
-            list_to_tuple([tag_of("user_image"), text, image])
+            list_to_tuple([
+              atom.to_dynamic(atom.create("user_image")),
+              text,
+              image,
+            ])
           })
         _, _ -> transform_elements(term, replace)
       }
@@ -363,7 +367,7 @@ fn transform(
           )
           use fields <- result.map(term_codec.tuple(image))
           list_to_tuple([
-            tag_of("clip"),
+            atom.to_dynamic(atom.create("clip")),
             ..list.append(list.drop(fields, 1), [options])
           ])
         }
@@ -531,10 +535,6 @@ fn binary_text(value: Dynamic) -> Result(String, Nil) {
 
 fn integer(value: Dynamic) -> Result(Int, Nil) {
   decode.run(value, decode.int) |> result.replace_error(Nil)
-}
-
-fn tag_of(name: String) -> Dynamic {
-  atom.to_dynamic(atom.create(name))
 }
 
 @external(erlang, "erlang", "list_to_tuple")

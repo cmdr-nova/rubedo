@@ -56,7 +56,7 @@ pub fn unpack(
   read: fn(String) -> Result(String, Nil),
 ) -> Result(Result(python.Outcome, python.Error), Nil) {
   use #(tag, body) <- result.try(versioned(bytes))
-  case is_atom(tag, "ok"), is_atom(tag, "error") {
+  case is_atom(tag, atom.create("ok")), is_atom(tag, atom.create("error")) {
     True, _ -> unpack_outcome(body, read) |> result.map(Ok)
     _, True -> unpack_error(body) |> result.map(Error)
     _, _ -> Error(Nil)
@@ -121,11 +121,11 @@ pub fn has_inline_image(bytes: BitArray) -> Bool {
 pub fn hashes(bytes: BitArray) -> List(String) {
   let found = {
     use #(tag, body) <- result.try(versioned(bytes))
-    use <- guard(is_atom(tag, "ok"))
+    use <- guard(is_atom(tag, atom.create("ok")))
     use fields <- result.try(term_codec.tuple(body))
     case fields {
       [name, _, _, _, _, _, images, _, _] ->
-        case is_atom(name, "outcome") {
+        case is_atom(name, atom.create("outcome")) {
           True ->
             decode.run(images, decode.list(decode.dynamic))
             |> result.replace_error(Nil)
@@ -219,7 +219,7 @@ fn unpack_outcome(
       _ -> Error(Nil)
     },
   )
-  use <- guard(is_atom(name, "outcome"))
+  use <- guard(is_atom(name, atom.create("outcome")))
   use id <- result.try(run(id, decode.string))
   use status <- result.try(run(status, status_decoder()))
   use output <- result.try(run(output, decode.string))
@@ -243,7 +243,7 @@ fn unpack_outcome(
 
 /// Only the errors a cell result could be journaled with.
 fn unpack_error(body: Dynamic) -> Result(python.Error, Nil) {
-  case is_atom(body, "busy"), is_atom(body, "lost") {
+  case is_atom(body, atom.create("busy")), is_atom(body, atom.create("lost")) {
     True, _ -> Ok(python.Busy)
     _, True -> Ok(python.Lost)
     _, _ -> unpack_tagged_error(body)
@@ -255,7 +255,10 @@ fn unpack_tagged_error(body: Dynamic) -> Result(python.Error, Nil) {
   case fields {
     [tag, text] -> {
       use text <- result.try(run(text, decode.string))
-      case is_atom(tag, "invalid"), is_atom(tag, "unavailable") {
+      case
+        is_atom(tag, atom.create("invalid")),
+        is_atom(tag, atom.create("unavailable"))
+      {
         True, _ -> Ok(python.Invalid(text))
         _, True -> Ok(python.Unavailable(text))
         _, _ -> Error(Nil)
@@ -278,11 +281,11 @@ fn status_decoder() -> decode.Decoder(cell_status.CellStatus) {
 
 /// `none` or `{some, Seconds}` with float seconds.
 fn unpack_duration(value: Dynamic) -> Result(Option(Float), Nil) {
-  use <- bool.guard(when: is_atom(value, "none"), return: Ok(None))
+  use <- bool.guard(when: is_atom(value, atom.create("none")), return: Ok(None))
   use fields <- result.try(term_codec.tuple(value))
   case fields {
     [tag, seconds] -> {
-      use <- guard(is_atom(tag, "some"))
+      use <- guard(is_atom(tag, atom.create("some")))
       run(seconds, decode.float) |> result.map(Some)
     }
     _ -> Error(Nil)
@@ -298,8 +301,8 @@ fn guard(condition: Bool, then: fn() -> Result(a, Nil)) -> Result(a, Nil) {
   then()
 }
 
-fn is_atom(value: Dynamic, name: String) -> Bool {
-  value == atom.to_dynamic(atom.create(name))
+fn is_atom(value: Dynamic, name: atom.Atom) -> Bool {
+  value == atom.to_dynamic(name)
 }
 
 fn none() -> Dynamic {

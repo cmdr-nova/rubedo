@@ -67,6 +67,7 @@ import gleam/bit_array
 import gleam/bool
 import gleam/bytes_tree
 import gleam/dynamic/decode
+import gleam/erlang/atom
 import gleam/erlang/process.{type Subject}
 import gleam/http.{Delete, Get, Options, Patch, Post, Put}
 import gleam/http/request
@@ -193,7 +194,12 @@ fn start(
     )
   // Load the listener's code before its start is timed: under load, finding
   // and committing each cold module can take hundreds of ms.
-  boot_code.load_applications(["mist", "glisten", "gleam_http", "gleam_otp"])
+  boot_code.load_applications([
+    atom.create("mist"),
+    atom.create("glisten"),
+    atom.create("gleam_http"),
+    atom.create("gleam_otp"),
+  ])
   // A restarted listener comes back on the port it was built with, so port 0
   // would bring it back somewhere daemon.json does not say: pick a concrete port.
   use daemon_port <- result.try(resolve_port(port))

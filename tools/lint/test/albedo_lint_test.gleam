@@ -5,6 +5,7 @@ import albedo_lint/api_lockins_test
 import albedo_lint/architecture_lockins_test
 import albedo_lint/capability_rules_test
 import albedo_lint/core_layers_test
+import albedo_lint/dynamic_atom_test
 import albedo_lint/extension_boundary_test
 import albedo_lint/extension_spawn_test
 import albedo_lint/file_owner_test
@@ -46,6 +47,7 @@ pub fn main() -> Nil {
   process_local_owner_test.run(root <> "/process_local_owner_test")
   store_discipline_test.run(root <> "/store_discipline_test")
   unchecked_cast_test.run(root <> "/unchecked_cast_test")
+  dynamic_atom_test.run(root <> "/dynamic_atom_test")
   nolint_reason_test.run()
   api_lockins_test.run(root <> "/api_lockins_test")
   actor_call_test.run(root <> "/actor_call_test")

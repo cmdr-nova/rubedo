@@ -178,7 +178,7 @@ fn journal(home: String) -> journal.Journal(StoreError) {
   journal.Journal(
     directory: home,
     record: ".settings-recovery",
-    tag: "settings_group",
+    tag: atom.create("settings_group"),
     limit: record_bytes,
     check: validate,
   )

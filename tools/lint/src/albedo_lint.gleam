@@ -13,6 +13,7 @@ import albedo_lint/rules/banned_stdlib
 import albedo_lint/rules/clock
 import albedo_lint/rules/core_extension_import
 import albedo_lint/rules/core_layers
+import albedo_lint/rules/dynamic_atom
 import albedo_lint/rules/env_owner
 import albedo_lint/rules/extension_capability
 import albedo_lint/rules/extension_external
@@ -82,6 +83,7 @@ pub fn main() -> Nil {
         token_estimates.rule(index),
         actor_call.rule(index),
         clock.rule(index),
+        dynamic_atom.rule(index),
         env_owner.rule(index),
         file_owner.rule(index),
         logging_owner.rule(index),
@@ -218,6 +220,8 @@ fn check_allowlists_main(root: String) -> Nil {
     list.flatten([
       process_registration.stale_entries(root, registrations.entries())
         |> list.map(process_registration.describe_stale),
+      dynamic_atom.stale_edges(index, dynamic_atom.edges)
+        |> list.map(dynamic_atom.describe_stale),
       file_owner.stale_edges(index, file_owner.edges)
         |> list.map(file_owner.describe_stale),
       logging_owner.stale_edges(index, logging_owner.edges)

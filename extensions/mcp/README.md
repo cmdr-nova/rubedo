@@ -363,7 +363,7 @@ while stdio drops header mirroring).
 atom-keyed maps through
 [`term_codec.gleam`](../../packages/albedo_bytes/src/albedo_bytes/term_codec.gleam).
 Keep the saved shape and `servers.fingerprint` encoding stable, and add any new
-cache key to `cache_atoms` (verified by
+cache key to `cache_atoms()` (verified by
 [`catalogue_test.gleam`](test/albedo_ext_mcp/catalogue_test.gleam)).
 [`client.gleam`](src/albedo_ext_mcp/client.gleam) runs connections through
 [`albedo_ports`](../../packages/albedo_ports/src/albedo_ports.gleam) with no

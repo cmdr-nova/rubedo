@@ -23,7 +23,7 @@ fn journal(directory: String) -> Journal(Refusal) {
   journal.Journal(
     directory:,
     record: ".recovery",
-    tag: "test_group",
+    tag: atom.create("test_group"),
     limit: 4096,
     check: fn(files) {
       case dict.is_empty(files) {
@@ -201,7 +201,7 @@ pub fn a_fresh_vm_recovers_a_record_whose_tag_is_not_yet_an_atom_test() -> Nil {
     ])
   let path = albedo_file.join(directory, ".recovery")
   let assert Ok(Nil) = albedo_file.write_private(path, record)
-  let fresh = journal.Journal(..journal(directory), tag:)
+  let fresh = journal.Journal(..journal(directory), tag: atom.create(tag))
   assert journal.recover(fresh) == Ok(Nil)
   assert read(directory, "a") == Ok(<<"one">>)
   assert read(directory, ".recovery") == Error(Nil)

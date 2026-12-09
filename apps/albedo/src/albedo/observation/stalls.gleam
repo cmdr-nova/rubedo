@@ -285,19 +285,20 @@ fn monitor_event() -> decode.Decoder(#(Dynamic, Atom, Dynamic)) {
 
 fn summary(kind: Atom, info: Dynamic) -> String {
   case atom.to_string(kind) {
-    "long_gc" -> format("~b ms", [property(info, "timeout")])
+    "long_gc" -> format("~b ms", [property(info, atom.create("timeout"))])
     "long_schedule" ->
       case is_list(info) {
-        True -> format("~b ms", [property(info, "timeout")])
+        True -> format("~b ms", [property(info, atom.create("timeout"))])
         False -> ""
       }
-    "large_heap" -> format("~b words", [property(info, "heap_size")])
+    "large_heap" ->
+      format("~b words", [property(info, atom.create("heap_size"))])
     _ -> ""
   }
 }
 
-fn property(info: Dynamic, key: String) -> Dynamic {
-  get_value(atom.create(key), info, to_dynamic(0))
+fn property(info: Dynamic, key: Atom) -> Dynamic {
+  get_value(key, info, to_dynamic(0))
 }
 
 /// The label a process gave itself, else its registered name or initial call.

@@ -202,20 +202,18 @@ fn full_catalogue() -> #(List(catalogue.Operation), catalogue.Summary) {
   )
 }
 
-/// `saved` creates `catalogue.cache_atoms` before its safe decode. The
+/// `saved` creates `catalogue.cache_atoms()` before its safe decode. The
 /// catalogue module's own literals create those atoms in any node that
 /// loads it today, so only this list check catches a key the encoder
-/// writes but the list leaves out.
+/// writes but `cache_atoms()` leaves out.
 pub fn the_cache_atoms_cover_every_atom_the_encoder_writes_test() -> Nil {
+  let allowed = list.map(catalogue.cache_atoms(), atom.to_string)
   let written =
     binary_to_term(catalogue.encode(full_catalogue()), [])
     |> atoms_in
     |> list.map(atom.to_string)
     |> list.unique
-  let missing =
-    list.filter(written, fn(name) {
-      !list.contains(catalogue.cache_atoms, name)
-    })
+  let missing = list.filter(written, fn(name) { !list.contains(allowed, name) })
   assert missing == []
 }
 

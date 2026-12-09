@@ -28,6 +28,7 @@ import albedo_property
 import albedo_sdk/store
 import albedo_sqlite
 import gleam/dict.{type Dict}
+import gleam/erlang/atom
 import gleam/erlang/process.{type Subject}
 import gleam/int
 import gleam/list
@@ -40,12 +41,19 @@ const event_limit = 256
 
 const byte_limit = 1_048_576
 
+fn private_bus(name: String) -> Bus {
+  bus_queues.private(
+    atom.create("albedo_bus_" <> name),
+    atom.create("albedo_bus_queues_" <> name),
+  )
+}
+
 // ---- named regressions --------------------------------------------------------
 
 /// A child's first activity and mail, published before the collection's
 /// refresh lists it, must reach a subscriber whose filter was empty.
 pub fn an_invalidated_session_is_admitted_before_the_filter_refreshes_test() -> Nil {
-  let bus = bus_queues.private("invalidated")
+  let bus = private_bus("invalidated")
   let subscription =
     bus_queues.subscribe_filtered(bus, process.self(), fn() { Nil }, [])
   bus_queues.publish_invalidate(bus, "invalidate child", ["child"])
@@ -62,7 +70,7 @@ pub fn an_invalidated_session_is_admitted_before_the_filter_refreshes_test() -> 
 /// The refresh's own order: it captures the revision, an invalidation names
 /// a new session while it reads, and it then offers its stale membership.
 pub fn a_stale_refresh_keeps_new_members_until_a_fresh_refresh_test() -> Nil {
-  let bus = bus_queues.private("stale_refresh")
+  let bus = private_bus("stale_refresh")
   let subscription =
     bus_queues.subscribe_filtered(bus, process.self(), fn() { Nil }, ["old"])
   let revision = bus_queues.filter_revision(subscription)
@@ -183,7 +191,7 @@ pub fn membership_keeps_a_session_that_moves_above_a_page_cursor_test() -> Nil {
 /// overflows, and an overflowed queue never drains again.
 pub fn a_queue_overflows_one_past_either_limit_test() -> Nil {
   let fill = fn(name, events) {
-    let bus = bus_queues.private(name)
+    let bus = private_bus(name)
     let subscription =
       bus_queues.subscribe_filtered(bus, process.self(), fn() { Nil }, ["s"])
     list.each(events, bus_queues.publish_activity(bus, "s", _))
@@ -205,7 +213,7 @@ pub fn a_queue_overflows_one_past_either_limit_test() -> Nil {
 /// A subscriber whose owner exits leaves no rows behind, and publication
 /// after that reaches no one.
 pub fn an_exited_owner_leaves_no_subscription_test() -> Nil {
-  let bus = bus_queues.private("owner_exit")
+  let bus = private_bus("owner_exit")
   let owner = process.spawn_unlinked(fn() { process.sleep_forever() })
   let subscription =
     bus_queues.subscribe_filtered(bus, owner, fn() { Nil }, ["s"])
@@ -363,7 +371,7 @@ pub fn queues_follow_the_bounded_model_test_() -> albedo_property.Timed {
   let wakes = process.new_subject()
   use operations <- albedo_property.run(80, ops())
   // A bus per case, so a failed case leaves nothing for its shrinks.
-  let bus = bus_queues.private("model" <> int.to_string(unique()))
+  let bus = private_bus("model" <> int.to_string(unique()))
   let #(real, _) =
     list.fold(
       operations,
@@ -742,7 +750,7 @@ pub fn competing_publishers_lose_and_repeat_nothing_test_() -> albedo_property.T
       qcheck.from_generators(qcheck.constant(60), [qcheck.constant(200)]),
     )
   use #(publishers, each) <- albedo_property.run(20, generator)
-  let bus = bus_queues.private("competing" <> int.to_string(unique()))
+  let bus = private_bus("competing" <> int.to_string(unique()))
   let wakes = process.new_subject()
   let subscription =
     bus_queues.subscribe_filtered(

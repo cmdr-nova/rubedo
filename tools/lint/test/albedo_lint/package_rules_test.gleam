@@ -10,6 +10,7 @@ import albedo_lint/rules/banned_stdlib
 import albedo_lint/rules/clock
 import albedo_lint/rules/core_extension_import
 import albedo_lint/rules/core_layers
+import albedo_lint/rules/dynamic_atom
 import albedo_lint/rules/env_owner
 import albedo_lint/rules/extension_capability
 import albedo_lint/rules/extension_external
@@ -753,6 +754,7 @@ fn glinter_test_ignores_and_twins(root: String) -> Nil {
         "import albedo_sdk/http_api as sdk_http_api",
         "import albedo_sdk/store",
         "import envoy",
+        "import gleam/erlang/atom",
         "import gleam/erlang/process",
         "import gleam/httpc",
         "import gleam/string",
@@ -773,6 +775,9 @@ fn glinter_test_ignores_and_twins(root: String) -> Nil {
         "",
         "@external(erlang, \"logger\", \"error\")",
         "fn logger_raw(message: String) -> Nil",
+        "",
+        "@external(erlang, \"erlang\", \"binary_to_atom\")",
+        "fn atom_raw(name: String) -> atom.Atom",
         "",
         "@external(erlang, \"erlang\", \"get\")",
         "fn dict_raw(key: String) -> String",
@@ -796,6 +801,8 @@ fn glinter_test_ignores_and_twins(root: String) -> Nil {
         "  String,",
         "  Nil,",
         "  String,",
+        "  atom.Atom,",
+        "  atom.Atom,",
         "  a,",
         "  b,",
         "  Nil,",
@@ -816,6 +823,8 @@ fn glinter_test_ignores_and_twins(root: String) -> Nil {
         "    unicode_raw(\"abc\"),",
         "    logger_raw(\"err\"),",
         "    dict_raw(\"k\"),",
+        "    atom_raw(error),",
+        "    atom.create(error),",
         "    feature.run(),",
         "    store.empty(),",
         "    process.sleep(1),",
@@ -940,6 +949,7 @@ fn all_project_rules(indexed: index.Index) -> List(rule.Rule) {
     text_decisions.rule(indexed),
     token_estimates.rule(indexed),
     clock.rule(indexed),
+    dynamic_atom.rule(indexed),
     env_owner.rule(indexed),
     logging_owner.rule(indexed),
     process_local_owner.rule(indexed),

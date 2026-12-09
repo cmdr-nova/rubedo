@@ -35,8 +35,8 @@ type Key {
   AlbedoCode(name: Atom)
 }
 
-fn key(name: String) -> Key {
-  AlbedoCode(atom.create(name))
+fn key(name: Atom) -> Key {
+  AlbedoCode(name)
 }
 
 /// Snapshot the mutable application directories under `home`'s `code-cache`
@@ -59,7 +59,10 @@ pub fn prepare(home: String) -> Nil {
 fn prepare_snapshot(original: List(Charlist), cache: Charlist) -> Nil {
   let paths = application_paths()
   let pins = pin_store(paths)
-  local.put(local.key("albedo/lifecycle/boot_code", key("store_pins")), pins)
+  local.put(
+    local.key("albedo/lifecycle/boot_code", key(atom.create("store_pins"))),
+    pins,
+  )
   let pinned = list.map(pins, fn(pin) { pin.0 })
   let mutable =
     list.filter(paths, fn(path) {
@@ -71,7 +74,7 @@ fn prepare_snapshot(original: List(Charlist), cache: Charlist) -> Nil {
   // The worker drops its file lists before readiness.
   case in_worker(fn() { snapshot(cache, mutable) }) {
     Ok(Nil) -> {
-      let _cached = put_term(key("cache"), cache)
+      let _cached = put_term(key(atom.create("cache")), cache)
       Nil
     }
     Error(reason) -> {
@@ -97,7 +100,7 @@ pub fn cleanup() -> Nil {
 }
 
 fn cache() -> Result(Charlist, Nil) {
-  let found = get_term(key("cache"), undefined())
+  let found = get_term(key(atom.create("cache")), undefined())
   case found == undefined() {
     True -> Error(Nil)
     False -> Ok(unsafe_charlist(found))
@@ -108,7 +111,7 @@ fn cache() -> Result(Charlist, Nil) {
 /// first turn needs at low priority. Without one, preload every reachable
 /// module, so an install removed later cannot take them away.
 pub fn start() -> Nil {
-  let preloaded = key("preloaded")
+  let preloaded = key(atom.create("preloaded"))
   case albedo_env.lookup("ALBEDO_PRELOAD"), cache() {
     Some("0"), _ -> {
       let _stored = put_term(preloaded, Ok(0))
@@ -152,7 +155,8 @@ fn warm() -> Nil {
         |> string.split("\n")
         |> list.filter(fn(name) { name != "" })
         |> list.map(atom.create)
-      let _stored = put_term(key("warmed"), warm_batches(modules, []))
+      let _stored =
+        put_term(key(atom.create("warmed")), warm_batches(modules, []))
       Nil
     }
     Error(_) -> Nil
@@ -224,10 +228,10 @@ fn preload() -> Result(Int, String) {
 
 /// Load every module of these applications now. A module that will not load
 /// still fails only when it is called, as it would lazily.
-pub fn load_applications(names: List(String)) -> Nil {
+pub fn load_applications(names: List(Atom)) -> Nil {
   let _failed =
     names
-    |> list.flat_map(fn(name) { app_modules(atom.create(name)) })
+    |> list.flat_map(app_modules)
     |> ensure_loaded
   Nil
 }
@@ -549,8 +553,8 @@ fn close(
         False -> {
           let declared =
             list.append(
-              app_key(app, "applications"),
-              app_key(app, "included_applications"),
+              app_key(app, atom.create("applications")),
+              app_key(app, atom.create("included_applications")),
             )
           let called =
             app_modules(app)
@@ -606,12 +610,12 @@ fn index() -> dict.Dict(Atom, Atom) {
 }
 
 fn app_modules(app: Atom) -> List(Atom) {
-  app_key(app, "modules")
+  app_key(app, atom.create("modules"))
 }
 
-fn app_key(app: Atom, name: String) -> List(Atom) {
+fn app_key(app: Atom, name: Atom) -> List(Atom) {
   let _loaded = load_application(app)
-  get_key(app, atom.create(name))
+  get_key(app, name)
   |> decode.run(decode.at([1], decode.list(atom.decoder())))
   |> result.unwrap([])
 }
