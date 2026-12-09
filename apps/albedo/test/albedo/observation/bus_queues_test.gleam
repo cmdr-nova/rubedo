@@ -468,49 +468,12 @@ fn copy(bytes: String, times: Int) -> String
 fn model_step(model: Model, operation: Op) -> #(Model, Seen) {
   let none = Seen([], None)
   case operation {
-    Subscribe(slot, indexes) ->
-      case dict.get(model.subs, slot) {
-        Ok(_) -> #(model, none)
-        Error(Nil) -> {
-          let sub =
-            Sub(
-              id: model.next_id,
-              queue: [],
-              count: 0,
-              bytes: 0,
-              invalidated: False,
-              overflowed: False,
-              woken: False,
-              filter: set.from_list(members(indexes)),
-              changes: 0,
-              captured: None,
-            )
-          #(
-            Model(
-              ..model,
-              subs: dict.insert(model.subs, slot, sub),
-              next_id: model.next_id + 1,
-            ),
-            none,
-          )
-        }
-      }
+    Subscribe(slot, indexes) -> model_subscribe(model, slot, indexes)
     Unsubscribe(slot) -> #(
       Model(..model, subs: dict.delete(model.subs, slot)),
       none,
     )
-    Invalidate(indexes, size) -> {
-      let named = set.from_list(members(indexes))
-      let widened =
-        dict.map_values(model.subs, fn(_, sub) {
-          Sub(
-            ..sub,
-            filter: set.union(sub.filter, named),
-            changes: sub.changes + 1,
-          )
-        })
-      publish(Model(..model, subs: widened), [size], fn(_) { True }, True)
-    }
+    Invalidate(indexes, size) -> model_invalidation(model, indexes, size)
     Activity(index, size) ->
       publish(
         model,
@@ -518,31 +481,8 @@ fn model_step(model: Model, operation: Op) -> #(Model, Seen) {
         fn(sub) { set.contains(sub.filter, session(index)) },
         False,
       )
-    Mail(sender, recipient, size) ->
-      publish(
-        model,
-        [size],
-        fn(sub) {
-          set.contains(sub.filter, session(recipient))
-          || case sender {
-            Some(index) -> set.contains(sub.filter, session(index))
-            None -> False
-          }
-        },
-        False,
-      )
-    Burst(count, size, None) -> {
-      let widened =
-        dict.map_values(model.subs, fn(_, sub) {
-          Sub(..sub, changes: sub.changes + count)
-        })
-      publish(
-        Model(..model, subs: widened),
-        list.repeat(size, count),
-        fn(_) { True },
-        True,
-      )
-    }
+    Mail(sender, recipient, size) -> model_mail(model, sender, recipient, size)
+    Burst(count, size, None) -> model_invalidation_burst(model, count, size)
     Burst(count, size, Some(index)) ->
       publish(
         model,
@@ -554,45 +494,9 @@ fn model_step(model: Model, operation: Op) -> #(Model, Seen) {
       update(model, slot, none, fn(sub) {
         #(Sub(..sub, captured: Some(sub.changes)), none)
       })
-    Refresh(slot, indexes) ->
-      update(model, slot, none, fn(sub) {
-        case sub.captured {
-          Some(changes) if changes == sub.changes -> #(
-            Sub(
-              ..sub,
-              filter: set.from_list(members(indexes)),
-              changes: sub.changes + 1,
-              captured: None,
-            ),
-            none,
-          )
-          _ -> #(Sub(..sub, captured: None), none)
-        }
-      })
-    Drain(slot) ->
-      update(model, slot, none, fn(sub) {
-        case sub.overflowed {
-          True -> #(sub, Seen([], Some(Error(Nil))))
-          False -> #(
-            Sub(..sub, queue: [], count: 0, bytes: 0, invalidated: False),
-            Seen([], Some(Ok(#(list.reverse(sub.queue), sub.invalidated)))),
-          )
-        }
-      })
-    Rearm(slot, consumed) ->
-      update(model, slot, none, fn(sub) {
-        let sub = case consumed {
-          True -> Sub(..sub, woken: False)
-          False -> sub
-        }
-        case sub.overflowed || sub.count > 0 {
-          True -> {
-            let #(sub, woke) = wake(sub)
-            #(sub, Seen(woke, None))
-          }
-          False -> #(sub, none)
-        }
-      })
+    Refresh(slot, indexes) -> model_refresh(model, slot, indexes)
+    Drain(slot) -> model_drain(model, slot)
+    Rearm(slot, consumed) -> model_rearm(model, slot, consumed)
   }
 }
 
@@ -871,6 +775,142 @@ fn publish_mail(
     session(recipient),
     _,
   ))
+}
+
+fn model_subscribe(
+  model: Model,
+  slot: Int,
+  indexes: List(Int),
+) -> #(Model, Seen) {
+  let none = Seen([], None)
+  case dict.get(model.subs, slot) {
+    Ok(_) -> #(model, none)
+    Error(Nil) -> {
+      let sub =
+        Sub(
+          id: model.next_id,
+          queue: [],
+          count: 0,
+          bytes: 0,
+          invalidated: False,
+          overflowed: False,
+          woken: False,
+          filter: set.from_list(members(indexes)),
+          changes: 0,
+          captured: None,
+        )
+      #(
+        Model(
+          ..model,
+          subs: dict.insert(model.subs, slot, sub),
+          next_id: model.next_id + 1,
+        ),
+        none,
+      )
+    }
+  }
+}
+
+fn model_invalidation(
+  model: Model,
+  indexes: List(Int),
+  size: Int,
+) -> #(Model, Seen) {
+  let named = set.from_list(members(indexes))
+  let widened =
+    dict.map_values(model.subs, fn(_, sub) {
+      Sub(..sub, filter: set.union(sub.filter, named), changes: sub.changes + 1)
+    })
+  publish(Model(..model, subs: widened), [size], fn(_) { True }, True)
+}
+
+fn model_mail(
+  model: Model,
+  sender: Option(Int),
+  recipient: Int,
+  size: Int,
+) -> #(Model, Seen) {
+  publish(
+    model,
+    [size],
+    fn(sub) {
+      set.contains(sub.filter, session(recipient))
+      || case sender {
+        Some(index) -> set.contains(sub.filter, session(index))
+        None -> False
+      }
+    },
+    False,
+  )
+}
+
+fn model_invalidation_burst(
+  model: Model,
+  count: Int,
+  size: Int,
+) -> #(Model, Seen) {
+  let widened =
+    dict.map_values(model.subs, fn(_, sub) {
+      Sub(..sub, changes: sub.changes + count)
+    })
+  publish(
+    Model(..model, subs: widened),
+    list.repeat(size, count),
+    fn(_) { True },
+    True,
+  )
+}
+
+fn model_refresh(
+  model: Model,
+  slot: Int,
+  indexes: List(Int),
+) -> #(Model, Seen) {
+  let none = Seen([], None)
+  update(model, slot, none, fn(sub) {
+    case sub.captured {
+      Some(changes) if changes == sub.changes -> #(
+        Sub(
+          ..sub,
+          filter: set.from_list(members(indexes)),
+          changes: sub.changes + 1,
+          captured: None,
+        ),
+        none,
+      )
+      _ -> #(Sub(..sub, captured: None), none)
+    }
+  })
+}
+
+fn model_drain(model: Model, slot: Int) -> #(Model, Seen) {
+  let none = Seen([], None)
+  update(model, slot, none, fn(sub) {
+    case sub.overflowed {
+      True -> #(sub, Seen([], Some(Error(Nil))))
+      False -> #(
+        Sub(..sub, queue: [], count: 0, bytes: 0, invalidated: False),
+        Seen([], Some(Ok(#(list.reverse(sub.queue), sub.invalidated)))),
+      )
+    }
+  })
+}
+
+fn model_rearm(model: Model, slot: Int, consumed: Bool) -> #(Model, Seen) {
+  let none = Seen([], None)
+  update(model, slot, none, fn(sub) {
+    let sub = case consumed {
+      True -> Sub(..sub, woken: False)
+      False -> sub
+    }
+    case sub.overflowed || sub.count > 0 {
+      True -> {
+        let #(sub, woke) = wake(sub)
+        #(sub, Seen(woke, None))
+      }
+      False -> #(sub, none)
+    }
+  })
 }
 
 /// Event names use the model counter after admission, so both sides see the same bytes.
