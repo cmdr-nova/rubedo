@@ -331,26 +331,7 @@ fn advance(world: World, op: Op) -> World {
 fn check(world: World, before: Grants, op: Op) -> Nil {
   let grants = world.state.grants
   let model = world.model
-  let names =
-    dict.to_list(grants.browsers)
-    |> list.map(fn(pair) { #(pair.0, { pair.1 }.name) })
-    |> list.sort(fn(a, b) { string.compare(a.0, b.0) })
-  let expected =
-    dict.to_list(model.granted)
-    |> list.sort(fn(a, b) { string.compare(a.0, b.0) })
-  assert names == expected as string.inspect(op)
-  list.each(signers, fn(signer) {
-    let allowed = case pairing.authorized(grants, signer) {
-      Ok(browser) -> browser.id == signer
-      Error(reason) -> {
-        assert reason == refusal.IrohBrowserForbidden
-        False
-      }
-    }
-    assert allowed == dict.has_key(model.granted, signer) as signer
-    assert list.contains(grants.revoked, signer)
-      == list.contains(model.revoked, signer)
-  })
+  check_browser_grants(grants, model, op)
   assert grants.enabled == model.enabled
   let redeemed_by = option.map(world.state.invitation, fn(p) { p.redeemed_by })
   let used_by = option.map(model.invitation, fn(i) { i.used_by })
@@ -488,4 +469,27 @@ fn redeem_model(
       }
     _ -> #(model, Refused("iroh_invitation_forbidden"))
   }
+}
+
+fn check_browser_grants(grants: Grants, model: Model, op: Op) -> Nil {
+  let names =
+    dict.to_list(grants.browsers)
+    |> list.map(fn(pair) { #(pair.0, { pair.1 }.name) })
+    |> list.sort(fn(a, b) { string.compare(a.0, b.0) })
+  let expected =
+    dict.to_list(model.granted)
+    |> list.sort(fn(a, b) { string.compare(a.0, b.0) })
+  assert names == expected as string.inspect(op)
+  list.each(signers, fn(signer) {
+    let allowed = case pairing.authorized(grants, signer) {
+      Ok(browser) -> browser.id == signer
+      Error(reason) -> {
+        assert reason == refusal.IrohBrowserForbidden
+        False
+      }
+    }
+    assert allowed == dict.has_key(model.granted, signer) as signer
+    assert list.contains(grants.revoked, signer)
+      == list.contains(model.revoked, signer)
+  })
 }
