@@ -26,7 +26,7 @@ import mist
 
 /// The most rows a page shows, the page schema's bound; the summary counts
 /// the rest.
-pub const shown = 200
+const shown = 200
 
 /// `/queue`: the page.
 pub fn operation() -> client_api.Operation {

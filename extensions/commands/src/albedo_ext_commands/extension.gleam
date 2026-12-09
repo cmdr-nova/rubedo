@@ -53,7 +53,7 @@ pub fn extension() -> extension.Extension {
 
 /// The host capabilities this extension uses: `/raise-cap` reads and changes
 /// the models whose context cap is raised for every session.
-pub const uses = [capability.Selection]
+const uses = [capability.Selection]
 
 const naming_instructions =
   "Session name: the session list shows what this session is called, and until named it falls back to the latest message. A background request names it alongside the first message. Once you know what the session is for, usually after the first exchange, name it yourself with `await commands.rename(\"fix flaky upload tests\")`. "

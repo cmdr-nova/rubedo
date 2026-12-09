@@ -290,10 +290,6 @@ fn overview_from_row_with_tokens(
   )
 }
 
-pub fn list_all(db: storage.Storage) -> Result(List(Overview), Error) {
-  list_all_at(db, settings.home())
-}
-
 pub fn list_all_at(
   db: storage.Storage,
   home: String,
@@ -311,10 +307,6 @@ pub fn list_all_at(
   Ok(list.map(rows, overview_from_row_with_tokens(_, tokens)))
 }
 
-pub fn overview(db: storage.Storage, id: String) -> Result(Overview, Error) {
-  overview_at(db, settings.home(), id)
-}
-
 pub fn overview_at(
   db: storage.Storage,
   home: String,
@@ -330,10 +322,6 @@ pub fn overview_at(
     None -> tokens_at(home)
   }
   Ok(overview_from_row_with_tokens(row, tokens))
-}
-
-pub fn find(db: storage.Storage, id: String) -> Result(Bot, Error) {
-  find_at(db, settings.home(), id)
 }
 
 pub fn find_at(
@@ -381,7 +369,7 @@ pub fn armed(
   armed_at(db, settings.home(), sessions)
 }
 
-pub fn armed_at(
+fn armed_at(
   db: storage.Storage,
   home: String,
   sessions: List(String),
@@ -424,10 +412,6 @@ pub fn retire(
 }
 
 /// Bots the manager keeps connected; a session still being imported has none.
-pub fn runnable(db: storage.Storage) -> Result(List(Runnable), Error) {
-  runnable_at(db, settings.home())
-}
-
 pub fn runnable_at(
   db: storage.Storage,
   home: String,
@@ -464,16 +448,6 @@ pub fn runnable_at(
       False -> Ok(bot.1)
     }
   })
-}
-
-pub fn create(
-  db: storage.Storage,
-  session: String,
-  name: String,
-  token: String,
-  owner_id: String,
-) -> Result(Bot, Error) {
-  create_at(db, settings.home(), session, name, token, owner_id)
 }
 
 pub fn create_at(
@@ -553,15 +527,6 @@ fn check_create_slot(
 
 /// One revision guards the whole edit. A new token is a new bot user, so
 /// what READY recorded for the old one is cleared and the memory epoch rotates.
-pub fn patch(
-  db: storage.Storage,
-  id: String,
-  revision: Int,
-  patch: Patch,
-) -> Result(Bot, Error) {
-  patch_at(db, settings.home(), id, revision, patch)
-}
-
 pub fn patch_at(
   db: storage.Storage,
   home: String,
@@ -681,14 +646,6 @@ fn check(
     Some(value) -> validate(value)
     None -> Ok(Nil)
   }
-}
-
-pub fn delete(
-  db: storage.Storage,
-  id: String,
-  revision: Int,
-) -> Result(Bot, Error) {
-  delete_at(db, settings.home(), id, revision)
 }
 
 pub fn delete_at(

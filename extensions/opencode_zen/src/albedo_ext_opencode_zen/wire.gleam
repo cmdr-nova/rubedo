@@ -111,7 +111,7 @@ pub fn stream(
 
 /// Zen's failures read as OpenAI's, except that its free tier refuses a
 /// request not shaped like OpenCode's own client with a 403 FreeTierError.
-pub fn refusal(status: Int, body: String) -> types.Error {
+fn refusal(status: Int, body: String) -> types.Error {
   case openai_refusal.openai(status, body), status {
     types.Refused(_, at, detail), 403 ->
       case string.contains(body, "FreeTierError") {

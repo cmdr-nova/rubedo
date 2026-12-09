@@ -74,7 +74,7 @@ pub fn owns_endpoint(home: String, endpoint: String) -> Bool {
   })
 }
 
-pub fn discovery_key(
+fn discovery_key(
   home: String,
   endpoint: String,
   keys: KeyEnvironment,

@@ -116,7 +116,7 @@ fn fast_mode(context: extension.ModelContext) -> extension.FastMode {
 }
 
 /// The profile's pinned account, explicit rotation, or single plain key.
-pub fn pool(
+fn pool(
   home: String,
   profile: String,
   session: String,

@@ -24,7 +24,7 @@ import gleam/result
 import gleam/string
 
 /// `IS_COMPONENTS_V2`: the message is built from components alone.
-pub const components_v2 = 32_768
+const components_v2 = 32_768
 
 /// `EPHEMERAL`: only the person who clicked sees the reply.
 const ephemeral = 64
@@ -606,7 +606,7 @@ fn reason_lines(set: QuestionSet) -> List(String) {
 }
 
 /// The text modal: the `data` of a `MODAL` interaction response.
-pub fn modal(modal: Modal) -> Json {
+fn modal(modal: Modal) -> Json {
   let optional = fn(name: String, value: String) -> Option(#(String, Json)) {
     case value {
       "" -> None

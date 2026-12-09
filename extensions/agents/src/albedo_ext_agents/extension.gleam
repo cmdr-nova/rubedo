@@ -1388,7 +1388,7 @@ fn found_json(
 /// that moved to another daemon. It lists every session and a session's
 /// children, reads and searches other sessions' messages, and reads where
 /// every session's kernel and jobs run.
-pub const uses = [
+const uses = [
   capability.Correspondence,
   capability.History,
   capability.Inbox,

@@ -113,7 +113,7 @@ fn route(
 /// job state through the session. Its service, bound to no session, lists
 /// and reads the jobs and output of the session a request names, which is
 /// that session's history, through the host's job book.
-pub const uses = [
+const uses = [
   capability.History,
   capability.Inbox,
   capability.KernelJobs,

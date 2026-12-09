@@ -84,7 +84,7 @@ fn route(
   )
 }
 
-pub fn login() -> oauth.Login {
+fn login() -> oauth.Login {
   oauth.Login(
     "colab",
     "Google Colab",

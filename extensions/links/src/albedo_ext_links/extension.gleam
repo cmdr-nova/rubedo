@@ -118,7 +118,7 @@ fn describe(member: String, presence: Presence) -> String {
 /// The host capabilities this extension uses: it lists sessions to link, tells
 /// linked sessions, announces link changes, and checks members' folders and
 /// hosts.
-pub const uses = [
+const uses = [
   capability.Hosts,
   capability.Inbox,
   capability.Invalidate,

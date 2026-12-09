@@ -135,7 +135,7 @@ pub fn from_fields(
   ))
 }
 
-pub fn request_fields() -> List(String) {
+fn request_fields() -> List(String) {
   [
     "model",
     "messages",

@@ -119,7 +119,7 @@ pub fn routes(
   ]
 }
 
-pub fn failure(error: ledger.Error) -> api.Failure {
+fn failure(error: ledger.Error) -> api.Failure {
   case error {
     ledger.Invalid(detail) -> api.invalid(detail)
     ledger.NotFound -> api.Failure(404, "not_found", "discord bot not found")

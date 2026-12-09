@@ -48,10 +48,6 @@ type State {
   )
 }
 
-pub fn reducer() -> Reducer {
-  reducer_for_model("")
-}
-
 /// Production entrypoint binds opaque replay to the exact requested model id.
 pub fn reducer_for_model(model: String) -> Reducer {
   albedo_model_stream.wrap(

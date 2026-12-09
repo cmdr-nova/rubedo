@@ -84,7 +84,7 @@ pub type Env {
 }
 
 /// The daemon's: the system clock, `inbox`'s timers, and the cache table.
-pub fn env(inbox: Subject(Message)) -> Env {
+fn env(inbox: Subject(Message)) -> Env {
   Env(
     now: albedo_clock.system_ms,
     after: fn(delay, message) {

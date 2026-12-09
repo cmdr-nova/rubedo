@@ -247,7 +247,7 @@ pub fn format_running(started_at: Int, now_ms: Int) -> String {
 
 /// A short bounded preview of a quiet cell's source (up to 6 lines and 400
 /// scalars) for the `/jobs` page row detail.
-pub fn code_preview(source: String) -> String {
+fn code_preview(source: String) -> String {
   let lines = string.split(source, "\n")
   let kept = list.take(lines, code_preview_lines)
   let snippet = string.join(kept, "\n") |> string.trim_end

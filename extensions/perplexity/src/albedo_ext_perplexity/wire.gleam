@@ -30,16 +30,6 @@ import gleam/result
 import gleam/string
 import gleam/string_tree.{type StringTree}
 
-/// Streams `request` through the Agent API and reduces its events, settling
-/// the turn only once the response is complete.
-pub fn stream(
-  client: Client,
-  request: Request,
-  on_event: fn(types.Event) -> types.Control,
-) -> Result(types.Turn, types.Error) {
-  stream_for_mode(client, request, False, on_event)
-}
-
 /// Streams a request with an explicit Fast-mode choice, validating eligibility
 /// before sending any request to the Agent API.
 pub fn stream_for_mode(

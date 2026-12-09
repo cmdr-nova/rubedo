@@ -138,7 +138,7 @@ fn resolve(
   )
 }
 
-pub fn pool(
+fn pool(
   home: String,
   profile: String,
   session: String,

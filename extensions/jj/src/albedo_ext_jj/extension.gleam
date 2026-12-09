@@ -831,8 +831,7 @@ fn verifying_version(
 
 /// The version in `jj --version`'s output, as `jj 0.46.0`, `jj 0.46.0-rc.1`,
 /// or `jj 0.46+build`; a missing patch is 0.
-@internal
-pub fn parse_version(output: String) -> Result(Version, Nil) {
+fn parse_version(output: String) -> Result(Version, Nil) {
   case string.split(string.trim(output), " ") {
     ["jj", text, ..] -> {
       let text = case string.split_once(text, "+") {

@@ -270,7 +270,7 @@ fn positive_seconds(value: Dynamic, default: Int) -> Int {
   }
 }
 
-pub fn decoder() -> decode.Decoder(Account) {
+fn decoder() -> decode.Decoder(Account) {
   use kind <- decode.optional_field("type", "", credentials.lenient_text())
   use id <- decode.optional_field(
     "_albedo_account_id",
@@ -398,7 +398,7 @@ pub fn org_id(account: Account) -> String {
   }
 }
 
-pub fn identity(account: Account) -> String {
+fn identity(account: Account) -> String {
   case account.credential {
     Key(key) -> token_identity(key)
     OAuth(v) ->
@@ -478,7 +478,7 @@ fn order_identity(account: Account) -> String {
   ])
 }
 
-pub fn label(account: Account) -> String {
+fn label(account: Account) -> String {
   let fallback = case account.credential {
     Key(_) -> "OpenCode Go key"
     OAuth(v) -> oauth_label(v.email, v.org_name, v.account_id)
@@ -611,7 +611,7 @@ fn encode_patch(account: Account) -> json.Json {
   }
 }
 
-pub fn candidates(
+fn candidates(
   home: String,
   name: String,
   keys: KeyEnvironment,

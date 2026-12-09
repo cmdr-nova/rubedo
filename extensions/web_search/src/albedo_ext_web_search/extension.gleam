@@ -162,4 +162,4 @@ fn answered(answer: web_search.Answer) -> json.Json {
 
 /// The host capabilities this extension uses: it calls the web search providers
 /// and announces search setting changes.
-pub const uses = [capability.Invalidate, capability.Providers]
+const uses = [capability.Invalidate, capability.Providers]

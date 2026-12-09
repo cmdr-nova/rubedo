@@ -64,11 +64,11 @@ pub type Version {
 pub type Failure =
   ledger_sql.FailuresRow
 
-pub const file_limit = 16_777_216
+const file_limit = 16_777_216
 
-pub const version_limit = 67_108_864
+const version_limit = 67_108_864
 
-pub const file_count_limit = 2000
+const file_count_limit = 2000
 
 pub const state_limit = 1_048_576
 
@@ -180,7 +180,7 @@ pub fn valid_path(path: String) -> Bool {
   && list.first(segments) != Ok(".albedo")
 }
 
-pub fn valid_title(title: String) -> Result(String, Error) {
+fn valid_title(title: String) -> Result(String, Error) {
   let title = string.trim(title)
   let length = scalars.length(title)
   case length {

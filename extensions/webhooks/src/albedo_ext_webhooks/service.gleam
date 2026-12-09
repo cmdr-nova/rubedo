@@ -39,7 +39,7 @@ pub fn handle(
   api.dispatch(routes(daemon), daemon, path, req)
 }
 
-pub fn routes(daemon: extension.Daemon) -> List(api.Route(extension.Daemon)) {
+fn routes(daemon: extension.Daemon) -> List(api.Route(extension.Daemon)) {
   let _daemon = daemon
   [
     api.Route(

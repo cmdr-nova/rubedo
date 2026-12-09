@@ -49,7 +49,7 @@ import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 
-pub const name = "persistent-agent"
+const name = "persistent-agent"
 
 /// The origin of the note each memory answers, and of the note that asks
 /// for a new one.

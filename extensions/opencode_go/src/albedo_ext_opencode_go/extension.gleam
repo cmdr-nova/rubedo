@@ -63,7 +63,7 @@ fn profile_quota(
   usage_feed.key_target(provider_name, name, key_accounts.key(account))
 }
 
-pub fn login() -> oauth.Login {
+fn login() -> oauth.Login {
   oauth.Login(
     provider_name,
     "OpenCode Go",
@@ -211,24 +211,6 @@ fn limited(
 ) -> Result(rotation.Limited, Nil) {
   accounts.limited(home, profile, keys, client.account, limit)
   |> result.replace_error(Nil)
-}
-
-/// A 429 reaching here has already tried the profile's rotation members with room.
-pub fn explain_key(
-  home: String,
-  profile: String,
-  keys: KeyEnvironment,
-  client: Connection,
-  error: types.Error,
-) -> Option(String) {
-  case error {
-    types.Refused(types.RateLimited(limit), ..) ->
-      explain_marked(
-        error,
-        limited(home, profile, keys, client, limit) |> option.from_result,
-      )
-    _ -> explain(error)
-  }
 }
 
 fn explain_marked(

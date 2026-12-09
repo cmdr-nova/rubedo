@@ -39,7 +39,7 @@ const tick_ms = 15_000
 
 /// Where the relay reads a browser's endpoint from: the SDK starts a helper
 /// with its script and its environment, never extra arguments.
-pub const endpoint_variable = "ALBEDO_BROWSER_VIEW_ENDPOINT"
+const endpoint_variable = "ALBEDO_BROWSER_VIEW_ENDPOINT"
 
 /// The helper script, beside the kernel's own in the daemon's Python tree.
 const helper_script = "albedo_browser_view.py"

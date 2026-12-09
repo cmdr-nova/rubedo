@@ -10,11 +10,6 @@ pub fn extension() -> harness_extension.Extension {
   extension_with(fn() { albedo_env.get("HOME") })
 }
 
-/// Explicit home keeps tests and embedders isolated from the process environment.
-pub fn extension_at(home: String) -> harness_extension.Extension {
-  extension_with(fn() { home })
-}
-
 /// The host finds, selects and reads the instruction files
 /// (`Preparation.instructions`); this extension chooses the home whose
 /// global files count and contributes what the host loaded.

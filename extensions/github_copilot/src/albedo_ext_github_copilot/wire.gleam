@@ -72,7 +72,7 @@ pub type Identity {
   )
 }
 
-pub fn headers(client: Client, request: Request) -> List(#(String, String)) {
+fn headers(client: Client, request: Request) -> List(#(String, String)) {
   let vision = case
     list.any(request.input, fn(input) {
       case input {
@@ -252,7 +252,7 @@ pub fn stream(
 /// `copilot_usage.total_nano_aiu` is a number of billionths of an AI credit,
 /// and one credit costs one cent. A credit is part of the subscription, so the
 /// amount is counted against the plan and is not charged to a balance.
-pub fn cost(frame: Dynamic) -> Option(types.Cost) {
+fn cost(frame: Dynamic) -> Option(types.Cost) {
   cost.price_at(frame, ["copilot_usage", "total_nano_aiu"])
   |> option.map(fn(nanos) {
     types.Cost(
@@ -270,7 +270,7 @@ const nanos_per_dollar = 100_000_000_000.0
 /// Copilot's failures on any of its routes. A 403 refuses a model the account
 /// is not entitled to, a 404 a model it does not serve, and a 429 is lasting
 /// when its words say quota or rate limit, since Copilot names no code for it.
-pub fn refusal(status: Int, body: String) -> Error {
+fn refusal(status: Int, body: String) -> Error {
   case openai_refusal.openai(status, body), status {
     types.Refused(_, at, detail), 403 ->
       types.Refused(types.AccountBlocked(types.NotEntitled), at, detail)
@@ -296,7 +296,7 @@ pub fn refusal(status: Int, body: String) -> Error {
 }
 
 /// A ChatCompletions-projected request as a Copilot `/responses` exchange.
-pub fn encode_responses(
+fn encode_responses(
   client: Client,
   request: Request,
 ) -> Result(albedo_openai.Exchange, Error) {
@@ -319,7 +319,7 @@ pub fn encode_responses(
 /// price where five minutes costs 1.25×, and the last message changes every
 /// turn. VS Code's Copilot client uses five minutes by default, so albedo does
 /// too.
-pub const cache_ttl_seconds = 300
+const cache_ttl_seconds = 300
 
 /// What `encode_messages` marks, as the request ledger records it.
 pub fn cache_marks(request: Request) -> List(types.CacheMark) {

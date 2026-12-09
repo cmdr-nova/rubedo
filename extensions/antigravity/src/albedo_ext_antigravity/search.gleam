@@ -83,7 +83,7 @@ pub fn run(
 
 /// `text` with each markdown link `[label](http…)` cut to its label; code
 /// such as `f[T any](v T)` keeps its brackets.
-pub fn unlink(text: String) -> String {
+fn unlink(text: String) -> String {
   case string.split_once(text, "](") {
     Error(_) -> text
     Ok(#(before, after)) ->

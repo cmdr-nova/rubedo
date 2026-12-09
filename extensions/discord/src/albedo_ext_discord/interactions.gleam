@@ -22,7 +22,7 @@ import gleam/option.{type Option, None, Some}
 import gleam/result
 
 /// How a settled card names where it was settled.
-pub const via = "discord"
+const via = "discord"
 
 /// The most open cards one sweep reads.
 const sweep_limit = 64

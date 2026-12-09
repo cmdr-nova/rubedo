@@ -117,7 +117,7 @@ pub fn resolve(home: String, endpoint: String) -> Result(String, String) {
 /// refreshed one when a grant can renew it (promoting legacy `honcho` grants
 /// into `accounts.honcho`), or the stored token unchanged when no grant is
 /// saved.
-pub fn access(
+fn access(
   home: String,
   endpoint: String,
   stored: Stored,
@@ -213,7 +213,7 @@ fn transient_outcome(
 /// `credentials.renew` when its access token is stale so the rotation is
 /// saved back onto that account, or marking `credentials.refuse` when the
 /// refresh token is definitively rejected.
-pub fn account_access(
+fn account_access(
   account: credentials.Stored(Stored),
   endpoint: String,
 ) -> Result(String, String) {

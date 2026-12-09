@@ -575,7 +575,7 @@ fn encode_env_values(values: Dict(String, EnvValue)) -> Json {
 /// MCP overlay. Configured MCP posts Events and channel events and asks which
 /// sessions select it (`Inbox`, `Selection`), and enumerates the sessions a
 /// channel listener may reach (`Sessions`).
-pub const editor_uses = [capability.EditorOverlay]
+const editor_uses = [capability.EditorOverlay]
 
 /// The daemon's listeners, not a session's prepared tool bundle: the Events
 /// poll loop and the channel listeners share one supervisor.
@@ -666,7 +666,7 @@ fn start_listeners(
 /// events to sessions and asks which sessions select it (`Inbox`,
 /// `Selection`), and posts filter frames to any session's kernel
 /// (`KernelEvents` with `Sessions`).
-pub const uses = [
+const uses = [
   capability.Inbox,
   capability.KernelEvents,
   capability.Selection,

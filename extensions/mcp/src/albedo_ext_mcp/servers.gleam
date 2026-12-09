@@ -65,7 +65,7 @@ pub fn valid_name(name: String) -> Bool {
 }
 
 /// A timeout or retry in milliseconds: a whole number from 1 to 3,600,000.
-pub fn positive_ms(value: Dynamic) -> Result(Int, Nil) {
+fn positive_ms(value: Dynamic) -> Result(Int, Nil) {
   case decode.run(value, decode.int) {
     Ok(ms) if ms > 0 && ms <= 3_600_000 -> Ok(ms)
     _ -> Error(Nil)

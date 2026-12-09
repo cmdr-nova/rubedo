@@ -485,4 +485,4 @@ pub fn conversation(seed: String) -> String {
 
 /// The host capabilities this extension uses: it lists models and efforts and
 /// forwards requests to a profile's upstream.
-pub const uses = [capability.Models, capability.Upstream]
+const uses = [capability.Models, capability.Upstream]

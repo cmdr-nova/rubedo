@@ -29,10 +29,10 @@ pub const content_limit = 16_384
 pub const meta_limit = 16
 
 /// Scalars of one meta value one event keeps.
-pub const value_limit = 256
+const value_limit = 256
 
 /// Bytes of the longest meta key one event keeps.
-pub const key_limit = 64
+const key_limit = 64
 
 /// One notification's bounded parts: its content, cut and marked at
 /// `content_limit`, and its usable meta pairs in key order.

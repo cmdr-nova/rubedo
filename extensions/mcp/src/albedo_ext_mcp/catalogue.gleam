@@ -55,7 +55,7 @@ pub type Summary {
 
 /// Required lists fail discovery. Templates and prompts remain optional, even
 /// when their capability was advertised and listing them fails.
-pub fn discover(
+fn discover(
   name: String,
   connection: client.Client,
   timeout: Int,

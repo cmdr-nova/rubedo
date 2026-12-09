@@ -176,7 +176,7 @@ pub fn export_snapshot(workspace: String) -> Result(files.Snapshot, String) {
 }
 
 /// Imports once per origin, transfer, source workspace and target file.
-pub fn import_snapshot(
+fn import_snapshot(
   target: String,
   origin: String,
   transfer_id: String,

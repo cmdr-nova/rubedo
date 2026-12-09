@@ -32,10 +32,6 @@ pub type Client {
   Client(connection: albedo_openai.Client, session_id: String)
 }
 
-pub fn client(base_url: String, key: String, session: String) -> Client {
-  Client(albedo_openai.client(ChatCompletions, base_url, key), session)
-}
-
 pub fn stream(
   client: Client,
   request: Request,

@@ -45,7 +45,7 @@ pub fn extension() -> extension.Extension {
   )
 }
 
-pub const uses = [
+const uses = [
   capability.Inbox,
   capability.SessionState,
   capability.Invalidate,

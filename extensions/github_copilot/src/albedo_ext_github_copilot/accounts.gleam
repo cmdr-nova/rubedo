@@ -49,7 +49,7 @@ type Profile {
   Profile(endpoint: String, bound: Bool, inline: Bool)
 }
 
-pub const default_endpoint = "https://api.githubcopilot.com"
+const default_endpoint = "https://api.githubcopilot.com"
 
 const store = "github-copilot"
 

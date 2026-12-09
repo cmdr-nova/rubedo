@@ -120,7 +120,7 @@ const tick_ms = 2000
 const backoff_limit_ms = 60_000
 
 /// How long a request to a bot process may wait for its reply.
-pub const request_timeout = 15_000
+const request_timeout = 15_000
 
 const catch_up_timeout = 60_000
 

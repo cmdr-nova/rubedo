@@ -87,7 +87,7 @@ fn optional_text(
   decode.optional_field(name, None, decode.optional(decode.string), next)
 }
 
-pub fn author_decoder() -> decode.Decoder(Author) {
+fn author_decoder() -> decode.Decoder(Author) {
   use id <- decode.field("id", decode.string)
   use username <- decode.optional_field("username", "", decode.string)
   use global_name <- optional_text("global_name")
@@ -358,7 +358,7 @@ pub fn ingest(
   with_memory(db, inbox, bot, self_id, message, debounce_ms, None, None)
 }
 
-pub fn with_memory(
+fn with_memory(
   db: storage.Storage,
   inbox: input.Inbox,
   bot: String,

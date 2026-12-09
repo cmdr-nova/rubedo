@@ -445,7 +445,7 @@ fn descriptor(
   page(group, members) |> result.map(client_api.page)
 }
 
-pub fn page(
+fn page(
   group: ledger.Group,
   members: List(String),
 ) -> Result(client_api.Page, String) {

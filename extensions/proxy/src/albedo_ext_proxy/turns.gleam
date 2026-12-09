@@ -16,7 +16,7 @@ pub const tables = ["proxy_turns"]
 
 /// A turn unused this long is deleted the next time a turn is saved: 30 days.
 /// Replaying a turn counts as use.
-pub const kept_seconds = 2_592_000
+const kept_seconds = 2_592_000
 
 /// Replay refreshes a turn's last use at most this often, so a long
 /// conversation does not rewrite every row it replays on every request.

@@ -14,7 +14,7 @@ import gleam/string
 pub const tables = ["persistent_agent_failed_merge"]
 
 /// How long a batch that failed waits before a fold tries it again.
-pub const backoff_ms = 86_400_000
+const backoff_ms = 86_400_000
 
 /// Records that the merge of `nodes` failed at `now`, and forgets the
 /// session's records whose backoff is over.

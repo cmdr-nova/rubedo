@@ -109,4 +109,4 @@ const vent_instructions =
 
 /// The host capabilities this extension uses: it posts paperclip notices to
 /// sessions and announces paperclip changes.
-pub const uses = [capability.Inbox, capability.Invalidate]
+const uses = [capability.Inbox, capability.Invalidate]

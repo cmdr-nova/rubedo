@@ -234,7 +234,7 @@ fn try_ready(
   ready
 }
 
-pub fn renew(
+fn renew(
   stored: credentials.Stored(Account),
 ) -> Result(credentials.Stored(Account), String) {
   case refresh_stored(stored) {

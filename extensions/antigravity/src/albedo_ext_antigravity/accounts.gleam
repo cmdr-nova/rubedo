@@ -112,7 +112,7 @@ pub fn decoder() -> decode.Decoder(Account) {
   }
 }
 
-pub fn identity(account: Account) -> String {
+fn identity(account: Account) -> String {
   account_identity(account.email, account.tokens.refresh)
 }
 

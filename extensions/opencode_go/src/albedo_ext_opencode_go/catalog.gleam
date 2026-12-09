@@ -21,7 +21,7 @@ import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 
-pub const default_base_url = "https://opencode.ai/inference/go/v1"
+const default_base_url = "https://opencode.ai/inference/go/v1"
 
 pub fn catalog() -> extension.ModelCatalog {
   extension.ModelCatalog(lookup, list_models, None)

@@ -92,4 +92,4 @@ pub fn extension() -> harness_extension.Extension {
 
 /// The host capabilities this extension uses: it posts work notices to sessions
 /// and announces work changes.
-pub const uses = [capability.Inbox, capability.Invalidate]
+const uses = [capability.Inbox, capability.Invalidate]

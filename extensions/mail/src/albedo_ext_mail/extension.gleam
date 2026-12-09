@@ -126,7 +126,7 @@ fn handle(
 /// requests, and shows, drops, and orders the queue of the session a queue
 /// request names through that session's state, from a service bound to no
 /// session.
-pub const uses = [
+const uses = [
   capability.Correspondence,
   capability.Inbox,
   capability.Mail,

@@ -483,23 +483,6 @@ pub fn create_at(
   )
 }
 
-pub fn create_configured(
-  db: storage.Storage,
-  actor: Actor,
-  session: String,
-  definition: Definition,
-  supplied_secret: Option(String),
-) -> Result(Provisioned, Error) {
-  create_configured_at(
-    db,
-    settings.home(),
-    actor,
-    session,
-    definition,
-    supplied_secret,
-  )
-}
-
 pub fn create_configured_at(
   db: storage.Storage,
   home: String,
@@ -1168,17 +1151,6 @@ pub fn events_since(
 
 /// Ingress and enqueue are one serialized store operation. Never return a signing
 /// key to the HTTP handler, and never acknowledge a delivery before its insert.
-pub fn accept(
-  db: storage.Storage,
-  inbox: input.Inbox,
-  id: String,
-  headers: List(#(String, String)),
-  body: BitArray,
-  event_key: Option(String),
-) -> Result(String, Error) {
-  accept_at(db, inbox, settings.home(), id, headers, body, event_key)
-}
-
 pub fn accept_at(
   db: storage.Storage,
   inbox: input.Inbox,

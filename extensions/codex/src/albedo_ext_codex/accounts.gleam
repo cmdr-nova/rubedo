@@ -12,7 +12,6 @@ import albedo_sdk/usage_feed
 import gleam/bit_array
 import gleam/bool
 import gleam/dict
-import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/float
 import gleam/int
@@ -94,7 +93,7 @@ pub fn identity(value: Account) -> String {
 
 /// The token's user: the auth claim's `chatgpt_user_id`, else its `sub`.
 /// Empty for a token that is not a readable JWT.
-pub fn person(token: String) -> String {
+fn person(token: String) -> String {
   let decoder = {
     use auth <- decode.optional_field(
       "https://api.openai.com/auth",
@@ -203,10 +202,6 @@ fn payload_claims(
   )
 }
 
-pub fn public_email(value: Dynamic) -> String {
-  decode.run(value, fields()) |> result.map(email) |> result.unwrap("")
-}
-
 fn valid(value: Account) -> Bool {
   value.access != ""
   && value.refresh != ""
@@ -255,7 +250,7 @@ fn choose(
   }
 }
 
-pub fn renew(
+fn renew(
   stored: credentials.Stored(Account),
 ) -> Result(credentials.Stored(Account), String) {
   case refresh_stored(stored) {
@@ -461,7 +456,7 @@ fn parse_exchange(body: BitArray) -> Result(Account, String) {
   }
 }
 
-pub fn encode(value: Account) -> json.Json {
+fn encode(value: Account) -> json.Json {
   json.object([
     #("type", json.string("oauth")),
     #("access", json.string(value.access)),

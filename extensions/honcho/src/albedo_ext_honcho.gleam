@@ -25,7 +25,7 @@ import gleam/regexp
 import gleam/result
 import gleam/string
 
-pub const uses = [
+const uses = [
   capability.Selection,
   capability.History,
   capability.Sessions,

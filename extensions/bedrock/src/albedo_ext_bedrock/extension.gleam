@@ -260,7 +260,7 @@ fn explain(error: types.Error) -> Option(String) {
 }
 
 /// `configured` as given, or — when blank — bedrock-runtime in `region`.
-pub fn effective_base_url(
+fn effective_base_url(
   configured: String,
   region: String,
 ) -> Result(String, String) {

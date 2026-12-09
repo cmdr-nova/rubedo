@@ -31,7 +31,7 @@ pub const max_open = 50
 pub const max_done = 50
 
 /// How many items one listing answers, open items first.
-pub const page = 100
+const page = 100
 
 pub type Item {
   Item(id: Int, session: String, text: String, done: Bool, created_at: String)

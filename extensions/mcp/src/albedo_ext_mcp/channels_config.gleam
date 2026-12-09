@@ -13,10 +13,10 @@ import gleam/result
 import gleam/string
 
 /// The quiet window an event waits when the settings name none.
-pub const default_debounce_ms = 1500
+const default_debounce_ms = 1500
 
 /// The longest quiet window the settings accept.
-pub const max_debounce_ms = 7000
+const max_debounce_ms = 7000
 
 /// One configured server whose saved settings turn its channel on.
 pub type Server {

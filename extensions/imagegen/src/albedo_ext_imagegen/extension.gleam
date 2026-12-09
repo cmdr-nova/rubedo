@@ -455,4 +455,4 @@ fn selected(
 
 /// The host capabilities this extension uses: it calls the session's image
 /// generation providers.
-pub const uses = [capability.Providers]
+const uses = [capability.Providers]

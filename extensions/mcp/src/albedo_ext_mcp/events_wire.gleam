@@ -31,16 +31,16 @@ import gleam/string
 pub const identifier = client.events_extension
 
 /// Descriptors one `events/list` may keep.
-pub const max_descriptors = 256
+const max_descriptors = 256
 
 /// Pages an `events/list` may take before its cursor is not believed.
-pub const max_pages = 16
+const max_pages = 16
 
 /// The `maxEvents` every `events/poll` asks for.
 pub const max_events = 50
 
 /// The largest `events/poll` result, in bytes of its JSON text.
-pub const max_response_bytes = 262_144
+const max_response_bytes = 262_144
 
 const max_name_bytes = 256
 

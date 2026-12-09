@@ -250,7 +250,7 @@ fn refresh_with_token(
 /// insufficient_scope keeps the token and asks for the wider scope, the
 /// union of what was asked before and what the challenge names (2026-07-28
 /// basic/authorization, "Step-Up Authorization Flow").
-pub fn challenged(
+fn challenged(
   home: String,
   name: String,
   url: String,

@@ -42,7 +42,7 @@ pub type Edit {
 }
 
 /// Scope remains an exact catalog key; scanning requires a local absolute path.
-pub fn validate_workspace(workspace: String) -> Result(Nil, String) {
+fn validate_workspace(workspace: String) -> Result(Nil, String) {
   use _ <- result.try(validate_text(workspace, 4096))
   check(
     workspace == "" || is_absolute(workspace),
@@ -50,7 +50,7 @@ pub fn validate_workspace(workspace: String) -> Result(Nil, String) {
   )
 }
 
-pub fn directory(home: String, workspace: String) -> String {
+fn directory(home: String, workspace: String) -> String {
   case workspace {
     "" -> albedo_file.absolute(albedo_file.join(home, "personas"))
     _ -> albedo_file.join(workspace, ".albedo/personas")

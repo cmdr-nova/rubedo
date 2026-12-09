@@ -230,7 +230,7 @@ fn valid_assigned(assigned: Option(String)) -> Bool {
   }
 }
 
-pub fn environment(pair: Pair) -> List(#(String, String)) {
+fn environment(pair: Pair) -> List(#(String, String)) {
   let auth = case string.split_once(pair.server, ":") {
     Ok(#("spectrum", project)) -> [
       #("PHOTON_PROJECT_FILE", project_file()),

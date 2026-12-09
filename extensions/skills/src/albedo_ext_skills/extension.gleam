@@ -30,11 +30,6 @@ pub fn extension() -> harness_extension.Extension {
   extension_with(catalog.native_home)
 }
 
-/// Explicit home keeps integration tests and embedders isolated.
-pub fn extension_at(home: String) -> harness_extension.Extension {
-  extension_with(fn() { home })
-}
-
 fn extension_with(home: fn() -> String) -> harness_extension.Extension {
   harness_extension.Extension(
     "skills",

@@ -31,7 +31,7 @@ pub fn changed(state: State, name: String) -> State {
 }
 
 /// A queued turn end survives later activity in the same mailbox burst.
-pub fn coalesce(turn_ended: Bool, later_ended: Bool) -> Bool {
+fn coalesce(turn_ended: Bool, later_ended: Bool) -> Bool {
   turn_ended || later_ended
 }
 

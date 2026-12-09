@@ -49,7 +49,7 @@ pub fn extension() -> extension.Extension {
   )
 }
 
-pub fn login() -> oauth.Login {
+fn login() -> oauth.Login {
   oauth.Login(
     provider_name,
     "GitHub Copilot",
@@ -98,7 +98,7 @@ fn resolve(
 }
 
 /// The profile's pinned account, explicit rotation, or single plain credential.
-pub fn pool(
+fn pool(
   home: String,
   profile: String,
   session: String,
@@ -138,26 +138,6 @@ pub fn pool(
     },
     reject: fn(connection) { accounts.expire(connection.access) },
   )
-}
-
-/// A 429 reaching here has already moved through the profile's rotation members
-/// that have room.
-pub fn explain_key(
-  home: String,
-  profile: String,
-  keys: KeyEnvironment,
-  client: Connection,
-  error: types.Error,
-) -> Option(String) {
-  case error {
-    types.Refused(types.RateLimited(limit), ..) ->
-      explain_marked(
-        error,
-        accounts.mark(home, profile, keys, client.access, limit)
-          |> option.from_result,
-      )
-    _ -> explain(error)
-  }
 }
 
 fn explain_marked(

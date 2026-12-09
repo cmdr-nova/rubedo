@@ -22,7 +22,7 @@ import gleam/result
 import gleam/string
 import sqlight
 
-pub const uses = [
+const uses = [
   capability.Selection,
   capability.Inbox,
   capability.Correspondence,

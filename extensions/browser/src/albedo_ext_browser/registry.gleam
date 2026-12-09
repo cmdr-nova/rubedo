@@ -17,7 +17,7 @@ import gleam/option.{type Option}
 import gleam/result
 
 /// Browsers one session may have registered at once.
-pub const per_session_limit = 8
+const per_session_limit = 8
 
 /// What a session's kernel registered: the endpoint is the daemon's own
 /// business, so it stays out of `Public`.

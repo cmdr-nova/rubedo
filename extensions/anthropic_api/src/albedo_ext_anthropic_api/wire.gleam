@@ -20,7 +20,7 @@ import gleam/string
 
 pub const cache_ttl_seconds = 300
 
-pub const blocks_detail = "anthropic-api.blocks"
+const blocks_detail = "anthropic-api.blocks"
 
 /// Refuse unsafe URLs and header values before transport acquires a socket.
 pub fn valid_endpoint(endpoint: String) -> Bool {
@@ -58,7 +58,7 @@ pub fn stream(
   )
 }
 
-pub fn encode(
+fn encode(
   client: albedo_openai.Client,
   request: types.Request,
 ) -> Result(albedo_openai.Exchange, types.Error) {

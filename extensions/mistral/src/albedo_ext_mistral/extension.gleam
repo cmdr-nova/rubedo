@@ -55,7 +55,7 @@ pub fn extension() -> extension.Extension {
   )
 }
 
-pub fn login() -> oauth.Login {
+fn login() -> oauth.Login {
   oauth.Login(
     provider_name,
     "Mistral",
@@ -96,7 +96,7 @@ fn resolve(
 
 /// The profile's own key, pinned account or rotation, else the saved or
 /// environment key.
-pub fn pool(
+fn pool(
   home: String,
   profile: String,
   session: String,

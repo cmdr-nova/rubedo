@@ -19,7 +19,7 @@ import gleam/string
 
 /// The gateway root. It serves both the catalog and inference, and is the
 /// endpoint OpenCode's own free-tier requests go to.
-pub const default_base_url = "https://opencode.ai/zen/v1"
+const default_base_url = "https://opencode.ai/zen/v1"
 
 pub fn catalog() -> extension.ModelCatalog {
   extension.ModelCatalog(lookup, list_models, None)
