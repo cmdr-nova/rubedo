@@ -111,61 +111,82 @@ func (m *WebhooksPageModel) loadCmd(gen int) tea.Cmd {
 		if conn == nil {
 			return webhooksLoadedMsg{Gen: gen, Err: errors.New("daemon connection unavailable")}
 		}
-		mounted := true
-		extensions, err := daemon.ListExtensions(context.Background(), conn, sessionID)
+		ctx := context.Background()
+		mounted, err := checkWebhooksExtension(ctx, conn, sessionID)
 		if err != nil {
 			return webhooksLoadedMsg{Gen: gen, Err: err}
 		}
-		if i := slices.IndexFunc(extensions, func(ext ExtensionItem) bool { return ext.Name == "webhooks" }); i >= 0 {
-			mounted = extensions[i].GlobalEnabled
-			if !extensions[i].Enabled {
-				return webhooksLoadedMsg{Gen: gen, Err: errors.New("webhooks are off for this session; turn them on in /extensions")}
-			}
-		}
-		all, err := daemon.ListAllSessions(context.Background(), conn)
+		sessions, err := fetchWebhookSessions(ctx, conn, sessionID)
 		if err != nil {
 			return webhooksLoadedMsg{Gen: gen, Err: err}
 		}
-		var sessions []daemon.Session
-		for _, s := range all {
-			if s.ID == sessionID {
-				sessions = slices.Insert(sessions, 0, s)
-			} else {
-				sessions = append(sessions, s)
-			}
-		}
-		rows, err := daemon.ListWebhooks(context.Background(), conn, "")
+		rows, err := daemon.ListWebhooks(ctx, conn, "")
 		if err != nil {
 			return webhooksLoadedMsg{Gen: gen, Err: err}
 		}
-		permission, err := daemon.GetWebhookPermission(context.Background(), conn, sessionID)
+		permission, err := daemon.GetWebhookPermission(ctx, conn, sessionID)
 		if err != nil {
 			return webhooksLoadedMsg{Gen: gen, Err: err}
 		}
-		agent := permission.AgentManagement
-		hooks := make([]webhookEntry, len(rows))
-		for i, entry := range rows {
-			hook := entry.Hook
-			deferred := ""
-			if entry.Deferred != nil {
-				deferred = *entry.Deferred
-			}
-			hooks[i] = webhookEntry{
-				ETag: hook.ETag, ID: hook.ID, Session: hook.Session, Name: hook.Name, URL: hook.URL, Address: hook.Address,
-				Header: hook.Header, Prefix: hook.Prefix, Enabled: hook.Enabled,
-				Queued: entry.Queued, Deferred: deferred,
-			}
-		}
-		// Group by session in the order they are offered, current first.
-		rank := func(id string) int {
-			if i := slices.IndexFunc(sessions, func(s daemon.Session) bool { return s.ID == id }); i >= 0 {
-				return i
-			}
-			return len(sessions)
-		}
-		slices.SortStableFunc(hooks, func(a, b webhookEntry) int { return cmp.Compare(rank(a.Session), rank(b.Session)) })
-		return webhooksLoadedMsg{Sessions: sessions, Hooks: hooks, Agent: agent, Mounted: mounted, PermissionETag: permission.ETag, Gen: gen}
+		hooks := buildWebhookEntries(rows, sessions)
+		return webhooksLoadedMsg{Sessions: sessions, Hooks: hooks, Agent: permission.AgentManagement, Mounted: mounted, PermissionETag: permission.ETag, Gen: gen}
 	}
+}
+
+func checkWebhooksExtension(ctx context.Context, conn *daemon.Connection, sessionID string) (bool, error) {
+	extensions, err := daemon.ListExtensions(ctx, conn, sessionID)
+	if err != nil {
+		return false, err
+	}
+	i := slices.IndexFunc(extensions, func(ext ExtensionItem) bool { return ext.Name == "webhooks" })
+	if i < 0 {
+		return true, nil
+	}
+	if !extensions[i].Enabled {
+		return false, errors.New("webhooks are off for this session; turn them on in /extensions")
+	}
+	return extensions[i].GlobalEnabled, nil
+}
+
+func fetchWebhookSessions(ctx context.Context, conn *daemon.Connection, currentSession string) ([]daemon.Session, error) {
+	all, err := daemon.ListAllSessions(ctx, conn)
+	if err != nil {
+		return nil, err
+	}
+	sessions := make([]daemon.Session, 0, len(all))
+	for _, item := range all {
+		if item.ID == currentSession {
+			sessions = slices.Insert(sessions, 0, item)
+		} else {
+			sessions = append(sessions, item)
+		}
+	}
+	return sessions, nil
+}
+
+func buildWebhookEntries(rows []daemon.WebhookEntry, sessions []daemon.Session) []webhookEntry {
+	hooks := make([]webhookEntry, len(rows))
+	for i, entry := range rows {
+		hook := entry.Hook
+		deferred := ""
+		if entry.Deferred != nil {
+			deferred = *entry.Deferred
+		}
+		hooks[i] = webhookEntry{
+			ETag: hook.ETag, ID: hook.ID, Session: hook.Session, Name: hook.Name, URL: hook.URL, Address: hook.Address,
+			Header: hook.Header, Prefix: hook.Prefix, Enabled: hook.Enabled,
+			Queued: entry.Queued, Deferred: deferred,
+		}
+	}
+	// Group by session in the order they are offered, current first.
+	rank := func(id string) int {
+		if i := slices.IndexFunc(sessions, func(s daemon.Session) bool { return s.ID == id }); i >= 0 {
+			return i
+		}
+		return len(sessions)
+	}
+	slices.SortStableFunc(hooks, func(a, b webhookEntry) int { return cmp.Compare(rank(a.Session), rank(b.Session)) })
+	return hooks
 }
 
 // save runs steps in order and stops at the first failure; a generated secret
@@ -173,50 +194,68 @@ func (m *WebhooksPageModel) loadCmd(gen int) tea.Cmd {
 func (m *WebhooksPageModel) save(gen int, notice string, steps ...daemon.WebhookRequest) tea.Cmd {
 	conn, sessionID := m.Conn, m.SessionID
 	return func() tea.Msg {
-		var reveal *webhookSecret
-		created, etag := "", ""
-		for _, step := range steps {
-			if step.HookID == "" {
-				step.HookID = created
-			}
-			if etag != "" && step.HookID == created {
-				step.ETag = etag
-			}
-			var res *daemon.WebhookResult
-			var err error
-			switch step.Action {
-			case daemon.WebhookCreate:
-				res, err = daemon.CreateWebhook(context.Background(), conn, daemon.WebhookCreateRequest{SessionID: step.SessionID, Name: step.Name, Secret: optionalWebhookText(step.Secret), SignatureHeader: optionalWebhookText(step.Header), SignaturePrefix: &step.Prefix})
-			case daemon.WebhookSignature:
-				res, err = daemon.EditWebhook(context.Background(), conn, step.HookID, step.ETag, daemon.WebhookPatch{SignatureHeader: protocol.SetPatch(step.Header), SignaturePrefix: protocol.SetPatch(step.Prefix)})
-			case daemon.WebhookRotate:
-				res, err = daemon.RotateWebhookSecret(context.Background(), conn, step.HookID, step.ETag, step.Secret)
-			case daemon.WebhookEnable, daemon.WebhookDisable:
-				enabled := step.Action == daemon.WebhookEnable
-				res, err = daemon.EditWebhook(context.Background(), conn, step.HookID, step.ETag, daemon.WebhookPatch{Enabled: protocol.SetPatch(enabled)})
-			case daemon.WebhookDelete:
-				res, err = daemon.DeleteWebhook(context.Background(), conn, step.HookID, step.ETag)
-			case daemon.WebhookAgentEnable, daemon.WebhookAgentDisable:
-				res, err = daemon.SetWebhookPermission(context.Background(), conn, sessionID, step.ETag, step.Action == daemon.WebhookAgentEnable)
-			default:
-				err = errors.New("unknown webhook form action")
-			}
-			if err != nil {
-				// The hook exists with this secret even though a later step
-				// failed, so it still has to be shown.
-				return webhooksSavedMsg{Reveal: reveal, Gen: gen, Err: err}
-			}
-			if res.Message != "" {
-				notice = res.Message
-			}
-			if res.Hook != nil {
-				created, etag = res.Hook.ID, res.Hook.ETag
-				if res.Secret != "" {
-					reveal = &webhookSecret{Hook: res.Hook.Name, Session: res.Hook.Session, Secret: res.Secret}
-				}
-			}
+		msg := runWebhookSteps(context.Background(), conn, sessionID, notice, steps)
+		msg.Gen = gen
+		return msg
+	}
+}
+
+func runWebhookSteps(ctx context.Context, conn *daemon.Connection, sessionID, notice string, steps []daemon.WebhookRequest) webhooksSavedMsg {
+	var reveal *webhookSecret
+	created, etag := "", ""
+	for _, step := range steps {
+		if step.HookID == "" {
+			step.HookID = created
 		}
-		return webhooksSavedMsg{Notice: notice, Reveal: reveal, Gen: gen}
+		if etag != "" && step.HookID == created {
+			step.ETag = etag
+		}
+		res, err := runWebhookStep(ctx, conn, sessionID, step)
+		if err != nil {
+			// The hook exists with this secret even though a later step
+			// failed, so it still has to be shown.
+			return webhooksSavedMsg{Reveal: reveal, Err: err}
+		}
+		if res.Message != "" {
+			notice = res.Message
+		}
+		if res.Hook == nil {
+			continue
+		}
+		created, etag = res.Hook.ID, res.Hook.ETag
+		if res.Secret != "" {
+			reveal = &webhookSecret{Hook: res.Hook.Name, Session: res.Hook.Session, Secret: res.Secret}
+		}
+	}
+	return webhooksSavedMsg{Notice: notice, Reveal: reveal}
+}
+
+func runWebhookStep(ctx context.Context, conn *daemon.Connection, sessionID string, step daemon.WebhookRequest) (*daemon.WebhookResult, error) {
+	switch step.Action {
+	case daemon.WebhookCreate:
+		return daemon.CreateWebhook(ctx, conn, daemon.WebhookCreateRequest{
+			SessionID:       step.SessionID,
+			Name:            step.Name,
+			Secret:          optionalWebhookText(step.Secret),
+			SignatureHeader: optionalWebhookText(step.Header),
+			SignaturePrefix: &step.Prefix,
+		})
+	case daemon.WebhookSignature:
+		return daemon.EditWebhook(ctx, conn, step.HookID, step.ETag, daemon.WebhookPatch{
+			SignatureHeader: protocol.SetPatch(step.Header),
+			SignaturePrefix: protocol.SetPatch(step.Prefix),
+		})
+	case daemon.WebhookRotate:
+		return daemon.RotateWebhookSecret(ctx, conn, step.HookID, step.ETag, step.Secret)
+	case daemon.WebhookEnable, daemon.WebhookDisable:
+		enabled := step.Action == daemon.WebhookEnable
+		return daemon.EditWebhook(ctx, conn, step.HookID, step.ETag, daemon.WebhookPatch{Enabled: protocol.SetPatch(enabled)})
+	case daemon.WebhookDelete:
+		return daemon.DeleteWebhook(ctx, conn, step.HookID, step.ETag)
+	case daemon.WebhookAgentEnable, daemon.WebhookAgentDisable:
+		return daemon.SetWebhookPermission(ctx, conn, sessionID, step.ETag, step.Action == daemon.WebhookAgentEnable)
+	default:
+		return nil, errors.New("unknown webhook form action")
 	}
 }
 
@@ -414,43 +453,48 @@ func (m *WebhooksPageModel) browseKey(msg tea.KeyPressMsg) (WebhooksPageModel, t
 	if !m.Loaded {
 		return *m, nil
 	}
-	hook, selected := m.current()
 	switch key {
-	case "enter":
-		if selected {
-			return m.toggleHook(hook)
-		}
 	case "ctrl+o":
 		m.Error, m.Notice = "", ""
 		m.Form = newWebhookForm(nil, m.Sessions, m.SessionID)
-	case "ctrl+e":
-		if selected {
-			m.Error, m.Notice = "", ""
-			m.Form = newWebhookForm(&hook, m.Sessions, m.SessionID)
-		}
-	case "ctrl+d", "ctrl+x":
-		if selected {
-			m.askHook(daemon.WebhookDelete, hook, "delete", "Its URL will stop working. Accepted deliveries stay in the inbox. Delete "+hook.Name+"?")
-		}
-	case "ctrl+g":
-		if selected {
-			m.askHook(daemon.WebhookRotate, hook, "new secret", "The sender must use the new secret. Replace the secret for "+hook.Name+"?")
-		}
 	case "ctrl+t":
 		return m.toggleAgent()
-	case "ctrl+l":
-		address := cmp.Or(hook.Address, hook.URL)
-		if selected && address == "" {
-			m.Error, m.Notice = "No URL to copy: webhooks stopped listening.", ""
-		} else if selected {
-			m.Error, m.Notice = "", "URL copied."
-			return *m, CopyText(address)
+	case "enter", "ctrl+e", "ctrl+d", "ctrl+x", "ctrl+g", "ctrl+l":
+		if hook, selected := m.current(); selected {
+			return m.selectedHookKey(key, hook)
 		}
 	default:
 		cmd := m.update(msg)
 		return *m, cmd
 	}
 	return *m, nil
+}
+
+func (m *WebhooksPageModel) selectedHookKey(key string, hook webhookEntry) (WebhooksPageModel, tea.Cmd) {
+	switch key {
+	case "enter":
+		return m.toggleHook(hook)
+	case "ctrl+e":
+		m.Error, m.Notice = "", ""
+		m.Form = newWebhookForm(&hook, m.Sessions, m.SessionID)
+	case "ctrl+d", "ctrl+x":
+		m.askHook(daemon.WebhookDelete, hook, "delete", "Its URL will stop working. Accepted deliveries stay in the inbox. Delete "+hook.Name+"?")
+	case "ctrl+g":
+		m.askHook(daemon.WebhookRotate, hook, "new secret", "The sender must use the new secret. Replace the secret for "+hook.Name+"?")
+	case "ctrl+l":
+		return m.copyHookURL(hook)
+	}
+	return *m, nil
+}
+
+func (m *WebhooksPageModel) copyHookURL(hook webhookEntry) (WebhooksPageModel, tea.Cmd) {
+	address := cmp.Or(hook.Address, hook.URL)
+	if address == "" {
+		m.Error, m.Notice = "No URL to copy: webhooks stopped listening.", ""
+		return *m, nil
+	}
+	m.Error, m.Notice = "", "URL copied."
+	return *m, CopyText(address)
 }
 
 // toggleHook switches a hook on or off now; an off hook answers new deliveries

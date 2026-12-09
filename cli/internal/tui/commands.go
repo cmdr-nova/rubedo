@@ -93,58 +93,72 @@ func (m *CommandMenuModel) Matches(input string, cursor int) []ChatCommand {
 		return nil
 	}
 	if !strings.HasPrefix(input, "/") {
-		mention, ok := skillMentionAt(input, cursor)
-		if !ok {
-			return nil
-		}
-		var matches []ChatCommand
-		for _, command := range m.Catalog {
-			if command.SkillName != "" && strings.HasPrefix(command.SkillName, mention.prefix) {
-				matches = append(matches, ChatCommand{Name: "$" + command.SkillName, Description: command.Description})
-			}
-		}
-		return matches
+		return m.skillMentionMatches(input, cursor)
 	}
 	if strings.Contains(input, "\n") {
 		return nil
 	}
-
 	if name, rest, ok := strings.Cut(input, " "); ok {
-		words := strings.Fields(rest)
-		argumentIndex := len(words)
-		partial := ""
-		if rest != "" && !strings.HasSuffix(rest, " ") {
-			argumentIndex--
-			partial = words[argumentIndex]
-		}
-		prefix := strings.TrimSuffix(input, partial)
-		seen := make(map[string]bool)
-		var direct, others []ChatCommand
-		for _, command := range m.Catalog {
-			if command.Name != name || argumentIndex >= len(command.Arguments) {
-				continue
-			}
-			argument := command.Arguments[argumentIndex]
-			description := argument.Description
-			if description == "" {
-				description = argument.Name
-			}
-			for _, choice := range argument.Choices {
-				if seen[choice] || !strings.HasPrefix(choice, partial) {
-					continue
-				}
-				seen[choice] = true
-				match := ChatCommand{Name: prefix + choice, Description: description}
-				if match.Name == input {
-					direct = append(direct, match)
-				} else {
-					others = append(others, match)
-				}
-			}
-		}
-		return append(direct, others...)
+		return m.argumentMatches(input, name, rest)
 	}
+	return m.commandMatches(input)
+}
 
+func (m *CommandMenuModel) skillMentionMatches(input string, cursor int) []ChatCommand {
+	mention, ok := skillMentionAt(input, cursor)
+	if !ok {
+		return nil
+	}
+	var matches []ChatCommand
+	for _, command := range m.Catalog {
+		if command.SkillName != "" && strings.HasPrefix(command.SkillName, mention.prefix) {
+			matches = append(matches, ChatCommand{Name: "$" + command.SkillName, Description: command.Description})
+		}
+	}
+	return matches
+}
+
+func (m *CommandMenuModel) argumentMatches(input, name, rest string) []ChatCommand {
+	words := strings.Fields(rest)
+	argumentIndex := len(words)
+	partial := ""
+	if rest != "" && !strings.HasSuffix(rest, " ") {
+		argumentIndex--
+		partial = words[argumentIndex]
+	}
+	prefix := strings.TrimSuffix(input, partial)
+	seen := make(map[string]bool)
+	var direct, others []ChatCommand
+	for _, command := range m.Catalog {
+		if command.Name != name || argumentIndex >= len(command.Arguments) {
+			continue
+		}
+		direct, others = appendArgumentChoices(command.Arguments[argumentIndex], input, prefix, partial, seen, direct, others)
+	}
+	return append(direct, others...)
+}
+
+func appendArgumentChoices(argument daemon.CommandArgument, input, prefix, partial string, seen map[string]bool, direct, others []ChatCommand) ([]ChatCommand, []ChatCommand) {
+	description := argument.Description
+	if description == "" {
+		description = argument.Name
+	}
+	for _, choice := range argument.Choices {
+		if seen[choice] || !strings.HasPrefix(choice, partial) {
+			continue
+		}
+		seen[choice] = true
+		match := ChatCommand{Name: prefix + choice, Description: description}
+		if match.Name == input {
+			direct = append(direct, match)
+		} else {
+			others = append(others, match)
+		}
+	}
+	return direct, others
+}
+
+func (m *CommandMenuModel) commandMatches(input string) []ChatCommand {
 	all := slices.Clone(AppCommands)
 	for _, cmd := range m.Catalog {
 		all = append(all, ChatCommand{

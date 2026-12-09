@@ -48,6 +48,13 @@ func matchModel(words []string, profile string, model daemon.Model) (rank picker
 	return rank, hits, ok
 }
 
+// Rows rank within their profile, and profiles by their best
+// row. Ties, and an empty search, keep the catalog order.
+type scoredModelRow struct {
+	row  modelRow
+	rank pickersearch.Rank
+}
+
 // refilter rebuilds the rows from the catalogs and the search text. The
 // cursor stays on its row unless reset.
 func (m *ModelPickerModel) refilter(reset bool) {
@@ -58,43 +65,52 @@ func (m *ModelPickerModel) refilter(reset bool) {
 	query := strings.TrimSpace(m.search.Value())
 	words := pickersearch.Words(query)
 
-	// Rows rank within their profile, and profiles by their best
-	// row. Ties, and an empty search, keep the catalog order.
-	type scored struct {
-		row  modelRow
-		rank pickersearch.Rank
-	}
-	var groups [][]scored
+	var groups [][]scoredModelRow
 	var typed []modelRow
-	canType := query != "" && !strings.ContainsFunc(query, unicode.IsSpace) && validateModelID(query) == nil
-	for _, c := range m.catalogs {
-		var group []scored
-		for _, model := range c.models {
-			if rank, hits, ok := matchModel(words, c.name, model); ok {
-				group = append(group, scored{modelRow{profile: c.name, model: model, hits: hits}, rank})
-			}
-			if !c.loading && !c.failed && model.CyberStatus == "supported" {
-				if rank, hits, ok := pickersearch.Match(words, modelLabel(model), model.ID, c.name, "Daybreak Blue", model.Label); ok {
-					group = append(group, scored{modelRow{profile: c.name, model: model, hits: hits, cyberAccess: "daybreak_blue"}, rank})
-				}
-			}
-		}
-		if len(group) > 0 {
-			slices.SortStableFunc(group, func(a, b scored) int { return b.rank.Compare(a.rank) })
+	canType := canTypeModelID(query)
+	for _, catalog := range m.catalogs {
+		if group := filterCatalogModels(catalog, words); len(group) > 0 {
 			groups = append(groups, group)
 		}
 		// An id has no spaces, so a search of several words offers none.
-		if canType && !slices.ContainsFunc(c.models, func(model daemon.Model) bool { return model.ID == query }) {
-			typed = append(typed, modelRow{profile: c.name, model: daemon.Model{ID: query}, typed: true})
+		if canType && !slices.ContainsFunc(catalog.models, func(model daemon.Model) bool { return model.ID == query }) {
+			typed = append(typed, modelRow{profile: catalog.name, model: daemon.Model{ID: query}, typed: true})
 		}
 	}
-	slices.SortStableFunc(groups, func(a, b []scored) int { return b[0].rank.Compare(a[0].rank) })
-	m.rows = nil
-	for _, group := range groups {
-		for _, s := range group {
-			m.rows = append(m.rows, s.row)
-		}
-	}
-	m.rows = append(m.rows, typed...)
+	slices.SortStableFunc(groups, func(a, b []scoredModelRow) int { return b[0].rank.Compare(a[0].rank) })
+	m.rows = flattenScoredModelGroups(groups, typed)
 	m.cursor = max(0, slices.IndexFunc(m.rows, func(r modelRow) bool { return r.key() == keep }))
+}
+
+func canTypeModelID(query string) bool {
+	return query != "" && !strings.ContainsFunc(query, unicode.IsSpace) && validateModelID(query) == nil
+}
+
+func filterCatalogModels(catalog profileCatalog, words []string) []scoredModelRow {
+	var group []scoredModelRow
+	allowCyber := !catalog.loading && !catalog.failed
+	for _, model := range catalog.models {
+		if rank, hits, ok := matchModel(words, catalog.name, model); ok {
+			group = append(group, scoredModelRow{modelRow{profile: catalog.name, model: model, hits: hits}, rank})
+		}
+		if allowCyber && model.CyberStatus == "supported" {
+			if rank, hits, ok := pickersearch.Match(words, modelLabel(model), model.ID, catalog.name, "Daybreak Blue", model.Label); ok {
+				group = append(group, scoredModelRow{modelRow{profile: catalog.name, model: model, hits: hits, cyberAccess: "daybreak_blue"}, rank})
+			}
+		}
+	}
+	if len(group) > 0 {
+		slices.SortStableFunc(group, func(a, b scoredModelRow) int { return b.rank.Compare(a.rank) })
+	}
+	return group
+}
+
+func flattenScoredModelGroups(groups [][]scoredModelRow, typed []modelRow) []modelRow {
+	var rows []modelRow
+	for _, group := range groups {
+		for _, item := range group {
+			rows = append(rows, item.row)
+		}
+	}
+	return append(rows, typed...)
 }

@@ -189,56 +189,16 @@ func (m *PersonasPageModel) handlePageSaved(msg personaPageSavedMsg) (PersonasPa
 }
 
 func (m *PersonasPageModel) key(msg tea.KeyPressMsg) (PersonasPageModel, tea.Cmd) {
-	key := msg.String()
 	if m.Saving || m.Opening {
 		// An editor or save already owns the operation. It cannot be cancelled by leaving.
 		return *m, nil
 	}
 	if m.confirm.Asking() {
-		if m.confirm.Key(msg) {
-			path := m.Draft.Path
-			m.Draft, m.Error = nil, ""
-			m.confirm.Dismiss()
-			return *m, discardPersonaDraftCmd(path)
-		}
-		return *m, nil
+		return m.confirmKey(msg)
 	}
+	key := msg.String()
 	if m.Draft != nil {
-		switch key {
-		case "ctrl+e":
-			m.Opening, m.Error = true, ""
-			return *m, m.editorCmd()
-		case "enter":
-			if !m.Draft.Readable {
-				m.Error = "The editor file could not be read. Reopen it before saving; the recovery file is retained."
-				return *m, nil
-			}
-			if m.Loading {
-				return *m, nil
-			}
-			if m.Draft.Text == m.Draft.Original {
-				path := m.Draft.Path
-				m.Draft, m.Error, m.Notice = nil, "", "No changes made."
-				return *m, discardPersonaDraftCmd(path)
-			}
-			draft, err := parsePersonaDocument(m.Draft.Text, m.Draft.Definition.Workspace)
-			if err != nil {
-				m.Error = err.Error()
-				return *m, nil
-			}
-			m.Saving, m.Error, m.Notice = true, "", ""
-			conn, original, gen := m.Conn, *m.Draft, m.Generation
-			return *m, func() tea.Msg {
-				saved, _, err := daemon.SavePersona(context.Background(), conn, original.Definition.Workspace, original.Definition.ID, original.ETag, draft)
-				if err == nil {
-					removePersonaDraft(original.Path)
-				}
-				return personaPageSavedMsg{Definition: saved, Err: err, Gen: gen}
-			}
-		case "esc", "ctrl+c":
-			m.confirm.Ask("discard", "", "discard draft", "Discard this unsaved persona draft? The catalog stays unchanged.")
-		}
-		return *m, nil
+		return m.draftKey(key)
 	}
 	if key == "esc" || key == "ctrl+c" {
 		gen := m.Generation
@@ -247,7 +207,63 @@ func (m *PersonasPageModel) key(msg tea.KeyPressMsg) (PersonasPageModel, tea.Cmd
 	if m.Loading {
 		return *m, nil
 	}
+	return m.browseKey(msg)
+}
+
+func (m *PersonasPageModel) confirmKey(msg tea.KeyPressMsg) (PersonasPageModel, tea.Cmd) {
+	if !m.confirm.Key(msg) {
+		return *m, nil
+	}
+	path := m.Draft.Path
+	m.Draft, m.Error = nil, ""
+	m.confirm.Dismiss()
+	return *m, discardPersonaDraftCmd(path)
+}
+
+func (m *PersonasPageModel) draftKey(key string) (PersonasPageModel, tea.Cmd) {
 	switch key {
+	case "ctrl+e":
+		m.Opening, m.Error = true, ""
+		return *m, m.editorCmd()
+	case "enter":
+		return m.saveDraft()
+	case "esc", "ctrl+c":
+		m.confirm.Ask("discard", "", "discard draft", "Discard this unsaved persona draft? The catalog stays unchanged.")
+	}
+	return *m, nil
+}
+
+func (m *PersonasPageModel) saveDraft() (PersonasPageModel, tea.Cmd) {
+	if !m.Draft.Readable {
+		m.Error = "The editor file could not be read. Reopen it before saving; the recovery file is retained."
+		return *m, nil
+	}
+	if m.Loading {
+		return *m, nil
+	}
+	if m.Draft.Text == m.Draft.Original {
+		path := m.Draft.Path
+		m.Draft, m.Error, m.Notice = nil, "", "No changes made."
+		return *m, discardPersonaDraftCmd(path)
+	}
+	draft, err := parsePersonaDocument(m.Draft.Text, m.Draft.Definition.Workspace)
+	if err != nil {
+		m.Error = err.Error()
+		return *m, nil
+	}
+	m.Saving, m.Error, m.Notice = true, "", ""
+	conn, original, gen := m.Conn, *m.Draft, m.Generation
+	return *m, func() tea.Msg {
+		saved, _, err := daemon.SavePersona(context.Background(), conn, original.Definition.Workspace, original.Definition.ID, original.ETag, draft)
+		if err == nil {
+			removePersonaDraft(original.Path)
+		}
+		return personaPageSavedMsg{Definition: saved, Err: err, Gen: gen}
+	}
+}
+
+func (m *PersonasPageModel) browseKey(msg tea.KeyPressMsg) (PersonasPageModel, tea.Cmd) {
+	switch msg.String() {
 	case "ctrl+r":
 		m.Loading, m.Error, m.Notice, m.Generation = true, "", "", nextPageGeneration()
 		return *m, m.loadCmd()
@@ -260,17 +276,21 @@ func (m *PersonasPageModel) key(msg tea.KeyPressMsg) (PersonasPageModel, tea.Cmd
 		m.setItems(nil)
 		return *m, m.loadCmd()
 	case "enter", "ctrl+e":
-		item, ok := m.current()
-		if !ok {
-			return *m, nil
-		}
-		m.Opening, m.Error, m.Notice, m.Generation = true, "", "", nextPageGeneration()
-		conn, gen := m.Conn, m.Generation
-		return *m, func() tea.Msg {
-			definition, etag, err := daemon.GetPersona(context.Background(), conn, item.Workspace, item.ID)
-			return personaEditLoadedMsg{ID: item.ID, Workspace: item.Workspace, Definition: definition, ETag: etag, Err: err, Gen: gen}
-		}
+		return m.openSelectedPersona()
 	}
 	cmd := m.update(msg)
 	return *m, cmd
+}
+
+func (m *PersonasPageModel) openSelectedPersona() (PersonasPageModel, tea.Cmd) {
+	item, ok := m.current()
+	if !ok {
+		return *m, nil
+	}
+	m.Opening, m.Error, m.Notice, m.Generation = true, "", "", nextPageGeneration()
+	conn, gen := m.Conn, m.Generation
+	return *m, func() tea.Msg {
+		definition, etag, err := daemon.GetPersona(context.Background(), conn, item.Workspace, item.ID)
+		return personaEditLoadedMsg{ID: item.ID, Workspace: item.Workspace, Definition: definition, ETag: etag, Err: err, Gen: gen}
+	}
 }

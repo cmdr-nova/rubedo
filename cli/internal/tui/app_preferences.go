@@ -15,75 +15,87 @@ import (
 func (m *Workspace) handlePreferences(msg tea.Msg) (tea.Cmd, bool) {
 	switch msg := msg.(type) {
 	case settingsLoadedMsg:
-		if msg.Gen != m.SettingsGen {
-			return nil, true
-		}
-		if msg.Err != nil {
-			m.Chat.AddError(msg.Err.Error())
-			m.SessionPicker.notice = msg.Err.Error()
-			return nil, true
-		}
-		m.Profiles = msg.Settings.Profiles
-		m.SettingsETags = msg.Settings.ETags
-		m.ApplyUI(msg.Settings.UI)
+		m.handleSettingsLoaded(msg)
 		return nil, true
 	case uiSavedMsg:
-		if msg.Open {
-			if msg.Err != nil {
-				m.Chat.AddError(msg.Err.Error())
-				if _, uncertain := errors.AsType[*daemon.UncertainOutcomeError](msg.Err); uncertain {
-					return nil, true
-				}
-			}
-			if msg.Err == nil {
-				m.ApplyUI(msg.Prefs)
-			}
-			return m.refreshSettingsCmd(), true
-		}
-		// One save runs at a time, so this answer always ends it.
-		m.UISaving, m.SessionPicker.Saving = false, false
-		if msg.Session == "" && msg.Gen != m.SettingsGen {
-			// The settings read an invalidation asked for waited on this save.
-			return m.loadSettingsCmd(m.SettingsGen), true
-		}
-		if msg.Err != nil {
-			text := msg.Err.Error()
-			if msg.Action != "" {
-				text = chrome.OperationError(msg.Err, "Could not "+msg.Action+" the session: ", text)
-			}
-			m.Chat.AddError(text)
-			m.SessionPicker.notice = text
-			return nil, true
-		}
-		m.SessionPicker.notice = ""
-		m.ApplyUI(msg.Prefs)
-		if msg.Session == "" {
-			return nil, true
-		}
-		if !m.listingSessions {
-			return nil, true
-		}
-		// The listing in flight predates the save and would undo it.
-		m.SessionGen++
-		return m.loadSessionsCmd(m.SessionGen), true
+		return m.handleUISaved(msg), true
 	case SessionPreferenceMsg:
-		if m.UISaving {
-			m.SessionPicker.Saving = false
-			return nil, true
-		}
-		m.UISaving = true
-		m.SettingsGen++
-		m.SessionGen++
-		patch := daemon.UIPreferencesPatch{ETag: msg.ETag}
-		switch msg.Field {
-		case "pinned":
-			patch.Pinned = &msg.Value
-		case "archived":
-			patch.Archived = &msg.Value
-		}
-		return m.patchUICmd(msg.ID, patch, m.SettingsGen), true
+		return m.handleSessionPreference(msg), true
 	}
 	return nil, false
+}
+
+func (m *Workspace) handleSettingsLoaded(msg settingsLoadedMsg) {
+	if msg.Gen != m.SettingsGen {
+		return
+	}
+	if msg.Err != nil {
+		m.Chat.AddError(msg.Err.Error())
+		m.SessionPicker.notice = msg.Err.Error()
+		return
+	}
+	m.Profiles = msg.Settings.Profiles
+	m.SettingsETags = msg.Settings.ETags
+	m.ApplyUI(msg.Settings.UI)
+}
+
+func (m *Workspace) handleUISaved(msg uiSavedMsg) tea.Cmd {
+	if msg.Open {
+		return m.handleOpenRecorded(msg)
+	}
+	// One save runs at a time, so this answer always ends it.
+	m.UISaving, m.SessionPicker.Saving = false, false
+	if msg.Session == "" && msg.Gen != m.SettingsGen {
+		// The settings read an invalidation asked for waited on this save.
+		return m.loadSettingsCmd(m.SettingsGen)
+	}
+	if msg.Err != nil {
+		text := msg.Err.Error()
+		if msg.Action != "" {
+			text = chrome.OperationError(msg.Err, "Could not "+msg.Action+" the session: ", text)
+		}
+		m.Chat.AddError(text)
+		m.SessionPicker.notice = text
+		return nil
+	}
+	m.SessionPicker.notice = ""
+	m.ApplyUI(msg.Prefs)
+	if msg.Session == "" || !m.listingSessions {
+		return nil
+	}
+	// The listing in flight predates the save and would undo it.
+	m.SessionGen++
+	return m.loadSessionsCmd(m.SessionGen)
+}
+
+func (m *Workspace) handleOpenRecorded(msg uiSavedMsg) tea.Cmd {
+	if msg.Err != nil {
+		m.Chat.AddError(msg.Err.Error())
+		if _, uncertain := errors.AsType[*daemon.UncertainOutcomeError](msg.Err); uncertain {
+			return nil
+		}
+	} else {
+		m.ApplyUI(msg.Prefs)
+	}
+	return m.refreshSettingsCmd()
+}
+
+func (m *Workspace) handleSessionPreference(msg SessionPreferenceMsg) tea.Cmd {
+	if m.UISaving {
+		m.SessionPicker.Saving = false
+		return nil
+	}
+	m.UISaving = true
+	m.SettingsGen++
+	m.SessionGen++
+	patch := daemon.UIPreferencesPatch{ETag: msg.ETag}
+	switch msg.Field {
+	case "pinned":
+		patch.Pinned = &msg.Value
+	case "archived":
+		patch.Archived = &msg.Value
+	}
+	return m.patchUICmd(msg.ID, patch, m.SettingsGen)
 }
 
 // ApplyUI takes acknowledged shared preferences from the daemon.

@@ -104,15 +104,7 @@ func (m *ExtensionPickerModel) loadExtensionsCmd(gen int) tea.Cmd {
 // value, or "inherit" to drop this session's choice.
 func (m *ExtensionPickerModel) changeExtensionCmd(name, scope string, enabled bool, gen int) tea.Cmd {
 	conn, sessionID := m.Conn, m.SessionID
-	etag := ""
-	for _, item := range m.Extensions {
-		if item.Name == name {
-			etag = item.SessionETag
-			if scope == "global" {
-				etag = item.GlobalETag
-			}
-		}
-	}
+	etag := m.extensionETag(name, scope)
 	return func() tea.Msg {
 		if conn == nil {
 			return extensionToggledMsg{Err: errors.New("daemon connection unavailable"), Gen: gen}
@@ -127,23 +119,39 @@ func (m *ExtensionPickerModel) changeExtensionCmd(name, scope string, enabled bo
 		}
 		notice, warns := "Saved the global default. Reload sessions to apply it.", false
 		if scope != "global" {
-			warns = true
-			reloaded, reloadErr := daemon.ReloadSession(context.Background(), conn, sessionID, daemon.ReloadRequest{Target: "session"})
-			switch {
-			case reloadErr != nil:
-				notice = "Selection saved; reload failed: " + reloadErr.Error()
-				if _, uncertain := errors.AsType[*daemon.UncertainOutcomeError](reloadErr); uncertain {
-					notice = "Selection saved; reload not confirmed: " + reloadErr.Error()
-				}
-			case reloaded.Session == nil:
-				notice = "Selection saved; reload not confirmed."
-			case reloaded.Session.State != "applied":
-				notice = "Selection saved; session reload " + reloaded.Session.State + ". " + reloaded.Message()
-			default:
-				notice, warns = reloaded.Message(), false
-			}
+			notice, warns = reloadSessionExtensionNotice(context.Background(), conn, sessionID)
 		}
 		return extensionToggledMsg{Extensions: updated, Notice: notice, Warns: warns, Gen: gen}
+	}
+}
+
+func (m *ExtensionPickerModel) extensionETag(name, scope string) string {
+	for _, item := range m.Extensions {
+		if item.Name != name {
+			continue
+		}
+		if scope == "global" {
+			return item.GlobalETag
+		}
+		return item.SessionETag
+	}
+	return ""
+}
+
+func reloadSessionExtensionNotice(ctx context.Context, conn *daemon.Connection, sessionID string) (string, bool) {
+	reloaded, reloadErr := daemon.ReloadSession(ctx, conn, sessionID, daemon.ReloadRequest{Target: "session"})
+	switch {
+	case reloadErr != nil:
+		if _, uncertain := errors.AsType[*daemon.UncertainOutcomeError](reloadErr); uncertain {
+			return "Selection saved; reload not confirmed: " + reloadErr.Error(), true
+		}
+		return "Selection saved; reload failed: " + reloadErr.Error(), true
+	case reloaded.Session == nil:
+		return "Selection saved; reload not confirmed.", true
+	case reloaded.Session.State != "applied":
+		return "Selection saved; session reload " + reloaded.Session.State + ". " + reloaded.Message(), true
+	default:
+		return reloaded.Message(), false
 	}
 }
 
@@ -191,42 +199,9 @@ func (m *ExtensionPickerModel) askToggle(scope string) {
 		return
 	}
 	m.Error = ""
-	on := ext.GlobalEnabled
-	if scope == scopeSession {
-		on = ext.Enabled
-	}
+	on := extensionEnabledInScope(ext, scope)
 	if memoryStrategy(ext) && scope != scopeInherit {
-		if on {
-			return
-		}
-		scopeText := "globally"
-		if scope == scopeSession {
-			scopeText = "for this session"
-		}
-		prompt := fmt.Sprintf("Switch memory to %s %s?", extensionTitle(ext), scopeText)
-		suffix := ""
-		for _, old := range m.Extensions {
-			chosen := old.GlobalEnabled
-			if scope == scopeSession {
-				chosen = old.Enabled
-			}
-			if memoryStrategy(old) && chosen && old.Name != ext.Name {
-				switch old.Name {
-				case "coding-lcm":
-					suffix = " coding-lcm's summaries stay readable through the lcm tools."
-				case "snapcompact":
-					suffix = " snapcompact's images stay in the transcript."
-				default:
-					suffix = " Existing summaries stay in the transcript."
-				}
-				break
-			}
-		}
-		prompt += suffix
-		if scope == scopeSession {
-			prompt += " This will reload this session."
-		}
-		m.confirm.Ask(scope, ext.Name, "switch", prompt)
+		m.askMemorySwitch(ext, scope, on)
 		return
 	}
 	verb := "enable"
@@ -241,6 +216,45 @@ func (m *ExtensionPickerModel) askToggle(scope string) {
 	default:
 		m.confirm.Ask(scope, ext.Name, verb, fmt.Sprintf("Sessions following global defaults will use this change. %s %s globally?", strings.ToUpper(verb[:1])+verb[1:], extensionTitle(ext)))
 	}
+}
+
+func extensionEnabledInScope(ext ExtensionItem, scope string) bool {
+	if scope == scopeSession {
+		return ext.Enabled
+	}
+	return ext.GlobalEnabled
+}
+
+func (m *ExtensionPickerModel) askMemorySwitch(ext ExtensionItem, scope string, enabled bool) {
+	if enabled {
+		return
+	}
+	scopeText := "globally"
+	if scope == scopeSession {
+		scopeText = "for this session"
+	}
+	prompt := fmt.Sprintf("Switch memory to %s %s?", extensionTitle(ext), scopeText) + m.memoryReplacementNote(ext.Name, scope)
+	if scope == scopeSession {
+		prompt += " This will reload this session."
+	}
+	m.confirm.Ask(scope, ext.Name, "switch", prompt)
+}
+
+func (m *ExtensionPickerModel) memoryReplacementNote(targetName, scope string) string {
+	for _, previous := range m.Extensions {
+		if !memoryStrategy(previous) || !extensionEnabledInScope(previous, scope) || previous.Name == targetName {
+			continue
+		}
+		switch previous.Name {
+		case "coding-lcm":
+			return " coding-lcm's summaries stay readable through the lcm tools."
+		case "snapcompact":
+			return " snapcompact's images stay in the transcript."
+		default:
+			return " Existing summaries stay in the transcript."
+		}
+	}
+	return ""
 }
 
 // save sends the change the confirmation asked about.
@@ -307,33 +321,31 @@ func (m *ExtensionPickerModel) handleKey(msg tea.KeyPressMsg) (ExtensionPickerMo
 	key := msg.String()
 	switch {
 	case m.confirm.Asking() && !m.Saving:
-		if m.confirm.Key(msg) {
-			cmd := m.save()
-			return *m, cmd
-		}
-		if !m.confirm.Asking() {
-			m.Error = ""
-		}
-		return *m, nil
+		return m.handleConfirmKey(msg)
 	case key == "esc" || key == "ctrl+c" || key == "ctrl+d":
 		return *m, func() tea.Msg { return ExtensionPickerDoneMsg{} }
 	case m.Loading || m.Saving:
 		return *m, nil
 	}
+	return m.handleBrowseKey(msg)
+}
+
+func (m *ExtensionPickerModel) handleConfirmKey(msg tea.KeyPressMsg) (ExtensionPickerModel, tea.Cmd) {
+	if m.confirm.Key(msg) {
+		cmd := m.save()
+		return *m, cmd
+	}
+	if !m.confirm.Asking() {
+		m.Error = ""
+	}
+	return *m, nil
+}
+
+func (m *ExtensionPickerModel) handleBrowseKey(msg tea.KeyPressMsg) (ExtensionPickerModel, tea.Cmd) {
 	ext, _ := m.current()
-	switch key {
+	switch msg.String() {
 	case "enter":
-		if row, ok := m.highlighted(); ok && row.heading {
-			switch row.group {
-			case "providers":
-				m.providersOpen = !m.providersOpen
-			case "builtins":
-				m.builtinsOpen = !m.builtinsOpen
-			}
-			m.rebuildShelves()
-		} else {
-			m.askToggle(scopeGlobal)
-		}
+		m.activateHighlightedRow()
 	case "shift+enter", "alt+enter":
 		m.askToggle(scopeSession)
 	case "ctrl+x":
@@ -352,6 +364,21 @@ func (m *ExtensionPickerModel) handleKey(msg tea.KeyPressMsg) (ExtensionPickerMo
 		return m.updateFilter(msg)
 	}
 	return *m, nil
+}
+
+func (m *ExtensionPickerModel) activateHighlightedRow() {
+	row, ok := m.highlighted()
+	if !ok || !row.heading {
+		m.askToggle(scopeGlobal)
+		return
+	}
+	switch row.group {
+	case "providers":
+		m.providersOpen = !m.providersOpen
+	case "builtins":
+		m.builtinsOpen = !m.builtinsOpen
+	}
+	m.rebuildShelves()
 }
 
 func (m *ExtensionPickerModel) updateFilter(msg tea.Msg) (ExtensionPickerModel, tea.Cmd) {

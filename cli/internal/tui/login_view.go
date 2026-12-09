@@ -272,22 +272,11 @@ func (m *LoginModel) body(width int) []string {
 func (m *LoginModel) question() (string, []string) {
 	switch m.Step {
 	case StepProfileName:
-		notes := []string{"a name for this " + m.Provider + " profile; blank takes " + m.TextInput.Placeholder}
-		if m.SelectedAccount != nil {
-			notes = append(notes, "it signs in as "+m.SelectedAccount.Label)
-		}
-		return "profile name", append(notes, "naming a "+m.Provider+" profile you have updates it")
+		return m.profileNameQuestion()
 	case StepRename:
-		if m.RenameAccountID != "" {
-			return "new label", []string{"changes only the label of " + m.Name}
-		}
-		return "new name", []string{"renames " + m.Name + "; the default and the sessions using it follow"}
+		return m.renameQuestion()
 	case StepName:
-		notes := []string{"a name for this provider profile"}
-		if names := m.signInNames(); len(names) > 0 {
-			notes = append(notes, "or name "+orList(names)+" to sign in instead of using an api key")
-		}
-		return "provider name", notes
+		return m.providerNameQuestion()
 	case StepBaseURL:
 		if m.optionalKey() {
 			return "API base URL", []string{"blank uses your daemon's environment"}
@@ -305,14 +294,42 @@ func (m *LoginModel) question() (string, []string) {
 	case StepModel:
 		return "model ID", nil
 	case StepOAuthFields:
-		if m.LoginFieldIndex < len(m.LoginFields) {
-			field := m.LoginFields[m.LoginFieldIndex]
-			return field.Label, []string{field.Description}
-		}
+		return m.oauthFieldQuestion()
 	case StepChoose, StepProtocol, StepModels, StepOAuth, StepOAuthModels, StepRemove,
 		StepSaving, StepAccountProfile, StepOAuthFlow, StepCredential,
 		StepRotationPrompt, StepAdvanced, StepAddKey:
 		return "", nil
+	}
+	return "", nil
+}
+
+func (m *LoginModel) profileNameQuestion() (string, []string) {
+	notes := []string{"a name for this " + m.Provider + " profile; blank takes " + m.TextInput.Placeholder}
+	if m.SelectedAccount != nil {
+		notes = append(notes, "it signs in as "+m.SelectedAccount.Label)
+	}
+	return "profile name", append(notes, "naming a "+m.Provider+" profile you have updates it")
+}
+
+func (m *LoginModel) renameQuestion() (string, []string) {
+	if m.RenameAccountID != "" {
+		return "new label", []string{"changes only the label of " + m.Name}
+	}
+	return "new name", []string{"renames " + m.Name + "; the default and the sessions using it follow"}
+}
+
+func (m *LoginModel) providerNameQuestion() (string, []string) {
+	notes := []string{"a name for this provider profile"}
+	if names := m.signInNames(); len(names) > 0 {
+		notes = append(notes, "or name "+orList(names)+" to sign in instead of using an api key")
+	}
+	return "provider name", notes
+}
+
+func (m *LoginModel) oauthFieldQuestion() (string, []string) {
+	if m.LoginFieldIndex < len(m.LoginFields) {
+		field := m.LoginFields[m.LoginFieldIndex]
+		return field.Label, []string{field.Description}
 	}
 	return "", nil
 }
@@ -327,31 +344,48 @@ func (m *LoginModel) hints() []chrome.Hint {
 	case m.Step == StepCredential:
 		return []chrome.Hint{{Key: "space", Does: "toggle"}, {Key: "enter", Does: m.enterVerb()}, {Key: chrome.VerticalKeys, Does: "select"}, {Key: "esc", Does: "back"}}
 	case m.listing():
-		hints := []chrome.Hint{{Key: chrome.VerticalKeys, Does: "select"}}
-		if verb := m.enterVerb(); verb != "" {
-			hints = append(hints, chrome.Hint{Key: "enter", Does: verb})
+		return m.listingHints()
+	default:
+		return m.textStepHints()
+	}
+}
+
+func (m *LoginModel) listingHints() []chrome.Hint {
+	hints := []chrome.Hint{{Key: chrome.VerticalKeys, Does: "select"}}
+	if verb := m.enterVerb(); verb != "" {
+		hints = append(hints, chrome.Hint{Key: "enter", Does: verb})
+	}
+	if item, ok := m.ChoosePicker.Highlighted(); ok && m.Step == StepAdvanced {
+		hints = append(hints, m.advancedItemHints(item)...)
+	}
+	return append(hints, chrome.Hint{Key: "esc", Does: "back"})
+}
+
+func (m *LoginModel) advancedItemHints(item loginItem) []chrome.Hint {
+	var hints []chrome.Hint
+	if name, ok := m.highlightedProfile(); ok {
+		if m.editable(name) {
+			hints = append(hints, chrome.Hint{Key: "ctrl+e", Does: "edit"})
 		}
-		if item, ok := m.ChoosePicker.Highlighted(); ok && m.Step == StepAdvanced {
-			if name, ok := m.highlightedProfile(); ok {
-				if m.editable(name) {
-					hints = append(hints, chrome.Hint{Key: "ctrl+e", Does: "edit"})
-				}
-				hints = append(hints, chrome.Hint{Key: "ctrl+r", Does: "rename"})
-			}
-			account, isAccount := m.accountAt(item.ID)
-			external := isAccount && account.Source == "env"
-			if isAccount && !external {
-				hints = append(hints, chrome.Hint{Key: "ctrl+r", Does: "rename"})
-			}
-			if _, removable := m.removalFor(item.ID); removable && !external {
-				verb := "remove"
-				if isAccount {
-					verb = "sign out"
-				}
-				hints = append(hints, chrome.Hint{Key: "ctrl+d", Does: verb})
-			}
+		hints = append(hints, chrome.Hint{Key: "ctrl+r", Does: "rename"})
+	}
+	account, isAccount := m.accountAt(item.ID)
+	external := isAccount && account.Source == "env"
+	if isAccount && !external {
+		hints = append(hints, chrome.Hint{Key: "ctrl+r", Does: "rename"})
+	}
+	if _, removable := m.removalFor(item.ID); removable && !external {
+		verb := "remove"
+		if isAccount {
+			verb = "sign out"
 		}
-		return append(hints, chrome.Hint{Key: "esc", Does: "back"})
+		hints = append(hints, chrome.Hint{Key: "ctrl+d", Does: verb})
+	}
+	return hints
+}
+
+func (m *LoginModel) textStepHints() []chrome.Hint {
+	switch {
 	case m.signInOver():
 		return []chrome.Hint{{Key: "enter", Does: "try again"}, {Key: "esc", Does: "cancel"}}
 	case m.Step == StepOAuth:
@@ -385,24 +419,7 @@ func (m *LoginModel) enterVerb() string {
 		}
 		return "use"
 	case StepCredential:
-		if highlighted && item.ID == anotherAccount {
-			if m.keyAccounts() {
-				return "add key"
-			}
-			return "sign in"
-		}
-		if n := len(m.tickedCredentials()); n >= 2 {
-			return "save rotation"
-		} else if n == 1 {
-			return "pin"
-		}
-		if highlighted && item.ID == anotherAccount {
-			if m.keyAccounts() {
-				return "add key"
-			}
-			return "sign in"
-		}
-		return "pin"
+		return m.credentialEnterVerb(item, highlighted)
 	case StepOAuthFlow:
 		return "sign in"
 	case StepModels, StepOAuthModels:
@@ -414,6 +431,19 @@ func (m *LoginModel) enterVerb() string {
 		return "choose"
 	}
 	return "choose"
+}
+
+func (m *LoginModel) credentialEnterVerb(item loginItem, highlighted bool) string {
+	if highlighted && item.ID == anotherAccount {
+		if m.keyAccounts() {
+			return "add key"
+		}
+		return "sign in"
+	}
+	if len(m.tickedCredentials()) >= 2 {
+		return "save rotation"
+	}
+	return "pin"
 }
 
 // rowVerb is what enter does with one row of the accounts picker, and whether
@@ -467,7 +497,7 @@ func (m *LoginModel) signInHint() string {
 
 // footer is the keys, with an error or the catalog's note beside them.
 func (m *LoginModel) footer(render chrome.FooterRenderer, width int) string {
-	if !m.advanced && (m.Step == StepChoose || m.signingInline() || (m.Step == StepSaving && m.listBusy != "") || (m.Step == StepRemove && m.Removing.Kind == "account")) {
+	if m.usesAccountsFooter() {
 		return m.accountsFooter(render, width)
 	}
 	if m.Step == StepRemove && m.Removing.Kind == "account" {
@@ -482,13 +512,25 @@ func (m *LoginModel) footer(render chrome.FooterRenderer, width int) string {
 	if m.Error != "" {
 		return render(width, m.hints(), chrome.DefaultStyles.Error.Render(m.Error), true)
 	}
-	status := ""
-	if m.CatalogNote != "" && (m.Step == StepModels || m.Step == StepOAuthModels) {
-		status = chrome.DefaultStyles.Faint.Render(m.CatalogNote)
-	} else if m.Status != "" && (m.Step == StepChoose || m.Step == StepAdvanced) {
-		status = chrome.DefaultStyles.Faint.Render(m.Status)
+	status, urgent := m.footerStatus()
+	return render(width, m.hints(), status, urgent)
+}
+
+func (m *LoginModel) usesAccountsFooter() bool {
+	if m.advanced {
+		return false
 	}
-	return render(width, m.hints(), status, m.Status != "" && (m.Step == StepChoose || m.Step == StepAdvanced))
+	return m.Step == StepChoose || m.signingInline() || (m.Step == StepSaving && m.listBusy != "") || (m.Step == StepRemove && m.Removing.Kind == "account")
+}
+
+func (m *LoginModel) footerStatus() (string, bool) {
+	if m.CatalogNote != "" && (m.Step == StepModels || m.Step == StepOAuthModels) {
+		return chrome.DefaultStyles.Faint.Render(m.CatalogNote), false
+	}
+	if m.Status != "" && (m.Step == StepChoose || m.Step == StepAdvanced) {
+		return chrome.DefaultStyles.Faint.Render(m.Status), true
+	}
+	return "", false
 }
 
 func (m *LoginModel) Keys(width int, render chrome.FooterRenderer) string {

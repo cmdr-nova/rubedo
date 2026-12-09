@@ -136,6 +136,13 @@ func (m *Workspace) handleCD(msg tea.Msg) (tea.Cmd, bool) {
 }
 
 func (m *Workspace) handleActiveCD(q *cdQuestion, msg tea.Msg) (tea.Cmd, bool) {
+	if cmd, handled := m.handleCDTransferMsg(q, msg); handled {
+		return cmd, true
+	}
+	return m.handleCDInputMsg(q, msg)
+}
+
+func (m *Workspace) handleCDTransferMsg(q *cdQuestion, msg tea.Msg) (tea.Cmd, bool) {
 	switch msg := msg.(type) {
 	case cdPreflightMsg:
 		m.handleCDPreflight(q, msg)
@@ -157,6 +164,12 @@ func (m *Workspace) handleActiveCD(q *cdQuestion, msg tea.Msg) (tea.Cmd, bool) {
 			return nil, true
 		}
 		return m.finished(msg), true
+	}
+	return nil, false
+}
+
+func (m *Workspace) handleCDInputMsg(q *cdQuestion, msg tea.Msg) (tea.Cmd, bool) {
+	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
 		if q.hidden {
 			return nil, false

@@ -64,6 +64,10 @@ type configPlace struct {
 // field reports a row that stands for the whole declared field.
 func (p configPlace) field() bool { return p.entry == "" && !p.add }
 
+func (p configPlace) resettable() bool {
+	return p.setting.Kind != daemon.SettingInfo && p.field() && p.setting.Saved.Set()
+}
+
 // inline reports a map or choices field, which lists its entries as rows.
 func (p configPlace) inline() bool {
 	return p.setting.Kind == daemon.SettingMap || p.setting.Kind == daemon.SettingChoices
@@ -162,70 +166,87 @@ func (m *ConfigPageModel) loadCmd(gen int) tea.Cmd {
 func (m *ConfigPageModel) Update(msg tea.Msg) (ConfigPageModel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case configLoadedMsg:
-		if !m.settle(msg.Gen, msg.Err, &m.Loading) {
-			return *m, nil
-		}
-		m.Error = ""
-		m.UI = msg.UI
-		m.adopt(msg.Settings, "")
-		return *m, nil
-
+		return m.handleLoaded(msg)
 	case configSavedMsg:
-		if msg.Gen != m.Generation {
-			return *m, nil
-		}
-		m.Saving = false
-		if msg.Err != nil {
-			if refusedConfiguration(msg.Err) {
-				m.Error = ""
-				m.Notice, m.noticeWarns = "These settings changed elsewhere. Review them before saving again.", true
-				m.Loading, m.Generation = true, nextPageGeneration()
-				return *m, m.loadCmd(m.Generation)
-			}
-			// The daemon refused the value: the form stays open with it.
-			m.Error = msg.Err.Error()
-			return *m, nil
-		}
-		if msg.UI != nil {
-			m.UI = *msg.UI
-		}
-		if msg.Prefs != nil {
-			prefs = *msg.Prefs
-		}
-		follow := ""
-		if m.Form != nil && m.Form.Setting.Kind == daemon.SettingMap {
-			follow = configEntryKey(m.Form.Section, m.Form.Setting.Key, m.Form.form.value(configFieldName))
-		}
-		m.adopt(msg.Settings, follow)
-		m.Form, m.Error = nil, ""
-		m.Notice, m.noticeWarns = "Saved.", false
-		return *m, nil
-
+		return m.handleSaved(msg)
 	case tea.PasteMsg:
-		if m.Form == nil || m.Saving {
-			return *m, nil
-		}
-		before := m.Form.value()
-		_, cmd := m.Form.update(msg)
-		if m.Form.value() != before {
-			m.Error = m.Form.problem()
-		}
-		return *m, cmd
-
+		return m.handlePaste(msg)
 	case tea.KeyPressMsg:
-		switch {
-		case m.Form != nil:
-			return m.formKey(msg)
-		case m.confirm.Asking():
-			return m.confirmKey(msg)
-		case msg.String() == "esc" || msg.String() == "ctrl+c":
-			return *m, func() tea.Msg { return ConfigPageDoneMsg{} }
-		case m.Loading || m.Saving:
-			return *m, nil
-		}
-		return m.listKey(msg)
+		return m.handleKeyPress(msg)
 	}
 	return *m, m.update(msg)
+}
+
+func (m *ConfigPageModel) handleLoaded(msg configLoadedMsg) (ConfigPageModel, tea.Cmd) {
+	if !m.settle(msg.Gen, msg.Err, &m.Loading) {
+		return *m, nil
+	}
+	m.Error = ""
+	m.UI = msg.UI
+	m.adopt(msg.Settings, "")
+	return *m, nil
+}
+
+func (m *ConfigPageModel) handleSaved(msg configSavedMsg) (ConfigPageModel, tea.Cmd) {
+	if msg.Gen != m.Generation {
+		return *m, nil
+	}
+	m.Saving = false
+	if msg.Err != nil {
+		return m.handleSaveError(msg.Err)
+	}
+	if msg.UI != nil {
+		m.UI = *msg.UI
+	}
+	if msg.Prefs != nil {
+		prefs = *msg.Prefs
+	}
+	follow := ""
+	if m.Form != nil && m.Form.Setting.Kind == daemon.SettingMap {
+		follow = configEntryKey(m.Form.Section, m.Form.Setting.Key, m.Form.form.value(configFieldName))
+	}
+	m.adopt(msg.Settings, follow)
+	m.Form, m.Error = nil, ""
+	m.Notice, m.noticeWarns = "Saved.", false
+	return *m, nil
+}
+
+func (m *ConfigPageModel) handleSaveError(err error) (ConfigPageModel, tea.Cmd) {
+	if refusedConfiguration(err) {
+		m.Error = ""
+		m.Notice, m.noticeWarns = "These settings changed elsewhere. Review them before saving again.", true
+		m.Loading, m.Generation = true, nextPageGeneration()
+		return *m, m.loadCmd(m.Generation)
+	}
+	// The daemon refused the value: the form stays open with it.
+	m.Error = err.Error()
+	return *m, nil
+}
+
+func (m *ConfigPageModel) handlePaste(msg tea.PasteMsg) (ConfigPageModel, tea.Cmd) {
+	if m.Form == nil || m.Saving {
+		return *m, nil
+	}
+	before := m.Form.value()
+	_, cmd := m.Form.update(msg)
+	if m.Form.value() != before {
+		m.Error = m.Form.problem()
+	}
+	return *m, cmd
+}
+
+func (m *ConfigPageModel) handleKeyPress(msg tea.KeyPressMsg) (ConfigPageModel, tea.Cmd) {
+	switch {
+	case m.Form != nil:
+		return m.formKey(msg)
+	case m.confirm.Asking():
+		return m.confirmKey(msg)
+	case msg.String() == "esc" || msg.String() == "ctrl+c":
+		return *m, func() tea.Msg { return ConfigPageDoneMsg{} }
+	case m.Loading || m.Saving:
+		return *m, nil
+	}
+	return m.listKey(msg)
 }
 
 // formKey routes keys to the open form; esc closes it without saving. A value
@@ -262,7 +283,7 @@ func (m *ConfigPageModel) listKey(msg tea.KeyPressMsg) (ConfigPageModel, tea.Cmd
 	case "enter", "ctrl+e":
 		return m.openSelected(place, ok)
 	case "ctrl+x":
-		if ok && place.setting.Kind != daemon.SettingInfo && place.field() && place.setting.Saved.Set() {
+		if ok && place.resettable() {
 			return m.save(place.section.Name, place.setting.Key, nil)
 		}
 	case "left", "right":
@@ -409,11 +430,37 @@ func (m *ConfigPageModel) save(section, key string, value json.RawMessage) (Conf
 // the same row, on follow when given, or where it was when its row is gone.
 // Sections keep the daemon's order within their category.
 func (m *ConfigPageModel) adopt(settings daemon.ExtensionSettings, follow string) {
+	m.Sections, m.ETag = append(slices.Clone(settings.Sections), m.chatDisplaySection(), terminalSection()), settings.ETag
+	slices.SortStableFunc(m.Sections, func(a, b daemon.ExtensionSettingsSection) int {
+		ai, _ := configCategory(a.Category)
+		bi, _ := configCategory(b.Category)
+		return cmp.Compare(ai, bi)
+	})
+	keep, at := follow, m.Cursor
+	if row, ok := m.highlighted(); ok && keep == "" {
+		keep = row.key
+	}
+	rows := m.paneLeadingRows()
+	m.places = map[string]configPlace{}
+	for _, section := range m.Sections {
+		if !m.includesSection(section) {
+			continue
+		}
+		rows = m.appendSectionRows(rows, section)
+	}
+	m.rows = rows
+	m.refilter(keep)
+	if _, kept := m.places[keep]; !kept {
+		m.move(at)
+	}
+}
+
+func (m *ConfigPageModel) chatDisplaySection() daemon.ExtensionSettingsSection {
 	var name daemon.SettingValue
 	if m.UI.AssistantName != "" {
 		name.Text = &m.UI.AssistantName
 	}
-	chat := daemon.ExtensionSettingsSection{
+	return daemon.ExtensionSettingsSection{
 		Name:     chatDisplaySection,
 		Category: "chat_display",
 		Label:    "display",
@@ -425,16 +472,9 @@ func (m *ConfigPageModel) adopt(settings daemon.ExtensionSettings, follow string
 			Saved:       name,
 		}},
 	}
-	m.Sections, m.ETag = append(slices.Clone(settings.Sections), chat, terminalSection()), settings.ETag
-	slices.SortStableFunc(m.Sections, func(a, b daemon.ExtensionSettingsSection) int {
-		ai, _ := configCategory(a.Category)
-		bi, _ := configCategory(b.Category)
-		return cmp.Compare(ai, bi)
-	})
-	keep, at := follow, m.Cursor
-	if row, ok := m.highlighted(); ok && keep == "" {
-		keep = row.key
-	}
+}
+
+func (m *ConfigPageModel) paneLeadingRows() []listEntry {
 	var rows []listEntry
 	if m.hasAccount {
 		rows = append(rows, listEntry{key: "account", name: "account", tag: "›", search: []string{"sign in", "sign out"}})
@@ -442,37 +482,41 @@ func (m *ConfigPageModel) adopt(settings daemon.ExtensionSettings, follow string
 	if m.serviceScreen != nil {
 		rows = append(rows, listEntry{key: "service", name: "manage " + m.paneLabel, tag: "›"})
 	}
-	m.places = map[string]configPlace{}
-	for _, section := range m.Sections {
-		dest := extensionFields
-		switch section.Name {
-		case prefsFile:
-			dest = terminalDisplay
-		case chatDisplaySection:
-			dest = chatDisplay
-		}
-		if (m.paneOwner != "" && section.Name != m.paneOwner) || (m.destination != "" && m.destination != dest) {
-			continue
-		}
-		if len(section.Fields) == 0 && m.paneOwner != "" && section.Problem == "" {
-			continue
-		}
-		if len(section.Fields) == 0 {
-			rows = append(rows, m.sectionEntry(section))
-			continue
-		}
-		for _, setting := range section.Fields {
-			for _, place := range configPlaces(section, setting) {
-				m.places[place.key()] = place
-				rows = append(rows, m.placeEntry(place))
-			}
+	return rows
+}
+
+func configSectionDestination(sectionName string) settingsDestination {
+	switch sectionName {
+	case prefsFile:
+		return terminalDisplay
+	case chatDisplaySection:
+		return chatDisplay
+	default:
+		return extensionFields
+	}
+}
+
+func (m *ConfigPageModel) includesSection(section daemon.ExtensionSettingsSection) bool {
+	if m.paneOwner != "" && section.Name != m.paneOwner {
+		return false
+	}
+	if m.destination != "" && m.destination != configSectionDestination(section.Name) {
+		return false
+	}
+	return len(section.Fields) > 0 || m.paneOwner == "" || section.Problem != ""
+}
+
+func (m *ConfigPageModel) appendSectionRows(rows []listEntry, section daemon.ExtensionSettingsSection) []listEntry {
+	if len(section.Fields) == 0 {
+		return append(rows, m.sectionEntry(section))
+	}
+	for _, setting := range section.Fields {
+		for _, place := range configPlaces(section, setting) {
+			m.places[place.key()] = place
+			rows = append(rows, m.placeEntry(place))
 		}
 	}
-	m.rows = rows
-	m.refilter(keep)
-	if _, kept := m.places[keep]; !kept {
-		m.move(at)
-	}
+	return rows
 }
 
 // current is the row under the cursor.
@@ -640,26 +684,34 @@ func (m *ConfigPageModel) sectionDetails(section daemon.ExtensionSettingsSection
 // hints are the keys this screen answers now for the highlighted row.
 func (m *ConfigPageModel) hints(place configPlace, ok bool) []chrome.Hint {
 	hints := []chrome.Hint{{Key: chrome.VerticalKeys, Does: "select"}}
-	switch kind := place.setting.Kind; {
-	case !ok:
-		if row, selected := m.highlighted(); selected && (row.key == "account" || row.key == "service") {
-			hints = append(hints, chrome.Hint{Key: "enter", Does: "open"})
-		}
-	case place.add:
-		hints = append(hints, chrome.Hint{Key: "enter", Does: "add"})
-	case kind == daemon.SettingMap && place.entry != "":
-		hints = append(hints, chrome.Hint{Key: "enter", Does: "edit"}, chrome.Hint{Key: "ctrl+d", Does: "delete"})
-	case kind == daemon.SettingChoices && place.entry != "":
-		hints = append(hints, chrome.Hint{Key: chrome.HorizontalKeys, Does: "pick"})
-	case kind == daemon.SettingBoolean:
-		hints = append(hints, chrome.Hint{Key: "enter", Does: "toggle"})
-	case kind != daemon.SettingInfo && !place.inline():
-		hints = append(hints, chrome.Hint{Key: "enter", Does: "edit"})
-	}
-	if ok && place.setting.Kind != daemon.SettingInfo && place.field() && place.setting.Saved.Set() {
+	hints = append(hints, m.placeActionHints(place, ok)...)
+	if ok && place.resettable() {
 		hints = append(hints, chrome.Hint{Key: "ctrl+x", Does: "reset"})
 	}
 	return append(hints, chrome.Hint{Key: "ctrl+r", Does: "refresh"}, chrome.Hint{Key: "esc", Does: "back"})
+}
+
+func (m *ConfigPageModel) placeActionHints(place configPlace, ok bool) []chrome.Hint {
+	if !ok {
+		if row, selected := m.highlighted(); selected && (row.key == "account" || row.key == "service") {
+			return []chrome.Hint{{Key: "enter", Does: "open"}}
+		}
+		return nil
+	}
+	switch kind := place.setting.Kind; {
+	case place.add:
+		return []chrome.Hint{{Key: "enter", Does: "add"}}
+	case kind == daemon.SettingMap && place.entry != "":
+		return []chrome.Hint{{Key: "enter", Does: "edit"}, {Key: "ctrl+d", Does: "delete"}}
+	case kind == daemon.SettingChoices && place.entry != "":
+		return []chrome.Hint{{Key: chrome.HorizontalKeys, Does: "pick"}}
+	case kind == daemon.SettingBoolean:
+		return []chrome.Hint{{Key: "enter", Does: "toggle"}}
+	case kind != daemon.SettingInfo && !place.inline():
+		return []chrome.Hint{{Key: "enter", Does: "edit"}}
+	default:
+		return nil
+	}
 }
 
 // status is the footer's one line: work in flight, the last refusal or

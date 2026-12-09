@@ -142,45 +142,61 @@ func (m *CapabilityPageModel) signOutCmd(name string, gen int) tea.Cmd {
 // signInRows are the pane's sign-in facts for an HTTP server: a sign-in in
 // flight with the URL to open by hand, or where the saved one stands.
 func (m *CapabilityPageModel) signInRows(item capabilityItem, width int) []string {
-	if s := m.SignIn; s != nil && s.Server == item.ID {
-		lines := factRows("sign-in", "signing in · "+s.Message, width)
-		if s.URL != "" {
-			lines = append(lines, factRows("open", s.URL, width)...)
-		}
-		return lines
+	if signIn := m.SignIn; signIn != nil && signIn.Server == item.ID {
+		return activeMCPSignInRows(signIn, width)
 	}
-	if item.Server.OAuth != nil && !*item.Server.OAuth && item.Server.BearerTokenEnvVar == "" && !item.Secrets.BearerToken {
+	if mcpOAuthDisabledWithoutBearer(item) {
 		return factRows("sign-in", "none", width)
 	}
 	if !canSignIn(item) {
 		return nil
 	}
-	auth := item.Secrets.Auth
-	var text string
+	text, ok := mcpSignInStatusText(item.Secrets)
+	if !ok {
+		return nil
+	}
+	lines := factRows("sign-in", text, width)
+	if item.Secrets.Auth.StepUp != "" {
+		lines = append(lines, factRows("needs", "wider access: "+item.Secrets.Auth.StepUp, width)...)
+	}
+	return lines
+}
+
+func activeMCPSignInRows(signIn *mcpSignIn, width int) []string {
+	lines := factRows("sign-in", "signing in · "+signIn.Message, width)
+	if signIn.URL != "" {
+		lines = append(lines, factRows("open", signIn.URL, width)...)
+	}
+	return lines
+}
+
+func mcpOAuthDisabledWithoutBearer(item capabilityItem) bool {
+	return item.Server.OAuth != nil && !*item.Server.OAuth && item.Server.BearerTokenEnvVar == "" && !item.Secrets.BearerToken
+}
+
+func mcpSignInStatusText(secrets daemon.MCPSecretNames) (string, bool) {
+	auth := secrets.Auth
 	switch auth.State {
 	case "signed_in":
-		text = "signed in"
+		text := "signed in"
 		if auth.Account != "" {
 			text += " as " + auth.Account
 		}
 		if !auth.ExpiresAt.IsZero() {
 			text += " · token renews " + auth.ExpiresAt.Local().Format("15:04")
 		}
+		return text, true
 	case "needs_sign_in":
-		text = "needs sign-in"
+		text := "needs sign-in"
 		if auth.Reason != "" {
 			text += " · " + auth.Reason
 		}
+		return text, true
 	case "signed_out":
-		text = "signed out"
+		return "signed out", true
 	default:
-		return nil
+		return "", false
 	}
-	lines := factRows("sign-in", text, width)
-	if auth.StepUp != "" {
-		lines = append(lines, factRows("needs", "wider access: "+auth.StepUp, width)...)
-	}
-	return lines
 }
 
 // signInHints are the sign-in keys the highlighted server answers.

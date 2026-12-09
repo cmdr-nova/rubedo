@@ -63,27 +63,50 @@ var servicePanes = map[string]settingsPane{
 }
 
 func extensionPanes(inventory []daemon.GlobalExtension, sections []daemon.ExtensionSettingsSection, auth daemon.SignIns, hasSession bool) []settingsPane {
+	declared := declaredSettingsByName(sections)
+	byOwner := make(map[string]settingsPane)
+	for _, item := range inventory {
+		if pane, ok := inventoryExtensionPane(item, declared, hasSession); ok {
+			byOwner[item.ID] = pane
+		}
+	}
+	mergeServiceAccountPanes(byOwner, auth)
+	panes := slices.Collect(maps.Values(byOwner))
+	slices.SortFunc(panes, func(a, b settingsPane) int {
+		if order := strings.Compare(strings.ToLower(a.label), strings.ToLower(b.label)); order != 0 {
+			return order
+		}
+		return strings.Compare(a.owner, b.owner)
+	})
+	return panes
+}
+
+func declaredSettingsByName(sections []daemon.ExtensionSettingsSection) map[string]daemon.ExtensionSettingsSection {
 	declared := make(map[string]daemon.ExtensionSettingsSection, len(sections))
 	for _, section := range sections {
 		declared[section.Name] = section
 	}
-	byOwner := make(map[string]settingsPane)
-	for _, item := range inventory {
-		if !item.Enabled || item.Quarantined {
-			continue
-		}
-		pane, specialized := servicePanes[item.ID]
-		if !specialized || !hasSession {
-			section, ok := declared[item.ID]
-			if !ok || len(section.Fields) == 0 {
-				continue
-			}
-			pane = settingsPane{label: section.Label, description: section.Description}
-		}
-		pane.owner = item.ID
-		pane.hasFields = len(declared[item.ID].Fields) > 0
-		byOwner[item.ID] = pane
+	return declared
+}
+
+func inventoryExtensionPane(item daemon.GlobalExtension, declared map[string]daemon.ExtensionSettingsSection, hasSession bool) (settingsPane, bool) {
+	if !item.Enabled || item.Quarantined {
+		return settingsPane{}, false
 	}
+	pane, specialized := servicePanes[item.ID]
+	if !specialized || !hasSession {
+		section, ok := declared[item.ID]
+		if !ok || len(section.Fields) == 0 {
+			return settingsPane{}, false
+		}
+		pane = settingsPane{label: section.Label, description: section.Description}
+	}
+	pane.owner = item.ID
+	pane.hasFields = len(declared[item.ID].Fields) > 0
+	return pane, true
+}
+
+func mergeServiceAccountPanes(byOwner map[string]settingsPane, auth daemon.SignIns) {
 	addAccount := func(id, label string) {
 		pane, ok := byOwner[id]
 		if !ok {
@@ -102,14 +125,6 @@ func extensionPanes(inventory []daemon.GlobalExtension, sections []daemon.Extens
 			addAccount(account.Provider, providerName(account.Provider, ""))
 		}
 	}
-	panes := slices.Collect(maps.Values(byOwner))
-	slices.SortFunc(panes, func(a, b settingsPane) int {
-		if order := strings.Compare(strings.ToLower(a.label), strings.ToLower(b.label)); order != 0 {
-			return order
-		}
-		return strings.Compare(a.owner, b.owner)
-	})
-	return panes
 }
 
 func newSettingsIndex(hasSession bool) settingsIndex {
@@ -246,7 +261,6 @@ func (m *Workspace) openSettingsDestination(dest settingsDestination) tea.Cmd {
 	if m.State != AppStateSettings && !fromPicker {
 		return nil
 	}
-	var msg tea.Msg
 	switch dest {
 	case providersSettings:
 		cmd := m.openLogin("")
@@ -254,40 +268,51 @@ func (m *Workspace) openSettingsDestination(dest settingsDestination) tea.Cmd {
 		m.Login.buildChoosePicker()
 		return cmd
 	case extensionDirectory:
-		m.Settings.inDirectory = !m.Settings.inDirectory
-		m.Settings.input.SetValue("")
-		m.Settings.setDestinations(m.ActiveSession != nil)
-		m.Settings.Cursor = 0
-		if !m.Settings.inDirectory {
-			m.Settings.refilter(string(extensionDirectory))
-		}
+		m.toggleExtensionDirectory()
 		return nil
 	case chatDisplay, terminalDisplay, extensionFields:
 		cmd := m.openConfigPage()
 		m.ConfigPage.destination = dest
 		return cmd
 	case extensionsSettings:
-		msg = ChatOpenExtensionPickerMsg{}
+		_, cmd := m.Receive(ChatOpenExtensionPickerMsg{})
+		return cmd
 	case toolSignIns:
 		return nil
 	default:
-		pane := m.Settings.paneFor(owner)
-		if !isPane || pane == nil {
+		if !isPane {
 			return nil
 		}
-		if pane.hasAccount && !pane.hasFields && pane.screen == nil {
-			return m.openToolAccount(pane.owner)
-		}
-		if pane.hasFields || pane.hasAccount {
-			cmd := m.openConfigPage()
-			m.ConfigPage.destination = extensionFields
-			m.ConfigPage.paneOwner, m.ConfigPage.paneLabel = pane.owner, pane.label
-			m.ConfigPage.hasAccount, m.ConfigPage.serviceScreen = pane.hasAccount, pane.screen
-			return cmd
-		}
-		msg = pane.screen
+		return m.openExtensionPane(owner)
 	}
-	_, cmd := m.Receive(msg)
+}
+
+func (m *Workspace) toggleExtensionDirectory() {
+	m.Settings.inDirectory = !m.Settings.inDirectory
+	m.Settings.input.SetValue("")
+	m.Settings.setDestinations(m.ActiveSession != nil)
+	m.Settings.Cursor = 0
+	if !m.Settings.inDirectory {
+		m.Settings.refilter(string(extensionDirectory))
+	}
+}
+
+func (m *Workspace) openExtensionPane(owner string) tea.Cmd {
+	pane := m.Settings.paneFor(owner)
+	if pane == nil {
+		return nil
+	}
+	if pane.hasAccount && !pane.hasFields && pane.screen == nil {
+		return m.openToolAccount(pane.owner)
+	}
+	if pane.hasFields || pane.hasAccount {
+		cmd := m.openConfigPage()
+		m.ConfigPage.destination = extensionFields
+		m.ConfigPage.paneOwner, m.ConfigPage.paneLabel = pane.owner, pane.label
+		m.ConfigPage.hasAccount, m.ConfigPage.serviceScreen = pane.hasAccount, pane.screen
+		return cmd
+	}
+	_, cmd := m.Receive(pane.screen)
 	return cmd
 }
 

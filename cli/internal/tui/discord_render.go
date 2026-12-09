@@ -314,29 +314,41 @@ func (m *DiscordPageModel) botDetails(bot daemon.DiscordBot, width int) []string
 // category first, then each category's channels under it.
 func (m *DiscordPageModel) channelEntries() []listEntry {
 	var rows []listEntry
-	for _, g := range m.Guilds {
-		channels := slices.Clone(g.Channels)
-		slices.SortStableFunc(channels, func(a, b daemon.DiscordChannel) int { return cmp.Compare(a.Position, b.Position) })
-		isCategory := func(id string) bool {
-			return slices.ContainsFunc(channels, func(c daemon.DiscordChannel) bool { return c.ID == id && c.Type == channelCategory })
+	for _, guild := range m.Guilds {
+		rows = append(rows, m.guildChannelEntries(guild)...)
+	}
+	return rows
+}
+
+func (m *DiscordPageModel) guildChannelEntries(guild daemon.DiscordGuild) []listEntry {
+	channels := slices.Clone(guild.Channels)
+	slices.SortStableFunc(channels, func(a, b daemon.DiscordChannel) int { return cmp.Compare(a.Position, b.Position) })
+	categories := make(map[string]bool)
+	for _, channel := range channels {
+		if channel.Type == channelCategory {
+			categories[channel.ID] = true
 		}
-		add := func(section, category string, c daemon.DiscordChannel) {
-			rows = append(rows, m.channelEntry(g, section, category, c))
+	}
+	var rows []listEntry
+	for _, channel := range channels {
+		if channel.Type != channelCategory && !categories[channel.ParentID] {
+			rows = append(rows, m.channelEntry(guild, guild.Name, "", channel))
 		}
-		for _, c := range channels {
-			if c.Type != channelCategory && !isCategory(c.ParentID) {
-				add(g.Name, "", c)
-			}
+	}
+	for _, category := range channels {
+		if category.Type == channelCategory {
+			rows = append(rows, m.categoryChannelEntries(guild, category, channels)...)
 		}
-		for _, cat := range channels {
-			if cat.Type != channelCategory {
-				continue
-			}
-			for _, c := range channels {
-				if c.ParentID == cat.ID && c.Type != channelCategory {
-					add(g.Name+" › "+cat.Name, cat.Name, c)
-				}
-			}
+	}
+	return rows
+}
+
+func (m *DiscordPageModel) categoryChannelEntries(guild daemon.DiscordGuild, category daemon.DiscordChannel, channels []daemon.DiscordChannel) []listEntry {
+	var rows []listEntry
+	section := guild.Name + " › " + category.Name
+	for _, channel := range channels {
+		if channel.ParentID == category.ID && channel.Type != channelCategory {
+			rows = append(rows, m.channelEntry(guild, section, category.Name, channel))
 		}
 	}
 	return rows

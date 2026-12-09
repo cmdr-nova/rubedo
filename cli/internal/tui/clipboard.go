@@ -139,30 +139,46 @@ func linuxClipboards() []linuxClipboard {
 func clipboardFile(ctx context.Context) string {
 	switch runtime.GOOS {
 	case "darwin":
-		info, err := execClipboardCommand(ctx, MaxImageBytes, "osascript", "-e", "clipboard info")
-		if err != nil || !strings.Contains(string(info), "«class furl»") {
-			return ""
-		}
-		out, err := execClipboardCommand(ctx, MaxImageBytes, "osascript", "-e", "POSIX path of (the clipboard as «class furl»)")
-		if err != nil {
-			return ""
-		}
-		return strings.TrimSpace(string(out))
+		return darwinClipboardFile(ctx)
 	case "linux":
-		for _, tool := range linuxClipboards() {
-			types, err := execClipboardCommand(ctx, MaxImageBytes, tool.name, tool.types...)
-			if err != nil || !strings.Contains(string(types), "text/uri-list") {
-				continue
-			}
-			list, err := execClipboardCommand(ctx, MaxImageBytes, tool.name, tool.read("text/uri-list")...)
-			if err != nil {
-				continue
-			}
-			for line := range strings.Lines(string(list)) {
-				if uri, err := url.Parse(strings.TrimSpace(line)); err == nil && uri.Scheme == "file" {
-					return uri.Path
-				}
-			}
+		return linuxClipboardFile(ctx)
+	}
+	return ""
+}
+
+func darwinClipboardFile(ctx context.Context) string {
+	info, err := execClipboardCommand(ctx, MaxImageBytes, "osascript", "-e", "clipboard info")
+	if err != nil || !strings.Contains(string(info), "«class furl»") {
+		return ""
+	}
+	out, err := execClipboardCommand(ctx, MaxImageBytes, "osascript", "-e", "POSIX path of (the clipboard as «class furl»)")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func linuxClipboardFile(ctx context.Context) string {
+	for _, tool := range linuxClipboards() {
+		types, err := execClipboardCommand(ctx, MaxImageBytes, tool.name, tool.types...)
+		if err != nil || !strings.Contains(string(types), "text/uri-list") {
+			continue
+		}
+		list, err := execClipboardCommand(ctx, MaxImageBytes, tool.name, tool.read("text/uri-list")...)
+		if err != nil {
+			continue
+		}
+		if path := clipboardFirstFileURI(string(list)); path != "" {
+			return path
+		}
+	}
+	return ""
+}
+
+func clipboardFirstFileURI(uriList string) string {
+	for line := range strings.Lines(uriList) {
+		if uri, err := url.Parse(strings.TrimSpace(line)); err == nil && uri.Scheme == "file" {
+			return uri.Path
 		}
 	}
 	return ""

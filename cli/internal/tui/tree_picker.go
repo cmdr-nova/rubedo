@@ -287,8 +287,11 @@ func (m *TreePickerModel) key(msg tea.KeyPressMsg) (TreePickerModel, tea.Cmd) {
 	case m.Forking || m.Rewinding || m.Loading:
 		return *m, nil
 	}
+	return m.browseKey(msg)
+}
 
-	switch key {
+func (m *TreePickerModel) browseKey(msg tea.KeyPressMsg) (TreePickerModel, tea.Cmd) {
+	switch key := msg.String(); key {
 	case "enter", "ctrl+s", "ctrl+g":
 		m.askCheckpointAction(key)
 		return *m, nil

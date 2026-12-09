@@ -75,20 +75,8 @@ func (f *webhookForm) update(msg tea.Msg) (submit bool, cmd tea.Cmd) {
 // steps validates the form before preparing its webhook mutations.
 func (f *webhookForm) steps() ([]daemon.WebhookRequest, string, error) {
 	name, secret, header, prefix := f.value(hookFieldName), f.value(hookFieldSecret), f.value(hookFieldHeader), f.value(hookFieldPrefix)
-	switch {
-	case f.Editing == nil && f.Chosen == "":
-		return nil, "", errors.New("choose the session this webhook will wake")
-	case f.Editing == nil && !hookName.MatchString(name):
-		return nil, "", errors.New("name: 1–64 letters, digits, _ or -")
-	case secret != "" && (len(secret) < 16 || len(secret) > 4096):
-		if f.Editing != nil {
-			return nil, "", errors.New("secret: 16–4096 bytes, or blank to keep it")
-		}
-		return nil, "", errors.New("secret: 16–4096 bytes, or blank to generate")
-	case !hookHeader.MatchString(header):
-		return nil, "", errors.New("header: 1–64 letters, digits or -")
-	case len(prefix) > 32 || strings.ContainsAny(prefix, "\r\n"):
-		return nil, "", errors.New("prefix: at most 32 bytes, no newlines")
+	if err := f.validate(name, secret, header, prefix); err != nil {
+		return nil, "", err
 	}
 	if f.Editing == nil {
 		steps := []daemon.WebhookRequest{{Action: daemon.WebhookCreate, SessionID: f.Chosen, Name: name, Secret: secret, Header: header, Prefix: prefix}}
@@ -102,6 +90,25 @@ func (f *webhookForm) steps() ([]daemon.WebhookRequest, string, error) {
 		steps = append(steps, daemon.WebhookRequest{Action: daemon.WebhookRotate, HookID: f.Editing.ID, Secret: secret})
 	}
 	return steps, "saved " + f.Editing.Name, nil
+}
+
+func (f *webhookForm) validate(name, secret, header, prefix string) error {
+	switch {
+	case f.Editing == nil && f.Chosen == "":
+		return errors.New("choose the session this webhook will wake")
+	case f.Editing == nil && !hookName.MatchString(name):
+		return errors.New("name: 1–64 letters, digits, _ or -")
+	case secret != "" && (len(secret) < 16 || len(secret) > 4096):
+		if f.Editing != nil {
+			return errors.New("secret: 16–4096 bytes, or blank to keep it")
+		}
+		return errors.New("secret: 16–4096 bytes, or blank to generate")
+	case !hookHeader.MatchString(header):
+		return errors.New("header: 1–64 letters, digits or -")
+	case len(prefix) > 32 || strings.ContainsAny(prefix, "\r\n"):
+		return errors.New("prefix: at most 32 bytes, no newlines")
+	}
+	return nil
 }
 
 // view is the form's rows; its keys are the footer.

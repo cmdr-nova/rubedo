@@ -556,7 +556,12 @@ func (m *ModelPickerModel) handleKey(msg tea.KeyPressMsg) (ModelPickerModel, tea
 		next, cmd := m.handleConfirmKey(msg)
 		return next, cmd, true
 	}
-	switch msg.String() {
+	return m.handleBrowseKey(msg)
+}
+
+func (m *ModelPickerModel) handleBrowseKey(msg tea.KeyPressMsg) (ModelPickerModel, tea.Cmd, bool) {
+	key := msg.String()
+	switch key {
 	case "esc", "ctrl+c", "ctrl+d":
 		return *m, func() tea.Msg { return ModelPickerCancelMsg{} }, true
 	case "enter":
@@ -566,35 +571,53 @@ func (m *ModelPickerModel) handleKey(msg tea.KeyPressMsg) (ModelPickerModel, tea
 		next, cmd := m.selectHighlighted(true)
 		return next, cmd, true
 	case "up", "ctrl+p", "down", "ctrl+n", "pgup", "pgdown":
-		m.move(map[string]int{"up": -1, "ctrl+p": -1, "down": 1, "ctrl+n": 1, "pgup": -max(1, m.Height/2), "pgdown": max(1, m.Height/2)}[msg.String()])
+		m.move(map[string]int{"up": -1, "ctrl+p": -1, "down": 1, "ctrl+n": 1, "pgup": -max(1, m.Height/2), "pgdown": max(1, m.Height/2)}[key])
 		return *m, nil, true
 	case "tab":
-		if r, ok := m.highlighted(); ok && raisable(r.model) {
-			next, cmd := m.saveCaps(daemon.ModelCapsRequest{CapKey: r.model.CapKey, Raise: new(!r.model.Raised)})
-			return next, cmd, true
-		}
-	case "ctrl+x":
-		if r, ok := m.highlighted(); ok {
-			m.efforts[r.key()] = "inherit"
-			return *m, nil, true
-		}
-	case "ctrl+t":
-		if m.toggleEffortSource() {
-			return *m, nil, true
-		}
+		return m.toggleCapRaise()
 	case "ctrl+e":
-		if r, ok := m.highlighted(); ok && m.compactable(r) {
-			next, cmd := m.editWindow(r)
-			return next, cmd, true
-		}
-	case "left", "right":
-		// Arrows edit a typed search until you move into the list.
-		by := map[string]int{"left": -1, "right": 1}[msg.String()]
-		if (m.search.Value() == "" || m.browsing) && m.stepEffort(by) {
+		return m.startEditWindow()
+	case "ctrl+x", "ctrl+t", "left", "right":
+		if m.handleEffortKey(key) {
 			return *m, nil, true
 		}
 	}
 	return *m, nil, false
+}
+
+func (m *ModelPickerModel) toggleCapRaise() (ModelPickerModel, tea.Cmd, bool) {
+	r, ok := m.highlighted()
+	if !ok || !raisable(r.model) {
+		return *m, nil, false
+	}
+	next, cmd := m.saveCaps(daemon.ModelCapsRequest{CapKey: r.model.CapKey, Raise: new(!r.model.Raised)})
+	return next, cmd, true
+}
+
+func (m *ModelPickerModel) startEditWindow() (ModelPickerModel, tea.Cmd, bool) {
+	r, ok := m.highlighted()
+	if !ok || !m.compactable(r) {
+		return *m, nil, false
+	}
+	next, cmd := m.editWindow(r)
+	return next, cmd, true
+}
+
+func (m *ModelPickerModel) handleEffortKey(key string) bool {
+	switch key {
+	case "ctrl+x":
+		if r, ok := m.highlighted(); ok {
+			m.efforts[r.key()] = "inherit"
+			return true
+		}
+	case "ctrl+t":
+		return m.toggleEffortSource()
+	case "left", "right":
+		// Arrows edit a typed search until you move into the list.
+		by := map[string]int{"left": -1, "right": 1}[key]
+		return (m.search.Value() == "" || m.browsing) && m.stepEffort(by)
+	}
+	return false
 }
 
 func (m *ModelPickerModel) handleConfirmKey(msg tea.KeyPressMsg) (ModelPickerModel, tea.Cmd) {

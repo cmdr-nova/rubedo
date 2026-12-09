@@ -102,35 +102,47 @@ func (m *ChatModel) readTerminalClipboard() tea.Cmd {
 func (m *ChatModel) handleTerminalClipboard(msg tea.Msg) (tea.Cmd, bool) {
 	switch msg := msg.(type) {
 	case terminalClipboardProbeTimeoutMsg:
-		if msg.SessionID != m.SessionID || msg.Generation != m.Generation || msg.ID != m.terminalClipboard.id || !m.terminalClipboard.probing {
-			return nil, true
-		}
-		return m.finishClipboardProbe(false), true
+		return m.handleClipboardProbeTimeout(msg), true
 	case tea.ModeReportMsg:
-		if msg.Mode != kittyClipboardMode {
-			return nil, false
-		}
-		if !m.terminalClipboard.probing {
-			return nil, true
-		}
-		switch msg.Value {
-		case ansi.ModeSet, ansi.ModeReset, ansi.ModePermanentlySet:
-			return m.finishClipboardProbe(true), true
-		case ansi.ModeNotRecognized, ansi.ModePermanentlyReset:
-			return m.finishClipboardProbe(false), true
-		}
-		return m.finishClipboardProbe(false), true
+		return m.handleClipboardModeReport(msg)
 	case terminalClipboardTimeoutMsg:
-		if msg.SessionID != m.SessionID || msg.Generation != m.Generation || msg.ID != m.terminalClipboard.id {
-			return nil, true
-		}
-		err := errors.New("image paste timed out; use a terminal with OSC 5522 support (such as kitty) " +
-			"and allow clipboard reads; in tmux, set -g allow-passthrough on")
-		return m.finishTerminalClipboard(err), true
+		return m.handleClipboardReadTimeout(msg), true
 	case uv.UnknownOscEvent:
 		return m.handleTerminalClipboardOSC(msg)
 	}
 	return nil, false
+}
+
+func (m *ChatModel) handleClipboardProbeTimeout(msg terminalClipboardProbeTimeoutMsg) tea.Cmd {
+	if msg.SessionID != m.SessionID || msg.Generation != m.Generation || msg.ID != m.terminalClipboard.id || !m.terminalClipboard.probing {
+		return nil
+	}
+	return m.finishClipboardProbe(false)
+}
+
+func (m *ChatModel) handleClipboardModeReport(msg tea.ModeReportMsg) (tea.Cmd, bool) {
+	if msg.Mode != kittyClipboardMode {
+		return nil, false
+	}
+	if !m.terminalClipboard.probing {
+		return nil, true
+	}
+	switch msg.Value {
+	case ansi.ModeSet, ansi.ModeReset, ansi.ModePermanentlySet:
+		return m.finishClipboardProbe(true), true
+	case ansi.ModeNotRecognized, ansi.ModePermanentlyReset:
+		return m.finishClipboardProbe(false), true
+	}
+	return m.finishClipboardProbe(false), true
+}
+
+func (m *ChatModel) handleClipboardReadTimeout(msg terminalClipboardTimeoutMsg) tea.Cmd {
+	if msg.SessionID != m.SessionID || msg.Generation != m.Generation || msg.ID != m.terminalClipboard.id {
+		return nil
+	}
+	err := errors.New("image paste timed out; use a terminal with OSC 5522 support (such as kitty) " +
+		"and allow clipboard reads; in tmux, set -g allow-passthrough on")
+	return m.finishTerminalClipboard(err)
 }
 
 func (m *ChatModel) handleTerminalClipboardOSC(msg uv.UnknownOscEvent) (tea.Cmd, bool) {
@@ -171,28 +183,9 @@ func (r *terminalClipboardRead) accept(fields map[string]string, payload string)
 	case "OK":
 		// foot answers each requested mime type with an OK of its own
 		r.started = true
+		return false, nil
 	case "DATA":
-		if !r.started {
-			return true, errors.New("clipboard data arrived before its acknowledgement")
-		}
-		mime, err := decodeClipboardChunk(fields["mime"], 64)
-		if err != nil || (string(mime) != "image/png" && string(mime) != "image/jpeg") {
-			return true, errors.New("unexpected clipboard image type")
-		}
-		data, err := decodeClipboardChunk(payload, maxClipboardChunk)
-		if err != nil {
-			return true, err
-		}
-		if r.received+len(data) > MaxClipBytes {
-			return true, fmt.Errorf("clipboard image exceeds the %d MiB a paste may hold", MaxClipBytes>>20)
-		}
-		r.received += len(data)
-		if r.mime == "" {
-			r.mime = string(mime)
-		}
-		if r.mime == string(mime) {
-			r.data = append(r.data, data...)
-		}
+		return r.acceptData(fields["mime"], payload)
 	case "DONE":
 		if !r.started {
 			return true, errors.New("clipboard response ended before its acknowledgement")
@@ -206,6 +199,30 @@ func (r *terminalClipboardRead) accept(fields map[string]string, payload string)
 		return true, errors.New("the terminal clipboard is busy; try again")
 	default:
 		return true, errors.New("invalid terminal clipboard response")
+	}
+}
+
+func (r *terminalClipboardRead) acceptData(encodedMime, payload string) (bool, error) {
+	if !r.started {
+		return true, errors.New("clipboard data arrived before its acknowledgement")
+	}
+	mime, err := decodeClipboardChunk(encodedMime, 64)
+	if err != nil || (string(mime) != "image/png" && string(mime) != "image/jpeg") {
+		return true, errors.New("unexpected clipboard image type")
+	}
+	data, err := decodeClipboardChunk(payload, maxClipboardChunk)
+	if err != nil {
+		return true, err
+	}
+	if r.received+len(data) > MaxClipBytes {
+		return true, fmt.Errorf("clipboard image exceeds the %d MiB a paste may hold", MaxClipBytes>>20)
+	}
+	r.received += len(data)
+	if r.mime == "" {
+		r.mime = string(mime)
+	}
+	if r.mime == string(mime) {
+		r.data = append(r.data, data...)
 	}
 	return false, nil
 }

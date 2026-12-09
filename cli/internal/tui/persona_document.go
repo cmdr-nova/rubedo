@@ -145,11 +145,9 @@ func setPersonaFrontmatterField(fields *personaFrontmatter, key string, value *y
 			fields.Description = value.Value
 		}
 	case "model", "effort":
-		var text *string
-		if personaYAMLNode(value, yaml.ScalarNode, "!!str") {
-			text = new(value.Value)
-		} else if !personaYAMLNode(value, yaml.ScalarNode, "!!null") || value.Decode(&text) != nil {
-			return fmt.Errorf("persona %s must be a string or null", key)
+		text, err := parsePersonaOptionalString(key, value)
+		if err != nil {
+			return err
 		}
 		if key == "model" {
 			fields.Model = text
@@ -157,33 +155,59 @@ func setPersonaFrontmatterField(fields *personaFrontmatter, key string, value *y
 			fields.Effort = text
 		}
 	case "compaction":
-		if personaYAMLNode(value, yaml.ScalarNode, "!!null") {
-			var policy *protocol.PersonaCompactionPolicy
-			if err := value.Decode(&policy); err != nil || policy != nil {
-				return errors.New("persona compaction must be null or a mapping")
-			}
-			fields.Compaction = nil
-			break
-		}
-		policy, err := parsePersonaCompaction(value)
+		return setPersonaCompaction(fields, value)
+	case "includes":
+		includes, err := parsePersonaIncludes(value)
 		if err != nil {
 			return err
 		}
-		fields.Compaction = policy
-	case "includes":
-		if !personaYAMLNode(value, yaml.SequenceNode, "!!seq") {
-			return errors.New("persona includes must be a list of paths")
-		}
-		for _, item := range value.Content {
-			if !personaYAMLNode(item, yaml.ScalarNode, "!!str") {
-				return errors.New("persona include paths must be strings")
-			}
-			fields.Includes = append(fields.Includes, item.Value)
-		}
+		fields.Includes = append(fields.Includes, includes...)
 	default:
 		return fmt.Errorf("unknown persona frontmatter field %q", key)
 	}
 	return nil
+}
+
+func parsePersonaOptionalString(key string, value *yaml.Node) (*string, error) {
+	if personaYAMLNode(value, yaml.ScalarNode, "!!str") {
+		return new(value.Value), nil
+	}
+	var text *string
+	if !personaYAMLNode(value, yaml.ScalarNode, "!!null") || value.Decode(&text) != nil {
+		return nil, fmt.Errorf("persona %s must be a string or null", key)
+	}
+	return text, nil
+}
+
+func setPersonaCompaction(fields *personaFrontmatter, value *yaml.Node) error {
+	if personaYAMLNode(value, yaml.ScalarNode, "!!null") {
+		var policy *protocol.PersonaCompactionPolicy
+		if err := value.Decode(&policy); err != nil || policy != nil {
+			return errors.New("persona compaction must be null or a mapping")
+		}
+		fields.Compaction = nil
+		return nil
+	}
+	policy, err := parsePersonaCompaction(value)
+	if err != nil {
+		return err
+	}
+	fields.Compaction = policy
+	return nil
+}
+
+func parsePersonaIncludes(value *yaml.Node) ([]string, error) {
+	if !personaYAMLNode(value, yaml.SequenceNode, "!!seq") {
+		return nil, errors.New("persona includes must be a list of paths")
+	}
+	includes := make([]string, 0, len(value.Content))
+	for _, item := range value.Content {
+		if !personaYAMLNode(item, yaml.ScalarNode, "!!str") {
+			return nil, errors.New("persona include paths must be strings")
+		}
+		includes = append(includes, item.Value)
+	}
+	return includes, nil
 }
 
 func parsePersonaCompaction(value *yaml.Node) (*protocol.PersonaCompactionPolicy, error) {

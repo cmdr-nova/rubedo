@@ -84,41 +84,61 @@ func (m *Workspace) applyModelSelection(selected *daemon.ModelSelection) {
 }
 
 func (m *Workspace) handleCommandExecutedMsg(msg commandExecutedMsg) tea.Cmd {
-	if msg.Gen != m.CommandGen || (msg.SessionID != "" && (m.ActiveSession == nil || msg.SessionID != m.ActiveSession.ID)) {
+	if !m.matchesCommandResult(msg) {
 		return nil
 	}
-	if msg.ModelsETag != "" {
-		if m.SettingsETags == nil {
-			m.SettingsETags = map[string]string{}
-		}
-		m.SettingsETags["models"] = msg.ModelsETag
-	}
+	m.recordModelsETag(msg.ModelsETag)
 	m.ClearNotices()
-	if msg.Err == nil && msg.Name == "/effort" && !msg.EffortChanged && m.State == AppStateChat {
-		m.Chat.effortDefault = msg.DefaultEffort
-		m.Chat.effortDefaultSource = msg.DefaultEffortSource
-		m.Chat.effortProfile = ""
-		if profile := m.Profiles.Providers[m.Chat.Provider].Effort; profile != nil {
-			m.Chat.effortProfile = *profile
-		}
-		m.Chat.openEffortSelector(msg.Available)
-		return nil
-	}
 	if msg.Err != nil {
 		m.AddError(chrome.OperationError(msg.Err, "Command error: ", msg.Name+" may have run. Check its result before running it again."))
 		return m.refusedConfigurationCmd(msg.Err)
 	}
+	if msg.Name == "/effort" && !msg.EffortChanged && m.State == AppStateChat {
+		m.openEffortFromCommand(msg)
+		return nil
+	}
 	if msg.Page != nil && m.State == AppStateChat && m.ActiveSession != nil {
-		m.PageView = NewPageViewModel(m.Conn, m.ActiveSession.ID, msg.Name)
-		m.PageView.setDoc(msg.Page)
-		m.PageView.Busy = false
-		m.PageView.SetSize(m.Width, m.Height)
-		m.State = AppStatePageView
-		return m.PageView.RefreshTickCmd()
+		return m.openPageFromCommand(msg.Name, msg.Page)
 	}
 	m.AddNotice(msg.Message)
 	m.applyCommandSessionUpdates(msg)
 	return nil
+}
+
+func (m *Workspace) matchesCommandResult(msg commandExecutedMsg) bool {
+	if msg.Gen != m.CommandGen {
+		return false
+	}
+	return msg.SessionID == "" || (m.ActiveSession != nil && msg.SessionID == m.ActiveSession.ID)
+}
+
+func (m *Workspace) recordModelsETag(etag string) {
+	if etag == "" {
+		return
+	}
+	if m.SettingsETags == nil {
+		m.SettingsETags = map[string]string{}
+	}
+	m.SettingsETags["models"] = etag
+}
+
+func (m *Workspace) openEffortFromCommand(msg commandExecutedMsg) {
+	m.Chat.effortDefault = msg.DefaultEffort
+	m.Chat.effortDefaultSource = msg.DefaultEffortSource
+	m.Chat.effortProfile = ""
+	if profile := m.Profiles.Providers[m.Chat.Provider].Effort; profile != nil {
+		m.Chat.effortProfile = *profile
+	}
+	m.Chat.openEffortSelector(msg.Available)
+}
+
+func (m *Workspace) openPageFromCommand(name string, page *PageDocument) tea.Cmd {
+	m.PageView = NewPageViewModel(m.Conn, m.ActiveSession.ID, name)
+	m.PageView.setDoc(page)
+	m.PageView.Busy = false
+	m.PageView.SetSize(m.Width, m.Height)
+	m.State = AppStatePageView
+	return m.PageView.RefreshTickCmd()
 }
 
 func (m *Workspace) applyCommandSessionUpdates(msg commandExecutedMsg) {
@@ -461,10 +481,6 @@ func (m *Workspace) handleCommandInvocation(msg tea.Msg) (tea.Cmd, bool) {
 
 func (m *Workspace) handleBuiltInCommand(msg ChatExecuteCommandMsg) (tea.Cmd, bool) {
 	switch msg.Name {
-	case "/personas":
-		return m.openPersonasPage(), true
-	case "/persona":
-		return m.invokePersonaCommand(), true
 	case "/login", "/accounts":
 		return m.openLogin(msg.Args), true
 	case "/model":
@@ -477,10 +493,22 @@ func (m *Workspace) handleBuiltInCommand(msg ChatExecuteCommandMsg) (tea.Cmd, bo
 		return m.invokeWorkPageCommand(msg.Name, msg.Args), true
 	case "/link":
 		return m.invokeLinkCommand(msg.Args), true
+	case "/cd":
+		return m.invokeCDCommand(msg.Args), true
 	case "/new":
 		return m.newSessionCmd(), true
 	case "/agents":
 		return func() tea.Msg { return ChatOpenAgentsMsg{} }, true
+	case "/persona":
+		return m.invokePersonaCommand(), true
+	}
+	return m.handleBuiltInScreenCommand(msg.Name)
+}
+
+func (m *Workspace) handleBuiltInScreenCommand(name string) (tea.Cmd, bool) {
+	switch name {
+	case "/personas":
+		return m.openPersonasPage(), true
 	case "/sessions", "/a":
 		return m.openSessions(), true
 	case "/extensions", "/plugins":
@@ -497,8 +525,6 @@ func (m *Workspace) handleBuiltInCommand(msg ChatExecuteCommandMsg) (tea.Cmd, bo
 		return m.openQuota(), true
 	case "/usage":
 		return m.openUsage(), true
-	case "/cd":
-		return m.invokeCDCommand(msg.Args), true
 	case "/context":
 		return m.openContextInspector(), true
 	}

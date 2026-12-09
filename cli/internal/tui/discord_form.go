@@ -177,40 +177,60 @@ func (f *discordForm) view(width int, pick *terminalui.RowPick) []string {
 	rows := []string{chrome.DefaultStyles.Bold.Render(title)}
 	indent := strings.Repeat(" ", 16)
 	for i, key := range discordFields {
-		value := f.Inputs[key].View()
-		switch {
-		case key == discordFieldSession && f.Editing != nil:
-			value = chrome.DefaultStyles.Faint.Render(f.label())
-		case key == discordFieldSession && i != f.Focus:
-			value = f.label()
-		}
-		if f.Editing == nil {
-			pick.Row(len(rows), i, f.Focus)
-		} else if key != discordFieldSession {
-			// Editing skips the fixed session field in either direction.
-			pos, focus := i, f.Focus
-			for j, k := range discordFields {
-				if k == discordFieldSession {
-					if j < i {
-						pos--
-					}
-					if j < f.Focus {
-						focus--
-					}
-				}
-			}
-			pick.Row(len(rows), pos, focus)
-		}
+		value := f.fieldView(i, key)
+		f.recordFieldPick(pick, len(rows), i, key)
 		rows = append(rows, formRow(i == f.Focus, discordFieldLabels[key], 14, value, width))
-		if i != f.Focus {
+		if i == f.Focus {
+			rows = append(rows, f.focusedFieldRows(key, indent, width)...)
+		}
+	}
+	return rows
+}
+
+func (f *discordForm) fieldView(index int, key string) string {
+	if key != discordFieldSession {
+		return f.Inputs[key].View()
+	}
+	if f.Editing != nil {
+		return chrome.DefaultStyles.Faint.Render(f.label())
+	}
+	if index != f.Focus {
+		return f.label()
+	}
+	return f.Inputs[key].View()
+}
+
+func (f *discordForm) recordFieldPick(pick *terminalui.RowPick, rowIndex, fieldIndex int, key string) {
+	if f.Editing == nil {
+		pick.Row(rowIndex, fieldIndex, f.Focus)
+		return
+	}
+	if key == discordFieldSession {
+		return
+	}
+	// Editing skips the fixed session field in either direction.
+	pos, focus := fieldIndex, f.Focus
+	for j, candidate := range discordFields {
+		if candidate != discordFieldSession {
 			continue
 		}
-		if key == discordFieldSession && f.Editing == nil {
-			rows = append(rows, f.rows(f.Inputs[discordFieldSession].Value(), indent, width)...)
+		if j < fieldIndex {
+			pos--
 		}
-		for _, line := range svWrap(f.help(), max(1, width-len(indent)), 3) {
-			rows = append(rows, indent+chrome.DefaultStyles.Faint.Render(line))
+		if j < f.Focus {
+			focus--
 		}
+	}
+	pick.Row(rowIndex, pos, focus)
+}
+
+func (f *discordForm) focusedFieldRows(key, indent string, width int) []string {
+	var rows []string
+	if key == discordFieldSession && f.Editing == nil {
+		rows = append(rows, f.rows(f.Inputs[discordFieldSession].Value(), indent, width)...)
+	}
+	for _, line := range svWrap(f.help(), max(1, width-len(indent)), 3) {
+		rows = append(rows, indent+chrome.DefaultStyles.Faint.Render(line))
 	}
 	return rows
 }

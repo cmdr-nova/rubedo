@@ -155,47 +155,63 @@ func (m *DiscordPageModel) loadCmd(gen int, quiet bool) tea.Cmd {
 			return msg
 		}
 		ctx := context.Background()
-		extensions, err := daemon.ListExtensions(ctx, conn, session)
-		if err != nil {
-			msg.Err = err
-			return msg
-		}
-		i := slices.IndexFunc(extensions, func(ext ExtensionItem) bool { return ext.Name == "discord" })
-		if i < 0 {
-			msg.Missing, msg.Mounted = true, false
-			return msg
-		}
-		msg.Mounted, msg.SessionOff = extensions[i].GlobalEnabled, !extensions[i].Enabled
-		if !msg.Mounted {
+		if !loadDiscordExtensionState(ctx, conn, session, &msg) {
 			return msg
 		}
 		if !quiet {
-			all, listErr := daemon.ListAllSessions(ctx, conn)
-			if listErr != nil {
-				msg.Err = listErr
+			msg.Sessions, msg.Err = fetchDiscordSessions(ctx, conn, session)
+			if msg.Err != nil {
 				return msg
-			}
-			for _, s := range all {
-				if s.ID == session {
-					msg.Sessions = slices.Insert(msg.Sessions, 0, s)
-				} else {
-					msg.Sessions = append(msg.Sessions, s)
-				}
 			}
 		}
 		if msg.Bots, msg.Err = daemon.ListDiscordBots(ctx, conn); msg.Err != nil || open == "" {
 			return msg
 		}
-		dms, err := daemon.GetDiscordDMs(ctx, conn, open)
-		if err != nil {
-			msg.Err = err
-			return msg
-		}
-		msg.DMs = &dms
-		if wantGuilds {
-			msg.Guilds, msg.GuildsErr = daemon.ListDiscordGuilds(ctx, conn, open)
-		}
+		loadDiscordOpenBot(ctx, conn, open, wantGuilds, &msg)
 		return msg
+	}
+}
+
+func loadDiscordExtensionState(ctx context.Context, conn *daemon.Connection, session string, msg *discordLoadedMsg) bool {
+	extensions, err := daemon.ListExtensions(ctx, conn, session)
+	if err != nil {
+		msg.Err = err
+		return false
+	}
+	i := slices.IndexFunc(extensions, func(ext ExtensionItem) bool { return ext.Name == "discord" })
+	if i < 0 {
+		msg.Missing, msg.Mounted = true, false
+		return false
+	}
+	msg.Mounted, msg.SessionOff = extensions[i].GlobalEnabled, !extensions[i].Enabled
+	return msg.Mounted
+}
+
+func fetchDiscordSessions(ctx context.Context, conn *daemon.Connection, currentSession string) ([]daemon.Session, error) {
+	all, err := daemon.ListAllSessions(ctx, conn)
+	if err != nil {
+		return nil, err
+	}
+	ordered := make([]daemon.Session, 0, len(all))
+	for _, item := range all {
+		if item.ID == currentSession {
+			ordered = slices.Insert(ordered, 0, item)
+		} else {
+			ordered = append(ordered, item)
+		}
+	}
+	return ordered, nil
+}
+
+func loadDiscordOpenBot(ctx context.Context, conn *daemon.Connection, open string, wantGuilds bool, msg *discordLoadedMsg) {
+	dms, err := daemon.GetDiscordDMs(ctx, conn, open)
+	if err != nil {
+		msg.Err = err
+		return
+	}
+	msg.DMs = &dms
+	if wantGuilds {
+		msg.Guilds, msg.GuildsErr = daemon.ListDiscordGuilds(ctx, conn, open)
 	}
 }
 
@@ -239,63 +255,79 @@ func (m *DiscordPageModel) Update(msg tea.Msg) (DiscordPageModel, tea.Cmd) {
 	case discordLoadedMsg:
 		return m.loaded(msg), nil
 	case discordSavedMsg:
-		if msg.Gen != m.Generation {
-			return *m, nil
-		}
-		m.Saving = false
-		if msg.Err != nil {
-			m.Error = msg.Err.Error()
-			if _, uncertain := errors.AsType[*daemon.UncertainOutcomeError](msg.Err); uncertain {
-				return *m, nil
-			}
-			if refusedConfiguration(msg.Err) {
-				// Nothing was written: show the bot as it is now, and let the
-				// form that saved, if it is still open, save again against it
-				// with what was typed.
-				m.Error = "The bot changed elsewhere; it now shows as it is. Nothing was overwritten."
-				if m.Form != nil && m.Form == msg.Form && m.Form.Editing != nil {
-					m.Error = "The bot changed elsewhere; nothing was overwritten. Check the form and save again."
-					m.Form.rebase = true
-				}
-			}
-			// What was shown ahead of the daemon may be wrong now.
-			m.Loading, m.Generation = true, nextPageGeneration()
-			return *m, m.loadCmd(m.Generation, false)
-		}
-		m.Form, m.Person, m.Notice = nil, nil, msg.Notice
-		if msg.Bot != nil {
-			m.apply(*msg.Bot)
-		}
-		if !msg.Reload {
-			// A channel change is a configuration write and so moves the
-			// bot's ETag: read the bots again quietly, keeping the channels
-			// shown.
-			return *m, m.loadCmd(m.Generation, true)
-		}
-		m.Loading, m.Generation = true, nextPageGeneration()
-		return *m, m.loadCmd(m.Generation, false)
+		return m.handleSaved(msg)
 	case discordTickMsg:
-		if msg.ticker != m.ticker {
-			return *m, nil
-		}
-		if m.Loading || m.Saving || !m.Loaded || !m.Mounted {
-			return *m, m.tick()
-		}
-		return *m, tea.Batch(m.tick(), m.loadCmd(m.Generation, true))
+		return m.handleTick(msg)
 	case tea.KeyPressMsg:
 		return m.handleKey(msg)
 	case tea.PasteMsg:
-		var cmd tea.Cmd
-		switch {
-		case m.Saving:
-		case m.Form != nil:
-			_, cmd = m.Form.update(msg)
-		case m.Person != nil:
-			_, cmd = m.Person.update(msg)
-		}
-		return *m, cmd
+		return m.handlePaste(msg)
 	}
 	return *m, nil
+}
+
+func (m *DiscordPageModel) handleSaved(msg discordSavedMsg) (DiscordPageModel, tea.Cmd) {
+	if msg.Gen != m.Generation {
+		return *m, nil
+	}
+	m.Saving = false
+	if msg.Err != nil {
+		return m.handleSaveError(msg)
+	}
+	m.Form, m.Person, m.Notice = nil, nil, msg.Notice
+	if msg.Bot != nil {
+		m.apply(*msg.Bot)
+	}
+	if !msg.Reload {
+		// A channel change is a configuration write and so moves the
+		// bot's ETag: read the bots again quietly, keeping the channels
+		// shown.
+		return *m, m.loadCmd(m.Generation, true)
+	}
+	m.Loading, m.Generation = true, nextPageGeneration()
+	return *m, m.loadCmd(m.Generation, false)
+}
+
+func (m *DiscordPageModel) handleSaveError(msg discordSavedMsg) (DiscordPageModel, tea.Cmd) {
+	m.Error = msg.Err.Error()
+	if _, uncertain := errors.AsType[*daemon.UncertainOutcomeError](msg.Err); uncertain {
+		return *m, nil
+	}
+	if refusedConfiguration(msg.Err) {
+		// Nothing was written: show the bot as it is now, and let the
+		// form that saved, if it is still open, save again against it
+		// with what was typed.
+		m.Error = "The bot changed elsewhere; it now shows as it is. Nothing was overwritten."
+		if m.Form != nil && m.Form == msg.Form && m.Form.Editing != nil {
+			m.Error = "The bot changed elsewhere; nothing was overwritten. Check the form and save again."
+			m.Form.rebase = true
+		}
+	}
+	// What was shown ahead of the daemon may be wrong now.
+	m.Loading, m.Generation = true, nextPageGeneration()
+	return *m, m.loadCmd(m.Generation, false)
+}
+
+func (m *DiscordPageModel) handleTick(msg discordTickMsg) (DiscordPageModel, tea.Cmd) {
+	if msg.ticker != m.ticker {
+		return *m, nil
+	}
+	if m.Loading || m.Saving || !m.Loaded || !m.Mounted {
+		return *m, m.tick()
+	}
+	return *m, tea.Batch(m.tick(), m.loadCmd(m.Generation, true))
+}
+
+func (m *DiscordPageModel) handlePaste(msg tea.PasteMsg) (DiscordPageModel, tea.Cmd) {
+	var cmd tea.Cmd
+	switch {
+	case m.Saving:
+	case m.Form != nil:
+		_, cmd = m.Form.update(msg)
+	case m.Person != nil:
+		_, cmd = m.Person.update(msg)
+	}
+	return *m, cmd
 }
 
 // loaded takes a load's reply. A background refresh that fails shows its
@@ -305,16 +337,7 @@ func (m *DiscordPageModel) loaded(msg discordLoadedMsg) DiscordPageModel {
 		return *m
 	}
 	m.seen = max(m.seen, msg.Seq)
-	if msg.Quiet {
-		if msg.Err != nil {
-			m.Error, m.pollErr = msg.Err.Error(), msg.Err.Error()
-			return *m
-		}
-		if m.Error != "" && m.Error == m.pollErr {
-			m.Error = ""
-		}
-		m.pollErr = ""
-	} else if !m.settle(msg.Gen, msg.Err, &m.Loading) {
+	if !m.settleLoaded(msg) {
 		return *m
 	}
 	m.Loaded = true
@@ -328,13 +351,33 @@ func (m *DiscordPageModel) loaded(msg discordLoadedMsg) DiscordPageModel {
 		m.selectRow(m.selected)
 		m.selected = ""
 	}
+	m.applyOpenBotLoad(msg)
+	return *m
+}
+
+func (m *DiscordPageModel) settleLoaded(msg discordLoadedMsg) bool {
+	if !msg.Quiet {
+		return m.settle(msg.Gen, msg.Err, &m.Loading)
+	}
+	if msg.Err != nil {
+		m.Error, m.pollErr = msg.Err.Error(), msg.Err.Error()
+		return false
+	}
+	if m.Error != "" && m.Error == m.pollErr {
+		m.Error = ""
+	}
+	m.pollErr = ""
+	return true
+}
+
+func (m *DiscordPageModel) applyOpenBotLoad(msg discordLoadedMsg) {
 	if m.Open == "" {
-		return *m
+		return
 	}
 	if _, ok := m.bot(m.Open); !ok {
 		// Deleted elsewhere: back to the list.
 		m.Open, m.Guilds, m.GuildsErr = "", nil, ""
-		return *m
+		return
 	}
 	if msg.DMs != nil {
 		m.DMs = *msg.DMs
@@ -346,7 +389,6 @@ func (m *DiscordPageModel) loaded(msg discordLoadedMsg) DiscordPageModel {
 		m.Guilds, m.GuildsErr = msg.Guilds, ""
 	}
 	m.setInner()
-	return *m
 }
 
 // followForm keeps the edit form on the bot's newest configuration. The

@@ -104,45 +104,66 @@ func (f *mcpForm) update(msg tea.Msg) (submit bool, cmd tea.Cmd) {
 	if submit, handled := f.key(msg, f.fields(), 0); handled {
 		return submit, nil
 	}
-	if f.current() == fieldTransport {
-		if key, ok := msg.(tea.KeyPressMsg); ok && f.Editing == "" {
-			switch key.String() {
-			case "left", "right", "space":
-				switch f.Transport {
-				case "http":
-					f.Transport = "stdio"
-				case "stdio":
-					f.Transport = "socket"
-				default:
-					f.Transport = "http"
-				}
-				f.suggestName()
-			}
+	switch f.current() {
+	case fieldTransport:
+		if f.Editing == "" && isMCPToggleKey(msg) {
+			f.cycleTransport()
 		}
 		return false, nil
-	}
-	if f.current() == fieldName && f.Editing != "" {
-		return false, nil // renaming would orphan stored credentials
-	}
-	if f.current() == fieldChannel {
-		if key, ok := msg.(tea.KeyPressMsg); ok && (key.String() == "left" || key.String() == "right" || key.String() == "space") {
+	case fieldName:
+		if f.Editing != "" {
+			return false, nil // renaming would orphan stored credentials
+		}
+	case fieldChannel:
+		if isMCPToggleKey(msg) {
 			f.Channel = !f.Channel
 		}
 		return false, nil
 	}
-	input := f.Inputs[f.current()]
+	return false, f.updateInput(msg)
+}
+
+func isMCPToggleKey(msg tea.Msg) bool {
+	key, ok := msg.(tea.KeyPressMsg)
+	if !ok {
+		return false
+	}
+	switch key.String() {
+	case "left", "right", "space":
+		return true
+	default:
+		return false
+	}
+}
+
+func (f *mcpForm) cycleTransport() {
+	switch f.Transport {
+	case "http":
+		f.Transport = "stdio"
+	case "stdio":
+		f.Transport = "socket"
+	default:
+		f.Transport = "http"
+	}
+	f.suggestName()
+}
+
+func (f *mcpForm) updateInput(msg tea.Msg) tea.Cmd {
+	current := f.current()
+	input := f.Inputs[current]
 	before := input.Value()
 	next, cmd := input.Update(msg)
 	*input = next
-	if input.Value() != before {
-		switch f.current() {
-		case fieldName:
-			f.NameTouched = true
-		case fieldURL, fieldCommand:
-			f.suggestName()
-		}
+	if input.Value() == before {
+		return cmd
 	}
-	return false, cmd
+	switch current {
+	case fieldName:
+		f.NameTouched = true
+	case fieldURL, fieldCommand:
+		f.suggestName()
+	}
+	return cmd
 }
 
 func (f *mcpForm) suggestName() {

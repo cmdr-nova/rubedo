@@ -92,78 +92,93 @@ func (l *listView) setRows(rows []listEntry) {
 	l.refilter(keep)
 }
 
+type listScored struct {
+	shown listShown
+	rank  pickersearch.Rank
+}
+
+type listBucket struct{ group, section string }
+
 // refilter ranks the rows against the filter. Rows rank within their
 // section, sections within their group by their best row, and groups by
 // their best section; an empty filter keeps the order the rows came in.
 func (l *listView) refilter(keep string) {
 	words := pickersearch.Words(l.input.Value())
-	type scored struct {
-		shown listShown
-		rank  pickersearch.Rank
-	}
-	type bucket struct{ group, section string }
-	var order []bucket
-	buckets := map[bucket][]scored{}
-	for i, r := range l.rows {
-		if r.heading {
-			if len(words) == 0 {
-				b := bucket{r.group, r.section}
-				order = append(order, b)
-				buckets[b] = []scored{{shown: listShown{row: i}}}
-			}
-			continue
-		}
-		if r.hidden && len(words) == 0 {
-			continue
-		}
-		rank, hits, ok := pickersearch.Match(words, append([]string{r.name, r.desc}, r.search...)...)
-		if !ok {
-			continue
-		}
-		b := bucket{r.group, r.section}
-		if _, seen := buckets[b]; !seen {
-			order = append(order, b)
-		}
-		buckets[b] = append(buckets[b], scored{listShown{row: i, hits: hits}, rank})
-	}
+	order, buckets := l.collectBuckets(words)
 	if len(words) > 0 {
-		for _, g := range buckets {
-			slices.SortStableFunc(g, func(a, b scored) int { return b.rank.Compare(a.rank) })
+		for _, entries := range buckets {
+			slices.SortStableFunc(entries, func(a, b listScored) int { return b.rank.Compare(a.rank) })
 		}
-		slices.SortStableFunc(order, func(a, b bucket) int { return buckets[b][0].rank.Compare(buckets[a][0].rank) })
+		slices.SortStableFunc(order, func(a, b listBucket) int { return buckets[b][0].rank.Compare(buckets[a][0].rank) })
+		l.attachMatchingHeadings(buckets)
 	}
-	// A group stands where its best section stands, its other sections after.
-	var groups []string
-	sections := map[string][]bucket{}
-	for _, b := range order {
-		if _, seen := sections[b.group]; !seen {
-			groups = append(groups, b.group)
-		}
-		sections[b.group] = append(sections[b.group], b)
-	}
-	// Foldable headings stay with matching children; closed groups remain browsable.
-	for i, r := range l.rows {
-		if !r.heading || len(words) == 0 {
-			continue
-		}
-		b := bucket{r.group, r.section}
-		if _, exists := buckets[b]; !exists {
-			continue
-		}
-		buckets[b] = append([]scored{{shown: listShown{row: i}}}, buckets[b]...)
-	}
-	l.shown = l.shown[:0]
-	for _, group := range groups {
-		for _, b := range sections[group] {
-			for _, s := range buckets[b] {
-				l.shown = append(l.shown, s.shown)
-			}
-		}
-	}
+	l.flattenBuckets(order, buckets)
 	l.layout = &listLayout{}
 	l.Cursor = max(0, slices.IndexFunc(l.shown, func(s listShown) bool { return l.rows[s.row].key == keep }))
 	if keep == "" && len(words) > 0 && len(l.shown) > 1 && l.rows[l.shown[0].row].heading {
 		l.Cursor = 1
+	}
+}
+
+func (l *listView) collectBuckets(words []string) ([]listBucket, map[listBucket][]listScored) {
+	var order []listBucket
+	buckets := map[listBucket][]listScored{}
+	for i, entry := range l.rows {
+		if entry.heading {
+			if len(words) == 0 {
+				bucket := listBucket{entry.group, entry.section}
+				order = append(order, bucket)
+				buckets[bucket] = []listScored{{shown: listShown{row: i}}}
+			}
+			continue
+		}
+		if entry.hidden && len(words) == 0 {
+			continue
+		}
+		rank, hits, ok := pickersearch.Match(words, append([]string{entry.name, entry.desc}, entry.search...)...)
+		if !ok {
+			continue
+		}
+		bucket := listBucket{entry.group, entry.section}
+		if _, seen := buckets[bucket]; !seen {
+			order = append(order, bucket)
+		}
+		buckets[bucket] = append(buckets[bucket], listScored{listShown{row: i, hits: hits}, rank})
+	}
+	return order, buckets
+}
+
+// Foldable headings stay with matching children; closed groups remain browsable.
+func (l *listView) attachMatchingHeadings(buckets map[listBucket][]listScored) {
+	for i, entry := range l.rows {
+		if !entry.heading {
+			continue
+		}
+		bucket := listBucket{entry.group, entry.section}
+		if _, exists := buckets[bucket]; !exists {
+			continue
+		}
+		buckets[bucket] = append([]listScored{{shown: listShown{row: i}}}, buckets[bucket]...)
+	}
+}
+
+func (l *listView) flattenBuckets(order []listBucket, buckets map[listBucket][]listScored) {
+	// A group stands where its best section stands, its other sections after.
+	var groups []string
+	sections := map[string][]listBucket{}
+	for _, bucket := range order {
+		if _, seen := sections[bucket.group]; !seen {
+			groups = append(groups, bucket.group)
+		}
+		sections[bucket.group] = append(sections[bucket.group], bucket)
+	}
+	l.shown = l.shown[:0]
+	for _, group := range groups {
+		for _, bucket := range sections[group] {
+			for _, item := range buckets[bucket] {
+				l.shown = append(l.shown, item.shown)
+			}
+		}
 	}
 }
 
@@ -270,51 +285,11 @@ func (l *listView) measureList(width int, compact bool) listLayout {
 		first := l.rows[l.shown[start].row]
 		newGroup := start == 0 || first.group != l.rows[l.shown[start-1].row].group
 		if newGroup && first.group != "" {
-			layout.index.Gap()
-			heading := chrome.GroupHeading
-			if l.groupTitle != nil {
-				heading = l.groupTitle
-			}
-			if title := heading(first.group, width); title != "" {
-				layout.index.Heading(title)
-			}
+			l.appendGroupHeading(&layout, first.group, width)
 		}
-		end := start
-		parents := map[string]struct{}{}
-		roots := 0
-		for end < len(l.shown) {
-			r := l.rows[l.shown[end].row]
-			if r.group != first.group || r.section != first.section {
-				break
-			}
-			if r.parent != "" {
-				parents[r.parent] = struct{}{}
-			} else {
-				roots++
-			}
-			layout.lead = max(layout.lead, ansi.StringWidth(r.lead))
-			layout.name = max(layout.name, ansi.StringWidth(r.name))
-			tag = max(tag, ansi.StringWidth(r.selTag), ansi.StringWidth(r.tag))
-			described = described || r.desc != ""
-			end++
-		}
+		end, count := l.measureSection(start, first, &layout, &tag, &described)
 		if first.section != "" {
-			if !compact && (!newGroup || first.group == "") {
-				layout.index.Gap()
-			}
-			var title string
-			if l.sectionTitle != nil {
-				title = l.sectionTitle(first.section, width)
-			} else {
-				for _, item := range l.shown[start:end] {
-					r := l.rows[item.row]
-					if r.parent == "" {
-						delete(parents, r.key)
-					}
-				}
-				title = chrome.SectionRule(first.section, roots+len(parents), width)
-			}
-			layout.index.Heading(title)
+			l.appendSectionHeading(&layout, first, count, width, compact, newGroup)
 		}
 		for _, item := range l.shown[start:end] {
 			layout.index.Item(l.rows[item.row].heading)
@@ -327,6 +302,61 @@ func (l *listView) measureList(width int, compact bool) listLayout {
 		layout.name = min(layout.name, max(1, width-layout.lead-6-tag))
 	}
 	return layout
+}
+
+func (l *listView) appendGroupHeading(layout *listLayout, group string, width int) {
+	layout.index.Gap()
+	heading := chrome.GroupHeading
+	if l.groupTitle != nil {
+		heading = l.groupTitle
+	}
+	if title := heading(group, width); title != "" {
+		layout.index.Heading(title)
+	}
+}
+
+func (l *listView) measureSection(start int, first listEntry, layout *listLayout, tag *int, described *bool) (int, int) {
+	end := start
+	parents := map[string]struct{}{}
+	roots := 0
+	for end < len(l.shown) {
+		entry := l.rows[l.shown[end].row]
+		if entry.group != first.group || entry.section != first.section {
+			break
+		}
+		if entry.parent != "" {
+			parents[entry.parent] = struct{}{}
+		} else {
+			roots++
+		}
+		layout.lead = max(layout.lead, ansi.StringWidth(entry.lead))
+		layout.name = max(layout.name, ansi.StringWidth(entry.name))
+		*tag = max(*tag, ansi.StringWidth(entry.selTag), ansi.StringWidth(entry.tag))
+		*described = *described || entry.desc != ""
+		end++
+	}
+	if l.sectionTitle == nil && first.section != "" {
+		for _, item := range l.shown[start:end] {
+			entry := l.rows[item.row]
+			if entry.parent == "" {
+				delete(parents, entry.key)
+			}
+		}
+	}
+	return end, roots + len(parents)
+}
+
+func (l *listView) appendSectionHeading(layout *listLayout, first listEntry, count, width int, compact, newGroup bool) {
+	if !compact && (!newGroup || first.group == "") {
+		layout.index.Gap()
+	}
+	var title string
+	if l.sectionTitle != nil {
+		title = l.sectionTitle(first.section, width)
+	} else {
+		title = chrome.SectionRule(first.section, count, width)
+	}
+	layout.index.Heading(title)
 }
 
 func (l *listView) row(s listShown, selected bool, width, leadW, nameW int) string {

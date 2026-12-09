@@ -125,30 +125,62 @@ func (m *CapabilityPageModel) loadCmd(gen int) tea.Cmd {
 		if err != nil {
 			return capabilityLoadedMsg{Gen: gen, Err: err}
 		}
-		items := []capabilityItem{}
-		switch kind {
-		case "mcp":
-			items = mcpItems(settings)
-			for i := range items {
-				for _, candidate := range catalog.Candidates {
-					if candidate.Kind == "mcp" && candidate.PreferenceKey != nil && *candidate.PreferenceKey == "mcp:"+items[i].ID {
-						items[i].Candidate = candidate
-					}
-				}
-			}
-		case "skills", "instructions":
-			for _, candidate := range catalog.Candidates {
-				if candidate.Kind == kind {
-					items = append(items, capabilityItem{ID: candidate.ID, Title: candidate.Title, Detail: candidate.Source, Candidate: candidate})
-				}
-			}
-		default:
-			return capabilityLoadedMsg{Gen: gen, Err: errors.New("unknown capability page")}
+		items, err := capabilityItemsForKind(kind, catalog, settings)
+		if err != nil {
+			return capabilityLoadedMsg{Gen: gen, Err: err}
 		}
-		slices.SortFunc(items, func(a, b capabilityItem) int { return strings.Compare(a.ID, b.ID) })
-		enabled := catalog.Extensions[kind]
-		return capabilityLoadedMsg{Items: items, Revision: catalog.Revision, Diagnostics: catalog.Diagnostics, Prefs: settings.Capabilities, ExtensionEnabled: enabled, SessionETag: configuration.ETag, GlobalETag: settings.ETags["capabilities"], MCPETag: settings.ETags["mcp"], Gen: gen}
+		return capabilityLoadedMsg{
+			Items:            items,
+			Revision:         catalog.Revision,
+			Diagnostics:      catalog.Diagnostics,
+			Prefs:            settings.Capabilities,
+			ExtensionEnabled: catalog.Extensions[kind],
+			SessionETag:      configuration.ETag,
+			GlobalETag:       settings.ETags["capabilities"],
+			MCPETag:          settings.ETags["mcp"],
+			Gen:              gen,
+		}
 	}
+}
+
+func capabilityItemsForKind(kind string, catalog daemon.CapabilityCatalog, settings daemon.Settings) ([]capabilityItem, error) {
+	var items []capabilityItem
+	switch kind {
+	case "mcp":
+		items = mcpCatalogItems(settings, catalog.Candidates)
+	case "skills", "instructions":
+		items = catalogCapabilityItems(kind, catalog.Candidates)
+	default:
+		return nil, errors.New("unknown capability page")
+	}
+	slices.SortFunc(items, func(a, b capabilityItem) int { return strings.Compare(a.ID, b.ID) })
+	return items, nil
+}
+
+func mcpCatalogItems(settings daemon.Settings, candidates []daemon.CatalogCandidate) []capabilityItem {
+	items := mcpItems(settings)
+	byPrefKey := make(map[string]daemon.CatalogCandidate, len(candidates))
+	for _, candidate := range candidates {
+		if candidate.Kind == "mcp" && candidate.PreferenceKey != nil {
+			byPrefKey[*candidate.PreferenceKey] = candidate
+		}
+	}
+	for i := range items {
+		if candidate, ok := byPrefKey["mcp:"+items[i].ID]; ok {
+			items[i].Candidate = candidate
+		}
+	}
+	return items
+}
+
+func catalogCapabilityItems(kind string, candidates []daemon.CatalogCandidate) []capabilityItem {
+	items := []capabilityItem{}
+	for _, candidate := range candidates {
+		if candidate.Kind == kind {
+			items = append(items, capabilityItem{ID: candidate.ID, Title: candidate.Title, Detail: candidate.Source, Candidate: candidate})
+		}
+	}
+	return items
 }
 
 // mcpItems lists the configured servers with the names of the secrets the
@@ -387,39 +419,49 @@ func (m *CapabilityPageModel) listKey(msg tea.KeyPressMsg) (CapabilityPageModel,
 }
 
 func (m *CapabilityPageModel) mcpListKey(key string, item capabilityItem, ok bool) (CapabilityPageModel, tea.Cmd, bool) {
-	switch key {
-	case "ctrl+o":
+	if key == "ctrl+o" {
 		m.openForm(false)
 		return *m, nil, true
-	case "ctrl+e":
-		if ok {
-			m.openForm(true)
-		}
-		return *m, nil, true
-	case "ctrl+x", "ctrl+d":
-		if ok {
-			m.askDeleteServer(item)
-		}
-		return *m, nil, true
-	case "ctrl+g":
-		if ok && serverDisabled(item) {
-			next, cmd := m.enableServer(item)
-			return next, cmd, true
-		}
-		return *m, nil, true
-	case "ctrl+l":
-		if ok && m.SignIn == nil && canSignIn(item) {
-			next, cmd := m.startSignIn(item)
-			return next, cmd, true
-		}
-		return *m, nil, true
-	case "ctrl+u":
-		if ok && canSignIn(item) && item.Secrets.Auth.State == "signed_in" {
-			m.confirm.Ask(actionSignOut, item.ID, "sign out", fmt.Sprintf("Its tools stop working until you sign in again. Sign out of %s?", item.Title))
-		}
+	}
+	if !isMCPItemKey(key) {
+		return *m, nil, false
+	}
+	if !ok {
 		return *m, nil, true
 	}
-	return *m, nil, false
+	next, cmd := m.mcpItemKey(key, item)
+	return next, cmd, true
+}
+
+func isMCPItemKey(key string) bool {
+	switch key {
+	case "ctrl+e", "ctrl+x", "ctrl+d", "ctrl+g", "ctrl+l", "ctrl+u":
+		return true
+	default:
+		return false
+	}
+}
+
+func (m *CapabilityPageModel) mcpItemKey(key string, item capabilityItem) (CapabilityPageModel, tea.Cmd) {
+	switch key {
+	case "ctrl+e":
+		m.openForm(true)
+	case "ctrl+x", "ctrl+d":
+		m.askDeleteServer(item)
+	case "ctrl+g":
+		if serverDisabled(item) {
+			return m.enableServer(item)
+		}
+	case "ctrl+l":
+		if m.SignIn == nil && canSignIn(item) {
+			return m.startSignIn(item)
+		}
+	case "ctrl+u":
+		if canSignIn(item) && item.Secrets.Auth.State == "signed_in" {
+			m.confirm.Ask(actionSignOut, item.ID, "sign out", fmt.Sprintf("Its tools stop working until you sign in again. Sign out of %s?", item.Title))
+		}
+	}
+	return *m, nil
 }
 
 // enableServer turns on a server that extensions.json has switched off.
