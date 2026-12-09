@@ -15,6 +15,7 @@ import albedo_sqlite
 import albedo_sqlite/checkpoint
 import albedo_sqlite/readers
 import albedo_sqlite/schema
+import gleam/bool
 import gleam/dynamic
 import gleam/erlang/process.{type Subject}
 import gleam/int
@@ -32,6 +33,7 @@ const slow_ms = 1000
 pub opaque type Store {
   Store(
     writer: Subject(Message),
+    owner: process.Pid,
     readers: Option(readers.Pool),
     captures: Option(readers.Pool),
     tables: core_tables.Tables,
@@ -94,45 +96,19 @@ pub fn start(
     }
     case prepared {
       Error(error) -> {
-        let _ = albedo_sqlite.close(db)
+        let _closed = albedo_sqlite.close(db)
         Error(error)
       }
       Ok(resources) -> {
         let pool =
           option.map(resources, fn(connections) { connections.readers })
-        let selector = process.new_selector() |> process.select(subject)
-        let selector = case pool {
-          None -> selector
-          Some(pool) ->
-            process.select_specific_monitor(
-              selector,
-              process.monitor(readers.owner(pool)),
-              fn(_) { ReaderStopped },
-            )
-        }
-        let selector = case resources {
-          None -> selector
-          Some(connections) ->
-            process.select_specific_monitor(
-              selector,
-              process.monitor(readers.owner(connections.captures)),
-              fn(_) { ReaderStopped },
-            )
-        }
-        let selector = case resources {
-          None -> selector
-          Some(connections) ->
-            process.select_specific_monitor(
-              selector,
-              process.monitor(checkpoint.owner(connections.checkpoint)),
-              fn(_) { CheckpointStopped },
-            )
-        }
+        let selector = build_selector(subject, resources)
         Ok(
           actor.initialised(State(db, resources, subject, [], closed))
           |> actor.selecting(selector)
           |> actor.returning(Store(
             subject,
+            process.self(),
             pool,
             option.map(resources, fn(connections) { connections.captures }),
             tables,
@@ -145,6 +121,30 @@ pub fn start(
   |> actor.on_message(handle_message)
   |> actor.start
   |> result.map(fn(started) { started.data })
+}
+
+fn build_selector(
+  subject: Subject(Message),
+  resources: Option(FileConnections),
+) -> process.Selector(Message) {
+  let selector = process.new_selector() |> process.select(subject)
+  case resources {
+    None -> selector
+    Some(connections) ->
+      selector
+      |> process.select_specific_monitor(
+        process.monitor(readers.owner(connections.readers)),
+        fn(_) { ReaderStopped },
+      )
+      |> process.select_specific_monitor(
+        process.monitor(readers.owner(connections.captures)),
+        fn(_) { ReaderStopped },
+      )
+      |> process.select_specific_monitor(
+        process.monitor(checkpoint.owner(connections.checkpoint)),
+        fn(_) { CheckpointStopped },
+      )
+  }
 }
 
 fn handle_message(
@@ -184,7 +184,7 @@ fn close_connections(
   reply: Subject(Result(Nil, String)),
 ) -> actor.Next(State, Message) {
   list.each(users, fn(stop) {
-    let _ = albedo_protect.guarded(fn() { Ok(stop()) })
+    let _stopped = albedo_protect.guarded(fn() { Ok(stop()) })
     Nil
   })
   // Every connection is closed, whatever an earlier one answered, and the
@@ -218,7 +218,7 @@ fn new_closed() -> Closed {
 }
 
 fn mark_closed(closed: Closed) -> Nil {
-  let _ = atomics_put(closed, 1, 1)
+  let _marked = atomics_put(closed, 1, 1)
   Nil
 }
 
@@ -256,33 +256,50 @@ fn group(
       leftover
     }
     #(rest, leftover) -> {
-      let batch = [first, ..rest]
-      let delivered = case store_sql.begin_write(db:) {
-        Error(_) -> list.map(batch, run_one(db, _))
-        Ok(_) -> {
-          let results =
-            list.map(batch, fn(run) {
-              let assert Ok(_) = store_sql.begin_group(db:)
-              let result = run_one(db, run)
-              let assert Ok(_) = store_sql.release_group(db:)
-              result
-            })
-          let committing = albedo_clock.monotonic_ms()
-          let committed = store_sql.commit_write(db:)
-          log_commit(list.length(batch), committing)
-          case committed {
-            Ok(_) -> results
-            // Nothing was acknowledged: each run again on its own, so each
-            // caller hears its own outcome.
-            Error(_) -> {
-              let _ = store_sql.rollback(db:)
-              list.map(batch, run_one(db, _))
-            }
-          }
-        }
-      }
+      let delivered = run_batch(db, [first, ..rest])
       deliver(delivered)
       leftover
+    }
+  }
+}
+
+fn run_batch(
+  db: sqlight.Connection,
+  batch: List(Message),
+) -> List(fn() -> Nil) {
+  case run_batch_grouped(db, batch) {
+    Ok(results) -> results
+    // Nothing was acknowledged: each run again on its own, so each
+    // caller hears its own outcome.
+    Error(_) -> list.map(batch, run_one(db, _))
+  }
+}
+
+fn run_batch_grouped(
+  db: sqlight.Connection,
+  batch: List(Message),
+) -> Result(List(fn() -> Nil), String) {
+  use _ <- result.try(store_sql.begin_write(db:))
+  let outcome = {
+    use results <- result.try(
+      list.try_map(batch, fn(run) {
+        use _ <- result.try(store_sql.begin_group(db:))
+        let result = run_one(db, run)
+        use _ <- result.map(store_sql.release_group(db:))
+        result
+      }),
+    )
+    let committing = albedo_clock.monotonic_ms()
+    let committed = store_sql.commit_write(db:)
+    log_commit(list.length(batch), committing)
+    use _ <- result.map(committed)
+    results
+  }
+  case outcome {
+    Ok(results) -> Ok(results)
+    Error(error) -> {
+      let _rolled_back = store_sql.rollback(db:)
+      Error(error)
     }
   }
 }
@@ -310,21 +327,25 @@ fn run_one(db: sqlight.Connection, message: Message) -> fn() -> Nil {
   case message {
     Run(caller, callback, _, run) -> {
       let began = albedo_clock.monotonic_ms()
-      let _ = take_committed()
+      let _cleared = take_committed()
       let #(keep_committed, delivery) = run(db)
       let committed = take_committed()
       log_duration(caller, callback, began)
       albedo_process.collect_over(131_072)
-      fn() {
-        delivery()
-        case keep_committed {
-          True -> list.each(committed, fn(callback) { callback() })
-          False -> Nil
-        }
-      }
+      fn() { deliver_run(delivery, keep_committed, committed) }
     }
     _ -> fn() { Nil }
   }
+}
+
+fn deliver_run(
+  delivery: fn() -> Nil,
+  keep_committed: Bool,
+  committed: List(fn() -> Nil),
+) -> Nil {
+  delivery()
+  use <- bool.guard(when: !keep_committed, return: Nil)
+  list.each(committed, fn(callback) { callback() })
 }
 
 fn deliver(deliveries: List(fn() -> Nil)) -> Nil {
@@ -340,38 +361,43 @@ fn open_connections(
     _ -> {
       use modes <- result.try(store_sql.enable_wal(db:))
       case list.first(modes) {
-        Ok(Some("wal")) -> {
-          // The checkpoint worker backfills; a WAL a pinned reader let grow
-          // is cut back to this size when the writer next restarts it.
-          use _ <- result.try(store_sql.configure_writer(db:))
-          let uri = "file:" <> uri.percent_encode(path)
-          let read_only = uri <> "?mode=ro&cache=private"
-          use pool <- result.try(
-            readers.start(read_only, 4) |> result.map_error(string.inspect),
-          )
-          case readers.start(read_only, 1) |> result.map_error(string.inspect) {
-            Error(error) -> {
-              let _ = readers.close(pool)
-              Error(error)
-            }
-            Ok(captures) ->
-              case
-                checkpoint.start(uri <> "?mode=rw&cache=private", path)
-                |> result.map_error(string.inspect)
-              {
-                Ok(worker) -> Ok(Some(FileConnections(pool, captures, worker)))
-                Error(error) -> {
-                  let _ = readers.close(captures)
-                  let _ = readers.close(pool)
-                  Error(error)
-                }
-              }
-          }
-        }
+        Ok(Some("wal")) -> open_wal_connections(db, path)
         Error(_) | Ok(None) -> Error("database journal mode is unavailable")
         Ok(Some(_)) -> Error("file-backed storage requires WAL")
       }
     }
+  }
+}
+
+fn open_wal_connections(
+  db: sqlight.Connection,
+  path: String,
+) -> Result(Option(FileConnections), String) {
+  // The checkpoint worker backfills; a WAL a pinned reader let grow
+  // is cut back to this size when the writer next restarts it.
+  use _ <- result.try(store_sql.configure_writer(db:))
+  let uri = "file:" <> uri.percent_encode(path)
+  let read_only = uri <> "?mode=ro&cache=private"
+  use pool <- result.try(
+    readers.start(read_only, 4) |> result.map_error(string.inspect),
+  )
+  case readers.start(read_only, 1) |> result.map_error(string.inspect) {
+    Error(error) -> {
+      let _closed_pool = readers.close(pool)
+      Error(error)
+    }
+    Ok(captures) ->
+      case
+        checkpoint.start(uri <> "?mode=rw&cache=private", path)
+        |> result.map_error(string.inspect)
+      {
+        Ok(worker) -> Ok(Some(FileConnections(pool, captures, worker)))
+        Error(error) -> {
+          let _closed_captures = readers.close(captures)
+          let _closed_pool = readers.close(pool)
+          Error(error)
+        }
+      }
   }
 }
 
@@ -414,9 +440,7 @@ pub fn tables(store: Store) -> core_tables.Tables {
 }
 
 pub fn owner(store: Store) -> process.Pid {
-  let Store(subject, ..) = store
-  let assert Ok(pid) = process.subject_owner(subject)
-  pid
+  store.owner
 }
 
 /// Why a close returned before the store confirmed it.
@@ -521,7 +545,7 @@ pub fn await_delivery(
   owner: process.Pid,
 ) -> Result(a, Nil) {
   let Store(writer, ..) = store
-  let assert Ok(writer) = process.subject_owner(writer)
+  use writer <- result.try(process.subject_owner(writer))
   let watching = [process.monitor(owner), process.monitor(writer)]
   let answer =
     list.fold(
@@ -552,8 +576,17 @@ fn query_alone(store: Store, run: fn(sqlight.Connection) -> a) -> a {
 }
 
 fn submit(store: Store, alone: Bool, run: fn(sqlight.Connection) -> a) -> a {
-  let assert Ok(value) = try_submit(store, alone, run) as closed
-  value
+  try_submit(store, alone, run) |> result.replace_error(closed) |> require_ok
+}
+
+fn require_ok(result: Result(a, String)) -> a {
+  case result {
+    Ok(value) -> value
+    Error(message) -> {
+      // nolint: avoid_panic -- Public query/snapshot APIs return generic a and must fail rather than run or return outside a valid transaction on a live store.
+      panic as message
+    }
+  }
 }
 
 /// `submit`, or `Error(Nil)` when the store closed before answering.
@@ -612,31 +645,30 @@ pub fn snapshot(store: Store, run: fn(sqlight.Connection) -> a) -> a {
 
 /// `run` in one read-only transaction on a private in-memory store's writer.
 fn read_only(db: sqlight.Connection, run: fn(sqlight.Connection) -> a) -> a {
-  let assert Ok(_) = store_sql.begin_memory_snapshot(db:)
+  store_sql.begin_memory_snapshot(db:) |> require_ok
   let value = run(db)
-  let assert Ok(_) = store_sql.end_memory_snapshot(db:)
+  store_sql.end_memory_snapshot(db:) |> require_ok
   value
 }
 
 /// `run` in one read transaction on a connection from `pool`; panics once the
 /// store has closed, since `run` chooses the result type.
 fn in_snapshot(pool: readers.Pool, run: fn(sqlight.Connection) -> a) -> a {
-  let assert Ok(value) =
-    readers.run(pool, fn(db) {
-      let assert Ok(_) = store_sql.begin_read(db:)
-      let value = run(db)
-      let assert Ok(_) = store_sql.rollback(db:)
-      value
-    })
-    as closed
-  value
+  readers.run(pool, fn(db) {
+    store_sql.begin_read(db:) |> require_ok
+    let value = run(db)
+    store_sql.rollback(db:) |> require_ok
+    value
+  })
+  |> result.replace_error(closed)
+  |> require_ok
 }
 
 fn call_subject(
   subject: Subject(message),
   make: fn(Subject(a)) -> message,
 ) -> Result(a, Nil) {
-  let assert Ok(owner) = process.subject_owner(subject)
+  use owner <- result.try(process.subject_owner(subject))
   let monitor = process.monitor(owner)
   let reply = process.new_subject()
   process.send(subject, make(reply))
@@ -757,13 +789,13 @@ pub fn transaction_with(
       case commit(db) {
         Ok(_) -> Ok(value)
         Error(error) -> {
-          let _ = rollback(db)
+          let _rolled_back = rollback(db)
           committed_restore(registered)
           Error(failed(error))
         }
       }
     Error(error) -> {
-      let _ = rollback(db)
+      let _rolled_back = rollback(db)
       committed_restore(registered)
       Error(error)
     }
@@ -782,12 +814,12 @@ pub fn initialise(
       case query_alone(store, store_sql.commit_schema) {
         Ok(_) -> Ok(value)
         Error(error) -> {
-          let _ = query_alone(store, store_sql.rollback_schema)
+          let _rolled_back = query_alone(store, store_sql.rollback_schema)
           Error(error)
         }
       }
     Error(error) -> {
-      let _ = query_alone(store, store_sql.rollback_schema)
+      let _rolled_back = query_alone(store, store_sql.rollback_schema)
       Error(error)
     }
   }

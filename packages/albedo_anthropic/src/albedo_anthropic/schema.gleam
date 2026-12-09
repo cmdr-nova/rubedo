@@ -13,8 +13,12 @@ type Object =
 // Anthropic rejects top-level combiners. Preserve nested schemas and unrelated
 // fields; the harness still validates tool arguments against the original schema.
 pub fn normalize(schema: Json) -> Json {
-  let assert Ok(value) = json.parse(json.to_string(schema), decode.dynamic)
-  case object(value) {
+  case
+    json.parse(
+      json.to_string(schema),
+      decode.dict(decode.string, decode.dynamic),
+    )
+  {
     Error(_) ->
       json.object([
         #("type", json.string("object")),

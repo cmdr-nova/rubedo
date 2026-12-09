@@ -158,35 +158,45 @@ pub fn create(
     use created <- result.try(from_row(row))
     case target_session {
       None -> Ok(created)
-      Some(target_id) -> {
-        let from_label = case asker_name {
-          "" -> session
-          other -> other
-        }
-        let posted =
-          input.Input(
-            to: target_id,
-            from: input.Agent(session, from_label),
-            kind: letter.RequestLetter,
-            text: format_request_for_agent(created),
-            display: format_request_display(created),
-            delivery: letter.Steer,
-            key: input.Once("questions:ask:" <> created.id),
-          )
-        use _ <- result.map(
-          inbox.post_in(db, posted)
-          |> result.map_error(fn(refused) {
-            case refused {
-              input.Full ->
-                Conflict("target agent's inbox is full; try again shortly")
-              input.Failed(msg) -> Storage(msg)
-            }
-          }),
-        )
-        created
-      }
+      Some(target_id) ->
+        post_agent_request(db, inbox, session, asker_name, target_id, created)
     }
   })
+}
+
+fn post_agent_request(
+  db: sqlight.Connection,
+  inbox: input.Inbox,
+  session: String,
+  asker_name: String,
+  target_id: String,
+  created: QuestionSet,
+) -> Result(QuestionSet, Error) {
+  let from_label = case asker_name {
+    "" -> session
+    other -> other
+  }
+  let posted =
+    input.Input(
+      to: target_id,
+      from: input.Agent(session, from_label),
+      kind: letter.RequestLetter,
+      text: format_request_for_agent(created),
+      display: format_request_display(created),
+      delivery: letter.Steer,
+      key: input.Once("questions:ask:" <> created.id),
+    )
+  use _ <- result.map(
+    inbox.post_in(db, posted)
+    |> result.map_error(fn(refused) {
+      case refused {
+        input.Full ->
+          Conflict("target agent's inbox is full; try again shortly")
+        input.Failed(msg) -> Storage(msg)
+      }
+    }),
+  )
+  created
 }
 
 pub fn get(caller: storage.Storage, id: String) -> Result(QuestionSet, Error) {
@@ -416,7 +426,7 @@ pub fn withdraw(
             ),
             key: input.Once("questions:withdraw:" <> settled.id),
           )
-        let _ = inbox.post_in(db, note)
+        let _notified = inbox.post_in(db, note)
         Ok(settled)
       }
     }
@@ -638,33 +648,7 @@ pub fn format_request_for_agent(set: QuestionSet) -> String {
     True -> "blocking"
     False -> "async"
   }
-  let items =
-    list.map(set.questions, fn(q) {
-      let kind = case q.options, q.multi {
-        [], _ -> "free-text"
-        _, True -> "multi-select"
-        _, False -> "single-select"
-      }
-      let head = "- [" <> q.id <> "] (" <> kind <> ") " <> q.question
-      case q.options {
-        [] -> head
-        opts -> {
-          let opt_lines =
-            list.index_map(opts, fn(opt, i) {
-              let rec = case list.contains(q.recommended, i) {
-                True -> " [recommended]"
-                False -> ""
-              }
-              let desc = case opt.description {
-                "" -> ""
-                d -> " — " <> d
-              }
-              "    " <> int.to_string(i) <> ". " <> opt.label <> rec <> desc
-            })
-          head <> "\n" <> string.join(opt_lines, "\n")
-        }
-      }
-    })
+  let items = list.map(set.questions, format_request_question)
   "<question-request id=\""
   <> set.id
   <> "\" from=\""
@@ -681,6 +665,33 @@ pub fn format_request_for_agent(set: QuestionSet) -> String {
   <> set.id
   <> "\", reason=...)`. Unspecified questions are recorded as blank/skipped."
   <> "\n</question-request>"
+}
+
+fn format_request_question(question: Question) -> String {
+  let kind = case question.options, question.multi {
+    [], _ -> "free-text"
+    _, True -> "multi-select"
+    _, False -> "single-select"
+  }
+  let head = "- [" <> question.id <> "] (" <> kind <> ") " <> question.question
+  case question.options {
+    [] -> head
+    opts -> {
+      let opt_lines =
+        list.index_map(opts, fn(opt, idx) {
+          let rec = case list.contains(question.recommended, idx) {
+            True -> " [recommended]"
+            False -> ""
+          }
+          let desc = case opt.description {
+            "" -> ""
+            text -> " — " <> text
+          }
+          "    " <> int.to_string(idx) <> ". " <> opt.label <> rec <> desc
+        })
+      head <> "\n" <> string.join(opt_lines, "\n")
+    }
+  }
 }
 
 pub fn format_request_display(set: QuestionSet) -> String {

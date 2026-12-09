@@ -1,6 +1,7 @@
 //// Compaction instruction policies shared across prompt-value boundaries.
 
 import albedo_sdk/http_api as api
+import gleam/bool
 import gleam/dynamic/decode
 import gleam/json
 import gleam/string
@@ -15,14 +16,15 @@ pub type Policy {
 }
 
 pub fn validate(policy: Policy) -> Result(Nil, String) {
-  case string.code_unit_size(policy.instructions) > 32_768 {
-    True -> Error("compaction instructions exceed 32768 UTF-8 bytes")
-    False ->
-      case string.trim(policy.instructions) == "" {
-        True -> Error("compaction instructions must not be whitespace-only")
-        False -> Ok(Nil)
-      }
-  }
+  use <- bool.guard(
+    when: string.code_unit_size(policy.instructions) > 32_768,
+    return: Error("compaction instructions exceed 32768 UTF-8 bytes"),
+  )
+  use <- bool.guard(
+    when: string.trim(policy.instructions) == "",
+    return: Error("compaction instructions must not be whitespace-only"),
+  )
+  Ok(Nil)
 }
 
 pub fn encode(policy: Policy) -> json.Json {

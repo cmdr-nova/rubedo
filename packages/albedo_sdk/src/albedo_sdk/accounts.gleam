@@ -7,6 +7,7 @@ import albedo_process/local
 import albedo_process/registry.{type Registry}
 import albedo_sdk/credential_store
 import albedo_sdk/settings_store
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -127,29 +128,36 @@ pub fn arrange_by(
   meter: Option(String),
 ) -> List(account) {
   let values = list.filter(values, fn(value) { !signed_out(raw(value)) })
-  case values {
-    [] -> []
-    _ -> {
-      let now = albedo_clock.system_ms()
-      let sticky = sticky(scope, session)
-      case rotation {
-        credential_store.Automatic -> {
-          let entries =
-            list.map(values, fn(value) {
-              let fields = raw(value)
-              let until = until_of(fields, meter)
-              let id = case sticky {
-                Some(_) if until <= now -> identity(value)
-                _ -> ""
-              }
-              Entry(value, id, flag(fields, "selected"), until)
-            })
-          order(entries, session, sticky, now)
-        }
-        _ -> listed(rotation, scope, values, sticky, identity, raw, meter, now)
-      }
-    }
+  use <- bool.guard(when: list.is_empty(values), return: [])
+  let now = albedo_clock.system_ms()
+  let sticky = sticky(scope, session)
+  case rotation {
+    credential_store.Automatic ->
+      automatic_order(values, session, sticky, identity, raw, meter, now)
+    _ -> listed(rotation, scope, values, sticky, identity, raw, meter, now)
   }
+}
+
+fn automatic_order(
+  values: List(account),
+  session: String,
+  sticky: Option(String),
+  identity: fn(account) -> String,
+  raw: fn(account) -> Dynamic,
+  meter: Option(String),
+  now: Int,
+) -> List(account) {
+  let entries =
+    list.map(values, fn(value) {
+      let fields = raw(value)
+      let until = until_of(fields, meter)
+      let id = case sticky {
+        Some(_) if until <= now -> identity(value)
+        _ -> ""
+      }
+      Entry(value, id, flag(fields, "selected"), until)
+    })
+  order(entries, session, sticky, now)
 }
 
 fn listed(
@@ -207,46 +215,34 @@ fn signed_out(value: Dynamic) -> Bool {
 /// change of account also records when the account was last assigned, which
 /// `Spread` reads to start the next session on another account.
 pub fn remember(scope: String, session: String, identity: String) -> Nil {
-  case sticky(scope, session) == Some(identity) {
-    True -> Nil
-    False -> {
-      registry.register(affinity(), #(scope, session), identity)
-      registry.register(assignments(), #(scope, identity), unique_integer())
-    }
-  }
+  use <- bool.guard(when: sticky(scope, session) == Some(identity), return: Nil)
+  registry.register(affinity(), #(scope, session), identity)
+  registry.register(assignments(), #(scope, identity), unique_integer())
 }
 
 /// Drop every account a session was given, when the session is deleted or
 /// closed for good. Without it the affinity table keeps one entry per
 /// session and store for the daemon's lifetime.
 pub fn forget_session(session: String) -> Nil {
-  case table_exists(affinity_table()) {
-    True -> {
-      let _ =
-        match_delete(affinity_table(), #(
-          #(atom.create("_"), session),
-          atom.create("_"),
-        ))
-      Nil
-    }
-    False -> Nil
-  }
+  use <- bool.guard(when: !table_exists(affinity_table()), return: Nil)
+  let _deleted =
+    match_delete(affinity_table(), #(
+      #(atom.create("_"), session),
+      atom.create("_"),
+    ))
+  Nil
 }
 
 /// Drop the assignment stamps of an account that was signed out, by its
 /// provider identity in any store.
 pub fn forget_account(identity: String) -> Nil {
-  case table_exists(assigned_table()) {
-    True -> {
-      let _ =
-        match_delete(assigned_table(), #(
-          #(atom.create("_"), identity),
-          atom.create("_"),
-        ))
-      Nil
-    }
-    False -> Nil
-  }
+  use <- bool.guard(when: !table_exists(assigned_table()), return: Nil)
+  let _deleted =
+    match_delete(assigned_table(), #(
+      #(atom.create("_"), identity),
+      atom.create("_"),
+    ))
+  Nil
 }
 
 fn table_exists(table: Atom) -> Bool {
@@ -351,62 +347,73 @@ pub fn mark_exact(
 ) -> Result(List(Dynamic), String) {
   settings_store.lock(
     albedo_file.dirname(path),
-    fn() {
-      case credential_store.accounts(path) {
-        Error(_) -> Error("stored credentials are unreadable")
-        Ok(data) -> {
-          let stored = dict.get(data, key)
-          let #(values, single) = case stored {
-            Error(_) -> #([], False)
-            Ok(stored) ->
-              case decode.run(stored, decode.list(decode.dynamic)) {
-                Ok(values) -> #(values, False)
-                Error(_) -> #([stored], True)
-              }
-          }
-          let now = albedo_clock.system_ms()
-          let hits =
-            list.try_map(values, fn(value) {
-              case is_object(value) && hit(value) {
-                True ->
-                  update_mark(value, until, meter, now)
-                  |> result.map(fn(updated) { #(updated, True) })
-                False -> Ok(#(value, False))
-              }
-            })
-          case hits {
-            Error(error) -> Error(error)
-            Ok(hits) -> {
-              let updated = list.map(hits, fn(entry) { entry.0 })
-              case list.any(hits, fn(entry) { entry.1 }) {
-                False -> Error("Account is unavailable or changed")
-                True -> {
-                  let kept = case single, updated {
-                    True, [one, ..] -> one
-                    _, _ -> settings_store.to_dynamic(updated)
-                  }
-                  case
-                    updated == values
-                    || credential_store.put_accounts(
-                      path,
-                      dict.insert(data, key, kept),
-                    )
-                    == Ok(Nil)
-                  {
-                    True -> Ok(list.filter(updated, is_object))
-                    False -> Error("could not record the account limit")
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
+    fn() { mark_exact_locked(path, key, hit, until, meter) },
     fn(failure) {
       Error(settings_store.reason(failure, busy: "credential store is busy"))
     },
   )
+}
+
+fn mark_exact_locked(
+  path: String,
+  key: String,
+  hit: fn(Dynamic) -> Bool,
+  until: Int,
+  meter: Option(String),
+) -> Result(List(Dynamic), String) {
+  use data <- result.try(
+    credential_store.accounts(path)
+    |> result.replace_error("stored credentials are unreadable"),
+  )
+  let #(values, single) = stored_values(dict.get(data, key))
+  let now = albedo_clock.system_ms()
+  use hits <- result.try(
+    list.try_map(values, fn(value) { mark_value(value, hit, until, meter, now) }),
+  )
+  let updated = list.map(hits, fn(entry) { entry.0 })
+  use <- bool.guard(
+    when: !list.any(hits, fn(entry) { entry.1 }),
+    return: Error("Account is unavailable or changed"),
+  )
+  let kept = case single, updated {
+    True, [one, ..] -> one
+    _, _ -> settings_store.to_dynamic(updated)
+  }
+  let saved =
+    updated == values
+    || credential_store.put_accounts(path, dict.insert(data, key, kept))
+    == Ok(Nil)
+  use <- bool.guard(
+    when: !saved,
+    return: Error("could not record the account limit"),
+  )
+  Ok(list.filter(updated, is_object))
+}
+
+fn stored_values(stored: Result(Dynamic, Nil)) -> #(List(Dynamic), Bool) {
+  case stored {
+    Error(_) -> #([], False)
+    Ok(entry) ->
+      case decode.run(entry, decode.list(decode.dynamic)) {
+        Ok(values) -> #(values, False)
+        Error(_) -> #([entry], True)
+      }
+  }
+}
+
+fn mark_value(
+  value: Dynamic,
+  hit: fn(Dynamic) -> Bool,
+  until: Int,
+  meter: Option(String),
+  now: Int,
+) -> Result(#(Dynamic, Bool), String) {
+  use <- bool.guard(
+    when: !is_object(value) || !hit(value),
+    return: Ok(#(value, False)),
+  )
+  update_mark(value, until, meter, now)
+  |> result.map(fn(updated) { #(updated, True) })
 }
 
 fn is_object(value: Dynamic) -> Bool {
@@ -470,7 +477,7 @@ pub fn note(scope: String, id: String, until: Int) -> Nil {
     ],
     [True],
   )
-  let _ = select_delete(limits_table(), [ended])
+  let _deleted = select_delete(limits_table(), [ended])
   Nil
 }
 

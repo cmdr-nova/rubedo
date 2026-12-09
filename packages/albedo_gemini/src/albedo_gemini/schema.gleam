@@ -23,8 +23,12 @@ const spilled = [
 // Cloud Code Assist accepts the same flat OpenAPI subset for every model family.
 // Keep unsupported constraints as description guidance rather than discarding them.
 pub fn normalize(input: Json) -> Json {
-  let assert Ok(value) = json.parse(json.to_string(input), decode.dynamic)
-  let root = object(value) |> result.unwrap(dict.new())
+  let root =
+    json.parse(
+      json.to_string(input),
+      decode.dict(decode.string, decode.dynamic),
+    )
+    |> result.unwrap(dict.new())
   let definitions =
     dict.merge(properties(root, "definitions"), properties(root, "$defs"))
   let normalized = schema(root, definitions, 0)

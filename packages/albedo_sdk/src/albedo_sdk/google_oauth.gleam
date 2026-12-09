@@ -79,7 +79,7 @@ pub fn renew(
       case renewed(app, account, decoder, identity, tokens, replace, validate) {
         Error(reason) -> {
           // A refused refresh token cannot recover without a new sign-in.
-          let _ = case reason == refused(app) {
+          let _refused = case reason == refused(app) {
             True -> credentials.refuse(account)
             False -> Ok(Nil)
           }

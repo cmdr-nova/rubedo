@@ -1360,10 +1360,8 @@ fn gate(
   value: a,
   denied: fn(fn() -> String) -> a,
 ) -> a {
-  case declares(extension, wanted) {
-    True -> value
-    False -> denied(fn() { capability.refusal(extension.name, wanted) })
-  }
+  use <- bool.guard(when: declares(extension, wanted), return: value)
+  denied(fn() { capability.refusal(extension.name, wanted) })
 }
 
 /// `context` with every capability `extension` does not declare replaced by
@@ -1446,7 +1444,7 @@ pub fn gate_daemon(daemon: Daemon, extension: Extension) -> Daemon {
     models: {
       use refusal <- gate(extension, capability.Models, daemon.models)
       fn(_, _) {
-        let _ = refusal()
+        let _logged = refusal()
         []
       }
     },
@@ -1454,7 +1452,7 @@ pub fn gate_daemon(daemon: Daemon, extension: Extension) -> Daemon {
       use refusal <- gate(extension, capability.Models, daemon.efforts)
       fn(_) {
         fn(_, _) {
-          let _ = refusal()
+          let _logged = refusal()
           []
         }
       }
@@ -1462,7 +1460,7 @@ pub fn gate_daemon(daemon: Daemon, extension: Extension) -> Daemon {
     sessions: {
       use refusal <- gate(extension, capability.Sessions, daemon.sessions)
       fn() {
-        let _ = refusal()
+        let _logged = refusal()
         []
       }
     },
@@ -1474,7 +1472,7 @@ pub fn gate_daemon(daemon: Daemon, extension: Extension) -> Daemon {
     tell_refused: {
       use refusal <- gate(extension, capability.Remote, daemon.tell_refused)
       fn(_, _) {
-        let _ = refusal()
+        let _logged = refusal()
         Nil
       }
     },
@@ -1521,7 +1519,7 @@ pub fn gate_daemon(daemon: Daemon, extension: Extension) -> Daemon {
         daemon.linked_summaries,
       )
       fn(_) {
-        let _ = refusal()
+        let _logged = refusal()
         dict.new()
       }
     },
@@ -1566,17 +1564,17 @@ fn gated_worktrees(
       attach_session: fn(_, _, _) { Error(refusal()) },
       get: fn(_, _, _) { Error(refusal()) },
       for_session: fn(_, _, _) {
-        let _ = refusal()
+        let _logged = refusal()
         None
       },
       for_sessions: fn(_, _) {
-        let _ = refusal()
+        let _logged = refusal()
         dict.new()
       },
       list: fn(_, _, _, _) { Error(refusal()) },
       remove: fn(_, _, _, _) { Error(refusal()) },
       running_occupant: fn(_, _) {
-        let _ = refusal()
+        let _logged = refusal()
         None
       },
     )
@@ -1624,7 +1622,7 @@ pub fn gate_bindings(
   transfer.BindingsContext(..context, intake_url: {
     use refusal <- gate(extension, capability.Intake, context.intake_url)
     fn(_) {
-      let _ = refusal()
+      let _logged = refusal()
       None
     }
   })
@@ -1692,15 +1690,15 @@ fn gated_selection(
   use refusal <- gate(extension, capability.Selection, selection)
   selection.Selection(
     enabled_by_default: fn(_) {
-      let _ = refusal()
+      let _logged = refusal()
       False
     },
     session_allows: fn(_, _, _) {
-      let _ = refusal()
+      let _logged = refusal()
       False
     },
     raised_caps: fn() {
-      let _ = refusal()
+      let _logged = refusal()
       []
     },
     raise_cap: fn(_, _) { Error(refusal()) },
@@ -1791,7 +1789,7 @@ fn gated_port(
 ) -> fn() -> Result(Int, Nil) {
   use refusal <- gate(extension, capability.Intake, port)
   fn() {
-    let _ = refusal()
+    let _logged = refusal()
     Error(Nil)
   }
 }
@@ -1802,7 +1800,7 @@ fn gated_invalidate(
 ) -> fn(List(String), List(String), Bool) -> Nil {
   use refusal <- gate(extension, capability.Invalidate, invalidate)
   fn(_, _, _) {
-    let _ = refusal()
+    let _logged = refusal()
     Nil
   }
 }
@@ -2010,25 +2008,28 @@ fn started(
         }),
       )
       use _ <- result.try(extension.initialise(setup))
-      list.try_each(extension.plugins, fn(plugin) {
-        case plugin {
-          MigrationPlugin(SchemaMigration(name, compatibility, apply)) ->
-            store.query(ledger, fn(db) {
-              use _ <- result.try(case compatibility {
-                migration.Additive -> Ok(Nil)
-                migration.Breaking -> migration.record(db, name)
-              })
-              apply(db)
-              |> result.map_error(fn(error) {
-                "migration " <> name <> ": " <> error
-              })
-            })
-          _ -> Ok(Nil)
-        }
-      })
+      list.try_each(extension.plugins, apply_schema_migration(ledger, _))
     })
     |> result.map_error(fn(error) { "it did not install: " <> error })
   })
+}
+
+fn apply_schema_migration(
+  ledger: store.Store,
+  plugin: Plugin,
+) -> Result(Nil, String) {
+  case plugin {
+    MigrationPlugin(SchemaMigration(name, compatibility, apply)) ->
+      store.query(ledger, fn(db) {
+        use _ <- result.try(case compatibility {
+          migration.Additive -> Ok(Nil)
+          migration.Breaking -> migration.record(db, name)
+        })
+        apply(db)
+        |> result.map_error(fn(error) { "migration " <> name <> ": " <> error })
+      })
+    _ -> Ok(Nil)
+  }
 }
 
 /// Whether `extension` declares its settings in a way the daemon can serve:
@@ -2178,50 +2179,7 @@ pub fn migrate(
       MigrationPlugin(DataMigration(name, compatibility, run)) ->
         Ok(
           #(name, compatibility, fn() {
-            let rename_migrated_choices = case
-              list.find(approved_choice_renames, fn(entry) {
-                entry.1 == extension.name
-              })
-            {
-              Ok(#(former, current)) -> fn() {
-                rename_session_choices(storage.host(ledger), former, current)
-              }
-              Error(Nil) -> fn() {
-                Error(
-                  extension.name <> " has no approved session choice rename",
-                )
-              }
-            }
-            let transcript_seq_from = case
-              list.contains(approved_transcript_seq_lookups, extension.name)
-            {
-              True -> {
-                let transcript = storage.core(storage.host(ledger)).transcript
-                fn(db, session, seq) {
-                  use found <- result.map(transcript.seqs(
-                    db,
-                    session,
-                    seq - 1,
-                    1,
-                  ))
-                  list.first(found) |> option.from_result
-                }
-              }
-              False -> fn(_db, _session, _seq) {
-                Error(
-                  extension.name
-                  <> " has no approved transcript sequence lookup",
-                )
-              }
-            }
-            run(DataMigrationContext(
-              storage_of(extension, ledger),
-              home,
-              backup,
-              origins,
-              rename_migrated_choices,
-              transcript_seq_from,
-            ))
+            run_data_migration(extension, ledger, home, backup, origins, run)
           }),
         )
       _ -> Error(Nil)
@@ -2232,6 +2190,58 @@ pub fn migrate(
     migration.apply(ledger, name, compatibility, run)
     |> result.map(fn(count) { #(name, count) })
   })
+}
+
+fn run_data_migration(
+  extension: Extension,
+  ledger: store.Store,
+  home: String,
+  backup: String,
+  origins: worktree.Origins,
+  run: fn(DataMigrationContext) -> Result(Int, String),
+) -> Result(Int, String) {
+  run(DataMigrationContext(
+    storage_of(extension, ledger),
+    home,
+    backup,
+    origins,
+    approved_choice_renamer(extension.name, ledger),
+    approved_transcript_seq_lookup(extension.name, ledger),
+  ))
+}
+
+fn approved_choice_renamer(
+  extension_name: String,
+  ledger: store.Store,
+) -> fn() -> Result(Int, String) {
+  case
+    list.find(approved_choice_renames, fn(entry) { entry.1 == extension_name })
+  {
+    Ok(#(former, current)) -> fn() {
+      rename_session_choices(storage.host(ledger), former, current)
+    }
+    Error(Nil) -> fn() {
+      Error(extension_name <> " has no approved session choice rename")
+    }
+  }
+}
+
+fn approved_transcript_seq_lookup(
+  extension_name: String,
+  ledger: store.Store,
+) -> fn(sqlight.Connection, String, Int) -> Result(Option(Int), String) {
+  case list.contains(approved_transcript_seq_lookups, extension_name) {
+    True -> {
+      let transcript = storage.core(storage.host(ledger)).transcript
+      fn(db, session, seq) {
+        use found <- result.map(transcript.seqs(db, session, seq - 1, 1))
+        list.first(found) |> option.from_result
+      }
+    }
+    False -> fn(_db, _session, _seq) {
+      Error(extension_name <> " has no approved transcript sequence lookup")
+    }
+  }
 }
 
 /// The name of every migration `installed` declares, schema and data: each
@@ -2823,19 +2833,28 @@ fn remote_listing(
 ) -> Result(#(String, String, fn() -> Result(List(String), String)), Nil) {
   case network.resolve(network.Extension(provider)) {
     Error(reason) -> Ok(#(provider, "network-route", fn() { Error(reason) }))
-    Ok(route) ->
-      network_context.with_route(route, fn() {
-        use catalog_provider <- result.try(catalog_provider(installed, provider))
-        catalogs(installed)
-        |> list.find_map(fn(entry) {
-          case { entry.1 }.list(catalog_provider, endpoint, keys) {
-            Remote(key, fetch, _) ->
-              Ok(#(entry.0, key, network_context.carried(fetch)))
-            _ -> Error(Nil)
-          }
-        })
-      })
+    Ok(route) -> {
+      use <- network_context.with_route(route)
+      use catalog_provider <- result.try(catalog_provider(installed, provider))
+      find_remote_listing(installed, catalog_provider, endpoint, keys)
+    }
   }
+}
+
+fn find_remote_listing(
+  installed: List(Extension),
+  catalog_provider: String,
+  endpoint: Option(String),
+  keys: KeyEnvironment,
+) -> Result(#(String, String, fn() -> Result(List(String), String)), Nil) {
+  catalogs(installed)
+  |> list.find_map(fn(entry) {
+    case { entry.1 }.list(catalog_provider, endpoint, keys) {
+      Remote(key, fetch, _) ->
+        Ok(#(entry.0, key, network_context.carried(fetch)))
+      _ -> Error(Nil)
+    }
+  })
 }
 
 /// The first plugin payload `pick` accepts in the extension named `name`.
@@ -2879,17 +2898,26 @@ pub fn provider_model_names_ready(
     Error(_), _ | _, Error(Nil) -> True
     Ok(route), Ok(catalog_provider) -> {
       use <- network_context.with_route(route)
-      catalogs(installed)
-      |> list.find_map(fn(entry) {
-        case { entry.1 }.list(catalog_provider, endpoint, keys) {
-          Unlisted | Local([]) -> Error(Nil)
-          Local(_) -> Ok(True)
-          Remote(key, _, _) -> Ok(model_lists.ready(entry.0, key))
-        }
-      })
-      |> result.unwrap(True)
+      catalog_names_ready(installed, catalog_provider, endpoint, keys)
     }
   }
+}
+
+fn catalog_names_ready(
+  installed: List(Extension),
+  catalog_provider: String,
+  endpoint: Option(String),
+  keys: KeyEnvironment,
+) -> Bool {
+  catalogs(installed)
+  |> list.find_map(fn(entry) {
+    case { entry.1 }.list(catalog_provider, endpoint, keys) {
+      Unlisted | Local([]) -> Error(Nil)
+      Local(_) -> Ok(True)
+      Remote(key, _, _) -> Ok(model_lists.ready(entry.0, key))
+    }
+  })
+  |> result.unwrap(True)
 }
 
 /// The catalog namespace the extension named `provider` declares.
@@ -3126,28 +3154,33 @@ fn check_fast_mode(
 ) -> FastMode {
   installed
   |> list.find_map(fn(extension) {
-    case extension.name == context.provider {
-      False -> Error(Nil)
-      True ->
-        extension.plugins
-        |> list.find_map(fn(plugin) {
-          case plugin {
-            ModelProviderPlugin(provider) ->
-              Ok(case provider.fast_mode {
-                Some(check) -> check(scope_model(context, extension))
-                None ->
-                  FastUnavailable(
-                    "provider extension does not implement fast mode",
-                  )
-              })
-            _ -> Error(Nil)
-          }
-        })
-    }
+    use <- bool.guard(
+      when: extension.name != context.provider,
+      return: Error(Nil),
+    )
+    extension_fast_mode(extension, context)
   })
   |> result.unwrap(FastUnknown(
     "no enabled model provider extension handles this profile",
   ))
+}
+
+fn extension_fast_mode(
+  extension: Extension,
+  context: ModelContext,
+) -> Result(FastMode, Nil) {
+  extension.plugins
+  |> list.find_map(fn(plugin) {
+    case plugin {
+      ModelProviderPlugin(provider) ->
+        Ok(case provider.fast_mode {
+          Some(check) -> check(scope_model(context, extension))
+          None ->
+            FastUnavailable("provider extension does not implement fast mode")
+        })
+      _ -> Error(Nil)
+    }
+  })
 }
 
 /// Ask the matching provider's catalogue callback for per-model access facts.
@@ -3227,7 +3260,7 @@ fn prime_catalog(
     list.filter(catalogs(installed), fn(entry) { entry.0 == context.provider })
   {
     [#(owner, catalog), ..] -> {
-      let _ =
+      let _primed =
         listed(owner, catalog.list(context.provider, endpoint, context.keys))
       Nil
     }

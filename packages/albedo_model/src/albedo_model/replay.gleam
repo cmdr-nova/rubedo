@@ -159,14 +159,14 @@ fn rewrite_value(
         && fields.string(value, "name") == Ok(tool),
       )
       use arguments <- result.try(fields.string(value, "arguments"))
-      use arguments <- result.map(rewrite_arguments(arguments, rewrite))
+      use arguments <- result.try(rewrite_arguments(arguments, rewrite))
       put(value, "arguments", dynamic.string(arguments))
     }
     types.ChatCompletions -> {
       use calls <- result.try(fields.list(value, "tool_calls"))
-      use calls <- result.map(rewrite_calls(calls, tool, rewrite, False, []))
-      put(value, "tool_calls", dynamic.list(calls))
-      |> rewrite_converse_details(tool, rewrite)
+      use calls <- result.try(rewrite_calls(calls, tool, rewrite, False, []))
+      use updated <- result.map(put(value, "tool_calls", dynamic.list(calls)))
+      rewrite_converse_details(updated, tool, rewrite)
     }
   }
 }
@@ -198,8 +198,13 @@ fn rewrite_call(
   use function <- result.try(fields.object(call, "function"))
   use <- fields.require(fields.string(function, "name") == Ok(tool))
   use arguments <- result.try(fields.string(function, "arguments"))
-  use arguments <- result.map(rewrite_arguments(arguments, rewrite))
-  put(call, "function", put(function, "arguments", dynamic.string(arguments)))
+  use arguments <- result.try(rewrite_arguments(arguments, rewrite))
+  use updated_function <- result.try(put(
+    function,
+    "arguments",
+    dynamic.string(arguments),
+  ))
+  put(call, "function", updated_function)
 }
 
 fn rewrite_converse_details(
@@ -216,6 +221,7 @@ fn rewrite_converse_details(
           list.map(details, rewrite_converse_detail(_, tool, rewrite)),
         ),
       )
+      |> result.unwrap(value)
     Error(Nil) -> value
   }
 }
@@ -235,6 +241,7 @@ fn rewrite_converse_detail(
         "blocks",
         dynamic.list(list.map(blocks, rewrite_converse_block(_, tool, rewrite))),
       )
+      |> result.unwrap(detail)
     _, _ -> detail
   }
 }
@@ -248,8 +255,9 @@ fn rewrite_converse_block(
     use tool_use <- result.try(fields.object(block, "toolUse"))
     use <- fields.require(fields.string(tool_use, "name") == Ok(tool))
     use input <- result.try(fields.object(tool_use, "input"))
-    use input <- result.map(rewrite(input))
-    put(block, "toolUse", put(tool_use, "input", input))
+    use input <- result.try(rewrite(input))
+    use updated_tool_use <- result.try(put(tool_use, "input", input))
+    put(block, "toolUse", updated_tool_use)
   }
   result.unwrap(rewritten, block)
 }
@@ -274,8 +282,10 @@ fn rewrite_arguments(
   }
 }
 
-fn put(object: Dynamic, key: String, value: Dynamic) -> Dynamic {
-  let assert Ok(map) = fields.object_fields(object)
+fn put(object: Dynamic, key: String, value: Dynamic) -> Result(Dynamic, Nil) {
+  use map <- result.map(
+    fields.object_fields(object) |> result.replace_error(Nil),
+  )
   dict.insert(map, key, value)
   |> dict.to_list
   |> list.map(fn(entry) { #(dynamic.string(entry.0), entry.1) })

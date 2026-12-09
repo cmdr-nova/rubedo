@@ -4,6 +4,7 @@ import albedo_file
 import albedo_file/info
 import albedo_sdk/prompts
 import gleam/bit_array
+import gleam/bool
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
@@ -69,8 +70,6 @@ pub fn load(paths: List(String)) -> Result(prompts.PromptSet, String) {
 }
 
 fn check(condition: Bool, message: String) -> Result(Nil, String) {
-  case condition {
-    True -> Ok(Nil)
-    False -> Error(message)
-  }
+  use <- bool.guard(when: condition, return: Ok(Nil))
+  Error(message)
 }

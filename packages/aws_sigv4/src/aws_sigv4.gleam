@@ -228,6 +228,8 @@ fn encode_path(bytes: BitArray, encoded: List(String)) -> String {
 }
 
 fn ascii(byte: Int) -> String {
-  let assert Ok(character) = bit_array.to_string(<<byte>>)
-  character
+  case bit_array.to_string(<<byte>>) {
+    Ok(character) -> character
+    Error(Nil) -> "%" <> bit_array.base16_encode(<<byte>>)
+  }
 }

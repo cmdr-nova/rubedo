@@ -470,66 +470,68 @@ fn relieve(
   let sizes =
     sized(context, list.map(frontier, node_input))
     |> list.map(fn(item) { item.1 })
-  case oldest_batch(list.zip(frontier, sizes), excess, 0, []) {
-    [] -> Ok(frontier)
-    batch -> {
-      let inputs = list.map(batch, node_input)
-      let #(merged, next_started) = case summary_parts(context, inputs) {
-        [] | [_] -> {
-          case started {
-            False ->
-              context.compacting(compaction.StageStarted(
-                compaction.Merging,
-                None,
-              ))
-            True -> Nil
-          }
-          let result =
-            whole_summary(
-              context,
-              None,
-              inputs,
-              merge_instructions,
-              node_text,
-              compaction.SummaryMerge,
-            )
-            |> result.map(fn(summary) {
-              context.compacting(compaction.StepCompleted)
-              summary
-            })
-          #(result, True)
-        }
-        _ -> #(
-          summary_with_stage(
-            context,
-            None,
-            inputs,
-            merge_instructions,
-            parts_instructions,
-            node_text,
-            compaction.Merging,
-            compaction.SummaryMerge,
-          ),
-          False,
+  let batch = oldest_batch(list.zip(frontier, sizes), excess, 0, [])
+  use <- bool.guard(when: batch == [], return: Ok(frontier))
+  let inputs = list.map(batch, node_input)
+  let #(merged, next_started) = merge_batch(context, inputs, started)
+  use merged <- result.try(merged)
+  use shorter <- result.try(shorter(measure(context), merged, batch))
+  use <- bool.guard(!shorter, Ok(frontier))
+  use _ <- result.try(graph.save_parent(
+    context.storage,
+    context.session,
+    batch,
+    merged.text,
+    merged.cut_off,
+    merged.written_by,
+  ))
+  use next <- result.try(graph.frontier(context.storage, context.session))
+  case batch {
+    [_] -> Ok(next)
+    _ -> relieve(pressure, next, landing, passes - 1, next_started)
+  }
+}
+
+fn merge_batch(
+  context: compaction.Context,
+  inputs: List(types.Input),
+  started: Bool,
+) -> #(Result(compaction.Summary, String), Bool) {
+  case summary_parts(context, inputs) {
+    [] | [_] -> {
+      case started {
+        False ->
+          context.compacting(compaction.StageStarted(compaction.Merging, None))
+        True -> Nil
+      }
+      let result =
+        whole_summary(
+          context,
+          None,
+          inputs,
+          merge_instructions,
+          node_text,
+          compaction.SummaryMerge,
         )
-      }
-      use merged <- result.try(merged)
-      use shorter <- result.try(shorter(measure(context), merged, batch))
-      use <- bool.guard(!shorter, Ok(frontier))
-      use _ <- result.try(graph.save_parent(
-        context.storage,
-        context.session,
-        batch,
-        merged.text,
-        merged.cut_off,
-        merged.written_by,
-      ))
-      use next <- result.try(graph.frontier(context.storage, context.session))
-      case batch {
-        [_] -> Ok(next)
-        _ -> relieve(pressure, next, landing, passes - 1, next_started)
-      }
+        |> result.map(fn(summary) {
+          context.compacting(compaction.StepCompleted)
+          summary
+        })
+      #(result, True)
     }
+    _ -> #(
+      summary_with_stage(
+        context,
+        None,
+        inputs,
+        merge_instructions,
+        parts_instructions,
+        node_text,
+        compaction.Merging,
+        compaction.SummaryMerge,
+      ),
+      False,
+    )
   }
 }
 
@@ -564,37 +566,35 @@ pub type Measure =
 /// for its output, thinking included; else an estimate (`size`).
 pub fn measure(context: compaction.Context) -> Measure {
   let base = context.sizing.request([])
-  fn(summaries: List(#(String, Option(Int)))) {
-    let shown = fn(summary: #(String, Option(Int))) {
-      [types.Assistant(summary.0)]
-    }
-    case base.counted {
-      True -> {
-        let whole = context.sizing.request(list.flat_map(summaries, shown))
-        Ok(size.Total(..whole, measured: whole.measured - base.measured))
-      }
-      False -> {
-        let writers =
-          list.filter_map(summaries, fn(summary) {
-            option.to_result(summary.1, Nil)
-          })
-        use outputs <- result.map(request_history.outputs(
-          context.storage,
-          context.session,
-          writers,
-        ))
-        list.flat_map(summaries, fn(summary) {
-          case
-            option.to_result(summary.1, Nil) |> result.try(dict.get(outputs, _))
-          {
-            Ok(tokens) -> [size.Measured(tokens, size.ReportedUsage)]
-            Error(Nil) -> compaction.size_inputs(context.sizing, shown(summary))
-          }
-        })
-        |> size.total
-      }
-    }
+  measure_summaries(context, base, _)
+}
+
+fn measure_summaries(
+  context: compaction.Context,
+  base: size.Total,
+  summaries: List(#(String, Option(Int))),
+) -> Result(size.Total, String) {
+  let shown = fn(summary: #(String, Option(Int))) {
+    [types.Assistant(summary.0)]
   }
+  use <- bool.lazy_guard(when: base.counted, return: fn() {
+    let whole = context.sizing.request(list.flat_map(summaries, shown))
+    Ok(size.Total(..whole, measured: whole.measured - base.measured))
+  })
+  let writers =
+    list.filter_map(summaries, fn(summary) { option.to_result(summary.1, Nil) })
+  use outputs <- result.map(request_history.outputs(
+    context.storage,
+    context.session,
+    writers,
+  ))
+  list.flat_map(summaries, fn(summary) {
+    case option.to_result(summary.1, Nil) |> result.try(dict.get(outputs, _)) {
+      Ok(tokens) -> [size.Measured(tokens, size.ReportedUsage)]
+      Error(Nil) -> compaction.size_inputs(context.sizing, shown(summary))
+    }
+  })
+  |> size.total
 }
 
 /// A node as `measure` takes it: its text and the request that wrote it.

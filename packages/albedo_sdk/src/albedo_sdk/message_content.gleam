@@ -204,20 +204,24 @@ pub fn summary_thinking_text(item: types.ReplayItem) -> String {
 /// malformed answer text or refusal beside them hides no call.
 pub fn calls(input: types.Input) -> List(types.ToolCall) {
   case input {
-    types.Replay(item) -> {
-      let decoder = case types.replay_protocol(item) {
-        types.ChatCompletions -> chat_calls()
-        types.Responses ->
-          responses_kind(fn(kind) {
-            case kind {
-              "function_call" -> responses_call() |> decode.map(list.wrap)
-              _ -> decode.success([])
-            }
-          })
-      }
-      types.inspect_item(item, decoder) |> result.unwrap([])
-    }
+    types.Replay(item) -> replay_calls(item)
     _ -> []
+  }
+}
+
+fn replay_calls(item: types.ReplayItem) -> List(types.ToolCall) {
+  let decoder = case types.replay_protocol(item) {
+    types.ChatCompletions -> chat_calls()
+    types.Responses -> responses_calls_decoder()
+  }
+  types.inspect_item(item, decoder) |> result.unwrap([])
+}
+
+fn responses_calls_decoder() -> decode.Decoder(List(types.ToolCall)) {
+  use kind <- responses_kind
+  case kind {
+    "function_call" -> responses_call() |> decode.map(list.wrap)
+    _ -> decode.success([])
   }
 }
 

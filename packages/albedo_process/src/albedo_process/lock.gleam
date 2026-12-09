@@ -85,7 +85,7 @@ pub fn hold(key: key, wait: Wait, run: fn() -> a) -> Result(a, Nil) {
       process.send(requests(server), Cancel(key, tag))
       process.demonitor_process(server_monitor)
       // A grant that crossed the cancel is released by the owner.
-      let _ =
+      let _drained_grant =
         process.new_selector()
         |> process.select(granted)
         |> process.selector_receive(0)
@@ -106,24 +106,26 @@ fn requests(owner: Pid) -> Subject(Request) {
 fn server() -> Pid {
   case albedo_process.decode_pid(whereis(AlbedoProcessLock)) {
     Ok(pid) -> pid
-    Error(Nil) -> {
-      let ready = process.new_subject()
-      let owner = process.spawn_unlinked(fn() { owner(ready) })
-      let monitor = process.monitor(owner)
-      let started =
-        process.new_selector()
-        |> process.select_map(ready, fn(_) { Ok(Nil) })
-        |> process.select_specific_monitor(monitor, Error)
-        |> process.selector_receive_forever
-      process.demonitor_process(monitor)
-      case started {
-        Ok(Nil) -> server()
-        Error(down) -> {
-          // nolint: avoid_panic -- Infallible lock owner spawn only fails if the VM cannot start it.
-          panic as {
-            "lock owner did not start: " <> albedo_process.describe_down(down)
-          }
-        }
+    Error(Nil) -> start_owner()
+  }
+}
+
+fn start_owner() -> Pid {
+  let ready = process.new_subject()
+  let owner_pid = process.spawn_unlinked(fn() { owner(ready) })
+  let monitor = process.monitor(owner_pid)
+  let started =
+    process.new_selector()
+    |> process.select_map(ready, fn(_) { Ok(Nil) })
+    |> process.select_specific_monitor(monitor, Error)
+    |> process.selector_receive_forever
+  process.demonitor_process(monitor)
+  case started {
+    Ok(Nil) -> server()
+    Error(down) -> {
+      // nolint: avoid_panic -- Infallible lock owner spawn only fails if the VM cannot start it.
+      panic as {
+        "lock owner did not start: " <> albedo_process.describe_down(down)
       }
     }
   }

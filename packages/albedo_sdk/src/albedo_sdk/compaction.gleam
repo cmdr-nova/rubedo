@@ -10,6 +10,7 @@ import albedo_sdk/note
 import albedo_sdk/storage
 import albedo_sdk/store
 import albedo_sdk/transcript
+import gleam/bool
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -363,10 +364,8 @@ pub type Project =
 /// `Ok(Nil)` when `condition` holds, else `Error(message)`: the guard every
 /// strategy and retrieval tool states as a boolean with one error string.
 pub fn require(condition: Bool, message: String) -> Result(Nil, String) {
-  case condition {
-    True -> Ok(Nil)
-    False -> Error(message)
-  }
+  use <- bool.guard(when: condition, return: Ok(Nil))
+  Error(message)
 }
 
 /// The config shape the compaction strategies share: an optional positive
@@ -416,14 +415,11 @@ fn estimated_window(
   context: Context,
   history: List(types.Input),
 ) -> Option(Capacity) {
-  case context.force {
-    True ->
-      Some(Capacity(
-        size.total_tokens(context.sizing.request(history)),
-        "the request's own size, for manual compaction",
-      ))
-    False -> None
-  }
+  use <- bool.guard(when: !context.force, return: None)
+  Some(Capacity(
+    size.total_tokens(context.sizing.request(history)),
+    "the request's own size, for manual compaction",
+  ))
 }
 
 /// Groups `units`, each with its items and estimated token cost, into chunks
@@ -723,44 +719,36 @@ pub fn prepare(
   history: List(types.Input),
 ) -> Result(Prepared, String) {
   let viewing = Context(..context, force: False)
-  case context.force {
+  use <- bool.lazy_guard(when: context.force, return: fn() {
     // A forced compaction projects first only for a summary to replay, and
     // goes ahead without one when that projection fails.
-    True -> {
-      let current = case context.replayable() {
-        True ->
-          strategy.project(viewing, history)
-          |> result.try(fn(view) {
-            layered(layers, viewing, history, prepared(view, False))
-          })
-          |> option.from_result
-          |> option.map(fn(shown) { shown.inputs })
-        False -> None
-      }
-      compact(strategy, layers, Context(..context, current:), history)
+    let current = case context.replayable() {
+      True ->
+        strategy.project(viewing, history)
+        |> result.try(fn(view) {
+          layered(layers, viewing, history, prepared(view, False))
+        })
+        |> option.from_result
+        |> option.map(fn(shown) { shown.inputs })
+      False -> None
     }
-    False -> {
-      use view <- result.try(strategy.project(viewing, history))
-      use shown <- result.try(layered(
-        layers,
-        viewing,
-        history,
-        prepared(view, False),
-      ))
-      case view.due {
-        False -> Ok(shown)
-        True -> {
-          let context = offered(context, shown)
-          case view {
-            View(..) -> compact(strategy, layers, context, history)
-            Planned(advance:, ..) -> {
-              context.compacting(CompactionStarted(strategy.name))
-              use next <- result.try(advance())
-              compacted_view(layers, context, history, next, True)
-            }
-          }
-        }
-      }
+    compact(strategy, layers, Context(..context, current:), history)
+  })
+  use view <- result.try(strategy.project(viewing, history))
+  use shown <- result.try(layered(
+    layers,
+    viewing,
+    history,
+    prepared(view, False),
+  ))
+  use <- bool.guard(when: !view.due, return: Ok(shown))
+  let context = offered(context, shown)
+  case view {
+    View(..) -> compact(strategy, layers, context, history)
+    Planned(advance:, ..) -> {
+      context.compacting(CompactionStarted(strategy.name))
+      use next <- result.try(advance())
+      compacted_view(layers, context, history, next, True)
     }
   }
 }
@@ -768,10 +756,8 @@ pub fn prepare(
 /// `context` offering the request it would have sent to a summary that
 /// replays it, while the provider still caches it.
 fn offered(context: Context, shown: Prepared) -> Context {
-  case context.replayable() {
-    True -> Context(..context, current: Some(shown.inputs))
-    False -> context
-  }
+  use <- bool.guard(when: !context.replayable(), return: context)
+  Context(..context, current: Some(shown.inputs))
 }
 
 fn compact(

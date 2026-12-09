@@ -51,10 +51,11 @@ pub fn create(
 /// session's own `state`. A blocking set also ends the turn once this step's
 /// calls finish.
 pub fn announce(state: command.Context, set: QuestionSet) -> Nil {
-  let _ = state.state(command.ExtensionChanged(ledger.session_url(set.session)))
+  let _notified =
+    state.state(command.ExtensionChanged(ledger.session_url(set.session)))
   case set.blocking {
     True -> {
-      let _ = state.state(command.QuietTurn)
+      let _quieted = state.state(command.QuietTurn)
       Nil
     }
     False -> Nil

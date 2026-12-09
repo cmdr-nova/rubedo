@@ -6,6 +6,7 @@ import albedo_ports
 import albedo_process
 import albedo_sdk/host_resources
 import gleam/bit_array
+import gleam/bool
 import gleam/bytes_tree
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -128,18 +129,16 @@ pub fn open_with(
     Error(Nil) -> {
       process.kill(pid)
       await_monitor(monitor)
-      let _ = process.receive(opened, 0)
+      let _drained = process.receive(opened, 0)
       Error("the helper process did not start")
     }
   }
 }
 
 fn await_monitor(monitor: Monitor) -> Nil {
-  let _ =
-    process.new_selector()
-    |> process.select_specific_monitor(monitor, fn(_) { Nil })
-    |> process.selector_receive_forever
-  Nil
+  process.new_selector()
+  |> process.select_specific_monitor(monitor, fn(_) { Nil })
+  |> process.selector_receive_forever
 }
 
 /// The reader's process, for monitoring.
@@ -402,7 +401,7 @@ pub fn call(
     Error(Nil) -> {
       process.demonitor_process(monitor)
       process.send(helper.commands, Cancel(reply))
-      let _ = process.receive(reply, 0)
+      let _drained = process.receive(reply, 0)
       Error("timed out waiting for the helper process")
     }
   }
@@ -411,24 +410,19 @@ pub fn call(
 /// Asks the helper to close and waits until its reader process and port exit.
 /// Idempotent when already closed.
 pub fn close(helper: Helper) -> Nil {
-  case process.is_alive(helper.pid) {
-    False -> Nil
-    True -> {
-      let monitor = process.monitor(helper.pid)
-      process.send(helper.commands, Close)
-      let selector =
-        process.new_selector()
-        |> process.select_specific_monitor(monitor, fn(_) { Nil })
-      case
-        process.selector_receive(selector, albedo_clock.delay_ms(close_timeout))
-      {
-        Ok(Nil) -> Nil
-        Error(Nil) -> {
-          process.kill(helper.pid)
-          let _ = process.selector_receive_forever(selector)
-          Nil
-        }
-      }
+  use <- bool.guard(when: !process.is_alive(helper.pid), return: Nil)
+  let monitor = process.monitor(helper.pid)
+  process.send(helper.commands, Close)
+  let selector =
+    process.new_selector()
+    |> process.select_specific_monitor(monitor, fn(_) { Nil })
+  case
+    process.selector_receive(selector, albedo_clock.delay_ms(close_timeout))
+  {
+    Ok(Nil) -> Nil
+    Error(Nil) -> {
+      process.kill(helper.pid)
+      process.selector_receive_forever(selector)
     }
   }
 }

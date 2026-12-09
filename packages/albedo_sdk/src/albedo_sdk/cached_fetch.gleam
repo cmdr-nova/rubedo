@@ -14,6 +14,7 @@ import albedo_http/buffered
 import albedo_process/once
 import albedo_sdk/credential_store
 import albedo_sdk/network_context
+import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
@@ -36,21 +37,21 @@ pub fn refresh(
   accept: fn(BitArray) -> Result(BitArray, String),
   after: fn(String) -> Nil,
 ) -> Nil {
-  case credential_store.stale(cache, max_age_ms) && safe_url(url) == Ok(True) {
-    False -> Nil
-    True -> {
-      let _ =
-        once.start(
-          refreshes(),
-          cache,
-          network_context.carried(fn() {
-            let _ = fetch_commit(cache, url, what, accept, after)
-            Nil
-          }),
-        )
-      Nil
-    }
-  }
+  use <- bool.guard(
+    when: !credential_store.stale(cache, max_age_ms)
+      || safe_url(url) != Ok(True),
+    return: Nil,
+  )
+  let _started =
+    once.start(
+      refreshes(),
+      cache,
+      network_context.carried(fn() {
+        let _fetched = fetch_commit(cache, url, what, accept, after)
+        Nil
+      }),
+    )
+  Nil
 }
 
 fn refreshes() -> once.Once {

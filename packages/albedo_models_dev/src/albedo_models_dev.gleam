@@ -10,6 +10,7 @@ import albedo_sdk/network
 import albedo_sdk/network_context
 import albedo_sdk/settings
 import gleam/bit_array
+import gleam/bool
 import gleam/dynamic/decode
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -182,13 +183,13 @@ const max_bytes = 33_554_432
 /// Accepts a fetched catalog within the size bound, trimmed to the fields
 /// lookups read.
 fn accept(body: BitArray) -> Result(String, String) {
-  case bit_array.byte_size(body) <= max_bytes {
-    False -> Error("models catalog response is too large")
-    True ->
-      case albedo_protect.attempt(fn() { catalog.compact(body) }) {
-        Ok(Ok(trimmed)) -> Ok(trimmed)
-        _ -> Error("models catalog response is not valid")
-      }
+  use <- bool.guard(
+    when: bit_array.byte_size(body) > max_bytes,
+    return: Error("models catalog response is too large"),
+  )
+  case albedo_protect.attempt(fn() { catalog.compact(body) }) {
+    Ok(Ok(trimmed)) -> Ok(trimmed)
+    _ -> Error("models catalog response is not valid")
   }
 }
 

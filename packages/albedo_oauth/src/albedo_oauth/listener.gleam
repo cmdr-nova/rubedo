@@ -9,6 +9,7 @@
 //// takes the loop and its connections with it.
 
 import albedo_clock
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -16,7 +17,7 @@ import gleam/erlang/atom.{type Atom}
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/int
 import gleam/list
-import gleam/option.{None, Some}
+import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 import gleam/uri
@@ -174,26 +175,7 @@ fn respond(
   let deadline = albedo_clock.monotonic_ms() + request_ms
   let #(status, content, query) = case read_target(connection, deadline) {
     Error(Nil) -> #(400, Text("Bad request."), None)
-    Ok(target) -> {
-      let #(requested, query) = case string.split_once(target, "?") {
-        Ok(#(requested, query)) -> #(requested, query)
-        Error(Nil) -> #(target, "")
-      }
-      case requested == path {
-        False -> #(404, Text("Not found."), None)
-        True -> {
-          let query = parse_query(query)
-          #(
-            200,
-            case dict.has_key(query, "code") {
-              True -> pages.completed
-              False -> pages.failed
-            },
-            Some(query),
-          )
-        }
-      }
-    }
+    Ok(target) -> route_target(target, path, pages)
   }
   tcp_send(connection, page(pages.title, status, content))
   tcp_close(connection)
@@ -201,6 +183,31 @@ fn respond(
     Some(query) -> process.send(callbacks, query)
     None -> Nil
   }
+}
+
+fn route_target(
+  target: String,
+  path: String,
+  pages: Pages,
+) -> #(Int, Page, Option(Dict(String, String))) {
+  let #(requested, raw_query) = case string.split_once(target, "?") {
+    Ok(#(requested, raw_query)) -> #(requested, raw_query)
+    Error(Nil) -> #(target, "")
+  }
+  use <- bool.guard(when: requested != path, return: #(
+    404,
+    Text("Not found."),
+    None,
+  ))
+  let query = parse_query(raw_query)
+  #(
+    200,
+    case dict.has_key(query, "code") {
+      True -> pages.completed
+      False -> pages.failed
+    },
+    Some(query),
+  )
 }
 
 /// The target of a `GET` request in origin form, its headers skipped.

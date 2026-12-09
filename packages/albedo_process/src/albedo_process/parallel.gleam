@@ -64,7 +64,7 @@ fn start(
   let #(index, item) = entry
   let run = call(item)
   process.spawn(fn() {
-    let _ = put(worker_key(), True)
+    let _previous_flag = put(worker_key(), True)
     process.send(answers, #(index, albedo_protect.guarded(run)))
   })
   Nil

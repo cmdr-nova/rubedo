@@ -11,6 +11,7 @@ import albedo_sdk/extension
 import albedo_sdk/history
 import albedo_sdk/storage
 import albedo_sdk/transcript
+import gleam/bool
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json
@@ -75,10 +76,8 @@ pub fn row_text(input: types.Input) -> String {
 
 /// `value` cut to `maximum` scalars with an ellipsis.
 pub fn excerpt(value: String, maximum: Int) -> String {
-  case scalars.length(value) > maximum {
-    True -> scalars.take(value, maximum) <> "…"
-    False -> value
-  }
+  use <- bool.guard(when: scalars.length(value) <= maximum, return: value)
+  scalars.take(value, maximum) <> "…"
 }
 
 /// The `next_offset` field of a paged answer: the next position while rows

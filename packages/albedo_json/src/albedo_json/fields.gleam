@@ -7,6 +7,7 @@
 //// map lookup and one runtime type test. Its strings are already valid UTF-8.
 
 import albedo_bytes/term
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -106,10 +107,8 @@ pub fn require(
   condition: Bool,
   next: fn() -> Result(a, Nil),
 ) -> Result(a, Nil) {
-  case condition {
-    True -> next()
-    False -> Error(Nil)
-  }
+  use <- bool.guard(when: !condition, return: Error(Nil))
+  next()
 }
 
 /// Whether `object` is an object without `key`; a null field is present.
@@ -182,10 +181,8 @@ pub fn object_fields(
 
 // The decoder's map holds string keys; any other key is never looked up.
 fn get(object: Dynamic, key: String) -> Result(Dynamic, Nil) {
-  case is_map(object) {
-    True -> dict.get(as_dict(object), key)
-    False -> Error(Nil)
-  }
+  use <- bool.guard(when: !is_map(object), return: Error(Nil))
+  dict.get(as_dict(object), key)
 }
 
 fn typed(
@@ -211,16 +208,13 @@ fn field_or(
   is_kind: fn(Dynamic) -> Bool,
   default: a,
 ) -> Result(a, Nil) {
-  case is_map(object) {
-    False -> Error(Nil)
-    True ->
-      case dict.get(as_dict(object), key) {
-        Error(Nil) -> Ok(default)
-        Ok(value) ->
-          case is_kind(value) {
-            True -> Ok(coerce(value))
-            False -> Error(Nil)
-          }
+  use <- bool.guard(when: !is_map(object), return: Error(Nil))
+  case dict.get(as_dict(object), key) {
+    Error(Nil) -> Ok(default)
+    Ok(value) ->
+      case is_kind(value) {
+        True -> Ok(coerce(value))
+        False -> Error(Nil)
       }
   }
 }
@@ -231,16 +225,13 @@ fn present(
   key: String,
   is_kind: fn(Dynamic) -> Bool,
 ) -> Result(Option(a), Nil) {
-  case is_map(object) {
-    False -> Error(Nil)
-    True ->
-      case dict.get(as_dict(object), key) {
-        Error(Nil) -> Ok(None)
-        Ok(value) ->
-          case is_kind(value) {
-            True -> Ok(Some(coerce(value)))
-            False -> Error(Nil)
-          }
+  use <- bool.guard(when: !is_map(object), return: Error(Nil))
+  case dict.get(as_dict(object), key) {
+    Error(Nil) -> Ok(None)
+    Ok(value) ->
+      case is_kind(value) {
+        True -> Ok(Some(coerce(value)))
+        False -> Error(Nil)
       }
   }
 }
@@ -251,17 +242,14 @@ fn optional(
   key: String,
   is_kind: fn(Dynamic) -> Bool,
 ) -> Result(Option(a), Nil) {
-  case is_map(object) {
-    False -> Error(Nil)
-    True ->
-      case dict.get(as_dict(object), key) {
-        Error(Nil) -> Ok(None)
-        Ok(value) ->
-          case value == term.json_null(), is_kind(value) {
-            True, _ -> Ok(None)
-            False, True -> Ok(Some(coerce(value)))
-            False, False -> Error(Nil)
-          }
+  use <- bool.guard(when: !is_map(object), return: Error(Nil))
+  case dict.get(as_dict(object), key) {
+    Error(Nil) -> Ok(None)
+    Ok(value) ->
+      case value == term.json_null(), is_kind(value) {
+        True, _ -> Ok(None)
+        False, True -> Ok(Some(coerce(value)))
+        False, False -> Error(Nil)
       }
   }
 }

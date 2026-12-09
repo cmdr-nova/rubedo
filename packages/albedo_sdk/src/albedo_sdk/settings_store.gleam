@@ -472,7 +472,7 @@ pub fn commit_group(home: String, documents: Dict(String, Dynamic)) -> Nil {
 
 /// Raise the error of a failed result as a settings failure.
 pub fn check(result: Result(a, String)) -> Nil {
-  let _ = value(result)
+  let _checked = value(result)
   Nil
 }
 

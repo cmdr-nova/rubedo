@@ -16,6 +16,7 @@ import albedo_openai
 import albedo_sdk/accounts
 import albedo_sdk/extension
 import gleam/bit_array
+import gleam/bool
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -210,89 +211,139 @@ pub fn stream(
   on_account: fn(account) -> Nil,
 ) -> Result(types.Turn, types.Error) {
   case pool.stream(account, request, on_event) {
-    Error(types.Refused(types.CredentialRejected, ..)) as failed -> {
-      pool.reject(account)
-      case budget.renewed {
-        True -> failed
-        False ->
-          case pool.current() {
-            Ok(next) ->
-              case pool.same(next, account) {
-                True -> failed
-                False -> {
-                  on_account(next)
-                  stream(
-                    pool,
-                    next,
-                    request,
-                    on_event,
-                    Budget(..budget, renewed: True),
-                    on_account,
-                  )
-                }
-              }
-            Error(_) -> failed
-          }
-      }
-    }
-    Error(types.Refused(types.RateLimited(limit), ..)) as failed -> {
-      let marked = case pool.mark(account, limit) {
-        Some(Recorded(summary)) ->
-          Some(Marked(
-            case summary.lasting {
-              True -> types.Lasting
-              False -> types.Brief
-            },
-            summary.next != "",
-          ))
-        other -> other
-      }
-      let next = case budget.hops > 0, marked {
-        True, Some(Marked(_, True)) ->
-          case pool.current() {
-            Ok(next) ->
-              case pool.same(next, account) {
-                True -> None
-                False -> Some(next)
-              }
-            Error(_) -> None
-          }
-        _, _ -> None
-      }
-      case next, list.drop(waits, budget.waits), marked {
-        Some(next), _, _ -> {
-          on_account(next)
-          stream(
-            pool,
-            next,
-            request,
-            on_event,
-            Budget(..budget, hops: budget.hops - 1),
-            on_account,
-          )
-        }
-        None, _, Some(Marked(types.Lasting, _)) -> failed
-        None, [delay, ..], _ -> {
-          budget.pause(delay)
-          case pool.current() {
-            Ok(retry) -> {
-              on_account(retry)
-              stream(
-                pool,
-                retry,
-                request,
-                on_event,
-                Budget(..budget, waits: budget.waits + 1),
-                on_account,
-              )
-            }
-            Error(_) -> failed
-          }
-        }
-        None, [], _ -> failed
-      }
-    }
+    Error(types.Refused(types.CredentialRejected, ..)) as failed ->
+      retry_rejected(
+        pool,
+        account,
+        request,
+        on_event,
+        budget,
+        on_account,
+        failed,
+      )
+    Error(types.Refused(types.RateLimited(limit), ..)) as failed ->
+      retry_rate_limited(
+        pool,
+        account,
+        request,
+        on_event,
+        budget,
+        on_account,
+        limit,
+        failed,
+      )
     other -> other
+  }
+}
+
+fn retry_rejected(
+  pool: Pool(account),
+  account: account,
+  request: types.Request,
+  on_event: fn(types.Event) -> types.Control,
+  budget: Budget,
+  on_account: fn(account) -> Nil,
+  failed: Result(types.Turn, types.Error),
+) -> Result(types.Turn, types.Error) {
+  pool.reject(account)
+  use <- bool.guard(when: budget.renewed, return: failed)
+  case next_distinct_account(pool, account) {
+    Some(next) -> {
+      on_account(next)
+      stream(
+        pool,
+        next,
+        request,
+        on_event,
+        Budget(..budget, renewed: True),
+        on_account,
+      )
+    }
+    None -> failed
+  }
+}
+
+fn retry_rate_limited(
+  pool: Pool(account),
+  account: account,
+  request: types.Request,
+  on_event: fn(types.Event) -> types.Control,
+  budget: Budget,
+  on_account: fn(account) -> Nil,
+  limit: types.RateLimit,
+  failed: Result(types.Turn, types.Error),
+) -> Result(types.Turn, types.Error) {
+  let marked = case pool.mark(account, limit) {
+    Some(Recorded(summary)) ->
+      Some(Marked(
+        case summary.lasting {
+          True -> types.Lasting
+          False -> types.Brief
+        },
+        summary.next != "",
+      ))
+    other -> other
+  }
+  let next = case budget.hops > 0, marked {
+    True, Some(Marked(_, True)) -> next_distinct_account(pool, account)
+    _, _ -> None
+  }
+  case next, list.drop(waits, budget.waits), marked {
+    Some(next), _, _ -> {
+      on_account(next)
+      stream(
+        pool,
+        next,
+        request,
+        on_event,
+        Budget(..budget, hops: budget.hops - 1),
+        on_account,
+      )
+    }
+    None, _, Some(Marked(types.Lasting, _)) -> failed
+    None, [delay, ..], _ ->
+      wait_and_retry(pool, request, on_event, budget, on_account, delay, failed)
+    None, [], _ -> failed
+  }
+}
+
+fn next_distinct_account(
+  pool: Pool(account),
+  account: account,
+) -> Option(account) {
+  case pool.current() {
+    Ok(next) ->
+      case pool.same(next, account) {
+        True -> None
+        False -> Some(next)
+      }
+    Error(_) -> None
+  }
+}
+
+fn wait_and_retry(
+  pool: Pool(account),
+  request: types.Request,
+  on_event: fn(types.Event) -> types.Control,
+  budget: Budget,
+  on_account: fn(account) -> Nil,
+  delay: Int,
+  failed: Result(types.Turn, types.Error),
+) -> Result(types.Turn, types.Error) {
+  budget.pause(delay)
+  case pool.current() {
+    Ok(retry) -> {
+      on_account(retry)
+      stream(
+        pool,
+        retry,
+        request,
+        on_event,
+        Budget(..budget, waits: budget.waits + 1),
+        on_account,
+      )
+    }
+    Error(_) -> failed
   }
 }
 

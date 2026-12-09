@@ -103,7 +103,7 @@ pub fn close(connection: sqlight.Connection) -> Result(Nil, sqlight.Error) {
 /// open after that close returns. The owner's close waits for the
 /// finalizers this queues, so `release` itself need not.
 pub fn release(_connection: sqlight.Connection) -> Nil {
-  let _ = garbage_collect()
+  let _collected = garbage_collect()
   Nil
 }
 
@@ -128,9 +128,9 @@ pub fn release(_connection: sqlight.Connection) -> Nil {
 ///   finalizers on every other normal scheduler, and returns once each has
 ///   answered it.
 fn finalize_unreferenced() -> Nil {
-  let _ = garbage_collect()
-  let _ = yield()
-  let _ = statistics(GarbageCollection)
+  let _collected = garbage_collect()
+  let _yielded = yield()
+  let _stats = statistics(GarbageCollection)
   Nil
 }
 

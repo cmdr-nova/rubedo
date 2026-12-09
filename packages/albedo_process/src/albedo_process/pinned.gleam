@@ -31,13 +31,13 @@ pub fn get(pinned: Pinned(value), key: String) -> Result(value, Nil) {
 
 /// Pins `value` under `key`, replacing an earlier value.
 pub fn put(pinned: Pinned(value), key: String, value: value) -> Nil {
-  let _ = persistent_put(#(pinned.namespace, key), value)
+  let _stored = persistent_put(#(pinned.namespace, key), value)
   Nil
 }
 
 /// Removes the value pinned under `key`, if any.
 pub fn erase(pinned: Pinned(value), key: String) -> Nil {
-  let _ = persistent_erase(#(pinned.namespace, key))
+  let _existed = persistent_erase(#(pinned.namespace, key))
   Nil
 }
 

@@ -18,6 +18,7 @@ import albedo_sdk/local_command
 import albedo_sdk/location
 import albedo_sdk/storage
 import gleam/bit_array
+import gleam/bool
 import gleam/crypto
 import gleam/dict.{type Dict}
 import gleam/erlang/atom
@@ -258,11 +259,8 @@ pub fn present(value: Option(String)) -> Option(String) {
 }
 
 pub fn strip_suffix(text: String, suffix: String) -> Option(String) {
-  case string.ends_with(text, suffix) {
-    True ->
-      Some(scalars.take(text, scalars.length(text) - scalars.length(suffix)))
-    False -> None
-  }
+  use <- bool.guard(when: !string.ends_with(text, suffix), return: None)
+  Some(scalars.take(text, scalars.length(text) - scalars.length(suffix)))
 }
 
 /// Commands run here may print a lot. Output past this many bytes is dropped.
@@ -365,31 +363,38 @@ fn walk_dir(
   is_top: Bool,
   acc: List(String),
 ) -> Result(List(String), String) {
-  case list_names(dir) {
-    Error(err) -> Error(err)
-    Ok(names) ->
-      list.try_fold(names, acc, fn(acc, name) {
-        case is_top && list.contains(skip_top, name) {
-          True -> Ok(acc)
-          False -> {
-            let full = join_path(dir, name)
-            let rel = case prefix {
-              "" -> name
-              _ -> prefix <> "/" <> name
-            }
-            case info.read_link(full) {
-              Ok(entry) ->
-                case entry.kind {
-                  info.Directory -> walk_dir(full, rel, [], False, acc)
-                  info.Regular | info.Symlink | info.Device | info.Other ->
-                    Ok([rel, ..acc])
-                }
-              Error(info.Missing) -> Ok(acc)
-              Error(info.Unreadable(code)) -> Error(albedo_file.describe(code))
-            }
-          }
-        }
-      })
+  use names <- result.try(list_names(dir))
+  list.try_fold(names, acc, fn(acc, name) {
+    walk_entry(dir, prefix, skip_top, is_top, acc, name)
+  })
+}
+
+fn walk_entry(
+  dir: String,
+  prefix: String,
+  skip_top: List(String),
+  is_top: Bool,
+  acc: List(String),
+  name: String,
+) -> Result(List(String), String) {
+  use <- bool.guard(
+    when: is_top && list.contains(skip_top, name),
+    return: Ok(acc),
+  )
+  let full = join_path(dir, name)
+  let rel = case prefix {
+    "" -> name
+    _ -> prefix <> "/" <> name
+  }
+  case info.read_link(full) {
+    Ok(entry) ->
+      case entry.kind {
+        info.Directory -> walk_dir(full, rel, [], False, acc)
+        info.Regular | info.Symlink | info.Device | info.Other ->
+          Ok([rel, ..acc])
+      }
+    Error(info.Missing) -> Ok(acc)
+    Error(info.Unreadable(code)) -> Error(albedo_file.describe(code))
   }
 }
 
@@ -561,7 +566,7 @@ pub fn discard_created(
   case removed, made {
     Error(Elsewhere(_)), _ -> Nil
     _, Ok(Some(expected)) -> {
-      let _ = delete_verified(path, expected)
+      let _deleted = delete_verified(path, expected)
       Nil
     }
     _, _ -> Nil
@@ -633,16 +638,13 @@ pub fn ensure_dir(dir: String) -> Result(Nil, String) {
 
 /// Delete `dir` and everything under it. Nothing there already is success.
 pub fn delete_tree(dir: String) -> Result(Nil, String) {
-  case albedo_file.is_file(dir) {
-    False -> Ok(Nil)
-    True ->
-      case albedo_file.delete_tree(dir) {
-        Ok(Nil) -> Ok(Nil)
-        Error(albedo_file.WriteError(reason:)) ->
-          case reason == atom.create("enoent") {
-            True -> Ok(Nil)
-            False -> Error(albedo_file.describe(reason))
-          }
+  use <- bool.guard(when: !albedo_file.is_file(dir), return: Ok(Nil))
+  case albedo_file.delete_tree(dir) {
+    Ok(Nil) -> Ok(Nil)
+    Error(albedo_file.WriteError(reason:)) ->
+      case reason == atom.create("enoent") {
+        True -> Ok(Nil)
+        False -> Error(albedo_file.describe(reason))
       }
   }
 }

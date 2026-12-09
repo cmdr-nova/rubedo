@@ -21,6 +21,7 @@ import albedo_image
 import albedo_model as types
 import albedo_protect
 import gleam/bit_array
+import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
@@ -248,23 +249,30 @@ fn store(
 ) -> #(types.Image, List(#(String, String))) {
   let #(mime, width, height, bytes) = types.image_meta(image)
   case types.image_data(image) {
-    types.InlineData(data) -> {
-      let size = string.code_unit_size(data)
-      case
-        size == 4 * { { bytes + 2 } / 3 } && albedo_image.base64_alphabet(data)
-      {
-        True -> {
-          let hash = payload_hash(data)
-          let fps = types.clip_fps(image)
-          #(stored(mime, hash, size, read, width, height, bytes, fps), [
-            #(hash, data),
-          ])
-        }
-        False -> #(image, [])
-      }
-    }
+    types.InlineData(data) ->
+      store_inline(image, mime, width, height, bytes, data, read)
     types.StoredData(..) -> #(image, [])
   }
+}
+
+fn store_inline(
+  image: types.Image,
+  mime: String,
+  width: Int,
+  height: Int,
+  bytes: Int,
+  data: String,
+  read: fn(String) -> Result(String, Nil),
+) -> #(types.Image, List(#(String, String))) {
+  let size = string.code_unit_size(data)
+  let expected = 4 * { { bytes + 2 } / 3 }
+  use <- bool.guard(
+    when: size != expected || !albedo_image.base64_alphabet(data),
+    return: #(image, []),
+  )
+  let hash = payload_hash(data)
+  let fps = types.clip_fps(image)
+  #(stored(mime, hash, size, read, width, height, bytes, fps), [#(hash, data)])
 }
 
 fn payload_hash(data: String) -> String {
@@ -381,18 +389,15 @@ fn transform_elements(
   replace: fn(#(String, Payload, Dynamic, Dynamic, Dynamic)) ->
     Result(Dynamic, Nil),
 ) -> Result(Dynamic, Nil) {
-  let assert Ok(elements) = term_codec.tuple(tuple)
+  use elements <- result.try(term_codec.tuple(tuple))
   list.try_map(elements, transform(_, replace)) |> result.map(list_to_tuple)
 }
 
 fn single(value: Dynamic) -> Result(Dynamic, Nil) {
-  case is_list(value) {
-    True ->
-      case coerce(value) {
-        [only] -> Ok(only)
-        _ -> Error(Nil)
-      }
-    False -> Error(Nil)
+  use <- bool.guard(when: !is_list(value), return: Error(Nil))
+  case coerce(value) {
+    [only] -> Ok(only)
+    _ -> Error(Nil)
   }
 }
 
@@ -412,23 +417,27 @@ pub fn referenced(
   payloads: List(BitArray),
   candidates: List(String),
 ) -> List(String) {
-  case candidates {
-    [] -> []
-    _ -> {
-      let pattern = compile_pattern(candidates)
-      let found =
-        list.fold(payloads, set.new(), fn(seen, payload) {
-          list.fold(matches(payload, pattern), seen, fn(seen, match) {
-            let #(start, length) = match
-            case bit_array.slice(payload, start, length) {
-              Ok(part) -> set.insert(seen, part)
-              Error(Nil) -> seen
-            }
-          })
-        })
-      list.filter(candidates, fn(hash) { set.contains(found, <<hash:utf8>>) })
+  use <- bool.guard(when: list.is_empty(candidates), return: [])
+  let pattern = compile_pattern(candidates)
+  let found =
+    list.fold(payloads, set.new(), fn(seen, payload) {
+      collect_matches(payload, pattern, seen)
+    })
+  list.filter(candidates, fn(hash) { set.contains(found, <<hash:utf8>>) })
+}
+
+fn collect_matches(
+  payload: BitArray,
+  pattern: Dynamic,
+  seen: set.Set(BitArray),
+) -> set.Set(BitArray) {
+  list.fold(matches(payload, pattern), seen, fn(seen, match) {
+    let #(start, length) = match
+    case bit_array.slice(payload, start, length) {
+      Ok(part) -> set.insert(seen, part)
+      Error(Nil) -> seen
     }
-  }
+  })
 }
 
 /// The hashes a packed row references, without attaching or validating.

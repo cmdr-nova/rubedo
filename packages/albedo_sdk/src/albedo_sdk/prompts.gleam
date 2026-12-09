@@ -2,6 +2,7 @@
 
 import albedo_sdk/compaction_prompt
 import albedo_sdk/http_api as api
+import gleam/bool
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list
@@ -112,10 +113,8 @@ fn no_controls(bytes: BitArray) -> Bool {
 }
 
 fn check(condition: Bool, reason: String) -> Result(Nil, String) {
-  case condition {
-    True -> Ok(Nil)
-    False -> Error(reason)
-  }
+  use <- bool.guard(when: condition, return: Ok(Nil))
+  Error(reason)
 }
 
 pub fn encode(value: PromptSet) -> json.Json {

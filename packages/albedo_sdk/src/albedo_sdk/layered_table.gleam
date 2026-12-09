@@ -112,7 +112,6 @@ pub fn forget(owner: String, path: String) -> Nil {
 }
 
 fn resolve(source: Source(table), layer: Layer) -> Resolved {
-  let label = source.label
   case layer.path {
     None ->
       Resolved(
@@ -120,61 +119,49 @@ fn resolve(source: Source(table), layer: Layer) -> Resolved {
         None,
         None,
         False,
-        Some("no shipped " <> label <> " table"),
+        Some("no shipped " <> source.label <> " table"),
         [],
       )
-    Some(path) -> {
-      let unread = fn(error) {
-        Resolved(
-          layer.name,
-          Some(path),
-          None,
-          False,
-          Some(error),
-          last(source, path),
-        )
+    Some(path) -> resolve_path(source, layer.name, path)
+  }
+}
+
+fn resolve_path(source: Source(table), name: String, path: String) -> Resolved {
+  let label = source.label
+  let unread = fn(error) {
+    Resolved(name, Some(path), None, False, Some(error), last(source, path))
+  }
+  case file_info.read(path) {
+    Ok(file_info.Info(kind: file_info.Regular, size:, mtime:, ..))
+      if size <= max_bytes
+    -> resolve_regular(source, name, path, #(size, mtime))
+    Ok(file_info.Info(kind: file_info.Regular, ..)) ->
+      unread(label <> " table exceeds 1 MiB")
+    Ok(_) -> unread(label <> " table is not a regular file")
+    Error(file_info.Missing) -> {
+      let error = case name {
+        "default" -> Some("no shipped " <> label <> " table")
+        _ -> None
       }
-      case file_info.read(path) {
-        Ok(file_info.Info(kind: file_info.Regular, size:, mtime:, ..))
-          if size <= max_bytes
-        -> {
-          let revision = #(size, mtime)
-          case pinned.get(parsed_layers(source.owner), path) {
-            Ok(Parsed(cached, Ok(entries), _)) if cached == revision ->
-              Resolved(
-                layer.name,
-                Some(path),
-                Some(revision),
-                True,
-                None,
-                entries,
-              )
-            Ok(Parsed(cached, Error(reason), last)) if cached == revision ->
-              Resolved(
-                layer.name,
-                Some(path),
-                Some(revision),
-                False,
-                Some(reason),
-                last,
-              )
-            _ -> parse(source, layer.name, path, revision)
-          }
-        }
-        Ok(file_info.Info(kind: file_info.Regular, ..)) ->
-          unread(label <> " table exceeds 1 MiB")
-        Ok(_) -> unread(label <> " table is not a regular file")
-        Error(file_info.Missing) -> {
-          let error = case layer.name {
-            "default" -> Some("no shipped " <> label <> " table")
-            _ -> None
-          }
-          Resolved(layer.name, Some(path), None, False, error, [])
-        }
-        Error(file_info.Unreadable(_)) ->
-          unread(label <> " table could not be read")
-      }
+      Resolved(name, Some(path), None, False, error, [])
     }
+    Error(file_info.Unreadable(_)) ->
+      unread(label <> " table could not be read")
+  }
+}
+
+fn resolve_regular(
+  source: Source(table),
+  name: String,
+  path: String,
+  revision: Revision,
+) -> Resolved {
+  case pinned.get(parsed_layers(source.owner), path) {
+    Ok(Parsed(cached, Ok(entries), _)) if cached == revision ->
+      Resolved(name, Some(path), Some(revision), True, None, entries)
+    Ok(Parsed(cached, Error(reason), last)) if cached == revision ->
+      Resolved(name, Some(path), Some(revision), False, Some(reason), last)
+    _ -> parse(source, name, path, revision)
   }
 }
 

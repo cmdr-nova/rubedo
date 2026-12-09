@@ -9,6 +9,7 @@
 
 import albedo_process
 import albedo_protect
+import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom
 import gleam/erlang/process.{type Subject}
@@ -16,27 +17,21 @@ import gleam/erlang/process.{type Subject}
 /// Starts the owner of the table `name` when there is no such table.
 /// `create` makes the table and runs in the owner.
 pub fn ensure(name: name, create: fn() -> created) -> Nil {
-  case exists(name) {
-    True -> Nil
-    False -> {
-      let ready = process.new_subject()
-      let owner = process.spawn_unlinked(fn() { own(name, create, ready) })
-      let monitor = process.monitor(owner)
-      let started =
-        process.new_selector()
-        |> process.select_map(ready, fn(_) { Ok(Nil) })
-        |> process.select_specific_monitor(monitor, Error)
-        |> process.selector_receive_forever
-      process.demonitor_process(monitor)
-      case started {
-        Ok(Nil) -> Nil
-        Error(down) -> {
-          // nolint: avoid_panic -- Infallible ETS owner spawn only fails if the VM cannot create the table.
-          panic as {
-            "table did not start: " <> albedo_process.describe_down(down)
-          }
-        }
-      }
+  use <- bool.guard(when: exists(name), return: Nil)
+  let ready = process.new_subject()
+  let owner = process.spawn_unlinked(fn() { own(name, create, ready) })
+  let monitor = process.monitor(owner)
+  let started =
+    process.new_selector()
+    |> process.select_map(ready, fn(_) { Ok(Nil) })
+    |> process.select_specific_monitor(monitor, Error)
+    |> process.selector_receive_forever
+  process.demonitor_process(monitor)
+  case started {
+    Ok(Nil) -> Nil
+    Error(down) -> {
+      // nolint: avoid_panic -- Infallible ETS owner spawn only fails if the VM cannot create the table.
+      panic as { "table did not start: " <> albedo_process.describe_down(down) }
     }
   }
 }

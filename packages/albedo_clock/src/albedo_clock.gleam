@@ -5,6 +5,7 @@
 //// platform.
 
 import albedo_protect
+import gleam/bool
 import gleam/erlang/charlist.{type Charlist}
 import gleam/erlang/process
 import gleam/int
@@ -52,13 +53,10 @@ pub fn os_system_ms() -> Int {
 /// this VM. `send_after` and `sleep` go through it, and so should every other
 /// timer or wait a test may want to run faster.
 pub fn delay_ms(milliseconds: Int) -> Int {
-  case milliseconds <= 0 {
-    True -> milliseconds
-    False ->
-      case scale() {
-        1 -> milliseconds
-        scale -> int.max(1, milliseconds / scale)
-      }
+  use <- bool.guard(when: milliseconds <= 0, return: milliseconds)
+  case scale() {
+    1 -> milliseconds
+    scale -> int.max(1, milliseconds / scale)
   }
 }
 
@@ -70,7 +68,7 @@ pub fn set_scale(scale: Int) -> Nil {
   case scale > 1 {
     True -> persistent_term_put(scale_key(), scale)
     False -> {
-      let _ = persistent_term_erase(scale_key())
+      let _erased = persistent_term_erase(scale_key())
       Nil
     }
   }

@@ -13,6 +13,7 @@
 import albedo_sdk/generated/sql/links_sql
 import albedo_sdk/storage
 import albedo_sdk/worktree.{type Origins}
+import gleam/bool
 import gleam/list
 import gleam/result
 import sqlight
@@ -46,10 +47,11 @@ pub fn create_in(
   ledger: storage.Storage,
   db: sqlight.Connection,
 ) -> Result(Nil, String) {
-  case storage.declares_table(ledger, "workspace_links") {
-    True -> links_sql.create_workspace_links(db:)
-    False -> Error("storage handle does not declare workspace_links")
-  }
+  use <- bool.guard(
+    when: !storage.declares_table(ledger, "workspace_links"),
+    return: Error("storage handle does not declare workspace_links"),
+  )
+  links_sql.create_workspace_links(db:)
 }
 
 fn explicit_members(

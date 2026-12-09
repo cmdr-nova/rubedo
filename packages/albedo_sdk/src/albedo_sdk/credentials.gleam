@@ -332,13 +332,10 @@ fn staged_row(value: Dynamic) -> Dict(String, String) {
 
 /// The name of the staged secret `stored` selects, when it holds a reference.
 fn staged_name(stored: SecretColumn) -> Option(String) {
-  case stored.marker == Some(stored.value) {
-    False -> None
-    True ->
-      case string.split_once(stored.value, reference_prefix) {
-        Ok(#("", name)) -> Some(name)
-        _ -> None
-      }
+  use <- bool.guard(when: stored.marker != Some(stored.value), return: None)
+  case string.split_once(stored.value, reference_prefix) {
+    Ok(#("", name)) -> Some(name)
+    _ -> None
   }
 }
 
@@ -504,11 +501,11 @@ fn replace_held(
           case commit(reference) {
             Ok(value) -> {
               // A failed cleanup leaves the old secret for `sweep`.
-              let _ = keep_only(home, section, id, reference)
+              let _cleaned = keep_only(home, section, id, reference)
               Ok(value)
             }
             Error(error) -> {
-              let _ = keep_only_except(home, section, id, reference)
+              let _cleaned = keep_only_except(home, section, id, reference)
               Error(error)
             }
           }
@@ -1211,24 +1208,7 @@ fn renew_current(
   )
   use outcome <- result.try(
     renewal_lock(home, fn() {
-      use reread <- result.try(stored_reread(snapshot, identity))
-      let latest = native_value(reread)
-      case same_material(current, latest) {
-        False -> Ok(Error(reread))
-        True -> {
-          let updated = dict.merge(latest, patch)
-          let same_id =
-            dict.get(latest, "_albedo_account_id")
-            == dict.get(updated, "_albedo_account_id")
-          case same_id, identity(dyn(updated)) {
-            True, Ok(_) -> {
-              use _ <- result.map(replace_current(home, store, latest, updated))
-              Ok(SavedAccount(home, store, updated))
-            }
-            _, _ -> Error("Credential patch is invalid")
-          }
-        }
-      }
+      commit_renewed(home, store, snapshot, current, patch, identity)
     }),
   )
   case outcome {
@@ -1236,6 +1216,33 @@ fn renew_current(
     Error(latest) if retries > 0 ->
       renew_current(home, store, latest, identity, update, retries - 1)
     Error(_) -> Error("credential changed during refresh")
+  }
+}
+
+fn commit_renewed(
+  home: String,
+  store: String,
+  snapshot: NativeStored,
+  current: Object,
+  patch: Object,
+  identity: fn(Dynamic) -> Result(String, String),
+) -> Result(Result(NativeStored, NativeStored), String) {
+  use reread <- result.try(stored_reread(snapshot, identity))
+  let latest = native_value(reread)
+  use <- bool.guard(
+    when: !same_material(current, latest),
+    return: Ok(Error(reread)),
+  )
+  let updated = dict.merge(latest, patch)
+  let same_id =
+    dict.get(latest, "_albedo_account_id")
+    == dict.get(updated, "_albedo_account_id")
+  case same_id, identity(dyn(updated)) {
+    True, Ok(_) -> {
+      use _ <- result.map(replace_current(home, store, latest, updated))
+      Ok(SavedAccount(home, store, updated))
+    }
+    _, _ -> Error("Credential patch is invalid")
   }
 }
 
@@ -1248,37 +1255,40 @@ fn replace_current(
   updated: Object,
 ) -> Result(Nil, String) {
   let path = credential_store.path(home)
-  case credential_store.accounts(path) {
-    Error(_) -> Error(unreadable)
-    Ok(data) -> {
-      let #(all, single) = case dict.get(data, store) {
-        Error(_) -> #([], False)
-        Ok(original) ->
-          case decode.run(original, decode.list(decode.dynamic)) {
-            Ok(all) -> #(all, False)
-            Error(_) -> #([original], True)
-          }
+  use data <- result.try(
+    credential_store.accounts(path) |> result.replace_error(unreadable),
+  )
+  let #(all, single) = stored_store_entries(dict.get(data, store))
+  use <- bool.guard(
+    when: !list.contains(all, dyn(current)),
+    return: Error("Account is unavailable or changed"),
+  )
+  use <- bool.guard(when: current == updated, return: Ok(Nil))
+  let replaced =
+    list.map(all, fn(value) {
+      case value == dyn(current) {
+        True -> dyn(updated)
+        False -> value
       }
-      case list.contains(all, dyn(current)), current == updated {
-        False, _ -> Error("Account is unavailable or changed")
-        True, True -> Ok(Nil)
-        True, False -> {
-          let replaced =
-            list.map(all, fn(value) {
-              case value == dyn(current) {
-                True -> dyn(updated)
-                False -> value
-              }
-            })
-          let kept = case single, replaced {
-            True, [one, ..] -> one
-            _, _ -> dyn(replaced)
-          }
-          credential_store.put_accounts(path, dict.insert(data, store, kept))
-          |> result.replace_error("could not persist refreshed credential")
-        }
+    })
+  let kept = case single, replaced {
+    True, [one, ..] -> one
+    _, _ -> dyn(replaced)
+  }
+  credential_store.put_accounts(path, dict.insert(data, store, kept))
+  |> result.replace_error("could not persist refreshed credential")
+}
+
+fn stored_store_entries(
+  stored: Result(Dynamic, Nil),
+) -> #(List(Dynamic), Bool) {
+  case stored {
+    Error(_) -> #([], False)
+    Ok(original) ->
+      case decode.run(original, decode.list(decode.dynamic)) {
+        Ok(all) -> #(all, False)
+        Error(_) -> #([original], True)
       }
-    }
   }
 }
 
@@ -1363,16 +1373,16 @@ fn note_exact(
   current: Dynamic,
   until: Int,
 ) -> Result(Nil, String) {
-  case Ok(current) == dict.get(original, "apiKey") {
-    True ->
-      case credential_store.text(original, "_albedo_account_id") {
-        Ok(id) -> {
-          accounts.note(store, id, until)
-          Ok(Nil)
-        }
-        Error(_) -> Error(unavailable)
-      }
-    False -> Error(unavailable)
+  use <- bool.guard(
+    when: Ok(current) != dict.get(original, "apiKey"),
+    return: Error(unavailable),
+  )
+  case credential_store.text(original, "_albedo_account_id") {
+    Ok(id) -> {
+      accounts.note(store, id, until)
+      Ok(Nil)
+    }
+    Error(_) -> Error(unavailable)
   }
 }
 

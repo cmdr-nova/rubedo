@@ -7,7 +7,7 @@ import gleam/dynamic/decode
 
 /// Sets the flag `key` for the calling process.
 pub fn set(key: key) -> Nil {
-  let _ = put(key, True)
+  let _previous = put(key, True)
   Nil
 }
 

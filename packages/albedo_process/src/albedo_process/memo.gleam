@@ -23,6 +23,7 @@
 import albedo_clock
 import albedo_process/actor_call
 import albedo_process/internal/term
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -98,7 +99,7 @@ fn native_put(
   entry: #(value, Deadline),
 ) -> Nil {
   let #(value, deadline) = entry
-  let _ =
+  let _ignored_put =
     actor_call.try_call(owner(), call_timeout_ms, Put(
       namespace,
       key,
@@ -114,7 +115,7 @@ fn native_get(namespace: String, key: String) -> Result(Entry, Nil) {
 }
 
 fn native_remove(namespace: String, key: String) -> Nil {
-  let _ =
+  let _ignored_remove =
     actor_call.try_call(owner(), call_timeout_ms, Remove(namespace, key, _))
   Nil
 }
@@ -160,7 +161,7 @@ fn start_owner(name: process.Name(Message)) -> Nil {
   let done = process.new_subject()
   let starter =
     process.spawn_unlinked(fn() {
-      let _ =
+      let _started =
         actor.new_with_initialiser(call_timeout_ms, fn(self) {
           process.send_after(self, sweep_ms, Sweep)
           actor.initialised(State(dict.new(), 0)) |> Ok
@@ -198,18 +199,7 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
       ))
     }
     Get(namespace, key, reply) -> {
-      let found = case dict.get(state.namespaces, namespace) {
-        Ok(entries) ->
-          case dict.get(entries, key) {
-            Ok(#(_, entry)) ->
-              case live(entry.1) {
-                True -> Ok(entry)
-                False -> Error(Nil)
-              }
-            Error(Nil) -> Error(Nil)
-          }
-        Error(Nil) -> Error(Nil)
-      }
+      let found = lookup_live(state.namespaces, namespace, key)
       process.send(reply, found)
       actor.continue(state)
     }
@@ -239,6 +229,17 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
       actor.continue(State(..state, namespaces:))
     }
   }
+}
+
+fn lookup_live(
+  namespaces: Dict(String, Dict(String, #(Int, Entry))),
+  namespace: String,
+  key: String,
+) -> Result(Entry, Nil) {
+  use entries <- result.try(dict.get(namespaces, namespace))
+  use #(_, entry) <- result.try(dict.get(entries, key))
+  use <- bool.guard(when: !live(entry.1), return: Error(Nil))
+  Ok(entry)
 }
 
 fn sweep(entries: Dict(String, #(Int, Entry))) -> Dict(String, #(Int, Entry)) {
@@ -274,8 +275,10 @@ pub fn sweep_now() -> Nil {
 /// message sent to it before, for this package's tests.
 @internal
 pub fn holds(namespace: String) -> Bool {
-  let assert Ok(pid) = process.named(owner_name())
-  dict.has_key(get_state(pid).namespaces, namespace)
+  case process.named(owner_name()) {
+    Ok(pid) -> dict.has_key(get_state(pid).namespaces, namespace)
+    Error(Nil) -> False
+  }
 }
 
 @external(erlang, "sys", "get_state")

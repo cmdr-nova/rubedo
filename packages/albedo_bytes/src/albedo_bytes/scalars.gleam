@@ -1,6 +1,7 @@
 //// Unicode scalar limits, independent of grapheme boundaries.
 
 import gleam/bit_array
+import gleam/bool
 import gleam/int
 import gleam/list
 import gleam/string
@@ -20,32 +21,31 @@ pub fn take(text: String, count: Int) -> String {
   let bytes = <<text:utf8>>
   let rest = skip(bytes, int.max(0, count))
   let size = bit_array.byte_size(bytes) - bit_array.byte_size(rest)
-  let assert <<prefix:bytes-size(size), _:bytes>> = bytes
-  copied_text(prefix)
+  case bytes {
+    <<prefix:bytes-size(size), _:bytes>> -> copied_text(prefix)
+    _ -> copied_text(bytes)
+  }
 }
 
 /// Return the longest prefix of `text` of at most `max_bytes` UTF-8 bytes
 /// ending on a Unicode scalar boundary, copied so it does not keep `text`
 /// alive.
 pub fn take_bytes(text: String, max_bytes: Int) -> String {
-  case max_bytes <= 0 {
-    True -> ""
-    False ->
-      case string.code_unit_size(text) <= max_bytes {
-        True -> copy_text(text)
-        False -> {
-          let end = scalar_boundary_at_or_before(text, max_bytes)
-          copied_text(binary_part(text, 0, end))
-        }
-      }
-  }
+  use <- bool.guard(when: max_bytes <= 0, return: "")
+  use <- bool.lazy_guard(
+    when: string.code_unit_size(text) <= max_bytes,
+    return: fn() { copy_text(text) },
+  )
+  let end = scalar_boundary_at_or_before(text, max_bytes)
+  copied_text(binary_part(text, 0, end))
 }
 
 fn scalar_boundary_at_or_before(text: String, index: Int) -> Int {
-  case index > 0 && is_continuation(byte_at(text, index)) {
-    True -> scalar_boundary_at_or_before(text, index - 1)
-    False -> index
-  }
+  use <- bool.guard(
+    when: index <= 0 || !is_continuation(byte_at(text, index)),
+    return: index,
+  )
+  scalar_boundary_at_or_before(text, index - 1)
 }
 
 fn is_continuation(byte: Int) -> Bool {
@@ -58,8 +58,10 @@ pub fn slice(text: String, from: Int, count: Int) -> String {
   let start = skip(<<text:utf8>>, int.max(0, from))
   let rest = skip(start, int.max(0, count))
   let size = bit_array.byte_size(start) - bit_array.byte_size(rest)
-  let assert <<part:bytes-size(size), _:bytes>> = start
-  copied_text(part)
+  case start {
+    <<part:bytes-size(size), _:bytes>> -> copied_text(part)
+    _ -> copied_text(start)
+  }
 }
 
 /// Split text into nonempty chunks of at most `size` scalars. A size below
@@ -74,8 +76,11 @@ fn split_chunks(bytes: BitArray, size: Int, acc: List(String)) -> List(String) {
     _ -> {
       let rest = skip(bytes, size)
       let len = bit_array.byte_size(bytes) - bit_array.byte_size(rest)
-      let assert <<part:bytes-size(len), _:bytes>> = bytes
-      split_chunks(rest, size, [copied_text(part), ..acc])
+      case bytes {
+        <<part:bytes-size(len), _:bytes>> ->
+          split_chunks(rest, size, [copied_text(part), ..acc])
+        _ -> list.reverse([copied_text(bytes), ..acc])
+      }
     }
   }
 }

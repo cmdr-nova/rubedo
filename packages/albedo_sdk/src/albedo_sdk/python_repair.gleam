@@ -16,6 +16,7 @@ import albedo_bytes/term
 import albedo_json/fields
 import albedo_model.{type Input, type ReplayItem} as types
 import albedo_model/replay
+import gleam/bool
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom
@@ -48,19 +49,15 @@ pub fn input(input: Input) -> Input {
 pub fn repair(input: Dynamic) -> Result(Dynamic, Nil) {
   use code <- result.try(fields.string(input, "code"))
   use <- fields.require(python_source(code))
-  Ok(put(input, "code", dynamic.string(elided_code(code))))
+  put(input, "code", dynamic.string(elided_code(code)))
 }
 
 /// Whether a python cell's source shows token-stream corruption: null bytes,
 /// repeated-line collapse, or newline-escape prefixes (`\nn`, `u32`, `gpui`).
 pub fn python_source(code: String) -> Bool {
-  case has_bytes(code, "\u{0}") {
-    True -> True
-    False -> {
-      let lines = string.split(code, "\n")
-      corrupted_prefixes(lines, 0) >= 2 || has_repeated_lines(lines)
-    }
-  }
+  use <- bool.guard(when: has_bytes(code, "\u{0}"), return: True)
+  let lines = string.split(code, "\n")
+  corrupted_prefixes(lines, 0) >= 2 || has_repeated_lines(lines)
 }
 
 fn corrupted_prefixes(lines: List(String), count: Int) -> Int {
@@ -174,8 +171,10 @@ fn has_bytes(text: String, part: String) -> Bool {
 @external(erlang, "binary", "match")
 fn binary_match(subject: String, pattern: String) -> Dynamic
 
-fn put(object: Dynamic, key: String, value: Dynamic) -> Dynamic {
-  let assert Ok(map) = fields.object_fields(object)
+fn put(object: Dynamic, key: String, value: Dynamic) -> Result(Dynamic, Nil) {
+  use map <- result.map(
+    fields.object_fields(object) |> result.replace_error(Nil),
+  )
   term.to_dynamic(dict.insert(map, key, value))
 }
 

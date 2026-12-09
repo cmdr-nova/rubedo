@@ -59,10 +59,7 @@ pub fn ascii_fold(name: String) -> String {
   |> list.map(fn(point) {
     let code = string.utf_codepoint_to_int(point)
     case code >= 65 && code <= 90 {
-      True -> {
-        let assert Ok(lowercase) = string.utf_codepoint(code + 32)
-        lowercase
-      }
+      True -> string.utf_codepoint(code + 32) |> result.unwrap(point)
       False -> point
     }
   })

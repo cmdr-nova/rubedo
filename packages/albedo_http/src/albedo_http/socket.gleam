@@ -5,6 +5,7 @@
 //// them until the given count, then go passive and say so.
 
 import albedo_http/connect.{type Transport}
+import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
@@ -84,7 +85,7 @@ pub fn give(
 }
 
 pub fn close(transport: Transport, socket: Socket) -> Nil {
-  let _ = case transport {
+  let _closed = case transport {
     connect.Tcp -> gen_tcp_close(socket)
     connect.Tls -> ssl_close(socket)
   }
@@ -118,13 +119,13 @@ fn setopts(
 
 /// `ok` or `{error, Reason}` as a result.
 fn answer(outcome: Dynamic) -> Result(Nil, Dynamic) {
-  case outcome == atom.to_dynamic(atom.create("ok")) {
-    True -> Ok(Nil)
-    False ->
-      decode.run(outcome, decode.at([1], decode.dynamic))
-      |> result.unwrap(outcome)
-      |> Error
-  }
+  use <- bool.guard(
+    when: outcome == atom.to_dynamic(atom.create("ok")),
+    return: Ok(Nil),
+  )
+  decode.run(outcome, decode.at([1], decode.dynamic))
+  |> result.unwrap(outcome)
+  |> Error
 }
 
 @external(erlang, "gen_tcp", "send")

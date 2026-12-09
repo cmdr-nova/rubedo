@@ -82,17 +82,7 @@ pub fn ask(endpoint: Endpoint, body: Json) -> Result(Int, types.Error) {
     Ok(True) -> Error(types.Unsupported("this route has no count endpoint"))
     _ -> {
       let refusal = fn(status, text) {
-        case endpoint.absence, status {
-          NotFound, 404 | NotFound, 405 ->
-            memo.put_for(missing(), key, True, absent)
-          AnyRefusal, _ ->
-            case memo.get(served(), key) {
-              Ok(True) -> Nil
-              _ -> memo.put_for(missing(), key, True, absent)
-            }
-          NotFound, _ -> Nil
-        }
-        endpoint.refusal(status, text)
+        handle_refusal(endpoint, key, status, text)
       }
       http.with_body(
         http.Exchange(
@@ -125,6 +115,24 @@ pub fn ask(endpoint: Endpoint, body: Json) -> Result(Int, types.Error) {
       })
     }
   }
+}
+
+fn handle_refusal(
+  endpoint: Endpoint,
+  key: String,
+  status: Int,
+  text: String,
+) -> types.Error {
+  case endpoint.absence, status {
+    NotFound, 404 | NotFound, 405 -> memo.put_for(missing(), key, True, absent)
+    AnyRefusal, _ ->
+      case memo.get(served(), key) {
+        Ok(True) -> Nil
+        _ -> memo.put_for(missing(), key, True, absent)
+      }
+    NotFound, _ -> Nil
+  }
+  endpoint.refusal(status, text)
 }
 
 /// Logs a failed count once an hour for its endpoint: the request is then

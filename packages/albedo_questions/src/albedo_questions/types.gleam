@@ -504,24 +504,7 @@ fn normalize_list_answer(
   use custom_init <- result.try(check_custom(extra_custom))
   use #(pairs, custom_parts) <- result.try(
     list.try_fold(items, #([], []), fn(acc, item) {
-      let #(pairs, customs) = acc
-      case item {
-        ScalarIndex(idx) -> {
-          use pair <- result.map(find_option_by_index(q.options, idx))
-          #([pair, ..pairs], customs)
-        }
-        ScalarText(text) -> {
-          use trimmed <- result.try(check_custom(text))
-          case trimmed {
-            "" -> Ok(acc)
-            _ ->
-              case find_option_by_label(q.options, trimmed) {
-                Some(pair) -> Ok(#([pair, ..pairs], customs))
-                None -> Ok(#(pairs, [trimmed, ..customs]))
-              }
-          }
-        }
-      }
+      accumulate_list_item(q.options, acc, item)
     }),
   )
   let deduped =
@@ -555,6 +538,28 @@ fn normalize_list_answer(
   let selected = list.map(final_pairs, fn(p) { p.1 })
   let skipped = selected == [] && final_custom == ""
   Ok(AnswerEntry(selected:, indices:, custom: final_custom, skipped:))
+}
+
+fn accumulate_list_item(
+  options: List(OptionItem),
+  acc: #(List(#(Int, String)), List(String)),
+  item: RawScalar,
+) -> Result(#(List(#(Int, String)), List(String)), String) {
+  let #(pairs, customs) = acc
+  case item {
+    ScalarIndex(idx) -> {
+      use pair <- result.map(find_option_by_index(options, idx))
+      #([pair, ..pairs], customs)
+    }
+    ScalarText(text) -> {
+      use trimmed <- result.try(check_custom(text))
+      use <- bool.guard(when: trimmed == "", return: Ok(acc))
+      case find_option_by_label(options, trimmed) {
+        Some(pair) -> Ok(#([pair, ..pairs], customs))
+        None -> Ok(#(pairs, [trimmed, ..customs]))
+      }
+    }
+  }
 }
 
 /// The answer a client's picks make: option indices in the question's
@@ -616,18 +621,14 @@ pub fn answer_value_json(q: Question, entry: AnswerEntry) -> Json {
 
 /// Human-readable single-line rendering of an answer entry (or None if blank).
 pub fn answer_summary(entry: AnswerEntry) -> Option(String) {
-  case entry.skipped {
-    True -> None
-    False -> {
-      let parts = case entry.custom {
-        "" -> entry.selected
-        other -> list.append(entry.selected, [other])
-      }
-      case parts {
-        [] -> None
-        _ -> Some(string.join(parts, ", "))
-      }
-    }
+  use <- bool.guard(when: entry.skipped, return: None)
+  let parts = case entry.custom {
+    "" -> entry.selected
+    other -> list.append(entry.selected, [other])
+  }
+  case parts {
+    [] -> None
+    _ -> Some(string.join(parts, ", "))
   }
 }
 

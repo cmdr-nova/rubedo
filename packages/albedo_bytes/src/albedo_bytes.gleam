@@ -3,6 +3,7 @@
 
 import albedo_protect
 import gleam/bit_array
+import gleam/bool
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom.{type Atom}
@@ -25,10 +26,11 @@ pub fn compact(bytes: BitArray) -> BitArray {
 /// instead of one codepoint per Gleam call. `characters_to_binary` returns a
 /// valid binary as the same term, so nothing is copied.
 pub fn utf8(bytes: BitArray) -> Result(String, Nil) {
-  case is_binary(characters_to_binary(bytes)) {
-    True -> Ok(unchecked_text(bytes))
-    False -> Error(Nil)
-  }
+  use <- bool.guard(
+    when: !is_binary(characters_to_binary(bytes)),
+    return: Error(Nil),
+  )
+  Ok(unchecked_text(bytes))
 }
 
 const replacement_bytes = <<0xEF, 0xBF, 0xBD>>
@@ -41,8 +43,11 @@ pub fn utf8_lossy(bytes: BitArray) -> String {
     0 -> utf8_lossy_aligned(bytes, [])
     _ -> {
       let whole = bit_array.bit_size(bytes) / 8
-      let assert <<aligned:bytes-size(whole), _:bits>> = bytes
-      utf8_lossy_aligned(aligned, []) <> "\u{FFFD}"
+      case bytes {
+        <<aligned:bytes-size(whole), _:bits>> ->
+          utf8_lossy_aligned(aligned, []) <> "\u{FFFD}"
+        _ -> "\u{FFFD}"
+      }
     }
   }
 }
@@ -57,10 +62,11 @@ pub fn utf8_lossy_prefix(bytes: BitArray, limit: Int) -> String {
   let limit = int.max(limit, 0)
   case limit > whole {
     True -> utf8_lossy(bytes)
-    False -> {
-      let assert <<prefix:bytes-size(limit), _:bits>> = bytes
-      utf8_lossy(prefix)
-    }
+    False ->
+      case bytes {
+        <<prefix:bytes-size(limit), _:bits>> -> utf8_lossy(prefix)
+        _ -> utf8_lossy(bytes)
+      }
   }
 }
 

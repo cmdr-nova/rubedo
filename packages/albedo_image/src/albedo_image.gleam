@@ -12,6 +12,7 @@
 
 import albedo_image/clip
 import gleam/bit_array
+import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom
 import gleam/int
@@ -118,11 +119,13 @@ fn decode_base64_bytes(data: BitArray) -> BitArray
 
 fn canonical_size(data: String, max_bytes: Int) -> Result(Int, Nil) {
   let size = string.code_unit_size(data)
-  case size >= 4 && size <= { max_bytes + 2 } / 3 * 4 && size % 4 == 0 {
-    False -> Error(Nil)
-    True -> {
-      let body = size - 4
-      let assert <<head:bytes-size(body), last:bytes>> = <<data:utf8>>
+  use <- bool.guard(
+    when: size < 4 || size > { max_bytes + 2 } / 3 * 4 || size % 4 != 0,
+    return: Error(Nil),
+  )
+  let body = size - 4
+  case <<data:utf8>> {
+    <<head:bytes-size(body), last:bytes>> ->
       case charset(head, False), last {
         True, <<first, second, 61, 61>> ->
           quad_tail(<<first, second>>, second, 15, 1, body, max_bytes)
@@ -132,7 +135,7 @@ fn canonical_size(data: String, max_bytes: Int) -> Result(Int, Nil) {
           quad_tail(last, fourth, 0, 3, body, max_bytes)
         _, _ -> Error(Nil)
       }
-    }
+    _ -> Error(Nil)
   }
 }
 
@@ -256,36 +259,43 @@ fn jpeg_marker(bytes: BitArray) -> Result(#(String, Int, Int, BitArray), Nil) {
     <<marker, rest:bytes>>
       if marker == 0xD8 || marker == 0x01 || marker >= 0xD0 && marker <= 0xD7
     -> jpeg(rest)
-    <<marker, size:size(16), rest:bytes>> if size >= 2 -> {
+    <<marker, size:size(16), rest:bytes>> if size >= 2 ->
       case rest {
         <<payload:bytes-size(size - 2), tail:bytes>> ->
-          case marker {
-            0xC0
-            | 0xC1
-            | 0xC2
-            | 0xC3
-            | 0xC5
-            | 0xC6
-            | 0xC7
-            | 0xC9
-            | 0xCA
-            | 0xCB
-            | 0xCD
-            | 0xCE
-            | 0xCF ->
-              case payload {
-                <<_, height:size(16), width:size(16), _:bytes>>
-                  if width > 0 && height > 0
-                -> Ok(#("image/jpeg", width, height, tail))
-                _ -> Error(Nil)
-              }
-            0xDA | 0xD9 -> Error(Nil)
-            _ -> jpeg(tail)
-          }
+          jpeg_segment(marker, payload, tail)
         _ -> Error(Nil)
       }
-    }
     _ -> Error(Nil)
+  }
+}
+
+fn jpeg_segment(
+  marker: Int,
+  payload: BitArray,
+  tail: BitArray,
+) -> Result(#(String, Int, Int, BitArray), Nil) {
+  case marker {
+    0xC0
+    | 0xC1
+    | 0xC2
+    | 0xC3
+    | 0xC5
+    | 0xC6
+    | 0xC7
+    | 0xC9
+    | 0xCA
+    | 0xCB
+    | 0xCD
+    | 0xCE
+    | 0xCF ->
+      case payload {
+        <<_, height:size(16), width:size(16), _:bytes>>
+          if width > 0 && height > 0
+        -> Ok(#("image/jpeg", width, height, tail))
+        _ -> Error(Nil)
+      }
+    0xDA | 0xD9 -> Error(Nil)
+    _ -> jpeg(tail)
   }
 }
 

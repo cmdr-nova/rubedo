@@ -3,15 +3,14 @@
 //// (`transcript.Note`), not this tag.
 
 import albedo_bytes/scalars
+import gleam/bool
 import gleam/string
 
 /// `text` as a note from `origin`. Some producers frame their own text as an
 /// untagged note, which keeps its frame.
 pub fn wrap(origin: String, text: String) -> String {
-  case framed(text) {
-    True -> text
-    False -> open(origin) <> text <> close
-  }
+  use <- bool.guard(when: framed(text), return: text)
+  open(origin) <> text <> close
 }
 
 /// Whether `text` is a note `wrap` wrote for `origin`. Compaction strategies
@@ -21,17 +20,13 @@ pub fn is_from(origin: String, text: String) -> Bool {
 }
 
 pub fn body(origin: String, text: String) -> Result(String, Nil) {
-  case is_from(origin, text) {
-    True -> {
-      let start = scalars.length(open(origin))
-      Ok(scalars.slice(
-        text,
-        start,
-        scalars.length(text) - start - scalars.length(close),
-      ))
-    }
-    False -> Error(Nil)
-  }
+  use <- bool.guard(when: !is_from(origin, text), return: Error(Nil))
+  let start = scalars.length(open(origin))
+  Ok(scalars.slice(
+    text,
+    start,
+    scalars.length(text) - start - scalars.length(close),
+  ))
 }
 
 fn framed(text: String) -> Bool {

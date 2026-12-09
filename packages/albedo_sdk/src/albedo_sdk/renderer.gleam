@@ -180,7 +180,7 @@ pub fn in_scratch(
         albedo_protect.attempt(fn() { render(directory) })
         |> result.replace_error(crashed)
         |> result.flatten
-      let _ = albedo_file.delete_tree(directory)
+      let _deleted = albedo_file.delete_tree(directory)
       outcome
     }
   }
@@ -298,15 +298,17 @@ pub fn keep(kept: Kept, data: BitArray) -> Kept {
     _, _ if length == 0 -> kept
     True, _ ->
       Kept(..kept, parts: [data, ..kept.parts], size: kept.size + length)
-    False, True -> {
-      let assert Ok(part) = bit_array.slice(data, 0, room)
-      Kept(
-        ..kept,
-        parts: [part, ..kept.parts],
-        size: kept.budget,
-        overflowed: True,
-      )
-    }
+    False, True ->
+      case bit_array.slice(data, 0, room) {
+        Ok(part) ->
+          Kept(
+            ..kept,
+            parts: [part, ..kept.parts],
+            size: kept.budget,
+            overflowed: True,
+          )
+        Error(Nil) -> Kept(..kept, overflowed: True)
+      }
     False, False -> Kept(..kept, overflowed: True)
   }
 }

@@ -10,6 +10,7 @@
 
 import albedo_clock
 import gleam/bit_array
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -143,20 +144,17 @@ fn poll(
   interval: Int,
   wait: fn(Int) -> Nil,
 ) -> Result(Dict(String, Dynamic), Error) {
-  case albedo_clock.system_ms() >= authorization.expires_at_ms {
-    True -> Error(Expired)
-    False -> {
-      wait(interval)
-      let body = flow.token_body(authorization.device_code)
-      case request(flow, flow.token_path, body) {
-        Ok(#(status, response))
-          if status == 200 || status == 400 || status == 428
-        -> answered(flow, authorization, interval, wait, status, response)
-        Ok(#(status, response)) ->
-          Error(Refused(TokenRequest, status, response))
-        Error(error) -> Error(error)
-      }
-    }
+  use <- bool.guard(
+    when: albedo_clock.system_ms() >= authorization.expires_at_ms,
+    return: Error(Expired),
+  )
+  wait(interval)
+  let body = flow.token_body(authorization.device_code)
+  case request(flow, flow.token_path, body) {
+    Ok(#(status, response)) if status == 200 || status == 400 || status == 428 ->
+      answered(flow, authorization, interval, wait, status, response)
+    Ok(#(status, response)) -> Error(Refused(TokenRequest, status, response))
+    Error(error) -> Error(error)
   }
 }
 
@@ -289,15 +287,14 @@ fn join_base(base: Uri, relative: Uri) -> String {
 
 /// `url` without trailing slashes.
 fn trim(url: String) -> String {
-  case string.ends_with(url, "/") {
-    True -> {
-      let bytes = <<url:utf8>>
-      let assert Ok(prefix) =
-        bit_array.slice(bytes, 0, bit_array.byte_size(bytes) - 1)
-      let assert Ok(prefix) = bit_array.to_string(prefix)
-      trim(prefix)
-    }
-    False -> url
+  use <- bool.guard(when: !string.ends_with(url, "/"), return: url)
+  let bytes = <<url:utf8>>
+  let prefix =
+    bit_array.slice(bytes, 0, bit_array.byte_size(bytes) - 1)
+    |> result.try(bit_array.to_string)
+  case prefix {
+    Ok(trimmed) -> trim(trimmed)
+    Error(Nil) -> url
   }
 }
 

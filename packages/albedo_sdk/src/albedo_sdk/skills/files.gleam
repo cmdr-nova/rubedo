@@ -15,6 +15,7 @@ import albedo_protect
 import albedo_sdk/file_fingerprint
 import albedo_sdk/skills/frontmatter
 import gleam/bit_array
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/erlang/atom.{type Atom}
 import gleam/int
@@ -145,40 +146,45 @@ pub fn select(
 ) -> Result(Selection, String) {
   use <- with_link_memo
   use #(candidates, diagnostics, _) <- result.try(scan(workspace, home, builtin))
-  albedo_protect.attempt(fn() {
-    let skills =
-      list.filter_map(candidates, fn(candidate) {
-        case candidate {
-          Candidate(
-            name: Some(name),
-            description: Some(description),
-            resolved_source: Some(resolved),
-            valid: True,
-            eligible: True,
-            ..,
-          ) -> Ok(selected(name, description, candidate.source, resolved))
-          _ -> Error(Nil)
-        }
-      })
-      |> list.sort(fn(a, b) { string.compare(a.name, b.name) })
-    Selection(skills, diagnostics, list.length(candidates))
-  })
-  |> result.replace_error(
-    "skill catalog changed during discovery; retry loading skills",
+  let collected =
+    list.try_fold(candidates, [], fn(acc, candidate) {
+      case candidate {
+        Candidate(
+          name: Some(name),
+          description: Some(description),
+          resolved_source: Some(resolved),
+          valid: True,
+          eligible: True,
+          ..,
+        ) ->
+          selected(name, description, candidate.source, resolved)
+          |> result.map(fn(skill) { [skill, ..acc] })
+        _ -> Ok(acc)
+      }
+    })
+  use skills <- result.try(
+    collected
+    |> result.replace_error(
+      "skill catalog changed during discovery; retry loading skills",
+    ),
   )
+  let sorted =
+    list.sort(skills, fn(left, right) { string.compare(left.name, right.name) })
+  Ok(Selection(sorted, diagnostics, list.length(candidates)))
 }
 
 /// A skill's resolved directory and selection identity. Either lookup
-/// failing means the files moved during discovery, which crashes into the
-/// caller's retry message.
+/// failing means the files moved during discovery.
 fn selected(
   name: String,
   description: String,
   source: String,
   resolved: String,
-) -> Selected {
-  let assert Ok(directory) = realpath(albedo_file.dirname(source))
-  let assert Ok(identity) = selection_identity(directory, resolved)
+) -> Result(Selected, Nil) {
+  use directory <- result.try(
+    realpath(albedo_file.dirname(source)) |> result.replace_error(Nil),
+  )
+  use identity <- result.map(selection_identity(directory, resolved))
   Selected(name, description, source, directory, resolved, identity)
 }
 
@@ -258,14 +264,17 @@ fn unique(candidates: List(Candidate)) -> List(Candidate) {
 
 fn with_precedence(candidate: Candidate, winners: Winners) -> Candidate {
   case candidate {
-    Candidate(name: Some(name), valid: True, ..) -> {
-      let assert Ok(#(winner, _)) = dict.get(winners, name)
-      let shadowed_by = case candidate.id == winner {
-        True -> None
-        False -> Some(winner)
+    Candidate(name: Some(name), valid: True, ..) ->
+      case dict.get(winners, name) {
+        Ok(#(winner, _)) -> {
+          let shadowed_by = case candidate.id == winner {
+            True -> None
+            False -> Some(winner)
+          }
+          Candidate(..candidate, eligible: candidate.id == winner, shadowed_by:)
+        }
+        Error(Nil) -> candidate
       }
-      Candidate(..candidate, eligible: candidate.id == winner, shadowed_by:)
-    }
     _ -> candidate
   }
 }
@@ -364,77 +373,81 @@ fn scan_entries(entries: List(String), root: String, pass: Pass) -> Pass {
   case entries {
     [] -> pass
     _ if pass.count >= max_skills -> Pass(..pass, limited: True)
-    [entry, ..rest] -> {
-      let path = albedo_file.join_all([root, entry])
-      let source = albedo_file.join_all([path, "SKILL.md"])
-      let id = "skills:" <> source
-      case candidate(path, entry) {
-        Skip -> scan_entries(rest, root, pass)
-        Invalid(message) ->
-          scan_entries(
-            rest,
-            root,
-            Pass(
-              ..pass,
-              candidates: [
-                Candidate(
-                  id,
-                  None,
-                  None,
-                  source,
-                  None,
-                  False,
-                  Some(message),
-                  False,
-                  None,
-                ),
-                ..pass.candidates
-              ],
-              diagnostics: [diagnostic(path, message), ..pass.diagnostics],
-              count: pass.count + 1,
-            ),
-          )
-        Found(name, description, skill_file) -> {
-          let found =
-            Candidate(
-              id,
-              Some(name),
-              Some(description),
-              source,
-              Some(skill_file),
-              True,
-              None,
-              False,
-              None,
-            )
-          let #(winners, diagnostics) = case dict.get(pass.winners, name) {
-            Error(Nil) -> #(
-              dict.insert(pass.winners, name, #(id, skill_file)),
-              pass.diagnostics,
-            )
-            Ok(#(_, winner)) -> #(pass.winners, [
-              diagnostic(
-                skill_file,
-                "duplicate skill " <> name <> " ignored; using " <> winner,
-              ),
-              ..pass.diagnostics
-            ])
-          }
-          scan_entries(
-            rest,
-            root,
-            Pass(
-              ..pass,
-              winners:,
-              candidates: [found, ..pass.candidates],
-              diagnostics:,
-              count: pass.count + 1,
-            ),
-          )
-        }
-      }
-    }
+    [entry, ..rest] -> scan_entries(rest, root, scan_entry(root, entry, pass))
   }
+}
+
+fn scan_entry(root: String, entry: String, pass: Pass) -> Pass {
+  let path = albedo_file.join_all([root, entry])
+  let source = albedo_file.join_all([path, "SKILL.md"])
+  let id = "skills:" <> source
+  case candidate(path, entry) {
+    Skip -> pass
+    Invalid(message) ->
+      Pass(
+        ..pass,
+        candidates: [
+          Candidate(
+            id,
+            None,
+            None,
+            source,
+            None,
+            False,
+            Some(message),
+            False,
+            None,
+          ),
+          ..pass.candidates
+        ],
+        diagnostics: [diagnostic(path, message), ..pass.diagnostics],
+        count: pass.count + 1,
+      )
+    Found(name, description, skill_file) ->
+      record_found_skill(pass, id, source, name, description, skill_file)
+  }
+}
+
+fn record_found_skill(
+  pass: Pass,
+  id: String,
+  source: String,
+  name: String,
+  description: String,
+  skill_file: String,
+) -> Pass {
+  let found =
+    Candidate(
+      id,
+      Some(name),
+      Some(description),
+      source,
+      Some(skill_file),
+      True,
+      None,
+      False,
+      None,
+    )
+  let #(winners, diagnostics) = case dict.get(pass.winners, name) {
+    Error(Nil) -> #(
+      dict.insert(pass.winners, name, #(id, skill_file)),
+      pass.diagnostics,
+    )
+    Ok(#(_, winner)) -> #(pass.winners, [
+      diagnostic(
+        skill_file,
+        "duplicate skill " <> name <> " ignored; using " <> winner,
+      ),
+      ..pass.diagnostics
+    ])
+  }
+  Pass(
+    ..pass,
+    winners:,
+    candidates: [found, ..pass.candidates],
+    diagnostics:,
+    count: pass.count + 1,
+  )
 }
 
 type Entry {
@@ -567,40 +580,38 @@ fn input_entries(
     [] -> #(sources, count)
     _ if count >= max_skills -> #([Limited(root), ..sources], count)
     [entry, ..rest] -> {
-      let path = albedo_file.join_all([root, entry])
-      case link_info(path) {
-        Ok(file_info.Info(kind: file_info.Directory, ..))
-        | Ok(file_info.Info(kind: file_info.Symlink, ..)) ->
-          case file_info.read(path) {
-            Ok(file_info.Info(kind: file_info.Directory, ..)) -> {
-              let fingerprint =
-                bounded_fingerprint(albedo_file.join_all([path, "SKILL.md"]))
-              input_entries(
-                rest,
-                root,
-                [SkillDirectory(path, fingerprint), ..sources],
-                count + 1,
-              )
-            }
-            Ok(_) -> input_entries(rest, root, sources, count)
-            Error(reason) ->
-              input_entries(
-                rest,
-                root,
-                [Uninspected(path, file_info.reason(reason)), ..sources],
-                count + 1,
-              )
-          }
-        Ok(_) -> input_entries(rest, root, sources, count)
-        Error(reason) ->
-          input_entries(
-            rest,
-            root,
-            [Uninspected(path, file_info.reason(reason)), ..sources],
-            count + 1,
-          )
-      }
+      let #(sources, count) =
+        input_entry(albedo_file.join_all([root, entry]), sources, count)
+      input_entries(rest, root, sources, count)
     }
+  }
+}
+
+fn input_entry(
+  path: String,
+  sources: List(Source),
+  count: Int,
+) -> #(List(Source), Int) {
+  case link_info(path) {
+    Ok(file_info.Info(kind: file_info.Directory, ..))
+    | Ok(file_info.Info(kind: file_info.Symlink, ..)) ->
+      case file_info.read(path) {
+        Ok(file_info.Info(kind: file_info.Directory, ..)) -> {
+          let fingerprint =
+            bounded_fingerprint(albedo_file.join_all([path, "SKILL.md"]))
+          #([SkillDirectory(path, fingerprint), ..sources], count + 1)
+        }
+        Ok(_) -> #(sources, count)
+        Error(reason) -> #(
+          [Uninspected(path, file_info.reason(reason)), ..sources],
+          count + 1,
+        )
+      }
+    Ok(_) -> #(sources, count)
+    Error(reason) -> #(
+      [Uninspected(path, file_info.reason(reason)), ..sources],
+      count + 1,
+    )
   }
 }
 
@@ -711,16 +722,16 @@ pub fn read_resource(
   offset: Int,
   limit: Int,
 ) -> Result(Page, String) {
-  case offset >= 0 && limit >= 1 && limit <= max_read_bytes {
-    False -> Error("offset must be nonnegative and limit must be 1..65536")
-    True ->
-      albedo_protect.attempt(fn() {
-        use #(_, directory) <- result.try(check_selected(skill))
-        read_selected_resource(directory, relative, offset, limit)
-      })
-      |> result.replace_error("resource read failed")
-      |> result.flatten
-  }
+  use <- bool.guard(
+    when: offset < 0 || limit < 1 || limit > max_read_bytes,
+    return: Error("offset must be nonnegative and limit must be 1..65536"),
+  )
+  albedo_protect.attempt(fn() {
+    use #(_, directory) <- result.try(check_selected(skill))
+    read_selected_resource(directory, relative, offset, limit)
+  })
+  |> result.replace_error("resource read failed")
+  |> result.flatten
 }
 
 /// The resolved `SKILL.md` and directory of a recorded skill, once its
@@ -733,30 +744,39 @@ fn check_selected(skill: Recorded) -> Result(#(String, String), String) {
         directory == skill.directory
         && canonical == skill.instruction
         && selection_identity(directory, canonical) == Ok(skill.identity)
-      case same {
-        False ->
-          Error("selected skill identity changed; reload the skills extension")
-        True ->
-          case file_info.read(canonical) {
-            Ok(file_info.Info(kind: file_info.Regular, size:, ..))
-              if size > max_skill_bytes
-            -> Error("SKILL.md exceeds 1048576 bytes")
-            Ok(file_info.Info(kind: file_info.Regular, ..)) ->
-              case frontmatter.read(canonical, skill.name) {
-                Ok(#(name, description))
-                  if name == skill.name && description == skill.description
-                -> Ok(#(canonical, directory))
-                Ok(_) ->
-                  Error(
-                    "SKILL.md metadata changed since this session opened; reload the skills extension",
-                  )
-                Error(message) -> Error(message)
-              }
-            _ -> Error("selected SKILL.md is unavailable")
-          }
-      }
+      use <- bool.guard(
+        when: !same,
+        return: Error(
+          "selected skill identity changed; reload the skills extension",
+        ),
+      )
+      check_selected_frontmatter(skill, directory, canonical)
     }
     _, _ -> Error("selected skill is unavailable; reload the skills extension")
+  }
+}
+
+fn check_selected_frontmatter(
+  skill: Recorded,
+  directory: String,
+  canonical: String,
+) -> Result(#(String, String), String) {
+  case file_info.read(canonical) {
+    Ok(file_info.Info(kind: file_info.Regular, size:, ..))
+      if size > max_skill_bytes
+    -> Error("SKILL.md exceeds 1048576 bytes")
+    Ok(file_info.Info(kind: file_info.Regular, ..)) ->
+      case frontmatter.read(canonical, skill.name) {
+        Ok(#(name, description))
+          if name == skill.name && description == skill.description
+        -> Ok(#(canonical, directory))
+        Ok(_) ->
+          Error(
+            "SKILL.md metadata changed since this session opened; reload the skills extension",
+          )
+        Error(message) -> Error(message)
+      }
+    _ -> Error("selected SKILL.md is unavailable")
   }
 }
 
@@ -830,46 +850,55 @@ fn walk_entries(
 ) -> Walk {
   case names {
     [] -> walk
-    _ ->
-      case full(walk) {
-        True -> Walk(..walk, truncated: True)
-        False -> {
-          let assert [name, ..rest] = names
-          let lexical = albedo_file.join_all([directory, name])
-          let path = case relative {
-            "" -> name
-            _ -> albedo_file.join_all([relative, name])
-          }
-          let counted = Walk(..walk, entries: walk.entries + 1)
-          let walk = case realpath(lexical) {
-            Ok(actual) ->
-              case file_info.read(actual) {
-                Ok(file_info.Info(kind: file_info.Directory, ..)) ->
-                  walk_resources(actual, path, depth + 1, counted, seen)
-                Ok(file_info.Info(kind: file_info.Regular, size:, ..))
-                  if size <= max_resource_bytes
-                ->
-                  Walk(
-                    ..counted,
-                    files: [path, ..walk.files],
-                    file_count: walk.file_count + 1,
-                  )
-                Ok(file_info.Info(kind: file_info.Regular, ..)) ->
-                  Walk(..counted, diagnostics: [
-                    diagnostic(path, "resource exceeds 16777216 bytes"),
-                    ..walk.diagnostics
-                  ])
-                _ -> counted
-              }
-            Error(_) ->
-              Walk(..counted, diagnostics: [
-                diagnostic(path, "resource cannot be resolved"),
-                ..walk.diagnostics
-              ])
-          }
-          walk_entries(rest, directory, relative, depth, walk, seen)
-        }
+    [name, ..rest] -> {
+      use <- bool.lazy_guard(when: full(walk), return: fn() {
+        Walk(..walk, truncated: True)
+      })
+      let next_walk = walk_entry(directory, relative, name, depth, walk, seen)
+      walk_entries(rest, directory, relative, depth, next_walk, seen)
+    }
+  }
+}
+
+fn walk_entry(
+  directory: String,
+  relative: String,
+  name: String,
+  depth: Int,
+  walk: Walk,
+  seen: Dict(String, Nil),
+) -> Walk {
+  let lexical = albedo_file.join_all([directory, name])
+  let path = case relative {
+    "" -> name
+    _ -> albedo_file.join_all([relative, name])
+  }
+  let counted = Walk(..walk, entries: walk.entries + 1)
+  case realpath(lexical) {
+    Ok(actual) ->
+      case file_info.read(actual) {
+        Ok(file_info.Info(kind: file_info.Directory, ..)) ->
+          walk_resources(actual, path, depth + 1, counted, seen)
+        Ok(file_info.Info(kind: file_info.Regular, size:, ..))
+          if size <= max_resource_bytes
+        ->
+          Walk(
+            ..counted,
+            files: [path, ..walk.files],
+            file_count: walk.file_count + 1,
+          )
+        Ok(file_info.Info(kind: file_info.Regular, ..)) ->
+          Walk(..counted, diagnostics: [
+            diagnostic(path, "resource exceeds 16777216 bytes"),
+            ..walk.diagnostics
+          ])
+        _ -> counted
       }
+    Error(_) ->
+      Walk(..counted, diagnostics: [
+        diagnostic(path, "resource cannot be resolved"),
+        ..walk.diagnostics
+      ])
   }
 }
 
@@ -879,16 +908,16 @@ fn read_selected_resource(
   offset: Int,
   limit: Int,
 ) -> Result(Page, String) {
-  case valid_relative(relative) {
-    False -> Error("resource must be a relative path without parent traversal")
-    True ->
-      case realpath(albedo_file.join_all([root, relative])) {
-        Ok(actual) -> read_page(actual, offset, limit)
-        Error(reason) ->
-          case reason == atom.create("enoent") {
-            True -> Error("resource does not exist")
-            False -> Error("resource cannot be resolved")
-          }
+  use <- bool.guard(
+    when: !valid_relative(relative),
+    return: Error("resource must be a relative path without parent traversal"),
+  )
+  case realpath(albedo_file.join_all([root, relative])) {
+    Ok(actual) -> read_page(actual, offset, limit)
+    Error(reason) ->
+      case reason == atom.create("enoent") {
+        True -> Error("resource does not exist")
+        False -> Error("resource cannot be resolved")
       }
   }
 }
@@ -936,12 +965,12 @@ fn realpath(path: String) -> Result(String, Atom) {
 }
 
 fn resolve_path(path: String, hops: Int) -> Result(String, Atom) {
-  case hops > max_link_hops {
-    True -> Error(atom.create("eloop"))
-    False -> {
-      let assert [root, ..parts] = albedo_file.split(albedo_file.absolute(path))
-      resolve_parts(root, parts, hops)
-    }
+  use <- bool.lazy_guard(when: hops > max_link_hops, return: fn() {
+    Error(atom.create("eloop"))
+  })
+  case albedo_file.split(albedo_file.absolute(path)) {
+    [root, ..parts] -> resolve_parts(root, parts, hops)
+    [] -> Error(atom.create("enoent"))
   }
 }
 

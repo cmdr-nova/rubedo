@@ -2,6 +2,7 @@
 //// record, and directory listings. Times are POSIX seconds.
 
 import gleam/bit_array
+import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}
@@ -88,24 +89,23 @@ pub fn list_strict(directory: String) -> Result(List(String), Error) {
 fn decode_entry(entry: Dynamic) -> Result(String, Nil) {
   case decode.run(entry, decode.bit_array) {
     Ok(bytes) -> bit_array.to_string(bytes)
-    Error(_) ->
-      case is_list(entry) {
-        False -> Error(Nil)
-        True -> {
-          let converted = case native_name_encoding() == atom.create("latin1") {
-            True -> {
-              let latin1 = atom.create("latin1")
-              characters_to_binary_encoding(entry, latin1, latin1)
-            }
-            False -> characters_to_binary(entry)
-          }
-          case decode.run(converted, decode.bit_array) {
-            Ok(bytes) -> bit_array.to_string(bytes)
-            Error(_) -> Error(Nil)
-          }
-        }
-      }
+    Error(_) -> decode_entry_charlist(entry)
   }
+}
+
+fn decode_entry_charlist(entry: Dynamic) -> Result(String, Nil) {
+  use <- bool.guard(when: !is_list(entry), return: Error(Nil))
+  let converted = case native_name_encoding() == atom.create("latin1") {
+    True -> {
+      let latin1 = atom.create("latin1")
+      characters_to_binary_encoding(entry, latin1, latin1)
+    }
+    False -> characters_to_binary(entry)
+  }
+  use bytes <- result.try(
+    decode.run(converted, decode.bit_array) |> result.replace_error(Nil),
+  )
+  bit_array.to_string(bytes)
 }
 
 fn decode_reason(reason: Dynamic) -> Atom {
@@ -144,10 +144,8 @@ fn answer(found: Result(FileInfo, Atom)) -> Result(Info, Error) {
 }
 
 fn error(reason: Atom) -> Error {
-  case reason == atom.create("enoent") {
-    True -> Missing
-    False -> Unreadable(reason)
-  }
+  use <- bool.guard(when: reason == atom.create("enoent"), return: Missing)
+  Unreadable(reason)
 }
 
 fn kind(name: Atom) -> Kind {

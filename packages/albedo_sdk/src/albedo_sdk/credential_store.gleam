@@ -543,7 +543,7 @@ fn retire(
   saved_keys: Dict(String, String),
 ) -> List(String) {
   let backups = albedo_file.join(home, "backups")
-  let _ = albedo_file.ensure_directory(backups)
+  let _created = albedo_file.ensure_directory(backups)
   let backup = fn(file) {
     albedo_file.join(
       backups,
@@ -591,7 +591,7 @@ fn move(file: String, to: String) -> Bool {
 /// reading, so tools and agents running as the user never read the secrets
 /// by accident. Deleting it needs only the folder, so rm -f still works.
 fn seal(backup: String) -> Bool {
-  let _ = albedo_file.change_mode(backup, 0)
+  let _sealed = albedo_file.change_mode(backup, 0)
   True
 }
 

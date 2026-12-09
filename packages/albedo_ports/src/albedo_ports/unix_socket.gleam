@@ -62,7 +62,8 @@ pub fn connect(
 /// nothing, and a closed socket is left alone.
 pub fn ready(socket: Socket) -> Nil {
   let once = [setting("active", atom.to_dynamic(atom.create("once")))]
-  let _ = albedo_protect.rescue(fn() { inet_setopts(socket, once) })
+  let _ignored_setopts =
+    albedo_protect.rescue(fn() { inet_setopts(socket, once) })
   Nil
 }
 
@@ -129,7 +130,7 @@ pub fn send(socket: Socket, data: BytesTree) -> Result(Nil, String) {
 /// Closes `socket`, which the peer reads as the end of the connection.
 /// Closing a closed socket does nothing.
 pub fn close(socket: Socket) -> Nil {
-  let _ = albedo_protect.rescue(fn() { gen_tcp_close(socket) })
+  let _ignored_close = albedo_protect.rescue(fn() { gen_tcp_close(socket) })
   Nil
 }
 

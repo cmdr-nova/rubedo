@@ -211,10 +211,11 @@ pub fn media_kind(image: Image) -> MediaKind {
 }
 
 pub fn attached_label(images: List(Image)) -> String {
-  case list.all(images, fn(image) { media_kind(image) == Picture }) {
-    True -> "Tool result image:"
-    False -> "Tool result media:"
-  }
+  use <- bool.guard(
+    when: list.all(images, fn(image) { media_kind(image) == Picture }),
+    return: "Tool result image:",
+  )
+  "Tool result media:"
 }
 
 pub fn media_refusal(limits: ImageLimits, image: Image) -> Option(String) {
@@ -382,19 +383,16 @@ pub fn clip_budget_refusal(
   held: Int,
   adding: Int,
 ) -> Option(String) {
-  case adding > 0 && held + adding > budget {
-    False -> None
-    True ->
-      Some(
-        "these clips take "
-        <> mebibytes(adding)
-        <> ", and the session's clips already hold "
-        <> mebibytes(held)
-        <> " of the "
-        <> mebibytes(budget)
-        <> " one request carries",
-      )
-  }
+  use <- bool.guard(when: adding <= 0 || held + adding <= budget, return: None)
+  Some(
+    "these clips take "
+    <> mebibytes(adding)
+    <> ", and the session's clips already hold "
+    <> mebibytes(held)
+    <> " of the "
+    <> mebibytes(budget)
+    <> " one request carries",
+  )
 }
 
 pub fn mebibytes(bytes: Int) -> String {
@@ -533,17 +531,19 @@ pub fn image(
 }
 
 pub fn max_bytes(mime_type: String) -> Int {
-  case list.contains(clip_types, mime_type) {
-    True -> max_clip_bytes
-    False -> max_image_bytes
-  }
+  use <- bool.guard(
+    when: list.contains(clip_types, mime_type),
+    return: max_clip_bytes,
+  )
+  max_image_bytes
 }
 
 pub fn max_encoded_bytes(mime_type: String) -> Int {
-  case list.contains(clip_types, mime_type) {
-    True -> max_clip_encoded_bytes
-    False -> max_image_encoded_bytes
-  }
+  use <- bool.guard(
+    when: list.contains(clip_types, mime_type),
+    return: max_clip_encoded_bytes,
+  )
+  max_image_encoded_bytes
 }
 
 /// The validity contract of `image` and `stored_image`: an allowed MIME type,

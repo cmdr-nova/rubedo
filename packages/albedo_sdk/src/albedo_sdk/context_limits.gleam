@@ -6,6 +6,7 @@
 
 import albedo_bytes/scalars
 import albedo_sdk/model_facts
+import gleam/bool
 import gleam/dynamic/decode
 import gleam/int
 import gleam/option.{type Option}
@@ -91,40 +92,55 @@ pub fn parse_tokens(raw: String) -> Result(Int, String) {
     _, True -> #(scalars.take(cleaned, scalars.length(cleaned) - 1), 1_000_000)
     _, _ -> #(cleaned, 1)
   }
-  use tokens <- result.try(case string.split_once(number, ".") {
-    Error(_) ->
-      int.parse(number)
-      |> result.map(fn(whole) { whole * multiplier })
-      |> result.replace_error(invalid_tokens(raw))
-    Ok(#(whole_part, frac_part)) ->
-      case multiplier > 1 && whole_part != "" && frac_part != "" {
-        False -> Error(invalid_tokens(raw))
-        True -> {
-          use whole <- result.try(
-            int.parse(whole_part) |> result.replace_error(invalid_tokens(raw)),
-          )
-          use frac <- result.try(
-            int.parse(frac_part) |> result.replace_error(invalid_tokens(raw)),
-          )
-          let scale = ten_pow(scalars.length(frac_part))
-          case whole >= 0 && frac >= 0 && scale <= multiplier {
-            True -> Ok(whole * multiplier + frac * { multiplier / scale })
-            False -> Error(invalid_tokens(raw))
-          }
-        }
-      }
-  })
+  use tokens <- result.try(parse_scaled_tokens(number, multiplier, raw))
   case is_window(tokens) {
     True -> Ok(tokens)
     False -> Error(invalid_tokens(raw))
   }
 }
 
-fn ten_pow(exp: Int) -> Int {
-  case exp <= 0 {
-    True -> 1
-    False -> 10 * ten_pow(exp - 1)
+fn parse_scaled_tokens(
+  number: String,
+  multiplier: Int,
+  raw: String,
+) -> Result(Int, String) {
+  case string.split_once(number, ".") {
+    Error(_) ->
+      int.parse(number)
+      |> result.map(fn(whole) { whole * multiplier })
+      |> result.replace_error(invalid_tokens(raw))
+    Ok(#(whole_part, frac_part)) ->
+      parse_fractional_tokens(whole_part, frac_part, multiplier, raw)
   }
+}
+
+fn parse_fractional_tokens(
+  whole_part: String,
+  frac_part: String,
+  multiplier: Int,
+  raw: String,
+) -> Result(Int, String) {
+  use <- bool.guard(
+    when: multiplier <= 1 || whole_part == "" || frac_part == "",
+    return: Error(invalid_tokens(raw)),
+  )
+  use whole <- result.try(
+    int.parse(whole_part) |> result.replace_error(invalid_tokens(raw)),
+  )
+  use frac <- result.try(
+    int.parse(frac_part) |> result.replace_error(invalid_tokens(raw)),
+  )
+  let scale = ten_pow(scalars.length(frac_part))
+  use <- bool.guard(
+    when: whole < 0 || frac < 0 || scale > multiplier,
+    return: Error(invalid_tokens(raw)),
+  )
+  Ok(whole * multiplier + frac * { multiplier / scale })
+}
+
+fn ten_pow(exp: Int) -> Int {
+  use <- bool.guard(when: exp <= 0, return: 1)
+  10 * ten_pow(exp - 1)
 }
 
 fn invalid_tokens(raw: String) -> String {

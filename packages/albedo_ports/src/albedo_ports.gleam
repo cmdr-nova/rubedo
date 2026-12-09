@@ -107,7 +107,7 @@ pub fn exit_status(port: Port) -> Int {
 
 /// Write `data` to `port`, ignoring one that is already closed.
 pub fn command(port: Port, data: BitArray) -> Nil {
-  let _ = send(port, bytes_tree.from_bit_array(data))
+  let _ignored_send = send(port, bytes_tree.from_bit_array(data))
   Nil
 }
 
@@ -120,7 +120,7 @@ pub fn send(port: Port, data: BytesTree) -> Result(Nil, String) {
 
 /// Close `port`, ignoring one that is already closed.
 pub fn close(port: Port) -> Nil {
-  let _ = albedo_protect.rescue(fn() { port_close(port) })
+  let _ignored_close = albedo_protect.rescue(fn() { port_close(port) })
   Nil
 }
 
@@ -183,24 +183,22 @@ pub fn remaining(deadline: Int) -> Int {
 pub fn kill(port: Port) -> Nil {
   let pid = os_pid(port)
   close(port)
-  case pid {
-    Error(Nil) -> Nil
-    Ok(pid) -> {
-      let assert Ok(kill) = find_executable("kill")
-        as "kill executable not found in PATH"
-      let killer =
-        open(kill, [
-          Args(["-KILL", int.to_string(pid)]),
-          ExitStatus,
-          Binary,
-          Hide,
-        ])
-      case await_exit(killer, albedo_clock.monotonic_ms() + 1000) {
-        True -> Nil
-        False -> close(killer)
-      }
+  let killed = {
+    use pid <- result.try(pid)
+    use kill_program <- result.map(find_executable("kill"))
+    let killer =
+      open(kill_program, [
+        Args(["-KILL", int.to_string(pid)]),
+        ExitStatus,
+        Binary,
+        Hide,
+      ])
+    case await_exit(killer, albedo_clock.monotonic_ms() + 1000) {
+      True -> Nil
+      False -> close(killer)
     }
   }
+  result.unwrap(killed, Nil)
 }
 
 fn await_exit(port: Port, deadline: Int) -> Bool {

@@ -1,5 +1,6 @@
 //// OpenAI-compatible /models lists. Providers retain their eligibility filters.
 
+import gleam/bool
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list
@@ -81,8 +82,6 @@ fn modalities(body: BitArray, field: String) -> List(#(String, List(String))) {
 }
 
 pub fn root(endpoint: String) -> String {
-  case string.ends_with(endpoint, "/") {
-    True -> root(string.remove_suffix(endpoint, "/"))
-    False -> endpoint
-  }
+  use <- bool.guard(when: !string.ends_with(endpoint, "/"), return: endpoint)
+  root(string.remove_suffix(endpoint, "/"))
 }

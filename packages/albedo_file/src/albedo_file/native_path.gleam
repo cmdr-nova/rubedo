@@ -6,6 +6,7 @@
 //// such as `boot_code` keep native charlists intact through these bindings.
 
 import albedo_file.{type WriteError, WriteError}
+import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}
@@ -57,14 +58,14 @@ pub fn make_symlink(
 }
 
 fn unit_result(outcome: Dynamic) -> Result(Nil, WriteError) {
-  case outcome == atom.to_dynamic(atom.create("ok")) {
-    True -> Ok(Nil)
-    False ->
-      decode.run(outcome, error_reason())
-      |> result.unwrap(atom.create("unknown"))
-      |> WriteError
-      |> Error
-  }
+  use <- bool.guard(
+    when: outcome == atom.to_dynamic(atom.create("ok")),
+    return: Ok(Nil),
+  )
+  decode.run(outcome, error_reason())
+  |> result.unwrap(atom.create("unknown"))
+  |> WriteError
+  |> Error
 }
 
 fn error_reason() -> decode.Decoder(Atom) {

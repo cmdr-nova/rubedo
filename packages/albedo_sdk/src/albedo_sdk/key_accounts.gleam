@@ -13,6 +13,7 @@ import albedo_sdk/profiles
 import albedo_sdk/rotation
 import albedo_sdk/settings_store
 import albedo_sdk/token_count
+import gleam/bool
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -512,79 +513,108 @@ fn resolve_values(
 ) -> Result(#(List(NativeAccount), credential_store.Rotation), String) {
   settings_store.lock(
     home,
-    fn() {
-      case credential_store.config(home) {
-        Error(_) -> Error("Provider profile is unavailable; run /login")
-        Ok(config) -> {
-          use saved <- result.try(case dict.get(config, "providers") {
-            Ok(profiles) ->
-              case credential_store.object(profiles) {
-                Ok(profiles) ->
-                  case dict.get(profiles, profile) {
-                    Ok(found) ->
-                      credential_store.object(found)
-                      |> result.replace_error(
-                        "Provider configuration is invalid",
-                      )
-                    Error(_) -> Ok(dict.new())
-                  }
-                Error(_) -> Error("Provider configuration is invalid")
-              }
-            Error(_) if profile == "default" -> Ok(config)
-            Error(_) -> Ok(dict.new())
-          })
-          let endpoint = text_or(saved, "baseUrl", "") |> result.unwrap("")
-          let stored = case
-            credential_store.accounts(credential_store.path(home))
-          {
-            Ok(accounts) -> credential_store.values(accounts, store)
-            Error(_) -> []
-          }
-          let saved_keys =
-            list.filter(stored, fn(value) {
-              credential_store.text(value, "type") == Ok("key")
-            })
-          let environment = environment_values(home, store, endpoint, keys)
-          case credential_store.text(saved, "apiKey") {
-            Ok(key) if key != "" -> {
-              let id = rotation.key_label(key)
-              Ok(#(
-                [
-                  dict.from_list([
-                    #("type", dyn("key")),
-                    #("apiKey", dyn(key)),
-                    #("endpoint", dyn(endpoint)),
-                    #("label", dyn(profile)),
-                    #("source", dyn("inline")),
-                    #("_albedo_account_id", dyn(id)),
-                    #("limitedUntil", dyn(accounts.noted(store, id))),
-                  ]),
-                ],
-                credential_store.Automatic,
-              ))
-            }
-            _ ->
-              case
-                credential_store.missing(saved, "accountId")
-                && credential_store.missing(saved, "accountIds")
-              {
-                True ->
-                  Ok(#(list.take(environment, 1), credential_store.Automatic))
-                False ->
-                  credential_store.binding(
-                    home,
-                    profile,
-                    list.append(saved_keys, environment),
-                  )
-              }
-          }
-        }
-      }
-    },
+    fn() { resolve_values_locked(home, store, profile, keys) },
     fn(failure) {
       Error(settings_store.reason(failure, busy: "Credential store is busy"))
     },
   )
+}
+
+fn resolve_values_locked(
+  home: String,
+  store: String,
+  profile: String,
+  keys: KeyEnvironment,
+) -> Result(#(List(NativeAccount), credential_store.Rotation), String) {
+  use config <- result.try(
+    credential_store.config(home)
+    |> result.replace_error("Provider profile is unavailable; run /login"),
+  )
+  use saved <- result.try(load_saved_profile(config, profile))
+  let endpoint = text_or(saved, "baseUrl", "") |> result.unwrap("")
+  let stored = case credential_store.accounts(credential_store.path(home)) {
+    Ok(accounts) -> credential_store.values(accounts, store)
+    Error(_) -> []
+  }
+  let saved_keys =
+    list.filter(stored, fn(value) {
+      credential_store.text(value, "type") == Ok("key")
+    })
+  let environment = environment_values(home, store, endpoint, keys)
+  select_profile_values(
+    home,
+    store,
+    profile,
+    endpoint,
+    saved,
+    saved_keys,
+    environment,
+  )
+}
+
+fn load_saved_profile(
+  config: credential_store.Object,
+  profile: String,
+) -> Result(credential_store.Object, String) {
+  case dict.get(config, "providers") {
+    Error(_) if profile == "default" -> Ok(config)
+    Error(_) -> Ok(dict.new())
+    Ok(profiles_raw) -> {
+      use profiles <- result.try(
+        credential_store.object(profiles_raw)
+        |> result.replace_error("Provider configuration is invalid"),
+      )
+      case dict.get(profiles, profile) {
+        Ok(found) ->
+          credential_store.object(found)
+          |> result.replace_error("Provider configuration is invalid")
+        Error(_) -> Ok(dict.new())
+      }
+    }
+  }
+}
+
+fn select_profile_values(
+  home: String,
+  store: String,
+  profile: String,
+  endpoint: String,
+  saved: credential_store.Object,
+  saved_keys: List(NativeAccount),
+  environment: List(NativeAccount),
+) -> Result(#(List(NativeAccount), credential_store.Rotation), String) {
+  case credential_store.text(saved, "apiKey") {
+    Ok(key) if key != "" -> {
+      let id = rotation.key_label(key)
+      Ok(#(
+        [
+          dict.from_list([
+            #("type", dyn("key")),
+            #("apiKey", dyn(key)),
+            #("endpoint", dyn(endpoint)),
+            #("label", dyn(profile)),
+            #("source", dyn("inline")),
+            #("_albedo_account_id", dyn(id)),
+            #("limitedUntil", dyn(accounts.noted(store, id))),
+          ]),
+        ],
+        credential_store.Automatic,
+      ))
+    }
+    _ ->
+      case
+        credential_store.missing(saved, "accountId")
+        && credential_store.missing(saved, "accountIds")
+      {
+        True -> Ok(#(list.take(environment, 1), credential_store.Automatic))
+        False ->
+          credential_store.binding(
+            home,
+            profile,
+            list.append(saved_keys, environment),
+          )
+      }
+  }
 }
 
 /// The accounts saved for `endpoint` or for no endpoint. An empty endpoint
@@ -613,10 +643,8 @@ fn root(url: Dynamic) -> String {
 }
 
 fn trim_slashes(url: String) -> String {
-  case string.ends_with(url, "/") {
-    True -> trim_slashes(string.remove_suffix(url, "/"))
-    False -> url
-  }
+  use <- bool.guard(when: !string.ends_with(url, "/"), return: url)
+  trim_slashes(string.remove_suffix(url, "/"))
 }
 
 fn fields(
@@ -674,10 +702,11 @@ fn resolve_rotation(
 fn validate_accounts(
   values: List(NativeAccount),
 ) -> Result(List(NativeAccount), String) {
-  case list.all(values, fn(value) { result.is_ok(fields(value)) }) {
-    True -> Ok(values)
-    False -> Error("Account credential is invalid")
-  }
+  use <- bool.guard(
+    when: list.all(values, fn(value) { result.is_ok(fields(value)) }),
+    return: Ok(values),
+  )
+  Error("Account credential is invalid")
 }
 
 fn environment_native(
@@ -720,90 +749,121 @@ fn mark_selected(
 ) -> Result(rotation.Limited, String) {
   settings_store.lock(
     home,
-    fn() {
-      let until =
-        albedo_clock.system_ms()
-        + case lasting {
-          True -> 900_000
-          False -> 30_000
-        }
-      let id = identity(account)
-      let marked = case credential_store.text(account, "apiKey") {
-        Error(_) -> Error(unavailable)
-        Ok(key) -> {
-          let endpoint = endpoint_of(account)
-          case text_or(account, "source", "saved") {
-            Ok("saved") ->
-              accounts.mark_exact(
-                credential_store.path(home),
-                store,
-                fn(value) {
-                  case credential_store.object(value) {
-                    Ok(value) ->
-                      credential_store.text(value, "type") == Ok("key")
-                      && credential_store.text(value, "apiKey") == Ok(key)
-                      && identity(value) == id
-                      && endpoint_of(value) == endpoint
-                    Error(_) -> False
-                  }
-                },
-                until,
-                None,
-              )
-              |> result.replace(Nil)
-            Ok("env") ->
-              case id {
-                Ok("env:" <> variable) ->
-                  case albedo_env.lookup(variable) {
-                    None -> Error(unavailable)
-                    Some(raw) -> {
-                      // Direct fallback trims. Catalog environment accounts retain
-                      // raw values.
-                      let current = case
-                        credential_store.flag(account, "trimmed_env")
-                      {
-                        True -> string.trim(raw)
-                        False -> raw
-                      }
-                      case current == key {
-                        True -> {
-                          accounts.note(store, "env:" <> variable, until)
-                          Ok(Nil)
-                        }
-                        False -> Error(unavailable)
-                      }
-                    }
-                  }
-                _ -> Error(unavailable)
-              }
-            Ok("inline") ->
-              case id, resolve_values(home, store, profile, keys) {
-                Ok(expected_id), Ok(#([current], _)) ->
-                  case
-                    credential_store.text(current, "source") == Ok("inline")
-                    && identity(current) == Ok(expected_id)
-                    && credential_store.text(current, "apiKey") == Ok(key)
-                    && endpoint_of(current) == endpoint
-                  {
-                    True -> {
-                      accounts.note(store, expected_id, until)
-                      Ok(Nil)
-                    }
-                    False -> Error(unavailable)
-                  }
-                _, _ -> Error(unavailable)
-              }
-            _ -> Error(unavailable)
-          }
-        }
-      }
-      use _ <- result.try(marked)
-      summary(home, store, profile, keys, account, lasting, until)
-    },
+    fn() { mark_selected_locked(home, store, profile, keys, account, lasting) },
     fn(failure) {
       Error(settings_store.reason(failure, busy: "Credential store is busy"))
     },
   )
+}
+
+fn mark_selected_locked(
+  home: String,
+  store: String,
+  profile: String,
+  keys: KeyEnvironment,
+  account: NativeAccount,
+  lasting: Bool,
+) -> Result(rotation.Limited, String) {
+  let until =
+    albedo_clock.system_ms()
+    + case lasting {
+      True -> 900_000
+      False -> 30_000
+    }
+  let id = identity(account)
+  use key <- result.try(
+    credential_store.text(account, "apiKey")
+    |> result.replace_error(unavailable),
+  )
+  let endpoint = endpoint_of(account)
+  let marked = case text_or(account, "source", "saved") {
+    Ok("saved") -> mark_saved_account(home, store, id, key, endpoint, until)
+    Ok("env") -> mark_env_account(store, account, id, key, until)
+    Ok("inline") ->
+      mark_inline_account(home, store, profile, keys, id, key, endpoint, until)
+    _ -> Error(unavailable)
+  }
+  use _ <- result.try(marked)
+  summary(home, store, profile, keys, account, lasting, until)
+}
+
+fn mark_saved_account(
+  home: String,
+  store: String,
+  id: Result(String, Nil),
+  key: String,
+  endpoint: Dynamic,
+  until: Int,
+) -> Result(Nil, String) {
+  accounts.mark_exact(
+    credential_store.path(home),
+    store,
+    fn(value) {
+      case credential_store.object(value) {
+        Ok(value) ->
+          credential_store.text(value, "type") == Ok("key")
+          && credential_store.text(value, "apiKey") == Ok(key)
+          && identity(value) == id
+          && endpoint_of(value) == endpoint
+        Error(_) -> False
+      }
+    },
+    until,
+    None,
+  )
+  |> result.replace(Nil)
+}
+
+fn mark_env_account(
+  store: String,
+  account: NativeAccount,
+  id: Result(String, Nil),
+  key: String,
+  until: Int,
+) -> Result(Nil, String) {
+  case id {
+    Ok("env:" <> variable) ->
+      case albedo_env.lookup(variable) {
+        None -> Error(unavailable)
+        Some(raw) -> {
+          // Direct fallback trims. Catalog environment accounts retain
+          // raw values.
+          let current = case credential_store.flag(account, "trimmed_env") {
+            True -> string.trim(raw)
+            False -> raw
+          }
+          use <- bool.guard(when: current != key, return: Error(unavailable))
+          accounts.note(store, "env:" <> variable, until)
+          Ok(Nil)
+        }
+      }
+    _ -> Error(unavailable)
+  }
+}
+
+fn mark_inline_account(
+  home: String,
+  store: String,
+  profile: String,
+  keys: KeyEnvironment,
+  id: Result(String, Nil),
+  key: String,
+  endpoint: Dynamic,
+  until: Int,
+) -> Result(Nil, String) {
+  case id, resolve_values(home, store, profile, keys) {
+    Ok(expected_id), Ok(#([current], _)) -> {
+      let matches =
+        credential_store.text(current, "source") == Ok("inline")
+        && identity(current) == Ok(expected_id)
+        && credential_store.text(current, "apiKey") == Ok(key)
+        && endpoint_of(current) == endpoint
+      use <- bool.guard(when: !matches, return: Error(unavailable))
+      accounts.note(store, expected_id, until)
+      Ok(Nil)
+    }
+    _, _ -> Error(unavailable)
+  }
 }
 
 /// The saved endpoint, `""` when absent.

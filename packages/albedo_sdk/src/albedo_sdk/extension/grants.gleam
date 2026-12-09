@@ -13,6 +13,7 @@ import albedo_sdk/generated/sql/extension_sql
 import albedo_sdk/settings_store
 import albedo_sdk/store
 import albedo_sqlite
+import gleam/bool
 import gleam/json
 import gleam/list
 import gleam/result
@@ -99,10 +100,8 @@ fn bool_or(
   known: Bool,
   otherwise: fn() -> Result(Bool, String),
 ) -> Result(Bool, String) {
-  case known {
-    True -> Ok(True)
-    False -> otherwise()
-  }
+  use <- bool.guard(when: known, return: Ok(True))
+  otherwise()
 }
 
 fn default_changed(
@@ -144,8 +143,6 @@ pub fn set_default(
 }
 
 fn enabled_int(enabled: Bool) -> Int {
-  case enabled {
-    True -> 1
-    False -> 0
-  }
+  use <- bool.guard(when: enabled, return: 1)
+  0
 }

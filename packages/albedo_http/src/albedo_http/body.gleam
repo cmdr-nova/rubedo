@@ -336,19 +336,23 @@ fn digest_value(
   rest: List(Segment),
   hasher: Hasher,
 ) -> Result(BitArray, Invalid) {
-  let assert Hashing(update, state) = hasher as "a digest part without a digest"
-  let tail =
-    list.filter_map(rest, fn(segment) {
-      case segment {
-        Data(data) -> Ok(data)
-        _ -> Error(Nil)
+  case hasher {
+    Hashing(update, state) -> {
+      let tail =
+        list.filter_map(rest, fn(segment) {
+          case segment {
+            Data(data) -> Ok(data)
+            _ -> Error(Nil)
+          }
+        })
+      let value =
+        emit(update(update(state, placeholder), iolist_to_binary(coerce(tail))))
+      case bit_array.byte_size(value) == bit_array.byte_size(placeholder) {
+        True -> Ok(value)
+        False -> Error(DigestLength)
       }
-    })
-  let value =
-    emit(update(update(state, placeholder), iolist_to_binary(coerce(tail))))
-  case bit_array.byte_size(value) == bit_array.byte_size(placeholder) {
-    True -> Ok(value)
-    False -> Error(DigestLength)
+    }
+    Unhashed | Done -> Error(Malformed)
   }
 }
 

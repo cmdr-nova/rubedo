@@ -3,6 +3,7 @@
 //// holds grows.
 
 import albedo_protect
+import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}
@@ -32,21 +33,15 @@ pub fn callback_name(callback: callback) -> String {
 /// binaries on keeps a small heap, and an idle one never collects by itself:
 /// without this it pins the last ones it handled.
 pub fn collect_over(words: Int) -> Nil {
-  case held_words() > words {
-    True -> {
-      garbage_collect()
-      Nil
-    }
-    False -> Nil
-  }
+  use <- bool.guard(when: held_words() <= words, return: Nil)
+  garbage_collect()
+  Nil
 }
 
 /// Decodes an Erlang `pid()` from a dynamic term.
 pub fn decode_pid(value: Dynamic) -> Result(process.Pid, Nil) {
-  case is_pid(value) {
-    True -> Ok(unsafe_pid(value))
-    False -> Error(Nil)
-  }
+  use <- bool.guard(when: !is_pid(value), return: Error(Nil))
+  Ok(unsafe_pid(value))
 }
 
 /// A `gleam/dynamic/decode` decoder for Erlang process identifiers.

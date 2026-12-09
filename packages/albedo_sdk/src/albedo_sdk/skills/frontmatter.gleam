@@ -69,10 +69,11 @@ fn line(
   size: Int,
 ) -> #(BitArray, BitArray) {
   case remaining {
-    <<10, rest:bytes>> -> {
-      let assert <<prefix:bytes-size(size), _:bytes>> = original
-      #(prefix, rest)
-    }
+    <<10, rest:bytes>> ->
+      case original {
+        <<prefix:bytes-size(size), _:bytes>> -> #(prefix, rest)
+        _ -> #(original, rest)
+      }
     <<_, rest:bytes>> -> line(original, rest, size + 1)
     _ -> #(original, <<>>)
   }

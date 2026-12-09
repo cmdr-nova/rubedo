@@ -202,41 +202,47 @@ fn resolved(
       "parent", Some(id), _ ->
         Ok(Address(id, parent_name(family, connection, id)))
       _, _, Some(address) -> Ok(address)
-      _, _, None -> {
-        use children <- result.try(family.named(connection, caller, to))
-        use siblings <- result.try(case parent {
-          None -> Ok([])
-          Some(id) ->
-            family.named(connection, id, to)
-            |> result.map(
-              list.filter(_, fn(member) { member.session != caller }),
-            )
-        })
-        let up = case parent {
-          Some(id) ->
-            case parent_name(family, connection, id) == to {
-              True -> [Address(id, to)]
-              False -> []
-            }
-          None -> []
-        }
-        case
-          list.map(list.append(children, siblings), fn(member) {
-            Address(member.session, member.name)
-          })
-          |> list.append(up)
-        {
-          [address, ..] -> Ok(address)
-          [] ->
-            Error(
-              "no agent named '"
-              <> to
-              <> "' among your children, siblings, or parent; mail sessions outside your family by id",
-            )
-        }
-      }
+      _, _, None -> resolve_by_name(family, connection, caller, parent, to)
     }
   })
+}
+
+fn resolve_by_name(
+  family: core_tables.Family,
+  connection: sqlight.Connection,
+  caller: String,
+  parent: Option(String),
+  to: String,
+) -> Result(identity.Address, String) {
+  use children <- result.try(family.named(connection, caller, to))
+  use siblings <- result.try(case parent {
+    None -> Ok([])
+    Some(id) ->
+      family.named(connection, id, to)
+      |> result.map(list.filter(_, fn(member) { member.session != caller }))
+  })
+  let up = case parent {
+    Some(id) ->
+      case parent_name(family, connection, id) == to {
+        True -> [Address(id, to)]
+        False -> []
+      }
+    None -> []
+  }
+  let candidates =
+    list.map(list.append(children, siblings), fn(member) {
+      Address(member.session, member.name)
+    })
+    |> list.append(up)
+  case candidates {
+    [address, ..] -> Ok(address)
+    [] ->
+      Error(
+        "no agent named '"
+        <> to
+        <> "' among your children, siblings, or parent; mail sessions outside your family by id",
+      )
+  }
 }
 
 /// The session on another daemon, named by its ID `to`, that wrote to

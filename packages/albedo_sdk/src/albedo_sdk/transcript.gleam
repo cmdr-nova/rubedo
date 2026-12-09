@@ -4,6 +4,7 @@ import albedo_model as types
 import albedo_sdk/message_content
 import albedo_sdk/note
 import albedo_sdk/skills/catalog.{type Load, Load} as skills
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -35,10 +36,8 @@ pub type Entry {
 /// before stamping stay unstamped (`None`) so upgrading never mutates earlier
 /// prefixes or invalidates existing caches.
 pub fn model_timestamp(entry: Entry) -> Option(Int) {
-  case entry.stamped {
-    True -> entry.timestamp
-    False -> None
-  }
+  use <- bool.guard(when: !entry.stamped, return: None)
+  entry.timestamp
 }
 
 /// A durable position in one session's append-only transcript. Forks copy

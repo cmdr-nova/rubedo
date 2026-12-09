@@ -4,6 +4,7 @@
 
 import albedo_process
 import albedo_protect
+import gleam/bool
 import gleam/erlang/atom
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/result
@@ -40,34 +41,33 @@ pub fn start_owned(
   start: fn() -> Result(Pid, String),
   register: fn(fn() -> Nil) -> Result(Nil, String),
 ) -> Result(Pid, String) {
-  case store_owner == process.self() {
-    True -> Error("extension startup cannot run on the store writer")
-    False -> {
-      let reply = process.new_subject()
-      let owner =
-        process.spawn_unlinked(fn() { own(store_owner, reply, start, register) })
-      let monitor = process.monitor(owner)
-      let answer =
-        process.new_selector()
-        |> process.select_map(reply, Answered)
-        |> process.select_specific_monitor(monitor, OwnerDown)
-        |> process.selector_receive_forever
-      case answer {
-        Answered(Ok(Nil)) -> {
-          process.demonitor_process(monitor)
-          Ok(owner)
-        }
-        Answered(Error(reason)) -> {
-          await_down(monitor)
-          Error(reason)
-        }
-        OwnerDown(down) ->
-          Error(
-            "extension startup owner stopped: "
-            <> albedo_process.describe_down(down),
-          )
-      }
+  use <- bool.guard(
+    when: store_owner == process.self(),
+    return: Error("extension startup cannot run on the store writer"),
+  )
+  let reply = process.new_subject()
+  let owner =
+    process.spawn_unlinked(fn() { own(store_owner, reply, start, register) })
+  let monitor = process.monitor(owner)
+  let answer =
+    process.new_selector()
+    |> process.select_map(reply, Answered)
+    |> process.select_specific_monitor(monitor, OwnerDown)
+    |> process.selector_receive_forever
+  case answer {
+    Answered(Ok(Nil)) -> {
+      process.demonitor_process(monitor)
+      Ok(owner)
     }
+    Answered(Error(reason)) -> {
+      await_down(monitor)
+      Error(reason)
+    }
+    OwnerDown(down) ->
+      Error(
+        "extension startup owner stopped: "
+        <> albedo_process.describe_down(down),
+      )
   }
 }
 
@@ -82,40 +82,57 @@ fn own(
   case start() {
     Error(reason) -> process.send(reply, Error(reason))
     Ok(supervisor) -> {
-      let owner = process.self()
-      let stop = process.new_subject()
-      case
-        albedo_protect.guarded(fn() {
-          register(fn() { stop_owner(owner, stop) })
-        })
-      {
-        Error(reason) ->
-          process.send(
-            reply,
-            Error("extension shutdown registration failed: " <> reason),
-          )
-        Ok(Nil) ->
-          case process.is_alive(supervisor) && process.is_alive(store_owner) {
-            False ->
-              process.send(reply, Error("extension stopped during startup"))
-            True -> {
-              process.send(reply, Ok(Nil))
-              process.new_selector()
-              |> process.select_map(stop, fn(_) { Ended })
-              |> process.select_specific_monitor(closed, fn(_) { Ended })
-              |> process.select_trapped_exits(fn(exit) {
-                case exit.pid == supervisor {
-                  True -> Ended
-                  False -> OtherExit
-                }
-              })
-              |> await_end
-            }
-          }
-      }
+      supervise_started(store_owner, closed, supervisor, reply, register)
       stop_supervisor(supervisor)
     }
   }
+}
+
+fn supervise_started(
+  store_owner: Pid,
+  closed: process.Monitor,
+  supervisor: Pid,
+  reply: Subject(Result(Nil, String)),
+  register: fn(fn() -> Nil) -> Result(Nil, String),
+) -> Nil {
+  let owner = process.self()
+  let stop = process.new_subject()
+  case
+    albedo_protect.guarded(fn() { register(fn() { stop_owner(owner, stop) }) })
+  {
+    Error(reason) ->
+      process.send(
+        reply,
+        Error("extension shutdown registration failed: " <> reason),
+      )
+    Ok(Nil) -> await_supervision(store_owner, closed, supervisor, stop, reply)
+  }
+}
+
+fn await_supervision(
+  store_owner: Pid,
+  closed: process.Monitor,
+  supervisor: Pid,
+  stop: Subject(Nil),
+  reply: Subject(Result(Nil, String)),
+) -> Nil {
+  use <- bool.lazy_guard(
+    when: !process.is_alive(supervisor) || !process.is_alive(store_owner),
+    return: fn() {
+      process.send(reply, Error("extension stopped during startup"))
+    },
+  )
+  process.send(reply, Ok(Nil))
+  process.new_selector()
+  |> process.select_map(stop, fn(_) { Ended })
+  |> process.select_specific_monitor(closed, fn(_) { Ended })
+  |> process.select_trapped_exits(fn(exit) {
+    case exit.pid == supervisor {
+      True -> Ended
+      False -> OtherExit
+    }
+  })
+  |> await_end
 }
 
 fn await_end(selector: process.Selector(Ending)) -> Nil {

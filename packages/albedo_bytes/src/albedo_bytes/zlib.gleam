@@ -23,15 +23,15 @@ pub fn inflate(bytes: BitArray, max_bytes: Int) -> Result(BitArray, Nil) {
     let stream = open()
     let inflated =
       albedo_protect.attempt(fn() {
-        let _ = inflate_init(stream)
+        let _initialized = inflate_init(stream)
         let inflated =
           collect(stream, safe_inflate(stream, bytes), [], 0, max_bytes)
         // Raises unless the stream ended with a matching checksum, so a
         // truncated or rewritten stream is refused.
-        let _ = inflate_end(stream)
+        let _ended = inflate_end(stream)
         inflated
       })
-    let _ = close(stream)
+    let _closed = close(stream)
     inflated
   })
   |> result.flatten

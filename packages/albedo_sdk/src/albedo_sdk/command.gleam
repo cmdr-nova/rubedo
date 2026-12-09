@@ -20,6 +20,7 @@ import albedo_sdk/queue
 import albedo_sdk/selection
 import albedo_sdk/skills/catalog as skills_catalog
 import albedo_sdk/storage
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/int
@@ -454,10 +455,8 @@ fn unique_method(base: String, taken: Dict(String, Bool)) -> String {
 }
 
 fn find_free(candidate: String, taken: Dict(String, Bool), n: Int) -> String {
-  case dict.has_key(taken, candidate) {
-    False -> candidate
-    True -> find_free(candidate <> int.to_string(n), taken, n + 1)
-  }
+  use <- bool.guard(when: !dict.has_key(taken, candidate), return: candidate)
+  find_free(candidate <> int.to_string(n), taken, n + 1)
 }
 
 /// Split one raw invocation into declared arguments. Leading arguments take one
@@ -714,53 +713,48 @@ pub fn catalog_json(commands: List(Command(context))) -> json.Json {
 /// call it, minted from the same list as the typed bindings. An empty catalog
 /// adds nothing to the request.
 pub fn context_block(commands: List(Command(context))) -> String {
-  case commands {
-    [] -> ""
-    _ -> {
-      let methods = method_names(commands)
-      let #(skills, others) =
-        list.partition(commands, fn(command) {
-          option.is_some(command.skill_activation)
-        })
-      let rows =
-        list.map(others, fn(command) {
-          "  "
-          <> usage(command)
-          <> {
-            case command.model_callable {
-              True -> " (method: " <> method_for(methods, command) <> ")"
-              False -> " (user only)"
-            }
-          }
-          <> ": "
-          <> command.description
-        })
-      // The skills context describes each skill; naming its method is enough.
-      let rows = case skills {
-        [] -> rows
-        _ ->
-          list.append(rows, [
-            "  skills, each `/name [arguments]` and described in <available_skills>: "
-            <> string.join(
-              list.map(skills, fn(command) {
-                command.name <> " (" <> method_for(methods, command) <> ")"
-              }),
-              ", ",
-            ),
-          ])
-      }
-      let rows = string.join(rows, "\n")
-      "Session commands are exposed through the async `commands` object. Every"
-      <> " model-callable command is a typed method (commands.<method>(...));"
-      <> " commands.catalog() lists the current catalog with argument details, and"
-      <> " help(commands.<method>) shows one command's help. commands.invoke(name, arguments)"
-      <> " runs any model-callable command by its slash name, including one added by a"
-      <> " session reload after the kernel started. Invoking a command returns data and never"
-      <> " submits a turn; a refusal raises CommandsError.\n<session_commands>\n"
-      <> rows
-      <> "\n</session_commands>"
-    }
+  use <- bool.guard(when: list.is_empty(commands), return: "")
+  let methods = method_names(commands)
+  let #(skills, others) =
+    list.partition(commands, fn(command) {
+      option.is_some(command.skill_activation)
+    })
+  let rows = list.map(others, format_command_row(_, methods))
+  // The skills context describes each skill; naming its method is enough.
+  let rows = case skills {
+    [] -> rows
+    _ ->
+      list.append(rows, [
+        "  skills, each `/name [arguments]` and described in <available_skills>: "
+        <> string.join(
+          list.map(skills, fn(command) {
+            command.name <> " (" <> method_for(methods, command) <> ")"
+          }),
+          ", ",
+        ),
+      ])
   }
+  let rows = string.join(rows, "\n")
+  "Session commands are exposed through the async `commands` object. Every"
+  <> " model-callable command is a typed method (commands.<method>(...));"
+  <> " commands.catalog() lists the current catalog with argument details, and"
+  <> " help(commands.<method>) shows one command's help. commands.invoke(name, arguments)"
+  <> " runs any model-callable command by its slash name, including one added by a"
+  <> " session reload after the kernel started. Invoking a command returns data and never"
+  <> " submits a turn; a refusal raises CommandsError.\n<session_commands>\n"
+  <> rows
+  <> "\n</session_commands>"
+}
+
+fn format_command_row(
+  command: Command(context),
+  methods: Dict(String, String),
+) -> String {
+  let availability = case command.model_callable {
+    True -> " (method: " <> method_for(methods, command) <> ")"
+    False -> " (user only)"
+  }
+  "  " <> usage(command) <> availability <> ": " <> command.description
 }
 
 /// Answer one `commands.*` kernel route call over one materialized command

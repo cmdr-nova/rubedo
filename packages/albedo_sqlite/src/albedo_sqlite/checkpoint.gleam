@@ -9,6 +9,7 @@
 import albedo_clock
 import albedo_sqlite
 import albedo_sqlite/generated/sql/checkpoint_sql
+import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
@@ -31,7 +32,7 @@ const backfill_age_ms = 30_000
 const tick_ms = 1000
 
 pub opaque type Checkpoint {
-  Checkpoint(Subject(Message))
+  Checkpoint(subject: Subject(Message), owner: process.Pid)
 }
 
 type Message {
@@ -63,7 +64,7 @@ fn wal_frames(wal: String) -> Result(#(BitArray, Int, Int), Nil) {
   case open_file(wal, [Read, Raw, Binary]) {
     Ok(file) -> {
       let counted = count_frames(file)
-      let _ = close_file(file)
+      let _closed = close_file(file)
       counted
     }
     Error(_) -> Error(Nil)
@@ -102,16 +103,11 @@ fn last_frame(
   low: Int,
   high: Int,
 ) -> Int {
-  case low >= high {
-    True -> low
-    False -> {
-      let middle = { low + high } / 2
-      case read_at(file, 32 + middle * frame + 8, 8) {
-        Ok(found) if found == salt ->
-          last_frame(file, salt, frame, middle + 1, high)
-        _ -> last_frame(file, salt, frame, low, middle)
-      }
-    }
+  use <- bool.guard(when: low >= high, return: low)
+  let middle = { low + high } / 2
+  case read_at(file, 32 + middle * frame + 8, 8) {
+    Ok(found) if found == salt -> last_frame(file, salt, frame, middle + 1, high)
+    _ -> last_frame(file, salt, frame, low, middle)
   }
 }
 
@@ -170,11 +166,11 @@ pub fn start(
     use db <- result.try(sqlight.open(uri) |> result.map_error(string.inspect))
     case checkpoint_sql.configure(db:) {
       Error(error) -> {
-        let _ = albedo_sqlite.close(db)
+        let _closed = albedo_sqlite.close(db)
         Error(error)
       }
       Ok(_) -> {
-        let _ = albedo_clock.send_after(self, tick_ms, Tick)
+        let _timer = albedo_clock.send_after(self, tick_ms, Tick)
         let wal = path <> "-wal"
         let state =
           State(db, self, wal, data_version(db), Error(Nil), #(<<>>, 0))
@@ -187,7 +183,7 @@ pub fn start(
               WriterStopped
             }),
           )
-          |> actor.returning(Checkpoint(self)),
+          |> actor.returning(Checkpoint(self, process.self())),
         )
       }
     }
@@ -196,11 +192,11 @@ pub fn start(
     case message {
       Tick -> {
         let state = tick(state)
-        let _ = albedo_clock.send_after(state.self, tick_ms, Tick)
+        let _timer = albedo_clock.send_after(state.self, tick_ms, Tick)
         actor.continue(state)
       }
       Close(reply) -> {
-        let _ = backfill(state.db)
+        let _backfilled = backfill(state.db)
         process.send(
           reply,
           albedo_sqlite.close(state.db) |> result.map_error(string.inspect),
@@ -208,8 +204,8 @@ pub fn start(
         actor.stop()
       }
       WriterStopped -> {
-        let _ = backfill(state.db)
-        let _ = albedo_sqlite.close(state.db)
+        let _backfilled = backfill(state.db)
+        let _closed = albedo_sqlite.close(state.db)
         actor.stop()
       }
     }
@@ -286,16 +282,13 @@ fn backfill(db: sqlight.Connection) -> Bool {
 
 /// The checkpointer's process, for a caller that monitors it.
 pub fn owner(checkpoint: Checkpoint) -> process.Pid {
-  let Checkpoint(subject) = checkpoint
-  let assert Ok(pid) = process.subject_owner(subject)
-  pid
+  checkpoint.owner
 }
 
 /// Backfill what is left, close the connection, and stop. The connection is
 /// closed when this returns, or the error says SQLite refused the close.
 pub fn close(checkpoint: Checkpoint) -> Result(Nil, String) {
-  let Checkpoint(subject) = checkpoint
   let reply = process.new_subject()
-  process.send(subject, Close(reply))
+  process.send(checkpoint.subject, Close(reply))
   process.receive_forever(reply)
 }

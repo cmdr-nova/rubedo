@@ -46,7 +46,7 @@ pub fn parse_document(data: String) -> Result(Node, Error) {
 /// Tokenize `data` and reject YAML anchors or aliases before value
 /// construction.
 pub fn reject_anchors_and_aliases(data: String) -> Result(Nil, Error) {
-  let _ = ensure_all_started(atom.create("yamerl"))
+  let _started = ensure_all_started(atom.create("yamerl"))
   let alias = atom.create("yamerl_alias")
   let anchor = atom.create("yamerl_anchor")
   let ok = atom.create("ok")

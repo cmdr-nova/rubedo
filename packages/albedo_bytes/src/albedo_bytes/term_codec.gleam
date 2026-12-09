@@ -2,6 +2,7 @@
 //// earlier release wrote or compares. Use JSON for new persisted data.
 
 import albedo_protect
+import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
@@ -42,10 +43,8 @@ pub fn decode_safe(bytes: BitArray) -> Result(Dynamic, Nil) {
 /// The elements of a decoded tuple, in order, for shape checks that must
 /// match the tuple's size exactly. Any other value is an error.
 pub fn tuple(value: Dynamic) -> Result(List(Dynamic), Nil) {
-  case is_tuple(value) {
-    True -> Ok(tuple_to_list(value))
-    False -> Error(Nil)
-  }
+  use <- bool.guard(when: !is_tuple(value), return: Error(Nil))
+  Ok(tuple_to_list(value))
 }
 
 /// A decoded record-shaped tuple: the name of its first element, which must

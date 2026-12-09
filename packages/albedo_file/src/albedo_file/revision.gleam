@@ -4,6 +4,7 @@
 //// that replaces the file also drops what it derived.
 
 import albedo_file/info
+import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom
 
@@ -33,13 +34,12 @@ pub fn read(path: String) -> Result(Status, Nil) {
 /// Sets the modification time of `path` to `modified` POSIX seconds. The
 /// access time becomes the current time.
 pub fn set_modified(path: String, modified: Int) -> Result(Nil, Nil) {
-  case
-    write_file_info(path, modified_only(modified), [Time(Posix)])
-    == atom.to_dynamic(atom.create("ok"))
-  {
-    True -> Ok(Nil)
-    False -> Error(Nil)
-  }
+  use <- bool.guard(
+    when: write_file_info(path, modified_only(modified), [Time(Posix)])
+      == atom.to_dynamic(atom.create("ok")),
+    return: Ok(Nil),
+  )
+  Error(Nil)
 }
 
 /// `file:write_file_info/3` leaves an `undefined` field unchanged, except

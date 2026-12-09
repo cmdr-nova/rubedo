@@ -96,45 +96,78 @@ fn project(
         project(rest, provider, protocol, repair, projected, chat)
       }
       case entry.input {
-        types.Replay(item) -> {
-          let item = repair(item)
-          case
-            unfinished(item),
-            types.replay_protocol(item) == protocol
-            && entry.provider == Some(provider)
-          {
-            True, _ -> ahead(unfinished_inputs(item))
-            False, True -> ahead([types.Replay(item)])
-            False, False ->
-              case types.replay_protocol(item), protocol {
-                types.Responses, types.ChatCompletions ->
-                  case response_semantics(item) {
-                    Ok(ResponseReasoning(summary)) ->
-                      case summary {
-                        "" -> carry(pending_chat)
-                        _ -> carry(add_text(pending_chat, summary))
-                      }
-                    Ok(ResponseCall(call)) ->
-                      carry(add_call(pending_chat, call))
-                    Ok(ResponseText(text)) ->
-                      carry(add_text(pending_chat, text))
-                    Error(error) -> Error(error)
-                  }
-                types.Responses, types.Responses -> {
-                  use inputs <- result.try(canonical_response(item))
-                  ahead(inputs)
-                }
-                types.ChatCompletions, target -> {
-                  use semantics <- result.try(chat_semantics(item))
-                  use inputs <- result.try(chat_inputs(semantics, target))
-                  ahead(inputs)
-                }
-              }
-          }
-        }
+        types.Replay(item) ->
+          project_replay(
+            item,
+            entry,
+            provider,
+            protocol,
+            repair,
+            pending_chat,
+            ahead,
+            carry,
+          )
         input -> ahead([input])
       }
     }
+  }
+}
+
+fn project_replay(
+  item: types.ReplayItem,
+  entry: transcript.Entry,
+  provider: String,
+  protocol: types.Protocol,
+  repair: fn(types.ReplayItem) -> types.ReplayItem,
+  pending_chat: ChatSemantic,
+  ahead: fn(List(types.Input)) -> Result(List(transcript.Entry), String),
+  carry: fn(ChatSemantic) -> Result(List(transcript.Entry), String),
+) -> Result(List(transcript.Entry), String) {
+  let item = repair(item)
+  case
+    unfinished(item),
+    types.replay_protocol(item) == protocol && entry.provider == Some(provider)
+  {
+    True, _ -> ahead(unfinished_inputs(item))
+    False, True -> ahead([types.Replay(item)])
+    False, False ->
+      project_portable_replay(item, protocol, pending_chat, ahead, carry)
+  }
+}
+
+fn project_portable_replay(
+  item: types.ReplayItem,
+  protocol: types.Protocol,
+  pending_chat: ChatSemantic,
+  ahead: fn(List(types.Input)) -> Result(List(transcript.Entry), String),
+  carry: fn(ChatSemantic) -> Result(List(transcript.Entry), String),
+) -> Result(List(transcript.Entry), String) {
+  case types.replay_protocol(item), protocol {
+    types.Responses, types.ChatCompletions ->
+      project_response_to_chat(item, pending_chat, carry)
+    types.Responses, types.Responses -> {
+      use inputs <- result.try(canonical_response(item))
+      ahead(inputs)
+    }
+    types.ChatCompletions, target -> {
+      use semantics <- result.try(chat_semantics(item))
+      use inputs <- result.try(chat_inputs(semantics, target))
+      ahead(inputs)
+    }
+  }
+}
+
+fn project_response_to_chat(
+  item: types.ReplayItem,
+  pending_chat: ChatSemantic,
+  carry: fn(ChatSemantic) -> Result(List(transcript.Entry), String),
+) -> Result(List(transcript.Entry), String) {
+  use semantic <- result.try(response_semantics(item))
+  case semantic {
+    ResponseReasoning("") -> carry(pending_chat)
+    ResponseReasoning(summary) -> carry(add_text(pending_chat, summary))
+    ResponseCall(call) -> carry(add_call(pending_chat, call))
+    ResponseText(text) -> carry(add_text(pending_chat, text))
   }
 }
 

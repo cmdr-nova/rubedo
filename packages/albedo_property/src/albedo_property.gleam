@@ -12,6 +12,7 @@
 import albedo_clock
 import albedo_env
 import albedo_protect
+import gleam/bool
 import gleam/dynamic/decode
 import gleam/erlang/atom
 import gleam/int
@@ -36,13 +37,19 @@ pub fn run(
   generator: qcheck.Generator(a),
   property: fn(a) -> Nil,
 ) -> Nil {
-  let assert Ok(Budget(seed:, cases:)) =
+  let Budget(seed:, cases:) = case
     budget(
       albedo_env.lookup("ALBEDO_PROPERTY_SEED"),
       albedo_env.lookup("ALBEDO_PROPERTY_CASES"),
       gate_cases,
     )
-    as "ALBEDO_PROPERTY_SEED must be unset, \"random\", or an integer, and ALBEDO_PROPERTY_CASES a positive integer"
+  {
+    Ok(parsed) -> parsed
+    Error(Nil) -> {
+      // nolint: avoid_panic -- Test runner fails EUnit when ALBEDO_PROPERTY_* env vars are invalid.
+      panic as "ALBEDO_PROPERTY_SEED must be unset, \"random\", or an integer, and ALBEDO_PROPERTY_CASES a positive integer"
+    }
+  }
   let config =
     qcheck.default_config()
     |> qcheck.with_seed(qcheck.seed(seed))
@@ -125,15 +132,27 @@ pub fn sequence(
   min: Int,
   max: Int,
 ) -> qcheck.Generator(List(a)) {
-  let assert [first, ..rest] = choices as "sequence needs at least one choice"
-  let total = list.fold(choices, 0, fn(sum, choice) { sum + choice.0 })
-  let assert True = total > 0 && min >= 0 && max >= min
-    as "sequence needs a positive total weight and 0 <= min <= max"
-  use #(length, seed) <- qcheck.map(qcheck.tuple2(
-    qcheck.bounded_int(min, max),
-    qcheck.bounded_int(0, 2_147_483_646),
-  ))
-  expand(first, rest, total, length, mix(seed), [])
+  case choices {
+    [] -> {
+      // nolint: avoid_panic -- Caller contract violation: sequence requires at least one choice.
+      panic as "sequence needs at least one choice"
+    }
+    [first, ..rest] -> {
+      let total = list.fold(choices, 0, fn(sum, choice) { sum + choice.0 })
+      use <- bool.lazy_guard(
+        when: total <= 0 || min < 0 || max < min,
+        return: fn() {
+          // nolint: avoid_panic -- Caller contract violation: sequence requires positive weight and 0 <= min <= max.
+          panic as "sequence needs a positive total weight and 0 <= min <= max"
+        },
+      )
+      use #(length, seed) <- qcheck.map(qcheck.tuple2(
+        qcheck.bounded_int(min, max),
+        qcheck.bounded_int(0, 2_147_483_646),
+      ))
+      expand(first, rest, total, length, mix(seed), [])
+    }
+  }
 }
 
 fn expand(
@@ -150,13 +169,20 @@ fn expand(
       let state = step(state)
       let pick = { state / 65_536 } % total
       let state = step(state)
-      let assert #([value, ..], _) =
+      case
         qcheck.generate(
           chosen(first, rest, pick),
           1,
           qcheck.seed(state / 65_536),
         )
-      expand(first, rest, total, left - 1, state, [value, ..drawn])
+      {
+        #([value, ..], _) ->
+          expand(first, rest, total, left - 1, state, [value, ..drawn])
+        #([], _) -> {
+          // nolint: avoid_panic -- qcheck.generate with constant count 1 always returns a non-empty list.
+          panic as "qcheck.generate(1) returned an empty list"
+        }
+      }
     }
   }
 }
@@ -207,21 +233,22 @@ pub fn run_shrinking_for(
       Some(at) -> monotonic_ms() - at > shrink_ms
       None -> False
     }
-    case spent {
-      True -> Nil
-      False ->
-        case albedo_protect.rescue(fn() { property(value) }) {
-          Ok(Nil) -> Nil
-          Error(crash) -> {
-            case read_cell(failed_at) {
-              None -> write_cell(failed_at, monotonic_ms())
-              Some(_) -> Nil
-            }
-            albedo_protect.raise(crash)
-          }
-        }
+    use <- bool.guard(when: spent, return: Nil)
+    case albedo_protect.rescue(fn() { property(value) }) {
+      Ok(Nil) -> Nil
+      Error(crash) -> {
+        record_first_failure(failed_at)
+        albedo_protect.raise(crash)
+      }
     }
   })
+}
+
+fn record_first_failure(failed_at: Key) -> Nil {
+  case read_cell(failed_at) {
+    None -> write_cell(failed_at, monotonic_ms())
+    Some(_) -> Nil
+  }
 }
 
 /// The property runs in the calling process, so the time of its first
@@ -237,7 +264,7 @@ fn read_cell(key: Key) -> Option(Int) {
 }
 
 fn write_cell(key: Key, value: Int) -> Nil {
-  let _ = put(key, value)
+  let _previous = put(key, value)
   Nil
 }
 

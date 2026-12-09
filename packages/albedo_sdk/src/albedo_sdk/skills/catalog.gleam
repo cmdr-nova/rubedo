@@ -413,27 +413,29 @@ fn xml_escape(value: String) -> String {
     Ok(_) ->
       value
       |> string.to_utf_codepoints
-      |> list.map(fn(codepoint) {
-        case string.utf_codepoint_to_int(codepoint) {
-          0x26 -> "&amp;"
-          0x3C -> "&lt;"
-          0x3E -> "&gt;"
-          0x22 -> "&quot;"
-          0x27 -> "&apos;"
-          scalar ->
-            case
-              scalar == 9
-              || scalar == 10
-              || scalar == 13
-              || { scalar >= 0x20 && scalar <= 0xD7FF }
-              || { scalar >= 0xE000 && scalar <= 0xFFFD }
-              || { scalar >= 0x10000 && scalar <= 0x10FFFF }
-            {
-              True -> string.from_utf_codepoints([codepoint])
-              False -> "\u{FFFD}"
-            }
-        }
-      })
+      |> list.map(escape_xml_codepoint)
       |> string.concat
+  }
+}
+
+fn escape_xml_codepoint(codepoint: UtfCodepoint) -> String {
+  case string.utf_codepoint_to_int(codepoint) {
+    0x26 -> "&amp;"
+    0x3C -> "&lt;"
+    0x3E -> "&gt;"
+    0x22 -> "&quot;"
+    0x27 -> "&apos;"
+    scalar
+      if scalar == 9
+      || scalar == 10
+      || scalar == 13
+      || scalar >= 0x20
+      && scalar <= 0xD7FF
+      || scalar >= 0xE000
+      && scalar <= 0xFFFD
+      || scalar >= 0x10000
+      && scalar <= 0x10FFFF
+    -> string.from_utf_codepoints([codepoint])
+    _ -> "\u{FFFD}"
   }
 }

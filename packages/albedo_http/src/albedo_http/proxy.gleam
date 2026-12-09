@@ -4,6 +4,7 @@
 import albedo_clock
 import albedo_http/route.{type Scheme, HttpConnect, Socks5h}
 import gleam/bit_array
+import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom
 import gleam/erlang/charlist.{type Charlist}
@@ -125,10 +126,11 @@ fn expect(socket: Socket, bytes: BitArray, deadline: Int) -> Result(Nil, Nil) {
 }
 
 fn send(socket: Socket, bytes: a) -> Result(Nil, Nil) {
-  case tcp_send(socket, bytes) == atom.to_dynamic(atom.create("ok")) {
-    True -> Ok(Nil)
-    False -> Error(Nil)
-  }
+  use <- bool.guard(
+    when: tcp_send(socket, bytes) == atom.to_dynamic(atom.create("ok")),
+    return: Ok(Nil),
+  )
+  Error(Nil)
 }
 
 fn read(socket: Socket, count: Int, deadline: Int) -> Result(BitArray, Nil) {

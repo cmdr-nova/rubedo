@@ -18,7 +18,11 @@ import gleam/string
 import sqlight
 
 pub opaque type Pool {
-  Pool(Subject(Message))
+  Pool(subject: Subject(Message), owner: process.Pid)
+}
+
+type Reader {
+  Reader(subject: Subject(ReaderMessage), pid: process.Pid)
 }
 
 type Message {
@@ -60,26 +64,28 @@ pub fn start(
       "albedo_sqlite_readers",
       path <> ":" <> int.to_string(connection_count),
     )
-    use readers <- result.try(open(path, connection_count, []))
+    use started_readers <- result.try(open(path, connection_count, []))
     let selector =
       list.fold(
-        readers,
+        started_readers,
         process.new_selector()
           |> process.select(self)
           |> process.select_specific_monitor(process.monitor(writer), fn(_) {
             OwnerStopped
           }),
         fn(selector, reader) {
-          let assert Ok(pid) = process.subject_owner(reader)
-          process.select_specific_monitor(selector, process.monitor(pid), fn(_) {
-            ReaderStopped
-          })
+          process.select_specific_monitor(
+            selector,
+            process.monitor(reader.pid),
+            fn(_) { ReaderStopped },
+          )
         },
       )
+    let readers = list.map(started_readers, fn(reader) { reader.subject })
     Ok(
       actor.initialised(State(self, readers, readers, [], [], None))
       |> actor.selecting(selector)
-      |> actor.returning(Pool(self)),
+      |> actor.returning(Pool(self, process.self())),
     )
   })
   |> actor.on_message(handle)
@@ -152,18 +158,15 @@ fn dispatch(
 
 /// The pool's process, for a caller that monitors it.
 pub fn owner(pool: Pool) -> process.Pid {
-  let Pool(subject) = pool
-  let assert Ok(pid) = process.subject_owner(subject)
-  pid
+  pool.owner
 }
 
 /// Queues a read-only callback and waits for its result, or `Error(Nil)` when
 /// the pool closed or stopped before running it.
 pub fn run(pool: Pool, run: fn(sqlight.Connection) -> a) -> Result(a, Nil) {
-  let Pool(subject) = pool
   let monitor = process.monitor(owner(pool))
   let reply = process.new_subject()
-  process.send(subject, Read(fn(db) { process.send(reply, run(db)) }))
+  process.send(pool.subject, Read(fn(db) { process.send(reply, run(db)) }))
   let answer =
     process.new_selector()
     |> process.select_map(reply, Ok)
@@ -180,8 +183,7 @@ pub fn run(pool: Pool, run: fn(sqlight.Connection) -> a) -> Result(a, Nil) {
 /// `Error(Nil)` once the pool stops. The caller waits at most five seconds
 /// and returns an error if the pool stops or times out.
 pub fn close(pool: Pool) -> Result(Nil, String) {
-  let Pool(subject) = pool
-  case actor_call.try_call(subject, 5000, Close) {
+  case actor_call.try_call(pool.subject, 5000, Close) {
     Ok(outcome) -> outcome
     Error(actor_call.CalleeDown) -> Error("sqlite reader pool stopped")
     Error(actor_call.TimedOut) -> Error("sqlite reader pool timed out closing")
@@ -191,28 +193,33 @@ pub fn close(pool: Pool) -> Result(Nil, String) {
 fn open(
   path: String,
   remaining: Int,
-  started: List(Subject(ReaderMessage)),
-) -> Result(List(Subject(ReaderMessage)), String) {
+  started: List(Reader),
+) -> Result(List(Reader), String) {
   case remaining {
     0 -> Ok(list.reverse(started))
     _ ->
       case start_reader(path) {
         Ok(reader) -> open(path, remaining - 1, [reader, ..started])
         Error(reason) -> {
-          let _ = close_readers(started)
+          let _closed =
+            close_readers(list.map(started, fn(reader) { reader.subject }))
           Error(reason)
         }
       }
   }
 }
 
-fn start_reader(path: String) -> Result(Subject(ReaderMessage), String) {
+fn start_reader(path: String) -> Result(Reader, String) {
   actor.new_with_initialiser(60_000, fn(subject) {
     use db <- result.try(sqlight.open(path) |> result.map_error(string.inspect))
     case readers_sql.configure(db:) {
-      Ok(_) -> Ok(actor.initialised(db) |> actor.returning(subject))
+      Ok(_) ->
+        Ok(
+          actor.initialised(db)
+          |> actor.returning(Reader(subject, process.self())),
+        )
       Error(error) -> {
-        let _ = albedo_sqlite.close(db)
+        let _closed = albedo_sqlite.close(db)
         Error(error)
       }
     }

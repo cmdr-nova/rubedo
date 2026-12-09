@@ -2,6 +2,7 @@
 //// mp3 and flac are only checked at the start, not to the end.
 
 import gleam/bit_array
+import gleam/bool
 import gleam/int
 import gleam/list
 import gleam/result
@@ -124,9 +125,8 @@ fn segments(table: BitArray) -> Int {
 }
 
 fn mp4(bytes: BitArray) -> Result(String, Nil) {
-  let assert <<_:size(32), "ftyp":utf8, rest:bytes>> = bytes
-  use mime <- result.try(case rest {
-    <<brand:bytes-size(4), _:bytes>> -> mp4_type(brand)
+  use mime <- result.try(case bytes {
+    <<_:size(32), "ftyp":utf8, brand:bytes-size(4), _:bytes>> -> mp4_type(brand)
     _ -> Error(Nil)
   })
   case boxes(bytes, False) {
@@ -167,7 +167,7 @@ fn box_tail(rest: BitArray, size: Int, movie: Bool) -> Bool {
 /// a streaming recorder leaves the segment size unknown, and that still passes.
 fn webm(rest: BitArray) -> Result(String, Nil) {
   use #(header, rest) <- result.try(known_body(rest))
-  use <- bool_guard(!webm_doctype(header))
+  use <- bool.guard(when: !webm_doctype(header), return: Error(Nil))
   case rest {
     <<0x18, 0x53, 0x80, 0x67, segment:bytes>> ->
       case vint(segment) {
@@ -180,16 +180,6 @@ fn webm(rest: BitArray) -> Result(String, Nil) {
         Error(Nil) -> Error(Nil)
       }
     _ -> Error(Nil)
-  }
-}
-
-fn bool_guard(
-  refused: Bool,
-  continue: fn() -> Result(String, Nil),
-) -> Result(String, Nil) {
-  case refused {
-    True -> Error(Nil)
-    False -> continue()
   }
 }
 

@@ -8,6 +8,7 @@ import albedo_model as types
 import albedo_protect
 import albedo_sdk/image_codec
 import albedo_sdk/transcript
+import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
@@ -209,7 +210,7 @@ pub fn unpack_list(
   read: fn(String) -> Result(String, Nil),
 ) -> Result(List(types.Input), Nil) {
   let items = {
-    let _ = image_codec.preload()
+    let _preloaded = image_codec.preload()
     use term <- result.try(term_codec.decode_safe(bytes))
     use packed <- result.try(image_codec.version_one(term))
     list_of(packed)
@@ -274,7 +275,7 @@ pub fn classify(bytes: BitArray) -> Result(String, Nil) {
 /// `image_codec`'s constructors, whose atoms a safe decode needs, and this
 /// module names the rest.
 fn row(bytes: BitArray) -> Result(#(String, List(Dynamic)), Nil) {
-  let _ = image_codec.preload()
+  let _preloaded = image_codec.preload()
   use term <- result.try(term_codec.decode_safe(bytes))
   use row <- result.try(image_codec.version_one(term))
   term_codec.tagged(row)
@@ -309,12 +310,9 @@ fn list_of(value: Dynamic) -> Result(List(Dynamic), Nil) {
 
 /// The value under the binary key `key` of a map.
 fn map_field(value: Dynamic, key: String) -> Result(Dynamic, Nil) {
-  case is_map(value) {
-    True ->
-      decode.run(value, decode.at([key], decode.dynamic))
-      |> result.replace_error(Nil)
-    False -> Error(Nil)
-  }
+  use <- bool.guard(when: !is_map(value), return: Error(Nil))
+  decode.run(value, decode.at([key], decode.dynamic))
+  |> result.replace_error(Nil)
 }
 
 /// `erlang:length/1` returns the length of a proper list and raises `badarg`

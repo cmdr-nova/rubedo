@@ -8,6 +8,7 @@ import albedo_env/log
 import albedo_process
 import albedo_process/actor_call
 import albedo_sdk/extension
+import gleam/bool
 import gleam/erlang/process.{type Monitor, type Pid, type Subject}
 import gleam/int
 import gleam/list
@@ -170,7 +171,7 @@ pub fn start_gated(
     _ -> {
       close(pid)
       // Readiness precedes this worker's DOWN, so this drain is final.
-      let _ = process.receive(ready, 0)
+      let _drained = process.receive(ready, 0)
       Error(Nil)
     }
   }
@@ -229,7 +230,7 @@ pub fn spawn_owned(
         owned_close_ms,
       )
       // Readiness precedes the DOWN just consumed, so this drain is final.
-      let _ = process.receive(started, 0)
+      let _drained = process.receive(started, 0)
       Error(Nil)
     }
   }
@@ -376,27 +377,35 @@ fn await_owned_adoption(
 ) -> Nil {
   case process.selector_receive_forever(signals(lifetime)) {
     Ended -> stop_state(state)
-    Adoption(caller, reply) if caller == lifetime.runtime -> {
-      case process.is_alive(lifetime.runtime) {
-        False -> {
-          process.send(reply, Error(not_owned_runtime))
-          stop_state(state)
-        }
-        True -> {
-          case lifetime.preparer {
-            Some(preparer) -> process.demonitor_process(preparer)
-            None -> Nil
-          }
-          process.send(reply, Ok(Nil))
-          run(state, Lifetime(..lifetime, preparer: None))
-        }
-      }
-    }
+    Adoption(caller, reply) if caller == lifetime.runtime ->
+      complete_owned_adoption(state, lifetime, reply, run, stop_state)
     Adoption(_, reply) -> {
       process.send(reply, Error(not_owned_runtime))
       await_owned_adoption(state, lifetime, run, stop_state)
     }
   }
+}
+
+fn complete_owned_adoption(
+  state: state,
+  lifetime: Lifetime,
+  reply: Subject(Result(Nil, String)),
+  run: fn(state, Lifetime) -> Nil,
+  stop_state: fn(state) -> Nil,
+) -> Nil {
+  use <- bool.lazy_guard(
+    when: !process.is_alive(lifetime.runtime),
+    return: fn() {
+      process.send(reply, Error(not_owned_runtime))
+      stop_state(state)
+    },
+  )
+  case lifetime.preparer {
+    Some(preparer) -> process.demonitor_process(preparer)
+    None -> Nil
+  }
+  process.send(reply, Ok(Nil))
+  run(state, Lifetime(..lifetime, preparer: None))
 }
 
 fn lifecycle(running: Running(message)) -> process.Selector(Lifecycle) {
@@ -410,13 +419,12 @@ fn acknowledge_running(
   caller: Pid,
   reply: Subject(Result(Nil, String)),
 ) -> Bool {
-  case caller == running.runtime && process.is_alive(running.runtime) {
-    True -> True
-    False -> {
-      process.send(reply, Error("only the live runtime may adopt the worker"))
-      False
-    }
-  }
+  use <- bool.guard(
+    when: caller == running.runtime && process.is_alive(running.runtime),
+    return: True,
+  )
+  process.send(reply, Error("only the live runtime may adopt the worker"))
+  False
 }
 
 fn await_adoption(
@@ -453,28 +461,36 @@ pub fn inbox(running: Running(message)) -> Subject(message) {
 /// and what its last message replaced would stay referenced through it.
 pub fn receive(running: Running(message)) -> Result(message, Nil) {
   // A queued business message must not hide an already observed owner death.
-  case process.is_alive(running.runtime) {
-    False -> Error(Nil)
-    True -> {
-      albedo_process.collect_over(idle_words)
-      case
-        lifecycle(running)
-        |> process.map_selector(Lifecycle)
-        |> process.select_map(running.inbox, Business)
-        |> process.selector_receive_forever
-      {
-        Business(message) -> Ok(message)
-        Lifecycle(OwnerDown) -> Error(Nil)
-        Lifecycle(Control(Adopt(caller, reply))) -> {
-          case acknowledge_running(running, caller, reply) {
-            True -> process.send(reply, Ok(Nil))
-            False -> Nil
-          }
-          receive(running)
-        }
-      }
+  use <- bool.guard(
+    when: !process.is_alive(running.runtime),
+    return: Error(Nil),
+  )
+  albedo_process.collect_over(idle_words)
+  case
+    lifecycle(running)
+    |> process.map_selector(Lifecycle)
+    |> process.select_map(running.inbox, Business)
+    |> process.selector_receive_forever
+  {
+    Business(message) -> Ok(message)
+    Lifecycle(OwnerDown) -> Error(Nil)
+    Lifecycle(Control(Adopt(caller, reply))) -> {
+      reply_if_adopted(running, caller, reply)
+      receive(running)
     }
   }
+}
+
+fn reply_if_adopted(
+  running: Running(message),
+  caller: Pid,
+  reply: Subject(Result(Nil, String)),
+) -> Nil {
+  use <- bool.guard(
+    when: !acknowledge_running(running, caller, reply),
+    return: Nil,
+  )
+  process.send(reply, Ok(Nil))
 }
 
 /// A megabyte of heap and referenced binaries, in words.

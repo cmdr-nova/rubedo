@@ -12,6 +12,7 @@
 import albedo_bytes/term
 import albedo_process
 import albedo_process/actor_call
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/process.{type Subject}
@@ -173,7 +174,7 @@ pub fn start(installed: List(String)) -> Result(#(Peers, fn() -> Nil), String) {
   let subject = started.data
   let root = make_root(subject, "host", False)
   let stop = fn() {
-    let _ = actor_call.try_call(subject, call_timeout, Stop)
+    let _stopped = actor_call.try_call(subject, call_timeout, Stop)
     Nil
   }
   #(root, stop)
@@ -230,7 +231,8 @@ fn make_root(subject: Subject(Message), owner: String, scoped: Bool) -> Peers {
       case scoped {
         True -> Nil
         False -> {
-          let _ = actor_call.try_call(subject, call_timeout, Retain(active, _))
+          let _retained =
+            actor_call.try_call(subject, call_timeout, Retain(active, _))
           Nil
         }
       }
@@ -263,28 +265,7 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
         }
       }
     LookupStatus(caller:, scoped:, key:, reply:) -> {
-      let authorized =
-        { !scoped && caller == "host" }
-        || {
-          list.contains(key.consumers, caller)
-          && list.contains(state.active, caller)
-        }
-      let status = case authorized {
-        False -> Unavailable
-        True ->
-          case dict.get(state.entries, key.id) {
-            Ok(entry) -> Present(entry.value)
-            Error(Nil) ->
-              case
-                list.contains(state.installed, key.publisher),
-                state.settled
-              {
-                False, _ -> NotInstalled
-                True, False -> Starting
-                True, True -> Unavailable
-              }
-          }
-      }
+      let status = lookup_peer_status(state, caller, scoped, key)
       process.send(reply, status)
       actor.continue(state)
     }
@@ -313,6 +294,30 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
       process.send(reply, Nil)
       actor.stop()
     }
+  }
+}
+
+fn lookup_peer_status(
+  state: State,
+  caller: String,
+  scoped: Bool,
+  key: KeySpec,
+) -> Status(Dynamic) {
+  let authorized =
+    { !scoped && caller == "host" }
+    || {
+      list.contains(key.consumers, caller)
+      && list.contains(state.active, caller)
+    }
+  use <- bool.guard(when: !authorized, return: Unavailable)
+  case dict.get(state.entries, key.id) {
+    Ok(entry) -> Present(entry.value)
+    Error(Nil) ->
+      case list.contains(state.installed, key.publisher), state.settled {
+        False, _ -> NotInstalled
+        True, False -> Starting
+        True, True -> Unavailable
+      }
   }
 }
 
@@ -353,11 +358,11 @@ pub fn denied(refusal: fn() -> String) -> Peers {
   Peers(
     register: fn(_, _) { Error(refusal()) },
     lookup: fn(_) {
-      let _ = refusal()
+      let _reason = refusal()
       Unavailable
     },
     settlement: fn() {
-      let _ = refusal()
+      let _reason = refusal()
       Inactive
     },
     scope: fn(_) { denied(refusal) },

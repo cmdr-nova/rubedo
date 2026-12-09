@@ -288,7 +288,7 @@ const cleanup_failed = 125
 /// command cleanup failed. A helper that had overflowed answers `Overflowed`
 /// whatever its cancellation gives.
 fn cancel(port: Port, collected: Collected, outcome: Outcome) -> Outcome {
-  let _ = command(port, <<0>>)
+  let _sent = command(port, <<0>>)
   settle(port, collected, outcome, albedo_clock.monotonic_ms() + cancel_wait_ms)
 }
 

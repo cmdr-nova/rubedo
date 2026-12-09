@@ -244,29 +244,17 @@ fn project(
       })
       let due = case over {
         False -> False
-        True -> {
-          let remaining = case resumed {
-            Some(Resumed(tail:, ..)) -> tail
-            None -> history
-          }
-          let budget =
-            compaction.tail_budget(
-              capacity,
-              measured,
-              False,
-              config.tail_percent,
-            )
-          let rows =
-            list.append(
-              compaction.unsourced(folds),
-              compaction.prior_rows(context.sizing, prior),
-            )
-          let remaining_rows =
-            list.drop(rows, list.length(history) - list.length(remaining))
-          let #(evicted, _) =
-            compaction.split_sized_rows(remaining_rows, budget, context.sizing)
-          evicted != []
-        }
+        True ->
+          compaction_due(
+            context,
+            config,
+            prior,
+            folds,
+            history,
+            resumed,
+            capacity,
+            measured,
+          )
       }
       let source = case invalidated {
         True ->
@@ -289,6 +277,34 @@ fn project(
       ))
     }
   }
+}
+
+fn compaction_due(
+  context: compaction.Context,
+  config: Config,
+  prior: compaction.Prior,
+  folds: List(types.Input),
+  history: List(types.Input),
+  resumed: Option(Resumed),
+  capacity: Int,
+  measured: Int,
+) -> Bool {
+  let remaining = case resumed {
+    Some(Resumed(tail:, ..)) -> tail
+    None -> history
+  }
+  let budget =
+    compaction.tail_budget(capacity, measured, False, config.tail_percent)
+  let rows =
+    list.append(
+      compaction.unsourced(folds),
+      compaction.prior_rows(context.sizing, prior),
+    )
+  let remaining_rows =
+    list.drop(rows, list.length(history) - list.length(remaining))
+  let #(evicted, _) =
+    compaction.split_sized_rows(remaining_rows, budget, context.sizing)
+  evicted != []
 }
 
 /// Summarizes what leaves the request into the saved summary and saves the
@@ -536,27 +552,34 @@ fn resume(
             Error(Nil) -> #(None, True)
           }
         }
-        _ -> {
-          let #(evicted, tail) = list.split(history, cutoff)
-          let matches =
-            list.length(evicted) == cutoff
-            && {
-              compaction.fingerprint(#(source, evicted)) == cut_hash
-              // A hash saved before images were stored covered their
-              // payload bytes; checking it reads them.
-              || has_images(evicted)
-              && image_codec.legacy_fingerprint(#(source, evicted))
-              == Ok(cut_hash)
-            }
-          case matches, tail {
-            True, [types.User(_), ..] | True, [types.UserImage(_, _), ..] -> {
-              let state = State(summary, compaction.cut_of(evicted))
-              #(Some(Resumed(state, evicted, tail)), False)
-            }
-            _, _ -> #(None, True)
-          }
-        }
+        _ -> resume_legacy(summary, cutoff, cut_hash, source, history)
       }
+  }
+}
+
+fn resume_legacy(
+  summary: String,
+  cutoff: Int,
+  cut_hash: String,
+  source: String,
+  history: List(types.Input),
+) -> #(Option(Resumed), Bool) {
+  let #(evicted, tail) = list.split(history, cutoff)
+  let matches =
+    list.length(evicted) == cutoff
+    && {
+      compaction.fingerprint(#(source, evicted)) == cut_hash
+      // A hash saved before images were stored covered their
+      // payload bytes; checking it reads them.
+      || has_images(evicted)
+      && image_codec.legacy_fingerprint(#(source, evicted)) == Ok(cut_hash)
+    }
+  case matches, tail {
+    True, [types.User(_), ..] | True, [types.UserImage(_, _), ..] -> {
+      let state = State(summary, compaction.cut_of(evicted))
+      #(Some(Resumed(state, evicted, tail)), False)
+    }
+    _, _ -> #(None, True)
   }
 }
 

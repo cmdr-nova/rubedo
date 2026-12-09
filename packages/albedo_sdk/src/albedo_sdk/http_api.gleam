@@ -1009,42 +1009,52 @@ pub fn dispatch(
     |> most_specific
   case path_matches {
     [] -> fail(Failure(404, "not_found", "resource not found"))
-    _ ->
-      case
-        list.find(path_matches, fn(entry) { { entry.0 }.method == req.method })
-      {
-        Error(Nil) -> {
-          let allowed =
-            list.map(path_matches, fn(entry) { { entry.0 }.method })
-            |> list.unique
-          method_not_allowed(allowed, "method is not allowed for this resource")
-        }
-        Ok(#(route, params)) -> {
-          let outcome = {
-            use events <- result.try(case route.representation {
-              JsonRepresentation -> accepts_json(req) |> result.replace(False)
-              EventRepresentation -> accepts_events(req) |> result.replace(True)
-              JsonOrEvents -> wants_events(req)
-              AnyRepresentation -> Ok(False)
-            })
-            use query <- result.try(case route.query {
-              Query(allowed) -> parameters(req, allowed)
-              IgnoredQuery -> Ok([])
-            })
-            use body <- result.try(case route.body {
-              JsonBody -> json_body(req) |> result.map(Some)
-              EmptyBody -> empty_body(req) |> result.replace(None)
-              RawBody -> Ok(None)
-            })
-            route.handle(ctx, req, Matched(params, query, body, events))
-          }
-          case outcome {
-            Ok(reply) -> reply
-            Error(failure) -> fail(failure)
-          }
-        }
+    _ -> dispatch_matched(path_matches, ctx, req)
+  }
+}
+
+fn dispatch_matched(
+  path_matches: List(#(Route(ctx), List(String))),
+  ctx: ctx,
+  req: request.Request(BitArray),
+) -> response.Response(mist.ResponseData) {
+  case list.find(path_matches, fn(entry) { { entry.0 }.method == req.method }) {
+    Error(Nil) -> {
+      let allowed =
+        list.map(path_matches, fn(entry) { { entry.0 }.method })
+        |> list.unique
+      method_not_allowed(allowed, "method is not allowed for this resource")
+    }
+    Ok(#(route, params)) ->
+      case run_route(route, ctx, req, params) {
+        Ok(reply) -> reply
+        Error(failure) -> fail(failure)
       }
   }
+}
+
+fn run_route(
+  route: Route(ctx),
+  ctx: ctx,
+  req: request.Request(BitArray),
+  params: List(String),
+) -> Result(response.Response(mist.ResponseData), Failure) {
+  use events <- result.try(case route.representation {
+    JsonRepresentation -> accepts_json(req) |> result.replace(False)
+    EventRepresentation -> accepts_events(req) |> result.replace(True)
+    JsonOrEvents -> wants_events(req)
+    AnyRepresentation -> Ok(False)
+  })
+  use query <- result.try(case route.query {
+    Query(allowed) -> parameters(req, allowed)
+    IgnoredQuery -> Ok([])
+  })
+  use body <- result.try(case route.body {
+    JsonBody -> json_body(req) |> result.map(Some)
+    EmptyBody -> empty_body(req) |> result.replace(None)
+    RawBody -> Ok(None)
+  })
+  route.handle(ctx, req, Matched(params, query, body, events))
 }
 
 /// The matches whose patterns rank highest, in their declared order.

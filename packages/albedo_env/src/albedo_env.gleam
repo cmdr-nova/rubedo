@@ -25,13 +25,13 @@ pub fn get(name: String) -> String {
 
 /// Set environment variable `name` to `value`.
 pub fn set(name: String, value: String) -> Nil {
-  let _ = putenv(charlist.from_string(name), charlist.from_string(value))
+  let _updated = putenv(charlist.from_string(name), charlist.from_string(value))
   Nil
 }
 
 /// Remove environment variable `name`. An unset variable stays unset.
 pub fn unset(name: String) -> Nil {
-  let _ = unsetenv(charlist.from_string(name))
+  let _removed = unsetenv(charlist.from_string(name))
   Nil
 }
 

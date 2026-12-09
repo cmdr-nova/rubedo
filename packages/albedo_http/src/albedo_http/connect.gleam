@@ -13,6 +13,7 @@
 import albedo_clock
 import albedo_http/proxy
 import albedo_http/route.{type Route, Direct, Proxy}
+import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom
 import gleam/erlang/charlist.{type Charlist}
@@ -345,10 +346,8 @@ fn choose_connection_error(failures: List(Failure)) -> Error {
 }
 
 fn connection_error(reason: Reason) -> Error {
-  case reason == coerce(Timeout) {
-    True -> DeadlineExpired
-    False -> ConnectionFailed(reason)
-  }
+  use <- bool.guard(when: reason == coerce(Timeout), return: DeadlineExpired)
+  ConnectionFailed(reason)
 }
 
 fn is_missing_family(reason: Reason) -> Bool {
@@ -427,7 +426,7 @@ fn await_result(
     Publishing(socket) -> await_result(selector, monitor, Ok(socket))
     Finished(result, acknowledge) -> {
       process.send(acknowledge, Nil)
-      let _ =
+      let _down =
         process.new_selector()
         |> process.select_specific_monitor(monitor, fn(_) { Nil })
         |> process.selector_receive_forever
@@ -595,30 +594,26 @@ fn publish(
   socket: Socket,
   deadline_ms: Int,
 ) -> #(Result(Socket, Reason), Coordinator) {
-  case remaining(deadline_ms) {
-    0 -> #(Error(coerce(Timeout)), coordinator)
-    _ -> {
-      // Announce before transfer so the caller can close the socket even if
-      // the coordinator dies before publishing its terminal result.
-      process.send(coordinator.publishing, socket)
-      case controlling_process(socket, coordinator.caller) {
-        Ok(Nil) -> {
-          let coordinator =
-            Coordinator(
-              ..coordinator,
-              sockets: list.filter(coordinator.sockets, fn(kept) {
-                kept != socket
-              }),
-            )
-          case remaining(deadline_ms) {
-            0 -> {
-              close_socket(socket)
-              #(Error(coerce(Timeout)), coordinator)
-            }
-            _ -> #(Ok(socket), coordinator)
-          }
+  use <- bool.lazy_guard(when: remaining(deadline_ms) == 0, return: fn() {
+    #(Error(coerce(Timeout)), coordinator)
+  })
+  // Announce before transfer so the caller can close the socket even if
+  // the coordinator dies before publishing its terminal result.
+  process.send(coordinator.publishing, socket)
+  case controlling_process(socket, coordinator.caller) {
+    Error(reason) -> #(Error(reason), coordinator)
+    Ok(Nil) -> {
+      let coordinator =
+        Coordinator(
+          ..coordinator,
+          sockets: list.filter(coordinator.sockets, fn(kept) { kept != socket }),
+        )
+      case remaining(deadline_ms) {
+        0 -> {
+          close_socket(socket)
+          #(Error(coerce(Timeout)), coordinator)
         }
-        Error(reason) -> #(Error(reason), coordinator)
+        _ -> #(Ok(socket), coordinator)
       }
     }
   }
@@ -668,32 +663,46 @@ fn tunnel(
 ) -> Result(Socket, #(Phase, Reason)) {
   case route {
     Direct -> dial(endpoint, family, options, tls_options, deadline_ms)
-    Proxy(scheme, host, port) -> {
-      let via = Endpoint(Tcp, host, port)
-      use socket <- result.try(dial(
-        via,
+    Proxy(scheme, host, port) ->
+      tunnel_proxy(
+        endpoint,
         family,
         options,
         tls_options,
         deadline_ms,
-      ))
-      let #(_, tcp): #(Transport, proxy.Socket) = coerce(socket)
-      let target = endpoint.host
-      case
-        proxy.negotiate(tcp, scheme, target, endpoint.port, deadline_ms),
-        endpoint.transport
-      {
-        Error(Nil), _ -> {
-          close_socket(socket)
-          Error(#(Connecting, coerce(atom.create("proxy_refused"))))
-        }
-        Ok(Nil), Tcp -> Ok(socket)
-        Ok(Nil), Tls -> {
-          upgrade(tcp, address(target), tls_options, deadline_ms)
-          |> result.map_error(fn(reason) { #(VerifyingTls, reason) })
-        }
-      }
+        scheme,
+        host,
+        port,
+      )
+  }
+}
+
+fn tunnel_proxy(
+  endpoint: Endpoint,
+  family: Family,
+  options: SocketOptions,
+  tls_options: SocketOptions,
+  deadline_ms: Int,
+  scheme: route.Scheme,
+  host: String,
+  port: Int,
+) -> Result(Socket, #(Phase, Reason)) {
+  let via = Endpoint(Tcp, host, port)
+  use socket <- result.try(dial(via, family, options, tls_options, deadline_ms))
+  let #(_, tcp): #(Transport, proxy.Socket) = coerce(socket)
+  let target = endpoint.host
+  case
+    proxy.negotiate(tcp, scheme, target, endpoint.port, deadline_ms),
+    endpoint.transport
+  {
+    Error(Nil), _ -> {
+      close_socket(socket)
+      Error(#(Connecting, coerce(atom.create("proxy_refused"))))
     }
+    Ok(Nil), Tcp -> Ok(socket)
+    Ok(Nil), Tls ->
+      upgrade(tcp, address(target), tls_options, deadline_ms)
+      |> result.map_error(fn(reason) { #(VerifyingTls, reason) })
   }
 }
 
@@ -738,25 +747,21 @@ fn dial(
     Ipv4 -> Inet
     Ipv6 -> Inet6
   }
-  case remaining(deadline_ms) {
-    0 -> Error(#(Connecting, timeout()))
-    timeout -> {
-      let options = coerce([coerce(native), ..coerce(options)])
-      case
-        gen_tcp_connect(address_term(address), endpoint.port, options, timeout)
-      {
-        Error(reason) -> Error(#(Connecting, reason))
-        Ok(tcp) -> {
-          mark_bulk(tcp, native)
-          case endpoint.transport {
-            Tcp -> Ok(coerce(#(Tcp, tcp)))
-            Tls ->
-              upgrade(tcp, address, tls_options, deadline_ms)
-              |> result.map_error(fn(reason) { #(VerifyingTls, reason) })
-          }
-        }
-      }
-    }
+  let wait = remaining(deadline_ms)
+  use <- bool.lazy_guard(when: wait == 0, return: fn() {
+    Error(#(Connecting, timeout()))
+  })
+  let options = coerce([coerce(native), ..coerce(options)])
+  use tcp <- result.try(
+    gen_tcp_connect(address_term(address), endpoint.port, options, wait)
+    |> result.map_error(fn(reason) { #(Connecting, reason) }),
+  )
+  mark_bulk(tcp, native)
+  case endpoint.transport {
+    Tcp -> Ok(coerce(#(Tcp, tcp)))
+    Tls ->
+      upgrade(tcp, address, tls_options, deadline_ms)
+      |> result.map_error(fn(reason) { #(VerifyingTls, reason) })
   }
 }
 
@@ -765,7 +770,7 @@ fn dial(
 /// multi-megabyte request upload. A platform that refuses the option leaves
 /// the connection unmarked.
 fn mark_bulk(tcp: proxy.Socket, family: NativeFamily) -> Nil {
-  let _ = case family {
+  let _marked = case family {
     Inet -> inet_setopts(tcp, [Tos(32)])
     Inet6 -> inet_setopts(tcp, [Tclass(32)])
   }
@@ -795,14 +800,14 @@ fn upgrade(
   }
   case remaining(deadline_ms) {
     0 -> {
-      let _ = gen_tcp_close(tcp)
+      let _closed = gen_tcp_close(tcp)
       Error(timeout())
     }
     timeout ->
       case ssl_connect(tcp, options, timeout) {
         Ok(tls) -> verify_ip(tls, address)
         Error(reason) -> {
-          let _ = gen_tcp_close(tcp)
+          let _closed = gen_tcp_close(tcp)
           Error(reason)
         }
       }
@@ -818,7 +823,7 @@ fn verify_ip(tls: Dynamic, address: Address) -> Result(Socket, Reason) {
           case pkix_verify_hostname(certificate, [#(Ip, ip)]) {
             True -> Ok(coerce(#(Tls, tls)))
             False -> {
-              let _ = ssl_close(tls)
+              let _closed = ssl_close(tls)
               Error(
                 coerce(#(
                   TlsAlert,
@@ -828,7 +833,7 @@ fn verify_ip(tls: Dynamic, address: Address) -> Result(Socket, Reason) {
             }
           }
         Error(reason) -> {
-          let _ = ssl_close(tls)
+          let _closed = ssl_close(tls)
           Error(reason)
         }
       }
@@ -903,7 +908,7 @@ fn controlling_process(socket: Socket, owner: Pid) -> Result(Nil, Reason) {
 
 fn close_socket(socket: Socket) -> Nil {
   let #(transport, raw): #(Transport, Dynamic) = coerce(socket)
-  let _ = case transport {
+  let _closed = case transport {
     Tcp -> gen_tcp_close(coerce(raw))
     Tls -> ssl_close(raw)
   }

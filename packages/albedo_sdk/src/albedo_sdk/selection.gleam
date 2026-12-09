@@ -10,6 +10,7 @@ import albedo_sdk/session_info
 import albedo_sdk/sessions
 import albedo_sdk/storage
 import albedo_sqlite
+import gleam/bool
 import gleam/option.{type Option, Some}
 import gleam/result
 import sqlight
@@ -267,8 +268,6 @@ fn permit_grant(
 }
 
 fn enabled_int(enabled: Bool) -> Int {
-  case enabled {
-    True -> 1
-    False -> 0
-  }
+  use <- bool.guard(when: enabled, return: 1)
+  0
 }

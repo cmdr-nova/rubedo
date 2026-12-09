@@ -6,6 +6,7 @@
 //// in their state, such as `done`, `{length, N}`, and `{chunked, size}`.
 
 import gleam/bit_array
+import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
@@ -42,24 +43,23 @@ pub type Chunk {
 /// How a response with `status` and lowercase-named `headers` delimits its
 /// body.
 pub fn of(status: Int, headers: List(#(String, String))) -> Framing {
-  case status {
-    204 | 304 -> Done
-    _ ->
-      case has(headers, "transfer-encoding", "chunked") {
-        True -> Chunked(Size)
-        False ->
-          case list.key_find(headers, "content-length") {
-            Ok(value) -> {
-              let #(size, rest) = to_integer(trim(value))
-              case decode.run(size, decode.int), rest == dynamic.string("") {
-                Ok(0), True -> Done
-                Ok(size), True if size > 0 -> Length(size)
-                _, _ -> Close
-              }
-            }
-            Error(Nil) -> Close
-          }
-      }
+  use <- bool.guard(when: status == 204 || status == 304, return: Done)
+  use <- bool.guard(
+    when: has(headers, "transfer-encoding", "chunked"),
+    return: Chunked(Size),
+  )
+  case list.key_find(headers, "content-length") {
+    Ok(value) -> content_length_framing(value)
+    Error(Nil) -> Close
+  }
+}
+
+fn content_length_framing(value: String) -> Framing {
+  let #(size, rest) = to_integer(trim(value))
+  case decode.run(size, decode.int), rest == dynamic.string("") {
+    Ok(0), True -> Done
+    Ok(size), True if size > 0 -> Length(size)
+    _, _ -> Close
   }
 }
 
@@ -144,34 +144,48 @@ fn line(
 ) -> Result(#(List(BitArray), Framing, BitArray), String) {
   // A one-byte pattern is a memchr; a two-byte one is compiled per call.
   let found = match(buffer, <<"\n":utf8>>)
-  case found == atom.to_dynamic(atom.create("nomatch")) {
-    True ->
-      case bit_array.byte_size(buffer) {
-        size if size > max_chunk_line && chunk == Size ->
-          Error("chunk size line too long")
-        size if size > max_head -> Error("trailers too large")
-        _ -> Ok(#(list.reverse(data), Chunked(chunk), buffer))
-      }
-    False ->
-      case element(1, found) {
-        0 -> Error("malformed chunk line")
-        at -> {
-          let text_size = at - 1
-          case buffer {
-            <<text:bytes-size(text_size), "\r\n":utf8, rest:bytes>> ->
-              case chunk {
-                Trailers if at == 1 -> Ok(#(list.reverse(data), Done, rest))
-                Trailers -> chunks(Trailers, rest, data)
-                _ ->
-                  case chunk_size(text, 0, 0) {
-                    Ok(0) -> chunks(Trailers, rest, data)
-                    Ok(size) -> chunks(Data(size), rest, data)
-                    Error(Nil) -> Error("malformed chunk size")
-                  }
-              }
-            _ -> Error("malformed chunk line")
-          }
-        }
+  use <- bool.lazy_guard(
+    when: found == atom.to_dynamic(atom.create("nomatch")),
+    return: fn() { incomplete_line(chunk, buffer, data) },
+  )
+  let offset = element(1, found)
+  use <- bool.guard(when: offset == 0, return: Error("malformed chunk line"))
+  let text_size = offset - 1
+  case buffer {
+    <<text:bytes-size(text_size), "\r\n":utf8, rest:bytes>> ->
+      parse_line(chunk, offset, text, rest, data)
+    _ -> Error("malformed chunk line")
+  }
+}
+
+fn incomplete_line(
+  chunk: Chunk,
+  buffer: BitArray,
+  data: List(BitArray),
+) -> Result(#(List(BitArray), Framing, BitArray), String) {
+  case bit_array.byte_size(buffer) {
+    size if size > max_chunk_line && chunk == Size ->
+      Error("chunk size line too long")
+    size if size > max_head -> Error("trailers too large")
+    _ -> Ok(#(list.reverse(data), Chunked(chunk), buffer))
+  }
+}
+
+fn parse_line(
+  chunk: Chunk,
+  offset: Int,
+  text: BitArray,
+  rest: BitArray,
+  data: List(BitArray),
+) -> Result(#(List(BitArray), Framing, BitArray), String) {
+  case chunk {
+    Trailers if offset == 1 -> Ok(#(list.reverse(data), Done, rest))
+    Trailers -> chunks(Trailers, rest, data)
+    _ ->
+      case chunk_size(text, 0, 0) {
+        Ok(0) -> chunks(Trailers, rest, data)
+        Ok(size) -> chunks(Data(size), rest, data)
+        Error(Nil) -> Error("malformed chunk size")
       }
   }
 }

@@ -23,7 +23,7 @@ pub fn repair(item: types.ReplayItem) -> types.ReplayItem {
     }
     types.ChatCompletions -> {
       use calls <- result.try(fields.list(value, "tool_calls"))
-      use calls <- result.map(repair_calls(calls, False, []))
+      use calls <- result.try(repair_calls(calls, False, []))
       put(value, "tool_calls", dynamic.list(calls))
     }
   }
@@ -44,7 +44,7 @@ fn repair_calls(
     [call, ..rest] -> {
       let repaired = {
         use function <- result.try(fields.object(call, "function"))
-        use function <- result.map(repair_arguments(function))
+        use function <- result.try(repair_arguments(function))
         put(call, "function", function)
       }
       case repaired {
@@ -59,13 +59,15 @@ fn repair_arguments(object: Dynamic) -> Result(Dynamic, Nil) {
   use arguments <- result.try(fields.string(object, "arguments"))
   case json.parse(arguments, decode.dict(decode.string, decode.dynamic)) {
     Ok(_) -> Error(Nil)
-    Error(_) -> Ok(put(object, "arguments", dynamic.string("{}")))
+    Error(_) -> put(object, "arguments", dynamic.string("{}"))
   }
 }
 
-fn put(object: Dynamic, key: String, value: Dynamic) -> Dynamic {
-  let assert Ok(fields) = fields.object_fields(object)
-  dict.insert(fields, key, value)
+fn put(object: Dynamic, key: String, value: Dynamic) -> Result(Dynamic, Nil) {
+  use object_fields <- result.map(
+    fields.object_fields(object) |> result.replace_error(Nil),
+  )
+  dict.insert(object_fields, key, value)
   |> dict.to_list
   |> list.map(fn(pair) { #(dynamic.string(pair.0), pair.1) })
   |> dynamic.properties

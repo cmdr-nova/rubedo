@@ -23,6 +23,7 @@ import albedo_sdk/key_environment.{type KeyEnvironment}
 import albedo_sdk/network_context
 import albedo_sdk/priv
 import gleam/bit_array
+import gleam/bool
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json
@@ -277,38 +278,34 @@ fn loop(
   now_ms: Int,
   rounds: List(json.Json),
 ) -> Result(Report, String) {
-  case list.length(rounds) >= max_rounds {
-    True ->
-      Error(
-        "usage feed for "
-        <> provider
-        <> " did not finish in "
-        <> int.to_string(max_rounds)
-        <> " rounds",
-      )
-    False -> {
-      let envelope =
-        json.object([
-          #("provider", json.string(provider)),
-          #("credential", credential),
-          #("responses", json.array(rounds, fn(round) { round })),
-          #("nowMs", json.int(now_ms)),
-        ])
-        |> json.to_string
-      use output <- result.try(advance(envelope))
-      use step <- result.try(step(output))
-      case step {
-        Reported(report) -> Ok(report)
-        // The core answers an unknown provider (or its own parse failure)
-        // with an error step, which is still the provider's answer, not a
-        // driver failure.
-        Failed(message) -> Ok(Report(None, None, None, [], Some(message)))
-        Requests(requests) -> {
-          let round =
-            json.array(list.map(requests, answer), fn(response) { response })
-          loop(provider, credential, now_ms, list.append(rounds, [round]))
-        }
-      }
+  use <- bool.lazy_guard(when: list.length(rounds) >= max_rounds, return: fn() {
+    Error(
+      "usage feed for "
+      <> provider
+      <> " did not finish in "
+      <> int.to_string(max_rounds)
+      <> " rounds",
+    )
+  })
+  let envelope =
+    json.object([
+      #("provider", json.string(provider)),
+      #("credential", credential),
+      #("responses", json.array(rounds, fn(round) { round })),
+      #("nowMs", json.int(now_ms)),
+    ])
+    |> json.to_string
+  use output <- result.try(advance(envelope))
+  use step <- result.try(step(output))
+  case step {
+    Reported(report) -> Ok(report)
+    // The core answers an unknown provider (or its own parse failure)
+    // with an error step, which is still the provider's answer, not a
+    // driver failure.
+    Failed(message) -> Ok(Report(None, None, None, [], Some(message)))
+    Requests(requests) -> {
+      let round = json.array(requests, answer)
+      loop(provider, credential, now_ms, list.append(rounds, [round]))
     }
   }
 }

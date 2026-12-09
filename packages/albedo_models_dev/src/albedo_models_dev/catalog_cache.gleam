@@ -166,7 +166,7 @@ fn save_index(catalog: String, revision: Revision, parsed: Parsed) -> Nil {
     parsed.0,
     parsed.1,
   )
-  let _ =
+  let _ignored_write =
     albedo_file.write_private(
       index_path(catalog),
       term_codec.encode_compressed(saved, 1),
@@ -195,7 +195,8 @@ fn retrim(
         )
       {
         Ok(Nil) -> {
-          let _ = file_revision.set_modified(catalog, revision.modified)
+          let _ignored_mtime =
+            file_revision.set_modified(catalog, revision.modified)
           case file_revision.read(catalog) {
             Ok(file_revision.Regular(rewritten)) -> rewritten
             _ -> revision

@@ -33,23 +33,29 @@ fn unique_integer(options: List(UniqueOption)) -> Int
 /// always gives the same UUID, so a session keeps one id across requests
 /// without storing it.
 pub fn seeded_uuid(seed: String) -> String {
-  let assert <<
-    time_low:bits-size(32),
-    time_mid:bits-size(16),
-    _:size(4),
-    time_high:bits-size(12),
-    _:size(2),
-    variant_tail:bits-size(14),
-    node:bits-size(48),
-    _:bits,
-  >> = digest.sha256(<<seed:utf8>>)
-  digest.hex(time_low)
-  <> "-"
-  <> digest.hex(time_mid)
-  <> "-"
-  <> digest.hex(<<4:4, time_high:bits>>)
-  <> "-"
-  <> digest.hex(<<2:2, variant_tail:bits>>)
-  <> "-"
-  <> digest.hex(node)
+  case digest.sha256(<<seed:utf8>>) {
+    <<
+      time_low:bits-size(32),
+      time_mid:bits-size(16),
+      _:size(4),
+      time_high:bits-size(12),
+      _:size(2),
+      variant_tail:bits-size(14),
+      node:bits-size(48),
+      _:bits,
+    >> ->
+      digest.hex(time_low)
+      <> "-"
+      <> digest.hex(time_mid)
+      <> "-"
+      <> digest.hex(<<4:4, time_high:bits>>)
+      <> "-"
+      <> digest.hex(<<2:2, variant_tail:bits>>)
+      <> "-"
+      <> digest.hex(node)
+    _ -> {
+      // nolint: avoid_panic -- digest.sha256 always returns 256 bits, covering the 128-bit UUID layout.
+      panic as "digest.sha256 returned fewer than 128 bits"
+    }
+  }
 }

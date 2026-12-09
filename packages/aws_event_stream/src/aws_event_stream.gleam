@@ -15,6 +15,7 @@
 //// ```
 
 import gleam/bit_array
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/int
@@ -104,13 +105,11 @@ pub fn new() -> Decoder {
 /// `max_bytes` is larger. Panics when `max_bytes` is below 16, the size of an
 /// empty message.
 pub fn new_with_limit(max_bytes: Int) -> Decoder {
-  case max_bytes < 16 {
-    True -> {
-      // nolint: avoid_panic -- Documented public non-Result constructor rejects invalid limit < 16.
-      panic as "event-stream max_bytes must be >= 16"
-    }
-    False -> Decoder(Prelude(<<>>), int.min(max_bytes, max_message_bytes))
-  }
+  use <- bool.lazy_guard(when: max_bytes < 16, return: fn() {
+    // nolint: avoid_panic -- Documented public non-Result constructor rejects invalid limit < 16.
+    panic as "event-stream max_bytes must be >= 16"
+  })
+  Decoder(Prelude(<<>>), int.min(max_bytes, max_message_bytes))
 }
 
 /// Decode `chunk`, which can end anywhere or contain several frames, and return
@@ -181,66 +180,98 @@ fn scan(
   messages: List(Message),
 ) -> Result(#(Decoder, List(Message)), FrameError) {
   case phase {
-    Prelude(prefix) -> {
-      let needed = 12 - bit_array.byte_size(prefix)
-      case bit_array.byte_size(chunk) < needed {
-        True ->
-          Ok(#(
-            Decoder(Prelude(compact(bit_array.append(prefix, chunk))), limit),
-            list.reverse(messages),
-          ))
-        False -> {
-          let assert <<part:bytes-size(needed), rest:bytes>> = chunk
-          let prelude = bit_array.append(prefix, part)
-          use #(total, headers) <- result.try(check_prelude(prelude, limit))
-          scan(
-            Frame(total, headers, [], [prelude], 1, 12),
-            limit,
-            rest,
-            messages,
-          )
-        }
-      }
+    Prelude(prefix) -> scan_prelude(prefix, limit, chunk, messages)
+    Frame(total, headers, blocks, fragments, count, received) ->
+      scan_frame(
+        total,
+        headers,
+        blocks,
+        fragments,
+        count,
+        received,
+        limit,
+        chunk,
+        messages,
+      )
+  }
+}
+
+fn scan_prelude(
+  prefix: BitArray,
+  limit: Int,
+  chunk: BitArray,
+  messages: List(Message),
+) -> Result(#(Decoder, List(Message)), FrameError) {
+  let needed = 12 - bit_array.byte_size(prefix)
+  use <- bool.lazy_guard(
+    when: bit_array.byte_size(chunk) < needed,
+    return: fn() {
+      Ok(#(
+        Decoder(Prelude(compact(bit_array.append(prefix, chunk))), limit),
+        list.reverse(messages),
+      ))
+    },
+  )
+  case chunk {
+    <<part:bytes-size(needed), rest:bytes>> -> {
+      let prelude = bit_array.append(prefix, part)
+      use #(total, headers) <- result.try(check_prelude(prelude, limit))
+      scan(Frame(total, headers, [], [prelude], 1, 12), limit, rest, messages)
     }
-    Frame(total, headers, blocks, fragments, count, received) -> {
-      let needed = total - received
-      let available = bit_array.byte_size(chunk)
-      case available < needed {
-        True -> {
-          // Small fragments are joined into a block every 127, so a frame fed
-          // one byte at a time does not keep a list entry per byte.
-          let #(blocks, fragments, count) = case chunk {
-            <<>> -> #(blocks, fragments, count)
-            _ if count >= 127 -> {
-              let block = bit_array.concat(list.reverse([chunk, ..fragments]))
-              #([block, ..blocks], [], 0)
-            }
-            _ -> #(blocks, [compact(chunk), ..fragments], count + 1)
-          }
-          Ok(#(
-            Decoder(
-              Frame(
-                total,
-                headers,
-                blocks,
-                fragments,
-                count,
-                received + available,
-              ),
-              limit,
-            ),
-            list.reverse(messages),
-          ))
-        }
-        False -> {
-          let assert <<part:bytes-size(needed), rest:bytes>> = chunk
-          let tail = bit_array.concat(list.reverse([part, ..fragments]))
-          let bytes = bit_array.concat(list.reverse([tail, ..blocks]))
-          use message <- result.try(check_message(bytes, total, headers))
-          scan(Prelude(<<>>), limit, rest, [message, ..messages])
-        }
-      }
+    _ -> Error(NotByteAligned)
+  }
+}
+
+fn scan_frame(
+  total: Int,
+  headers: Int,
+  blocks: List(BitArray),
+  fragments: List(BitArray),
+  count: Int,
+  received: Int,
+  limit: Int,
+  chunk: BitArray,
+  messages: List(Message),
+) -> Result(#(Decoder, List(Message)), FrameError) {
+  let needed = total - received
+  let available = bit_array.byte_size(chunk)
+  use <- bool.lazy_guard(when: available < needed, return: fn() {
+    let #(blocks, fragments, count) =
+      append_fragment(blocks, fragments, count, chunk)
+    Ok(#(
+      Decoder(
+        Frame(total, headers, blocks, fragments, count, received + available),
+        limit,
+      ),
+      list.reverse(messages),
+    ))
+  })
+  case chunk {
+    <<part:bytes-size(needed), rest:bytes>> -> {
+      let tail = bit_array.concat(list.reverse([part, ..fragments]))
+      let bytes = bit_array.concat(list.reverse([tail, ..blocks]))
+      use message <- result.try(check_message(bytes, total, headers))
+      scan(Prelude(<<>>), limit, rest, [message, ..messages])
     }
+    _ -> Error(NotByteAligned)
+  }
+}
+
+// Small fragments are joined into a block every 127, so a frame fed
+// one byte at a time does not keep a list entry per byte.
+fn append_fragment(
+  blocks: List(BitArray),
+  fragments: List(BitArray),
+  count: Int,
+  chunk: BitArray,
+) -> #(List(BitArray), List(BitArray), Int) {
+  case chunk {
+    <<>> -> #(blocks, fragments, count)
+    _ if count >= 127 -> {
+      let block = bit_array.concat(list.reverse([chunk, ..fragments]))
+      #([block, ..blocks], [], 0)
+    }
+    _ -> #(blocks, [compact(chunk), ..fragments], count + 1)
   }
 }
 
@@ -248,23 +279,33 @@ fn check_prelude(
   bytes: BitArray,
   limit: Int,
 ) -> Result(#(Int, Int), FrameError) {
-  let assert <<total:size(32), headers:size(32), checksum:size(32)>> = bytes
-  case total < 16 {
-    True -> Error(LengthBelowFraming)
-    False ->
-      case total > limit || headers > max_header_bytes {
-        True -> Error(TooLarge)
-        False ->
-          case headers > total - 16 {
-            True -> Error(HeadersExceedMessage)
-            False ->
-              case crc32(<<total:size(32), headers:size(32)>>) == checksum {
-                True -> Ok(#(total, headers))
-                False -> Error(PreludeChecksumMismatch)
-              }
-          }
-      }
+  case bytes {
+    <<total:size(32), headers:size(32), checksum:size(32)>> ->
+      validate_prelude(total, headers, checksum, limit)
+    _ -> Error(LengthBelowFraming)
   }
+}
+
+fn validate_prelude(
+  total: Int,
+  headers: Int,
+  checksum: Int,
+  limit: Int,
+) -> Result(#(Int, Int), FrameError) {
+  use <- bool.guard(when: total < 16, return: Error(LengthBelowFraming))
+  use <- bool.guard(
+    when: total > limit || headers > max_header_bytes,
+    return: Error(TooLarge),
+  )
+  use <- bool.guard(
+    when: headers > total - 16,
+    return: Error(HeadersExceedMessage),
+  )
+  use <- bool.guard(
+    when: crc32(<<total:size(32), headers:size(32)>>) != checksum,
+    return: Error(PreludeChecksumMismatch),
+  )
+  Ok(#(total, headers))
 }
 
 fn check_message(
@@ -273,20 +314,34 @@ fn check_message(
   header_size: Int,
 ) -> Result(Message, FrameError) {
   let content_size = total - 4
-  let assert <<content:bytes-size(content_size), checksum:size(32)>> = bytes
-  case crc32(content) == checksum {
-    False -> Error(MessageChecksumMismatch)
-    True -> {
-      let payload_size = total - header_size - 16
-      let assert <<
-        _:bytes-size(12),
-        headers:bytes-size(header_size),
-        payload:bytes-size(payload_size),
-        _:size(32),
-      >> = bytes
+  case bytes {
+    <<content:bytes-size(content_size), checksum:size(32)>> ->
+      decode_message_content(content, checksum, total, header_size)
+    _ -> Error(LengthBelowFraming)
+  }
+}
+
+fn decode_message_content(
+  content: BitArray,
+  checksum: Int,
+  total: Int,
+  header_size: Int,
+) -> Result(Message, FrameError) {
+  use <- bool.guard(
+    when: crc32(content) != checksum,
+    return: Error(MessageChecksumMismatch),
+  )
+  let payload_size = total - header_size - 16
+  case content {
+    <<
+      _:bytes-size(12),
+      headers:bytes-size(header_size),
+      payload:bytes-size(payload_size),
+    >> -> {
       use headers <- result.try(read_headers(headers, dict.new(), []))
       Ok(Message(headers, compact(payload)))
     }
+    _ -> Error(HeadersExceedMessage)
   }
 }
 
@@ -363,10 +418,11 @@ fn compact(bytes: BitArray) -> BitArray {
 /// `characters_to_binary` returns a valid binary as the same term, so nothing
 /// is copied. `bit_array.to_string` makes one Gleam call per codepoint.
 fn utf8(bytes: BitArray) -> Result(String, Nil) {
-  case is_binary(characters_to_binary(bytes)) {
-    True -> Ok(unchecked_text(bytes))
-    False -> Error(Nil)
-  }
+  use <- bool.guard(
+    when: !is_binary(characters_to_binary(bytes)),
+    return: Error(Nil),
+  )
+  Ok(unchecked_text(bytes))
 }
 
 @external(erlang, "binary", "referenced_byte_size")

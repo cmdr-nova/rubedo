@@ -15,6 +15,7 @@ import albedo_http/route.{type Route}
 import albedo_http/socket.{type Socket}
 import albedo_http/tls.{type Trust}
 import gleam/bit_array
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom
@@ -264,39 +265,46 @@ fn settle(
   case conn.phase {
     Idle -> drop(socket, conns)
     Draining(framing, buffer, read) ->
-      case framing.unframe(framing, bit_array.append(buffer, bytes)) {
-        Ok(#(_, framing.Done, <<>>)) -> {
-          process.cancel_timer(conn.timer)
-          let token = reference.new()
-          let idle =
-            Conn(
-              ..conn,
-              phase: Idle,
-              since: albedo_clock.monotonic_us(),
-              timer: process.send_after(
-                pool.self,
-                idle_ms,
-                Expire(socket, token),
-              ),
-              token:,
-            )
-          arm(socket, idle, trim(conn.key, dict.insert(conns, socket, idle)))
-        }
-        Ok(#(data, next, rest)) if next != framing.Done -> {
-          let total =
-            list.fold(data, read, fn(total, piece) {
-              total + bit_array.byte_size(piece)
-            })
-          case total > drain_bytes {
-            True -> drop(socket, conns)
-            False -> {
-              let draining = Conn(..conn, phase: Draining(next, rest, total))
-              arm(socket, draining, dict.insert(conns, socket, draining))
-            }
-          }
-        }
-        _ -> drop(socket, conns)
-      }
+      settle_draining(pool, socket, conn, framing, buffer, read, bytes, conns)
+  }
+}
+
+fn settle_draining(
+  pool: Pool,
+  socket: Socket,
+  conn: Conn,
+  framing: Framing,
+  buffer: BitArray,
+  read: Int,
+  bytes: BitArray,
+  conns: Dict(Socket, Conn),
+) -> Dict(Socket, Conn) {
+  case framing.unframe(framing, bit_array.append(buffer, bytes)) {
+    Ok(#(_, framing.Done, <<>>)) -> {
+      process.cancel_timer(conn.timer)
+      let token = reference.new()
+      let idle =
+        Conn(
+          ..conn,
+          phase: Idle,
+          since: albedo_clock.monotonic_us(),
+          timer: process.send_after(pool.self, idle_ms, Expire(socket, token)),
+          token:,
+        )
+      arm(socket, idle, trim(conn.key, dict.insert(conns, socket, idle)))
+    }
+    Ok(#(data, next, rest)) if next != framing.Done -> {
+      let total =
+        list.fold(data, read, fn(total, piece) {
+          total + bit_array.byte_size(piece)
+        })
+      use <- bool.lazy_guard(when: total > drain_bytes, return: fn() {
+        drop(socket, conns)
+      })
+      let draining = Conn(..conn, phase: Draining(next, rest, total))
+      arm(socket, draining, dict.insert(conns, socket, draining))
+    }
+    _ -> drop(socket, conns)
   }
 }
 

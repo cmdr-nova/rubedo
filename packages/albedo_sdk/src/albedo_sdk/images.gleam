@@ -106,8 +106,10 @@ pub fn store_images(
       Error(Nil)
     })
   use _ <- result.try(insert(ledger, db, blobs))
-  let assert types.ToolOutput(_, _, values) = stored
-  Ok(values)
+  case stored {
+    types.ToolOutput(_, _, stored_values) -> Ok(stored_values)
+    _ -> Error("unexpected externalized image container")
+  }
 }
 
 /// Insert `#(hash, base64)` payloads on the caller's connection. A payload

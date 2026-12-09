@@ -16,6 +16,7 @@
 import albedo_file
 import albedo_file/info
 import albedo_protect
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -205,15 +206,15 @@ fn sync_directory(directory: String) -> Result(Nil, #(Step, Atom)) {
 
 /// `ok` as `Ok(Nil)`, and `{error, Reason}` as its reason.
 fn posix(outcome: Dynamic) -> Result(Nil, Atom) {
-  case outcome == atom.to_dynamic(atom.create("ok")) {
-    True -> Ok(Nil)
-    False ->
-      Error(
-        decode.run(outcome, decode.at([1], decode.dynamic))
-        |> result.unwrap(outcome)
-        |> atom_reason,
-      )
-  }
+  use <- bool.guard(
+    when: outcome == atom.to_dynamic(atom.create("ok")),
+    return: Ok(Nil),
+  )
+  Error(
+    decode.run(outcome, decode.at([1], decode.dynamic))
+    |> result.unwrap(outcome)
+    |> atom_reason,
+  )
 }
 
 /// A reason that is not an atom, which these raw file calls do not give,

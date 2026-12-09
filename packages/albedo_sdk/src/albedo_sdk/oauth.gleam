@@ -166,11 +166,10 @@ pub fn device_start(
     // the polling process input.
     let wait = fn(interval) {
       progress(flow.progress)
-      let _ =
-        process.new_selector()
-        |> select_input(fn(_) { Nil })
-        |> process.selector_receive(interval)
-      Nil
+      process.new_selector()
+      |> select_input(fn(_) { Nil })
+      |> process.selector_receive(interval)
+      |> result.unwrap(Nil)
     }
     case device.await_token(device, authorization, wait) {
       Ok(token) -> flow.credential(token)

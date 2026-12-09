@@ -93,7 +93,7 @@ pub fn ids(
     Ok(_), Ok(ids) -> ids
     Ok(_), Error(Nil) -> fallback
     Error(Nil), Ok(ids) -> {
-      let _ = fetcher(entry, owner, fetch)
+      let _started = fetcher(entry, owner, fetch)
       ids
     }
     Error(Nil), Error(Nil) ->
@@ -244,7 +244,7 @@ fn remember_for(
   )
   let any = atom.create("_")
   let until = atom.create("$1")
-  let _ =
+  let _deleted =
     select_delete(AlbedoModelLists, [
       #(
         #(any, #(atom.create("fresh"), until, any)),
@@ -262,23 +262,29 @@ fn remember_for(
 fn saved_entry(entry: String) -> Result(List(String), Nil) {
   case registry.lookup(saved_lists(), Saved(entry)) {
     Ok(saved) -> saved
-    Error(Nil) -> {
-      let saved = case read_saved(entry) {
-        Ok(#(listed, fetched)) -> {
-          let left =
-            albedo_clock.delay_ms(listed_ttl_ms)
-            - { albedo_clock.system_ms() - fetched }
-          case fresh(entry), left > 0 {
-            Error(Nil), True -> remember_for(entry, left, Ok(listed))
-            _, _ -> Nil
-          }
-          Ok(listed)
-        }
-        Error(Nil) -> Error(Nil)
-      }
-      registry.register(saved_lists(), Saved(entry), saved)
-      saved
+    Error(Nil) -> load_saved_entry(entry)
+  }
+}
+
+fn load_saved_entry(entry: String) -> Result(List(String), Nil) {
+  let saved = case read_saved(entry) {
+    Ok(#(listed, fetched)) -> {
+      restore_freshness(entry, listed, fetched)
+      Ok(listed)
     }
+    Error(Nil) -> Error(Nil)
+  }
+  registry.register(saved_lists(), Saved(entry), saved)
+  saved
+}
+
+fn restore_freshness(entry: String, listed: List(String), fetched: Int) -> Nil {
+  let left =
+    albedo_clock.delay_ms(listed_ttl_ms)
+    - { albedo_clock.system_ms() - fetched }
+  case fresh(entry), left > 0 {
+    Error(Nil), True -> remember_for(entry, left, Ok(listed))
+    _, _ -> Nil
   }
 }
 
@@ -306,7 +312,7 @@ fn save(entry: String, owner: String, ids: List(String)) -> Nil {
     ])
     |> json.to_string
   let dir = albedo_file.dirname(entry)
-  let _ =
+  let _written =
     albedo_file.write_private(entry, <<
       saved:utf8,
     >>)

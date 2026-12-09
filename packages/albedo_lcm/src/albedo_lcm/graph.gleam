@@ -158,41 +158,62 @@ pub fn repair_row_references(
   use ledger <- result.try(owned(caller, None))
   storage.query(ledger, fn(db) {
     storage.transaction(db, fn() {
-      use installed <- result.try(graph_sql.installed_count(db))
-      case installed {
-        [0] -> Ok(0)
-        [1] -> {
-          use starts <- result.try(graph_sql.list_row_starts(db))
-          list.try_fold(starts, 0, fn(total, start) {
-            use own <- result.try(transcript_seq_from(
-              db,
-              start.session,
-              start.first_seq,
-            ))
-            case own {
-              Some(next) if next > start.first_seq -> {
-                use nodes <- result.try(graph_sql.repair_node_first_seq(
-                  db,
-                  next_seq: next,
-                  session: start.session,
-                  old_seq: start.first_seq,
-                ))
-                use pending <- result.map(graph_sql.repair_pending_first_seq(
-                  db,
-                  next_seq: next,
-                  session: start.session,
-                  old_seq: start.first_seq,
-                ))
-                total + list.length(nodes) + list.length(pending)
-              }
-              _ -> Ok(total)
-            }
-          })
-        }
-        _ -> Error("could not inspect installed LCM storage")
-      }
+      repair_row_references_in_tx(db, transcript_seq_from)
     })
   })
+}
+
+fn repair_row_references_in_tx(
+  db: sqlight.Connection,
+  transcript_seq_from: fn(sqlight.Connection, String, Int) ->
+    Result(Option(Int), String),
+) -> Result(Int, String) {
+  use installed <- result.try(graph_sql.installed_count(db))
+  case installed {
+    [0] -> Ok(0)
+    [1] -> {
+      use starts <- result.try(graph_sql.list_row_starts(db))
+      list.try_fold(starts, 0, fn(total, start) {
+        repair_row_start(
+          db,
+          transcript_seq_from,
+          total,
+          start.session,
+          start.first_seq,
+        )
+      })
+    }
+    _ -> Error("could not inspect installed LCM storage")
+  }
+}
+
+fn repair_row_start(
+  db: sqlight.Connection,
+  transcript_seq_from: fn(sqlight.Connection, String, Int) ->
+    Result(Option(Int), String),
+  total: Int,
+  session: String,
+  first_seq: Int,
+) -> Result(Int, String) {
+  use own <- result.try(transcript_seq_from(db, session, first_seq))
+  case own {
+    Some(next) if next > first_seq -> {
+      use nodes <- result.try(graph_sql.repair_node_first_seq(
+        db,
+        next_seq: next,
+        session:,
+        old_seq: first_seq,
+      ))
+      use pending <- result.map(graph_sql.repair_pending_first_seq(
+        db,
+        next_seq: next,
+        session:,
+        old_seq: first_seq,
+      ))
+      total + list.length(nodes) + list.length(pending)
+    }
+    _ -> Ok(total)
+  }
 }
 
 /// Deletes a session's summary graph, edges first: they reference its nodes,
@@ -222,10 +243,8 @@ fn only_row(rows: List(a)) -> Option(a) {
 }
 
 fn flag(value: Bool) -> Int {
-  case value {
-    True -> 1
-    False -> 0
-  }
+  use <- bool.guard(when: value, return: 1)
+  0
 }
 
 pub fn storage_available(caller: storage.Storage) -> Result(Bool, String) {
@@ -630,73 +649,86 @@ pub fn save_parent_as(
   voice: String,
 ) -> Result(Int, String) {
   use ledger <- result.try(owned(caller, Some(session)))
-  case children {
-    [] -> Error("LCM needs at least one node to condense")
-    _ ->
-      storage.query(ledger, fn(db) {
-        storage.transaction(db, fn() {
-          use stored <- result.try(
-            list.try_map(children, fn(child) {
-              use rows <- result.try(graph_sql.read_node(
-                db,
-                session:,
-                id: child.id,
-              ))
-              case rows {
-                [row] -> Ok(row)
-                _ ->
-                  Error(
-                    "child node "
-                    <> int.to_string(child.id)
-                    <> " does not belong to session "
-                    <> session,
-                  )
-              }
-            }),
+  use <- bool.guard(
+    when: children == [],
+    return: Error("LCM needs at least one node to condense"),
+  )
+  storage.query(ledger, fn(db) {
+    storage.transaction(db, fn() {
+      save_parent_in_tx(
+        ledger,
+        db,
+        session,
+        children,
+        summary,
+        cut_off,
+        written_by,
+        voice,
+      )
+    })
+  })
+}
+
+fn save_parent_in_tx(
+  ledger: storage.Storage,
+  db: sqlight.Connection,
+  session: String,
+  children: List(Node),
+  summary: String,
+  cut_off: Bool,
+  written_by: Option(Int),
+  voice: String,
+) -> Result(Int, String) {
+  use stored <- result.try(
+    list.try_map(children, fn(child) {
+      use rows <- result.try(graph_sql.read_node(db, session:, id: child.id))
+      case rows {
+        [row] -> Ok(row)
+        _ ->
+          Error(
+            "child node "
+            <> int.to_string(child.id)
+            <> " does not belong to session "
+            <> session,
           )
-          case stored, list.last(stored) {
-            [first, ..], Ok(last) -> {
-              use first_seq <- result.try(resolve_start_in(
-                ledger,
-                db,
-                session,
-                first.first_seq,
-                last.last_seq,
-              ))
-              let depth =
-                1
-                + list.fold(stored, 0, fn(highest, child) {
-                  int.max(highest, child.depth)
-                })
-              use parent <- result.try(insert_node(
-                db,
-                session,
-                depth,
-                first_seq,
-                last.last_seq,
-                summary,
-                cut_off,
-                written_by,
-                voice,
-              ))
-              use _ <- result.try(
-                stored
-                |> list.index_map(fn(child, position) { #(child.id, position) })
-                |> list.try_each(fn(item) {
-                  graph_sql.insert_edge(
-                    db,
-                    child: item.0,
-                    parent:,
-                    position: item.1,
-                  )
-                }),
-              )
-              Ok(parent)
-            }
-            _, _ -> Error("LCM needs at least one node to condense")
-          }
+      }
+    }),
+  )
+  case stored, list.last(stored) {
+    [first, ..], Ok(last) -> {
+      use first_seq <- result.try(resolve_start_in(
+        ledger,
+        db,
+        session,
+        first.first_seq,
+        last.last_seq,
+      ))
+      let depth =
+        1
+        + list.fold(stored, 0, fn(highest, child) {
+          int.max(highest, child.depth)
         })
-      })
+      use parent <- result.try(insert_node(
+        db,
+        session,
+        depth,
+        first_seq,
+        last.last_seq,
+        summary,
+        cut_off,
+        written_by,
+        voice,
+      ))
+      use _ <- result.try(
+        stored
+        |> list.index_map(fn(child, position) { #(child.id, position) })
+        |> list.try_each(fn(item) {
+          graph_sql.insert_edge(db, child: item.0, parent:, position: item.1)
+        }),
+      )
+      Ok(parent)
+    }
+    _, _ -> Error("LCM needs at least one node to condense")
   }
 }
 
@@ -885,35 +917,41 @@ pub fn covering_nodes(
   seqs: List(Int),
 ) -> Result(Dict(Int, Int), String) {
   use ledger <- result.try(owned(caller, Some(session)))
-  storage.snapshot(ledger, fn(db) {
-    case seqs {
-      // Several hits share a scan of the frontier. With only one or two
-      // hits the ordered lookup can stop early.
-      [_, _, _, ..] -> {
-        let seqs_json =
-          "[" <> string.join(list.map(seqs, int.to_string), ",") <> "]"
-        use rows <- result.map(graph_sql.covering_nodes(
-          db,
-          session:,
-          seqs: seqs_json,
-        ))
-        list.fold(rows, dict.new(), fn(found, row) {
-          case row.node {
-            Some(id) -> dict.insert(found, row.seq, id)
-            None -> found
-          }
-        })
-      }
-      _ ->
-        list.try_fold(seqs, dict.new(), fn(found, seq) {
-          use rows <- result.try(graph_sql.covering_node(db, session:, seq:))
-          Ok(case rows {
-            [id] -> dict.insert(found, seq, id)
-            _ -> found
-          })
-        })
+  storage.snapshot(ledger, read_covering_nodes(_, session, seqs))
+}
+
+fn read_covering_nodes(
+  db: sqlight.Connection,
+  session: String,
+  seqs: List(Int),
+) -> Result(Dict(Int, Int), String) {
+  case seqs {
+    // Several hits share a scan of the frontier. With only one or two
+    // hits the ordered lookup can stop early.
+    [_, _, _, ..] -> {
+      let seqs_json =
+        "[" <> string.join(list.map(seqs, int.to_string), ",") <> "]"
+      use rows <- result.map(graph_sql.covering_nodes(
+        db,
+        session:,
+        seqs: seqs_json,
+      ))
+      list.fold(rows, dict.new(), fn(found, row) {
+        case row.node {
+          Some(id) -> dict.insert(found, row.seq, id)
+          None -> found
+        }
+      })
     }
-  })
+    _ ->
+      list.try_fold(seqs, dict.new(), fn(found, seq) {
+        use rows <- result.try(graph_sql.covering_node(db, session:, seq:))
+        Ok(case rows {
+          [id] -> dict.insert(found, seq, id)
+          _ -> found
+        })
+      })
+  }
 }
 
 /// The memories formed ahead of need and not yet published, oldest first.

@@ -696,23 +696,24 @@ fn key(request: Request) -> pool.Key {
 /// defaults to the open timeout. Once headers arrive, a body chunk can wait
 /// as long as the connection is alive.
 pub fn receive(connection: Connection) -> Result(Message, Error) {
-  case connection.owner == process.self() {
-    False ->
-      Error(TransportError("connection used by a process that does not own it"))
-    True ->
-      case load(connection.ref) {
-        None -> Error(TransportError("connection already closed"))
-        Some(state) ->
-          case next(state) {
-            Ok(#(message, state)) -> {
-              store(connection.ref, state)
-              Ok(message)
-            }
-            Error(#(error, state)) -> {
-              store(connection.ref, State(..state, phase: Failed))
-              Error(error)
-            }
-          }
+  use <- bool.guard(
+    when: connection.owner != process.self(),
+    return: Error(TransportError(
+      "connection used by a process that does not own it",
+    )),
+  )
+  case load(connection.ref) {
+    None -> Error(TransportError("connection already closed"))
+    Some(state) ->
+      case next(state) {
+        Ok(#(message, state)) -> {
+          store(connection.ref, state)
+          Ok(message)
+        }
+        Error(#(error, state)) -> {
+          store(connection.ref, State(..state, phase: Failed))
+          Error(error)
+        }
       }
   }
 }
@@ -756,31 +757,28 @@ pub fn receive_until(
   connection: Connection,
   deadline_ms: Int,
 ) -> Result(Message, Error) {
-  case connection.owner == process.self() {
-    False -> Error(InvalidUrl)
-    True ->
-      case load(connection.ref) {
-        None -> receive(connection)
-        Some(state) -> {
-          store(
-            connection.ref,
-            State(..state, receive_deadline: Some(deadline_ms)),
-          )
-          let result = case albedo_clock.monotonic_ms() >= deadline_ms {
-            True -> Error(TimedOut)
-            False -> receive(connection)
-          }
-          case load(connection.ref) {
-            Some(after) ->
-              store(connection.ref, State(..after, receive_deadline: None))
-            None -> Nil
-          }
-          case albedo_clock.monotonic_ms() >= deadline_ms {
-            True -> Error(TimedOut)
-            False -> result
-          }
-        }
+  use <- bool.guard(
+    when: connection.owner != process.self(),
+    return: Error(InvalidUrl),
+  )
+  case load(connection.ref) {
+    None -> receive(connection)
+    Some(state) -> {
+      store(connection.ref, State(..state, receive_deadline: Some(deadline_ms)))
+      let result = case albedo_clock.monotonic_ms() >= deadline_ms {
+        True -> Error(TimedOut)
+        False -> receive(connection)
       }
+      case load(connection.ref) {
+        Some(after) ->
+          store(connection.ref, State(..after, receive_deadline: None))
+        None -> Nil
+      }
+      case albedo_clock.monotonic_ms() >= deadline_ms {
+        True -> Error(TimedOut)
+        False -> result
+      }
+    }
   }
 }
 
@@ -993,13 +991,10 @@ pub fn with_connection_discard_errors(
 }
 
 fn discard_connection(connection: Connection) -> Nil {
-  case connection.owner == process.self() {
-    False -> Nil
-    True ->
-      case take(connection.ref) {
-        Some(state) -> socket.discard(state.transport, state.socket)
-        None -> Nil
-      }
+  use <- bool.guard(when: connection.owner != process.self(), return: Nil)
+  case take(connection.ref) {
+    Some(state) -> socket.discard(state.transport, state.socket)
+    None -> Nil
   }
 }
 
@@ -1007,18 +1002,13 @@ fn discard_connection(connection: Connection) -> Nil {
 // cleanly, or the caller finished with it, on a connection the server keeps
 // open.
 fn close_finished(connection: Connection, finished: Bool) -> Nil {
-  case connection.owner == process.self() {
-    False -> Nil
-    True ->
-      case take(connection.ref) {
-        Some(
-          State(reusable: True, phase: ReadingBody(frame, buffer), ..) as state,
-        )
-          if finished || frame == framing.Done
-        -> release(state, frame, buffer)
-        Some(state) -> socket.discard(state.transport, state.socket)
-        None -> Nil
-      }
+  use <- bool.guard(when: connection.owner != process.self(), return: Nil)
+  case take(connection.ref) {
+    Some(State(reusable: True, phase: ReadingBody(frame, buffer), ..) as state)
+      if finished || frame == framing.Done
+    -> release(state, frame, buffer)
+    Some(state) -> socket.discard(state.transport, state.socket)
+    None -> Nil
   }
 }
 
@@ -1113,10 +1103,8 @@ fn failure(context: String, reason: Dynamic) -> String {
 }
 
 fn atom_named(value: Dynamic) -> Result(String, Nil) {
-  case is_atom(value) {
-    True -> Ok(atom.to_string(coerce(value)))
-    False -> Error(Nil)
-  }
+  use <- bool.guard(when: !is_atom(value), return: Error(Nil))
+  Ok(atom.to_string(coerce(value)))
 }
 
 // Whether `text` holds the bytes of `part`. `string.contains` matches whole
@@ -1240,29 +1228,28 @@ fn response_headers(
     "ok" -> {
       let packet = element(2, decoded)
       let rest: BitArray = coerce(element(3, decoded))
-      case packet == atom.to_dynamic(atom.create("http_eoh")) {
-        True -> Head(version, status, list.reverse(headers), rest)
-        False -> {
-          let header = {
-            use kind <- decode.field(0, atom.decoder())
-            use name <- decode.field(2, header_name())
-            use value <- decode.field(4, raw_text())
-            case atom.to_string(kind) {
-              "http_header" -> decode.success(#(name, value))
-              _ -> decode.failure(#("", ""), "header")
-            }
-          }
-          case decode.run(packet, header) {
-            Ok(header) ->
-              response_headers(rest, version, status, [header, ..headers])
-            Error(_) ->
-              HeadError(atom.to_dynamic(atom.create("malformed_header")))
-          }
-        }
+      use <- bool.lazy_guard(
+        when: packet == atom.to_dynamic(atom.create("http_eoh")),
+        return: fn() { Head(version, status, list.reverse(headers), rest) },
+      )
+      case decode.run(packet, header_decoder()) {
+        Ok(header) ->
+          response_headers(rest, version, status, [header, ..headers])
+        Error(_) -> HeadError(atom.to_dynamic(atom.create("malformed_header")))
       }
     }
     "more" -> More
     _ -> HeadError(element(2, decoded))
+  }
+}
+
+fn header_decoder() -> decode.Decoder(#(String, String)) {
+  use kind <- decode.field(0, atom.decoder())
+  use name <- decode.field(2, header_name())
+  use value <- decode.field(4, raw_text())
+  case atom.to_string(kind) {
+    "http_header" -> decode.success(#(name, value))
+    _ -> decode.failure(#("", ""), "header")
   }
 }
 

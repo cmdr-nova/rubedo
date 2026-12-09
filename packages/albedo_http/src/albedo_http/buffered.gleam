@@ -275,9 +275,9 @@ fn exchange(
   #(#(Dynamic, Int, Dynamic), List(#(Charlist, Charlist)), BitArray),
   Dynamic,
 ) {
-  let _ = ensure_all_started(atom.create("inets"))
-  let _ = ensure_all_started(atom.create("ssl"))
-  let _ = set_options([Ipfamily(Inet6fb4)])
+  let _inets_started = ensure_all_started(atom.create("inets"))
+  let _ssl_started = ensure_all_started(atom.create("ssl"))
+  let _options_set = set_options([Ipfamily(Inet6fb4)])
   httpc_request(method, request, options, [BodyFormat(Binary)])
 }
 

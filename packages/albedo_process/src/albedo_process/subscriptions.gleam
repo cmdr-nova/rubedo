@@ -10,6 +10,7 @@
 
 import albedo_process
 import albedo_process/internal/table
+import gleam/bool
 import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}
 import gleam/erlang/process.{type Monitor, type Pid, type Subject}
@@ -76,7 +77,7 @@ pub fn wait(subscription: Subscription, timeout: Int) -> Nil {
       panic as "subscription wait timeout must be nonnegative"
     }
   }
-  let _ = process.receive(subscription.wakes, timeout)
+  let _woken = process.receive(subscription.wakes, timeout)
   close(subscription)
 }
 
@@ -94,7 +95,7 @@ pub fn close(subscription: Subscription) -> Nil {
   process.demonitor_process(subscription.monitor)
   // Only the notifier sends wakes. Its exit is ordered after its last wake,
   // so even a publisher racing the timeout cannot leave a stale message.
-  let _ = process.receive(subscription.wakes, 0)
+  let _drained_wake = process.receive(subscription.wakes, 0)
   Nil
 }
 
@@ -235,13 +236,9 @@ fn receive_signal(owner_monitor: Monitor) -> Event {
 }
 
 fn owned(subscription: Subscription) -> Nil {
-  case subscription.owner == process.self() {
-    True -> Nil
-    False -> {
-      // nolint: avoid_panic -- Caller contract violation: subscription used from non-owning process.
-      panic as "a subscription belongs to the process that created it"
-    }
-  }
+  use <- bool.guard(when: subscription.owner == process.self(), return: Nil)
+  // nolint: avoid_panic -- Caller contract violation: subscription used from non-owning process.
+  panic as "a subscription belongs to the process that created it"
 }
 
 /// The subscription table, the atom `albedo_process_subscriptions`.
@@ -264,7 +261,7 @@ type Signal {
 }
 
 fn signal(notifier: Pid, message: Signal) -> Nil {
-  let _ = send(notifier, message)
+  let _sent = send(notifier, message)
   Nil
 }
 

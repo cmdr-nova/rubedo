@@ -7,6 +7,7 @@
 import albedo_clock
 import albedo_ports
 import gleam/bit_array
+import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/charlist.{type Charlist}
 import gleam/erlang/port.{type Port}
@@ -82,10 +83,11 @@ fn run_bounded(
 /// A path in the command is used as given when it names a file; a bare name
 /// is looked up on PATH.
 fn executable(command: String) -> Result(String, Nil) {
-  case string.contains(command, "/") && is_file(command) {
-    True -> Ok(command)
-    False -> on_path(command)
-  }
+  use <- bool.guard(
+    when: string.contains(command, "/") && is_file(command),
+    return: Ok(command),
+  )
+  on_path(command)
 }
 
 /// The executable `name` on PATH.
@@ -214,10 +216,11 @@ fn capped(size: Int, cap: Option(Int), data: BitArray) -> #(BitArray, Int) {
     None -> #(data, size + length)
     Some(limit) if size >= limit -> #(<<>>, size)
     Some(limit) if length <= limit - size -> #(data, size + length)
-    Some(limit) -> {
-      let assert Ok(head) = bit_array.slice(data, 0, limit - size)
-      #(head, limit)
-    }
+    Some(limit) ->
+      case bit_array.slice(data, 0, limit - size) {
+        Ok(head) -> #(head, limit)
+        Error(Nil) -> #(<<>>, size)
+      }
   }
 }
 

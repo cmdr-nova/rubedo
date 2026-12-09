@@ -22,6 +22,7 @@ import albedo_sdk/network_context
 import albedo_sdk/priv
 import albedo_sdk/settings
 import gleam/bit_array
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -179,37 +180,47 @@ fn glob(
 pub fn merge_layers(
   layers: List(#(String, List(Dict(String, Dynamic)))),
 ) -> List(Dict(String, Dynamic)) {
-  list.fold(layers, [], fn(entries, layer) {
-    let tagged =
-      list.map(layer.1, fn(fields) {
-        let assert Ok(value) = dict.get(fields, "id")
-        let assert Ok(id) = decode.run(value, decode.string)
-        #(id, dict.insert(fields, "layer", dynamic.string(layer.0)))
-      })
-    case entries, tagged {
-      [], _ -> tagged
-      _, [] -> entries
-      _, _ -> {
-        // Unmatched ids stay indexed so every new entry keeps its original order.
-        let #(unmatched, replaced) =
-          list.map_fold(
-            entries,
-            dict.from_list(tagged),
-            fn(replacements, entry) {
-              let #(id, _) = entry
-              case dict.get(replacements, id) {
-                Ok(fields) -> #(dict.delete(replacements, id), #(id, fields))
-                Error(_) -> #(replacements, entry)
-              }
-            },
-          )
-        let fresh =
-          list.filter(tagged, fn(entry) { dict.has_key(unmatched, entry.0) })
-        list.append(fresh, replaced)
-      }
-    }
-  })
+  list.fold(layers, [], merge_layer)
   |> list.map(fn(entry) { entry.1 })
+}
+
+fn merge_layer(
+  entries: List(#(String, Dict(String, Dynamic))),
+  layer: #(String, List(Dict(String, Dynamic))),
+) -> List(#(String, Dict(String, Dynamic))) {
+  let tagged =
+    list.filter_map(layer.1, fn(fields) {
+      use id <- result.map(entry_id(fields))
+      #(id, dict.insert(fields, "layer", dynamic.string(layer.0)))
+    })
+  case entries, tagged {
+    [], _ -> tagged
+    _, [] -> entries
+    _, _ -> replace_entries(entries, tagged)
+  }
+}
+
+fn entry_id(fields: Dict(String, Dynamic)) -> Result(String, Nil) {
+  use value <- result.try(dict.get(fields, "id"))
+  decode.run(value, decode.string) |> result.replace_error(Nil)
+}
+
+fn replace_entries(
+  entries: List(#(String, Dict(String, Dynamic))),
+  tagged: List(#(String, Dict(String, Dynamic))),
+) -> List(#(String, Dict(String, Dynamic))) {
+  // Unmatched ids stay indexed so every new entry keeps its original order.
+  let #(unmatched, replaced) =
+    list.map_fold(entries, dict.from_list(tagged), fn(replacements, entry) {
+      let #(id, _) = entry
+      case dict.get(replacements, id) {
+        Ok(fields) -> #(dict.delete(replacements, id), #(id, fields))
+        Error(_) -> #(replacements, entry)
+      }
+    })
+  let fresh =
+    list.filter(tagged, fn(entry) { dict.has_key(unmatched, entry.0) })
+  list.append(fresh, replaced)
 }
 
 /// The merged entries that carry `name`, decoded once per table revision.
@@ -357,7 +368,7 @@ const defaults = Config(Some(default_url), 24)
 /// Starts a background refresh of a stale remote copy, like the models
 /// catalog's lookups do.
 pub fn refresh() -> Nil {
-  let _ = {
+  let _started = {
     use sections <- result.try(settings.sections(settings.home()))
     use config <- result.try(config(sections))
     case config {
@@ -432,13 +443,13 @@ fn remote_path() -> String {
 /// A fetched table is committed as it came: no fields are trimmed, it is only
 /// checked to be a table, at this table's own size cap.
 fn accept(body: BitArray) -> Result(BitArray, String) {
-  case bit_array.byte_size(body) <= max_bytes {
-    False -> Error(label <> " response is too large")
-    True ->
-      case json.parse_bits(body, decode.dynamic) {
-        Error(_) -> Error(label <> " table is not valid JSON")
-        Ok(raw) -> validate_layer(raw) |> result.replace(body)
-      }
+  use <- bool.guard(
+    when: bit_array.byte_size(body) > max_bytes,
+    return: Error(label <> " response is too large"),
+  )
+  case json.parse_bits(body, decode.dynamic) {
+    Error(_) -> Error(label <> " table is not valid JSON")
+    Ok(raw) -> validate_layer(raw) |> result.replace(body)
   }
 }
 

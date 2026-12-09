@@ -14,6 +14,7 @@ import albedo_sdk/generated/sql/migration_sql
 import albedo_sdk/store
 import albedo_sqlite
 import albedo_sqlite/generated/sql/backup_sql
+import gleam/bool
 import gleam/erlang/process
 import gleam/int
 import gleam/list
@@ -73,11 +74,8 @@ pub fn unknown(
 /// The breaking migrations `database` records, sorted, read without writing
 /// any of its files. A missing file is a new home.
 pub fn recorded(database: String) -> Result(List(String), String) {
-  case albedo_file.is_regular(database) {
-    False -> Ok([])
-    True ->
-      read_waiting(database, 3, fn() { albedo_clock.sleep(closing_wait_ms) })
-  }
+  use <- bool.guard(when: !albedo_file.is_regular(database), return: Ok([]))
+  read_waiting(database, 3, fn() { albedo_clock.sleep(closing_wait_ms) })
 }
 
 /// How long a read waits for another connection's close to finish before it
@@ -111,7 +109,7 @@ pub fn read_waiting(
         alone(read_timeout_ms, fn() {
           use db <- result.try(open(database, options))
           let recorded = read_record(db)
-          let _ = albedo_sqlite.close(db)
+          let _closed = albedo_sqlite.close(db)
           recorded
         })
       case read, attempts > 1 && read_only(database) != Ok(options) {
@@ -156,7 +154,7 @@ pub fn back_up(
         use _ <- result.try(rename(partial, backup))
         store.transaction(db, fn() { list.try_each(pending, record(db, _)) })
       }
-      let _ = albedo_sqlite.close(db)
+      let _closed = albedo_sqlite.close(db)
       done
     })
   case copied {
