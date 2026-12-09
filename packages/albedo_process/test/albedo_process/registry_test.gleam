@@ -85,6 +85,15 @@ pub fn concurrent_registration_test() -> Nil {
   list.each(ids, fn(id) {
     assert registry.lookup(registry, id) == Ok(id)
   })
+  assert_creators_exited_except(owner)
+  // Reuse is independent of the original registering processes.
+  let reused = registry.new(table)
+  registry.register(reused, "reused", "value")
+  assert table_owner(table) == Ok(owner)
+  assert registry.lookup(reused, "reused") == Ok("value")
+}
+
+fn assert_creators_exited_except(owner: Pid) -> Nil {
   let creators = creators(trace_delivered(atom.create("all")), [])
   assert list.contains(creators, owner)
   list.each(creators, fn(creator) {
@@ -97,11 +106,6 @@ pub fn concurrent_registration_test() -> Nil {
       }
     }
   })
-  // Reuse is independent of the original registering processes.
-  let reused = registry.new(table)
-  registry.register(reused, "reused", "value")
-  assert table_owner(table) == Ok(owner)
-  assert registry.lookup(reused, "reused") == Ok("value")
 }
 
 /// A killed owner takes its entries; the next register creates the table.
