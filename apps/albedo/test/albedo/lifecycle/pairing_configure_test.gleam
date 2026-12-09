@@ -237,27 +237,7 @@ pub fn address_changes_follow_the_tag_and_name_their_fields_test() -> Nil {
     assert pairing.addresses(grants, c.environment) == before
       as string.inspect(c)
     let current = pairing.addresses_tag(before)
-    let tag = case c.observed {
-      Current -> current
-      Older(web_url, relay, automatic) ->
-        pairing.addresses_tag(effective(
-          web_url,
-          relay,
-          case automatic {
-            True -> Some(pairing.default_relay)
-            False -> None
-          },
-          c.environment,
-        ))
-      Restarted(environment) ->
-        pairing.addresses_tag(effective(
-          c.web_url,
-          c.relay,
-          c.automatic,
-          environment,
-        ))
-      Text(text) -> text
-    }
+    let tag = observed_tag(c, current)
     // A client that read another reset target holds another tag, so it
     // cannot reset onto a relay it never saw.
     case c.observed {
@@ -276,43 +256,7 @@ pub fn address_changes_follow_the_tag_and_name_their_fields_test() -> Nil {
       }
       True -> {
         let assert Ok(r) = outcome as string.inspect(c)
-        let next =
-          Grants(
-            ..grants,
-            web_url: applied(c.web_change, c.web_url),
-            relay: applied(c.relay_change, c.relay),
-            automatic_relay: chosen(c.relay_change, c.automatic),
-          )
-        let after =
-          effective(
-            next.web_url,
-            next.relay,
-            next.automatic_relay,
-            c.environment,
-          )
-        let restart = c.enabled && after.relay != before.relay
-        assert r.state.grants == next as string.inspect(c)
-        assert r.addresses == after as string.inspect(c)
-        assert r.save == { next != grants } as string.inspect(c)
-        assert r.restart == restart as string.inspect(c)
-        assert r.state.invitation
-          == case restart {
-            True -> None
-            False -> state.invitation
-          }
-          as string.inspect(c)
-        assert { pairing.addresses_tag(after) != current }
-          == { after != before }
-          as string.inspect(c)
-        // The tag the reply carries is accepted by the next change.
-        assert pairing.configure(
-            r.state,
-            c.environment,
-            pairing.addresses_tag(r.addresses),
-            Keep,
-            Keep,
-          )
-          |> is_ok
+        check_reconfiguration(c, state, r, before, current)
       }
     }
   })
@@ -417,4 +361,69 @@ pub fn a_home_from_before_the_automatic_choice_keeps_its_relay_test() -> Nil {
   let assert Some(on) =
     pairing.enable(off, "", Some("https://euc1-1.relay.n0.iroh.link/"))
   assert pairing.addresses(on, "").relay == "https://use1-1.relay.n0.iroh.link/"
+}
+
+fn observed_tag(c: Case, current: String) -> String {
+  case c.observed {
+    Current -> current
+    Older(web_url, relay, automatic) ->
+      pairing.addresses_tag(effective(
+        web_url,
+        relay,
+        case automatic {
+          True -> Some(pairing.default_relay)
+          False -> None
+        },
+        c.environment,
+      ))
+    Restarted(environment) ->
+      pairing.addresses_tag(effective(
+        c.web_url,
+        c.relay,
+        c.automatic,
+        environment,
+      ))
+    Text(text) -> text
+  }
+}
+
+fn check_reconfiguration(
+  c: Case,
+  state: pairing.State,
+  r: pairing.Reconfiguration,
+  before: pairing.Addresses,
+  current: String,
+) -> Nil {
+  let grants = state.grants
+  let next =
+    Grants(
+      ..grants,
+      web_url: applied(c.web_change, c.web_url),
+      relay: applied(c.relay_change, c.relay),
+      automatic_relay: chosen(c.relay_change, c.automatic),
+    )
+  let after =
+    effective(next.web_url, next.relay, next.automatic_relay, c.environment)
+  let restart = c.enabled && after.relay != before.relay
+  assert r.state.grants == next as string.inspect(c)
+  assert r.addresses == after as string.inspect(c)
+  assert r.save == { next != grants } as string.inspect(c)
+  assert r.restart == restart as string.inspect(c)
+  assert r.state.invitation
+    == case restart {
+      True -> None
+      False -> state.invitation
+    }
+    as string.inspect(c)
+  assert { pairing.addresses_tag(after) != current } == { after != before }
+    as string.inspect(c)
+  // The tag the reply carries is accepted by the next change.
+  assert pairing.configure(
+      r.state,
+      c.environment,
+      pairing.addresses_tag(r.addresses),
+      Keep,
+      Keep,
+    )
+    |> is_ok
 }
