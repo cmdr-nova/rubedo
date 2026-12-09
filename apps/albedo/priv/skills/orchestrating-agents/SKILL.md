@@ -8,6 +8,11 @@ description: Plan, brief, supervise, and verify subagents. Use when delegating w
 Delegate useful independent work within the user's authorization. Keep one owner
 for integration and the final report.
 
+Split work by the context each part needs. A child pays off when its part needs
+reading you would not otherwise do, or runs long enough to overlap with other
+work. It starts without your context, so a lookup or edit you could finish in a
+few calls is cheaper to do yourself. Do not assign fixed roles in advance.
+
 ## Assign work
 
 Establish shared interfaces and order dependencies before starting dependent

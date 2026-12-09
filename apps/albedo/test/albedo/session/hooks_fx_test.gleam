@@ -256,7 +256,7 @@ pub fn agents_stopping_hook_honors_quieted_and_awaiting_test() -> Nil {
   let child_hooks =
     composition.hooks(child_prepared.composition, "child", "/tmp")
 
-  // Child owing parent with awaiting=True suppresses reminder 1-3.
+  // Child owing parent with awaiting=True suppresses the reminder.
   let waiting_answer = hook.ask(child_hooks, hook.Stopping("", 0, True, True))
   assert waiting_answer.verdict.block == None
 

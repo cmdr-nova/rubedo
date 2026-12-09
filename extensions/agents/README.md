@@ -55,8 +55,8 @@ on the daemon host.
   dropped mail), saves the namespace, and stops the kernel and jobs.
 - `OwnedManagedPlugin` adds family doctrine context and a `Stopping` hook
   (declaring `inner_hook_calls: ["mail.submit"]`). That hook reminds an
-  un-quieted child up to three times before forwarding its reply unreviewed, and
-  defers reminders while a completion wake is pending (`kernel.awaits_wake`).
+  un-quieted child once before forwarding its reply unreviewed, and defers
+  reminders while a completion wake is pending (`kernel.awaits_wake`).
 
 See [agent sessions](../../robot-docs/agent-sessions.md) for the core
 coordinator and family table contract.
