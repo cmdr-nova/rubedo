@@ -73,54 +73,9 @@ pub fn verify() -> Nil {
   settings.load_section(section) |> should.equal(Ok(1))
   let before = read()
 
-  settings.update(
-    section,
-    fn(_) { panic as "rejected callback was encoded" },
-    fn(_) { Error("refused") },
-  )
-  |> should.equal(Error("refused"))
-  read() |> should.equal(before)
+  verify_rejected_updates(section, before)
 
-  // A valid typed value can still violate declared field or section rules.
-  settings.update(section, encode, fn(_) { Ok(11) }) |> should.be_error
-  read() |> should.equal(before)
-  settings.update(section, encode, fn(_) { Ok(7) }) |> should.be_error
-  read() |> should.equal(before)
-  settings.update(
-    section,
-    fn(_) { [settings.Set("count", json.string("wrong type"))] },
-    Ok,
-  )
-  |> should.be_error
-  read() |> should.equal(before)
-
-  write(
-    "{\"unrelated\":{\"keep\":true},\"update-fixture\":{\"count\":2,\"keep\":true}}",
-  )
-  settings.update(section, fn(_) { [settings.Remove("count")] }, Ok)
-  |> should.equal(Ok(0))
-  json.parse(read(), decode.at(["update-fixture", "keep"], decode.bool))
-  |> should.equal(Ok(True))
-  json.parse(read(), decode.at(["unrelated", "keep"], decode.bool))
-  |> should.equal(Ok(True))
-  let deleted = read()
-  settings.update(section, fn(_) { [settings.Remove("count")] }, Ok)
-  |> should.equal(Ok(0))
-  read() |> should.equal(deleted)
-  settings.update(
-    section,
-    fn(_) { [settings.Remove("keep"), settings.Set("count", json.int(11))] },
-    Ok,
-  )
-  |> should.be_error
-  read() |> should.equal(deleted)
-  settings.update(
-    section,
-    fn(_) { [settings.Remove("count"), settings.Set("count", json.int(1))] },
-    Ok,
-  )
-  |> should.be_error
-  read() |> should.equal(deleted)
+  verify_removals(section)
 
   write("{\"raisedCaps\":{\"other\":true},\"unrelated\":{\"keep\":true}}")
   selection.raise_cap("model", True) |> should.equal(Ok(Nil))
@@ -150,6 +105,62 @@ pub fn verify() -> Nil {
     "{\"update-fixture\":{\"count\":7}}",
   ]
   |> each_invalid(section)
+}
+
+fn verify_rejected_updates(
+  section: settings.Section(Int),
+  before: String,
+) -> Nil {
+  settings.update(
+    section,
+    fn(_) { panic as "rejected callback was encoded" },
+    fn(_) { Error("refused") },
+  )
+  |> should.equal(Error("refused"))
+  read() |> should.equal(before)
+
+  // A valid typed value can still violate declared field or section rules.
+  settings.update(section, encode, fn(_) { Ok(11) }) |> should.be_error
+  read() |> should.equal(before)
+  settings.update(section, encode, fn(_) { Ok(7) }) |> should.be_error
+  read() |> should.equal(before)
+  settings.update(
+    section,
+    fn(_) { [settings.Set("count", json.string("wrong type"))] },
+    Ok,
+  )
+  |> should.be_error
+  read() |> should.equal(before)
+}
+
+fn verify_removals(section: settings.Section(Int)) -> Nil {
+  write(
+    "{\"unrelated\":{\"keep\":true},\"update-fixture\":{\"count\":2,\"keep\":true}}",
+  )
+  settings.update(section, fn(_) { [settings.Remove("count")] }, Ok)
+  |> should.equal(Ok(0))
+  json.parse(read(), decode.at(["update-fixture", "keep"], decode.bool))
+  |> should.equal(Ok(True))
+  json.parse(read(), decode.at(["unrelated", "keep"], decode.bool))
+  |> should.equal(Ok(True))
+  let deleted = read()
+  settings.update(section, fn(_) { [settings.Remove("count")] }, Ok)
+  |> should.equal(Ok(0))
+  read() |> should.equal(deleted)
+  settings.update(
+    section,
+    fn(_) { [settings.Remove("keep"), settings.Set("count", json.int(11))] },
+    Ok,
+  )
+  |> should.be_error
+  read() |> should.equal(deleted)
+  settings.update(
+    section,
+    fn(_) { [settings.Remove("count"), settings.Set("count", json.int(1))] },
+    Ok,
+  )
+  |> should.be_error
+  read() |> should.equal(deleted)
 }
 
 // HTTP settings writes have a different owner and never construct SetGlobal.
