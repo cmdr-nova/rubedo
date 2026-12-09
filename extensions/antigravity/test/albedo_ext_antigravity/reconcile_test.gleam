@@ -37,6 +37,18 @@ pub fn a_report_updates_marks_without_extending_or_dropping_live_ones_test() -> 
   dict.each(out, fn(meter, until) {
     assert until > now as { meter <> " keeps a mark that has ended" }
   })
+  check_unreported_marks(marks, out, readings)
+  check_meter_readings(readings, marks, global, out)
+  assert accounts.reconcile_marks(raw(out, None), readings, now)
+    == #(False, out)
+    as "a second identical report changes the marks"
+}
+
+fn check_unreported_marks(
+  marks: Dict(String, Int),
+  out: Dict(String, Int),
+  readings: List(Reading),
+) -> Nil {
   let reported = list.map(readings, fn(reading) { reading.0 })
   dict.each(marks, fn(meter, until) {
     case list.contains(reported, meter) {
@@ -51,6 +63,14 @@ pub fn a_report_updates_marks_without_extending_or_dropping_live_ones_test() -> 
       }
     }
   })
+}
+
+fn check_meter_readings(
+  readings: List(Reading),
+  marks: Dict(String, Int),
+  global: Option(Int),
+  out: Dict(String, Int),
+) -> Nil {
   list.each(readings, fn(reading) {
     let #(meter, used, reset) = reading
     case used, reset {
@@ -70,9 +90,6 @@ pub fn a_report_updates_marks_without_extending_or_dropping_live_ones_test() -> 
       _, _ -> Nil
     }
   })
-  assert accounts.reconcile_marks(raw(out, None), readings, now)
-    == #(False, out)
-    as "a second identical report changes the marks"
 }
 
 /// A legacy mark the report has no meter for is removed: the report is newer
