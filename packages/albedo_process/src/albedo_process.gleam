@@ -23,8 +23,8 @@ pub fn label(kind: Atom, id: id) -> Nil {
 /// `module:name` of a callback. Only its function metadata is read: a
 /// closure's environment is never printed, since it may hold secrets.
 pub fn callback_name(callback: callback) -> String {
-  let module = fun_info(callback, atom.create("module"))
-  let name = fun_info(callback, atom.create("name"))
+  let module = fun_info(callback, Module)
+  let name = fun_info(callback, Name)
   atom.to_string(module.1) <> ":" <> atom.to_string(name.1)
 }
 
@@ -62,7 +62,7 @@ fn held_words() -> Int {
     use words <- decode.field(1, decode.int)
     decode.success(#(atom.to_string(name), words))
   }
-  process_info(self(), atom.create("garbage_collection_info"))
+  process_info(self(), GarbageCollectionInfo)
   |> decode.run(decode.at([1], decode.list(sizes)))
   |> result.unwrap([])
   |> list.filter(fn(size) {
@@ -80,17 +80,26 @@ fn held_words() -> Int {
   |> list.fold(0, fn(total, size) { total + size.1 })
 }
 
+type FunctionInfoItem {
+  Module
+  Name
+}
+
+type ProcessInfoItem {
+  GarbageCollectionInfo
+}
+
 @external(erlang, "proc_lib", "set_label")
 fn set_label(label: #(Atom, id)) -> Atom
 
 @external(erlang, "erlang", "fun_info")
-fn fun_info(callback: callback, item: Atom) -> #(Atom, Atom)
+fn fun_info(callback: callback, item: FunctionInfoItem) -> #(Atom, Atom)
 
 @external(erlang, "erlang", "self")
 fn self() -> Dynamic
 
 @external(erlang, "erlang", "process_info")
-fn process_info(pid: Dynamic, item: Atom) -> Dynamic
+fn process_info(pid: Dynamic, item: ProcessInfoItem) -> Dynamic
 
 @external(erlang, "erlang", "garbage_collect")
 fn garbage_collect() -> Bool

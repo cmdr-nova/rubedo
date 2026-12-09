@@ -4,6 +4,7 @@
 
 import albedo_bytes/digest
 import albedo_bytes/scalars
+import albedo_bytes/term
 import albedo_bytes/term_codec
 import albedo_env/log
 import albedo_ext_mcp/client
@@ -601,14 +602,6 @@ pub fn cache_atoms() -> List(atom.Atom) {
   ]
 }
 
-fn kind_atom(kind: Kind) -> atom.Atom {
-  case kind {
-    Tool -> atom.create("tool")
-    Resource -> atom.create("resource")
-    Prompt -> atom.create("prompt")
-  }
-}
-
 fn saved_operation(operation: Operation) -> Dynamic {
   let fields = [
     #(
@@ -616,10 +609,7 @@ fn saved_operation(operation: Operation) -> Dynamic {
       dynamic.string(operation.advertised),
     ),
     #(atom.to_dynamic(atom.create("server")), dynamic.string(operation.server)),
-    #(
-      atom.to_dynamic(atom.create("kind")),
-      atom.to_dynamic(kind_atom(operation.kind)),
-    ),
+    #(atom.to_dynamic(atom.create("kind")), term.to_dynamic(operation.kind)),
     #(atom.to_dynamic(atom.create("raw")), dynamic.string(operation.raw)),
     #(atom.to_dynamic(atom.create("timeout")), dynamic.int(operation.timeout)),
     #(

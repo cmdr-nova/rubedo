@@ -65,12 +65,7 @@ pub fn close(port: Port) -> Nil {
 
 /// The OS pid of a port's program while the port is open.
 pub fn os_pid(port: Port) -> Option(Int) {
-  case
-    decode.run(
-      port_info(port, atom.create("os_pid")),
-      decode.at([1], decode.int),
-    )
-  {
+  case decode.run(port_info(port, OsPid), decode.at([1], decode.int)) {
     Ok(pid) if pid > 1 -> Some(pid)
     _ -> None
   }
@@ -78,8 +73,7 @@ pub fn os_pid(port: Port) -> Option(Int) {
 
 /// Whether the port is still open.
 pub fn is_open(port: Port) -> Bool {
-  port_info(port, atom.create("id"))
-  != atom.to_dynamic(atom.create("undefined"))
+  port_info(port, Id) != atom.to_dynamic(atom.create("undefined"))
 }
 
 /// What a port, or a process that speaks as one, sends its owner.
@@ -307,6 +301,11 @@ pub fn term_text(term: Dynamic) -> String {
   albedo_protect.describe(term)
 }
 
+type PortInfoItem {
+  OsPid
+  Id
+}
+
 @external(erlang, "erlang", "open_port")
 fn open_port(name: PortName, settings: List(Setting)) -> Port
 
@@ -317,7 +316,7 @@ fn port_command(port: Port, data: BytesTree) -> Bool
 fn port_close(port: Port) -> Bool
 
 @external(erlang, "erlang", "port_info")
-fn port_info(port: Port, item: Atom) -> Dynamic
+fn port_info(port: Port, item: PortInfoItem) -> Dynamic
 
 @external(erlang, "gen_tcp", "connect")
 fn gen_tcp_connect(

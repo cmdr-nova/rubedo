@@ -145,7 +145,7 @@ fn load_batches(modules: List(Atom)) -> Nil {
 fn manifest(name: String) -> List(Atom) {
   case albedo_file.read(priv.path([name])) {
     Ok(bytes) ->
-      split_lines(bytes, <<"\n">>, [atom.create("global")])
+      split_lines(bytes, <<"\n">>, [Global])
       |> list.filter(fn(line) { line != <<>> })
       |> list.map(binary_to_atom)
     Error(_) -> []
@@ -221,12 +221,12 @@ fn inspect_home(given: Dict(String, String)) -> Bool {
   use <- bool.guard(when: !dict.has_key(given, "ALBEDO_INSPECT"), return: True)
   let home = dict.get(given, "HOME") |> result.unwrap("")
   let expected = #(atom.create("ok"), [[charlist.from_string(home)]])
-  init_argument(atom.create("home")) == term.to_dynamic(expected)
+  init_argument(Home) == term.to_dynamic(expected)
 }
 
 fn max_fds() -> Dynamic {
-  case check_io(atom.create("check_io")) {
-    [first, ..] -> proplist_value(atom.create("max_fds"), first)
+  case check_io(CheckIo) {
+    [first, ..] -> proplist_value(MaxFds, first)
     [] -> atom.to_dynamic(atom.create("undefined"))
   }
 }
@@ -403,6 +403,22 @@ pub fn mark() -> BitArray {
   <<0, "albedo-standby-flush ":utf8>>
 }
 
+type SystemInfoItem {
+  CheckIo
+}
+
+type IoProperty {
+  MaxFds
+}
+
+type InitArgument {
+  Home
+}
+
+type SplitOption {
+  Global
+}
+
 @external(erlang, "binary", "match")
 fn binary_match(subject: BitArray, pattern: BitArray) -> Dynamic
 
@@ -410,19 +426,19 @@ fn binary_match(subject: BitArray, pattern: BitArray) -> Dynamic
 fn binary_part(text: String, start: Int, length: Int) -> String
 
 @external(erlang, "erlang", "system_info")
-fn check_io(item: Atom) -> List(Dynamic)
+fn check_io(item: SystemInfoItem) -> List(Dynamic)
 
 @external(erlang, "proplists", "get_value")
-fn proplist_value(key: Atom, list: Dynamic) -> Dynamic
+fn proplist_value(key: IoProperty, list: Dynamic) -> Dynamic
 
 @external(erlang, "init", "get_argument")
-fn init_argument(name: Atom) -> Dynamic
+fn init_argument(name: InitArgument) -> Dynamic
 
 @external(erlang, "binary", "split")
 fn split_lines(
   bytes: BitArray,
   pattern: BitArray,
-  options: List(Atom),
+  options: List(SplitOption),
 ) -> List(BitArray)
 
 @external(erlang, "erlang", "binary_to_atom")

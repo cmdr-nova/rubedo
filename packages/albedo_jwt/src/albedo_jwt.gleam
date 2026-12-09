@@ -6,7 +6,7 @@ import albedo_protect
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
-import gleam/erlang/atom.{type Atom}
+import gleam/erlang/atom
 import gleam/json
 
 /// Why a key could not sign.
@@ -52,7 +52,7 @@ pub fn sign(
         [entry] -> {
           let key = pem_entry_decode(entry)
           case is_rsa(key) {
-            True -> Ok(public_key_sign(message, atom.create("sha256"), key))
+            True -> Ok(public_key_sign(message, Sha256, key))
             False -> Error(InvalidKey)
           }
         }
@@ -80,6 +80,10 @@ fn is_rsa(key: Dynamic) -> Bool {
   == Ok(atom.create("RSAPrivateKey"))
 }
 
+type Digest {
+  Sha256
+}
+
 @external(erlang, "public_key", "pem_decode")
 fn pem_decode(pem: BitArray) -> List(Dynamic)
 
@@ -87,4 +91,4 @@ fn pem_decode(pem: BitArray) -> List(Dynamic)
 fn pem_entry_decode(entry: Dynamic) -> Dynamic
 
 @external(erlang, "public_key", "sign")
-fn public_key_sign(message: BitArray, digest: Atom, key: Dynamic) -> BitArray
+fn public_key_sign(message: BitArray, digest: Digest, key: Dynamic) -> BitArray

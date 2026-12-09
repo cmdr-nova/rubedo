@@ -81,6 +81,30 @@ pub fn ok() {
     0,
   )
 
+  let selectors =
+    "import gleam/erlang/atom.{type Atom as Tag} as beam
+type Item { OsPid }
+@external(erlang, \"erlang\", \"port_info\")
+fn info(port: a, item: Item) -> Tag
+@external(erlang, \"erlang\", \"port_info\")
+fn all(port: a) -> List(Tag)
+"
+  check(root, sdk, selectors, 0)
+  check(
+    root,
+    sdk,
+    selectors
+      <> "@external(erlang, \"erlang\", \"process_info\")\nfn bad(pid: a, items: List(Tag)) -> a\n",
+    1,
+  )
+  check(
+    root,
+    sdk,
+    selectors
+      <> "@external(erlang, \"erlang\", \"port_info\")\nfn bad(port: a, item: beam.Atom) -> a\n",
+    1,
+  )
+
   // Non-literal calls, pipes, captures, and value references are flagged
   // across daemon, SDK, and extension sources.
   let dynamic_call =

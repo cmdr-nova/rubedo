@@ -20,6 +20,7 @@ import albedo_clock
 import albedo_http/body as request_body
 import albedo_http/connect.{type Transport, Tcp, Tls}
 import albedo_http/framing.{type Framing}
+import albedo_http/internal/otp
 import albedo_http/pool
 import albedo_http/route.{type Route}
 import albedo_http/socket.{type Socket}
@@ -175,7 +176,7 @@ type Undefined {
 type SocketOption {
   Binary
   Active(Bool)
-  Packet(Atom)
+  Packet(otp.PacketMode)
   Nodelay(Bool)
   SendTimeout(Int)
   SendTimeoutClose(Bool)
@@ -184,7 +185,7 @@ type SocketOption {
 }
 
 type TlsOption {
-  Verify(Atom)
+  Verify(otp.Verification)
   Cacerts(List(Dynamic))
   CustomizeHostnameCheck(List(HostnameCheck))
   AlpnAdvertisedProtocols(List(BitArray))
@@ -411,7 +412,7 @@ fn connect_socket(
   let options = [
     Binary,
     Active(False),
-    Packet(atom.create("raw")),
+    Packet(otp.Raw),
     Nodelay(True),
     SendTimeout(timeout_ms),
     SendTimeoutClose(True),
@@ -458,7 +459,7 @@ fn ensure_tls(transport: Transport) -> Result(Nil, Dynamic) {
   case transport {
     Tcp -> Ok(Nil)
     Tls ->
-      case ensure_all_started(atom.create("ssl")) {
+      case otp.ensure_all_started(otp.Ssl) {
         Ok(_) -> Ok(Nil)
         Error(reason) -> Error(coerce(SslNotStarted(reason)))
       }
@@ -514,10 +515,10 @@ fn tls_options(
         Error(_) -> [ServerNameIndication(host)]
       }
       Ok([
-        Verify(atom.create("verify_peer")),
+        Verify(otp.VerifyPeer),
         Cacerts(roots),
         CustomizeHostnameCheck([
-          MatchFun(pkix_verify_hostname_match_fun(atom.create("https"))),
+          MatchFun(otp.pkix_verify_hostname_match_fun(otp.Https)),
         ]),
         AlpnAdvertisedProtocols([<<"http/1.1":utf8>>]),
         ..sni
@@ -1324,12 +1325,6 @@ fn os_type() -> #(Atom, Atom)
 
 @external(erlang, "inet", "parse_address")
 fn parse_address(host: Charlist) -> Result(Dynamic, Dynamic)
-
-@external(erlang, "application", "ensure_all_started")
-fn ensure_all_started(application: Atom) -> Result(Dynamic, Dynamic)
-
-@external(erlang, "public_key", "pkix_verify_hostname_match_fun")
-fn pkix_verify_hostname_match_fun(protocol: Atom) -> Dynamic
 
 @external(erlang, "gleam_stdlib", "identity")
 fn coerce(value: a) -> b

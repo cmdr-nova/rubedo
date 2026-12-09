@@ -27,7 +27,6 @@ import albedo_file
 import albedo_ports
 import albedo_sdk/host_resources.{type PythonScript, Resources}
 import gleam/dynamic.{type Dynamic}
-import gleam/erlang/atom.{type Atom}
 import gleam/erlang/charlist.{type Charlist}
 import gleam/erlang/port.{type Port}
 import gleam/list
@@ -49,7 +48,7 @@ pub fn install() -> Nil {
 /// another toolchain deletes that link under a running daemon until it
 /// relinks it.
 fn priv_directory() -> Option(String) {
-  case text.from_characters(code_priv_dir(atom.create("albedo"))) {
+  case text.from_characters(code_priv_dir(Albedo)) {
     Ok(Some(priv)) ->
       case albedo_file.read_link(priv) {
         Ok(target) ->
@@ -117,8 +116,12 @@ fn additions(request: PythonScript) -> List(#(Charlist, Dynamic)) {
   })
 }
 
+type Application {
+  Albedo
+}
+
 @external(erlang, "code", "priv_dir")
-fn code_priv_dir(application: Atom) -> Dynamic
+fn code_priv_dir(application: Application) -> Dynamic
 
 @external(erlang, "erlang", "binary_to_list")
 fn binary_to_list(text: String) -> Charlist

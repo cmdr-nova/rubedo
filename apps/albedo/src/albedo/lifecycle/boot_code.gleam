@@ -32,10 +32,10 @@ import gleam/string
 /// The keys `{albedo_code, Name}` of this module's persistent terms and
 /// process dictionary entry.
 type Key {
-  AlbedoCode(name: Atom)
+  AlbedoCode(name: CodeKey)
 }
 
-fn key(name: Atom) -> Key {
+fn key(name: CodeKey) -> Key {
   AlbedoCode(name)
 }
 
@@ -59,10 +59,7 @@ pub fn prepare(home: String) -> Nil {
 fn prepare_snapshot(original: List(Charlist), cache: Charlist) -> Nil {
   let paths = application_paths()
   let pins = pin_store(paths)
-  local.put(
-    local.key("albedo/lifecycle/boot_code", key(atom.create("store_pins"))),
-    pins,
-  )
+  local.put(local.key("albedo/lifecycle/boot_code", key(StorePins)), pins)
   let pinned = list.map(pins, fn(pin) { pin.0 })
   let mutable =
     list.filter(paths, fn(path) {
@@ -74,7 +71,7 @@ fn prepare_snapshot(original: List(Charlist), cache: Charlist) -> Nil {
   // The worker drops its file lists before readiness.
   case in_worker(fn() { snapshot(cache, mutable) }) {
     Ok(Nil) -> {
-      let _cached = put_term(key(atom.create("cache")), cache)
+      let _cached = put_term(key(Cache), cache)
       Nil
     }
     Error(reason) -> {
@@ -100,7 +97,7 @@ pub fn cleanup() -> Nil {
 }
 
 fn cache() -> Result(Charlist, Nil) {
-  let found = get_term(key(atom.create("cache")), undefined())
+  let found = get_term(key(Cache), undefined())
   case found == undefined() {
     True -> Error(Nil)
     False -> Ok(unsafe_charlist(found))
@@ -111,7 +108,7 @@ fn cache() -> Result(Charlist, Nil) {
 /// first turn needs at low priority. Without one, preload every reachable
 /// module, so an install removed later cannot take them away.
 pub fn start() -> Nil {
-  let preloaded = key(atom.create("preloaded"))
+  let preloaded = key(Preloaded)
   case albedo_env.lookup("ALBEDO_PRELOAD"), cache() {
     Some("0"), _ -> {
       let _stored = put_term(preloaded, Ok(0))
@@ -155,8 +152,7 @@ fn warm() -> Nil {
         |> string.split("\n")
         |> list.filter(fn(name) { name != "" })
         |> list.map(atom.create)
-      let _stored =
-        put_term(key(atom.create("warmed")), warm_batches(modules, []))
+      let _stored = put_term(key(Warmed), warm_batches(modules, []))
       Nil
     }
     Error(_) -> Nil
@@ -552,8 +548,8 @@ fn close(
         False -> {
           let declared =
             list.append(
-              app_key(app, atom.create("applications")),
-              app_key(app, atom.create("included_applications")),
+              app_key(app, Applications),
+              app_key(app, IncludedApplications),
             )
           let called =
             app_modules(app)
@@ -576,7 +572,7 @@ fn imports(module: Atom) -> List(Atom) {
     Error(_) -> []
     Ok(_) ->
       case
-        beam_chunks(unsafe_charlist(file), [atom.create("imports")])
+        beam_chunks(unsafe_charlist(file), [Imports])
         |> decode.run(imports_chunk())
       {
         Ok(imported) -> term.unique_sorted(imported)
@@ -609,10 +605,10 @@ fn index() -> dict.Dict(Atom, Atom) {
 }
 
 fn app_modules(app: Atom) -> List(Atom) {
-  app_key(app, atom.create("modules"))
+  app_key(app, Modules)
 }
 
-fn app_key(app: Atom, name: Atom) -> List(Atom) {
+fn app_key(app: Atom, name: ApplicationKey) -> List(Atom) {
   let _loaded = load_application(app)
   get_key(app, name)
   |> decode.run(decode.at([1], decode.list(atom.decoder())))
@@ -734,6 +730,23 @@ type Level {
   Low
 }
 
+type CodeKey {
+  StorePins
+  Cache
+  Preloaded
+  Warmed
+}
+
+type ApplicationKey {
+  Applications
+  IncludedApplications
+  Modules
+}
+
+type BeamChunk {
+  Imports
+}
+
 @external(erlang, "code", "get_path")
 fn get_path() -> List(Charlist)
 
@@ -753,13 +766,13 @@ fn where_is_file(name: Charlist) -> Dynamic
 fn ensure_modules_loaded(modules: List(Atom)) -> Dynamic
 
 @external(erlang, "beam_lib", "chunks")
-fn beam_chunks(file: Charlist, chunks: List(Atom)) -> Dynamic
+fn beam_chunks(file: Charlist, chunks: List(BeamChunk)) -> Dynamic
 
 @external(erlang, "application", "load")
 fn load_application(app: Atom) -> Dynamic
 
 @external(erlang, "application", "get_key")
-fn get_key(app: Atom, key: Atom) -> Dynamic
+fn get_key(app: Atom, key: ApplicationKey) -> Dynamic
 
 @external(erlang, "unicode", "characters_to_list")
 fn characters_to_list(text: String) -> Charlist

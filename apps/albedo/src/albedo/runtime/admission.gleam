@@ -850,13 +850,9 @@ pub fn stats(pool: Pool) -> Dict(String, Int) {
     #("public_reserved", count(fn(row) { !owned(row) })),
     #("cleanup_anchors", phase_in([Retained])),
     #("owned_reserved", count(owned)),
-    #("pool_mailbox", info(owner, atom.create("message_queue_len"))),
-    #("pool_bytes", info(owner, atom.create("memory"))),
-    #(
-      "table_bytes",
-      ets_info(table, atom.create("memory"))
-        * word_size(atom.create("wordsize")),
-    ),
+    #("pool_mailbox", info(owner, MessageQueueLen)),
+    #("pool_bytes", info(owner, Memory)),
+    #("table_bytes", ets_info(table, Memory) * word_size(Wordsize)),
     #("max_payload_bytes", lookup_element(table, MaxPayload, 3)),
     #("cleanup_credits", credits + unknown),
     #("unconfirmed_credits", unknown),
@@ -1522,7 +1518,7 @@ pub fn unknown_generation(pool: Pool, generation: a) -> Nil {
   )
 }
 
-fn info(pid: Pid, item: Atom) -> Int {
+fn info(pid: Pid, item: InfoItem) -> Int {
   case decode.run(process_info(pid, item), decode.at([1], decode.int)) {
     Ok(value) -> value
     Error(_) -> 0
@@ -1551,6 +1547,15 @@ fn swap(table: Table, old: row, new: row) -> Bool {
   select_replace(table, [#(old, [], [Const(new)])]) == 1
 }
 
+type InfoItem {
+  Memory
+  MessageQueueLen
+}
+
+type SystemInfoItem {
+  Wordsize
+}
+
 @external(erlang, "albedo_runtime_admission", "lookup")
 fn try_lookup(table: Table, key: key) -> List(row)
 
@@ -1573,16 +1578,16 @@ fn retained_bytes(term: a) -> Int
 fn coerce(value: a) -> b
 
 @external(erlang, "erlang", "process_info")
-fn process_info(pid: Pid, item: Atom) -> Dynamic
+fn process_info(pid: Pid, item: InfoItem) -> Dynamic
 
 @external(erlang, "erlang", "system_info")
-fn word_size(item: Atom) -> Int
+fn word_size(item: SystemInfoItem) -> Int
 
 @external(erlang, "ets", "new")
 fn ets_new(name: Atom, options: List(TableOption)) -> Table
 
 @external(erlang, "ets", "info")
-fn ets_info(table: Table, item: Atom) -> Int
+fn ets_info(table: Table, item: InfoItem) -> Int
 
 @external(erlang, "ets", "insert")
 fn insert(table: Table, row: row) -> Bool

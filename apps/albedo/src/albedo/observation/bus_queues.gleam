@@ -140,7 +140,7 @@ pub fn unsubscribe(subscription: Subscription) -> Nil {
 }
 
 pub fn has_subscribers(bus: Bus) -> Bool {
-  case decode.run(ets_info(bus.subscribers, atom.create("size")), decode.int) {
+  case decode.run(ets_info(bus.subscribers, Size), decode.int) {
     Ok(size) -> size > 0
     Error(_) -> False
   }
@@ -615,6 +615,10 @@ fn replace(table: Atom, ref: Reference, previous: a, next: a) -> Bool {
   == 1
 }
 
+type TableInfoItem {
+  Size
+}
+
 @external(erlang, "ets", "whereis")
 fn ets_whereis(table: Atom) -> Dynamic
 
@@ -631,7 +635,7 @@ fn ets_delete(table: Atom, key: Reference) -> Bool
 fn delete_object(table: Atom, row: row) -> Bool
 
 @external(erlang, "ets", "info")
-fn ets_info(table: Atom, item: Atom) -> Dynamic
+fn ets_info(table: Atom, item: TableInfoItem) -> Dynamic
 
 @external(erlang, "ets", "select_replace")
 fn select_replace(table: Atom, spec: List(spec)) -> Int

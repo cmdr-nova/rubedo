@@ -12,7 +12,7 @@ import gleam/bit_array
 import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
-import gleam/erlang/atom.{type Atom}
+import gleam/erlang/atom
 import gleam/erlang/process.{type Pid}
 import gleam/int
 import gleam/list
@@ -150,11 +150,11 @@ pub fn set_kernel_average(kilobytes: Int) -> Nil {
 /// collection shrinks it to what it holds, so the allocator can give the rest
 /// back. Run from the maintenance sweep, never from an actor's own loop.
 pub fn collect_idle() -> Nil {
-  let word = word_size(atom.create("wordsize"))
+  let word = word_size(Wordsize)
   let items = [
-    atom.create("status"),
-    atom.create("message_queue_len"),
-    atom.create("total_heap_size"),
+    Status,
+    MessageQueueLen,
+    TotalHeapSize,
   ]
   list.each(processes(), fn(pid) {
     case decode.run(process_info(pid, items), idle_heap()) {
@@ -204,12 +204,12 @@ pub fn rss(pids: List(Int)) -> List(#(Int, Int)) {
 }
 
 fn parse_rss(output: BitArray) -> List(#(Int, Int)) {
-  split_bytes(output, <<"\n">>, [atom.create("global"), atom.create("trim_all")])
+  split_bytes(output, <<"\n">>, [Global, TrimAll])
   |> list.filter_map(fn(line) {
     case
       split_bytes(trim(line), <<" ">>, [
-        atom.create("global"),
-        atom.create("trim_all"),
+        Global,
+        TrimAll,
       ])
     {
       [pid, kilobytes] ->
@@ -239,6 +239,21 @@ type CaptureType {
   Binary
 }
 
+type ProcessInfoItem {
+  Status
+  MessageQueueLen
+  TotalHeapSize
+}
+
+type SystemInfoItem {
+  Wordsize
+}
+
+type SplitOption {
+  Global
+  TrimAll
+}
+
 @external(erlang, "re", "run")
 fn run_regex(
   subject: BitArray,
@@ -250,19 +265,19 @@ fn run_regex(
 fn processes() -> List(Pid)
 
 @external(erlang, "erlang", "process_info")
-fn process_info(pid: Pid, items: List(Atom)) -> Dynamic
+fn process_info(pid: Pid, items: List(ProcessInfoItem)) -> Dynamic
 
 @external(erlang, "erlang", "garbage_collect")
 fn garbage_collect(pid: Pid) -> Bool
 
 @external(erlang, "erlang", "system_info")
-fn word_size(item: Atom) -> Int
+fn word_size(item: SystemInfoItem) -> Int
 
 @external(erlang, "binary", "split")
 fn split_bytes(
   bytes: BitArray,
   pattern: BitArray,
-  options: List(Atom),
+  options: List(SplitOption),
 ) -> List(BitArray)
 
 @external(erlang, "string", "trim")

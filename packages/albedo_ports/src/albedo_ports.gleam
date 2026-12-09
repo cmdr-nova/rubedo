@@ -260,7 +260,7 @@ pub fn find_executable(name: String) -> Result(String, Nil) {
 
 /// The OS process id of a port's program.
 pub fn os_pid(port: Port) -> Result(Int, Nil) {
-  let info = port_info(port, atom.create("os_pid"))
+  let info = port_info(port, OsPid)
   decode.run(info, decode.at([1], decode.int)) |> result.replace_error(Nil)
 }
 
@@ -300,6 +300,10 @@ fn payload_event(payload: Dynamic) -> Event {
   |> result.unwrap(Other)
 }
 
+type PortInfoItem {
+  OsPid
+}
+
 @external(erlang, "erlang", "open_port")
 fn open_port(name: Name, settings: List(Setting)) -> Port
 
@@ -310,7 +314,7 @@ fn port_command(port: Port, data: BytesTree) -> Bool
 fn port_close(port: Port) -> Bool
 
 @external(erlang, "erlang", "port_info")
-fn port_info(port: Port, item: atom.Atom) -> Dynamic
+fn port_info(port: Port, item: PortInfoItem) -> Dynamic
 
 @external(erlang, "os", "find_executable")
 fn find(name: Charlist) -> Dynamic

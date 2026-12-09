@@ -511,9 +511,13 @@ review profiles.
   declaration outside its explicit `edges` list.
 - Plain literal calls (`atom.create("ok")`, `"ok" |> atom.create`) and
   `atom.get(name)` (`erlang:binary_to_existing_atom`) are allowed. For closed
-  sets of names, map a typed enum to literal `atom.create("...")` arms or pass
-  `Atom` directly from callers instead of wrapping `atom.create(name)` in a
-  string helper.
+  OTP tags, follow the
+  [typed binding rule](contributing.md#write-gleam-and-keep-values-typed).
+- The rule also rejects raw `Atom` and `List(Atom)` selector arguments in
+  bindings for `erlang:system_info`, `port_info`, `process_info`, `fun_info`,
+  `ets:info`, the options of `binary:split/3`, and the method of
+  `httpc:request/4,5`. It checks the declared argument type, including renamed
+  imports.
 - Genuinely unavoidable bounded VM-lifetime atom creations (such as boot-time
   module manifests, opt-in distribution node/cookie setup, and a fixed process
   name binding) are listed in `edges` per exact module path and `Target`

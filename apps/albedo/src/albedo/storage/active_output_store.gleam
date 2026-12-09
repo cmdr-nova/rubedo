@@ -22,7 +22,7 @@ import gleam/bool
 import gleam/crypto
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
-import gleam/erlang/atom.{type Atom}
+import gleam/erlang/atom
 import gleam/erlang/charlist.{type Charlist}
 import gleam/erlang/process.{type Pid}
 import gleam/int
@@ -244,10 +244,7 @@ pub fn lease_at(
         when: owner_session != session,
         return: Error(unavailable),
       )
-      save(
-        meta_path(home, id),
-        map_put(atom.create("expires"), now + lease_ms, meta),
-      )
+      save(meta_path(home, id), map_put(Expires, now + lease_ms, meta))
     })
   })
 }
@@ -275,12 +272,8 @@ fn release_unlocked(home: String, id: String, now: Int) -> Nil {
       True -> {
         let updated =
           meta
-          |> map_put(
-            atom.create("owner"),
-            atom.to_dynamic(atom.create("none")),
-            _,
-          )
-          |> map_put(atom.create("recoverable"), False, _)
+          |> map_put(Owner, atom.to_dynamic(atom.create("none")), _)
+          |> map_put(Recoverable, False, _)
         save(meta_path(home, id), updated)
       }
       False -> delete_content(home, id)
@@ -538,14 +531,14 @@ fn read_spill_meta(
   use <- bool.guard(when: owner_session != session, return: Error(Nil))
   Ok(SpillMeta(
     id: id,
-    run_id: meta_string(atom.create("run_id"), meta, ""),
-    message_id: meta_string(atom.create("message_id"), meta, id),
-    kind: meta_string(atom.create("kind"), meta, "")
+    run_id: meta_string(RunId, meta, ""),
+    message_id: meta_string(MessageId, meta, id),
+    kind: meta_string(Kind, meta, "")
       |> parse_kind
       |> option.from_result,
-    order: meta_int(atom.create("order"), meta, 0),
-    high_water: meta_int(atom.create("high_water"), meta, -1),
-    recoverable: meta_bool(atom.create("recoverable"), meta, False),
+    order: meta_int(Order, meta, 0),
+    high_water: meta_int(HighWater, meta, -1),
+    recoverable: meta_bool(Recoverable, meta, False),
   ))
 }
 
@@ -663,19 +656,15 @@ fn meta_removable(home: String, id: String, now: Int) -> Bool {
     Error(_) -> True
     Ok(meta) -> {
       let alive =
-        map_get(
-          atom.create("instance"),
-          meta,
-          atom.to_dynamic(atom.create("none")),
-        )
+        map_get(Instance, meta, atom.to_dynamic(atom.create("none")))
         == instance()
         && owner_alive(map_get(
-          atom.create("owner"),
+          Owner,
           meta,
           atom.to_dynamic(atom.create("none")),
         ))
       let keep_recoverable =
-        meta_bool(atom.create("recoverable"), meta, False)
+        meta_bool(Recoverable, meta, False)
         && spill_fresh(data_path(home, id), meta, now)
       use <- bool.guard(when: alive || keep_recoverable, return: False)
       case meta_expires(meta) {
@@ -690,7 +679,7 @@ fn spill_fresh(path: String, meta: Dynamic, now: Int) -> Bool {
   case disk.info(path) {
     Ok(info) if info.size > 0 ->
       info.modified_seconds + lease_ms / 1000 > now / 1000
-    _ -> meta_int(atom.create("created"), meta, 0) + lease_ms > now
+    _ -> meta_int(Created, meta, 0) + lease_ms > now
   }
 }
 
@@ -770,17 +759,17 @@ fn new_meta(
   origin: SegmentOrigin,
 ) -> Dynamic {
   empty_map()
-  |> map_put(atom.create("session"), session, _)
-  |> map_put(atom.create("owner"), term_codec.encode(owner), _)
-  |> map_put(atom.create("instance"), instance, _)
-  |> map_put(atom.create("expires"), expires, _)
-  |> map_put(atom.create("created"), albedo_clock.system_ms(), _)
-  |> map_put(atom.create("recoverable"), origin.recoverable, _)
-  |> map_put(atom.create("run_id"), origin.run_id, _)
-  |> map_put(atom.create("message_id"), origin.message_id, _)
-  |> map_put(atom.create("kind"), kind_name(origin.kind), _)
-  |> map_put(atom.create("order"), origin.order, _)
-  |> map_put(atom.create("high_water"), origin.high_water, _)
+  |> map_put(Session, session, _)
+  |> map_put(Owner, term_codec.encode(owner), _)
+  |> map_put(Instance, instance, _)
+  |> map_put(Expires, expires, _)
+  |> map_put(Created, albedo_clock.system_ms(), _)
+  |> map_put(Recoverable, origin.recoverable, _)
+  |> map_put(RunId, origin.run_id, _)
+  |> map_put(MessageId, origin.message_id, _)
+  |> map_put(Kind, kind_name(origin.kind), _)
+  |> map_put(Order, origin.order, _)
+  |> map_put(HighWater, origin.high_water, _)
 }
 
 fn metadata(home: String, id: String) -> Result(Dynamic, String) {
@@ -802,7 +791,7 @@ fn read_metadata(home: String, id: String) -> Result(Dynamic, ReadFailure) {
 
 fn meta_session(meta: Dynamic) -> Result(String, String) {
   use raw <- result.try(
-    albedo_protect.attempt(fn() { map_get_strict(atom.create("session"), meta) })
+    albedo_protect.attempt(fn() { map_get_strict(Session, meta) })
     |> result.replace_error(unavailable),
   )
   decode.run(raw, decode.string) |> result.replace_error(unavailable)
@@ -810,25 +799,25 @@ fn meta_session(meta: Dynamic) -> Result(String, String) {
 
 fn meta_expires(meta: Dynamic) -> Result(Int, String) {
   use raw <- result.try(
-    albedo_protect.attempt(fn() { map_get_strict(atom.create("expires"), meta) })
+    albedo_protect.attempt(fn() { map_get_strict(Expires, meta) })
     |> result.replace_error(unavailable),
   )
   decode.run(raw, decode.int) |> result.replace_error(unavailable)
 }
 
-fn meta_bool(key: Atom, meta: Dynamic, default: Bool) -> Bool {
+fn meta_bool(key: MetadataKey, meta: Dynamic, default: Bool) -> Bool {
   map_get(key, meta, to_dynamic(default))
   |> decode.run(decode.bool)
   |> result.unwrap(default)
 }
 
-fn meta_int(key: Atom, meta: Dynamic, default: Int) -> Int {
+fn meta_int(key: MetadataKey, meta: Dynamic, default: Int) -> Int {
   map_get(key, meta, to_dynamic(default))
   |> decode.run(decode.int)
   |> result.unwrap(default)
 }
 
-fn meta_string(key: Atom, meta: Dynamic, default: String) -> String {
+fn meta_string(key: MetadataKey, meta: Dynamic, default: String) -> String {
   map_get(key, meta, to_dynamic(default))
   |> decode.run(decode.string)
   |> result.unwrap(default)
@@ -929,7 +918,7 @@ fn save_bytes(path: String, bytes: BitArray) -> Result(Nil, String) {
 
 /// One rarely installed immutable token distinguishes owner pids across VMs.
 fn instance() -> Dynamic {
-  let lock = #(atom.create("albedo_active_output"), atom.create("instance"))
+  let lock = #(atom.create("albedo_active_output"), Instance)
   case pinned.get(instance_pin(), "instance") {
     Ok(id) -> to_dynamic(id)
     Error(Nil) ->
@@ -1053,6 +1042,20 @@ type Mode {
   Raw
 }
 
+type MetadataKey {
+  Session
+  Owner
+  Instance
+  Expires
+  Created
+  Recoverable
+  RunId
+  MessageId
+  Kind
+  Order
+  HighWater
+}
+
 @external(erlang, "global", "trans")
 fn trans(id: #(key, Pid), run: fn() -> a) -> a
 
@@ -1101,13 +1104,13 @@ fn close(file: File) -> Dynamic
 fn empty_map() -> Dynamic
 
 @external(erlang, "maps", "put")
-fn map_put(key: Atom, value: a, map: Dynamic) -> Dynamic
+fn map_put(key: MetadataKey, value: a, map: Dynamic) -> Dynamic
 
 @external(erlang, "maps", "get")
-fn map_get(key: Atom, map: Dynamic, default: Dynamic) -> Dynamic
+fn map_get(key: MetadataKey, map: Dynamic, default: Dynamic) -> Dynamic
 
 @external(erlang, "maps", "get")
-fn map_get_strict(key: Atom, map: Dynamic) -> Dynamic
+fn map_get_strict(key: MetadataKey, map: Dynamic) -> Dynamic
 
 @external(erlang, "erlang", "pid_to_list")
 fn erl_pid_to_list(pid: Pid) -> Charlist

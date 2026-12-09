@@ -312,8 +312,8 @@ pub fn free_bytes(path: String) -> Result(Int, String) {
 fn free_line(output: BitArray) -> Result(Int, String) {
   let lines =
     split_bytes(output, <<"\n">>, [
-      atom.create("global"),
-      atom.create("trim_all"),
+      Global,
+      TrimAll,
     ])
   case lines {
     [_, line, ..] ->
@@ -595,6 +595,11 @@ fn bytes_text(bytes: BitArray) -> String {
   albedo_bytes.utf8_lossy(bytes)
 }
 
+type SplitOption {
+  Global
+  TrimAll
+}
+
 @external(erlang, "file", "open")
 fn open(path: String, modes: List(Mode)) -> Result(Device, Dynamic)
 
@@ -626,7 +631,7 @@ fn atom_to_binary(reason: Dynamic) -> String
 fn split_bytes(
   bytes: BitArray,
   pattern: BitArray,
-  options: List(Atom),
+  options: List(SplitOption),
 ) -> List(BitArray)
 
 @external(erlang, "string", "lexemes")

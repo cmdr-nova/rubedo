@@ -917,10 +917,7 @@ fn schedule_flush(state: Worker) -> Worker {
 
 fn behind(pid: Pid) -> Bool {
   case
-    decode.run(
-      process_info(pid, atom.create("message_queue_len")),
-      decode.at([1], decode.int),
-    )
+    decode.run(process_info(pid, MessageQueueLen), decode.at([1], decode.int))
   {
     Ok(length) -> length > watcher_backlog
     Error(_) -> False
@@ -991,11 +988,15 @@ fn clamp_rows(rows: Int) -> Int {
   int.clamp(rows, 1, 200)
 }
 
+type ProcessInfoItem {
+  MessageQueueLen
+}
+
 @external(erlang, "gleam_stdlib", "identity")
 fn atom_name(name: Atom) -> process.Name(ManagerMessage)
 
 @external(erlang, "erlang", "process_info")
-fn process_info(pid: Pid, item: Atom) -> Dynamic
+fn process_info(pid: Pid, item: ProcessInfoItem) -> Dynamic
 
 fn process_name(python: String, role: Charlist) -> String {
   python_name.python(python, charlist.to_string(role))

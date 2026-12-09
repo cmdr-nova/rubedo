@@ -10,7 +10,6 @@ import albedo_bytes/term
 import albedo_protect
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
-import gleam/erlang/atom.{type Atom}
 import gleam/json
 
 /// Why `decode` refused its input.
@@ -34,7 +33,7 @@ pub fn decode(bytes: BitArray) -> Result(Dynamic, DecodeError) {
     Ok(#(value, <<>>)) -> Ok(value)
     Ok(_) -> Error(TrailingContent)
     Error(crash) ->
-      case crash.reason == atom.to_dynamic(duplicate_key()) {
+      case crash.reason == term.to_dynamic(DuplicateKey) {
         True -> Error(DuplicateKey)
         False -> Error(Invalid)
       }
@@ -54,22 +53,22 @@ pub fn to_json(value: Dynamic) -> json.Json {
 
 /// The callbacks `json:decode/3` builds objects with. Pushing a key the
 /// object already holds raises `duplicate_key`, which ends the decode.
-fn decoders() -> Dict(Atom, Dynamic) {
+fn decoders() -> Dict(ObjectCallback, Dynamic) {
   dict.from_list([
-    #(atom.create("object_start"), term.to_dynamic(fn(_) { dict.new() })),
+    #(ObjectStart, term.to_dynamic(fn(_) { dict.new() })),
     #(
-      atom.create("object_push"),
+      ObjectPush,
       term.to_dynamic(
         fn(key: String, value: Dynamic, object: Dict(String, Dynamic)) {
           case dict.has_key(object, key) {
-            True -> error(duplicate_key())
+            True -> error(DuplicateKey)
             False -> dict.insert(object, key, value)
           }
         },
       ),
     ),
     #(
-      atom.create("object_finish"),
+      ObjectFinish,
       term.to_dynamic(fn(object: Dict(String, Dynamic), parent: Dynamic) {
         #(object, parent)
       }),
@@ -77,15 +76,17 @@ fn decoders() -> Dict(Atom, Dynamic) {
   ])
 }
 
-fn duplicate_key() -> Atom {
-  atom.create("duplicate_key")
+type ObjectCallback {
+  ObjectStart
+  ObjectPush
+  ObjectFinish
 }
 
 @external(erlang, "json", "decode")
 fn otp_decode(
   bytes: BitArray,
   accumulator: Nil,
-  decoders: Dict(Atom, Dynamic),
+  decoders: Dict(ObjectCallback, Dynamic),
 ) -> #(Dynamic, Nil, BitArray)
 
 @external(erlang, "json", "encode")
@@ -99,7 +100,7 @@ fn iolist_to_binary(data: Dynamic) -> String
 fn trim(bytes: BitArray) -> BitArray
 
 @external(erlang, "erlang", "error")
-fn error(reason: Atom) -> a
+fn error(reason: DecodeError) -> a
 
 @external(erlang, "gleam_stdlib", "identity")
 fn as_json(encoded: String) -> json.Json

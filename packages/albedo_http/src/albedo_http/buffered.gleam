@@ -20,13 +20,13 @@ import albedo_bytes/term
 import albedo_bytes/text
 import albedo_clock
 import albedo_http.{type Options}
+import albedo_http/internal/otp
 import albedo_http/route.{Direct}
 import albedo_http/tls
 import albedo_protect
 import gleam/bit_array
 import gleam/bool
 import gleam/dynamic.{type Dynamic}
-import gleam/erlang/atom.{type Atom}
 import gleam/erlang/charlist.{type Charlist}
 import gleam/erlang/process
 import gleam/int
@@ -65,7 +65,7 @@ pub type Error {
 /// The error's term printed on one line, as `io_lib`'s `~0p` prints it.
 pub fn describe(error: Error) -> String {
   let term = case error {
-    UnsupportedMethod -> atom.to_dynamic(atom.create("unsupported_method"))
+    UnsupportedMethod -> term.to_dynamic(UnsupportedMethod)
     Httpc(reason) -> reason
     Stream(error) -> term.to_dynamic(error)
   }
@@ -192,7 +192,7 @@ type Method {
   Put
   Patch
   Delete
-  HttpOptions
+  Options
   Trace
 }
 
@@ -204,22 +204,9 @@ fn native_method(method: String) -> Result(Method, Nil) {
     "put" -> Ok(Put)
     "patch" -> Ok(Patch)
     "delete" -> Ok(Delete)
-    "options" -> Ok(HttpOptions)
+    "options" -> Ok(Options)
     "trace" -> Ok(Trace)
     _ -> Error(Nil)
-  }
-}
-
-fn method_atom(method: Method) -> Atom {
-  case method {
-    Get -> atom.create("get")
-    Head -> atom.create("head")
-    Post -> atom.create("post")
-    Put -> atom.create("put")
-    Patch -> atom.create("patch")
-    Delete -> atom.create("delete")
-    HttpOptions -> atom.create("options")
-    Trace -> atom.create("trace")
   }
 }
 
@@ -231,7 +218,7 @@ fn method_name(method: Method) -> String {
     Put -> "PUT"
     Patch -> "PATCH"
     Delete -> "DELETE"
-    HttpOptions -> "OPTIONS"
+    Options -> "OPTIONS"
     Trace -> "TRACE"
   }
 }
@@ -276,10 +263,12 @@ fn direct(
   }
   let transport = [
     Ssl([
-      Verify(VerifyPeer),
+      Verify(otp.VerifyPeer),
       Cacerts(tls.roots(options.trust)),
       Depth(5),
-      CustomizeHostnameCheck([MatchFun(pkix_verify_hostname_match_fun(Https))]),
+      CustomizeHostnameCheck([
+        MatchFun(otp.pkix_verify_hostname_match_fun(otp.Https)),
+      ]),
       ..name
     ]),
   ]
@@ -290,7 +279,7 @@ fn direct(
       transport,
     ])
   use #(#(_, status, _), headers, body) <- result.map(exchange(
-    method_atom(method),
+    method,
     request,
     http_options,
   ))
@@ -306,15 +295,15 @@ fn direct(
 /// Every call into httpc, which starts inets and ssl and sets httpc's
 /// address family first.
 fn exchange(
-  method: Atom,
+  method: Method,
   request: Dynamic,
   options: List(HttpOption),
 ) -> Result(
   #(#(Dynamic, Int, Dynamic), List(#(Charlist, Charlist)), BitArray),
   Dynamic,
 ) {
-  let _inets_started = ensure_all_started(atom.create("inets"))
-  let _ssl_started = ensure_all_started(atom.create("ssl"))
+  let _inets_started = otp.ensure_all_started(otp.Inets)
+  let _ssl_started = otp.ensure_all_started(otp.Ssl)
   let _options_set = set_options([Ipfamily(Inet6fb4)])
   httpc_request(method, request, options, [BodyFormat(Binary)])
 }
@@ -329,23 +318,15 @@ type HttpOption {
 
 /// The `ssl` client options a direct HTTPS request verifies its server with.
 type SslOption {
-  Verify(Verification)
+  Verify(otp.Verification)
   Cacerts(List(Dynamic))
   Depth(Int)
   ServerNameIndication(Charlist)
   CustomizeHostnameCheck(List(HostnameCheck))
 }
 
-type Verification {
-  VerifyPeer
-}
-
 type HostnameCheck {
   MatchFun(Dynamic)
-}
-
-type Protocol {
-  Https
 }
 
 /// httpc's request `Options`: the body as a binary.
@@ -473,15 +454,12 @@ fn receive(
   }
 }
 
-@external(erlang, "application", "ensure_all_started")
-fn ensure_all_started(application: Atom) -> Dynamic
-
 @external(erlang, "httpc", "set_options")
 fn set_options(options: List(ClientOption)) -> Dynamic
 
 @external(erlang, "httpc", "request")
 fn httpc_request(
-  method: Atom,
+  method: Method,
   request: Dynamic,
   http_options: List(HttpOption),
   options: List(RequestOption),
@@ -489,9 +467,6 @@ fn httpc_request(
   #(#(Dynamic, Int, Dynamic), List(#(Charlist, Charlist)), BitArray),
   Dynamic,
 )
-
-@external(erlang, "public_key", "pkix_verify_hostname_match_fun")
-fn pkix_verify_hostname_match_fun(protocol: Protocol) -> Dynamic
 
 @external(erlang, "io_lib", "format")
 fn format(format: Charlist, arguments: List(Dynamic)) -> Dynamic

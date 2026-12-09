@@ -17,7 +17,7 @@ import gleam/bit_array
 import gleam/crypto
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
-import gleam/erlang/atom.{type Atom}
+import gleam/erlang/atom
 import gleam/list
 import gleam/option.{None}
 import gleam/result
@@ -40,7 +40,7 @@ pub fn build_digest() -> String {
 
 /// The albedo app directory, when the code server knows it.
 pub fn app_dir() -> Result(String, Nil) {
-  let found = lib_dir(atom.create("albedo"))
+  let found = lib_dir(Albedo)
   case decode.run(found, decode.list(decode.int)) {
     Ok(_) -> text.to_string(found)
     Error(_) -> Error(Nil)
@@ -255,5 +255,9 @@ fn digest_pin() -> pinned.Pinned(String) {
   pinned.new("albedo/lifecycle/build_identity")
 }
 
+type Application {
+  Albedo
+}
+
 @external(erlang, "code", "lib_dir")
-fn lib_dir(app: Atom) -> Dynamic
+fn lib_dir(app: Application) -> Dynamic

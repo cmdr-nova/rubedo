@@ -3,7 +3,6 @@
 //// process starts with an empty dictionary.
 
 import albedo_protect
-import gleam/erlang/atom.{type Atom}
 import gleam/erlang/process.{type Pid}
 import gleam/option.{type Option, None, Some}
 
@@ -44,7 +43,7 @@ pub fn take(key: Key(name, value)) -> Option(value) {
 /// Reads `key` from `pid`'s process dictionary without messaging it. Returns
 /// `None` when `pid` has exited or has no entry for `key`.
 pub fn peek(pid: Pid, key: Key(name, value)) -> Option(value) {
-  let info = process_info(pid, #(atom.create("dictionary"), key))
+  let info = process_info(pid, Dictionary(key))
   case is_tuple(info) {
     False -> None
     True ->
@@ -69,6 +68,10 @@ pub fn with_value(key: Key(name, value), value: value, run: fn() -> a) -> a {
   })
 }
 
+type ProcessInfoItem(name, value) {
+  Dictionary(Key(name, value))
+}
+
 type DictionaryItem(name, value)
 
 @external(erlang, "erlang", "get")
@@ -83,7 +86,7 @@ fn erase(key: Key(name, value)) -> Entry(value)
 @external(erlang, "erlang", "process_info")
 fn process_info(
   pid: Pid,
-  item: #(Atom, Key(name, value)),
+  item: ProcessInfoItem(name, value),
 ) -> DictionaryItem(name, value)
 
 @external(erlang, "erlang", "is_tuple")

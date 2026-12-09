@@ -8,6 +8,7 @@
 //// refused outside the explicit bounded VM-lifetime `edges` list, which is
 //// verified by `albedo-lint --check-allowlists`.
 
+import albedo_lint/capability_table
 import albedo_lint/index.{type Index}
 import albedo_lint/layout
 import glance
@@ -28,7 +29,7 @@ const atom_module = "gleam/erlang/atom"
 const create_function = "create"
 
 const details =
-  "Pass a plain string literal to atom.create(\"...\"), map a closed enum to literal atom.create arms, or use atom.get(name) to look up an existing atom without allocating new ones. Add genuinely unavoidable bounded VM-lifetime atom creations to edges in tools/lint/src/albedo_lint/rules/dynamic_atom.gleam with a one-line reason."
+  "Pass a plain string literal to atom.create(\"...\"), pass a typed constructor for a closed OTP tag, or use atom.get(name) to look up an existing atom without allocating new ones. Add genuinely unavoidable bounded VM-lifetime atom creations to edges in tools/lint/src/albedo_lint/rules/dynamic_atom.gleam with a one-line reason."
 
 /// Which dynamic atom creation form an audited edge permits.
 pub type Target {
@@ -307,6 +308,78 @@ fn check(
           False -> Error(Nil)
         }
       })
+      |> list.append(untyped_selectors(module))
+  }
+}
+
+/// The selector argument of these OTP queries has a closed vocabulary. Other
+/// arguments (including ETS table names) and foreign replies may contain atoms.
+fn untyped_selectors(module: glance.Module) -> List(rule.RuleError) {
+  let names = capability_table.names(module)
+  list.filter_map(module.functions, fn(definition) {
+    let parameters = definition.definition.parameters
+    use position <- result.try(
+      list.find_map(definition.attributes, selector_position(
+        _,
+        list.length(parameters),
+      )),
+    )
+    case list.drop(parameters, position) {
+      [glance.FunctionParameter(type_: Some(annotation), ..), ..] ->
+        raw_selector(names, annotation)
+        |> result.map(fn(location) {
+          rule.error(
+            message: "Raw Atom in a closed OTP selector argument",
+            details: "Give the selector a Gleam custom type whose constructors encode the OTP tags and accept it in the external signature.",
+            location:,
+          )
+        })
+      _ -> Error(Nil)
+    }
+  })
+}
+
+fn selector_position(
+  attribute: glance.Attribute,
+  arity: Int,
+) -> Result(Int, Nil) {
+  case attribute {
+    glance.Attribute(
+      "external",
+      [
+        glance.Variable(_, "erlang"),
+        glance.String(_, owner),
+        glance.String(_, function),
+      ],
+    ) ->
+      case owner, function, arity {
+        "erlang", "system_info", 1 -> Ok(0)
+        "erlang", "port_info", 2
+        | "erlang", "process_info", 2
+        | "erlang", "fun_info", 2
+        | "ets", "info", 2
+        -> Ok(1)
+        "binary", "split", 3 -> Ok(2)
+        "httpc", "request", 4 | "httpc", "request", 5 -> Ok(0)
+        _, _, _ -> Error(Nil)
+      }
+    _ -> Error(Nil)
+  }
+}
+
+fn raw_selector(
+  names: capability_table.Names,
+  annotation: glance.Type,
+) -> Result(glance.Span, Nil) {
+  case annotation {
+    glance.NamedType(name: "List", module: None, parameters: [item], ..) ->
+      raw_selector(names, item)
+    glance.NamedType(location:, name:, module:, parameters: []) ->
+      case capability_table.lookup(names, module, name) {
+        Ok(#("gleam/erlang/atom", "Atom")) -> Ok(location)
+        _ -> Error(Nil)
+      }
+    _ -> Error(Nil)
   }
 }
 

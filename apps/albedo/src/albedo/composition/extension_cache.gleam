@@ -146,7 +146,7 @@ fn written(file: String, bytes: BitArray) -> Result(Nil, WriteError) {
 }
 
 fn app_dir() -> Result(String, Nil) {
-  let found = lib_dir(atom.create("albedo"))
+  let found = lib_dir(Albedo)
   case decode.run(found, decode.list(decode.int)) {
     Ok(_) -> text.to_string(found)
     Error(_) -> Error(Nil)
@@ -161,8 +161,12 @@ fn restore(entry: #(String, Option(String))) -> Nil {
   }
 }
 
+type Application {
+  Albedo
+}
+
 @external(erlang, "code", "lib_dir")
-fn lib_dir(app: atom.Atom) -> Dynamic
+fn lib_dir(app: Application) -> Dynamic
 
 @external(erlang, "erlang", "binary_to_term")
 fn binary_to_term(bytes: BitArray) -> Dynamic

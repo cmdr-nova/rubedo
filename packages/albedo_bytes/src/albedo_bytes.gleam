@@ -1,12 +1,12 @@
 //// Byte operations for binary protocol decoders. Protocol framing stays with
 //// the caller; these operations only validate, search, or compact binaries.
 
+import albedo_bytes/term
 import albedo_protect
 import gleam/bit_array
 import gleam/bool
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
-import gleam/erlang/atom.{type Atom}
 import gleam/int
 import gleam/list
 import gleam/result
@@ -160,12 +160,16 @@ fn carriage_return(bytes: BitArray, before: Int, default: Int) -> Int {
   }
 }
 
+type MatchFailure {
+  Nomatch
+}
+
 type MatchOption {
   Scope(#(Int, Int))
 }
 
 fn no_match() -> Dynamic {
-  atom.to_dynamic(atom.create("nomatch"))
+  term.to_dynamic(Nomatch)
 }
 
 @external(erlang, "binary", "match")
@@ -217,12 +221,21 @@ pub fn base64_decode(text: String) -> Result(BitArray, Nil) {
 pub fn base64_url_decode(text: String) -> Result(BitArray, Nil) {
   let options =
     dict.from_list([
-      #(atom.create("mode"), atom.to_dynamic(atom.create("urlsafe"))),
-      #(atom.create("padding"), dynamic.bool(False)),
+      #(Mode, term.to_dynamic(Urlsafe)),
+      #(Padding, dynamic.bool(False)),
     ])
   // `base64:decode/2` reports invalid input by raising.
   albedo_protect.attempt(fn() { erlang_base64_decode_options(text, options) })
   |> result.replace_error(Nil)
+}
+
+type Base64Option {
+  Mode
+  Padding
+}
+
+type Base64Mode {
+  Urlsafe
 }
 
 @external(erlang, "base64", "decode")
@@ -231,5 +244,5 @@ fn erlang_base64_decode(text: String) -> BitArray
 @external(erlang, "base64", "decode")
 fn erlang_base64_decode_options(
   text: String,
-  options: dict.Dict(Atom, Dynamic),
+  options: dict.Dict(Base64Option, Dynamic),
 ) -> BitArray

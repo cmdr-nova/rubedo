@@ -72,6 +72,15 @@ Keep that Erlang code as a thin binding with a comment explaining why it stays
 in Erlang, and keep policy and orchestration in Gleam. When a change touches an
 Erlang module, move whatever Gleam can express in the same change.
 
+Represent a closed set of OTP tags with a Gleam custom type at the binding. For
+example, declare a port information item with the variant `OsPid` and accept
+that type in the `port_info` binding. On the Erlang target, `OsPid` encodes as
+`os_pid` and `Active(False)` encodes as `{active, false}`. Pass the constructor
+directly. Do not convert it to a string or rebuild it with `atom.create`. Keep
+`Atom` when the interface accepts arbitrary atoms. Check the exact spelling,
+arity, and field order before typing a foreign term. Decode open-ended replies
+before treating them as a closed type.
+
 Keep typed values through internal operations and encode JSON at the wire
 boundary. Do not encode an observation to JSON and parse it again to add fields.
 A [`command.StateOp`](../packages/albedo_sdk/src/albedo_sdk/command.gleam)

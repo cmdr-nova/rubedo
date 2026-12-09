@@ -111,19 +111,27 @@ type Event {
   Late(Int)
 }
 
+type MonitorOption {
+  LongGc(Int)
+  LongSchedule(Int)
+  LargeHeap(Int)
+  BusyPort
+  BusyDistPort
+}
+
 type Window {
   Window(since: Int, lines: Int, dropped: Int)
 }
 
 fn init(watching: process.Subject(Nil), options: Options) -> Nil {
   let settings = [
-    to_dynamic(#(atom.create("long_gc"), options.long_gc)),
-    to_dynamic(#(atom.create("long_schedule"), options.long_schedule)),
-    to_dynamic(#(atom.create("large_heap"), options.large_heap)),
+    LongGc(options.long_gc),
+    LongSchedule(options.long_schedule),
+    LargeHeap(options.large_heap),
     ..case options.busy_port {
       True -> [
-        atom.to_dynamic(atom.create("busy_port")),
-        atom.to_dynamic(atom.create("busy_dist_port")),
+        BusyPort,
+        BusyDistPort,
       ]
       False -> []
     }
@@ -285,19 +293,18 @@ fn monitor_event() -> decode.Decoder(#(Dynamic, Atom, Dynamic)) {
 
 fn summary(kind: Atom, info: Dynamic) -> String {
   case atom.to_string(kind) {
-    "long_gc" -> format("~b ms", [property(info, atom.create("timeout"))])
+    "long_gc" -> format("~b ms", [property(info, Timeout)])
     "long_schedule" ->
       case is_list(info) {
-        True -> format("~b ms", [property(info, atom.create("timeout"))])
+        True -> format("~b ms", [property(info, Timeout)])
         False -> ""
       }
-    "large_heap" ->
-      format("~b words", [property(info, atom.create("heap_size"))])
+    "large_heap" -> format("~b words", [property(info, HeapSize)])
     _ -> ""
   }
 }
 
-fn property(info: Dynamic, key: Atom) -> Dynamic {
+fn property(info: Dynamic, key: StallProperty) -> Dynamic {
   get_value(key, info, to_dynamic(0))
 }
 
@@ -309,9 +316,9 @@ fn name(pid: Dynamic) -> String {
     False -> format("~0p", [label])
     True -> {
       let info =
-        process_info(pid, [
-          atom.create("registered_name"),
-          atom.create("initial_call"),
+        process_info_items(pid, [
+          RegisteredName,
+          InitialCall,
         ])
       let identity = {
         use registered <- decode.field(0, decode.at([1], decode.dynamic))
@@ -337,10 +344,7 @@ fn format(template: String, arguments: List(Dynamic)) -> String {
 }
 
 fn message_queue_len() -> Int {
-  decode.run(
-    self_info(atom.create("message_queue_len")),
-    decode.at([1], decode.int),
-  )
+  decode.run(self_info(MessageQueueLen), decode.at([1], decode.int))
   |> result.unwrap(0)
 }
 
@@ -348,12 +352,23 @@ fn whereis(name: Atom) -> Result(Pid, Nil) {
   albedo_process.decode_pid(erlang_whereis(name))
 }
 
-fn self_info(item: Atom) -> Dynamic {
+fn self_info(item: ProcessInfoItem) -> Dynamic {
   process_info(to_dynamic(process.self()), item)
 }
 
+type StallProperty {
+  Timeout
+  HeapSize
+}
+
+type ProcessInfoItem {
+  MessageQueueLen
+  RegisteredName
+  InitialCall
+}
+
 @external(erlang, "erlang", "system_monitor")
-fn system_monitor(monitor: Pid, settings: List(Dynamic)) -> Dynamic
+fn system_monitor(monitor: Pid, settings: List(MonitorOption)) -> Dynamic
 
 @external(erlang, "erlang", "whereis")
 fn erlang_whereis(name: Atom) -> Dynamic
@@ -362,7 +377,10 @@ fn erlang_whereis(name: Atom) -> Dynamic
 fn register(name: Atom, pid: Pid) -> Bool
 
 @external(erlang, "erlang", "process_info")
-fn process_info(pid: Dynamic, items: items) -> Dynamic
+fn process_info_items(pid: Dynamic, items: List(ProcessInfoItem)) -> Dynamic
+
+@external(erlang, "erlang", "process_info")
+fn process_info(pid: Dynamic, item: ProcessInfoItem) -> Dynamic
 
 @external(erlang, "erlang", "is_pid")
 fn is_pid(term: Dynamic) -> Bool
@@ -374,7 +392,7 @@ fn is_list(term: Dynamic) -> Bool
 fn get_label(pid: Dynamic) -> Dynamic
 
 @external(erlang, "proplists", "get_value")
-fn get_value(key: Atom, list: Dynamic, default: Dynamic) -> Dynamic
+fn get_value(key: StallProperty, list: Dynamic, default: Dynamic) -> Dynamic
 
 @external(erlang, "io_lib", "format")
 fn io_lib_format(template: String, arguments: List(Dynamic)) -> Dynamic

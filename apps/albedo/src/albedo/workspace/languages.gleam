@@ -112,9 +112,9 @@ fn table() -> Table {
 /// primary claim, then popular languages, then the language listing more
 /// extensions, then file order.
 fn load() -> Result(Table, Nil) {
-  let _started = ensure_all_started(atom.create("yamerl"))
+  let _started = ensure_all_started(Yamerl)
   use directory <- result.try(priv.shipped("linguist") |> option.to_result(Nil))
-  let options = [Schema(atom.create("failsafe")), NodeMods([])]
+  let options = [Schema(Failsafe), NodeMods([])]
   let document = parse_file(directory <> "/languages.yml", options)
   let popular = parse_file(directory <> "/popular.yml", options)
   use document <- result.try(single_list(document))
@@ -256,12 +256,20 @@ fn undefined() -> Dynamic {
 
 /// yamerl_constr options, spelled as its `{Name, Value}` tuples.
 type ParseOption {
-  Schema(atom.Atom)
+  Schema(YamlSchema)
   NodeMods(List(Dynamic))
 }
 
+type Application {
+  Yamerl
+}
+
+type YamlSchema {
+  Failsafe
+}
+
 @external(erlang, "application", "ensure_all_started")
-fn ensure_all_started(application: atom.Atom) -> Dynamic
+fn ensure_all_started(application: Application) -> Dynamic
 
 @external(erlang, "yamerl_constr", "file")
 fn parse_file(path: String, options: List(ParseOption)) -> List(Dynamic)

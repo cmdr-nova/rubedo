@@ -32,7 +32,7 @@ pub fn parse_document(data: String) -> Result(Node, Error) {
   use _ <- result.try(reject_anchors_and_aliases(data))
   let options = [
     StrNodeAsBinary(True),
-    Schema(atom.create("failsafe")),
+    Schema(Failsafe),
     NodeMods([]),
     KeepDuplicateKeys(True),
     IgnoreUnrecognizedTags(False),
@@ -46,7 +46,7 @@ pub fn parse_document(data: String) -> Result(Node, Error) {
 /// Tokenize `data` and reject YAML anchors or aliases before value
 /// construction.
 pub fn reject_anchors_and_aliases(data: String) -> Result(Nil, Error) {
-  let _started = ensure_all_started(atom.create("yamerl"))
+  let _started = ensure_all_started(Yamerl)
   let alias = atom.create("yamerl_alias")
   let anchor = atom.create("yamerl_anchor")
   let ok = atom.create("ok")
@@ -115,14 +115,22 @@ type TokenOption {
 /// `yamerl_constr:string` options, spelled as its `{Name, Value}` tuples.
 type ConstructOption {
   StrNodeAsBinary(Bool)
-  Schema(Atom)
+  Schema(YamlSchema)
   NodeMods(List(Dynamic))
   KeepDuplicateKeys(Bool)
   IgnoreUnrecognizedTags(Bool)
 }
 
+type Application {
+  Yamerl
+}
+
+type YamlSchema {
+  Failsafe
+}
+
 @external(erlang, "application", "ensure_all_started")
-fn ensure_all_started(application: Atom) -> Dynamic
+fn ensure_all_started(application: Application) -> Dynamic
 
 @external(erlang, "yamerl_parser", "string")
 fn tokenize(yaml: String, options: List(TokenOption)) -> Dynamic
