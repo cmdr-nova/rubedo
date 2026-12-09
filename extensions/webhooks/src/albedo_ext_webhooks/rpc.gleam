@@ -1,6 +1,7 @@
 import albedo_ext_webhooks/ledger as hooks
 import albedo_sdk/host
 import albedo_sdk/rpc
+import albedo_sdk/storage
 import gleam/bit_array
 import gleam/dynamic
 import gleam/dynamic/decode
@@ -73,24 +74,7 @@ fn dispatch(
       use _ <- result.try(parse(args, [], decode.success(Nil)))
       hooks.list(db, actor, session) |> result.map(json.array(_, view))
     }
-    "webhooks.delivery" -> {
-      use id <- result.try(parse(
-        args,
-        ["id"],
-        decode.field("id", decode.string, decode.success),
-      ))
-      use item <- result.try(hooks.delivery(db, session, id))
-      let body =
-        bit_array.to_string(item.body) |> result.unwrap("[binary payload]")
-      Ok(
-        json.object([
-          #("id", json.string(item.id)),
-          #("hook", json.string(item.hook)),
-          #("name", json.string(item.name)),
-          #("body", json.string(body)),
-        ]),
-      )
-    }
+    "webhooks.delivery" -> delivery(db, session, args)
     "webhooks.create" -> {
       let decoder = {
         use name <- decode.field("name", decode.string)
@@ -132,30 +116,7 @@ fn dispatch(
       changed(context, receipt.hook)
       provisioned(receipt, view)
     }
-    "webhooks.configure" -> {
-      let decoder = {
-        use #(id, revision) <- decode.then(id_revision_decoder())
-        use header <- decode.field("header", decode.string)
-        use prefix <- decode.field("prefix", decode.string)
-        decode.success(#(id, revision, header, prefix))
-      }
-      use #(id, revision, header, prefix) <- result.try(parse(
-        args,
-        ["id", "revision", "header", "prefix"],
-        decoder,
-      ))
-      use updated <- result.map(hooks.configure(
-        db,
-        actor,
-        session,
-        id,
-        revision,
-        header,
-        prefix,
-      ))
-      changed(context, updated)
-      view(updated)
-    }
+    "webhooks.configure" -> configure(context, args)
     "webhooks.enable" | "webhooks.disable" | "webhooks.delete" -> {
       use #(id, revision) <- result.try(parse(
         args,
@@ -179,6 +140,59 @@ fn dispatch(
     }
     _ -> Error(hooks.Invalid("unknown webhook method"))
   }
+}
+
+fn delivery(
+  db: storage.Storage,
+  session: String,
+  args: dynamic.Dynamic,
+) -> Result(json.Json, hooks.Error) {
+  use id <- result.try(parse(
+    args,
+    ["id"],
+    decode.field("id", decode.string, decode.success),
+  ))
+  use item <- result.try(hooks.delivery(db, session, id))
+  let body = bit_array.to_string(item.body) |> result.unwrap("[binary payload]")
+  Ok(
+    json.object([
+      #("id", json.string(item.id)),
+      #("hook", json.string(item.hook)),
+      #("name", json.string(item.name)),
+      #("body", json.string(body)),
+    ]),
+  )
+}
+
+fn configure(
+  context: host.Context,
+  args: dynamic.Dynamic,
+) -> Result(json.Json, hooks.Error) {
+  let db = context.storage
+  let session = context.session
+  let actor = hooks.Agent(session)
+  let decoder = {
+    use #(id, revision) <- decode.then(id_revision_decoder())
+    use header <- decode.field("header", decode.string)
+    use prefix <- decode.field("prefix", decode.string)
+    decode.success(#(id, revision, header, prefix))
+  }
+  use #(id, revision, header, prefix) <- result.try(parse(
+    args,
+    ["id", "revision", "header", "prefix"],
+    decoder,
+  ))
+  use updated <- result.map(hooks.configure(
+    db,
+    actor,
+    session,
+    id,
+    revision,
+    header,
+    prefix,
+  ))
+  changed(context, updated)
+  hooks.to_json(updated, context.intake_port())
 }
 
 fn provisioned(
