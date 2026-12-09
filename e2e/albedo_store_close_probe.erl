@@ -10,7 +10,7 @@ hold_json() ->
     [Name] = [N || N <- registered(), lists:prefix("albedo_registry", atom_to_list(N))],
     {ok, Runtime} = 'albedo@session@registry':host('gleam@erlang@process':named_subject(Name)),
     Ledger = 'albedo@runtime':ledger(Runtime),
-    {store, _, _, {some, Captures}, _, _} = Ledger,
+    {store, _, _, _, {some, Captures}, _, _} = Ledger,
     Lane = albedo_sqlite@readers:owner(Captures),
     Caller = self(),
     spawn(fun() ->

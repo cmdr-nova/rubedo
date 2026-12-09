@@ -99,9 +99,9 @@ pub fn read_batch(
   tail: Int,
 ) -> Result(Option(#(session.Page, String)), sdk_http_api.Failure) {
   case albedo_protect.attempt(fn() { session.read(worker, after) }) {
-    Error(_) -> Ok(None)
-    Ok(read) -> {
-      use page <- result.try(result.map_error(read, refusal.failure))
+    Error(_) | Ok(Ok(None)) -> Ok(None)
+    Ok(Error(problem)) -> Error(refusal.failure(problem))
+    Ok(Ok(Some(page))) -> {
       use batch <- result.try(session_batch(secret, ledger, page, after, tail))
       Ok(Some(#(page, batch)))
     }

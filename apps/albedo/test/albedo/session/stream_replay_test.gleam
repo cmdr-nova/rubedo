@@ -31,7 +31,7 @@ fn turn(harness: h.Harness, text: String) -> Nil {
 }
 
 fn cursor(harness: h.Harness) -> session.Cursor {
-  let assert Ok(page) = session.read(harness.session, None)
+  let assert Ok(Some(page)) = session.read(harness.session, None)
   page.cursor
 }
 
@@ -45,7 +45,7 @@ pub fn a_current_cursor_replays_only_later_events_in_order_test() -> Nil {
   let old = cursor(harness)
   turn(harness, "next prompt")
   turn(harness, "last prompt")
-  let assert Ok(page) = session.read(harness.session, Some(old))
+  let assert Ok(Some(page)) = session.read(harness.session, Some(old))
   assert page.snapshot == None
   assert page.cursor.generation == old.generation
   assert page.cursor.sequence > old.sequence
@@ -54,7 +54,8 @@ pub fn a_current_cursor_replays_only_later_events_in_order_test() -> Nil {
   let assert Ok(#(_, after_next)) = string.split_once(replayed, "next prompt")
   assert string.contains(after_next, "last prompt")
   // Caught up: nothing more, and the cursor stays.
-  let assert Ok(caught_up) = session.read(harness.session, Some(page.cursor))
+  let assert Ok(Some(caught_up)) =
+    session.read(harness.session, Some(page.cursor))
   assert caught_up.events == []
   assert caught_up.snapshot == None
   assert caught_up.cursor == page.cursor
@@ -75,7 +76,7 @@ pub fn a_replaced_actors_cursor_resets_onto_durable_history_test() -> Nil {
     |> process.selector_receive(5000)
   let harness = h.reopen(harness)
   turn(harness, "after the replacement")
-  let assert Ok(page) = session.read(harness.session, Some(old))
+  let assert Ok(Some(page)) = session.read(harness.session, Some(old))
   let assert Some(_) = page.snapshot
   assert page.cursor.generation != old.generation
   assert page.cursor == cursor(harness)
@@ -96,7 +97,7 @@ pub fn an_evicted_cursor_resets_in_the_same_generation_test() -> Nil {
   h.push(harness, [h.Reply(events, h.Ends(h.text_turn("done")))])
   let _ = h.say(harness, "newest prompt")
   h.idle(harness, 10_000)
-  let assert Ok(page) = session.read(harness.session, Some(old))
+  let assert Ok(Some(page)) = session.read(harness.session, Some(old))
   let assert Some(_) = page.snapshot
   assert page.cursor.generation == old.generation
   h.stop(harness)
@@ -130,5 +131,27 @@ pub fn a_reset_that_cannot_read_history_hands_out_no_cursor_test() -> Nil {
         on: db,
       )
     })
+  h.stop(harness)
+}
+
+pub fn a_stopped_session_returns_no_next_batch_test() -> Nil {
+  let harness = h.start([], [])
+  let ledger = runtime.ledger(harness.host)
+  let old = cursor(harness)
+  let assert Ok(pid) = process.subject_owner(harness.session)
+  let monitor = process.monitor(pid)
+  process.kill(pid)
+  let assert Ok(_) =
+    process.new_selector()
+    |> process.select_specific_monitor(monitor, fn(down) { down })
+    |> process.selector_receive(5000)
+  assert http_session_stream.read_batch(
+      "secret",
+      ledger,
+      harness.session,
+      Some(old),
+      2,
+    )
+    == Ok(None)
   h.stop(harness)
 }

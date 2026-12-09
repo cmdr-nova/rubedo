@@ -1083,17 +1083,20 @@ pub fn consumed(
 
 /// Events after the fully consumed actor cursor. A reset returns a captured
 /// session state; the HTTP owner reads history through its durable boundary.
-pub fn read(session: Session, after: Option(Cursor)) -> Result(Page, Refusal) {
-  use #(cursor, events, unobserved) <- result.try(
-    actor_call.try_call(session, 5000, Read(after, _))
-    |> result.replace_error(refusal.Unavailable("the session did not answer"))
-    |> result.flatten,
-  )
-  case unobserved {
-    None -> Ok(Page(cursor, events, None))
-    Some(observe) ->
+/// Returns `Ok(None)` when the session actor has stopped or does not answer.
+pub fn read(
+  session: Session,
+  after: Option(Cursor),
+) -> Result(Option(Page), Refusal) {
+  case actor_call.try_call(session, 5000, Read(after, _)) {
+    Error(_) -> Ok(None)
+    Ok(Error(refusal)) -> Error(refusal)
+    Ok(Ok(#(cursor, events, None))) -> Ok(Some(Page(cursor, events, None)))
+    Ok(Ok(#(_, _, Some(observe)))) ->
       observe()
-      |> result.map(fn(capture) { Page(capture.cursor, [], Some(capture)) })
+      |> result.map(fn(capture) {
+        Some(Page(capture.cursor, [], Some(capture)))
+      })
   }
 }
 
