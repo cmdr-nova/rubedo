@@ -168,58 +168,7 @@ fn resolve(
         },
         same: fn(a, b) { a.auth == b.auth },
         stream: fn(connection, request, on_event) {
-          let auth = connection.auth
-          let owner = wire.owner(auth)
-          use _ <- result.try(case context.fast {
-            False -> Ok(Nil)
-            True ->
-              case fast.for_model(request.model), auth {
-                Some(_), wire.ApiKey(_) -> Ok(Nil)
-                Some(_), _ ->
-                  Error(types.InvalidRequest(
-                    "Claude Fast mode is available only for Console API key profiles; Claude Code OAuth support is not documented",
-                  ))
-                None, _ ->
-                  Error(types.InvalidRequest(
-                    "Claude Fast mode is not documented for this exact model id",
-                  ))
-              }
-          })
-          files.ensure(
-            context.home,
-            wire.auth_header(auth),
-            owner,
-            endpoint,
-            request,
-          )
-          let refused = process.new_subject()
-          let outcome =
-            wire.stream_for_mode(
-              context.home,
-              auth,
-              extension.within_listed_efforts(
-                request,
-                lookup(request.model, None),
-              ),
-              context.fast,
-              fn(event) {
-                case event {
-                  types.RefusalHeaders(429, headers) ->
-                    process.send(refused, headers)
-                  _ -> Nil
-                }
-                on_event(event)
-              },
-            )
-          case outcome, connection.stored {
-            Error(types.Refused(_, Some(429), _)), Some(stored) ->
-              process.receive(refused, 0)
-              |> result.unwrap([])
-              |> accounts.limit_until(albedo_clock.system_ms())
-              |> accounts.limit(stored, _)
-            _, _ -> Nil
-          }
-          outcome
+          stream_connection(context, connection, request, on_event)
         },
         reject: fn(connection) { expire(connection) },
       ),
@@ -251,6 +200,61 @@ fn resolve(
       count: Some(count(context, auth.auth, _)),
     ),
   )
+}
+
+fn validate_fast_mode(
+  enabled: Bool,
+  model: String,
+  auth: wire.Auth,
+) -> Result(Nil, types.Error) {
+  use <- bool.guard(!enabled, Ok(Nil))
+  case fast.for_model(model), auth {
+    Some(_), wire.ApiKey(_) -> Ok(Nil)
+    Some(_), _ ->
+      Error(types.InvalidRequest(
+        "Claude Fast mode is available only for Console API key profiles; Claude Code OAuth support is not documented",
+      ))
+    None, _ ->
+      Error(types.InvalidRequest(
+        "Claude Fast mode is not documented for this exact model id",
+      ))
+  }
+}
+
+fn stream_connection(
+  context: extension.ModelContext,
+  connection: Connection,
+  request: types.Request,
+  on_event: fn(types.Event) -> types.Control,
+) -> Result(types.Turn, types.Error) {
+  let auth = connection.auth
+  let owner = wire.owner(auth)
+  use _ <- result.try(validate_fast_mode(context.fast, request.model, auth))
+  files.ensure(context.home, wire.auth_header(auth), owner, endpoint, request)
+  let refused = process.new_subject()
+  let outcome =
+    wire.stream_for_mode(
+      context.home,
+      auth,
+      extension.within_listed_efforts(request, lookup(request.model, None)),
+      context.fast,
+      fn(event) {
+        case event {
+          types.RefusalHeaders(429, headers) -> process.send(refused, headers)
+          _ -> Nil
+        }
+        on_event(event)
+      },
+    )
+  case outcome, connection.stored {
+    Error(types.Refused(_, Some(429), _)), Some(stored) ->
+      process.receive(refused, 0)
+      |> result.unwrap([])
+      |> accounts.limit_until(albedo_clock.system_ms())
+      |> accounts.limit(stored, _)
+    _, _ -> Nil
+  }
+  outcome
 }
 
 /// Anthropic's own count of a request, through the profile's current
