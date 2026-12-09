@@ -189,86 +189,11 @@ fn step(ledger: store.Store, base: Int, model: Model, operation: Op) -> Model {
         False -> admit(ledger, base, model, id, fingerprint, target, fault)
       }
     Reject(id, fingerprint, target) ->
-      case list.contains(model.pruned, id) {
-        True -> model
-        False -> {
-          let outcome =
-            operations.reject(
-              ledger,
-              request(base, id, fingerprint, target),
-              operations.Rejection(429, "queue_full", "the queue is full"),
-            )
-          case dict.get(model.receipts, id) {
-            Ok(receipt) -> {
-              replayed(outcome, receipt, fingerprint, target)
-              model
-            }
-            Error(Nil) -> {
-              let assert Ok(operations.Receipt(status: operations.Rejected, ..)) =
-                outcome
-              let receipt = Receipt(fingerprint, target, "rejected", None, None)
-              Model(..model, receipts: dict.insert(model.receipts, id, receipt))
-            }
-          }
-        }
-      }
-    Cancel(target, refused) -> {
-      case refused {
-        True -> {
-          let assert Ok(Nil) =
-            store.query(ledger, fn(db) {
-              albedo_sqlite.exec(
-                "CREATE TRIGGER refuse BEFORE UPDATE ON operations WHEN NEW.delivery='cancelled' BEGIN SELECT RAISE(ABORT,'store refused'); END",
-                on: db,
-              )
-            })
-          Nil
-        }
-        False -> Nil
-      }
-      let cancelled = operations.cancel(ledger, session(target))
-      let waiting = result_unwrap(dict.get(model.queues, target), [])
-      case refused {
-        True -> {
-          let assert Ok(Nil) =
-            store.query(ledger, fn(db) {
-              albedo_sqlite.exec("DROP TRIGGER refuse", on: db)
-            })
-          // A refused cancellation leaves every input waiting, unless there
-          // was nothing to cancel.
-          case waiting {
-            [] -> {
-              let assert Ok([]) = cancelled
-              model
-            }
-            _ -> {
-              let assert Error(_) = cancelled
-              model
-            }
-          }
-        }
-        False -> {
-          let assert Ok(ids) = cancelled
-          assert list.sort(ids, string.compare)
-            == list.sort(list.map(waiting, identity(base, _)), string.compare)
-          cancel(model, target, waiting)
-        }
-      }
-    }
-    CancelThrough(target, order) -> {
-      let waiting = result_unwrap(dict.get(model.queues, target), [])
-      let through =
-        list.filter(waiting, fn(id) {
-          case dict.get(model.receipts, id) {
-            Ok(Receipt(order: Some(at), ..)) -> at <= order
-            _ -> False
-          }
-        })
-      let assert Ok(ids) =
-        operations.cancel_through(ledger, session(target), order)
-      assert ids == list.map(through, identity(base, _))
-      cancel(model, target, through)
-    }
+      reject_request(ledger, base, model, id, fingerprint, target)
+    Cancel(target, refused) ->
+      cancel_requests(ledger, base, model, target, refused)
+    CancelThrough(target, order) ->
+      cancel_through(ledger, base, model, target, order)
     Prune -> {
       let assert Ok(Nil) =
         operations.prune_at(ledger, base + operations.retention_ms + 86_400_000)
@@ -282,6 +207,109 @@ fn step(ledger: store.Store, base: Int, model: Model, operation: Op) -> Model {
       )
     }
   }
+}
+
+fn reject_request(
+  ledger: store.Store,
+  base: Int,
+  model: Model,
+  id: Int,
+  fingerprint: Int,
+  target: Int,
+) -> Model {
+  case list.contains(model.pruned, id) {
+    True -> model
+    False -> {
+      let outcome =
+        operations.reject(
+          ledger,
+          request(base, id, fingerprint, target),
+          operations.Rejection(429, "queue_full", "the queue is full"),
+        )
+      case dict.get(model.receipts, id) {
+        Ok(receipt) -> {
+          replayed(outcome, receipt, fingerprint, target)
+          model
+        }
+        Error(Nil) -> {
+          let assert Ok(operations.Receipt(status: operations.Rejected, ..)) =
+            outcome
+          let receipt = Receipt(fingerprint, target, "rejected", None, None)
+          Model(..model, receipts: dict.insert(model.receipts, id, receipt))
+        }
+      }
+    }
+  }
+}
+
+fn cancel_requests(
+  ledger: store.Store,
+  base: Int,
+  model: Model,
+  target: Int,
+  refused: Bool,
+) -> Model {
+  case refused {
+    True -> {
+      let assert Ok(Nil) =
+        store.query(ledger, fn(db) {
+          albedo_sqlite.exec(
+            "CREATE TRIGGER refuse BEFORE UPDATE ON operations WHEN NEW.delivery='cancelled' BEGIN SELECT RAISE(ABORT,'store refused'); END",
+            on: db,
+          )
+        })
+      Nil
+    }
+    False -> Nil
+  }
+  let cancelled = operations.cancel(ledger, session(target))
+  let waiting = result_unwrap(dict.get(model.queues, target), [])
+  case refused {
+    True -> {
+      let assert Ok(Nil) =
+        store.query(ledger, fn(db) {
+          albedo_sqlite.exec("DROP TRIGGER refuse", on: db)
+        })
+      // A refused cancellation leaves every input waiting, unless there
+      // was nothing to cancel.
+      case waiting {
+        [] -> {
+          let assert Ok([]) = cancelled
+          model
+        }
+        _ -> {
+          let assert Error(_) = cancelled
+          model
+        }
+      }
+    }
+    False -> {
+      let assert Ok(ids) = cancelled
+      assert list.sort(ids, string.compare)
+        == list.sort(list.map(waiting, identity(base, _)), string.compare)
+      cancel(model, target, waiting)
+    }
+  }
+}
+
+fn cancel_through(
+  ledger: store.Store,
+  base: Int,
+  model: Model,
+  target: Int,
+  order: Int,
+) -> Model {
+  let waiting = result_unwrap(dict.get(model.queues, target), [])
+  let through =
+    list.filter(waiting, fn(id) {
+      case dict.get(model.receipts, id) {
+        Ok(Receipt(order: Some(at), ..)) -> at <= order
+        _ -> False
+      }
+    })
+  let assert Ok(ids) = operations.cancel_through(ledger, session(target), order)
+  assert ids == list.map(through, identity(base, _))
+  cancel(model, target, through)
 }
 
 fn admit(
