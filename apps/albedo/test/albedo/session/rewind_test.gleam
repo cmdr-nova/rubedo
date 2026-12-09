@@ -80,6 +80,16 @@ pub fn a_rewind_archives_everything_and_cuts_before_the_message_test_() -> albed
   let kept = before_message(original, message(cut))
   assert list.map(h.transcript(harness), h.describe) == kept
 
+  let request = check_next_request(harness, turns, cut)
+  check_replayed_calls(request.input, turns, cut)
+  h.stop(harness)
+}
+
+fn check_next_request(
+  harness: h.Harness,
+  turns: List(Bool),
+  cut: Int,
+) -> types.Request {
   // The next turn sends what is left, each kept call with its output.
   h.push(harness, [h.text("after")])
   let _ = h.say(harness, "after the rewind")
@@ -96,8 +106,16 @@ pub fn a_rewind_archives_everything_and_cuts_before_the_message_test_() -> albed
       False -> Nil
     }
   })
+  request
+}
+
+fn check_replayed_calls(
+  inputs: List(types.Input),
+  turns: List(Bool),
+  cut: Int,
+) -> Nil {
   let outputs =
-    list.filter_map(request.input, fn(input) {
+    list.filter_map(inputs, fn(input) {
       case input {
         types.ToolOutput(call_id:, ..) -> Ok(call_id)
         _ -> Error(Nil)
@@ -114,7 +132,7 @@ pub fn a_rewind_archives_everything_and_cuts_before_the_message_test_() -> albed
   assert outputs == calls
   list.each(outputs, fn(id) {
     let replayed =
-      list.any(request.input, fn(input) {
+      list.any(inputs, fn(input) {
         case input {
           types.Replay(_) -> string.contains(string.inspect(input), id)
           _ -> False
@@ -122,7 +140,6 @@ pub fn a_rewind_archives_everything_and_cuts_before_the_message_test_() -> albed
       })
     assert replayed
   })
-  h.stop(harness)
 }
 
 /// The descriptions of `entries` before the user row holding `marker`.
