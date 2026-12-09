@@ -292,62 +292,73 @@ fn apply(ledger: store.Store, model: Model, op: Op) -> Model {
             ..model.ghosts
           ])
       }
-    Rename(from, to) ->
-      case
-        list.key_find(model.profiles, from),
-        list.key_find(model.profiles, to)
-      {
-        Ok(identity), Error(Nil) -> {
-          let assert Ok(_) = conversation.rename_provider(ledger, from, to)
-          Model(
-            ..model,
-            profiles: [#(to, identity), ..without(model.profiles, from)],
-            ghosts: without(model.ghosts, to),
-          )
-        }
-        _, _ -> model
-      }
-    Write(index) ->
-      case session_at(model, index) {
-        Ok(#(id, Some(identity), rows)) ->
-          case live_name(model, identity) {
-            Error(Nil) -> model
-            Ok(name) -> {
-              write(ledger, id, name)
-              replace_session(model, index, #(
-                id,
-                Some(identity),
-                list.append(rows, [identity]),
-              ))
-            }
-          }
-        _ -> model
-      }
+    Rename(from, to) -> rename_step(ledger, model, from, to)
+    Write(index) -> write_step(ledger, model, index)
     Switch(index, name) ->
       case session_at(model, index), list.key_find(model.profiles, name) {
         Ok(#(id, _, rows)), Ok(identity) ->
           replace_session(model, index, #(id, Some(identity), rows))
         _, _ -> model
       }
-    Fork(index) ->
-      case session_at(model, index) {
-        Ok(#(id, identity, rows)) if rows != [] -> {
-          let branch = id <> "-" <> int.to_string(list.length(model.sessions))
-          let assert Ok([last]) =
-            store_fixture.read(
-              ledger,
-              "SELECT MAX(seq) FROM transcript WHERE session=?",
-              [sqlight.text(id)],
-              decode.field(0, decode.int, decode.success),
-            )
-          let assert Ok(_) = history.fork(ledger, [], id, branch, last)
-          Model(
-            ..model,
-            sessions: list.append(model.sessions, [#(branch, identity, rows)]),
-          )
+    Fork(index) -> fork_step(ledger, model, index)
+  }
+}
+
+fn rename_step(
+  ledger: store.Store,
+  model: Model,
+  from: String,
+  to: String,
+) -> Model {
+  case list.key_find(model.profiles, from), list.key_find(model.profiles, to) {
+    Ok(identity), Error(Nil) -> {
+      let assert Ok(_) = conversation.rename_provider(ledger, from, to)
+      Model(
+        ..model,
+        profiles: [#(to, identity), ..without(model.profiles, from)],
+        ghosts: without(model.ghosts, to),
+      )
+    }
+    _, _ -> model
+  }
+}
+
+fn write_step(ledger: store.Store, model: Model, index: Int) -> Model {
+  case session_at(model, index) {
+    Ok(#(id, Some(identity), rows)) ->
+      case live_name(model, identity) {
+        Error(Nil) -> model
+        Ok(name) -> {
+          write(ledger, id, name)
+          replace_session(model, index, #(
+            id,
+            Some(identity),
+            list.append(rows, [identity]),
+          ))
         }
-        _ -> model
       }
+    _ -> model
+  }
+}
+
+fn fork_step(ledger: store.Store, model: Model, index: Int) -> Model {
+  case session_at(model, index) {
+    Ok(#(id, identity, rows)) if rows != [] -> {
+      let branch = id <> "-" <> int.to_string(list.length(model.sessions))
+      let assert Ok([last]) =
+        store_fixture.read(
+          ledger,
+          "SELECT MAX(seq) FROM transcript WHERE session=?",
+          [sqlight.text(id)],
+          decode.field(0, decode.int, decode.success),
+        )
+      let assert Ok(_) = history.fork(ledger, [], id, branch, last)
+      Model(
+        ..model,
+        sessions: list.append(model.sessions, [#(branch, identity, rows)]),
+      )
+    }
+    _ -> model
   }
 }
 
