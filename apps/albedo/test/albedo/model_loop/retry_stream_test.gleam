@@ -204,14 +204,7 @@ fn run(case_: Case) -> #(List(Effect), Outcome) {
       case_.first,
       case_.accepted_timeouts,
     )
-  let outcome = case result {
-    Ok(Answered(attempt)) -> AnsweredAt(attempt)
-    Ok(Resumed(timestamp: 7, kept: k, next:, accepted_timeouts:)) if k == kept ->
-      ResumedAt(next, accepted_timeouts)
-    Ok(Resumed(..)) -> panic as "resumed without the salvaged output"
-    Ok(loop.Restarted) -> panic as "provider retries do not restart for steering"
-    Error(error) -> Failed(error)
-  }
+  let outcome = observed_outcome(result)
   #(drain(effects, []), outcome)
 }
 
@@ -262,4 +255,15 @@ pub fn a_silent_accepted_call_is_retried_once_across_a_salvage_test() -> Nil {
   let #(effects, outcome) = run(Case([silent], 3, 1, 0))
   assert outcome == Failed(types.Timeout(types.AwaitingFirstEvent, 1000))
   assert effects == [Ran(3)]
+}
+
+fn observed_outcome(result: Result(loop.Attempt(Int), types.Error)) -> Outcome {
+  case result {
+    Ok(Answered(attempt)) -> AnsweredAt(attempt)
+    Ok(Resumed(timestamp: 7, kept: k, next:, accepted_timeouts:)) if k == kept ->
+      ResumedAt(next, accepted_timeouts)
+    Ok(Resumed(..)) -> panic as "resumed without the salvaged output"
+    Ok(loop.Restarted) -> panic as "provider retries do not restart for steering"
+    Error(error) -> Failed(error)
+  }
 }
