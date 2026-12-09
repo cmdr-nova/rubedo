@@ -285,15 +285,7 @@ fn record_failure(state: State) -> State {
 fn handle(state: State, message: Message) -> actor.Next(State, Message) {
   case message {
     Lookup(pair, reply) -> {
-      let available =
-        state.ready
-        && state.permitted
-        && state.pair == Some(pair)
-        && state.published == Some(state.helper_pairing)
-        && option.map(state.helper, fn(h) {
-          process.is_alive(helper_port.pid(h))
-        })
-        == Some(True)
+      let available = available_helper(state, pair)
       process.send(reply, case available {
         True -> state.helper
         False -> None
@@ -340,47 +332,62 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
       }
       actor.continue(next)
     }
-    Began(session, isolated) ->
-      case state.pair {
-        Some(pair) if pair.session == session ->
-          State(
-            ..state,
-            answering: option.then(isolated, ledger.letter_guid(pair, _)),
-          )
-          |> show_typing
-          |> actor.continue
-        _ -> actor.continue(state)
-      }
-    Ended(session) ->
-      case state.pair {
-        Some(pair) if pair.session == session ->
-          State(..state, answering: None)
-          |> show_typing
-          |> actor.continue
-        _ -> actor.continue(state)
-      }
-    Down(process.ProcessDown(monitor:, ..)) ->
-      case state.helper_monitor, state.sender {
-        Some(helper_mon), _ if helper_mon == monitor ->
-          disconnect(state) |> record_failure |> actor.continue
-        _, Some(sender) if sender.monitor == monitor -> {
-          // A re-pairing while the reply was sent must not let the old
-          // helper take the old chat's next queued reply.
-          let cleared = refresh_config(State(..state, sender: None))
-          let next = case
-            cleared.ready && cleared.permitted,
-            cleared.pair,
-            cleared.helper
-          {
-            True, Some(pair), Some(helper) ->
-              show_typing(cleared) |> drain(pair, helper)
-            _, _, _ -> show_typing(cleared)
-          }
-          actor.continue(next)
-        }
-        _, _ -> actor.continue(state)
-      }
+    Began(session, isolated) -> answering(state, session, isolated)
+    Ended(session) -> answering(state, session, None)
+    Down(process.ProcessDown(monitor:, ..)) -> process_down(state, monitor)
     Down(process.PortDown(..)) -> actor.continue(state)
+  }
+}
+
+fn answering(
+  state: State,
+  session: String,
+  isolated: Option(String),
+) -> actor.Next(State, Message) {
+  case state.pair {
+    Some(pair) if pair.session == session ->
+      State(
+        ..state,
+        answering: option.then(isolated, ledger.letter_guid(pair, _)),
+      )
+      |> show_typing
+      |> actor.continue
+    _ -> actor.continue(state)
+  }
+}
+
+fn available_helper(state: State, pair: Pair) -> Bool {
+  state.ready
+  && state.permitted
+  && state.pair == Some(pair)
+  && state.published == Some(state.helper_pairing)
+  && option.map(state.helper, fn(h) { process.is_alive(helper_port.pid(h)) })
+  == Some(True)
+}
+
+fn process_down(
+  state: State,
+  monitor: process.Monitor,
+) -> actor.Next(State, Message) {
+  case state.helper_monitor, state.sender {
+    Some(helper_mon), _ if helper_mon == monitor ->
+      disconnect(state) |> record_failure |> actor.continue
+    _, Some(sender) if sender.monitor == monitor -> {
+      // A re-pairing while the reply was sent must not let the old
+      // helper take the old chat's next queued reply.
+      let cleared = refresh_config(State(..state, sender: None))
+      let next = case
+        cleared.ready && cleared.permitted,
+        cleared.pair,
+        cleared.helper
+      {
+        True, Some(pair), Some(helper) ->
+          show_typing(cleared) |> drain(pair, helper)
+        _, _, _ -> show_typing(cleared)
+      }
+      actor.continue(next)
+    }
+    _, _ -> actor.continue(state)
   }
 }
 
