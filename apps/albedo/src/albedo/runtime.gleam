@@ -1491,23 +1491,8 @@ fn serve(
       continue(boot.spare_ready(state, ticket, result) |> boot.boot_next)
     runtime_state.SpareAbandoned(ticket) ->
       continue(boot.spare_abandoned(state, ticket) |> boot.boot_next)
-    runtime_state.SpareStopped(ticket, spare, outcome) -> {
-      case outcome {
-        Error(reason) -> log.warning("spare stop: " <> reason)
-        Ok(_) -> Nil
-      }
-      continue(
-        runtime_state.State(
-          ..state,
-          warming: dict.delete(state.warming, ticket),
-          retired_spares: case outcome {
-            Error(_) -> [spare, ..state.retired_spares]
-            Ok(_) -> state.retired_spares
-          },
-        )
-        |> boot.boot_next,
-      )
-    }
+    runtime_state.SpareStopped(ticket, spare, outcome) ->
+      spare_stopped(state, ticket, spare, outcome)
     runtime_state.SpareAvailable(reply) -> {
       process.send(reply, list.any(state.spares, python.spare_current))
       continue(boot.boot_next(state))
@@ -1516,13 +1501,7 @@ fn serve(
       answer(boot.pressed(state))
       continue(state)
     }
-    runtime_state.WantSpares -> {
-      case state.current {
-        Some(ticket) -> admission.complete(ticket, fn() { Nil })
-        None -> Nil
-      }
-      continue(boot.want_spares(state) |> boot.boot_next)
-    }
+    runtime_state.WantSpares -> request_spares(state)
     runtime_state.SparesQuiet ->
       continue(boot.spares_quiet(state) |> boot.boot_next)
     runtime_state.Open(id, cwd, answer) -> handle_open(state, id, cwd, answer)
@@ -1650,45 +1629,9 @@ fn serve(
       )
       continue(state)
     }
-    runtime_state.Summaries(id, reply) -> {
-      let installed = shared.read(state.installed)
-      let composed = case
-        dict.get(state.sessions, id),
-        dict.get(state.compositions, id)
-      {
-        Ok(session), _ -> Some(session.composition)
-        _, Ok(cached) -> Some(cached.composition)
-        _, _ -> None
-      }
-      process.send(
-        reply,
-        selection.summaries(
-          state.ledger,
-          installed.extensions,
-          installed.quarantined,
-          installed.default_enabled,
-          id,
-          composed,
-        ),
-      )
-      continue(state)
-    }
-    runtime_state.LinkedSummaries(ids, reply) -> {
-      let found =
-        list.map(ids, fn(id) {
-          let composed = case
-            dict.get(state.sessions, id),
-            dict.get(state.compositions, id)
-          {
-            Ok(session), _ -> [session.composition]
-            _, Ok(cached) -> [cached.composition]
-            _, _ -> []
-          }
-          #(id, list.flat_map(composed, selection.linked_summaries))
-        })
-      process.send(reply, Ok(found))
-      continue(state)
-    }
+    runtime_state.Summaries(id, reply) -> reply_summaries(state, id, reply)
+    runtime_state.LinkedSummaries(ids, reply) ->
+      reply_linked_summaries(state, ids, reply)
     runtime_state.Peek(id, cwd, reply) ->
       continue(preparation.peek(state, id, cwd, reply) |> boot.boot_next)
     runtime_state.Prepare(id, cwd, answer) ->
@@ -1696,22 +1639,7 @@ fn serve(
         preparation.prepare_only(state, id, cwd, answer) |> boot.boot_next,
       )
     runtime_state.RequiredReset(id) | runtime_state.RequiredForget(id) ->
-      case state.current {
-        Some(ticket) -> {
-          let action = case message {
-            runtime_state.RequiredReset(_) -> runtime_state.ResetOwned(ticket)
-            _ -> runtime_state.ForgetOwned(ticket)
-          }
-          continue(kernels.begin_stop(state, id, action) |> boot.boot_next)
-        }
-        None -> {
-          log.warning(
-            "required runtime cleanup arrived without an admission ticket for "
-            <> id,
-          )
-          continue(state)
-        }
-      }
+      begin_required_cleanup(state, message, id)
     runtime_state.Reset(id, reply) ->
       continue(
         kernels.begin_stop(state, id, runtime_state.ResetKernel(reply))
@@ -1737,44 +1665,9 @@ fn serve(
         kernels.stopped(state, id, generation, outcome) |> boot.boot_next,
       )
     runtime_state.Stop(reply, deadline) ->
-      case state.shutdown {
-        None ->
-          continue(
-            runtime_state.State(
-              ..state,
-              shutdown: Some(runtime_state.ShutdownRequest(
-                reply,
-                runtime_state.stop_deadline(deadline),
-              )),
-            )
-            |> boot.boot_next,
-          )
-        // A later stop joins the shutdown under the earlier of the two
-        // deadlines, which the shutdown worker reads at each wait.
-        Some(request) -> {
-          runtime_state.tighten(request.deadline, deadline)
-          continue(
-            runtime_state.State(..state, shutdown_waiters: [
-              reply,
-              ..state.shutdown_waiters
-            ]),
-          )
-        }
-      }
-    runtime_state.ShutdownComplete(reply, outcome) -> {
-      case outcome {
-        Error(reason) -> log.warning("runtime stop: " <> reason)
-        Ok(_) -> Nil
-      }
-      // Released before anyone hears the answer: a caller that has it may
-      // rely on the extensions being gone. One that gave up waiting still
-      // gets them released, here or by the watcher if the actor crashes.
-      shared.release(state.installed)
-      let answer = runtime_state.RuntimeStopped(outcome)
-      process.send(reply, answer)
-      list.each(state.shutdown_waiters, process.send(_, answer))
-      actor.stop()
-    }
+      begin_shutdown(state, reply, deadline)
+    runtime_state.ShutdownComplete(reply, outcome) ->
+      finish_shutdown(state, reply, outcome)
     runtime_state.Detach(reply) -> {
       process.send(reply, Nil)
       continue(runtime_state.State(..state, detaching: True) |> boot.boot_next)
@@ -1789,22 +1682,8 @@ fn serve(
     // The worker waits for `settled` so whatever its result carries always
     // has an owner: the runtime once handled, else the worker's own release.
     runtime_state.Finished(ticket, result, settled) ->
-      case boot.finish(state, ticket, result) {
-        Ok(state) -> {
-          let next = serve(state, result)
-          process.send(settled, Nil)
-          next
-        }
-        Error(Nil) -> {
-          process.send(settled, Nil)
-          continue(state)
-        }
-      }
-    runtime_state.WorkerExited(down) ->
-      case boot.exited(state, down) {
-        Ok(#(state, abandoned)) -> serve(state, abandoned)
-        Error(Nil) -> continue(state)
-      }
+      settle_worker(state, ticket, result, settled)
+    runtime_state.WorkerExited(down) -> worker_exited(state, down)
     runtime_state.AdmissionSnapshot(reply) -> {
       process.send(reply, admission.snapshot(state.admission))
       continue(state)
@@ -1822,6 +1701,192 @@ fn serve(
       )
     runtime_state.Abandoned(request, reason) ->
       continue(boot.abandoned(state, request, reason) |> boot.boot_next)
+  }
+}
+
+fn spare_stopped(
+  state: runtime_state.State,
+  ticket: reference.Reference,
+  spare: python.Spare,
+  outcome: Result(Nil, String),
+) -> actor.Next(runtime_state.State, a) {
+  case outcome {
+    Error(reason) -> log.warning("spare stop: " <> reason)
+    Ok(_) -> Nil
+  }
+  continue(
+    runtime_state.State(
+      ..state,
+      warming: dict.delete(state.warming, ticket),
+      retired_spares: case outcome {
+        Error(_) -> [spare, ..state.retired_spares]
+        Ok(_) -> state.retired_spares
+      },
+    )
+    |> boot.boot_next,
+  )
+}
+
+fn request_spares(
+  state: runtime_state.State,
+) -> actor.Next(runtime_state.State, a) {
+  case state.current {
+    Some(ticket) -> admission.complete(ticket, fn() { Nil })
+    None -> Nil
+  }
+  continue(boot.want_spares(state) |> boot.boot_next)
+}
+
+fn reply_summaries(
+  state: runtime_state.State,
+  id: String,
+  reply: Subject(Result(List(extension.Summary), String)),
+) -> actor.Next(runtime_state.State, a) {
+  let installed = shared.read(state.installed)
+  let composed = case
+    dict.get(state.sessions, id),
+    dict.get(state.compositions, id)
+  {
+    Ok(session), _ -> Some(session.composition)
+    _, Ok(cached) -> Some(cached.composition)
+    _, _ -> None
+  }
+  process.send(
+    reply,
+    selection.summaries(
+      state.ledger,
+      installed.extensions,
+      installed.quarantined,
+      installed.default_enabled,
+      id,
+      composed,
+    ),
+  )
+  continue(state)
+}
+
+fn reply_linked_summaries(
+  state: runtime_state.State,
+  ids: List(String),
+  reply: Subject(
+    Result(List(#(String, List(fn(List(String)) -> String))), String),
+  ),
+) -> actor.Next(runtime_state.State, a) {
+  let found =
+    list.map(ids, fn(id) {
+      let composed = case
+        dict.get(state.sessions, id),
+        dict.get(state.compositions, id)
+      {
+        Ok(session), _ -> [session.composition]
+        _, Ok(cached) -> [cached.composition]
+        _, _ -> []
+      }
+      #(id, list.flat_map(composed, selection.linked_summaries))
+    })
+  process.send(reply, Ok(found))
+  continue(state)
+}
+
+fn begin_required_cleanup(
+  state: runtime_state.State,
+  message: runtime_state.Message,
+  id: String,
+) -> actor.Next(runtime_state.State, a) {
+  case state.current {
+    Some(ticket) -> {
+      let action = case message {
+        runtime_state.RequiredReset(_) -> runtime_state.ResetOwned(ticket)
+        _ -> runtime_state.ForgetOwned(ticket)
+      }
+      continue(kernels.begin_stop(state, id, action) |> boot.boot_next)
+    }
+    None -> {
+      log.warning(
+        "required runtime cleanup arrived without an admission ticket for "
+        <> id,
+      )
+      continue(state)
+    }
+  }
+}
+
+fn begin_shutdown(
+  state: runtime_state.State,
+  reply: Subject(runtime_state.StopAnswer),
+  deadline: Int,
+) -> actor.Next(runtime_state.State, a) {
+  case state.shutdown {
+    None ->
+      continue(
+        runtime_state.State(
+          ..state,
+          shutdown: Some(runtime_state.ShutdownRequest(
+            reply,
+            runtime_state.stop_deadline(deadline),
+          )),
+        )
+        |> boot.boot_next,
+      )
+    // A later stop joins the shutdown under the earlier of the two
+    // deadlines, which the shutdown worker reads at each wait.
+    Some(request) -> {
+      runtime_state.tighten(request.deadline, deadline)
+      continue(
+        runtime_state.State(..state, shutdown_waiters: [
+          reply,
+          ..state.shutdown_waiters
+        ]),
+      )
+    }
+  }
+}
+
+fn finish_shutdown(
+  state: runtime_state.State,
+  reply: Subject(runtime_state.StopAnswer),
+  outcome: Result(Nil, String),
+) -> actor.Next(runtime_state.State, a) {
+  case outcome {
+    Error(reason) -> log.warning("runtime stop: " <> reason)
+    Ok(_) -> Nil
+  }
+  // Released before anyone hears the answer: a caller that has it may
+  // rely on the extensions being gone. One that gave up waiting still
+  // gets them released, here or by the watcher if the actor crashes.
+  shared.release(state.installed)
+  let answer = runtime_state.RuntimeStopped(outcome)
+  process.send(reply, answer)
+  list.each(state.shutdown_waiters, process.send(_, answer))
+  actor.stop()
+}
+
+fn settle_worker(
+  state: runtime_state.State,
+  ticket: reference.Reference,
+  result: runtime_state.Message,
+  settled: Subject(Nil),
+) -> actor.Next(runtime_state.State, a) {
+  case boot.finish(state, ticket, result) {
+    Ok(state) -> {
+      let next = serve(state, result)
+      process.send(settled, Nil)
+      next
+    }
+    Error(Nil) -> {
+      process.send(settled, Nil)
+      continue(state)
+    }
+  }
+}
+
+fn worker_exited(
+  state: runtime_state.State,
+  down: process.Down,
+) -> actor.Next(runtime_state.State, a) {
+  case boot.exited(state, down) {
+    Ok(#(state, abandoned)) -> serve(state, abandoned)
+    Error(Nil) -> continue(state)
   }
 }
 
