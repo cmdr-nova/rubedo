@@ -185,25 +185,7 @@ pub fn capture_lock_order(session: session.Session, home: String) -> Nil {
         list.contains(stack_modules(pid), "albedo_sqlite@readers")
       })
     }
-    let admissions =
-      list.filter_map(processes(), fn(pid) {
-        case decode.run(get_label(pid), reader_label()) {
-          Ok(label) ->
-            case string.contains(label, own) {
-              True -> Ok(#(pid, label))
-              False -> Error(Nil)
-            }
-          Error(_) -> Error(Nil)
-        }
-      })
-    // Every queued read is dispatched before this admission-owner barrier.
-    list.each(admissions, fn(admission) { get_state(admission.0) })
-    let loans = case
-      list.any(admissions, fn(admission) { string.ends_with(admission.1, "1") })
-    {
-      True -> 1
-      False -> 4
-    }
+    let loans = queued_reader_count(own)
     use <- wait("the capture loans did not queue on the session")
     list.count(messages(owner), tagged(_, "capture_in")) == loans
   }
@@ -211,6 +193,32 @@ pub fn capture_lock_order(session: session.Session, home: String) -> Nil {
   // and a deadlock never finishes, so the wait only has to outlast a slow
   // host: the loans take turns on one connection, each through the actor,
   // and four took over 5 s on a contended CI runner.
+  await_captures(captured, owner)
+}
+
+fn queued_reader_count(own: String) -> Int {
+  let admissions =
+    list.filter_map(processes(), fn(pid) {
+      case decode.run(get_label(pid), reader_label()) {
+        Ok(label) ->
+          case string.contains(label, own) {
+            True -> Ok(#(pid, label))
+            False -> Error(Nil)
+          }
+        Error(_) -> Error(Nil)
+      }
+    })
+  // Every queued read is dispatched before this admission-owner barrier.
+  list.each(admissions, fn(admission) { get_state(admission.0) })
+  case
+    list.any(admissions, fn(admission) { string.ends_with(admission.1, "1") })
+  {
+    True -> 1
+    False -> 4
+  }
+}
+
+fn await_captures(captured: Subject(Nil), owner: Pid) -> Nil {
   let deadline = albedo_clock.monotonic_ms() + 60_000
   list.each(list.repeat(Nil, 4), fn(_) {
     let left = int.max(0, deadline - albedo_clock.monotonic_ms())
