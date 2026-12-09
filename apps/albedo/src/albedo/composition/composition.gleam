@@ -764,14 +764,18 @@ fn prepare(
       }
     })
   })
-  |> list.flat_map(fn(item) {
-    let #(name, run) = item
-    case albedo_protect.guarded(run) {
-      Ok(option.Some(value)) -> [Ok(extension.Prepared(name, value))]
-      Ok(option.None) -> []
-      Error(error) -> [Error(broken(name, "it failed to prepare: " <> error))]
-    }
-  })
+  |> list.flat_map(run_preparation)
+}
+
+fn run_preparation(
+  item: #(String, fn() -> Result(option.Option(extension.Managed), String)),
+) -> List(Result(extension.Prepared, extension.Prepared)) {
+  let #(name, run) = item
+  case albedo_protect.guarded(run) {
+    Ok(option.Some(value)) -> [Ok(extension.Prepared(name, value))]
+    Ok(option.None) -> []
+    Error(error) -> [Error(broken(name, "it failed to prepare: " <> error))]
+  }
 }
 
 /// Release each contribution, newest first. A close that crashes is reported
