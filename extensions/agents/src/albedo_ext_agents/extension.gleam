@@ -71,7 +71,7 @@ pub fn extension() -> extension.Extension {
         }),
       ]),
       // The hook is cheap for roots with no requests and keeps prompt context stable.
-      extension.OwnedManagedPlugin(prepare),
+      extension.ManagedPlugin(prepare),
     ],
     // The family tables are core's: the daemon creates them.
     extension.no_initialise,
@@ -86,7 +86,7 @@ type AskMoved =
 
 fn prepare(
   preparation: extension.Preparation,
-) -> Result(Option(extension.Owned), String) {
+) -> Result(extension.Managed, String) {
   let extension.Preparation(
     storage: db,
     letters:,
@@ -104,8 +104,7 @@ fn prepare(
         _ -> ""
       }
   }
-  // It holds no resources, so its lifecycle is the empty contribution's.
-  let managed =
+  Ok(
     extension.Managed(
       ..extension.empty(),
       context: context,
@@ -113,8 +112,8 @@ fn prepare(
       // with: a captured handle would be copied with every composition.
       hook: Some(fn(context, event) { answered(letters, context, event) }),
       inner_hook_calls: Some(["mail.submit"]),
-    )
-  Ok(Some(extension.owned(managed, managed.adopt, managed.close)))
+    ),
+  )
 }
 
 fn worktree_note(

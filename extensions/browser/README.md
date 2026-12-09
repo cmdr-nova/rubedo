@@ -6,7 +6,8 @@ default) exposes Chrome and Chromium automation over CDP to the Python kernel.
 - **Requires**: `[]`
 - **Uses**: `[]`
 - **Tables**: `[]`
-- **Plugins**: `ToolPlugin` (`browser` Python module)
+- **Plugins**: `ToolPlugin` (`browser` Python module), `StartupPlugin` (returns
+  the view service and its kernel route as `StartedService` and `StartedTool`)
 
 [`browser/__init__.py`](../../python/albedo_plugins/browser/__init__.py)
 provides CDP browser automation across four areas:

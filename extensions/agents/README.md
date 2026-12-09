@@ -12,7 +12,7 @@ explicit prompt files.
   `capability.Worktrees`
 - **Tables**: `[]` (core owns the `family` tables)
 - **Plugins**: `ServicePlugin`, `ToolPlugin` (`agents`, `prompts`),
-  `OwnedManagedPlugin`
+  `ManagedPlugin`
 
 [`agents.py`](../../python/albedo_plugins/agents.py) exposes the Python client
 API:
@@ -53,10 +53,10 @@ on the daemon host.
 - `agents.delete` refuses deletion and directs callers to the session browser.
   `Agent.close()` marks the member closed first (sending notice letters for
   dropped mail), saves the namespace, and stops the kernel and jobs.
-- `OwnedManagedPlugin` adds family doctrine context and a `Stopping` hook
-  (declaring `inner_hook_calls: ["mail.submit"]`). That hook reminds an
-  un-quieted child once before forwarding its reply unreviewed, and defers
-  reminders while a completion wake is pending (`kernel.awaits_wake`).
+- `ManagedPlugin` adds family doctrine context and a `Stopping` hook (declaring
+  `inner_hook_calls: ["mail.submit"]`). That hook reminds an un-quieted child
+  once before forwarding its reply unreviewed, and defers reminders while a
+  completion wake is pending (`kernel.awaits_wake`).
 
 See [agent sessions](../../robot-docs/agent-sessions.md) for the core
 coordinator and family table contract.

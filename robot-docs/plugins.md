@@ -48,9 +48,9 @@ preparing extension receives them.
 
 `OwnedManagedPlugin` is for resources that must survive handoff and be adopted
 by the owner, while `ManagedPlugin` adopts nothing through the owner. The
-`agents` extension uses an owned contribution for a hook that reads `letters`,
-and the `webhooks` extension uses one for routes and a command that show intake
-addresses. Both use the empty contribution's callbacks.
+`agents` extension uses `ManagedPlugin` to prepare family context and a hook
+that reads `letters`. The browser extension returns its registry-backed route as
+a `StartedTool` from daemon startup.
 
 [`composition.gleam`](../apps/albedo/src/albedo/composition/composition.gleam)
 collects these contributions in registry order. Managed contributions can

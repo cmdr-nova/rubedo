@@ -23,21 +23,17 @@ pub fn extension() -> extension.Extension {
           Ok(registry) ->
             Ok([
               extension.StartedService(service.service(registry)),
-              extension.StartedManaged(fn(_preparation) {
-                Ok(
-                  extension.Managed(..extension.empty(), routes: [
-                    #("browser", fn(context: host.Context, method, args) {
-                      rpc.handle(
-                        registry,
-                        context.workspace,
-                        context.session,
-                        method,
-                        args,
-                      )
-                    }),
-                  ]),
-                )
-              }),
+              extension.StartedTool("", [], [], [], [
+                #("browser", fn(context: host.Context, method, args) {
+                  rpc.handle(
+                    registry,
+                    context.workspace,
+                    context.session,
+                    method,
+                    args,
+                  )
+                }),
+              ]),
             ])
         }
       }),

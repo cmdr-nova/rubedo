@@ -619,11 +619,11 @@ fn verifier_hook(
     agents_extension.extension().plugins
     |> list.find_map(fn(plugin) {
       case plugin {
-        extension.OwnedManagedPlugin(prepare:) -> Ok(prepare)
+        extension.ManagedPlugin(prepare:) -> Ok(prepare)
         _ -> Error(Nil)
       }
     })
-  let assert Ok(Some(owned)) =
+  let assert Ok(managed) =
     prepare(extension.Preparation(
       extension.preparation_owner(process.self()),
       mail.letters(),
@@ -639,7 +639,7 @@ fn verifier_hook(
       worktree.origins(),
       storage,
     ))
-  let assert Some(ask) = extension.owned_value(owned).hook
+  let assert Some(ask) = managed.hook
   fn(event) { ask(hook.Context(session, workspace, storage), event) }
 }
 
