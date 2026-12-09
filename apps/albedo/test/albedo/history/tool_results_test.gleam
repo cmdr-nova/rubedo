@@ -389,31 +389,33 @@ pub fn the_generator_builds_late_repeated_and_orphan_results_test() -> Nil {
   let count = fn(check) { list.count(cases, check) }
   let late =
     count(fn(inputs) { tool_results.settle(inputs, fn(i) { i }) != inputs })
-  let reused =
-    count(fn(inputs) {
-      list.count(segments(inputs), fn(segment) {
-        case segment {
-          Block(_, ids, _, _) -> list.contains(ids, "a")
-          _ -> False
-        }
-      })
-      >= 2
-    })
+  let reused = count(has_reused)
   let dropped =
     count(fn(inputs) {
       list.count(tool_results.pair(inputs), fn(i) { !not_result(i) })
       < list.count(inputs, fn(i) { !not_result(i) })
     })
-  let placeholders =
-    count(fn(inputs) {
-      list.any(tool_results.pair(inputs), fn(input) {
-        case input {
-          types.ToolOutput(_, text, _) -> text == tool_results.unpaired_result
-          _ -> False
-        }
-      })
-    })
+  let placeholders = count(has_placeholders)
   list.each([late, reused, dropped, placeholders], fn(n) {
     { n >= 40 } |> should.be_true
+  })
+}
+
+fn has_reused(inputs: List(types.Input)) -> Bool {
+  list.count(segments(inputs), fn(segment) {
+    case segment {
+      Block(_, ids, _, _) -> list.contains(ids, "a")
+      _ -> False
+    }
+  })
+  >= 2
+}
+
+fn has_placeholders(inputs: List(types.Input)) -> Bool {
+  list.any(tool_results.pair(inputs), fn(input) {
+    case input {
+      types.ToolOutput(_, text, _) -> text == tool_results.unpaired_result
+      _ -> False
+    }
   })
 }
