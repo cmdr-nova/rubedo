@@ -289,40 +289,8 @@ fn handle(
   connection: mist.WebsocketConnection,
 ) -> mist.Next(State, Event) {
   case message {
-    mist.Custom(Open(cols, rows, restart)) -> {
-      let outcome =
-        terminals.attach(
-          state.id,
-          state.cwd,
-          state.shell,
-          cols,
-          rows,
-          restart,
-          fn(event) { process.send(state.subject, Terminal(event)) },
-        )
-      case outcome {
-        Ok(ready) ->
-          case send_ready(connection, ready) {
-            Ok(_) ->
-              mist.continue(State(..state, cwd: ready.cwd, shell: ready.shell))
-              |> mist.with_selector(
-                process.new_selector() |> process.select(state.subject),
-              )
-            Error(_) -> mist.stop()
-          }
-        Error(detail) -> {
-          let _sent =
-            send_json(
-              connection,
-              json.object([
-                #("type", json.string("error")),
-                #("detail", json.string(detail)),
-              ]),
-            )
-          mist.stop()
-        }
-      }
-    }
+    mist.Custom(Open(cols, rows, restart)) ->
+      open_terminal(state, cols, rows, restart, connection)
     mist.Custom(Terminal(terminals.TerminalOutput(bytes))) ->
       case mist.send_binary_frame(connection, bytes) {
         Ok(_) -> mist.continue(state)
@@ -361,6 +329,47 @@ fn handle(
     }
     mist.Text(text) -> handle_text(state, text, connection)
     mist.Closed | mist.Shutdown -> mist.stop()
+  }
+}
+
+fn open_terminal(
+  state: State,
+  cols: Int,
+  rows: Int,
+  restart: Bool,
+  connection: mist.WebsocketConnection,
+) -> mist.Next(State, Event) {
+  let outcome =
+    terminals.attach(
+      state.id,
+      state.cwd,
+      state.shell,
+      cols,
+      rows,
+      restart,
+      fn(event) { process.send(state.subject, Terminal(event)) },
+    )
+  case outcome {
+    Ok(ready) ->
+      case send_ready(connection, ready) {
+        Ok(_) ->
+          mist.continue(State(..state, cwd: ready.cwd, shell: ready.shell))
+          |> mist.with_selector(
+            process.new_selector() |> process.select(state.subject),
+          )
+        Error(_) -> mist.stop()
+      }
+    Error(detail) -> {
+      let _sent =
+        send_json(
+          connection,
+          json.object([
+            #("type", json.string("error")),
+            #("detail", json.string(detail)),
+          ]),
+        )
+      mist.stop()
+    }
   }
 }
 
