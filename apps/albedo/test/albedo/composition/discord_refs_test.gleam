@@ -269,135 +269,184 @@ pub fn refs_match_a_model_test_() -> albedo_property.Timed {
 
 fn step(connection: sqlight.Connection, model: Model, op: Op) -> Model {
   case op {
-    MeetChannel(bot, id, name, guild) -> {
-      let known = case dict.get(model.channels, #(bot, id)) {
-        Ok(known) ->
-          Known(
-            known.ref,
-            option.or(name, known.name),
-            option.or(guild, known.guild),
-          )
-        // Numbered per bot, from one.
-        Error(Nil) -> {
-          let count =
-            dict.keys(model.channels)
-            |> list.filter(fn(key) { key.0 == bot })
-            |> list.length
-          Known(count + 1, name, guild)
-        }
-      }
-      let assert Ok(channel) = refs.channel(connection, bot, id, name, guild)
-      assert channel == refs.Channel(known.ref, known.name, known.guild)
-      Model(..model, channels: dict.insert(model.channels, #(bot, id), known))
+    MeetChannel(bot, id, name, guild) ->
+      meet_channel_step(connection, model, bot, id, name, guild)
+    MeetMessage(bot, channel, id, author, excerpt) ->
+      meet_message_step(connection, model, bot, channel, id, author, excerpt)
+    FindChannel(bot, text) -> find_channel_step(connection, model, bot, text)
+    FindMessage(bot, channel, text) ->
+      find_message_step(connection, model, bot, channel, text)
+  }
+}
+
+fn meet_channel_step(
+  connection: sqlight.Connection,
+  model: Model,
+  bot: String,
+  id: String,
+  name: Option(String),
+  guild: Option(String),
+) -> Model {
+  let known = case dict.get(model.channels, #(bot, id)) {
+    Ok(known) ->
+      Known(
+        known.ref,
+        option.or(name, known.name),
+        option.or(guild, known.guild),
+      )
+    // Numbered per bot, from one.
+    Error(Nil) -> {
+      let count =
+        dict.keys(model.channels)
+        |> list.filter(fn(key) { key.0 == bot })
+        |> list.length
+      Known(count + 1, name, guild)
     }
-    MeetMessage(bot, channel, id, author, excerpt) -> {
-      let met = case dict.get(model.messages, #(bot, channel, id)) {
-        Ok(met) ->
-          Met(
-            met.number,
-            id,
-            // A value learnt now replaces the one recorded; none keeps it.
-            option.or(author, met.author),
-            option.or(excerpt, met.excerpt),
-          )
-        Error(Nil) -> {
-          let count =
-            dict.keys(model.messages)
-            |> list.filter(fn(key) { key.0 == bot && key.1 == channel })
-            |> list.length
-          Met(count + 1, id, author, excerpt)
-        }
+  }
+  let assert Ok(channel) = refs.channel(connection, bot, id, name, guild)
+  assert channel == refs.Channel(known.ref, known.name, known.guild)
+  Model(..model, channels: dict.insert(model.channels, #(bot, id), known))
+}
+
+fn meet_message_step(
+  connection: sqlight.Connection,
+  model: Model,
+  bot: String,
+  channel: String,
+  id: String,
+  author: Option(String),
+  excerpt: Option(String),
+) -> Model {
+  let met = case dict.get(model.messages, #(bot, channel, id)) {
+    Ok(met) ->
+      Met(
+        met.number,
+        id,
+        // A value learnt now replaces the one recorded; none keeps it.
+        option.or(author, met.author),
+        option.or(excerpt, met.excerpt),
+      )
+    Error(Nil) -> {
+      let count =
+        dict.keys(model.messages)
+        |> list.filter(fn(key) { key.0 == bot && key.1 == channel })
+        |> list.length
+      Met(count + 1, id, author, excerpt)
+    }
+  }
+  let assert Ok(message) =
+    refs.message(connection, bot, channel, id, None, author, excerpt)
+  assert #(message.number, message.author, message.excerpt)
+    == #(met.number, met.author, met.excerpt)
+  Model(
+    ..model,
+    messages: dict.insert(model.messages, #(bot, channel, id), met),
+  )
+}
+
+fn find_channel_step(
+  connection: sqlight.Connection,
+  model: Model,
+  bot: String,
+  text: String,
+) -> Model {
+  let assert Ok(found) = refs.resolve_channel(connection, bot, text)
+  let mine =
+    dict.to_list(model.channels)
+    |> list.filter(fn(entry) { entry.0.0 == bot })
+    |> list.sort(fn(a, b) { int.compare({ a.1 }.ref, { b.1 }.ref) })
+  let trimmed = string.trim(text)
+  // A handle is c and a number, in either case; anything else is a name.
+  let handle = case string.lowercase(trimmed) {
+    "c" <> digits -> int.parse(digits)
+    _ -> Error(Nil)
+  }
+  let matching = matching_channels(mine, trimmed, handle)
+  check_channel_matches(matching, found, text)
+  model
+}
+
+fn find_message_step(
+  connection: sqlight.Connection,
+  model: Model,
+  bot: String,
+  channel: String,
+  text: String,
+) -> Model {
+  let assert Ok(found) = refs.resolve_message(connection, bot, channel, text)
+  let trimmed = string.trim(text)
+  let number = case trimmed {
+    "#" <> rest -> int.parse(rest)
+    _ -> int.parse(trimmed)
+  }
+  let expected = case trimmed, number {
+    "900000000000000001", _ -> Some(trimmed)
+    _, Ok(number) ->
+      dict.to_list(model.messages)
+      |> list.find(fn(entry) {
+        entry.0.0 == bot && entry.0.1 == channel && { entry.1 }.number == number
+      })
+      |> result.map(fn(entry) { { entry.1 }.id })
+      |> option.from_result
+    _, Error(Nil) -> None
+  }
+  assert found == expected
+  model
+}
+
+fn matching_channels(
+  mine: List(#(#(String, String), Known)),
+  trimmed: String,
+  handle: Result(Int, Nil),
+) -> Result(List(#(#(String, String), Known)), String) {
+  case trimmed, handle {
+    "12345678901234567", _ -> Error(trimmed)
+    _, Ok(ref) -> Ok(list.filter(mine, fn(entry) { ref == { entry.1 }.ref }))
+    _, Error(Nil) -> {
+      let #(guild, name) = case string.split_once(trimmed, "/") {
+        Ok(#(guild, name)) -> #(Some(guild), name)
+        Error(Nil) -> #(None, trimmed)
       }
-      let assert Ok(message) =
-        refs.message(connection, bot, channel, id, None, author, excerpt)
-      assert #(message.number, message.author, message.excerpt)
-        == #(met.number, met.author, met.excerpt)
-      Model(
-        ..model,
-        messages: dict.insert(model.messages, #(bot, channel, id), met),
+      let name = case name {
+        "#" <> rest -> rest
+        _ -> name
+      }
+      Ok(
+        list.filter(mine, fn(entry) {
+          let known = entry.1
+          option.map(known.name, folded) == Some(folded(name))
+          && case guild {
+            None -> True
+            Some(guild) ->
+              option.map(known.guild, folded) == Some(folded(guild))
+          }
+        }),
       )
     }
-    FindChannel(bot, text) -> {
-      let assert Ok(found) = refs.resolve_channel(connection, bot, text)
-      let mine =
-        dict.to_list(model.channels)
-        |> list.filter(fn(entry) { entry.0.0 == bot })
-        |> list.sort(fn(a, b) { int.compare({ a.1 }.ref, { b.1 }.ref) })
-      let trimmed = string.trim(text)
-      // A handle is c and a number, in either case; anything else is a name.
-      let handle = case string.lowercase(trimmed) {
-        "c" <> digits -> int.parse(digits)
-        _ -> Error(Nil)
-      }
-      let matching = case trimmed, handle {
-        "12345678901234567", _ -> Error(trimmed)
-        _, Ok(ref) ->
-          Ok(list.filter(mine, fn(entry) { ref == { entry.1 }.ref }))
-        _, Error(Nil) -> {
-          let #(guild, name) = case string.split_once(trimmed, "/") {
-            Ok(#(guild, name)) -> #(Some(guild), name)
-            Error(Nil) -> #(None, trimmed)
-          }
-          let name = case name {
-            "#" <> rest -> rest
-            _ -> name
-          }
-          Ok(
-            list.filter(mine, fn(entry) {
-              let known = entry.1
-              option.map(known.name, folded) == Some(folded(name))
-              && case guild {
-                None -> True
-                Some(guild) ->
-                  option.map(known.guild, folded) == Some(folded(guild))
-              }
-            }),
-          )
-        }
-      }
-      case matching, found {
-        Error(snowflake), refs.Found(id) -> {
-          assert id == snowflake
-        }
-        Ok([]), refs.Unknown -> Nil
-        Ok([entry]), refs.Found(id) -> {
-          assert id == entry.0.1
-        }
-        Ok([_, _, ..] as many), refs.Ambiguous(described) -> {
-          // Every candidate is offered, by handle, in handle order.
-          assert list.map(described, fn(text) {
-              let assert [handle, ..] = string.split(text, " ")
-              handle
-            })
-            == list.map(many, fn(entry) { refs.handle({ entry.1 }.ref) })
-        }
-        _, _ -> panic as { "resolved " <> text <> " wrongly" }
-      }
-      model
+  }
+}
+
+fn check_channel_matches(
+  matching: Result(List(#(#(String, String), Known)), String),
+  found: refs.Resolved,
+  text: String,
+) -> Nil {
+  case matching, found {
+    Error(snowflake), refs.Found(id) -> {
+      assert id == snowflake
     }
-    FindMessage(bot, channel, text) -> {
-      let assert Ok(found) =
-        refs.resolve_message(connection, bot, channel, text)
-      let trimmed = string.trim(text)
-      let number = case trimmed {
-        "#" <> rest -> int.parse(rest)
-        _ -> int.parse(trimmed)
-      }
-      let expected = case trimmed, number {
-        "900000000000000001", _ -> Some(trimmed)
-        _, Ok(number) ->
-          dict.to_list(model.messages)
-          |> list.find(fn(entry) {
-            entry.0.0 == bot
-            && entry.0.1 == channel
-            && { entry.1 }.number == number
-          })
-          |> result.map(fn(entry) { { entry.1 }.id })
-          |> option.from_result
-        _, Error(Nil) -> None
-      }
-      assert found == expected
-      model
+    Ok([]), refs.Unknown -> Nil
+    Ok([entry]), refs.Found(id) -> {
+      assert id == entry.0.1
     }
+    Ok([_, _, ..] as many), refs.Ambiguous(described) -> {
+      // Every candidate is offered, by handle, in handle order.
+      assert list.map(described, fn(text) {
+          let assert [handle, ..] = string.split(text, " ")
+          handle
+        })
+        == list.map(many, fn(entry) { refs.handle({ entry.1 }.ref) })
+    }
+    _, _ -> panic as { "resolved " <> text <> " wrongly" }
   }
 }
