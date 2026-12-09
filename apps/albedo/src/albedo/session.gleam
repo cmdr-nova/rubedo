@@ -18,6 +18,7 @@ import albedo/generated/sql/commands/shell_commands_sql
 import albedo/history/conversation
 import albedo/history/history
 import albedo/kernel as python
+import albedo/model_loop/history_prefix
 import albedo/model_loop/loop
 import albedo/observation/active_output
 import albedo/observation/bus
@@ -411,6 +412,9 @@ pub type Message {
   Landed(fn(State) -> State)
   RecordContext(String, context_snapshot.Snapshot, Bool, Subject(Nil))
   ReportPin(String, Option(Int), Subject(Nil))
+  /// What a run that read its whole history leaves the next turn to hold in
+  /// place of the rows its strategy no longer reads, if anything.
+  ReportPrefix(String, Option(history_prefix.Prefix), Subject(Nil))
   /// The worker's turn call succeeded; the session's extensions hear it.
   /// Fire-and-forget, like the pin report.
   ReportSent(String, extension.SentCall, Subject(Nil))
@@ -826,6 +830,7 @@ fn initialise_session(
       home: home,
       self: self,
       history: None,
+      held_prefix: None,
       results_settled: False,
       latest_usage: latest_usage,
       spent: spent,
@@ -1714,6 +1719,7 @@ fn run_messages() -> session_run.Messages(Message) {
     RecordContext,
     DrainSteering,
     ReportPin,
+    ReportPrefix,
     ReportSent,
     ReportShellDelivery,
     ReportCompacting,
@@ -2478,6 +2484,8 @@ fn handle(
       session_worker.handle_drain_steering(state, id, answer, ack)
     ReportPin(id, head, reply) ->
       session_worker.handle_report_pin(state, id, head, reply)
+    ReportPrefix(id, prefix, reply) ->
+      session_worker.handle_report_prefix(state, id, prefix, reply)
     ReportShellDelivery(id, texts, reply) ->
       session_shell.handle_report_shell_delivery(state, id, texts, reply)
     ReportSent(id, call, reply) ->

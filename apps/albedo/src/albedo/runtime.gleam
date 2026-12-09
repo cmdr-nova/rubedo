@@ -2198,6 +2198,26 @@ pub fn project_view_scoped(
   )
 }
 
+/// The seq from which the active strategy's requests read the transcript,
+/// when it reads only from there; None when every request reads it whole.
+/// Notes layers read the whole history, so a strategy under any has none.
+pub fn history_horizon(
+  runtime: Runtime,
+  prepared: Prepared,
+) -> Result(Option(Int), String) {
+  use _ <- result.try(owned_by(runtime, prepared.owner))
+  let enabled = composition.extensions(prepared.composition)
+  case extension.compaction(enabled) {
+    None -> Ok(None)
+    Some(strategy) ->
+      case strategy.notes && extension.notes(enabled) != [] {
+        True -> Ok(None)
+        False ->
+          strategy.horizon(extension.unscoped(runtime.ledger), prepared.id)
+      }
+  }
+}
+
 fn canonical_prefix(
   ledger: store.Store,
   session: String,

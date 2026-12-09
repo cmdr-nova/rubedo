@@ -439,6 +439,7 @@ fn observed_compaction(
         Ok(False)
       },
       True,
+      compaction.no_horizon,
     )
   let notes_layer =
     compaction.Notes(

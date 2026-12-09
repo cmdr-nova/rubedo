@@ -241,6 +241,7 @@ fn quiet_loop(
     None,
     Some("start"),
     result_view.fresh(),
+    None,
   )
 }
 

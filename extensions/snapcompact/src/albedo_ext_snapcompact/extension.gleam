@@ -499,6 +499,7 @@ fn strategy_with(
       }
     },
     True,
+    compaction.no_horizon,
   )
 }
 

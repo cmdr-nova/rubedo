@@ -2,6 +2,7 @@
 
 import albedo/history/conversation
 import albedo/kernel/result_view
+import albedo/model_loop/history_prefix
 import albedo/model_loop/loop
 import albedo/model_loop/repetition
 import albedo/observation/context_snapshot
@@ -76,6 +77,7 @@ pub type Messages(message) {
       Subject(Nil),
     ) -> message,
     pin: fn(String, Option(Int), Subject(Nil)) -> message,
+    prefix: fn(String, Option(history_prefix.Prefix), Subject(Nil)) -> message,
     sent: fn(String, extension.SentCall, Subject(Nil)) -> message,
     shell_delivery: fn(String, List(String), Subject(Nil)) -> message,
     compacting: fn(String, compaction.ProgressUpdate, Subject(Nil)) -> message,
@@ -539,6 +541,10 @@ pub fn start(
   // copies everything its closure references, and the session state carries
   // the loaded transcript.
   let worker = turn_loop(state, prepared, client, run_id, messages, stop, work)
+  let opening =
+    Opening(protocol, state.held_prefix, fn(prefix) {
+      report(owner, messages.prefix(run_id, prefix, _))
+    })
   let pid =
     process.spawn_unlinked(fn() {
       albedo_process.label(atom.create("albedo_worker"), run_id)
@@ -546,7 +552,7 @@ pub fn start(
         owner,
         messages.finished(
           run_id,
-          execute_work(worker, work, history, stop, protocol),
+          execute_work(worker, work, history, stop, opening),
         ),
       )
     })
@@ -643,6 +649,7 @@ fn turn_loop(
     restart,
     session_submission.human_prompt(state.active_submissions),
     result_view.fresh(),
+    None,
   )
 }
 
@@ -674,12 +681,23 @@ fn refresh_fn(
   }
 }
 
+/// What a worker reading its history through the opening commit reads it
+/// under: the session's protocol, the prefix the session holds from an
+/// earlier turn, and where to hold what a turn that read everything leaves.
+type Opening {
+  Opening(
+    protocol: types.Protocol,
+    held: Option(history_prefix.Prefix),
+    hold: fn(Option(history_prefix.Prefix)) -> Nil,
+  )
+}
+
 fn execute_work(
   worker: loop.Loop,
   work: turn.Work,
   history: History,
   stop: turn.Latch,
-  protocol: types.Protocol,
+  opening: Opening,
 ) -> Result(Option(String), loop.Failure) {
   let given = case history {
     Given(inputs) -> inputs
@@ -695,21 +713,38 @@ fn execute_work(
     turn.Turn(..) ->
       case turn.await_open(stop), history {
         Some(_), Given(inputs) -> loop.run(worker, worker.run_id, inputs, 0)
-        Some(upper), ThroughOpening ->
-          session_history.opening_entries(
-            runtime.ledger(worker.host),
-            worker.session,
-            worker.profile,
-            protocol,
-            upper,
+        Some(upper), ThroughOpening -> {
+          // Without a horizon the turn reads the whole history, as it would
+          // anyway: a failed read of one costs only that.
+          let cut =
+            runtime.history_horizon(worker.host, worker.prepared)
+            |> result.unwrap(None)
+          use opened <- result.try(
+            session_history.opening(
+              runtime.ledger(worker.host),
+              worker.session,
+              worker.profile,
+              opening.protocol,
+              upper,
+              cut,
+              opening.held,
+            )
+            |> result.map_error(loop.RunFailed),
           )
-          |> result.map_error(loop.RunFailed)
-          |> result.try(fn(entries) {
-            // The decoded rows are garbage now; the request built next
-            // need not stack on them.
-            let _collected = collect_garbage()
-            loop.run(worker, worker.run_id, entries, 0)
-          })
+          case opened.window {
+            Some(_) -> Nil
+            None -> opening.hold(opened.prefix)
+          }
+          // The decoded rows are garbage now; the request built next
+          // need not stack on them.
+          let _collected = collect_garbage()
+          loop.run(
+            loop.Loop(..worker, window: opened.window),
+            worker.run_id,
+            opened.entries,
+            0,
+          )
+        }
         None, _ -> Error(loop.RunFailed("cancelled before the turn began"))
       }
     // A background call never starts here; start_background owns it.

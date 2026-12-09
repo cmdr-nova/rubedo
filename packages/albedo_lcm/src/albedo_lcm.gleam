@@ -702,6 +702,21 @@ pub type Uncovered {
   Uncovered(tail: List(compaction.Row), task: Option(#(Int, types.Input)))
 }
 
+/// The newest user row the frontier folded. A request under a frontier
+/// shows that row and the rows after it, and reads of the history before it
+/// only its length, so a turn need not read the older rows. None until the
+/// first fold.
+pub fn horizon(
+  caller: storage.Storage,
+  session: String,
+) -> Result(Option(Int), String) {
+  use #(available, state) <- result.map(saved_snapshot(caller, session))
+  case available, state.frontier {
+    True, [_, ..] -> state.stats.covered_user
+    _, _ -> None
+  }
+}
+
 pub fn saved(context: compaction.Context) -> Result(Saved, String) {
   saved_snapshot(context.storage, context.session)
   |> result.map(fn(state) { state.1 })

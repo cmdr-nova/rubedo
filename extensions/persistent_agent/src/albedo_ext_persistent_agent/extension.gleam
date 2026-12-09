@@ -98,6 +98,7 @@ pub fn extension() -> extension.Extension {
           compact(config, context, history)
         },
         False,
+        lcm.horizon,
       )),
       extension.OwnedManagedPlugin(prepare_former),
       extension.CleanPlugin(failures_sql.delete_session),

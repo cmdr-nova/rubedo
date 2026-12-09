@@ -5,6 +5,7 @@ import albedo_sdk/session_info
 import albedo/history/conversation
 import albedo/history/projection as history_projection
 import albedo/history/tool_results
+import albedo/model_loop/history_prefix
 import albedo/model_loop/loop
 import albedo/observation/active_output
 import albedo/observation/context_snapshot
@@ -24,6 +25,7 @@ import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
+import gleam/set
 import gleam/string
 
 pub fn projected_for(
@@ -238,7 +240,7 @@ pub fn ensure_history(
 }
 
 /// The projected transcript entries through `upper` with their timestamps.
-pub fn opening_entries(
+fn opening_entries(
   ledger: store.Store,
   session: String,
   provider: String,
@@ -260,6 +262,218 @@ pub fn opening_entries(
     loop.replay_repair,
   ))
   |> result.map_error(fn(error) { "cannot prepare model history: " <> error })
+}
+
+/// What a turn opens on: its history newest first, what stands in for the
+/// rows its strategy no longer reads, and the prefix to hold for the next
+/// turn when this one read them all.
+pub type Opening {
+  Opening(
+    entries: List(transcript.Entry),
+    window: Option(history_prefix.Window),
+    prefix: Option(history_prefix.Prefix),
+  )
+}
+
+/// `opening_entries`, reading only the rows from `cut` on when `held`
+/// still describes the rows before it. Otherwise it reads them all, and
+/// holds their prefix once the rows from `cut` on read alone the same.
+pub fn opening(
+  ledger: store.Store,
+  session: String,
+  provider: String,
+  protocol: types.Protocol,
+  upper: Int,
+  cut: Option(Int),
+  held: Option(history_prefix.Prefix),
+) -> Result(Opening, String) {
+  let whole = fn() {
+    opening_entries(ledger, session, provider, protocol, upper)
+  }
+  use cut <- with_cut(cut, fn() {
+    whole() |> result.map(Opening(_, None, None))
+  })
+  use key <- result.try(prefix_key(ledger, session, provider, protocol, cut))
+  let tail = fn() {
+    tail_entries(ledger, session, provider, protocol, upper, key)
+  }
+  let held =
+    option.then(held, fn(prefix) {
+      case history_prefix.key(prefix) == key {
+        True -> Some(prefix)
+        False -> None
+      }
+    })
+  use held_tail <- result.try(case held {
+    Some(_) -> tail()
+    None -> Ok(None)
+  })
+  case held, held_tail {
+    Some(prefix), Some(tail) -> {
+      let rows = user_rows(ledger, session, provider, key.renames, _)
+      let read = fn() { whole() |> result.map(list.reverse) }
+      Ok(Opening(
+        history_prefix.history(prefix, tail),
+        Some(history_prefix.window(prefix, rows, read)),
+        None,
+      ))
+    }
+    _, _ -> {
+      use entries <- result.try(whole())
+      use alone <- result.map(tail())
+      Opening(entries, None, holdable(entries, alone, key))
+    }
+  }
+}
+
+/// What a prefix at `cut` is read under. Every read here is part of
+/// preparing the model's history, and fails as one.
+fn prefix_key(
+  ledger: store.Store,
+  session: String,
+  provider: String,
+  protocol: types.Protocol,
+  cut: Int,
+) -> Result(history_prefix.Key, String) {
+  {
+    use renames <- result.try(conversation.profile_renames(ledger, session))
+    use revision <- result.map(conversation.prefix_revision(
+      ledger,
+      session,
+      cut,
+    ))
+    history_prefix.Key(cut, provider, protocol, renames, revision)
+  }
+  |> result.map_error(fn(error) { "cannot prepare model history: " <> error })
+}
+
+fn with_cut(
+  cut: Option(Int),
+  without: fn() -> Result(Opening, String),
+  with: fn(Int) -> Result(Opening, String),
+) -> Result(Opening, String) {
+  case cut {
+    Some(cut) -> with(cut)
+    None -> without()
+  }
+}
+
+/// The prefix of newest-first `entries` before the key's cut, when the rows
+/// from the cut on read `alone` the same as in them.
+fn holdable(
+  entries: List(transcript.Entry),
+  alone: Option(List(transcript.Entry)),
+  key: history_prefix.Key,
+) -> Option(history_prefix.Prefix) {
+  case history_prefix.split(list.reverse(entries), key) {
+    Ok(#(prefix, rest)) ->
+      case alone == Some(list.reverse(rest)) {
+        True -> Some(prefix)
+        False -> None
+      }
+    Error(Nil) -> None
+  }
+}
+
+/// The user messages at `seqs`, each as the whole history reads it: a
+/// message is one input, which no other row changes.
+fn user_rows(
+  ledger: store.Store,
+  session: String,
+  provider: String,
+  renames: List(conversation.ProfileRename),
+  seqs: List(Int),
+) -> Result(List(transcript.Entry), String) {
+  list.try_map(seqs, fn(seq) {
+    conversation.load_entries_between(ledger, session, seq - 1, seq)
+  })
+  |> result.map(fn(rows) {
+    list.flatten(rows)
+    |> follow_renames(renames)
+    |> tag_unknown_provider(provider)
+  })
+  |> result.map_error(fn(error) { "cannot prepare model history: " <> error })
+}
+
+/// The projected entries from the key's cut through `upper`, newest first,
+/// when they read the same alone as in the whole history: the cut row is a
+/// user row, every tool result answers a call before it among them, none
+/// waits to be moved beside its call, no image fit among them reaches back
+/// past the cut, and the rows before the cut are still as the key read them.
+fn tail_entries(
+  ledger: store.Store,
+  session: String,
+  provider: String,
+  protocol: types.Protocol,
+  upper: Int,
+  key: history_prefix.Key,
+) -> Result(Option(List(transcript.Entry)), String) {
+  let read = {
+    use fitted <- result.try(conversation.fitted_from(ledger, session, key.cut))
+    use entries <- result.try(conversation.load_entries_between(
+      ledger,
+      session,
+      key.cut - 1,
+      upper,
+    ))
+    use revision <- result.map(conversation.prefix_revision(
+      ledger,
+      session,
+      key.cut,
+    ))
+    #(entries, !fitted && revision == key.revision)
+  }
+  use #(entries, unchanged) <- result.try(
+    read
+    |> result.map_error(fn(error) { "cannot prepare model history: " <> error }),
+  )
+  let #(entries, moves) = tool_results.settle_entries(entries)
+  case moves, unchanged && starts_turn(entries, key.cut) && answered(entries) {
+    [], True ->
+      entries
+      |> follow_renames(key.renames)
+      |> tag_unknown_provider(provider)
+      |> projection.entries_for_model_chronological(
+        provider,
+        protocol,
+        loop.replay_repair,
+      )
+      |> result.map(Some)
+      |> result.map_error(fn(error) {
+        "cannot prepare model history: " <> error
+      })
+    _, _ -> Ok(None)
+  }
+}
+
+fn starts_turn(entries: List(transcript.Entry), cut: Int) -> Bool {
+  case entries {
+    [transcript.Entry(input: types.User(_), source: Some(source), ..), ..]
+    | [
+        transcript.Entry(input: types.UserImage(..), source: Some(source), ..),
+        ..
+      ] -> source.seq == cut
+    _ -> False
+  }
+}
+
+/// Whether every tool result in chronological `entries` answers a call
+/// before it among them.
+fn answered(entries: List(transcript.Entry)) -> Bool {
+  list.try_fold(entries, set.new(), fn(calls, entry) {
+    case entry.input {
+      types.ToolOutput(id, _, _) ->
+        case set.contains(calls, id) {
+          True -> Ok(calls)
+          False -> Error(Nil)
+        }
+      input ->
+        message_content.calls(input)
+        |> list.fold(calls, fn(calls, call) { set.insert(calls, call.id) })
+        |> Ok
+    }
+  })
+  |> result.is_ok
 }
 
 /// Chronological `entries`, each under the profile that owns it.

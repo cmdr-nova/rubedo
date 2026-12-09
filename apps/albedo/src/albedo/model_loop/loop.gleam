@@ -8,6 +8,7 @@ import albedo/history/conversation
 import albedo/kernel as python
 import albedo/kernel/journal
 import albedo/kernel/result_view as python_view
+import albedo/model_loop/history_prefix
 import albedo/model_loop/measured
 import albedo/model_loop/model_request.{type Prompt}
 import albedo/model_loop/repetition
@@ -156,6 +157,9 @@ pub type Loop {
     /// Tool outputs this turn already rendered for a request; each step's
     /// request reuses them and renders only what the step added.
     rendered: python_view.Rendered,
+    /// What stands in for the rows before the turn's cut, while its history
+    /// holds placeholders for them.
+    window: Option(history_prefix.Window),
   )
 }
 
@@ -238,10 +242,11 @@ pub fn run(
   use refreshed <- result.try(plain(state.refresh()))
   let #(state, inputs) = case refreshed {
     Unchanged -> #(state, inputs)
-    Reloaded(entries) -> #(Loop(..state, reported: None), entries)
+    Reloaded(entries) -> #(Loop(..state, reported: None, window: None), entries)
     Switched(selected) -> #(
       Loop(
         ..state,
+        window: None,
         model: selected.model,
         effort: selected.effort,
         profile: selected.profile,
@@ -288,19 +293,8 @@ fn restored_usage(
         <> state.upstream.endpoint,
       Error(Nil),
     )
-    use #(request, prefix, _) <- result.try(
-      rebuild_observed(
-        state.host,
-        state.prepared,
-        state.model,
-        state.effort,
-        state.pin,
-        state.upstream,
-        list.reverse(inputs),
-        None,
-        None,
-      )
-      |> result.replace_error(Nil),
+    use #(request, prefix) <- result.try(
+      rebuilt(state, inputs) |> result.replace_error(Nil),
     )
     let before = requests.row_prefix(previous)
     use <- bool.guard(
@@ -359,31 +353,77 @@ fn restored_usage(
   option.from_result(restored)
 }
 
+/// The request `rebuild` makes of the turn's newest-first `inputs`, with the
+/// window settled for it first, as a turn's request is.
+fn rebuilt(
+  state: Loop,
+  inputs: List(transcript.Entry),
+) -> Result(#(types.Request, requests.Prefix), String) {
+  let rebuild = fn(inputs) {
+    rebuild(
+      state.host,
+      state.prepared,
+      state.model,
+      state.effort,
+      state.pin,
+      state.upstream,
+      list.reverse(inputs),
+    )
+  }
+  use #(state, inputs) <- result.try(case state.window {
+    None -> Ok(#(state, inputs))
+    Some(_) -> {
+      use projected <- result.try(runtime.project_view_scoped(
+        state.host,
+        state.prepared,
+        state.model,
+        model_request.request_source(state.upstream, state.model),
+        Some(state.upstream),
+        model_request.prompt_text(request_prompt(state)),
+        list.map(list.reverse(inputs), fn(entry) { entry.input }),
+        None,
+        None,
+      ))
+      exact(state, inputs, projected.inputs)
+    }
+  })
+  use built <- result.try(rebuild(inputs))
+  use <- bool.guard(when: !reaches_cut(state, built.1), return: Ok(built))
+  use #(_, inputs) <- result.try(read_whole(state, inputs))
+  rebuild(inputs)
+}
+
 fn converse(
   state: Loop,
   id: String,
   inputs: List(transcript.Entry),
   step: Int,
 ) -> Result(Option(String), Failure) {
+  use prepared <- result.try(plain(prepare(state, list.reverse(inputs), False)))
+  use #(state, inputs) <- result.try(
+    plain(exact(state, inputs, prepared.inputs)),
+  )
+  respond(state, id, inputs, step, prepared)
+}
+
+/// Sends the request `prepared` makes of `inputs`, and goes on from its answer.
+fn respond(
+  state: Loop,
+  id: String,
+  inputs: List(transcript.Entry),
+  step: Int,
+  prepared: compaction.Prepared,
+) -> Result(Option(String), Failure) {
   let original_entries = list.reverse(inputs)
   let original = list.map(original_entries, fn(entry) { entry.input })
-  use prepared <- result.try(plain(prepare(state, original_entries, False)))
-  let #(state, history) = settle_pin(state, original, prepared.inputs)
-  case state.pin {
-    Unpinned ->
-      state.report_pin(Some(
-        list.length(original) - compaction.common_suffix(original, history),
-      ))
-    Pinned(..) -> Nil
-  }
-  let state = warn_small(state, prepared.observation)
+  let history = prepared.inputs
+  let pinned = Loop(..state, pin: settled(state.pin, original, history))
   let #(prefix_original, rendered) =
     model_request.request_entries(
       original_entries,
       state.upstream.images,
       state.rendered,
     )
-  let state = Loop(..state, rendered:)
   let #(history_entries, inputs_for_request) =
     model_request.projected_history(
       original_entries,
@@ -399,9 +439,24 @@ fn converse(
       state.effort,
       state.prepared,
       state.upstream.images,
-      request_prompt(state),
+      request_prompt(pinned),
       inputs_for_request,
     )
+  let prefix =
+    model_request.request_prefix(request, prefix_original, prepared.observation)
+  use <- bool.lazy_guard(when: reaches_cut(state, prefix), return: fn() {
+    use #(state, inputs) <- result.try(plain(read_whole(state, inputs)))
+    respond(state, id, inputs, step, prepared)
+  })
+  let #(state, history) = settle_pin(state, original, history)
+  case state.pin {
+    Unpinned ->
+      state.report_pin(Some(
+        list.length(original) - compaction.common_suffix(original, history),
+      ))
+    Pinned(..) -> Nil
+  }
+  let state = warn_small(Loop(..state, rendered:), prepared.observation)
   state.record_context(
     state.profile,
     state.upstream.protocol,
@@ -793,6 +848,8 @@ pub fn compact(
   inputs: List(transcript.Entry),
 ) -> Result(Nil, String) {
   use _ <- result.try(checkpoint(state))
+  // A forced compaction may size the whole history.
+  use #(state, inputs) <- result.try(read_whole(state, inputs))
   // `inputs` accumulates newest-first; strategies read chronological history.
   let original_entries = list.reverse(inputs)
   let original = list.map(original_entries, fn(entry) { entry.input })
@@ -1365,12 +1422,10 @@ fn sizing(
   // leaves the request to the reported and estimated sizes.
   let counted = fn(inputs) {
     use count <- option.then(state.upstream.count)
-    let request =
-      request(
-        state,
-        prompt,
-        model_request.match_entries(original_entries, inputs),
-      )
+    use matched <- option.then(
+      matched_entries(state, original_entries, inputs) |> option.from_result,
+    )
+    let request = request(state, prompt, matched)
     case albedo_protect.attempt(fn() { count(request) }) {
       Ok(Ok(tokens)) -> Some(tokens)
       Ok(Error(_)) -> None
@@ -1653,6 +1708,63 @@ fn overflowed(
     }
     _, _ -> otherwise()
   }
+}
+
+/// The turn's history as `items`, what the strategy prepared from it, may
+/// be compared with it: with the rows before the cut they could match read
+/// in, or read whole.
+fn exact(
+  state: Loop,
+  inputs: List(transcript.Entry),
+  items: List(types.Input),
+) -> Result(#(Loop, List(transcript.Entry)), String) {
+  case state.window {
+    Some(window) ->
+      case history_prefix.exact(window, inputs, items) {
+        Ok(Some(inputs)) -> Ok(#(state, inputs))
+        Ok(None) -> read_whole(state, inputs)
+        Error(error) -> Error(error)
+      }
+    None -> Ok(#(state, inputs))
+  }
+}
+
+/// The turn's history with the rows before its cut read in.
+fn read_whole(
+  state: Loop,
+  inputs: List(transcript.Entry),
+) -> Result(#(Loop, List(transcript.Entry)), String) {
+  case state.window {
+    Some(window) ->
+      history_prefix.whole(window, inputs)
+      |> result.map(fn(inputs) { #(Loop(..state, window: None), inputs) })
+    None -> Ok(#(state, inputs))
+  }
+}
+
+/// Whether the request's shared suffix with the history reaches past the
+/// newest input before the cut, into placeholders that stand for inputs it
+/// might have matched too.
+fn reaches_cut(state: Loop, prefix: requests.Prefix) -> Bool {
+  case state.window, prefix.replaced {
+    Some(window), Some(replaced) -> replaced < history_prefix.count(window)
+    _, _ -> False
+  }
+}
+
+/// `match_entries` of chronological `original_entries` against `kept`, read
+/// whole first when `kept` could match an input before the cut.
+fn matched_entries(
+  state: Loop,
+  original_entries: List(transcript.Entry),
+  kept: List(types.Input),
+) -> Result(List(transcript.Entry), String) {
+  use #(_, inputs) <- result.map(exact(
+    state,
+    list.reverse(original_entries),
+    kept,
+  ))
+  model_request.match_entries(list.reverse(inputs), kept)
 }
 
 /// The seqs of this session's transcript rows a request carried.
@@ -2028,8 +2140,13 @@ fn summarize(
       "a custom compaction system prompt requires a standalone request with source history",
     )),
   )
+  let kept = option.unwrap(replay, evicted)
+  use matched <- result.try(
+    matched_entries(state, original_entries, kept)
+    |> result.map_error(compaction.Failed),
+  )
   let summary_request = case replay {
-    Some(current) ->
+    Some(_) ->
       model_request.replayed_summary(
         model,
         state.effort,
@@ -2037,7 +2154,7 @@ fn summarize(
         state.upstream.images,
         request_prompt(state),
         state.rendered,
-        model_request.match_entries(original_entries, current),
+        matched,
         instructions,
       )
     None ->
@@ -2047,7 +2164,7 @@ fn summarize(
         state.upstream.images,
         state.rendered,
         previous,
-        model_request.match_entries(original_entries, evicted),
+        matched,
         instructions,
         task,
       )

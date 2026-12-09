@@ -687,7 +687,20 @@ pub type Strategy {
     /// Whether notes layers run over this strategy. One that keeps its own
     /// working notes in what it folds turns them off.
     notes: Bool,
+    /// A user row's seq such that, until a forced compaction, `project` and
+    /// `compact` read of the history before it only how long it is: the
+    /// request comes from that row on and from the strategy's own state. A
+    /// turn then reads only those rows from the transcript. None reads all.
+    horizon: fn(storage.Storage, String) -> Result(Option(Int), String),
   )
+}
+
+/// A strategy that reads the whole history for every request.
+pub fn no_horizon(
+  _storage: storage.Storage,
+  _session: String,
+) -> Result(Option(Int), String) {
+  Ok(None)
 }
 
 /// A custom system prompt needs source rows, not a cached replay request.

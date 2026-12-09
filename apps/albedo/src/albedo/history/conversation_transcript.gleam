@@ -107,7 +107,19 @@ pub fn load_entries_through(
   id: String,
   upper: Int,
 ) -> Result(List(transcript.Entry), String) {
-  use pages <- result.try(source_pages(store, id, -1, upper, []))
+  load_entries_between(store, id, -1, upper)
+}
+
+/// `load_entries_through` for the rows after seq `after` only. Image fits
+/// reach back from newer rows, so these rows read as they would in the
+/// whole history.
+pub fn load_entries_between(
+  store: store.Store,
+  id: String,
+  after: Int,
+  upper: Int,
+) -> Result(List(transcript.Entry), String) {
+  use pages <- result.try(source_pages(store, id, after, upper, []))
   let newest = case pages {
     [page, ..] -> list.last(page) |> result.map(fn(row) { row.0 })
     [] -> Error(Nil)

@@ -633,6 +633,20 @@ pub fn finish_turn(
   )
 }
 
+/// Generated from src/albedo/history/conversation/sql/fitted_from.sql
+pub fn fitted_from(
+  db db: sqlight.Connection,
+  session session: String,
+  first first: Int,
+) -> Result(List(Int), String) {
+  albedo_sqlite.rows(
+    "SELECT CAST(EXISTS( SELECT 1 FROM transcript WHERE session = @session AND seq >= @first AND row_class = 'image_fit' ) AS INTEGER) AS fitted",
+    on: db,
+    with: [sqlight.text(session), sqlight.int(first)],
+    expecting: decode.field(0, decode.int, decode.success),
+  )
+}
+
 /// Generated from src/albedo/history/conversation/sql/heal_in.sql
 pub fn heal_in(
   db db: sqlight.Connection,
@@ -784,7 +798,7 @@ pub fn install_transcript_tracking(
   albedo_sqlite.exec(
     marmot_script.source(
       "src/albedo/history/conversation/sql/install_transcript_tracking.sql",
-      "CREATE TABLE IF NOT EXISTS transcript_links(since INTEGER NOT NULL);\nINSERT INTO transcript_links(since)\nSELECT (SELECT COALESCE(MAX(seq),0) FROM transcript)\nWHERE NOT EXISTS (SELECT 1 FROM transcript_links);\nCREATE INDEX IF NOT EXISTS transcript_unsent ON transcript(session,seq) WHERE first_sent_by IS NULL;\nUPDATE sessions SET transcript_count=(SELECT COUNT(*) FROM transcript WHERE session=sessions.id)\nWHERE transcript_count IS NULL;\nCREATE TRIGGER IF NOT EXISTS transcript_summary_insert AFTER INSERT ON transcript BEGIN UPDATE sessions SET transcript_count=COALESCE(transcript_count,0)+1 WHERE id=NEW.session; END; CREATE TRIGGER IF NOT EXISTS transcript_summary_delete AFTER DELETE ON transcript BEGIN UPDATE sessions SET transcript_count=transcript_count-1 WHERE id=OLD.session; END;\nDROP INDEX IF EXISTS transcript_calls_pending;\nDROP INDEX IF EXISTS transcript_summary_pending;\nCREATE INDEX IF NOT EXISTS transcript_entries_pending ON transcript(seq) WHERE calls_indexed=0 OR summary_indexed=0;",
+      "CREATE TABLE IF NOT EXISTS transcript_links(since INTEGER NOT NULL);\nINSERT INTO transcript_links(since)\nSELECT (SELECT COALESCE(MAX(seq),0) FROM transcript)\nWHERE NOT EXISTS (SELECT 1 FROM transcript_links);\nCREATE INDEX IF NOT EXISTS transcript_unsent ON transcript(session,seq) WHERE first_sent_by IS NULL;\nUPDATE sessions SET transcript_count=(SELECT COUNT(*) FROM transcript WHERE session=sessions.id)\nWHERE transcript_count IS NULL;\nCREATE TRIGGER IF NOT EXISTS transcript_summary_insert AFTER INSERT ON transcript BEGIN UPDATE sessions SET transcript_count=COALESCE(transcript_count,0)+1 WHERE id=NEW.session; END; CREATE TRIGGER IF NOT EXISTS transcript_summary_delete AFTER DELETE ON transcript BEGIN UPDATE sessions SET transcript_count=transcript_count-1 WHERE id=OLD.session; END;\nDROP INDEX IF EXISTS transcript_calls_pending;\nDROP INDEX IF EXISTS transcript_summary_pending;\nCREATE INDEX IF NOT EXISTS transcript_entries_pending ON transcript(seq) WHERE calls_indexed=0 OR summary_indexed=0;\nCREATE TABLE IF NOT EXISTS transcript_rewrites(id INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT NOT NULL, seq INTEGER NOT NULL);\nCREATE INDEX IF NOT EXISTS transcript_rewrites_position ON transcript_rewrites(session, seq);\nCREATE TRIGGER IF NOT EXISTS transcript_rewrite_update AFTER UPDATE OF session,seq,payload,timestamp,provider,thought_ms,phase,stamped,row_class ON transcript BEGIN INSERT INTO transcript_rewrites(session,seq) VALUES(OLD.session,OLD.seq); INSERT INTO transcript_rewrites(session,seq) VALUES(NEW.session,NEW.seq); END;\nCREATE TRIGGER IF NOT EXISTS transcript_rewrite_delete AFTER DELETE ON transcript BEGIN INSERT INTO transcript_rewrites(session,seq) VALUES(OLD.session,OLD.seq); END;\nCREATE TRIGGER IF NOT EXISTS transcript_rewrite_insert AFTER INSERT ON transcript WHEN EXISTS(SELECT 1 FROM transcript WHERE session=NEW.session AND seq>NEW.seq) BEGIN INSERT INTO transcript_rewrites(session,seq) VALUES(NEW.session,NEW.seq); END;\nCREATE TRIGGER IF NOT EXISTS transcript_rewrites_forget AFTER DELETE ON sessions BEGIN DELETE FROM transcript_rewrites WHERE session=OLD.id; END;",
     ),
     on: db,
   )
@@ -957,6 +971,20 @@ pub fn pending_switch(
       use model <- decode.field(2, decode.string)
       decode.success(PendingSwitchRow(caller:, provider:, model:))
     },
+  )
+}
+
+/// Generated from src/albedo/history/conversation/sql/prefix_revision.sql
+pub fn prefix_revision(
+  db db: sqlight.Connection,
+  session session: String,
+  cut cut: Int,
+) -> Result(List(Int), String) {
+  albedo_sqlite.rows(
+    "SELECT CAST(COALESCE(MAX(id), 0) AS INTEGER) AS revision FROM transcript_rewrites WHERE session = @session AND seq < @cut",
+    on: db,
+    with: [sqlight.text(session), sqlight.int(cut)],
+    expecting: decode.field(0, decode.int, decode.success),
   )
 }
 

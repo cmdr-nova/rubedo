@@ -43,6 +43,7 @@ fn bundle(
           core.compact(config, context, history)
         },
         True,
+        core.horizon,
       )),
       // The graph's owner is lcm-memory, which this extension requires.
       harness_extension.FeaturePlugin(graph.owner()),

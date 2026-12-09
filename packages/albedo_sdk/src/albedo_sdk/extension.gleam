@@ -2572,6 +2572,16 @@ pub fn compaction(installed: List(Extension)) -> Option(compaction.Strategy) {
               ))
               value.compact(scope_compaction(context, extension), history)
             },
+            horizon: fn(host: storage.Storage, session) {
+              use _ <- result.try(storage.require_host(
+                host,
+                "extension.compaction",
+              ))
+              value.horizon(
+                session_storage_of(extension, storage.ledger(host), session),
+                session,
+              )
+            },
           ),
         )
       _ -> Error(Nil)

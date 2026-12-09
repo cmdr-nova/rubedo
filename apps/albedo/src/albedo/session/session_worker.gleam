@@ -3,6 +3,7 @@
 
 import albedo/composition/selection
 import albedo/history/conversation
+import albedo/model_loop/history_prefix
 import albedo/model_loop/loop
 import albedo/observation/bus
 import albedo/observation/events as view
@@ -335,6 +336,21 @@ fn commit_drained_steering(
       }
     },
   )
+  |> actor.continue
+}
+
+@internal
+pub fn handle_report_prefix(
+  state: State(message),
+  id: String,
+  prefix: Option(history_prefix.Prefix),
+  reply: Subject(Nil),
+) -> actor.Next(State(message), message) {
+  process.send(reply, Nil)
+  case turn.live(state.activity, id) {
+    True -> session_state.State(..state, held_prefix: prefix)
+    False -> state
+  }
   |> actor.continue
 }
 

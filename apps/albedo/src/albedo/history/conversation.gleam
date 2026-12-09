@@ -1325,6 +1325,44 @@ pub fn load_entries_through(
   conversation_transcript.load_entries_through(store, id, upper)
 }
 
+/// The newest rewrite of the session's rows before seq `cut`: it grows with
+/// every change to a stored row there (a move, an image or provider written
+/// into it, a quarantine, a truncation), and nothing else changes it.
+pub fn prefix_revision(
+  store: store.Store,
+  session: String,
+  cut: Int,
+) -> Result(Int, String) {
+  store.reading(store, fn(db) {
+    conversation_sql.prefix_revision(db:, session:, cut:)
+    |> albedo_sqlite.first(missing: "prefix revision")
+  })
+}
+
+/// Whether an image fit is stored at or after seq `first`. A fit changes the
+/// images of every row before it.
+pub fn fitted_from(
+  store: store.Store,
+  session: String,
+  first: Int,
+) -> Result(Bool, String) {
+  store.reading(store, fn(db) {
+    conversation_sql.fitted_from(db:, session:, first:)
+    |> albedo_sqlite.first(missing: "image fits")
+    |> result.map(fn(fitted) { fitted != 0 })
+  })
+}
+
+/// `load_entries_through` for the rows after seq `after` only.
+pub fn load_entries_between(
+  store: store.Store,
+  id: String,
+  after: Int,
+  upper: Int,
+) -> Result(List(transcript.Entry), String) {
+  conversation_transcript.load_entries_between(store, id, after, upper)
+}
+
 /// The calls no tool result answers, oldest first: the ones a crash cut off.
 /// A turn starts only once those are answered, so only the newest turn can
 /// hold any: the read goes back from the newest row and stops at a row of an

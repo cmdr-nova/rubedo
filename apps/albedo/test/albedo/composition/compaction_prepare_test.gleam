@@ -122,6 +122,7 @@ fn run(
         }
       },
       notes: True,
+      horizon: compaction.no_horizon,
     )
   let strategy =
     compaction.with_prompt_policy(

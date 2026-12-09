@@ -155,6 +155,7 @@ pub fn strategy(
       compact(config, context, history)
     },
     True,
+    compaction.no_horizon,
   )
 }
 

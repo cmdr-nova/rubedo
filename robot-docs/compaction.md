@@ -37,6 +37,36 @@ inserts what it adds after them and the provider's prompt cache stays valid up
 to that point. Report the real count. A `0` puts notes ahead of the folds and
 breaks the cached prefix on every notes change.
 
+A strategy may report a `horizon`: a user row's seq such that, until a forced
+compaction, `project` and `compact` read of the history before it only its
+length. `coding-lcm` and `persistent-agent` report the newest user row their
+frontier folded, through
+[`albedo_lcm.horizon`](../packages/albedo_lcm/src/albedo_lcm.gleam); the others
+report none. Notes layers read the whole history, so a strategy under any reads
+it all. A strategy that reports a horizon must not read history contents before
+it, except to size the request under a forced compaction.
+
+A turn under a horizon reads the whole transcript once, then the session holds
+its [prefix](../apps/albedo/src/albedo/model_loop/history_prefix.gleam): how
+many inputs the rows before the cut project to, their newest entry, and what a
+request could match among them. Later turns under the same cut, profile,
+protocol and renames read only the rows from the cut on
+([`session_history.opening`](../apps/albedo/src/albedo/session/session_history.gleam))
+and stand in placeholders for the rest, as long as no stored row before the cut
+changed since and no image fit is stored after it. Triggers in
+[the transcript tracking script](../apps/albedo/src/albedo/history/conversation/sql/install_transcript_tracking.sql)
+log every change to a stored row other than an append in `transcript_rewrites`,
+so a write that rewrites, moves, deletes or reinserts a row needs no step of its
+own to retire a prefix. The loop compares each request with that history the way
+it would with the whole one: it reads in the user rows a request input could
+match, and reads the whole history when a request could match any other input
+before the cut or holds a placeholder, a tool result in the history reads as a
+cell's only because of a python call before the cut, the rendered request's
+shared end reaches past the newest prefix input, or a compaction is forced.
+Change those comparisons together with
+[`history_prefix.exact`](../apps/albedo/src/albedo/model_loop/history_prefix.gleam),
+and keep the cut at a user row: a projection merges nothing across one.
+
 [`triggered`](../packages/albedo_sdk/src/albedo_sdk/compaction.gleam) triggers a
 forced compaction regardless of capacity. Otherwise it compares the request's
 size with a percentage of known capacity. Without capacity it does not trigger

@@ -65,6 +65,7 @@ fn messages() -> session_run.Messages(Owner) {
     context: fn(_, _, _, _) { Unused },
     drain: fn(_, answer, ack) { Drain(answer, ack) },
     pin: unused_three,
+    prefix: unused_three,
     sent: unused_three,
     shell_delivery: unused_three,
     compacting: unused_three,

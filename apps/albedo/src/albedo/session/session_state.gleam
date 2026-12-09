@@ -3,6 +3,7 @@
 import albedo/commands/shell_commands
 import albedo/composition/selection
 import albedo/history/conversation
+import albedo/model_loop/history_prefix
 import albedo/model_loop/loop
 import albedo/observation/active_output
 import albedo/observation/bus
@@ -89,6 +90,10 @@ pub type State(message) {
     home: String,
     self: Subject(message),
     history: Option(List(transcript.Entry)),
+    /// The rows before the cut of the last turn that read them all, as its
+    /// strategy no longer reads them; a turn under the same cut and rows
+    /// reads only the rows after it.
+    held_prefix: Option(history_prefix.Prefix),
     /// No tool call in the transcript lacks its result: known once a turn
     /// ends cleanly, until the next turn starts. While False, admission scans
     /// the transcript for calls a crash cut off.
