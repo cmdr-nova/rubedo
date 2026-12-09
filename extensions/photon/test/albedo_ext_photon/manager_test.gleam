@@ -399,21 +399,7 @@ pub fn a_repairing_stops_the_old_outbox_test() -> Nil {
   let unblock = process.new_subject()
   let helpers = process.new_subject()
   let gw = manager.new()
-  let deps =
-    manager.Deps(
-      tick_ms: 60_000,
-      read_config: fn() { read_cell(cell) },
-      is_permitted: fn(p) { selection.deliverable(db, p.session, "photon") },
-      read_threaded: fn() { False },
-      open_helper: spawn_stub_helper(helpers, ready: True),
-      send_reply: fn(_, _, _, guid, _, _) {
-        let wait = process.new_subject()
-        process.send(unblock, wait)
-        let _ = process.receive(wait, 5000)
-        process.send(sent, guid)
-        Ok("sent-ok")
-      },
-    )
+  let deps = blocked_deps(db, helpers, cell, sent, unblock)
   let assert Ok(_) = manager.start_with(gw, startup, deps)
   use <- albedo_protect.finally(run: _, after: fn() { manager.stop(gw) })
   let _ = await_subject(helpers)
@@ -454,6 +440,29 @@ pub fn a_repairing_stops_the_old_outbox_test() -> Nil {
   // generation commits once B is published.
   let assert Ok(_) = ledger.publish_pairing(db, Some(pair_b))
   assert ledger.claim_queued(db, pair_a, generation) == Ok(None)
+}
+
+fn blocked_deps(
+  db: storage.Storage,
+  helpers: Subject(helper_port.Helper),
+  cell: Subject(CellMsg(option.Option(config.Loaded))),
+  sent: Subject(String),
+  unblock: Subject(Subject(Nil)),
+) -> manager.Deps {
+  manager.Deps(
+    tick_ms: 60_000,
+    read_config: fn() { read_cell(cell) },
+    is_permitted: fn(p) { selection.deliverable(db, p.session, "photon") },
+    read_threaded: fn() { False },
+    open_helper: spawn_stub_helper(helpers, ready: True),
+    send_reply: fn(_, _, _, guid, _, _) {
+      let wait = process.new_subject()
+      process.send(unblock, wait)
+      let _ = process.receive(wait, 5000)
+      process.send(sent, guid)
+      Ok("sent-ok")
+    },
+  )
 }
 
 pub fn helper_down_triggers_backoff_and_ready_or_pair_change_resets_it_test() -> Nil {
