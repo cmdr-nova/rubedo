@@ -5214,29 +5214,7 @@ fn answer_parent(
   outcome: Result(Option(String), loop.Failure),
 ) -> #(State, Option(fn() -> List(Result(mail_value.Letter, String)))) {
   let db = runtime.ledger(state.host)
-  let awaits = case outcome {
-    Ok(_) -> session_awaits_wake(state)
-    Error(_) -> False
-  }
-  let owed = case awaits || queue_starts(state) {
-    True -> []
-    False -> mail.owed_requesters(db, state.info.id) |> result.unwrap([])
-  }
-  let owed = case outcome, owed {
-    Error(_), _ | _, [] -> owed
-    Ok(_), _ -> {
-      let parent =
-        families.get(storage.host(db), state.info.id)
-        |> result.unwrap(None)
-        |> option.map(fn(member) { member.parent })
-      list.filter(owed, fn(requester) {
-        Some(requester) == parent
-        || !{
-          mail.crossed(db, state.info.id, requester) |> result.unwrap(False)
-        }
-      })
-    }
-  }
+  let owed = answer_requesters(state, db, outcome)
   case owed {
     [] -> #(state, None)
     requesters -> {
@@ -5275,6 +5253,36 @@ fn answer_parent(
           })
         }),
       )
+    }
+  }
+}
+
+fn answer_requesters(
+  state: State,
+  db: store.Store,
+  outcome: Result(Option(String), loop.Failure),
+) -> List(String) {
+  let awaits = case outcome {
+    Ok(_) -> session_awaits_wake(state)
+    Error(_) -> False
+  }
+  let owed = case awaits || queue_starts(state) {
+    True -> []
+    False -> mail.owed_requesters(db, state.info.id) |> result.unwrap([])
+  }
+  case outcome, owed {
+    Error(_), _ | _, [] -> owed
+    Ok(_), _ -> {
+      let parent =
+        families.get(storage.host(db), state.info.id)
+        |> result.unwrap(None)
+        |> option.map(fn(member) { member.parent })
+      list.filter(owed, fn(requester) {
+        Some(requester) == parent
+        || !{
+          mail.crossed(db, state.info.id, requester) |> result.unwrap(False)
+        }
+      })
     }
   }
 }
