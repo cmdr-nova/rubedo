@@ -276,6 +276,31 @@ fn read_once(case_: Case) -> Nil {
       Nil
     }
   }
+  release_steps(harness, case_, letters, reached, hold, at)
+  h.idle(harness, 20_000)
+  post_all(harness, letters, AfterIdle)
+  settle(harness, 5000)
+  // A turn that never answered its requester forwarded its last words.
+  check_forward(harness, case_.owed)
+  let kept = list.map(h.transcript(harness), h.describe)
+  list.each(letters, fn(entry) {
+    let read =
+      list.count(kept, fn(entry_text) {
+        string.contains(entry_text, body(entry.0))
+      })
+    assert read == 1
+  })
+  h.stop(harness)
+}
+
+fn release_steps(
+  harness: h.Harness,
+  case_: Case,
+  letters: List(#(Int, #(When, mail_value.Kind))),
+  reached: Subject(Subject(Nil)),
+  hold: Bool,
+  at: fn(When) -> Bool,
+) -> List(Nil) {
   list.repeat(Nil, case_.steps + 1)
   |> list.index_map(fn(_, step) {
     let assert Ok(release) = process.receive(reached, 20_000)
@@ -301,11 +326,10 @@ fn read_once(case_: Case) -> Nil {
       }
     }
   })
-  h.idle(harness, 20_000)
-  post_all(harness, letters, AfterIdle)
-  settle(harness, 5000)
-  // A turn that never answered its requester forwarded its last words.
-  case case_.owed {
+}
+
+fn check_forward(harness: h.Harness, owed: Bool) -> Nil {
+  case owed {
     True -> {
       let assert Ok(forwarded) =
         mail.queued(runtime.ledger(harness.host), "requester-session")
@@ -315,13 +339,4 @@ fn read_once(case_: Case) -> Nil {
     }
     False -> Nil
   }
-  let kept = list.map(h.transcript(harness), h.describe)
-  list.each(letters, fn(entry) {
-    let read =
-      list.count(kept, fn(entry_text) {
-        string.contains(entry_text, body(entry.0))
-      })
-    assert read == 1
-  })
-  h.stop(harness)
 }
