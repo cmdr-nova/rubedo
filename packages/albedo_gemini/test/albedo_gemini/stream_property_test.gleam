@@ -57,12 +57,7 @@ pub fn a_gemini_stream_reads_back_the_parts_it_encodes_test_() -> albedo_propert
     })
   assert text == string.concat(texts)
   assert thinking == string.concat(thoughts)
-  let expected_finish = case reply.finish, calls {
-    "STOP", [] -> types.Complete
-    "STOP", _ -> types.ToolCalls
-    "MAX_TOKENS", _ -> types.LengthLimit
-    _, _ -> types.ContentFiltered
-  }
+  let expected_finish = expected_finish(reply.finish, calls)
   assert turn.finish == expected_finish
   let published = case expected_finish {
     types.ToolCalls -> calls
@@ -76,22 +71,38 @@ pub fn a_gemini_stream_reads_back_the_parts_it_encodes_test_() -> albedo_propert
       #(usage.input_tokens, usage.output_tokens)
     })
     == Some(reply.usage)
+  assert_replay(turn, string.concat(texts), string.concat(thoughts))
+}
+
+fn assert_replay(turn: types.Turn, text: String, thinking: String) -> Nil {
   let assert [item] = turn.output
   let replay = types.replay_value(item)
   assert decode.run(
       replay,
       decode.at(["content"], decode.optional(decode.string)),
     )
-    == Ok(case string.concat(texts) {
+    == Ok(case text {
       "" -> None
       text -> Some(text)
     })
   assert decode.run(replay, decode.at(["reasoning_content"], decode.string))
     |> option.from_result
-    == case string.concat(thoughts) {
+    == case thinking {
       "" -> None
       thought -> Some(thought)
     }
+}
+
+fn expected_finish(
+  reason: String,
+  calls: List(#(String, String, String)),
+) -> types.Finish {
+  case reason, calls {
+    "STOP", [] -> types.Complete
+    "STOP", _ -> types.ToolCalls
+    "MAX_TOKENS", _ -> types.LengthLimit
+    _, _ -> types.ContentFiltered
+  }
 }
 
 /// A stream that ends without a finish reason, or that reports a blocked
