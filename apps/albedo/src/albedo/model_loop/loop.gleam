@@ -1728,23 +1728,9 @@ fn call(
       let streamed =
         state.upstream.stream(request, fn(event) {
           stream_trace.observe(trace, event, requests.now())
-          case allow_stream_event(gate, event) {
-            False -> types.Stop
-            True ->
-              case on_event(event) {
-                types.Continue -> progress_event(attempt, event)
-                types.Stop -> types.Stop
-              }
-          }
+          forward_stream_event(gate, event, on_event, progress_event, attempt)
         })
-      let outcome = case gate {
-        Some(gate) ->
-          case turn.claim_request(gate, fn() { has_output(streamed) }) {
-            True -> streamed
-            False -> Error(types.Cancelled)
-          }
-        None -> streamed
-      }
+      let outcome = claim_stream_result(gate, streamed)
       let finished = requests.now()
       let reported = stream_trace.reported(trace)
       // A failed call costs what its stream last metered.
@@ -1813,14 +1799,7 @@ fn call(
           finished,
         )
       // Extensions hear a turn's call as sent, never a rebuilt one.
-      case kind, outcome {
-        requests.Turn, Ok(_) ->
-          case state.report_call {
-            Some(report) -> report(sent)
-            None -> Nil
-          }
-        _, _ -> Nil
-      }
+      report_sent_turn(kind, outcome, state, sent)
       case outcome {
         Ok(turn) -> Ok(Called(attempt, row, turn, sent))
         Error(error) -> Error(error)
@@ -1835,6 +1814,53 @@ fn call(
     accepted_timeouts,
   )
   |> restart_or(restart)
+}
+
+fn forward_stream_event(
+  gate: Option(turn.Request),
+  event: types.Event,
+  on_event: fn(types.Event) -> types.Control,
+  progress_event: fn(Int, types.Event) -> types.Control,
+  attempt: Int,
+) -> types.Control {
+  case allow_stream_event(gate, event) {
+    False -> types.Stop
+    True ->
+      case on_event(event) {
+        types.Continue -> progress_event(attempt, event)
+        types.Stop -> types.Stop
+      }
+  }
+}
+
+fn claim_stream_result(
+  gate: Option(turn.Request),
+  streamed: Result(types.Turn, types.Error),
+) -> Result(types.Turn, types.Error) {
+  case gate {
+    Some(gate) ->
+      case turn.claim_request(gate, fn() { has_output(streamed) }) {
+        True -> streamed
+        False -> Error(types.Cancelled)
+      }
+    None -> streamed
+  }
+}
+
+fn report_sent_turn(
+  kind: requests.Kind,
+  outcome: Result(types.Turn, types.Error),
+  state: CallContext,
+  sent: extension.SentCall,
+) -> Nil {
+  case kind, outcome {
+    requests.Turn, Ok(_) ->
+      case state.report_call {
+        Some(report) -> report(sent)
+        None -> Nil
+      }
+    _, _ -> Nil
+  }
 }
 
 fn restart_or(
