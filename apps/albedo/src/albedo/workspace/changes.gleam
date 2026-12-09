@@ -103,17 +103,17 @@ pub type Failure {
 }
 
 /// The largest diff a file shows.
-pub const file_limit = 262_144
+const file_limit = 262_144
 
 /// How many JSON-encoded diff bytes one answer carries.
 pub const budget = 786_432
 
 /// The most files one answer lists.
-pub const max_files = 1000
+const max_files = 1000
 
 /// Every command of one answer finishes within this, a diff of a large
 /// working tree included.
-pub const deadline_ms = 15_000
+const deadline_ms = 15_000
 
 /// Stdout kept of one command: past it the patch is cut, and files whose
 /// diff it lost are left out as over budget.

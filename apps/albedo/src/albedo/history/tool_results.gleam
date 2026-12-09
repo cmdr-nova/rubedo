@@ -156,7 +156,7 @@ pub fn unanswered(inputs: List(types.Input)) -> List(types.ToolCall) {
 
 /// `pending`, newest first, after the next chronological input: the calls it
 /// makes are open and the result it carries closes its call.
-pub fn still_open(
+fn still_open(
   pending: List(types.ToolCall),
   input: types.Input,
 ) -> List(types.ToolCall) {

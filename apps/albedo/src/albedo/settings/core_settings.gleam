@@ -10,7 +10,7 @@ import albedo_sdk/settings
 import albedo_sdk/settings/declared
 import gleam/list
 
-pub fn declared() -> List(declared.Declared) {
+fn declared() -> List(declared.Declared) {
   [
     declared.Declared(
       "How many agents a session may keep open, and how deep they may nest.",

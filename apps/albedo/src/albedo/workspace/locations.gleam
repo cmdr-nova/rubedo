@@ -16,7 +16,6 @@ import albedo_sdk/location.{
 import gleam/dynamic/decode
 import gleam/json.{type Json}
 import gleam/list
-import gleam/option.{type Option}
 import gleam/result
 import gleam/string
 
@@ -72,12 +71,7 @@ fn remote_home(text: String) -> Result(String, Failure) {
   }
 }
 
-/// How a client shows the host, with the user ssh config picks for it.
-pub fn label(at: Location) -> Option(String) {
-  location.label(at, ssh_user)
-}
-
-/// The session info wire, labelled as `label` does.
+/// The session info wire, labelled with the user ssh config picks for it.
 pub fn to_json(at: Location) -> Json {
   location.to_json(at, ssh_user)
 }
@@ -133,10 +127,7 @@ fn configured_user(host: String) -> Result(String, Nil) {
 /// over the shared ControlMaster; a host not ready within `wait_ms` answers
 /// why instead (0 takes only a recent probe, starting one in the background),
 /// so an unreachable folder never reads as a missing one.
-pub fn exists(
-  workspace: Location,
-  wait_ms: Int,
-) -> Result(Bool, hosts.Failure) {
+fn exists(workspace: Location, wait_ms: Int) -> Result(Bool, hosts.Failure) {
   case workspace, location.ssh_target(workspace) {
     Local(path), _ -> Ok(directory_exists(path))
     Remote(path:, ..), Ok(target) -> {

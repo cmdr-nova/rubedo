@@ -176,7 +176,7 @@ fn progress_acknowledged(
   }
 }
 
-pub fn tool_progress_reset_fn(
+fn tool_progress_reset_fn(
   owner: Subject(message),
   run_id: String,
   messages: Messages(message),
@@ -186,7 +186,7 @@ pub fn tool_progress_reset_fn(
   }
 }
 
-pub fn tool_progress_finish_fn(
+fn tool_progress_finish_fn(
   owner: Subject(message),
   run_id: String,
   messages: Messages(message),

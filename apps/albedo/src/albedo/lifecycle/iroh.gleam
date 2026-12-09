@@ -170,14 +170,14 @@ pub type Timing {
 
 /// The daemon's time limits. `iroh_relay` owns the first two, which bound
 /// the helper's subprocesses.
-pub fn timing() -> Timing {
+fn timing() -> Timing {
   Timing(iroh_relay.check_ms, iroh_relay.nearest_ms, online_ms)
 }
 
 /// How long an invitation may take from the request's arrival until it is
 /// issued, under `timing`. The CLI's wait for the answer
 /// (`cli/internal/daemon/iroh.go`) covers this and `reply_ms`.
-pub fn invitation_ms(timing: Timing) -> Int {
+fn invitation_ms(timing: Timing) -> Int {
   timing.check_ms + timing.nearest_ms + timing.online_ms + save_ms
 }
 

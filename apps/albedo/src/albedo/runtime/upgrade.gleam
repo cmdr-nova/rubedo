@@ -12,22 +12,10 @@ import albedo_protect
 import albedo_sdk/store
 import gleam/bool
 import gleam/dict
-import gleam/erlang/process
 import gleam/erlang/reference.{type Reference}
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
-
-// The HTTP caller can time out while the actual action remains in flight.
-// Keep its one completion waiter until ownership settles or the owner dies.
-pub fn await_upgrade(
-  selector: process.Selector(Result(runtime_state.KernelUpgrade, String)),
-) -> Result(runtime_state.KernelUpgrade, String) {
-  case process.selector_receive(selector, 185_000) {
-    Ok(outcome) -> outcome
-    Error(_) -> await_upgrade(selector)
-  }
-}
 
 /// Queue the swap of a stale kernel for a current one, like a boot: whoever
 /// opens the session meanwhile waits for it. A swap that cannot happen now

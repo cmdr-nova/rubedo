@@ -79,7 +79,7 @@ pub type Summary {
 const day_ms = 86_400_000
 
 /// The lines kept, most used first.
-pub const most_lines = 100
+const most_lines = 100
 
 /// The scopes kept: enough for a selector to list every provider and account a
 /// client is ever likely to have.

@@ -448,7 +448,7 @@ pub fn glances(values: List(selection.Glance)) -> json.Json {
   json.array(values, glance)
 }
 
-pub fn glance(value: selection.Glance) -> json.Json {
+fn glance(value: selection.Glance) -> json.Json {
   json.object([
     #("extension", json.string(value.extension)),
     #("title", json.string(value.value.title)),
@@ -665,7 +665,7 @@ pub fn input(value: operations.InputOutcome) -> json.Json {
 /// The amount that a client shows for the spend of a session, and the statement
 /// that the amount belongs to. The daemon derives both, so the usage of the
 /// session and the request log give the same answer, and no client selects one.
-pub fn cost(spent: Option(types.Cost)) -> json.Json {
+fn cost(spent: Option(types.Cost)) -> json.Json {
   case option.then(spent, cost.amount) {
     Some(#(basis, usd)) ->
       json.object([

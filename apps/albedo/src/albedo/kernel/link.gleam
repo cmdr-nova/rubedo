@@ -497,7 +497,7 @@ fn forget_kernel(
 /// Let go of a kernel no attach could reach and none proved gone: its row
 /// moves to `kernel_orphans`, so the session's next open boots a fresh kernel
 /// and the maintenance sweep ends this one at the idle limit.
-pub fn orphan(storage: store.Store, record: Record) -> Result(Nil, String) {
+fn orphan(storage: store.Store, record: Record) -> Result(Nil, String) {
   store.query(storage, fn(db) {
     store.transaction(db, fn() {
       use _ <- result.try(ensure(db))
@@ -654,7 +654,7 @@ fn insert(
 /// A frame numbered `seq` went out without a saved copy, as the reply to a
 /// replayable call does. The kernel will drop any later frame numbered at or
 /// below it, so the next daemon must number on from here.
-pub fn number(
+fn number(
   storage: store.Store,
   record: Record,
   seq: Int,

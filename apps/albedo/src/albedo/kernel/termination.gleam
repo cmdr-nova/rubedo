@@ -18,7 +18,7 @@ pub type Outcome {
 
 /// Every requested identity must have exactly one verdict. An incomplete helper
 /// response leaves cleanup owned, including when all reported groups are gone.
-pub fn assess(
+fn assess(
   expected: List(String),
   observed: List(#(String, Bool, String)),
 ) -> Outcome {

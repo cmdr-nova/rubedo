@@ -718,7 +718,7 @@ pub fn exists(
 /// Take `recipient`'s waiting rows stored under `key`, or with that id, out
 /// of its queue; answers whether one waited. A person's input, which carries
 /// its submission, is cancelled through its operation and never withdrawn.
-pub fn withdraw_in(
+fn withdraw_in(
   connection: sqlight.Connection,
   recipient: String,
   key: String,
@@ -1216,10 +1216,7 @@ pub fn forwarding_text(
 }
 
 /// Open requests this session owes and requests it sent without a reply.
-pub fn open_json(
-  db: store.Store,
-  session: String,
-) -> Result(json.Json, String) {
+fn open_json(db: store.Store, session: String) -> Result(json.Json, String) {
   let row = fn(recipient: String, sender: String, other: String) {
     store.reading(db, mail_sql.latest_request(db: _, recipient:, sender:))
     |> result.map(

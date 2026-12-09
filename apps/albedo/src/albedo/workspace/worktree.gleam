@@ -119,7 +119,7 @@ pub fn initialise(ledger: storage.Storage) -> Result(Nil, String) {
 const allowed_chars =
   "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
 
-pub fn valid_name(name: String) -> Result(String, String) {
+fn valid_name(name: String) -> Result(String, String) {
   let trimmed = string.trim(name)
   let allowed = string.to_graphemes(allowed_chars)
   let length = scalars.length(trimmed)
@@ -138,7 +138,7 @@ pub fn valid_name(name: String) -> Result(String, String) {
   }
 }
 
-pub fn repo_slug(repo_root: String) -> String {
+fn repo_slug(repo_root: String) -> String {
   let normalized = location.normalise_absolute_path(repo_root)
   let base =
     string.split(normalized, "/")
@@ -188,11 +188,11 @@ pub fn worktree_path(repo_root: String, name: String) -> String {
   contract.join_path(contract.join_path(base_dir(), repo_slug(repo_root)), name)
 }
 
-pub fn worktree_id(repo_root: String, name: String) -> String {
+fn worktree_id(repo_root: String, name: String) -> String {
   repo_slug(repo_root) <> "/" <> name
 }
 
-pub fn detect(
+fn detect(
   providers: List(Provider),
   dir: String,
 ) -> Result(#(Provider, Repo), String) {
@@ -317,7 +317,7 @@ pub fn create_for_agent(
   )
 }
 
-pub fn attach_session(
+fn attach_session(
   ledger: storage.Storage,
   id: String,
   session: String,

@@ -186,7 +186,7 @@ fn warm_batches(
 
 /// `Ok(count)` once every reachable module is loaded, or an error naming the
 /// modules that would not load. Each of those still fails only when called.
-pub fn preload() -> Result(Int, String) {
+fn preload() -> Result(Int, String) {
   let index = index()
   let apps = close([], [atom.create("albedo")], index)
   let reachable =

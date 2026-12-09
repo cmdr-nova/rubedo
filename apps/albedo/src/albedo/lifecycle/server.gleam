@@ -95,7 +95,7 @@ type HttpBoundary {
 }
 
 /// Returns the daemon's port and the webhook intake's port.
-pub fn start(
+fn start(
   config: Config,
   installed: extensions.Config,
   port: Int,

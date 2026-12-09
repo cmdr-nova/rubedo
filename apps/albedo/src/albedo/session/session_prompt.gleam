@@ -142,7 +142,7 @@ fn changes(previous: String, current: String) -> String {
 
 /// Saves the prompt the model now knows the session by, so a composition
 /// prepared afresh can be compared against it.
-pub fn remember_prompt(
+fn remember_prompt(
   state: session_state.State(message),
 ) -> session_state.State(message) {
   case session_state.composition(state) {

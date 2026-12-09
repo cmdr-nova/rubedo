@@ -38,7 +38,7 @@ pub fn receipt(
   |> json.to_string
 }
 
-pub fn result(report: turn.CompactionReport) -> json.Json {
+fn result(report: turn.CompactionReport) -> json.Json {
   json.object([
     #("selection_applied", json.bool(report.selection_applied)),
     #(

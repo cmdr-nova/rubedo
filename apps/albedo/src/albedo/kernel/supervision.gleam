@@ -35,10 +35,10 @@ import gleam/result
 import gleam/string
 
 /// A local stop's wait for one helper process.
-pub const helper_wait_ms = 4000
+const helper_wait_ms = 4000
 
 /// A helper run over ssh.
-pub const remote_helper_wait_ms = 15_000
+const remote_helper_wait_ms = 15_000
 
 /// The ladder's patience: TERM, then KILL.
 pub const term_ms = 250
@@ -400,7 +400,7 @@ pub fn remove_run_dir(remote: Option(Remote), run_dir: String) -> Nil {
 
 /// Runs one helper and decodes its one answer. `input`, when there is one,
 /// is its stdin. The helper has its own OS alarm, under `wait`.
-pub fn run_helper(
+fn run_helper(
   executable: String,
   args: List(String),
   environment: List(#(Charlist, Dynamic)),

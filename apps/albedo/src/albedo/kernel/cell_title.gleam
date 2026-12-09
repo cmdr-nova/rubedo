@@ -13,13 +13,13 @@ pub fn clean_title(line: String) -> String {
 }
 
 /// Recursively drops leading '#' characters.
-pub fn strip_hashes(text: String) -> String {
+fn strip_hashes(text: String) -> String {
   use <- bool.guard(when: !string.starts_with(text, "#"), return: text)
   strip_hashes(scalars.drop(text, 1))
 }
 
 /// Finds the first non-blank line of source code and extracts its title.
-pub fn line_title(source: String) -> Option(String) {
+fn line_title(source: String) -> Option(String) {
   first_non_blank(string.split(source, "\n"))
   |> option.map(clean_title)
   |> option.then(fn(title) {

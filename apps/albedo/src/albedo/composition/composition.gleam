@@ -278,7 +278,7 @@ fn supported(
 }
 
 /// Every contribution in order: static, managed, then the broken ones.
-pub fn contributions(composition: Composition) -> List(extension.Prepared) {
+fn contributions(composition: Composition) -> List(extension.Prepared) {
   list.flatten([composition.static, composition.managed, composition.failures])
 }
 
@@ -297,7 +297,7 @@ fn split(
 /// One extension's static contributions, with its context loaded. An
 /// extension whose context will not load contributes only its warning: the
 /// rest of the session composes without it.
-pub fn loaded(
+fn loaded(
   ext: extension.Extension,
   workspace: String,
 ) -> List(Result(extension.Prepared, extension.Prepared)) {
@@ -360,7 +360,7 @@ fn scope(
   }
 }
 
-pub fn value(prepared: extension.Prepared) -> extension.Managed {
+fn value(prepared: extension.Prepared) -> extension.Managed {
   prepared.value
 }
 

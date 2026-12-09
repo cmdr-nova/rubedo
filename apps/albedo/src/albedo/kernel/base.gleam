@@ -65,7 +65,7 @@ pub fn contribution() -> extension.Extension {
 
 /// The host capabilities the base uses: it posts kernel notices, reads and
 /// changes session state, and reads the session's shell output.
-pub const uses = [
+const uses = [
   capability.Inbox,
   capability.SessionState,
   capability.ShellOutput,

@@ -457,7 +457,7 @@ pub fn stop(kernel: Kernel) -> Result(Nil, String) {
   driver.stop(kernel)
 }
 
-pub fn stop_jobs(kernel: Kernel) -> Result(List(String), String) {
+fn stop_jobs(kernel: Kernel) -> Result(List(String), String) {
   driver.stop_jobs(kernel)
 }
 
@@ -479,7 +479,7 @@ pub fn stop_recorded(
   list.try_each(records, stop_recorded_instance(store, _))
 }
 
-pub fn stop_recorded_instance(
+fn stop_recorded_instance(
   store: store.Store,
   record: link.Record,
 ) -> Result(Nil, String) {
@@ -759,7 +759,7 @@ pub type Opened {
 
 /// The session's kernel: the one it recorded, attached again, when that one
 /// is still alive, otherwise a fresh one.
-pub fn open(
+fn open(
   store: store.Store,
   session: String,
   cwd: String,
@@ -912,7 +912,7 @@ fn fallback_booter(
 }
 
 /// Prepare a replacement beside the currently published namespace.
-pub fn stage(
+fn stage(
   store: store.Store,
   session: String,
   cwd: String,

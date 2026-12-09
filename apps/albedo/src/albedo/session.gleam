@@ -248,7 +248,7 @@ pub type SubmissionError {
   Rejected(String)
 }
 
-pub fn submission_error(error: SubmissionError) -> String {
+fn submission_error(error: SubmissionError) -> String {
   case error {
     WorkspaceMissing(path) -> "workspace not found: " <> path
     Rejected(message) -> message
@@ -889,7 +889,7 @@ pub fn start(
 /// Take these rows out of the session's queue for good and return the ones
 /// it took. A person's input is cancelled, as `cancel_input` would; a row the
 /// running turn already took is left alone.
-pub fn drop_queued(
+fn drop_queued(
   session: Session,
   ids: List(String),
 ) -> Result(List(String), String) {
@@ -900,10 +900,7 @@ pub fn drop_queued(
 
 /// Put these waiting rows first in the session's queue, in this order; the
 /// rest keep their order after them.
-pub fn arrange_queue(
-  session: Session,
-  ids: List(String),
-) -> Result(Nil, String) {
+fn arrange_queue(session: Session, ids: List(String)) -> Result(Nil, String) {
   actor_call.try_call(session, 15_000, ArrangeQueue(ids, _))
   |> result.replace_error("the session did not answer")
   |> result.flatten
@@ -957,11 +954,6 @@ pub fn commands(
   actor_call.try_call(session, 15_000, ReadCommands)
   |> result.replace_error("the session did not answer")
   |> result.flatten
-}
-
-/// Current fast preference and provider/account/model support.
-pub fn read_fast(session: Session) -> Result(json.Json, String) {
-  read_fast_resource(session) |> result.map(fn(value) { value.0 })
 }
 
 /// The fast-mode body and validator captured together inside the session owner.
@@ -1346,11 +1338,6 @@ fn save_closing_agent_kernel(
   }
 }
 
-/// Whether this session holds a kernel, and how long since a client last spoke.
-pub fn report(session: Session) -> Result(Report, actor_call.CallError) {
-  actor_call.try_call(session, 5000, Idle)
-}
-
 /// Delete the saved variables unless a kernel, turn or boot uses them now.
 /// True when they were deleted.
 pub fn expire_state(session: Session) -> Bool {
@@ -1406,13 +1393,6 @@ pub fn summarize_tail(
     Error(Nil) ->
       Error(refusal.Unavailable("the summary went unanswered for ten minutes"))
   }
-}
-
-/// Drop an idle actor's reloadable transcript cache without touching its event
-/// cursor or durable requests. Active runs always retain their prepared history.
-pub fn evict_history(session: Session) -> Bool {
-  actor_call.try_call(session, 5000, EvictHistory)
-  |> result.unwrap(False)
 }
 
 /// `write` for `write_then`, answering also the history's boundary right

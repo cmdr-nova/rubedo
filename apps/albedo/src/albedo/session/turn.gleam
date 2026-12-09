@@ -529,7 +529,7 @@ fn starts(delivery: mail_value.Delivery) -> Bool {
 
 /// Whether a waiting row is a person's prompt rather than an automatic wake
 /// (mail, webhook, external event, or background job).
-pub fn human_input(row: Queued) -> Bool {
+fn human_input(row: Queued) -> Bool {
   case row.kind {
     mail_value.Input(mail_value.Typed)
     | mail_value.Input(mail_value.Continued)

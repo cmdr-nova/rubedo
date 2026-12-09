@@ -76,7 +76,7 @@ fn member_from_row(row: family_sql.FamilyMemberRow) -> Member {
 
 /// A child's family membership on the caller's connection, or `None` for a
 /// root.
-pub fn member_in(
+fn member_in(
   connection: sqlight.Connection,
   session: String,
 ) -> Result(Option(Member), String) {

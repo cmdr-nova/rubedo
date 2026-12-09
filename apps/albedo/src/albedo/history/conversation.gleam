@@ -1262,7 +1262,7 @@ pub fn title(text: String) -> String {
 /// One line of display-safe text: control and invisible characters become
 /// spaces, runs of whitespace collapse, and anything past `limit` graphemes is
 /// cut with an ellipsis.
-pub fn excerpt(text: String, limit: Int) -> String {
+fn excerpt(text: String, limit: Int) -> String {
   let clean = session_configuration.clean_name(text) |> option.unwrap("")
   case scalars.length(clean) > limit {
     True -> scalars.take(clean, limit - 1) <> "…"
@@ -2392,17 +2392,6 @@ pub fn clear_pending_switch(
   id: String,
 ) -> Result(Nil, String) {
   store.writing(store, conversation_sql.clear_pending_switch(db: _, id: id))
-}
-
-/// The entries inputs committed together become. A response's thinking time
-/// goes on its first input that shows the thinking, so it is counted once.
-pub fn entries(
-  inputs: List(types.Input),
-  timestamp: Option(Int),
-  provider: Option(String),
-  thought_ms: Option(Int),
-) -> List(transcript.Entry) {
-  response_entries(inputs, timestamp, provider, thought_ms, None)
 }
 
 /// Entries from a completed response, with provider phase overriding the fallback.

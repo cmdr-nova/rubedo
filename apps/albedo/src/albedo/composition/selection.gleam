@@ -95,7 +95,7 @@ pub fn change_defaults(
 
 /// At most one compaction strategy runs: when several are enabled and one of
 /// them is explicitly chosen, the others are dropped.
-pub fn exclusive(
+fn exclusive(
   items: List(a),
   strategy: fn(a) -> Bool,
   chosen: fn(a) -> Bool,
@@ -187,7 +187,7 @@ fn compaction_names(installed: List(extension.Extension)) -> List(String) {
 
 /// Whether an extension runs for sessions with no override of their own,
 /// resolved live against the saved `extensions.json` defaults.
-pub fn enabled_by_default(
+fn enabled_by_default(
   installed: List(extension.Extension),
   default_enabled: List(String),
 ) -> fn(String) -> Bool {
@@ -389,7 +389,7 @@ pub fn record(
   }
 }
 
-pub fn is_compaction(ext: extension.Extension) -> Bool {
+fn is_compaction(ext: extension.Extension) -> Bool {
   list.any(ext.plugins, fn(plugin) {
     case plugin {
       extension.CompactionPlugin(_) -> True

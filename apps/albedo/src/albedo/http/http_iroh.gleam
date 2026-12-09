@@ -33,10 +33,10 @@ const name_bytes = 80
 pub const signer_header = "x-albedo-iroh-signer"
 
 /// Names the companion's stream that carries a forwarded request.
-pub const stream_header = "x-albedo-iroh-stream"
+const stream_header = "x-albedo-iroh-stream"
 
 /// Names the relay the forwarded request's connection came through.
-pub const relay_header = "x-albedo-iroh-relay"
+const relay_header = "x-albedo-iroh-relay"
 
 fn bearer(req: Request(body)) -> String {
   http_api.bearer(req) |> result.unwrap("")

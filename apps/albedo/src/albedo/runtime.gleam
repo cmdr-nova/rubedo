@@ -658,7 +658,7 @@ pub fn reload_extension(
 
 /// Save and apply a choice. Callers owning a live session use `apply_change`
 /// so failures also update their kernel handle.
-pub fn change_extension(
+fn change_extension(
   runtime: Runtime,
   id: String,
   cwd: String,
@@ -2534,7 +2534,7 @@ pub fn listed_models(
 
 /// The reasoning efforts the catalog publishes for a model the extension
 /// named `provider` serves at `endpoint`.
-pub fn model_efforts(
+fn model_efforts(
   runtime: Runtime,
   provider: String,
   model: String,

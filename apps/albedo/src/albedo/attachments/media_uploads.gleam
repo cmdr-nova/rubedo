@@ -16,7 +16,7 @@ import gleam/string
 pub const retention_seconds = 86_400
 
 /// room for about a dozen full-size clips, across every session.
-pub const max_bytes = 268_435_456
+const max_bytes = 268_435_456
 
 type Saving {
   Saving(home: String)

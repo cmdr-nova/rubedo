@@ -759,7 +759,7 @@ fn entries_prefix_loop(
   }
 }
 
-pub fn page_count(content: String) -> Int {
+fn page_count(content: String) -> Int {
   scalar_page_count(content, page_characters)
 }
 

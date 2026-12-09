@@ -55,7 +55,7 @@ import sqlight
 const bounce_after_ms = 86_400_000
 
 /// How long one collect call waits for a letter before it answers empty.
-pub const collect_wait_ms = 300_000
+const collect_wait_ms = 300_000
 
 const batch = 50
 
@@ -256,7 +256,7 @@ fn wake(db: store.Store, peer: String) -> Nil {
 // ---- pushing ----------------------------------------------------------------
 
 /// Wakes `peer`'s pusher, starting one when none runs.
-pub fn push(db: store.Store, peer: String) -> Nil {
+fn push(db: store.Store, peer: String) -> Nil {
   let name = "push " <> peer
   case poke(name) {
     True -> Nil

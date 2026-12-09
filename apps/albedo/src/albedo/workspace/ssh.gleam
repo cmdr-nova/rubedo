@@ -152,7 +152,7 @@ pub fn known(target: String) -> Result(Host, Failure) {
 }
 
 /// `known` on `cache`.
-pub fn known_in(cache: Cache, target: String) -> Result(Host, Failure) {
+fn known_in(cache: Cache, target: String) -> Result(Host, Failure) {
   let Cache(subject) = cache
   case actor_call.try_call(subject, call_ms, Peek(target, _)) {
     Ok(Ok(answer)) -> decoded(answer)

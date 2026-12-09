@@ -31,7 +31,7 @@ pub fn input(submission: Submission) -> types.Input {
 }
 
 /// Read the retained admission after the owner's durable transition.
-pub fn observed(
+fn observed(
   state: session_state.State(message),
   submission: Submission,
 ) -> session_state.State(message) {
@@ -116,7 +116,7 @@ pub fn emit(
 
 /// The child a failure letter reports and why it stopped, when `submission`
 /// is one.
-pub fn failed_child(
+fn failed_child(
   submission: Submission,
 ) -> Result(#(String, mail_value.StopReason), Nil) {
   case submission.source {

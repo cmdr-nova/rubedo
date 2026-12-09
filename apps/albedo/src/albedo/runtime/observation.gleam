@@ -172,7 +172,7 @@ fn resolve_composition_basis(
 /// Reuse actual discovery facts while their content and saved choices match.
 /// Equivalent sessions can share the immutable snapshot; each lifetime owns
 /// its retained reference and teardown removes that reference.
-pub fn desired(
+fn desired(
   inventory: session_catalog.Inventory,
   retained: List(runtime_state.Desired),
   home: String,
@@ -200,7 +200,7 @@ pub fn desired(
 /// The retained discovery while the saved choices and settings still match.
 /// Skill, instruction, and MCP files are walked again only on a miss; changes
 /// on disk reach a session through a reload.
-pub fn retained_desired(
+fn retained_desired(
   inventory: session_catalog.Inventory,
   retained: List(runtime_state.Desired),
   home: String,
@@ -213,7 +213,7 @@ pub fn retained_desired(
   }
 }
 
-pub fn observe_composition_value(
+fn observe_composition_value(
   inventory: session_catalog.Inventory,
   cached: Option(runtime_state.Cached),
   discovery: session_catalog.Snapshot,

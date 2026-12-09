@@ -544,7 +544,7 @@ pub fn lookup(
   store.snapshot(ledger, lookup_in(_, id))
 }
 
-pub fn lookup_in(
+fn lookup_in(
   db: sqlight.Connection,
   id: String,
 ) -> Result(Option(Receipt), String) {

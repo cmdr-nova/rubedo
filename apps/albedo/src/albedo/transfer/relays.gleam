@@ -372,7 +372,7 @@ pub fn compatible(host: String, theirs: Int) -> Result(Nil, Refusal) {
   }
 }
 
-pub const backoff_limit_ms = 30_000
+const backoff_limit_ms = 30_000
 
 /// The wait before retry `attempt` (from 0): 1 s doubling to 30 s.
 pub fn backoff(attempt: Int) -> Int {

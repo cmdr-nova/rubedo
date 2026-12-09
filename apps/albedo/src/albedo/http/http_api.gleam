@@ -44,10 +44,10 @@ pub const session_body_limit = 1_114_112
 pub const input_body_limit = 100_200_000
 
 /// The most images one message may attach.
-pub const max_message_images = 10
+const max_message_images = 10
 
 /// The most pasted texts one message may carry.
-pub const max_message_pastes = 20
+const max_message_pastes = 20
 
 pub type ImageUpload {
   ImageUpload(mime_type: String, data: String)

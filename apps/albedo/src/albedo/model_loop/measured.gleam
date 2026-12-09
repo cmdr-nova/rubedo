@@ -24,7 +24,7 @@ pub type ReportedUsage {
 }
 
 /// How many inputs a request carried, and their chain.
-pub fn carried(inputs: List(types.Input)) -> #(Int, String) {
+fn carried(inputs: List(types.Input)) -> #(Int, String) {
   #(list.length(inputs), requests.input_chain("", [], inputs))
 }
 
@@ -52,7 +52,7 @@ pub fn of_reply(
 
 /// Whether a request with `inputs` as its history starts with what the
 /// measured request carried.
-pub fn continues(reported: ReportedUsage, inputs: List(types.Input)) -> Bool {
+fn continues(reported: ReportedUsage, inputs: List(types.Input)) -> Bool {
   carried(list.take(inputs, reported.sent)) == #(reported.sent, reported.chain)
 }
 

@@ -139,7 +139,7 @@ pub fn tree_digest(app_dir: String) -> String {
 /// cache holds functions of any of these applications, so it is keyed on
 /// all of them, as is the build identity. The seal and
 /// cache sidecars sit beside `ebin`, so they are never hashed.
-pub fn applications_digest(output: String) -> String {
+fn applications_digest(output: String) -> String {
   case file_info.list_strict(output) {
     Error(_) -> ""
     Ok(names) ->

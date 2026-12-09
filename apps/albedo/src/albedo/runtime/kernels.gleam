@@ -198,22 +198,6 @@ pub fn session_over(
   )
 }
 
-/// A replacement kernel staged beside the session's published one, over
-/// `cached`; `link.publish` on the record makes it the session's.
-pub fn stage(
-  owner: store.Store,
-  id: String,
-  cached: runtime_state.Cached,
-) -> Result(#(python.Kernel, link.Record), python.Error) {
-  python.stage(
-    owner,
-    id,
-    cached.cwd,
-    kernel_routes(owner, id, cached),
-    composition.python_modules(cached.composition),
-  )
-}
-
 /// Swap a stale kernel for one on the current bundle and modules, carrying
 /// its namespace: the session over the new kernel, and what came across.
 pub fn upgrade(

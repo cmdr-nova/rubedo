@@ -68,7 +68,7 @@ pub type Call {
 }
 
 /// A custodian's calls. The tag is fixed, so a handle needs only the pid.
-pub fn calls(custodian: Pid) -> Subject(Call) {
+fn calls(custodian: Pid) -> Subject(Call) {
   process.unsafely_create_subject(
     custodian,
     atom.to_dynamic(atom.create("albedo_spare")),

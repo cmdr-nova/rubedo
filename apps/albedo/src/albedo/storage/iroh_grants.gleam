@@ -32,7 +32,7 @@ pub type Grants {
 /// The automatic choice a file without the `automatic_relay` field holds.
 /// Daemons before the automatic choice wrote no such field and always used
 /// this relay when none was saved, so their paired apps keep it.
-pub const earlier_automatic_relay = "https://use1-1.relay.n0.iroh.link/"
+const earlier_automatic_relay = "https://use1-1.relay.n0.iroh.link/"
 
 /// The version `encode` writes. Version 1 files may lack `automatic_relay`,
 /// and the daemons before the automatic choice read only version 1, ignoring

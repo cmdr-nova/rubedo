@@ -78,7 +78,7 @@ pub type Question {
 }
 
 /// The kind of answer a question gets back.
-pub fn question_kind(question: Question) -> kernel_frame.AskKind {
+fn question_kind(question: Question) -> kernel_frame.AskKind {
   case question {
     HookScope(..) -> kernel_frame.HookScope
     JobList -> kernel_frame.JobList

@@ -67,7 +67,7 @@ pub fn kernel_facts(observed: KernelObservation) -> view.KernelFacts {
 /// status read. A stale notification from a kernel this session dropped
 /// re-observes whatever it holds now and publishes nothing when that is
 /// unchanged.
-pub fn watch_kernel(
+fn watch_kernel(
   state: session_state.State(message),
 ) -> session_state.State(message) {
   case state.kernel {
@@ -253,7 +253,7 @@ fn lost_text(
 }
 
 /// An idle release can use the full budget; shutdown must not wait on a large namespace.
-pub const state_timeout = 30_000
+const state_timeout = 30_000
 
 pub const close_state_timeout = 5000
 

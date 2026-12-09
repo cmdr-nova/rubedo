@@ -26,7 +26,7 @@ pub type PreferencesImport {
 }
 
 /// Decode the previous documents before the native owner calls the SQL import.
-pub fn decode_import(
+fn decode_import(
   picker: Dynamic,
   capabilities: Dynamic,
 ) -> Result(PreferencesImport, Nil) {

@@ -15,9 +15,9 @@ import gleam/result
 import gleam/string
 
 /// A paste this long or longer is saved to a file instead of inlined.
-pub const file_lines = 100
+const file_lines = 100
 
-pub const file_bytes = 32_768
+const file_bytes = 32_768
 
 /// The model's text: each marker replaced by its paste or by the file it was
 /// saved to. Files go to `home/pastes/<session>/<input>-<n>.md`, so a

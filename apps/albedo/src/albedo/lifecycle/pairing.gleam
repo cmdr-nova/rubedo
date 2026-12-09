@@ -329,7 +329,7 @@ pub fn enable(
 
 /// The automatic choice to save for a measurement: the measured relay when
 /// it is a candidate, else `default_relay`.
-pub fn choice(measured: Option(String)) -> String {
+fn choice(measured: Option(String)) -> String {
   case measured {
     Some(relay) ->
       case list.contains(candidate_relays, relay) {
@@ -387,7 +387,7 @@ pub fn source_name(source: RelaySource) -> String {
 }
 
 /// `relay` as `relay_origin` writes it, or unchanged when it is refused.
-pub fn canonical_relay(relay: String) -> String {
+fn canonical_relay(relay: String) -> String {
   result.unwrap(relay_origin(relay), relay)
 }
 

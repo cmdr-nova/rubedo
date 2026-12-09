@@ -81,7 +81,7 @@ pub type Delivery {
   Unknown
 }
 
-pub fn delivery_name(delivery: Delivery) -> String {
+fn delivery_name(delivery: Delivery) -> String {
   case delivery {
     Pending -> "pending"
     Delivered -> "delivered"
@@ -261,7 +261,7 @@ pub fn read(
   option.to_result(found, refusal.ShellCommandNotFound)
 }
 
-pub fn pending_in(
+fn pending_in(
   db: sqlight.Connection,
   session: String,
 ) -> Result(List(Command), String) {

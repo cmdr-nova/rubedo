@@ -546,7 +546,7 @@ pub type Tick {
 }
 
 /// The subject callers address a driver by.
-pub fn requests(kernel: Kernel) -> Subject(Request) {
+fn requests(kernel: Kernel) -> Subject(Request) {
   process.unsafely_create_subject(
     kernel,
     atom.to_dynamic(atom.create("albedo_kernel")),
@@ -3292,7 +3292,7 @@ fn watched(state: State) -> Bool {
 /// One probe timer at a time, only while attached with watched work. It is
 /// armed on the way into every receive, so no path has to remember it. An
 /// idle attached kernel costs nothing.
-pub fn arm_probe(state: State) -> State {
+fn arm_probe(state: State) -> State {
   case state.probe_armed, state.conn {
     False, Some(_) ->
       case watched(state) {
@@ -3969,7 +3969,7 @@ fn reap_start(state: State) -> Nil {
 /// One line in the daemon log for a kernel that stopped or was replaced.
 /// `new` is the kernel that takes its place; None for a stop with no
 /// replacement, such as a release an idle sweep made.
-pub fn note_stop(
+fn note_stop(
   state: State,
   new: Option(String),
   cause: restart_log.Cause,
