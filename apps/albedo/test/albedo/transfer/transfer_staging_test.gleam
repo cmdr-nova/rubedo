@@ -498,6 +498,18 @@ pub fn file_segment_storage_error_keeps_part_while_digest_mismatch_drops_it_test
     <> "/import/"
     <> int.to_string(file_index)
     <> ".part"
+  check_unreadable_part(target, id, part)
+
+  check_corrupt_segment(
+    source,
+    target,
+    source_adapters,
+    target_adapters,
+    file_index,
+  )
+}
+
+fn check_unreadable_part(target: Daemon, id: String, part: String) -> Nil {
   let assert Ok(Nil) = albedo_file.change_mode(part, 0o000)
   use <- albedo_protect.finally(after: fn() {
     let _ = albedo_file.change_mode(part, 0o600)
@@ -518,7 +530,15 @@ pub fn file_segment_storage_error_keeps_part_while_digest_mismatch_drops_it_test
       Nil
     }
   }
+}
 
+fn check_corrupt_segment(
+  source: Daemon,
+  target: Daemon,
+  source_adapters: List(transfer.Adapter),
+  target_adapters: List(transfer.Adapter),
+  file_index: Int,
+) -> Nil {
   // Case 2: digest mismatch on a readable file segment returns segment_invalid
   // and deletes .part so it can be sent again.
   let id2 = transfer_pair.transfer_id()
