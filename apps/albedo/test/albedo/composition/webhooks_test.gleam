@@ -585,20 +585,14 @@ fn routing_daemon(home: String, ledger: store.Store) -> extension.Daemon {
     home,
     inbox.extension_inbox(),
     fn(_, _, _) { Error("no upstream") },
-    fn(_, _) { [] },
-    fn(_) { fn(_, _) { [] } },
+    empty_catalog,
+    fn(_) { empty_catalog },
     fn() { [] },
     fn() { Ok([]) },
-    fn(_, _, _) { Nil },
+    ignore_invalidation,
     fn(_, _) { Nil },
     fn(_, _) { "" },
-    fn(session) {
-      command.Context(
-        fn(_) { panic as "no session state is read" },
-        session,
-        fn() { Error(Nil) },
-      )
-    },
+    routing_state,
     fn(_) { Ok(session_control.RunningState(True)) },
     fn() { Error(Nil) },
     jobs.capability(home),
@@ -607,6 +601,20 @@ fn routing_daemon(home: String, ledger: store.Store) -> extension.Daemon {
     fn(_) { dict.new() },
     extension.unscoped(ledger),
   )
+}
+
+fn routing_state(session: String) -> command.Context {
+  command.Context(fn(_) { panic as "no session state is read" }, session, fn() {
+    Error(Nil)
+  })
+}
+
+fn empty_catalog(_: a, _: b) -> List(c) {
+  []
+}
+
+fn ignore_invalidation(_: List(String), _: List(String), _: Bool) -> Nil {
+  Nil
 }
 
 @external(erlang, "gleam_stdlib", "identity")
