@@ -127,7 +127,7 @@ pub fn expand(
 /// Keep only plain printable ASCII header text (0x20..0x7E), dropping CR, LF,
 /// control characters, and non-ASCII characters so session names cannot inject
 /// or break HTTP headers.
-pub fn sanitise_value(value: String) -> String {
+fn sanitise_value(value: String) -> String {
   value
   |> string.to_utf_codepoints
   |> list.filter(fn(codepoint) {

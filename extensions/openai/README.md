@@ -27,9 +27,10 @@ In `config.json`, an `"openai"` profile accepts:
   matched case-insensitively). Literal values must not contain CR or LF. Values
   may contain `{session_id}` and `{session_name}` placeholders (unknown
   placeholders are rejected at config load). Substitution runs on every request
-  so `{session_name}` follows renames (`""` when the session is unnamed); non-printable and
-  non-ASCII characters (including CR, LF, and control characters) are stripped
-  from substituted values and any header left empty is omitted.
+  so `{session_name}` follows renames (`""` when the session is unnamed);
+  non-printable and non-ASCII characters (including CR, LF, and control
+  characters) are stripped from substituted values and any header left empty is
+  omitted.
 
 For example, to tell a gateway which session each request belongs to:
 
