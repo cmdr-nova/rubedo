@@ -607,29 +607,7 @@ pub fn unlinked_sender_crash_and_kill_clear_sender_without_crashing_manager_test
   let sent = process.new_subject()
   let blocked_pid = process.new_subject()
   let gw = manager.new()
-  let deps =
-    manager.Deps(
-      tick_ms: 60_000,
-      read_config: fn() { Some(loaded) },
-      is_permitted: fn(p) { selection.deliverable(db, p.session, "photon") },
-      read_threaded: fn() { True },
-      open_helper: spawn_stub_helper(helpers, ready: True),
-      send_reply: fn(_, _, _, guid, text, thread) {
-        assert thread == True
-        case guid {
-          "g-panic" -> panic as "simulated sender panic"
-          "g-kill" -> {
-            process.send(blocked_pid, process.self())
-            process.sleep_forever()
-            Ok("unreachable")
-          }
-          _ -> {
-            process.send(sent, #(guid, text))
-            Ok("sent-" <> guid)
-          }
-        }
-      },
-    )
+  let deps = crashing_sender_deps(db, helpers, loaded, sent, blocked_pid)
   let assert Ok(started) = manager.start_with(gw, startup, deps)
   let manager_pid = started.pid
   use <- albedo_protect.finally(run: _, after: fn() { manager.stop(gw) })
@@ -672,12 +650,7 @@ pub fn unlinked_sender_crash_and_kill_clear_sender_without_crashing_manager_test
 
   manager.reconcile(gw)
   assert await_subject(sent) == #("g-ok", "ans-2")
-  await_condition(fn() {
-    case manager.snapshot(gw) {
-      Some(s) -> !s.has_sender
-      None -> False
-    }
-  })
+  await_idle_sender(gw)
 
   // 2. Directly killing the spawned sender PID does NOT crash the manager.
   let assert Ok(True) =
@@ -703,15 +676,50 @@ pub fn unlinked_sender_crash_and_kill_clear_sender_without_crashing_manager_test
     })
   process.kill(sender_pid)
   await_down(sender_mon)
+  await_idle_sender(gw)
+  assert process.is_alive(manager_pid)
+  let assert Ok(_) = manager.connected(gw, pair)
+  Nil
+}
+
+fn crashing_sender_deps(
+  db: storage.Storage,
+  helpers: Subject(helper_port.Helper),
+  loaded: config.Loaded,
+  sent: Subject(#(String, String)),
+  blocked_pid: Subject(process.Pid),
+) -> manager.Deps {
+  manager.Deps(
+    tick_ms: 60_000,
+    read_config: fn() { Some(loaded) },
+    is_permitted: fn(p) { selection.deliverable(db, p.session, "photon") },
+    read_threaded: fn() { True },
+    open_helper: spawn_stub_helper(helpers, ready: True),
+    send_reply: fn(_, _, _, guid, text, thread) {
+      assert thread == True
+      case guid {
+        "g-panic" -> panic as "simulated sender panic"
+        "g-kill" -> {
+          process.send(blocked_pid, process.self())
+          process.sleep_forever()
+          Ok("unreachable")
+        }
+        _ -> {
+          process.send(sent, #(guid, text))
+          Ok("sent-" <> guid)
+        }
+      }
+    },
+  )
+}
+
+fn await_idle_sender(gw: manager.Manager) -> Nil {
   await_condition(fn() {
     case manager.snapshot(gw) {
       Some(s) -> !s.has_sender
       None -> False
     }
   })
-  assert process.is_alive(manager_pid)
-  let assert Ok(_) = manager.connected(gw, pair)
-  Nil
 }
 
 // --- Helpers ----------------------------------------------------------------
