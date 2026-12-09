@@ -99,28 +99,7 @@ pub fn in_origins_matches_a_model_in_activity_order_test() -> Nil {
   )
   let assert Ok(Nil) = store_fixture.write(ledger, "DELETE FROM sessions", [])
   let assert Ok(Nil) = store_fixture.write(ledger, "DELETE FROM worktrees", [])
-  list.zip(checkouts, recorded)
-  |> list.each(fn(pair) {
-    let #(#(name, path, workspace, origin), present) = pair
-    case present {
-      False -> Nil
-      True -> {
-        let assert Ok(Nil) =
-          store_fixture.write(
-            ledger,
-            "INSERT INTO worktrees VALUES(?, ?, ?, ?, '/repo', ?, 'git', 0)",
-            [
-              sqlight.text(name),
-              sqlight.text(name),
-              sqlight.text(path),
-              sqlight.text(workspace),
-              sqlight.text(origin),
-            ],
-          )
-        Nil
-      }
-    }
-  })
+  seed_checkouts(ledger, recorded)
   let numbered = list.index_map(sessions, fn(item, index) { #(index, item) })
   list.each(numbered, fn(pair) {
     let #(index, item) = pair
@@ -148,4 +127,29 @@ pub fn in_origins_matches_a_model_in_activity_order_test() -> Nil {
       }
     })
   assert store.reading(ledger, rows.in_origins(_, origins)) == Ok(expected)
+}
+
+fn seed_checkouts(ledger: store.Store, recorded: List(Bool)) -> Nil {
+  list.zip(checkouts, recorded)
+  |> list.each(fn(pair) {
+    let #(#(name, path, workspace, origin), present) = pair
+    case present {
+      False -> Nil
+      True -> {
+        let assert Ok(Nil) =
+          store_fixture.write(
+            ledger,
+            "INSERT INTO worktrees VALUES(?, ?, ?, ?, '/repo', ?, 'git', 0)",
+            [
+              sqlight.text(name),
+              sqlight.text(name),
+              sqlight.text(path),
+              sqlight.text(workspace),
+              sqlight.text(origin),
+            ],
+          )
+        Nil
+      }
+    }
+  })
 }
