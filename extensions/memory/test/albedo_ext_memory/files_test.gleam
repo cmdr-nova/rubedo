@@ -281,9 +281,7 @@ pub fn first_write_keeps_every_legacy_file_property_test() -> Nil {
   use home <- with_home("albedo-mem-legacy")
   let workspace = "/ws/legacy_one"
   let legacy = albedo_file.join_all([home, "memories", "-ws-legacy-one"])
-  let journal = fn(dir, day) {
-    albedo_file.join_all([dir, "journal", day <> ".md"])
-  }
+
   let assert Ok(Nil) =
     albedo_file.ensure_directory(albedo_file.join(legacy, "journal"))
   case sample.memory {
@@ -296,7 +294,10 @@ pub fn first_write_keeps_every_legacy_file_property_test() -> Nil {
   }
   list.each(sample.days, fn(day) {
     let assert Ok(Nil) =
-      albedo_file.write(journal(legacy, day), <<"legacy ":utf8, day:utf8>>)
+      albedo_file.write(legacy_journal(legacy, day), <<
+        "legacy ":utf8,
+        day:utf8,
+      >>)
   })
   // Before any write, reads see the legacy directory and create nothing.
   let legacy_days =
@@ -311,7 +312,32 @@ pub fn first_write_keeps_every_legacy_file_property_test() -> Nil {
     == Ok(#(list.map(before, fn(file) { #(workspace, file.0, file.1) }), False))
   assert file_info.read(files.directory(workspace)) == Error(file_info.Missing)
 
-  let expected = case sample.write {
+  let expected = apply_legacy_write(sample, workspace, legacy_days)
+  let assert Ok(_) = file_info.read(files.directory(workspace))
+  assert files.documents([workspace])
+    == Ok(#(
+      list.map(expected, fn(file) { #(workspace, file.0, file.1) }),
+      False,
+    ))
+  list.each(sample.days, fn(day) {
+    assert albedo_file.read(legacy_journal(legacy, day))
+      == Ok(<<"legacy ":utf8, day:utf8>>)
+  })
+  case sample.memory {
+    "" -> Nil
+    text -> {
+      assert albedo_file.read(albedo_file.join(legacy, "memory.md"))
+        == Ok(<<text:utf8>>)
+    }
+  }
+}
+
+fn apply_legacy_write(
+  sample: Legacy,
+  workspace: String,
+  legacy_days: List(#(String, String)),
+) -> List(#(String, String)) {
+  case sample.write {
     Save(text) -> {
       let assert Ok(_) = files.save(workspace, text)
       [#("memory.md", text), ..legacy_days]
@@ -333,23 +359,10 @@ pub fn first_write_keeps_every_legacy_file_property_test() -> Nil {
       }
     }
   }
-  let assert Ok(_) = file_info.read(files.directory(workspace))
-  assert files.documents([workspace])
-    == Ok(#(
-      list.map(expected, fn(file) { #(workspace, file.0, file.1) }),
-      False,
-    ))
-  list.each(sample.days, fn(day) {
-    assert albedo_file.read(journal(legacy, day))
-      == Ok(<<"legacy ":utf8, day:utf8>>)
-  })
-  case sample.memory {
-    "" -> Nil
-    text -> {
-      assert albedo_file.read(albedo_file.join(legacy, "memory.md"))
-        == Ok(<<text:utf8>>)
-    }
-  }
+}
+
+fn legacy_journal(dir: String, day: String) -> String {
+  albedo_file.join_all([dir, "journal", day <> ".md"])
 }
 
 /// What a legacy receipt holds when the first write adopts its directory.
