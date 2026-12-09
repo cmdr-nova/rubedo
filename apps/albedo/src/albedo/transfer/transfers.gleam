@@ -1606,22 +1606,7 @@ fn install(
   let scope = transfer.Scope(home, found.manifest.sessions, found.workspace)
   let origin =
     transfer.Origin(found.manifest.origin, id, found.manifest.workspace)
-  let staged =
-    found.manifest.entries
-    |> list.index_map(fn(entry, index) { #(index, entry) })
-    |> list.filter_map(fn(indexed) {
-      case indexed.1 {
-        Entry(File, segment) ->
-          Ok(#(
-            segment.owner,
-            transfer.Staged(
-              segment.name,
-              segment_path(home, id, Import, indexed.0, ".seg"),
-            ),
-          ))
-        Entry(Rows, _) -> Error(Nil)
-      }
-    })
+  let staged = staged_files(home, id, found)
   use lost <- result.try(
     list.try_fold(adapters, [], fn(lost, adapter) {
       case list.key_filter(staged, adapter.name) {
@@ -1695,6 +1680,28 @@ fn install(
         error: None,
       ),
     ))
+  })
+}
+
+fn staged_files(
+  home: String,
+  id: String,
+  found: Imported,
+) -> List(#(String, transfer.Staged)) {
+  found.manifest.entries
+  |> list.index_map(fn(entry, index) { #(index, entry) })
+  |> list.filter_map(fn(indexed) {
+    case indexed.1 {
+      Entry(File, segment) ->
+        Ok(#(
+          segment.owner,
+          transfer.Staged(
+            segment.name,
+            segment_path(home, id, Import, indexed.0, ".seg"),
+          ),
+        ))
+      Entry(Rows, _) -> Error(Nil)
+    }
   })
 }
 
