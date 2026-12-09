@@ -73,19 +73,7 @@ fn handle(
 ) -> Result(json.Json, #(String, String)) {
   case method {
     "mail.request" -> {
-      let decoder = {
-        use to <- decode.field("to", decode.string)
-        use body <- decode.field("body", decode.string)
-        decode.success(#(to, body))
-      }
-      case rpc.args(args, ["to", "body"], decoder, Nil) {
-        Ok(#(to, body)) ->
-          send(to, body, mail_value.RequestLetter)
-          |> result.map(mail_value.receipt_json)
-          |> result.map_error(fn(m) { #("invalid", m) })
-        Error(_) ->
-          Error(#("invalid", "mail.request(to, body) takes two strings"))
-      }
+      request_letter(args, send)
     }
     "mail.open" -> {
       use _ <- result.try(
@@ -119,6 +107,25 @@ fn handle(
       |> result.map_error(fn(m) { #("invalid", m) })
     }
     _ -> Error(#("unknown_method", "Unknown mail method: " <> method))
+  }
+}
+
+fn request_letter(
+  args: decode.Dynamic,
+  send: fn(String, String, mail_value.Kind) ->
+    Result(mail_value.Receipt, String),
+) -> Result(json.Json, #(String, String)) {
+  let decoder = {
+    use to <- decode.field("to", decode.string)
+    use body <- decode.field("body", decode.string)
+    decode.success(#(to, body))
+  }
+  case rpc.args(args, ["to", "body"], decoder, Nil) {
+    Ok(#(to, body)) ->
+      send(to, body, mail_value.RequestLetter)
+      |> result.map(mail_value.receipt_json)
+      |> result.map_error(fn(m) { #("invalid", m) })
+    Error(_) -> Error(#("invalid", "mail.request(to, body) takes two strings"))
   }
 }
 
