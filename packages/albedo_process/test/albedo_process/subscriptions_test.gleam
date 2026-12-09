@@ -25,6 +25,9 @@ pub fn owner_death_test() -> Nil {
     as "the owner never subscribed"
   let notifier = subscriptions.notifier(subscription)
   let notifier_monitor = process.monitor(notifier)
+  // is_process_alive delivers our earlier monitor signal before it returns.
+  // Killing the owner can then only reach the notifier after the monitor.
+  assert process.is_alive(notifier)
   process.kill(owner)
   assert down(owner_monitor) == Ok(process.Killed) as "the owner survived"
   assert down(notifier_monitor) == Ok(process.Normal)

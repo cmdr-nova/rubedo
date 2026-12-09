@@ -163,9 +163,9 @@ def test_a_remote_kernel_runs_in_the_remote_folder_from_the_staged_bundle() -> N
                 f"{remote.remote_home}/.albedo-remote/",
             )
         ), bundle
-        # The model is told where it runs.
+        # The first turn names the host even while its OS probe is pending.
         system = json.dumps(provider.requests[0]["request"])
-        assert "execute on fakehost (" in system
+        assert "execute on fakehost" in system
         log = (app.home / "daemon.log").read_text(errors="replace")
         assert "welcome to the fake host" not in log
         assert "you have no mail" not in log
