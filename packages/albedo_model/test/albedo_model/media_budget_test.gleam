@@ -175,41 +175,9 @@ fn model(
   let #(_, trimmed) =
     list.fold(list.reverse(inputs), #(0, []), fn(acc, input) {
       let #(spent, done) = acc
-      let trim = fn(images: List(types.Image)) {
-        let #(spent, kept, large, dropped) =
-          list.fold(list.reverse(images), #(spent, [], 0, 0), fn(acc, image) {
-            let #(spent, kept, large, dropped) = acc
-            let #(mime_type, _, _, bytes) = types.image_meta(image)
-            case mime_type {
-              "image/png" -> #(spent, [image, ..kept], large, dropped)
-              _ ->
-                case bytes > limits.max_clip_bytes {
-                  True -> #(spent, kept, large + 1, dropped)
-                  False ->
-                    case spent + types.image_size(image) <= limits.clip_budget {
-                      True -> #(
-                        spent + types.image_size(image),
-                        [image, ..kept],
-                        large,
-                        dropped,
-                      )
-                      False -> #(spent, kept, large, dropped + 1)
-                    }
-                }
-            }
-          })
-        let note =
-          note(
-            large,
-            "this model takes clips of at most "
-              <> types.mebibytes(limits.max_clip_bytes),
-          )
-          <> note(dropped, "newer clips fill this request's media budget")
-        #(spent, kept, note)
-      }
       case input {
         types.UserImage(text, images) -> {
-          let #(spent, kept, note) = trim(images)
+          let #(spent, kept, note) = trim_images(images, spent, limits)
           let trimmed = case note, kept {
             "", _ -> input
             _, [] -> types.User(text <> note)
@@ -218,7 +186,7 @@ fn model(
           #(spent, [trimmed, ..done])
         }
         types.ToolOutput(id, output, images) -> {
-          let #(spent, kept, note) = trim(images)
+          let #(spent, kept, note) = trim_images(images, spent, limits)
           let trimmed = case note {
             "" -> input
             _ -> types.ToolOutput(id, output <> note, kept)
@@ -229,6 +197,43 @@ fn model(
       }
     })
   trimmed
+}
+
+fn trim_images(
+  images: List(types.Image),
+  spent: Int,
+  limits: types.ImageLimits,
+) -> #(Int, List(types.Image), String) {
+  let #(spent, kept, large, dropped) =
+    list.fold(list.reverse(images), #(spent, [], 0, 0), fn(acc, image) {
+      let #(spent, kept, large, dropped) = acc
+      let #(mime_type, _, _, bytes) = types.image_meta(image)
+      case mime_type {
+        "image/png" -> #(spent, [image, ..kept], large, dropped)
+        _ ->
+          case bytes > limits.max_clip_bytes {
+            True -> #(spent, kept, large + 1, dropped)
+            False ->
+              case spent + types.image_size(image) <= limits.clip_budget {
+                True -> #(
+                  spent + types.image_size(image),
+                  [image, ..kept],
+                  large,
+                  dropped,
+                )
+                False -> #(spent, kept, large, dropped + 1)
+              }
+          }
+      }
+    })
+  let note =
+    note(
+      large,
+      "this model takes clips of at most "
+        <> types.mebibytes(limits.max_clip_bytes),
+    )
+    <> note(dropped, "newer clips fill this request's media budget")
+  #(spent, kept, note)
 }
 
 fn note(count: Int, why: String) -> String {
