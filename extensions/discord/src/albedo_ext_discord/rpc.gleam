@@ -200,93 +200,9 @@ fn dispatch(
 ) -> Result(json.Json, Error) {
   use bot <- result.try(stored(ledger.for_session(db, session)))
   case method {
-    "discord.send" -> {
-      use #(channel, content, reply_to, files) <- result.try(
-        parse(args, ["channel", "text", "reply_to", "files"], {
-          use channel <- text("channel")
-          use content <- text("text")
-          use reply_to <- optional_text("reply_to")
-          use files <- decode.optional_field(
-            "files",
-            [],
-            decode.list(decode.string),
-          )
-          decode.success(#(channel, content, reply_to, files))
-        }),
-      )
-      use channel <- result.try(visible_channel(db, bot, channel))
-      use reply_to <- result.try(optional_message(db, bot, channel, reply_to))
-      sent(
-        gateway,
-        db,
-        bot,
-        [
-          #("op", json.string("send")),
-          #("channel_id", json.string(channel)),
-          #("content", json.string(content)),
-          #("reply_to", json.nullable(reply_to, json.string)),
-          #("files", json.array(files, json.string)),
-        ],
-        content,
-      )
-    }
-    "discord.dm" -> {
-      use #(user, content, files) <- result.try(
-        parse(args, ["user", "text", "files"], {
-          use user <- text("user")
-          use content <- text("text")
-          use files <- decode.optional_field(
-            "files",
-            [],
-            decode.list(decode.string),
-          )
-          decode.success(#(user, content, files))
-        }),
-      )
-      use allowed <- result.try(stored(ledger.may_dm(db, bot, user)))
-      use _ <- result.try(case allowed {
-        True -> Ok(Nil)
-        False ->
-          Error(Refused(
-            "denied",
-            "the bot only DMs its owner and people allowed on the Discord page",
-          ))
-      })
-      sent(
-        gateway,
-        db,
-        bot,
-        [
-          #("op", json.string("dm")),
-          #("user_id", json.string(user)),
-          #("content", json.string(content)),
-          #("files", json.array(files, json.string)),
-        ],
-        content,
-      )
-    }
-    "discord.history" -> {
-      use #(channel, limit, before) <- result.try(
-        parse(args, ["channel", "limit", "before"], {
-          use channel <- text("channel")
-          use limit <- decode.optional_field("limit", 20, decode.int)
-          use before <- optional_text("before")
-          decode.success(#(channel, limit, before))
-        }),
-      )
-      use _ <- result.try(case limit >= 1 && limit <= 100 {
-        True -> Ok(Nil)
-        False -> Error(Refused("invalid", "limit must be 1–100"))
-      })
-      use channel <- result.try(visible_channel(db, bot, channel))
-      use before <- result.try(optional_message(db, bot, channel, before))
-      history(gateway, db, bot, channel, [
-        #("op", json.string("history")),
-        #("channel_id", json.string(channel)),
-        #("limit", json.int(limit)),
-        #("before", json.nullable(before, json.string)),
-      ])
-    }
+    "discord.send" -> rpc_send(db, args, gateway, bot)
+    "discord.dm" -> rpc_dm(db, args, gateway, bot)
+    "discord.history" -> rpc_history(db, args, gateway, bot)
     "discord.react" -> {
       use #(channel, message, emoji) <- result.try(
         parse(args, ["channel", "message", "emoji"], {
@@ -345,6 +261,111 @@ fn dispatch(
     }
     _ -> Error(Refused("invalid", "unknown discord method"))
   }
+}
+
+fn rpc_send(
+  db: storage.Storage,
+  args: dynamic.Dynamic,
+  gateway: manager.Manager,
+  bot: ledger.Bot,
+) -> Result(json.Json, Error) {
+  use #(channel, content, reply_to, files) <- result.try(
+    parse(args, ["channel", "text", "reply_to", "files"], {
+      use channel <- text("channel")
+      use content <- text("text")
+      use reply_to <- optional_text("reply_to")
+      use files <- decode.optional_field(
+        "files",
+        [],
+        decode.list(decode.string),
+      )
+      decode.success(#(channel, content, reply_to, files))
+    }),
+  )
+  use channel <- result.try(visible_channel(db, bot, channel))
+  use reply_to <- result.try(optional_message(db, bot, channel, reply_to))
+  sent(
+    gateway,
+    db,
+    bot,
+    [
+      #("op", json.string("send")),
+      #("channel_id", json.string(channel)),
+      #("content", json.string(content)),
+      #("reply_to", json.nullable(reply_to, json.string)),
+      #("files", json.array(files, json.string)),
+    ],
+    content,
+  )
+}
+
+fn rpc_dm(
+  db: storage.Storage,
+  args: dynamic.Dynamic,
+  gateway: manager.Manager,
+  bot: ledger.Bot,
+) -> Result(json.Json, Error) {
+  use #(user, content, files) <- result.try(
+    parse(args, ["user", "text", "files"], {
+      use user <- text("user")
+      use content <- text("text")
+      use files <- decode.optional_field(
+        "files",
+        [],
+        decode.list(decode.string),
+      )
+      decode.success(#(user, content, files))
+    }),
+  )
+  use allowed <- result.try(stored(ledger.may_dm(db, bot, user)))
+  use _ <- result.try(case allowed {
+    True -> Ok(Nil)
+    False ->
+      Error(Refused(
+        "denied",
+        "the bot only DMs its owner and people allowed on the Discord page",
+      ))
+  })
+  sent(
+    gateway,
+    db,
+    bot,
+    [
+      #("op", json.string("dm")),
+      #("user_id", json.string(user)),
+      #("content", json.string(content)),
+      #("files", json.array(files, json.string)),
+    ],
+    content,
+  )
+}
+
+fn rpc_history(
+  db: storage.Storage,
+  args: dynamic.Dynamic,
+  gateway: manager.Manager,
+  bot: ledger.Bot,
+) -> Result(json.Json, Error) {
+  use #(channel, limit, before) <- result.try(
+    parse(args, ["channel", "limit", "before"], {
+      use channel <- text("channel")
+      use limit <- decode.optional_field("limit", 20, decode.int)
+      use before <- optional_text("before")
+      decode.success(#(channel, limit, before))
+    }),
+  )
+  use _ <- result.try(case limit >= 1 && limit <= 100 {
+    True -> Ok(Nil)
+    False -> Error(Refused("invalid", "limit must be 1–100"))
+  })
+  use channel <- result.try(visible_channel(db, bot, channel))
+  use before <- result.try(optional_message(db, bot, channel, before))
+  history(gateway, db, bot, channel, [
+    #("op", json.string("history")),
+    #("channel_id", json.string(channel)),
+    #("limit", json.int(limit)),
+    #("before", json.nullable(before, json.string)),
+  ])
 }
 
 /// The snowflake of the channel `written` names, once the session may act
