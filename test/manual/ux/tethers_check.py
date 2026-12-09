@@ -52,110 +52,118 @@ PILE = """() => {
 DRAWN = "() => document.querySelectorAll('.tethers path:not(.preview)').length"
 
 
+class _TetherFlows:
+    def __init__(self, ui: kit.Review, chat: str, chat_id: str, note_id: str) -> None:
+        self.ui = ui
+        self.chat = chat
+        self.chat_id = chat_id
+        self.note_id = note_id
+
+    async def passage(self, text: str) -> list[float]:
+        point = await self.ui.js(PASSAGE, self.chat_id, text)
+        assert point, f"no chat text {text!r}"
+        return point
+
+    async def tie(self, text: str | None) -> None:
+        grip = await self.ui.js(GRIP, self.note_id)
+        where = await self.passage(text) if text else [grip[0] + 40, grip[1] + 160]
+        await asyncio.sleep(0.2)
+        await self.ui.drag((grip[0], grip[1]), (where[0], where[1]), steps=12)
+
+    async def pile(self) -> None:
+        point = await self.ui.js(PILE)
+        if point:
+            await self.ui.click(*point)
+
+    async def centre(self) -> tuple[float, float]:
+        x, y, w, h = await self.ui.js(
+            "() => { const r = document.querySelector('.canvas-tile')"
+            ".getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }"
+        )
+        return x + w / 2, y + h / 2
+
+    async def pan(self) -> None:
+        await self.ui.wheel(*await self.centre(), 120, 80)
+        await self.ui.wheel(*await self.centre(), -200, -120)
+
+    async def zoom(self) -> None:
+        await self.ui.wheel(*await self.centre(), 0, -240, mods=kit.META)
+        await self.ui.palette("zoom to 100%")
+
+    async def stream(self) -> None:
+        await self.ui.say(self.chat, "slow please")
+        await asyncio.sleep(5)
+
+    async def move_chat(self) -> None:
+        head = (await self.ui.window(self.chat))["head"]
+        await self.ui.drag(tuple(head), (head[0] + 60, head[1] + 40), steps=10)
+        await self.ui.click(*(await self.ui.window(self.chat))["head"])
+        await self.ui.key("ArrowRight", kit.ALT | kit.SHIFT)
+        await self.ui.key("ArrowDown", kit.ALT | kit.SHIFT)
+
+    async def dismiss_and_undo(self) -> None:
+        await self.ui.js(
+            "(id) => document.querySelector("
+            '`.window-slot[data-id="${CSS.escape(id)}"] .dismiss`).click()',
+            self.note_id,
+        )
+        await asyncio.sleep(0.8)
+        await self.ui.palette("undo layout change")
+
+    async def boards(self) -> None:
+        await self.ui.palette("new board")
+        await asyncio.sleep(1)
+        await self.ui.palette("previous board")
+
+    async def sizes(self) -> None:
+        await self.ui.size(1000, 700)
+        await asyncio.sleep(1)
+        await self.ui.size(1440, 900)
+
+    async def theme(self) -> None:
+        await self.ui.palette("theme: dark")
+        await self.ui.palette("theme: light")
+        await self.ui.palette("theme: system")
+
+    async def text_zoom(self) -> None:
+        await self.ui.click(*(await self.ui.window(self.chat))["head"])
+        await self.ui.palette("zoom window in")
+        await self.ui.palette("zoom window in")
+        await self.ui.palette("window zoom to 100%")
+
+    async def layouts(self) -> None:
+        await self.ui.palette("layout: canvas")
+        await asyncio.sleep(1)
+        await self.ui.palette("layout: tiles")
+
+    async def scroll(self, top: float) -> None:
+        await self.ui.scroll(self.chat, top)
+
+
 async def steps(
     ui: kit.Review, chat: str, note: str
 ) -> list[tuple[str, Callable[[], Awaitable[None]]]]:
     """Each flow as (name, async function), in the order they run."""
     chat_id = (await ui.window(chat))["id"]
     note_id = (await ui.window(note))["id"]
-
-    async def passage(text: str) -> list[float]:
-        point = await ui.js(PASSAGE, chat_id, text)
-        assert point, f"no chat text {text!r}"
-        return point
-
-    async def tie(text: str | None) -> None:
-        grip = await ui.js(GRIP, note_id)
-        where = await passage(text) if text else [grip[0] + 40, grip[1] + 160]
-        await asyncio.sleep(0.2)
-        await ui.drag((grip[0], grip[1]), (where[0], where[1]), steps=12)
-
-    async def pile() -> None:
-        point = await ui.js(PILE)
-        if point:
-            await ui.click(*point)
-
-    async def pan() -> None:
-        await ui.wheel(*await centre(), 120, 80)
-        await ui.wheel(*await centre(), -200, -120)
-
-    async def centre() -> tuple[float, float]:
-        x, y, w, h = await ui.js(
-            "() => { const r = document.querySelector('.canvas-tile')"
-            ".getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }"
-        )
-        return x + w / 2, y + h / 2
-
-    async def zoom() -> None:
-        await ui.wheel(*await centre(), 0, -240, mods=kit.META)
-        await ui.palette("zoom to 100%")
-
-    async def stream() -> None:
-        await ui.say(chat, "slow please")
-        await asyncio.sleep(5)
-
-    async def move_chat() -> None:
-        head = (await ui.window(chat))["head"]
-        await ui.drag(tuple(head), (head[0] + 60, head[1] + 40), steps=10)
-        await ui.click(*(await ui.window(chat))["head"])
-        await ui.key("ArrowRight", kit.ALT | kit.SHIFT)
-        await ui.key("ArrowDown", kit.ALT | kit.SHIFT)
-
-    async def dismiss_and_undo() -> None:
-        await ui.js(
-            "(id) => document.querySelector("
-            '`.window-slot[data-id="${CSS.escape(id)}"] .dismiss`).click()',
-            note_id,
-        )
-        await asyncio.sleep(0.8)
-        await ui.palette("undo layout change")
-
-    async def boards() -> None:
-        await ui.palette("new board")
-        await asyncio.sleep(1)
-        await ui.palette("previous board")
-
-    async def sizes() -> None:
-        await ui.size(1000, 700)
-        await asyncio.sleep(1)
-        await ui.size(1440, 900)
-
-    async def theme() -> None:
-        await ui.palette("theme: dark")
-        await ui.palette("theme: light")
-        await ui.palette("theme: system")
-
-    async def text_zoom() -> None:
-        await ui.click(*(await ui.window(chat))["head"])
-        await ui.palette("zoom window in")
-        await ui.palette("zoom window in")
-        await ui.palette("window zoom to 100%")
-
-    async def layouts() -> None:
-        await ui.palette("layout: canvas")
-        await asyncio.sleep(1)
-        await ui.palette("layout: tiles")
-
-    async def scroll(top: float) -> None:
-        await ui.scroll(chat, top)
-
+    flow = _TetherFlows(ui, chat, chat_id, note_id)
     return [
-        ("scroll to the top", lambda: scroll(0)),
-        ("scroll to the bottom", lambda: scroll(10**6)),
-        ("click a pile", pile),
-        ("tie to a passage", lambda: tie("part 3")),
-        ("re-tie to another passage", lambda: tie("part 20")),
-        ("tie loose and back", lambda: _loose_then(tie)),
-        ("pan the canvas", pan),
-        ("zoom the canvas", zoom),
-        ("stream a reply in the tied chat", stream),
-        ("move the chat window", move_chat),
-        ("text zoom the chat window", text_zoom),
-        ("close a note and undo", dismiss_and_undo),
-        ("switch board and back", boards),
-        ("resize the window", sizes),
-        ("switch theme", theme),
-        ("layout canvas and back to tiles", layouts),
+        ("scroll to the top", lambda: flow.scroll(0)),
+        ("scroll to the bottom", lambda: flow.scroll(10**6)),
+        ("click a pile", flow.pile),
+        ("tie to a passage", lambda: flow.tie("part 3")),
+        ("re-tie to another passage", lambda: flow.tie("part 20")),
+        ("tie loose and back", lambda: _loose_then(flow.tie)),
+        ("pan the canvas", flow.pan),
+        ("zoom the canvas", flow.zoom),
+        ("stream a reply in the tied chat", flow.stream),
+        ("move the chat window", flow.move_chat),
+        ("text zoom the chat window", flow.text_zoom),
+        ("close a note and undo", flow.dismiss_and_undo),
+        ("switch board and back", flow.boards),
+        ("resize the window", flow.sizes),
+        ("switch theme", flow.theme),
+        ("layout canvas and back to tiles", flow.layouts),
     ]
 
 

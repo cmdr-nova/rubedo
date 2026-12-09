@@ -1712,6 +1712,31 @@ class RemoteConnection:
         )
         return f"<remote {self.host} ({state})>"
 
+    async def _stop_process(self) -> None:
+        if self._process is None or self._process.returncode is not None:
+            return
+        try:  # noqa: SIM105
+            await self._send({"type": "shutdown"})
+        except Exception:  # noqa: BLE001, S110
+            pass
+        try:
+            await asyncio.wait_for(self._process.wait(), 1.0)
+        except TimeoutError:
+            self._process.terminate()
+            try:
+                await asyncio.wait_for(self._process.wait(), 1.0)
+            except TimeoutError:
+                self._process.kill()
+                await self._process.wait()
+
+    def _fail_pending(self) -> None:
+        for future in self._pending.values():
+            if not future.done():
+                future.set_exception(
+                    RemoteLost(f"the connection to {self.host} closed")
+                )
+        self._pending.clear()
+
     async def close(self) -> None:
         """End the kernel and its channel: shutdown frame, then the signal ladder."""
         watch, self._idle_watch = self._idle_watch, None
@@ -1719,30 +1744,12 @@ class RemoteConnection:
             watch.cancel()
         if self.closed and self._process is None:
             return
-        if self._process is not None and self._process.returncode is None:
-            try:  # noqa: SIM105
-                await self._send({"type": "shutdown"})
-            except Exception:  # noqa: BLE001, S110
-                pass
-            try:
-                await asyncio.wait_for(self._process.wait(), 1.0)
-            except TimeoutError:
-                self._process.terminate()
-                try:
-                    await asyncio.wait_for(self._process.wait(), 1.0)
-                except TimeoutError:
-                    self._process.kill()
-                    await self._process.wait()
+        await self._stop_process()
         self.closed = True
         self.lost = self.lost or f"the connection to {self.host} was closed"
         self._live.clear()
         _report_live()
-        for future in self._pending.values():
-            if not future.done():
-                future.set_exception(
-                    RemoteLost(f"the connection to {self.host} closed")
-                )
-        self._pending.clear()
+        self._fail_pending()
         for task in (self._reader, self._drain):
             if task is not None:
                 task.cancel()

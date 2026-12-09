@@ -768,6 +768,50 @@ def reply(id: Any, result: Any = None, error: Any = None) -> dict[str, Any]:
     return body
 
 
+_SERVER_ATTR_COMMANDS = (
+    "tools",
+    "event_error",
+    "event_result_type",
+    "event_oversize",
+    "event_catalog_pad",
+    "event_types",
+)
+
+
+def _handle_command(server: Server, command: dict[str, Any]) -> Any:
+    if "push" in command:
+        server.push(command["push"])
+        return None
+    if "seen" in command:
+        return server.seen
+    if "answer" in command:
+        return server.answer(command["answer"])
+    if "streams" in command:
+        return server.wait_for_stream()
+    if "expire" in command:
+        server.expire_next_call.set()
+        return None
+    if "emit_event" in command:
+        server.emit_event(command["emit_event"])
+        return None
+    if "event_gap" in command:
+        # Every occurrence up to now is gone: replay starts here.
+        with server.answered:
+            server.event_floor = len(server.event_log)
+            server.answered.notify_all()
+        return None
+    if "event_cursor" in command:
+        return server.events_cursor()
+    if "event_mismatch" in command:
+        server.event_mismatch = True
+        return None
+    for attr in _SERVER_ATTR_COMMANDS:
+        if attr in command:
+            setattr(server, attr, command[attr])
+            return None
+    return {"error": "unknown command"}
+
+
 def serve(arguments: Sequence[str] | None) -> None:
     """Runs one server for a test in another process (the Gleam MCP client
     conformance suite): prints its URL, then answers one JSON command per
@@ -808,53 +852,7 @@ def serve(arguments: Sequence[str] | None) -> None:
     print(json.dumps(server.url), flush=True)
     for line in sys.stdin:
         command = json.loads(line)
-        if "push" in command:
-            server.push(command["push"])
-            answer = None
-        elif "tools" in command:
-            server.tools = command["tools"]
-            answer = None
-        elif "seen" in command:
-            answer = server.seen
-        elif "answer" in command:
-            answer = server.answer(command["answer"])
-        elif "streams" in command:
-            answer = server.wait_for_stream()
-        elif "expire" in command:
-            server.expire_next_call.set()
-            answer = None
-        elif "emit_event" in command:
-            server.emit_event(command["emit_event"])
-            answer = None
-        elif "event_gap" in command:
-            # Every occurrence up to now is gone: replay starts here.
-            with server.answered:
-                server.event_floor = len(server.event_log)
-                server.answered.notify_all()
-            answer = None
-        elif "event_cursor" in command:
-            answer = server.events_cursor()
-        elif "event_error" in command:
-            server.event_error = command["event_error"]
-            answer = None
-        elif "event_result_type" in command:
-            server.event_result_type = command["event_result_type"]
-            answer = None
-        elif "event_oversize" in command:
-            server.event_oversize = command["event_oversize"]
-            answer = None
-        elif "event_mismatch" in command:
-            server.event_mismatch = True
-            answer = None
-        elif "event_catalog_pad" in command:
-            server.event_catalog_pad = command["event_catalog_pad"]
-            answer = None
-        elif "event_types" in command:
-            server.event_types = command["event_types"]
-            answer = None
-        else:
-            answer = {"error": "unknown command"}
-        print(json.dumps(answer), flush=True)
+        print(json.dumps(_handle_command(server, command)), flush=True)
     server.stop()
 
 

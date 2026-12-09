@@ -307,6 +307,61 @@ class Provider:
         handler.end_headers()
         handler.wfile.write(payload)
 
+    def _wait_for_disconnect(
+        self, handler: http.server.BaseHTTPRequestHandler, reply: Reply
+    ) -> None:
+        if reply.disconnected is None:
+            self._closed.wait(60)
+            return
+        if select.select([handler.connection], [], [], 15)[0]:
+            try:
+                if handler.connection.recv(1) == b"":
+                    reply.disconnected.set()
+            except ConnectionResetError:
+                reply.disconnected.set()
+
+    def _stream_reply(
+        self,
+        handler: http.server.BaseHTTPRequestHandler,
+        wire: str,
+        index: int,
+        reply: Reply,
+    ) -> None:
+        handler.send_response(200)
+        handler.send_header("Content-Type", "text/event-stream")
+        handler.end_headers()
+        try:
+            if reply.hang:
+                self._wait_for_disconnect(handler, reply)
+                return
+            events = reply.events
+            if events is None:
+                call_id = reply.call_id or f"fixture-call-{index + 1}"
+                arguments = json.dumps(
+                    reply.tool_arguments
+                    if reply.tool_arguments is not None
+                    else {
+                        "code": reply.value,
+                        "timeout_ms": reply.timeout_ms or 60000,
+                    }
+                )
+                events = EVENTS[wire](reply, arguments, call_id, self.chunk_size)
+            for event in events:
+                if reply.delay:
+                    time.sleep(reply.delay)
+                # Anthropic names each event, and repeats the name as its type.
+                named = wire == "messages" and "type" in event
+                name = f"event: {event['type']}\n" if named else ""
+                handler.wfile.write(
+                    (name + "data: " + json.dumps(event) + "\n\n").encode()
+                )
+                handler.wfile.flush()
+            if wire in DONE_FORMATS:
+                handler.wfile.write(b"data: [DONE]\n\n")
+                handler.wfile.flush()
+        except BrokenPipeError, ConnectionResetError:
+            pass
+
     def _post(self, handler: http.server.BaseHTTPRequestHandler) -> None:
         raw = handler.rfile.read(int(handler.headers["Content-Length"]))
         request = json.loads(raw)
@@ -347,49 +402,7 @@ class Provider:
             handler.end_headers()
             handler.wfile.write(payload)
             return
-        handler.send_response(200)
-        handler.send_header("Content-Type", "text/event-stream")
-        handler.end_headers()
-
-        def emit(value: dict[str, Any]) -> None:
-            if reply.delay:
-                time.sleep(reply.delay)
-            # Anthropic names each event, and repeats the name as its type.
-            named = wire == "messages" and "type" in value
-            name = f"event: {value['type']}\n" if named else ""
-            handler.wfile.write((name + "data: " + json.dumps(value) + "\n\n").encode())
-            handler.wfile.flush()
-
-        try:
-            if reply.hang:
-                if reply.disconnected is None:
-                    self._closed.wait(60)
-                elif select.select([handler.connection], [], [], 15)[0]:
-                    try:
-                        if handler.connection.recv(1) == b"":
-                            reply.disconnected.set()
-                    except ConnectionResetError:
-                        reply.disconnected.set()
-                return
-            events = reply.events
-            if events is None:
-                call_id = reply.call_id or f"fixture-call-{index + 1}"
-                arguments = json.dumps(
-                    reply.tool_arguments
-                    if reply.tool_arguments is not None
-                    else {
-                        "code": reply.value,
-                        "timeout_ms": reply.timeout_ms or 60000,
-                    }
-                )
-                events = EVENTS[wire](reply, arguments, call_id, self.chunk_size)
-            for event in events:
-                emit(event)
-            if wire in DONE_FORMATS:
-                handler.wfile.write(b"data: [DONE]\n\n")
-                handler.wfile.flush()
-        except BrokenPipeError, ConnectionResetError:
-            pass
+        self._stream_reply(handler, wire, index, reply)
 
     def __enter__(self) -> Self:
         return self

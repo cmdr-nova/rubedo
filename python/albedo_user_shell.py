@@ -96,6 +96,27 @@ class Sanitizer:
         else:
             self.state = "text"
 
+    def _step_esc_intermediate(self, char: str) -> bool:
+        # ESC intermediates can repeat before an ASCII final byte.
+        if " " <= char <= "/":
+            return False
+        self.state = "text"
+        return not "0" <= char <= "~"
+
+    def _step_delimited(self, text: str, at: int) -> int | None:
+        if self.state == "csi":
+            found = self.CSI_END.search(text, at)
+            if not found:
+                return None
+            self.state = "text"
+            return found.start()
+        found = self.STRING_END.search(text, at)
+        if not found:
+            return None
+        pos = found.start()
+        self.state = "string_esc" if text[pos] == "\x1b" else "text"
+        return pos
+
     def feed(self, data: bytes, *, final: bool = False) -> str:
         text = self.decoder.decode(data, final)
         kept: list[str] = []
@@ -107,24 +128,13 @@ class Sanitizer:
             if self.state == "esc":
                 self._step_escape(text[at])
             elif self.state == "esc_intermediate":
-                char = text[at]
-                # ESC intermediates can repeat before an ASCII final byte.
-                if not " " <= char <= "/":
-                    self.state = "text"
-                    if not "0" <= char <= "~":
-                        continue
-            elif self.state == "csi":
-                found = self.CSI_END.search(text, at)
-                if not found:
+                if self._step_esc_intermediate(text[at]):
+                    continue
+            elif self.state in ("csi", "string"):
+                pos = self._step_delimited(text, at)
+                if pos is None:
                     break
-                at = found.start()
-                self.state = "text"
-            elif self.state == "string":
-                found = self.STRING_END.search(text, at)
-                if not found:
-                    break
-                at = found.start()
-                self.state = "string_esc" if text[at] == "\x1b" else "text"
+                at = pos
             else:
                 self.state = "text" if text[at] == "\\" else "string"
             at += 1

@@ -461,12 +461,7 @@ def _check_nested_any(
                     )
 
 
-def _check_unions_and_literals(
-    tree: ast.Module,
-    resolve: _Resolver,
-    report: _Reporter,
-    known_literals: Mapping[tuple[str, ...], str] | None,
-) -> None:
+def _collect_alias_ids(tree: ast.Module, resolve: _Resolver) -> set[int]:
     aliases = {
         id(node.value) for node in ast.walk(tree) if isinstance(node, ast.TypeAlias)
     }
@@ -478,6 +473,44 @@ def _check_unions_and_literals(
         and resolve(node.annotation)
         in {"typing.TypeAlias", "typing_extensions.TypeAlias"}
     )
+    return aliases
+
+
+def _report_literal_choices(
+    choices: dict[tuple[str, ...], list[ast.Subscript]],
+    aliases: set[int],
+    known_literals: Mapping[tuple[str, ...], str] | None,
+    report: _Reporter,
+) -> None:
+    for key, occurrences in choices.items():
+        if len(occurrences) > 1:
+            for node in occurrences:
+                if id(node) not in aliases:
+                    report(
+                        node,
+                        "AL004",
+                        "Name repeated Literal choices with a type alias; "
+                        "reuse it where the choices have the same meaning.",
+                    )
+        elif known_literals and key in known_literals:
+            for node in occurrences:
+                if id(node) not in aliases:
+                    report(
+                        node,
+                        "AL015",
+                        f"Reuse existing named Literal alias "
+                        f"{known_literals[key]} instead of duplicating the "
+                        "choices inline.",
+                    )
+
+
+def _check_unions_and_literals(
+    tree: ast.Module,
+    resolve: _Resolver,
+    report: _Reporter,
+    known_literals: Mapping[tuple[str, ...], str] | None,
+) -> None:
+    aliases = _collect_alias_ids(tree, resolve)
     direct_union_any: set[int] = set()
     choices: dict[tuple[str, ...], list[ast.Subscript]] = defaultdict(list)
     for node in ast.walk(tree):
@@ -528,26 +561,7 @@ def _check_unions_and_literals(
             if key is not None:
                 choices[key].append(node)
     _check_nested_any(tree, resolve, report, direct_union_any)
-    for key, occurrences in choices.items():
-        if len(occurrences) > 1:
-            for node in occurrences:
-                if id(node) not in aliases:
-                    report(
-                        node,
-                        "AL004",
-                        "Name repeated Literal choices with a type alias; "
-                        "reuse it where the choices have the same meaning.",
-                    )
-        elif known_literals and key in known_literals:
-            for node in occurrences:
-                if id(node) not in aliases:
-                    report(
-                        node,
-                        "AL015",
-                        f"Reuse existing named Literal alias "
-                        f"{known_literals[key]} instead of duplicating the "
-                        "choices inline.",
-                    )
+    _report_literal_choices(choices, aliases, known_literals, report)
 
 
 def _collect_root_declarations(

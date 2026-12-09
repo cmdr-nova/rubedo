@@ -158,6 +158,69 @@ async def around[Result](
     return result
 
 
+def _bind_hook_args(
+    signature: inspect.Signature,
+    fields: dict[str, str],
+    args: tuple[object, ...],
+    kwargs: dict[str, object],
+) -> tuple[inspect.BoundArguments, dict[str, object]]:
+    bound = signature.bind(*args, **kwargs)
+    bound.apply_defaults()
+    given = {field: bound.arguments[key] for key, field in fields.items()}
+    return bound, given
+
+
+def _rebind_hook_args(
+    bound: inspect.BoundArguments,
+    fields: dict[str, str],
+    kept: dict[str, object],
+) -> None:
+    for key, field in fields.items():
+        bound.arguments[key] = kept[field]
+
+
+def _wrap_reported_async[**P](
+    name: str,
+    fields: dict[str, str],
+    signature: inspect.Signature,
+    method: Callable[P, Awaitable[object]],
+) -> Callable[P, Awaitable[object]]:
+    @functools.wraps(method)
+    async def call_async(*args: object, **kwargs: object) -> object:
+        arguments, given = _bind_hook_args(signature, fields, args, kwargs)
+
+        async def run(kept: dict[str, object]) -> object:
+            _rebind_hook_args(arguments, fields, kept)
+            return await method(*arguments.args, **arguments.kwargs)
+
+        return await around(name, given, run)
+
+    return cast("Callable[P, Awaitable[object]]", call_async)  # noqa: AL027 -- decorator wrapper preserves signature.
+
+
+def _wrap_reported_sync[**P, R](
+    name: str,
+    fields: dict[str, str],
+    signature: inspect.Signature,
+    method: Callable[P, R],
+) -> Callable[P, R]:
+    @functools.wraps(method)
+    def call(*args: object, **kwargs: object) -> object:
+        arguments, given = _bind_hook_args(signature, fields, args, kwargs)
+        hooked = before(name, given)
+        _rebind_hook_args(arguments, fields, hooked.changed(given))
+        try:
+            result = method(*arguments.args, **arguments.kwargs)
+        except Exception as error:
+            after(hooked, f"{type(error).__name__}: {error}")
+            raise
+        for line in after(hooked, str(result)):
+            print(line)
+        return result
+
+    return cast("Callable[P, R]", call)  # noqa: AL027 -- decorator wrapper preserves signature.
+
+
 def reported(name: str, fields: dict[str, str]) -> _ReportedWrapper:
     """Reports each call of a method, sync or async, as `name`: its
     parameters renamed by `fields` are the hook arguments, and it runs with
@@ -165,47 +228,9 @@ def reported(name: str, fields: dict[str, str]) -> _ReportedWrapper:
 
     def wrap[**P, R](method: Callable[P, R]) -> Callable[P, R]:
         signature = inspect.signature(method)
-
-        def bind(
-            args: tuple[object, ...], kwargs: dict[str, object]
-        ) -> tuple[inspect.BoundArguments, dict[str, object]]:
-            bound = signature.bind(*args, **kwargs)
-            bound.apply_defaults()
-            given = {field: bound.arguments[key] for key, field in fields.items()}
-            return bound, given
-
-        def rebind(bound: inspect.BoundArguments, kept: dict[str, object]) -> None:
-            for key, field in fields.items():
-                bound.arguments[key] = kept[field]
-
         if inspect.iscoroutinefunction(method):
-
-            @functools.wraps(method)
-            async def call_async(*args: object, **kwargs: object) -> object:
-                arguments, given = bind(args, kwargs)
-
-                async def run(kept: dict[str, object]) -> object:
-                    rebind(arguments, kept)
-                    return await method(*arguments.args, **arguments.kwargs)
-
-                return await around(name, given, run)
-
-            return cast("Callable[P, R]", call_async)  # noqa: AL027 -- decorator wrapper preserves signature.
-
-        @functools.wraps(method)
-        def call(*args: object, **kwargs: object) -> object:
-            arguments, given = bind(args, kwargs)
-            hooked = before(name, given)
-            rebind(arguments, hooked.changed(given))
-            try:
-                result = method(*arguments.args, **arguments.kwargs)
-            except Exception as error:
-                after(hooked, f"{type(error).__name__}: {error}")
-                raise
-            for line in after(hooked, str(result)):
-                print(line)
-            return result
-
-        return cast("Callable[P, R]", call)  # noqa: AL027 -- decorator wrapper preserves signature.
+            wrapped = _wrap_reported_async(name, fields, signature, method)
+            return cast("Callable[P, R]", wrapped)  # noqa: AL027 -- decorator wrapper preserves signature.
+        return _wrap_reported_sync(name, fields, signature, method)
 
     return wrap

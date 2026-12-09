@@ -163,13 +163,12 @@ ignore = ["D203", "D205", "D209", "D213", "D401", "N818"]
 external = ["AL"]
 
 [tool.ruff.lint.mccabe]
-max-complexity = 15
+max-complexity = 10
 
 [tool.ruff.lint.per-file-ignores]
 "test/**" = [
   "ANN401",
   "ARG001",
-  "C901",
   "FBT",
   "PLC0415",
   "PLC2701",
@@ -185,7 +184,6 @@ max-complexity = 15
 "e2e/**" = [
   "ANN401",
   "ARG001",
-  "C901",
   "FBT",
   "PLC0415",
   "PLC2701",

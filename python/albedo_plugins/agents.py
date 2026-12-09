@@ -126,6 +126,24 @@ class MessageMatches(Record):
     rows: list[dict[str, object]]
 
 
+def _require_non_empty_str(label: str, value: object) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise TypeError(f"{label} must be a non-empty str")
+    return value
+
+
+def _optional_non_empty_str(label: str, value: object) -> str | None:
+    if value is None:
+        return None
+    return _require_non_empty_str(label, value)
+
+
+def _validate_cyber_access(value: str | None) -> str | None:
+    if value is not None and value != "daybreak_blue":
+        raise ValueError("cyber_access must be daybreak_blue or None")
+    return value
+
+
 @dataclass(frozen=True)
 class Agent:
     """A handle to one agent. `running` and `closed` are set on snapshots
@@ -177,11 +195,9 @@ class Agent:
                 "only agents.self.spawn(...) starts children: you spawn your own"
             )
         selection = _selection(model, prompts, assistant_name)
-        for label, value in (("task", task), ("name", name)):
-            if not isinstance(value, str) or not value.strip():
-                raise TypeError(f"{label} must be a non-empty str")
-        if effort is not None and (not isinstance(effort, str) or not effort.strip()):
-            raise TypeError("effort must be a non-empty str")
+        _require_non_empty_str("task", task)
+        _require_non_empty_str("name", name)
+        checked_effort = _optional_non_empty_str("effort", effort)
         # The flag dies with the kernel a rest replaces, so a model from the
         # list still spawns.
         if (
@@ -192,26 +208,21 @@ class Agent:
             raise RuntimeError(
                 "call await agents.models() first and pick a model from it"
             )
-        if verifier is not None and (
-            not isinstance(verifier, str) or not verifier.strip()
-        ):
-            raise TypeError("verifier must be a non-empty str")
+        checked_verifier = _optional_non_empty_str("verifier", verifier)
         brief = _brief(
             task,
             deliverable=deliverable,
             evidence_bar=evidence_bar,
             falsifier=falsifier,
-            verifier=verifier,
+            verifier=checked_verifier,
         )
         payload: dict[str, object] = {"task": brief, "name": name, **selection}
-        if effort is not None:
-            payload["effort"] = effort.strip().lower()
-        if verifier is not None:
-            payload["verifier"] = verifier.strip()
-        if cyber_access is not None:
-            if cyber_access != "daybreak_blue":
-                raise ValueError("cyber_access must be daybreak_blue or None")
-            payload["cyber_access"] = cyber_access
+        if checked_effort is not None:
+            payload["effort"] = checked_effort.strip().lower()
+        if checked_verifier is not None:
+            payload["verifier"] = checked_verifier.strip()
+        if (checked_cyber := _validate_cyber_access(cyber_access)) is not None:
+            payload["cyber_access"] = checked_cyber
         if (wanted := _worktree_arg(worktree)) is not None:
             payload["worktree"] = wanted
         return _agent(_as_dict(await _act("agents.spawn", payload), "agents.spawn"))

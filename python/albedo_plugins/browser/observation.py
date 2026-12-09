@@ -210,43 +210,54 @@ def one(observation: Observation, **query: Unpack[NodeQuery]) -> Node:
     return matches[0]
 
 
+_RENDERED_NODE_ATTRS = (
+    "value",
+    "href",
+    "disabled",
+    "checked",
+    "selected",
+    "expanded",
+    "required",
+)
+
+
+def _quote_json(value: object) -> str:
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _render_node_line(node: Node, *, multi_frame: bool) -> str:
+    label = f"[{node['ref']}]" if node["ref"] else "[-]"
+    indent = "  " * min(node["depth"], 5)
+    line = f"{indent}{label} {node['role']} {_quote_json(node['name'])}"
+    for key in _RENDERED_NODE_ATTRS:
+        if key in node:
+            line += f" {key}={_quote_json(node[key])}"
+    if node.get("name_truncated"):
+        line += " [name truncated]"
+    if multi_frame:
+        line += f" frame={node['frame_id']}"
+    return line
+
+
 def render(observation: Observation, *, max_chars: int = 8000) -> str:
     """Bounded, escaped text view. The input observation is never changed."""
     if max_chars < 128:
         raise ValueError("max_chars must be at least 128")
-
-    def quote(value: object) -> str:
-        return json.dumps(value, ensure_ascii=False)
-
-    lines = [f"Snapshot {observation['snapshot_id']} | {quote(observation['url'])}"]
+    lines = [
+        f"Snapshot {observation['snapshot_id']} | {_quote_json(observation['url'])}"
+    ]
     if not observation["coverage"].get("complete"):
         lines.append(
-            "COVERAGE INCOMPLETE: " + quote(observation["coverage"].get("warnings", []))
+            "COVERAGE INCOMPLETE: "
+            + _quote_json(observation["coverage"].get("warnings", []))
         )
     by_id = {n["id"]: n for n in observation["nodes"]}
+    multi_frame = len(observation["frames"]) > 1
     for node in observation["nodes"]:
         parent = by_id.get(node["parent"])
         if node["role"] == "text" and parent and parent["name"] == node["name"]:
             continue
-        label = f"[{node['ref']}]" if node["ref"] else "[-]"
-        indent = "  " * min(node["depth"], 5)
-        line = f"{indent}{label} {node['role']} {quote(node['name'])}"
-        for key in (
-            "value",
-            "href",
-            "disabled",
-            "checked",
-            "selected",
-            "expanded",
-            "required",
-        ):
-            if key in node:
-                line += f" {key}={quote(node[key])}"
-        if node.get("name_truncated"):
-            line += " [name truncated]"
-        if len(observation["frames"]) > 1:
-            line += f" frame={node['frame_id']}"
-        lines.append(line)
+        lines.append(_render_node_line(node, multi_frame=multi_frame))
     text = "\n".join(lines)
     if len(text) <= max_chars:
         return text

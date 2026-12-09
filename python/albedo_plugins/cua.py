@@ -679,6 +679,32 @@ def _window_ids(target: object, window_id: int | None = None) -> tuple[int, int]
     return pid, wid
 
 
+def _optional_positive_wid(wid: object) -> int | None:
+    if wid is None:
+        return None
+    if not isinstance(wid, (int, str)):
+        raise TypeError("window_id must be a positive integer")
+    value = int(wid)
+    if isinstance(wid, bool) or value <= 0:
+        raise ValueError("window_id must be a positive integer")
+    return value
+
+
+def _pid_and_wid_from_dict(
+    target: dict[object, object], window_id: int | None
+) -> tuple[int, int | None]:
+    pid = target.get("pid")
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        raise ValueError("target dict must carry a positive pid")
+    wid = window_id if window_id is not None else target.get("window_id")
+    windows = target.get("windows")
+    if wid is None and isinstance(windows, list) and len(windows) == 1:
+        first = windows[0]
+        if isinstance(first, dict):
+            wid = first.get("window_id")
+    return int(pid), _optional_positive_wid(wid)
+
+
 def _pid_and_optional_wid(
     target: object, window_id: int | None = None
 ) -> tuple[int, int | None]:
@@ -691,29 +717,9 @@ def _pid_and_optional_wid(
             raise ValueError("window target requires positive pid and window_id")
         return pid_val, wid_val
     if isinstance(target, dict):
-        pid = target.get("pid")
-        if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
-            raise ValueError("target dict must carry a positive pid")
-        wid = window_id if window_id is not None else target.get("window_id")
-        if (
-            wid is None
-            and isinstance(target.get("windows"), list)
-            and len(target["windows"]) == 1
-        ):
-            first = target["windows"][0]
-            if isinstance(first, dict):
-                wid = first.get("window_id")
-        if wid is not None:
-            if isinstance(wid, bool) or int(wid) <= 0:
-                raise ValueError("window_id must be a positive integer")
-            return int(pid), int(wid)
-        return int(pid), None
+        return _pid_and_wid_from_dict(target, window_id)
     if isinstance(target, int) and not isinstance(target, bool) and target > 0:
-        if window_id is not None:
-            if isinstance(window_id, bool) or int(window_id) <= 0:
-                raise ValueError("window_id must be a positive integer")
-            return int(target), int(window_id)
-        return int(target), None
+        return int(target), _optional_positive_wid(window_id)
     raise ValueError("target must be a positive pid or a record with a positive pid")
 
 

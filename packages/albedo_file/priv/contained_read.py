@@ -15,6 +15,23 @@ def identity(info: os.stat_result) -> tuple[int, int]:
     return info.st_dev, info.st_ino
 
 
+def _read_verified_file(file: int, expected_file: tuple[int, int], limit: int) -> bytes:
+    info = os.fstat(file)
+    if not stat.S_ISREG(info.st_mode):
+        raise Refusal("not_regular")
+    if identity(info) != expected_file:
+        raise Refusal("outside_root")
+    if info.st_size > limit:
+        raise Refusal("too_large")
+    contents = bytearray()
+    while len(contents) <= limit:
+        chunk = os.read(file, min(65536, limit + 1 - len(contents)))
+        if not chunk:
+            return bytes(contents)
+        contents.extend(chunk)
+    raise Refusal("too_large")
+
+
 def read_checked(
     root: str,
     target: str,
@@ -45,20 +62,7 @@ def read_checked(
             directory = opened
         file = os.open(relative[-1], flags, dir_fd=directory)
         try:
-            info = os.fstat(file)
-            if not stat.S_ISREG(info.st_mode):
-                raise Refusal("not_regular")
-            if identity(info) != expected_file:
-                raise Refusal("outside_root")
-            if info.st_size > limit:
-                raise Refusal("too_large")
-            contents = bytearray()
-            while len(contents) <= limit:
-                chunk = os.read(file, min(65536, limit + 1 - len(contents)))
-                if not chunk:
-                    return bytes(contents)
-                contents.extend(chunk)
-            raise Refusal("too_large")
+            return _read_verified_file(file, expected_file, limit)
         finally:
             os.close(file)
     finally:

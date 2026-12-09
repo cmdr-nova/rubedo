@@ -132,25 +132,18 @@ def _validate_source(source: object) -> None:
         raise ValueError("source revision must be a positive integer")
 
 
-def _validate(value: PromptSet) -> None:
-    if value.system is not None and not isinstance(value.system, str):
+def _validate_system(system: object) -> None:
+    if system is None:
+        return
+    if not isinstance(system, str):
         raise TypeError("system prompt must be str or None")
-    if value.compaction is not None and not isinstance(
-        value.compaction, CompactionPolicy
-    ):
-        raise TypeError("compaction must be a CompactionPolicy or None")
-    if value.system is not None and not value.system.strip():
+    if not system.strip():
         raise ValueError("system prompt must be non-blank")
-    if value.system is None and value.compaction is None:
-        raise ValueError("prompts must contain a system prompt or compaction policy")
-    if value.system is not None and len(value.system.encode("utf-8")) > 1_048_576:
+    if len(system.encode("utf-8")) > 1_048_576:
         raise ValueError("system prompt is at most 1 MiB UTF-8")
-    if value.compaction is not None:
-        _validate_compaction(value.compaction)
-    if len(value.sources) > 32:
-        raise ValueError("prompts have at most 32 sources")
-    for source in value.sources:
-        _validate_source(source)
+
+
+def _validate_encoded_size(value: PromptSet) -> None:
     metadata = json.dumps(
         value.metadata(), ensure_ascii=False, separators=(",", ":")
     ).encode("utf-8")
@@ -159,6 +152,23 @@ def _validate(value: PromptSet) -> None:
     encoded = json.dumps(value.encode(), ensure_ascii=False, separators=(",", ":"))
     if len(encoded.encode("utf-8")) > 1_048_576:
         raise ValueError("encoded prompts must be at most 1 MiB")
+
+
+def _validate(value: PromptSet) -> None:
+    _validate_system(value.system)
+    if value.compaction is not None and not isinstance(
+        value.compaction, CompactionPolicy
+    ):
+        raise TypeError("compaction must be a CompactionPolicy or None")
+    if value.system is None and value.compaction is None:
+        raise ValueError("prompts must contain a system prompt or compaction policy")
+    if value.compaction is not None:
+        _validate_compaction(value.compaction)
+    if len(value.sources) > 32:
+        raise ValueError("prompts have at most 32 sources")
+    for source in value.sources:
+        _validate_source(source)
+    _validate_encoded_size(value)
 
 
 def compose(*values: PromptLike) -> PromptSet:

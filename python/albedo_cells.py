@@ -573,32 +573,40 @@ def _deliver_queued(message: albedo_api.Incoming) -> None:
             QUEUE.put_nowait(message)
 
 
+def _deliver_introspect(message_id: str) -> None:
+    send(
+        {
+            "type": "introspected",
+            "id": message_id,
+            "names": sorted(
+                name
+                for name in NAMESPACE
+                if name.isidentifier() and not name.startswith("_")
+            ),
+            "handles": [
+                {"id": key, "repr": show(value)} for key, value in LIVE.items()
+            ],
+        }
+    )
+
+
+def _deliver_reply(message: albedo_api.Reply) -> None:
+    future = PENDING.pop(message["id"], None)
+    if future is not None and not future.done():
+        future.set_result(message["value"])
+
+
 def deliver(message: albedo_api.Incoming) -> None:
     if message["type"] not in UNCHANGING:
         STATE.changes += 1
     if message["type"] == "interrupt":
         interrupt_queued(message)
     elif message["type"] == "reply":
-        future = PENDING.pop(message["id"], None)
-        if future is not None and not future.done():
-            future.set_result(message["value"])
+        _deliver_reply(message)
     elif message["type"] == "invoke":
         _spawn_task(serve_invoke(message))
     elif message["type"] == "introspect":
-        send(
-            {
-                "type": "introspected",
-                "id": message["id"],
-                "names": sorted(
-                    name
-                    for name in NAMESPACE
-                    if name.isidentifier() and not name.startswith("_")
-                ),
-                "handles": [
-                    {"id": key, "repr": show(value)} for key, value in LIVE.items()
-                ],
-            }
-        )
+        _deliver_introspect(message["id"])
     elif message["type"] == "release":
         LIVE.pop(message["handle"], None)
     elif message["type"] == "job_stop":
@@ -1456,6 +1464,41 @@ class _TruncateGuard:
         self.scan(list(statement.orelse), writers, readers)
         self.scan(list(statement.finalbody), writers, readers)
 
+    def _scan_with(
+        self,
+        statement: ast.With | ast.AsyncWith,
+        writers: dict[str, str],
+        readers: dict[str, str],
+    ) -> None:
+        for item in statement.items:
+            self._check_node(item.context_expr, writers, readers)
+            _bind_with_item(item, writers, readers)
+        self.scan(list(statement.body), writers, readers)
+
+    def _scan_for(
+        self,
+        statement: ast.For | ast.AsyncFor,
+        writers: dict[str, str],
+        readers: dict[str, str],
+    ) -> None:
+        self._check_node(statement.iter, writers, readers)
+        for name in _bound_names(statement.target):
+            _drop_tracked(name, writers, readers)
+        self.scan(list(statement.body), writers, readers)
+        self.scan(list(statement.orelse), writers, readers)
+
+    def _scan_match(
+        self,
+        statement: ast.Match,
+        writers: dict[str, str],
+        readers: dict[str, str],
+    ) -> None:
+        self._check_node(statement.subject, writers, readers)
+        for case in statement.cases:
+            for name in _bound_names(case.pattern):
+                _drop_tracked(name, writers, readers)
+            self.scan(list(case.body), writers, readers)
+
     def _scan_statement(
         self,
         statement: ast.stmt,
@@ -1463,10 +1506,7 @@ class _TruncateGuard:
         readers: dict[str, str],
     ) -> None:
         if isinstance(statement, (ast.With, ast.AsyncWith)):
-            for item in statement.items:
-                self._check_node(item.context_expr, writers, readers)
-                _bind_with_item(item, writers, readers)
-            self.scan(list(statement.body), writers, readers)
+            self._scan_with(statement, writers, readers)
         elif isinstance(
             statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
         ):
@@ -1476,19 +1516,11 @@ class _TruncateGuard:
             self.scan(list(statement.body), writers, readers)
             self.scan(list(statement.orelse), writers, readers)
         elif isinstance(statement, (ast.For, ast.AsyncFor)):
-            self._check_node(statement.iter, writers, readers)
-            for name in _bound_names(statement.target):
-                _drop_tracked(name, writers, readers)
-            self.scan(list(statement.body), writers, readers)
-            self.scan(list(statement.orelse), writers, readers)
+            self._scan_for(statement, writers, readers)
         elif isinstance(statement, (ast.Try, ast.TryStar)):
             self._scan_try(statement, writers, readers)
         elif isinstance(statement, ast.Match):
-            self._check_node(statement.subject, writers, readers)
-            for case in statement.cases:
-                for name in _bound_names(case.pattern):
-                    _drop_tracked(name, writers, readers)
-                self.scan(list(case.body), writers, readers)
+            self._scan_match(statement, writers, readers)
         else:
             self._check_node(statement, writers, readers)
             _bind_statement(statement, writers, readers)
@@ -1548,6 +1580,20 @@ class _ToolGuard:
                 self.walk_module(keyword.value)
         self._walk_nested(node)
 
+    def _check_import(self, node: ast.Import | ast.ImportFrom) -> None:
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                bound = alias.asname or alias.name.split(".")[0]
+                if bound in self._protected:
+                    _raise_tool(self._source, self._filename, alias, bound)
+            return
+        for alias in node.names:
+            bound = alias.asname or alias.name
+            if bound in self._protected and not (
+                node.module == "albedo" and bound == alias.name
+            ):
+                _raise_tool(self._source, self._filename, alias, bound)
+
     def _check_binding(self, node: ast.AST) -> None:
         if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
             if node.id in self._protected:
@@ -1564,18 +1610,8 @@ class _ToolGuard:
         elif isinstance(node, ast.MatchMapping):
             if node.rest in self._protected:
                 _raise_tool(self._source, self._filename, node, node.rest)
-        elif isinstance(node, ast.Import):
-            for alias in node.names:
-                bound = alias.asname or alias.name.split(".")[0]
-                if bound in self._protected:
-                    _raise_tool(self._source, self._filename, alias, bound)
-        elif isinstance(node, ast.ImportFrom):
-            for alias in node.names:
-                bound = alias.asname or alias.name
-                if bound in self._protected and not (
-                    node.module == "albedo" and bound == alias.name
-                ):
-                    _raise_tool(self._source, self._filename, alias, bound)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            self._check_import(node)
 
     def walk_module(self, node: ast.AST) -> None:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
@@ -2133,20 +2169,9 @@ def save_kernel(path: str) -> dict[str, object]:
     }
 
 
-def restore_kernel(saved: object) -> list[str]:
-    """Revive retained output and the plugins' state; returns what was lost:
-    output the save could not keep or whose file is gone, and plugin state
-    that would not save or restore."""
-    if not isinstance(saved, dict):
-        return []
-    raw_lost = saved.get("lost")
-    lost = (
-        [item for item in raw_lost if isinstance(item, str)]
-        if isinstance(raw_lost, list)
-        else []
-    )
+def _restore_archives(raw_archives: object, lost: list[str]) -> dict[str, Capture]:
     captures: dict[str, Capture] = {}
-    for entry in _dict_items(saved.get("archives")):
+    for entry in _dict_items(raw_archives):
         try:
             capture = Capture.revive(entry)
             if capture.spill is not None and not pathlib.Path(capture.spill).exists():
@@ -2161,11 +2186,12 @@ def restore_kernel(saved: object) -> list[str]:
                 remember(capture)
         elif capture.id not in ARCHIVES:
             remember(capture)
-    with BACKGROUNDED_LOCK:
-        for e in _dict_items(saved.get("backgrounded")):
-            if (cid := str(e["id"])) in captures and cid not in BACKGROUNDED:
-                BACKGROUNDED[cid] = {**e, "state": "exited", "capture": captures[cid]}
-    raw_plugins = saved.get("plugins")
+    return captures
+
+
+def _restore_plugins(
+    raw_plugins: object, captures: dict[str, Capture], lost: list[str]
+) -> None:
     plugins = raw_plugins if isinstance(raw_plugins, dict) else {}
     for name, (_, restore) in STATE_HOOKS.items():
         if name in plugins:
@@ -2173,6 +2199,26 @@ def restore_kernel(saved: object) -> list[str]:
                 restore(plugins[name], captures)
             except Exception as error:  # noqa: BLE001
                 lost.append(f"{name}: {type(error).__name__}: {error}"[:200])
+
+
+def restore_kernel(saved: object) -> list[str]:
+    """Revive retained output and the plugins' state; returns what was lost:
+    output the save could not keep or whose file is gone, and plugin state
+    that would not save or restore."""
+    if not isinstance(saved, dict):
+        return []
+    raw_lost = saved.get("lost")
+    lost = (
+        [item for item in raw_lost if isinstance(item, str)]
+        if isinstance(raw_lost, list)
+        else []
+    )
+    captures = _restore_archives(saved.get("archives"), lost)
+    with BACKGROUNDED_LOCK:
+        for e in _dict_items(saved.get("backgrounded")):
+            if (cid := str(e["id"])) in captures and cid not in BACKGROUNDED:
+                BACKGROUNDED[cid] = {**e, "state": "exited", "capture": captures[cid]}
+    _restore_plugins(saved.get("plugins"), captures, lost)
     return lost
 
 

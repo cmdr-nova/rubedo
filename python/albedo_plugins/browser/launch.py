@@ -474,6 +474,54 @@ async def _finalize_spawn(
     return browser
 
 
+def _validate_spawn_options(
+    *,
+    timeout: float,
+    headless: bool,
+    sandbox: bool,
+    max_message_bytes: int,
+) -> None:
+    positive(timeout, "timeout")
+    if not isinstance(headless, bool) or not isinstance(sandbox, bool):
+        raise TypeError("headless and sandbox must be booleans")
+    if (
+        isinstance(max_message_bytes, bool)
+        or not isinstance(max_message_bytes, int)
+        or max_message_bytes < 1024
+    ):
+        raise ValueError("max_message_bytes must be an integer of at least 1024")
+    if sandbox and hasattr(os, "geteuid") and os.geteuid() == 0:
+        raise LaunchError(
+            (
+                "Chrome cannot use its sandbox as root. "
+                "Run the kernel as an unprivileged user."
+            ),
+            reason="root_requires_opt_in",
+            recovery=(
+                "Only in an externally isolated disposable container, "
+                "explicitly use sandbox=False."
+            ),
+        )
+
+
+async def _cleanup_failed_spawn(
+    exc: BaseException, owner: OwnedChrome, browser: Browser | None
+) -> None:
+    async def cleanup() -> None:
+        try:
+            if browser is not None:
+                await browser.disconnect()
+        finally:
+            await owner.stop()
+
+    try:
+        await _finish_cleanup(cleanup())
+    except asyncio.CancelledError:
+        raise
+    except Exception as cleanup_error:  # noqa: BLE001
+        exc.add_note(f"Cleanup also failed: {cleanup_error}; profile={owner.profile}")
+
+
 async def spawn(
     *,
     executable: str | os.PathLike[str] | None = None,
@@ -500,29 +548,14 @@ async def spawn(
     time. Exceptions include a diagnostic log tail. Cancelled startup is cleaned
     up before cancellation propagates; actions are never retried.
     """
-    positive(timeout, "timeout")
-    if not isinstance(headless, bool) or not isinstance(sandbox, bool):
-        raise TypeError("headless and sandbox must be booleans")
-    if (
-        isinstance(max_message_bytes, bool)
-        or not isinstance(max_message_bytes, int)
-        or max_message_bytes < 1024
-    ):
-        raise ValueError("max_message_bytes must be an integer of at least 1024")
+    _validate_spawn_options(
+        timeout=timeout,
+        headless=headless,
+        sandbox=sandbox,
+        max_message_bytes=max_message_bytes,
+    )
     extra = _extra_args(args)
     binary = _executable(executable, headless=headless)
-    if sandbox and hasattr(os, "geteuid") and os.geteuid() == 0:
-        raise LaunchError(
-            (
-                "Chrome cannot use its sandbox as root. "
-                "Run the kernel as an unprivileged user."
-            ),
-            reason="root_requires_opt_in",
-            recovery=(
-                "Only in an externally isolated disposable container, "
-                "explicitly use sandbox=False."
-            ),
-        )
     owner = OwnedChrome(profile)
     browser = None
     try:
@@ -536,22 +569,7 @@ async def spawn(
     except BaseException as exc:
         tail = owner.stderr_tail()
         code = owner.process.poll() if owner.process else None
-
-        async def cleanup() -> None:
-            try:
-                if browser is not None:
-                    await browser.disconnect()
-            finally:
-                await owner.stop()
-
-        try:
-            await _finish_cleanup(cleanup())
-        except asyncio.CancelledError:
-            raise
-        except Exception as cleanup_error:  # noqa: BLE001
-            exc.add_note(
-                f"Cleanup also failed: {cleanup_error}; profile={owner.profile}"
-            )
+        await _cleanup_failed_spawn(exc, owner, browser)
         if isinstance(exc, (asyncio.CancelledError, KeyboardInterrupt, SystemExit)):
             raise
         if isinstance(exc, LaunchError):

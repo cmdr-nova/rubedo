@@ -216,33 +216,15 @@ class Artifacts:
         manifest = await _upload(tree)
         return await _save({"title": title, "entry": entry, "files": manifest})
 
-    async def update(
+    async def _update_manifest_files(
         self,
         id: str,
-        html: str | None = None,
         *,
-        files: Files | None = None,
-        directory: str | None = None,
-        entry: str | None = None,
-        title: str | None = None,
+        html: str | None,
+        files: Files | None,
+        entry: str | None,
+        title: str | None,
     ) -> Artifact:
-        """Write the next version. html replaces the entry page; files=
-        changes only the paths it names (None removes one); directory=
-        replaces the whole tree. With only title= it renames."""
-        _one_source(html, files, directory)
-        if html is None and files is None and directory is None:
-            if title is None:
-                raise ValueError(
-                    "give the next version (html, files= or directory=) or a new title"
-                )
-            return await _save({"id": id, "title": title})
-        if directory is not None:
-            tree = _walk(directory)
-            self._check(tree, entry)
-            manifest = await _upload(tree)
-            return await _save(
-                {"id": id, "title": title, "entry": entry, "files": manifest}
-            )
         current = await _host_dict("artifacts.manifest", {"id": id})
         raw_files = current["files"]
         current_entry = current["entry"]
@@ -271,6 +253,37 @@ class Artifacts:
                 "entry": entry,
                 "files": builtins.list(kept.values()),
             }
+        )
+
+    async def update(
+        self,
+        id: str,
+        html: str | None = None,
+        *,
+        files: Files | None = None,
+        directory: str | None = None,
+        entry: str | None = None,
+        title: str | None = None,
+    ) -> Artifact:
+        """Write the next version. html replaces the entry page; files=
+        changes only the paths it names (None removes one); directory=
+        replaces the whole tree. With only title= it renames."""
+        _one_source(html, files, directory)
+        if html is None and files is None and directory is None:
+            if title is None:
+                raise ValueError(
+                    "give the next version (html, files= or directory=) or a new title"
+                )
+            return await _save({"id": id, "title": title})
+        if directory is not None:
+            tree = _walk(directory)
+            self._check(tree, entry)
+            manifest = await _upload(tree)
+            return await _save(
+                {"id": id, "title": title, "entry": entry, "files": manifest}
+            )
+        return await self._update_manifest_files(
+            id, html=html, files=files, entry=entry, title=title
         )
 
     def _check(self, tree: dict[str, bytes], entry: str | None) -> None:

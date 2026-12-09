@@ -203,6 +203,58 @@ POINTS = [
 ]
 
 
+_KEPT_TEMPORARY_POINTS = (
+    "fsync",
+    "flush",
+    "buffered_flush",
+    "close",
+    "link",
+    "raced",
+)
+
+
+def _assert_generation_outcome(
+    point: str,
+    output: str | None,
+    root: Path,
+    destination: Path | None,
+    host: FakeHost,
+    outcome: object,
+    added: dict[str, bytes],
+    broken: set[str],
+) -> None:
+    temporary = {n: d for n, d in added.items() if ".imagegen-" in n}
+    published = {n: d for n, d in added.items() if ".imagegen-" not in n}
+    if point == "none" or (point == "raced" and destination is None):
+        assert isinstance(outcome, Record), outcome
+        assert list(published.values()) == [IMAGE]
+        assert temporary == {}
+        [name] = published
+        assert outcome.path == str(root / name)
+        return
+    if point == "cancelled":
+        assert isinstance(outcome, asyncio.CancelledError)
+        assert added == {}
+        begun = host.calls[[r for r, _ in host.calls].index("imagegen.begin")]
+        cancels = [a for r, a in host.calls if r == "imagegen.cancel"]
+        assert cancels == [{"call_id": begun[1]["call_id"]}]
+        return
+    if point in _KEPT_TEMPORARY_POINTS:
+        # The quota was spent and the image is whole: it is kept
+        # beside the destination, and the error says where.
+        assert isinstance(outcome, OSError)
+        assert list(temporary.values()) == [IMAGE]
+        expected = {output: b"competing writer"} if point == "raced" else {}
+        assert published == expected
+        [kept] = temporary
+        assert str(root / kept) in str(outcome)
+        return
+    assert isinstance(outcome, Exception)
+    assert added == {}
+    if point in broken:
+        assert "invalid image response" in str(outcome)
+
+
 @settings(max_examples=hypothesis_profiles.cases(120))
 @given(
     st.sampled_from(POINTS),
@@ -279,41 +331,9 @@ def test_a_generation_publishes_one_complete_image_or_nothing(
         # Every attempt begins once before it generates, and never twice.
         assert routes[:1] == ["imagegen.begin"]
         assert routes.count("imagegen.generate") <= 1
-        temporary = {n: d for n, d in added.items() if ".imagegen-" in n}
-        published = {n: d for n, d in added.items() if ".imagegen-" not in n}
-        if point == "none" or (point == "raced" and destination is None):
-            assert isinstance(outcome, Record), outcome
-            assert list(published.values()) == [IMAGE]
-            assert temporary == {}
-            [name] = published
-            assert outcome.path == str(root / name)
-        elif point == "cancelled":
-            assert isinstance(outcome, asyncio.CancelledError)
-            assert added == {}
-            begun = host.calls[[r for r, _ in host.calls].index("imagegen.begin")]
-            cancels = [a for r, a in host.calls if r == "imagegen.cancel"]
-            assert cancels == [{"call_id": begun[1]["call_id"]}]
-        elif point in (
-            "fsync",
-            "flush",
-            "buffered_flush",
-            "close",
-            "link",
-            "raced",
-        ):
-            # The quota was spent and the image is whole: it is kept
-            # beside the destination, and the error says where.
-            assert isinstance(outcome, OSError)
-            assert list(temporary.values()) == [IMAGE]
-            expected = {output: b"competing writer"} if point == "raced" else {}
-            assert published == expected
-            [kept] = temporary
-            assert str(root / kept) in str(outcome)
-        else:
-            assert isinstance(outcome, Exception)
-            assert added == {}
-            if point in broken:
-                assert "invalid image response" in str(outcome)
+        _assert_generation_outcome(
+            point, output, root, destination, host, outcome, added, set(broken)
+        )
         if point == "imagegen.begin":
             assert "imagegen.generate" not in routes
 

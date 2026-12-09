@@ -51,76 +51,96 @@ def mail_senders(app: Albedo, roots: list[str]) -> list[list[str]]:
     return answers
 
 
+def _script_for(holder: list[str], request: dict[str, Any]) -> Reply:
+    last = request["messages"][-1]
+    user = latest_user(request)
+    if last.get("role") == "user" and 'kind="task"' in user:
+        if HOLDER in user:
+            return python(
+                "import os\n"
+                "job = run('sleep', '300')\n"
+                "process = await job.spawning\n"
+                "await mail.submit('parent', 'done')\n"
+                "print('held', os.getpid(), process.pid)"
+            )
+        return python("await mail.submit('parent', 'done')\nprint('cell ran')")
+    if last.get("role") == "user" and user == CLOSE:
+        return python(
+            f"child = await agents.get({holder[0]!r})\n"
+            "print('closed', await child.close(), await child.close())"
+        )
+    return text("done")
+
+
+def _spawn_children(
+    app: Albedo, roots: list[str], holder: list[str]
+) -> tuple[list[str], dict[str, list[str]]]:
+    children: list[str] = []
+    children_by_root: dict[str, list[str]] = {root: [] for root in roots}
+    for root in roots:
+        for number in range(CHILDREN):
+            child = operation_id()
+            task = f"count to {number}"
+            if not holder:
+                holder.append(child)
+                task = HOLDER
+            with app.api(
+                f"/sessions/{child}",
+                {
+                    "kind": "child",
+                    "parent_id": root,
+                    "address": f"sp-{number}",
+                    "name": f"sp-{number}",
+                    "initial_input_id": operation_id(),
+                    "task": task,
+                },
+                method="PUT",
+                headers={"If-None-Match": "*"},
+            ) as response:
+                assert json.load(response)["id"] == child
+            children.append(child)
+            children_by_root[root].append(child)
+    return children, children_by_root
+
+
+def _wait_for_child_answers(
+    app: Albedo,
+    roots: list[str],
+    children: list[str],
+    children_by_root: dict[str, list[str]],
+) -> float:
+    slowest = 0.0
+    deadline = time.monotonic() + 300
+    while time.monotonic() < deadline:
+        answers = mail_senders(app, roots)
+        tick = time.monotonic()
+        for root in roots:
+            with app.api(f"/sessions?scope=all&family_id={root}") as response:
+                assert len(json.load(response)["items"]) == CHILDREN + 1
+        for child in children[::6]:
+            with app.api(f"/sessions/{child}?tail=0") as response:
+                json.load(response)
+        slowest = max(slowest, time.monotonic() - tick)
+        if all(
+            set(senders) == set(children_by_root[root])
+            for root, senders in zip(roots, answers, strict=True)
+        ):
+            break
+        time.sleep(0.5)
+    return slowest
+
+
 def test_children_boot_answer_and_close_with_their_kernels() -> None:
     holder: list[str] = []
-
-    def script(request: dict[str, Any]) -> Reply:
-        last = request["messages"][-1]
-        user = latest_user(request)
-        if last.get("role") == "user" and 'kind="task"' in user:
-            if HOLDER in user:
-                return python(
-                    "import os\n"
-                    "job = run('sleep', '300')\n"
-                    "process = await job.spawning\n"
-                    "await mail.submit('parent', 'done')\n"
-                    "print('held', os.getpid(), process.pid)"
-                )
-            return python("await mail.submit('parent', 'done')\nprint('cell ran')")
-        if last.get("role") == "user" and user == CLOSE:
-            return python(
-                f"child = await agents.get({holder[0]!r})\n"
-                "print('closed', await child.close(), await child.close())"
-            )
-        return text("done")
-
-    with Provider(script) as provider, Albedo(provider) as app:
+    with (
+        Provider(lambda request: _script_for(holder, request)) as provider,
+        Albedo(provider) as app,
+    ):
         roots = [app.session() for _ in range(ROOTS)]
-        children = []
-        children_by_root = {root: [] for root in roots}
         started = time.monotonic()
-        for root in roots:
-            for number in range(CHILDREN):
-                child = operation_id()
-                task = f"count to {number}"
-                if not holder:
-                    holder.append(child)
-                    task = HOLDER
-                with app.api(
-                    f"/sessions/{child}",
-                    {
-                        "kind": "child",
-                        "parent_id": root,
-                        "address": f"sp-{number}",
-                        "name": f"sp-{number}",
-                        "initial_input_id": operation_id(),
-                        "task": task,
-                    },
-                    method="PUT",
-                    headers={"If-None-Match": "*"},
-                ) as response:
-                    assert json.load(response)["id"] == child
-                children.append(child)
-                children_by_root[root].append(child)
+        children, children_by_root = _spawn_children(app, roots, holder)
         assert time.monotonic() - started < 30, "spawn must not await kernel boot"
-        slowest = 0.0
-        deadline = time.monotonic() + 300
-        while time.monotonic() < deadline:
-            answers = mail_senders(app, roots)
-            tick = time.monotonic()
-            for root in roots:
-                with app.api(f"/sessions?scope=all&family_id={root}") as response:
-                    assert len(json.load(response)["items"]) == CHILDREN + 1
-            for child in children[::6]:
-                with app.api(f"/sessions/{child}?tail=0") as response:
-                    json.load(response)
-            slowest = max(slowest, time.monotonic() - tick)
-            if all(
-                set(senders) == set(children_by_root[root])
-                for root, senders in zip(roots, answers, strict=True)
-            ):
-                break
-            time.sleep(0.5)
+        slowest = _wait_for_child_answers(app, roots, children, children_by_root)
         for session in children + roots:
             app.idle(session)
         for root, senders in zip(roots, mail_senders(app, roots), strict=True):

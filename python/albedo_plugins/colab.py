@@ -524,6 +524,41 @@ def _notebook_hash() -> str:
     return text + "." * (44 - len(text))
 
 
+def _launch_query(
+    *,
+    gpu: str | None,
+    tpu: str | None,
+    variant: str | None,
+    chosen: str,
+) -> tuple[str, str | None, dict[str, str]]:
+    high = chosen in ("high", "highmem")
+    if tpu:
+        kind, accelerator = variant or "TPU", tpu
+    elif gpu:
+        kind, accelerator = variant or "GPU", gpu
+    else:
+        kind, accelerator = variant or "CPU", None
+    query = {"authuser": "0", "nbh": _notebook_hash(), "variant": kind}
+    if accelerator is not None:
+        query["accelerator"] = accelerator
+    if high and accelerator not in ("L4", "v5e1", "v6e1", "V5E1", "V6E1"):
+        query["shape"] = "hm"
+    return kind, accelerator, query
+
+
+def _extract_assignment(answer: object) -> dict[str, object]:
+    if not isinstance(answer, dict):
+        raise ColabError(
+            "invalid Colab assignment: assignment: Input should be a valid object"
+        )
+    assignment = answer.get("assignment", answer)
+    if not isinstance(assignment, dict):
+        raise ColabError(
+            "invalid Colab assignment: assignment: Input should be a valid object"
+        )
+    return assignment
+
+
 async def launch(
     gpu: str | None = "T4",
     *,
@@ -536,20 +571,9 @@ async def launch(
 ) -> ColabInstance:
     """Launch a Colab runtime, or return the one already assigned."""
     chosen = shape if shape is not None else mem
-    high = chosen in ("high", "highmem")
-    if tpu:
-        kind, accelerator = variant or "TPU", tpu
-    elif gpu:
-        kind, accelerator = variant or "GPU", gpu
-    else:
-        kind, accelerator = variant or "CPU", None
-
-    query = {"authuser": "0", "nbh": _notebook_hash(), "variant": kind}
-    if accelerator is not None:
-        query["accelerator"] = accelerator
-    if high and accelerator not in ("L4", "v5e1", "v6e1", "V5E1", "V6E1"):
-        query["shape"] = "hm"
-
+    kind, accelerator, query = _launch_query(
+        gpu=gpu, tpu=tpu, variant=variant, chosen=chosen
+    )
     # The first GET returns an existing assignment or the XSRF token that lets
     # the POST provision a VM.
     answer = await _request("GET", "/tun/m/assign", query=query, timeout=timeout)
@@ -565,16 +589,7 @@ async def launch(
             headers={"X-Goog-Colab-Token": str(answer["token"])},
             timeout=timeout,
         )
-    if not isinstance(answer, dict):
-        raise ColabError(
-            "invalid Colab assignment: assignment: Input should be a valid object"
-        )
-
-    assignment = answer.get("assignment", answer)
-    if not isinstance(assignment, dict):
-        raise ColabError(
-            "invalid Colab assignment: assignment: Input should be a valid object"
-        )
+    assignment = _extract_assignment(answer)
     assignment.setdefault("variant", kind)
     if accelerator:
         assignment.setdefault("accelerator", accelerator)

@@ -419,16 +419,105 @@ def main() -> int:
         os.close(lock)
 
 
+def _prepare_database(
+    scratch: Path,
+    args: argparse.Namespace,
+    bootstrap_process: ExitStack,
+    output_dirs: dict[str, Path],
+    groups: SchemaGroups,
+    initial_schema: bytes | None,
+) -> tuple[Path, Callable[[], None] | None, bytes | None]:
+    if args.schema:
+        return args.schema.resolve(strict=True), None, initial_schema
+    if args.check or args.refresh_schema:
+        _, bootstrap_groups = (
+            sql_sources(
+                [
+                    project
+                    for project in workspace_projects()
+                    if (project / "gleam.toml").is_file()
+                ]
+            )
+            if args.projects
+            else (output_dirs, groups)
+        )
+        database, verify = bootstrap_process.enter_context(
+            bootstrap(scratch / "home", bootstrap_groups)
+        )
+        refreshed = schema_sql(database).encode()
+        if args.refresh_schema:
+            bootstrap_process.close()
+        if args.check and refreshed != initial_schema:
+            raise ValueError(
+                "Marmot schema drift: run "
+                "nix develop -c python3 test/marmot.py --refresh-schema"
+            )
+        return database, verify, refreshed
+    if initial_schema is None:
+        raise ValueError(
+            "Missing Marmot schema snapshot; run with --refresh-schema or --schema"
+        )
+    database = scratch / "schema.sqlite"
+    with closing(sqlite3.connect(database)) as db:
+        db.executescript(initial_schema.decode())
+    return database, None, initial_schema
+
+
+def _generate_expected(
+    scratch: Path,
+    database: Path,
+    output_dirs: dict[str, Path],
+    groups: SchemaGroups,
+) -> dict[Path, bytes]:
+    expected: dict[Path, bytes] = {}
+    if not groups:
+        return expected
+    generate_group = partial(generate, generator(), database, output_dirs)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        jobs = [
+            pool.submit(generate_group, scratch / str(index), overlay, sources)
+            for index, ((_, overlay), sources) in enumerate(groups.items())
+        ]
+        for job in jobs:
+            outputs = job.result()
+            if conflicts := expected.keys() & outputs.keys():
+                conflict = min(conflicts).relative_to(ROOT)
+                raise ValueError(f"Conflicting Marmot output: {conflict}")
+            expected.update(outputs)
+    return expected
+
+
+def _publish_drift(
+    drift: list[Path],
+    original: dict[Path, bytes],
+    expected: dict[Path, bytes],
+) -> None:
+    published: list[Path] = []
+    try:
+        for path in drift:
+            current = path.read_bytes() if path.exists() else None
+            if current != original.get(path):
+                raise ValueError(f"Concurrent edit to {path}")
+            published.append(path)
+            publish(path, expected.get(path))
+    except OSError, ValueError, KeyboardInterrupt:
+        for path in reversed(published):
+            current = path.read_bytes() if path.exists() else None
+            if current == expected.get(path):
+                publish(path, original.get(path))
+        raise
+    for path in published:
+        print(f"Updated {path.relative_to(ROOT)}")
+
+
 def run(selected: list[Path], projects: list[Path], args: argparse.Namespace) -> int:
     with (
         tempfile.TemporaryDirectory(prefix="albedo-marmot-") as directory,
         ExitStack() as bootstrap_process,
     ):
         scratch = Path(directory)
-        verify = None
         snapshot = TOOL / "schema.sql"
         initial_schema = snapshot.read_bytes() if snapshot.exists() else None
-        refreshed = initial_schema
         output_dirs, groups = sql_sources(selected)
 
         def current_outputs() -> dict[Path, bytes]:
@@ -439,56 +528,10 @@ def run(selected: list[Path], projects: list[Path], args: argparse.Namespace) ->
             }
 
         original = current_outputs()
-
-        if args.schema:
-            database = args.schema.resolve(strict=True)
-        elif args.check or args.refresh_schema:
-            _, bootstrap_groups = (
-                sql_sources(
-                    [
-                        project
-                        for project in workspace_projects()
-                        if (project / "gleam.toml").is_file()
-                    ]
-                )
-                if args.projects
-                else (output_dirs, groups)
-            )
-            database, verify = bootstrap_process.enter_context(
-                bootstrap(scratch / "home", bootstrap_groups)
-            )
-            refreshed = schema_sql(database).encode()
-            if args.refresh_schema:
-                bootstrap_process.close()
-            if args.check and refreshed != initial_schema:
-                raise ValueError(
-                    "Marmot schema drift: run "
-                    "nix develop -c python3 test/marmot.py --refresh-schema"
-                )
-        else:
-            if initial_schema is None:
-                raise ValueError(
-                    "Missing Marmot schema snapshot; "
-                    "run with --refresh-schema or --schema"
-                )
-            database = scratch / "schema.sqlite"
-            with closing(sqlite3.connect(database)) as db:
-                db.executescript(initial_schema.decode())
-
-        expected: dict[Path, bytes] = {}
-        if groups:
-            generate_group = partial(generate, generator(), database, output_dirs)
-            with ThreadPoolExecutor(max_workers=4) as pool:
-                jobs = [
-                    pool.submit(generate_group, scratch / str(index), overlay, sources)
-                    for index, ((_, overlay), sources) in enumerate(groups.items())
-                ]
-                for job in jobs:
-                    outputs = job.result()
-                    if conflicts := expected.keys() & outputs.keys():
-                        conflict = min(conflicts).relative_to(ROOT)
-                        raise ValueError(f"Conflicting Marmot output: {conflict}")
-                    expected.update(outputs)
+        database, verify, refreshed = _prepare_database(
+            scratch, args, bootstrap_process, output_dirs, groups, initial_schema
+        )
+        expected = _generate_expected(scratch, database, output_dirs, groups)
 
         if current_outputs() != original:
             raise ValueError("Generated files changed during generation; retry")
@@ -515,22 +558,7 @@ def run(selected: list[Path], projects: list[Path], args: argparse.Namespace) ->
             assert refreshed is not None
             expected[snapshot] = refreshed
             drift.append(snapshot)
-        published = []
-        try:
-            for path in drift:
-                current = path.read_bytes() if path.exists() else None
-                if current != original.get(path):
-                    raise ValueError(f"Concurrent edit to {path}")
-                published.append(path)
-                publish(path, expected.get(path))
-        except OSError, ValueError, KeyboardInterrupt:
-            for path in reversed(published):
-                current = path.read_bytes() if path.exists() else None
-                if current == expected.get(path):
-                    publish(path, original.get(path))
-            raise
-        for path in published:
-            print(f"Updated {path.relative_to(ROOT)}")
+        _publish_drift(drift, original, expected)
     return 0
 
 

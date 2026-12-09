@@ -213,15 +213,7 @@ class Connection:
         self._subscriptions.add(sub)
         return sub
 
-    async def send(
-        self,
-        method: str,
-        params: JSON | None = None,
-        *,
-        session_id: str | None = None,
-        timeout: float | None = None,  # noqa: ASYNC109
-    ) -> JSON:
-        duration = positive(self.timeout if timeout is None else timeout, "timeout")
+    def _validate_send(self, method: str, session_id: str | None) -> None:
         if self._closed is not None:
             raise self._closed
         if session_id in self._detached_sessions:
@@ -233,6 +225,29 @@ class Connection:
             raise ValueError("method must be a CDP Domain.command name")
         if len(self._pending) >= 256:
             raise ValueError("At most 256 in-flight CDP commands per connection")
+
+    @staticmethod
+    def _unwrap_reply(method: str, reply: JSON) -> JSON:
+        if "error" in reply:
+            error = reply["error"]
+            raise ProtocolError(
+                error.get("message", "CDP command failed"),
+                method=method,
+                code=error.get("code"),
+                data=error.get("data"),
+            )
+        return reply.get("result", {})
+
+    async def send(
+        self,
+        method: str,
+        params: JSON | None = None,
+        *,
+        session_id: str | None = None,
+        timeout: float | None = None,  # noqa: ASYNC109
+    ) -> JSON:
+        duration = positive(self.timeout if timeout is None else timeout, "timeout")
+        self._validate_send(method, session_id)
         self._next_id += 1
         request_id = self._next_id
         request: JSON = {"id": request_id, "method": method, "params": params or {}}
@@ -264,15 +279,7 @@ class Connection:
                 future.cancel()
             elif not future.cancelled():
                 future.exception()
-        if "error" in reply:
-            error = reply["error"]
-            raise ProtocolError(
-                error.get("message", "CDP command failed"),
-                method=method,
-                code=error.get("code"),
-                data=error.get("data"),
-            )
-        return reply.get("result", {})
+        return self._unwrap_reply(method, reply)
 
     def detach_session(self, session_id: str | None) -> None:
         if session_id is None:

@@ -245,21 +245,13 @@ class View:
             self.pending.clear()
             await self.report_closed(detail)
 
-    async def receive(self, raw: str) -> None:
-        try:
-            message = json.loads(raw)
-        except ValueError:
-            return
-        if not isinstance(message, dict):
-            return
-        if "id" in message:
-            msg_id = message["id"]
-            pending = (
-                self.pending.pop(msg_id, None) if isinstance(msg_id, int) else None
-            )
-            if pending is not None and not pending.done():
-                pending.set_result(message)
-            return
+    def _resolve_reply(self, message: dict[str, object]) -> None:
+        msg_id = message["id"]
+        pending = self.pending.pop(msg_id, None) if isinstance(msg_id, int) else None
+        if pending is not None and not pending.done():
+            pending.set_result(message)
+
+    async def _dispatch_event(self, message: dict[str, object]) -> None:
         method = message.get("method")
         params = message.get("params")
         if not isinstance(params, dict):
@@ -274,6 +266,18 @@ class View:
             self.later(self.changed(params))
         elif method == "Target.targetDestroyed":
             self.later(self.destroyed(params))
+
+    async def receive(self, raw: str) -> None:
+        try:
+            message = json.loads(raw)
+        except ValueError:
+            return
+        if not isinstance(message, dict):
+            return
+        if "id" in message:
+            self._resolve_reply(message)
+            return
+        await self._dispatch_event(message)
 
     def later(self, work: Coroutine[object, object, object]) -> None:
         """Run a handler beside the reader: a handler that sends a command

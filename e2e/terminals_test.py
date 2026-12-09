@@ -29,6 +29,27 @@ class TerminalWebSocket(WebSocketClient):
         return super().receive_frame(timeout=timeout, max_frame_bytes=max_frame_bytes)
 
 
+def _read_output_until(
+    ws: TerminalWebSocket, needle: bytes, timeout: float = 10.0
+) -> bytes:
+    output = bytearray()
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        opcode, chunk = ws.receive_frame()
+        if opcode == 2:
+            output.extend(chunk)
+            if needle in output:
+                break
+    return bytes(output)
+
+
+def _next_text_json(ws: TerminalWebSocket) -> dict[str, Any]:
+    while True:
+        opcode, payload = ws.receive_frame()
+        if opcode == 1:
+            return json.loads(payload.decode("utf-8"))
+
+
 def test_terminal_session_io_and_lifecycle() -> None:
     with Albedo(providers={}) as app, ExitStack() as cleanup:
         tid = "term-test-1"
@@ -46,50 +67,24 @@ def test_terminal_session_io_and_lifecycle() -> None:
         assert ready["state"] == "running"
         assert ready["history"] == 0
 
-        # 2. Send command to PTY
+        # 2. Send command to PTY and read output frames until our string appears
         ws.send_bytes(b"echo ALBEDO_TERM_OK\r\n")
+        assert b"ALBEDO_TERM_OK" in _read_output_until(ws, b"ALBEDO_TERM_OK")
 
-        # 3. Read output frames until our string appears
-        output = bytearray()
-        deadline = time.monotonic() + 10.0
-        while time.monotonic() < deadline:
-            opcode, chunk = ws.receive_frame()
-            if opcode == 2:
-                output.extend(chunk)
-                if b"ALBEDO_TERM_OK" in output:
-                    break
-        assert b"ALBEDO_TERM_OK" in output
-
-        # 4. Test resize command
+        # 3. Test resize command
         ws.send_text(type="resize", cols=100, rows=30)
         ws.send_bytes(b"stty size\r\n")
-        deadline = time.monotonic() + 10.0
-        size_output = bytearray()
-        while time.monotonic() < deadline:
-            opcode, chunk = ws.receive_frame()
-            if opcode == 2:
-                size_output.extend(chunk)
-                if b"30 100" in size_output:
-                    break
-        assert b"30 100" in size_output
+        assert b"30 100" in _read_output_until(ws, b"30 100")
 
-        # 5. Test signal (SIGINT stops running cat)
+        # 4. Test signal (SIGINT stops running cat)
         ws.send_bytes(b"cat\r\n")
         time.sleep(0.05)
         ws.send_text(type="signal", signal="SIGINT")
         ws.send_bytes(b"echo AFTER_SIGINT\r\n")
-        deadline = time.monotonic() + 10.0
-        sig_output = bytearray()
-        while time.monotonic() < deadline:
-            opcode, chunk = ws.receive_frame()
-            if opcode == 2:
-                sig_output.extend(chunk)
-                if b"AFTER_SIGINT" in sig_output:
-                    break
-        assert b"AFTER_SIGINT" in sig_output
+        assert b"AFTER_SIGINT" in _read_output_until(ws, b"AFTER_SIGINT")
         ws.close()
 
-        # 6. Reconnect to the same terminal: scrollback history should be preserved
+        # 5. Reconnect to the same terminal: scrollback history should be preserved
         ws2 = TerminalWebSocket(app, tid, shell="/bin/sh")
         cleanup.callback(ws2.close)
         opcode, payload = ws2.receive_frame()
@@ -104,36 +99,28 @@ def test_terminal_session_io_and_lifecycle() -> None:
         assert b"ALBEDO_TERM_OK" in history
         assert ready2["history"] == len(history)
 
-        # 7. Test in-stream restart
+        # 6. Test in-stream restart
         observer = TerminalWebSocket(app, tid, shell="/bin/sh")
         cleanup.callback(observer.close)
         assert observer.receive_frame()[0] == 1
         assert observer.receive_frame()[0] == 2
 
         ws2.send_text(type="restart", cols=80, rows=24)
-        while True:
-            opcode, payload = ws2.receive_frame()
-            if opcode == 1:
-                break
-        restarted = json.loads(payload.decode("utf-8"))
+        restarted = _next_text_json(ws2)
         assert restarted["type"] == "ready"
         assert restarted["id"] == tid
 
-        while True:
-            opcode, payload = observer.receive_frame()
-            if opcode == 1:
-                observer_event = json.loads(payload.decode("utf-8"))
-                break
+        observer_event = _next_text_json(observer)
         assert observer_event["type"] == "closed"
         ws2.close()
 
-        # 8. Explicit delete endpoint
+        # 7. Explicit delete endpoint
         with app.api(f"/terminals/{tid}", method="DELETE") as resp:
             assert resp.status == 200
             res = json.load(resp)
             assert res["closed"] == tid
 
-        # 9. Connecting after deletion gives fresh terminal with no old history
+        # 8. Connecting after deletion gives fresh terminal with no old history
         ws3 = TerminalWebSocket(app, tid, shell="/bin/sh")
         cleanup.callback(ws3.close)
         opcode, payload = ws3.receive_frame()
@@ -141,14 +128,7 @@ def test_terminal_session_io_and_lifecycle() -> None:
         ready3 = json.loads(payload.decode("utf-8"))
         assert ready3["type"] == "ready"
         ws3.send_bytes(b"echo FRESH_AFTER_DELETE\r\n")
-        fresh_out = bytearray()
-        deadline = time.monotonic() + 10.0
-        while time.monotonic() < deadline:
-            opcode, chunk = ws3.receive_frame()
-            if opcode == 2:
-                fresh_out.extend(chunk)
-                if b"FRESH_AFTER_DELETE" in fresh_out:
-                    break
+        fresh_out = _read_output_until(ws3, b"FRESH_AFTER_DELETE")
         assert b"FRESH_AFTER_DELETE" in fresh_out
         assert b"AFTER_SIGINT" not in fresh_out
         ws3.close()

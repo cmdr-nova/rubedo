@@ -129,6 +129,74 @@ def pushes(write: Callable[[dict[str, Any]], None]) -> None:
         time.sleep(0.1)
 
 
+def _handle_initialize(message: dict[str, Any]) -> tuple[Any, Any]:
+    time.sleep(float(control("delay") or 0))
+    while control("hold") is not None:
+        time.sleep(0.05)
+    params = message.get("params") or {}
+    if RECORD:
+        with Path(RECORD).open("a", encoding="utf-8") as record_file:
+            record_file.write(json.dumps(params) + chr(10))
+    return initialized(params)
+
+
+def _handle_tools_call(message: dict[str, Any]) -> tuple[Any, Any]:
+    arguments = message["params"].get("arguments", {})
+    if arguments.get("message") == "fail":
+        return None, {"code": -32000, "message": "the tool exploded"}
+    payload = {
+        "echoed": arguments.get("message"),
+        "secret": os.environ.get("FAKE_SECRET"),
+        "literal": os.environ.get("FAKE_LITERAL"),
+        "referenced": os.environ.get("FAKE_REFERRED"),
+        **({"cwd": str(Path.cwd())} if os.environ.get("FAKE_REPORT_CWD") else {}),
+        "ambient": os.environ.get("ALBEDO_MCP_AMBIENT"),
+    }
+    return {"content": [{"type": "text", "text": json.dumps(payload)}]}, None
+
+
+def _dispatch_request(message: dict[str, Any]) -> tuple[Any, Any] | None:
+    method = message.get("method")
+    meta = (message.get("params") or {}).get("_meta") or {}
+    if MODE == "modern" and method == "server/discover":
+        return (
+            {
+                "resultType": "complete",
+                "supportedVersions": [MODERN],
+                "capabilities": capabilities(),
+            },
+            None,
+        )
+    if MODE == "modern" and (
+        meta.get("io.modelcontextprotocol/protocolVersion") != MODERN
+        or "io.modelcontextprotocol/clientCapabilities" not in meta
+    ):
+        return None, {"code": -32602, "message": f"this server speaks {MODERN}"}
+    if MODE == "silent" and method not in ("initialize", "tools/list", "tools/call"):
+        return None
+    if method == "initialize":
+        return _handle_initialize(message)
+    if method in ("resources/list", "resources/templates/list"):
+        key = "resources" if method == "resources/list" else "resourceTemplates"
+        return {key: []}, None
+    if method == "resources/read":
+        uri = message["params"]["uri"]
+        resources = json.loads(control("resources") or "{}")
+        if uri in resources:
+            return {"contents": [{"uri": uri, "text": resources[uri]}]}, None
+        return None, {"code": -32002, "message": "resource not found"}
+    if method == "tools/list":
+        if "tools" not in capabilities():
+            return None, {"code": -32601, "message": "method not found"}
+        tools = control("tools")
+        return {"tools": json.loads(tools) if tools else TOOLS}, None
+    if method == "tools/call":
+        return _handle_tools_call(message)
+    if method == "ping":
+        return {}, None
+    return None, {"code": -32601, "message": "method not found"}
+
+
 def serve(lines: Iterable[str], out: TextIO) -> None:
     """Answer one connection's requests, read from `lines` and written to `out`."""
     lock = threading.Lock()
@@ -151,85 +219,10 @@ def serve(lines: Iterable[str], out: TextIO) -> None:
         record(method)
         if id is None:
             continue
-        meta = (message.get("params") or {}).get("_meta") or {}
-        if MODE == "modern" and method == "server/discover":
-            reply(
-                id,
-                {
-                    "resultType": "complete",
-                    "supportedVersions": [MODERN],
-                    "capabilities": capabilities(),
-                },
-            )
-        elif MODE == "modern" and (
-            meta.get("io.modelcontextprotocol/protocolVersion") != MODERN
-            or "io.modelcontextprotocol/clientCapabilities" not in meta
-        ):
-            reply(id, error={"code": -32602, "message": f"this server speaks {MODERN}"})
-        elif MODE == "silent" and method not in (
-            "initialize",
-            "tools/list",
-            "tools/call",
-        ):
-            continue
-        elif method == "initialize":
-            time.sleep(float(control("delay") or 0))
-            while control("hold") is not None:
-                time.sleep(0.05)
-            params = message.get("params") or {}
-            if RECORD:
-                with Path(RECORD).open("a", encoding="utf-8") as record_file:
-                    record_file.write(json.dumps(params) + chr(10))
-            result, error = initialized(params)
+        outcome = _dispatch_request(message)
+        if outcome is not None:
+            result, error = outcome
             reply(id, result, error=error)
-        elif method in ("resources/list", "resources/templates/list"):
-            key = "resources" if method == "resources/list" else "resourceTemplates"
-            reply(id, {key: []})
-        elif method == "resources/read":
-            uri = message["params"]["uri"]
-            resources = json.loads(control("resources") or "{}")
-            if uri in resources:
-                reply(id, {"contents": [{"uri": uri, "text": resources[uri]}]})
-            else:
-                reply(id, error={"code": -32002, "message": "resource not found"})
-        elif method == "tools/list" and "tools" not in capabilities():
-            reply(id, error={"code": -32601, "message": "method not found"})
-        elif method == "tools/list":
-            tools = control("tools")
-            reply(id, {"tools": json.loads(tools) if tools else TOOLS})
-        elif method == "tools/call":
-            arguments = message["params"].get("arguments", {})
-            if arguments.get("message") == "fail":
-                reply(id, error={"code": -32000, "message": "the tool exploded"})
-                continue
-            reply(
-                id,
-                {
-                    "content": [
-                        {
-                            "type": "text",
-                            "text": json.dumps(
-                                {
-                                    "echoed": arguments.get("message"),
-                                    "secret": os.environ.get("FAKE_SECRET"),
-                                    "literal": os.environ.get("FAKE_LITERAL"),
-                                    "referenced": os.environ.get("FAKE_REFERRED"),
-                                    **(
-                                        {"cwd": str(Path.cwd())}
-                                        if os.environ.get("FAKE_REPORT_CWD")
-                                        else {}
-                                    ),
-                                    "ambient": os.environ.get("ALBEDO_MCP_AMBIENT"),
-                                }
-                            ),
-                        }
-                    ]
-                },
-            )
-        elif method == "ping":
-            reply(id, {})
-        else:
-            reply(id, error={"code": -32601, "message": "method not found"})
 
 
 def listen(path: str) -> None:

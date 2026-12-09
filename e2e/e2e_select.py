@@ -105,11 +105,13 @@ def durations() -> dict[str, float]:
     return result
 
 
-def select(paths: Collection[str]) -> tuple[list[str], dict[str, str]]:
-    rules = tomllib.loads((E2E / "areas.toml").read_text())["areas"]
-    reasons = dict.fromkeys(SMOKE, "required smoke coverage")
-    candidates = {}
-    must_keep = set()
+def _collect_candidates(
+    paths: Collection[str],
+    rules: dict[str, list[str]],
+    reasons: dict[str, str],
+) -> tuple[dict[str, str], set[str]]:
+    candidates: dict[str, str] = {}
+    must_keep: set[str] = set()
     for path in paths:
         if path in {"e2e/harness.py", "e2e/fake_provider.py", "e2e/scenario_files.py"}:
             for name in SMOKE:
@@ -140,6 +142,44 @@ def select(paths: Collection[str]) -> tuple[list[str], dict[str, str]]:
                 candidates.setdefault(
                     test.name, f"token match {', '.join(sorted(shared))} from {path}"
                 )
+    return candidates, must_keep
+
+
+def _trim_to_budget(
+    selected: set[str],
+    smoke: set[str],
+    must_keep: set[str],
+    timing: dict[str, float],
+) -> set[str]:
+    total = sum(timing.get(name, 0) for name in selected)
+    if total <= CAP_SECONDS:
+        return selected
+    kept = smoke | must_keep
+    budget = max(0, CAP_SECONDS - sum(timing.get(name, 0) for name in kept))
+    ranked = sorted(
+        (name for name in selected if name not in kept),
+        key=lambda name: timing.get(name, 0),
+    )
+    for name in ranked:
+        cost = timing.get(name, 0)
+        if cost <= budget or not timing:
+            kept.add(name)
+            budget -= cost
+        else:
+            print(
+                (
+                    f"dropped {name} ({cost:.1f}s): local E2E budget is "
+                    f"{CAP_SECONDS:.0f}s; run --full"
+                ),
+                file=sys.stderr,
+            )
+    return kept
+
+
+def select(paths: Collection[str]) -> tuple[list[str], dict[str, str]]:
+    rules = tomllib.loads((E2E / "areas.toml").read_text())["areas"]
+    reasons = dict.fromkeys(SMOKE, "required smoke coverage")
+    candidates, must_keep = _collect_candidates(paths, rules, reasons)
     # A required whole file already includes its smoke method. Keep smoke
     # narrow for files that only matched heuristically.
     smoke = {name for name in SMOKE if name.split("::", 1)[0] not in must_keep}
@@ -147,29 +187,7 @@ def select(paths: Collection[str]) -> tuple[list[str], dict[str, str]]:
     selected = smoke | (candidates.keys() - smoke_files)
     if not candidates and not paths:
         print("no changed paths; using smoke coverage", file=sys.stderr)
-    timing = durations()
-    total = sum(timing.get(name, 0) for name in selected)
-    if total > CAP_SECONDS:
-        kept = smoke | must_keep
-        budget = max(0, CAP_SECONDS - sum(timing.get(name, 0) for name in kept))
-        ranked = sorted(
-            (name for name in selected if name not in kept),
-            key=lambda name: timing.get(name, 0),
-        )
-        for name in ranked:
-            cost = timing.get(name, 0)
-            if cost <= budget or not timing:
-                kept.add(name)
-                budget -= cost
-            else:
-                print(
-                    (
-                        f"dropped {name} ({cost:.1f}s): local E2E budget is "
-                        f"{CAP_SECONDS:.0f}s; run --full"
-                    ),
-                    file=sys.stderr,
-                )
-        selected = kept
+    selected = _trim_to_budget(selected, smoke, must_keep, durations())
     for name in selected:
         reasons.setdefault(name, candidates.get(name, "required smoke coverage"))
     return sorted(selected), reasons

@@ -423,6 +423,28 @@ def _formatter(
     return rewritten, {"PRJ_ROOT": str(flake.directory)}
 
 
+def _implicit_flake(command: Command, targets: list[int], cwd: Path) -> Flake | None:
+    takes = command.path == ["flake", "update"] or any(
+        label == "installables" or label in FLAKE_ARGS for label in command.args
+    )
+    # nix reads `.` when no flake is named, except for nix eval
+    if not takes or targets or command.path == ["eval"]:
+        return None
+    if command.path != ["flake", "update"] and command.positional:
+        return None
+    if (NOT_FLAKES | {"stdin", "all"}) & command.flags.keys():
+        return None
+    return _copied(".", cwd)
+
+
+def _lock_flags(command: Command, locked: set[Path], others: list[int]) -> list[str]:
+    if {"output-lock-file", "no-write-lock-file"} & command.flags.keys():
+        return []
+    if len(locked) == 1 and not others:
+        return ["--output-lock-file", str(next(iter(locked)) / "flake.lock")]
+    return ["--no-write-lock-file"]
+
+
 def rewritten(command: Command, cwd: Path) -> tuple[list[str], dict[str, str]] | None:
     """`command` with every local flake of a jj workspace named by its
     commit, and the environment changes that go with it; None when no word
@@ -437,22 +459,12 @@ def rewritten(command: Command, cwd: Path) -> tuple[list[str], dict[str, str]] |
         flake = _copied(".", cwd)
         return None if flake is None else _formatter(command, flake, verb)
     words = list(command.words)
-    targets = _flake_words(command)
-    if command.path == ["flake", "update"]:
-        targets = [index + 1 for index in command.flags.get("flake", [])]
-    takes = command.path == ["flake", "update"] or any(
-        label == "installables" or label in FLAKE_ARGS for label in command.args
+    targets = (
+        [index + 1 for index in command.flags.get("flake", [])]
+        if command.path == ["flake", "update"]
+        else _flake_words(command)
     )
-    # nix reads `.` when no flake is named, except for nix eval
-    implicit = (
-        _copied(".", cwd)
-        if takes
-        and not targets
-        and (command.path == ["flake", "update"] or not command.positional)
-        and command.path != ["eval"]
-        and not (NOT_FLAKES | {"stdin", "all"}) & command.flags.keys()
-        else None
-    )
+    implicit = _implicit_flake(command, targets, cwd)
     rewrites: dict[int, Flake] = {}
     for index in [*targets, *(i + 1 for i in command.flags.get("inputs-from", []))]:
         flake = _copied(words[index], cwd)
@@ -474,11 +486,8 @@ def rewritten(command: Command, cwd: Path) -> tuple[list[str], dict[str, str]] |
         flag = ["--flake", ref] if command.path == ["flake", "update"] else [ref]
         words[command.end : command.end] = flag
         locked = {implicit.directory}
-    if not {"output-lock-file", "no-write-lock-file"} & command.flags.keys():
-        if len(locked) == 1 and not others:
-            lock = ["--output-lock-file", str(locked.pop() / "flake.lock")]
-        else:
-            lock = ["--no-write-lock-file"]
+    lock = _lock_flags(command, locked, others)
+    if lock:
         words[command.end : command.end] = lock
     return words, {}
 

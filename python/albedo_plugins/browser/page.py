@@ -1650,27 +1650,14 @@ class Page:
             "scale": scale,
         }
 
-    async def screenshot(
+    def _screenshot_params(
         self,
-        path: str | Path | None = None,
+        metrics: JSON,
         *,
-        full_page: bool = False,
-        clip: tuple[float, float, float, float] | None = None,
-        scale: float = 1,
-        max_pixels: int = 16_000_000,
-    ) -> Path:
-        """A clip is (x, y, width, height) in viewport coordinates, as click
-        takes. scale=3 enlarges small text."""
-        self._check()
-        if max_pixels < 1:
-            raise ValueError("max_pixels must be positive")
-        if full_page and clip is not None:
-            raise ValueError("full_page and clip cannot be combined")
-        if isinstance(scale, bool) or not (
-            isinstance(scale, (int, float)) and math.isfinite(scale) and scale > 0
-        ):
-            raise ValueError("scale must be a positive number")
-        metrics = await self.cdp.send("Page.getLayoutMetrics")
+        full_page: bool,
+        clip: tuple[float, float, float, float] | None,
+        scale: float,
+    ) -> tuple[JSON, float, float]:
         viewport = metrics.get("cssLayoutViewport", metrics["layoutViewport"])
         params: JSON = {
             "format": "png",
@@ -1687,19 +1674,14 @@ class Page:
                 "height": size["height"],
                 "scale": scale,
             }
-        elif clip is None and scale == 1:
-            width, height = viewport["clientWidth"], viewport["clientHeight"]
-        else:
-            params["clip"] = self._region(clip, viewport, scale)
-            width = params["clip"]["width"] * scale
-            height = params["clip"]["height"] * scale
-        ratio = await self.evaluate("devicePixelRatio")
-        if width * height * ratio * ratio > max_pixels:
-            raise UnsupportedOperation(
-                "Screenshot exceeds pixel budget; "
-                "use a viewport capture or raise max_pixels."
-            )
-        data = (await self.cdp.send("Page.captureScreenshot", params))["data"]
+            return params, width, height
+        if clip is None and scale == 1:
+            return params, viewport["clientWidth"], viewport["clientHeight"]
+        region = self._region(clip, viewport, scale)
+        params["clip"] = region
+        return params, region["width"] * scale, region["height"] * scale
+
+    async def _write_screenshot(self, path: str | Path | None, data: str) -> Path:
         destination = (
             Path(path)
             if path is not None
@@ -1726,6 +1708,39 @@ class Page:
         with contextlib.nullcontext() if path is not None else hooks.unobserved():
             await asyncio.to_thread(write)
         return destination
+
+    async def screenshot(
+        self,
+        path: str | Path | None = None,
+        *,
+        full_page: bool = False,
+        clip: tuple[float, float, float, float] | None = None,
+        scale: float = 1,
+        max_pixels: int = 16_000_000,
+    ) -> Path:
+        """A clip is (x, y, width, height) in viewport coordinates, as click
+        takes. scale=3 enlarges small text."""
+        self._check()
+        if max_pixels < 1:
+            raise ValueError("max_pixels must be positive")
+        if full_page and clip is not None:
+            raise ValueError("full_page and clip cannot be combined")
+        if isinstance(scale, bool) or not (
+            isinstance(scale, (int, float)) and math.isfinite(scale) and scale > 0
+        ):
+            raise ValueError("scale must be a positive number")
+        metrics = await self.cdp.send("Page.getLayoutMetrics")
+        params, width, height = self._screenshot_params(
+            metrics, full_page=full_page, clip=clip, scale=scale
+        )
+        ratio = await self.evaluate("devicePixelRatio")
+        if width * height * ratio * ratio > max_pixels:
+            raise UnsupportedOperation(
+                "Screenshot exceeds pixel budget; "
+                "use a viewport capture or raise max_pixels."
+            )
+        data = (await self.cdp.send("Page.captureScreenshot", params))["data"]
+        return await self._write_screenshot(path, data)
 
     async def close(self, *, allow_existing: bool = False) -> None:
         self._check()

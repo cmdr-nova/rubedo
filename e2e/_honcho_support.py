@@ -57,6 +57,47 @@ class Honcho:
         self._server.server_close()
         self._thread.join()
 
+    def _chat_route(self, peer: str, body: dict[str, Any]) -> tuple[int, Any]:
+        remote = body.get("session_id")
+        self.chats.append((peer, body["query"], remote))
+        if remote is not None and peer not in self._joined.get(remote, {}):
+            return 404, {}
+        if peer == "person":
+            return 200, {"content": self._representation}
+        # A peer lookup can see every message that peer authored, even
+        # across sessions. Accidental reuse across audiences is observable.
+        contents = [row["content"] for row in self.messages if row["peer_id"] == peer]
+        return 200, {"content": "Remembered: " + ", ".join(contents)}
+
+    def _post_messages(
+        self, session_id: str, rows: list[dict[str, Any]], body: dict[str, Any]
+    ) -> tuple[int, Any]:
+        self.attempted.set()
+        if self.offline.is_set():
+            return 429, {}
+        posted = []
+        for message in body["messages"]:
+            if (
+                message["peer_id"] not in self._peers
+                or len(message["content"]) > 25_000
+            ):
+                return 422, {}
+            row = {**message, "id": str(len(self.messages) + 1)}
+            rows.append(row)
+            self.messages.append(row)
+            posted.append(row)
+            if (
+                row["peer_id"] == "person"
+                and row["content"] == "I prefer narrow diffs."
+                and datetime.fromisoformat(row["created_at"])
+                >= self._joined[session_id]["person"]
+            ):
+                self._representation = "Prefers narrow diffs."
+        if self.lose_next_receipt:
+            self.lose_next_receipt = False
+            return 503, {}
+        return 201, posted
+
     def _route(self, path: str, body: dict[str, Any]) -> tuple[int, Any]:
         workspace = "/v3/workspaces/fixture"
         if path == "/v3/workspaces" and body["id"] == "fixture":
@@ -79,19 +120,7 @@ class Honcho:
             return 200, {"representation": self._representation}
         chat = re.fullmatch(rf"{workspace}/peers/([a-zA-Z0-9_-]+)/chat", path)
         if chat and body["query"] and chat[1] in self._peers:
-            peer = chat[1]
-            remote = body.get("session_id")
-            self.chats.append((peer, body["query"], remote))
-            if remote is not None and peer not in self._joined.get(remote, {}):
-                return 404, {}
-            if peer == "person":
-                return 200, {"content": self._representation}
-            # A peer lookup can see every message that peer authored, even
-            # across sessions. Accidental reuse across audiences is observable.
-            contents = [
-                row["content"] for row in self.messages if row["peer_id"] == peer
-            ]
-            return 200, {"content": "Remembered: " + ", ".join(contents)}
+            return self._chat_route(chat[1], body)
 
         match = re.fullmatch(
             rf"{workspace}/sessions/([a-zA-Z0-9_-]+)/messages(/list)?", path
@@ -107,28 +136,4 @@ class Honcho:
                 if all(row["metadata"].get(k) == v for k, v in metadata.items())
             ]
             return 200, {"items": items[:2], "total": len(items)}
-        self.attempted.set()
-        if self.offline.is_set():
-            return 429, {}
-        posted = []
-        for message in body["messages"]:
-            if (
-                message["peer_id"] not in self._peers
-                or len(message["content"]) > 25_000
-            ):
-                return 422, {}
-            row = {**message, "id": str(len(self.messages) + 1)}
-            rows.append(row)
-            self.messages.append(row)
-            posted.append(row)
-            if (
-                row["peer_id"] == "person"
-                and row["content"] == "I prefer narrow diffs."
-                and datetime.fromisoformat(row["created_at"])
-                >= self._joined[match[1]]["person"]
-            ):
-                self._representation = "Prefers narrow diffs."
-        if self.lose_next_receipt:
-            self.lose_next_receipt = False
-            return 503, {}
-        return 201, posted
+        return self._post_messages(match[1], rows, body)

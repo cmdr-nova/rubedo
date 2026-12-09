@@ -610,6 +610,15 @@ class Bot:
         )
         return await self.session(ws)
 
+    def _handle_gateway_close(self, closed: ConnectionClosed) -> str:
+        detail = f"gateway closed ({closed.code}) {closed.reason}".strip()
+        if closed.code in FATAL_CLOSES:
+            self.die(FATAL_CLOSES[closed.code])
+        elif closed.code in FRESH_CLOSES:
+            self.session_id = None
+            self.seq = None
+        return detail
+
     async def run_gateway(self) -> None:
         backoff = BACKOFF_MIN
         first = True
@@ -621,18 +630,11 @@ class Bot:
                 if await self._run_gateway_once():
                     backoff = BACKOFF_MIN
             except ConnectionClosed as closed:
-                detail = f"gateway closed ({closed.code}) {closed.reason}".strip()
-                if closed.code in FATAL_CLOSES:
-                    self.die(FATAL_CLOSES[closed.code])
-                    return
-                if closed.code in FRESH_CLOSES:
-                    self.session_id = None
-                    self.seq = None
+                detail = self._handle_gateway_close(closed)
             except RestError as error:
                 detail = str(error)
                 if error.status == 401:
                     self.die(AUTH_FAILED)
-                    return
             except (OSError, TimeoutError, ValueError, KeyError) as error:
                 detail = f"{type(error).__name__}: {error}"
             if self.fatal:

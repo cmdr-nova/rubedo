@@ -605,6 +605,43 @@ class Job(JobOutput):
         self.claim()
         return process
 
+    async def _finalize_run(self, timeout: float) -> None:  # noqa: ASYNC109
+        self.outlet.close()
+        if self.feed is not None and self.feed.pipe is None:
+            self.feed.lost()  # never started, so never read
+        ending = await self._stop(exited=self.exit_code is not None)
+        if self.exit_code is None and self.process is not None:
+            self.exit_code = await self._status(self.process)
+        if self.process is not None and ending.gone:
+            self.process.transport.close()
+        self.duration = loop.time() - self.started
+        if self.timed_out:
+            self.capture.write(
+                f"\n[deadline exceeded after {timeout:g}s; {ending.report()}]\n"
+            )
+        elif not ending.gone:
+            self.capture.write(f"\n[cleanup failed: {ending.report()}]\n")
+        if self._done is not None:
+            self._done(ok=self.exit_code == 0 and not self.timed_out)
+        if self._hooked is not None:
+            self.capture.write(
+                await hook.job_ended(
+                    self._hooked, self.exit_code, timed_out=self.timed_out
+                )
+            )
+        send(
+            {
+                "type": "job",
+                "id": self.id,
+                "exit_code": self.exit_code,
+                "timed_out": self.timed_out,
+                "cleanup": ending.as_json(),
+            }
+        )
+        self.capture.finish()
+        release(self)
+        self._owe_unread()
+
     async def _run(self, timeout: float) -> Job:  # noqa: ASYNC109
         try:
             process = self.process = await self._spawn()
@@ -617,41 +654,7 @@ class Job(JobOutput):
         except Exception as error:  # noqa: BLE001  # record spawn/runtime failure in capture
             self.capture.write(f"{type(error).__name__}: {error}\n")
         finally:
-            self.outlet.close()
-            if self.feed is not None and self.feed.pipe is None:
-                self.feed.lost()  # never started, so never read
-            ending = await self._stop(exited=self.exit_code is not None)
-            if self.exit_code is None and self.process is not None:
-                self.exit_code = await self._status(self.process)
-            if self.process is not None and ending.gone:
-                self.process.transport.close()
-            self.duration = loop.time() - self.started
-            if self.timed_out:
-                self.capture.write(
-                    f"\n[deadline exceeded after {timeout:g}s; {ending.report()}]\n"
-                )
-            elif not ending.gone:
-                self.capture.write(f"\n[cleanup failed: {ending.report()}]\n")
-            if self._done is not None:
-                self._done(ok=self.exit_code == 0 and not self.timed_out)
-            if self._hooked is not None:
-                self.capture.write(
-                    await hook.job_ended(
-                        self._hooked, self.exit_code, timed_out=self.timed_out
-                    )
-                )
-            send(
-                {
-                    "type": "job",
-                    "id": self.id,
-                    "exit_code": self.exit_code,
-                    "timed_out": self.timed_out,
-                    "cleanup": ending.as_json(),
-                }
-            )
-            self.capture.finish()
-            release(self)
-            self._owe_unread()
+            await self._finalize_run(timeout)
         return self
 
     async def _drain(self, process: Command) -> int:

@@ -1,0 +1,4 @@
+extend = "../pyproject.toml"
+
+[lint.mccabe]
+max-complexity = 15

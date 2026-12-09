@@ -247,78 +247,105 @@ class Closure:
     edges: dict[str, list[str]] = field(default_factory=dict)
 
 
-def closure_of(workspace: Workspace, package: Project, errors: list[str]) -> Closure:
-    locked = package.locked()
-    closure = Closure()
-    where = f"{rel(package.dir)}/manifest.toml"
+class _ClosureWalker:
+    def __init__(
+        self, workspace: Workspace, package: Project, errors: list[str]
+    ) -> None:
+        self.workspace = workspace
+        self.package = package
+        self.errors = errors
+        self.locked = package.locked()
+        self.closure = Closure()
+        self.where = f"{rel(package.dir)}/manifest.toml"
 
-    def visit(requirement: Requirement, declarer: str, production: bool) -> None:
+    def _visit_local(
+        self,
+        requirement: Requirement,
+        declarer: str,
+        entry: dict[str, Any],
+        production: bool,
+    ) -> None:
+        assert requirement.path is not None
+        name = requirement.name
+        if entry.get("source") != "local":
+            self.errors.append(
+                f"{self.where}: locks {name} from {entry.get('source')},"
+                " but it is a path dependency"
+            )
+            return
+        locked_path = entry.get("path")
+        if (
+            locked_path is None
+            or (self.package.dir / locked_path).resolve() != requirement.path
+        ):
+            # Gleam builds from the locked path, and keys and the
+            # closure follow the declared one, so they must agree.
+            self.errors.append(
+                f"{self.where}: locks {name} at {locked_path},"
+                f" but {declarer} declares {rel(requirement.path)}"
+            )
+            return
+        dependency = self.workspace.project_at(requirement.path)
+        children = dependency.requirements("dependencies")
+        self.closure.edges[name] = [child.name for child in children]
+        for child in children:
+            self.visit(child, f"{rel(dependency.dir)}/gleam.toml", production)
+
+    def _visit_hex(self, name: str, entry: dict[str, Any], production: bool) -> None:
+        if entry.get("source") != "hex":
+            self.errors.append(
+                f"{self.where}: locks {name} from {entry.get('source')},"
+                " but it is a Hex dependency"
+            )
+            return
+        self.closure.edges[name] = list(entry.get("requirements", []))
+        for child in entry.get("requirements", []):
+            self.visit(Requirement(child), f"{name} {entry['version']}", production)
+
+    def visit(self, requirement: Requirement, declarer: str, production: bool) -> None:
         name = requirement.name
         if requirement.path is not None:
-            known = closure.paths.setdefault(name, requirement.path)
+            known = self.closure.paths.setdefault(name, requirement.path)
             if known != requirement.path:
-                errors.append(
-                    f"{where}: {name} is a path dependency at both"
+                self.errors.append(
+                    f"{self.where}: {name} is a path dependency at both"
                     f" {rel(known)} and {rel(requirement.path)}"
                 )
                 return
         elif requirement.version is not None:
-            closure.constraints.setdefault(name, []).append(
+            self.closure.constraints.setdefault(name, []).append(
                 (declarer, requirement.version)
             )
-        seen = name in (closure.production if production else closure.everything)
-        closure.everything.add(name)
+        seen = name in (
+            self.closure.production if production else self.closure.everything
+        )
+        self.closure.everything.add(name)
         if production:
-            closure.production.add(name)
+            self.closure.production.add(name)
         if seen:
             return
-        entry = locked.get(name)
+        entry = self.locked.get(name)
         if entry is None:
-            errors.append(f"{where}: does not lock {name}, which {declarer} needs")
+            self.errors.append(
+                f"{self.where}: does not lock {name}, which {declarer} needs"
+            )
             return
         if requirement.path is not None:
-            if entry.get("source") != "local":
-                errors.append(
-                    f"{where}: locks {name} from {entry.get('source')},"
-                    " but it is a path dependency"
-                )
-                return
-            locked_path = entry.get("path")
-            if (
-                locked_path is None
-                or (package.dir / locked_path).resolve() != requirement.path
-            ):
-                # Gleam builds from the locked path, and keys and the
-                # closure follow the declared one, so they must agree.
-                errors.append(
-                    f"{where}: locks {name} at {locked_path},"
-                    f" but {declarer} declares {rel(requirement.path)}"
-                )
-                return
-            dependency = workspace.project_at(requirement.path)
-            children = dependency.requirements("dependencies")
-            closure.edges[name] = [child.name for child in children]
-            for child in children:
-                visit(child, f"{rel(dependency.dir)}/gleam.toml", production)
+            self._visit_local(requirement, declarer, entry, production)
         else:
-            if entry.get("source") != "hex":
-                errors.append(
-                    f"{where}: locks {name} from {entry.get('source')},"
-                    " but it is a Hex dependency"
-                )
-                return
-            closure.edges[name] = list(entry.get("requirements", []))
-            for child in entry.get("requirements", []):
-                visit(Requirement(child), f"{name} {entry['version']}", production)
+            self._visit_hex(name, entry, production)
 
+
+def closure_of(workspace: Workspace, package: Project, errors: list[str]) -> Closure:
+    walker = _ClosureWalker(workspace, package, errors)
     declarer = f"{rel(package.dir)}/gleam.toml"
     for requirement in package.requirements("dependencies"):
-        visit(requirement, declarer, True)
+        walker.visit(requirement, declarer, True)
     for requirement in package.requirements("dev-dependencies") + package.requirements(
         "dev_dependencies"
     ):
-        visit(requirement, declarer, False)
-    return closure
+        walker.visit(requirement, declarer, False)
+    return walker.closure
 
 
 def normalized_requirements(
@@ -336,48 +363,15 @@ def normalized_requirements(
     return found
 
 
-def check_package(
-    workspace: Workspace, package: Project, errors: list[str]
-) -> Closure | None:
-    where = rel(package.dir)
-    hint = f"run `test/packages.sh sync {package.name}`"
-    before = len(errors)
-    if package.dir.name != package.name and not (
-        package.dir.parent == ROOT / "extensions"
-        and package.name == EXTENSION_PREFIX + package.dir.name
-    ):
-        errors.append(f"{where}/gleam.toml: names the package {package.name}")
-    if package.manifest is None:
-        errors.append(f"{where}: has no manifest.toml; {hint}")
-        return None
-    declared = {
-        **package.config.get("dependencies", {}),
-        **package.config.get("dev-dependencies", {}),
-        **package.config.get("dev_dependencies", {}),
-    }
-    if normalized_requirements(package, declared) != normalized_requirements(
-        package, package.manifest.get("requirements", {})
-    ):
-        errors.append(
-            f"{where}/manifest.toml: its requirements differ from gleam.toml; {hint}"
-        )
-    closure = closure_of(workspace, package, errors)
-    locked = package.locked()
+def _check_root_alignment(
+    workspace: Workspace,
+    closure: Closure,
+    locked: dict[str, dict[str, Any]],
+    where: str,
+    hint: str,
+    errors: list[str],
+) -> None:
     root = workspace.root.locked()
-    for name in sorted(set(locked) - closure.everything):
-        errors.append(
-            f"{where}/manifest.toml: locks {name}, which nothing requires; {hint}"
-        )
-    for name, constraints in sorted(closure.constraints.items()):
-        entry = locked.get(name)
-        if entry is None or entry.get("source") != "hex":
-            continue
-        for declarer, requirement in constraints:
-            if not satisfies(entry["version"], requirement):
-                errors.append(
-                    f"{where}/manifest.toml: locks {name} {entry['version']},"
-                    f" but {declarer} requires {requirement}; {hint}"
-                )
     for name in sorted(closure.everything):
         entry = locked.get(name)
         if entry is None:
@@ -410,6 +404,50 @@ def check_package(
                 f"{where}/manifest.toml: locks {name} {entry['version']},"
                 f" albedo locks {theirs['version']}; {hint}"
             )
+
+
+def check_package(
+    workspace: Workspace, package: Project, errors: list[str]
+) -> Closure | None:
+    where = rel(package.dir)
+    hint = f"run `test/packages.sh sync {package.name}`"
+    before = len(errors)
+    if package.dir.name != package.name and not (
+        package.dir.parent == ROOT / "extensions"
+        and package.name == EXTENSION_PREFIX + package.dir.name
+    ):
+        errors.append(f"{where}/gleam.toml: names the package {package.name}")
+    if package.manifest is None:
+        errors.append(f"{where}: has no manifest.toml; {hint}")
+        return None
+    declared = {
+        **package.config.get("dependencies", {}),
+        **package.config.get("dev-dependencies", {}),
+        **package.config.get("dev_dependencies", {}),
+    }
+    if normalized_requirements(package, declared) != normalized_requirements(
+        package, package.manifest.get("requirements", {})
+    ):
+        errors.append(
+            f"{where}/manifest.toml: its requirements differ from gleam.toml; {hint}"
+        )
+    closure = closure_of(workspace, package, errors)
+    locked = package.locked()
+    for name in sorted(set(locked) - closure.everything):
+        errors.append(
+            f"{where}/manifest.toml: locks {name}, which nothing requires; {hint}"
+        )
+    for name, constraints in sorted(closure.constraints.items()):
+        entry = locked.get(name)
+        if entry is None or entry.get("source") != "hex":
+            continue
+        for declarer, requirement in constraints:
+            if not satisfies(entry["version"], requirement):
+                errors.append(
+                    f"{where}/manifest.toml: locks {name} {entry['version']},"
+                    f" but {declarer} requires {requirement}; {hint}"
+                )
+    _check_root_alignment(workspace, closure, locked, where, hint, errors)
     return closure if len(errors) == before else None
 
 

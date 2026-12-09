@@ -57,6 +57,143 @@ def processes_naming(fragment: str) -> list[str]:
     ]
 
 
+def _run_cli(app: Albedo, evidence: Path, *args: str) -> str:
+    result = subprocess.run(  # noqa: S603
+        [str(ROOT / "cli/bin/albedo"), *args],
+        env=app.env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    with (evidence / "commands.log").open("a") as log:
+        log.write(f"{args}: exit {result.returncode}\n{result.stdout}{result.stderr}\n")
+    assert result.returncode == 0, result.stdout + result.stderr
+    return result.stdout
+
+
+def _check_identity(app: Albedo, target: str, evidence: Path, name: str) -> int:
+    app.daemon.connection = None
+    app.daemon.await_ready()
+    with app.api("/server") as response:
+        server = json.load(response)
+    output = launchctl("print", target, check=True).stdout
+    (evidence / f"print-{name}.txt").write_text(output)
+    assert f"\tpid = {app.connection['pid']}\n" in output
+    assert server["pid"] == app.connection["pid"]
+    return server["pid"]
+
+
+def _run_cell(app: Albedo, session: str, cells: list[str], code: str) -> str:
+    cells.append(code)
+    app.prompt(session, "run it").close()
+    app.idle(session)
+    return [
+        json.loads(part["value"])["value"]
+        for entry in app.history(session)["items"]
+        if entry["kind"] == "tool_result" and entry["tool"]["name"] == "python"
+        for part in entry["content"]
+        if part["kind"] == "json" and part["field"] == "result"
+    ][-1]
+
+
+def _stop_private_artifacts(
+    app: Albedo,
+    target: str | None,
+    kernel_pid: int | None,
+    kernel_identity: str | None,
+    evidence: Path,
+) -> list[str]:
+    cleanup_errors: list[str] = []
+    try:
+        if kernel_pid is not None and alive(kernel_pid):
+            # An idle agent needs a daemon to adopt and end its kernels.
+            result = subprocess.run(  # noqa: S603
+                [str(ROOT / "cli/bin/albedo"), "daemon"],
+                env=app.env,
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+            (evidence / "cleanup-start.txt").write_text(
+                f"exit {result.returncode}\n{result.stdout}{result.stderr}"
+            )
+        if target is not None and launchctl("print", target).returncode != 113:
+            subprocess.run(  # noqa: S603
+                [str(ROOT / "cli/bin/albedo"), "daemon", "--stop", "--kernels"],
+                env=app.env,
+                capture_output=True,
+                timeout=60,
+                check=False,
+            )
+    except (OSError, subprocess.SubprocessError) as error:
+        cleanup_errors.append(str(error))
+    finally:
+        # If adoption failed, signal only the original private kernel.
+        try:
+            if kernel_pid is not None and alive(kernel_pid):
+                if (
+                    kernel_identity is None
+                    or process_environment(kernel_pid) != kernel_identity
+                    or f"ALBEDO_HOME={app.home}" not in kernel_identity
+                    or os.getpgid(kernel_pid) != kernel_pid
+                ):
+                    raise AssertionError("private kernel identity changed")
+                os.kill(kernel_pid, signal.SIGTERM)
+                wait_until(lambda: not alive(kernel_pid), 30, "private kernel survived")
+        except (OSError, subprocess.SubprocessError, AssertionError) as error:
+            cleanup_errors.append(str(error))
+        try:
+            if target is not None and launchctl("print", target).returncode != 113:
+                launchctl("bootout", target)
+        except (OSError, subprocess.SubprocessError) as error:
+            cleanup_errors.append(str(error))
+    return cleanup_errors
+
+
+def _cleanup_production_lifecycle(
+    app: Albedo,
+    provider: Provider,
+    target: str | None,
+    kernel_pid: int | None,
+    kernel_identity: str | None,
+    disabled_before: str,
+    evidence: Path,
+    uid: int,
+) -> None:
+    cleanup_errors = _stop_private_artifacts(
+        app, target, kernel_pid, kernel_identity, evidence
+    )
+    cleanup: dict[str, object] = {"errors": cleanup_errors}
+    try:
+        cleanup = {
+            "print": None if target is None else launchctl("print", target).returncode,
+            "survivors": processes_naming(f"ALBEDO_HOME={app.home}"),
+            "disabled_unchanged": launchctl("print-disabled", f"gui/{uid}").stdout
+            == disabled_before,
+        }
+        deadline = time.monotonic() + 30
+        while cleanup["survivors"] and time.monotonic() < deadline:
+            time.sleep(0.5)
+            cleanup["survivors"] = processes_naming(f"ALBEDO_HOME={app.home}")
+        assert cleanup["print"] in (None, 113)
+        assert cleanup["survivors"] == []
+        assert cleanup["disabled_unchanged"]
+    finally:
+        try:
+            cleanup["errors"] = cleanup_errors
+            (evidence / "cleanup.json").write_text(json.dumps(cleanup, indent=2))
+            if (app.home / "daemon.log").exists():
+                shutil.copy(app.home / "daemon.log", evidence / "daemon.log")
+        finally:
+            try:
+                app.__exit__(None, None, None)
+            finally:
+                provider.release()
+    assert cleanup_errors == []
+
+
 def test_production_lifecycle() -> None:
     if sys.platform != "darwin":
         pytest.skip("requires a macOS GUI domain")
@@ -104,58 +241,21 @@ def test_production_lifecycle() -> None:
         (evidence / "identity.json").write_text(
             json.dumps({"home": str(app.home), "target": target})
         )
-
-        def must(*args: str) -> str:
-            result = subprocess.run(  # noqa: S603
-                [str(ROOT / "cli/bin/albedo"), *args],
-                env=app.env,
-                capture_output=True,
-                text=True,
-                timeout=60,
-                check=False,
-            )
-            with (evidence / "commands.log").open("a") as log:
-                log.write(
-                    f"{args}: exit {result.returncode}\n"
-                    f"{result.stdout}{result.stderr}\n"
-                )
-            assert result.returncode == 0, result.stdout + result.stderr
-            return result.stdout
-
-        def identity(name: str) -> int:
-            app.daemon.connection = None
-            app.daemon.await_ready()
-            with app.api("/server") as response:
-                server = json.load(response)
-            output = launchctl("print", target, check=True).stdout
-            (evidence / f"print-{name}.txt").write_text(output)
-            assert f"\tpid = {app.connection['pid']}\n" in output
-            assert server["pid"] == app.connection["pid"]
-            return server["pid"]
-
         session = app.session()
-
-        def cell(code: str) -> str:
-            cells.append(code)
-            app.prompt(session, "run it").close()
-            app.idle(session)
-            return [
-                json.loads(part["value"])["value"]
-                for entry in app.history(session)["items"]
-                if entry["kind"] == "tool_result" and entry["tool"]["name"] == "python"
-                for part in entry["content"]
-                if part["kind"] == "json" and part["field"] == "result"
-            ][-1]
-
-        original = identity("installed")
+        original = _check_identity(app, target, evidence, "installed")
         process = process_environment(original)
         assert "beam" in process.split()[0].lower()
         for key in RUNNER_ONLY:
             assert key not in process
-        assert json.loads(must("daemon", "status", "--json"))["class"] == "managed"
-        kernel_pid = int(cell("import os\nsurvivor = 41\nos.getpid()"))
+        assert (
+            json.loads(_run_cli(app, evidence, "daemon", "status", "--json"))["class"]
+            == "managed"
+        )
+        kernel_pid = int(
+            _run_cell(app, session, cells, "import os\nsurvivor = 41\nos.getpid()")
+        )
         kernel_identity = process_environment(kernel_pid)
-        must("daemon", "--stop")
+        _run_cli(app, evidence, "daemon", "--stop")
         assert alive(kernel_pid)
         # Real OS timer is under test: clean exit stays idle beyond throttle.
         deadline = time.monotonic() + 11
@@ -165,98 +265,38 @@ def test_production_lifecycle() -> None:
                 in launchctl("print", target, check=True).stdout
             )
             time.sleep(0.5)
-        must("daemon")
-        identity("restarted")
-        assert cell("(survivor, os.getpid())") == f"(41, {kernel_pid})"
+        _run_cli(app, evidence, "daemon")
+        _check_identity(app, target, evidence, "restarted")
+        assert (
+            _run_cell(app, session, cells, "(survivor, os.getpid())")
+            == f"(41, {kernel_pid})"
+        )
         crashed = app.connection["pid"]
         os.kill(crashed, signal.SIGKILL)
         wait_until(lambda: not alive(crashed), 20, "crashed daemon survived")
-        assert identity("recovered") != crashed
-        assert cell("(survivor, os.getpid())") == f"(41, {kernel_pid})"
-        must("daemon", "--stop", "--kernels")
+        assert _check_identity(app, target, evidence, "recovered") != crashed
+        assert (
+            _run_cell(app, session, cells, "(survivor, os.getpid())")
+            == f"(41, {kernel_pid})"
+        )
+        _run_cli(app, evidence, "daemon", "--stop", "--kernels")
         wait_until(
             lambda: not alive(kernel_pid), 10, "private kernel survived shutdown"
         )
         kernel_pid = None
-        must("daemon", "uninstall")
+        _run_cli(app, evidence, "daemon", "uninstall")
         assert not path.exists()
     finally:
-        cleanup_errors: list[str] = []
-        try:
-            if kernel_pid is not None and alive(kernel_pid):
-                # An idle agent needs a daemon to adopt and end its kernels.
-                result = subprocess.run(  # noqa: S603
-                    [str(ROOT / "cli/bin/albedo"), "daemon"],
-                    env=app.env,
-                    capture_output=True,
-                    text=True,
-                    timeout=60,
-                    check=False,
-                )
-                (evidence / "cleanup-start.txt").write_text(
-                    f"exit {result.returncode}\n{result.stdout}{result.stderr}"
-                )
-            if target is not None and launchctl("print", target).returncode != 113:
-                subprocess.run(  # noqa: S603
-                    [str(ROOT / "cli/bin/albedo"), "daemon", "--stop", "--kernels"],
-                    env=app.env,
-                    capture_output=True,
-                    timeout=60,
-                    check=False,
-                )
-        except (OSError, subprocess.SubprocessError) as error:
-            cleanup_errors.append(str(error))
-        finally:
-            # If adoption failed, signal only the original private kernel.
-            try:
-                if kernel_pid is not None and alive(kernel_pid):
-                    if (
-                        kernel_identity is None
-                        or process_environment(kernel_pid) != kernel_identity
-                        or f"ALBEDO_HOME={app.home}" not in kernel_identity
-                        or os.getpgid(kernel_pid) != kernel_pid
-                    ):
-                        raise AssertionError("private kernel identity changed")
-                    os.kill(kernel_pid, signal.SIGTERM)
-                    wait_until(
-                        lambda: not alive(kernel_pid), 30, "private kernel survived"
-                    )
-            except (OSError, subprocess.SubprocessError, AssertionError) as error:
-                cleanup_errors.append(str(error))
-            try:
-                if target is not None and launchctl("print", target).returncode != 113:
-                    launchctl("bootout", target)
-            except (OSError, subprocess.SubprocessError) as error:
-                cleanup_errors.append(str(error))
-        cleanup: dict[str, object] = {"errors": cleanup_errors}
-        try:
-            cleanup = {
-                "print": None
-                if target is None
-                else launchctl("print", target).returncode,
-                "survivors": processes_naming(f"ALBEDO_HOME={app.home}"),
-                "disabled_unchanged": launchctl("print-disabled", f"gui/{uid}").stdout
-                == disabled_before,
-            }
-            deadline = time.monotonic() + 30
-            while cleanup["survivors"] and time.monotonic() < deadline:
-                time.sleep(0.5)
-                cleanup["survivors"] = processes_naming(f"ALBEDO_HOME={app.home}")
-            assert cleanup["print"] in (None, 113)
-            assert cleanup["survivors"] == []
-            assert cleanup["disabled_unchanged"]
-        finally:
-            try:
-                cleanup["errors"] = cleanup_errors
-                (evidence / "cleanup.json").write_text(json.dumps(cleanup, indent=2))
-                if (app.home / "daemon.log").exists():
-                    shutil.copy(app.home / "daemon.log", evidence / "daemon.log")
-            finally:
-                try:
-                    app.__exit__(None, None, None)
-                finally:
-                    provider.release()
-        assert cleanup_errors == []
+        _cleanup_production_lifecycle(
+            app,
+            provider,
+            target,
+            kernel_pid,
+            kernel_identity,
+            disabled_before,
+            evidence,
+            uid,
+        )
 
 
 if __name__ == "__main__":

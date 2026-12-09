@@ -206,8 +206,7 @@ def run(
     return key(program, args), output
 
 
-def project(directory: str) -> dict[str, str]:
-    """Project instruction files and skills, relative to `directory`."""
+def _collect_instruction_files(directory: str) -> list[str]:
     picked: list[str] = []
     for relative in ("", ".agents", ".albedo"):
         base = child(directory, relative) if relative else directory
@@ -220,6 +219,10 @@ def project(directory: str) -> dict[str, str]:
         for name in names:
             if name.lower().endswith(".md") and Path(child(base, name)).is_file():
                 picked.append(f"{relative}/{name}" if relative else name)
+    return picked
+
+
+def _collect_skill_files(directory: str, picked: list[str]) -> None:
     for relative in (".agents/skills", ".albedo/skills"):
         for root, directories, names in os.walk(child(directory, relative)):
             directories.sort()
@@ -227,6 +230,12 @@ def project(directory: str) -> dict[str, str]:
                 path = Path(root) / name
                 if path.is_file() and len(picked) < PROJECT_FILES:
                     picked.append(os.path.relpath(path, directory))
+
+
+def project(directory: str) -> dict[str, str]:
+    """Project instruction files and skills, relative to `directory`."""
+    picked = _collect_instruction_files(directory)
+    _collect_skill_files(directory, picked)
     files: dict[str, str] = {}
     budget = PROJECT_BYTES
     for relative in picked:

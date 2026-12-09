@@ -243,7 +243,65 @@ def measure(
     return result
 
 
-def main() -> None:
+class _DensityHarness:
+    def __init__(self, daemon: Daemon) -> None:
+        self.release_model = threading.Event()
+        self.condition = threading.Condition()
+        self.finished: dict[str, float] = {}
+        self.held: set[str] = set()
+        self.failures: list[str] = []
+        self.recipient = ""
+        self.gate = daemon.root / "cell-gate"
+
+    def script(self, request: dict[str, Any]) -> Any:
+        # Notes (a restored namespace, hook context) arrive as their own user
+        # items; neither is the prompt nor starts a fresh turn.
+        users = [
+            str(item.get("content", ""))
+            for item in request["input"]
+            if item.get("role") == "user" and not harness.is_note(item)
+        ]
+        # A prompt starts with the line stamping when it was sent.
+        prompt = harness.before_note(
+            harness.strip_timestamp(users[-1] if users else "")
+        )
+        last = request["input"][-1]
+        if last.get("role") == "user" and not harness.is_note(last):
+            reply = self._user_reply(prompt)
+            if reply is not None:
+                return reply
+        output = "".join(item.get("output", "") for item in request["input"])
+        if prompt.startswith("recall:") and "DENSITY_OK" not in output:
+            self.failures.append(f"namespace round-trip failed: {prompt}: {output}")
+        with self.condition:
+            self.finished[prompt] = time.perf_counter()
+            self.condition.notify_all()
+        return text("ok")
+
+    def _user_reply(self, prompt: str) -> Any:
+        if prompt.startswith("define:"):
+            return python(DEFINE)
+        if prompt.startswith("recall:"):
+            return python(RECALL)
+        if prompt.startswith("mail:"):
+            return python(f"await mail.request({self.recipient!r}, 'density waiting')")
+        if prompt.startswith("model:"):
+            with self.condition:
+                self.held.add(prompt)
+                self.condition.notify_all()
+            if not self.release_model.wait(300):
+                self.failures.append("model gate timed out")
+            return text("released")
+        if prompt.startswith("cell:"):
+            return python(
+                "while not Path(" + repr(str(self.gate)) + ").exists():\n"
+                "    await asyncio.sleep(0.05)\n" + RECALL,
+                timeout_ms=300000,
+            )
+        return None
+
+
+def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--agents", type=int, default=1)
     parser.add_argument("--samples", type=int, default=10)
@@ -272,56 +330,125 @@ def main() -> None:
     args = parser.parse_args()
     if args.agents < 1 or args.samples < 1:
         parser.error("agents and samples must be positive")
+    return args
+
+
+def _charge_phase(
+    app: Albedo,
+    phase_cpu: dict[str, Any],
+    name: str,
+    operations: int,
+    before: dict[int, tuple[str, float]],
+) -> None:
+    spent = cpu_spent(before, cpu_snapshot(app))
+    total = sum(spent.values())
+    phase_cpu[name] = {
+        "operations": operations,
+        "cpu_s": total,
+        "by_kind": spent,
+        "per_operation_ms": total / operations * 1000,
+    }
+
+
+def _run_turns(app: Albedo, sessions: list[str], state: str, workers: int) -> None:
+    def turn(pair: tuple[str, str]) -> None:
+        session, prompt = pair
+        app.prompt(session, prompt).close()
+        app.idle(session, timeout=180)
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        list(
+            pool.map(
+                turn,
+                [
+                    (session, f"{state}:{index}")
+                    for index, session in enumerate(sessions)
+                ],
+            )
+        )
+
+
+def _measure_recall_samples(
+    app: Albedo,
+    sessions: list[str],
+    state: _DensityHarness,
+    samples: int,
+    settle: float,
+) -> dict[str, Any]:
+    latencies = []
+    for index in range(samples):
+        prompt = f"recall:{index}"
+        started = time.perf_counter()
+        app.prompt(sessions[index % len(sessions)], prompt).close()
+        with state.condition:
+            if not state.condition.wait_for(
+                lambda p=prompt: p in state.finished, timeout=60
+            ):
+                raise AssertionError("first cell result timed out")
+            latencies.append((state.finished[prompt] - started) * 1000)
+        app.idle(sessions[index % len(sessions)])
+        time.sleep(settle)
+    ordered = sorted(latencies)
+    return {
+        "samples": latencies,
+        "p50": ordered[math.ceil(len(ordered) * 0.5) - 1],
+        "p95": ordered[math.ceil(len(ordered) * 0.95) - 1],
+    }
+
+
+def _measure_burst(
+    app: Albedo,
+    sessions: list[str],
+    state: _DensityHarness,
+    burst_count: int,
+) -> dict[str, Any]:
+    prompts = [f"recall:burst{i}" for i in range(burst_count)]
+    started = time.perf_counter()
+    submitted = {}
+    for index, prompt in enumerate(prompts):
+        submitted[prompt] = time.perf_counter()
+        app.prompt(sessions[index % len(sessions)], prompt).close()
+    submit_ms = (time.perf_counter() - started) * 1000
+    with state.condition:
+        if not state.condition.wait_for(
+            lambda: all(p in state.finished for p in prompts), timeout=180
+        ):
+            raise AssertionError("burst results timed out")
+    burst = sorted((state.finished[p] - started) * 1000 for p in prompts)
+    own = sorted((state.finished[p] - submitted[p]) * 1000 for p in prompts)
+    for index in range(burst_count):
+        app.idle(sessions[index % len(sessions)], timeout=180)
+    return {
+        "agents": burst_count,
+        "p50": burst[len(burst) // 2],
+        "p95": burst[math.ceil(len(burst) * 0.95) - 1],
+        "max": burst[-1],
+        "submit_ms": submit_ms,
+        "own_p50": own[len(own) // 2],
+        "own_p95": own[math.ceil(len(own) * 0.95) - 1],
+    }
+
+
+def _wait_for_cleanup(daemon: Daemon) -> list[str]:
+    deadline = time.monotonic() + 10
+    while True:
+        leftovers = subprocess.check_output(
+            ["ps", "-axo", "pid=,command="],  # noqa: S607
+            text=True,
+        )
+        remaining = [
+            line for line in leftovers.splitlines() if str(daemon.home) in line
+        ]
+        if not remaining or time.monotonic() >= deadline:
+            return remaining
+        time.sleep(0.05)
+
+
+def main() -> None:
+    args = _parse_args()
     harness.snapshot_daemon()
     daemon = Daemon("density")
-    release_model = threading.Event()
-    condition = threading.Condition()
-    finished = {}
-    held = set()
-    failures = []
-    recipient = ""
-    gate = daemon.root / "cell-gate"
-
-    def script(request: dict[str, Any]) -> Any:
-        # Notes (a restored namespace, hook context) arrive as their own user
-        # items; neither is the prompt nor starts a fresh turn.
-        users = [
-            str(item.get("content", ""))
-            for item in request["input"]
-            if item.get("role") == "user" and not harness.is_note(item)
-        ]
-        # A prompt starts with the line stamping when it was sent.
-        prompt = harness.before_note(
-            harness.strip_timestamp(users[-1] if users else "")
-        )
-        last = request["input"][-1]
-        if last.get("role") == "user" and not harness.is_note(last):
-            if prompt.startswith("define:"):
-                return python(DEFINE)
-            if prompt.startswith("recall:"):
-                return python(RECALL)
-            if prompt.startswith("mail:"):
-                return python(f"await mail.request({recipient!r}, 'density waiting')")
-            if prompt.startswith("model:"):
-                with condition:
-                    held.add(prompt)
-                    condition.notify_all()
-                if not release_model.wait(300):
-                    failures.append("model gate timed out")
-                return text("released")
-            if prompt.startswith("cell:"):
-                return python(
-                    "while not Path(" + repr(str(gate)) + ").exists():\n"
-                    "    await asyncio.sleep(0.05)\n" + RECALL,
-                    timeout_ms=300000,
-                )
-        output = "".join(item.get("output", "") for item in request["input"])
-        if prompt.startswith("recall:") and "DENSITY_OK" not in output:
-            failures.append(f"namespace round-trip failed: {prompt}: {output}")
-        with condition:
-            finished[prompt] = time.perf_counter()
-            condition.notify_all()
-        return text("ok")
+    state = _DensityHarness(daemon)
 
     def prepare(app: Albedo) -> None:
         app.env.update(
@@ -331,8 +458,8 @@ def main() -> None:
             **dict(item.split("=", 1) for item in args.daemon_env),
         )
 
-    provider = Provider(script, chunk_size=100000)
-    result = {
+    provider = Provider(state.script, chunk_size=100000)
+    result: dict[str, Any] = {
         "platform": platform.platform(),
         "python": sys.version,
         # A synced copy without .git (a remote run) names its commit itself.
@@ -350,10 +477,9 @@ def main() -> None:
         with Albedo(
             provider, protocol="responses", prepare=prepare, daemon=daemon
         ) as app:
-            recipient = app.session()
-            turn_prompt = "cell:recipient"
-            app.prompt(recipient, turn_prompt).close()
-            app.idle(recipient)
+            state.recipient = app.session()
+            app.prompt(state.recipient, "cell:recipient").close()
+            app.idle(state.recipient)
             baseline = sum(process_bytes(item["pid"]) for item in processes(app))
             result["empty_daemon_bytes"] = baseline
             if args.idle_window > 0:
@@ -369,146 +495,65 @@ def main() -> None:
             result["states"].append(
                 measure(app, "created", args.agents, baseline, args.idle_window)
             )
-
-            def turn(pair: tuple[str, str]) -> None:
-                session, prompt = pair
-                app.prompt(session, prompt).close()
-                app.idle(session, timeout=180)
-
-            def turns(state: str) -> None:
-                with ThreadPoolExecutor(max_workers=min(8, args.agents)) as pool:
-                    list(
-                        pool.map(
-                            turn,
-                            [
-                                (session, f"{state}:{index}")
-                                for index, session in enumerate(sessions)
-                            ],
-                        )
-                    )
-
+            workers = min(8, args.agents)
             phase_cpu = result["phase_cpu"] = {}
-
-            def charge(
-                name: str, operations: int, before: dict[int, tuple[str, float]]
-            ) -> None:
-                spent = cpu_spent(before, cpu_snapshot(app))
-                total = sum(spent.values())
-                phase_cpu[name] = {
-                    "operations": operations,
-                    "cpu_s": total,
-                    "by_kind": spent,
-                    "per_operation_ms": total / operations * 1000,
-                }
-
             before = cpu_snapshot(app)
-            turns("define")
+            _run_turns(app, sessions, "define", workers)
             time.sleep(args.settle)
             # A cell in a new session, then whatever release the settle allows.
-            charge("first_turn_and_release", args.agents, before)
+            _charge_phase(app, phase_cpu, "first_turn_and_release", args.agents, before)
             result["states"].append(
                 measure(app, "resting", args.agents, baseline, args.idle_window)
             )
             before = cpu_snapshot(app)
-            latencies = []
-            for index in range(args.samples):
-                prompt = f"recall:{index}"
-                started = time.perf_counter()
-                app.prompt(sessions[index % len(sessions)], prompt).close()
-                with condition:
-                    if not condition.wait_for(
-                        lambda p=prompt: p in finished, timeout=60
-                    ):
-                        raise AssertionError("first cell result timed out")
-                    latencies.append((finished[prompt] - started) * 1000)
-                app.idle(sessions[index % len(sessions)])
-                time.sleep(args.settle)
+            result["first_cell_ms"] = _measure_recall_samples(
+                app, sessions, state, args.samples, args.settle
+            )
             # Each sample restores a namespace if it was released, runs a cell,
             # and settles, which may release it again.
-            charge("recall_turn", args.samples, before)
-            ordered = sorted(latencies)
-            result["first_cell_ms"] = {
-                "samples": latencies,
-                "p50": ordered[math.ceil(len(ordered) * 0.5) - 1],
-                "p95": ordered[math.ceil(len(ordered) * 0.95) - 1],
-            }
+            _charge_phase(app, phase_cpu, "recall_turn", args.samples, before)
             if args.burst:
                 before = cpu_snapshot(app)
-                prompts = [f"recall:burst{i}" for i in range(args.burst)]
-                started = time.perf_counter()
-                submitted = {}
-                for index, prompt in enumerate(prompts):
-                    submitted[prompt] = time.perf_counter()
-                    app.prompt(sessions[index % len(sessions)], prompt).close()
-                submit_ms = (time.perf_counter() - started) * 1000
-                with condition:
-                    if not condition.wait_for(
-                        lambda: all(p in finished for p in prompts), timeout=180
-                    ):
-                        raise AssertionError("burst results timed out")
-                burst = sorted((finished[p] - started) * 1000 for p in prompts)
-                own = sorted((finished[p] - submitted[p]) * 1000 for p in prompts)
-                result["burst_ms"] = {
-                    "agents": args.burst,
-                    "p50": burst[len(burst) // 2],
-                    "p95": burst[math.ceil(len(burst) * 0.95) - 1],
-                    "max": burst[-1],
-                    "submit_ms": submit_ms,
-                    "own_p50": own[len(own) // 2],
-                    "own_p95": own[math.ceil(len(own) * 0.95) - 1],
-                }
-                for index in range(args.burst):
-                    app.idle(sessions[index % len(sessions)], timeout=180)
-                charge("burst", args.burst, before)
+                result["burst_ms"] = _measure_burst(app, sessions, state, args.burst)
+                _charge_phase(app, phase_cpu, "burst", args.burst, before)
                 print(json.dumps(result["burst_ms"]), flush=True)
-            turns("mail")
+            _run_turns(app, sessions, "mail", workers)
             time.sleep(args.settle)
             result["states"].append(
                 measure(app, "waiting_mail", args.agents, baseline, args.idle_window)
             )
             for index, session in enumerate(sessions):
                 app.prompt(session, f"model:{index}").close()
-            with condition:
-                if not condition.wait_for(
-                    lambda: len(held) == args.agents, timeout=180
+            with state.condition:
+                if not state.condition.wait_for(
+                    lambda: len(state.held) == args.agents, timeout=180
                 ):
-                    raise AssertionError(f"only {len(held)} model waits admitted")
+                    raise AssertionError(f"only {len(state.held)} model waits admitted")
             time.sleep(args.settle)
             result["states"].append(
                 measure(app, "waiting_model", args.agents, baseline, args.idle_window)
             )
-            release_model.set()
+            state.release_model.set()
             for session in sessions:
                 app.idle(session, timeout=180)
-            turns("cell")
+            _run_turns(app, sessions, "cell", workers)
             with sqlite3.connect(app.home / "albedo.sqlite") as database:
                 result["running_kernel_links"] = database.execute(
                     "SELECT count(*) FROM kernel_links"
                 ).fetchone()[0]
             result["states"].append(measure(app, "running_cell", args.agents, baseline))
-            gate.touch()
+            state.gate.touch()
             for session in sessions:
                 app.idle(session, timeout=180)
-            result["namespace_correct"] = not failures
-            if failures:
-                raise AssertionError(failures)
+            result["namespace_correct"] = not state.failures
+            if state.failures:
+                raise AssertionError(state.failures)
             print(json.dumps(result["first_cell_ms"]), flush=True)
     finally:
-        release_model.set()
-        gate.touch()
+        state.release_model.set()
+        state.gate.touch()
         daemon.shutdown()
-        deadline = time.monotonic() + 10
-        while True:
-            leftovers = subprocess.check_output(
-                ["ps", "-axo", "pid=,command="],  # noqa: S607
-                text=True,
-            )
-            result["cleanup_remaining"] = [
-                line for line in leftovers.splitlines() if str(daemon.home) in line
-            ]
-            if not result["cleanup_remaining"] or time.monotonic() >= deadline:
-                break
-            time.sleep(0.05)
+        result["cleanup_remaining"] = _wait_for_cleanup(daemon)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(json.dumps(result, indent=2) + "\n")
         if result["cleanup_remaining"]:

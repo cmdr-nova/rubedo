@@ -52,6 +52,39 @@ def inline_pairs(line: str, tokens: list[re.Match[str]]) -> dict[int, int]:
     return pairs
 
 
+def _advance_fence(fence: str, line: str) -> tuple[str, bool]:
+    mark = FENCE.match(line)
+    if not fence and not mark:
+        return fence, False
+    if mark:
+        marker = mark[1]
+        if not fence:
+            fence = marker
+        elif marker.startswith(fence) and not line.strip()[len(marker) :].strip():
+            fence = ""
+    return fence, True
+
+
+def _append_style_spans(
+    spans: bytearray,
+    tokens: list[re.Match[str]],
+    pairs: dict[int, int],
+    offsets: dict[int, int],
+) -> None:
+    for start, offset in offsets.items():
+        end = pairs[start]
+        if start < end:
+            for style in STYLES[tokens[start][0]]:
+                spans.extend(
+                    field(
+                        8,
+                        field(1, style)
+                        + field(2, offset)
+                        + field(3, offsets[end] - offset),
+                    )
+                )
+
+
 def format_message(source: str) -> tuple[str, bytes]:
     parts: list[str] = []
     spans = bytearray()
@@ -64,16 +97,8 @@ def format_message(source: str) -> tuple[str, bytes]:
         units += len(text.encode("utf-16-le")) // 2
 
     for line in re.split(r"(?<=\n)", source):
-        mark = FENCE.match(line)
-        if fence or mark:
-            if mark:
-                marker = mark[1]
-                if not fence:
-                    fence = marker
-                elif (
-                    marker.startswith(fence) and not line.strip()[len(marker) :].strip()
-                ):
-                    fence = ""
+        fence, fenced = _advance_fence(fence, line)
+        if fenced:
             append(line)
             continue
         tokens = list(TOKENS.finditer(line))
@@ -88,18 +113,7 @@ def format_message(source: str) -> tuple[str, bytes]:
             else:
                 append(token[1] or token[0])
         append(line[pos:])
-        for start, offset in offsets.items():
-            end = pairs[start]
-            if start < end:
-                for style in STYLES[tokens[start][0]]:
-                    spans.extend(
-                        field(
-                            8,
-                            field(1, style)
-                            + field(2, offset)
-                            + field(3, offsets[end] - offset),
-                        )
-                    )
+        _append_style_spans(spans, tokens, pairs, offsets)
     return "".join(parts), bytes(spans)
 
 
@@ -113,59 +127,81 @@ def dump(value: object) -> str:
     return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
 
 
-def event_frame(sequence: int, message: Incoming | None, limits: dict[str, int]) -> str:
-    def line(value: Incoming | None) -> str:
-        return dump({"type": "event", "sequence": sequence, "message": value})
+def _event_line(sequence: int, value: Incoming | None) -> str:
+    return dump({"type": "event", "sequence": sequence, "message": value})
 
-    lost = dump({"type": "event", "sequence": sequence, "message": None, "lost": True})
-    if message is None:
-        return line(None)
+
+def _trim_incoming(
+    message: Incoming,
+    limits: dict[str, int],
+    *,
+    sequence: int,
+    images: list[str],
+    note: str,
+    frame: bool,
+) -> Incoming | None:
     guid = message["guid"]
-    if len(guid.encode()) > limits["guid"]:
-        return lost
     whole = message["text"]
 
-    def trim(images: list[str], note: str, *, frame: bool) -> Incoming | None:
-        def make(n: int) -> Incoming:
-            text = "\n".join(
-                filter(
-                    None,
-                    (
-                        note,
-                        "[Message truncated: too large.]" if n < len(whole) else "",
-                        whole[:n],
-                    ),
-                )
+    def make(n: int) -> Incoming:
+        text = "\n".join(
+            filter(
+                None,
+                (
+                    note,
+                    "[Message truncated: too large.]" if n < len(whole) else "",
+                    whole[:n],
+                ),
             )
-            return Incoming(guid=guid, images=images, text=text)
+        )
+        return Incoming(guid=guid, images=images, text=text)
 
-        def fits(m: Incoming) -> bool:
-            return len(m["text"].encode()) <= limits["text"] and (
-                not frame or len(line(m).encode()) <= limits["frame"]
-            )
+    def fits(m: Incoming) -> bool:
+        return len(m["text"].encode()) <= limits["text"] and (
+            not frame or len(_event_line(sequence, m).encode()) <= limits["frame"]
+        )
 
-        full = make(len(whole))
-        if fits(full):
-            return full
-        lo, hi = 0, min(len(whole) - 1, limits["text"])
-        while lo < hi:
-            mid = (lo + hi + 1) // 2
-            if fits(make(mid)):
-                lo = mid
-            else:
-                hi = mid - 1
-        candidate = make(lo)
-        return candidate if fits(candidate) else None
+    full = make(len(whole))
+    if fits(full):
+        return full
+    lo, hi = 0, min(len(whole) - 1, limits["text"])
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if fits(make(mid)):
+            lo = mid
+        else:
+            hi = mid - 1
+    candidate = make(lo)
+    return candidate if fits(candidate) else None
 
-    trimmed = trim(message["images"], "", frame=False)
-    if trimmed and len(line(trimmed).encode()) <= limits["frame"]:
-        return line(trimmed)
-    smallest = trim(
-        [],
-        "[Image attachments omitted: message too large.]" if message["images"] else "",
+
+def event_frame(sequence: int, message: Incoming | None, limits: dict[str, int]) -> str:
+    lost = dump({"type": "event", "sequence": sequence, "message": None, "lost": True})
+    if message is None:
+        return _event_line(sequence, None)
+    if len(message["guid"].encode()) > limits["guid"]:
+        return lost
+    trimmed = _trim_incoming(
+        message,
+        limits,
+        sequence=sequence,
+        images=message["images"],
+        note="",
+        frame=False,
+    )
+    if trimmed and len(_event_line(sequence, trimmed).encode()) <= limits["frame"]:
+        return _event_line(sequence, trimmed)
+    smallest = _trim_incoming(
+        message,
+        limits,
+        sequence=sequence,
+        images=[],
+        note="[Image attachments omitted: message too large.]"
+        if message["images"]
+        else "",
         frame=True,
     )
-    return line(smallest) if smallest else lost
+    return _event_line(sequence, smallest) if smallest else lost
 
 
 def is_heif(data: bytes) -> bool:

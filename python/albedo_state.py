@@ -891,6 +891,29 @@ def _restore_modules(
             restored.append(name)
 
 
+def _saved_name_entries(saved: dict[str, object]) -> list[tuple[str, bytes]]:
+    raw_names = saved.get("names", {})
+    if not isinstance(raw_names, dict):
+        return []
+    return [
+        (name, blob)
+        for name, blob in raw_names.items()
+        if isinstance(name, str) and isinstance(blob, bytes)
+    ]
+
+
+def _decode_saved_value(
+    serialiser: _Serialiser,
+    blob: bytes,
+    namespace: dict[str, object],
+    *,
+    compatible: bool,
+) -> object:
+    if compatible:
+        return loads_shared(serialiser, blob, namespace)
+    return _load_portable(io.BytesIO(blob))
+
+
 def _load_eager_values(
     saved: dict[str, object],
     namespace: dict[str, object],
@@ -905,25 +928,15 @@ def _load_eager_values(
     deferred: list[tuple[str, bytes]] = []
     # The values loaded, by name.
     values: dict[str, object] = {}
-    raw_names = saved.get("names", {})
-    waiting: list[tuple[str, bytes]] = (
-        [
-            (name, blob)
-            for name, blob in raw_names.items()
-            if isinstance(name, str) and isinstance(blob, bytes)
-        ]
-        if isinstance(raw_names, dict)
-        else []
-    )
+    waiting = _saved_name_entries(saved)
     while waiting:
         # A value naming another saved value loads after it.
         progress, missing = False, []
         for name, blob in waiting:
             try:
-                if compatible:
-                    namespace[name] = loads_shared(serialiser, blob, namespace)
-                else:
-                    namespace[name] = _load_portable(io.BytesIO(blob))
+                namespace[name] = _decode_saved_value(
+                    serialiser, blob, namespace, compatible=compatible
+                )
             except MissingName:
                 missing.append((name, blob))
                 continue

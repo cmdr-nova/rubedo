@@ -86,6 +86,50 @@ def test_mixed_results_preserve_order_and_only_ship_local_clip_bytes(
     assert capture.encoded_images(ship) == [expected[kind] for kind in order]
 
 
+def _rejected_receipt_case(limit: str, n: int) -> tuple[Capture, HostMedia, int | None]:
+    picture = receipt("picture", "image/jpeg", n, n)
+    video = receipt("video", "video/mp4", n)
+    capture = Capture("cell", media=("audio/wav", "video/mp4"), max_fps=n)
+    simple: dict[str, tuple[Capture, HostMedia, int | None]] = {
+        "mime": (capture, receipt("unknown", "image/gif", n, n), None),
+        "text": (Capture("cell", text_only=True), picture, None),
+        "edge": (capture, receipt("wide", "image/png", n, MAX_IMAGE_EDGE + n), None),
+        "pixels": (capture, receipt("large", "image/png", n, 7_000 + n), None),
+        "image-bytes": (
+            capture,
+            receipt("large", "image/png", MAX_IMAGE_BYTES + n, 5),
+            None,
+        ),
+        "media": (Capture("cell"), video, None),
+        "fps-on-image": (capture, picture, n),
+        "fps-max": (capture, video, n + 1),
+        "fps-unset": (Capture("cell", media=("video/mp4",)), video, n),
+        "fps-zero": (capture, video, 0),
+        "clip-bytes": (
+            capture,
+            receipt("large", "video/mp4", MAX_CLIP_BYTES + n),
+            None,
+        ),
+        "clip-cap": (
+            Capture("cell", media=("video/mp4",), max_clip_bytes=n - 1),
+            video,
+            None,
+        ),
+    }
+    if limit in simple:
+        return simple[limit]
+    if limit == "clip-budget":
+        for i in (1, 2):
+            capture.attach_host(receipt(f"large-{i}", "video/mp4", MAX_CLIP_BYTES))
+        return capture, video, None
+    if limit == "image-budget":
+        capture.attach_host(receipt("large", "image/png", MAX_IMAGE_BYTES, 5))
+        return capture, picture, None
+    capture = Capture("cell", media=("audio/wav", "video/mp4"), clip_room=64)
+    capture.attach(wav(2))  # 46 bytes take 64 bytes as base64.
+    return capture, video, None
+
+
 @settings(max_examples=hypothesis_profiles.cases(54))
 @given(
     st.sampled_from(
@@ -110,46 +154,7 @@ def test_mixed_results_preserve_order_and_only_ship_local_clip_bytes(
     st.integers(1, 128),
 )
 def test_rejected_host_receipts_do_not_change_the_capture(limit: str, n: int) -> None:
-    picture = receipt("picture", "image/jpeg", n, n)
-    video = receipt("video", "video/mp4", n)
-    capture = Capture("cell", media=("audio/wav", "video/mp4"), max_fps=n)
-    item, fps = picture, None
-    if limit == "mime":
-        item = receipt("unknown", "image/gif", n, n)
-    elif limit == "text":
-        capture = Capture("cell", text_only=True)
-    elif limit == "edge":
-        item = receipt("wide", "image/png", n, MAX_IMAGE_EDGE + n)
-    elif limit == "pixels":
-        item = receipt("large", "image/png", n, 7_000 + n)
-    elif limit == "image-bytes":
-        item = receipt("large", "image/png", MAX_IMAGE_BYTES + n, 5)
-    elif limit == "media":
-        capture, item = Capture("cell"), video
-    elif limit == "fps-on-image":
-        fps = n
-    elif limit == "fps-max":
-        item, fps = video, n + 1
-    elif limit == "fps-unset":
-        capture, item, fps = Capture("cell", media=("video/mp4",)), video, n
-    elif limit == "fps-zero":
-        item, fps = video, 0
-    elif limit == "clip-bytes":
-        item = receipt("large", "video/mp4", MAX_CLIP_BYTES + n)
-    elif limit == "clip-cap":
-        capture = Capture("cell", media=("video/mp4",), max_clip_bytes=n - 1)
-        item = video
-    elif limit == "clip-budget":
-        for i in (1, 2):
-            capture.attach_host(receipt(f"large-{i}", "video/mp4", MAX_CLIP_BYTES))
-        item = video
-    elif limit == "image-budget":
-        capture.attach_host(receipt("large", "image/png", MAX_IMAGE_BYTES, 5))
-    elif limit == "request-room":
-        capture = Capture("cell", media=("audio/wav", "video/mp4"), clip_room=64)
-        capture.attach(wav(2))  # 46 bytes take 64 bytes as base64.
-        item = video
-
+    capture, item, fps = _rejected_receipt_case(limit, n)
     before = capture.encoded_images()
     room = capture.room_left()
     with pytest.raises(ValueError):

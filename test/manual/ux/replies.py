@@ -7,6 +7,7 @@ long, brief. Anything else gets a short markdown answer.
     python3 e2e/fake_provider.py test/manual/ux/replies.py
 """
 
+from collections.abc import Callable
 from typing import Any
 
 from fake_provider import Reply, error, python, text
@@ -283,61 +284,51 @@ def last_user_text(request: dict[str, Any]) -> str:
     return ""
 
 
+_ASK_REPLIES: tuple[tuple[str, Callable[[], Reply]], ...] = (
+    ("<answers", lambda: text("ok, going with those (\u30fb\u03c9\u30fb)")),
+    ("ask on the side", lambda: python(ASK.replace("BLOCKING", "False"))),
+    ("ask me", lambda: python(ASK.replace("BLOCKING", "True"))),
+    # A wake notice names job ids, which can spell another keyword.
+    ("background job", lambda: text("both jobs are back (\u30fb\u03c9\u30fb)")),
+    (
+        "gallery markdown",
+        lambda: text(
+            "![remote image](https://example.com/evidence.png) and [normal link](https://example.com/)"
+        ),
+    ),
+    ("image gallery", lambda: python(GALLERY)),
+    ("d3", lambda: python(ARTIFACT_D3)),
+    ("hostile", lambda: text(HOSTILE)),
+    ("hang", lambda: text("", hang=True)),
+    # about twenty seconds of streaming, ending on a whole paragraph
+    ("slow", lambda: text(long_text(3), delay=0.15)),
+    ("fail", lambda: error(500, "the fake model failed on purpose")),
+    ("tool", lambda: python(TOOL)),
+    ("quick jobs", lambda: python(QUICK_JOBS)),
+    ("start jobs", lambda: python(JOBS)),
+    ("start agents", lambda: python(AGENTS)),
+    ("scrollable artifact", lambda: python(SCROLL_ARTIFACT)),
+    ("make an artifact", lambda: python(ARTIFACT)),
+    ("edit", lambda: python(EDIT)),
+    (
+        "think",
+        lambda: text(
+            MD, reasoning="Let me think about which tile this belongs in. " * 20
+        ),
+    ),
+    ("code", lambda: text(CODE)),
+    ("table", lambda: text(TABLE)),
+    ("long", lambda: text(long_text(30))),
+    ("brief", lambda: text("ok (\u30fb\u03c9\u30fb)")),
+)
+
+
 def script(request: dict[str, Any]) -> Reply:
     messages = request.get("messages", [])
     if messages and messages[-1].get("role") == "tool":
         return text("Done: the cell ran, its output is above.\n\n" + MD)
     ask = last_user_text(request).lower()
-    if "<answers" in ask:
-        return text("ok, going with those (\u30fb\u03c9\u30fb)")
-    if "ask on the side" in ask:
-        return python(ASK.replace("BLOCKING", "False"))
-    if "ask me" in ask:
-        return python(ASK.replace("BLOCKING", "True"))
-    # A wake notice names job ids, which can spell another keyword.
-    if "background job" in ask:
-        return text("both jobs are back (\u30fb\u03c9\u30fb)")
-    if "gallery markdown" in ask:
-        return text(
-            "![remote image](https://example.com/evidence.png) and [normal link](https://example.com/)"
-        )
-    if "image gallery" in ask:
-        return python(GALLERY)
-    if "d3" in ask:
-        return python(ARTIFACT_D3)
-    if "hostile" in ask:
-        return text(HOSTILE)
-    if "hang" in ask:
-        return text("", hang=True)
-    if "slow" in ask:
-        # about twenty seconds of streaming, ending on a whole paragraph
-        return text(long_text(3), delay=0.15)
-    if "fail" in ask:
-        return error(500, "the fake model failed on purpose")
-    if "tool" in ask:
-        return python(TOOL)
-    if "quick jobs" in ask:
-        return python(QUICK_JOBS)
-    if "start jobs" in ask:
-        return python(JOBS)
-    if "start agents" in ask:
-        return python(AGENTS)
-    if "scrollable artifact" in ask:
-        return python(SCROLL_ARTIFACT)
-    if "make an artifact" in ask:
-        return python(ARTIFACT)
-    if "edit" in ask:
-        return python(EDIT)
-    if "think" in ask:
-        return text(
-            MD, reasoning="Let me think about which tile this belongs in. " * 20
-        )
-    if "code" in ask:
-        return text(CODE)
-    if "table" in ask:
-        return text(TABLE)
-    if "long" in ask:
-        return text(long_text(30))
-    if "brief" in ask:
-        return text("ok (\u30fb\u03c9\u30fb)")
+    for needle, make_reply in _ASK_REPLIES:
+        if needle in ask:
+            return make_reply()
     return text(MD)
