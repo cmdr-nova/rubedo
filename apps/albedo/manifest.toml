@@ -36,6 +36,7 @@ packages = [
   { name = "albedo_ext_jj", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_sdk", "gleam_stdlib"], source = "local", path = "../../extensions/jj" },
   { name = "albedo_ext_lcm", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_lcm", "albedo_sdk", "gleam_json", "gleam_stdlib"], source = "local", path = "../../extensions/lcm" },
   { name = "albedo_ext_links", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_clock", "albedo_sdk", "albedo_sqlite", "albedo_web", "gleam_erlang", "gleam_http", "gleam_json", "gleam_stdlib", "mist", "sqlight"], source = "local", path = "../../extensions/links" },
+  { name = "albedo_ext_macos_messages", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_bytes", "albedo_clock", "albedo_env", "albedo_file", "albedo_process", "albedo_sdk", "gleam_erlang", "gleam_json", "gleam_otp", "gleam_stdlib"], source = "local", path = "../../extensions/macos_messages" },
   { name = "albedo_ext_mail", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_sdk", "gleam_http", "gleam_json", "gleam_stdlib", "mist"], source = "local", path = "../../extensions/mail" },
   { name = "albedo_ext_mcp", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_bytes", "albedo_clock", "albedo_env", "albedo_file", "albedo_http", "albedo_model", "albedo_ports", "albedo_process", "albedo_protect", "albedo_sdk", "albedo_sqlite", "albedo_sse", "gleam_erlang", "gleam_json", "gleam_otp", "gleam_regexp", "gleam_stdlib", "sqlight"], source = "local", path = "../../extensions/mcp" },
   { name = "albedo_ext_memory", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_bytes", "albedo_clock", "albedo_file", "albedo_sdk", "gleam_erlang", "gleam_json", "gleam_stdlib"], source = "local", path = "../../extensions/memory" },
@@ -144,6 +145,7 @@ albedo_ext_instructions = { path = "../../extensions/instructions" }
 albedo_ext_jj = { path = "../../extensions/jj" }
 albedo_ext_lcm = { path = "../../extensions/lcm" }
 albedo_ext_links = { path = "../../extensions/links" }
+albedo_ext_macos_messages = { path = "../../extensions/macos_messages" }
 albedo_ext_mail = { path = "../../extensions/mail" }
 albedo_ext_mcp = { path = "../../extensions/mcp" }
 albedo_ext_memory = { path = "../../extensions/memory" }

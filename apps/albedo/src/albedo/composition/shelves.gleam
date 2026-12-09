@@ -27,6 +27,7 @@ const built_in = [
   #("editor-mcp", #("reach", "mcp servers your editor shares")),
   #("discord", #("channels", "a discord bot for the session")),
   #("photon", #("channels", "imessage bridge over photon")),
+  #("macos-messages", #("channels", "read and send macOS Messages")),
   #("webhooks", #("channels", "signed requests wake a session")),
   #("proxy", #("channels", "your models as an openai api")),
   #("hooks", #("channels", "claude code style command hooks")),

@@ -24,6 +24,7 @@ import albedo_ext_instructions
 import albedo_ext_jj
 import albedo_ext_lcm
 import albedo_ext_links
+import albedo_ext_macos_messages
 import albedo_ext_mail
 import albedo_ext_mcp
 import albedo_ext_memory
@@ -140,6 +141,7 @@ pub fn declared() -> Config {
     albedo_ext_honcho.extension(),
     albedo_ext_discord.extension(),
     albedo_ext_photon.extension(),
+    albedo_ext_macos_messages.extension(),
     albedo_ext_hooks.extension(),
     albedo_ext_warm.extension(),
     albedo_ext_exa.extension(),

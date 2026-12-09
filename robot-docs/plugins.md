@@ -199,6 +199,10 @@ following, and scheduled prompts. See
   calls. It contributes nothing to a session, and the host grants that owner to
   the extension's storage handle as described in
   [shared library tables](extensions.md#shared-library-tables).
+- `PlatformPlugin` restricts an extension to the named host operating systems
+  ([`sdk/platform`](../packages/albedo_sdk/src/albedo_sdk/platform.gleam)). On
+  other platforms `extension.install` omits the extension rather than
+  quarantining it.
 
 `extension.install` quarantines any extension named after a reserved daemon
 settings section listed by

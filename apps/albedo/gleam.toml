@@ -57,6 +57,7 @@ albedo_ext_instructions = { path = "../../extensions/instructions" }
 albedo_ext_jj = { path = "../../extensions/jj" }
 albedo_ext_lcm = { path = "../../extensions/lcm" }
 albedo_ext_links = { path = "../../extensions/links" }
+albedo_ext_macos_messages = { path = "../../extensions/macos_messages" }
 albedo_ext_mail = { path = "../../extensions/mail" }
 albedo_ext_mcp = { path = "../../extensions/mcp" }
 albedo_ext_memory = { path = "../../extensions/memory" }

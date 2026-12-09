@@ -32,6 +32,7 @@ import albedo_sdk/network_context
 import albedo_sdk/oauth
 import albedo_sdk/page
 import albedo_sdk/peers
+import albedo_sdk/platform.{type Platform}
 import albedo_sdk/profiles
 import albedo_sdk/request_history
 import albedo_sdk/selection
@@ -885,6 +886,10 @@ pub type Plugin {
   /// an extension only while that extension runs there. The text stands on
   /// its own after the note's sentence; `""` adds nothing.
   LinkedSummaryPlugin(summary: fn(List(String)) -> String)
+  /// Restricts this extension to the named host operating systems. On other
+  /// platforms the extension is omitted during installation rather than
+  /// quarantined.
+  PlatformPlugin(platforms: List(Platform))
 }
 
 /// What a provider extension decides about a model on one of its saved
@@ -1881,20 +1886,54 @@ pub fn python_module(
   )
 }
 
-/// Install every extension, quarantining each one the daemon cannot run:
-/// a blank or repeated name, a missing requirement, an initialiser that
-/// fails or raises, or a default selection it makes invalid. The daemon
-/// starts on the rest; only storage the host owns stops it. `reserved` names
-/// what no extension may take: the settings sections the daemon declares
-/// itself and the harness base's owner name. Each `StartupPlugin` receives
-/// `host`.
+/// Whether `extension` runs on `host`: extensions with no `PlatformPlugin`
+/// run on every platform; otherwise every declared `PlatformPlugin` must
+/// include `host`.
+pub fn supports_platform(extension: Extension, host: Option(Platform)) -> Bool {
+  let constraints =
+    list.filter_map(extension.plugins, fn(plugin) {
+      case plugin {
+        PlatformPlugin(platforms) -> Ok(platforms)
+        _ -> Error(Nil)
+      }
+    })
+  platform.allows(constraints, host)
+}
+
+/// Install every extension supported on this host platform, quarantining each
+/// one the daemon cannot run: a blank or repeated name, a missing requirement,
+/// an initialiser that fails or raises, or a default selection it makes
+/// invalid. The daemon starts on the rest; only storage the host owns stops it.
+/// `reserved` names what no extension may take: the settings sections the
+/// daemon declares itself and the harness base's owner name. Each
+/// `StartupPlugin` receives `host`.
 pub fn install(
   installed: List(Extension),
   default_enabled: List(String),
   reserved: List(String),
   host: Startup,
 ) -> Result(#(List(Extension), List(Quarantined)), String) {
+  install_for_platform(
+    installed,
+    default_enabled,
+    reserved,
+    host,
+    platform.current(),
+  )
+}
+
+/// `install` evaluated against an explicit host `platform`, omitting
+/// extensions whose `PlatformPlugin` excludes `platform` without quarantining
+/// them.
+pub fn install_for_platform(
+  installed: List(Extension),
+  default_enabled: List(String),
+  reserved: List(String),
+  host: Startup,
+  current: Option(Platform),
+) -> Result(#(List(Extension), List(Quarantined)), String) {
   use _ <- result.try(storage.require_host(host.storage, "extension.install"))
+  let installed = list.filter(installed, supports_platform(_, current))
   let ledger = storage.ledger(host.storage)
   use #(installed, rejected) <- result.try(
     store.initialise(ledger, fn() {

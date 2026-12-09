@@ -8,6 +8,7 @@ so the namespace and the request are the daemon's own: no list of plugins or
 of instruction sources is kept here. An MCP server is configured so the `mcp`
 binding loads, and every shipped binding must have loaded."""
 
+import ast
 import json
 import re
 import sys
@@ -73,15 +74,43 @@ print(json.dumps({"needed": needed, "loaded": loaded}))
 """
 
 
+def _platforms_value(node: ast.stmt) -> ast.expr | None:
+    if (
+        isinstance(node, ast.AnnAssign)
+        and isinstance(node.target, ast.Name)
+        and node.target.id == "PLATFORMS"
+    ):
+        return node.value
+    if isinstance(node, ast.Assign) and any(
+        isinstance(target, ast.Name) and target.id == "PLATFORMS"
+        for target in node.targets
+    ):
+        return node.value
+    return None
+
+
+def _module_platforms(source: str) -> tuple[str, ...] | None:
+    """Read a top-level `PLATFORMS = (...)` tuple literal, if declared."""
+    for node in ast.parse(source).body:
+        expr = _platforms_value(node)
+        if expr is not None:
+            return tuple(ast.literal_eval(expr))
+    return None
+
+
 def shipped_bindings() -> list[str]:
-    """Every shipped plugin module with a `setup`: what some extension must
-    declare for the kernel to load it."""
+    """Every shipped plugin module with a `setup` supported on this platform:
+    what some extension must declare for the kernel to load it."""
     names = []
     for path in sorted(PLUGINS.iterdir()):
         source = path / "__init__.py" if path.is_dir() else path
         if path.name.startswith("_") or source.suffix != ".py" or not source.exists():
             continue
-        if re.search(r"^(async )?def setup\(", source.read_text(), re.MULTILINE):
+        text_body = source.read_text()
+        if re.search(r"^(async )?def setup\(", text_body, re.MULTILINE):
+            platforms = _module_platforms(text_body)
+            if platforms is not None and sys.platform not in platforms:
+                continue
             names.append(path.stem if path.is_file() else path.name)
     return names
 

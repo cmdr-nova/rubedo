@@ -7,6 +7,7 @@ import albedo/support/store_fixture
 import albedo_ext_agents/extension as agents
 import albedo_ext_discord/extension as discord
 import albedo_ext_honcho
+import albedo_ext_macos_messages
 import albedo_ext_mcp/extension as mcp
 import albedo_ext_photon
 import albedo_ext_skills/extension as skills
@@ -88,6 +89,7 @@ fn binding_instructions(name: String) -> List(String) {
     "agents" -> [agents.child_tool_instructions]
     "discord" -> [discord.instructions]
     "honcho" -> [albedo_ext_honcho.instructions]
+    "macos-messages" -> [albedo_ext_macos_messages.instructions]
     "photon" -> [albedo_ext_photon.instructions]
     "editor-mcp" -> [mcp.binding_instructions]
     "mcp" -> [

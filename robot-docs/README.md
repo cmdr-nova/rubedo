@@ -112,6 +112,8 @@ follow [wiki authoring instructions](AGENTS.md) and
   recall.
 - [Photon iMessage](../extensions/photon/README.md): direct texts, replies, and
   recovery.
+- [macOS Messages](../extensions/macos_messages/README.md): scoped local macOS
+  Messages reading and sending.
 - [Discord](../extensions/discord/README.md): bot configuration, messages, and
   delivery.
 - [Computer use](../extensions/cua/README.md): the CUA binding, driver

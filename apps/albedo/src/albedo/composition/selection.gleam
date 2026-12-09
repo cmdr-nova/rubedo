@@ -834,6 +834,7 @@ fn plugin_kind(plugin: extension.Plugin) -> String {
     extension.EditorMcpPlugin(_) -> "editor_mcp"
     extension.FeaturePlugin(_) -> "feature"
     extension.LinkedSummaryPlugin(_) -> "linked_summary"
+    extension.PlatformPlugin(_) -> "platform"
   }
 }
 
