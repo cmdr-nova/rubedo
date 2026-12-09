@@ -442,29 +442,13 @@ pub fn content(
     use ledger <- result.try(storage |> result.map_error(refusal.failure))
     use entry <- result.try(history_entry(ledger, id, entry_id))
     let revision = etag.strong(entry_id)
-    use cursor <- result.try(case list.key_find(parameters, "next") {
-      Error(_) -> Ok(#(0, 0))
-      Ok(token) -> {
-        use state <- result.try(
-          sdk_http_api.page_state(secret, req.path <> revision, token)
-          |> result.lazy_or(fn() {
-            let legacy = etag.strong(json.to_string(json.string(entry_id)))
-            sdk_http_api.page_state(secret, req.path <> legacy, token)
-          })
-          |> result.replace_error(sdk_http_api.invalid(
-            "content continuation does not belong to this entry",
-          )),
-        )
-        json.parse(state, {
-          use part <- decode.field("part", decode.int)
-          use offset <- decode.field("offset", decode.int)
-          decode.success(#(part, offset))
-        })
-        |> result.replace_error(sdk_http_api.invalid(
-          "invalid content continuation",
-        ))
-      }
-    })
+    use cursor <- result.try(content_cursor(
+      secret,
+      req.path,
+      entry_id,
+      revision,
+      parameters,
+    ))
     // Image fields are served whole by `image`, never as pages here.
     let parts =
       list.filter(entry.parts, fn(part) {
@@ -532,6 +516,38 @@ pub fn content(
     ))
   }
   http_api.answer(outcome)
+}
+
+fn content_cursor(
+  secret: String,
+  path: String,
+  entry_id: String,
+  revision: String,
+  parameters: List(#(String, String)),
+) -> Result(#(Int, Int), sdk_http_api.Failure) {
+  case list.key_find(parameters, "next") {
+    Error(_) -> Ok(#(0, 0))
+    Ok(token) -> {
+      use state <- result.try(
+        sdk_http_api.page_state(secret, path <> revision, token)
+        |> result.lazy_or(fn() {
+          let legacy = etag.strong(json.to_string(json.string(entry_id)))
+          sdk_http_api.page_state(secret, path <> legacy, token)
+        })
+        |> result.replace_error(sdk_http_api.invalid(
+          "content continuation does not belong to this entry",
+        )),
+      )
+      json.parse(state, {
+        use part <- decode.field("part", decode.int)
+        use offset <- decode.field("offset", decode.int)
+        decode.success(#(part, offset))
+      })
+      |> result.replace_error(sdk_http_api.invalid(
+        "invalid content continuation",
+      ))
+    }
+  }
 }
 
 /// The most entries one batched content read may name.
