@@ -90,26 +90,7 @@ pub fn session_enabled_and_deliverable_match_model_test_() -> albedo_property.Ti
     True -> storage.declare(base, [capability.Selection])
     False -> storage.declare(base, [])
   }
-  case tc.override {
-    None -> Nil
-    Some(value) -> {
-      let flag = case value {
-        True -> "1"
-        False -> "0"
-      }
-      let assert Ok(_) =
-        store.writing(ledger, fn(conn) {
-          albedo_sqlite.run(
-            "INSERT INTO session_extensions(session,name,enabled) VALUES('s1','target',"
-              <> flag
-              <> ")",
-            on: conn,
-            with: [],
-          )
-        })
-      Nil
-    }
-  }
+  write_session_override(ledger, tc.override)
   let expected_enabled = case tc.permitted, tc.override {
     False, _ -> False
     True, Some(value) -> value
@@ -158,6 +139,29 @@ pub fn session_enabled_and_deliverable_match_model_test_() -> albedo_property.Ti
       Ok(Nil)
     })
   assert store.close(ledger) == Ok(Nil)
+}
+
+fn write_session_override(ledger: store.Store, override: Option(Bool)) -> Nil {
+  case override {
+    None -> Nil
+    Some(value) -> {
+      let flag = case value {
+        True -> "1"
+        False -> "0"
+      }
+      let assert Ok(_) =
+        store.writing(ledger, fn(conn) {
+          albedo_sqlite.run(
+            "INSERT INTO session_extensions(session,name,enabled) VALUES('s1','target',"
+              <> flag
+              <> ")",
+            on: conn,
+            with: [],
+          )
+        })
+      Nil
+    }
+  }
 }
 
 pub fn selection_fails_closed_when_store_table_is_missing_test() -> Nil {
