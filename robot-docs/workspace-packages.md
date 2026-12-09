@@ -86,9 +86,10 @@ package's name, so the module `albedo_process/memo` compiles to the atom
     names each table and builds its single handle. The first caller that finds
     no table creates it in an unlinked owner that idles for the VM's lifetime,
     and killing that owner drops its entries.
-  - `pinned` keeps values for the VM's lifetime in persistent terms, `flag` sets
-    flags in the calling process's dictionary, and `within.run` runs work on a
-    helper that it kills at a deadline.
+  - `atomic` wraps lock-free 64-bit BEAM `atomics` arrays, `pinned` keeps values
+    for the VM's lifetime in persistent terms, `flag` sets flags in the calling
+    process's dictionary, `local` stores typed process-dictionary entries, and
+    `within.run` runs work on a helper that it kills at a deadline.
 - [`albedo_ports`](../packages/albedo_ports/src/albedo_ports.gleam) opens
   programs through ports with typed settings and events, selective reads, and
   deadline kills. `albedo_ports/subprocess` runs a bounded command with an

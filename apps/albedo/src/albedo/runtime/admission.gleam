@@ -16,6 +16,7 @@ import albedo_clock
 import albedo_env/log
 import albedo_process
 import albedo_process/actor_call
+import albedo_process/atomic.{type Atomic}
 import albedo_process/pinned
 import albedo_protect
 import gleam/bool
@@ -69,7 +70,8 @@ pub type Cleanup {
 
 type Table
 
-type Gate
+type Gate =
+  Atomic
 
 // Rows of the pool's ETS table, keyed by their second element. Each key type
 // below is distinct, so rows of different kinds never collide.
@@ -193,10 +195,6 @@ type TableOption {
   Set
   Keypos(Int)
   WriteConcurrency(Bool)
-}
-
-type AtomicsOption {
-  Signed(Bool)
 }
 
 type UniqueOption {
@@ -387,13 +385,13 @@ fn owner_failed(ticket: Ticket, failed: fn(String) -> Nil) -> Nil {
 }
 
 fn new_gate() -> Gate {
-  let gate = atomics_new(2, [Signed(False)])
-  atomics_put(gate, 2, 1)
+  let gate = atomic.new_unsigned(2)
+  atomic.put(gate, 2, 1)
   gate
 }
 
 fn claim(ticket: Ticket, outcome: Int) -> Bool {
-  exchanged(compare_exchange(ticket.gate, 1, 0, outcome))
+  atomic.compare_exchange(ticket.gate, 1, 0, outcome)
 }
 
 /// Takes the row's wrapped id, payload, and failure callback already built,
@@ -707,10 +705,10 @@ fn cancelled(
 /// A zero count cannot be acquired again, so cleanup racing release either
 /// retains the original slot or joins the resource's coalesced settled intent.
 fn acquire_anchor(ticket: Ticket) -> Option(Ticket) {
-  case atomics_get(ticket.gate, 2) {
+  case atomic.get(ticket.gate, 2) {
     0 -> None
     count ->
-      case exchanged(compare_exchange(ticket.gate, 2, count, count + 1)) {
+      case atomic.compare_exchange(ticket.gate, 2, count, count + 1) {
         True -> Some(ticket)
         False -> acquire_anchor(ticket)
       }
@@ -721,7 +719,7 @@ fn release_anchor(anchor: Option(Ticket)) -> Nil {
   case anchor {
     None -> Nil
     Some(ticket) ->
-      case atomics_sub_get(ticket.gate, 2, 1) {
+      case atomic.sub_get(ticket.gate, 2, 1) {
         0 -> release(ticket)
         _ -> Nil
       }
@@ -742,7 +740,7 @@ pub fn release(ticket: Ticket) -> Nil {
         False -> release(ticket)
       }
     Ok(Slot(phase: Retained, relay:, ..) as row) ->
-      case atomics_get(ticket.gate, 2) {
+      case atomic.get(ticket.gate, 2) {
         0 ->
           case replace(ticket, row, Free(ticket.key)) {
             True -> finish_release(table, relay)
@@ -1529,10 +1527,6 @@ pub fn unknown_generation(pool: Pool, generation: a) -> Nil {
   )
 }
 
-fn exchanged(result: Dynamic) -> Bool {
-  result == atom.to_dynamic(atom.create("ok"))
-}
-
 fn info(pid: Pid, item: Atom) -> Int {
   case decode.run(process_info(pid, item), decode.at([1], decode.int)) {
     Ok(value) -> value
@@ -1633,23 +1627,3 @@ fn select_replace(
 
 @external(erlang, "ets", "update_counter")
 fn update_counter(table: Table, counter: Counter, operation: #(Int, Int)) -> Int
-
-@external(erlang, "atomics", "new")
-fn atomics_new(size: Int, options: List(AtomicsOption)) -> Gate
-
-@external(erlang, "atomics", "put")
-fn atomics_put(gate: Gate, index: Int, value: Int) -> Dynamic
-
-@external(erlang, "atomics", "get")
-fn atomics_get(gate: Gate, index: Int) -> Int
-
-@external(erlang, "atomics", "sub_get")
-fn atomics_sub_get(gate: Gate, index: Int, value: Int) -> Int
-
-@external(erlang, "atomics", "compare_exchange")
-fn compare_exchange(
-  gate: Gate,
-  index: Int,
-  expected: Int,
-  desired: Int,
-) -> Dynamic

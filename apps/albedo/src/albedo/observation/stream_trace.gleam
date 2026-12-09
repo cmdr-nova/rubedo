@@ -12,7 +12,7 @@
 //// reads them once the call has ended.
 
 import albedo_model as types
-import gleam/dynamic.{type Dynamic}
+import albedo_process/atomic.{type Atomic}
 import gleam/erlang/process.{type Subject}
 import gleam/option.{type Option, None, Some}
 import gleam/string
@@ -25,7 +25,8 @@ pub opaque type Trace {
   )
 }
 
-type Counters
+type Counters =
+  Atomic
 
 /// What a call streamed: the delay before its first event, how many events
 /// came, and how many bytes of thinking and of answer (text and call
@@ -58,18 +59,6 @@ pub type Reported {
 /// A response that reported nothing about itself.
 pub const unreported = Reported(None, None, None, None, None, None, None)
 
-@external(erlang, "atomics", "new")
-fn new_counters(size: Int, options: List(Nil)) -> Counters
-
-@external(erlang, "atomics", "put")
-fn put(counters: Counters, index: Int, value: Int) -> Dynamic
-
-@external(erlang, "atomics", "add")
-fn add(counters: Counters, index: Int, value: Int) -> Dynamic
-
-@external(erlang, "atomics", "get")
-fn get(counters: Counters, index: Int) -> Int
-
 const first_event = 1
 
 const events = 2
@@ -81,7 +70,7 @@ const output = 4
 /// A trace for a call that starts at `started_ms`, made by the process that
 /// will read what it reported.
 pub fn new(started_ms: Int) -> Trace {
-  Trace(new_counters(4, []), started_ms, process.new_subject())
+  Trace(atomic.new(4), started_ms, process.new_subject())
 }
 
 /// Counts one streamed event, arriving at `now_ms`. What the response
@@ -113,17 +102,16 @@ fn count(
   now_ms: Int,
   text: Option(#(Int, String)),
 ) -> Nil {
-  let _recorded = case get(counters, events) {
-    0 -> put(counters, first_event, now_ms - started_ms)
-    _ -> dynamic.nil()
+  case atomic.get(counters, events) {
+    0 -> atomic.put(counters, first_event, now_ms - started_ms)
+    _ -> Nil
   }
-  let _incremented = add(counters, events, 1)
-  let _added = case text {
+  atomic.add(counters, events, 1)
+  case text {
     Some(#(counter, text)) ->
-      add(counters, counter, string.code_unit_size(text))
-    None -> dynamic.nil()
+      atomic.add(counters, counter, string.code_unit_size(text))
+    None -> Nil
   }
-  Nil
 }
 
 /// What the response reported about itself, read once by the process that
@@ -168,14 +156,14 @@ fn note(reported: Reported, event: types.Event, at_ms: Int) -> Reported {
 /// What the call has streamed so far.
 pub fn streamed(trace: Trace) -> Streamed {
   let Trace(counters, _, _) = trace
-  let count = get(counters, events)
+  let count = atomic.get(counters, events)
   Streamed(
     first_event_ms: case count {
       0 -> None
-      _ -> Some(get(counters, first_event))
+      _ -> Some(atomic.get(counters, first_event))
     },
     events: count,
-    thinking_bytes: get(counters, thinking),
-    output_bytes: get(counters, output),
+    thinking_bytes: atomic.get(counters, thinking),
+    output_bytes: atomic.get(counters, output),
   )
 }

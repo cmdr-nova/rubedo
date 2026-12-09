@@ -16,6 +16,7 @@ import albedo_lint/process_local_owner_test
 import albedo_lint/process_registration_test
 import albedo_lint/refusal_owner_test
 import albedo_lint/runtime_ffi_owners_test
+import albedo_lint/runtime_primitives_owner_test
 import albedo_lint/storage_rules_test
 import albedo_lint/store_discipline_test
 import albedo_lint/text_decisions_test
@@ -38,6 +39,7 @@ pub fn main() -> Nil {
   package_rules_test.run(root <> "/package_rules_test")
   process_registration_test.run(root <> "/process_registration_test")
   runtime_ffi_owners_test.run(root <> "/runtime_ffi_owners_test")
+  runtime_primitives_owner_test.run(root <> "/runtime_primitives_owner_test")
   storage_rules_test.run(root <> "/storage_rules_test")
   capability_rules_test.run(root <> "/capability_rules_test")
   text_decisions_test.run(root <> "/text_decisions_test")

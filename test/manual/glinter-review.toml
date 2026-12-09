@@ -24,6 +24,7 @@ albedo_process_registration = "error"
 albedo_extension_raw_store = "error"
 albedo_extension_spawn = "error"
 albedo_extension_capability = "error"
+albedo_atomics_owner = "error"
 albedo_dynamic_atom = "error"
 albedo_unused_exports = "warning"
 
@@ -69,6 +70,7 @@ ffi_usage = "off"
   "avoid_panic",
   "unused_exports",
   "albedo_actor_call",
+  "albedo_atomics_owner",
   "albedo_clock",
   "albedo_dynamic_atom",
   "albedo_env_owner",
@@ -106,6 +108,7 @@ ffi_usage = "off"
   "avoid_panic",
   "unused_exports",
   "albedo_actor_call",
+  "albedo_atomics_owner",
   "albedo_clock",
   "albedo_dynamic_atom",
   "albedo_env_owner",
@@ -143,6 +146,7 @@ ffi_usage = "off"
   "avoid_panic",
   "unused_exports",
   "albedo_actor_call",
+  "albedo_atomics_owner",
   "albedo_clock",
   "albedo_dynamic_atom",
   "albedo_env_owner",
@@ -180,6 +184,7 @@ ffi_usage = "off"
   "panic_without_message",
   "unused_exports",
   "albedo_actor_call",
+  "albedo_atomics_owner",
   "albedo_clock",
   "albedo_dynamic_atom",
   "albedo_env_owner",

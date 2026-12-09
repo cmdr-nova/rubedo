@@ -9,6 +9,7 @@ import albedo_lint/erlang_registrations
 import albedo_lint/index
 import albedo_lint/registrations
 import albedo_lint/rules/actor_call
+import albedo_lint/rules/atomics_owner
 import albedo_lint/rules/banned_stdlib
 import albedo_lint/rules/clock
 import albedo_lint/rules/core_extension_import
@@ -82,6 +83,7 @@ pub fn main() -> Nil {
         text_decisions.rule(index),
         token_estimates.rule(index),
         actor_call.rule(index),
+        atomics_owner.rule(index),
         clock.rule(index),
         dynamic_atom.rule(index),
         env_owner.rule(index),

@@ -16,6 +16,7 @@ import albedo_clock
 import albedo_env
 import albedo_file
 import albedo_process
+import albedo_process/atomic
 import gleam/bit_array
 import gleam/bool
 import gleam/bytes_tree
@@ -52,7 +53,8 @@ pub type Spare {
 }
 
 /// A one-slot `atomics` array shared by a handle and its custodian.
-pub type Atomics
+pub type Atomics =
+  atomic.Atomic
 
 /// The session a spare adopts.
 pub type Spec {
@@ -114,18 +116,18 @@ fn down_text(down: process.Down) -> String {
 
 /// Whether the spare is still unused and its custodian alive.
 pub fn current(spare: Spare) -> Bool {
-  atomics_get(spare.settled, 1) == 0 && process.is_alive(spare.custodian)
+  atomic.get(spare.settled, 1) == 0 && process.is_alive(spare.custodian)
 }
 
 /// Ends an unused spare. A dead custodian's spare is cleaned up here, from
 /// the identity the handle kept.
 pub fn stop(spare: Spare) -> Result(Nil, String) {
-  case atomics_get(spare.settled, 1) {
+  case atomic.get(spare.settled, 1) {
     1 -> Ok(Nil)
     _ ->
       case request(spare.custodian, Stop) {
         Error(CustodianLost) ->
-          case atomics_get(spare.settled, 1) {
+          case atomic.get(spare.settled, 1) {
             1 -> Ok(Nil)
             _ -> spare.cleanup(spare.fields)
           }
@@ -138,7 +140,7 @@ pub fn stop(spare: Spare) -> Result(Nil, String) {
 /// Adoption consumes eligibility. Failed cleanup keeps the custodian for
 /// stop. Only confirmed loss permits a fresh launch.
 pub fn adopt(spare: Spare, spec: Spec) -> Adoption {
-  case atomics_get(spare.settled, 1) {
+  case atomic.get(spare.settled, 1) {
     1 -> Missing
     _ ->
       case request(spare.custodian, Adopt(_, spec)) {
@@ -230,11 +232,11 @@ fn custody(
     atom.create("albedo_spare"),
     int.to_string(result.unwrap(pid, 0)),
   )
-  let settled = atomics_new(1, [])
+  let settled = atomic.new(1)
   let checked = fn(value) {
     case cleanup(value) {
       Ok(Nil) -> {
-        let _marked = atomics_put(settled, 1, 1)
+        atomic.put(settled, 1, 1)
         Ok(Nil)
       }
       failed -> failed
@@ -264,7 +266,7 @@ pub fn hold(
   case process.receive(reply, startup_ms) {
     Ok(Ok(spare)) -> spare
     Ok(Error(_)) | Error(Nil) ->
-      Spare(custodian, atomics_new(1, []), fields, cleanup)
+      Spare(custodian, atomic.new(1), fields, cleanup)
   }
 }
 
@@ -476,14 +478,11 @@ fn wait(held: Held) -> Nil {
           held.cleanup,
         )
       case result {
-        Ready -> {
-          let _marked = atomics_put(held.settled, 1, 1)
-          Nil
-        }
+        Ready -> atomic.put(held.settled, 1, 1)
         _ -> Nil
       }
       process.send(reply, result)
-      case atomics_get(held.settled, 1) {
+      case atomic.get(held.settled, 1) {
         1 -> Nil
         _ -> failed_wait(held)
       }
@@ -868,12 +867,3 @@ type Event {
   ZygoteFailed(String)
   SpareCleanupFailed(String)
 }
-
-@external(erlang, "atomics", "new")
-fn atomics_new(size: Int, options: List(Nil)) -> Atomics
-
-@external(erlang, "atomics", "get")
-fn atomics_get(atomics: Atomics, index: Int) -> Int
-
-@external(erlang, "atomics", "put")
-fn atomics_put(atomics: Atomics, index: Int, value: Int) -> Dynamic

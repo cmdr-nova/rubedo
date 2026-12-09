@@ -6,6 +6,7 @@
 import albedo_lint/capability_table
 import albedo_lint/index
 import albedo_lint/layout
+import albedo_lint/rules/atomics_owner
 import albedo_lint/rules/banned_stdlib
 import albedo_lint/rules/clock
 import albedo_lint/rules/core_extension_import
@@ -782,6 +783,9 @@ fn glinter_test_ignores_and_twins(root: String) -> Nil {
         "@external(erlang, \"erlang\", \"get\")",
         "fn dict_raw(key: String) -> String",
         "",
+        "@external(erlang, \"atomics\", \"new\")",
+        "fn atomics_raw(size: Int, options: List(Nil)) -> a",
+        "",
         "fn estimate_size(text: String) -> Int {",
         "  string.byte_size(text) / 4",
         "}",
@@ -803,6 +807,7 @@ fn glinter_test_ignores_and_twins(root: String) -> Nil {
         "  String,",
         "  atom.Atom,",
         "  atom.Atom,",
+        "  c,",
         "  a,",
         "  b,",
         "  Nil,",
@@ -825,6 +830,7 @@ fn glinter_test_ignores_and_twins(root: String) -> Nil {
         "    dict_raw(\"k\"),",
         "    atom_raw(error),",
         "    atom.create(error),",
+        "    atomics_raw(1, []),",
         "    feature.run(),",
         "    store.empty(),",
         "    process.sleep(1),",
@@ -948,6 +954,7 @@ fn all_project_rules(indexed: index.Index) -> List(rule.Rule) {
     text_scalars.rule(indexed),
     text_decisions.rule(indexed),
     token_estimates.rule(indexed),
+    atomics_owner.rule(indexed),
     clock.rule(indexed),
     dynamic_atom.rule(indexed),
     env_owner.rule(indexed),

@@ -7,6 +7,7 @@
 import albedo_clock
 import albedo_process
 import albedo_process/actor_call
+import albedo_process/atomic.{type Atomic}
 import albedo_process/local
 import albedo_protect
 import albedo_sdk/core_tables
@@ -213,29 +214,20 @@ fn close_connections(
 
 /// Whether the writer finished closing every connection: one cell shared by
 /// every copy of the `Store`, set by the writer as its last step.
-type Closed
+type Closed =
+  Atomic
 
 fn new_closed() -> Closed {
-  atomics_new(1, [])
+  atomic.new(1)
 }
 
 fn mark_closed(closed: Closed) -> Nil {
-  let _marked = atomics_put(closed, 1, 1)
-  Nil
+  atomic.put(closed, 1, 1)
 }
 
 fn is_closed(closed: Closed) -> Bool {
-  atomics_get(closed, 1) == 1
+  atomic.get(closed, 1) == 1
 }
-
-@external(erlang, "atomics", "new")
-fn atomics_new(arity: Int, options: List(Nil)) -> Closed
-
-@external(erlang, "atomics", "put")
-fn atomics_put(cell: Closed, index: Int, value: Int) -> dynamic.Dynamic
-
-@external(erlang, "atomics", "get")
-fn atomics_get(cell: Closed, index: Int) -> Int
 
 /// Runs `first` and every run already queued behind it in one transaction,
 /// then delivers their results: a burst of writes pays for one commit, and

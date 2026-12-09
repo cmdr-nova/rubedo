@@ -4,6 +4,7 @@
 
 import albedo_file
 import albedo_ports
+import albedo_process/atomic.{type Atomic}
 import albedo_process/pinned
 import gleam/bit_array
 import gleam/bool
@@ -86,7 +87,8 @@ const budget_cell = 2
 
 const average_cell = 3
 
-type Cells
+type Cells =
+  Atomic
 
 fn pressure_pin() -> pinned.Pinned(Cells) {
   pinned.new("albedo/lifecycle/host_memory")
@@ -96,8 +98,8 @@ fn cells() -> Cells {
   case pinned.get(pressure_pin(), "kernel_pressure") {
     Ok(cells) -> cells
     Error(Nil) -> {
-      let cells = new_atomics(3, [])
-      let _stored = atomics_put(cells, average_cell, 30 * 1024)
+      let cells = atomic.new(3)
+      atomic.put(cells, average_cell, 30 * 1024)
       pinned.put(pressure_pin(), "kernel_pressure", cells)
       cells
     }
@@ -106,38 +108,34 @@ fn cells() -> Cells {
 
 /// Whether the last sweep found live kernels near the budget.
 pub fn kernel_pressure() -> Bool {
-  atomics_get(cells(), pressed_cell) == 1
+  atomic.get(cells(), pressed_cell) == 1
 }
 
 /// Whether `live` kernels at the last measured average would come near the
 /// budget, or the sweep already found them there. No budget is pressure.
 pub fn live_kernel_pressure(live: Int) -> Bool {
   let cells = cells()
-  let budget = atomics_get(cells, budget_cell)
-  atomics_get(cells, pressed_cell) == 1
+  let budget = atomic.get(cells, budget_cell)
+  atomic.get(cells, pressed_cell) == 1
   || budget == 0
-  || live * atomics_get(cells, average_cell) * 10 > budget * 9
+  || live * atomic.get(cells, average_cell) * 10 > budget * 9
 }
 
 pub fn set_kernel_pressure(pressed: Bool) -> Nil {
-  let _stored =
-    atomics_put(cells(), pressed_cell, case pressed {
-      True -> 1
-      False -> 0
-    })
-  Nil
+  atomic.put(cells(), pressed_cell, case pressed {
+    True -> 1
+    False -> 0
+  })
 }
 
 pub fn set_kernel_budget(kilobytes: Int) -> Nil {
-  let _stored = atomics_put(cells(), budget_cell, kilobytes)
-  Nil
+  atomic.put(cells(), budget_cell, kilobytes)
 }
 
 /// Record the average kernel footprint. A non-positive average is ignored.
 pub fn set_kernel_average(kilobytes: Int) -> Nil {
   use <- bool.guard(when: kilobytes <= 0, return: Nil)
-  let _stored = atomics_put(cells(), average_cell, kilobytes)
-  Nil
+  atomic.put(cells(), average_cell, kilobytes)
 }
 
 // ---- processes ------------------------------------------------------------------
@@ -248,15 +246,6 @@ fn run_regex(
 
 @external(erlang, "os", "cmd")
 fn os_cmd(command: Charlist) -> Charlist
-
-@external(erlang, "atomics", "new")
-fn new_atomics(size: Int, options: List(Atom)) -> Cells
-
-@external(erlang, "atomics", "get")
-fn atomics_get(cells: Cells, index: Int) -> Int
-
-@external(erlang, "atomics", "put")
-fn atomics_put(cells: Cells, index: Int, value: Int) -> Dynamic
 
 @external(erlang, "erlang", "processes")
 fn processes() -> List(Pid)

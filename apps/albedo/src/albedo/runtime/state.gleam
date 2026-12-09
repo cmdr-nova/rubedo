@@ -9,6 +9,7 @@ import albedo/runtime/admission
 import albedo/runtime/catalog as session_catalog
 import albedo/runtime/shared.{type Shared}
 import albedo_model
+import albedo_process/atomic.{type Atomic}
 import albedo_sdk/client_api
 import albedo_sdk/command
 import albedo_sdk/compaction_prompt
@@ -20,7 +21,6 @@ import albedo_sdk/peers
 import albedo_sdk/store
 import gleam/bool
 import gleam/dict.{type Dict}
-import gleam/dynamic.{type Dynamic}
 import gleam/erlang/process.{type Subject}
 import gleam/erlang/reference.{type Reference}
 import gleam/list
@@ -695,36 +695,28 @@ pub type ShutdownRequest {
 /// The deadline a shutdown works to, shared between the runtime actor and
 /// its shutdown worker. A later stop with an earlier deadline tightens it
 /// while the worker runs, and the worker reads it at each wait.
-pub type StopDeadline
+pub opaque type StopDeadline {
+  StopDeadline(cell: Atomic)
+}
 
 /// A shared deadline at the monotonic time `at`.
 pub fn stop_deadline(at: Int) -> StopDeadline {
-  let deadline = atomics_new(1, [])
-  let _written = atomics_put(deadline, 1, at)
-  deadline
+  let cell = atomic.new(1)
+  atomic.put(cell, 1, at)
+  StopDeadline(cell)
 }
 
 /// Moves the deadline to `at` when that is earlier. Only the runtime actor
 /// writes it.
 pub fn tighten(deadline: StopDeadline, at: Int) -> Nil {
   use <- bool.guard(when: at >= stop_deadline_at(deadline), return: Nil)
-  let _written = atomics_put(deadline, 1, at)
-  Nil
+  atomic.put(deadline.cell, 1, at)
 }
 
 /// The deadline's monotonic time now.
 pub fn stop_deadline_at(deadline: StopDeadline) -> Int {
-  atomics_get(deadline, 1)
+  atomic.get(deadline.cell, 1)
 }
-
-@external(erlang, "atomics", "new")
-fn atomics_new(size: Int, options: List(Nil)) -> StopDeadline
-
-@external(erlang, "atomics", "put")
-fn atomics_put(deadline: StopDeadline, index: Int, value: Int) -> Dynamic
-
-@external(erlang, "atomics", "get")
-fn atomics_get(deadline: StopDeadline, index: Int) -> Int
 
 /// What a stop call learned.
 pub type StopAnswer {

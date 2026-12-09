@@ -13,6 +13,7 @@ import albedo/refusal.{type Refusal}
 import albedo/storage/operations
 import albedo_bytes/term_codec
 import albedo_model as types
+import albedo_process/atomic.{type Atomic}
 import albedo_sdk/compaction
 import gleam/bool
 import gleam/dynamic.{type Dynamic}
@@ -205,27 +206,16 @@ pub fn new_run(
 }
 
 /// the worker can check for stop even if the session actor stalls.
-pub type Latch
-
-@external(erlang, "atomics", "new")
-fn new_atomics(size: Int, options: List(Nil)) -> Latch
-
-@external(erlang, "atomics", "put")
-fn put(latch: Latch, index: Int, value: Int) -> Dynamic
-
-@external(erlang, "atomics", "get")
-fn get(latch: Latch, index: Int) -> Int
-
-@external(erlang, "atomics", "compare_exchange")
-fn compare_exchange(latch: Latch, index: Int, from: Int, to: Int) -> Dynamic
+pub opaque type Latch {
+  Latch(cells: Atomic)
+}
 
 pub fn latch() -> Latch {
-  new_atomics(3, [])
+  Latch(atomic.new(3))
 }
 
 fn raise(latch: Latch) -> Nil {
-  let _written = put(latch, 1, 1)
-  Nil
+  atomic.put(latch.cells, 1, 1)
 }
 
 /// Cancel an auxiliary provider worker through the same latch as a turn.
@@ -235,7 +225,7 @@ pub fn cancel_call(worker: process.Pid, stop: Latch) -> Nil {
 }
 
 pub fn raised(latch: Latch) -> Bool {
-  get(latch, 1) == 1
+  atomic.get(latch.cells, 1) == 1
 }
 
 const request_gate = 3
@@ -277,13 +267,12 @@ fn restarting_request_state(state: Int) -> Bool {
 }
 
 fn advance_request(latch: Latch, from: Int, to: Int) -> Bool {
-  compare_exchange(latch, request_gate, from, to)
-  == atom.to_dynamic(atom.create("ok"))
+  atomic.compare_exchange(latch.cells, request_gate, from, to)
 }
 
 /// provider start must see inbox changes that arrived during preparation.
 pub fn begin_request(latch: Latch) -> Request {
-  let state = get(latch, request_gate)
+  let state = atomic.get(latch.cells, request_gate)
   case state < max_restarts && !raised(latch) {
     True -> {
       let _advanced = advance_request(latch, state, active_request + state)
@@ -299,14 +288,14 @@ pub fn request_restartable(run: Run) -> Bool {
     Turn(..) ->
       !run.cancelled
       && !raised(run.stop)
-      && restartable_request_state(get(run.stop, request_gate))
+      && restartable_request_state(atomic.get(run.stop.cells, request_gate))
     _ -> False
   }
 }
 
 pub fn restart_request(run: Run) -> Nil {
   use <- bool.guard(!request_restartable(run), Nil)
-  let state = get(run.stop, request_gate)
+  let state = atomic.get(run.stop.cells, request_gate)
   case
     restartable_request_state(state)
     && advance_request(run.stop, state, restarting_request + restarts(state))
@@ -317,13 +306,13 @@ pub fn restart_request(run: Run) -> Nil {
 }
 
 pub fn restart_pending(latch: Latch) -> Bool {
-  restarting_request_state(get(latch, request_gate))
+  restarting_request_state(atomic.get(latch.cells, request_gate))
 }
 
 /// a stopped helper can still have output in flight when its replacement starts.
 pub fn claim_request(request: Request, visible: fn() -> Bool) -> Bool {
   let Request(latch, generation) = request
-  let state = get(latch, request_gate)
+  let state = atomic.get(latch.cells, request_gate)
   use <- bool.guard(
     restarts(state) != generation || restarting_request_state(state),
     False,
@@ -342,7 +331,7 @@ pub fn claim_request(request: Request, visible: fn() -> Bool) -> Bool {
 
 pub fn take_request_restart(latch: Latch) -> Bool {
   use <- bool.guard(raised(latch), False)
-  let state = get(latch, request_gate)
+  let state = atomic.get(latch.cells, request_gate)
   case restarting_request_state(state) {
     True -> advance_request(latch, state, state - restarting_request + 1)
     False -> False
@@ -366,7 +355,7 @@ pub fn select_restart(
 pub fn quiet(activity: Activity) -> Bool {
   case activity {
     Running(Run(work: Turn(..), stop:, ..)) -> {
-      let _written = put(stop, 2, 1)
+      atomic.put(stop.cells, 2, 1)
       True
     }
     _ -> False
@@ -376,13 +365,12 @@ pub fn quiet(activity: Activity) -> Bool {
 /// Clear the quiet slot before continuing onto another step, so a steering
 /// input or `Stopping` hook leaves the next step free to continue or reply.
 pub fn unquiet(latch: Latch) -> Nil {
-  let _written = put(latch, 2, 0)
-  Nil
+  atomic.put(latch.cells, 2, 0)
 }
 
 /// Whether the session let this step end without user-facing output.
 pub fn quieted(latch: Latch) -> Bool {
-  get(latch, 2) == 1
+  atomic.get(latch.cells, 2) == 1
 }
 
 /// Tell a run's worker its cancel latch went up, so a worker waiting on its

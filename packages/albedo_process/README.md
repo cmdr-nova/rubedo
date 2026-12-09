@@ -23,6 +23,8 @@ These modules label processes, bound calls, and coordinate concurrent work:
 
 These modules manage shared process state, registries, and one-shot wakeups:
 
+- [`albedo_process/atomic`](src/albedo_process/atomic.gleam) wraps lock-free
+  64-bit BEAM `atomics` arrays.
 - [`albedo_process/flag`](src/albedo_process/flag.gleam) stores per-process
   boolean flags in the calling process's dictionary.
 - [`albedo_process/memo`](src/albedo_process/memo.gleam) stores expiring values.

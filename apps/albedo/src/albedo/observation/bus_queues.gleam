@@ -11,6 +11,7 @@
 //// test builds its own with `private` so other tests in the same VM cannot
 //// add events to its queues.
 
+import albedo_process/atomic.{type Atomic}
 import albedo_process/registry.{type Registry}
 import albedo_protect
 import gleam/bit_array
@@ -34,7 +35,8 @@ const overflowed = 1
 
 const woken = 2
 
-type Control
+type Control =
+  Atomic
 
 type Queue
 
@@ -84,7 +86,7 @@ pub fn subscribe_filtered(
 ) -> Subscription {
   let filter = #(0, members(sessions))
   let ref = reference.new()
-  let control = new_atomics(2, [#(atom.create("signed"), False)])
+  let control = atomic.new_unsigned(2)
   let ready = process.new_subject()
   let watcher =
     process.spawn_unlinked(fn() {
@@ -288,7 +290,7 @@ fn admit(
   control: Control,
   attempts: Int,
 ) -> Nil {
-  case atomics_get(control, overflowed), attempts {
+  case atomic.get(control, overflowed), attempts {
     1, _ -> Nil
     _, 0 -> overflow(bus, ref, notify, control)
     _, _ ->
@@ -373,7 +375,7 @@ fn overflow(
   control: Control,
 ) -> Nil {
   use <- bool.guard(
-    when: compare_exchange(control, overflowed, 0, 1) != ok(),
+    when: !atomic.compare_exchange(control, overflowed, 0, 1),
     return: Nil,
   )
   let _deleted = ets_delete(bus.queues, ref)
@@ -382,7 +384,7 @@ fn overflow(
 
 fn wake(notify: fn() -> Nil, control: Control) -> Nil {
   use <- bool.guard(
-    when: compare_exchange(control, woken, 0, 1) != ok(),
+    when: !atomic.compare_exchange(control, woken, 0, 1),
     return: Nil,
   )
   let _notified = albedo_protect.attempt(notify)
@@ -412,7 +414,7 @@ fn drain_queue(
   control: Control,
   attempts: Int,
 ) -> Result(#(List(String), Bool), Nil) {
-  case atomics_get(control, overflowed), attempts {
+  case atomic.get(control, overflowed), attempts {
     1, _ -> {
       let _deleted = ets_delete(bus.queues, ref)
       Error(Nil)
@@ -441,7 +443,7 @@ fn drain_pending(
   case replace(bus.queues, ref, previous, #(queue_new(), 0, 0, False)) {
     False -> drain_queue(bus, ref, notify, control, attempts - 1)
     True ->
-      case atomics_get(control, overflowed) {
+      case atomic.get(control, overflowed) {
         1 -> {
           let _deleted = ets_delete(bus.queues, ref)
           Error(Nil)
@@ -457,14 +459,11 @@ pub fn rearm(subscription: Subscription, wake_consumed: Bool) -> Nil {
   case lookup_subscriber(subscription.bus, subscription.ref) {
     Ok(#(_, notify, control, _)) -> {
       case wake_consumed {
-        True -> {
-          let _cleared = atomics_put(control, woken, 0)
-          Nil
-        }
+        True -> atomic.put(control, woken, 0)
         False -> Nil
       }
       case
-        atomics_get(control, overflowed),
+        atomic.get(control, overflowed),
         lookup_pending(subscription.bus, subscription.ref)
       {
         1, _ -> wake(notify, control)
@@ -616,10 +615,6 @@ fn replace(table: Atom, ref: Reference, previous: a, next: a) -> Bool {
   == 1
 }
 
-fn ok() -> Dynamic {
-  atom.to_dynamic(atom.create("ok"))
-}
-
 @external(erlang, "ets", "whereis")
 fn ets_whereis(table: Atom) -> Dynamic
 
@@ -640,23 +635,6 @@ fn ets_info(table: Atom, item: Atom) -> Dynamic
 
 @external(erlang, "ets", "select_replace")
 fn select_replace(table: Atom, spec: List(spec)) -> Int
-
-@external(erlang, "atomics", "new")
-fn new_atomics(size: Int, options: List(#(Atom, Bool))) -> Control
-
-@external(erlang, "atomics", "get")
-fn atomics_get(control: Control, index: Int) -> Int
-
-@external(erlang, "atomics", "put")
-fn atomics_put(control: Control, index: Int, value: Int) -> Dynamic
-
-@external(erlang, "atomics", "compare_exchange")
-fn compare_exchange(
-  control: Control,
-  index: Int,
-  expected: Int,
-  desired: Int,
-) -> Dynamic
 
 @external(erlang, "queue", "new")
 fn queue_new() -> Queue

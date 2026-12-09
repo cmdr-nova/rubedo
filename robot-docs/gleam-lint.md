@@ -34,6 +34,8 @@ the default gate.
 addition to glinter's rules. The rule implementations cover
 [monitored actor calls](#actor-call-rule) outside
 [`albedo_process/actor_call`](../packages/albedo_process/src/albedo_process/actor_call.gleam),
+[BEAM atomics bindings](#atomics-ownership-rule) outside
+[`albedo_process/atomic`](../packages/albedo_process/src/albedo_process/atomic.gleam),
 [clock access](#clock-rules) outside
 [`albedo_clock`](../packages/albedo_clock/src/albedo_clock.gleam),
 [runtime FFI ownership](#runtime-ffi-owner-rules) for environment variables,
@@ -323,6 +325,25 @@ first-party source module (`layout.is_source` over `index.paths_of`).
   [process_local_owner_test.gleam](../tools/lint/test/albedo_lint/process_local_owner_test.gleam)
   for the rule tests.
 
+## Atomics ownership rule
+
+[`albedo_atomics_owner`](../tools/lint/src/albedo_lint/rules/atomics_owner.gleam)
+enforces
+[`albedo_process/atomic`](../packages/albedo_process/src/albedo_process/atomic.gleam)
+as the single owner of BEAM `atomics:*` bindings across albedo and its workspace
+packages. It is an error in the default and review profiles, checks every
+first-party source module (`layout.is_source` over `index.paths_of`), and has
+zero exceptions.
+
+- It flags any `@external(erlang, "atomics", _)` outside
+  `albedo_process/atomic`.
+- Use `albedo_process/atomic` (`new`, `new_unsigned`, `get`, `put`, `add`,
+  `sub_get`, `compare_exchange`) instead of declaring direct `atomics`
+  externals.
+- See
+  [runtime_primitives_owner_test.gleam](../tools/lint/test/albedo_lint/runtime_primitives_owner_test.gleam)
+  for the rule tests.
+
 ## Store discipline rule
 
 [`albedo_store_discipline`](../tools/lint/src/albedo_lint/rules/store_discipline.gleam)
@@ -587,9 +608,10 @@ named `estimate_*`, outside
 [`albedo_model/size`](../packages/albedo_model/src/albedo_model/size.gleam),
 which owns the bytes-per-token figure.
 
-`albedo_actor_call`, `albedo_clock`, `albedo_dynamic_atom`, `albedo_file_owner`,
-`albedo_logging_owner`, `albedo_process_local_owner`, `albedo_refusal_owner`,
-`albedo_store_discipline`, `albedo_unchecked_cast`,
+`albedo_actor_call`, `albedo_atomics_owner`, `albedo_clock`,
+`albedo_dynamic_atom`, `albedo_file_owner`, `albedo_logging_owner`,
+`albedo_process_local_owner`, `albedo_refusal_owner`, `albedo_store_discipline`,
+`albedo_unchecked_cast`,
 `albedo_extension_raw_store`, `albedo_extension_spawn`, `albedo_text_decisions`,
 `albedo_text_scalars`, and `albedo_token_estimates` all filter
 `index.paths_of(index, source)` with `layout.is_source` so test files never mask
