@@ -168,3 +168,22 @@ pub fn within(expression: glance.Expression) -> List(glance.Expression) {
   }
   [expression, ..inner]
 }
+
+/// Visit each bit-string value before its size expressions, in source order.
+pub fn fold_bit_string(
+  segments: List(
+    #(glance.Expression, List(glance.BitStringSegmentOption(glance.Expression))),
+  ),
+  acc: a,
+  visit: fn(glance.Expression, a) -> a,
+) -> a {
+  list.fold(segments, acc, fn(acc, segment) {
+    let acc = visit(segment.0, acc)
+    list.fold(segment.1, acc, fn(acc, option) {
+      case option {
+        glance.SizeValueOption(size) -> visit(size, acc)
+        _ -> acc
+      }
+    })
+  })
+}

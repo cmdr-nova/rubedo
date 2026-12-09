@@ -10,6 +10,7 @@
 
 import albedo_lint/capability_table
 import albedo_lint/edge_scan
+import albedo_lint/expressions
 import albedo_lint/index.{type Index}
 import albedo_lint/layout
 import glance
@@ -803,43 +804,11 @@ fn walk_expression(
         False -> walk_expression(container, scope, ctx, acc)
       }
     glance.Call(span, callee, arguments) ->
-      case is_atom_create_ref(callee, scope, ctx) {
-        True ->
-          case is_single_string_literal(arguments) {
-            True -> acc
-            False ->
-              walk_fields(arguments, scope, ctx, [#(AtomCreate, span), ..acc])
-          }
-        False -> {
-          let acc = walk_expression(callee, scope, ctx, acc)
-          walk_fields(arguments, scope, ctx, acc)
-        }
-      }
+      walk_call(span, callee, arguments, scope, ctx, acc)
     glance.BinaryOperator(span, glance.Pipe, left, right) ->
-      case is_atom_create_pipe_target(right, scope, ctx) {
-        True ->
-          case left {
-            glance.String(..) -> acc
-            _ -> walk_expression(left, scope, ctx, [#(AtomCreate, span), ..acc])
-          }
-        False -> {
-          let acc = walk_expression(left, scope, ctx, acc)
-          walk_expression(right, scope, ctx, acc)
-        }
-      }
+      walk_pipe(span, left, right, scope, ctx, acc)
     glance.FnCapture(span, _, callee, before, after) ->
-      case is_atom_create_ref(callee, scope, ctx) {
-        True -> {
-          let acc = [#(AtomCreate, span), ..acc]
-          let acc = walk_fields(before, scope, ctx, acc)
-          walk_fields(after, scope, ctx, acc)
-        }
-        False -> {
-          let acc = walk_expression(callee, scope, ctx, acc)
-          let acc = walk_fields(before, scope, ctx, acc)
-          walk_fields(after, scope, ctx, acc)
-        }
-      }
+      walk_capture(span, callee, before, after, scope, ctx, acc)
     glance.BinaryOperator(_, _, left, right) -> {
       let acc = walk_expression(left, scope, ctx, acc)
       walk_expression(right, scope, ctx, acc)
@@ -849,15 +818,9 @@ fn walk_expression(
     glance.Block(_, body) -> walk_statements(body, scope, ctx, acc)
     glance.Panic(_, message) | glance.Todo(_, message) ->
       walk_optional(message, scope, ctx, acc)
-    glance.Tuple(_, elements) ->
-      list.fold(elements, acc, fn(acc, element) {
-        walk_expression(element, scope, ctx, acc)
-      })
+    glance.Tuple(_, elements) -> walk_elements(elements, scope, ctx, acc)
     glance.List(_, elements, rest) -> {
-      let acc =
-        list.fold(elements, acc, fn(acc, element) {
-          walk_expression(element, scope, ctx, acc)
-        })
+      let acc = walk_elements(elements, scope, ctx, acc)
       walk_optional(rest, scope, ctx, acc)
     }
     glance.Fn(arguments:, body:, ..) -> {
@@ -870,30 +833,100 @@ fn walk_expression(
     }
     glance.TupleIndex(_, tuple, _) -> walk_expression(tuple, scope, ctx, acc)
     glance.BitString(_, segments) ->
-      list.fold(segments, acc, fn(acc, segment) {
-        let acc = walk_expression(segment.0, scope, ctx, acc)
-        list.fold(segment.1, acc, fn(acc, option) {
-          case option {
-            glance.SizeValueOption(size) ->
-              walk_expression(size, scope, ctx, acc)
-            _ -> acc
-          }
-        })
+      expressions.fold_bit_string(segments, acc, fn(expr, acc) {
+        walk_expression(expr, scope, ctx, acc)
       })
-    glance.Case(_, subjects, clauses) -> {
-      let acc =
-        list.fold(subjects, acc, fn(acc, subject) {
-          walk_expression(subject, scope, ctx, acc)
-        })
-      list.fold(clauses, acc, fn(acc, clause) {
-        let clause_scope = bind_clause_patterns(scope, clause.patterns)
-        let acc = walk_optional(clause.guard, clause_scope, ctx, acc)
-        walk_expression(clause.body, clause_scope, ctx, acc)
-      })
-    }
+    glance.Case(_, subjects, clauses) ->
+      walk_case(subjects, clauses, scope, ctx, acc)
     glance.Echo(_, value, message) -> {
       let acc = walk_optional(value, scope, ctx, acc)
       walk_optional(message, scope, ctx, acc)
+    }
+  }
+}
+
+fn walk_capture(
+  span: glance.Span,
+  callee: glance.Expression,
+  before: List(glance.Field(glance.Expression)),
+  after: List(glance.Field(glance.Expression)),
+  scope: Scope,
+  ctx: Context,
+  acc: List(#(Target, glance.Span)),
+) -> List(#(Target, glance.Span)) {
+  let acc = case is_atom_create_ref(callee, scope, ctx) {
+    True -> [#(AtomCreate, span), ..acc]
+    False -> walk_expression(callee, scope, ctx, acc)
+  }
+  let acc = walk_fields(before, scope, ctx, acc)
+  walk_fields(after, scope, ctx, acc)
+}
+
+fn walk_elements(
+  elements: List(glance.Expression),
+  scope: Scope,
+  ctx: Context,
+  acc: List(#(Target, glance.Span)),
+) -> List(#(Target, glance.Span)) {
+  list.fold(elements, acc, fn(acc, element) {
+    walk_expression(element, scope, ctx, acc)
+  })
+}
+
+fn walk_case(
+  subjects: List(glance.Expression),
+  clauses: List(glance.Clause),
+  scope: Scope,
+  ctx: Context,
+  acc: List(#(Target, glance.Span)),
+) -> List(#(Target, glance.Span)) {
+  let acc = walk_elements(subjects, scope, ctx, acc)
+  list.fold(clauses, acc, fn(acc, clause) {
+    let clause_scope = bind_clause_patterns(scope, clause.patterns)
+    let acc = walk_optional(clause.guard, clause_scope, ctx, acc)
+    walk_expression(clause.body, clause_scope, ctx, acc)
+  })
+}
+
+fn walk_call(
+  span: glance.Span,
+  callee: glance.Expression,
+  arguments: List(glance.Field(glance.Expression)),
+  scope: Scope,
+  ctx: Context,
+  acc: List(#(Target, glance.Span)),
+) -> List(#(Target, glance.Span)) {
+  case is_atom_create_ref(callee, scope, ctx) {
+    True ->
+      case is_single_string_literal(arguments) {
+        True -> acc
+        False ->
+          walk_fields(arguments, scope, ctx, [#(AtomCreate, span), ..acc])
+      }
+    False -> {
+      let acc = walk_expression(callee, scope, ctx, acc)
+      walk_fields(arguments, scope, ctx, acc)
+    }
+  }
+}
+
+fn walk_pipe(
+  span: glance.Span,
+  left: glance.Expression,
+  right: glance.Expression,
+  scope: Scope,
+  ctx: Context,
+  acc: List(#(Target, glance.Span)),
+) -> List(#(Target, glance.Span)) {
+  case is_atom_create_pipe_target(right, scope, ctx) {
+    True ->
+      case left {
+        glance.String(..) -> acc
+        _ -> walk_expression(left, scope, ctx, [#(AtomCreate, span), ..acc])
+      }
+    False -> {
+      let acc = walk_expression(left, scope, ctx, acc)
+      walk_expression(right, scope, ctx, acc)
     }
   }
 }
