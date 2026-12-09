@@ -577,27 +577,15 @@ pub fn forget_orphan(
 pub fn bind(storage: store.Store, record: Record) -> Link {
   Link(
     persist: fn(seq, frame, acked, cell) {
-      let outcome = persist(storage, record, seq, frame, acked, cell)
-      log(outcome)
-      outcome
+      logged(persist(storage, record, seq, frame, acked, cell))
     },
     ack: fn(upto) { log(ack(storage, record, upto)) },
-    number: fn(seq) {
-      let outcome = number(storage, record, seq)
-      log(outcome)
-      outcome
-    },
-    renumber: fn(from, by) {
-      let outcome = renumber(storage, record, from, by)
-      log(outcome)
-      outcome
-    },
+    number: record_frame_number(storage, record, _),
+    renumber: fn(from, by) { logged(renumber(storage, record, from, by)) },
     pending: fn() { pending(storage, record) },
-    call: fn(id) { call(storage, record, id) },
+    call: call(storage, record, _),
     reply: fn(id, seq, frame, acked) {
-      let outcome = reply(storage, record, id, seq, frame, acked)
-      log(outcome)
-      outcome
+      logged(reply(storage, record, id, seq, frame, acked))
     },
     read_media: fn(cell, receipt) {
       cell_media.read(storage, record.session, cell, receipt)
@@ -606,11 +594,22 @@ pub fn bind(storage: store.Store, record: Record) -> Link {
     forget: fn() { forget(storage, record) },
     own: fn(groups) { log(own(storage, record, groups)) },
     orphan: fn() { orphan(storage, record) },
-    lose: fn(reason) {
-      let current = find(storage, record.session) |> option.unwrap(record)
-      lose_with_reason(storage, current, reason)
-    },
+    lose: lose_current_record(storage, record, _),
   )
+}
+
+fn lose_current_record(
+  storage: store.Store,
+  record: Record,
+  reason: Option(String),
+) -> Nil {
+  let current = find(storage, record.session) |> option.unwrap(record)
+  lose_with_reason(storage, current, reason)
+}
+
+fn logged(outcome: Result(Nil, String)) -> Result(Nil, String) {
+  log(outcome)
+  outcome
 }
 
 /// The job groups the kernel owns now, by job id.
@@ -654,12 +653,13 @@ fn insert(
 /// A frame numbered `seq` went out without a saved copy, as the reply to a
 /// replayable call does. The kernel will drop any later frame numbered at or
 /// below it, so the next daemon must number on from here.
-fn number(
+fn record_frame_number(
   storage: store.Store,
   record: Record,
   seq: Int,
 ) -> Result(Nil, String) {
   store.query(storage, link_sql.count_sent(db: _, seq:, kernel: record.kernel))
+  |> logged
 }
 
 /// Moves the frames numbered `from` or later, and the record of the last
