@@ -203,37 +203,13 @@ fn context(
 /// The calls the contract allows, worked out from the doc comments on
 /// `prepare`, `Context.replayable`, `Context.current` and `Notes`.
 fn expected(scenario: Scenario) -> #(Result(Prepared, Nil), List(Call)) {
-  let Scenario(force:, replayable:, due:, failing:, compacts:, layers:, policy:) =
-    scenario
+  let Scenario(force:, replayable:, due:, failing:, layers:, ..) = scenario
   let fails = fn(n) { list.contains(failing, n) }
   let layer_projections = list.map(int_range(layers), LayerProjected)
   // A compaction, then the projection the provider has not seen, numbered
   // `n`: the layers rewrite their notes only when the state changed.
   let compact = fn(current, n, before) {
-    let offered = case policy {
-      Some(compaction_prompt.ReplaceSystem) -> None
-      _ -> current
-    }
-    let layer_compactions =
-      list.map(int_range(layers), fn(layer) { LayerCompacted(layer, current) })
-    let calls = list.append(before, [Compacted(force, offered)])
-    case compacts {
-      Error(Nil) -> #(Error(Nil), calls)
-      Ok(changed) -> {
-        let calls = list.append(calls, [Projected(False, None)])
-        case fails(n), changed {
-          True, _ -> #(Error(Nil), calls)
-          False, True -> #(
-            Ok(compaction.Prepared(shown(layers), None, True, 0)),
-            list.append(calls, layer_compactions),
-          )
-          False, False -> #(
-            Ok(compaction.Prepared(shown(layers), None, False, 0)),
-            list.append(calls, layer_projections),
-          )
-        }
-      }
-    }
+    expected_compaction(scenario, current, n, before)
   }
   case force, replayable {
     True, False -> compact(None, 1, [AskedCache])
@@ -265,6 +241,43 @@ fn expected(scenario: Scenario) -> #(Result(Prepared, Nil), List(Call)) {
           }
           compact(current, 2, list.append(first, [AskedCache]))
         }
+      }
+    }
+  }
+}
+
+fn expected_compaction(
+  scenario: Scenario,
+  current: Option(List(types.Input)),
+  n: Int,
+  before: List(Call),
+) -> #(Result(Prepared, Nil), List(Call)) {
+  let offered = case scenario.policy {
+    Some(compaction_prompt.ReplaceSystem) -> None
+    _ -> current
+  }
+  let layer_compactions =
+    list.map(int_range(scenario.layers), fn(layer) {
+      LayerCompacted(layer, current)
+    })
+  let calls = list.append(before, [Compacted(scenario.force, offered)])
+  case scenario.compacts {
+    Error(Nil) -> #(Error(Nil), calls)
+    Ok(changed) -> {
+      let calls = list.append(calls, [Projected(False, None)])
+      case list.contains(scenario.failing, n), changed {
+        True, _ -> #(Error(Nil), calls)
+        False, True -> #(
+          Ok(compaction.Prepared(shown(scenario.layers), None, True, 0)),
+          list.append(calls, layer_compactions),
+        )
+        False, False -> #(
+          Ok(compaction.Prepared(shown(scenario.layers), None, False, 0)),
+          list.append(
+            calls,
+            list.map(int_range(scenario.layers), LayerProjected),
+          ),
+        )
       }
     }
   }
