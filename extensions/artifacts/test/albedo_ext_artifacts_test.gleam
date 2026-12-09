@@ -279,74 +279,86 @@ fn dummy_tables() -> core_tables.Tables {
   core_tables.Tables(
     sessions: core_tables.Sessions(
       names: fn(_, _) { Ok([]) },
-      summaries: fn(_, _) { Error("unused") },
-      find: fn(_, _) { Error("unused") },
-      all: fn(_) { Error("unused") },
-      occupied: fn(_, _) { Error("unused") },
-      standing: fn(_, _) { Error("unused") },
-      importing: fn(_, _) { Error("unused") },
-      info: fn(_, _) { Error("unused") },
-      listing: fn(_, _, _, _) { Error("unused") },
-      acp_marker: fn(_, _) { Error("unused") },
-      context_use: fn(_, _) { Error("unused") },
-      prompts_metadata: fn(_, _) { Error("unused") },
-      prompt_snapshot: fn(_, _) { Error("unused") },
-      assistant_name: fn(_, _) { Error("unused") },
-      agent_snapshots: fn(_, _) { Error("unused") },
-      counts_by_cwd: fn(_, _) { Error("unused") },
-      in_origins: fn(_, _) { Error("unused") },
+      summaries: unused_two,
+      find: unused_two,
+      all: unused_one,
+      occupied: unused_two,
+      standing: unused_two,
+      importing: unused_two,
+      info: unused_two,
+      listing: unused_four,
+      acp_marker: unused_two,
+      context_use: unused_two,
+      prompts_metadata: unused_two,
+      prompt_snapshot: unused_two,
+      assistant_name: unused_two,
+      agent_snapshots: unused_two,
+      counts_by_cwd: unused_two,
+      in_origins: unused_two,
     ),
     family: core_tables.Family(
-      member: fn(_, _) { Error("unused") },
-      children: fn(_, _) { Error("unused") },
-      named: fn(_, _, _) { Error("unused") },
-      address: fn(_, _) { Error("unused") },
-      remote: fn(_, _, _) { Error("unused") },
-      started_by: fn(_, _) { Error("unused") },
-      role: fn(_, _) { Error("unused") },
-      set_role: fn(_, _, _) { Error("unused") },
-      verifier: fn(_, _) { Error("unused") },
-      set_verifier: fn(_, _, _) { Error("unused") },
-      peer_closed: fn(_, _) { Error("unused") },
+      member: unused_two,
+      children: unused_two,
+      named: unused_three,
+      address: unused_two,
+      remote: unused_three,
+      started_by: unused_two,
+      role: unused_two,
+      set_role: unused_three,
+      verifier: unused_two,
+      set_verifier: unused_three,
+      peer_closed: unused_two,
     ),
     transcript: core_tables.Transcript(
-      snapshot: fn(_, _) { Error("unused") },
-      source_stats: fn(_, _, _) { Error("unused") },
-      latest_user_seq: fn(_, _, _, _) { Error("unused") },
-      rows_before: fn(_, _, _) { Error("unused") },
-      seqs: fn(_, _, _, _) { Error("unused") },
-      span: fn(_, _, _) { Error("unused") },
-      image_fits: fn(_, _, _, _) { Error("unused") },
-      sources: fn(_, _, _, _, _) { Error("unused") },
-      conversation_page: fn(_, _, _, _) { Error("unused") },
-      user_payload: fn(_, _, _) { Error("unused") },
-      uploads: fn(_, _, _, _) { Error("unused") },
-      newest: fn(_, _, _) { Error("unused") },
-      bounds: fn(_, _) { Error("unused") },
-      window: fn(_, _) { Error("unused") },
-      candidates: fn(_, _, _) { Error("unused") },
+      snapshot: unused_two,
+      source_stats: unused_three,
+      latest_user_seq: unused_four,
+      rows_before: unused_three,
+      seqs: unused_four,
+      span: unused_three,
+      image_fits: unused_four,
+      sources: unused_five,
+      conversation_page: unused_four,
+      user_payload: unused_three,
+      uploads: unused_four,
+      newest: unused_three,
+      bounds: unused_two,
+      window: unused_two,
+      candidates: unused_three,
     ),
     mail: core_tables.Mail(
-      statuses: fn(_, _) { Error("unused") },
-      queued: fn(_, _) { Error("unused") },
-      filed: fn(_, _, _, _, _) { Error("unused") },
-      unfiled_recipients: fn(_, _) { Error("unused") },
-      file: fn(_, _, _) { Error("unused") },
-      requested: fn(_, _) { Error("unused") },
+      statuses: unused_two,
+      queued: unused_two,
+      filed: unused_five,
+      unfiled_recipients: unused_two,
+      file: unused_three,
+      requested: unused_two,
       open_counts: fn(_, _) { Ok([]) },
     ),
-    images: core_tables.Images(
-      payload: fn(_, _) { Error("unused") },
-      insert: fn(_, _) { Error("unused") },
-    ),
-    requests: core_tables.Requests(
-      last_turn: fn(_, _) { Error("unused") },
-      outputs: fn(_, _, _) { Error("unused") },
-    ),
-    transfers: core_tables.Transfers(occurrence: fn(_, _, _, _) {
-      Error("unused")
-    }),
+    images: core_tables.Images(payload: unused_two, insert: unused_two),
+    requests: core_tables.Requests(last_turn: unused_two, outputs: unused_three),
+    transfers: core_tables.Transfers(occurrence: unused_four),
   )
+}
+
+fn unused_one(_a: a) -> Result(value, String) {
+  Error("unused")
+}
+
+fn unused_two(_a: a, _b: b) -> Result(value, String) {
+  Error("unused")
+}
+
+fn unused_three(_a: a, _b: b, _c: c) -> Result(value, String) {
+  Error("unused")
+}
+
+fn unused_four(_a: a, _b: b, _c: c, _d: d) -> Result(value, String) {
+  Error("unused")
+}
+
+fn unused_five(_a: a, _b: b, _c: c, _d: d, _e: e) -> Result(value, String) {
+  Error("unused")
 }
 
 fn test_daemon(ledger_store: store.Store) -> sdk_extension.Daemon {
