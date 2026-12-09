@@ -336,56 +336,10 @@ fn update(
 }
 
 fn finish(state: State) -> Result(types.Turn, types.Error) {
-  // The loop executes any nonempty tool_calls regardless of finish. A reply
-  // stopped for its token limit, a refusal, or a pause never finished its
-  // calls, so neither they nor their blocks are published or replayed.
-  let blocks = case state.reason {
-    None | Some("tool_use") | Some("end_turn") | Some("stop_sequence") ->
-      state.blocks
-    Some(_) ->
-      list.filter(state.blocks, fn(block) {
-        case block {
-          Tool(..) -> False
-          _ -> True
-        }
-      })
-  }
-  let blocks = list.reverse(blocks)
-  let calls =
-    list.filter_map(blocks, fn(block) {
-      case block {
-        Tool(_, id, name, chunks) ->
-          Ok(types.ToolCall(id, name, arguments(chunks)))
-        _ -> Error(Nil)
-      }
-    })
-  use _ <- result.try(
-    list.try_each(calls, fn(call) {
-      json.parse(call.arguments, decode.dict(decode.string, decode.dynamic))
-      |> result.map(fn(_) { Nil })
-      |> result.map_error(fn(error) {
-        types.InvalidEvent(
-          "invalid Claude tool input: " <> decoding.json_error(error),
-        )
-      })
-    }),
-  )
+  let blocks = published_blocks(state)
+  use calls <- result.try(tool_calls(blocks))
   let native = list.filter_map(blocks, native_block(_, state.wire_name))
-  let joined = fn(pick) { blocks |> list.filter_map(pick) |> string.concat }
-  let text =
-    joined(fn(block) {
-      case block {
-        Text(_, chunks) -> Ok(flat(chunks))
-        _ -> Error(Nil)
-      }
-    })
-  let thinking =
-    joined(fn(block) {
-      case block {
-        Thinking(_, chunks, _) -> Ok(flat(chunks))
-        _ -> Error(Nil)
-      }
-    })
+  let #(text, thinking) = block_text(blocks)
   // The transcript reads thinking back from reasoning_content; replay to
   // Claude uses the signed blocks instead.
   let details = case native {
@@ -412,17 +366,7 @@ fn finish(state: State) -> Result(types.Turn, types.Error) {
       )
     }),
   )
-  let finish = case state.reason {
-    Some("tool_use") -> types.ToolCalls
-    Some("max_tokens") -> types.LengthLimit
-    Some("refusal") -> types.OtherFinish(option.unwrap(state.detail, "refusal"))
-    Some("end_turn") | Some("stop_sequence") | None ->
-      case calls {
-        [] -> types.Complete
-        _ -> types.ToolCalls
-      }
-    Some(other) -> types.OtherFinish(other)
-  }
+  let finish = finish_reason(state, calls)
   let call_indices =
     list.filter_map(blocks, fn(block) {
       case block {
@@ -439,6 +383,82 @@ fn finish(state: State) -> Result(types.Turn, types.Error) {
     None,
     call_indices,
   ))
+}
+
+fn published_blocks(state: State) -> List(Block) {
+  // The loop executes any nonempty tool_calls regardless of finish. A reply
+  // stopped for its token limit, a refusal, or a pause never finished its
+  // calls, so neither they nor their blocks are published or replayed.
+  let blocks = case state.reason {
+    None | Some("tool_use") | Some("end_turn") | Some("stop_sequence") ->
+      state.blocks
+    Some(_) ->
+      list.filter(state.blocks, fn(block) {
+        case block {
+          Tool(..) -> False
+          _ -> True
+        }
+      })
+  }
+  list.reverse(blocks)
+}
+
+fn finish_reason(state: State, calls: List(types.ToolCall)) -> types.Finish {
+  case state.reason {
+    Some("tool_use") -> types.ToolCalls
+    Some("max_tokens") -> types.LengthLimit
+    Some("refusal") -> types.OtherFinish(option.unwrap(state.detail, "refusal"))
+    Some("end_turn") | Some("stop_sequence") | None ->
+      case calls {
+        [] -> types.Complete
+        _ -> types.ToolCalls
+      }
+    Some(other) -> types.OtherFinish(other)
+  }
+}
+
+fn tool_calls(
+  blocks: List(Block),
+) -> Result(List(types.ToolCall), types.Error) {
+  let calls =
+    list.filter_map(blocks, fn(block) {
+      case block {
+        Tool(_, id, name, chunks) ->
+          Ok(types.ToolCall(id, name, arguments(chunks)))
+        _ -> Error(Nil)
+      }
+    })
+  use _ <- result.try(
+    list.try_each(calls, fn(call) {
+      json.parse(call.arguments, decode.dict(decode.string, decode.dynamic))
+      |> result.map(fn(_) { Nil })
+      |> result.map_error(fn(error) {
+        types.InvalidEvent(
+          "invalid Claude tool input: " <> decoding.json_error(error),
+        )
+      })
+    }),
+  )
+  Ok(calls)
+}
+
+fn block_text(blocks: List(Block)) -> #(String, String) {
+  let joined = fn(pick) { blocks |> list.filter_map(pick) |> string.concat }
+  let text =
+    joined(fn(block) {
+      case block {
+        Text(_, chunks) -> Ok(flat(chunks))
+        _ -> Error(Nil)
+      }
+    })
+  let thinking =
+    joined(fn(block) {
+      case block {
+        Thinking(_, chunks, _) -> Ok(flat(chunks))
+        _ -> Error(Nil)
+      }
+    })
+  #(text, thinking)
 }
 
 fn native_block(
