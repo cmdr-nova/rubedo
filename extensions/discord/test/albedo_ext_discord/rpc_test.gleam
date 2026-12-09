@@ -11,6 +11,7 @@ import albedo_ext_discord/manager
 import albedo_ext_discord/media_refs
 import albedo_ext_discord/port
 import albedo_ext_discord/rpc
+import albedo_ext_discord/table_fixture
 import albedo_property
 import albedo_sdk/core_tables
 import albedo_sdk/extension/grants
@@ -128,76 +129,15 @@ fn noop_inbox() -> input.Inbox {
 }
 
 fn test_tables() -> core_tables.Tables {
+  let tables = table_fixture.unavailable()
   core_tables.Tables(
+    ..tables,
     sessions: core_tables.Sessions(
-      names: fn(_, _) { Error("unused") },
-      summaries: fn(_, _) { Error("unused") },
-      find: fn(_, _) { Error("unused") },
-      all: fn(_) { Error("unused") },
-      occupied: fn(_, _) { Error("unused") },
+      ..tables.sessions,
       standing: fn(_, _) { Ok(Some(Standing(importing: False, moved: False))) },
       importing: fn(_, _) { Ok(set.new()) },
-      info: fn(_, _) { Error("unused") },
-      listing: fn(_, _, _, _) { Error("unused") },
-      acp_marker: fn(_, _) { Error("unused") },
-      context_use: fn(_, _) { Error("unused") },
-      prompts_metadata: fn(_, _) { Error("unused") },
-      prompt_snapshot: fn(_, _) { Error("unused") },
-      assistant_name: fn(_, _) { Error("unused") },
-      agent_snapshots: fn(_, _) { Error("unused") },
-      counts_by_cwd: fn(_, _) { Error("unused") },
-      in_origins: fn(_, _) { Error("unused") },
     ),
-    family: core_tables.Family(
-      member: fn(_, _) { Error("unused") },
-      children: fn(_, _) { Error("unused") },
-      named: fn(_, _, _) { Error("unused") },
-      address: fn(_, _) { Error("unused") },
-      remote: fn(_, _, _) { Error("unused") },
-      started_by: fn(_, _) { Error("unused") },
-      role: fn(_, _) { Error("unused") },
-      set_role: fn(_, _, _) { Error("unused") },
-      verifier: fn(_, _) { Error("unused") },
-      set_verifier: fn(_, _, _) { Error("unused") },
-      peer_closed: fn(_, _) { Error("unused") },
-    ),
-    transcript: core_tables.Transcript(
-      snapshot: fn(_, _) { Error("unused") },
-      source_stats: fn(_, _, _) { Error("unused") },
-      latest_user_seq: fn(_, _, _, _) { Error("unused") },
-      rows_before: fn(_, _, _) { Error("unused") },
-      seqs: fn(_, _, _, _) { Error("unused") },
-      span: fn(_, _, _) { Error("unused") },
-      image_fits: fn(_, _, _, _) { Error("unused") },
-      sources: fn(_, _, _, _, _) { Error("unused") },
-      conversation_page: fn(_, _, _, _) { Error("unused") },
-      user_payload: fn(_, _, _) { Error("unused") },
-      uploads: fn(_, _, _, _) { Error("unused") },
-      newest: fn(_, _, _) { Error("unused") },
-      bounds: fn(_, _) { Error("unused") },
-      window: fn(_, _) { Error("unused") },
-      candidates: fn(_, _, _) { Error("unused") },
-    ),
-    mail: core_tables.Mail(
-      statuses: fn(_, _) { Error("unused") },
-      queued: fn(_, _) { Error("unused") },
-      filed: fn(_, _, _, _, _) { Error("unused") },
-      unfiled_recipients: fn(_, _) { Error("unused") },
-      file: fn(_, _, _) { Error("unused") },
-      requested: fn(_, _) { Error("unused") },
-      open_counts: fn(_, _) { Error("unused") },
-    ),
-    images: core_tables.Images(
-      payload: fn(_, _) { Error("unused") },
-      insert: fn(_, _) { Ok(Nil) },
-    ),
-    requests: core_tables.Requests(
-      last_turn: fn(_, _) { Error("unused") },
-      outputs: fn(_, _, _) { Error("unused") },
-    ),
-    transfers: core_tables.Transfers(occurrence: fn(_, _, _, _) {
-      Error("unused")
-    }),
+    images: core_tables.Images(..tables.images, insert: fn(_, _) { Ok(Nil) }),
   )
 }
 
