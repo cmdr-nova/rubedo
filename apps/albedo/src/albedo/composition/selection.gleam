@@ -799,7 +799,7 @@ pub fn summaries(
 fn plugin_kind(plugin: extension.Plugin) -> String {
   case plugin {
     extension.ContextPlugin(_) -> "context"
-    extension.ToolPlugin(..) -> "tool"
+    extension.ToolPlugin(_) -> "tool"
     extension.PythonPreloadPlugin(_) -> "python_preload"
     extension.OwnedManagedPlugin(_) | extension.ManagedPlugin(_) -> "managed"
     extension.CommandPlugin(_) -> "commands"

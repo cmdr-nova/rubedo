@@ -23,7 +23,14 @@ pub fn extension() -> extension.Extension {
     "Google Colab GPU runtimes and remote execution",
     ["remote"],
     [
-      extension.ToolPlugin(instructions, [], ["colab"], [], [#("colab", route)]),
+      extension.ToolPlugin(
+        extension.ToolContribution(
+          ..extension.empty_tool_contribution,
+          instructions:,
+          python_modules: ["colab"],
+          routes: [#("colab", route)],
+        ),
+      ),
       extension.LoginPlugin(login()),
     ],
     extension.no_initialise,

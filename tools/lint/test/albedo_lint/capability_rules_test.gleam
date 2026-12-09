@@ -203,7 +203,7 @@ fn check_table_callbacks(
     capability_table.uncovered(shaped, shaped_table)
     |> list.sort(fn(a, b) { string.compare(a.1, b.1) })
   let assert True =
-    list.all(["ToolPlugin", "StartedTool", "Managed"], fn(name) {
+    list.all(["ToolContribution", "Managed"], fn(name) {
       list.any(table.route_lists, fn(entry) {
         entry.0 == "albedo_sdk/extension"
         && entry.1 == name
@@ -1023,14 +1023,14 @@ fn check_callback_contexts(root: String) -> Nil {
     root,
     "alpha/extension.gleam",
     sdk
-      <> "pub fn plugin() { extension.ToolPlugin(\"\", [], [], [], [#(\"alpha\", fn(context, method, args) { context.invalidate([], [], False) Ok(todo) })]) }",
+      <> "pub fn plugin() { extension.ToolPlugin(extension.ToolContribution(..extension.empty_tool_contribution, routes: [#(\"alpha\", fn(context, method, args) { context.invalidate([], [], False) Ok(todo) })])) }",
     1,
   )
   check(
     root,
     "alpha/extension.gleam",
     sdk
-      <> "pub fn plugin() { extension.ToolPlugin(\"\", [], [], [], [#(\"alpha\", fn(context, method, args) { context.read_shell_output(\"\", 0, 1) })]) }",
+      <> "pub fn plugin() { extension.ToolPlugin(extension.ToolContribution(..extension.empty_tool_contribution, routes: [#(\"alpha\", fn(context, method, args) { context.read_shell_output(\"\", 0, 1) })])) }",
     1,
   )
   check(
@@ -1071,7 +1071,7 @@ fn check_callback_contexts(root: String) -> Nil {
     root,
     "alpha/extension.gleam",
     sdk
-      <> "pub fn plugin() { extension.ToolPlugin(\"\", [], [], [], [#(\"alpha\", fn(context, method, args) { context.kernel_resources.recorded(context.storage) })]) }",
+      <> "pub fn plugin() { extension.ToolPlugin(extension.ToolContribution(..extension.empty_tool_contribution, routes: [#(\"alpha\", fn(context, method, args) { context.kernel_resources.recorded(context.storage) })])) }",
     [
       #(
         "host.Context.kernel_resources is the KernelResources capability, and no extension in the alpha directory declares it",
@@ -1092,7 +1092,7 @@ fn check_callback_contexts(root: String) -> Nil {
       <> build(
       "alpha",
       "alpha",
-      "extension.ToolPlugin(\"\", [], [], [], [#(\"alpha\", fn(context, method, args) { context.kernel_resources.recorded(context.storage) })])",
+      "extension.ToolPlugin(extension.ToolContribution(..extension.empty_tool_contribution, routes: [#(\"alpha\", fn(context, method, args) { context.kernel_resources.recorded(context.storage) })]))",
       "uses:",
     ),
     1,
@@ -1147,7 +1147,7 @@ fn check_callback_contexts(root: String) -> Nil {
     root,
     "alpha/extension.gleam",
     sdk
-      <> "pub fn plugin() { extension.ToolPlugin(\"\", [], [], [], [#(\"alpha\", fn(context, method, args) { context.worktrees.get(context.storage, \"/\", \"x\") })]) }",
+      <> "pub fn plugin() { extension.ToolPlugin(extension.ToolContribution(..extension.empty_tool_contribution, routes: [#(\"alpha\", fn(context, method, args) { context.worktrees.get(context.storage, \"/\", \"x\") })])) }",
     [
       #(
         "host.Context.worktrees is the Worktrees capability, and no extension in the alpha directory declares it",

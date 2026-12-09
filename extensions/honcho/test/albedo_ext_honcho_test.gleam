@@ -519,7 +519,8 @@ fn honcho_route(
   let assert Ok(route) =
     list.find_map(ext.plugins, fn(plugin) {
       case plugin {
-        extension.ToolPlugin(routes:, ..) -> list.key_find(routes, "honcho")
+        extension.ToolPlugin(contribution) ->
+          list.key_find(contribution.routes, "honcho")
         _ -> Error(Nil)
       }
     })

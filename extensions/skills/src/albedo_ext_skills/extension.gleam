@@ -44,7 +44,13 @@ fn extension_with(home: fn() -> String) -> harness_extension.Extension {
       )),
       // Static, so a spare can preimport the module before any session
       // prepares: a failed preparation leaves the whole extension out.
-      harness_extension.ToolPlugin(instructions, [], ["skills"], [], []),
+      harness_extension.ToolPlugin(
+        harness_extension.ToolContribution(
+          ..harness_extension.empty_tool_contribution,
+          instructions:,
+          python_modules: ["skills"],
+        ),
+      ),
       harness_extension.ManagedPlugin(fn(preparation) {
         prepare(home, preparation)
       }),

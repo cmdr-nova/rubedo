@@ -50,26 +50,33 @@ pub fn extension() -> extension.Extension {
     ["mail"],
     [
       extension.ServicePlugin(http_service.routes(65_536, service.routes)),
-      extension.ToolPlugin(instructions, [], ["agents", "prompts"], [], [
-        #("prompts", fn(context: host.Context, method, args) {
-          load_prompt_files(context, method, args)
-        }),
-        #("agents", fn(context: host.Context, method, args) {
-          handle(
-            context.storage,
-            context.inbox,
-            context.worktrees,
-            context.session,
-            context.progress,
-            context.ask_moved,
-            context.correspondents,
-            context.control,
-            context.kernel_resources,
-            method,
-            args,
-          )
-        }),
-      ]),
+      extension.ToolPlugin(
+        extension.ToolContribution(
+          ..extension.empty_tool_contribution,
+          instructions:,
+          python_modules: ["agents", "prompts"],
+          routes: [
+            #("prompts", fn(context: host.Context, method, args) {
+              load_prompt_files(context, method, args)
+            }),
+            #("agents", fn(context: host.Context, method, args) {
+              handle(
+                context.storage,
+                context.inbox,
+                context.worktrees,
+                context.session,
+                context.progress,
+                context.ask_moved,
+                context.correspondents,
+                context.control,
+                context.kernel_resources,
+                method,
+                args,
+              )
+            }),
+          ],
+        ),
+      ),
       // The hook is cheap for roots with no requests and keeps prompt context stable.
       extension.ManagedPlugin(prepare),
     ],

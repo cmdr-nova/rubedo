@@ -1713,7 +1713,7 @@ and [image generation](../extensions/imagegen/README.md). Every session has the
 kernel these bindings load into, so a binding needs no requirement. A binding is
 an interface to its host routes, not a separate permission grant. Its module is
 `python/albedo_plugins/<module>.py`, listed in `python_modules` or
-`shared_python_modules` on `ToolPlugin`, `StartedTool`, or `Managed`. See
+`shared_python_modules` on `ToolContribution` or `Managed`. See
 [add a Python binding](../docs/extensions.md#add-a-python-binding).
 
 Use `python_modules` for modules owned by one contribution and

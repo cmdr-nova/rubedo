@@ -19,9 +19,16 @@ pub fn extension() -> extension.Extension {
         service.admission,
         service.handle,
       )),
-      extension.ToolPlugin(instructions, [], ["artifacts"], [], [
-        #("artifacts", rpc.handle),
-      ]),
+      extension.ToolPlugin(
+        extension.ToolContribution(
+          ..extension.empty_tool_contribution,
+          instructions:,
+          python_modules: ["artifacts"],
+          routes: [
+            #("artifacts", rpc.handle),
+          ],
+        ),
+      ),
     ],
     extension.schema_initialise(ledger_sql.initialise_schema),
     tables: ledger.tables,

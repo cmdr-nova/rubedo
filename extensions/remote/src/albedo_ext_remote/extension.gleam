@@ -45,13 +45,18 @@ pub fn extension() -> harness_extension.Extension {
     )
   harness_extension.Extension(..module, plugins: [
     harness_extension.SettingsPlugin(settings.declaration(config_section())),
-    harness_extension.ToolPlugin("", [], [], [], [
-      rpc.settings_route("remote", ["ssh", "remote"], [
-        "host",
-        "remoteCwd",
-        "python",
-      ]),
-    ]),
+    harness_extension.ToolPlugin(
+      harness_extension.ToolContribution(
+        ..harness_extension.empty_tool_contribution,
+        routes: [
+          rpc.settings_route("remote", ["ssh", "remote"], [
+            "host",
+            "remoteCwd",
+            "python",
+          ]),
+        ],
+      ),
+    ),
     ..module.plugins
   ])
 }

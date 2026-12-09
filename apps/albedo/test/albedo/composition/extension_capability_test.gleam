@@ -2096,14 +2096,16 @@ fn reporting(
         startup.invalidate([name], [], False)
         Ok([])
       }),
-      extension.ToolPlugin("", [], [], [], [
-        #(name, fn(context: host.Context, _, _) {
-          report("control", context.control(session_control.Running(own)))
-          report("own history", history.get(context.storage, context.session))
-          report("other history", history.get(context.storage, other))
-          Ok(json.null())
-        }),
-      ]),
+      extension.ToolPlugin(
+        extension.ToolContribution(..extension.empty_tool_contribution, routes: [
+          #(name, fn(context: host.Context, _, _) {
+            report("control", context.control(session_control.Running(own)))
+            report("own history", history.get(context.storage, context.session))
+            report("other history", history.get(context.storage, other))
+            Ok(json.null())
+          }),
+        ]),
+      ),
       extension.OwnedManagedPlugin(fn(preparation) {
         report("overlay", preparation.editor_overlay())
         Ok(None)

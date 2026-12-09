@@ -19,15 +19,16 @@ pub fn extension() -> extension.Extension {
       extension.TransferPlugin(transfer.adapter()),
       extension.FollowPlugin(ledger.follow),
       extension.ToolPlugin(
-        "Use `await personas.list()` for bounded imported-persona metadata. `await personas.load(id)` resolves the named entry now and returns a `prompts.PromptSet` with its resolved instructions, optional compaction policy, and descriptive provenance. It does not select a model, effort, or assistant identity.",
-        [],
-        ["personas"],
-        [],
-        [
-          #("personas", fn(context: host.Context, method, args) {
-            loader.personas(context, method, args)
-          }),
-        ],
+        extension.ToolContribution(
+          ..extension.empty_tool_contribution,
+          instructions: "Use `await personas.list()` for bounded imported-persona metadata. `await personas.load(id)` resolves the named entry now and returns a `prompts.PromptSet` with its resolved instructions, optional compaction policy, and descriptive provenance. It does not select a model, effort, or assistant identity.",
+          python_modules: ["personas"],
+          routes: [
+            #("personas", fn(context: host.Context, method, args) {
+              loader.personas(context, method, args)
+            }),
+          ],
+        ),
       ),
       extension.ServicePlugin(http_service.routes(1_200_000, service.routes)),
     ],

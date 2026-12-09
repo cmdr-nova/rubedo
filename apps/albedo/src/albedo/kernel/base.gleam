@@ -33,26 +33,27 @@ pub fn contribution() -> extension.Extension {
       extension.ClientPlugin(kernel_command.bindings()),
       extension.ContextPlugin(place.context),
       extension.ToolPlugin(
-        python_tool.instructions,
-        [python_tool.tool()],
-        [],
-        [],
-        [
-          #("cells", fn(context: host.Context, method, args) {
-            cells.handle(
-              context.storage,
-              context.inbox,
-              context.session,
-              context.session_state,
-              method,
-              args,
-            )
-          }),
-          #("user_shell_output", python_tool.read_shell_output),
-          #("session", fn(context: host.Context, method, args) {
-            cells.session(context.workspace, context.session, method, args)
-          }),
-        ],
+        extension.ToolContribution(
+          ..extension.empty_tool_contribution,
+          instructions: python_tool.instructions,
+          tools: [python_tool.tool()],
+          routes: [
+            #("cells", fn(context: host.Context, method, args) {
+              cells.handle(
+                context.storage,
+                context.inbox,
+                context.session,
+                context.session_state,
+                method,
+                args,
+              )
+            }),
+            #("user_shell_output", python_tool.read_shell_output),
+            #("session", fn(context: host.Context, method, args) {
+              cells.session(context.workspace, context.session, method, args)
+            }),
+          ],
+        ),
       ),
     ],
     // The kernel's tables, cleanup and startup reconciliation are the

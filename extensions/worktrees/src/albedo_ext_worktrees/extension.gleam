@@ -22,17 +22,24 @@ pub fn extension() -> extension.Extension {
     [],
     [
       extension.TransferPlugin(transfer.adapter()),
-      extension.ToolPlugin(instructions, [], ["worktrees"], [], [
-        #("worktrees", fn(context: host.Context, method, args) {
-          handle(
-            context.storage,
-            context.worktrees,
-            context.session,
-            method,
-            args,
-          )
-        }),
-      ]),
+      extension.ToolPlugin(
+        extension.ToolContribution(
+          ..extension.empty_tool_contribution,
+          instructions:,
+          python_modules: ["worktrees"],
+          routes: [
+            #("worktrees", fn(context: host.Context, method, args) {
+              handle(
+                context.storage,
+                context.worktrees,
+                context.session,
+                method,
+                args,
+              )
+            }),
+          ],
+        ),
+      ),
       extension.ManagedPlugin(fn(preparation) {
         let extension.Preparation(
           storage:,

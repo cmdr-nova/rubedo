@@ -307,19 +307,33 @@ pub type Startup {
   )
 }
 
-/// A plugin a `StartupPlugin` returns, built after startup so its closures
-/// capture what startup created. Each variant becomes the `Plugin` of the
-/// same name and payload. Only these kinds are read after startup runs. The
-/// host reads every other kind before startup or from the declarations, so
-/// declare those statically.
-pub type Started {
-  StartedTool(
+/// Instructions, tools, Python modules, and host routes contributed together.
+pub type ToolContribution {
+  ToolContribution(
     instructions: String,
     tools: List(Tool),
     python_modules: List(String),
     shared_python_modules: List(String),
     routes: List(Route),
   )
+}
+
+pub const empty_tool_contribution =
+  ToolContribution(
+    instructions: "",
+    tools: [],
+    python_modules: [],
+    shared_python_modules: [],
+    routes: [],
+  )
+
+/// A plugin a `StartupPlugin` returns, built after startup so its closures
+/// capture what startup created. Each variant becomes the `Plugin` of the
+/// same name and payload. Only these kinds are read after startup runs. The
+/// host reads every other kind before startup or from the declarations, so
+/// declare those statically.
+pub type Started {
+  StartedTool(contribution: ToolContribution)
   StartedCommand(commands: List(command.Command(command.Invocation)))
   StartedOwnedManaged(prepare: fn(Preparation) -> Result(Option(Owned), String))
   StartedManaged(prepare: fn(Preparation) -> Result(Managed, String))
@@ -718,13 +732,7 @@ pub type Plugin {
   /// routes. `tools` may be empty, as in a module-only binding. Static
   /// declarations must not do I/O or allocate resources. Functions stored in
   /// them run later at their host boundary.
-  ToolPlugin(
-    instructions: String,
-    tools: List(Tool),
-    python_modules: List(String),
-    shared_python_modules: List(String),
-    routes: List(Route),
-  )
+  ToolPlugin(contribution: ToolContribution)
   /// Allocates resources that watch both preparer and runtime before any
   /// observable work. Either owner dying ends the resource before adoption.
   /// Only the runtime may adopt it, through a bounded control call that drops
@@ -1858,7 +1866,15 @@ pub fn python_module(
     name,
     description,
     requires,
-    [ToolPlugin(instructions, [], [module], [], [])],
+    [
+      ToolPlugin(
+        ToolContribution(
+          ..empty_tool_contribution,
+          instructions:,
+          python_modules: [module],
+        ),
+      ),
+    ],
     no_initialise,
     tables: [],
     uses: [],
@@ -1958,20 +1974,7 @@ fn run_startups(
 /// The plugin a startup's returned contribution joins its extension as.
 fn started_plugin(started: Started) -> Plugin {
   case started {
-    StartedTool(
-      instructions:,
-      tools:,
-      python_modules:,
-      shared_python_modules:,
-      routes:,
-    ) ->
-      ToolPlugin(
-        instructions:,
-        tools:,
-        python_modules:,
-        shared_python_modules:,
-        routes:,
-      )
+    StartedTool(contribution) -> ToolPlugin(contribution)
     StartedCommand(commands) -> CommandPlugin(commands)
     StartedOwnedManaged(prepare) -> OwnedManagedPlugin(prepare)
     StartedManaged(prepare) -> ManagedPlugin(prepare)
@@ -2442,15 +2445,15 @@ pub fn hook_plugin(
 /// A static plugin's contribution, known without loading or preparing it.
 pub fn declare(plugin: Plugin) -> Option(Managed) {
   case plugin {
-    ToolPlugin(instructions, tools, modules, shared_modules, routes) ->
+    ToolPlugin(contribution) ->
       Some(
         Managed(
           ..empty(),
-          instructions: instructions,
-          tools: tools,
-          python_modules: modules,
-          shared_python_modules: shared_modules,
-          routes: routes,
+          instructions: contribution.instructions,
+          tools: contribution.tools,
+          python_modules: contribution.python_modules,
+          shared_python_modules: contribution.shared_python_modules,
+          routes: contribution.routes,
         ),
       )
     CommandPlugin(commands) -> Some(Managed(..empty(), commands: commands))

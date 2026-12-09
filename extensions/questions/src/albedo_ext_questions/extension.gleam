@@ -28,11 +28,18 @@ pub fn extension() -> extension.Extension {
         migration.Additive,
         settled_via_sql.add_settled_via,
       )),
-      extension.ToolPlugin(instructions, [], ["questions"], [], [
-        #("questions", fn(context: host.Context, method, arguments) {
-          rpc.handle(context, method, arguments)
-        }),
-      ]),
+      extension.ToolPlugin(
+        extension.ToolContribution(
+          ..extension.empty_tool_contribution,
+          instructions:,
+          python_modules: ["questions"],
+          routes: [
+            #("questions", fn(context: host.Context, method, arguments) {
+              rpc.handle(context, method, arguments)
+            }),
+          ],
+        ),
+      ),
       extension.CommandPlugin([questions_command()]),
       extension.GlancePlugin(service.sidebar, service.resource_url),
       extension.ServicePlugin(http_service.json(65_536, service.dispatch)),

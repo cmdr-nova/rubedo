@@ -46,11 +46,13 @@ pub fn extension() -> extension.Extension {
     )
   extension.Extension(..module, plugins: [
     extension.SettingsPlugin(settings.declaration(config_section())),
-    extension.ToolPlugin("", [], [], [], [
-      rpc.settings_tables_route("cua", ["cua"], ["executable", "socket"], [
-        "computers",
+    extension.ToolPlugin(
+      extension.ToolContribution(..extension.empty_tool_contribution, routes: [
+        rpc.settings_tables_route("cua", ["cua"], ["executable", "socket"], [
+          "computers",
+        ]),
       ]),
-    ]),
+    ),
     ..module.plugins
   ])
 }

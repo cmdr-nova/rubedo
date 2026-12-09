@@ -13,7 +13,13 @@ pub fn extension() -> extension.Extension {
     "Control Chrome or Chromium through CDP from the kernel's Python.",
     [],
     [
-      extension.ToolPlugin(instructions, [], ["browser"], [], []),
+      extension.ToolPlugin(
+        extension.ToolContribution(
+          ..extension.empty_tool_contribution,
+          instructions:,
+          python_modules: ["browser"],
+        ),
+      ),
       // The registry and the view service hold the daemon's part of the
       // view, so startup creates them and hands the routes their handle
       // (robot-docs/browser-view.md).
@@ -23,17 +29,22 @@ pub fn extension() -> extension.Extension {
           Ok(registry) ->
             Ok([
               extension.StartedService(service.service(registry)),
-              extension.StartedTool("", [], [], [], [
-                #("browser", fn(context: host.Context, method, args) {
-                  rpc.handle(
-                    registry,
-                    context.workspace,
-                    context.session,
-                    method,
-                    args,
-                  )
-                }),
-              ]),
+              extension.StartedTool(
+                extension.ToolContribution(
+                  ..extension.empty_tool_contribution,
+                  routes: [
+                    #("browser", fn(context: host.Context, method, args) {
+                      rpc.handle(
+                        registry,
+                        context.workspace,
+                        context.session,
+                        method,
+                        args,
+                      )
+                    }),
+                  ],
+                ),
+              ),
             ])
         }
       }),

@@ -1232,10 +1232,10 @@ one of these conditions holds:
   labelled argument matches by label, and an unlabelled one by position)
 - it is the unannotated first parameter of an anonymous function in a
   `#("namespace", fn(...))` tuple where host routes belong, namely a route list
-  (such as the `routes` argument of `ToolPlugin`, `StartedTool`,
-  `extension.Managed`, or `rpc.handle`) or the body of a function annotated to
-  return a route alias such as `host.Route` or a list of one (the same tuple
-  anywhere else is not a route)
+  (such as the `routes` field of `extension.ToolContribution` or
+  `extension.Managed`, or the `routes` argument of `rpc.handle`) or the body of
+  a function annotated to return a route alias such as `host.Route` or a list of
+  one (the same tuple anywhere else is not a route)
 
 A later binding of the same name, including a `case` pattern, stops that name
 from holding the context. A field of the same name on another record is not a

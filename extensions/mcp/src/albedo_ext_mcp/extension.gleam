@@ -623,18 +623,22 @@ fn start_listeners(
   )
   [
     extension.StartedTool(
-      instructions: event_instructions,
-      tools: [],
-      python_modules: [],
-      shared_python_modules: ["mcp"],
-      routes: [#("mcp_events", events_rpc.handler(host.inbox, deliverable_in))],
+      extension.ToolContribution(
+        ..extension.empty_tool_contribution,
+        instructions: event_instructions,
+        shared_python_modules: ["mcp"],
+        routes: [
+          #("mcp_events", events_rpc.handler(host.inbox, deliverable_in)),
+        ],
+      ),
     ),
     extension.StartedTool(
-      instructions: channel_instructions,
-      tools: [],
-      python_modules: [],
-      shared_python_modules: ["mcp"],
-      routes: [#("mcp_channels", channels_rpc.handle)],
+      extension.ToolContribution(
+        ..extension.empty_tool_contribution,
+        instructions: channel_instructions,
+        shared_python_modules: ["mcp"],
+        routes: [#("mcp_channels", channels_rpc.handle)],
+      ),
     ),
   ]
 }

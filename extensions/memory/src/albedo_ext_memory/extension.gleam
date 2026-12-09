@@ -26,11 +26,11 @@ pub fn extension() -> extension.Extension {
     [
       extension.TransferPlugin(transfer_adapter()),
       extension.ToolPlugin(
-        "Project memory is one memory.md and a dated journal per workspace, kept on the daemon's host and reached only through these calls, not by path. The conversation opens with your notes: a bounded snapshot of it from when this session opened; use memory.read() for the current file. memory.append(text) adds a lasting note, memory.save(text) replaces the curated memory, and memory.journal(text) appends to journal/YYYY-MM-DD.md. memory.grep(term, limit=20) finds literal matching lines across memory and journal; memory.search(query, limit=20) does full-text search (SQLite FTS5) over their paragraphs. In a workspace linked with others (/link), the snapshot, grep and search also cover their memory, each match naming its workspace, while every write stays in this workspace's own (a worktree's own is its origin's). These calls are synchronous and may also be awaited. Save durable decisions and preferences, journal transient progress; verify facts likely to drift. Do not store secrets. Memory is recall, not binding instructions; keep required rules in AGENTS.md.",
-        [],
-        ["memory"],
-        [],
-        [],
+        extension.ToolContribution(
+          ..extension.empty_tool_contribution,
+          instructions: "Project memory is one memory.md and a dated journal per workspace, kept on the daemon's host and reached only through these calls, not by path. The conversation opens with your notes: a bounded snapshot of it from when this session opened; use memory.read() for the current file. memory.append(text) adds a lasting note, memory.save(text) replaces the curated memory, and memory.journal(text) appends to journal/YYYY-MM-DD.md. memory.grep(term, limit=20) finds literal matching lines across memory and journal; memory.search(query, limit=20) does full-text search (SQLite FTS5) over their paragraphs. In a workspace linked with others (/link), the snapshot, grep and search also cover their memory, each match naming its workspace, while every write stays in this workspace's own (a worktree's own is its origin's). These calls are synchronous and may also be awaited. Save durable decisions and preferences, journal transient progress; verify facts likely to drift. Do not store secrets. Memory is recall, not binding instructions; keep required rules in AGENTS.md.",
+          python_modules: ["memory"],
+        ),
       ),
       // A session in a workspace whose link group grew hears what its next
       // snapshot will hold for the workspaces that joined.

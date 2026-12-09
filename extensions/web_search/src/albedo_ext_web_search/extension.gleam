@@ -27,17 +27,24 @@ pub fn extension() -> extension.Extension {
     "Web search for the model through the signed-in providers, in the order chosen on /web-search",
     [],
     [
-      extension.ToolPlugin(instructions, [], ["web_search"], [], [
-        #("web_search", fn(context: host.Context, method, args) {
-          handle(
-            context.storage,
-            context.searches,
-            context.session,
-            method,
-            args,
-          )
-        }),
-      ]),
+      extension.ToolPlugin(
+        extension.ToolContribution(
+          ..extension.empty_tool_contribution,
+          instructions:,
+          python_modules: ["web_search"],
+          routes: [
+            #("web_search", fn(context: host.Context, method, args) {
+              handle(
+                context.storage,
+                context.searches,
+                context.session,
+                method,
+                args,
+              )
+            }),
+          ],
+        ),
+      ),
       extension.CommandPlugin([
         command.resource(
           "/web-search",

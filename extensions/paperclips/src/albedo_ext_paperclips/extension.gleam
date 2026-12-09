@@ -85,18 +85,25 @@ pub fn extension() -> harness_extension.Extension {
       )),
       // The route's workspace records where a new vent was filed; the
       // ledger itself is global, so listing needs no workspace.
-      harness_extension.ToolPlugin(vent_instructions, [], ["paperclips"], [], [
-        #("paperclips", fn(context: host.Context, method, args) {
-          rpc.handle_with(
-            context.storage,
-            context.workspace,
-            context.session,
-            context.invalidate,
-            method,
-            args,
-          )
-        }),
-      ]),
+      harness_extension.ToolPlugin(
+        harness_extension.ToolContribution(
+          ..harness_extension.empty_tool_contribution,
+          instructions: vent_instructions,
+          python_modules: ["paperclips"],
+          routes: [
+            #("paperclips", fn(context: host.Context, method, args) {
+              rpc.handle_with(
+                context.storage,
+                context.workspace,
+                context.session,
+                context.invalidate,
+                method,
+                args,
+              )
+            }),
+          ],
+        ),
+      ),
     ],
     harness_extension.schema_initialise(ledger_sql.initialise_schema),
     tables: paperclips.tables,

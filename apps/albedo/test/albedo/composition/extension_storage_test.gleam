@@ -78,12 +78,14 @@ fn reporting(
         report("startup", startup.storage)
         Ok([])
       }),
-      extension.ToolPlugin("", [], [], [], [
-        #(name, fn(context: host.Context, _, _) {
-          report("route", context.storage)
-          Ok(json.null())
-        }),
-      ]),
+      extension.ToolPlugin(
+        extension.ToolContribution(..extension.empty_tool_contribution, routes: [
+          #(name, fn(context: host.Context, _, _) {
+            report("route", context.storage)
+            Ok(json.null())
+          }),
+        ]),
+      ),
       extension.ManagedPlugin(fn(preparation) {
         report("prepare", preparation.storage)
         Ok(extension.empty())

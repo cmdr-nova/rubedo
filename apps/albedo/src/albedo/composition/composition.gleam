@@ -613,11 +613,11 @@ pub fn declared_python_modules(
   |> list.flat_map(fn(owner) {
     list.flat_map(owner.plugins, fn(plugin) {
       case plugin {
-        extension.ToolPlugin(
-          python_modules: modules,
-          shared_python_modules: shared,
-          ..,
-        ) -> list.append(modules, shared)
+        extension.ToolPlugin(contribution) ->
+          list.append(
+            contribution.python_modules,
+            contribution.shared_python_modules,
+          )
         extension.PythonPreloadPlugin(modules) -> modules
         _ -> []
       }

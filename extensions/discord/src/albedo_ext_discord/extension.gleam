@@ -67,27 +67,28 @@ fn plugins(gateway: manager.Manager) -> List(extension.Started) {
       http_service.routes(16_384, service.routes(gateway, _)),
     ),
     extension.StartedTool(
-      instructions: instructions,
-      tools: [],
-      python_modules: ["discord"],
-      shared_python_modules: [],
-      routes: [
-        #("discord", fn(context: host.Context, method, args) {
-          case method {
-            "discord.show_media" -> show_media(gateway, context, args)
-            "discord.fetch_media" -> fetch_media(gateway, context, args)
-            "discord.ask" -> rpc.ask_owner(gateway, context, args)
-            _ ->
-              rpc.handle(
-                gateway,
-                context.storage,
-                context.session,
-                method,
-                args,
-              )
-          }
-        }),
-      ],
+      extension.ToolContribution(
+        ..extension.empty_tool_contribution,
+        instructions:,
+        python_modules: ["discord"],
+        routes: [
+          #("discord", fn(context: host.Context, method, args) {
+            case method {
+              "discord.show_media" -> show_media(gateway, context, args)
+              "discord.fetch_media" -> fetch_media(gateway, context, args)
+              "discord.ask" -> rpc.ask_owner(gateway, context, args)
+              _ ->
+                rpc.handle(
+                  gateway,
+                  context.storage,
+                  context.session,
+                  method,
+                  args,
+                )
+            }
+          }),
+        ],
+      ),
     ),
   ]
 }

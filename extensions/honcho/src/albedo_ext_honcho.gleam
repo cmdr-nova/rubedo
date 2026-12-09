@@ -102,9 +102,18 @@ fn start(host: extension.Startup) -> Result(List(extension.Started), String) {
     }),
   )
   [
-    extension.StartedTool(instructions, [], ["honcho"], [], [
-      #("honcho", fn(ctx, method, args) { ask(attachment, ctx, method, args) }),
-    ]),
+    extension.StartedTool(
+      extension.ToolContribution(
+        ..extension.empty_tool_contribution,
+        instructions:,
+        python_modules: ["honcho"],
+        routes: [
+          #("honcho", fn(ctx, method, args) {
+            ask(attachment, ctx, method, args)
+          }),
+        ],
+      ),
+    ),
     ..started
   ]
 }

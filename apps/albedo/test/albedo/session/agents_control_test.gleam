@@ -456,7 +456,8 @@ fn call(
     agents_extension.extension().plugins
     |> list.find_map(fn(plugin) {
       case plugin {
-        extension.ToolPlugin(routes:, ..) -> list.key_find(routes, "agents")
+        extension.ToolPlugin(contribution) ->
+          list.key_find(contribution.routes, "agents")
         _ -> Error(Nil)
       }
     })

@@ -46,7 +46,13 @@ pub fn extension() -> extension.Extension {
     "Image generation and reference editing through an enabled provider driver",
     [],
     [
-      extension.ToolPlugin(instructions, [], ["imagegen"], [], []),
+      extension.ToolPlugin(
+        extension.ToolContribution(
+          ..extension.empty_tool_contribution,
+          instructions:,
+          python_modules: ["imagegen"],
+        ),
+      ),
       extension.StartupPlugin(start),
     ],
     extension.no_initialise,

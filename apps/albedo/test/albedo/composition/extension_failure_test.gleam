@@ -92,7 +92,13 @@ fn healthy(name: String) -> extension.Extension {
     name,
     "answers",
     [],
-    [extension.ToolPlugin("", [answering(name)], [], [], [])],
+    [
+      extension.ToolPlugin(
+        extension.ToolContribution(..extension.empty_tool_contribution, tools: [
+          answering(name),
+        ]),
+      ),
+    ],
     extension.no_initialise,
     tables: [],
     uses: [],
@@ -117,7 +123,13 @@ fn tool_only(name: String, value: extension.Tool) -> extension.Extension {
     name,
     "one tool",
     [],
-    [extension.ToolPlugin("", [value], [], [], [])],
+    [
+      extension.ToolPlugin(
+        extension.ToolContribution(..extension.empty_tool_contribution, tools: [
+          value,
+        ]),
+      ),
+    ],
     extension.no_initialise,
     tables: [],
     uses: [],
@@ -294,7 +306,13 @@ fn uninstallable(name: String, fails: fn() -> Nil) -> extension.Extension {
     name,
     "will not install",
     [],
-    [extension.ToolPlugin("", [answering(name)], [], [], [])],
+    [
+      extension.ToolPlugin(
+        extension.ToolContribution(..extension.empty_tool_contribution, tools: [
+          answering(name),
+        ]),
+      ),
+    ],
     fn(_) {
       fails()
       Error("no tables")
@@ -354,7 +372,11 @@ fn misdeclared(
           Ok,
         )),
       ),
-      extension.ToolPlugin("", [answering(name)], [], [], []),
+      extension.ToolPlugin(
+        extension.ToolContribution(..extension.empty_tool_contribution, tools: [
+          answering(name),
+        ]),
+      ),
     ],
     extension.no_initialise,
     tables: [],
@@ -388,7 +410,14 @@ pub fn a_quarantined_requirement_takes_its_dependents_with_it_test() -> Nil {
         "rider",
         "needs the engine",
         ["engine"],
-        [extension.ToolPlugin("", [answering("rider")], [], [], [])],
+        [
+          extension.ToolPlugin(
+            extension.ToolContribution(
+              ..extension.empty_tool_contribution,
+              tools: [answering("rider")],
+            ),
+          ),
+        ],
         extension.no_initialise,
         tables: [],
         uses: [],
@@ -458,11 +487,11 @@ pub fn a_failed_bundle_removes_all_capabilities_and_dependents_test() -> Nil {
       [],
       [
         extension.ToolPlugin(
-          "must disappear",
-          [answering("static")],
-          [],
-          [],
-          [],
+          extension.ToolContribution(
+            ..extension.empty_tool_contribution,
+            instructions: "must disappear",
+            tools: [answering("static")],
+          ),
         ),
         managed("prepared"),
         extension.ManagedPlugin(fn(_) { Error("prepare refused") }),
@@ -565,11 +594,10 @@ pub fn registry_order_resolves_whole_bundle_collisions_test() -> Nil {
           [],
           [
             extension.ToolPlugin(
-              "",
-              [answering("claimed"), answering("extra")],
-              [],
-              [],
-              [],
+              extension.ToolContribution(
+                ..extension.empty_tool_contribution,
+                tools: [answering("claimed"), answering("extra")],
+              ),
             ),
             extension.ManagedPlugin(fn(_) {
               Ok(
@@ -609,10 +637,26 @@ pub fn registry_order_resolves_whole_bundle_collisions_test() -> Nil {
 pub fn only_a_shared_python_module_may_come_from_two_extensions_test() -> Nil {
   let assert Ok(ledger) = store_fixture.start(":memory:", core_store.tables())
   let module = fn(name, module) {
-    plugin_only(name, extension.ToolPlugin("", [], [module], [], []))
+    plugin_only(
+      name,
+      extension.ToolPlugin(
+        extension.ToolContribution(
+          ..extension.empty_tool_contribution,
+          python_modules: [module],
+        ),
+      ),
+    )
   }
   let shared = fn(name, module) {
-    plugin_only(name, extension.ToolPlugin("", [], [], [module], []))
+    plugin_only(
+      name,
+      extension.ToolPlugin(
+        extension.ToolContribution(
+          ..extension.empty_tool_contribution,
+          shared_python_modules: [module],
+        ),
+      ),
+    )
   }
   let composed =
     composition.compose(
@@ -782,7 +826,12 @@ pub fn a_failed_startup_quarantines_its_extension_and_dependents_test() -> Nil {
       "needs the broken one",
       ["broken"],
       [
-        extension.ToolPlugin("", [answering("dependent")], [], [], []),
+        extension.ToolPlugin(
+          extension.ToolContribution(
+            ..extension.empty_tool_contribution,
+            tools: [answering("dependent")],
+          ),
+        ),
         extension.StartupPlugin(fn(_) {
           process.send(started, "dependent")
           Ok([])
@@ -1342,11 +1391,21 @@ pub fn startup_plugins_join_their_extension_or_quarantine_it_test() -> Nil {
     extension.install(
       [
         started("joined", [
-          extension.StartedTool("", [answering("from_startup")], [], [], []),
+          extension.StartedTool(
+            extension.ToolContribution(
+              ..extension.empty_tool_contribution,
+              tools: [answering("from_startup")],
+            ),
+          ),
         ]),
         healthy("taken"),
         started("clashing", [
-          extension.StartedTool("", [answering("taken")], [], [], []),
+          extension.StartedTool(
+            extension.ToolContribution(
+              ..extension.empty_tool_contribution,
+              tools: [answering("taken")],
+            ),
+          ),
         ]),
       ],
       ["taken", "clashing"],

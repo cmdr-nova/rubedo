@@ -66,16 +66,17 @@ fn start(host: extension.Startup) -> Result(List(extension.Started), String) {
   )
   [
     extension.StartedTool(
-      instructions: instructions,
-      tools: [],
-      python_modules: ["photon"],
-      shared_python_modules: [],
-      routes: [
-        #("photon", fn(ctx: host.Context, method, args) {
-          dispatch(gateway, ctx, method, args)
-          |> result.map_error(fn(reason) { #("photon", reason) })
-        }),
-      ],
+      extension.ToolContribution(
+        ..extension.empty_tool_contribution,
+        instructions:,
+        python_modules: ["photon"],
+        routes: [
+          #("photon", fn(ctx: host.Context, method, args) {
+            dispatch(gateway, ctx, method, args)
+            |> result.map_error(fn(reason) { #("photon", reason) })
+          }),
+        ],
+      ),
     ),
     status.plugin(gateway),
     extension.StartedManaged(fn(_) {

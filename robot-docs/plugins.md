@@ -20,6 +20,10 @@ contributes a static [hook](hooks.md). Because `HookPlugin` receives the same
 state does not need a `ManagedPlugin`. See
 [extension.gleam](../packages/albedo_sdk/src/albedo_sdk/extension.gleam).
 
+`ToolPlugin` and `StartedTool` both take an `extension.ToolContribution`. Start
+with `extension.empty_tool_contribution` and set the fields the extension
+supplies. Use `StartedTool` when a route needs a startup handle.
+
 `ManagedPlugin` and `OwnedManagedPlugin` both prepare a session contribution
 from an `extension.Preparation`, which supplies:
 

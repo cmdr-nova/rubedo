@@ -79,11 +79,16 @@ pub fn extension() -> extension.Extension {
     description: "A per-session checklist the model keeps and is reminded of before it stops.",
     requires: [],
     plugins: [
-      extension.ToolPlugin(instructions, [], ["checklist"], [
-        #("checklist", fn(context: host.Context, method, arguments) {
-          route(context.storage, context.session, method, arguments)
-        }),
-      ]),
+      extension.ToolPlugin(extension.ToolContribution(
+        ..extension.empty_tool_contribution,
+        instructions:,
+        python_modules: ["checklist"],
+        routes: [
+          #("checklist", fn(context: host.Context, method, arguments) {
+            route(context.storage, context.session, method, arguments)
+          }),
+        ],
+      )),
       extension.CommandPlugin([add_command()]),
       extension.HookPlugin(remind, fn() { Some([]) }),
       extension.TransferPlugin(transfer.adapter()),

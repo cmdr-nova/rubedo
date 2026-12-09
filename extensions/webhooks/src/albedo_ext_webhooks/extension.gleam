@@ -43,9 +43,16 @@ pub fn extension() -> extension.Extension {
         service.admission,
         service.handle,
       )),
-      extension.ToolPlugin(instructions, [], ["webhooks"], [], [
-        #("webhooks", rpc.handle),
-      ]),
+      extension.ToolPlugin(
+        extension.ToolContribution(
+          ..extension.empty_tool_contribution,
+          instructions:,
+          python_modules: ["webhooks"],
+          routes: [
+            #("webhooks", rpc.handle),
+          ],
+        ),
+      ),
       extension.CommandPlugin([command.command()]),
     ],
     fn(setup: extension.Setup) { ledger.initialise(setup.storage, setup.inbox) },
