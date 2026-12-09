@@ -43,7 +43,12 @@ in
         --replace-fail ${lib.escapeShellArg service.executable} '@EXECUTABLE@'
       ${lib.optionalString (!isLinux) ''
         test -x ${lib.escapeShellArg service.bundle}
-        substituteInPlace normalized --replace-fail ${lib.escapeShellArg native.serviceName} '@LABEL@'
+        ALBEDO_BIN=/bin/echo ${lib.escapeShellArg service.bundle} ok | grep -qx ok
+        substituteInPlace normalized \
+          --replace-fail ${lib.escapeShellArg native.serviceName} '@LABEL@' \
+          --replace-fail ${lib.escapeShellArg service.targetBin} '@BIN@'
+        sed 's|/bin/sh /nix/store/[^ ]*-launchd-certificate-environment ||' normalized > normalized.tmp
+        mv normalized.tmp normalized
       ''}
       diff -u ${fixtures}/${fixtureName} normalized
 

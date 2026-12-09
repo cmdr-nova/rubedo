@@ -8,6 +8,8 @@
 	<string>@LABEL@</string>
 	<key>EnvironmentVariables</key>
 	<dict>
+		<key>ALBEDO_BIN</key>
+		<string>@BIN@</string>
 		<key>ALBEDO_HOME</key>
 		<string>@HOME@</string>
 		<key>PATH</key>

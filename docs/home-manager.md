@@ -414,20 +414,34 @@ find its tools.
 
 ## macOS permissions and the app bundle
 
-On macOS the LaunchAgent runs the daemon from `Albedo.app`, built from
-`services.albedo.package`. It declares the bundle identifier
-`systems.albedo.daemon` in `AssociatedBundleIdentifiers`. Set
+On macOS the LaunchAgent runs the daemon from `Albedo.app`, a static trampoline
+bundle that carries the bundle identifier `systems.albedo.daemon` (declared in
+`AssociatedBundleIdentifiers`) and executes `ALBEDO_BIN` from the LaunchAgent
+environment. Because `Albedo.app` does not embed any `albedo` Nix store path or
+version, its binary and code-signature `cdhash` stay unchanged across Albedo
+updates, so macOS TCC permissions (Full Disk Access, App Management, and
+Automation) survive updates automatically. Set
 `services.albedo.appBundle = null;` to run the package executable directly.
 
 When `targets.darwin.copyApps.enable` is enabled (the default for macOS state
 versions 25.11 and newer), the module adds the bundle to `home.packages`. Home
 Manager installs it in `targets.darwin.copyApps.directory`, which defaults to
 `Applications/Home Manager Apps` under your home directory. The LaunchAgent runs
-that copy and restarts when the bundle changes. Set
-`services.albedo.installAppBundle = false;` to use the store bundle.
+that copy and restarts whenever `services.albedo.package` or settings change.
+Set `services.albedo.installAppBundle = false;` to use the store bundle.
 
-When Albedo tries to modify another app, macOS can prompt for App Management.
-After an update, macOS may ask you to approve access again.
+To keep TCC grants stable even across `nixpkgs` toolchain rebuilds of
+`Albedo.app`, create a self-signed Code Signing certificate in Keychain Access
+(or use an Apple Development identity) and set
+`services.albedo.darwinSigningIdentity`:
+
+```nix
+services.albedo.darwinSigningIdentity = "Albedo Local Signing";
+```
+
+Activation signs the installed `Albedo.app` copy after `copyApps` with
+`--identifier systems.albedo.daemon`, binding macOS TCC to the signing
+certificate instead of an ad-hoc `cdhash`.
 
 To install the bundle as a system application instead, add it to your nix-darwin
 configuration:

@@ -457,7 +457,7 @@ func TestLaunchdHomeManagerDeclarationDoesNotGrantOwnership(t *testing.T) {
 	}
 	unit := fixtureUnit
 	unit.path = filepath.Join(t.TempDir(), "agent.plist")
-	source := strings.NewReplacer("@HOME@", xmlText(unit.home), "@LABEL@", unit.name, "@PATH@", "/usr/bin:/bin", "@EXECUTABLE@", "/opt/albedo/bin/albedo").Replace(string(data))
+	source := strings.NewReplacer("@HOME@", xmlText(unit.home), "@LABEL@", unit.name, "@PATH@", "/usr/bin:/bin", "@EXECUTABLE@", "/opt/albedo/bin/albedo", "@BIN@", "/opt/albedo/bin/albedo").Replace(string(data))
 	if _, parseErr := unit.parseLaunchdDefinition([]byte(source)); parseErr == nil {
 		t.Fatal("HM plist acquired file ownership")
 	}

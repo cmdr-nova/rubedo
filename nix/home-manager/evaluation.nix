@@ -152,6 +152,7 @@
       else "${agentDirectory}/${serviceName}.plist";
     path = expectedPath configuration;
     executable = configuration.services.albedo.daemonProgram;
+    targetBin = lib.getExe' configuration.services.albedo.package "albedo";
     # The program may be home-manager's application-directory copy, which only
     # exists after activation. This is the same binary in the store.
     bundle =
@@ -432,7 +433,10 @@
     evaluated = evaluate {services.albedo.enable = true;};
     program = evaluated.config.services.albedo.daemonProgram;
     stable = "/Applications/Nix Apps/Albedo.app/Contents/MacOS/albedo";
-    unbundled = evaluate {services.albedo.appBundle = null;};
+    unbundled = evaluate {
+      services.albedo.enable = true;
+      services.albedo.appBundle = null;
+    };
     noCopyApps = evaluate {
       services.albedo.enable = true;
       targets.darwin.copyApps.enable = false;
@@ -451,13 +455,33 @@
       services.albedo.enable = true;
       services.albedo.darwinProgramPath = lib.mkIf (!isLinux) stable;
     };
+    alternatePackage = evaluate {
+      services.albedo.enable = true;
+      services.albedo.package = samplePackage;
+    };
+    signed = evaluate {
+      services.albedo.enable = true;
+      services.albedo.package = samplePackage;
+      services.albedo.darwinSigningIdentity = lib.mkIf (!isLinux) "Albedo Local Signing";
+    };
+    signedWithoutCopyApps = evaluate {
+      services.albedo.enable = true;
+      services.albedo.installAppBundle = false;
+      services.albedo.darwinSigningIdentity = "Albedo Local Signing";
+    };
+    rejectsInvalidSigning = !(builtins.tryEval (builtins.deepSeq signedWithoutCopyApps.activationPackage.drvPath true)).success;
   in
     if isLinux
-    then program == lib.getExe' evaluated.config.services.albedo.package "albedo"
+    then program == lib.getExe' evaluated.config.services.albedo.package "albedo" && rejectsInvalidSigning
     else
       (lib.hasSuffix "/Home Manager Apps/Albedo.app/Contents/MacOS/albedo" program
         && lib.hasPrefix evaluated.config.home.homeDirectory program
         && lib.elem evaluated.config.services.albedo.appBundle evaluated.config.home.packages
+        && evaluated.config.services.albedo.appBundle == alternatePackage.config.services.albedo.appBundle
+        && evaluated.config.launchd.agents.albedo-daemon.config.EnvironmentVariables.ALBEDO_BIN == lib.getExe' evaluated.config.services.albedo.package "albedo"
+        && alternatePackage.config.launchd.agents.albedo-daemon.config.EnvironmentVariables.ALBEDO_BIN == lib.getExe' samplePackage "albedo"
+        && lib.hasInfix "Albedo Local Signing" signed.config.home.activation.albedoAppBundle.data
+        && rejectsInvalidSigning
         && lib.elem "copyApps" evaluated.config.home.activation.albedoAppBundle.after
         && lib.elem "setupLaunchAgents" evaluated.config.home.activation.albedoAppBundle.before
         && !(lib.elem (toString overridden.config.services.albedo.appBundle) (triggers overridden))
@@ -466,6 +490,7 @@
         && !(lib.elem optOut.services.albedo.appBundle optOut.home.packages)
         && noCopyApps.config.services.albedo.daemonProgram == "${noCopyApps.config.services.albedo.appBundle}/Applications/Albedo.app/Contents/MacOS/albedo"
         && unbundled.config.services.albedo.daemonProgram == lib.getExe' unbundled.config.services.albedo.package "albedo"
+        && !(unbundled.config.launchd.agents.albedo-daemon.config.EnvironmentVariables ? ALBEDO_BIN)
         && overridden.config.services.albedo.daemonProgram == stable);
 in
   assert lib.assertMsg (lib.all rejectsHome invalidHomes) "Unsupported home path was accepted";

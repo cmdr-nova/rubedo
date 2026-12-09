@@ -108,7 +108,7 @@
         default = albedo;
       }
       // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
-        albedo-app = pkgs.callPackage ./albedo-app.nix {inherit albedo;};
+        albedo-app = pkgs.callPackage ./albedo-app.nix {};
       };
     checks = {
       go-gomod2nix-lock = goModLockCheck;
