@@ -141,50 +141,7 @@ fn project_row(
 ) -> List(Entry) {
   let item = source.entry
   let id = int.to_string(source.source.seq)
-  let entry = fn(suffix, kind, parts, checkpoint, tool) {
-    let turn_type = case
-      option.map(ownership.display, fn(display) { display.source })
-    {
-      Some(operations.DisplayMail) -> "agent"
-      Some(operations.DisplayWebhook) -> "webhook"
-      Some(operations.DisplayEvent) -> "event"
-      Some(operations.DisplayJob) -> "scheduled"
-      Some(operations.DisplayContinue) -> "continue"
-      _ -> "user"
-    }
-    let parts = case kind == "assistant" && ownership.speaker != "albedo" {
-      True -> [Value("speaker", json.string(ownership.speaker)), ..parts]
-      False -> parts
-    }
-    Entry(
-      id <> suffix,
-      source.source.seq,
-      kind,
-      ownership.turn_id,
-      ownership.input_id,
-      item.timestamp,
-      parts,
-      checkpoint,
-      tool,
-      None,
-      None,
-      False,
-      item.thought_ms,
-      turn_type,
-      case kind {
-        "user" -> ownership.letter
-        _ -> None
-      },
-      case kind {
-        "assistant" -> item.phase
-        _ -> None
-      },
-      case kind, ownership.display {
-        "user", Some(display) -> display.files
-        _, _ -> []
-      },
-    )
-  }
+  let entry = entry_builder(source, ownership, id)
   case ownership.image_fit {
     Some(fit) -> [
       entry(
@@ -224,92 +181,166 @@ fn project_row(
           entry("", "assistant", [Text("text", text)], Some(id), None),
         ]
         types.ToolOutput(call_id, text, images) -> {
-          let association =
-            list.find(tools, fn(tool) {
-              tool.result_position == source.source.seq
-              && tool.call_id == call_id
-            })
-            |> option.from_result
-          let name =
-            option.map(association, fn(tool) { tool.name })
-            |> option.unwrap("unknown")
-          let call_args =
-            option.map(association, fn(tool) {
-              option.unwrap(tool.arguments, "")
-            })
-            |> option.unwrap("")
-          let call = types.ToolCall(call_id, name, call_args)
-          let trace =
-            json.parse(
-              text,
-              decode.field("cell_id", decode.string, decode.success),
-            )
-            |> result.replace_error(Nil)
-            |> result.try(fn(cell) { list.key_find(traces, cell) })
-            |> option.from_result
-          let arguments = tool_argument_parts(association)
-          let parts =
-            [Value("result", json.string(text)), ..arguments]
-            |> list.append(
-              list.index_map(images, fn(image, index) {
-                Image("image-" <> int.to_string(index), image)
-              }),
-            )
-          let parts = case trace {
-            Some(trace) -> list.append(parts, [Trace("trace", trace)])
-            None -> parts
-          }
-          [
-            Entry(
-              ..entry("", "tool_result", parts, None, Some(call)),
-              progress_call_id: option.then(association, fn(tool) {
-                tool.progress_call_id
-              }),
-              tool_title: option.then(association, fn(tool) { tool.title }),
-              tool_failed: option.map(association, fn(tool) { tool.failed })
-                |> option.unwrap(False),
-            ),
-          ]
+          project_tool_result(
+            source,
+            tools,
+            traces,
+            call_id,
+            text,
+            images,
+            entry,
+          )
         }
         types.Replay(replay) -> {
-          let thinking = events.thinking_text(replay)
-          let answer = events.output_text(replay)
-          let tool_calls = events.calls(item.input)
-          let thought = case thinking {
-            "" -> []
-            _ -> [
-              entry(
-                "-thinking",
-                "thinking",
-                [Text("text", thinking)],
-                None,
-                None,
-              ),
-            ]
-          }
-          let tools =
-            list.index_map(tool_calls, fn(call, index) {
-              entry(
-                "-call-" <> int.to_string(index),
-                "tool_call",
-                [Value("arguments", transcript.argument_json(call.arguments))],
-                Some(id),
-                Some(call),
-              )
-            })
-          let assistant = case answer {
-            "" -> []
-            _ -> [
-              entry("", "assistant", [Text("text", answer)], Some(id), None),
-            ]
-          }
-          let shown = list.append(thought, tools) |> list.append(assistant)
-          case shown {
-            [] -> [entry("-provider", "assistant", [], Some(id), None)]
-            _ -> shown
-          }
+          project_replay(item.input, replay, id, entry)
         }
       }
+  }
+}
+
+fn turn_type(ownership: conversation.TranscriptOwnership) -> String {
+  case option.map(ownership.display, fn(display) { display.source }) {
+    Some(operations.DisplayMail) -> "agent"
+    Some(operations.DisplayWebhook) -> "webhook"
+    Some(operations.DisplayEvent) -> "event"
+    Some(operations.DisplayJob) -> "scheduled"
+    Some(operations.DisplayContinue) -> "continue"
+    _ -> "user"
+  }
+}
+
+fn entry_builder(
+  source: transcript.SourcedEntry,
+  ownership: conversation.TranscriptOwnership,
+  id: String,
+) -> fn(String, String, List(Part), Option(String), Option(types.ToolCall)) ->
+  Entry {
+  let item = source.entry
+  fn(suffix, kind, parts, checkpoint, tool) {
+    let turn_type = turn_type(ownership)
+    let parts = case kind == "assistant" && ownership.speaker != "albedo" {
+      True -> [Value("speaker", json.string(ownership.speaker)), ..parts]
+      False -> parts
+    }
+    Entry(
+      id <> suffix,
+      source.source.seq,
+      kind,
+      ownership.turn_id,
+      ownership.input_id,
+      item.timestamp,
+      parts,
+      checkpoint,
+      tool,
+      None,
+      None,
+      False,
+      item.thought_ms,
+      turn_type,
+      case kind {
+        "user" -> ownership.letter
+        _ -> None
+      },
+      case kind {
+        "assistant" -> item.phase
+        _ -> None
+      },
+      case kind, ownership.display {
+        "user", Some(display) -> display.files
+        _, _ -> []
+      },
+    )
+  }
+}
+
+fn project_tool_result(
+  source: transcript.SourcedEntry,
+  tools: List(conversation.ToolAssociation),
+  traces: List(#(String, json.Json)),
+  call_id: String,
+  text: String,
+  images: List(types.Image),
+  entry: fn(String, String, List(Part), Option(String), Option(types.ToolCall)) ->
+    Entry,
+) -> List(Entry) {
+  let association =
+    list.find(tools, fn(tool) {
+      tool.result_position == source.source.seq && tool.call_id == call_id
+    })
+    |> option.from_result
+  let name =
+    option.map(association, fn(tool) { tool.name })
+    |> option.unwrap("unknown")
+  let call_args =
+    option.map(association, fn(tool) { option.unwrap(tool.arguments, "") })
+    |> option.unwrap("")
+  let call = types.ToolCall(call_id, name, call_args)
+  let trace =
+    json.parse(text, decode.field("cell_id", decode.string, decode.success))
+    |> result.replace_error(Nil)
+    |> result.try(fn(cell) { list.key_find(traces, cell) })
+    |> option.from_result
+  let arguments = tool_argument_parts(association)
+  let parts =
+    [Value("result", json.string(text)), ..arguments]
+    |> list.append(
+      list.index_map(images, fn(image, index) {
+        Image("image-" <> int.to_string(index), image)
+      }),
+    )
+  let parts = case trace {
+    Some(trace) -> list.append(parts, [Trace("trace", trace)])
+    None -> parts
+  }
+  [
+    Entry(
+      ..entry("", "tool_result", parts, None, Some(call)),
+      progress_call_id: option.then(association, fn(tool) {
+        tool.progress_call_id
+      }),
+      tool_title: option.then(association, fn(tool) { tool.title }),
+      tool_failed: option.map(association, fn(tool) { tool.failed })
+        |> option.unwrap(False),
+    ),
+  ]
+}
+
+fn project_replay(
+  input: types.Input,
+  replay: types.ReplayItem,
+  id: String,
+  entry: fn(String, String, List(Part), Option(String), Option(types.ToolCall)) ->
+    Entry,
+) -> List(Entry) {
+  let thinking = events.thinking_text(replay)
+  let answer = events.output_text(replay)
+  let tool_calls = events.calls(input)
+  let thought = case thinking {
+    "" -> []
+    _ -> [
+      entry("-thinking", "thinking", [Text("text", thinking)], None, None),
+    ]
+  }
+  let tools =
+    list.index_map(tool_calls, fn(call, index) {
+      entry(
+        "-call-" <> int.to_string(index),
+        "tool_call",
+        [Value("arguments", transcript.argument_json(call.arguments))],
+        Some(id),
+        Some(call),
+      )
+    })
+  let assistant = case answer {
+    "" -> []
+    _ -> [
+      entry("", "assistant", [Text("text", answer)], Some(id), None),
+    ]
+  }
+  let shown = list.append(thought, tools) |> list.append(assistant)
+  case shown {
+    [] -> [entry("-provider", "assistant", [], Some(id), None)]
+    _ -> shown
   }
 }
 
