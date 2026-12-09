@@ -241,10 +241,11 @@ fn deliver(
     }
     _, _ -> {
       use found <- result.try(client.find(dest, remote, source, check))
-      case found {
-        Some(_) -> finish()
-        None -> Error(client.Unknown("Awaiting a Discord message receipt"))
-      }
+      use _ <- result.try(option.to_result(
+        found,
+        client.Unknown("Awaiting a Discord message receipt"),
+      ))
+      finish()
     }
   }
 }
