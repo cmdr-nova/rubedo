@@ -163,21 +163,9 @@ pub fn unconfirmed_cleanup_retains_job_groups_test() -> Nil {
       started: None,
     )
   let ledger =
-    link.Link(
-      persist: fn(_, _, _, _) { Ok(Nil) },
-      ack: fn(_) { Nil },
-      number: fn(_) { Ok(Nil) },
-      renumber: fn(_, _) { Ok(Nil) },
-      pending: fn() { Ok([]) },
-      call: fn(_) { link.Fresh },
-      reply: fn(_, _, _, _) { Ok(Nil) },
-      record: fn(_) { Nil },
-      forget: fn() { Ok(Nil) },
-      own: fn(_) { panic as "ownership was replaced" },
-      orphan: fn() { Ok(Nil) },
-      read_media: fn(_, _) { Error("no cell media") },
-      lose: fn(_) { Nil },
-    )
+    link.Link(..kernel_link_fixture.new(), own: fn(_) {
+      panic as "ownership was replaced"
+    })
   let state =
     driver.State(
       ..driver.detached(process.self(), ledger, fn(_, _) { "{}" }, "k"),
