@@ -7774,43 +7774,50 @@ fn cancel_input_in(
           |> session_state.announce
         }
       }
-    Ok([]) ->
-      case interruptible_run(state), state.active_submissions {
-        // The turn's opening commit is still on the writer: once it lands,
-        // the input is the open turn's or back in the queue, so decide then.
-        // A write queued now lands after it.
-        Some(run), [submission]
-          if submission.operation_id == Some(id) && !run.opened
-        ->
-          session_state.write_then(state, fn() { Nil }, fn(state, _) {
-            cancel_input_in(state, id, reply)
-          })
-        Some(run), [submission] if submission.operation_id == Some(id) -> {
-          interrupt_kernel(state)
-          let _timer = albedo_clock.send_after(state.self, 2500, Abort(run.id))
-          process.send(reply, Ok(InterruptRequested))
-          session_state.State(..state, activity: cancel_turn(state))
-          |> session_state.announce
-        }
-        Some(_), submissions -> {
-          let shared =
-            list.any(submissions, fn(submission) {
-              submission.operation_id == Some(id)
-            })
-          process.send(
-            reply,
-            Ok(case shared {
-              True -> SharedRunning
-              False -> NotPending
-            }),
-          )
-          state
-        }
-        _, _ -> {
-          process.send(reply, Ok(NotPending))
-          state
-        }
-      }
+    Ok([]) -> cancel_running_input(state, id, reply)
+  }
+}
+
+fn cancel_running_input(
+  state: State,
+  id: String,
+  reply: Subject(Result(InputCancellation, Refusal)),
+) -> State {
+  case interruptible_run(state), state.active_submissions {
+    // The turn's opening commit is still on the writer: once it lands,
+    // the input is the open turn's or back in the queue, so decide then.
+    // A write queued now lands after it.
+    Some(run), [submission]
+      if submission.operation_id == Some(id) && !run.opened
+    ->
+      session_state.write_then(state, fn() { Nil }, fn(state, _) {
+        cancel_input_in(state, id, reply)
+      })
+    Some(run), [submission] if submission.operation_id == Some(id) -> {
+      interrupt_kernel(state)
+      let _timer = albedo_clock.send_after(state.self, 2500, Abort(run.id))
+      process.send(reply, Ok(InterruptRequested))
+      session_state.State(..state, activity: cancel_turn(state))
+      |> session_state.announce
+    }
+    Some(_), submissions -> {
+      let shared =
+        list.any(submissions, fn(submission) {
+          submission.operation_id == Some(id)
+        })
+      process.send(
+        reply,
+        Ok(case shared {
+          True -> SharedRunning
+          False -> NotPending
+        }),
+      )
+      state
+    }
+    _, _ -> {
+      process.send(reply, Ok(NotPending))
+      state
+    }
   }
 }
 
