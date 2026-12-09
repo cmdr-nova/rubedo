@@ -390,26 +390,32 @@ pub fn adopt(composition: Composition) -> Result(Nil, String) {
 
 /// Publish the accepted composition before its waiters can start work.
 pub fn published(composition: Composition, session: String) -> Nil {
-  list.each(composition.managed, fn(item) {
-    case item.value.published {
-      option.None -> Nil
-      option.Some(run) -> {
-        let outcome = {
-          use owner <- result.try(
-            extension.named(composition.extensions, item.extension)
-            |> result.replace_error("missing extension owner"),
-          )
-          albedo_protect.guarded(fn() {
-            run(extension.session_storage_of(owner, composition.ledger, session))
-          })
-        }
-        case outcome {
-          Ok(_) -> Nil
-          Error(reason) -> report(item.extension, "publication", reason)
-        }
+  list.each(composition.managed, publish_managed(composition, session, _))
+}
+
+fn publish_managed(
+  composition: Composition,
+  session: String,
+  item: extension.Prepared,
+) -> Nil {
+  case item.value.published {
+    option.None -> Nil
+    option.Some(run) -> {
+      let outcome = {
+        use owner <- result.try(
+          extension.named(composition.extensions, item.extension)
+          |> result.replace_error("missing extension owner"),
+        )
+        albedo_protect.guarded(fn() {
+          run(extension.session_storage_of(owner, composition.ledger, session))
+        })
+      }
+      case outcome {
+        Ok(_) -> Nil
+        Error(reason) -> report(item.extension, "publication", reason)
       }
     }
-  })
+  }
 }
 
 /// Every contribution's observer, in registry order, each guarded: these run
@@ -650,23 +656,27 @@ pub fn client_commands(
 ) -> List(#(String, client_api.Command, command.Command(command.Context))) {
   let commands = command_entries(composition)
   composition.extensions
-  |> list.flat_map(fn(item) {
-    item.plugins
-    |> list.flat_map(fn(plugin) {
-      case plugin {
-        extension.ClientPlugin(bindings) ->
-          bindings
-          |> list.map(fn(binding) {
-            // Composition validates this owner/name relationship before publication.
-            let assert Ok(entry) =
-              list.find(commands, fn(entry) {
-                entry.0 == item.name && entry.1.name == binding.slash_name
-              })
-            #(item.name, binding, entry.1)
-          })
-        _ -> []
-      }
-    })
+  |> list.flat_map(extension_client_commands(_, commands))
+}
+
+fn extension_client_commands(
+  item: extension.Extension,
+  commands: List(#(String, command.Command(command.Context))),
+) -> List(#(String, client_api.Command, command.Command(command.Context))) {
+  item.plugins
+  |> list.flat_map(fn(plugin) {
+    case plugin {
+      extension.ClientPlugin(bindings) ->
+        list.filter_map(bindings, fn(binding) {
+          use entry <- result.map(
+            list.find(commands, fn(entry) {
+              entry.0 == item.name && entry.1.name == binding.slash_name
+            }),
+          )
+          #(item.name, binding, entry.1)
+        })
+      _ -> []
+    }
   })
 }
 

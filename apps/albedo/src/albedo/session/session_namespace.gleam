@@ -349,14 +349,13 @@ fn restored_notice(
   cells: List(#(String, String)),
   reason: Option(String),
 ) -> Option(String) {
-  case lossless(saved, jobs, cells) && reason == None {
-    True -> None
-    False -> {
-      let notice = detailed_restored_notice(saved, jobs, cells, reason)
-      log.warning(notice)
-      Some(notice)
-    }
-  }
+  use <- bool.guard(
+    when: lossless(saved, jobs, cells) && reason == None,
+    return: None,
+  )
+  let notice = detailed_restored_notice(saved, jobs, cells, reason)
+  log.warning(notice)
+  Some(notice)
 }
 
 /// Whether a restore brought everything back: every variable read, nothing
@@ -606,7 +605,7 @@ pub fn set_notice(
   notice: Option(session_state.KernelNotice),
 ) -> session_state.State(message) {
   let db = runtime.ledger(state.host)
-  let _ = case notice {
+  let _posted = case notice {
     Some(session_state.KernelNotice(text, _)) ->
       mail.post_input(
         db,
@@ -640,14 +639,13 @@ pub fn notice_read(
   state: session_state.State(message),
   submissions: List(turn.Submission),
 ) -> session_state.State(message) {
-  case
-    list.any(submissions, fn(submission) {
+  use <- bool.guard(
+    when: !list.any(submissions, fn(submission) {
       submission.source == turn.Note(notice_origin)
-    })
-  {
-    True -> session_state.State(..state, notice: None)
-    False -> state
-  }
+    }),
+    return: state,
+  )
+  session_state.State(..state, notice: None)
 }
 
 /// `state` with the kernel note shown on the stream, when there is one.
@@ -940,7 +938,7 @@ pub fn upgrade(
   case report.session {
     Some(kernel) -> adopt(state, kernel, session_history.held(state.history))
     None -> {
-      let _ = option.map(state.kernel, forget)
+      let _forgotten = option.map(state.kernel, forget)
       session_state.State(..state, kernel: None) |> announce_kernel
     }
   }

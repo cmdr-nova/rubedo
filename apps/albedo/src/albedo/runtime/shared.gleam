@@ -18,7 +18,7 @@ pub opaque type Shared(a) {
 
 pub fn publish(value: a) -> Shared(a) {
   let shared = Shared(reference.new())
-  let _ = put(shared, Ok(value))
+  let _stored = put(shared, Ok(value))
   shared
 }
 
@@ -33,7 +33,7 @@ pub fn read(shared: Shared(a)) -> a {
 }
 
 pub fn release(shared: Shared(a)) -> Nil {
-  let _ = erase(shared)
+  let _erased = erase(shared)
   Nil
 }
 

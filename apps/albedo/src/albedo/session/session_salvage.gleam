@@ -19,6 +19,7 @@ import albedo_model as types
 import albedo_sdk/projection
 import albedo_sdk/store
 import albedo_sdk/transcript
+import gleam/bool
 import gleam/int
 import gleam/json
 import gleam/list
@@ -263,8 +264,6 @@ fn unwritten(tools: List(String)) -> String {
 }
 
 fn bounded(error: String) -> String {
-  case scalars.length(error) > 500 {
-    True -> scalars.take(error, 500) <> "…"
-    False -> error
-  }
+  use <- bool.guard(when: scalars.length(error) <= 500, return: error)
+  scalars.take(error, 500) <> "…"
 }

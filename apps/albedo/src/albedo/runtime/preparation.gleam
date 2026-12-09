@@ -22,6 +22,7 @@ import albedo_sdk/context_block
 import albedo_sdk/extension
 import albedo_sdk/location
 import albedo_sdk/settings
+import gleam/bool
 import gleam/dict
 import gleam/erlang/process.{type Subject}
 import gleam/erlang/reference.{type Reference}
@@ -244,10 +245,44 @@ fn command_value(
   cwd: String,
   cached: runtime_state.Cached,
 ) -> Result(#(List(command.Command(command.Context)), command.Context), String) {
-  case cached.cwd == cwd {
-    True ->
-      Ok(#(composition.commands(cached.composition), command_state.context(id)))
-    False -> Error("prepared composition belongs to another workspace")
+  use <- bool.guard(
+    when: cached.cwd != cwd,
+    return: Error("prepared composition belongs to another workspace"),
+  )
+  Ok(#(composition.commands(cached.composition), command_state.context(id)))
+}
+
+fn enqueue_prepared_work(
+  state: runtime_state.State,
+  id: String,
+  generation: Reference,
+  work: runtime_state.PreparedWork,
+  cached: runtime_state.Cached,
+) -> runtime_state.State {
+  case work {
+    runtime_state.AttachRecorded(reply) ->
+      runtime_state.State(
+        ..state,
+        waiting: list.append(state.waiting, [
+          runtime_state.AttachKernel(id, generation, cached, reply),
+        ]),
+      )
+    runtime_state.UpgradeRecorded(answer) ->
+      runtime_state.State(
+        ..state,
+        waiting: list.append(state.waiting, [
+          runtime_state.UpgradeKernel(id, generation, cached, None, answer),
+        ]),
+      )
+    runtime_state.CommandsOrOpen ->
+      case dict.get(state.booting, id) {
+        Ok(runtime_state.Booting(_, [_, ..])) ->
+          runtime_state.State(..state, waiting: [
+            runtime_state.BootKernel(id, generation, cached),
+            ..state.waiting
+          ])
+        _ -> runtime_state.generation_over(state, id)
+      }
   }
 }
 
@@ -396,37 +431,7 @@ pub fn composed(
             )
             |> finish_commands(id, Ok(cached))
           bus.catalog_loaded(id)
-          case work {
-            runtime_state.AttachRecorded(reply) ->
-              runtime_state.State(
-                ..state,
-                waiting: list.append(state.waiting, [
-                  runtime_state.AttachKernel(id, generation, cached, reply),
-                ]),
-              )
-            runtime_state.UpgradeRecorded(answer) ->
-              runtime_state.State(
-                ..state,
-                waiting: list.append(state.waiting, [
-                  runtime_state.UpgradeKernel(
-                    id,
-                    generation,
-                    cached,
-                    None,
-                    answer,
-                  ),
-                ]),
-              )
-            runtime_state.CommandsOrOpen ->
-              case dict.get(state.booting, id) {
-                Ok(runtime_state.Booting(_, [_, ..])) ->
-                  runtime_state.State(..state, waiting: [
-                    runtime_state.BootKernel(id, generation, cached),
-                    ..state.waiting
-                  ])
-                _ -> runtime_state.generation_over(state, id)
-              }
-          }
+          enqueue_prepared_work(state, id, generation, work, cached)
         }
       }
     }

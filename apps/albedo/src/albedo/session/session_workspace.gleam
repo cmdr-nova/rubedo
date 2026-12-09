@@ -8,6 +8,7 @@ import albedo/session/session_configuration
 import albedo_sdk/location
 import albedo_sdk/store
 import albedo_sqlite
+import gleam/bool
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -182,24 +183,24 @@ pub fn pending_members(
   after_id: Option(String),
   limit: Int,
 ) -> Result(List(String), String) {
-  case limit >= 1 && limit <= 200 {
-    False -> Error("workspace member page limit must be between 1 and 200")
-    True ->
-      store.reading(ledger, fn(db) {
-        case after_id {
-          Some(after_id) ->
-            session_workspace_sql.pending_after(
-              db:,
-              move_id:,
-              after_id:,
-              page_size: limit,
-            )
-          None ->
-            session_workspace_sql.pending_first(db:, move_id:, page_size: limit)
-        }
-        |> result.map(list.map(_, fn(row) { row.id }))
-      })
-  }
+  use <- bool.guard(
+    when: limit < 1 || limit > 200,
+    return: Error("workspace member page limit must be between 1 and 200"),
+  )
+  store.reading(ledger, fn(db) {
+    case after_id {
+      Some(after_id) ->
+        session_workspace_sql.pending_after(
+          db:,
+          move_id:,
+          after_id:,
+          page_size: limit,
+        )
+      None ->
+        session_workspace_sql.pending_first(db:, move_id:, page_size: limit)
+    }
+    |> result.map(list.map(_, fn(row) { row.id }))
+  })
 }
 
 /// Cleanup may have taken time. Superseded intent stays pending, and cannot

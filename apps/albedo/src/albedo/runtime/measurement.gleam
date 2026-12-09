@@ -185,7 +185,7 @@ fn reservations(pool: admission.Pool) -> Json {
 }
 
 fn emit(path: String, event: List(#(String, Json))) -> Nil {
-  let _ =
+  let _appended =
     albedo_file.append(path, <<json.to_string(json.object(event)):utf8, "\n">>)
   Nil
 }

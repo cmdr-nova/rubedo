@@ -22,6 +22,7 @@ import albedo_sdk/compaction
 import albedo_sdk/extension
 import albedo_sdk/store
 import albedo_sdk/transcript
+import gleam/bool
 import gleam/erlang/process.{type Subject}
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -168,13 +169,10 @@ fn progress_acknowledged(
   timeout: Int,
   sending message: fn(Subject(Bool)) -> message,
 ) -> Bool {
-  case turn.raised(stop) {
-    True -> False
-    False ->
-      case actor_call.try_call(owner, waiting: timeout, sending: message) {
-        Ok(keep_going) -> keep_going && !turn.raised(stop)
-        Error(_) -> False
-      }
+  use <- bool.guard(when: turn.raised(stop), return: False)
+  case actor_call.try_call(owner, waiting: timeout, sending: message) {
+    Ok(keep_going) -> keep_going && !turn.raised(stop)
+    Error(_) -> False
   }
 }
 
@@ -240,7 +238,10 @@ fn confirm_committed(
       Error(what <> " unconfirmed after a session stall; it may still be saved")
     Error(CalleeDown) -> Error(what <> " unconfirmed: the session stopped")
     Ok(Nil) -> {
-      let assert Ok(session) = process.subject_owner(owner)
+      use session <- result.try(
+        process.subject_owner(owner)
+        |> result.replace_error(what <> " unconfirmed: the session stopped"),
+      )
       store.await_delivery(ledger, answer, session)
       |> result.replace_error(what <> " unconfirmed: the session stopped")
       |> result.flatten
@@ -340,7 +341,7 @@ fn acquire_fn(
 /// Bookkeeping the turn can go on without: a stalled session actor must not
 /// kill the turn over it; fire and forget after the bound.
 fn report(owner: Subject(message), make: fn(Subject(Nil)) -> message) -> Nil {
-  let _ = actor_call.try_call(owner, waiting: 5000, sending: make)
+  let _reported = actor_call.try_call(owner, waiting: 5000, sending: make)
   Nil
 }
 
@@ -389,41 +390,52 @@ pub fn stoppable(
     },
     explain: fn(_) { read_call(slot, ServedCall(None, None)).explanation },
     stream: fn(request, on_event) {
-      save_call(slot, ServedCall(None, None))
-      case process.subject_owner(owner), stream_interrupted(stop) {
-        Error(_), _ | _, True -> Error(types.Cancelled)
-        Ok(owner_pid), False -> {
-          let monitor = process.monitor(owner_pid)
-          let answer = process.new_subject()
-          let helper =
-            process.spawn(fn() {
-              let outcome = upstream.stream(request, on_event)
-              let explanation = case outcome {
-                Error(error) -> upstream.explain(error)
-                Ok(_) -> None
-              }
-              process.send(answer, #(
-                outcome,
-                ServedCall(upstream.account(), explanation),
-              ))
-            })
-          let selector =
-            process.new_selector()
-            |> process.select_map(answer, StreamReturned)
-            |> process.select_specific_monitor(monitor, fn(_) { StreamStopped })
-            |> turn.select_stop(StreamStopped)
-            |> turn.select_restart(StreamRestarted)
-          // The request is built; what building it left behind need not
-          // stay on the worker's heap for the whole provider wait.
-          let _ = collect_garbage()
-          let #(outcome, served) = await_stream(helper, selector, stop)
-          save_call(slot, served)
-          process.demonitor_process(monitor)
-          outcome
-        }
-      }
+      run_stoppable_stream(upstream, owner, stop, slot, request, on_event)
     },
   )
+}
+
+fn run_stoppable_stream(
+  upstream: extension.Upstream,
+  owner: Subject(message),
+  stop: turn.Latch,
+  slot: CallSlot,
+  request: types.Request,
+  on_event: fn(types.Event) -> types.Control,
+) -> Result(types.Turn, types.Error) {
+  save_call(slot, ServedCall(None, None))
+  case process.subject_owner(owner), stream_interrupted(stop) {
+    Error(_), _ | _, True -> Error(types.Cancelled)
+    Ok(owner_pid), False -> {
+      let monitor = process.monitor(owner_pid)
+      let answer = process.new_subject()
+      let helper =
+        process.spawn(fn() {
+          let outcome = upstream.stream(request, on_event)
+          let explanation = case outcome {
+            Error(error) -> upstream.explain(error)
+            Ok(_) -> None
+          }
+          process.send(answer, #(
+            outcome,
+            ServedCall(upstream.account(), explanation),
+          ))
+        })
+      let selector =
+        process.new_selector()
+        |> process.select_map(answer, StreamReturned)
+        |> process.select_specific_monitor(monitor, fn(_) { StreamStopped })
+        |> turn.select_stop(StreamStopped)
+        |> turn.select_restart(StreamRestarted)
+      // The request is built; what building it left behind need not
+      // stay on the worker's heap for the whole provider wait.
+      let _collected = collect_garbage()
+      let #(outcome, served) = await_stream(helper, selector, stop)
+      save_call(slot, served)
+      process.demonitor_process(monitor)
+      outcome
+    }
+  }
 }
 
 fn stream_interrupted(stop: turn.Latch) -> Bool {
@@ -642,7 +654,7 @@ pub fn start(
                 |> result.try(fn(entries) {
                   // The decoded rows are garbage now; the request built next
                   // need not stack on them.
-                  let _ = collect_garbage()
+                  let _collected = collect_garbage()
                   loop.run(worker, run_id, entries, 0)
                 })
               None, _ ->
@@ -749,42 +761,53 @@ pub fn supervised(
   let stop = turn.latch()
   let worker =
     process.spawn_unlinked(fn() {
-      let assert Ok(owner_pid) = process.subject_owner(owner)
-      let owner_monitor = process.monitor(owner_pid)
-      let answer = process.new_subject()
-      let helper =
-        process.spawn_unlinked(fn() {
-          let outcome = run(stop)
-          process.send(answer, Done(outcome))
-        })
-      let helper_monitor = process.monitor(helper)
-      let selector =
-        process.new_selector()
-        |> process.select(answer)
-        |> turn.select_stop(Stopped)
-        |> process.select_specific_monitor(owner_monitor, fn(_) { Stopped })
-        |> process.select_specific_monitor(helper_monitor, fn(_) { Stopped })
-      let received = case turn.raised(stop) {
-        True -> Ok(Stopped)
-        False -> process.selector_receive(selector, deadline_ms)
+      case process.subject_owner(owner) {
+        Error(Nil) -> process.send(owner, finished(Stopped))
+        Ok(owner_pid) ->
+          run_supervised(owner, owner_pid, deadline_ms, stop, run, finished)
       }
-      let outcome = case received {
-        Ok(Done(outcome)) -> Done(outcome)
-        _ -> {
-          turn.cancel_call(helper, stop)
-          let outcome = process.receive(answer, 2000)
-          case outcome {
-            Ok(Done(_)) -> Nil
-            _ -> {
-              process.kill(helper)
-            }
-          }
-          Stopped
-        }
-      }
-      process.demonitor_process(owner_monitor)
-      process.demonitor_process(helper_monitor)
-      process.send(owner, finished(outcome))
     })
   #(worker, stop)
+}
+
+fn run_supervised(
+  owner: process.Subject(message),
+  owner_pid: process.Pid,
+  deadline_ms: Int,
+  stop: turn.Latch,
+  run: fn(turn.Latch) -> Result(a, String),
+  finished: fn(Supervised(a)) -> message,
+) -> Nil {
+  let owner_monitor = process.monitor(owner_pid)
+  let answer = process.new_subject()
+  let helper =
+    process.spawn_unlinked(fn() {
+      let outcome = run(stop)
+      process.send(answer, Done(outcome))
+    })
+  let helper_monitor = process.monitor(helper)
+  let selector =
+    process.new_selector()
+    |> process.select(answer)
+    |> turn.select_stop(Stopped)
+    |> process.select_specific_monitor(owner_monitor, fn(_) { Stopped })
+    |> process.select_specific_monitor(helper_monitor, fn(_) { Stopped })
+  let received = case turn.raised(stop) {
+    True -> Ok(Stopped)
+    False -> process.selector_receive(selector, deadline_ms)
+  }
+  let outcome = case received {
+    Ok(Done(outcome)) -> Done(outcome)
+    _ -> {
+      turn.cancel_call(helper, stop)
+      case process.receive(answer, 2000) {
+        Ok(Done(_)) -> Nil
+        _ -> process.kill(helper)
+      }
+      Stopped
+    }
+  }
+  process.demonitor_process(owner_monitor)
+  process.demonitor_process(helper_monitor)
+  process.send(owner, finished(outcome))
 }

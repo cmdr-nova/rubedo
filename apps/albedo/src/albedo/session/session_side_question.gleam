@@ -148,19 +148,8 @@ pub fn load(
           False,
         )
         "answered", Some(text), Some(cp) -> {
-          let #(cont, repair) = case cont_status, cont_session, cont_exists {
-            Some("continued"), Some(target), True -> #(
-              side_question.Continued(target),
-              False,
-            )
-            Some("continued"), _, False -> #(side_question.NotContinued, True)
-            Some("continuing"), Some(target), True -> #(
-              side_question.Continued(target),
-              True,
-            )
-            Some("continuing"), _, False -> #(side_question.NotContinued, True)
-            _, _, _ -> #(side_question.NotContinued, False)
-          }
+          let #(cont, repair) =
+            resolve_continuation(cont_status, cont_session, cont_exists)
           #(side_question.Answered(text, cp, cont), repair)
         }
         _, _, _ -> #(side_question.Failed("side question unavailable"), True)
@@ -169,13 +158,33 @@ pub fn load(
         side_question.Exchange(id, question, asked_at, dismissed, progress)
       case repair {
         True -> {
-          let _ = save(ledger, session, exchange)
+          let _saved = save(ledger, session, exchange)
           Nil
         }
         False -> Nil
       }
       Ok(Some(exchange))
     }
+  }
+}
+
+fn resolve_continuation(
+  cont_status: Option(String),
+  cont_session: Option(String),
+  cont_exists: Bool,
+) -> #(side_question.Continuation, Bool) {
+  case cont_status, cont_session, cont_exists {
+    Some("continued"), Some(target), True -> #(
+      side_question.Continued(target),
+      False,
+    )
+    Some("continued"), _, False -> #(side_question.NotContinued, True)
+    Some("continuing"), Some(target), True -> #(
+      side_question.Continued(target),
+      True,
+    )
+    Some("continuing"), _, False -> #(side_question.NotContinued, True)
+    _, _, _ -> #(side_question.NotContinued, False)
   }
 }
 

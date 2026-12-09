@@ -17,6 +17,7 @@ import albedo_process
 import albedo_process/actor_call
 import albedo_process/pinned
 import albedo_protect
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -39,7 +40,7 @@ const max_bytes = 262_144
 const sweep_ms = 10
 
 pub opaque type Pool {
-  Pool(wake: Subject(Nil), table: Table)
+  Pool(wake: Subject(Nil), owner: Pid, table: Table)
 }
 
 pub opaque type Ticket {
@@ -251,23 +252,27 @@ pub fn start(
     insert(table, Count(CompletedCount, 0))
     insert(table, Count(MaxPayload, 0))
     let wake = process.new_subject()
-    let pool = Pool(wake:, table:)
+    let pool = Pool(wake:, owner: process.self(), table:)
     process.send(ready, pool)
-    let assert Ok(runtime) = process.subject_owner(owner)
-    albedo_process.label("albedo_runtime_admission", runtime)
-    let monitor = process.monitor(runtime)
-    insert(table, RuntimeRow(RuntimeKey, runtime))
-    loop(Owner(
-      pool:,
-      subject: coerce(owner),
-      envelope: coerce(envelope),
-      cancel: coerce(cancel),
-      runtime: monitor,
-      watches: dict.new(),
-      selector: process.new_selector()
-        |> process.select_map(wake, fn(_) { Woken })
-        |> process.select_monitors(Down),
-    ))
+    case process.subject_owner(owner) {
+      Error(Nil) -> finish_owner(pool)
+      Ok(runtime) -> {
+        albedo_process.label("albedo_runtime_admission", runtime)
+        let monitor = process.monitor(runtime)
+        insert(table, RuntimeRow(RuntimeKey, runtime))
+        loop(Owner(
+          pool:,
+          subject: coerce(owner),
+          envelope: coerce(envelope),
+          cancel: coerce(cancel),
+          runtime: monitor,
+          watches: dict.new(),
+          selector: process.new_selector()
+            |> process.select_map(wake, fn(_) { Woken })
+            |> process.select_monitors(Down),
+        ))
+      }
+    }
   })
   process.receive_forever(ready)
 }
@@ -281,42 +286,50 @@ pub fn submit(
   failed: fn(String) -> Nil,
 ) -> Result(Ticket, Refusal) {
   let bytes = retained_bytes(#(id, message, failed))
-  let table = pool.table
   let outcome =
-    alive(fn() {
-      case lookup_element(table, Closing, 3) {
-        True -> Error(OwnerStopped)
-        False if bytes > max_bytes -> {
-          update_counter(table, RefusedCount, #(3, 1))
-          Error(PayloadTooLarge)
-        }
-        False -> {
-          let gate = new_gate()
-          case
-            reserve(
-              pool,
-              class,
-              Some(id),
-              Build(coerce(message)),
-              Some(failed),
-              bytes,
-              gate,
-              1,
-            )
-          {
-            Error(Nil) -> {
-              update_counter(table, RefusedCount, #(3, 1))
-              Error(Overloaded)
-            }
-            Ok(accepted) ->
-              register_submission(accepted, class, id, bytes, failed)
-          }
-        }
-      }
-    })
+    alive(fn() { submit_alive(pool, class, id, message, failed, bytes) })
   case outcome {
     Ok(result) -> result
     Error(Nil) -> Error(OwnerStopped)
+  }
+}
+
+fn submit_alive(
+  pool: Pool,
+  class: Class,
+  id: String,
+  message: fn(Ticket) -> a,
+  failed: fn(String) -> Nil,
+  bytes: Int,
+) -> Result(Ticket, Refusal) {
+  let table = pool.table
+  case lookup_element(table, Closing, 3) {
+    True -> Error(OwnerStopped)
+    False if bytes > max_bytes -> {
+      update_counter(table, RefusedCount, #(3, 1))
+      Error(PayloadTooLarge)
+    }
+    False -> {
+      let gate = new_gate()
+      case
+        reserve(
+          pool,
+          class,
+          Some(id),
+          Build(coerce(message)),
+          Some(failed),
+          bytes,
+          gate,
+          1,
+        )
+      {
+        Error(Nil) -> {
+          update_counter(table, RefusedCount, #(3, 1))
+          Error(Overloaded)
+        }
+        Ok(accepted) -> register_submission(accepted, class, id, bytes, failed)
+      }
+    }
   }
 }
 
@@ -327,33 +340,38 @@ fn register_submission(
   bytes: Int,
   failed: fn(String) -> Nil,
 ) -> Result(Ticket, Refusal) {
-  let table = accepted.pool.table
   let registered =
-    alive(fn() {
-      case lookup_element(table, Closing, 3) {
-        True -> owner_failed(accepted, failed)
-        False -> {
-          case lookup(accepted) {
-            Ok(Slot(order:, ..)) -> {
-              case class {
-                Preparation if id != "" ->
-                  publish_epoch(table, id, order, accepted)
-                _ -> Nil
-              }
-              activate(accepted)
-            }
-            _ -> Nil
-          }
-          update_max(table, MaxPayload, bytes)
-          wake(accepted.pool)
-        }
-      }
-    })
+    alive(fn() { register_alive(accepted, class, id, bytes, failed) })
   case registered {
     Ok(Nil) -> Nil
     Error(Nil) -> owner_failed(accepted, failed)
   }
   Ok(accepted)
+}
+
+fn register_alive(
+  accepted: Ticket,
+  class: Class,
+  id: String,
+  bytes: Int,
+  failed: fn(String) -> Nil,
+) -> Nil {
+  let table = accepted.pool.table
+  use <- bool.lazy_guard(when: lookup_element(table, Closing, 3), return: fn() {
+    owner_failed(accepted, failed)
+  })
+  case lookup(accepted) {
+    Ok(Slot(order:, ..)) -> {
+      case class {
+        Preparation if id != "" -> publish_epoch(table, id, order, accepted)
+        _ -> Nil
+      }
+      activate(accepted)
+    }
+    _ -> Nil
+  }
+  update_max(table, MaxPayload, bytes)
+  wake(accepted.pool)
 }
 
 /// The terminal gate survives ETS teardown in the producer's ticket. A runtime
@@ -389,47 +407,47 @@ fn reserve(
   gate: Gate,
   index: Int,
 ) -> Result(Ticket, Nil) {
-  case index > slots {
-    True -> Error(Nil)
-    False -> {
-      let key = Lane(class, index)
-      let reference = reference.new()
-      let row =
-        Slot(
-          key:,
-          gate:,
-          reference:,
-          requester: process.self(),
-          phase: Reserved,
-          delivered: False,
-          failed:,
-          payload:,
-          bytes:,
-          id:,
-          generation: coerce(reference),
-          since: albedo_clock.monotonic_us(),
-          relay: None,
-          order: unique_order(),
-          owned: False,
-          worker: None,
-          worker_monitor: None,
-          anchor: None,
-        )
-      case swap(pool.table, Free(key), row) {
-        True -> Ok(Ticket(pool:, key:, reference:, gate:))
-        False ->
-          reserve(pool, class, id, payload, failed, bytes, gate, index + 1)
-      }
-    }
+  use <- bool.guard(when: index > slots, return: Error(Nil))
+  let key = Lane(class, index)
+  let reference = reference.new()
+  let row =
+    Slot(
+      key:,
+      gate:,
+      reference:,
+      requester: process.self(),
+      phase: Reserved,
+      delivered: False,
+      failed:,
+      payload:,
+      bytes:,
+      id:,
+      generation: coerce(reference),
+      since: albedo_clock.monotonic_us(),
+      relay: None,
+      order: unique_order(),
+      owned: False,
+      worker: None,
+      worker_monitor: None,
+      anchor: None,
+    )
+  case swap(pool.table, Free(key), row) {
+    True -> Ok(Ticket(pool:, key:, reference:, gate:))
+    False -> reserve(pool, class, id, payload, failed, bytes, gate, index + 1)
   }
 }
 
 /// Coalesces wakes: only the producer that sets the pending flag sends one.
 fn wake(pool: Pool) -> Nil {
-  case try_swap(pool.table, Flag(WakePending, False), Flag(WakePending, True)) {
-    True -> process.send(pool.wake, Nil)
-    False -> Nil
-  }
+  use <- bool.guard(
+    when: !try_swap(
+      pool.table,
+      Flag(WakePending, False),
+      Flag(WakePending, True),
+    ),
+    return: Nil,
+  )
+  process.send(pool.wake, Nil)
 }
 
 fn increment(table: Table, counter: Counter) -> Nil {
@@ -472,33 +490,45 @@ fn sweep(owner: Owner) -> Dict(Monitor, Ticket) {
     })
   let watched = set.from_list(dict.values(retained))
   list.fold(ordered, retained, fn(watches, entry) {
-    let #(ticket, row) = entry
-    case row {
-      Free(..) -> watches
-      Slot(requester:, phase:, ..) -> {
-        let next = case set.contains(watched, ticket) {
-          True -> watches
-          False -> dict.insert(watches, process.monitor(requester), ticket)
-        }
-        case process.is_alive(requester) {
-          False -> cancelled(ticket, "requester stopped", False, owner)
-          True ->
-            case phase {
-              Background ->
-                case lookup(ticket) {
-                  Ok(Slot(phase: Background, payload: Recover(run), ..) as full) ->
-                    start_background(ticket, full, run)
-                  _ -> Nil
-                }
-              Queued -> forward(ticket, owner)
-              Cancelling -> notify_cancel(ticket, owner)
-              _ -> Nil
-            }
-        }
-        next
-      }
-    }
+    sweep_row(owner, watched, watches, entry)
   })
+}
+
+fn sweep_row(
+  owner: Owner,
+  watched: set.Set(Ticket),
+  watches: Dict(Monitor, Ticket),
+  entry: #(Ticket, SlotRow),
+) -> Dict(Monitor, Ticket) {
+  let #(ticket, row) = entry
+  case row {
+    Free(..) -> watches
+    Slot(requester:, phase:, ..) -> {
+      let next = case set.contains(watched, ticket) {
+        True -> watches
+        False -> dict.insert(watches, process.monitor(requester), ticket)
+      }
+      case process.is_alive(requester) {
+        False -> cancelled(ticket, "requester stopped", False, owner)
+        True -> advance_phase(owner, ticket, phase)
+      }
+      next
+    }
+  }
+}
+
+fn advance_phase(owner: Owner, ticket: Ticket, phase: Phase) -> Nil {
+  case phase {
+    Background ->
+      case lookup(ticket) {
+        Ok(Slot(phase: Background, payload: Recover(run), ..) as full) ->
+          start_background(ticket, full, run)
+        _ -> Nil
+      }
+    Queued -> forward(ticket, owner)
+    Cancelling -> notify_cancel(ticket, owner)
+    _ -> Nil
+  }
 }
 
 fn order(row: SlotRow) -> Int {
@@ -903,29 +933,37 @@ pub fn call(
     })
   {
     Error(refusal) -> failed(refusal_text(refusal))
-    Ok(ticket) -> {
-      let answer =
+    Ok(ticket) -> await_call_reply(reply, monitor, ticket, timeout, failed)
+  }
+}
+
+fn await_call_reply(
+  reply: Subject(Result(a, String)),
+  monitor: Monitor,
+  ticket: Ticket,
+  timeout: Int,
+  failed: fn(String) -> a,
+) -> a {
+  let answer =
+    process.new_selector()
+    |> process.select(reply)
+    |> process.select_specific_monitor(monitor, fn(_) {
+      Error("runtime admission owner stopped")
+    })
+    |> process.selector_receive(timeout)
+  case answer {
+    Ok(Ok(value)) -> value
+    Ok(Error(reason)) -> failed(reason)
+    Error(Nil) -> {
+      fail(ticket, "runtime request timed out", True)
+      case
         process.new_selector()
         |> process.select(reply)
-        |> process.select_specific_monitor(monitor, fn(_) {
-          Error("runtime admission owner stopped")
-        })
-        |> process.selector_receive(timeout)
-      case answer {
+        |> process.selector_receive(0)
+      {
         Ok(Ok(value)) -> value
         Ok(Error(reason)) -> failed(reason)
-        Error(Nil) -> {
-          fail(ticket, "runtime request timed out", True)
-          case
-            process.new_selector()
-            |> process.select(reply)
-            |> process.selector_receive(0)
-          {
-            Ok(Ok(value)) -> value
-            Ok(Error(reason)) -> failed(reason)
-            Error(Nil) -> failed("runtime request timed out")
-          }
-        }
+        Error(Nil) -> failed("runtime request timed out")
       }
     }
   }
@@ -1019,54 +1057,56 @@ pub fn required(
   kind: Cleanup,
   message: fn() -> a,
 ) -> Nil {
-  let table = pool.table
-  let _ =
-    alive(fn() {
-      case lookup_rows(table, EpochKey(id)) {
-        [EpochRow(preparation:, ..)] -> {
-          let anchor = acquire_anchor(preparation)
-          case anchor != None || member(table, ResourceKey(id)) {
-            False -> Nil
-            True -> {
-              let #(epoch, generation) = case anchor {
-                None -> #(Settled, coerce(Settled))
-                Some(anchor) -> #(
-                  Admitted(anchor.reference),
-                  coerce(anchor.reference),
-                )
-              }
-              let row =
-                Slot(
-                  key: Owned(id, epoch, kind),
-                  gate: new_gate(),
-                  reference: reference.new(),
-                  requester: owner(pool),
-                  phase: Queued,
-                  delivered: False,
-                  failed: Some(ignore_failure),
-                  payload: Build(fn(_) { coerce(message()) }),
-                  bytes: retained_bytes(message),
-                  id: Some(id),
-                  generation:,
-                  since: albedo_clock.monotonic_us(),
-                  relay: None,
-                  order: unique_order(),
-                  owned: True,
-                  worker: None,
-                  worker_monitor: None,
-                  anchor:,
-                )
-              case insert_new(table, row) {
-                True -> wake(pool)
-                False -> release_anchor(anchor)
-              }
-            }
-          }
-        }
-        _ -> Nil
-      }
-    })
+  let _reserved = alive(fn() { reserve_required(pool, id, kind, message) })
   Nil
+}
+
+fn reserve_required(
+  pool: Pool,
+  id: String,
+  kind: Cleanup,
+  message: fn() -> a,
+) -> Nil {
+  let table = pool.table
+  case lookup_rows(table, EpochKey(id)) {
+    [EpochRow(preparation:, ..)] -> {
+      let anchor = acquire_anchor(preparation)
+      use <- bool.guard(
+        when: anchor == None && !member(table, ResourceKey(id)),
+        return: Nil,
+      )
+      let #(epoch, generation) = case anchor {
+        None -> #(Settled, coerce(Settled))
+        Some(anchor) -> #(Admitted(anchor.reference), coerce(anchor.reference))
+      }
+      let row =
+        Slot(
+          key: Owned(id, epoch, kind),
+          gate: new_gate(),
+          reference: reference.new(),
+          requester: owner(pool),
+          phase: Queued,
+          delivered: False,
+          failed: Some(ignore_failure),
+          payload: Build(fn(_) { coerce(message()) }),
+          bytes: retained_bytes(message),
+          id: Some(id),
+          generation:,
+          since: albedo_clock.monotonic_us(),
+          relay: None,
+          order: unique_order(),
+          owned: True,
+          worker: None,
+          worker_monitor: None,
+          anchor:,
+        )
+      case insert_new(table, row) {
+        True -> wake(pool)
+        False -> release_anchor(anchor)
+      }
+    }
+    _ -> Nil
+  }
 }
 
 fn ignore_failure(_reason: String) -> Nil {
@@ -1117,12 +1157,11 @@ pub fn own(pool: Pool, id: String) -> Nil {
 }
 
 pub fn owner(pool: Pool) -> Pid {
-  let assert Ok(owner) = process.subject_owner(pool.wake)
-  owner
+  pool.owner
 }
 
 pub fn notice(pool: Pool, message: fn() -> a) -> Nil {
-  let _ =
+  let _enqueued =
     alive(fn() {
       let row =
         Slot(
@@ -1277,52 +1316,53 @@ fn update_max(table: Table, counter: Counter, value: Int) -> Nil {
 /// race an already-sent successful shutdown reply.
 fn finish_owner(pool: Pool) -> Nil {
   insert(pool.table, Flag(Closing, True))
-  let relays =
-    list.fold(rows(pool), dict.new(), fn(relays, entry) {
-      let #(ticket, row) = entry
-      case row {
-        Free(..) -> relays
-        Slot(worker:, relay:, ..) -> {
-          case worker {
-            Some(worker) -> process.kill(worker)
-            None -> Nil
-          }
-          case relay {
-            None -> {
-              fail(ticket, "runtime owner stopped", True)
-              relays
-            }
-            Some(relay) -> {
-              let assert Ok(pid) = process.subject_owner(relay)
-              dict.insert(relays, process.monitor(pid), ticket)
-            }
-          }
-        }
-      }
-    })
+  let relays = list.fold(rows(pool), dict.new(), collect_owner_relay)
   drain_relays(
     relays,
     process.new_selector() |> process.select_monitors(fn(down) { down.monitor }),
   )
 }
 
+fn collect_owner_relay(
+  relays: Dict(Monitor, Ticket),
+  entry: #(Ticket, SlotRow),
+) -> Dict(Monitor, Ticket) {
+  let #(ticket, row) = entry
+  case row {
+    Free(..) -> relays
+    Slot(worker:, relay:, ..) -> {
+      case worker {
+        Some(worker) -> process.kill(worker)
+        None -> Nil
+      }
+      case
+        option.then(relay, fn(subject) {
+          process.subject_owner(subject) |> option.from_result
+        })
+      {
+        Some(pid) -> dict.insert(relays, process.monitor(pid), ticket)
+        None -> {
+          fail(ticket, "runtime owner stopped", True)
+          relays
+        }
+      }
+    }
+  }
+}
+
 fn drain_relays(
   relays: Dict(Monitor, Ticket),
   selector: process.Selector(Monitor),
 ) -> Nil {
-  case dict.is_empty(relays) {
-    True -> Nil
-    False -> {
-      let watch = process.selector_receive_forever(selector)
-      case dict.get(relays, watch) {
-        Ok(ticket) -> {
-          fail(ticket, "runtime reply relay stopped", True)
-          release(ticket)
-          drain_relays(dict.delete(relays, watch), selector)
-        }
-        Error(Nil) -> drain_relays(relays, selector)
-      }
+  use <- bool.guard(when: dict.is_empty(relays), return: Nil)
+  let watch = process.selector_receive_forever(selector)
+  case dict.get(relays, watch) {
+    Ok(ticket) -> {
+      fail(ticket, "runtime reply relay stopped", True)
+      release(ticket)
+      drain_relays(dict.delete(relays, watch), selector)
     }
+    Error(Nil) -> drain_relays(relays, selector)
   }
 }
 
@@ -1376,52 +1416,49 @@ pub fn release_generation(pool: Pool, generation: a) -> Nil {
 /// Recovery has one runtime-lifetime producer, reserved before spawning. Its
 /// per-record reattach calls still use ordinary requester/worker admission.
 pub fn background(pool: Pool, run: fn() -> Nil) -> Result(Ticket, Refusal) {
-  let outcome =
-    alive(fn() {
-      let bytes = retained_bytes(run)
-      case bytes > max_bytes {
-        True -> Error(PayloadTooLarge)
-        False -> {
-          let reference = reference.new()
-          let gate = new_gate()
-          let row =
-            Slot(
-              key: RecoverySlot,
-              gate:,
-              reference:,
-              requester: owner(pool),
-              phase: Background,
-              delivered: False,
-              failed: Some(ignore_failure),
-              payload: Recover(run),
-              bytes:,
-              id: None,
-              generation: undefined(),
-              since: albedo_clock.monotonic_us(),
-              relay: None,
-              order: unique_order(),
-              owned: True,
-              worker: None,
-              worker_monitor: None,
-              anchor: None,
-            )
-          case insert_new(pool.table, row) {
-            True -> {
-              wake(pool)
-              Ok(Ticket(pool:, key: RecoverySlot, reference:, gate:))
-            }
-            False ->
-              case recovery_ticket(pool) {
-                Ok(existing) -> Ok(existing)
-                Error(Nil) -> background(pool, run)
-              }
-          }
-        }
-      }
-    })
+  let outcome = alive(fn() { reserve_background(pool, run) })
   case outcome {
     Ok(result) -> result
     Error(Nil) -> Error(OwnerStopped)
+  }
+}
+
+fn reserve_background(pool: Pool, run: fn() -> Nil) -> Result(Ticket, Refusal) {
+  let bytes = retained_bytes(run)
+  use <- bool.guard(when: bytes > max_bytes, return: Error(PayloadTooLarge))
+  let reference = reference.new()
+  let gate = new_gate()
+  let row =
+    Slot(
+      key: RecoverySlot,
+      gate:,
+      reference:,
+      requester: owner(pool),
+      phase: Background,
+      delivered: False,
+      failed: Some(ignore_failure),
+      payload: Recover(run),
+      bytes:,
+      id: None,
+      generation: undefined(),
+      since: albedo_clock.monotonic_us(),
+      relay: None,
+      order: unique_order(),
+      owned: True,
+      worker: None,
+      worker_monitor: None,
+      anchor: None,
+    )
+  case insert_new(pool.table, row) {
+    True -> {
+      wake(pool)
+      Ok(Ticket(pool:, key: RecoverySlot, reference:, gate:))
+    }
+    False ->
+      case recovery_ticket(pool) {
+        Ok(existing) -> Ok(existing)
+        Error(Nil) -> background(pool, run)
+      }
   }
 }
 

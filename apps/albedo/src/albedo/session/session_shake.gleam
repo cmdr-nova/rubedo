@@ -8,6 +8,7 @@ import albedo/session/turn
 import albedo/storage/images
 import albedo_bytes/scalars
 import albedo_model as types
+import gleam/bool
 import gleam/int
 import gleam/json
 import gleam/list
@@ -65,23 +66,22 @@ pub fn release(
 pub fn reloaded(
   state: session_state.State(message),
 ) -> #(session_state.State(message), Result(loop.Refresh, String)) {
-  case state.history_rewritten {
-    False -> #(state, Ok(loop.Unchanged))
-    True -> {
-      let state = session_state.State(..state, history_rewritten: False)
-      case session_history.ensure_history(state) {
-        Error(error) -> #(state, Error(error))
-        Ok(state) -> #(
-          state,
-          session_history.projected_entries(
-            state.history,
-            state.info.provider,
-            state.info.protocol,
-          )
-            |> result.map(loop.Reloaded),
-        )
-      }
-    }
+  use <- bool.guard(when: !state.history_rewritten, return: #(
+    state,
+    Ok(loop.Unchanged),
+  ))
+  let state = session_state.State(..state, history_rewritten: False)
+  case session_history.ensure_history(state) {
+    Error(error) -> #(state, Error(error))
+    Ok(state) -> #(
+      state,
+      session_history.projected_entries(
+        state.history,
+        state.info.provider,
+        state.info.protocol,
+      )
+        |> result.map(loop.Reloaded),
+    )
   }
 }
 

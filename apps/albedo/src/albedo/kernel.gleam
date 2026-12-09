@@ -517,46 +517,52 @@ pub fn reap_orphans(store: store.Store, idle_ms: Int) -> Nil {
   let limit = albedo_clock.delay_ms(idle_ms)
   link.orphans(store)
   |> list.index_map(fn(orphan, index) {
-    let #(record, orphaned_at) = orphan
-    let surplus = index >= link.orphans_kept
-    case surplus || now - orphaned_at >= limit {
-      False -> Nil
-      True -> {
-        let stopped = {
-          use remote <- result.try(recorded_remote(record))
-          stop_recorded_native(record, remote)
-        }
-        log.warning(
-          "kernel orphan "
-          <> record.kernel
-          <> case stopped {
-            Ok(_) -> ": ended"
-            Error(reason) -> ": could not be ended: " <> reason
-          },
-        )
-        case stopped, surplus {
-          Error(_), False -> Nil
-          _, _ -> {
-            let _ = link.forget_orphan(store, record)
-            Nil
-          }
-        }
-        // An orphan is a kernel left behind by an earlier daemon; the sweep
-        // ended it, and the line names it and why it went.
-        restart_log.log(restart_log.describe(
-          record.session,
-          Some(record.kernel),
-          None,
-          case surplus {
-            True -> restart_log.Budget
-            False -> restart_log.Idle
-          },
-          None,
-        ))
-      }
-    }
+    reap_orphan(store, now, limit, orphan, index)
   })
   Nil
+}
+
+fn reap_orphan(
+  store: store.Store,
+  now: Int,
+  limit: Int,
+  orphan: #(link.Record, Int),
+  index: Int,
+) -> Nil {
+  let #(record, orphaned_at) = orphan
+  let surplus = index >= link.orphans_kept
+  use <- bool.guard(when: !surplus && now - orphaned_at < limit, return: Nil)
+  let stopped = {
+    use remote <- result.try(recorded_remote(record))
+    stop_recorded_native(record, remote)
+  }
+  log.warning(
+    "kernel orphan "
+    <> record.kernel
+    <> case stopped {
+      Ok(_) -> ": ended"
+      Error(reason) -> ": could not be ended: " <> reason
+    },
+  )
+  case stopped, surplus {
+    Error(_), False -> Nil
+    _, _ -> {
+      let _forgotten = link.forget_orphan(store, record)
+      Nil
+    }
+  }
+  // An orphan is a kernel left behind by an earlier daemon; the sweep
+  // ended it, and the line names it and why it went.
+  restart_log.log(restart_log.describe(
+    record.session,
+    Some(record.kernel),
+    None,
+    case surplus {
+      True -> restart_log.Budget
+      False -> restart_log.Idle
+    },
+    None,
+  ))
 }
 
 /// Let go of the kernel without ending it, as a daemon that is shutting down
@@ -782,7 +788,7 @@ pub fn open_with_spare(
   case cleanup, opened {
     Ok(_), _ -> opened
     Error(reason), Ok(#(kernel, _)) -> {
-      let _ = stop(kernel)
+      let _stopped = stop(kernel)
       Error(Unavailable("spare cleanup failed: " <> reason))
     }
     Error(reason), Error(_) ->
@@ -835,28 +841,41 @@ fn open_inner(
       case boot_fresh(store, session, cwd, modules, runs, boot, False) {
         Ok(value) -> Ok(booted(value, None))
         Error(Unavailable(reason)) as failed ->
-          case fallback_booter(store, cwd, host, wanted) {
-            Error(Nil) -> result.map(failed, booted(_, None))
-            Ok(#(modules, runs, boot)) -> {
-              // Startup can fail after learning a fork's identity. Confirm its
-              // recorded cleanup before replacing it with the fallback tree.
-              use _ <- result.try(
-                stop_recorded(store, session) |> result.map_error(Unavailable),
-              )
-              log.warning(
-                "kernel for "
-                <> session
-                <> " failed to start from the current python tree ("
-                <> reason
-                <> "); starting it from the last tree that booted",
-              )
-              case boot_fresh(store, session, cwd, modules, runs, boot, False) {
-                Ok(value) -> Ok(booted(value, Some(reason)))
-                Error(_) -> result.map(failed, booted(_, None))
-              }
-            }
-          }
+          boot_with_fallback(store, session, cwd, host, wanted, reason, failed)
+          |> result.map(fn(pair) { booted(pair.0, pair.1) })
         Error(error) -> Error(error)
+      }
+    }
+  }
+}
+
+fn boot_with_fallback(
+  store: store.Store,
+  session: String,
+  cwd: String,
+  host: fn(String, Dynamic) -> String,
+  wanted: List(String),
+  reason: String,
+  failed: Result(#(Kernel, link.Record), Error),
+) -> Result(#(#(Kernel, link.Record), Option(String)), Error) {
+  case fallback_booter(store, cwd, host, wanted) {
+    Error(Nil) -> result.map(failed, fn(value) { #(value, None) })
+    Ok(#(modules, runs, boot)) -> {
+      // Startup can fail after learning a fork's identity. Confirm its
+      // recorded cleanup before replacing it with the fallback tree.
+      use _ <- result.try(
+        stop_recorded(store, session) |> result.map_error(Unavailable),
+      )
+      log.warning(
+        "kernel for "
+        <> session
+        <> " failed to start from the current python tree ("
+        <> reason
+        <> "); starting it from the last tree that booted",
+      )
+      case boot_fresh(store, session, cwd, modules, runs, boot, False) {
+        Ok(value) -> Ok(#(value, Some(reason)))
+        Error(_) -> result.map(failed, fn(value) { #(value, None) })
       }
     }
   }
@@ -1070,7 +1089,7 @@ fn reattach(
             #([], None) -> link.lose(store, record)
             _ -> Nil
           }
-          let _ = link.forget(store, record)
+          let _forgotten = link.forget(store, record)
           Error(Nil)
         }
         Error(_) -> Error(Nil)
@@ -1097,7 +1116,7 @@ fn reattach(
             restart_log.User,
             None,
           ))
-          let _ = stop(kernel)
+          let _stopped = stop(kernel)
           Error(Nil)
         }
       }

@@ -9,6 +9,7 @@ import albedo/storage/operations
 import albedo_sdk/editor_mcp
 import albedo_sdk/prompts
 import albedo_sdk/store
+import gleam/bool
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -173,10 +174,11 @@ pub fn reject(
   operation: operations.Request,
   failure: operations.Rejection,
 ) -> Result(operations.Receipt, Refusal) {
-  case failure.status >= 500 {
-    True -> Error(refusal.Unavailable(failure.detail))
-    False -> operations.reject(ledger, operation, failure)
-  }
+  use <- bool.guard(
+    when: failure.status >= 500,
+    return: Error(refusal.Unavailable(failure.detail)),
+  )
+  operations.reject(ledger, operation, failure)
 }
 
 /// A refusal as the durable decision a creation records.

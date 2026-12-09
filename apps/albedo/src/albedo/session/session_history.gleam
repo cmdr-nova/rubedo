@@ -466,7 +466,7 @@ fn publish_committed(
   // leave its provisional prefix beside the already committed history.
   let state = case replace_live {
     True -> {
-      let _ = option.map(state.draft_timer, process.cancel_timer)
+      let _cancelled = option.map(state.draft_timer, process.cancel_timer)
       session_state.State(
         ..state,
         draft_timer: None,
@@ -534,51 +534,69 @@ fn publish_range(
       ),
       live,
     )
-    Ok(page) -> {
-      let #(state, live) =
-        list.fold(
-          history_projection.project(page),
-          #(state, live),
-          fn(acc, entry) {
-            case include_rows || entry.kind == "continuation" {
-              False -> acc
-              True -> publish_entry(acc.0, entry, acc.1)
-            }
-          },
+    Ok(page) ->
+      publish_page(
+        state,
+        snapshot,
+        after,
+        continuation_after,
+        include_rows,
+        live,
+        page,
+      )
+  }
+}
+
+fn publish_page(
+  state: session_state.State(message),
+  snapshot: conversation.Snapshot,
+  after: Int,
+  continuation_after: Int,
+  include_rows: Bool,
+  live: List(#(String, active_output_store.OutputKind)),
+  page: conversation.SourcePage,
+) -> #(
+  session_state.State(message),
+  List(#(String, active_output_store.OutputKind)),
+) {
+  let #(state, live) =
+    list.fold(history_projection.project(page), #(state, live), fn(acc, entry) {
+      case include_rows || entry.kind == "continuation" {
+        False -> acc
+        True -> publish_entry(acc.0, entry, acc.1)
+      }
+    })
+  let marker =
+    list.fold(page.continuations, continuation_after, fn(acc, marker) {
+      int.max(acc, marker.order)
+    })
+  case page.more_continuations, page.has_more {
+    True, _ ->
+      case marker > continuation_after {
+        True -> publish_range(state, snapshot, after, marker, False, live)
+        False -> #(
+          session_state.emit(
+            state,
+            view.Failure(
+              None,
+              view.HistoryPublicationFailed,
+              "continuation page made no progress",
+            ),
+          ),
+          live,
         )
-      let marker =
-        list.fold(page.continuations, continuation_after, fn(acc, marker) {
-          int.max(acc, marker.order)
-        })
-      case page.more_continuations, page.has_more {
-        True, _ ->
-          case marker > continuation_after {
-            True -> publish_range(state, snapshot, after, marker, False, live)
-            False -> #(
-              session_state.emit(
-                state,
-                view.Failure(
-                  None,
-                  view.HistoryPublicationFailed,
-                  "continuation page made no progress",
-                ),
-              ),
-              live,
-            )
-          }
-        False, True -> {
-          let position =
-            list.last(page.entries)
-            |> result.map(fn(row) { row.source.seq })
-            |> result.unwrap(after)
-          case position > after {
-            True -> publish_range(state, snapshot, position, marker, True, live)
-            False -> #(state, live)
-          }
-        }
-        False, False -> #(state, live)
+      }
+    False, True -> {
+      let position =
+        list.last(page.entries)
+        |> result.map(fn(row) { row.source.seq })
+        |> result.unwrap(after)
+      case position > after {
+        True -> publish_range(state, snapshot, position, marker, True, live)
+        False -> #(state, live)
       }
     }
+    False, False -> #(state, live)
   }
 }
 

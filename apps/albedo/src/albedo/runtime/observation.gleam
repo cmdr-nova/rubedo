@@ -135,30 +135,37 @@ pub fn composition_basis(
 ) -> Result(Option(runtime_state.Desired), String) {
   let home = settings.home()
   case session_catalog.inputs(home, inventory, id) {
-    Ok(inputs) -> {
-      case list.find(retained, fn(value) { value.inputs == inputs.key }) {
-        Ok(observation) -> Ok(Some(observation))
-        Error(_) -> {
-          use snapshot <- result.try(
-            session_catalog.inspect_with(home, inventory, id, inputs)
-            |> result.map_error(session_catalog.failure_text),
-          )
-          use after <- result.try(
-            session_catalog.inputs(home, inventory, id)
-            |> result.map_error(session_catalog.failure_text),
-          )
-          case after.key == inputs.key {
-            True ->
-              Ok(
-                Some(runtime_state.Desired(inputs.key, inputs.saved, snapshot)),
-              )
-            False -> Error("composition inputs changed during preparation")
-          }
-        }
-      }
-    }
+    Ok(inputs) ->
+      resolve_composition_basis(home, inventory, id, retained, inputs)
+      |> result.map(Some)
     Error(session_catalog.SessionMissing) -> Ok(None)
     Error(failure) -> Error(session_catalog.failure_text(failure))
+  }
+}
+
+fn resolve_composition_basis(
+  home: String,
+  inventory: session_catalog.Inventory,
+  id: String,
+  retained: List(runtime_state.Desired),
+  inputs: session_catalog.Inputs,
+) -> Result(runtime_state.Desired, String) {
+  case list.find(retained, fn(value) { value.inputs == inputs.key }) {
+    Ok(observation) -> Ok(observation)
+    Error(_) -> {
+      use snapshot <- result.try(
+        session_catalog.inspect_with(home, inventory, id, inputs)
+        |> result.map_error(session_catalog.failure_text),
+      )
+      use after <- result.try(
+        session_catalog.inputs(home, inventory, id)
+        |> result.map_error(session_catalog.failure_text),
+      )
+      case after.key == inputs.key {
+        True -> Ok(runtime_state.Desired(inputs.key, inputs.saved, snapshot))
+        False -> Error("composition inputs changed during preparation")
+      }
+    }
   }
 }
 

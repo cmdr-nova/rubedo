@@ -323,22 +323,9 @@ fn make(
 ) -> Nil {
   let worker =
     process.spawn_unlinked(fn() {
-      let _ =
+      let _copied =
         lock.hold(Copying(source, plan.profile), lock.Forever, fn() {
-          case stored_images.copy(ledger, source, plan.profile) {
-            Ok(None) -> {
-              lock.hold(encoder_slot(source, plan.profile), lock.Forever, fn() {
-                // unreadable payloads are not saved. a later request tries again.
-                case payload(image) {
-                  Ok(bytes) -> save(ledger, image, source, plan, bytes)
-                  Error(Nil) -> Ok(Nil)
-                }
-              })
-              |> result.replace_error("no encoder slot was granted")
-              |> result.flatten
-            }
-            _ -> Ok(Nil)
-          }
+          copy_under_lock(ledger, image, source, plan)
         })
       Nil
     })
@@ -347,11 +334,32 @@ fn make(
     FitPicture(_) -> renderer.timeout_ms
     EncodeClip(..) -> transcode.timeout_ms
   }
-  let _ =
+  let _waited =
     process.new_selector()
     |> process.select_specific_monitor(monitor, fn(_) { Nil })
     |> process.selector_receive(2 * timeout + 10_000)
   process.demonitor_process(monitor)
+}
+
+fn copy_under_lock(
+  ledger: store.Store,
+  image: types.Image,
+  source: String,
+  plan: Plan,
+) -> Result(Nil, String) {
+  case stored_images.copy(ledger, source, plan.profile) {
+    Ok(None) ->
+      lock.hold(encoder_slot(source, plan.profile), lock.Forever, fn() {
+        // unreadable payloads are not saved. a later request tries again.
+        case payload(image) {
+          Ok(bytes) -> save(ledger, image, source, plan, bytes)
+          Error(Nil) -> Ok(Nil)
+        }
+      })
+      |> result.replace_error("no encoder slot was granted")
+      |> result.flatten
+    _ -> Ok(Nil)
+  }
 }
 
 fn save(

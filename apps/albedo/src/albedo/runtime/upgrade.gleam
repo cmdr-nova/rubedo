@@ -10,6 +10,7 @@ import albedo/runtime/state as runtime_state
 import albedo_env/log
 import albedo_protect
 import albedo_sdk/store
+import gleam/bool
 import gleam/dict
 import gleam/erlang/process
 import gleam/erlang/reference.{type Reference}
@@ -92,10 +93,11 @@ fn kept_unless_gone(
   session: runtime_state.Session,
   error: python.Error,
 ) -> Result(runtime_state.Session, python.Error) {
-  case kernels.survives("kernel upgrade", session.kernel) {
-    True -> Ok(runtime_state.Session(..session, origin: runtime_state.Kept))
-    False -> Error(error)
-  }
+  use <- bool.guard(
+    when: kernels.survives("kernel upgrade", session.kernel),
+    return: Ok(runtime_state.Session(..session, origin: runtime_state.Kept)),
+  )
+  Error(error)
 }
 
 pub fn start_kernel_upgrade(
@@ -103,77 +105,83 @@ pub fn start_kernel_upgrade(
   id: String,
   answer: fn(Result(runtime_state.KernelUpgrade, String)) -> Nil,
 ) -> runtime_state.State {
-  case dict.has_key(state.booting, id) {
-    True -> runtime_state.defer(state, id, runtime_state.Upgrade(id, answer))
-    False -> {
-      let previous = dict.get(state.sessions, id) |> option.from_result
-      let prepared = case previous {
-        Some(_) ->
-          dict.get(state.compositions, id)
-          |> result.map(fn(cached) { Some(#(cached.cwd, Some(cached))) })
-          |> result.replace_error("prepared composition missing")
-        None -> {
-          use recorded <- result.try(link.lookup(state.ledger, id))
-          Ok(
-            option.map(recorded, fn(record) {
-              #(
-                record.cwd,
-                dict.get(state.compositions, id) |> option.from_result,
-              )
-            }),
-          )
-        }
-      }
-      case prepared {
-        Error(reason) -> {
-          answer(Error(reason))
-          state
-        }
-        Ok(None) -> {
-          answer(
-            Ok(runtime_state.KernelUpgrade(
-              state: "unchanged",
-              old: None,
-              new: None,
-              session: None,
-              stopped_jobs: [],
-              warnings: [],
-              failure: None,
-            )),
-          )
-          state
-        }
-        Ok(Some(#(cwd, cached))) -> {
-          let generation = reference.new()
-          let state =
-            runtime_state.without_session(state, id)
-            |> runtime_state.admit(id, generation, [])
-          case cached {
-            Some(cached) if cached.cwd == cwd ->
-              runtime_state.State(
-                ..state,
-                waiting: list.append(state.waiting, [
-                  runtime_state.UpgradeKernel(
-                    id,
-                    generation,
-                    cached,
-                    previous,
-                    answer,
-                  ),
-                ]),
-              )
-            _ ->
-              preparation.prepare(
-                state,
-                id,
-                cwd,
-                generation,
-                runtime_state.UpgradeRecorded(answer),
-              )
-          }
-        }
-      }
+  use <- bool.lazy_guard(when: dict.has_key(state.booting, id), return: fn() {
+    runtime_state.defer(state, id, runtime_state.Upgrade(id, answer))
+  })
+  let previous = dict.get(state.sessions, id) |> option.from_result
+  case resolve_upgrade_target(state, id, previous) {
+    Error(reason) -> {
+      answer(Error(reason))
+      state
     }
+    Ok(None) -> {
+      answer(
+        Ok(runtime_state.KernelUpgrade(
+          state: "unchanged",
+          old: None,
+          new: None,
+          session: None,
+          stopped_jobs: [],
+          warnings: [],
+          failure: None,
+        )),
+      )
+      state
+    }
+    Ok(Some(#(cwd, cached))) ->
+      queue_kernel_upgrade(state, id, cwd, cached, previous, answer)
+  }
+}
+
+fn resolve_upgrade_target(
+  state: runtime_state.State,
+  id: String,
+  previous: Option(runtime_state.Session),
+) -> Result(Option(#(String, Option(runtime_state.Cached))), String) {
+  case previous {
+    Some(_) ->
+      dict.get(state.compositions, id)
+      |> result.map(fn(cached) { Some(#(cached.cwd, Some(cached))) })
+      |> result.replace_error("prepared composition missing")
+    None -> {
+      use recorded <- result.try(link.lookup(state.ledger, id))
+      Ok(
+        option.map(recorded, fn(record) {
+          #(record.cwd, dict.get(state.compositions, id) |> option.from_result)
+        }),
+      )
+    }
+  }
+}
+
+fn queue_kernel_upgrade(
+  state: runtime_state.State,
+  id: String,
+  cwd: String,
+  cached: Option(runtime_state.Cached),
+  previous: Option(runtime_state.Session),
+  answer: fn(Result(runtime_state.KernelUpgrade, String)) -> Nil,
+) -> runtime_state.State {
+  let generation = reference.new()
+  let state =
+    runtime_state.without_session(state, id)
+    |> runtime_state.admit(id, generation, [])
+  case cached {
+    Some(cached) if cached.cwd == cwd ->
+      runtime_state.State(
+        ..state,
+        waiting: list.append(state.waiting, [
+          runtime_state.UpgradeKernel(id, generation, cached, previous, answer),
+        ]),
+      )
+    _ ->
+      preparation.prepare(
+        state,
+        id,
+        cwd,
+        generation,
+        runtime_state.UpgradeRecorded(answer),
+      )
   }
 }
 
@@ -212,64 +220,68 @@ pub fn upgrade_value(
             warnings: [],
             failure: None,
           ))
-        Some(_) -> {
-          let outcome = kernels.upgrade(owner, id, cached, current.kernel)
-          let #(session, failure, restored_warnings, stopped) = case outcome {
-            Ok(#(session, carried)) -> #(
-              Some(session),
-              None,
-              list.map(carried.saved.missed, fn(item) {
-                item.0 <> ": " <> item.1
-              }),
-              carried.stopped_jobs,
-            )
-            Error(error) -> #(
-              case kernels.survives("kernel upgrade", current.kernel) {
-                True -> Some(current)
-                False -> None
-              },
-              Some(python.describe_error(error.reason)),
-              [],
-              error.stopped_jobs,
-            )
-          }
-          let observed =
-            option.then(session, fn(value) {
-              python.observation(value.kernel) |> option.from_result
-            })
-          let warnings =
-            list.append(
-              restored_warnings,
-              case
-                old.live_job_count > list.length(stopped)
-                && { failure == None || stopped != [] }
-              {
-                True -> [
-                  "some jobs observed before upgrade have no individually reported stop identity",
-                ]
-                False -> []
-              },
-            )
-          Ok(
-            runtime_state.KernelUpgrade(
-              state: case failure, observed {
-                None, Some(_) -> "upgraded"
-                _, _ -> "failed"
-              },
-              old: Some(old),
-              new: observed,
-              session: session,
-              stopped_jobs: stopped,
-              warnings: warnings,
-              failure: case failure, observed {
-                None, None -> Some("replacement observation unavailable")
-                _, _ -> failure
-              },
-            ),
-          )
-        }
+        Some(_) -> Ok(apply_stale_upgrade(owner, id, cached, current, old))
       }
   }
+}
+
+fn apply_stale_upgrade(
+  owner: store.Store,
+  id: String,
+  cached: runtime_state.Cached,
+  current: runtime_state.Session,
+  old: python.Observation,
+) -> runtime_state.KernelUpgrade {
+  let outcome = kernels.upgrade(owner, id, cached, current.kernel)
+  let #(session, failure, restored_warnings, stopped) = case outcome {
+    Ok(#(session, carried)) -> #(
+      Some(session),
+      None,
+      list.map(carried.saved.missed, fn(item) { item.0 <> ": " <> item.1 }),
+      carried.stopped_jobs,
+    )
+    Error(error) -> #(
+      case kernels.survives("kernel upgrade", current.kernel) {
+        True -> Some(current)
+        False -> None
+      },
+      Some(python.describe_error(error.reason)),
+      [],
+      error.stopped_jobs,
+    )
+  }
+  let observed =
+    option.then(session, fn(value) {
+      python.observation(value.kernel) |> option.from_result
+    })
+  let warnings =
+    list.append(
+      restored_warnings,
+      case
+        old.live_job_count > list.length(stopped)
+        && { failure == None || stopped != [] }
+      {
+        True -> [
+          "some jobs observed before upgrade have no individually reported stop identity",
+        ]
+        False -> []
+      },
+    )
+  runtime_state.KernelUpgrade(
+    state: case failure, observed {
+      None, Some(_) -> "upgraded"
+      _, _ -> "failed"
+    },
+    old: Some(old),
+    new: observed,
+    session: session,
+    stopped_jobs: stopped,
+    warnings: warnings,
+    failure: case failure, observed {
+      None, None -> Some("replacement observation unavailable")
+      _, _ -> failure
+    },
+  )
 }
 
 pub fn kernel_upgraded(

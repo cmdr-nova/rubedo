@@ -21,6 +21,7 @@ import albedo_env/log
 import albedo_protect
 import albedo_sdk/extension
 import albedo_sdk/store
+import gleam/bool
 import gleam/dict
 import gleam/erlang/process.{type Subject}
 import gleam/erlang/reference.{type Reference}
@@ -153,7 +154,7 @@ fn work(
     }
     None -> runtime_state.StopWork
   }
-  let assert Ok(runtime) = process.subject_owner(self)
+  let runtime = process.subject_owner(self) |> result.unwrap(process.self())
   let pid =
     process.spawn_unlinked(fn() {
       let value = compute()
@@ -196,6 +197,16 @@ type Report(a) {
 
 fn ignored(_value: a) -> Nil {
   Nil
+}
+
+fn stop_orphaned_spare(outcome: Result(python.Spare, python.Error)) -> Nil {
+  case outcome {
+    Ok(spare) -> {
+      let _stopped = python.stop_spare(spare)
+      Nil
+    }
+    Error(_) -> Nil
+  }
 }
 
 /// A tracked worker's result arrived: retire its ticket. `Error` means the
@@ -253,7 +264,8 @@ fn start(
       admission.running(state.admission, id, generation)
     _ -> Nil
   }
-  let assert Ok(runtime_owner) = process.subject_owner(state.self)
+  let runtime_owner =
+    process.subject_owner(state.self) |> result.unwrap(process.self())
   let owner = state.ledger
   let inventory = observation.composition_inventory(state)
   let lost = fn(kind) {
@@ -274,15 +286,7 @@ fn start(
         },
         Report(
           runtime_state.SpareReady(ticket, _),
-          fn(outcome) {
-            case outcome {
-              Ok(spare) -> {
-                let _ = python.stop_spare(spare)
-                Nil
-              }
-              Error(_) -> Nil
-            }
-          },
+          stop_orphaned_spare,
           runtime_state.SpareAbandoned(ticket),
         ),
       )
@@ -802,7 +806,7 @@ pub fn teardown_then_close(
     before_deadline(deadline, teardown, then: fn() {
       // A close `close_storage` already queued makes this one find the
       // store closed.
-      let _ = store.close(ledger)
+      let _closed = store.close(ledger)
       Nil
     }),
   )
@@ -939,7 +943,7 @@ pub fn spare_ready(
       runtime_state.State(..state, spares: [spare, ..state.spares])
     Ok(spare) -> retire_spares(state, state.spares, [spare])
     Error(_) -> {
-      let _ =
+      let _timer =
         albedo_clock.send_after(state.self, 1000, runtime_state.FillSpares)
       runtime_state.State(..state, spare_retry: True)
     }
@@ -952,19 +956,15 @@ pub fn spare_abandoned(
   state: runtime_state.State,
   ticket: Reference,
 ) -> runtime_state.State {
-  case dict.has_key(state.warming, ticket) {
-    False -> state
-    True -> {
-      log.warning(
-        "spare warmup outcome is unknown; further warmups disabled until runtime restart",
-      )
-      runtime_state.State(
-        ..state,
-        warming: dict.delete(state.warming, ticket),
-        unconfirmed_spares: state.unconfirmed_spares + 1,
-      )
-    }
-  }
+  use <- bool.guard(when: !dict.has_key(state.warming, ticket), return: state)
+  log.warning(
+    "spare warmup outcome is unknown; further warmups disabled until runtime restart",
+  )
+  runtime_state.State(
+    ..state,
+    warming: dict.delete(state.warming, ticket),
+    unconfirmed_spares: state.unconfirmed_spares + 1,
+  )
 }
 
 pub fn invalidate_spares(state: runtime_state.State) -> runtime_state.State {
@@ -1018,10 +1018,11 @@ const spare_quiet_ms = 60_000
 /// Spares are kept only while released sessions wake, since their opens are
 /// what adopt one; at rest there are none.
 fn wanted_spares(state: runtime_state.State) -> Int {
-  case state.now() < state.spare_demand {
-    True -> state.spare_target
-    False -> 0
-  }
+  use <- bool.guard(
+    when: state.now() < state.spare_demand,
+    return: state.spare_target,
+  )
+  0
 }
 
 /// A released session woke: keep spares warm until `spare_quiet_ms` passes
@@ -1029,7 +1030,7 @@ fn wanted_spares(state: runtime_state.State) -> Int {
 pub fn want_spares(state: runtime_state.State) -> runtime_state.State {
   case state.spare_timer {
     Some(timer) -> {
-      let _ = process.cancel_timer(timer)
+      let _cancelled = process.cancel_timer(timer)
       Nil
     }
     None -> Nil

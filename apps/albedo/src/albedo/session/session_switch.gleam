@@ -10,6 +10,7 @@ import albedo/session/session_state
 import albedo/session/turn
 import albedo/storage/mail
 import albedo/usage/usage
+import albedo_sdk/extension
 import albedo_sdk/letter as mail_value
 import albedo_sdk/transcript
 import gleam/option.{type Option, None, Some}
@@ -28,7 +29,7 @@ pub fn queue(
       let state = session_state.State(..state, pending_switch: Some(pending))
       case turn.running(state.activity) != None || state.booting != None {
         True -> {
-          let _ =
+          let _saved =
             conversation.save_pending_switch(
               runtime.ledger(state.host),
               state.info.id,
@@ -40,7 +41,7 @@ pub fn queue(
         }
         False -> {
           let #(state, applied) = apply(state, pending)
-          let _ =
+          let _cleared =
             conversation.clear_pending_switch(
               runtime.ledger(state.host),
               state.info.id,
@@ -63,7 +64,7 @@ pub fn apply_pending(
     Some(pending) -> {
       let state = session_state.State(..state, pending_switch: None)
       let #(state, applied) = apply(state, pending)
-      let _ =
+      let _cleared =
         conversation.clear_pending_switch(
           runtime.ledger(state.host),
           state.info.id,
@@ -72,7 +73,7 @@ pub fn apply_pending(
         Ok(selection) -> #(state, Some(selection))
         Error(error) -> {
           // Posting is durable; dispatching must not call another actor here.
-          let _ =
+          let _posted =
             mail.post(
               runtime.ledger(state.host),
               mail.new_id(),
@@ -129,66 +130,75 @@ fn apply(
   }
   case prepared {
     Error(error) -> #(state, Error(error))
-    Ok(#(loaded, upstream, inputs)) -> {
-      let note =
-        transcript.note_row(
-          "model switched",
-          "Your parent switched this session from "
-            <> state.info.provider
-            <> "/"
-            <> state.info.model
-            <> " to "
-            <> pending.provider
-            <> "/"
-            <> pending.model
-            <> "; continue the task.",
-        )
-      let timestamp = usage.now()
-      let #(changed, outcome) =
-        session_configure.change(
-          loaded,
-          session_configure.SwitchModel(
-            pending.model,
-            pending.provider,
-            note,
-            timestamp,
-          ),
-        )
-      case outcome {
-        Error(error) -> #(state, Error(refusal.explain(error)))
-        Ok(saved) -> {
-          let changed =
-            session_state.State(..changed, safety_halted: None)
-            |> session_history.remember([note.0], timestamp)
-          let changed = case turn.running(changed.activity) {
-            None -> changed
-            Some(_) -> session_state.State(..changed, history: None)
-          }
-          #(
-            changed,
-            Ok(
-              loop.Selection(
-                saved.model,
-                upstream.resolved_effort,
-                saved.provider_profile,
-                upstream,
-                [
-                  transcript.Entry(
-                    note.0,
-                    Some(timestamp),
-                    None,
-                    None,
-                    None,
-                    None,
-                    True,
-                  ),
-                  ..inputs
-                ],
-              ),
-            ),
-          )
-        }
+    Ok(#(loaded, upstream, inputs)) ->
+      commit_switch(state, loaded, pending, upstream, inputs)
+  }
+}
+
+fn commit_switch(
+  state: session_state.State(message),
+  loaded: session_state.State(message),
+  pending: session_state.PendingSwitch,
+  upstream: extension.Upstream,
+  inputs: List(transcript.Entry),
+) -> #(session_state.State(message), Result(loop.Selection, String)) {
+  let note =
+    transcript.note_row(
+      "model switched",
+      "Your parent switched this session from "
+        <> state.info.provider
+        <> "/"
+        <> state.info.model
+        <> " to "
+        <> pending.provider
+        <> "/"
+        <> pending.model
+        <> "; continue the task.",
+    )
+  let timestamp = usage.now()
+  let #(changed, outcome) =
+    session_configure.change(
+      loaded,
+      session_configure.SwitchModel(
+        pending.model,
+        pending.provider,
+        note,
+        timestamp,
+      ),
+    )
+  case outcome {
+    Error(error) -> #(state, Error(refusal.explain(error)))
+    Ok(saved) -> {
+      let changed =
+        session_state.State(..changed, safety_halted: None)
+        |> session_history.remember([note.0], timestamp)
+      let changed = case turn.running(changed.activity) {
+        None -> changed
+        Some(_) -> session_state.State(..changed, history: None)
       }
+      #(
+        changed,
+        Ok(
+          loop.Selection(
+            saved.model,
+            upstream.resolved_effort,
+            saved.provider_profile,
+            upstream,
+            [
+              transcript.Entry(
+                note.0,
+                Some(timestamp),
+                None,
+                None,
+                None,
+                None,
+                True,
+              ),
+              ..inputs
+            ],
+          ),
+        ),
+      )
     }
   }
 }

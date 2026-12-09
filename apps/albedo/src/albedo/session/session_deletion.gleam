@@ -146,39 +146,40 @@ fn walk(
     _, False -> {
       let progress =
         list.fold(members, progress, fn(progress, member) {
-          let remaining_ms = deletion.deadline - albedo_clock.monotonic_ms()
-          let removed = case remaining_ms <= 0 {
-            True -> Error("deletion deadline reached")
-            False -> remove(deletion, member.id, remaining_ms)
-          }
-          case removed {
-            Ok(_) -> {
-              deletion.on_deleted(member.id)
-              Progress(
-                case list.length(progress.deleted_ids) < 200 {
-                  True -> [member.id, ..progress.deleted_ids]
-                  False -> progress.deleted_ids
-                },
-                progress.failures,
-              )
-            }
-            Error(error) ->
-              Progress(
-                ..progress,
-                failures: case dict.size(progress.failures) < 200 {
-                  True ->
-                    dict.insert(
-                      progress.failures,
-                      member.id,
-                      scalars.take(error, 256),
-                    )
-                  False -> progress.failures
-                },
-              )
-          }
+          delete_member(deletion, progress, member)
         })
       walk(deletion, list.last(members) |> option.from_result, progress)
     }
+  }
+}
+
+fn delete_member(
+  deletion: Deletion,
+  progress: Progress,
+  member: family.DeletionMember,
+) -> Progress {
+  let remaining_ms = deletion.deadline - albedo_clock.monotonic_ms()
+  let removed = case remaining_ms <= 0 {
+    True -> Error("deletion deadline reached")
+    False -> remove(deletion, member.id, remaining_ms)
+  }
+  case removed {
+    Ok(_) -> {
+      deletion.on_deleted(member.id)
+      Progress(
+        case list.length(progress.deleted_ids) < 200 {
+          True -> [member.id, ..progress.deleted_ids]
+          False -> progress.deleted_ids
+        },
+        progress.failures,
+      )
+    }
+    Error(error) ->
+      Progress(..progress, failures: case dict.size(progress.failures) < 200 {
+        True ->
+          dict.insert(progress.failures, member.id, scalars.take(error, 256))
+        False -> progress.failures
+      })
   }
 }
 
@@ -201,7 +202,8 @@ fn remove(
   media_uploads.forget(deletion.home, id)
   account_pools.forget_session(id)
   // A file left behind by a failure here is swept at the next start.
-  let _ = shell_commands.remove_session(runtime.ledger(deletion.host), id)
+  let _removed =
+    shell_commands.remove_session(runtime.ledger(deletion.host), id)
   Ok(Nil)
 }
 

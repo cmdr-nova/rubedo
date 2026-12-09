@@ -10,7 +10,10 @@ import albedo/session/session_namespace
 import albedo/session/session_prompt
 import albedo/session/session_state
 import albedo/session/turn
+import albedo_model as types
+import albedo_sdk/context_block
 import albedo_sdk/extension
+import gleam/bool
 import gleam/list
 import gleam/option.{type Option, None, Some}
 
@@ -67,91 +70,97 @@ fn apply(
   retain_prompt: Bool,
   run: fn() -> runtime_state.Application,
 ) -> #(session_state.State(message), Result(Reloaded, String)) {
-  case turn.running(state.activity) != None || state.booting != None {
-    True -> #(state, Error("session must be idle to reload"))
-    False -> {
-      let previous = case retain_prompt {
-        True -> runtime.peek_prompt(state.host, state.info.id)
-        False -> None
-      }
-      let previous_tools =
-        option.map(session_state.composition(state), runtime.tools)
-      case run() {
-        runtime_state.ApplyFailed(kernel, error) -> {
-          let state =
-            session_state.State(
-              ..state,
-              kernel: kernel,
-              released: None,
-              prepared: None,
-              context: session_state.unprepared(),
-            )
-          #(reloaded(state), Error(error))
-        }
-        runtime_state.Applied(kernel, tools, loaded_revision, runtime_warnings) -> {
-          let state = case kernel {
-            Some(kernel) ->
-              session_namespace.adopt(
-                state,
-                kernel,
-                session_history.held(state.history),
-              )
-            None -> state
-          }
-          let state =
-            // A composition kept without a kernel predates this reload.
-            session_state.State(
-              ..state,
-              kernel: kernel,
-              released: None,
-              prepared: None,
-              context: session_state.unprepared(),
-            )
-          let #(state, warnings) = case previous_tools, kernel {
-            None, Some(_) -> #(
-              session_prompt.reset_prompt_cache(state, reason),
-              [],
-            )
-            Some(old), _ if old != tools -> {
-              let state = session_prompt.reset_prompt_cache(state, reason)
-              case session_prompt.record_capability_change(state, reason) {
-                Ok(state) -> #(state, [])
-                Error(error) -> #(state, [
-                  "reloaded, but the capability notice could not be saved: "
-                  <> error,
-                ])
-              }
-            }
-            _, _ ->
-              case session_prompt.pin_changed_prompt(state, previous) {
-                Ok(#(state, detail)) -> #(
-                  session_state.emit(
-                    state,
-                    view.note("daemon", reason <> detail),
-                  ),
-                  [],
-                )
-                Error(error) -> #(
-                  session_prompt.reset_prompt_cache(state, reason),
-                  [
-                    "reloaded, but the capability notice could not be saved: "
-                    <> error,
-                  ],
-                )
-              }
-          }
-          let state = session_prompt.remember_prompt_with(state, tools)
-          #(
-            reloaded(state),
-            Ok(Reloaded(
-              loaded_revision,
-              list.append(warnings, runtime_warnings),
-            )),
-          )
-        }
+  use <- bool.guard(
+    when: turn.running(state.activity) != None || state.booting != None,
+    return: #(state, Error("session must be idle to reload")),
+  )
+  let previous = case retain_prompt {
+    True -> runtime.peek_prompt(state.host, state.info.id)
+    False -> None
+  }
+  let previous_tools =
+    option.map(session_state.composition(state), runtime.tools)
+  case run() {
+    runtime_state.ApplyFailed(kernel, error) -> {
+      let state =
+        session_state.State(
+          ..state,
+          kernel: kernel,
+          released: None,
+          prepared: None,
+          context: session_state.unprepared(),
+        )
+      #(reloaded(state), Error(error))
+    }
+    runtime_state.Applied(kernel, tools, loaded_revision, runtime_warnings) ->
+      finish_applied(
+        state,
+        reason,
+        previous,
+        previous_tools,
+        kernel,
+        tools,
+        loaded_revision,
+        runtime_warnings,
+      )
+  }
+}
+
+fn finish_applied(
+  state: session_state.State(message),
+  reason: String,
+  previous: Option(#(String, List(context_block.ContextBlock))),
+  previous_tools: Option(List(types.Tool)),
+  kernel: Option(runtime.Session),
+  tools: List(types.Tool),
+  loaded_revision: Option(String),
+  runtime_warnings: List(String),
+) -> #(session_state.State(message), Result(Reloaded, String)) {
+  let state = case kernel {
+    Some(kernel) ->
+      session_namespace.adopt(
+        state,
+        kernel,
+        session_history.held(state.history),
+      )
+    None -> state
+  }
+  let state =
+    // A composition kept without a kernel predates this reload.
+    session_state.State(
+      ..state,
+      kernel: kernel,
+      released: None,
+      prepared: None,
+      context: session_state.unprepared(),
+    )
+  let #(state, warnings) = case previous_tools, kernel {
+    None, Some(_) -> #(session_prompt.reset_prompt_cache(state, reason), [])
+    Some(old), _ if old != tools -> {
+      let state = session_prompt.reset_prompt_cache(state, reason)
+      case session_prompt.record_capability_change(state, reason) {
+        Ok(state) -> #(state, [])
+        Error(error) -> #(state, [
+          "reloaded, but the capability notice could not be saved: " <> error,
+        ])
       }
     }
+    _, _ ->
+      case session_prompt.pin_changed_prompt(state, previous) {
+        Ok(#(state, detail)) -> #(
+          session_state.emit(state, view.note("daemon", reason <> detail)),
+          [],
+        )
+        Error(error) -> #(session_prompt.reset_prompt_cache(state, reason), [
+          "reloaded, but the capability notice could not be saved: " <> error,
+        ])
+      }
   }
+  let state = session_prompt.remember_prompt_with(state, tools)
+  #(
+    reloaded(state),
+    Ok(Reloaded(loaded_revision, list.append(warnings, runtime_warnings))),
+  )
 }
 
 pub fn refresh_requested(

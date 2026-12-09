@@ -7,6 +7,7 @@ import albedo_bytes/scalars
 import albedo/session/turn
 import albedo/storage/mail
 import albedo_sdk/compaction
+import gleam/bool
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -241,9 +242,9 @@ pub fn request(
   projection: Projection,
   request: Option(mail.Request),
 ) -> Projection {
-  case request == projection.current_request {
-    True -> projection
-    False ->
-      Projection(..projection, current_request: request, latest_progress: None)
-  }
+  use <- bool.guard(
+    when: request == projection.current_request,
+    return: projection,
+  )
+  Projection(..projection, current_request: request, latest_progress: None)
 }

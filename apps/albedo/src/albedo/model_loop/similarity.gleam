@@ -4,6 +4,7 @@
 //// `get_close_matches` does, so dissimilar code never pays for the full
 //// match.
 
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/int
 import gleam/list
@@ -125,14 +126,10 @@ fn scan(
   lengths: Dict(Int, Int),
   best: #(Int, Int, Int),
 ) -> #(Int, Int, Int) {
-  case i >= ahi {
-    True -> best
-    False -> {
-      let js = get_or(element(i + 1, a), b2j, [])
-      let #(next, best) = row(js, i, blo, bhi, lengths, dict.new(), best)
-      scan(a, b2j, i + 1, ahi, blo, bhi, next, best)
-    }
-  }
+  use <- bool.guard(when: i >= ahi, return: best)
+  let js = get_or(element(i + 1, a), b2j, [])
+  let #(next, best) = row(js, i, blo, bhi, lengths, dict.new(), best)
+  scan(a, b2j, i + 1, ahi, blo, bhi, next, best)
 }
 
 fn row(
@@ -168,10 +165,11 @@ fn back(
   j: Int,
   k: Int,
 ) -> #(Int, Int, Int) {
-  case i > alo && j > blo && element(i, a) == element(j, b) {
-    True -> back(a, b, alo, blo, i - 1, j - 1, k + 1)
-    False -> #(i, j, k)
-  }
+  use <- bool.guard(
+    when: i <= alo || j <= blo || element(i, a) != element(j, b),
+    return: #(i, j, k),
+  )
+  back(a, b, alo, blo, i - 1, j - 1, k + 1)
 }
 
 fn forward(
@@ -183,12 +181,13 @@ fn forward(
   j: Int,
   k: Int,
 ) -> Int {
-  case
-    i + k < ahi && j + k < bhi && element(i + k + 1, a) == element(j + k + 1, b)
-  {
-    True -> forward(a, b, ahi, bhi, i, j, k + 1)
-    False -> k
-  }
+  use <- bool.guard(
+    when: i + k >= ahi
+      || j + k >= bhi
+      || element(i + k + 1, a) != element(j + k + 1, b),
+    return: k,
+  )
+  forward(a, b, ahi, bhi, i, j, k + 1)
 }
 
 /// The value at `key`, or `default`. Matching is the hot loop, and this

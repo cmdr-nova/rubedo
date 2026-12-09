@@ -695,7 +695,8 @@ pub fn start(
         let #(id, until) = entry
         let remaining = int.clamp(until - now_sys, 1, max_hold)
         let deadline = now_mono + remaining
-        let _ = process.send_after(self, remaining, HoldLapsed(id, deadline))
+        let _timer =
+          process.send_after(self, remaining, HoldLapsed(id, deadline))
         dict.insert(acc, id, deadline)
       })
     use marker <- result.try(stored_history.acp_marker(
@@ -1206,24 +1207,27 @@ pub fn close_for_deletion(
         Error(_) -> Error("session did not stop before deletion deadline")
         Ok(Stopped) -> Ok(Nil)
         Ok(StopAcknowledged(Error(error))) -> Error(error)
-        Ok(StopAcknowledged(Ok(_))) -> {
-          let remaining = deadline - albedo_clock.monotonic_ms()
-          case remaining <= 0 {
-            True -> Error("session did not stop before deletion deadline")
-            False ->
-              process.new_selector()
-              |> process.select_specific_monitor(monitor, fn(_) { Nil })
-              |> process.selector_receive(remaining)
-              |> result.replace_error(
-                "session did not stop before deletion deadline",
-              )
-          }
-        }
+        Ok(StopAcknowledged(Ok(_))) -> await_deletion_exit(monitor, deadline)
       }
       process.demonitor_process(monitor)
       stopped
     }
   }
+}
+
+fn await_deletion_exit(
+  monitor: process.Monitor,
+  deadline: Int,
+) -> Result(Nil, String) {
+  let remaining = deadline - albedo_clock.monotonic_ms()
+  use <- bool.guard(
+    when: remaining <= 0,
+    return: Error("session did not stop before deletion deadline"),
+  )
+  process.new_selector()
+  |> process.select_specific_monitor(monitor, fn(_) { Nil })
+  |> process.selector_receive(remaining)
+  |> result.replace_error("session did not stop before deletion deadline")
 }
 
 /// Whether the session's actor still runs; an unloaded one stops before its
@@ -1252,7 +1256,7 @@ pub fn rename_profiles(
 }
 
 pub fn close(session: Session) -> Nil {
-  let _ = actor_call.try_call(session, 30_000, Close)
+  let _closed = actor_call.try_call(session, 30_000, Close)
   Nil
 }
 
@@ -1296,41 +1300,50 @@ pub fn close_agent_kernel(
         |> result.map(fn(entry) { entry.1 })
         |> option.from_result
     }
-    use _ <- result.try(case kernel {
-      Some(kernel) ->
-        case runtime.alive(kernel) {
-          True ->
-            session_namespace.save_state_within(
-              home,
-              id,
-              kernel,
-              session_namespace.close_state_timeout,
-            )
-            |> result.replace(Nil)
-          False -> {
-            use recorded <- result.try(link.lookup(runtime.ledger(host), id))
-            case recorded {
-              None -> Ok(Nil)
-              Some(_) ->
-                Error(
-                  "agent is closed but its kernel owner stopped before saving; repeat close to reconcile",
-                )
-            }
-          }
-        }
-      None -> {
-        use recorded <- result.try(link.lookup(runtime.ledger(host), id))
-        case recorded {
-          Some(_) ->
-            Error(
-              "agent is closed but its recorded kernel could not be attached for saving; repeat close to reconcile",
-            )
-          None -> Ok(Nil)
-        }
-      }
-    })
+    use _ <- result.try(save_closing_agent_kernel(host, home, id, kernel))
     runtime.delete_session(host, id)
   })
+}
+
+fn save_closing_agent_kernel(
+  host: runtime.Runtime,
+  home: String,
+  id: String,
+  kernel: Option(runtime.Session),
+) -> Result(Nil, String) {
+  case kernel {
+    Some(kernel) ->
+      case runtime.alive(kernel) {
+        True ->
+          session_namespace.save_state_within(
+            home,
+            id,
+            kernel,
+            session_namespace.close_state_timeout,
+          )
+          |> result.replace(Nil)
+        False -> {
+          use recorded <- result.try(link.lookup(runtime.ledger(host), id))
+          case recorded {
+            None -> Ok(Nil)
+            Some(_) ->
+              Error(
+                "agent is closed but its kernel owner stopped before saving; repeat close to reconcile",
+              )
+          }
+        }
+      }
+    None -> {
+      use recorded <- result.try(link.lookup(runtime.ledger(host), id))
+      case recorded {
+        Some(_) ->
+          Error(
+            "agent is closed but its recorded kernel could not be attached for saving; repeat close to reconcile",
+          )
+        None -> Ok(Nil)
+      }
+    }
+  }
 }
 
 /// Whether this session holds a kernel, and how long since a client last spoke.
@@ -1558,7 +1571,7 @@ fn tool_progress_finish(
 }
 
 fn invalidate_progress_timer(state: State) -> State {
-  let _ = case state.progress_timer {
+  let _cancelled = case state.progress_timer {
     Some(timer) -> process.cancel_timer(timer)
     None -> process.TimerNotFound
   }
@@ -1758,7 +1771,7 @@ fn restart_now(
     restart_log.User,
     None,
   ))
-  let _ = option.map(old, session_namespace.forget)
+  let _forgotten = option.map(old, session_namespace.forget)
   discard_state(state.home, state.info.id)
   let #(state, cells) = session_namespace.restarted(state, jobs, by)
   let report =
@@ -1830,7 +1843,7 @@ fn glances_due(state: State) -> State {
     state.info.id,
     state.self,
   )
-  let _ =
+  let _observer =
     process.spawn_unlinked(fn() {
       process.send(
         self,
@@ -1855,30 +1868,35 @@ fn capture_state(state: State) -> Result(Unobserved, Refusal) {
   let #(ledger, self) = #(runtime.ledger(state.host), state.self)
   Ok(fn() {
     use observe <- result.try(
-      store.capture_snapshot(ledger, fn(db) {
-        // A queued request can still use db after a timeout. Keep the exclusive
-        // loan until the actor replies or dies, never recycle a live connection.
-        case process.subject_owner(self) {
-          Error(_) -> Error(refusal.Unavailable("session capture unavailable"))
-          Ok(owner) -> {
-            let monitor = process.monitor(owner)
-            let reply = process.new_subject()
-            process.send(self, CaptureIn(db, reply))
-            let outcome =
-              process.new_selector()
-              |> process.select(reply)
-              |> process.select_specific_monitor(monitor, fn(_) {
-                Error(refusal.Unavailable("session capture unavailable"))
-              })
-              |> process.selector_receive_forever
-            process.demonitor_process(monitor)
-            outcome
-          }
-        }
-      }),
+      store.capture_snapshot(ledger, request_capture_in(self, _)),
     )
     observe()
   })
+}
+
+fn request_capture_in(
+  self: Session,
+  db: Option(sqlight.Connection),
+) -> Result(Unobserved, Refusal) {
+  // A queued request can still use db after a timeout. Keep the exclusive
+  // loan until the actor replies or dies, never recycle a live connection.
+  case process.subject_owner(self) {
+    Error(_) -> Error(refusal.Unavailable("session capture unavailable"))
+    Ok(owner) -> {
+      let monitor = process.monitor(owner)
+      let reply = process.new_subject()
+      process.send(self, CaptureIn(db, reply))
+      let outcome =
+        process.new_selector()
+        |> process.select(reply)
+        |> process.select_specific_monitor(monitor, fn(_) {
+          Error(refusal.Unavailable("session capture unavailable"))
+        })
+        |> process.selector_receive_forever
+      process.demonitor_process(monitor)
+      outcome
+    }
+  }
 }
 
 /// Capture metadata and live facts together while the caller holds its reader.
@@ -2008,43 +2026,8 @@ fn handle(
         shell_commands.read(runtime.ledger(state.host), state.info.id, id),
       )
     }
-    ShellEnded(id, status, code, error, reply) -> {
-      case
-        shell_commands.finish(
-          runtime.ledger(state.host),
-          state.info.id,
-          id,
-          status,
-          code,
-          error,
-        )
-      {
-        Error(error) ->
-          answer(
-            session_state.emit(state, view.error(error)),
-            reply,
-            Error(error),
-          )
-        Ok(command) -> {
-          let state =
-            session_state.State(
-              ..state,
-              shell_worker: case state.shell_worker {
-                Some(#(running, _)) if running == id -> None
-                other -> other
-              },
-              shell_commands: [
-                command,
-                ..list.filter(state.shell_commands, fn(c) { c.id != command.id })
-              ],
-            )
-            |> session_state.emit(view.ShellCommand(command))
-            |> queue_shell(command)
-            |> flush_attached
-          answer(state, reply, Ok(Nil))
-        }
-      }
-    }
+    ShellEnded(id, status, code, error, reply) ->
+      handle_shell_ended(state, id, status, code, error, reply)
     ShellChanged(command, reply) -> {
       let worker = case state.shell_worker {
         Some(#(id, _))
@@ -2121,55 +2104,9 @@ fn handle(
       let state = wake_if_unhalted(state, was_halted)
       answer(state, reply, changed)
     }
-    RequestBoundary(id, reply) -> {
-      case turn.live(state.activity, id) {
-        False -> answer(state, reply, Error("stale run"))
-        True -> {
-          let #(state, refreshed) = case session_switch.apply_pending(state) {
-            #(state, Some(selection)) -> #(
-              session_state.State(..state, history_rewritten: False),
-              Ok(loop.Switched(selection)),
-            )
-            #(state, None) -> session_shake.reloaded(state)
-          }
-          answer(arm_rest(session_shake.release(state), id), reply, refreshed)
-        }
-      }
-    }
-    ChangeConfiguration(expected, patch, attachment, reply) -> {
-      let prompt_update_busy =
-        { patch.prompts != None || patch.assistant_name != None }
-        && {
-          busy(state)
-          || uses_kernel_transition(state)
-          || state.booting != None
-          || state.finishing
-          || state.admitting > 0
-        }
-      // Recheck ownership in the actor: the lease can expire after HTTP validation.
-      case option.map(attachment, acp_attachments.holds(state.info.id, _)) {
-        Some(False) -> answer(state, reply, Error(refusal.AttachmentLost))
-        _ if prompt_update_busy ->
-          answer(state, reply, Error(refusal.Busy("session_busy")))
-        _ -> {
-          let was_halted = session_state.halted_for_safety(state)
-          let #(state, changed) =
-            session_configure.change(
-              state,
-              session_configure.Conditional(expected, patch),
-            )
-          case changed {
-            Error(error) -> answer(state, reply, Error(error))
-            Ok(_) ->
-              answer(
-                wake_if_unhalted(state, was_halted),
-                reply,
-                capture_state(state),
-              )
-          }
-        }
-      }
-    }
+    RequestBoundary(id, reply) -> handle_request_boundary(state, id, reply)
+    ChangeConfiguration(expected, patch, attachment, reply) ->
+      handle_change_configuration(state, expected, patch, attachment, reply)
     Resume -> actor.continue(begin_workspace_probe(state, ResumeStart))
     Rewarm ->
       case busy(state) || queue_starts(state) {
@@ -2246,7 +2183,8 @@ fn handle(
         False, _ -> actor.continue(state)
         // A swap or boot under way: look again once it settles.
         True, True -> {
-          let _ = albedo_clock.send_after(state.self, 1000, IdleKernel(token))
+          let _timer =
+            albedo_clock.send_after(state.self, 1000, IdleKernel(token))
           actor.continue(state)
         }
         True, False -> begin_release(state, None, True, False)
@@ -2285,56 +2223,8 @@ fn handle(
       }
     AdmissionCommitted(submission, result, committed) ->
       admission_committed(state, submission, result, committed)
-    PublishACPOverlay(digest, generation, candidate, reply) -> {
-      let pending =
-        acp_attachments.read(state.info.id).0.readiness != acp_attachments.Ready
-      case
-        acp_session.publication(
-          option.is_some(candidate),
-          pending,
-          busy(state) || state.booting != None || replacing_kernel(state),
-        )
-      {
-        acp_session.AlreadyCurrent -> answer(state, reply, Ok(Nil))
-        acp_session.Refuse -> answer(state, reply, Error(acp_session.Busy))
-        acp_session.Install -> {
-          let published = case candidate {
-            Some(candidate) ->
-              acp_session.publish(
-                runtime.ledger(state.host),
-                state.info.id,
-                digest,
-                generation,
-                candidate,
-              )
-            None ->
-              case acp_attachments.holds(state.info.id, digest) {
-                True -> Ok(Nil)
-                False -> Error(acp_session.AttachmentChanged)
-              }
-          }
-          case published {
-            Error(reason) -> answer(state, reply, Error(reason))
-            Ok(_) -> {
-              let #(state, outcome) =
-                session_extensions.reload(state, "editor MCP overlay replaced")
-              case outcome {
-                Ok(_) -> {
-                  acp_attachments.reloaded(state.info.id)
-                  answer(
-                    session_state.State(..queue_start(state), blocked_until: 0),
-                    reply,
-                    Ok(Nil),
-                  )
-                }
-                Error(reason) ->
-                  answer(state, reply, Error(acp_session.ReloadFailed(reason)))
-              }
-            }
-          }
-        }
-      }
-    }
+    PublishACPOverlay(digest, generation, candidate, reply) ->
+      handle_publish_acp_overlay(state, digest, generation, candidate, reply)
     Abort(id) ->
       case turn.owner(state.activity, id) {
         Some(run) if run.cancelled -> {
@@ -2395,41 +2285,8 @@ fn handle(
         Error(reason) -> answer(state, reply, Error(reason))
       }
     }
-    InterruptCaptured(run_id, through_order, reply) -> {
-      case
-        operations.cancel_through(
-          runtime.ledger(state.host),
-          state.info.id,
-          through_order,
-        )
-      {
-        Error(error) -> answer(state, reply, Error(error))
-        Ok(cancelled) -> {
-          let state = session_naming.cancel_through(state, through_order)
-          let requested = case interruptible_run(state), run_id {
-            Some(run), Some(id) if run.id == id -> {
-              interrupt_kernel(state)
-              let _ = albedo_clock.send_after(state.self, 2500, Abort(run.id))
-              True
-            }
-            _, _ -> False
-          }
-          let state = case requested {
-            True ->
-              session_state.State(
-                ..clear_tool_progress(state),
-                activity: cancel_turn(state),
-              )
-            False -> state
-          }
-          let state =
-            session_submission.refresh_ids(state, cancelled)
-            |> session_state.queue_changed
-            |> session_state.announce
-          answer(state, reply, Ok(Interruption(run_id, requested, cancelled)))
-        }
-      }
-    }
+    InterruptCaptured(run_id, through_order, reply) ->
+      handle_interrupt_captured(state, run_id, through_order, reply)
     Interrupt(reply) -> {
       let state = session_naming.cancel_initial(state)
       case operations.cancel(runtime.ledger(state.host), state.info.id) {
@@ -2471,21 +2328,7 @@ fn handle(
       }
       answer(state, reply, recorded)
     }
-    ApplyWorkspace(reply) -> {
-      case busy(state) || state.booting != None {
-        True -> answer(state, reply, Ok(False))
-        False -> {
-          case apply_workspace_state(state) {
-            Error(#(state, error)) -> answer(state, reply, Error(error))
-            Ok(state) ->
-              case state.workspace_reset {
-                Some(_) -> actor.continue(park(state, ApplyWorkspace(reply)))
-                None -> answer(state, reply, Ok(True))
-              }
-          }
-        }
-      }
-    }
+    ApplyWorkspace(reply) -> handle_apply_workspace(state, reply)
     ChangeModel(model, provider_name, effort, reply) -> {
       let was_halted = session_state.halted_for_safety(state)
       let #(state, outcome) =
@@ -2531,14 +2374,18 @@ fn handle(
       answer(
         state,
         reply,
-        result.map(changed, fn(saved) {
-          let assert Some(effort) = saved.effort
-          json.object([
-            #("effort", json.string(effort)),
-            #("message", json.string("reasoning effort set to " <> effort)),
-          ])
-        })
-          |> result.map_error(refusal.explain),
+        changed
+          |> result.map_error(refusal.explain)
+          |> result.try(fn(saved) {
+            use effort <- result.map(option.to_result(
+              saved.effort,
+              "reasoning effort was not saved",
+            ))
+            json.object([
+              #("effort", json.string(effort)),
+              #("message", json.string("reasoning effort set to " <> effort)),
+            ])
+          }),
       )
     }
     ReadCompactAt(reply) ->
@@ -2579,24 +2426,8 @@ fn handle(
     ReadName(reply) -> answer(state, reply, session_naming.read(state))
     AskSideQuestion(id, question, reply) -> ask_side(state, id, question, reply)
     SideQuestionFinished(id, outcome) -> finish_side(state, id, outcome)
-    CancelSideQuestion(id, reply) -> {
-      case state.side_question {
-        Some(exchange) if exchange.id == id -> {
-          let exchange = case exchange.progress {
-            side_question.Running(worker, stop) -> {
-              turn.cancel_call(worker, stop)
-              side_question.Exchange(
-                ..exchange,
-                progress: side_question.Cancelled,
-              )
-            }
-            _ -> exchange
-          }
-          answer(publish_side(state, exchange), reply, Ok(exchange))
-        }
-        _ -> answer(state, reply, Error(side_question.NotFound))
-      }
-    }
+    CancelSideQuestion(id, reply) ->
+      handle_cancel_side_question(state, id, reply)
     DismissSideQuestion(id, dismissed, reply) -> {
       case side_question.dismiss(state.side_question, id, dismissed) {
         Error(reason) -> answer(state, reply, Error(reason))
@@ -2608,7 +2439,7 @@ fn handle(
       case side_question.claim(state.side_question, id, target) {
         Error(reason) -> answer(state, reply, Error(reason))
         Ok(#(exchange, promotion)) -> {
-          let _ =
+          let _saved =
             session_side_question.save(
               runtime.ledger(state.host),
               state.info.id,
@@ -2671,40 +2502,8 @@ fn handle(
       persist_compaction(state, id, response)
       actor.continue(state)
     }
-    AdmitCompaction(id, strategy, reply) -> {
-      let request = compaction_action.request(id, state.info.id, strategy)
-      let admitted = {
-        use previous <- result.try(operations.check(
-          runtime.ledger(state.host),
-          request,
-        ))
-        case previous {
-          Some(receipt) -> Ok(#(receipt, False))
-          None -> {
-            use _ <- result.try(case state.closing || busy(state) {
-              True -> Error(refusal.Busy("session must be idle to compact"))
-              False -> Ok(Nil)
-            })
-            store.query(runtime.ledger(state.host), fn(db) {
-              operations.admit_compaction_in(
-                db,
-                request,
-                compaction_action.receipt(id, state.info.id, "running", None),
-                fn(db) { family.open_in(db, request.target) },
-              )
-            })
-          }
-        }
-      }
-      case admitted {
-        Error(error) -> answer(state, reply, Error(error))
-        Ok(#(receipt, False)) -> answer(state, reply, Ok(receipt))
-        Ok(#(receipt, True)) -> {
-          process.send(reply, Ok(receipt))
-          handle(state, Compact(strategy, Some(id), process.new_subject()))
-        }
-      }
-    }
+    AdmitCompaction(id, strategy, reply) ->
+      handle_admit_compaction(state, id, strategy, reply)
     Compact(strategy, action_id, reply) ->
       case state.closing || busy(state) {
         True -> {
@@ -2759,49 +2558,9 @@ fn handle(
         session_state.State(..state, watchers: watchers),
       ))
     }
-    Unwatch(owner, key) -> {
-      let watchers =
-        list.filter(state.watchers, fn(watcher) {
-          case watcher.owner == owner && watcher.key == key {
-            True -> {
-              process.demonitor_process(watcher.monitor)
-              False
-            }
-            False -> True
-          }
-        })
-      actor.continue(session_state.watch_glances(
-        session_state.State(..state, watchers: watchers),
-      ))
-    }
-    Consumed(owner, key, cursor, wake_consumed) -> {
-      let watchers = case
-        cursor.generation == state.generation
-        && cursor.sequence >= 0
-        && cursor.sequence <= state.sequence
-      {
-        False -> state.watchers
-        True ->
-          list.map(state.watchers, fn(watcher) {
-            case watcher.owner == owner && watcher.key == key {
-              False -> watcher
-              True -> {
-                let notified = watcher.notified && !wake_consumed
-                case !notified && cursor.sequence < state.sequence {
-                  True -> {
-                    watcher.notify()
-                    session_state.Watcher(..watcher, notified: True)
-                  }
-                  False -> session_state.Watcher(..watcher, notified: notified)
-                }
-              }
-            }
-          })
-      }
-      actor.continue(session_state.watch_glances(
-        session_state.State(..state, watchers: watchers),
-      ))
-    }
+    Unwatch(owner, key) -> handle_unwatch(state, owner, key)
+    Consumed(owner, key, cursor, wake_consumed) ->
+      handle_consumed(state, owner, key, cursor, wake_consumed)
     Read(after, reply) -> {
       let cursor = Cursor(state.generation, state.sequence)
       let replay = case after {
@@ -2828,62 +2587,7 @@ fn handle(
         state,
         view.Note(mail.new_id(), "agent", text, None),
       ))
-    Publish(id, event, reply) ->
-      case turn.live(state.activity, id) {
-        True ->
-          case event {
-            view.ProviderStarted ->
-              answer(
-                session_state.State(
-                  ..state,
-                  activity: turn.committed(
-                    state.activity,
-                    id,
-                    session_info.Idle,
-                  ),
-                )
-                  |> restart_for_waiting_event
-                  |> session_state.announce,
-                reply,
-                True,
-              )
-            view.Compacted(observed, evicted, summary) -> {
-              let activity = case turn.running(state.activity) {
-                Some(
-                  turn.Run(work: turn.Compaction(action_id, reply, report), ..) as run,
-                ) ->
-                  turn.Running(
-                    turn.Run(
-                      ..run,
-                      work: turn.Compaction(
-                        action_id,
-                        reply,
-                        turn.CompactionReport(
-                          ..report,
-                          observation: Some(turn.CompactionObservation(
-                            observed,
-                            evicted,
-                            summary,
-                          )),
-                        ),
-                      ),
-                    ),
-                  )
-                _ -> state.activity
-              }
-              answer(
-                session_state.emit(
-                  session_state.State(..state, activity: activity),
-                  event,
-                ),
-                reply,
-                True,
-              )
-            }
-            _ -> answer(publish_active(state, event), reply, True)
-          }
-        False -> answer(state, reply, False)
-      }
+    Publish(id, event, reply) -> handle_publish(state, id, event, reply)
     ToolProgressDelta(id, step, attempt, output_index, name, fragment, reply) ->
       tool_progress_delta(
         state,
@@ -2931,36 +2635,7 @@ fn handle(
           active_output: active_output.flush_text(state.active_output),
         ),
       )
-    CheckpointKernel(token) -> {
-      case
-        token == state.rest_token
-        && turn.running(state.activity) == None
-        && !uses_kernel_transition(state)
-        && state.booting == None
-        && !state.closing
-        && option.map(state.kernel, runtime.live_work) == Some(Ok(0)),
-        state.kernel
-      {
-        True, Some(kernel) -> {
-          let #(home, id, self) = #(state.home, state.info.id, state.self)
-          let _ =
-            process.spawn_unlinked(fn() {
-              let _ =
-                albedo_protect.attempt(fn() {
-                  session_namespace.save_state_within(
-                    home,
-                    id,
-                    kernel,
-                    session_namespace.close_state_timeout,
-                  )
-                })
-              process.send(self, Checkpointed)
-            })
-          actor.continue(session_state.State(..state, checkpointing: Some([])))
-        }
-        _, _ -> actor.continue(state)
-      }
-    }
+    CheckpointKernel(token) -> handle_checkpoint_kernel(state, token)
     Checkpointed -> {
       let parked = option.unwrap(state.checkpointing, [])
       list.each(parked, process.send(state.self, _))
@@ -3007,88 +2682,20 @@ fn handle(
         }
       }
     }
-    Commit(id, inputs, stage, thought_ms, tool, follow, answer, ack) -> {
-      process.send(ack, Nil)
-      case turn.owner(state.activity, id) {
-        Some(_) -> {
-          // Completed tool results are saved even when cancellation was requested.
-          let #(ledger, session, provider) = #(
-            runtime.ledger(state.host),
-            state.info.id,
-            Some(state.info.provider),
-          )
-          session_state.write_then(
-            state,
-            with_boundary(state, fn() {
-              conversation.commit_response(
-                ledger,
-                session,
-                inputs,
-                stage,
-                provider,
-                thought_ms,
-                id,
-                tool,
-                follow,
-              )
-            }),
-            fn(state, written) {
-              process.send(
-                answer,
-                result.map(written, fn(written) { written.0 }),
-              )
-              case written {
-                Ok(#(#(timestamp, _), boundary)) ->
-                  session_history.remember_response_committed(
-                    session_state.State(
-                      ..state,
-                      activity: turn.committed(state.activity, id, stage),
-                    ),
-                    inputs,
-                    timestamp,
-                    thought_ms,
-                    boundary,
-                    follow.phase,
-                  )
-                  |> remember_usage(follow.usage)
-                Error(_) -> state
-              }
-            },
-          )
-          |> actor.continue
-        }
-        _ -> {
-          process.send(answer, Error("stale run"))
-          actor.continue(state)
-        }
-      }
-    }
-    Salvage(id, reason, answer, ack) -> {
-      process.send(ack, Nil)
-      case turn.owner(state.activity, id) {
-        Some(run) if !run.cancelled -> {
-          let #(state, write) =
-            session_salvage.gather(state, run, session_salvage.CutOff(reason))
-          session_state.write_then(state, write, fn(state, written) {
-            process.send(
-              answer,
-              result.map(written, fn(salvaged) {
-                option.map(salvaged, fn(salvaged) {
-                  #(salvaged.timestamp, salvaged.inputs)
-                })
-                |> option.unwrap(#(0, []))
-              }),
-            )
-            session_salvage.remember(state, written |> result.unwrap(None))
-          })
-          |> actor.continue
-        }
-        _ -> {
-          process.send(answer, Ok(#(0, [])))
-          actor.continue(state)
-        }
-      }
-    }
+    Commit(id, inputs, stage, thought_ms, tool, follow, answer, ack) ->
+      handle_commit(
+        state,
+        id,
+        inputs,
+        stage,
+        thought_ms,
+        tool,
+        follow,
+        answer,
+        ack,
+      )
+    Salvage(id, reason, answer, ack) ->
+      handle_salvage(state, id, reason, answer, ack)
     Landed(continue) -> {
       let state =
         continue(session_state.State(..state, writing: state.writing - 1))
@@ -3096,166 +2703,12 @@ fn handle(
     }
     // The running turn takes what steers it from the inbox at each step; what
     // waits for the turn to end stays there and starts the next one.
-    DrainSteering(id, answer, ack) -> {
-      process.send(ack, Nil)
-      let exclusive =
-        turn.exclusive(state.active_submissions)
-        || turn.isolated_event(state.active_submissions) != None
-      let #(state, taken) = case turn.live(state.activity, id) {
-        False -> #(state, Error(Nil))
-        True ->
-          case take_queued(state, turn.steering(_, exclusive)) {
-            Ok(queued) -> #(state, Ok(queued))
-            // An unreadable inbox steers nothing this step.
-            Error(error) -> #(
-              session_state.emit(state, view.error(error)),
-              Ok([]),
-            )
-          }
-      }
-      case taken {
-        Error(_) -> {
-          process.send(answer, Error("cancelled"))
-          actor.continue(state)
-        }
-        Ok([]) -> {
-          process.send(answer, Ok(#(0, [])))
-          actor.continue(state)
-        }
-        Ok(queued) -> {
-          let inputs = session_submission.inputs(queued)
-          let #(ledger, session, provider, cwd) = #(
-            runtime.ledger(state.host),
-            state.info.id,
-            Some(state.info.provider),
-            state.info.cwd,
-          )
-          let letters = turn.letters(queued)
-          let commits = session_submission.commits(queued, 0)
-          let shells = session_submission.shells(queued, 0)
-          // The drained rows join the run now; a failed commit leaves them
-          // waiting in the inbox.
-          let drained =
-            session_state.State(
-              ..state,
-              active_submissions: list.append(state.active_submissions, queued),
-            )
-          drained
-          |> session_state.write_then(
-            with_boundary(drained, fn() {
-              conversation.commit_operations(
-                ledger,
-                session,
-                inputs,
-                session_info.Model,
-                provider,
-                letters,
-                commits,
-                shells,
-                session_submission.kinds(queued, 0),
-                id,
-                cwd,
-                [],
-              )
-            }),
-            fn(state, written) {
-              process.send(
-                answer,
-                result.map(written, fn(outcome) { #(outcome.0, inputs) }),
-              )
-              case written {
-                Error(_) ->
-                  session_state.State(
-                    ..state,
-                    active_submissions: list.filter(
-                      state.active_submissions,
-                      fn(active) { !list.contains(queued, active) },
-                    ),
-                  )
-                Ok(#(timestamp, boundary)) ->
-                  session_history.remember_committed(
-                    state,
-                    inputs,
-                    timestamp,
-                    boundary,
-                  )
-                  |> session_submission.emit(queued, timestamp)
-                  |> session_submission.membership(id)
-                  |> publish_steered_shells(shells, id, timestamp)
-                  |> session_namespace.notice_read(queued)
-                  |> session_state.queue_changed
-              }
-            },
-          )
-          |> actor.continue
-        }
-      }
-    }
+    DrainSteering(id, answer, ack) ->
+      handle_drain_steering(state, id, answer, ack)
 
-    ReportPin(id, head, reply) -> {
-      process.send(reply, Nil)
-      case turn.live(state.activity, id), head, state.pin {
-        True, Some(head), loop.Pinned(prompt, _) ->
-          actor.continue(
-            session_state.State(
-              ..prepared(state, head),
-              pin: loop.Pinned(prompt, Some(head)),
-            ),
-          )
-        True, Some(head), loop.Unpinned -> actor.continue(prepared(state, head))
-        True, None, loop.Pinned(..) -> {
-          let #(ledger, session) = #(runtime.ledger(state.host), state.info.id)
-          session_state.write_then(
-            state,
-            fn() { conversation.clear_prompt_pin(ledger, session) },
-            fn(state, cleared) {
-              case cleared {
-                Ok(_) ->
-                  session_state.State(
-                    ..state,
-                    pin: loop.Unpinned,
-                    prepared_head: None,
-                  )
-                Error(error) ->
-                  session_state.emit(
-                    state,
-                    view.error(
-                      "compaction finished but the pinned system prompt could not be released: "
-                      <> error,
-                    ),
-                  )
-              }
-            },
-          )
-          |> actor.continue
-        }
-        _, _, _ -> actor.continue(state)
-      }
-    }
-    ReportShellDelivery(id, texts, reply) -> {
-      let state = case turn.live(state.activity, id) {
-        False -> state
-        True ->
-          case
-            conversation.acknowledge_shells(
-              runtime.ledger(state.host),
-              state.info.id,
-              texts,
-            )
-          {
-            Error(error) ->
-              session_state.emit(
-                state,
-                view.error("shell delivery acknowledgment failed: " <> error),
-              )
-            Ok(commands) ->
-              list.fold(commands, state, fn(state, command) {
-                session_state.emit(state, view.ShellCommand(command))
-              })
-          }
-      }
-      answer(state, reply, Nil)
-    }
+    ReportPin(id, head, reply) -> handle_report_pin(state, id, head, reply)
+    ReportShellDelivery(id, texts, reply) ->
+      handle_report_shell_delivery(state, id, texts, reply)
     ReportSent(id, call, reply) -> {
       process.send(reply, Nil)
       case turn.live(state.activity, id) {
@@ -3502,24 +2955,7 @@ fn handle(
       )
       case replacing_kernel(state) || state.booting != None {
         True -> actor.continue(park(state, CloseAgent(reply)))
-        False -> {
-          let state = session_naming.cancel(state)
-          cancel_side_worker(state)
-          stop_shell_worker(state)
-          let #(home, host, id, kernel, self) = #(
-            state.home,
-            state.host,
-            state.info.id,
-            state.kernel,
-            state.self,
-          )
-          let _ =
-            process.spawn_unlinked(fn() {
-              let stopped = close_agent_kernel(host, home, id, kernel)
-              process.send(self, Deleted(stopped, reply))
-            })
-          actor.continue(session_state.State(..state, closing: True))
-        }
+        False -> close_agent_now(state, reply)
       }
     }
     CloseForDeletion(reply) -> {
@@ -3543,7 +2979,7 @@ fn handle(
       // The runtime's delete stops the kernel and writes its line; the
       // session only reports the outcome.
       let #(host, id, self) = #(state.host, state.info.id, state.self)
-      let _ =
+      let _deleter =
         process.spawn_unlinked(fn() {
           process.send(self, Deleted(runtime.delete_session(host, id), reply))
         })
@@ -3568,14 +3004,14 @@ fn handle(
       }
     }
     Close(reply) -> {
-      let _ = option.map(state.draft_timer, process.cancel_timer)
+      let _cancelled = option.map(state.draft_timer, process.cancel_timer)
       let state = session_naming.cancel(state)
       cancel_side_worker(state)
       stop_shell_worker(state)
       case turn.running(state.activity) {
         Some(run) -> {
           let state = session_state.flush_output(state)
-          let _ = active_output.flush_text(state.active_output)
+          let _flushed = active_output.flush_text(state.active_output)
           interrupt_kernel(state)
           kill(run.pid)
           stop_line(state, restart_log.User)
@@ -3653,77 +3089,828 @@ fn start_shell(
   case admitted {
     Error(error) -> answer(state, reply, Error(error))
     Ok(#(command, False)) -> answer(state, reply, Ok(command))
-    Ok(#(command, True)) -> {
-      let #(ledger, session, self) = #(
+    Ok(#(command, True)) -> launch_shell_worker(state, id, command, reply)
+  }
+}
+
+fn launch_shell_worker(
+  state: State,
+  id: String,
+  command: shell_commands.Command,
+  reply: Subject(Result(shell_commands.Command, Refusal)),
+) -> actor.Next(State, Message) {
+  let #(ledger, session, self) = #(
+    runtime.ledger(state.host),
+    state.info.id,
+    state.self,
+  )
+  let notify = fn(command) {
+    actor_call.try_call(self, 5000, ShellChanged(command, _))
+    |> result.replace_error("session did not acknowledge shell output")
+  }
+  let ended = fn(status, code, error) {
+    actor_call.try_call(self, 5000, ShellEnded(id, status, code, error, _))
+  }
+  let failed = fn(error) {
+    // Whatever was captured is flushed before the outcome is recorded.
+    let _synced = shell_commands.sync(ledger, session, id)
+    case ended(shell_commands.Failed, None, Some(error)) {
+      // No actor is left to own the outcome. A replacement actor also
+      // reconciles running records before admitting any new command.
+      Error(actor_call.CalleeDown) -> {
+        let _finished =
+          shell_commands.finish(
+            ledger,
+            session,
+            id,
+            shell_commands.Interrupted,
+            None,
+            Some(error),
+          )
+        Nil
+      }
+      _ -> Nil
+    }
+  }
+  let receive = fn(text) {
+    use frame <- result.try(shell_commands.decode_frame(text))
+    case frame {
+      shell_commands.Output(text, truncated) -> {
+        use command <- result.try(shell_commands.append(
+          ledger,
+          session,
+          id,
+          text,
+          truncated,
+        ))
+        notify(command)
+      }
+      shell_commands.Ended(status, code, error) -> {
+        use _ <- result.try(shell_commands.sync(ledger, session, id))
+        ended(status, code, error)
+        |> result.replace_error("session did not acknowledge shell completion")
+        |> result.flatten
+      }
+    }
+  }
+  let worker =
+    shell_commands.start(state.info.cwd, command.command, receive, failed)
+  answer(
+    session_state.State(
+      ..state,
+      shell_commands: [command, ..state.shell_commands],
+      shell_worker: Some(#(id, worker)),
+    )
+      |> session_state.emit(view.ShellCommand(command)),
+    reply,
+    Ok(command),
+  )
+}
+
+fn handle_shell_ended(
+  state: State,
+  id: String,
+  status: shell_commands.Status,
+  code: Option(Int),
+  error: Option(String),
+  reply: Subject(Result(Nil, String)),
+) -> actor.Next(State, Message) {
+  case
+    shell_commands.finish(
+      runtime.ledger(state.host),
+      state.info.id,
+      id,
+      status,
+      code,
+      error,
+    )
+  {
+    Error(error) ->
+      answer(session_state.emit(state, view.error(error)), reply, Error(error))
+    Ok(command) -> {
+      let state =
+        session_state.State(
+          ..state,
+          shell_worker: case state.shell_worker {
+            Some(#(running, _)) if running == id -> None
+            other -> other
+          },
+          shell_commands: [
+            command,
+            ..list.filter(state.shell_commands, fn(c) { c.id != command.id })
+          ],
+        )
+        |> session_state.emit(view.ShellCommand(command))
+        |> queue_shell(command)
+        |> flush_attached
+      answer(state, reply, Ok(Nil))
+    }
+  }
+}
+
+fn handle_request_boundary(
+  state: State,
+  id: String,
+  reply: Subject(Result(loop.Refresh, String)),
+) -> actor.Next(State, Message) {
+  case turn.live(state.activity, id) {
+    False -> answer(state, reply, Error("stale run"))
+    True -> {
+      let #(state, refreshed) = case session_switch.apply_pending(state) {
+        #(state, Some(selection)) -> #(
+          session_state.State(..state, history_rewritten: False),
+          Ok(loop.Switched(selection)),
+        )
+        #(state, None) -> session_shake.reloaded(state)
+      }
+      answer(arm_rest(session_shake.release(state), id), reply, refreshed)
+    }
+  }
+}
+
+fn handle_change_configuration(
+  state: State,
+  expected: session_configuration.Version,
+  patch: session_configuration.Patch,
+  attachment: Option(acp.Digest),
+  reply: Subject(Result(Unobserved, Refusal)),
+) -> actor.Next(State, Message) {
+  let prompt_update_busy =
+    { patch.prompts != None || patch.assistant_name != None }
+    && {
+      busy(state)
+      || uses_kernel_transition(state)
+      || state.booting != None
+      || state.finishing
+      || state.admitting > 0
+    }
+  // Recheck ownership in the actor: the lease can expire after HTTP validation.
+  case option.map(attachment, acp_attachments.holds(state.info.id, _)) {
+    Some(False) -> answer(state, reply, Error(refusal.AttachmentLost))
+    _ if prompt_update_busy ->
+      answer(state, reply, Error(refusal.Busy("session_busy")))
+    _ -> {
+      let was_halted = session_state.halted_for_safety(state)
+      let #(state, changed) =
+        session_configure.change(
+          state,
+          session_configure.Conditional(expected, patch),
+        )
+      case changed {
+        Error(error) -> answer(state, reply, Error(error))
+        Ok(_) ->
+          answer(
+            wake_if_unhalted(state, was_halted),
+            reply,
+            capture_state(state),
+          )
+      }
+    }
+  }
+}
+
+fn handle_publish_acp_overlay(
+  state: State,
+  digest: acp.Digest,
+  generation: Int,
+  candidate: Option(acp_session.Candidate),
+  reply: Subject(Result(Nil, acp_session.Failure)),
+) -> actor.Next(State, Message) {
+  let pending =
+    acp_attachments.read(state.info.id).0.readiness != acp_attachments.Ready
+  case
+    acp_session.publication(
+      option.is_some(candidate),
+      pending,
+      busy(state) || state.booting != None || replacing_kernel(state),
+    )
+  {
+    acp_session.AlreadyCurrent -> answer(state, reply, Ok(Nil))
+    acp_session.Refuse -> answer(state, reply, Error(acp_session.Busy))
+    acp_session.Install ->
+      install_acp_overlay(state, digest, generation, candidate, reply)
+  }
+}
+
+fn install_acp_overlay(
+  state: State,
+  digest: acp.Digest,
+  generation: Int,
+  candidate: Option(acp_session.Candidate),
+  reply: Subject(Result(Nil, acp_session.Failure)),
+) -> actor.Next(State, Message) {
+  let published = case candidate {
+    Some(candidate) ->
+      acp_session.publish(
         runtime.ledger(state.host),
         state.info.id,
-        state.self,
+        digest,
+        generation,
+        candidate,
       )
-      let notify = fn(command) {
-        actor_call.try_call(self, 5000, ShellChanged(command, _))
-        |> result.replace_error("session did not acknowledge shell output")
+    None ->
+      case acp_attachments.holds(state.info.id, digest) {
+        True -> Ok(Nil)
+        False -> Error(acp_session.AttachmentChanged)
       }
-      let ended = fn(status, code, error) {
-        actor_call.try_call(self, 5000, ShellEnded(id, status, code, error, _))
-      }
-      let failed = fn(error) {
-        // Whatever was captured is flushed before the outcome is recorded.
-        let _ = shell_commands.sync(ledger, session, id)
-        case ended(shell_commands.Failed, None, Some(error)) {
-          // No actor is left to own the outcome. A replacement actor also
-          // reconciles running records before admitting any new command.
-          Error(actor_call.CalleeDown) -> {
-            let _ =
-              shell_commands.finish(
-                ledger,
-                session,
-                id,
-                shell_commands.Interrupted,
-                None,
-                Some(error),
-              )
-            Nil
-          }
-          _ -> Nil
+  }
+  case published {
+    Error(reason) -> answer(state, reply, Error(reason))
+    Ok(_) -> {
+      let #(state, outcome) =
+        session_extensions.reload(state, "editor MCP overlay replaced")
+      case outcome {
+        Ok(_) -> {
+          acp_attachments.reloaded(state.info.id)
+          answer(
+            session_state.State(..queue_start(state), blocked_until: 0),
+            reply,
+            Ok(Nil),
+          )
         }
+        Error(reason) ->
+          answer(state, reply, Error(acp_session.ReloadFailed(reason)))
       }
-      let receive = fn(text) {
-        use frame <- result.try(shell_commands.decode_frame(text))
-        case frame {
-          shell_commands.Output(text, truncated) -> {
-            use command <- result.try(shell_commands.append(
-              ledger,
-              session,
-              id,
-              text,
-              truncated,
-            ))
-            notify(command)
-          }
-          shell_commands.Ended(status, code, error) -> {
-            use _ <- result.try(shell_commands.sync(ledger, session, id))
-            ended(status, code, error)
-            |> result.replace_error(
-              "session did not acknowledge shell completion",
-            )
-            |> result.flatten
-          }
+    }
+  }
+}
+
+fn handle_interrupt_captured(
+  state: State,
+  run_id: Option(String),
+  through_order: Int,
+  reply: Subject(Result(Interruption, String)),
+) -> actor.Next(State, Message) {
+  case
+    operations.cancel_through(
+      runtime.ledger(state.host),
+      state.info.id,
+      through_order,
+    )
+  {
+    Error(error) -> answer(state, reply, Error(error))
+    Ok(cancelled) -> {
+      let state = session_naming.cancel_through(state, through_order)
+      let requested = case interruptible_run(state), run_id {
+        Some(run), Some(id) if run.id == id -> {
+          interrupt_kernel(state)
+          let _timer = albedo_clock.send_after(state.self, 2500, Abort(run.id))
+          True
         }
+        _, _ -> False
       }
-      let worker =
-        shell_commands.start(state.info.cwd, command.command, receive, failed)
+      let state = case requested {
+        True ->
+          session_state.State(
+            ..clear_tool_progress(state),
+            activity: cancel_turn(state),
+          )
+        False -> state
+      }
+      let state =
+        session_submission.refresh_ids(state, cancelled)
+        |> session_state.queue_changed
+        |> session_state.announce
+      answer(state, reply, Ok(Interruption(run_id, requested, cancelled)))
+    }
+  }
+}
+
+fn handle_apply_workspace(
+  state: State,
+  reply: Subject(Result(Bool, String)),
+) -> actor.Next(State, Message) {
+  use <- bool.lazy_guard(
+    when: busy(state) || state.booting != None,
+    return: fn() { answer(state, reply, Ok(False)) },
+  )
+  case apply_workspace_state(state) {
+    Error(#(state, error)) -> answer(state, reply, Error(error))
+    Ok(state) ->
+      case state.workspace_reset {
+        Some(_) -> actor.continue(park(state, ApplyWorkspace(reply)))
+        None -> answer(state, reply, Ok(True))
+      }
+  }
+}
+
+fn handle_cancel_side_question(
+  state: State,
+  id: String,
+  reply: Subject(Result(side_question.Exchange, side_question.Refusal)),
+) -> actor.Next(State, Message) {
+  case state.side_question {
+    Some(exchange) if exchange.id == id -> {
+      let exchange = case exchange.progress {
+        side_question.Running(worker, stop) -> {
+          turn.cancel_call(worker, stop)
+          side_question.Exchange(..exchange, progress: side_question.Cancelled)
+        }
+        _ -> exchange
+      }
+      answer(publish_side(state, exchange), reply, Ok(exchange))
+    }
+    _ -> answer(state, reply, Error(side_question.NotFound))
+  }
+}
+
+fn handle_admit_compaction(
+  state: State,
+  id: String,
+  strategy: Option(String),
+  reply: Subject(Result(operations.Receipt, Refusal)),
+) -> actor.Next(State, Message) {
+  let request = compaction_action.request(id, state.info.id, strategy)
+  let admitted = {
+    use previous <- result.try(operations.check(
+      runtime.ledger(state.host),
+      request,
+    ))
+    case previous {
+      Some(receipt) -> Ok(#(receipt, False))
+      None -> {
+        use _ <- result.try(case state.closing || busy(state) {
+          True -> Error(refusal.Busy("session must be idle to compact"))
+          False -> Ok(Nil)
+        })
+        store.query(runtime.ledger(state.host), fn(db) {
+          operations.admit_compaction_in(
+            db,
+            request,
+            compaction_action.receipt(id, state.info.id, "running", None),
+            family.open_in(_, request.target),
+          )
+        })
+      }
+    }
+  }
+  case admitted {
+    Error(error) -> answer(state, reply, Error(error))
+    Ok(#(receipt, False)) -> answer(state, reply, Ok(receipt))
+    Ok(#(receipt, True)) -> {
+      process.send(reply, Ok(receipt))
+      handle(state, Compact(strategy, Some(id), process.new_subject()))
+    }
+  }
+}
+
+fn handle_unwatch(
+  state: State,
+  owner: process.Pid,
+  key: String,
+) -> actor.Next(State, Message) {
+  let watchers =
+    list.filter(state.watchers, fn(watcher) {
+      case watcher.owner == owner && watcher.key == key {
+        True -> {
+          process.demonitor_process(watcher.monitor)
+          False
+        }
+        False -> True
+      }
+    })
+  actor.continue(session_state.watch_glances(
+    session_state.State(..state, watchers: watchers),
+  ))
+}
+
+fn handle_consumed(
+  state: State,
+  owner: process.Pid,
+  key: String,
+  cursor: Cursor,
+  wake_consumed: Bool,
+) -> actor.Next(State, Message) {
+  let watchers = case
+    cursor.generation == state.generation
+    && cursor.sequence >= 0
+    && cursor.sequence <= state.sequence
+  {
+    False -> state.watchers
+    True ->
+      list.map(state.watchers, fn(watcher) {
+        update_consumed_watcher(
+          watcher,
+          owner,
+          key,
+          cursor,
+          wake_consumed,
+          state.sequence,
+        )
+      })
+  }
+  actor.continue(session_state.watch_glances(
+    session_state.State(..state, watchers: watchers),
+  ))
+}
+
+fn update_consumed_watcher(
+  watcher: session_state.Watcher,
+  owner: process.Pid,
+  key: String,
+  cursor: Cursor,
+  wake_consumed: Bool,
+  sequence: Int,
+) -> session_state.Watcher {
+  use <- bool.guard(
+    when: watcher.owner != owner || watcher.key != key,
+    return: watcher,
+  )
+  let notified = watcher.notified && !wake_consumed
+  case !notified && cursor.sequence < sequence {
+    True -> {
+      watcher.notify()
+      session_state.Watcher(..watcher, notified: True)
+    }
+    False -> session_state.Watcher(..watcher, notified: notified)
+  }
+}
+
+fn handle_publish(
+  state: State,
+  id: String,
+  event: view.Event,
+  reply: Subject(Bool),
+) -> actor.Next(State, Message) {
+  use <- bool.lazy_guard(when: !turn.live(state.activity, id), return: fn() {
+    answer(state, reply, False)
+  })
+  case event {
+    view.ProviderStarted ->
       answer(
         session_state.State(
           ..state,
-          shell_commands: [command, ..state.shell_commands],
-          shell_worker: Some(#(id, worker)),
+          activity: turn.committed(state.activity, id, session_info.Idle),
         )
-          |> session_state.emit(view.ShellCommand(command)),
+          |> restart_for_waiting_event
+          |> session_state.announce,
         reply,
-        Ok(command),
+        True,
+      )
+    view.Compacted(observed, evicted, summary) -> {
+      let activity = case turn.running(state.activity) {
+        Some(
+          turn.Run(work: turn.Compaction(action_id, reply, report), ..) as run,
+        ) ->
+          turn.Running(
+            turn.Run(
+              ..run,
+              work: turn.Compaction(
+                action_id,
+                reply,
+                turn.CompactionReport(
+                  ..report,
+                  observation: Some(turn.CompactionObservation(
+                    observed,
+                    evicted,
+                    summary,
+                  )),
+                ),
+              ),
+            ),
+          )
+        _ -> state.activity
+      }
+      answer(
+        session_state.emit(
+          session_state.State(..state, activity: activity),
+          event,
+        ),
+        reply,
+        True,
       )
     }
+    _ -> answer(publish_active(state, event), reply, True)
   }
+}
+
+fn handle_checkpoint_kernel(
+  state: State,
+  token: Int,
+) -> actor.Next(State, Message) {
+  let eligible =
+    token == state.rest_token
+    && turn.running(state.activity) == None
+    && !uses_kernel_transition(state)
+    && state.booting == None
+    && !state.closing
+    && option.map(state.kernel, runtime.live_work) == Some(Ok(0))
+  case eligible, state.kernel {
+    True, Some(kernel) -> {
+      let #(home, id, self) = #(state.home, state.info.id, state.self)
+      let _worker =
+        process.spawn_unlinked(fn() {
+          let _saved =
+            albedo_protect.attempt(fn() {
+              session_namespace.save_state_within(
+                home,
+                id,
+                kernel,
+                session_namespace.close_state_timeout,
+              )
+            })
+          process.send(self, Checkpointed)
+        })
+      actor.continue(session_state.State(..state, checkpointing: Some([])))
+    }
+    _, _ -> actor.continue(state)
+  }
+}
+
+fn handle_commit(
+  state: State,
+  id: String,
+  inputs: List(types.Input),
+  stage: conversation.Stage,
+  thought_ms: Option(Int),
+  tool: Option(conversation.ToolIdentity),
+  follow: conversation.Follow,
+  answer: Subject(Result(#(Int, Option(Int)), String)),
+  ack: Subject(Nil),
+) -> actor.Next(State, Message) {
+  process.send(ack, Nil)
+  case turn.owner(state.activity, id) {
+    Some(_) -> {
+      // Completed tool results are saved even when cancellation was requested.
+      let #(ledger, session, provider) = #(
+        runtime.ledger(state.host),
+        state.info.id,
+        Some(state.info.provider),
+      )
+      session_state.write_then(
+        state,
+        with_boundary(state, fn() {
+          conversation.commit_response(
+            ledger,
+            session,
+            inputs,
+            stage,
+            provider,
+            thought_ms,
+            id,
+            tool,
+            follow,
+          )
+        }),
+        fn(state, written) {
+          process.send(answer, result.map(written, fn(written) { written.0 }))
+          case written {
+            Ok(#(#(timestamp, _), boundary)) ->
+              session_history.remember_response_committed(
+                session_state.State(
+                  ..state,
+                  activity: turn.committed(state.activity, id, stage),
+                ),
+                inputs,
+                timestamp,
+                thought_ms,
+                boundary,
+                follow.phase,
+              )
+              |> remember_usage(follow.usage)
+            Error(_) -> state
+          }
+        },
+      )
+      |> actor.continue
+    }
+    _ -> {
+      process.send(answer, Error("stale run"))
+      actor.continue(state)
+    }
+  }
+}
+
+fn handle_salvage(
+  state: State,
+  id: String,
+  reason: String,
+  answer: Subject(Result(#(Int, List(types.Input)), String)),
+  ack: Subject(Nil),
+) -> actor.Next(State, Message) {
+  process.send(ack, Nil)
+  case turn.owner(state.activity, id) {
+    Some(run) if !run.cancelled -> {
+      let #(state, write) =
+        session_salvage.gather(state, run, session_salvage.CutOff(reason))
+      session_state.write_then(state, write, fn(state, written) {
+        process.send(answer, result.map(written, salvaged_reply))
+        session_salvage.remember(state, written |> result.unwrap(None))
+      })
+      |> actor.continue
+    }
+    _ -> {
+      process.send(answer, Ok(#(0, [])))
+      actor.continue(state)
+    }
+  }
+}
+
+fn salvaged_reply(
+  salvaged: Option(session_salvage.Salvaged),
+) -> #(Int, List(types.Input)) {
+  case salvaged {
+    Some(salvaged) -> #(salvaged.timestamp, salvaged.inputs)
+    None -> #(0, [])
+  }
+}
+
+fn handle_drain_steering(
+  state: State,
+  id: String,
+  answer: Subject(Result(#(Int, List(types.Input)), String)),
+  ack: Subject(Nil),
+) -> actor.Next(State, Message) {
+  process.send(ack, Nil)
+  let exclusive =
+    turn.exclusive(state.active_submissions)
+    || turn.isolated_event(state.active_submissions) != None
+  let #(state, taken) = case turn.live(state.activity, id) {
+    False -> #(state, Error(Nil))
+    True ->
+      case take_queued(state, turn.steering(_, exclusive)) {
+        Ok(queued) -> #(state, Ok(queued))
+        // An unreadable inbox steers nothing this step.
+        Error(error) -> #(session_state.emit(state, view.error(error)), Ok([]))
+      }
+  }
+  case taken {
+    Error(_) -> {
+      process.send(answer, Error("cancelled"))
+      actor.continue(state)
+    }
+    Ok([]) -> {
+      process.send(answer, Ok(#(0, [])))
+      actor.continue(state)
+    }
+    Ok(queued) -> commit_drained_steering(state, id, queued, answer)
+  }
+}
+
+fn commit_drained_steering(
+  state: State,
+  id: String,
+  queued: List(Submission),
+  answer: Subject(Result(#(Int, List(types.Input)), String)),
+) -> actor.Next(State, Message) {
+  let inputs = session_submission.inputs(queued)
+  let #(ledger, session, provider, cwd) = #(
+    runtime.ledger(state.host),
+    state.info.id,
+    Some(state.info.provider),
+    state.info.cwd,
+  )
+  let letters = turn.letters(queued)
+  let commits = session_submission.commits(queued, 0)
+  let shells = session_submission.shells(queued, 0)
+  // The drained rows join the run now; a failed commit leaves them
+  // waiting in the inbox.
+  let drained =
+    session_state.State(
+      ..state,
+      active_submissions: list.append(state.active_submissions, queued),
+    )
+  drained
+  |> session_state.write_then(
+    with_boundary(drained, fn() {
+      conversation.commit_operations(
+        ledger,
+        session,
+        inputs,
+        session_info.Model,
+        provider,
+        letters,
+        commits,
+        shells,
+        session_submission.kinds(queued, 0),
+        id,
+        cwd,
+        [],
+      )
+    }),
+    fn(state, written) {
+      process.send(
+        answer,
+        result.map(written, fn(outcome) { #(outcome.0, inputs) }),
+      )
+      case written {
+        Error(_) ->
+          session_state.State(
+            ..state,
+            active_submissions: list.filter(
+              state.active_submissions,
+              fn(active) { !list.contains(queued, active) },
+            ),
+          )
+        Ok(#(timestamp, boundary)) ->
+          session_history.remember_committed(state, inputs, timestamp, boundary)
+          |> session_submission.emit(queued, timestamp)
+          |> session_submission.membership(id)
+          |> publish_steered_shells(shells, id, timestamp)
+          |> session_namespace.notice_read(queued)
+          |> session_state.queue_changed
+      }
+    },
+  )
+  |> actor.continue
+}
+
+fn handle_report_pin(
+  state: State,
+  id: String,
+  head: Option(Int),
+  reply: Subject(Nil),
+) -> actor.Next(State, Message) {
+  process.send(reply, Nil)
+  case turn.live(state.activity, id), head, state.pin {
+    True, Some(head), loop.Pinned(prompt, _) ->
+      actor.continue(
+        session_state.State(
+          ..prepared(state, head),
+          pin: loop.Pinned(prompt, Some(head)),
+        ),
+      )
+    True, Some(head), loop.Unpinned -> actor.continue(prepared(state, head))
+    True, None, loop.Pinned(..) -> {
+      let #(ledger, session) = #(runtime.ledger(state.host), state.info.id)
+      session_state.write_then(
+        state,
+        fn() { conversation.clear_prompt_pin(ledger, session) },
+        fn(state, cleared) {
+          case cleared {
+            Ok(_) ->
+              session_state.State(
+                ..state,
+                pin: loop.Unpinned,
+                prepared_head: None,
+              )
+            Error(error) ->
+              session_state.emit(
+                state,
+                view.error(
+                  "compaction finished but the pinned system prompt could not be released: "
+                  <> error,
+                ),
+              )
+          }
+        },
+      )
+      |> actor.continue
+    }
+    _, _, _ -> actor.continue(state)
+  }
+}
+
+fn handle_report_shell_delivery(
+  state: State,
+  id: String,
+  texts: List(String),
+  reply: Subject(Nil),
+) -> actor.Next(State, Message) {
+  let state = case turn.live(state.activity, id) {
+    False -> state
+    True ->
+      case
+        conversation.acknowledge_shells(
+          runtime.ledger(state.host),
+          state.info.id,
+          texts,
+        )
+      {
+        Error(error) ->
+          session_state.emit(
+            state,
+            view.error("shell delivery acknowledgment failed: " <> error),
+          )
+        Ok(commands) ->
+          list.fold(commands, state, fn(state, command) {
+            session_state.emit(state, view.ShellCommand(command))
+          })
+      }
+  }
+  answer(state, reply, Nil)
+}
+
+fn close_agent_now(
+  state: State,
+  reply: Subject(Result(Nil, String)),
+) -> actor.Next(State, Message) {
+  let state = session_naming.cancel(state)
+  cancel_side_worker(state)
+  stop_shell_worker(state)
+  let #(home, host, id, kernel, self) = #(
+    state.home,
+    state.host,
+    state.info.id,
+    state.kernel,
+    state.self,
+  )
+  let _closer =
+    process.spawn_unlinked(fn() {
+      let stopped = close_agent_kernel(host, home, id, kernel)
+      process.send(self, Deleted(stopped, reply))
+    })
+  actor.continue(session_state.State(..state, closing: True))
 }
 
 /// A finished command's receipt waits in the inbox like any input: a running
@@ -3872,7 +4059,7 @@ fn check_children(state: State, work: Message) -> actor.Next(State, Message) {
     True -> finish_idle_work(state, work, True)
     False -> {
       let #(host, id, self) = #(state.host, state.info.id, state.self)
-      let _ =
+      let _observer =
         process.spawn_unlinked(fn() {
           process.send(self, ChildrenObserved(work, children_working(host, id)))
         })
@@ -3986,7 +4173,7 @@ fn occupied(state: State) -> Bool {
 /// Stop an idle session, keeping its kernel's variables first: a clean stop is
 /// the other moment they are worth saving.
 fn close_idle(state: State) -> Nil {
-  let _ = save_on_close(state)
+  let _saved = save_on_close(state)
   stop_line(state, restart_log.User)
   forget(state)
 }
@@ -4348,7 +4535,7 @@ fn kill(pid: process.Pid) -> Nil {
 }
 
 fn collect() -> Nil {
-  let _ = garbage_collect()
+  let _collected = garbage_collect()
   Nil
 }
 
@@ -4372,15 +4559,15 @@ fn quiet(subject: Subject(Message), message: Message) -> Nil {
   case flag.clear(AlbedoSessionDirty) {
     True -> later(subject, message)
     False -> {
-      let _ = flag.clear(AlbedoSessionCollecting)
-      let _ = hibernate()
+      let _cleared = flag.clear(AlbedoSessionCollecting)
+      let _hibernated = hibernate()
       Nil
     }
   }
 }
 
 fn later(subject: Subject(Message), message: Message) -> Nil {
-  let _ = albedo_clock.send_after(subject, 100, message)
+  let _timer = albedo_clock.send_after(subject, 100, message)
   Nil
 }
 
@@ -4625,7 +4812,7 @@ fn arm_rest(state: State, id: String) -> State {
   case state.kernel {
     Some(_) -> {
       let token = state.rest_token + 1
-      let _ =
+      let _timer =
         albedo_clock.send_after(state.self, rest_ms, RestKernel(id, token))
       session_state.State(..state, rest_token: token)
     }
@@ -4635,7 +4822,7 @@ fn arm_rest(state: State, id: String) -> State {
 
 /// Checks a turn's kernel again while its model wait lasts.
 fn rest_later(self: Subject(Message), id: String, token: Int) -> Nil {
-  let _ = albedo_clock.send_after(self, 1000, RestKernel(id, token))
+  let _timer = albedo_clock.send_after(self, 1000, RestKernel(id, token))
   Nil
 }
 
@@ -4893,47 +5080,49 @@ fn kernel_opened(
       list.fold(
         parked,
         session_state.State(..state, booting: None),
-        fn(state, work) {
-          case work {
-            StartQueued -> failed_queued(state, why)
-            Resume ->
-              session_state.State(..state, activity: turn.Resting)
-              |> session_state.emit(view.error(why))
-            Compact(_, action_id, reply) -> {
-              finish_compaction(
-                state,
-                action_id,
-                reply,
-                Error(refusal.Unavailable(why)),
-              )
-              state
-            }
-            AcquireKernel(_, reply) | EnsureKernel(reply) -> {
-              process.send(reply, Error(why))
-              state
-            }
-            UpgradeKernel(reply) -> {
-              process.send(reply, Error(refusal.Unavailable(why)))
-              state
-            }
-            // Nothing booted, so the restart has only saved variables to drop.
-            RestartKernel(_, _) | CloseAgent(_) -> {
-              process.send(state.self, work)
-              state
-            }
-            StartSummary(_, _, _, ack) -> {
-              process.send(ack, Error(refusal.Unavailable(why)))
-              state
-            }
-            AskSideQuestion(_, _, reply) -> {
-              process.send(reply, Error(side_question.NoContext(why)))
-              state
-            }
-            _ -> state
-          }
-        },
+        fn(state, work) { fail_parked_work(state, work, why) },
       )
     }
+  }
+}
+
+fn fail_parked_work(state: State, work: Message, why: String) -> State {
+  case work {
+    StartQueued -> failed_queued(state, why)
+    Resume ->
+      session_state.State(..state, activity: turn.Resting)
+      |> session_state.emit(view.error(why))
+    Compact(_, action_id, reply) -> {
+      finish_compaction(
+        state,
+        action_id,
+        reply,
+        Error(refusal.Unavailable(why)),
+      )
+      state
+    }
+    AcquireKernel(_, reply) | EnsureKernel(reply) -> {
+      process.send(reply, Error(why))
+      state
+    }
+    UpgradeKernel(reply) -> {
+      process.send(reply, Error(refusal.Unavailable(why)))
+      state
+    }
+    // Nothing booted, so the restart has only saved variables to drop.
+    RestartKernel(_, _) | CloseAgent(_) -> {
+      process.send(state.self, work)
+      state
+    }
+    StartSummary(_, _, _, ack) -> {
+      process.send(ack, Error(refusal.Unavailable(why)))
+      state
+    }
+    AskSideQuestion(_, _, reply) -> {
+      process.send(reply, Error(side_question.NoContext(why)))
+      state
+    }
+    _ -> state
   }
 }
 
@@ -4963,8 +5152,8 @@ fn failed_queued(state: State, error: String) -> State {
     queued(state)
     |> result.map(list.map(_, fn(row: turn.Queued) { row.id }))
     |> result.unwrap([])
-  let _ = operations.block(runtime.ledger(state.host), waiting, error)
-  let _ = albedo_clock.send_after(state.self, 15_000, StartQueued)
+  let _blocked = operations.block(runtime.ledger(state.host), waiting, error)
+  let _timer = albedo_clock.send_after(state.self, 15_000, StartQueued)
   let state =
     session_state.emit(
       session_state.State(
@@ -5365,55 +5554,52 @@ fn select_strategy(
     Some(name) ->
       case runtime.extension_summaries(state.host, state.info.id) {
         Error(error) -> #(state, Error(error))
-        Ok(summaries) -> {
-          let strategies =
-            list.filter(summaries, fn(summary) {
-              list.contains(summary.plugins, "compaction")
-            })
-          case list.find(strategies, fn(summary) { summary.name == name }) {
-            Ok(_) -> {
-              let #(state, outcome) =
-                session_extensions.change(
-                  state,
-                  selection.SetSession(name, True),
-                )
-              let state = case outcome {
-                Error(_) -> state
-                Ok(_) -> {
-                  let base = "/sessions/" <> state.info.id
-                  bus.invalidate(
-                    [base, base <> "/configuration", base <> "/catalog"],
-                    [state.info.id],
-                    False,
-                  )
-                  state
-                  |> session_state.invalidate(
-                    view.StaleSettings,
-                    base <> "/configuration",
-                  )
-                  |> session_state.invalidate(
-                    view.StaleCatalog,
-                    base <> "/catalog",
-                  )
-                }
-              }
-              #(state, result.replace(outcome, Nil))
-            }
-            Error(_) -> #(
-              state,
-              Error(
-                "unknown compaction strategy "
-                <> name
-                <> "; available: "
-                <> string.join(
-                  list.map(strategies, fn(summary) { summary.name }),
-                  ", ",
-                ),
-              ),
-            )
-          }
+        Ok(summaries) -> apply_compaction_strategy(state, name, summaries)
+      }
+  }
+}
+
+fn apply_compaction_strategy(
+  state: State,
+  name: String,
+  summaries: List(extension.Summary),
+) -> #(State, Result(Nil, String)) {
+  let strategies =
+    list.filter(summaries, fn(summary) {
+      list.contains(summary.plugins, "compaction")
+    })
+  case list.find(strategies, fn(summary) { summary.name == name }) {
+    Ok(_) -> {
+      let #(state, outcome) =
+        session_extensions.change(state, selection.SetSession(name, True))
+      let state = case outcome {
+        Error(_) -> state
+        Ok(_) -> {
+          let base = "/sessions/" <> state.info.id
+          bus.invalidate(
+            [base, base <> "/configuration", base <> "/catalog"],
+            [state.info.id],
+            False,
+          )
+          state
+          |> session_state.invalidate(
+            view.StaleSettings,
+            base <> "/configuration",
+          )
+          |> session_state.invalidate(view.StaleCatalog, base <> "/catalog")
         }
       }
+      #(state, result.replace(outcome, Nil))
+    }
+    Error(_) -> #(
+      state,
+      Error(
+        "unknown compaction strategy "
+        <> name
+        <> "; available: "
+        <> string.join(list.map(strategies, fn(summary) { summary.name }), ", "),
+      ),
+    )
   }
 }
 
@@ -5909,13 +6095,14 @@ fn request_resting_release(state: State) -> State {
     Some(_), None, True -> {
       let token = state.rest_token + 1
       let self = state.self
-      let _ =
+      let _checkpoint_timer =
         albedo_clock.send_after(
           self,
           checkpoint_idle_ms,
           CheckpointKernel(token),
         )
-      let _ = albedo_clock.send_after(self, idle_release_ms, IdleKernel(token))
+      let _idle_timer =
+        albedo_clock.send_after(self, idle_release_ms, IdleKernel(token))
       when_release_allowed(state, fn(available) {
         case available {
           True -> process.send(self, ReleaseResting)
@@ -6277,7 +6464,8 @@ fn start_queued(state: State) -> State {
       && turn.running(state.activity) == None
       && !state.finishing,
     fn() {
-      let _ = option.map(state.pending_agent_close, process.send(state.self, _))
+      let _sent =
+        option.map(state.pending_agent_close, process.send(state.self, _))
       session_state.State(..state, pending_agent_close: None)
     },
   )
@@ -6340,7 +6528,7 @@ fn begin_workspace_probe(state: State, purpose: WorkspaceProbe) -> State {
       let session_id = state.info.id
       let cwd = state.info.cwd
       let kernel_held = state.kernel != None
-      let _ =
+      let _probe =
         process.spawn_unlinked(fn() {
           let result =
             check_workspace_ready_values(host, session_id, cwd, kernel_held)
@@ -6572,10 +6760,8 @@ fn workspace_changed(state: State) -> State {
 }
 
 fn apply_workspace_state(state: State) -> Result(State, #(State, String)) {
-  case uses_kernel_transition(state) {
-    True -> Ok(state)
-    False -> apply_pending_workspace(state)
-  }
+  use <- bool.guard(when: uses_kernel_transition(state), return: Ok(state))
+  apply_pending_workspace(state)
 }
 
 fn apply_pending_workspace(state: State) -> Result(State, #(State, String)) {
@@ -6594,25 +6780,30 @@ fn apply_pending_workspace(state: State) -> Result(State, #(State, String)) {
       )
       case pending.desired == state.info.cwd {
         True -> finish_workspace(state, pending, False)
-        False -> {
-          // The new workspace never keeps the old namespace; the reset's
-          // delete stops the kernel and writes its line.
-          let #(host, id, self) = #(state.host, state.info.id, state.self)
-          let _ =
-            process.spawn_unlinked(fn() {
-              process.send(
-                self,
-                WorkspaceReset(pending, runtime.delete_session(host, id)),
-              )
-            })
-          Ok(
-            session_state.State(..state, workspace_reset: Some([]))
-            |> session_state.announce,
-          )
-        }
+        False -> start_workspace_reset(state, pending)
       }
     }
   }
+}
+
+fn start_workspace_reset(
+  state: State,
+  pending: session_workspace.Pending,
+) -> Result(State, #(State, String)) {
+  // The new workspace never keeps the old namespace; the reset's
+  // delete stops the kernel and writes its line.
+  let #(host, id, self) = #(state.host, state.info.id, state.self)
+  let _resetter =
+    process.spawn_unlinked(fn() {
+      process.send(
+        self,
+        WorkspaceReset(pending, runtime.delete_session(host, id)),
+      )
+    })
+  Ok(
+    session_state.State(..state, workspace_reset: Some([]))
+    |> session_state.announce,
+  )
 }
 
 fn workspace_reset(
@@ -6625,7 +6816,7 @@ fn workspace_reset(
   let applied = case outcome {
     Error(error) -> Error(#(state, error))
     Ok(_) -> {
-      let _ = option.map(state.kernel, session_namespace.forget)
+      let _forgotten = option.map(state.kernel, session_namespace.forget)
       discard_state(state.home, state.info.id)
       finish_workspace(
         session_state.State(
@@ -6757,10 +6948,8 @@ fn read_only(message: Message) -> Bool {
 
 /// A busy session makes the move it owes an ancestor when its run ends.
 fn settle(state: State) -> State {
-  case busy(state) || state.booting != None {
-    True -> state
-    False -> follow_up(state)
-  }
+  use <- bool.guard(when: busy(state) || state.booting != None, return: state)
+  follow_up(state)
 }
 
 /// Failed application leaves the destination durable. Turn admission reports
@@ -6833,7 +7022,10 @@ fn admitted(
   case admission {
     Decided(result) -> result
     Committing(ledger) -> {
-      let assert Ok(owner) = process.subject_owner(worker)
+      use owner <- result.try(
+        process.subject_owner(worker)
+        |> result.replace_error(refusal.AdmissionInterrupted),
+      )
       store.await_delivery(ledger, committed, owner)
       |> result.replace_error(refusal.AdmissionInterrupted)
       |> result.flatten
@@ -6908,93 +7100,104 @@ fn admit_operation(
   case operations.check(db, operation) {
     Error(error) -> answer(state, reply, Decided(Error(error)))
     Ok(Some(receipt)) -> answer(state, reply, Decided(Ok(receipt)))
-    Ok(None) -> {
-      let matches = case observed_answer {
-        None -> Ok(True)
-        Some(id) -> observed_answer_matches(state, id)
+    Ok(None) ->
+      admit_new_operation(
+        state,
+        db,
+        operation,
+        submission,
+        observed_answer,
+        committed,
+        reply,
+      )
+  }
+}
+
+fn admit_new_operation(
+  state: State,
+  db: store.Store,
+  operation: operations.Request,
+  submission: Submission,
+  observed_answer: Option(String),
+  committed: Subject(Result(operations.Receipt, Refusal)),
+  reply: Subject(Admission),
+) -> actor.Next(State, Message) {
+  let matches = case observed_answer {
+    None -> Ok(True)
+    Some(id) -> observed_answer_matches(state, id)
+  }
+  use <- bool.lazy_guard(matches != Ok(True), fn() {
+    case matches {
+      Error(error) -> answer(state, reply, Decided(Error(error)))
+      Ok(_) -> {
+        operations.reject_then(
+          db,
+          operation,
+          operations.Rejection(
+            409,
+            "observed_answer_changed",
+            "the session no longer waits for a reply to the observed answer",
+          ),
+          process.send(committed, _),
+        )
+        answer(state, reply, Committing(db))
       }
-      use <- bool.lazy_guard(matches != Ok(True), fn() {
-        case matches {
-          Error(error) -> answer(state, reply, Decided(Error(error)))
-          Ok(_) -> {
-            operations.reject_then(
-              db,
-              operation,
-              operations.Rejection(
-                409,
-                "observed_answer_changed",
-                "the session no longer waits for a reply to the observed answer",
-              ),
-              process.send(committed, _),
-            )
-            answer(state, reply, Committing(db))
+    }
+  })
+  let #(state, image_error) = refused_media(state, submission)
+  // Preparation saved the files for a local workspace; the actor orders
+  // this check after any workspace change that won the race.
+  let remote_files =
+    submission.files != []
+    && case location.parse(state.info.cwd) {
+      Ok(location.Remote(..)) -> True
+      _ -> False
+    }
+  let refusal = case
+    remote_files,
+    image_error,
+    turn.admit(state.activity, submission)
+  {
+    True, _, _ ->
+      Some(session_creation.rejection(refusal.AttachmentWorkspaceUnsupported))
+    _, Some(refused), _ -> Some(session_creation.rejection(refused))
+    _, _, turn.Reject(turn.Oversized) ->
+      Some(operations.Rejection(
+        413,
+        "input_too_large",
+        "prompt or activation exceeds its bounded size",
+      ))
+    _, _, _ -> None
+  }
+  case refusal {
+    Some(reason) -> {
+      operations.reject_then(db, operation, reason, process.send(committed, _))
+      answer(state, reply, Committing(db))
+    }
+    None -> {
+      let self = state.self
+      let session = state.info.id
+      operations.admit_pending_then(
+        db,
+        operation,
+        fn(db) {
+          case inbox.insert(db, session, "you", submission) {
+            Ok(True) -> Ok(Nil)
+            Ok(False) -> Error(refusal.QueueFull)
+            Error(error) -> Error(refusal.Unavailable(error))
           }
-        }
-      })
-      let #(state, image_error) = refused_media(state, submission)
-      // Preparation saved the files for a local workspace; the actor orders
-      // this check after any workspace change that won the race.
-      let remote_files =
-        submission.files != []
-        && case location.parse(state.info.cwd) {
-          Ok(location.Remote(..)) -> True
-          _ -> False
-        }
-      let refusal = case
-        remote_files,
-        image_error,
-        turn.admit(state.activity, submission)
-      {
-        True, _, _ ->
-          Some(session_creation.rejection(
-            refusal.AttachmentWorkspaceUnsupported,
-          ))
-        _, Some(refused), _ -> Some(session_creation.rejection(refused))
-        _, _, turn.Reject(turn.Oversized) ->
-          Some(operations.Rejection(
-            413,
-            "input_too_large",
-            "prompt or activation exceeds its bounded size",
-          ))
-        _, _, _ -> None
-      }
-      case refusal {
-        Some(reason) -> {
-          operations.reject_then(db, operation, reason, process.send(
-            committed,
-            _,
-          ))
-          answer(state, reply, Committing(db))
-        }
-        None -> {
-          let self = state.self
-          let session = state.info.id
-          operations.admit_pending_then(
-            db,
-            operation,
-            fn(db) {
-              case inbox.insert(db, session, "you", submission) {
-                Ok(True) -> Ok(Nil)
-                Ok(False) -> Error(refusal.QueueFull)
-                Error(error) -> Error(refusal.Unavailable(error))
-              }
-            },
-            202,
-            "",
-            fn(result) {
-              process.send(
-                self,
-                AdmissionCommitted(submission, result, committed),
-              )
-            },
-          )
-          answer(
-            session_state.State(..state, admitting: state.admitting + 1),
-            reply,
-            Committing(db),
-          )
-        }
-      }
+        },
+        202,
+        "",
+        fn(result) {
+          process.send(self, AdmissionCommitted(submission, result, committed))
+        },
+      )
+      answer(
+        session_state.State(..state, admitting: state.admitting + 1),
+        reply,
+        Committing(db),
+      )
     }
   }
 }
@@ -7100,7 +7303,7 @@ fn stop_waiting(state: State, cancelled: List(String)) -> #(State, Bool) {
     None, False -> #(state, False)
     Some(run), _ -> {
       interrupt_kernel(state)
-      let _ = albedo_clock.send_after(state.self, 2500, Abort(run.id))
+      let _timer = albedo_clock.send_after(state.self, 2500, Abort(run.id))
       #(
         session_state.State(
           ..clear_tool_progress(refuse_acquires(state)),
@@ -7158,10 +7361,8 @@ fn withdraw_boot(state: State) -> State {
 /// The run an interrupt can still stop. Once its end is being committed the
 /// outcome is fixed, so the run has already ended for an interrupt.
 fn interruptible_run(state: State) -> Option(turn.Run) {
-  case state.finishing {
-    True -> None
-    False -> turn.running(state.activity)
-  }
+  use <- bool.guard(when: state.finishing, return: None)
+  turn.running(state.activity)
 }
 
 /// The running turn cancelled, keeping the tools of the calls the model was
@@ -7236,7 +7437,7 @@ fn release_kernel(
   budget: Bool,
 ) -> State {
   let #(home, id, self) = #(state.home, state.info.id, state.self)
-  let _ =
+  let _releaser =
     process.spawn_unlinked(fn() {
       process.send(
         self,
@@ -7352,7 +7553,7 @@ fn inbox_changed(state: State) -> State {
     None, False, None ->
       case !session_state.halted_for_safety(state) && failure_waits(state) {
         True -> {
-          let _ =
+          let _timer =
             albedo_clock.send_after(state.self, failure_hold_ms, StartQueued)
           session_state.State(..state, holding_failure: True)
           |> session_state.announce
@@ -7396,15 +7597,14 @@ fn failure_waits(state: State) -> Bool {
 }
 
 fn wake_if_unhalted(state: State, was_halted: Bool) -> State {
-  case
-    was_halted
-    && !session_state.halted_for_safety(state)
-    && turn.running(state.activity) == None
-    && queue_starts(state)
-  {
-    True -> queue_start(state)
-    False -> state
-  }
+  use <- bool.guard(
+    when: !was_halted
+      || session_state.halted_for_safety(state)
+      || turn.running(state.activity) != None
+      || !queue_starts(state),
+    return: state,
+  )
+  queue_start(state)
 }
 
 /// Whether a row waiting in the inbox starts a turn.
@@ -7466,7 +7666,7 @@ fn hold_input_in(state: State, id: String) -> #(State, Result(Nil, Refusal)) {
   case waiting_message(state, id) {
     Error(reason) -> #(state, Error(reason))
     Ok(Nil) -> {
-      let _ =
+      let _held =
         mail.hold(
           runtime.ledger(state.host),
           state.info.id,
@@ -7474,7 +7674,7 @@ fn hold_input_in(state: State, id: String) -> #(State, Result(Nil, Refusal)) {
           albedo_clock.system_ms() + albedo_clock.delay_ms(hold_ms),
         )
       let deadline = albedo_clock.monotonic_ms() + hold_ms
-      let _ =
+      let _timer =
         albedo_clock.send_after(state.self, hold_ms, HoldLapsed(id, deadline))
       #(
         session_state.State(
@@ -7489,7 +7689,8 @@ fn hold_input_in(state: State, id: String) -> #(State, Result(Nil, Refusal)) {
 }
 
 fn release_input_in(state: State, id: String) -> State {
-  let _ = mail.release_hold(runtime.ledger(state.host), state.info.id, id)
+  let _released =
+    mail.release_hold(runtime.ledger(state.host), state.info.id, id)
   session_state.State(..state, held: dict.delete(state.held, id))
   |> inbox_changed
 }
@@ -7603,7 +7804,7 @@ fn cancel_input_in(
           })
         Some(run), [submission] if submission.operation_id == Some(id) -> {
           interrupt_kernel(state)
-          let _ = albedo_clock.send_after(state.self, 2500, Abort(run.id))
+          let _timer = albedo_clock.send_after(state.self, 2500, Abort(run.id))
           process.send(reply, Ok(InterruptRequested))
           session_state.State(..state, activity: cancel_turn(state))
           |> session_state.announce
@@ -7681,21 +7882,17 @@ pub fn settle_side_continuation(
 }
 
 fn publish_side(state: State, exchange: side_question.Exchange) -> State {
-  case state.side_question == Some(exchange) {
-    True -> state
-    False -> {
-      let _ =
-        session_side_question.save(
-          runtime.ledger(state.host),
-          state.info.id,
-          exchange,
-        )
-      session_state.emit(
-        session_state.State(..state, side_question: Some(exchange)),
-        view.SideQuestion(exchange),
-      )
-    }
-  }
+  use <- bool.guard(when: state.side_question == Some(exchange), return: state)
+  let _saved =
+    session_side_question.save(
+      runtime.ledger(state.host),
+      state.info.id,
+      exchange,
+    )
+  session_state.emit(
+    session_state.State(..state, side_question: Some(exchange)),
+    view.SideQuestion(exchange),
+  )
 }
 
 fn cancel_side_worker(state: State) -> Nil {
@@ -7874,7 +8071,7 @@ fn persist_compaction(state: State, id: String, response: String) -> Nil {
   {
     Ok(_) -> Nil
     Error(_) -> {
-      let _ =
+      let _timer =
         albedo_clock.send_after(
           state.self,
           1000,

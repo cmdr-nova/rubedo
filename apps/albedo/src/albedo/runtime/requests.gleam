@@ -2,6 +2,7 @@
 
 import albedo/runtime/admission
 import albedo/runtime/state as runtime_state
+import gleam/bool
 import gleam/dict
 import gleam/erlang/process
 import gleam/erlang/reference.{type Reference}
@@ -13,14 +14,11 @@ pub fn cancel(
   state: runtime_state.State,
   ticket: admission.Ticket,
 ) -> runtime_state.State {
-  case list.contains(state.withdrawn, ticket) {
-    True -> state
-    False ->
-      withdraw(
-        runtime_state.State(..state, withdrawn: [ticket, ..state.withdrawn]),
-        ticket,
-      )
-  }
+  use <- bool.guard(when: list.contains(state.withdrawn, ticket), return: state)
+  withdraw(
+    runtime_state.State(..state, withdrawn: [ticket, ..state.withdrawn]),
+    ticket,
+  )
 }
 
 pub fn preserves_intent(message: runtime_state.Message) -> Bool {
@@ -80,41 +78,8 @@ fn withdraw_cancellable(
         | runtime_state.Prepare(id, ..)
         | runtime_state.Peek(id, ..) -> withdraw_waiter(state, id, ticket)
         runtime_state.ObserveComposition(..)
-        | runtime_state.ObserveCatalog(..) -> {
-          let active =
-            dict.to_list(state.working)
-            |> list.find(fn(entry) {
-              case entry.1.request {
-                Some(runtime_state.Observe(ticket: Some(found), ..)) ->
-                  found == ticket
-                _ -> False
-              }
-            })
-          let state =
-            runtime_state.State(
-              ..state,
-              waiting: list.filter(state.waiting, fn(request) {
-                case request {
-                  runtime_state.Observe(ticket: Some(found), ..) ->
-                    found != ticket
-                  _ -> True
-                }
-              }),
-            )
-          case active {
-            Ok(#(worker_ticket, work)) -> {
-              process.kill(work.pid)
-              runtime_state.State(..state, cancelled: [
-                #(ticket, worker_ticket),
-                ..state.cancelled
-              ])
-            }
-            Error(_) -> {
-              admission.release(ticket)
-              state
-            }
-          }
-        }
+        | runtime_state.ObserveCatalog(..) ->
+          withdraw_observation(state, ticket)
         // Once accepted, reload/upgrade and explicit lifecycle actions must
         // finish ownership settlement even after their requester withdraws.
         runtime_state.Reload(..)
@@ -130,6 +95,43 @@ fn withdraw_cancellable(
           state
         }
       }
+  }
+}
+
+fn withdraw_observation(
+  state: runtime_state.State,
+  ticket: admission.Ticket,
+) -> runtime_state.State {
+  let active =
+    dict.to_list(state.working)
+    |> list.find(fn(entry) {
+      case entry.1.request {
+        Some(runtime_state.Observe(ticket: Some(found), ..)) -> found == ticket
+        _ -> False
+      }
+    })
+  let state =
+    runtime_state.State(
+      ..state,
+      waiting: list.filter(state.waiting, fn(request) {
+        case request {
+          runtime_state.Observe(ticket: Some(found), ..) -> found != ticket
+          _ -> True
+        }
+      }),
+    )
+  case active {
+    Ok(#(worker_ticket, work)) -> {
+      process.kill(work.pid)
+      runtime_state.State(..state, cancelled: [
+        #(ticket, worker_ticket),
+        ..state.cancelled
+      ])
+    }
+    Error(_) -> {
+      admission.release(ticket)
+      state
+    }
   }
 }
 
@@ -170,80 +172,119 @@ fn withdraw_waiter(
       admission.release(ticket)
       state
     }
-    Ok(generation) -> {
-      let active =
-        dict.to_list(state.working)
-        |> list.find(fn(entry) {
-          case entry.1.request {
-            Some(request) -> targets(request, id, generation)
-            None -> False
-          }
-        })
-      let empty = case dict.get(state.booting, id) {
-        Ok(booting) ->
-          booting.waiters == [] && !dict.has_key(state.commands, id)
-        Error(_) -> True
+    Ok(generation) -> withdraw_generation(state, id, ticket, generation)
+  }
+}
+
+fn withdraw_generation(
+  state: runtime_state.State,
+  id: String,
+  ticket: admission.Ticket,
+  generation: Reference,
+) -> runtime_state.State {
+  let active =
+    dict.to_list(state.working)
+    |> list.find(fn(entry) {
+      case entry.1.request {
+        Some(request) -> targets(request, id, generation)
+        None -> False
       }
-      let disposable = case dict.get(state.preparing, id) {
-        Ok(runtime_state.Preparation(work: runtime_state.CommandsOrOpen, ..)) ->
-          True
-        Ok(_) -> False
-        Error(_) ->
-          list.any(state.waiting, fn(request) {
-            case request {
-              runtime_state.BootKernel(..) -> targets(request, id, generation)
-              _ -> False
-            }
-          })
-          || case active {
-            Ok(#(_, work)) ->
-              case work.request {
-                Some(runtime_state.BootKernel(..)) -> True
-                _ -> False
-              }
-            Error(_) -> False
-          }
-      }
-      case active {
-        Ok(#(worker_ticket, work)) -> {
-          case empty && disposable {
-            True ->
-              case work.request {
-                // Once a launch is running, let it report a verified handle.
-                // Settlement discards the generation and retires that handle.
-                Some(runtime_state.BootKernel(..)) -> Nil
-                _ -> process.kill(work.pid)
-              }
-            False -> Nil
-          }
-          runtime_state.State(
-            ..state,
-            cancelled: [#(ticket, worker_ticket), ..state.cancelled],
-            discarded: case empty && disposable {
-              True -> [generation, ..state.discarded]
-              False -> state.discarded
-            },
-          )
-        }
-        Error(_) -> {
-          admission.release(ticket)
-          case empty && disposable {
-            False -> state
-            True ->
-              runtime_state.State(
-                ..state,
-                waiting: list.filter(state.waiting, fn(request) {
-                  !targets(request, id, generation)
-                }),
-                booting: dict.delete(state.booting, id),
-                preparing: dict.delete(state.preparing, id),
-              )
-              |> runtime_state.replay(id)
-          }
-        }
-      }
+    })
+  let empty = case dict.get(state.booting, id) {
+    Ok(booting) -> booting.waiters == [] && !dict.has_key(state.commands, id)
+    Error(_) -> True
+  }
+  let disposable = generation_disposable(state, id, generation, active)
+  case active {
+    Ok(#(worker_ticket, work)) ->
+      cancel_active_generation(
+        state,
+        ticket,
+        generation,
+        worker_ticket,
+        work,
+        empty && disposable,
+      )
+    Error(_) -> {
+      admission.release(ticket)
+      use <- bool.guard(when: !empty || !disposable, return: state)
+      runtime_state.State(
+        ..state,
+        waiting: list.filter(state.waiting, fn(request) {
+          !targets(request, id, generation)
+        }),
+        booting: dict.delete(state.booting, id),
+        preparing: dict.delete(state.preparing, id),
+      )
+      |> runtime_state.replay(id)
     }
   }
+}
+
+fn generation_disposable(
+  state: runtime_state.State,
+  id: String,
+  generation: Reference,
+  active: Result(#(Reference, runtime_state.Work), Nil),
+) -> Bool {
+  case dict.get(state.preparing, id) {
+    Ok(runtime_state.Preparation(work: runtime_state.CommandsOrOpen, ..)) ->
+      True
+    Ok(_) -> False
+    Error(_) ->
+      has_waiting_boot(state.waiting, id, generation) || is_active_boot(active)
+  }
+}
+
+fn has_waiting_boot(
+  waiting: List(runtime_state.BootRequest),
+  id: String,
+  generation: Reference,
+) -> Bool {
+  list.any(waiting, fn(request) {
+    case request {
+      runtime_state.BootKernel(..) -> targets(request, id, generation)
+      _ -> False
+    }
+  })
+}
+
+fn is_active_boot(
+  active: Result(#(Reference, runtime_state.Work), Nil),
+) -> Bool {
+  case active {
+    Ok(#(_, work)) ->
+      case work.request {
+        Some(runtime_state.BootKernel(..)) -> True
+        _ -> False
+      }
+    Error(_) -> False
+  }
+}
+
+fn cancel_active_generation(
+  state: runtime_state.State,
+  ticket: admission.Ticket,
+  generation: Reference,
+  worker_ticket: Reference,
+  work: runtime_state.Work,
+  discard: Bool,
+) -> runtime_state.State {
+  case discard, work.request {
+    // Once a launch is running, let it report a verified handle.
+    // Settlement discards the generation and retires that handle.
+    True, Some(runtime_state.BootKernel(..)) -> Nil
+    True, _ -> process.kill(work.pid)
+    False, _ -> Nil
+  }
+  runtime_state.State(
+    ..state,
+    cancelled: [#(ticket, worker_ticket), ..state.cancelled],
+    discarded: case discard {
+      True -> [generation, ..state.discarded]
+      False -> state.discarded
+    },
+  )
 }
 
 fn targets(

@@ -53,6 +53,7 @@ import albedo_sdk/startup
 import albedo_sdk/storage
 import albedo_sdk/store
 import albedo_sdk/transcript
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Pid, type Subject}
@@ -102,7 +103,7 @@ pub fn upgrade_async(
   id: String,
   answer: fn(Result(KernelUpgrade, String)) -> Nil,
 ) -> Nil {
-  let _ =
+  let _submitted =
     submit(
       runtime,
       admission.Preparation,
@@ -172,9 +173,8 @@ fn ask(
   runtime: Runtime,
   timeout: Int,
   message: fn(Subject(Result(a, String))) -> runtime_state.Message,
-  what: String,
+  _what: String,
 ) -> Result(a, String) {
-  let _ = what
   call(runtime, admission.Observation, "", message, timeout, Error)
 }
 
@@ -521,7 +521,7 @@ pub fn open_session_async(
 ) -> Nil {
   case kernels.checked_id(id) {
     Ok(id) -> {
-      let _ =
+      let _submitted =
         submit(
           runtime,
           admission.Preparation,
@@ -546,7 +546,7 @@ pub fn prepare_session_async(
 ) -> Nil {
   case kernels.checked_id(id) {
     Ok(id) -> {
-      let _ = prepare_session_request(runtime, id, cwd, answer)
+      let _submitted = prepare_session_request(runtime, id, cwd, answer)
       Nil
     }
     Error(invalid) -> answer(Error(invalid))
@@ -793,7 +793,7 @@ pub fn restart_session_async(
   id: String,
   answer: fn(Result(Nil, String)) -> Nil,
 ) -> Nil {
-  let _ =
+  let _submitted =
     submit(
       runtime,
       admission.Lifecycle,
@@ -925,7 +925,7 @@ fn close_after_failed_start(ledger: store.Store) -> Nil {
 /// crash, which nobody answers.
 fn release_on_exit(installed: shared.Shared(runtime_state.Installed)) -> Nil {
   let owner = process.self()
-  let _ =
+  let _watcher =
     process.spawn_unlinked(fn() {
       let watched = process.monitor(owner)
       process.new_selector()
@@ -1137,10 +1137,8 @@ pub fn cell(runtime: Runtime, id: String) -> Result(journal.Cell, String) {
 }
 
 fn owned_by(runtime: Runtime, owner: store.Store) -> Result(Nil, String) {
-  case owner == runtime.ledger {
-    True -> Ok(Nil)
-    False -> Error("session belongs to another runtime")
-  }
+  use <- bool.guard(when: owner == runtime.ledger, return: Ok(Nil))
+  Error("session belongs to another runtime")
 }
 
 fn continue(state: runtime_state.State) -> actor.Next(runtime_state.State, a) {
@@ -1231,37 +1229,7 @@ fn handle_request(
   state: runtime_state.State,
   message: runtime_state.Message,
 ) -> actor.Next(runtime_state.State, a) {
-  let unavailable = case state.shutdown {
-    Some(_) -> Some("runtime is shutting down")
-    None ->
-      case message {
-        runtime_state.Open(id, ..) ->
-          case
-            dict.has_key(state.stopping, id) || dict.has_key(state.deferred, id)
-          {
-            True -> None
-            False ->
-              case runtime_state.stop_failure(state, id) {
-                None -> None
-                Some(reason) ->
-                  case live_unstopped_kernel(state, id) {
-                    True ->
-                      Some("previous kernel stop is unconfirmed: " <> reason)
-                    False -> None
-                  }
-              }
-          }
-        runtime_state.Upgrade(id, ..)
-        | runtime_state.Reattach(id, ..)
-        | runtime_state.Reload(id, ..)
-        | runtime_state.ReloadDesired(id, ..) ->
-          runtime_state.stop_failure(state, id)
-          |> option.map(fn(reason) {
-            "previous kernel stop is unconfirmed: " <> reason
-          })
-        _ -> None
-      }
-  }
+  let unavailable = unavailable_reason(state, message)
   case unavailable {
     Some(reason) ->
       case refuse(state, message, reason) {
@@ -1283,6 +1251,38 @@ fn handle_request(
         _ -> dispatch(state, message)
       }
   }
+}
+
+fn unavailable_reason(
+  state: runtime_state.State,
+  message: runtime_state.Message,
+) -> Option(String) {
+  use <- bool.guard(
+    when: option.is_some(state.shutdown),
+    return: Some("runtime is shutting down"),
+  )
+  case message {
+    runtime_state.Open(id, ..) -> open_stop_failure(state, id)
+    runtime_state.Upgrade(id, ..)
+    | runtime_state.Reattach(id, ..)
+    | runtime_state.Reload(id, ..)
+    | runtime_state.ReloadDesired(id, ..) ->
+      runtime_state.stop_failure(state, id)
+      |> option.map(fn(reason) {
+        "previous kernel stop is unconfirmed: " <> reason
+      })
+    _ -> None
+  }
+}
+
+fn open_stop_failure(state: runtime_state.State, id: String) -> Option(String) {
+  use <- bool.guard(
+    when: dict.has_key(state.stopping, id) || dict.has_key(state.deferred, id),
+    return: None,
+  )
+  use reason <- option.then(runtime_state.stop_failure(state, id))
+  use <- bool.guard(when: !live_unstopped_kernel(state, id), return: None)
+  Some("previous kernel stop is unconfirmed: " <> reason)
 }
 
 fn live_unstopped_kernel(state: runtime_state.State, id: String) -> Bool {
@@ -1510,82 +1510,7 @@ fn serve(
     }
     runtime_state.SparesQuiet ->
       continue(boot.spares_quiet(state) |> boot.boot_next)
-    runtime_state.Open(id, cwd, answer) ->
-      case dict.get(state.sessions, id), dict.get(state.booting, id) {
-        Ok(session), _ ->
-          case session.cwd == cwd, python.alive(session.kernel) {
-            False, _ -> {
-              answer(
-                Error(python.Invalid(
-                  "session workspace differs; reset explicitly to change it",
-                )),
-              )
-              continue(state)
-            }
-            _, False -> {
-              answer(Error(python.Lost))
-              continue(state)
-            }
-            True, True ->
-              case runtime_state.upgradable(session) {
-                True ->
-                  continue(
-                    upgrade.start_upgrade(state, id, session, answer)
-                    |> boot.boot_next,
-                  )
-                False -> {
-                  answer(Ok(session))
-                  continue(runtime_state.holding(
-                    state,
-                    id,
-                    runtime_state.handed_out(session),
-                  ))
-                }
-              }
-          }
-        // Already on its way: wait with everyone else.
-        Error(_), Ok(runtime_state.Booting(generation, waiters)) -> {
-          runtime_state.bind_current(state, id, generation)
-          continue(
-            runtime_state.State(
-              ..state,
-              booting: dict.insert(
-                state.booting,
-                id,
-                runtime_state.Booting(generation, [
-                  runtime_state.waiter(state, answer),
-                  ..waiters
-                ]),
-              ),
-            ),
-          )
-        }
-        Error(_), Error(_) -> {
-          let generation = reference.new()
-          let state =
-            runtime_state.admit(state, id, generation, [
-              runtime_state.waiter(state, answer),
-            ])
-          let state = case dict.get(state.compositions, id) {
-            Ok(cached) if cached.cwd == cwd ->
-              runtime_state.State(
-                ..state,
-                waiting: list.append(state.waiting, [
-                  runtime_state.BootKernel(id, generation, cached),
-                ]),
-              )
-            _ ->
-              preparation.prepare(
-                state,
-                id,
-                cwd,
-                generation,
-                runtime_state.CommandsOrOpen,
-              )
-          }
-          continue(boot.boot_next(state))
-        }
-      }
+    runtime_state.Open(id, cwd, answer) -> handle_open(state, id, cwd, answer)
     runtime_state.Composed(id, generation, prepared) ->
       continue(
         preparation.composed(state, id, generation, prepared) |> boot.boot_next,
@@ -1676,151 +1601,19 @@ fn serve(
       discovered,
       reply,
       observed,
-    ) -> {
-      let wanted = case requests.observation_ticket(state, reply) {
-        Some(ticket) -> admission.live(ticket)
-        None -> True
-      }
-      case wanted {
-        False ->
-          continue(
-            runtime_state.State(..state, observing: state.observing - 1)
-            |> boot.boot_next,
-          )
-        True -> {
-          let failure = case
-            dict.get(state.compositions, id) |> option.from_result
-          {
-            current if current != captured ->
-              Some(session_catalog.Superseded(session_catalog.LoadedComposition))
-            _ ->
-              case discovered {
-                Error(reason) -> Some(reason)
-                Ok(_) -> None
-              }
-          }
-          let state =
-            runtime_state.State(..state, observing: state.observing - 1)
-          // An ordinary reload may settle between capture and completion. Retry
-          // fresh work through admission; never publish the superseded result.
-          let stale = case failure {
-            Some(session_catalog.Superseded(_)) -> True
-            _ -> False
-          }
-          case stale && retries > 0 {
-            True ->
-              continue(
-                runtime_state.State(
-                  ..state,
-                  waiting: list.append(state.waiting, [
-                    runtime_state.Observe(
-                      id,
-                      home,
-                      reply,
-                      retries - 1,
-                      requests.observation_ticket(state, reply),
-                    ),
-                  ]),
-                )
-                |> boot.boot_next,
-              )
-            False -> {
-              let state = case failure, discovered {
-                None, Ok(value) ->
-                  runtime_state.State(
-                    ..state,
-                    desired: dict.insert(state.desired, id, value),
-                  )
-                _, _ -> state
-              }
-              case reply, observed {
-                runtime_state.CompositionReply(reply),
-                  runtime_state.CompositionResult(value)
-                ->
-                  process.send(reply, case failure {
-                    Some(reason) -> Error(reason)
-                    None -> value
-                  })
-                runtime_state.CatalogReply(reply),
-                  runtime_state.CatalogResult(value)
-                ->
-                  process.send(reply, case failure {
-                    Some(session_catalog.Superseded(
-                      session_catalog.LoadedComposition,
-                    ))
-                    | Some(session_catalog.SessionMissing) ->
-                      Error(option.unwrap(
-                        failure,
-                        session_catalog.SessionMissing,
-                      ))
-                    // A desired-read failure must retain available loaded commands.
-                    Some(reason) ->
-                      case value {
-                        Ok(value) ->
-                          Ok(
-                            runtime_state.CatalogObservation(
-                              ..value,
-                              discovery: Error(reason),
-                            ),
-                          )
-                        Error(_) -> Error(reason)
-                      }
-                    None -> value
-                  })
-                _, _ -> Nil
-              }
-              continue(boot.boot_next(state))
-            }
-          }
-        }
-      }
-    }
+    ) ->
+      handle_observed(
+        state,
+        id,
+        home,
+        retries,
+        captured,
+        discovered,
+        reply,
+        observed,
+      )
     runtime_state.ObserveLoaded(id, reply) -> {
-      let observed = {
-        let revision =
-          dict.get(state.compositions, id)
-          |> option.from_result
-          |> option.then(fn(cached) { cached.loaded_revision })
-        use #(kernel, lost) <- result.try(case dict.get(state.sessions, id) {
-          Error(_) -> Ok(#(None, False))
-          Ok(current) ->
-            case python.observation(current.kernel) {
-              Ok(observed) -> Ok(#(Some(observed), False))
-              Error(_) ->
-                case python.alive(current.kernel) {
-                  False -> Ok(#(None, True))
-                  True -> Error("loaded kernel observation is unavailable")
-                }
-            }
-        })
-        use recorded <- result.try(case kernel {
-          Some(_) -> Ok(None)
-          None -> link.lookup(state.ledger, id)
-        })
-        let phase = case
-          dict.has_key(state.booting, id),
-          kernel,
-          lost,
-          recorded
-        {
-          True, _, _, _ -> runtime_state.KernelBooting
-          False, Some(observed), _, _ ->
-            case observed.linked {
-              True -> runtime_state.KernelAttached
-              False -> runtime_state.KernelReattaching
-            }
-          False, None, True, _ -> runtime_state.KernelLost
-          False, None, False, Some(_) -> runtime_state.KernelLost
-          False, None, False, None -> runtime_state.NoKernel
-        }
-        Ok(runtime_state.LoadedObservation(
-          revision,
-          kernel,
-          phase,
-          option.map(recorded, fn(record) { record.kernel }),
-        ))
-      }
-      process.send(reply, observed)
+      process.send(reply, observe_loaded_state(state, id))
       continue(state)
     }
     runtime_state.LoadedIDs(reply) -> {
@@ -1887,14 +1680,23 @@ fn serve(
       continue(
         preparation.prepare_only(state, id, cwd, answer) |> boot.boot_next,
       )
-    runtime_state.RequiredReset(id) | runtime_state.RequiredForget(id) -> {
-      let assert Some(ticket) = state.current
-      let action = case message {
-        runtime_state.RequiredReset(_) -> runtime_state.ResetOwned(ticket)
-        _ -> runtime_state.ForgetOwned(ticket)
+    runtime_state.RequiredReset(id) | runtime_state.RequiredForget(id) ->
+      case state.current {
+        Some(ticket) -> {
+          let action = case message {
+            runtime_state.RequiredReset(_) -> runtime_state.ResetOwned(ticket)
+            _ -> runtime_state.ForgetOwned(ticket)
+          }
+          continue(kernels.begin_stop(state, id, action) |> boot.boot_next)
+        }
+        None -> {
+          log.warning(
+            "required runtime cleanup arrived without an admission ticket for "
+            <> id,
+          )
+          continue(state)
+        }
       }
-      continue(kernels.begin_stop(state, id, action) |> boot.boot_next)
-    }
     runtime_state.Reset(id, reply) ->
       continue(
         kernels.begin_stop(state, id, runtime_state.ResetKernel(reply))
@@ -2198,21 +2000,281 @@ pub fn external_answer_recorders(
   fn(sqlight.Connection, extension.ExternalAnswer) -> Result(Nil, String),
 ) {
   composition.extensions(prepared.composition)
-  |> list.flat_map(fn(owner) {
-    let name = owner.name
-    list.filter_map(owner.plugins, fn(plugin) {
-      case plugin {
-        extension.ExternalAnswerPlugin(record) ->
-          Ok(fn(conn, answer) {
-            albedo_protect.guarded(fn() { record(conn, answer) })
-            |> result.map_error(fn(error) {
-              "extension " <> name <> " could not record its answer: " <> error
-            })
+  |> list.flat_map(extension_answer_recorders)
+}
+
+fn extension_answer_recorders(
+  owner: extension.Extension,
+) -> List(
+  fn(sqlight.Connection, extension.ExternalAnswer) -> Result(Nil, String),
+) {
+  let name = owner.name
+  list.filter_map(owner.plugins, fn(plugin) {
+    case plugin {
+      extension.ExternalAnswerPlugin(record) ->
+        Ok(fn(conn, answer) {
+          albedo_protect.guarded(fn() { record(conn, answer) })
+          |> result.map_error(fn(error) {
+            "extension " <> name <> " could not record its answer: " <> error
           })
-        _ -> Error(Nil)
-      }
-    })
+        })
+      _ -> Error(Nil)
+    }
   })
+}
+
+fn handle_open(
+  state: runtime_state.State,
+  id: String,
+  cwd: String,
+  answer: fn(Result(Session, python.Error)) -> Nil,
+) -> actor.Next(runtime_state.State, a) {
+  case dict.get(state.sessions, id), dict.get(state.booting, id) {
+    Ok(session), _ ->
+      case session.cwd == cwd, python.alive(session.kernel) {
+        False, _ -> {
+          answer(
+            Error(python.Invalid(
+              "session workspace differs; reset explicitly to change it",
+            )),
+          )
+          continue(state)
+        }
+        _, False -> {
+          answer(Error(python.Lost))
+          continue(state)
+        }
+        True, True ->
+          case runtime_state.upgradable(session) {
+            True ->
+              continue(
+                upgrade.start_upgrade(state, id, session, answer)
+                |> boot.boot_next,
+              )
+            False -> {
+              answer(Ok(session))
+              continue(runtime_state.holding(
+                state,
+                id,
+                runtime_state.handed_out(session),
+              ))
+            }
+          }
+      }
+    // Already on its way: wait with everyone else.
+    Error(_), Ok(runtime_state.Booting(generation, waiters)) -> {
+      runtime_state.bind_current(state, id, generation)
+      continue(
+        runtime_state.State(
+          ..state,
+          booting: dict.insert(
+            state.booting,
+            id,
+            runtime_state.Booting(generation, [
+              runtime_state.waiter(state, answer),
+              ..waiters
+            ]),
+          ),
+        ),
+      )
+    }
+    Error(_), Error(_) -> {
+      let generation = reference.new()
+      let state =
+        runtime_state.admit(state, id, generation, [
+          runtime_state.waiter(state, answer),
+        ])
+      let state = case dict.get(state.compositions, id) {
+        Ok(cached) if cached.cwd == cwd ->
+          runtime_state.State(
+            ..state,
+            waiting: list.append(state.waiting, [
+              runtime_state.BootKernel(id, generation, cached),
+            ]),
+          )
+        _ ->
+          preparation.prepare(
+            state,
+            id,
+            cwd,
+            generation,
+            runtime_state.CommandsOrOpen,
+          )
+      }
+      continue(boot.boot_next(state))
+    }
+  }
+}
+
+fn handle_observed(
+  state: runtime_state.State,
+  id: String,
+  home: String,
+  retries: Int,
+  captured: Option(runtime_state.Cached),
+  discovered: Result(runtime_state.Desired, session_catalog.Failure),
+  reply: runtime_state.ObservationReply,
+  observed: runtime_state.ObservationResult,
+) -> actor.Next(runtime_state.State, a) {
+  let state = runtime_state.State(..state, observing: state.observing - 1)
+  let wanted = case requests.observation_ticket(state, reply) {
+    Some(ticket) -> admission.live(ticket)
+    None -> True
+  }
+  use <- bool.lazy_guard(when: !wanted, return: fn() {
+    continue(boot.boot_next(state))
+  })
+  let failure = observation_failure(state, id, captured, discovered)
+  // An ordinary reload may settle between capture and completion. Retry
+  // fresh work through admission; never publish the superseded result.
+  let stale = case failure {
+    Some(session_catalog.Superseded(_)) -> True
+    _ -> False
+  }
+  use <- bool.lazy_guard(when: stale && retries > 0, return: fn() {
+    continue(
+      runtime_state.State(
+        ..state,
+        waiting: list.append(state.waiting, [
+          runtime_state.Observe(
+            id,
+            home,
+            reply,
+            retries - 1,
+            requests.observation_ticket(state, reply),
+          ),
+        ]),
+      )
+      |> boot.boot_next,
+    )
+  })
+  let state = case failure, discovered {
+    None, Ok(value) ->
+      runtime_state.State(
+        ..state,
+        desired: dict.insert(state.desired, id, value),
+      )
+    _, _ -> state
+  }
+  deliver_observation(reply, observed, failure)
+  continue(boot.boot_next(state))
+}
+
+fn observation_failure(
+  state: runtime_state.State,
+  id: String,
+  captured: Option(runtime_state.Cached),
+  discovered: Result(runtime_state.Desired, session_catalog.Failure),
+) -> Option(session_catalog.Failure) {
+  case dict.get(state.compositions, id) |> option.from_result {
+    current if current != captured ->
+      Some(session_catalog.Superseded(session_catalog.LoadedComposition))
+    _ ->
+      case discovered {
+        Error(reason) -> Some(reason)
+        Ok(_) -> None
+      }
+  }
+}
+
+fn deliver_observation(
+  reply: runtime_state.ObservationReply,
+  observed: runtime_state.ObservationResult,
+  failure: Option(session_catalog.Failure),
+) -> Nil {
+  case reply, observed {
+    runtime_state.CompositionReply(reply),
+      runtime_state.CompositionResult(value)
+    ->
+      process.send(reply, case failure {
+        Some(reason) -> Error(reason)
+        None -> value
+      })
+    runtime_state.CatalogReply(reply), runtime_state.CatalogResult(value) ->
+      process.send(reply, catalog_observation_reply(value, failure))
+    _, _ -> Nil
+  }
+}
+
+fn catalog_observation_reply(
+  value: Result(CatalogObservation, session_catalog.Failure),
+  failure: Option(session_catalog.Failure),
+) -> Result(CatalogObservation, session_catalog.Failure) {
+  case failure {
+    Some(session_catalog.Superseded(session_catalog.LoadedComposition))
+    | Some(session_catalog.SessionMissing) ->
+      Error(option.unwrap(failure, session_catalog.SessionMissing))
+    // A desired-read failure must retain available loaded commands.
+    Some(reason) ->
+      case value {
+        Ok(value) ->
+          Ok(
+            runtime_state.CatalogObservation(..value, discovery: Error(reason)),
+          )
+        Error(_) -> Error(reason)
+      }
+    None -> value
+  }
+}
+
+fn observe_loaded_state(
+  state: runtime_state.State,
+  id: String,
+) -> Result(LoadedObservation, String) {
+  let revision =
+    dict.get(state.compositions, id)
+    |> option.from_result
+    |> option.then(fn(cached) { cached.loaded_revision })
+  use #(kernel, lost) <- result.try(observe_loaded_kernel(state, id))
+  use recorded <- result.try(case kernel {
+    Some(_) -> Ok(None)
+    None -> link.lookup(state.ledger, id)
+  })
+  let phase =
+    loaded_kernel_phase(dict.has_key(state.booting, id), kernel, lost, recorded)
+  Ok(runtime_state.LoadedObservation(
+    revision,
+    kernel,
+    phase,
+    option.map(recorded, fn(record) { record.kernel }),
+  ))
+}
+
+fn observe_loaded_kernel(
+  state: runtime_state.State,
+  id: String,
+) -> Result(#(Option(python.Observation), Bool), String) {
+  case dict.get(state.sessions, id) {
+    Error(_) -> Ok(#(None, False))
+    Ok(current) ->
+      case python.observation(current.kernel) {
+        Ok(observed) -> Ok(#(Some(observed), False))
+        Error(_) ->
+          case python.alive(current.kernel) {
+            False -> Ok(#(None, True))
+            True -> Error("loaded kernel observation is unavailable")
+          }
+      }
+  }
+}
+
+fn loaded_kernel_phase(
+  booting: Bool,
+  kernel: Option(python.Observation),
+  lost: Bool,
+  recorded: Option(link.Record),
+) -> runtime_state.KernelState {
+  case booting, kernel, lost, recorded {
+    True, _, _, _ -> runtime_state.KernelBooting
+    False, Some(observed), _, _ ->
+      case observed.linked {
+        True -> runtime_state.KernelAttached
+        False -> runtime_state.KernelReattaching
+      }
+    False, None, True, _ -> runtime_state.KernelLost
+    False, None, False, Some(_) -> runtime_state.KernelLost
+    False, None, False, None -> runtime_state.NoKernel
+  }
 }
 
 /// Tells every extension this session composed about one of its events.
@@ -3391,7 +3453,7 @@ pub fn spare_available(runtime: Runtime) -> Bool {
 /// Whether kernels should be released now (live ones are near the memory
 /// budget), answered through `answer` without waiting for the runtime.
 pub fn when_pressed(runtime: Runtime, answer: fn(Bool) -> Nil) -> Nil {
-  let _ =
+  let _submitted =
     submit(
       runtime,
       admission.Observation,

@@ -14,6 +14,7 @@ import albedo_sdk/context_block.{type ContextBlock}
 import albedo_sdk/history
 import albedo_sdk/storage
 import albedo_sdk/transcript
+import gleam/bool
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -133,13 +134,10 @@ fn context_changes(
 }
 
 fn changes(previous: String, current: String) -> String {
-  case previous == current {
-    True -> ""
-    False ->
-      "Current system instructions (supersede earlier system instructions):\n"
-      <> current
-      <> "\n\n"
-  }
+  use <- bool.guard(when: previous == current, return: "")
+  "Current system instructions (supersede earlier system instructions):\n"
+  <> current
+  <> "\n\n"
 }
 
 /// Saves the prompt the model now knows the session by, so a composition
@@ -256,42 +254,35 @@ pub fn pin_changed_prompt(
         storage.host(runtime.ledger(state.host)),
         state.info.id,
       ))
-      case boundary.upper > 0 {
-        True -> {
-          let #(pinned, head) = case state.pin {
-            loop.Pinned(prompt, head) -> #(prompt, head)
-            loop.Unpinned -> #(
-              conversation.PinnedPrompt(old_instructions, old_context),
-              state.prepared_head,
-            )
-          }
-          let baseline = option.unwrap(head, 0)
-          let update =
-            transcript.note_row(
-              "capabilities changed",
-              "\nSession capabilities changed. The cached system prompt remains in use until compaction.\n"
-                <> changes(old_instructions, instructions)
-                <> context_changes(old_context, context)
-                <> "\nCall commands.catalog() for the current command and skill catalog.\n",
-            )
-          use timestamp <- result.try(conversation.append_capability_update(
-            runtime.ledger(state.host),
-            state.info.id,
-            pinned,
-            baseline,
-            update,
-          ))
-          let state = session_history.remember(state, [update.0], timestamp)
-          Ok(#(
-            session_state.State(
-              ..state,
-              pin: loop.Pinned(pinned, Some(baseline)),
-            ),
-            "; the cached system prompt remains until compaction",
-          ))
-        }
-        False -> Ok(#(state, ""))
+      use <- bool.guard(when: boundary.upper <= 0, return: Ok(#(state, "")))
+      let #(pinned, head) = case state.pin {
+        loop.Pinned(prompt, head) -> #(prompt, head)
+        loop.Unpinned -> #(
+          conversation.PinnedPrompt(old_instructions, old_context),
+          state.prepared_head,
+        )
       }
+      let baseline = option.unwrap(head, 0)
+      let update =
+        transcript.note_row(
+          "capabilities changed",
+          "\nSession capabilities changed. The cached system prompt remains in use until compaction.\n"
+            <> changes(old_instructions, instructions)
+            <> context_changes(old_context, context)
+            <> "\nCall commands.catalog() for the current command and skill catalog.\n",
+        )
+      use timestamp <- result.try(conversation.append_capability_update(
+        runtime.ledger(state.host),
+        state.info.id,
+        pinned,
+        baseline,
+        update,
+      ))
+      let state = session_history.remember(state, [update.0], timestamp)
+      Ok(#(
+        session_state.State(..state, pin: loop.Pinned(pinned, Some(baseline))),
+        "; the cached system prompt remains until compaction",
+      ))
     }
     _, _ -> Ok(#(state, ""))
   }

@@ -18,6 +18,7 @@ import albedo_sdk/follow
 import albedo_sdk/key_environment.{type KeyEnvironment}
 import albedo_sdk/peers
 import albedo_sdk/store
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/process.{type Subject}
@@ -699,20 +700,16 @@ pub type StopDeadline
 /// A shared deadline at the monotonic time `at`.
 pub fn stop_deadline(at: Int) -> StopDeadline {
   let deadline = atomics_new(1, [])
-  let _ = atomics_put(deadline, 1, at)
+  let _written = atomics_put(deadline, 1, at)
   deadline
 }
 
 /// Moves the deadline to `at` when that is earlier. Only the runtime actor
 /// writes it.
 pub fn tighten(deadline: StopDeadline, at: Int) -> Nil {
-  case at < stop_deadline_at(deadline) {
-    True -> {
-      let _ = atomics_put(deadline, 1, at)
-      Nil
-    }
-    False -> Nil
-  }
+  use <- bool.guard(when: at >= stop_deadline_at(deadline), return: Nil)
+  let _written = atomics_put(deadline, 1, at)
+  Nil
 }
 
 /// The deadline's monotonic time now.

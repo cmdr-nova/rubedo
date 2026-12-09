@@ -367,7 +367,7 @@ fn resumable(state: State(m)) -> Result(Bool, String) {
 }
 
 fn mark_attempted(state: State(m)) -> Nil {
-  let _ =
+  let _settled =
     store.writing(
       runtime.ledger(state.host),
       session_naming_sql.settle_initial_title(db: _, session: state.info.id),

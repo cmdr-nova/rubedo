@@ -4,6 +4,7 @@ import albedo/session/turn
 import gleam/erlang/process
 import gleam/json
 import gleam/option.{type Option, Some}
+import gleam/result
 import gleam/string
 
 pub type Exchange {
@@ -93,20 +94,18 @@ pub fn claim(
             Continuing(_) -> Error(ContinuingElsewhere)
             Continued(prior) -> Error(ContinuedElsewhere(prior))
           }
-          case allowed {
-            Error(error) -> Error(error)
-            Ok(_) ->
-              Ok(#(
-                Exchange(
-                  ..exchange,
-                  progress: Answered(answer, checkpoint, case continuation {
-                    Continued(_) -> continuation
-                    _ -> Continuing(session_id)
-                  }),
-                ),
-                Promotion(checkpoint, exchange.question, answer),
-              ))
+          use Nil <- result.try(allowed)
+          let next_continuation = case continuation {
+            Continued(_) -> continuation
+            _ -> Continuing(session_id)
           }
+          Ok(#(
+            Exchange(
+              ..exchange,
+              progress: Answered(answer, checkpoint, next_continuation),
+            ),
+            Promotion(checkpoint, exchange.question, answer),
+          ))
         }
         _ -> Error(Unanswered)
       }

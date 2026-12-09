@@ -14,6 +14,7 @@ import albedo_sdk/prompts
 import albedo_sdk/store
 import albedo_sqlite
 import gleam/bit_array
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -124,8 +125,9 @@ pub fn display_name(value: Configuration) -> String {
 /// exact; names replace controls and invisibles, fold whitespace, and contain
 /// at most 4096 Unicode scalars even when one grapheme contains many marks.
 pub fn clean_name(name: String) -> Option(String) {
-  let assert Ok(masked) =
+  let masked =
     bit_array.to_string(mask_name_controls(<<name:utf8>>, <<>>))
+    |> result.unwrap("")
   let clean =
     masked
     |> string.trim
@@ -235,114 +237,153 @@ pub fn commit_in(
   edit: Edit,
 ) -> Result(#(Configuration, List(String)), Refusal) {
   store.transaction_with(db, refusal.Unavailable, fn() {
-    let candidate = edit.candidate
-    use _ <- result.try(family.open_in(db, candidate.id))
-    use current <- result.try({ read_in(db, candidate.id) |> refusal.storage })
-    case
-      current.revision == edit.expected.revision
-      && current.family.revision == edit.expected.family_revision
-    {
-      False -> Error(refusal.ConfigurationChanged)
-      True -> {
-        use _ <- result.try({
-          session_configuration_sql.commit_in(
-            db: db,
-            param: current.provider_profile,
-            session: candidate.id,
-            param_2: current.provider_profile,
-          )
-          |> refusal.storage
-        })
-        let pinned = candidate.preferences.pinned
-        use pin_order <- result.try(case pinned, current.preferences.pinned {
-          False, _ -> Ok(None)
-          True, True -> Ok(current.preferences.pin_order)
-          True, False ->
-            {
-              session_configuration_sql.next_pin_order(db: db)
-              |> albedo_sqlite.first(missing: "pin order unavailable")
-              |> refusal.storage
-            }
-            |> result.map(Some)
-        })
-        use _ <- result.try({
-          session_configuration_sql.save_configuration(
-            db: db,
-            name: candidate.name,
-            provider: Some(candidate.provider_profile),
-            model: candidate.model,
-            protocol: types.protocol_name(edit.protocol),
-            effort: candidate.effort,
-            fast: case candidate.fast {
-              True -> 1
-              False -> 0
-            },
-            cyber_access: candidate.cyber_access,
-            context_window: candidate.context_window,
-            pinned: case pinned {
-              True -> 1
-              False -> 0
-            },
-            pin_order: pin_order,
-            archived: case candidate.preferences.archived {
-              True -> 1
-              False -> 0
-            },
-            session: candidate.id,
-          )
-          |> refusal.storage
-        })
-        use _ <- result.try({ edit.append(db) |> refusal.storage })
-        use renumbered <- result.try(move_pin(
-          db,
-          candidate.id,
-          pinned,
-          edit.pin_before,
-        ))
-        use _ <- result.try({
-          session_configuration_sql.clear_selection_choices(
-            db: db,
-            session: candidate.id,
-          )
-          |> refusal.storage
-        })
-        use _ <- result.try({
-          current.selection.extensions
-          |> dict.keys
-          |> list.filter(fn(name) {
-            !list.any(edit.choices, fn(choice) {
-              choice.kind == "extensions" && choice.candidate == name
-            })
-          })
-          |> list.try_each(fn(name) {
-            selection_sql.record(db: db, session: candidate.id, name: name)
-          })
-          |> refusal.storage
-        })
-        use _ <- result.try(
-          list.try_each(edit.choices, fn(choice) {
-            let enabled = case choice.enabled {
-              True -> 1
-              False -> 0
-            }
-            case choice.kind {
-              "extensions" ->
-                selection_sql.set_extension_enabled(
-                  db: db,
-                  session: candidate.id,
-                  name: choice.candidate,
-                  enabled: enabled,
-                )
-              _ -> store_selection_in(db, candidate.id, choice)
-            }
-            |> refusal.storage
-          }),
-        )
-        { read_in(db, candidate.id) |> refusal.storage }
-        |> result.map(fn(saved) { #(saved, renumbered) })
-      }
-    }
+    commit_edit_in(db, edit)
   })
+}
+
+fn commit_edit_in(
+  db: sqlight.Connection,
+  edit: Edit,
+) -> Result(#(Configuration, List(String)), Refusal) {
+  let candidate = edit.candidate
+  use _ <- result.try(family.open_in(db, candidate.id))
+  use current <- result.try({ read_in(db, candidate.id) |> refusal.storage })
+  use <- bool.guard(
+    when: current.revision != edit.expected.revision
+      || current.family.revision != edit.expected.family_revision,
+    return: Error(refusal.ConfigurationChanged),
+  )
+  use _ <- result.try({
+    session_configuration_sql.commit_in(
+      db: db,
+      param: current.provider_profile,
+      session: candidate.id,
+      param_2: current.provider_profile,
+    )
+    |> refusal.storage
+  })
+  let pinned = candidate.preferences.pinned
+  use pin_order <- result.try(next_pin_order_in(db, current, pinned))
+  use _ <- result.try(save_configuration_in(
+    db,
+    candidate,
+    edit.protocol,
+    pinned,
+    pin_order,
+  ))
+  use _ <- result.try({ edit.append(db) |> refusal.storage })
+  use renumbered <- result.try(move_pin(
+    db,
+    candidate.id,
+    pinned,
+    edit.pin_before,
+  ))
+  use _ <- result.try(replace_selection_choices_in(
+    db,
+    candidate.id,
+    current.selection.extensions,
+    edit.choices,
+  ))
+  { read_in(db, candidate.id) |> refusal.storage }
+  |> result.map(fn(saved) { #(saved, renumbered) })
+}
+
+fn next_pin_order_in(
+  db: sqlight.Connection,
+  current: Configuration,
+  pinned: Bool,
+) -> Result(Option(Int), Refusal) {
+  case pinned, current.preferences.pinned {
+    False, _ -> Ok(None)
+    True, True -> Ok(current.preferences.pin_order)
+    True, False ->
+      session_configuration_sql.next_pin_order(db: db)
+      |> albedo_sqlite.first(missing: "pin order unavailable")
+      |> refusal.storage
+      |> result.map(Some)
+  }
+}
+
+fn save_configuration_in(
+  db: sqlight.Connection,
+  candidate: Configuration,
+  protocol: types.Protocol,
+  pinned: Bool,
+  pin_order: Option(Int),
+) -> Result(Nil, Refusal) {
+  session_configuration_sql.save_configuration(
+    db: db,
+    name: candidate.name,
+    provider: Some(candidate.provider_profile),
+    model: candidate.model,
+    protocol: types.protocol_name(protocol),
+    effort: candidate.effort,
+    fast: bool_int(candidate.fast),
+    cyber_access: candidate.cyber_access,
+    context_window: candidate.context_window,
+    pinned: bool_int(pinned),
+    pin_order: pin_order,
+    archived: bool_int(candidate.preferences.archived),
+    session: candidate.id,
+  )
+  |> refusal.storage
+}
+
+fn bool_int(flag: Bool) -> Int {
+  use <- bool.guard(when: flag, return: 1)
+  0
+}
+
+fn replace_selection_choices_in(
+  db: sqlight.Connection,
+  session: String,
+  previous_extensions: Dict(String, Bool),
+  choices: List(Choice),
+) -> Result(Nil, Refusal) {
+  use _ <- result.try({
+    session_configuration_sql.clear_selection_choices(db: db, session: session)
+    |> refusal.storage
+  })
+  use _ <- result.try({
+    previous_extensions
+    |> dict.keys
+    |> list.filter(fn(name) {
+      !list.any(choices, fn(choice) {
+        choice.kind == "extensions" && choice.candidate == name
+      })
+    })
+    |> list.try_each(fn(name) {
+      selection_sql.record(db: db, session: session, name: name)
+    })
+    |> refusal.storage
+  })
+  list.try_each(choices, fn(choice) {
+    case choice.kind {
+      "extensions" ->
+        selection_sql.set_extension_enabled(
+          db: db,
+          session: session,
+          name: choice.candidate,
+          enabled: bool_int(choice.enabled),
+        )
+      _ -> store_selection_in(db, session, choice)
+    }
+    |> refusal.storage
+  })
+}
+
+fn split_pin_target(
+  others: List(#(String, Int)),
+  target: Option(String),
+) -> Result(#(List(#(String, Int)), List(#(String, Int))), Refusal) {
+  case target {
+    None -> Ok(#(others, []))
+    Some(target) ->
+      case list.split_while(others, fn(pin) { pin.0 != target }) {
+        #(_, []) -> Error(refusal.PinTargetInvalid)
+        split -> Ok(split)
+      }
+  }
 }
 
 /// Puts a pinned session before another pinned one, or last. Only the pins
@@ -377,14 +418,7 @@ fn move_pin(
         [#(_, order), ..] -> order
         [] -> -1
       }
-      use #(earlier, later) <- result.try(case target {
-        None -> Ok(#(others, []))
-        Some(target) ->
-          case list.split_while(others, fn(pin) { pin.0 != target }) {
-            #(_, []) -> Error(refusal.PinTargetInvalid)
-            split -> Ok(split)
-          }
-      })
+      use #(earlier, later) <- result.try(split_pin_target(others, target))
       let changed = place(id, current, list.reverse(earlier), later)
       use _ <- result.try(
         list.try_each(changed, fn(entry) {
@@ -623,60 +657,65 @@ pub fn visit(
 ) -> Result(#(Visit, Bool), Refusal) {
   store.query(ledger, fn(db) {
     store.transaction_with(db, refusal.Unavailable, fn() {
-      use known <- result.try({
-        session_configuration_sql.visit(db: db, id: visit_id)
-        |> result.map(
-          list.map(_, fn(row) {
-            let session = row.session_id
-            let opens = row.opens
-            Visit(visit_id, session, opens)
-          }),
+      record_visit_in(db, session_id, visit_id)
+    })
+  })
+}
+
+fn record_visit_in(
+  db: sqlight.Connection,
+  session_id: String,
+  visit_id: String,
+) -> Result(#(Visit, Bool), Refusal) {
+  use known <- result.try({
+    session_configuration_sql.visit(db: db, id: visit_id)
+    |> result.map(
+      list.map(_, fn(row) {
+        let session = row.session_id
+        let opens = row.opens
+        Visit(visit_id, session, opens)
+      }),
+    )
+    |> refusal.storage
+  })
+  case known {
+    [visit, ..] ->
+      case visit.session_id == session_id {
+        True -> Ok(#(visit, False))
+        False -> Error(refusal.IdConflict)
+      }
+    [] -> {
+      let now = usage.now()
+      use _ <- result.try(operations.validate_id(visit_id, now))
+      use counts <- result.try({
+        session_configuration_sql.increment_open_count(db: db, id: session_id)
+        |> refusal.storage
+      })
+      // A missing session is final, not a store that may answer later.
+      use count <- result.try(case counts {
+        [count, ..] -> Ok(count)
+        [] -> Error(refusal.SessionNotFound)
+      })
+      use _ <- result.try({
+        session_configuration_sql.record_visit_receipt(
+          db: db,
+          id: Some(visit_id),
+          session_id: session_id,
+          opens: count,
+          created_at: now,
         )
         |> refusal.storage
       })
-      case known {
-        [visit, ..] ->
-          case visit.session_id == session_id {
-            True -> Ok(#(visit, False))
-            False -> Error(refusal.IdConflict)
-          }
-        [] -> {
-          let now = usage.now()
-          use _ <- result.try(operations.validate_id(visit_id, now))
-          use counts <- result.try({
-            session_configuration_sql.increment_open_count(
-              db: db,
-              id: session_id,
-            )
-            |> refusal.storage
-          })
-          // A missing session is final, not a store that may answer later.
-          use count <- result.try(case counts {
-            [count, ..] -> Ok(count)
-            [] -> Error(refusal.SessionNotFound)
-          })
-          use _ <- result.try({
-            session_configuration_sql.record_visit_receipt(
-              db: db,
-              id: Some(visit_id),
-              session_id: session_id,
-              opens: count,
-              created_at: now,
-            )
-            |> refusal.storage
-          })
-          use _ <- result.try({
-            session_configuration_sql.prune_visit_receipts(
-              db: db,
-              created_at: now - operations.retention_ms,
-            )
-            |> refusal.storage
-          })
-          Ok(#(Visit(visit_id, session_id, count), True))
-        }
-      }
-    })
-  })
+      use _ <- result.try({
+        session_configuration_sql.prune_visit_receipts(
+          db: db,
+          created_at: now - operations.retention_ms,
+        )
+        |> refusal.storage
+      })
+      Ok(#(Visit(visit_id, session_id, count), True))
+    }
+  }
 }
 
 fn mask_name_controls(bytes: BitArray, masked: BitArray) -> BitArray {

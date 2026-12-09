@@ -365,36 +365,41 @@ pub fn link_in(
 
 pub fn close(db: store.Store, session: String) -> Result(Nil, String) {
   store.query(db, fn(connection) {
-    store.transaction(connection, fn() {
-      use found <- result.try(member_in(connection, session))
-      case found {
-        Some(Member(closed: False, ..)) -> {
-          use _ <- result.try(family_sql.close(
-            db: connection,
-            closed_at: Some(usage.now()),
-            session: session,
-          ))
+    store.transaction(connection, fn() { close_in(connection, session) })
+  })
+}
+
+fn close_in(
+  connection: sqlight.Connection,
+  session: String,
+) -> Result(Nil, String) {
+  use found <- result.try(member_in(connection, session))
+  case found {
+    Some(Member(closed: False, ..)) -> {
+      use _ <- result.try(family_sql.close(
+        db: connection,
+        closed_at: Some(usage.now()),
+        session: session,
+      ))
+      use _ <- result.try(mail.bounce_closed_in(connection, session))
+      changed_in(connection, session)
+    }
+    None -> {
+      use closed <- result.try(family_sql.close_peer(
+        db: connection,
+        peer_closed_at: Some(usage.now()),
+        id: session,
+      ))
+      case closed {
+        [_] -> {
           use _ <- result.try(mail.bounce_closed_in(connection, session))
           changed_in(connection, session)
         }
-        None -> {
-          use closed <- result.try(family_sql.close_peer(
-            db: connection,
-            peer_closed_at: Some(usage.now()),
-            id: session,
-          ))
-          case closed {
-            [_] -> {
-              use _ <- result.try(mail.bounce_closed_in(connection, session))
-              changed_in(connection, session)
-            }
-            _ -> Ok(Nil)
-          }
-        }
         _ -> Ok(Nil)
       }
-    })
-  })
+    }
+    _ -> Ok(Nil)
+  }
 }
 
 pub type StubError {

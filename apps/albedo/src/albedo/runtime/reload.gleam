@@ -12,6 +12,7 @@ import albedo/runtime/shared
 import albedo/runtime/state as runtime_state
 import albedo_protect
 import albedo_sdk/extension
+import gleam/bool
 import gleam/dict
 import gleam/erlang/process.{type Subject}
 import gleam/erlang/reference.{type Reference}
@@ -242,60 +243,73 @@ fn rebound(
 ) -> Result(runtime_state.ReloadOutcome, python.Error) {
   case previous {
     None -> Ok(runtime_state.KernelAbsent)
-    Some(session) ->
-      case python.alive(session.kernel) {
-        False -> Ok(runtime_state.KernelAbsent)
-        True ->
-          case
-            session.cwd == fresh.cwd
-            && composition.python_modules(session.composition)
-            == composition.python_modules(fresh.composition)
-          {
-            True -> {
-              // The reader acknowledges unrestricted reporting before new
-              // routes become visible, including to already-running jobs.
-              let previous = composition.inner_hook_calls(session.composition)
-              let next = composition.inner_hook_calls(fresh.composition)
-              use _ <- result.try(case previous, previous == next {
-                Some(_), False -> python.configure_hooks(session.kernel, None)
-                _, _ -> Ok(Nil)
-              })
-              python.rebind(
-                session.kernel,
-                kernels.kernel_routes(inventory.ledger, id, fresh),
-              )
-              |> result.map(fn(_) {
-                case next, previous == next {
-                  Some(_), False -> {
-                    let _ = python.configure_hooks(session.kernel, next)
-                    Nil
-                  }
-                  _, _ -> Nil
-                }
-                runtime_state.RoutesRebound(kernels.session_over(
-                  inventory.ledger,
-                  id,
-                  fresh,
-                  session.kernel,
-                  runtime_state.Kept,
-                ))
-              })
-            }
-            False -> {
-              python.mark_stale(session.kernel, python.Modules)
-              case runtime_state.upgradable(session) {
-                False -> Error(python.Busy)
-                True ->
-                  kernels.upgrade(inventory.ledger, id, fresh, session.kernel)
-                  |> result.map_error(fn(failure) { failure.reason })
-                  |> result.map(fn(upgraded) {
-                    runtime_state.KernelReplaced(upgraded.0)
-                  })
-              }
-            }
-          }
+    Some(session) -> {
+      use <- bool.guard(
+        when: !python.alive(session.kernel),
+        return: Ok(runtime_state.KernelAbsent),
+      )
+      case
+        session.cwd == fresh.cwd
+        && composition.python_modules(session.composition)
+        == composition.python_modules(fresh.composition)
+      {
+        True -> rebind_routes(inventory, id, session, fresh)
+        False -> replace_kernel(inventory, id, session, fresh)
       }
+    }
   }
+}
+
+fn rebind_routes(
+  inventory: session_catalog.Inventory,
+  id: String,
+  session: runtime_state.Session,
+  fresh: runtime_state.Cached,
+) -> Result(runtime_state.ReloadOutcome, python.Error) {
+  // The reader acknowledges unrestricted reporting before new
+  // routes become visible, including to already-running jobs.
+  let previous = composition.inner_hook_calls(session.composition)
+  let next = composition.inner_hook_calls(fresh.composition)
+  use _ <- result.try(case previous, previous == next {
+    Some(_), False -> python.configure_hooks(session.kernel, None)
+    _, _ -> Ok(Nil)
+  })
+  python.rebind(
+    session.kernel,
+    kernels.kernel_routes(inventory.ledger, id, fresh),
+  )
+  |> result.map(fn(_) {
+    case next, previous == next {
+      Some(_), False -> {
+        let _configured = python.configure_hooks(session.kernel, next)
+        Nil
+      }
+      _, _ -> Nil
+    }
+    runtime_state.RoutesRebound(kernels.session_over(
+      inventory.ledger,
+      id,
+      fresh,
+      session.kernel,
+      runtime_state.Kept,
+    ))
+  })
+}
+
+fn replace_kernel(
+  inventory: session_catalog.Inventory,
+  id: String,
+  session: runtime_state.Session,
+  fresh: runtime_state.Cached,
+) -> Result(runtime_state.ReloadOutcome, python.Error) {
+  python.mark_stale(session.kernel, python.Modules)
+  use <- bool.guard(
+    when: !runtime_state.upgradable(session),
+    return: Error(python.Busy),
+  )
+  kernels.upgrade(inventory.ledger, id, fresh, session.kernel)
+  |> result.map_error(fn(failure) { failure.reason })
+  |> result.map(fn(upgraded) { runtime_state.KernelReplaced(upgraded.0) })
 }
 
 /// The reload's candidate is ready: adopt it and queue its application to

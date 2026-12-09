@@ -93,16 +93,12 @@ pub fn decode(payload: BitArray) -> Submission {
 
 /// The size of a saved `submission` record, or 0 for any other term.
 fn saved_fields(term: Dynamic) -> Int {
-  case is_tuple(term) {
+  use <- bool.guard(when: !is_tuple(term), return: 0)
+  let size = tuple_size(term)
+  let tag = atom.to_dynamic(atom.create("submission"))
+  case size > 0 && element(1, term) == tag {
+    True -> size
     False -> 0
-    True -> {
-      let size = tuple_size(term)
-      let tag = atom.to_dynamic(atom.create("submission"))
-      case size > 0 && element(1, term) == tag {
-        True -> size
-        False -> 0
-      }
-    }
   }
 }
 
@@ -112,12 +108,17 @@ fn saved_fields(term: Dynamic) -> Int {
 /// own; the others hold the images, letter kinds, attached files and skill
 /// loads.
 fn safe_term(payload: BitArray) -> Dynamic {
-  let _ = types.preload()
-  let _ = mail_value.preload()
-  let _ = operations.preload()
-  let _ = skills_catalog.preload()
-  let assert Ok(term) = term_codec.decode_safe(payload)
-  term
+  let _types = types.preload()
+  let _mail = mail_value.preload()
+  let _operations = operations.preload()
+  let _skills = skills_catalog.preload()
+  case term_codec.decode_safe(payload) {
+    Ok(term) -> term
+    Error(Nil) -> {
+      // nolint: avoid_panic -- Public non-Result decode API; persisted submission bytes are written by turn.encode.
+      panic as "corrupt persisted turn submission payload"
+    }
+  }
 }
 
 @external(erlang, "erlang", "is_tuple")
@@ -223,7 +224,7 @@ pub fn latch() -> Latch {
 }
 
 fn raise(latch: Latch) -> Nil {
-  let _ = put(latch, 1, 1)
+  let _written = put(latch, 1, 1)
   Nil
 }
 
@@ -285,7 +286,7 @@ pub fn begin_request(latch: Latch) -> Request {
   let state = get(latch, request_gate)
   case state < max_restarts && !raised(latch) {
     True -> {
-      let _ = advance_request(latch, state, active_request + state)
+      let _advanced = advance_request(latch, state, active_request + state)
       Nil
     }
     False -> Nil
@@ -365,7 +366,7 @@ pub fn select_restart(
 pub fn quiet(activity: Activity) -> Bool {
   case activity {
     Running(Run(work: Turn(..), stop:, ..)) -> {
-      let _ = put(stop, 2, 1)
+      let _written = put(stop, 2, 1)
       True
     }
     _ -> False
@@ -375,7 +376,7 @@ pub fn quiet(activity: Activity) -> Bool {
 /// Clear the quiet slot before continuing onto another step, so a steering
 /// input or `Stopping` hook leaves the next step free to continue or reply.
 pub fn unquiet(latch: Latch) -> Nil {
-  let _ = put(latch, 2, 0)
+  let _written = put(latch, 2, 0)
   Nil
 }
 
@@ -418,7 +419,7 @@ fn open_run(worker: process.Pid, upper: Int) -> Nil {
 
 /// Send a bare record the worker selects by its tag.
 fn send(worker: process.Pid, message: message) -> Nil {
-  let _ = erlang_send(worker, message)
+  let _sent = erlang_send(worker, message)
   Nil
 }
 
@@ -766,42 +767,40 @@ pub fn progress(
   now: Int,
 ) -> Activity {
   case owner(activity, id) {
-    Some(run) if !run.cancelled -> {
-      let progress = case update, run.compaction {
-        compaction.CompactionStarted(strategy), _ ->
-          Some(compaction.Progress(
-            strategy,
-            compaction.Preparing,
-            0,
-            None,
-            0,
-            now,
-          ))
-        compaction.StageStarted(stage, total), Some(progress) ->
-          Some(compaction.Progress(..progress, stage:, completed: 0, total:))
-        compaction.StepCompleted, Some(progress) -> {
-          let completed = progress.completed + 1
-          Some(
-            compaction.Progress(..progress, completed: case progress.total {
-              Some(total) -> int.min(total, completed)
-              None -> completed
-            }),
-          )
-        }
-        compaction.CallStarted, Some(progress) ->
-          Some(compaction.Progress(..progress, active: progress.active + 1))
-        compaction.CallFinished, Some(progress) ->
-          Some(
-            compaction.Progress(
-              ..progress,
-              active: int.max(0, progress.active - 1),
-            ),
-          )
-        _, None -> None
-      }
-      Running(Run(..run, compaction: progress))
-    }
+    Some(run) if !run.cancelled ->
+      Running(
+        Run(..run, compaction: step_compaction(run.compaction, update, now)),
+      )
     _ -> activity
+  }
+}
+
+fn step_compaction(
+  current: Option(compaction.Progress),
+  update: compaction.ProgressUpdate,
+  now: Int,
+) -> Option(compaction.Progress) {
+  case update, current {
+    compaction.CompactionStarted(strategy), _ ->
+      Some(compaction.Progress(strategy, compaction.Preparing, 0, None, 0, now))
+    compaction.StageStarted(stage, total), Some(progress) ->
+      Some(compaction.Progress(..progress, stage:, completed: 0, total:))
+    compaction.StepCompleted, Some(progress) -> {
+      let completed = progress.completed + 1
+      Some(
+        compaction.Progress(..progress, completed: case progress.total {
+          Some(total) -> int.min(total, completed)
+          None -> completed
+        }),
+      )
+    }
+    compaction.CallStarted, Some(progress) ->
+      Some(compaction.Progress(..progress, active: progress.active + 1))
+    compaction.CallFinished, Some(progress) ->
+      Some(
+        compaction.Progress(..progress, active: int.max(0, progress.active - 1)),
+      )
+    _, None -> None
   }
 }
 

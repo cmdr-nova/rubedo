@@ -132,105 +132,115 @@ pub fn migrate(
     )
     case imported {
       [_] -> Ok(Nil)
-      _ -> {
-        let grouped =
-          list.fold(saved.choices, dict.new(), fn(groups, entry) {
-            let prior = dict.get(groups, entry.0) |> result.unwrap([])
-            dict.insert(groups, entry.0, [#(entry.1, entry.2, entry.3), ..prior])
-          })
-        use choices <- result.try(
-          list.try_fold(dict.to_list(grouped), [], fn(choices, entry) {
-            let #(session, entries) = entry
-            use exists <- result.try(
-              store.reading(ledger, session_rows_sql.exists(
-                db: _,
-                session: session,
-              )),
-            )
-            case exists {
-              [] -> Ok(choices)
-              _ -> {
-                use catalog <- result.try(
-                  session_catalog.inspect(home, inventory, session)
-                  |> result.map_error(session_catalog.failure_text),
-                )
-                let resolved =
-                  list.map(entries, fn(entry) {
-                    let #(kind, key, enabled) = entry
-                    let candidate_kind = case kind {
-                      "skills" -> capability_catalog.Skill
-                      "instructions" -> capability_catalog.Instruction
-                      "mcp" -> capability_catalog.Mcp
-                      _ -> capability_catalog.Extension
-                    }
-                    let candidate =
-                      catalog.candidates
-                      |> list.find(fn(candidate) {
-                        candidate.kind == candidate_kind
-                        && candidate.preference_key == Some(key)
-                      })
-                      |> result.map(fn(candidate) { candidate.id })
-                      |> result.unwrap(
-                        "unresolved-"
-                        <> session_catalog.fingerprint(kind <> ":" <> key),
-                      )
-                    #(
-                      session,
-                      session_configuration.Choice(
-                        kind,
-                        candidate,
-                        key,
-                        enabled,
-                      ),
-                    )
-                  })
-                Ok(list.append(resolved, choices))
-              }
-            }
-          }),
-        )
-        store.query(ledger, fn(db) {
-          store.transaction(db, fn() {
-            use _ <- result.try(
-              list.try_each(
-                list.index_map(saved.pinned, fn(id, order) { #(id, order) }),
-                fn(pin) {
-                  session_preferences_sql.import_pin(
-                    db: db,
-                    pin_order: Some(pin.1),
-                    session: pin.0,
-                  )
-                },
-              ),
-            )
-            use _ <- result.try(
-              list.try_each(saved.archived, fn(id) {
-                session_preferences_sql.import_archive(db: db, session: id)
-              }),
-            )
-            use _ <- result.try(
-              list.try_each(saved.opens, fn(entry) {
-                session_preferences_sql.import_open_count(
-                  db: db,
-                  opens: entry.1,
-                  session: entry.0,
-                )
-              }),
-            )
-            use _ <- result.try(
-              list.try_each(choices, fn(entry) {
-                session_configuration.store_selection_in(db, entry.0, entry.1)
-              }),
-            )
-            use _ <- result.try(session_preferences_sql.bump_imported_revisions(
-              db: db,
-            ))
-            session_preferences_sql.mark_imported(db: db)
-          })
-        })
-      }
+      _ -> import_preferences(home, inventory, saved)
     }
   })
+}
+
+fn import_preferences(
+  home: String,
+  inventory: session_catalog.Inventory,
+  saved: PreferencesImport,
+) -> Result(Nil, String) {
+  let ledger = inventory.ledger
+  let grouped =
+    list.fold(saved.choices, dict.new(), fn(groups, entry) {
+      let prior = dict.get(groups, entry.0) |> result.unwrap([])
+      dict.insert(groups, entry.0, [#(entry.1, entry.2, entry.3), ..prior])
+    })
+  use choices <- result.try(
+    list.try_fold(dict.to_list(grouped), [], fn(choices, entry) {
+      resolve_session_choices(home, inventory, choices, entry.0, entry.1)
+    }),
+  )
+  store.query(ledger, fn(db) {
+    store.transaction(db, fn() {
+      use _ <- result.try(
+        list.try_each(
+          list.index_map(saved.pinned, fn(id, order) { #(id, order) }),
+          fn(pin) {
+            session_preferences_sql.import_pin(
+              db: db,
+              pin_order: Some(pin.1),
+              session: pin.0,
+            )
+          },
+        ),
+      )
+      use _ <- result.try(
+        list.try_each(saved.archived, fn(id) {
+          session_preferences_sql.import_archive(db: db, session: id)
+        }),
+      )
+      use _ <- result.try(
+        list.try_each(saved.opens, fn(entry) {
+          session_preferences_sql.import_open_count(
+            db: db,
+            opens: entry.1,
+            session: entry.0,
+          )
+        }),
+      )
+      use _ <- result.try(
+        list.try_each(choices, fn(entry) {
+          session_configuration.store_selection_in(db, entry.0, entry.1)
+        }),
+      )
+      use _ <- result.try(session_preferences_sql.bump_imported_revisions(
+        db: db,
+      ))
+      session_preferences_sql.mark_imported(db: db)
+    })
+  })
+}
+
+fn resolve_session_choices(
+  home: String,
+  inventory: session_catalog.Inventory,
+  choices: List(#(String, session_configuration.Choice)),
+  session: String,
+  entries: List(#(String, String, Bool)),
+) -> Result(List(#(String, session_configuration.Choice)), String) {
+  use exists <- result.try(
+    store.reading(inventory.ledger, session_rows_sql.exists(
+      db: _,
+      session: session,
+    )),
+  )
+  case exists {
+    [] -> Ok(choices)
+    _ -> {
+      use catalog <- result.try(
+        session_catalog.inspect(home, inventory, session)
+        |> result.map_error(session_catalog.failure_text),
+      )
+      let resolved =
+        list.map(entries, fn(entry) {
+          let #(kind, key, enabled) = entry
+          let candidate_kind = case kind {
+            "skills" -> capability_catalog.Skill
+            "instructions" -> capability_catalog.Instruction
+            "mcp" -> capability_catalog.Mcp
+            _ -> capability_catalog.Extension
+          }
+          let candidate =
+            catalog.candidates
+            |> list.find(fn(candidate) {
+              candidate.kind == candidate_kind
+              && candidate.preference_key == Some(key)
+            })
+            |> result.map(fn(candidate) { candidate.id })
+            |> result.unwrap(
+              "unresolved-" <> session_catalog.fingerprint(kind <> ":" <> key),
+            )
+          #(
+            session,
+            session_configuration.Choice(kind, candidate, key, enabled),
+          )
+        })
+      Ok(list.append(resolved, choices))
+    }
+  }
 }
 
 /// Read the preferences saved in `picker.json` and `capabilities.json` under
@@ -245,11 +255,13 @@ fn migrate_files(
   use <- settings_store.guarded
   let picker = settings_store.read(home, "picker.json")
   let caps = settings_store.read(home, "capabilities.json")
-  let assert Ok(saved) =
+  use saved <- result.try(
     decode_import(
       settings_store.to_dynamic(picker),
       settings_store.to_dynamic(caps),
     )
+    |> result.replace_error("saved session preferences are malformed"),
+  )
   use Nil <- result.try(apply(saved))
   let picker_keys = ["pinned", "archived", "opens"]
   let changed =
@@ -257,7 +269,7 @@ fn migrate_files(
     || dict.has_key(caps, "sessions")
   case changed {
     True -> {
-      let _ =
+      let _committed =
         settings_store.commit_group(
           home,
           dict.from_list([

@@ -278,7 +278,7 @@ pub fn flush_output(state: State(message)) -> State(message) {
   case state.pending_output {
     [] -> state
     pending -> {
-      let _ = option.map(state.output_timer, process.cancel_timer)
+      let _cancelled = option.map(state.output_timer, process.cancel_timer)
       let state =
         State(
           ..state,
@@ -487,7 +487,7 @@ pub fn unwatch_glances(state: State(message)) -> State(message) {
   case state.glance_timer {
     None -> state
     Some(timer) -> {
-      let _ = process.cancel_timer(timer)
+      let _cancelled = process.cancel_timer(timer)
       State(..state, glance_timer: None)
     }
   }

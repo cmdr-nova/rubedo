@@ -28,6 +28,7 @@ import albedo_sdk/hook
 import albedo_sdk/host
 import albedo_sdk/rpc
 import albedo_sdk/store
+import gleam/bool
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/process
@@ -68,11 +69,11 @@ pub fn close_cached_at(state: runtime_state.State, id: String) -> Nil {
 }
 
 pub fn checked_id(id: String) -> Result(String, python.Error) {
-  case string.trim(id) == "" || string.code_unit_size(id) > 256 {
-    True ->
-      Error(python.Invalid("session id must be nonempty and <= 256 bytes"))
-    False -> Ok(id)
-  }
+  use <- bool.guard(
+    when: string.trim(id) == "" || string.code_unit_size(id) > 256,
+    return: Error(python.Invalid("session id must be nonempty and <= 256 bytes")),
+  )
+  Ok(id)
 }
 
 pub fn kernel_routes(
@@ -169,7 +170,7 @@ fn attached_session(
   // A missed optimization leaves the kernel reporting every call.
   case composition.inner_hook_calls(cached.composition) {
     Some(names) -> {
-      let _ = python.configure_hooks(kernel, Some(names))
+      let _configured = python.configure_hooks(kernel, Some(names))
       Nil
     }
     None -> Nil
@@ -292,62 +293,110 @@ pub fn begin_stop(
     _ -> True
   }
   let run = fn() {
-    use lost_retired <- result.try(
-      list.try_fold(failed_cleanups, False, fn(lost, cleanup) {
-        case cleanup() {
-          Ok(Nil) -> Ok(lost)
-          Error("kernel lost before its processes could be supervised") ->
-            Ok(True)
-          Error(reason) -> Error(reason)
-        }
-      }),
+    execute_stop(
+      owner,
+      id,
+      current,
+      cached,
+      action,
+      retry,
+      detach,
+      close,
+      failed_cleanups,
     )
-    use _ <- result.try(case lost_retired {
-      True -> python.stop_recorded(owner, id)
-      False -> Ok(Nil)
-    })
-    use _ <- result.try(case current {
-      Some(session) if detach -> {
-        python.detach(session.kernel)
-        Ok(Nil)
-      }
-      Some(session) ->
-        case python.alive(session.kernel) {
-          True ->
-            case python.stop(session.kernel) {
-              Ok(_) -> Ok(Nil)
-              // The owner can exit during the call (a cell's forced stop ends
-              // it); its recorded processes are then supervised directly.
-              Error(reason) ->
-                case python.alive(session.kernel) {
-                  True -> Error(reason)
-                  False -> python.stop_recorded(owner, id)
-                }
-            }
-          False -> python.stop_recorded(owner, id)
-        }
-      None ->
-        case action {
-          // A restart after a daemon restart may come before the recorded
-          // kernel was attached again; it must not come back afterwards.
-          runtime_state.DeleteKernel(_) | runtime_state.RestartKernel(_) ->
-            python.stop_recorded(owner, id)
-          _ if retry -> python.stop_recorded(owner, id)
-          _ -> Ok(Nil)
-        }
-    })
-    use _ <- result.try(case action {
-      runtime_state.DeleteKernel(_) | runtime_state.RestartKernel(_) ->
-        link.forget_lost(owner, id)
-      _ -> Ok(Nil)
-    })
-    case cached, close {
-      Some(cached), True -> composition.close(cached.composition)
-      _, _ -> Nil
-    }
-    Ok(Nil)
   }
   enqueue_stop(state, id, generation, action, run, None)
+}
+
+fn execute_stop(
+  owner: store.Store,
+  id: String,
+  current: Option(runtime_state.Session),
+  cached: Option(runtime_state.Cached),
+  action: runtime_state.StopAction,
+  retry: Bool,
+  detach: Bool,
+  close: Bool,
+  failed_cleanups: List(fn() -> Result(Nil, String)),
+) -> Result(Nil, String) {
+  use lost_retired <- result.try(
+    list.try_fold(failed_cleanups, False, fn(lost, cleanup) {
+      case cleanup() {
+        Ok(Nil) -> Ok(lost)
+        Error("kernel lost before its processes could be supervised") ->
+          Ok(True)
+        Error(reason) -> Error(reason)
+      }
+    }),
+  )
+  use _ <- result.try(case lost_retired {
+    True -> python.stop_recorded(owner, id)
+    False -> Ok(Nil)
+  })
+  use _ <- result.try(stop_current_or_recorded(
+    owner,
+    id,
+    current,
+    action,
+    retry,
+    detach,
+  ))
+  use _ <- result.try(case action {
+    runtime_state.DeleteKernel(_) | runtime_state.RestartKernel(_) ->
+      link.forget_lost(owner, id)
+    _ -> Ok(Nil)
+  })
+  case cached, close {
+    Some(cached), True -> composition.close(cached.composition)
+    _, _ -> Nil
+  }
+  Ok(Nil)
+}
+
+fn stop_current_or_recorded(
+  owner: store.Store,
+  id: String,
+  current: Option(runtime_state.Session),
+  action: runtime_state.StopAction,
+  retry: Bool,
+  detach: Bool,
+) -> Result(Nil, String) {
+  case current {
+    Some(session) if detach -> {
+      python.detach(session.kernel)
+      Ok(Nil)
+    }
+    Some(session) -> stop_session_kernel(owner, id, session.kernel)
+    None ->
+      case action {
+        // A restart after a daemon restart may come before the recorded
+        // kernel was attached again; it must not come back afterwards.
+        runtime_state.DeleteKernel(_) | runtime_state.RestartKernel(_) ->
+          python.stop_recorded(owner, id)
+        _ if retry -> python.stop_recorded(owner, id)
+        _ -> Ok(Nil)
+      }
+  }
+}
+
+fn stop_session_kernel(
+  owner: store.Store,
+  id: String,
+  kernel: python.Kernel,
+) -> Result(Nil, String) {
+  use <- bool.lazy_guard(when: !python.alive(kernel), return: fn() {
+    python.stop_recorded(owner, id)
+  })
+  case python.stop(kernel) {
+    Ok(_) -> Ok(Nil)
+    // The owner can exit during the call (a cell's forced stop ends
+    // it); its recorded processes are then supervised directly.
+    Error(reason) ->
+      case python.alive(kernel) {
+        True -> Error(reason)
+        False -> python.stop_recorded(owner, id)
+      }
+  }
 }
 
 /// Retire an orphaned worker result through the same bounded stop admission.
@@ -397,17 +446,14 @@ pub fn reconcile_generation(
 }
 
 fn stop_live_driver(kernel: python.Kernel) -> Result(Nil, String) {
-  case python.alive(kernel) {
-    True ->
-      case python.stop(kernel) {
-        Ok(_) -> Ok(Nil)
-        Error(reason) ->
-          case python.alive(kernel) {
-            True -> Error(reason)
-            False -> Ok(Nil)
-          }
+  use <- bool.guard(when: !python.alive(kernel), return: Ok(Nil))
+  case python.stop(kernel) {
+    Ok(_) -> Ok(Nil)
+    Error(reason) ->
+      case python.alive(kernel) {
+        True -> Error(reason)
+        False -> Ok(Nil)
       }
-    False -> Ok(Nil)
   }
 }
 
@@ -488,144 +534,193 @@ pub fn stopped(
   outcome: Result(Nil, String),
 ) -> runtime_state.State {
   case dict.get(state.stopping, id) |> result.try(dict.get(_, generation)) {
-    Ok(runtime_state.Stopping(_, action, reconciles, cleanup, credit)) -> {
-      // Read before the stop clears it: a deleted session's line names the
-      // instance the runtime still held. A session whose kernel the runtime
-      // does not hold writes nothing here: it never had one to stop.
-      let held = case action {
-        runtime_state.DeleteKernel(_) -> dict.get(state.sessions, id)
-        _ -> Error(Nil)
-      }
-      let pending =
-        dict.get(state.stopping, id)
-        |> result.unwrap(dict.new())
-        |> dict.delete(generation)
-      let state =
-        runtime_state.State(..state, stopping: case dict.size(pending) {
-          0 -> dict.delete(state.stopping, id)
-          _ -> dict.insert(state.stopping, id, pending)
-        })
-      case outcome {
-        Ok(_) -> {
-          release_credit(state.admission, credit)
-          dict.get(state.failed_stops, id)
-          |> result.unwrap(dict.new())
-          |> dict.to_list
-          |> list.each(fn(entry) {
-            case list.contains(reconciles, entry.0) {
-              True -> release_credit(state.admission, entry.1.credit)
-              False -> Nil
-            }
-          })
+    Ok(stopping) -> settle_stopped(state, id, generation, stopping, outcome)
+    _ -> state
+  }
+}
+
+fn settle_stopped(
+  state: runtime_state.State,
+  id: String,
+  generation: Reference,
+  stopping: runtime_state.Stopping,
+  outcome: Result(Nil, String),
+) -> runtime_state.State {
+  let runtime_state.Stopping(_, action, reconciles, cleanup, credit) = stopping
+  // Read before the stop clears it: a deleted session's line names the
+  // instance the runtime still held. A session whose kernel the runtime
+  // does not hold writes nothing here: it never had one to stop.
+  let held = case action {
+    runtime_state.DeleteKernel(_) -> dict.get(state.sessions, id)
+    _ -> Error(Nil)
+  }
+  let pending =
+    dict.get(state.stopping, id)
+    |> result.unwrap(dict.new())
+    |> dict.delete(generation)
+  let state =
+    runtime_state.State(..state, stopping: case dict.size(pending) {
+      0 -> dict.delete(state.stopping, id)
+      _ -> dict.insert(state.stopping, id, pending)
+    })
+  release_stop_credits(state, id, outcome, reconciles, credit)
+  let state =
+    update_stop_state(
+      state,
+      id,
+      generation,
+      action,
+      reconciles,
+      cleanup,
+      credit,
+      outcome,
+    )
+  notify_stop_action(action, id, held, outcome)
+  case dict.has_key(state.stopping, id) {
+    True -> state
+    False -> runtime_state.replay(state, id)
+  }
+}
+
+fn release_stop_credits(
+  state: runtime_state.State,
+  id: String,
+  outcome: Result(Nil, String),
+  reconciles: List(Reference),
+  credit: Option(Reference),
+) -> Nil {
+  case outcome {
+    Error(_) -> Nil
+    Ok(_) -> {
+      release_credit(state.admission, credit)
+      dict.get(state.failed_stops, id)
+      |> result.unwrap(dict.new())
+      |> dict.to_list
+      |> list.each(fn(entry) {
+        case list.contains(reconciles, entry.0) {
+          True -> release_credit(state.admission, entry.1.credit)
+          False -> Nil
         }
+      })
+    }
+  }
+}
+
+fn update_stop_state(
+  state: runtime_state.State,
+  id: String,
+  generation: Reference,
+  action: runtime_state.StopAction,
+  reconciles: List(Reference),
+  cleanup: Option(fn() -> Result(Nil, String)),
+  credit: Option(Reference),
+  outcome: Result(Nil, String),
+) -> runtime_state.State {
+  let failures = dict.get(state.failed_stops, id) |> result.unwrap(dict.new())
+  let failures = case outcome {
+    Ok(_) ->
+      list.fold(reconciles, failures, fn(remaining, ref) {
+        dict.delete(remaining, ref)
+      })
+    Error(_) ->
+      case action {
+        runtime_state.RetireKernel -> failures
+        _ -> dict.filter(failures, fn(_, failure) { failure.cleanup != None })
+      }
+  }
+  let state =
+    runtime_state.State(..state, failed_stops: case dict.size(failures) {
+      0 -> dict.delete(state.failed_stops, id)
+      _ -> dict.insert(state.failed_stops, id, failures)
+    })
+  case outcome {
+    Error(reason) ->
+      runtime_state.State(
+        ..state,
+        failed_stops: dict.insert(
+          state.failed_stops,
+          id,
+          dict.insert(
+            failures,
+            generation,
+            runtime_state.FailedStop(reason, cleanup, credit),
+          ),
+        ),
+      )
+    Ok(_) -> clear_stopped_session(state, id, action)
+  }
+}
+
+fn clear_stopped_session(
+  state: runtime_state.State,
+  id: String,
+  action: runtime_state.StopAction,
+) -> runtime_state.State {
+  let state = case action {
+    runtime_state.RetireKernel -> state
+    _ -> runtime_state.without_session(state, id)
+  }
+  case action {
+    runtime_state.ResetKernel(_)
+    | runtime_state.ResetOwned(_)
+    | runtime_state.RestartKernel(_)
+    | runtime_state.RetireKernel -> state
+    _ ->
+      runtime_state.State(
+        ..state,
+        compositions: dict.delete(state.compositions, id),
+        desired: dict.delete(state.desired, id),
+      )
+  }
+}
+
+fn notify_stop_action(
+  action: runtime_state.StopAction,
+  id: String,
+  held: Result(runtime_state.Session, Nil),
+  outcome: Result(Nil, String),
+) -> Nil {
+  case action {
+    runtime_state.ResetOwned(ticket) | runtime_state.ForgetOwned(ticket) -> {
+      log_stop_error("kernel release", id, outcome)
+      admission.complete(ticket, fn() { Nil })
+    }
+    runtime_state.RetireKernel -> log_stop_error("kernel cleanup", id, outcome)
+    runtime_state.DeleteKernel(reply) -> {
+      // A deleted session's kernel goes with it; the line names the
+      // instance the runtime still held, when it held one.
+      case held {
+        Ok(session) ->
+          restart_log.log(restart_log.describe(
+            id,
+            instance(session),
+            None,
+            restart_log.User,
+            None,
+          ))
         Error(_) -> Nil
       }
-      let failures =
-        dict.get(state.failed_stops, id) |> result.unwrap(dict.new())
-      let failures = case outcome {
-        Ok(_) ->
-          list.fold(reconciles, failures, fn(remaining, ref) {
-            dict.delete(remaining, ref)
-          })
-        Error(_) ->
-          case action {
-            runtime_state.RetireKernel -> failures
-            _ ->
-              dict.filter(failures, fn(_, failure) { failure.cleanup != None })
-          }
-      }
-      let state =
-        runtime_state.State(..state, failed_stops: case dict.size(failures) {
-          0 -> dict.delete(state.failed_stops, id)
-          _ -> dict.insert(state.failed_stops, id, failures)
-        })
-      let state = case outcome {
-        Error(reason) ->
-          runtime_state.State(
-            ..state,
-            failed_stops: dict.insert(
-              state.failed_stops,
-              id,
-              dict.insert(
-                failures,
-                generation,
-                runtime_state.FailedStop(reason, cleanup, credit),
-              ),
-            ),
-          )
-        Ok(_) -> {
-          let state = case action {
-            runtime_state.RetireKernel -> state
-            _ -> runtime_state.without_session(state, id)
-          }
-          case action {
-            runtime_state.ResetKernel(_)
-            | runtime_state.ResetOwned(_)
-            | runtime_state.RestartKernel(_)
-            | runtime_state.RetireKernel -> state
-            _ ->
-              runtime_state.State(
-                ..state,
-                compositions: dict.delete(state.compositions, id),
-                desired: dict.delete(state.desired, id),
-              )
-          }
-        }
-      }
-      case action {
-        runtime_state.ResetOwned(ticket) | runtime_state.ForgetOwned(ticket) -> {
-          case outcome {
-            Error(reason) ->
-              log.warning("kernel release " <> id <> ": " <> reason)
-            Ok(_) -> Nil
-          }
-          admission.complete(ticket, fn() { Nil })
-        }
-        runtime_state.RetireKernel ->
-          case outcome {
-            Error(reason) ->
-              log.warning("kernel cleanup " <> id <> ": " <> reason)
-            Ok(_) -> Nil
-          }
-        runtime_state.DeleteKernel(reply) -> {
-          // A deleted session's kernel goes with it; the line names the
-          // instance the runtime still held, when it held one.
-          case held {
-            Ok(session) ->
-              restart_log.log(restart_log.describe(
-                id,
-                instance(session),
-                None,
-                restart_log.User,
-                None,
-              ))
-            Error(_) -> Nil
-          }
-          process.send(reply, outcome)
-        }
-        runtime_state.ResetKernel(reply) | runtime_state.ForgetKernel(reply) -> {
-          case outcome {
-            Error(reason) ->
-              log.warning("kernel release " <> id <> ": " <> reason)
-            Ok(_) -> Nil
-          }
-          process.send(reply, Nil)
-        }
-        runtime_state.RestartKernel(answer) -> {
-          case outcome {
-            Error(reason) ->
-              log.warning("kernel restart " <> id <> ": " <> reason)
-            Ok(_) -> Nil
-          }
-          answer(outcome)
-        }
-      }
-      case dict.has_key(state.stopping, id) {
-        True -> state
-        False -> runtime_state.replay(state, id)
-      }
+      process.send(reply, outcome)
     }
-    _ -> state
+    runtime_state.ResetKernel(reply) | runtime_state.ForgetKernel(reply) -> {
+      log_stop_error("kernel release", id, outcome)
+      process.send(reply, Nil)
+    }
+    runtime_state.RestartKernel(answer) -> {
+      log_stop_error("kernel restart", id, outcome)
+      answer(outcome)
+    }
+  }
+}
+
+fn log_stop_error(
+  label: String,
+  id: String,
+  outcome: Result(Nil, String),
+) -> Nil {
+  case outcome {
+    Error(reason) -> log.warning(label <> " " <> id <> ": " <> reason)
+    Ok(_) -> Nil
   }
 }
 
