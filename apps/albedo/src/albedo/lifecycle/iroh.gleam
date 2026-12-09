@@ -452,25 +452,7 @@ pub fn supervise(
   name: Name(Message),
   ingress: Ingress,
 ) -> Nil {
-  let effects =
-    Effects(
-      find: executable,
-      spawn: fn(binary, relay) { spawn(binary, home, port, relay) },
-      load: fn() { iroh_grants.load(home) },
-      save: fn(grants) { iroh_grants.save(home, grants) },
-      sync: fn() { iroh_grants.sync(home) },
-      command: fn(port, line) {
-        albedo_ports.command(port, <<line:utf8, "\n">>)
-      },
-      delivery_ms:,
-      move_ms: #(online_ms, move_confirm_ms),
-      nearest: fn() { option.from_result(iroh_relay.nearest()) },
-      chose: fn(relay) {
-        log.warning("pairing: chose the relay " <> relay <> " automatically")
-      },
-      timing: timing(),
-      ingress:,
-    )
+  let effects = companion_effects(home, port, ingress)
   let daemon = process.self()
   let _supervisor =
     process.spawn_unlinked(fn() {
@@ -501,6 +483,25 @@ pub fn supervise(
       }
     })
   Nil
+}
+
+fn companion_effects(home: String, port: Int, ingress: Ingress) -> Effects {
+  Effects(
+    find: executable,
+    spawn: fn(binary, relay) { spawn(binary, home, port, relay) },
+    load: fn() { iroh_grants.load(home) },
+    save: fn(grants) { iroh_grants.save(home, grants) },
+    sync: fn() { iroh_grants.sync(home) },
+    command: fn(port, line) { albedo_ports.command(port, <<line:utf8, "\n">>) },
+    delivery_ms:,
+    move_ms: #(online_ms, move_confirm_ms),
+    nearest: fn() { option.from_result(iroh_relay.nearest()) },
+    chose: fn(relay) {
+      log.warning("pairing: chose the relay " <> relay <> " automatically")
+    },
+    timing: timing(),
+    ingress:,
+  )
 }
 
 /// Starts the pairing actor under `name`. `supervise` calls this with the
