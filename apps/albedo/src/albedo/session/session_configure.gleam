@@ -27,6 +27,7 @@ import albedo_sdk/profiles as configuration
 import albedo_sdk/settings_store
 import albedo_sdk/store
 import albedo_sdk/transcript
+import gleam/bool
 import gleam/dict
 import gleam/list
 import gleam/option.{None, Some}
@@ -64,14 +65,10 @@ pub fn change(
       |> refusal.storage,
     )
     use #(expected, patch) <- result.try(request_patch(state, current, request))
-    use _ <- result.try(
-      case
-        current.revision == expected.revision
-        && current.family.revision == expected.family_revision
-      {
-        True -> Ok(Nil)
-        False -> Error(refusal.ConfigurationChanged)
-      },
+    use <- bool.guard(
+      current.revision != expected.revision
+        || current.family.revision != expected.family_revision,
+      Error(refusal.ConfigurationChanged),
     )
     use candidate <- result.try(normalize_strategies(
       config.apply(current, patch),
@@ -79,24 +76,7 @@ pub fn change(
       runtime.installed(state.host),
     ))
     // A new model/profile must not inherit a previous billable opt-in.
-    let candidate = case
-      patch.fast == None
-      && {
-        candidate.provider_profile != current.provider_profile
-        || candidate.model != current.model
-      }
-    {
-      True -> config.Configuration(..candidate, fast: False)
-      False -> candidate
-    }
-    let candidate = case
-      patch.cyber_access,
-      candidate.provider_profile != current.provider_profile
-      || candidate.model != current.model
-    {
-      None, True -> config.Configuration(..candidate, cyber_access: None)
-      _, _ -> candidate
-    }
+    let candidate = reset_model_options(candidate, current, patch)
     let cyber_changed = candidate.cyber_access != current.cyber_access
     let fast_changed = candidate.fast != current.fast
     let model_changed =
@@ -113,98 +93,27 @@ pub fn change(
         { model_changed || fast_changed || cyber_changed }
         && !is_switch(request)
       }
-    use _ <- result.try(
-      case
-        requires_idle
-        && { turn.running(state.activity) != None || state.booting != None }
-      {
-        True -> Error(refusal.Busy("session_busy"))
-        False -> Ok(Nil)
-      },
+    use <- bool.guard(
+      requires_idle
+        && { turn.running(state.activity) != None || state.booting != None },
+      Error(refusal.Busy("session_busy")),
     )
-    let validate = case request {
-      Conditional(..) | SelectContextWindow(..) | SelectName(..) ->
-        model_changed
-      SelectModel(..) | SwitchModel(..) | SelectEffort(..) -> True
-    }
-    use #(state, observed_provider, candidate) <- result.try(case validate {
-      False -> Ok(#(state, None, candidate))
-      True ->
-        validate_model(state, candidate, request)
-        |> result.map(fn(value) { #(value.0, Some(value.1), value.2) })
-    })
-    use observed_provider <- result.try(
-      case
-        candidate.fast
-        && { fast_changed || model_changed || patch.fast == Some(True) }
-      {
-        False -> Ok(observed_provider)
-        True -> {
-          use provider <- result.try(
-            configuration.named(state.home, candidate.provider_profile)
-            |> result.map_error(refusal.ProviderUnconfigured),
-          )
-          use _ <- result.try(
-            case
-              session_provider.fast_mode(
-                state,
-                candidate.provider_profile,
-                candidate.model,
-                provider.protocol,
-                candidate.effort,
-              )
-            {
-              extension.FastAvailable(_, _) -> Ok(Nil)
-              extension.FastUnavailable(reason) ->
-                Error(refusal.FastUnsupported(reason))
-              extension.FastUnknown(reason) ->
-                Error(refusal.FastUnknown(reason))
-            },
-          )
-          Ok(Some(provider))
-        }
-      },
+    use #(state, observed_provider, candidate) <- result.try(
+      validate_requested_model(state, candidate, request, model_changed),
     )
-    use observed_provider <- result.try(case candidate.cyber_access {
-      None -> Ok(observed_provider)
-      Some("daybreak_blue")
-        if patch.cyber_access == None
-        && candidate.cyber_access == current.cyber_access
-        && candidate.model == current.model
-        && candidate.provider_profile == current.provider_profile
-      -> Ok(observed_provider)
-      Some("daybreak_blue") -> {
-        use provider <- result.try(
-          configuration.named(state.home, candidate.provider_profile)
-          |> result.map_error(refusal.ProviderUnconfigured),
-        )
-        use _ <- result.try(
-          case
-            runtime.cyber_access(
-              state.host,
-              state.info.id,
-              state.home,
-              candidate.provider_profile,
-              provider.extension,
-              candidate.model,
-              provider.protocol,
-            )
-          {
-            Ok(True) -> Ok(Nil)
-            Ok(False) ->
-              Error(refusal.Unavailable(
-                "Daybreak Blue unavailable for selected account/model",
-              ))
-            Error(reason) ->
-              Error(refusal.Unavailable(
-                "cannot verify Daybreak Blue: " <> reason,
-              ))
-          },
-        )
-        Ok(Some(provider))
-      }
-      Some(_) -> Error(refusal.Unavailable("unsupported cyber_access"))
-    })
+    use observed_provider <- result.try(validate_fast_mode(
+      state,
+      candidate,
+      fast_changed || model_changed || patch.fast == Some(True),
+      observed_provider,
+    ))
+    use observed_provider <- result.try(validate_cyber_access(
+      state,
+      candidate,
+      current,
+      patch,
+      observed_provider,
+    ))
     let protocol = case observed_provider {
       Some(provider) -> provider.protocol
       None -> state.info.protocol
@@ -261,79 +170,225 @@ pub fn change(
   }
   case prepared {
     Error(error) -> #(state, Error(error))
-    Ok(#(state, protocol, saved, renumbered, model_changed, context_changed)) -> {
-      let history = case model_changed {
-        True ->
-          option.map(state.history, session_history.tag_unknown_provider(
-            _,
-            state.info.provider,
-          ))
-        False -> state.history
-      }
+    Ok(#(state, protocol, saved, renumbered, model_changed, context_changed)) ->
+      apply_saved_configuration(
+        state,
+        request,
+        protocol,
+        saved,
+        renumbered,
+        model_changed,
+        context_changed,
+      )
+  }
+}
+
+fn reset_model_options(
+  candidate: config.Configuration,
+  current: config.Configuration,
+  patch: config.Patch,
+) -> config.Configuration {
+  let candidate = case
+    patch.fast == None
+    && {
+      candidate.provider_profile != current.provider_profile
+      || candidate.model != current.model
+    }
+  {
+    True -> config.Configuration(..candidate, fast: False)
+    False -> candidate
+  }
+  case
+    patch.cyber_access,
+    candidate.provider_profile != current.provider_profile
+    || candidate.model != current.model
+  {
+    None, True -> config.Configuration(..candidate, cyber_access: None)
+    _, _ -> candidate
+  }
+}
+
+fn validate_requested_model(
+  state: session_state.State(message),
+  candidate: config.Configuration,
+  request: Request,
+  model_changed: Bool,
+) -> Result(
+  #(
+    session_state.State(message),
+    option.Option(configuration.Provider),
+    config.Configuration,
+  ),
+  Refusal,
+) {
+  let validate = case request {
+    Conditional(..) | SelectContextWindow(..) | SelectName(..) -> model_changed
+    SelectModel(..) | SwitchModel(..) | SelectEffort(..) -> True
+  }
+  case validate {
+    False -> Ok(#(state, None, candidate))
+    True ->
+      validate_model(state, candidate, request)
+      |> result.map(fn(value) { #(value.0, Some(value.1), value.2) })
+  }
+}
+
+fn validate_fast_mode(
+  state: session_state.State(message),
+  candidate: config.Configuration,
+  changed: Bool,
+  observed_provider: option.Option(configuration.Provider),
+) -> Result(option.Option(configuration.Provider), Refusal) {
+  use <- bool.guard(!candidate.fast || !changed, Ok(observed_provider))
+  use provider <- result.try(
+    configuration.named(state.home, candidate.provider_profile)
+    |> result.map_error(refusal.ProviderUnconfigured),
+  )
+  use _ <- result.try(
+    case
+      session_provider.fast_mode(
+        state,
+        candidate.provider_profile,
+        candidate.model,
+        provider.protocol,
+        candidate.effort,
+      )
+    {
+      extension.FastAvailable(_, _) -> Ok(Nil)
+      extension.FastUnavailable(reason) ->
+        Error(refusal.FastUnsupported(reason))
+      extension.FastUnknown(reason) -> Error(refusal.FastUnknown(reason))
+    },
+  )
+  Ok(Some(provider))
+}
+
+fn validate_cyber_access(
+  state: session_state.State(message),
+  candidate: config.Configuration,
+  current: config.Configuration,
+  patch: config.Patch,
+  observed_provider: option.Option(configuration.Provider),
+) -> Result(option.Option(configuration.Provider), Refusal) {
+  case candidate.cyber_access {
+    None -> Ok(observed_provider)
+    Some("daybreak_blue")
+      if patch.cyber_access == None
+      && candidate.cyber_access == current.cyber_access
+      && candidate.model == current.model
+      && candidate.provider_profile == current.provider_profile
+    -> Ok(observed_provider)
+    Some("daybreak_blue") -> {
+      use provider <- result.try(
+        configuration.named(state.home, candidate.provider_profile)
+        |> result.map_error(refusal.ProviderUnconfigured),
+      )
+      use _ <- result.try(
+        case
+          runtime.cyber_access(
+            state.host,
+            state.info.id,
+            state.home,
+            candidate.provider_profile,
+            provider.extension,
+            candidate.model,
+            provider.protocol,
+          )
+        {
+          Ok(True) -> Ok(Nil)
+          Ok(False) ->
+            Error(refusal.Unavailable(
+              "Daybreak Blue unavailable for selected account/model",
+            ))
+          Error(reason) ->
+            Error(refusal.Unavailable("cannot verify Daybreak Blue: " <> reason))
+        },
+      )
+      Ok(Some(provider))
+    }
+    Some(_) -> Error(refusal.Unavailable("unsupported cyber_access"))
+  }
+}
+
+fn apply_saved_configuration(
+  state: session_state.State(message),
+  request: Request,
+  protocol: types.Protocol,
+  saved: config.Configuration,
+  renumbered: List(String),
+  model_changed: Bool,
+  context_changed: Bool,
+) -> #(session_state.State(message), Result(config.Configuration, Refusal)) {
+  let history = case model_changed {
+    True ->
+      option.map(state.history, session_history.tag_unknown_provider(
+        _,
+        state.info.provider,
+      ))
+    False -> state.history
+  }
+  let state =
+    session_state.State(
+      ..state,
+      info: session_info.Info(
+        ..state.info,
+        title: config.display_name(saved),
+        provider: saved.provider_profile,
+        model: saved.model,
+        protocol: protocol,
+        effort: saved.effort,
+        fast: saved.fast,
+        cyber_access: saved.cyber_access,
+      ),
+      history: history,
+      safety_halted: case
+        model_changed || saved.cyber_access != state.info.cyber_access
+      {
+        True -> None
+        False -> state.safety_halted
+      },
+      context: case model_changed || context_changed {
+        True -> session_state.unprepared()
+        False -> state.context
+      },
+    )
+  let base = "/sessions/" <> state.info.id
+  bus.invalidate(
+    [
+      "/sessions",
+      base,
+      ..list.map(renumbered, fn(session) { "/sessions/" <> session })
+    ],
+    [state.info.id, ..renumbered],
+    False,
+  )
+  let state = case request {
+    Conditional(_, patch)
+      if patch.prompts != None || patch.assistant_name != None
+    -> {
+      // The transaction released durable prompt pins; discard the old
+      // identity's in-memory history and provider cache before reloading.
       let state =
         session_state.State(
           ..state,
-          info: session_info.Info(
-            ..state.info,
-            title: config.display_name(saved),
-            provider: saved.provider_profile,
-            model: saved.model,
-            protocol: protocol,
-            effort: saved.effort,
-            fast: saved.fast,
-            cyber_access: saved.cyber_access,
-          ),
-          history: history,
-          safety_halted: case
-            model_changed || saved.cyber_access != state.info.cyber_access
-          {
-            True -> None
-            False -> state.safety_halted
-          },
-          context: case model_changed || context_changed {
-            True -> session_state.unprepared()
-            False -> state.context
-          },
+          history: None,
+          pin: loop.Unpinned,
+          prepared_head: None,
+          latest_usage: None,
+          context: session_state.unprepared(),
         )
-      let base = "/sessions/" <> state.info.id
-      bus.invalidate(
-        [
-          "/sessions",
-          base,
-          ..list.map(renumbered, fn(session) { "/sessions/" <> session })
-        ],
-        [state.info.id, ..renumbered],
-        False,
-      )
-      let state = case request {
-        Conditional(_, patch)
-          if patch.prompts != None || patch.assistant_name != None
-        -> {
-          // The transaction released durable prompt pins; discard the old
-          // identity's in-memory history and provider cache before reloading.
-          let state =
-            session_state.State(
-              ..state,
-              history: None,
-              pin: loop.Unpinned,
-              prepared_head: None,
-              latest_usage: None,
-              context: session_state.unprepared(),
-            )
-          session_extensions.refresh_prompts(state)
-        }
-        _ -> state
-      }
-      let state = state |> session_state.invalidate(view.StaleSession, base)
-      let state = case model_changed || context_changed {
-        True ->
-          state
-          |> session_state.invalidate(view.StaleContext, base <> "/context")
-        False -> state
-      }
-      #(state, Ok(saved))
+      session_extensions.refresh_prompts(state)
     }
+    _ -> state
   }
+  let state = state |> session_state.invalidate(view.StaleSession, base)
+  let state = case model_changed || context_changed {
+    True ->
+      state
+      |> session_state.invalidate(view.StaleContext, base <> "/context")
+    False -> state
+  }
+  #(state, Ok(saved))
 }
 
 fn is_switch(request: Request) -> Bool {
