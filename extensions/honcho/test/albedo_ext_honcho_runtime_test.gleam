@@ -848,37 +848,11 @@ pub fn slow_http_on_session_a_does_not_block_session_b_test() -> Nil {
           let release_slow = process.new_subject()
           process.send(slow_entered, release_slow)
           let _ = process.receive(release_slow, 10_000)
-          let body =
-            json.array(
-              [
-                json.object([
-                  #("id", json.string("rcpt-slow")),
-                  #(
-                    "metadata",
-                    json.object([#("albedo_source", json.string("src-slow"))]),
-                  ),
-                ]),
-              ],
-              fn(x) { x },
-            )
-            |> json.to_string
+          let body = receipt_response("slow")
           #(200, body)
         }
         False -> {
-          let body =
-            json.array(
-              [
-                json.object([
-                  #("id", json.string("rcpt-fast")),
-                  #(
-                    "metadata",
-                    json.object([#("albedo_source", json.string("src-fast"))]),
-                  ),
-                ]),
-              ],
-              fn(x) { x },
-            )
-            |> json.to_string
+          let body = receipt_response("fast")
           process.send(fast_replied, Nil)
           #(200, body)
         }
@@ -930,71 +904,17 @@ pub fn slow_http_on_session_a_does_not_block_session_b_test() -> Nil {
   let access = ledger.Access(db, fn(_) { Ok(#(None, "")) })
 
   // Start with only s-slow queued so Start cannot process s-fast beforehand.
-  seed_session(ledger, "s-slow")
-  let assert Ok(slow_opening) = ledger.opening(access, "s-slow")
-  let assert Ok(_) =
-    store.writing(ledger, fn(conn) {
-      use _ <- result.try(sql.bind(
-        conn,
-        "s-slow",
-        slow_opening.token,
-        url,
-        "ws",
-        "human",
-        "assistant",
-        "remote-slow",
-        0,
-        0,
-      ))
-      use _ <- result.try(sql.record_success(
-        conn,
-        1,
-        "s-slow",
-        slow_opening.token,
-      ))
-      sql.enqueue(conn, "s-slow", 1, 0, "human", "src-slow", "hello", None)
-    })
+  enqueue_delivery(ledger, access, url, "slow")
 
   let manager = worker.new()
   let assert Ok(#(peer_reg, stop_peers)) = peers.start(["honcho"])
-  let assert Ok(_) =
-    delivery.start(
-      dummy_startup(db, peer_reg, enabled),
-      manager,
-      fn(_) { Ok(#(None, "")) },
-      fn(_, _, _, _, _) { Ok(True) },
-      fn(_, _, _, _, _) { Ok(Nil) },
-      fn(_, _) { hook.proceed },
-    )
+  start_delivery(db, peer_reg, manager, enabled)
   // Block session A in HTTP.
   worker.send(manager, worker.Wake("s-slow"))
   let assert Ok(release_slow) = process.receive(slow_entered, 10_000)
 
   // Now enroll and wake session B while session A is held in HTTP (< 3000ms header budget).
-  seed_session(ledger, "s-fast")
-  let assert Ok(fast_opening) = ledger.opening(access, "s-fast")
-  let assert Ok(_) =
-    store.writing(ledger, fn(conn) {
-      use _ <- result.try(sql.bind(
-        conn,
-        "s-fast",
-        fast_opening.token,
-        url,
-        "ws",
-        "human",
-        "assistant",
-        "remote-fast",
-        0,
-        0,
-      ))
-      use _ <- result.try(sql.record_success(
-        conn,
-        1,
-        "s-fast",
-        fast_opening.token,
-      ))
-      sql.enqueue(conn, "s-fast", 1, 0, "human", "src-fast", "hello", None)
-    })
+  enqueue_delivery(ledger, access, url, "fast")
 
   worker.send(manager, worker.Wake("s-fast"))
   assert process.receive(fast_replied, 1500) == Ok(Nil)
@@ -1025,6 +945,82 @@ pub fn slow_http_on_session_a_does_not_block_session_b_test() -> Nil {
   stop_peers()
   assert store.close(ledger) == Ok(Nil)
   stop_server()
+}
+
+fn enqueue_delivery(
+  ledger: store.Store,
+  access: ledger.Access,
+  url: String,
+  tag: String,
+) -> Nil {
+  seed_session(ledger, "s-" <> tag)
+  let assert Ok(opening) = ledger.opening(access, "s-" <> tag)
+  let assert Ok(_) =
+    store.writing(ledger, fn(conn) {
+      use _ <- result.try(sql.bind(
+        conn,
+        "s-" <> tag,
+        opening.token,
+        url,
+        "ws",
+        "human",
+        "assistant",
+        "remote-" <> tag,
+        0,
+        0,
+      ))
+      use _ <- result.try(sql.record_success(
+        conn,
+        1,
+        "s-" <> tag,
+        opening.token,
+      ))
+      sql.enqueue(
+        conn,
+        "s-" <> tag,
+        1,
+        0,
+        "human",
+        "src-" <> tag,
+        "hello",
+        None,
+      )
+    })
+  Nil
+}
+
+fn receipt_response(tag: String) -> String {
+  json.array(
+    [
+      json.object([
+        #("id", json.string("rcpt-" <> tag)),
+        #(
+          "metadata",
+          json.object([#("albedo_source", json.string("src-" <> tag))]),
+        ),
+      ]),
+    ],
+    fn(x) { x },
+  )
+  |> json.to_string
+}
+
+fn start_delivery(
+  db: storage.Storage,
+  peer_reg: peers.Peers,
+  manager: worker.Manager,
+  enabled: fn() -> Bool,
+) -> Nil {
+  let assert Ok(_) =
+    delivery.start(
+      dummy_startup(db, peer_reg, enabled),
+      manager,
+      fn(_) { Ok(#(None, "")) },
+      fn(_, _, _, _, _) { Ok(True) },
+      fn(_, _, _, _, _) { Ok(Nil) },
+      fn(_, _) { hook.proceed },
+    )
+  Nil
 }
 
 pub fn standing_and_selection_gating_and_retirement_test() -> Nil {
