@@ -84,45 +84,59 @@ pub fn observe(
         |> result.map_error(session_catalog.Failed)
       })
     runtime_state.CatalogReply(_) ->
-      runtime_state.CatalogResult({
-        use _ <- result.try(case discovered {
-          Error(session_catalog.SessionMissing) ->
-            Error(session_catalog.SessionMissing)
-          _ -> Ok(Nil)
-        })
-        Ok(runtime_state.CatalogObservation(
-          result.map(discovered, fn(value) { value.snapshot }),
-          option.then(cached, fn(value) { value.loaded_revision }),
-          option.map(cached, fn(value) {
-            composition.command_entries(value.composition)
-          })
-            |> option.unwrap([]),
-          option.map(cached, fn(value) {
-            composition.client_commands(value.composition)
-          })
-            |> option.unwrap([]),
-        ))
-      })
+      runtime_state.CatalogResult(catalog_observation(discovered, cached))
   }
-  let discovered =
-    albedo_protect.attempt(fn() {
-      use value <- result.try(discovered)
-      use unchanged <- result.try(case reply {
-        runtime_state.CompositionReply(_) ->
-          session_catalog.saved_key(home, inventory, id)
-          |> result.map(fn(saved) { saved == value.saved })
-        runtime_state.CatalogReply(_) ->
-          session_catalog.inputs(home, inventory, id)
-          |> result.map(fn(after) { after.key == value.inputs })
-      })
-      case unchanged {
-        True -> Ok(value)
-        False -> Error(session_catalog.Superseded(session_catalog.Observation))
-      }
-    })
-    |> result.map_error(session_catalog.Failed)
-    |> result.flatten
+  let discovered = verify_observed_basis(discovered, inventory, home, id, reply)
   #(discovered, observed)
+}
+
+fn catalog_observation(
+  discovered: Result(runtime_state.Desired, session_catalog.Failure),
+  cached: Option(runtime_state.Cached),
+) -> Result(runtime_state.CatalogObservation, session_catalog.Failure) {
+  use _ <- result.try(case discovered {
+    Error(session_catalog.SessionMissing) ->
+      Error(session_catalog.SessionMissing)
+    _ -> Ok(Nil)
+  })
+  Ok(runtime_state.CatalogObservation(
+    result.map(discovered, fn(value) { value.snapshot }),
+    option.then(cached, fn(value) { value.loaded_revision }),
+    option.map(cached, fn(value) {
+      composition.command_entries(value.composition)
+    })
+      |> option.unwrap([]),
+    option.map(cached, fn(value) {
+      composition.client_commands(value.composition)
+    })
+      |> option.unwrap([]),
+  ))
+}
+
+fn verify_observed_basis(
+  discovered: Result(runtime_state.Desired, session_catalog.Failure),
+  inventory: session_catalog.Inventory,
+  home: String,
+  id: String,
+  reply: runtime_state.ObservationReply,
+) -> Result(runtime_state.Desired, session_catalog.Failure) {
+  albedo_protect.attempt(fn() {
+    use value <- result.try(discovered)
+    use unchanged <- result.try(case reply {
+      runtime_state.CompositionReply(_) ->
+        session_catalog.saved_key(home, inventory, id)
+        |> result.map(fn(saved) { saved == value.saved })
+      runtime_state.CatalogReply(_) ->
+        session_catalog.inputs(home, inventory, id)
+        |> result.map(fn(after) { after.key == value.inputs })
+    })
+    case unchanged {
+      True -> Ok(value)
+      False -> Error(session_catalog.Superseded(session_catalog.Observation))
+    }
+  })
+  |> result.map_error(session_catalog.Failed)
+  |> result.flatten
 }
 
 /// Trusted embeddings may prepare kernels without a daemon session row. They
