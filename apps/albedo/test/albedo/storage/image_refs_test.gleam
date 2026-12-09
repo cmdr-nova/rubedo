@@ -71,7 +71,7 @@ fn step(ledger: store.Store, model: Model, op: Op) -> Model {
           Nil
         }
       }
-      let input = types.UserImage("look", list.map(images, fn(n) { image(n) }))
+      let input = types.UserImage("look", list.map(images, image))
       let assert Ok(_) =
         conversation.commit(ledger, session, [input], session_info.Idle)
       dict.upsert(model, session, fn(found) {
@@ -92,21 +92,25 @@ fn step(ledger: store.Store, model: Model, op: Op) -> Model {
       }
     }
     Derive -> {
-      list.each(hashes(ledger), fn(hash) {
-        let assert Ok(_) =
-          stored_images.save_thumbnail(ledger, hash, 64, "image/png", <<1>>)
-        let assert Ok(_) =
-          stored_images.save_copy(
-            ledger,
-            hash,
-            "profile",
-            Ok(stored_images.Derived("image/png", <<2>>, 1, 1)),
-            None,
-          )
-      })
+      save_derivatives(ledger)
       model
     }
   }
+}
+
+fn save_derivatives(ledger: store.Store) -> Nil {
+  list.each(hashes(ledger), fn(hash) {
+    let assert Ok(_) =
+      stored_images.save_thumbnail(ledger, hash, 64, "image/png", <<1>>)
+    let assert Ok(_) =
+      stored_images.save_copy(
+        ledger,
+        hash,
+        "profile",
+        Ok(stored_images.Derived("image/png", <<2>>, 1, 1)),
+        None,
+      )
+  })
 }
 
 /// One stored payload per distinct image a live session names; every
