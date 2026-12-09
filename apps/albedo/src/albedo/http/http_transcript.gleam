@@ -122,16 +122,7 @@ pub fn project(
     )
     |> result.map_error(refusal.unavailable),
   )
-  let entries = history_projection.project(source)
-  let entries = case cursor.only_continuations {
-    True -> list.filter(entries, fn(entry) { entry.kind == "continuation" })
-    False -> entries
-  }
-  let projected = case view {
-    "checkpoints" ->
-      list.filter(entries, fn(entry) { entry.checkpoint != None })
-    _ -> entries
-  }
+  let projected = projected_entries(source, cursor, view)
   let #(skipped, shown) = case cursor.direction, cursor.entry_offset {
     "before", 0 ->
       newest(
@@ -143,28 +134,9 @@ pub fn project(
   // A backwards page that starts inside a row continues with that row's
   // earlier entries: the older page reads the row again and leaves out the
   // entries from here on, which this page and newer ones show.
-  let #(first_position, hidden) = case cursor.direction, shown {
-    "before", [first, ..] ->
-      case list.drop(projected, skipped - 1) |> list.first, skipped > 0 {
-        Ok(before), True if before.position == first.position -> #(
-          first.position + 1,
-          list.count(list.drop(projected, skipped), fn(entry) {
-            entry.position == first.position
-          }),
-        )
-        _, _ -> #(first.position, 0)
-      }
-    _, _ -> #(
-      list.first(source.entries)
-        |> result.map(fn(entry) { entry.source.seq })
-        |> result.unwrap(cursor.position),
-      0,
-    )
-  }
-  let last_position =
-    list.last(source.entries)
-    |> result.map(fn(entry) { entry.source.seq })
-    |> result.unwrap(cursor.position)
+  let #(first_position, hidden) =
+    older_position(cursor, shown, projected, skipped, source)
+
   let older = case
     source.has_older || skipped > 0 && cursor.direction == "before"
   {
@@ -188,15 +160,102 @@ pub fn project(
       )
     False -> json.null()
   }
-  let newer = case skipped + list.length(shown) < list.length(projected) {
-    True ->
-      token(
-        secret,
-        id,
-        view,
-        limit,
-        Cursor(..cursor, entry_offset: skipped + list.length(shown)),
+  let newer =
+    newer_token(
+      secret,
+      id,
+      view,
+      limit,
+      cursor,
+      source,
+      skipped + list.length(shown),
+      list.length(projected),
+    )
+  let items = case view {
+    "checkpoints" ->
+      json.array(
+        list.filter_map(shown, fn(entry) {
+          history_projection.checkpoint(entry) |> option.to_result(Nil)
+        }),
+        fn(item) { item },
       )
+    _ ->
+      json.array(shown, history_projection.encode(
+        id,
+        _,
+        262_144 / int.max(1, list.length(shown)),
+      ))
+  }
+  Ok(
+    json.object([
+      #("items", items),
+      #("older", older),
+      #("newer", newer),
+      #("high_water", json.int(cursor.upper)),
+    ]),
+  )
+}
+
+fn projected_entries(
+  source: conversation.SourcePage,
+  cursor: Cursor,
+  view: String,
+) -> List(history_projection.Entry) {
+  let entries = history_projection.project(source)
+  let entries = case cursor.only_continuations {
+    True -> list.filter(entries, fn(entry) { entry.kind == "continuation" })
+    False -> entries
+  }
+  case view {
+    "checkpoints" ->
+      list.filter(entries, fn(entry) { entry.checkpoint != None })
+    _ -> entries
+  }
+}
+
+fn older_position(
+  cursor: Cursor,
+  shown: List(history_projection.Entry),
+  projected: List(history_projection.Entry),
+  skipped: Int,
+  source: conversation.SourcePage,
+) -> #(Int, Int) {
+  case cursor.direction, shown {
+    "before", [first, ..] ->
+      case list.drop(projected, skipped - 1) |> list.first, skipped > 0 {
+        Ok(before), True if before.position == first.position -> #(
+          first.position + 1,
+          list.count(list.drop(projected, skipped), fn(entry) {
+            entry.position == first.position
+          }),
+        )
+        _, _ -> #(first.position, 0)
+      }
+    _, _ -> #(
+      list.first(source.entries)
+        |> result.map(fn(entry) { entry.source.seq })
+        |> result.unwrap(cursor.position),
+      0,
+    )
+  }
+}
+
+fn newer_token(
+  secret: String,
+  id: String,
+  view: String,
+  limit: Int,
+  cursor: Cursor,
+  source: conversation.SourcePage,
+  end: Int,
+  total: Int,
+) -> json.Json {
+  let last_position =
+    list.last(source.entries)
+    |> result.map(fn(entry) { entry.source.seq })
+    |> result.unwrap(cursor.position)
+  case end < total {
+    True -> token(secret, id, view, limit, Cursor(..cursor, entry_offset: end))
     False ->
       case source.more_continuations {
         True -> {
@@ -244,29 +303,6 @@ pub fn project(
           }
       }
   }
-  let items = case view {
-    "checkpoints" ->
-      json.array(
-        list.filter_map(shown, fn(entry) {
-          history_projection.checkpoint(entry) |> option.to_result(Nil)
-        }),
-        fn(item) { item },
-      )
-    _ ->
-      json.array(shown, history_projection.encode(
-        id,
-        _,
-        262_144 / int.max(1, list.length(shown)),
-      ))
-  }
-  Ok(
-    json.object([
-      #("items", items),
-      #("older", older),
-      #("newer", newer),
-      #("high_water", json.int(cursor.upper)),
-    ]),
-  )
 }
 
 /// The newest `limit` entries of a backwards page and how many come before
