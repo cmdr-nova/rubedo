@@ -479,52 +479,7 @@ fn converse(
   )
   // The stream callbacks run in the stream's own process and are copied there
   // with everything they capture: they take these fields, not the loop state.
-  let #(run_id, publish, progress_delta) = #(
-    state.run_id,
-    state.publish,
-    state.progress_delta,
-  )
-  let answer = fn(request: types.Request) {
-    let prefix = request_prefix(request, prefix_original, prepared.observation)
-    call(
-      call_context(state),
-      requests.Turn,
-      request,
-      prefix,
-      requests.input_chain_from_head(prefix.head_hash, request.input),
-      publish,
-      fn(event) {
-        case
-          view.stream_event(run_id, run_id <> ":" <> int.to_string(step), event)
-        {
-          Some(serialized) ->
-            case publish(serialized) {
-              True -> types.Continue
-              False -> types.Stop
-            }
-          None -> types.Continue
-        }
-      },
-      fn(attempt, event) {
-        case event {
-          types.ArgumentsDelta(output_index, name, fragment) ->
-            case progress_delta(step, attempt, output_index, name, fragment) {
-              True -> types.Continue
-              False -> types.Stop
-            }
-          _ -> types.Continue
-        }
-      },
-      state.progress_reset,
-      state.salvage,
-      state.spent + 1,
-      accepted_timeouts: state.accepted_timeouts,
-      restart: state.restart,
-    )
-    |> result.map_error(fn(error) {
-      ProviderFailed(error, describe(state.upstream, state.model, error))
-    })
-  }
+  let answer = turn_answer(state, step, prefix_original, prepared.observation)
   let first = answer(request)
   use <- overflowed(state, id, inputs, step, first)
   use called <- result.try(first)
@@ -532,53 +487,9 @@ fn converse(
   // A turn that ends with neither a reply nor a call left the user nothing.
   // Sending the same request again buys another full reasoning pass that
   // likely ends the same way, so the one retry says what went wrong.
-  use called <- result.try(
-    case speechless(answered.turn) && !state.allow_empty_reply() {
-      False -> Ok(Answered(answered))
-      True -> {
-        let nudge = types.User(speechless_nudge)
-        case state.publish(view.Retry(state.run_id, 2, speechless_retry, 0)) {
-          False -> Error(RunFailed("cancelled"))
-          True ->
-            answer(
-              types.Request(
-                ..request,
-                input: list.append(request.input, [nudge]),
-              ),
-            )
-        }
-      }
-    },
-  )
+  use called <- result.try(retry_empty_turn(state, request, answered, answer))
   use Called(attempt, row, turn, sent) <- go_on(state, id, inputs, step, called)
-  let cache = fading(state, sent)
-  let cache_loss = case row {
-    Some(id) ->
-      requests.cache_loss(
-        runtime.ledger(state.host),
-        state.session,
-        id,
-        option.then(cache, cache_fade.whole_for_ms),
-      )
-    None -> None
-  }
-  // The successful attempt's span, as its request row records it. A clock
-  // that steps back reads as zero.
-  let completed_usage =
-    usage.from_completion(
-      state.model,
-      turn.usage,
-      usage.now(),
-      cache,
-      Some(int.max(0, sent.finished_ms - sent.started_ms)),
-      cache_loss,
-    )
-  // Each report teaches the route's estimate how the provider counts.
-  case turn.usage {
-    Some(reported_usage) ->
-      size.observe(route(state), reported_usage.input_tokens, request)
-    None -> Nil
-  }
+  let completed_usage = completion_usage(state, sent, row, turn, request)
   let replay = list.map(turn.output, types.Replay)
   // The request row learns the seq of the row it produced, and the session
   // its usage, in the response's own commit.
@@ -647,81 +558,207 @@ fn converse(
             ),
           ))
       }
-    calls -> {
-      let limits = state.upstream.images
-      let held = runtime.clips_held(state.host, limits, history)
-      use #(ran, _) <- result.try(
-        plain(
-          list.try_fold(calls, #([], held), fn(acc, call) {
-            run_tool_step(
-              state,
-              id,
-              step,
-              attempt,
-              limits,
-              turn.call_indices,
-              acc,
-              call,
-            )
-          }),
-        )
-        |> result.map(fn(folded) { #(list.reverse(folded.0), folded.1) }),
+    _ -> {
+      run_tool_calls(
+        state,
+        id,
+        inputs,
+        step,
+        turn,
+        history,
+        replay,
+        replay_ts,
+        attempt,
       )
-      let results = list.map(ran, fn(item) { item.0 })
-      let #(repeats, repeated) =
-        repetition.step(
-          state.repeats,
-          list.filter_map(ran, fn(item) { item.2 }),
-        )
-      let added =
-        list.append(
-          list.flat_map(ran, fn(item) { item.1 }),
-          repeating(repeated),
-        )
-      let state = Loop(..state, repeats:)
-      use added <- result.try(
-        plain(commit_hooked(state, added, session_info.Tool)),
-      )
-      use #(steer_ts, steering) <- result.try(plain(state.drain_steering()))
-      let steering = stamped_entries(steering, Some(steer_ts))
-      use _ <- result.try(
-        plain(state.commit(
-          [],
-          session_info.Model,
-          None,
-          None,
-          conversation.no_follow,
-        )),
-      )
-      let call_replay =
-        list.map(replay, fn(input) {
-          case input {
-            types.Replay(item) -> types.Replay(replay_repair(item))
-            other -> other
-          }
-        })
-        |> stamped_entries(Some(replay_ts))
-      case state.quieted() {
-        False ->
-          run(
-            state,
-            id,
-            unshift(inputs, [call_replay, results, added, steering]),
-            step + 1,
-          )
-        True ->
-          stop_or_continue(
-            state,
-            id,
-            inputs,
-            step,
-            turn.output,
-            [call_replay, results, added, steering],
-            steering,
-          )
-      }
     }
   }
+}
+
+fn turn_answer(
+  state: Loop,
+  step: Int,
+  prefix_original: List(types.Input),
+  observation: Option(compaction.Observation),
+) -> fn(types.Request) -> Result(Attempt(Called), Failure) {
+  let #(run_id, publish, progress_delta) = #(
+    state.run_id,
+    state.publish,
+    state.progress_delta,
+  )
+  fn(request: types.Request) {
+    let prefix = request_prefix(request, prefix_original, observation)
+    call(
+      call_context(state),
+      requests.Turn,
+      request,
+      prefix,
+      requests.input_chain_from_head(prefix.head_hash, request.input),
+      publish,
+      fn(event) {
+        case
+          view.stream_event(run_id, run_id <> ":" <> int.to_string(step), event)
+        {
+          Some(serialized) ->
+            case publish(serialized) {
+              True -> types.Continue
+              False -> types.Stop
+            }
+          None -> types.Continue
+        }
+      },
+      fn(attempt, event) {
+        case event {
+          types.ArgumentsDelta(output_index, name, fragment) ->
+            case progress_delta(step, attempt, output_index, name, fragment) {
+              True -> types.Continue
+              False -> types.Stop
+            }
+          _ -> types.Continue
+        }
+      },
+      state.progress_reset,
+      state.salvage,
+      state.spent + 1,
+      accepted_timeouts: state.accepted_timeouts,
+      restart: state.restart,
+    )
+    |> result.map_error(fn(error) {
+      ProviderFailed(error, describe(state.upstream, state.model, error))
+    })
+  }
+}
+
+fn completion_usage(
+  state: Loop,
+  sent: extension.SentCall,
+  row: Option(Int),
+  turn: types.Turn,
+  request: types.Request,
+) -> usage.Metadata {
+  let cache = fading(state, sent)
+  let cache_loss = case row {
+    Some(id) ->
+      requests.cache_loss(
+        runtime.ledger(state.host),
+        state.session,
+        id,
+        option.then(cache, cache_fade.whole_for_ms),
+      )
+    None -> None
+  }
+  // The successful attempt's span, as its request row records it. A clock
+  // that steps back reads as zero.
+  let completed_usage =
+    usage.from_completion(
+      state.model,
+      turn.usage,
+      usage.now(),
+      cache,
+      Some(int.max(0, sent.finished_ms - sent.started_ms)),
+      cache_loss,
+    )
+  // Each report teaches the route's estimate how the provider counts.
+  case turn.usage {
+    Some(reported_usage) ->
+      size.observe(route(state), reported_usage.input_tokens, request)
+    None -> Nil
+  }
+  completed_usage
+}
+
+fn run_tool_calls(
+  state: Loop,
+  id: String,
+  inputs: List(transcript.Entry),
+  step: Int,
+  turn: types.Turn,
+  history: List(types.Input),
+  replay: List(types.Input),
+  replay_ts: Int,
+  attempt: Int,
+) -> Result(Option(String), Failure) {
+  let limits = state.upstream.images
+  let held = runtime.clips_held(state.host, limits, history)
+  use #(ran, _) <- result.try(
+    plain(
+      list.try_fold(turn.tool_calls, #([], held), fn(acc, call) {
+        run_tool_step(
+          state,
+          id,
+          step,
+          attempt,
+          limits,
+          turn.call_indices,
+          acc,
+          call,
+        )
+      }),
+    )
+    |> result.map(fn(folded) { #(list.reverse(folded.0), folded.1) }),
+  )
+  let results = list.map(ran, fn(item) { item.0 })
+  let #(repeats, repeated) =
+    repetition.step(state.repeats, list.filter_map(ran, fn(item) { item.2 }))
+  let added =
+    list.append(list.flat_map(ran, fn(item) { item.1 }), repeating(repeated))
+  let state = Loop(..state, repeats:)
+  use added <- result.try(plain(commit_hooked(state, added, session_info.Tool)))
+  use #(steer_ts, steering) <- result.try(plain(state.drain_steering()))
+  let steering = stamped_entries(steering, Some(steer_ts))
+  use _ <- result.try(
+    plain(state.commit(
+      [],
+      session_info.Model,
+      None,
+      None,
+      conversation.no_follow,
+    )),
+  )
+  let call_replay =
+    list.map(replay, fn(input) {
+      case input {
+        types.Replay(item) -> types.Replay(replay_repair(item))
+        other -> other
+      }
+    })
+    |> stamped_entries(Some(replay_ts))
+  case state.quieted() {
+    False ->
+      run(
+        state,
+        id,
+        unshift(inputs, [call_replay, results, added, steering]),
+        step + 1,
+      )
+    True ->
+      stop_or_continue(
+        state,
+        id,
+        inputs,
+        step,
+        turn.output,
+        [call_replay, results, added, steering],
+        steering,
+      )
+  }
+}
+
+fn retry_empty_turn(
+  state: Loop,
+  request: types.Request,
+  answered: Called,
+  answer: fn(types.Request) -> Result(Attempt(Called), Failure),
+) -> Result(Attempt(Called), Failure) {
+  use <- bool.guard(
+    !speechless(answered.turn) || state.allow_empty_reply(),
+    Ok(Answered(answered)),
+  )
+  let nudge = types.User(speechless_nudge)
+  use <- bool.guard(
+    !state.publish(view.Retry(state.run_id, 2, speechless_retry, 0)),
+    Error(RunFailed("cancelled")),
+  )
+  answer(types.Request(..request, input: list.append(request.input, [nudge])))
 }
 
 fn run_tool_step(
