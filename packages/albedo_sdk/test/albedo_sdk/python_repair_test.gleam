@@ -277,7 +277,9 @@ fn reference_repeated(lines: List(String)) -> Bool {
   let kept =
     list.filter_map(lines, fn(line) {
       let trimmed = otp_trim(line, Both, codepoints(" \t\r"))
-      case string.code_unit_size(trimmed) > 20 && !string.starts_with(trimmed, "#") {
+      case
+        string.code_unit_size(trimmed) > 20 && !string.starts_with(trimmed, "#")
+      {
         True ->
           Ok(
             re_replace(trimmed, "\\b([A-Za-z_]+)[0-9A-F]\\b", "\\1", [Global])
