@@ -7,6 +7,7 @@
 ////    run a pure single read Marmot SQL query on the shared writer (`query`,
 ////    `writing`).
 
+import albedo_lint/expressions
 import albedo_lint/index.{type Index, SqlRead, SqlUnknown, SqlWrite}
 import albedo_lint/layout
 import glance
@@ -459,14 +460,8 @@ fn walk_expression(
       let acc = walk_expression(left, scope, ctx, acc)
       walk_piped_right(left, right, scope, ctx, acc)
     }
-    glance.Call(call_loc, callee, arguments) -> {
-      let acc = case store_op(ctx.imports, scope, callee) {
-        Ok(op) -> check_direct_call(op, call_loc, arguments, scope, ctx, acc)
-        Error(Nil) -> acc
-      }
-      let acc = walk_expression(callee, scope, ctx, acc)
-      walk_fields(arguments, scope, ctx, acc)
-    }
+    glance.Call(call_loc, callee, arguments) ->
+      walk_call(call_loc, callee, arguments, scope, ctx, acc)
     glance.Int(..)
     | glance.Float(..)
     | glance.String(..)
@@ -476,15 +471,9 @@ fn walk_expression(
     glance.Block(_, body) -> walk_statements(body, scope, ctx, acc)
     glance.Panic(_, message) | glance.Todo(_, message) ->
       walk_optional(message, scope, ctx, acc)
-    glance.Tuple(_, elements) ->
-      list.fold(elements, acc, fn(acc, element) {
-        walk_expression(element, scope, ctx, acc)
-      })
+    glance.Tuple(_, elements) -> walk_elements(elements, scope, ctx, acc)
     glance.List(_, elements, rest) -> {
-      let acc =
-        list.fold(elements, acc, fn(acc, element) {
-          walk_expression(element, scope, ctx, acc)
-        })
+      let acc = walk_elements(elements, scope, ctx, acc)
       walk_optional(rest, scope, ctx, acc)
     }
     glance.Fn(arguments:, body:, ..) -> {
@@ -506,27 +495,11 @@ fn walk_expression(
       walk_fields(after, scope, ctx, acc)
     }
     glance.BitString(_, segments) ->
-      list.fold(segments, acc, fn(acc, segment) {
-        let acc = walk_expression(segment.0, scope, ctx, acc)
-        list.fold(segment.1, acc, fn(acc, option) {
-          case option {
-            glance.SizeValueOption(size) ->
-              walk_expression(size, scope, ctx, acc)
-            _ -> acc
-          }
-        })
+      expressions.fold_bit_string(segments, acc, fn(expr, acc) {
+        walk_expression(expr, scope, ctx, acc)
       })
-    glance.Case(_, subjects, clauses) -> {
-      let acc =
-        list.fold(subjects, acc, fn(acc, subject) {
-          walk_expression(subject, scope, ctx, acc)
-        })
-      list.fold(clauses, acc, fn(acc, clause) {
-        let clause_scope = bind_clause_patterns(scope, clause.patterns)
-        let acc = walk_optional(clause.guard, clause_scope, ctx, acc)
-        walk_expression(clause.body, clause_scope, ctx, acc)
-      })
-    }
+    glance.Case(_, subjects, clauses) ->
+      walk_case(subjects, clauses, scope, ctx, acc)
     glance.BinaryOperator(_, _, left, right) -> {
       let acc = walk_expression(left, scope, ctx, acc)
       walk_expression(right, scope, ctx, acc)
@@ -536,6 +509,48 @@ fn walk_expression(
       walk_optional(message, scope, ctx, acc)
     }
   }
+}
+
+fn walk_call(
+  call_loc: glance.Span,
+  callee: glance.Expression,
+  arguments: List(glance.Field(glance.Expression)),
+  scope: Scope,
+  ctx: Context,
+  acc: List(rule.RuleError),
+) -> List(rule.RuleError) {
+  let acc = case store_op(ctx.imports, scope, callee) {
+    Ok(op) -> check_direct_call(op, call_loc, arguments, scope, ctx, acc)
+    Error(Nil) -> acc
+  }
+  let acc = walk_expression(callee, scope, ctx, acc)
+  walk_fields(arguments, scope, ctx, acc)
+}
+
+fn walk_elements(
+  elements: List(glance.Expression),
+  scope: Scope,
+  ctx: Context,
+  acc: List(rule.RuleError),
+) -> List(rule.RuleError) {
+  list.fold(elements, acc, fn(acc, element) {
+    walk_expression(element, scope, ctx, acc)
+  })
+}
+
+fn walk_case(
+  subjects: List(glance.Expression),
+  clauses: List(glance.Clause),
+  scope: Scope,
+  ctx: Context,
+  acc: List(rule.RuleError),
+) -> List(rule.RuleError) {
+  let acc = walk_elements(subjects, scope, ctx, acc)
+  list.fold(clauses, acc, fn(acc, clause) {
+    let clause_scope = bind_clause_patterns(scope, clause.patterns)
+    let acc = walk_optional(clause.guard, clause_scope, ctx, acc)
+    walk_expression(clause.body, clause_scope, ctx, acc)
+  })
 }
 
 fn bind_clause_patterns(
