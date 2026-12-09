@@ -14,6 +14,7 @@
 import albedo/composition/extensions
 import albedo/kernel as python
 import albedo/kernel/driver
+import albedo/kernel/kernel_link_fixture
 import albedo/kernel/link
 import albedo/runtime
 import albedo/runtime/kernels
@@ -73,24 +74,10 @@ fn fake_kernel(sent: Subject(Sent)) -> Pid {
   process.spawn_unlinked(fn() {
     driver.serve(driver.detached(
       process.self(),
-      link.Link(
-        persist: fn(_, frame, _, _) {
-          process.send(sent, Sent(frame))
-          Ok(Nil)
-        },
-        ack: fn(_) { Nil },
-        number: fn(_) { Ok(Nil) },
-        renumber: fn(_, _) { Ok(Nil) },
-        pending: fn() { Ok([]) },
-        call: fn(_) { link.Fresh },
-        reply: fn(_, _, _, _) { Ok(Nil) },
-        record: fn(_) { Nil },
-        forget: fn() { Ok(Nil) },
-        own: fn(_) { Nil },
-        orphan: fn() { Ok(Nil) },
-        read_media: fn(_, _) { Error("no cell media") },
-        lose: fn(_) { Nil },
-      ),
+      link.Link(..kernel_link_fixture.new(), persist: fn(_, frame, _, _) {
+        process.send(sent, Sent(frame))
+        Ok(Nil)
+      }),
       fn(_, _) { "{}" },
       "fake",
     ))
