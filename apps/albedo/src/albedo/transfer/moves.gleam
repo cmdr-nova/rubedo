@@ -13,7 +13,7 @@
 
 import albedo/generated/sql/storage/session_rows_sql
 import albedo/generated/sql/transfer/moves_sql
-import albedo/http/webhook_intake
+import albedo/network/webhook_intake
 import albedo/storage/mail
 import albedo/transfer/forwarding
 import albedo/transfer/relays

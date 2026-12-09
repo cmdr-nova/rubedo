@@ -23,7 +23,7 @@ import albedo/composition/selection
 import albedo/generated/sql/commands/shell_commands_sql
 import albedo/history/conversation
 import albedo/history/history
-import albedo/http/http_history
+import albedo/history/projection as history_projection
 import albedo/kernel as python
 import albedo/kernel/link
 import albedo/kernel/restart_log
@@ -3773,8 +3773,8 @@ fn publish_steered_shells(
         state
         |> session_state.emit(
           view.Message(
-            http_history.Entry(
-              ..http_history.shell_entry(command, Some(timestamp)),
+            history_projection.Entry(
+              ..history_projection.shell_entry(command, Some(timestamp)),
               turn_id: Some(run_id),
             ),
             [],
@@ -3859,7 +3859,7 @@ fn flush_receipt(state: State, receipt: Submission) -> State {
             }),
           )
           |> session_state.emit(
-            view.Message(http_history.shell_entry(committed, None), []),
+            view.Message(history_projection.shell_entry(committed, None), []),
           )
           |> session_state.emit(view.ShellCommand(committed))
       }

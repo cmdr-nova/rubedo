@@ -40,7 +40,7 @@
   "trust_test.py",
   "network_test.py",
 ]
-"apps/albedo/src/albedo/lifecycle/process_name.gleam" = [
+"apps/albedo/src/albedo/kernel/process_name.gleam" = [
   "integration_test.py",
   "prompt_test.py",
 ]
@@ -213,7 +213,7 @@
   "openapi_fuzz_test.py",
 ]
 "apps/albedo/src/albedo/http/http_transcript.gleam" = ["openapi_fuzz_test.py"]
-"apps/albedo/src/albedo/http/webhook_intake.gleam" = [
+"apps/albedo/src/albedo/network/webhook_intake.gleam" = [
   "webhooks_test.py",
   "move_checklist_test.py",
   "openapi_fuzz_test.py",

@@ -4,9 +4,9 @@
 //// routes, observers, and hooks.
 
 import albedo/acp/acp_overlay
-import albedo/http/webhook_intake
 import albedo/kernel/base
 import albedo/kernel/tool as cell_tool
+import albedo/network/webhook_intake
 import albedo/observation/bus
 import albedo/settings/capability_preferences
 import albedo/storage/mail

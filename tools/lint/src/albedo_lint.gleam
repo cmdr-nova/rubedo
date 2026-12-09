@@ -11,6 +11,7 @@ import albedo_lint/registrations
 import albedo_lint/rules/actor_call
 import albedo_lint/rules/clock
 import albedo_lint/rules/core_extension_import
+import albedo_lint/rules/core_layers
 import albedo_lint/rules/env_owner
 import albedo_lint/rules/extension_capability
 import albedo_lint/rules/extension_external
@@ -78,6 +79,7 @@ pub fn main() -> Nil {
         extension_external.rule(index),
         extension_spawn.rule(index),
         core_extension_import.rule(index),
+        core_layers.rule(index),
         process_registration.rule(index),
         package_external.rule(index),
         extension_raw_store.rule(index),
@@ -106,6 +108,8 @@ fn check_allowlists_main(root: String) -> Nil {
         |> list.map(logging_owner.describe_stale),
       unchecked_cast.stale_entries(index, unchecked_cast.reviewed)
         |> list.map(unchecked_cast.describe_stale),
+      core_layers.stale_edges(root, core_layers.edges)
+        |> list.map(core_layers.describe_stale),
     ])
   case messages {
     [] -> Nil

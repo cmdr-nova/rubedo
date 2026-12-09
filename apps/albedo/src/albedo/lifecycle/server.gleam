@@ -25,13 +25,13 @@ import albedo/http/http_uploads
 import albedo/http/http_wire
 import albedo/http/listener
 import albedo/http/request_guard
-import albedo/http/webhook_intake
 import albedo/kernel/jobs
 import albedo/lifecycle/boot_code
 import albedo/lifecycle/build_identity
 import albedo/lifecycle/host_memory
 import albedo/lifecycle/iroh
 import albedo/lifecycle/lifecycle
+import albedo/network/webhook_intake
 import albedo/observation/bus
 import albedo/observation/inspection
 import albedo/observation/stalls

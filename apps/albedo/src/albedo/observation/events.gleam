@@ -7,7 +7,7 @@ import albedo_model/size
 
 import albedo/commands/shell_commands
 import albedo/composition/selection
-import albedo/http/http_history
+import albedo/history/projection as history_projection
 import albedo/kernel as python
 import albedo/observation/tool_progress as progress
 import albedo/refusal
@@ -57,7 +57,7 @@ pub type Event {
   )
   /// `replaces` names the live segments whose streamed text this durable
   /// entry represents, as an exact ordered prefix.
-  Message(entry: http_history.Entry, replaces: List(String))
+  Message(entry: history_projection.Entry, replaces: List(String))
   SideQuestion(side_question.Exchange)
   ShellCommand(shell_commands.Command)
   ToolProgress(Option(progress.Snapshot))
@@ -211,7 +211,7 @@ pub fn encode(session: String, sequence: Int, event: Event) -> json.Json {
     Message(entry, replaces) -> #(
       "message",
       json.object([
-        #("entry", http_history.encode(session, entry, 65_536)),
+        #("entry", history_projection.encode(session, entry, 65_536)),
         #("replaces_live_ids", json.array(replaces, json.string)),
       ]),
     )
@@ -798,7 +798,7 @@ pub fn observe(
       let text =
         list.filter_map(entry.parts, fn(part) {
           case part {
-            http_history.Text(_, value) -> Ok(value)
+            history_projection.Text(_, value) -> Ok(value)
             _ -> Error(Nil)
           }
         })

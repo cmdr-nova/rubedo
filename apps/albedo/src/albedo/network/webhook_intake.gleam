@@ -36,5 +36,5 @@ pub fn url(path: String) -> Option(String) {
 const port_key = "port"
 
 fn intake() -> pinned.Pinned(Int) {
-  pinned.new("albedo/http/webhook_intake")
+  pinned.new("albedo/network/webhook_intake")
 }

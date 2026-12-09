@@ -3,8 +3,8 @@
 import albedo_sdk/session_info
 
 import albedo/history/conversation
+import albedo/history/projection as history_projection
 import albedo/history/tool_results
-import albedo/http/http_history
 import albedo/model_loop/loop
 import albedo/observation/active_output
 import albedo/observation/context_snapshot
@@ -536,12 +536,16 @@ fn publish_range(
     )
     Ok(page) -> {
       let #(state, live) =
-        list.fold(http_history.project(page), #(state, live), fn(acc, entry) {
-          case include_rows || entry.kind == "continuation" {
-            False -> acc
-            True -> publish_entry(acc.0, entry, acc.1)
-          }
-        })
+        list.fold(
+          history_projection.project(page),
+          #(state, live),
+          fn(acc, entry) {
+            case include_rows || entry.kind == "continuation" {
+              False -> acc
+              True -> publish_entry(acc.0, entry, acc.1)
+            }
+          },
+        )
       let marker =
         list.fold(page.continuations, continuation_after, fn(acc, marker) {
           int.max(acc, marker.order)
@@ -580,7 +584,7 @@ fn publish_range(
 
 fn publish_entry(
   state: session_state.State(message),
-  entry: http_history.Entry,
+  entry: history_projection.Entry,
   live: List(#(String, active_output_store.OutputKind)),
 ) -> #(
   session_state.State(message),
@@ -589,7 +593,7 @@ fn publish_entry(
   let has_text =
     list.any(entry.parts, fn(part) {
       case part {
-        http_history.Text(_, _) -> True
+        history_projection.Text(_, _) -> True
         _ -> False
       }
     })

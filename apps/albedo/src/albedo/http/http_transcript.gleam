@@ -4,8 +4,8 @@ import albedo_sdk/storage
 import albedo_sdk/transcript
 
 import albedo/history/conversation
+import albedo/history/projection as history_projection
 import albedo/http/http_api
-import albedo/http/http_history
 import albedo/refusal.{type Refusal}
 import albedo/session/session_lookup
 import albedo/storage/images as stored_images
@@ -122,7 +122,7 @@ pub fn project(
     )
     |> result.map_error(refusal.unavailable),
   )
-  let entries = http_history.project(source)
+  let entries = history_projection.project(source)
   let entries = case cursor.only_continuations {
     True -> list.filter(entries, fn(entry) { entry.kind == "continuation" })
     False -> entries
@@ -248,12 +248,12 @@ pub fn project(
     "checkpoints" ->
       json.array(
         list.filter_map(shown, fn(entry) {
-          http_history.checkpoint(entry) |> option.to_result(Nil)
+          history_projection.checkpoint(entry) |> option.to_result(Nil)
         }),
         fn(item) { item },
       )
     _ ->
-      json.array(shown, http_history.encode(
+      json.array(shown, history_projection.encode(
         id,
         _,
         262_144 / int.max(1, list.length(shown)),
@@ -273,9 +273,9 @@ pub fn project(
 /// them. A position cut in two is dropped whole, so the older page, which
 /// starts before the first shown position, repeats nothing and skips nothing.
 fn newest(
-  projected: List(http_history.Entry),
+  projected: List(history_projection.Entry),
   limit: Int,
-) -> #(Int, List(http_history.Entry)) {
+) -> #(Int, List(history_projection.Entry)) {
   let skipped = int.max(0, list.length(projected) - limit)
   let tail = list.drop(projected, skipped)
   case skipped, tail {
@@ -429,7 +429,7 @@ pub fn content(
     let parts =
       list.filter(entry.parts, fn(part) {
         case part {
-          http_history.Image(..) -> False
+          history_projection.Image(..) -> False
           _ -> True
         }
       })
@@ -615,10 +615,12 @@ fn content_entry_ids(
   }
 }
 
-fn text_parts(parts: List(http_history.Part)) -> List(http_history.Part) {
+fn text_parts(
+  parts: List(history_projection.Part),
+) -> List(history_projection.Part) {
   list.filter(parts, fn(part) {
     case part {
-      http_history.Image(..) -> False
+      history_projection.Image(..) -> False
       _ -> True
     }
   })
@@ -628,7 +630,7 @@ fn text_parts(parts: List(http_history.Part)) -> List(http_history.Part) {
 fn content_walk(
   ledger: store.Store,
   id: String,
-  entries: List(#(String, List(http_history.Part))),
+  entries: List(#(String, List(history_projection.Part))),
   cursor: ContentCursor,
   kept: List(json.Json),
   used: Int,
@@ -698,10 +700,10 @@ fn content_walk(
 fn stored_text(
   ledger: store.Store,
   id: String,
-  part: http_history.Part,
+  part: history_projection.Part,
 ) -> Result(#(String, Result(String, String)), sdk_http_api.Failure) {
   case part {
-    http_history.Reference(field, source_id, _) -> {
+    history_projection.Reference(field, source_id, _) -> {
       use source <- result.try(history_entry(ledger, id, source_id))
       list.find(source.parts, fn(part) { part.field == field })
       |> result.map(fn(part) { #(field, part_text(part)) })
@@ -715,12 +717,12 @@ fn stored_text(
   }
 }
 
-fn part_text(part: http_history.Part) -> Result(String, String) {
+fn part_text(part: history_projection.Part) -> Result(String, String) {
   case part {
-    http_history.Text(_, text) -> Ok(text)
-    http_history.Value(_, value) | http_history.Trace(_, value) ->
+    history_projection.Text(_, text) -> Ok(text)
+    history_projection.Value(_, value) | history_projection.Trace(_, value) ->
       Ok(json.to_string(value))
-    http_history.Image(..) | http_history.Reference(..) ->
+    history_projection.Image(..) | history_projection.Reference(..) ->
       Error("part has no stored text")
   }
 }
@@ -800,7 +802,7 @@ pub fn image(
     use image <- result.try(
       list.find_map(entry.parts, fn(part) {
         case part {
-          http_history.Image(key, image) if key == field -> Ok(image)
+          history_projection.Image(key, image) if key == field -> Ok(image)
           _ -> Error(Nil)
         }
       })
@@ -870,7 +872,7 @@ fn history_entry(
   ledger: store.Store,
   id: String,
   entry_id: String,
-) -> Result(http_history.Entry, sdk_http_api.Failure) {
+) -> Result(history_projection.Entry, sdk_http_api.Failure) {
   use snapshot <- result.try(
     history.snapshot(storage.host(ledger), id)
     |> result.map_error(refusal.unavailable),
@@ -890,14 +892,14 @@ fn history_entry(
         refusal.failure(refusal.EntryUnknown),
       ))
       Ok(
-        http_history.Entry(
+        history_projection.Entry(
           entry_id,
           marker.position,
           "continuation",
           marker.turn_id,
           Some(marker.input_id),
           marker.timestamp,
-          [http_history.Text("text", marker.display.text)],
+          [history_projection.Text("text", marker.display.text)],
           None,
           None,
           None,
@@ -925,7 +927,7 @@ fn history_entry(
         )
         |> result.map_error(refusal.unavailable),
       )
-      http_history.project(source)
+      history_projection.project(source)
       |> list.find(fn(entry) { entry.id == entry_id })
       |> result.replace_error(refusal.failure(refusal.EntryUnknown))
     }

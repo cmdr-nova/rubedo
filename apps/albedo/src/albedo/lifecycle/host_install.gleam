@@ -18,8 +18,8 @@
 //// handover launches with the daemon's environment after it.
 
 import albedo/kernel/environment
+import albedo/kernel/process_name
 import albedo/kernel/python_tree
-import albedo/lifecycle/process_name
 import albedo/network/trust
 import albedo_bytes/term
 import albedo_bytes/text

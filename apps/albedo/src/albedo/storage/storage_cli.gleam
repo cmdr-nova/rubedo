@@ -3,7 +3,6 @@
 import albedo/generated/sql/storage/session_bytes_sql
 import albedo/generated/sql/storage/storage_cli/legacy_sql
 import albedo/generated/sql/storage/storage_cli_sql
-import albedo/lifecycle/server
 import albedo/storage/session_bytes
 import albedo/storage/storage_report
 import albedo/workspace/disk
@@ -154,13 +153,16 @@ type Authorization {
   Authorization(apply: Bool, vacuum: Bool, before: Int, free_pages: Int)
 }
 
-pub fn main(arguments: List(String)) -> Nil {
+pub fn main(
+  arguments: List(String),
+  claim_home: fn(String) -> Result(Nil, sqlight.Error),
+) -> Nil {
   let outcome = case arguments {
     ["storage", "inspect", database, scratch] ->
       inspect(database, scratch, False)
     ["storage", "inspect-owned", database, scratch] ->
       inspect(database, scratch, True)
-    ["storage", "maintain", home] -> maintain(home, remove, vacuum)
+    ["storage", "maintain", home] -> maintain(home, claim_home, remove, vacuum)
     _ ->
       Error(
         "usage: albedo-daemon storage inspect <database> <scratch-directory> | storage maintain <home>",
@@ -421,11 +423,12 @@ pub fn vacuum(path: String) -> Result(Nil, String) {
 /// let lifetime tests pause actual work without production environment hooks.
 pub fn maintain(
   home: String,
+  claim_home: fn(String) -> Result(Nil, sqlight.Error),
   remove_file: fn(String) -> Result(Nil, String),
   vacuum_database: fn(String) -> Result(Nil, String),
 ) -> Result(Nil, String) {
   use _ <- result.try(
-    server.claim_home(home)
+    claim_home(home)
     |> result.map_error(fn(error) {
       case error.code {
         sqlight.Busy | sqlight.Locked ->

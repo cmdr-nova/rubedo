@@ -1,18 +1,15 @@
 //// Known SSH targets from session workspaces and SSH configuration.
 //// Discovery reads cached configuration and never probes a host.
 
-import albedo/history/conversation
 import albedo/workspace/ssh
 import albedo_sdk/location
 import gleam/list
 import gleam/result
 
-pub fn targets(sessions: List(conversation.Info)) -> List(String) {
+pub fn targets(cwds: List(String)) -> List(String) {
   let recent =
-    list.filter_map(sessions, fn(info) {
-      use at <- result.try(
-        location.parse(info.cwd) |> result.replace_error(Nil),
-      )
+    list.filter_map(cwds, fn(cwd) {
+      use at <- result.try(location.parse(cwd) |> result.replace_error(Nil))
       location.ssh_target(at)
     })
   list.unique(list.append(recent, ssh.config_hosts()))

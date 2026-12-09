@@ -2,9 +2,9 @@ albedo@acp@acp_overlay
 albedo@attachments@pastes
 albedo@attachments@uploads
 albedo@composition@capability_catalog
+albedo@history@projection
 albedo@history@tool_results
 albedo@http@http_configuration
-albedo@http@http_history
 albedo@http@http_session_resource
 albedo@http@http_session_stream
 albedo@http@http_sessions

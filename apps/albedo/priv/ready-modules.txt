@@ -14,7 +14,6 @@ albedo@http@http_coding
 albedo@http@http_transfers
 albedo@http@listener
 albedo@http@request_guard
-albedo@http@webhook_intake
 albedo@kernel
 albedo@kernel@base
 albedo@kernel@journal
@@ -33,6 +32,7 @@ albedo@lifecycle@maintenance
 albedo@lifecycle@server
 albedo@lifecycle@standby_handover
 albedo@model_loop@repetition
+albedo@network@webhook_intake
 albedo@observation@inspection
 albedo@observation@stalls
 albedo@runtime

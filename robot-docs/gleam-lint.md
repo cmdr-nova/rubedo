@@ -48,6 +48,7 @@ external terms, and native UTF-8 conversion,
 [`albedo_bytes/scalars`](../packages/albedo_bytes/src/albedo_bytes/scalars.gleam),
 [text decisions and token estimates](#text-and-token-rules),
 [core imports of extension modules](../tools/lint/src/albedo_lint/rules/core_extension_import.gleam),
+[core subsystem layering](#core-subsystem-layering-rule),
 [process-wide registrations and Erlang headers](#process-wide-registration-checks),
 [nolint directive reasons](#nolint-reason-rule),
 [API lock-in rules](#api-lock-in-rules),
@@ -515,6 +516,46 @@ run the real visitors without a daemon. Run them with
 The boundary index retains every path with identical source text, so a copied
 test file cannot hide an extension violation. When multiple extensions share the
 same source, the rules check each owner and deduplicate equivalent diagnostics.
+
+## Core subsystem layering rule
+
+[`albedo_core_layers`](../tools/lint/src/albedo_lint/rules/core_layers.gleam)
+enforces internal subsystem layering inside `apps/albedo/src/albedo`. It is an
+error in the default and review profiles and checks every core source file
+(`apps/albedo/src/albedo/**`), filtering `index.paths_of(index, source)` so a
+test file or an allow-listed twin never hides a violation in another core
+module.
+
+Subsystems are ordered into eight tiers (0 through 7):
+
+| Tier | Subsystems                                                    | Allowed core imports                              |
+| ---- | ------------------------------------------------------------- | ------------------------------------------------- |
+| 0    | `generated`                                                   | Same subsystem only (no other `albedo/*` imports) |
+| 1    | `refusal`, `network`, `accounts`                              | Same subsystem and tier 0 (no peer cross-imports) |
+| 2    | `settings`, `usage`, `storage`, `attachments`, `workspace`    | Tiers 0–2                                         |
+| 3    | `kernel`, `commands`, `history`, `observation`, `acp`         | Tiers 0–3                                         |
+| 4    | `composition`, `model_loop`, `runtime`, `session`, `transfer` | Tiers 0–4                                         |
+| 5    | `http`                                                        | Tiers 0–5                                         |
+| 6    | `lifecycle`                                                   | Tiers 0–6                                         |
+| 7    | `albedo` (CLI entrypoint)                                     | Tiers 0–7                                         |
+
+Three hard boundaries have zero exceptions (not even via `edges`):
+
+- Only `albedo/http/*` and `albedo/lifecycle/*` may import `albedo/http/*`.
+- Only `albedo/lifecycle/*` and root `albedo` may import
+  `albedo/lifecycle/server`.
+- Nothing may import the root CLI entrypoint `albedo`.
+
+Adding a new subsystem under `apps/albedo/src/albedo/` that participates in
+`albedo/*` imports requires assigning it a tier in `core_layers.tier_of`. Any
+remaining audited upward edge is listed explicitly as
+`#(source_module, target_module, reason)` in `core_layers.edges`.
+`albedo-lint --check-allowlists` runs `core_layers.stale_edges` and fails on any
+entry whose source file is unreadable, cannot be parsed, is missing, no longer
+imports that target, is already permitted by tier rules, or crosses a
+zero-exception boundary. See
+[core_layers_test.gleam](../tools/lint/test/albedo_lint/core_layers_test.gleam)
+for the rule tests.
 
 ## Package bindings
 

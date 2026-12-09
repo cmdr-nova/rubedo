@@ -6,7 +6,7 @@
 //// session id on `extension.Daemon`, and a context bound to the calling
 //// session on `host.Context`. Core calls `context` directly.
 
-import albedo/http/webhook_intake
+import albedo/network/webhook_intake
 
 import albedo_process/registry.{type Registry}
 import albedo_sdk/command

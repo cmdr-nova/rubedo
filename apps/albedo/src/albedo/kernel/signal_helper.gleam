@@ -8,8 +8,8 @@
 //// helper has the request, so interpreter start has its own, longer budget.
 
 import albedo/kernel/environment
+import albedo/kernel/process_name as python_name
 import albedo/kernel/python_tree
-import albedo/lifecycle/process_name as python_name
 import albedo_bytes/term
 import albedo_bytes/term_codec
 import albedo_file

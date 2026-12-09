@@ -59,7 +59,7 @@ pub fn hosts(
     )
     let targets = case list.key_find(parameters, "target") {
       Ok(target) -> [target]
-      Error(_) -> hosts.targets(sessions)
+      Error(_) -> hosts.targets(list.map(sessions, fn(info) { info.cwd }))
     }
     let revision = etag.strong(json.to_string(json.array(targets, json.string)))
     use offset <- result.try(http_api.page_offset(

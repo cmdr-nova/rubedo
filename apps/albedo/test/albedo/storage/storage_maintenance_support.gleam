@@ -1,5 +1,6 @@
 //// Deterministic effect gates for helper lifetime tests; never shipped.
 
+import albedo/lifecycle/server
 import albedo/storage/storage_cli
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom
@@ -29,6 +30,7 @@ pub fn main() -> Nil {
   let assert [operation, home, path] = storage_cli.arguments()
   storage_cli.maintain(
     home,
+    server.claim_home,
     fn(file) {
       case operation {
         "delete" -> gate(operation, path)

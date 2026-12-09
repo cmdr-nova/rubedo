@@ -432,7 +432,7 @@ approved cleanup remain explicit local operations under the ownership lock.
 
 ### Durable history
 
-[`http_history.gleam`](../apps/albedo/src/albedo/http/http_history.gleam) and
+[`projection.gleam`](../apps/albedo/src/albedo/history/projection.gleam) and
 [`http_transcript.gleam`](../apps/albedo/src/albedo/http/http_transcript.gleam)
 own history projections and content paging.
 

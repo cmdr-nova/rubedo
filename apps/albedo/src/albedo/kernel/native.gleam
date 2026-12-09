@@ -5,7 +5,7 @@
 //// binding is the OTP call itself. A call that raises on a closed port or
 //// socket returns a value instead, so a dead peer never crashes its owner.
 
-import albedo/lifecycle/process_name as python_name
+import albedo/kernel/process_name as python_name
 import albedo_bytes/term
 import albedo_bytes/term_codec
 import albedo_process

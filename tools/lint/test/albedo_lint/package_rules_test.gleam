@@ -8,6 +8,7 @@ import albedo_lint/index
 import albedo_lint/layout
 import albedo_lint/rules/clock
 import albedo_lint/rules/core_extension_import
+import albedo_lint/rules/core_layers
 import albedo_lint/rules/env_owner
 import albedo_lint/rules/extension_capability
 import albedo_lint/rules/extension_external
@@ -923,6 +924,7 @@ fn all_project_rules(indexed: index.Index) -> List(rule.Rule) {
     unicode_owner.rule(indexed),
     extension_external.rule(indexed),
     core_extension_import.rule(indexed),
+    core_layers.rule(indexed),
     process_registration.rule(indexed),
     package_external.rule(indexed),
     extension_raw_store.rule(indexed),

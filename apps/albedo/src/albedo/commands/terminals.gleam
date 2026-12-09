@@ -10,8 +10,8 @@
 //// PTY output, which the credit window already bounds.
 
 import albedo/kernel/environment
+import albedo/kernel/process_name as python_name
 import albedo/kernel/python_tree
-import albedo/lifecycle/process_name as python_name
 import albedo_clock
 import albedo_file
 import albedo_ports

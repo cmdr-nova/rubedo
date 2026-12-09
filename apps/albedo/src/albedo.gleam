@@ -21,7 +21,7 @@ pub fn main() -> Nil {
     }
     arguments -> {
       test_time_scale()
-      storage_cli.main(arguments)
+      storage_cli.main(arguments, daemon.claim_home)
     }
   }
 }

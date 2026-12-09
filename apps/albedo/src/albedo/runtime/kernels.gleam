@@ -1,7 +1,7 @@
 //// Kernel plumbing for the runtime actor: opening, resuming, and ending a
 //// session's Python kernel, and the routes a kernel's host calls come in on.
 
-import albedo/http/webhook_intake
+import albedo/network/webhook_intake
 
 import albedo/commands/shell_commands
 import albedo/composition/composition
