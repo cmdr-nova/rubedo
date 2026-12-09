@@ -41,6 +41,7 @@ import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 import gleeunit
+import honcho_test_support
 import sqlight
 
 pub fn main() -> Nil {
@@ -340,51 +341,51 @@ fn test_store() -> store.Store {
   let tables =
     core_tables.Tables(
       sessions: core_tables.Sessions(
-        names: fn(_, _) { Error("unused") },
-        summaries: fn(_, _) { Error("unused") },
-        find: fn(_, _) { Error("unused") },
-        all: fn(_) { Error("unused") },
-        occupied: fn(_, _) { Error("unused") },
+        names: honcho_test_support.unused_two,
+        summaries: honcho_test_support.unused_two,
+        find: honcho_test_support.unused_two,
+        all: honcho_test_support.unused_one,
+        occupied: honcho_test_support.unused_two,
         standing: fn(_, session) {
           case session {
             "s" -> Ok(Some(session_info.Standing(False, False)))
             _ -> Ok(None)
           }
         },
-        importing: fn(_, _) { Error("unused") },
-        info: fn(_, _) { Error("unused") },
-        listing: fn(_, _, _, _) { Error("unused") },
-        acp_marker: fn(_, _) { Error("unused") },
-        context_use: fn(_, _) { Error("unused") },
-        prompts_metadata: fn(_, _) { Error("unused") },
-        prompt_snapshot: fn(_, _) { Error("unused") },
-        assistant_name: fn(_, _) { Error("unused") },
-        agent_snapshots: fn(_, _) { Error("unused") },
-        counts_by_cwd: fn(_, _) { Error("unused") },
-        in_origins: fn(_, _) { Error("unused") },
+        importing: honcho_test_support.unused_two,
+        info: honcho_test_support.unused_two,
+        listing: honcho_test_support.unused_four,
+        acp_marker: honcho_test_support.unused_two,
+        context_use: honcho_test_support.unused_two,
+        prompts_metadata: honcho_test_support.unused_two,
+        prompt_snapshot: honcho_test_support.unused_two,
+        assistant_name: honcho_test_support.unused_two,
+        agent_snapshots: honcho_test_support.unused_two,
+        counts_by_cwd: honcho_test_support.unused_two,
+        in_origins: honcho_test_support.unused_two,
       ),
       family: core_tables.Family(
-        member: fn(_, _) { Error("unused") },
-        children: fn(_, _) { Error("unused") },
-        named: fn(_, _, _) { Error("unused") },
-        address: fn(_, _) { Error("unused") },
-        remote: fn(_, _, _) { Error("unused") },
-        started_by: fn(_, _) { Error("unused") },
-        role: fn(_, _) { Error("unused") },
-        set_role: fn(_, _, _) { Error("unused") },
-        verifier: fn(_, _) { Error("unused") },
-        set_verifier: fn(_, _, _) { Error("unused") },
-        peer_closed: fn(_, _) { Error("unused") },
+        member: honcho_test_support.unused_two,
+        children: honcho_test_support.unused_two,
+        named: honcho_test_support.unused_three,
+        address: honcho_test_support.unused_two,
+        remote: honcho_test_support.unused_three,
+        started_by: honcho_test_support.unused_two,
+        role: honcho_test_support.unused_two,
+        set_role: honcho_test_support.unused_three,
+        verifier: honcho_test_support.unused_two,
+        set_verifier: honcho_test_support.unused_three,
+        peer_closed: honcho_test_support.unused_two,
       ),
       transcript: core_tables.Transcript(
         snapshot: fn(_, session) { Ok(transcript.Snapshot(session, 1, 0)) },
-        source_stats: fn(_, _, _) { Error("unused") },
-        latest_user_seq: fn(_, _, _, _) { Error("unused") },
-        rows_before: fn(_, _, _) { Error("unused") },
-        seqs: fn(_, _, _, _) { Error("unused") },
-        span: fn(_, _, _) { Error("unused") },
-        image_fits: fn(_, _, _, _) { Error("unused") },
-        sources: fn(_, _, _, _, _) { Error("unused") },
+        source_stats: honcho_test_support.unused_three,
+        latest_user_seq: honcho_test_support.unused_four,
+        rows_before: honcho_test_support.unused_three,
+        seqs: honcho_test_support.unused_four,
+        span: honcho_test_support.unused_three,
+        image_fits: honcho_test_support.unused_four,
+        sources: honcho_test_support.unused_five,
         conversation_page: fn(_, _, _, _) {
           Ok(
             conversation_text.Page(through: 1, messages: [
@@ -397,33 +398,33 @@ fn test_store() -> store.Store {
             ]),
           )
         },
-        user_payload: fn(_, _, _) { Error("unused") },
-        uploads: fn(_, _, _, _) { Error("unused") },
-        newest: fn(_, _, _) { Error("unused") },
-        bounds: fn(_, _) { Error("unused") },
-        window: fn(_, _) { Error("unused") },
-        candidates: fn(_, _, _) { Error("unused") },
+        user_payload: honcho_test_support.unused_three,
+        uploads: honcho_test_support.unused_four,
+        newest: honcho_test_support.unused_three,
+        bounds: honcho_test_support.unused_two,
+        window: honcho_test_support.unused_two,
+        candidates: honcho_test_support.unused_three,
       ),
       mail: core_tables.Mail(
-        statuses: fn(_, _) { Error("unused") },
-        queued: fn(_, _) { Error("unused") },
-        filed: fn(_, _, _, _, _) { Error("unused") },
-        unfiled_recipients: fn(_, _) { Error("unused") },
-        file: fn(_, _, _) { Error("unused") },
-        requested: fn(_, _) { Error("unused") },
+        statuses: honcho_test_support.unused_two,
+        queued: honcho_test_support.unused_two,
+        filed: honcho_test_support.unused_five,
+        unfiled_recipients: honcho_test_support.unused_two,
+        file: honcho_test_support.unused_three,
+        requested: honcho_test_support.unused_two,
         open_counts: fn(_, _) { Ok([]) },
       ),
       images: core_tables.Images(
-        payload: fn(_, _) { Error("unused") },
-        insert: fn(_, _) { Error("unused") },
+        payload: honcho_test_support.unused_two,
+        insert: honcho_test_support.unused_two,
       ),
       requests: core_tables.Requests(
-        last_turn: fn(_, _) { Error("unused") },
-        outputs: fn(_, _, _) { Error("unused") },
+        last_turn: honcho_test_support.unused_two,
+        outputs: honcho_test_support.unused_three,
       ),
-      transfers: core_tables.Transfers(occurrence: fn(_, _, _, _) {
-        Error("unused")
-      }),
+      transfers: core_tables.Transfers(
+        occurrence: honcho_test_support.unused_four,
+      ),
     )
   let assert Ok(db) =
     store.start(
