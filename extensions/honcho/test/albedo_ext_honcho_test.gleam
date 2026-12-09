@@ -699,31 +699,7 @@ pub fn recall_reply_refused_before_sending_is_kept_and_sent_at_most_once_test() 
   use _ <- with_home("{\"honcho\":{\"workspace\":\"w\",\"humanPeer\":\"h\"}}")
   let db = test_store()
   let assert Ok(#(reg, stop_peers)) = peers.start(["honcho"])
-  let startup =
-    extension.Startup(
-      dummy_inbox(),
-      fn(_, _, _) { Nil },
-      honcho_selection(),
-      reg,
-      storage.host(db),
-      kernel.no_events(),
-    )
-  // Without its startup plugin no delivery worker runs, so only this test
-  // steps the job.
-  let honcho = albedo_ext_honcho.extension()
-  let honcho =
-    extension.Extension(
-      ..honcho,
-      plugins: list.filter(honcho.plugins, fn(plugin) {
-        case plugin {
-          extension.StartupPlugin(_) -> False
-          _ -> True
-        }
-      }),
-    )
-  let assert Ok(#([installed], [])) =
-    extension.install([honcho], ["honcho"], [], startup)
-  let scope = extension.storage_of(installed, db)
+  let scope = install_without_worker(reg, db)
   let access = ledger.Access(scope, fn(_) { Ok(#(Some("bot"), "epoch")) })
   let allowed: discord.Allowed = fn(_, _, _, _, _) { Ok(True) }
   let enqueue = fn(message) {
@@ -813,6 +789,37 @@ pub fn recall_reply_refused_before_sending_is_kept_and_sent_at_most_once_test() 
   assert sent() == ["remembered"]
   stop_peers()
   assert store.close(db) == Ok(Nil)
+}
+
+fn install_without_worker(
+  reg: peers.Peers,
+  db: store.Store,
+) -> storage.Storage {
+  let startup =
+    extension.Startup(
+      dummy_inbox(),
+      fn(_, _, _) { Nil },
+      honcho_selection(),
+      reg,
+      storage.host(db),
+      kernel.no_events(),
+    )
+  // Without its startup plugin no delivery worker runs, so only this test
+  // steps the job.
+  let honcho = albedo_ext_honcho.extension()
+  let honcho =
+    extension.Extension(
+      ..honcho,
+      plugins: list.filter(honcho.plugins, fn(plugin) {
+        case plugin {
+          extension.StartupPlugin(_) -> False
+          _ -> True
+        }
+      }),
+    )
+  let assert Ok(#([installed], [])) =
+    extension.install([honcho], ["honcho"], [], startup)
+  extension.storage_of(installed, db)
 }
 
 fn drain(sends: process.Subject(String), seen: List(String)) -> List(String) {
