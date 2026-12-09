@@ -2735,24 +2735,8 @@ fn apply_patch_change(
   attachment: Option(acp.Digest),
 ) -> Result(#(session.Capture, json.Json), sdk_http_api.Failure) {
   case change {
-    http_configuration.Edit(patch) -> {
-      use _ <- result.try(case patch.prompts {
-        Some(Some(value)) ->
-          prompts.validate(value)
-          |> result.map(fn(_) { Nil })
-          |> result.map_error(fn(reason) {
-            refusal.failure(refusal.Unavailable(reason))
-          })
-        _ -> Ok(Nil)
-      })
-      use _ <- result.try(
-        validate_assistant_name(patch.assistant_name)
-        |> result.map_error(refusal.failure),
-      )
-      session.change_configuration(worker, version, patch, attachment)
-      |> result.map(fn(capture) { #(capture, json.null()) })
-      |> result.map_error(refusal.failure)
-    }
+    http_configuration.Edit(patch) ->
+      apply_configuration_edit(worker, version, patch, attachment)
     http_configuration.Move(workspace, revision) -> {
       use _ <- result.try(case revision == family_revision {
         True -> Ok(Nil)
@@ -2814,6 +2798,30 @@ fn apply_patch_change(
       ))
     }
   }
+}
+
+fn apply_configuration_edit(
+  worker: session.Session,
+  version: session_configuration.Version,
+  patch: session_configuration.Patch,
+  attachment: Option(acp.Digest),
+) -> Result(#(session.Capture, json.Json), sdk_http_api.Failure) {
+  use _ <- result.try(case patch.prompts {
+    Some(Some(value)) ->
+      prompts.validate(value)
+      |> result.map(fn(_) { Nil })
+      |> result.map_error(fn(reason) {
+        refusal.failure(refusal.Unavailable(reason))
+      })
+    _ -> Ok(Nil)
+  })
+  use _ <- result.try(
+    validate_assistant_name(patch.assistant_name)
+    |> result.map_error(refusal.failure),
+  )
+  session.change_configuration(worker, version, patch, attachment)
+  |> result.map(fn(capture) { #(capture, json.null()) })
+  |> result.map_error(refusal.failure)
 }
 
 fn apply_move_members(
