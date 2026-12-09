@@ -541,46 +541,54 @@ pub fn relay_origin(value: String) -> Result(String, Nil) {
 /// refuses would stop pairing until changed. IPv6 literals are not accepted
 /// here.
 pub fn plain_host(host: String) -> Bool {
-  let digits = fn(label: String) { label != "" && all_in(label, is_digit) }
-  let named =
-    host != ""
-    && !string.starts_with(host, ".")
-    && !string.starts_with(host, "-")
-    && all_in(host, fn(code) {
-      code == 45
-      || code == 46
-      || is_digit(code)
-      || { code >= 65 && code <= 90 }
-      || { code >= 97 && code <= 122 }
-    })
+  let named = valid_host_characters(host)
   let labels = case list.reverse(string.split(host, ".")) {
     ["", ..rest] if rest != [] -> list.reverse(rest)
     _ -> string.split(host, ".")
   }
-  let numeric = fn(label: String) {
-    digits(label)
-    || case label {
-      "0x" <> hex | "0X" <> hex ->
-        all_in(hex, fn(code) {
-          is_digit(code)
-          || { code >= 65 && code <= 70 }
-          || { code >= 97 && code <= 102 }
-        })
-      _ -> False
-    }
-  }
+
   let address =
     list.length(labels) == 4
     && list.all(labels, fn(label) {
-      digits(label)
+      decimal_label(label)
       && string.code_unit_size(label) <= 3
       && { label == "0" || !string.starts_with(label, "0") }
       && result.unwrap(int.parse(label), 256) <= 255
     })
   case list.last(labels) {
-    Ok(last) -> named && { !numeric(last) || address }
+    Ok(last) -> named && { !numeric_host_label(last) || address }
     Error(Nil) -> False
   }
+}
+
+fn valid_host_characters(host: String) -> Bool {
+  host != ""
+  && !string.starts_with(host, ".")
+  && !string.starts_with(host, "-")
+  && all_in(host, fn(code) {
+    code == 45
+    || code == 46
+    || is_digit(code)
+    || { code >= 65 && code <= 90 }
+    || { code >= 97 && code <= 122 }
+  })
+}
+
+fn numeric_host_label(label: String) -> Bool {
+  decimal_label(label)
+  || case label {
+    "0x" <> hex | "0X" <> hex ->
+      all_in(hex, fn(code) {
+        is_digit(code)
+        || { code >= 65 && code <= 70 }
+        || { code >= 97 && code <= 102 }
+      })
+    _ -> False
+  }
+}
+
+fn decimal_label(label: String) -> Bool {
+  label != "" && all_in(label, is_digit)
 }
 
 /// `value`, a URL with no user information, with its scheme and authority
