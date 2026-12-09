@@ -923,18 +923,7 @@ fn drive(
     | Ok(Move(state: Exporting, ..) as move)
     | Ok(Move(state: Copying, ..) as move)
     | Ok(Move(state: Activating, ..) as move) -> {
-      let stepped = {
-        use relay <- result.try(case relay {
-          Some(relay) -> Ok(relay)
-          None -> reach(driver, move)
-        })
-        advance(driver, move, relay)
-        |> result.map(fn(step) { #(relay, step) })
-        |> result.map_error(fn(trouble) {
-          relays.close(relay)
-          trouble
-        })
-      }
+      let stepped = advance_with_relay(driver, move, relay)
       case stepped {
         Ok(#(relay, Next)) -> drive(driver, Some(relay), Attempts(0, 0))
         Ok(#(relay, Waiting(reason))) -> {
@@ -973,6 +962,23 @@ fn drive(
         None -> Nil
       }
   }
+}
+
+fn advance_with_relay(
+  driver: Driver,
+  move: Move,
+  relay: Option(relays.Relay),
+) -> Result(#(relays.Relay, Step), relays.Trouble) {
+  use relay <- result.try(case relay {
+    Some(relay) -> Ok(relay)
+    None -> reach(driver, move)
+  })
+  advance(driver, move, relay)
+  |> result.map(fn(step) { #(relay, step) })
+  |> result.map_error(fn(trouble) {
+    relays.close(relay)
+    trouble
+  })
 }
 
 fn note_if_changed(driver: Driver, move: Move, reason: String) -> Nil {
