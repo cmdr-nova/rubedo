@@ -154,22 +154,22 @@ short_variable_name = "error"
 trailing_underscore = "error"
 nolint_unused = "error"
 nolint_inline = "error"
-assert_ok_pattern = "off"
+assert_ok_pattern = "error"
 avoid_panic = "error"
 panic_without_message = "error"
-discarded_result = "off"
+discarded_result = "error"
 thrown_away_error = "off"
 error_context_lost = "error"
 unused_exports = "off"
 redundant_case = "error"
 label_possible = "off"
-prefer_guard_clause = "off"
+prefer_guard_clause = "error"
 stringly_typed_error = "off"
 unwrap_used = "off"
 unnecessary_string_concatenation = "error"
 function_complexity = "off"
 module_complexity = "off"
-deep_nesting = "off"
+deep_nesting = "error"
 string_inspect = "error"
 ffi_usage = "off"
 # albedo's own rules (tools/lint).
@@ -202,7 +202,11 @@ albedo_unused_exports = "off"
 # Only each package's top-level test/ directory is exempt; a test/ directory
 # nested under src/ is production code.
 "apps/albedo/test/**/*.gleam" = [
+  "assert_ok_pattern",
   "avoid_panic",
+  "deep_nesting",
+  "discarded_result",
+  "prefer_guard_clause",
   "short_variable_name",
   "string_inspect",
   "trailing_underscore",
@@ -234,7 +238,11 @@ albedo_unused_exports = "off"
   "albedo_unused_exports",
 ]
 "packages/*/test/**/*.gleam" = [
+  "assert_ok_pattern",
   "avoid_panic",
+  "deep_nesting",
+  "discarded_result",
+  "prefer_guard_clause",
   "short_variable_name",
   "string_inspect",
   "trailing_underscore",
@@ -266,7 +274,11 @@ albedo_unused_exports = "off"
   "albedo_unused_exports",
 ]
 "extensions/*/test/**/*.gleam" = [
+  "assert_ok_pattern",
   "avoid_panic",
+  "deep_nesting",
+  "discarded_result",
+  "prefer_guard_clause",
   "short_variable_name",
   "string_inspect",
   "trailing_underscore",
@@ -298,7 +310,11 @@ albedo_unused_exports = "off"
   "albedo_unused_exports",
 ]
 "tools/*/test/**/*.gleam" = [
+  "assert_ok_pattern",
   "avoid_panic",
+  "deep_nesting",
+  "discarded_result",
+  "prefer_guard_clause",
   "short_variable_name",
   "string_inspect",
   "trailing_underscore",
