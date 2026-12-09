@@ -50,7 +50,7 @@ pub fn save(
     bit_array.base64_encode(bytes, True),
   ))
   let root = disk.join(home, "uploads")
-  let _ = pastes.prune_tree(root, now - retention_seconds)
+  let _pruned = pastes.prune_tree(root, now - retention_seconds)
   let path = path(home, session, id)
   // read, bound check and write share one lock per home, or two uploads race
   // for one id or the last room.
@@ -109,7 +109,7 @@ pub fn consume(home: String, session: String, ids: List(String)) -> Nil {
 
 pub fn forget(home: String, session: String) -> Nil {
   let folder = string.join([home, "uploads", session], "/")
-  let _ =
+  let _forgotten =
     lock.hold(Saving(home), lock.Forever, fn() {
       list.each(disk.list(folder), fn(name) {
         disk.delete(disk.join(folder, name))

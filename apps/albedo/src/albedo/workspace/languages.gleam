@@ -112,7 +112,7 @@ fn table() -> Table {
 /// primary claim, then popular languages, then the language listing more
 /// extensions, then file order.
 fn load() -> Result(Table, Nil) {
-  let _ = ensure_all_started(atom.create("yamerl"))
+  let _started = ensure_all_started(atom.create("yamerl"))
   use directory <- result.try(priv.shipped("linguist") |> option.to_result(Nil))
   let options = [Schema(atom.create("failsafe")), NodeMods([])]
   let document = parse_file(directory <> "/languages.yml", options)
@@ -274,8 +274,7 @@ fn charlist(text: String) -> Dynamic
 
 /// yamerl's strings are character lists.
 fn text(characters: Dynamic) -> String {
-  let assert Ok(decoded) = native_text.to_string(characters)
-  decoded
+  native_text.to_string(characters) |> result.unwrap("")
 }
 
 @external(erlang, "erlang", "is_list")

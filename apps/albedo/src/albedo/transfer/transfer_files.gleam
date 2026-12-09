@@ -85,55 +85,54 @@ pub fn copy_file(
   case open(source, [Read, Raw, Binary]) {
     Error(reason) -> Error(reason_text(source, reason))
     Ok(input) -> {
-      let copied = case open(target, [Write, Exclusive, Raw, Binary]) {
-        Error(reason) -> Ok(Error(reason_text(target, reason)))
-        Ok(output) -> {
-          let copied = case albedo_file.change_mode(target, 0o600) {
-            Ok(Nil) ->
-              copy(
-                input,
-                output,
-                crypto.new_hasher(crypto.Sha256),
-                0,
-                max_bytes,
-              )
-            Error(_) -> Error(Nil)
-          }
-          let _ = close(output)
-          case copied {
-            Ok(Error(_)) -> {
-              albedo_file.delete(target)
-              copied
-            }
-            _ -> copied
-          }
-        }
-      }
-      let _ = close(input)
-      // A mode or sync failure raises after both files close.
-      let assert Ok(result) = copied as "transfer copy failed"
-      result
+      let copied = copy_to_target(input, target, max_bytes)
+      let _closed = close(input)
+      copied
     }
   }
 }
 
-/// The copy's answer, or `Error(Nil)` when the target could not be synced.
+fn copy_to_target(
+  input: Device,
+  target: String,
+  max_bytes: Int,
+) -> Result(#(Int, String), String) {
+  case open(target, [Write, Exclusive, Raw, Binary]) {
+    Error(reason) -> Error(reason_text(target, reason))
+    Ok(output) -> {
+      let copied = case albedo_file.change_mode(target, 0o600) {
+        Ok(Nil) ->
+          copy(input, output, crypto.new_hasher(crypto.Sha256), 0, max_bytes)
+        Error(_) -> Error("transfer copy failed")
+      }
+      let _closed = close(output)
+      case copied {
+        Ok(result) -> Ok(result)
+        Error(reason) -> {
+          albedo_file.delete(target)
+          Error(reason)
+        }
+      }
+    }
+  }
+}
+
 fn copy(
   input: Device,
   output: Device,
   hasher: crypto.Hasher,
   bytes: Int,
   max: Int,
-) -> Result(Result(#(Int, String), String), Nil) {
+) -> Result(#(Int, String), String) {
   case read(input) {
     Eof ->
       case is_ok(sync(output)) {
-        True -> Ok(Ok(#(bytes, digest.hex(crypto.digest(hasher)))))
-        False -> Error(Nil)
+        True -> Ok(#(bytes, digest.hex(crypto.digest(hasher))))
+        False -> Error("transfer copy failed")
       }
     Bytes(data) ->
       case bytes + bit_array.byte_size(data) > max {
-        True -> Ok(Error("file is larger than its transfer allows"))
+        True -> Error("file is larger than its transfer allows")
         False -> {
           let written = write(output, data)
           case is_ok(written) {
@@ -145,12 +144,11 @@ fn copy(
                 bytes + bit_array.byte_size(data),
                 max,
               )
-            False ->
-              Ok(Error(reason_text("transfer file", error_reason(written))))
+            False -> Error(reason_text("transfer file", error_reason(written)))
           }
         }
       }
-    Failed(reason) -> Ok(Error(reason_text("transfer file", reason)))
+    Failed(reason) -> Error(reason_text("transfer file", reason))
   }
 }
 
@@ -167,8 +165,11 @@ pub fn write_file(
         result.is_ok(albedo_file.change_mode(target, 0o600))
         && is_ok(write(output, bytes))
         && is_ok(sync(output))
-      let _ = close(output)
-      let assert True = written as "transfer file not written"
+      let _closed = close(output)
+      use <- bool.guard(
+        when: !written,
+        return: Error("transfer file not written"),
+      )
       Ok(#(
         bit_array.byte_size(bytes),
         digest.hex(crypto.hash(crypto.Sha256, bytes)),
@@ -183,9 +184,8 @@ pub fn digest(path: String) -> Result(String, String) {
     Error(reason) -> Error(reason_text(path, reason))
     Ok(input) -> {
       let hashed = hash(input, crypto.new_hasher(crypto.Sha256))
-      let _ = close(input)
-      let assert Ok(digest) = hashed as "transfer file not readable"
-      Ok(digest)
+      let _closed = close(input)
+      result.replace_error(hashed, "transfer file not readable")
     }
   }
 }
@@ -198,6 +198,13 @@ fn hash(input: Device, hasher: crypto.Hasher) -> Result(String, Nil) {
   }
 }
 
+/// Why appending to a staged partial file failed: a client conflict or local
+/// disk storage error.
+pub type AppendError {
+  Conflict(String)
+  Storage(String)
+}
+
 /// Write `bytes` at `offset` of a partial file no longer than `limit`, and
 /// answer the file's new length. A repeat of bytes already there is accepted.
 /// A gap or different bytes are not.
@@ -206,39 +213,45 @@ pub fn append_at(
   offset: Int,
   bytes: BitArray,
   limit: Int,
-) -> Result(Int, String) {
-  let size = case info.read(path) {
-    Ok(found) -> found.size
-    Error(info.Missing) -> 0
-    Error(info.Unreadable(_)) -> {
-      // nolint: avoid_panic -- Local disk I/O failure is not a client segment_conflict; host boundary catches it as 503.
-      panic as "partial file not readable"
-    }
-  }
+) -> Result(Int, AppendError) {
+  use size <- result.try(case info.read(path) {
+    Ok(found) -> Ok(found.size)
+    Error(info.Missing) -> Ok(0)
+    Error(info.Unreadable(_)) -> Error(Storage("partial file not readable"))
+  })
   let length = bit_array.byte_size(bytes)
   let end = offset + length
   case offset < 0, end > limit, offset > size {
-    True, _, _ -> Error("offset is negative")
-    _, True, _ -> Error("chunk runs past the segment's length")
-    _, _, True -> Error("chunk leaves a gap; resume at " <> int.to_string(size))
+    True, _, _ -> Error(Conflict("offset is negative"))
+    _, True, _ -> Error(Conflict("chunk runs past the segment's length"))
+    _, _, True ->
+      Error(Conflict("chunk leaves a gap; resume at " <> int.to_string(size)))
     _, _, _ -> {
       let overlap = int.min(size - offset, length)
       use _ <- result.try(check_overlap(path, offset, bytes, overlap))
       use <- bool.guard(end <= size, Ok(size))
-      let assert Ok(suffix) = bit_array.slice(bytes, overlap, length - overlap)
-      let assert Ok(output) = open(path, [Read, Write, Raw, Binary])
-        as "partial file not writable"
+      use suffix <- result.try(
+        bit_array.slice(bytes, overlap, length - overlap)
+        |> result.replace_error(Storage("partial file slice failed")),
+      )
+      use output <- result.try(
+        open(path, [Read, Write, Raw, Binary])
+        |> result.replace_error(Storage("partial file not writable")),
+      )
       case size == 0 {
         True -> {
-          let _ = albedo_file.change_mode(path, 0o600)
+          let _chm = albedo_file.change_mode(path, 0o600)
           Nil
         }
         False -> Nil
       }
       let stored =
         is_ok(pwrite(output, size, suffix)) && is_ok(datasync(output))
-      let _ = close(output)
-      let assert True = stored as "partial file not written"
+      let _closed = close(output)
+      use <- bool.guard(
+        when: !stored,
+        return: Error(Storage("partial file not written")),
+      )
       Ok(end)
     }
   }
@@ -249,16 +262,21 @@ fn check_overlap(
   offset: Int,
   bytes: BitArray,
   overlap: Int,
-) -> Result(Nil, String) {
+) -> Result(Nil, AppendError) {
   use <- bool.guard(overlap == 0, Ok(Nil))
-  let assert Ok(prefix) = bit_array.slice(bytes, 0, overlap)
-  let assert Ok(input) = open(path, [Read, Raw, Binary])
-    as "partial file not readable"
+  use prefix <- result.try(
+    bit_array.slice(bytes, 0, overlap)
+    |> result.replace_error(Storage("partial file slice failed")),
+  )
+  use input <- result.try(
+    open(path, [Read, Raw, Binary])
+    |> result.replace_error(Storage("partial file not readable")),
+  )
   let held = pread(input, offset, overlap)
-  let _ = close(input)
+  let _closed = close(input)
   case decode.run(held, ok_bytes()) {
     Ok(found) if found == prefix -> Ok(Nil)
-    _ -> Error("chunk differs from bytes already received")
+    _ -> Error(Conflict("chunk differs from bytes already received"))
   }
 }
 
@@ -300,11 +318,10 @@ fn free_line(output: BitArray) -> Result(Int, String) {
   case lines {
     [_, line, ..] ->
       case lexemes(line, charlist.from_string(" ")) {
-        [_, _, _, available, ..] -> {
-          let assert Ok(kibibytes) = int.parse(available)
-            as "df answered a non-numeric size"
-          Ok(kibibytes * 1024)
-        }
+        [_, _, _, available, ..] ->
+          int.parse(available)
+          |> result.map(fn(kibibytes) { kibibytes * 1024 })
+          |> result.replace_error("df answered a non-numeric size")
         _ -> Error("df answered an unexpected line")
       }
     _ -> Error("df answered nothing")
@@ -326,9 +343,10 @@ pub fn identity(home: String) -> Result(String, String) {
     Error(info.Missing) -> {
       let id = digest.hex(crypto.strong_random_bytes(16))
       let partial = path <> "." <> id
-      let assert Ok(Nil) =
+      use _ <- result.try(
         albedo_file.write_synced(partial, bit_array.from_string(id))
-        as "identity candidate not written"
+        |> result.replace_error("identity candidate not written"),
+      )
       let linked = albedo_file.make_link(partial, path)
       albedo_file.delete(partial)
       case linked {
@@ -359,23 +377,23 @@ pub fn remove_tree(path: String) -> Result(Nil, String) {
 /// every directory up to `transfers` is made private to the owner.
 pub fn ensure_dir(path: String) -> Result(Nil, String) {
   case albedo_file.ensure_directory(path) {
-    Ok(Nil) -> {
-      private_dirs(path)
-      Ok(Nil)
-    }
+    Ok(Nil) -> private_dirs(path)
     Error(albedo_file.WriteError(reason:)) ->
       Error(path <> ": " <> atom.to_string(reason))
   }
 }
 
-fn private_dirs(path: String) -> Nil {
+fn private_dirs(path: String) -> Result(Nil, String) {
   let parent = albedo_file.dirname(path)
-  let assert Ok(Nil) = albedo_file.change_mode(path, 0o700)
-    as "staging directory mode not set"
-  case albedo_file.basename(path) == "transfers" || parent == path {
-    True -> Nil
-    False -> private_dirs(parent)
-  }
+  use _ <- result.try(
+    albedo_file.change_mode(path, 0o700)
+    |> result.replace_error("staging directory mode not set"),
+  )
+  use <- bool.guard(
+    when: albedo_file.basename(path) == "transfers" || parent == path,
+    return: Ok(Nil),
+  )
+  private_dirs(parent)
 }
 
 /// Make the file at `path` readable and writable by its owner alone.
@@ -393,19 +411,15 @@ pub fn rename(from: String, to: String) -> Result(Nil, String) {
 /// Copy `from` to `to` through a temporary name, unless `to` already exists.
 /// An install that resumes after a crash repeats nothing it finished.
 pub fn install_file(from: String, to: String) -> Result(Nil, String) {
-  case is_regular(to) {
-    True -> Ok(Nil)
-    False -> {
-      let partial = to <> ".part"
-      albedo_file.delete(partial)
-      case albedo_file.make_parent(to) {
-        Ok(Nil) ->
-          copy_file(from, partial, 9_223_372_036_854_775_807)
-          |> result.try(fn(_) { rename(partial, to) })
-        Error(albedo_file.WriteError(reason:)) ->
-          Error(to <> ": " <> atom.to_string(reason))
-      }
-    }
+  use <- bool.guard(when: is_regular(to), return: Ok(Nil))
+  let partial = to <> ".part"
+  albedo_file.delete(partial)
+  case albedo_file.make_parent(to) {
+    Ok(Nil) ->
+      copy_file(from, partial, 9_223_372_036_854_775_807)
+      |> result.try(fn(_) { rename(partial, to) })
+    Error(albedo_file.WriteError(reason:)) ->
+      Error(to <> ": " <> atom.to_string(reason))
   }
 }
 
@@ -458,7 +472,7 @@ pub fn run_once(key: String, work: fn() -> Nil) -> Bool {
 
 fn worker(key: String, work: fn() -> Nil) -> Nil {
   work()
-  let _ = unregister_name(AlbedoTransfer(key))
+  let _unregistered = unregister_name(AlbedoTransfer(key))
   case collect_wakes([]) {
     [] -> Nil
     wakers -> {
@@ -490,7 +504,7 @@ fn wake(key: String, work: fn() -> Nil) -> Nil {
       |> decode.run(albedo_process.pid_decoder())
     {
       Error(_) -> {
-        let _ = run_once(key, work)
+        let _started = run_once(key, work)
         Nil
       }
       Ok(running) -> {
@@ -522,7 +536,7 @@ fn await_ack(
     AckedByWorker -> process.demonitor_process(monitor)
     AckedByOther -> await_ack(key, work, running, monitor)
     WorkerDown -> {
-      let _ = run_once(key, work)
+      let _restarted = run_once(key, work)
       Nil
     }
   }

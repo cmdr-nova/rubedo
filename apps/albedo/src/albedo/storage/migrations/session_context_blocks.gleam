@@ -81,9 +81,8 @@ fn blocks(inputs: List(types.Input)) -> List(ContextBlock) {
 fn block(text: String) -> ContextBlock {
   let opening = "<extension-context name=\""
   let closing = "\n</extension-context>"
-  case string.starts_with(text, opening), string.ends_with(text, closing) {
-    True, True -> {
-      let assert Ok(#(_, framed)) = string.split_once(text, opening)
+  case string.ends_with(text, closing), string.split_once(text, opening) {
+    True, Ok(#("", framed)) ->
       case string.split_once(framed, "\">\n") {
         Ok(#(name, rest)) ->
           ContextBlock(
@@ -92,7 +91,6 @@ fn block(text: String) -> ContextBlock {
           )
         Error(Nil) -> ContextBlock(context_block.append_system, text)
       }
-    }
     _, _ -> ContextBlock(context_block.append_system, text)
   }
 }

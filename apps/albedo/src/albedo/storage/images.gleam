@@ -434,19 +434,7 @@ pub fn shake(
       )
       use fitted <- result.try(unfit(db, session, hashes))
       use cells <- result.try(cell_storage.image_payloads_of(db, session))
-      use _ <- result.try(
-        list.try_each(cells, fn(cell) {
-          case
-            cell_codec.drop_images(cell.1, fn(images) {
-              drop(images)
-              |> result.map(fn(shaken) { #(shaken.kept, shaken.markers) })
-            })
-          {
-            Ok(shaken) -> cell_storage.write_payload(db, cell.0, shaken)
-            Error(Nil) -> Ok(Nil)
-          }
-        }),
-      )
+      use _ <- result.try(list.try_each(cells, shake_cell_in(db, drop, _)))
       let payloads = list.append(hashes, fitted.1)
       let rows = list.length(changed) + fitted.0
       case hold {
@@ -455,6 +443,22 @@ pub fn shake(
       }
     })
   })
+}
+
+fn shake_cell_in(
+  db: sqlight.Connection,
+  drop: fn(List(types.Image)) -> Result(Shaken, Nil),
+  cell: #(String, BitArray),
+) -> Result(Nil, String) {
+  let dropped =
+    cell_codec.drop_images(cell.1, fn(images) {
+      drop(images)
+      |> result.map(fn(shaken) { #(shaken.kept, shaken.markers) })
+    })
+  case dropped {
+    Ok(shaken) -> cell_storage.write_payload(db, cell.0, shaken)
+    Error(Nil) -> Ok(Nil)
+  }
 }
 
 pub fn release_unnamed(

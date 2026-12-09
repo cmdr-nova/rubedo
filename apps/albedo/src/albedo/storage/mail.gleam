@@ -170,10 +170,8 @@ pub fn post(
 }
 
 fn posted(inserted: Bool, letter: Letter) -> Result(Letter, String) {
-  case inserted {
-    True -> Ok(letter)
-    False -> Error("recipient's inbox is full")
-  }
+  use <- bool.guard(when: inserted, return: Ok(letter))
+  Error("recipient's inbox is full")
 }
 
 /// The reads and the filing write `core_store.tables` gathers for
@@ -1396,7 +1394,7 @@ fn mailbox_registered(session: String) -> Bool {
 }
 
 fn mailbox_on_waiting(wake: fn() -> Nil) -> Nil {
-  let _ = put_dispatcher(AlbedoMailboxDispatcher, Ok(wake))
+  let _stored = put_dispatcher(AlbedoMailboxDispatcher, Ok(wake))
   Nil
 }
 

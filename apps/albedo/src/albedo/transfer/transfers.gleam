@@ -233,7 +233,7 @@ pub fn export(
         })
       case exported {
         Error(refusal) -> {
-          let _ = transfer_files.remove_tree(dir)
+          let _removed = transfer_files.remove_tree(dir)
           Error(refusal)
         }
         Ok(manifest) -> {
@@ -830,7 +830,12 @@ pub fn receive(
       bytes,
       entry.segment.bytes,
     )
-    |> result.map_error(Refusal("segment_conflict", _)),
+    |> result.map_error(fn(error) {
+      case error {
+        transfer_files.Conflict(reason) -> Refusal("segment_conflict", reason)
+        transfer_files.Storage(reason) -> Refusal("storage", reason)
+      }
+    }),
   )
   status(ledger, home, id)
 }
@@ -915,7 +920,7 @@ fn settle(
   case checked {
     Ok(_) -> transfer_files.rename(part, final) |> native
     Error(reason) -> {
-      let _ = transfer_files.remove_tree(part)
+      let _removed = transfer_files.remove_tree(part)
       Error(Refusal(
         "segment_invalid",
         "segment " <> named <> ": " <> reason <> "; send it again",
@@ -1225,7 +1230,7 @@ fn start(
   id: String,
   adopt: fn(String) -> Nil,
 ) -> Nil {
-  let _ =
+  let _started =
     transfer_files.run_once(id, fn() { work(ledger, home, adapters, id, adopt) })
   Nil
 }
@@ -1245,7 +1250,7 @@ fn work(
     Ok(True) -> work(ledger, home, adapters, id, adopt)
     Ok(False) -> Nil
     Error(refusal) -> {
-      let _ = failed(ledger, id, refusal)
+      let _recorded = failed(ledger, id, refusal)
       Nil
     }
   }
@@ -1356,13 +1361,7 @@ fn prepare(
       Some(_) -> Ok(#(Importing, current.activation))
       None -> {
         use offsets <- result.try(
-          list.try_map(reserved, fn(item) {
-            let #(sequence, sql, top) = item
-            case sql {
-              [] -> Ok(#(sequence_key(sequence), 0))
-              _ -> reserve(db, sequence, top)
-            }
-          }),
+          list.try_map(reserved, reserve_sequence(db, _)),
         )
         Ok(#(
           Importing,
@@ -1372,6 +1371,17 @@ fn prepare(
     }
   })
   |> result.replace(Nil)
+}
+
+fn reserve_sequence(
+  db: sqlight.Connection,
+  item: #(transfer.Sequence, List(String), Int),
+) -> Result(#(String, Int), String) {
+  let #(sequence, sql, top) = item
+  case sql {
+    [] -> Ok(#(sequence_key(sequence), 0))
+    _ -> reserve(db, sequence, top)
+  }
 }
 
 /// One segment's survey: the highest number of each sequence it holds.
@@ -1516,34 +1526,43 @@ fn discard_step(
   found: Imported,
 ) -> Result(#(TransferState, Activation), String) {
   let activation = found.activation
-  case activation.segment < 0 {
-    True -> Ok(#(Cancelled, next(activation, 0)))
-    False ->
-      case list.drop(found.manifest.entries, activation.segment) {
-        [Entry(Rows, segment), ..] -> {
-          use adapter <- result.try(owner(adapters, segment.owner))
-          case list.contains(adapter.shared, segment.name) {
-            True -> Ok(#(Cancelling, next(activation, -1)))
-            False -> {
-              use cursor <- result.try(codec.discard(
-                db,
-                segment_path(home, id, Import, activation.segment, ".seg"),
-                segment,
-                changes(adapter, segment.name, offset(activation), found),
-                activation.cursor,
-                batch_rows,
-                batch_bytes,
-              ))
-              case cursor.rows >= segment.rows {
-                True -> Ok(#(Cancelling, next(activation, -1)))
-                False ->
-                  Ok(#(Cancelling, Activation(..activation, cursor: cursor)))
-              }
-            }
-          }
-        }
-        _ -> Ok(#(Cancelling, next(activation, -1)))
-      }
+  use <- bool.guard(
+    when: activation.segment < 0,
+    return: Ok(#(Cancelled, next(activation, 0))),
+  )
+  case list.drop(found.manifest.entries, activation.segment) {
+    [Entry(Rows, segment), ..] ->
+      discard_rows_segment(db, home, adapters, id, found, activation, segment)
+    _ -> Ok(#(Cancelling, next(activation, -1)))
+  }
+}
+
+fn discard_rows_segment(
+  db: sqlight.Connection,
+  home: String,
+  adapters: List(Adapter),
+  id: String,
+  found: Imported,
+  activation: Activation,
+  segment: Segment,
+) -> Result(#(TransferState, Activation), String) {
+  use adapter <- result.try(owner(adapters, segment.owner))
+  use <- bool.guard(
+    when: list.contains(adapter.shared, segment.name),
+    return: Ok(#(Cancelling, next(activation, -1))),
+  )
+  use cursor <- result.try(codec.discard(
+    db,
+    segment_path(home, id, Import, activation.segment, ".seg"),
+    segment,
+    changes(adapter, segment.name, offset(activation), found),
+    activation.cursor,
+    batch_rows,
+    batch_bytes,
+  ))
+  case cursor.rows >= segment.rows {
+    True -> Ok(#(Cancelling, next(activation, -1)))
+    False -> Ok(#(Cancelling, Activation(..activation, cursor: cursor)))
   }
 }
 
@@ -1766,22 +1785,18 @@ fn apply_from(
   keep: Bool,
   cursor: codec.Cursor,
 ) -> Result(Nil, String) {
-  case cursor.rows >= segment.rows {
-    True -> Ok(Nil)
-    False -> {
-      use next <- result.try(codec.insert(
-        db,
-        path,
-        segment,
-        changes,
-        keep,
-        cursor,
-        batch_rows,
-        batch_bytes,
-      ))
-      apply_from(db, path, segment, changes, keep, next)
-    }
-  }
+  use <- bool.guard(when: cursor.rows >= segment.rows, return: Ok(Nil))
+  use next <- result.try(codec.insert(
+    db,
+    path,
+    segment,
+    changes,
+    keep,
+    cursor,
+    batch_rows,
+    batch_bytes,
+  ))
+  apply_from(db, path, segment, changes, keep, next)
 }
 
 fn owner(adapters: List(Adapter), name: String) -> Result(Adapter, String) {

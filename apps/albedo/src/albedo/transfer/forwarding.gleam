@@ -34,6 +34,7 @@ import albedo_sdk/session_info
 import albedo_sdk/settings
 import albedo_sdk/storage
 import albedo_sdk/store
+import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
@@ -45,6 +46,7 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
+import sqlight
 
 /// How long a letter waits for its daemon before it bounces: a day of wall
 /// clock, compared with the wall-clock time it was queued. It is not a timer,
@@ -238,10 +240,8 @@ fn queue(
 
 /// Pushed to a `host:/abs` target, collected by a daemon's identity.
 fn direction(peer: String) -> String {
-  case string.contains(peer, ":") {
-    True -> "push"
-    False -> "pull"
-  }
+  use <- bool.guard(when: string.contains(peer, ":"), return: "push")
+  "pull"
 }
 
 /// Starts or wakes what carries `peer`'s letters: its pusher, or the
@@ -308,13 +308,13 @@ fn pusher(
       }
       case sent {
         Ok(#(relay, acks)) -> {
-          let _ = reachable(db, peer)
+          let _marked = reachable(db, peer)
           settle_acks(db, peer, letters, acks)
           pusher(db, peer, Some(relay), 0)
         }
         Error(trouble) -> {
-          let _ = unreachable(db, peer, relays.describe(trouble))
-          let _ = pause(relays.backoff(attempt))
+          let _marked = unreachable(db, peer, relays.describe(trouble))
+          let _poked = pause(relays.backoff(attempt))
           pusher(db, peer, None, attempt + 1)
         }
       }
@@ -592,19 +592,7 @@ fn admit_here(
       let inserted =
         store.query(db, fn(connection) {
           store.transaction(connection, fn() {
-            use inserted <- result.try(mail.insert(connection, stored))
-            case inserted, local {
-              True, False ->
-                forwarding_sql.record_remote_sender(
-                  db: connection,
-                  letter: letter.id,
-                  sender: letter.sender,
-                  peer: peer,
-                  host: host,
-                )
-                |> result.replace(True)
-              _, _ -> Ok(inserted)
-            }
+            insert_forwarded_in(connection, stored, local, letter, peer, host)
           })
         })
       case inserted {
@@ -616,6 +604,29 @@ fn admit_here(
     Ok([#(False, Some(_), True, _)]) ->
       Error(Refused("the session moved on from this daemon"))
     Ok(_) -> Error(Refused("no such session here"))
+  }
+}
+
+fn insert_forwarded_in(
+  connection: sqlight.Connection,
+  stored: mail_value.Letter,
+  local: Bool,
+  letter: Wire,
+  peer: String,
+  host: String,
+) -> Result(Bool, String) {
+  use inserted <- result.try(mail.insert(connection, stored))
+  case inserted, local {
+    True, False ->
+      forwarding_sql.record_remote_sender(
+        db: connection,
+        letter: letter.id,
+        sender: letter.sender,
+        peer: peer,
+        host: host,
+      )
+      |> result.replace(True)
+    _, _ -> Ok(inserted)
   }
 }
 
@@ -649,7 +660,8 @@ pub fn collect(
       registry.register(listeners(), peer, fn() { process.send(woken, Nil) })
       let found = case waiting(db, "pull", peer) {
         Ok([]) -> {
-          let _ = process.receive(woken, int.clamp(wait_ms, 0, collect_wait_ms))
+          let _waited =
+            process.receive(woken, int.clamp(wait_ms, 0, collect_wait_ms))
           waiting(db, "pull", peer)
         }
         other -> other
@@ -719,7 +731,7 @@ fn collector(
       collector(db, peer, related, Some(relay), acks, 0)
     }
     Error(_) -> {
-      let _ = pause(relays.backoff(attempt))
+      let _poked = pause(relays.backoff(attempt))
       collector(db, peer, related, None, acks, attempt + 1)
     }
   }
@@ -795,8 +807,10 @@ fn listeners() -> Registry(String, fn() -> Nil) {
 
 /// This machine's name, without its domain.
 pub fn hostname() -> String {
-  let assert Ok(name) = gethostname()
-  let name = charlist.to_string(name)
+  let name = case gethostname() {
+    Ok(name) -> charlist.to_string(name)
+    Error(_) -> ""
+  }
   case string.split_once(name, ".") {
     Ok(#(short, _)) -> short
     Error(Nil) -> name
@@ -811,26 +825,25 @@ type WorkerName {
 
 /// Runs `work` in a process registered as `name` unless one already runs.
 fn start(name: String, work: fn() -> Nil) -> Nil {
-  case global_whereis(AlbedoForwarding(name)) == undefined() {
-    False -> Nil
-    True -> {
-      let _ =
-        process.spawn_unlinked(fn() {
-          case global_register(AlbedoForwarding(name), process.self()) {
-            True -> work()
-            False -> Nil
-          }
-        })
-      Nil
-    }
-  }
+  use <- bool.guard(
+    when: global_whereis(AlbedoForwarding(name)) != undefined(),
+    return: Nil,
+  )
+  let _worker =
+    process.spawn_unlinked(fn() {
+      case global_register(AlbedoForwarding(name), process.self()) {
+        True -> work()
+        False -> Nil
+      }
+    })
+  Nil
 }
 
 /// Wakes the worker registered as `name`. False when none runs.
 fn poke(name: String) -> Bool {
   case albedo_process.decode_pid(global_whereis(AlbedoForwarding(name))) {
     Ok(worker) -> {
-      let _ = send_raw(worker, poke_message())
+      let _sent = send_raw(worker, poke_message())
       True
     }
     Error(Nil) -> False

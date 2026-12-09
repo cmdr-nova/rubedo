@@ -96,7 +96,7 @@ pub fn delete(path: String) -> Bool {
 
 /// Remove `directory` when it is empty.
 pub fn remove_empty_directory(directory: String) -> Nil {
-  let _ = albedo_file.delete_directory(directory)
+  let _removed = albedo_file.delete_directory(directory)
   Nil
 }
 

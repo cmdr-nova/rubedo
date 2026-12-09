@@ -22,6 +22,7 @@ import albedo_sdk/hosts.{
   Unsupported, Warming,
 }
 import gleam/bit_array
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -86,8 +87,10 @@ pub type Prober =
 
 /// A cache of its own, probing with `prober`, for a test to drive.
 pub fn start_cache(prober: Prober) -> Cache {
-  let assert Ok(actor.Started(data:, ..)) = cache_actor(prober) |> actor.start
-  Cache(data)
+  case cache_actor(prober) |> actor.start {
+    Ok(actor.Started(data:, ..)) -> Cache(data)
+    Error(_) -> Cache(process.new_subject())
+  }
 }
 
 /// `ready` on `cache`.
@@ -311,17 +314,26 @@ pub fn gather_project(
       case cached {
         Ok(host) -> gather(host, request, timeout_ms)
         Error(_) ->
-          case gather_existing() {
-            Ok(_) as existing -> existing
-            Error(_) -> {
-              use host <- result.try(
-                ready(target, 10_000)
-                |> result.map_error(hosts.describe(target, _)),
-              )
-              gather(host, request, timeout_ms)
-            }
-          }
+          gather_uncached(target, gather_existing, request, timeout_ms)
       }
+    }
+  }
+}
+
+fn gather_uncached(
+  target: String,
+  gather_existing: fn() -> Result(String, String),
+  request: Json,
+  timeout_ms: Int,
+) -> Result(String, String) {
+  case gather_existing() {
+    Ok(_) as existing -> existing
+    Error(_) -> {
+      use host <- result.try(
+        ready(target, 10_000)
+        |> result.map_error(hosts.describe(target, _)),
+      )
+      gather(host, request, timeout_ms)
     }
   }
 }
@@ -374,22 +386,26 @@ pub fn open_remote(
   auth_sock: Option(String),
   settings: List(albedo_ports.Setting),
 ) -> Result(Port, String) {
-  let assert [ssh, ..options] = argv
-  let environment = case auth_sock {
-    Some(sock) -> [
-      #(charlist.from_string("SSH_AUTH_SOCK"), dynamic_charlist(sock)),
-      ..environment.clean()
-    ]
-    None -> environment.clean()
-  }
-  case albedo_ports.find_executable(ssh) {
-    Error(Nil) -> Error("ssh not found on PATH")
-    Ok(executable) ->
-      albedo_ports.start(executable, [
-        albedo_ports.Args(list.append(options, [command])),
-        albedo_ports.Env(environment),
-        ..settings
-      ])
+  case argv {
+    [] -> Error("ssh command is empty")
+    [ssh, ..options] -> {
+      let environment = case auth_sock {
+        Some(sock) -> [
+          #(charlist.from_string("SSH_AUTH_SOCK"), dynamic_charlist(sock)),
+          ..environment.clean()
+        ]
+        None -> environment.clean()
+      }
+      case albedo_ports.find_executable(ssh) {
+        Error(Nil) -> Error("ssh not found on PATH")
+        Ok(executable) ->
+          albedo_ports.start(executable, [
+            albedo_ports.Args(list.append(options, [command])),
+            albedo_ports.Env(environment),
+            ..settings
+          ])
+      }
+    }
   }
 }
 
@@ -609,10 +625,8 @@ fn start(
 }
 
 fn ttl(answer: String) -> Int {
-  case is_ready(answer) {
-    True -> ready_ms
-    False -> failed_ms
-  }
+  use <- bool.guard(when: is_ready(answer), return: ready_ms)
+  failed_ms
 }
 
 /// Whether a probe's answer found the host ready.
@@ -715,15 +729,18 @@ fn collect(
 /// Hands every complete valid UTF-8 line in `bytes` to `each` and answers the
 /// unfinished rest.
 fn lines(bytes: BitArray, each: fn(String) -> Nil) -> BitArray {
-  let assert [rest, ..complete] =
-    list.reverse(binary_split(bytes, <<"\n">>, [Global]))
-  list.each(list.reverse(complete), fn(line) {
-    case albedo_bytes.utf8(line) {
-      Ok(text) -> each(text)
-      Error(Nil) -> Nil
+  case list.reverse(binary_split(bytes, <<"\n">>, [Global])) {
+    [] -> <<>>
+    [rest, ..complete] -> {
+      list.each(list.reverse(complete), fn(line) {
+        case albedo_bytes.utf8(line) {
+          Ok(text) -> each(text)
+          Error(Nil) -> Nil
+        }
+      })
+      rest
     }
-  })
-  rest
+  }
 }
 
 type SplitOption {

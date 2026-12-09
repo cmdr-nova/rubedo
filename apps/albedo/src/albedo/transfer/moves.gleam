@@ -483,22 +483,7 @@ pub fn start(
         Error(Refusal("session_not_found", "session not found")),
       )
       // A session busy now is checked at activation instead.
-      use _ <- result.try(
-        case store.snapshot(ledger, transfers.scope(_, session)) {
-          Ok(#(_, _, sessions)) ->
-            case
-              list.find(profiles, fn(pair) { !list.contains(sessions, pair.0) })
-            {
-              Ok(#(outside, _)) ->
-                Error(Refusal(
-                  "profile_unavailable",
-                  outside <> " is not part of this move",
-                ))
-              Error(_) -> Ok(Nil)
-            }
-          Error(_) -> Ok(Nil)
-        },
-      )
+      use _ <- result.try(check_profile_scope(ledger, session, profiles))
       let now = albedo_clock.system_ms()
       use _ <- result.try(
         store.writing(ledger, moves_sql.insert_move(
@@ -516,6 +501,25 @@ pub fn start(
       launch(home, ledger, adapters, id)
       read(ledger, id)
     }
+  }
+}
+
+fn check_profile_scope(
+  ledger: store.Store,
+  session: String,
+  profiles: List(#(String, String)),
+) -> Result(Nil, Refusal) {
+  case store.snapshot(ledger, transfers.scope(_, session)) {
+    Ok(#(_, _, sessions)) ->
+      case list.find(profiles, fn(pair) { !list.contains(sessions, pair.0) }) {
+        Ok(#(outside, _)) ->
+          Error(Refusal(
+            "profile_unavailable",
+            outside <> " is not part of this move",
+          ))
+        Error(_) -> Ok(Nil)
+      }
+    Error(_) -> Ok(Nil)
   }
 }
 
@@ -697,20 +701,22 @@ fn reached(
       }
       case checked {
         Error(trouble) -> unavailable(found, trouble)
-        Ok(runs) -> {
-          let reason = cannot_run(runs)
-          let code = option.map(reason, fn(_) { "profile_unavailable" })
-          Preflight(
-            ..found,
-            available: reason == None,
-            reason:,
-            code:,
-            runs_there: runs,
-          )
-        }
+        Ok(runs) -> preflight_runs(found, runs)
       }
     }
   }
+}
+
+fn preflight_runs(found: Preflight, runs: List(RunsThere)) -> Preflight {
+  let reason = cannot_run(runs)
+  let code = option.map(reason, fn(_) { "profile_unavailable" })
+  Preflight(
+    ..found,
+    available: reason == None,
+    reason:,
+    code:,
+    runs_there: runs,
+  )
 }
 
 /// A target's check reads table columns only.
@@ -932,28 +938,25 @@ fn drive(
       case stepped {
         Ok(#(relay, Next)) -> drive(driver, Some(relay), Attempts(0, 0))
         Ok(#(relay, Waiting(reason))) -> {
-          let _ = case move.reason == Some(reason) {
-            True -> Ok(Nil)
-            False -> note(driver, Some(reason))
-          }
+          note_if_changed(driver, move, reason)
           albedo_clock.sleep(settle_ms)
           drive(driver, Some(relay), attempts)
         }
         Error(relays.Refused(refusal)) -> {
-          let _ = fail(driver, refusal)
+          let _failed = fail(driver, refusal)
           Nil
         }
         Error(relays.Flaky(why)) if attempts.flaky + 1 >= flaky_limit -> {
-          let _ = fail(driver, Refusal("move_failed", why))
+          let _failed = fail(driver, Refusal("move_failed", why))
           Nil
         }
         Error(relays.Flaky(why)) -> {
-          let _ = note(driver, Some(why <> "; trying again"))
+          let _noted = note(driver, Some(why <> "; trying again"))
           albedo_clock.sleep(relays.backoff(attempts.flaky))
           drive(driver, None, Attempts(..attempts, flaky: attempts.flaky + 1))
         }
         Error(relays.Transport(why)) -> {
-          let _ = note(driver, Some(why <> "; trying again"))
+          let _noted = note(driver, Some(why <> "; trying again"))
           albedo_clock.sleep(relays.backoff(attempts.transport))
           drive(
             driver,
@@ -972,6 +975,12 @@ fn drive(
   }
 }
 
+fn note_if_changed(driver: Driver, move: Move, reason: String) -> Nil {
+  use <- bool.guard(when: move.reason == Some(reason), return: Nil)
+  let _noted = note(driver, Some(reason))
+  Nil
+}
+
 /// The relay to the move's target, checked to speak this daemon's protocol.
 /// The move's `reason` names each wait on the way.
 fn reach(driver: Driver, move: Move) -> Result(relays.Relay, relays.Trouble) {
@@ -980,7 +989,7 @@ fn reach(driver: Driver, move: Move) -> Result(relays.Relay, relays.Trouble) {
   )
   let host = relays.host_name(parsed)
   let waiting = fn(reason) {
-    let _ = note(driver, Some(reason))
+    let _noted = note(driver, Some(reason))
     Nil
   }
   use relay <- result.try(relays.connect(
@@ -997,7 +1006,7 @@ fn reach(driver: Driver, move: Move) -> Result(relays.Relay, relays.Trouble) {
   }
   case checked {
     Ok(_) -> {
-      let _ = note(driver, None)
+      let _cleared = note(driver, None)
       Ok(relay)
     }
     Error(trouble) -> {
@@ -1942,7 +1951,7 @@ pub fn refuse_letter(
 ) -> Nil {
   // A letter from a session here goes on to where the recipient moved.
   let forwarded = forwarding.forward(ledger, letter)
-  let _ = {
+  let _recorded = {
     let delivered_at = albedo_clock.system_ms()
     store.writing(ledger, fn(connection) {
       moves_sql.refuse_letter(

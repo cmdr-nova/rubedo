@@ -17,6 +17,7 @@ import albedo_process/pinned
 import albedo_protect
 import albedo_sdk/settings
 import gleam/bit_array
+import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}
@@ -120,21 +121,27 @@ pub fn certificates(pem: BitArray) -> List(BitArray) {
     )
     |> result.unwrap([])
   list.flat_map(blocks, fn(captured) {
-    list.flat_map(captured, fn(block) {
-      albedo_protect.attempt(fn() { pem_decode(block) })
-      |> result.unwrap([])
-      |> list.filter_map(fn(entry) {
-        case term_codec.tagged(entry) {
-          Ok(#("Certificate", [der, encrypted])) ->
-            case encrypted == atom.to_dynamic(atom.create("not_encrypted")) {
-              True -> term_codec.binary(der)
-              False -> Error(Nil)
-            }
-          _ -> Error(Nil)
-        }
-      })
-    })
+    list.flat_map(captured, decode_pem_block)
   })
+}
+
+fn decode_pem_block(block: BitArray) -> List(BitArray) {
+  albedo_protect.attempt(fn() { pem_decode(block) })
+  |> result.unwrap([])
+  |> list.filter_map(decode_certificate_entry)
+}
+
+fn decode_certificate_entry(entry: Dynamic) -> Result(BitArray, Nil) {
+  case term_codec.tagged(entry) {
+    Ok(#("Certificate", [der, encrypted])) -> {
+      use <- bool.guard(
+        when: encrypted != atom.to_dynamic(atom.create("not_encrypted")),
+        return: Error(Nil),
+      )
+      term_codec.binary(der)
+    }
+    _ -> Error(Nil)
+  }
 }
 
 /// The SHA-256 of a certificate's SubjectPublicKeyInfo, read with the
@@ -206,9 +213,9 @@ fn bundle() -> Result(#(String, BitArray), Nil) {
               #(atom.create("Certificate"), der, atom.create("not_encrypted"))
             }),
           )
-        let assert Ok(prefix) = bit_array.slice(digest.sha256(pem), 0, 8)
+        use prefix <- result.map(bit_array.slice(digest.sha256(pem), 0, 8))
         let name = "ca-" <> digest.hex(prefix) <> ".pem"
-        Ok(#(albedo_file.join_all([settings.home(), "cache", name]), pem))
+        #(albedo_file.join_all([settings.home(), "cache", name]), pem)
       }
     }
   })

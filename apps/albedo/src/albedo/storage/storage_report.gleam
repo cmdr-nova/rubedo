@@ -176,15 +176,7 @@ fn storage_files(
             !string.ends_with(name, ".state.originals"),
             Ok(files),
           )
-          use entries <- result.try(sorted_names(path))
-          use bytes <- result.map(
-            entries
-            |> list.filter(string.ends_with(_, ".state"))
-            |> list.try_fold(0, fn(total, entry) {
-              size_if_regular(disk.join(path, entry))
-              |> result.map(fn(size) { total + size })
-            }),
-          )
+          use bytes <- result.map(originals_bytes(path))
           StorageFiles(..files, total: files.total + bytes)
         }
         _ -> Ok(files)
@@ -192,6 +184,16 @@ fn storage_files(
     }),
   )
   StorageFiles(..files, old: list.reverse(files.old))
+}
+
+fn originals_bytes(path: String) -> Result(Int, String) {
+  use entries <- result.try(sorted_names(path))
+  entries
+  |> list.filter(string.ends_with(_, ".state"))
+  |> list.try_fold(0, fn(total, entry) {
+    size_if_regular(disk.join(path, entry))
+    |> result.map(fn(size) { total + size })
+  })
 }
 
 fn eligible(kind: StorageKind, name: String, known: set.Set(String)) -> Bool {

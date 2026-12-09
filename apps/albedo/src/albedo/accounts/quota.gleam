@@ -163,7 +163,7 @@ pub fn start(
 ) -> Result(actor.Started(Subject(Message)), actor.StartError) {
   actor.new_with_initialiser(30_000, fn(self) {
     albedo_process.label("albedo_quota", home)
-    let _ = albedo_clock.send_after(self, 0, Tick)
+    let _timer = albedo_clock.send_after(self, 0, Tick)
     Ok(
       actor.initialised(State(
         home,
@@ -284,7 +284,7 @@ fn run_effect(state: State, effect: schedule.Effect, now: Int) -> State {
         process.spawn_unlinked(fn() {
           process.send(self, Enumerated(enumerate(home, sources, keys)))
         })
-      let _ = process.monitor(pid)
+      let _monitor = process.monitor(pid)
       State(..state, enumerating: Some(pid))
     }
     schedule.Poll(key) ->
@@ -299,7 +299,7 @@ fn run_effect(state: State, effect: schedule.Effect, now: Int) -> State {
               let #(failed, busy) = run(fetch, database, watched, home)
               process.send(self, Polled(key, failed, busy, now))
             })
-          let _ = process.monitor(pid)
+          let _monitor = process.monitor(pid)
           State(..state, polls: dict.insert(state.polls, pid, key))
         }
       }
@@ -314,7 +314,7 @@ fn retick(state: State, settings: Settings) -> actor.Next(State, Message) {
     False -> {
       let delay =
         schedule.delay(state.schedule, settings, albedo_clock.system_ms())
-      let _ = albedo_clock.send_after(state.self, delay, Tick)
+      let _timer = albedo_clock.send_after(state.self, delay, Tick)
       actor.continue(State(..state, ticking: True))
     }
   }

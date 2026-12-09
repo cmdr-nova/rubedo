@@ -6,6 +6,7 @@
 import albedo_clock
 import albedo_model as types
 import albedo_sdk/cache_ttl
+import gleam/bool
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json.{type Json}
@@ -67,10 +68,8 @@ pub fn reanchor(fade: Fade, started_ms: Int, finished_ms: Int) -> Fade {
 }
 
 fn anchor(from_start: Bool, started_ms: Int, finished_ms: Int) -> Int {
-  case from_start {
-    True -> started_ms
-    False -> finished_ms
-  }
+  use <- bool.guard(when: from_start, return: started_ms)
+  finished_ms
 }
 
 /// A provider that caches on its own: nothing is left once its clock runs

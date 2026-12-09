@@ -17,6 +17,7 @@ import albedo_bytes/term
 import albedo_bytes/text
 import albedo_clock
 import albedo_process
+import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}
@@ -88,15 +89,14 @@ pub fn start(options: Options) -> Pid {
       let pid = process.spawn_unlinked(fn() { init(watching, options) })
       case options.name {
         Some(name) -> {
-          let assert True = register(name, pid)
+          let _registered = register(name, pid)
           Nil
         }
         None -> Nil
       }
-      let assert Ok(Nil) =
-        process.new_selector()
-        |> process.select(watching)
-        |> process.selector_receive_forever
+      process.new_selector()
+      |> process.select(watching)
+      |> process.selector_receive_forever
       pid
     }
   }
@@ -115,7 +115,7 @@ type Window {
   Window(since: Int, lines: Int, dropped: Int)
 }
 
-fn init(watching: process.Subject(Result(Nil, Nil)), options: Options) -> Nil {
+fn init(watching: process.Subject(Nil), options: Options) -> Nil {
   let settings = [
     to_dynamic(#(atom.create("long_gc"), options.long_gc)),
     to_dynamic(#(atom.create("long_schedule"), options.long_schedule)),
@@ -128,8 +128,8 @@ fn init(watching: process.Subject(Result(Nil, Nil)), options: Options) -> Nil {
       False -> []
     }
   ]
-  let _ = system_monitor(process.self(), settings)
-  process.send(watching, Ok(Nil))
+  let _previous = system_monitor(process.self(), settings)
+  process.send(watching, Nil)
   let closed = process.new_subject()
   let events =
     process.new_selector()
@@ -221,7 +221,7 @@ fn report(
       case window.dropped {
         0 -> {
           let delay = int.max(0, window.since + options.window_ms - now)
-          let _ = process.send_after(closed, delay, window.since)
+          let _timer = process.send_after(closed, delay, window.since)
           Nil
         }
         _ -> Nil
@@ -239,39 +239,40 @@ fn report(
 
 /// A new window reports what the last one left out.
 fn roll(options: Options, now: Int, window: Window) -> Window {
-  case now - window.since >= options.window_ms {
-    False -> window
-    True -> {
-      case window.dropped > 0 {
-        True ->
-          options.report(
-            format("stall: ~b more events left out", [
-              to_dynamic(window.dropped),
-            ]),
-          )
-        False -> Nil
-      }
-      Window(now, 0, 0)
-    }
+  use <- bool.guard(
+    when: now - window.since < options.window_ms,
+    return: window,
+  )
+  case window.dropped > 0 {
+    True ->
+      options.report(
+        format("stall: ~b more events left out", [to_dynamic(window.dropped)]),
+      )
+    False -> Nil
   }
+  Window(now, 0, 0)
 }
 
 fn describe(event: Dynamic) -> String {
-  let assert Ok(#(source, kind, info)) = decode.run(event, monitor_event())
-  let summary = summary(kind, info)
-  case is_pid(source) {
-    True ->
-      format("stall: ~s ~s in ~s", [
-        atom.to_dynamic(kind),
-        to_dynamic(summary),
-        to_dynamic(name(source)),
-      ])
-    False ->
-      format("stall: ~s ~s on ~p", [
-        atom.to_dynamic(kind),
-        to_dynamic(summary),
-        source,
-      ])
+  case decode.run(event, monitor_event()) {
+    Error(_) -> "stall: unexpected monitor event"
+    Ok(#(source, kind, info)) -> {
+      let summary = summary(kind, info)
+      case is_pid(source) {
+        True ->
+          format("stall: ~s ~s in ~s", [
+            atom.to_dynamic(kind),
+            to_dynamic(summary),
+            to_dynamic(name(source)),
+          ])
+        False ->
+          format("stall: ~s ~s on ~p", [
+            atom.to_dynamic(kind),
+            to_dynamic(summary),
+            source,
+          ])
+      }
+    }
   }
 }
 
@@ -329,7 +330,7 @@ fn name(pid: Dynamic) -> String {
 }
 
 fn log(line: String) -> Nil {
-  let _ = logger_warning(charlist.from_string("~s"), [to_dynamic(line)])
+  let _logged = logger_warning(charlist.from_string("~s"), [to_dynamic(line)])
   Nil
 }
 
@@ -340,12 +341,11 @@ fn format(template: String, arguments: List(Dynamic)) -> String {
 }
 
 fn message_queue_len() -> Int {
-  let assert Ok(length) =
-    decode.run(
-      self_info(atom.create("message_queue_len")),
-      decode.at([1], decode.int),
-    )
-  length
+  decode.run(
+    self_info(atom.create("message_queue_len")),
+    decode.at([1], decode.int),
+  )
+  |> result.unwrap(0)
 }
 
 fn whereis(name: Atom) -> Result(Pid, Nil) {

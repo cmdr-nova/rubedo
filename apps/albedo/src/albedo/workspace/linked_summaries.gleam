@@ -23,6 +23,7 @@ import albedo_clock
 import albedo_env/log
 import albedo_protect
 import albedo_sdk/extension.{type LinkedRecipient}
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/int
@@ -55,14 +56,7 @@ pub fn answer(
       heard
     }
     Ok(found) -> {
-      let tasks =
-        list.flat_map(recipients, fn(recipient) {
-          list.key_find(found, recipient.session)
-          |> result.unwrap([])
-          |> list.map(fn(summary) {
-            #(recipient.session, fn() { summary(recipient.joined) })
-          })
-        })
+      let tasks = list.flat_map(recipients, recipient_tasks(found, _))
       run_all(tasks, within_ms)
       |> list.fold(heard, fn(heard, answered) {
         let #(session, text) = answered
@@ -70,6 +64,17 @@ pub fn answer(
       })
     }
   }
+}
+
+fn recipient_tasks(
+  found: List(#(String, List(fn(List(String)) -> String))),
+  recipient: LinkedRecipient,
+) -> List(#(String, fn() -> String)) {
+  list.key_find(found, recipient.session)
+  |> result.unwrap([])
+  |> list.map(fn(summary) {
+    #(recipient.session, fn() { summary(recipient.joined) })
+  })
 }
 
 fn append(texts: option.Option(List(String)), text: String) -> List(String) {
@@ -199,34 +204,28 @@ fn watch(
   helpers: Dict(Pid, Int),
   answers: Subject(Answer),
 ) -> Nil {
-  case dict.is_empty(helpers) {
-    True -> Nil
-    False ->
-      case process.selector_receive_forever(selector) {
-        Answered(#(index, outcome)) -> {
-          process.send(answers, #(index, outcome))
-          watch(
-            selector,
-            dict.filter(helpers, fn(_, waiting) { waiting != index }),
-            answers,
-          )
+  use <- bool.guard(when: dict.is_empty(helpers), return: Nil)
+  case process.selector_receive_forever(selector) {
+    Answered(#(index, outcome)) -> {
+      process.send(answers, #(index, outcome))
+      watch(
+        selector,
+        dict.filter(helpers, fn(_, waiting) { waiting != index }),
+        answers,
+      )
+    }
+    Exited(process.ExitMessage(pid, reason)) ->
+      case dict.get(helpers, pid), reason {
+        Ok(index), process.Abnormal(cause) -> {
+          process.send(answers, #(index, Error(albedo_protect.describe(cause))))
+          watch(selector, dict.delete(helpers, pid), answers)
         }
-        Exited(process.ExitMessage(pid, reason)) ->
-          case dict.get(helpers, pid), reason {
-            Ok(index), process.Abnormal(cause) -> {
-              process.send(answers, #(
-                index,
-                Error(albedo_protect.describe(cause)),
-              ))
-              watch(selector, dict.delete(helpers, pid), answers)
-            }
-            Ok(index), process.Killed -> {
-              process.send(answers, #(index, Error("killed")))
-              watch(selector, dict.delete(helpers, pid), answers)
-            }
-            _, _ -> watch(selector, helpers, answers)
-          }
-        CallerGone -> process.kill(process.self())
+        Ok(index), process.Killed -> {
+          process.send(answers, #(index, Error("killed")))
+          watch(selector, dict.delete(helpers, pid), answers)
+        }
+        _, _ -> watch(selector, helpers, answers)
       }
+    CallerGone -> process.kill(process.self())
   }
 }

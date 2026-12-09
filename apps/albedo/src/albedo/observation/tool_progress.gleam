@@ -5,6 +5,7 @@ import albedo/kernel/tool as cell_tool
 import albedo_bytes/scalars
 import albedo_model as types
 import gleam/bit_array
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/int
 import gleam/list
@@ -416,29 +417,23 @@ fn add_head_codepoints(
   scanner: Scanner,
   codepoints: List(UtfCodepoint),
 ) -> Scanner {
-  case scanner.head_done {
-    True -> scanner
-    False -> list.fold(codepoints, scanner, add_head_codepoint)
-  }
+  use <- bool.guard(when: scanner.head_done, return: scanner)
+  list.fold(codepoints, scanner, add_head_codepoint)
 }
 
 fn add_head_codepoint(scanner: Scanner, character: UtfCodepoint) -> Scanner {
-  case scanner.head_done {
-    True -> scanner
-    False -> {
-      case string.utf_codepoint_to_int(character) {
-        10 -> finish_head_line(scanner)
-        _ -> {
-          let count = scanner.head_count + 1
-          let head = [character, ..scanner.code_head]
-          case count > 512 {
-            True ->
-              finish_head_line(
-                Scanner(..scanner, code_head: head, head_count: count),
-              )
-            False -> Scanner(..scanner, code_head: head, head_count: count)
-          }
-        }
+  use <- bool.guard(when: scanner.head_done, return: scanner)
+  case string.utf_codepoint_to_int(character) {
+    10 -> finish_head_line(scanner)
+    _ -> {
+      let count = scanner.head_count + 1
+      let head = [character, ..scanner.code_head]
+      case count > 512 {
+        True ->
+          finish_head_line(
+            Scanner(..scanner, code_head: head, head_count: count),
+          )
+        False -> Scanner(..scanner, code_head: head, head_count: count)
       }
     }
   }
@@ -497,52 +492,46 @@ fn scan_codepoints(
   scanner: Scanner,
   codepoints: List(UtfCodepoint),
 ) -> Scanner {
-  case scanner.disabled {
-    True -> scanner
-    False ->
-      case
-        scanner.in_string,
-        scanner.string_role,
-        scanner.code_escape,
-        scanner.high_surrogate
-      {
-        True, CodeString, Plain, None -> {
-          // Ordinary source characters need one scanner update per fragment;
-          // escapes and JSON structure still pass through the state machine.
-          let #(plain, remaining) =
-            list.split_while(codepoints, fn(cp) {
-              let value = string.utf_codepoint_to_int(cp)
-              value != 34 && value != 92
-            })
-          let scanner =
-            Scanner(
-              ..scanner,
-              code_total: scanner.code_total + list.length(plain),
-              code_tail: list.fold(plain, scanner.code_tail, queue_push),
-            )
-            |> add_head_codepoints(plain)
-          case remaining {
-            [] -> scanner
-            [cp, ..rest] -> scan_codepoints(scan_codepoint(scanner, cp), rest)
-          }
-        }
-        _, _, _, _ ->
-          case codepoints {
-            [] -> scanner
-            [cp, ..rest] -> scan_codepoints(scan_codepoint(scanner, cp), rest)
-          }
+  use <- bool.guard(when: scanner.disabled, return: scanner)
+  case
+    scanner.in_string,
+    scanner.string_role,
+    scanner.code_escape,
+    scanner.high_surrogate
+  {
+    True, CodeString, Plain, None -> {
+      // Ordinary source characters need one scanner update per fragment;
+      // escapes and JSON structure still pass through the state machine.
+      let #(plain, remaining) =
+        list.split_while(codepoints, fn(cp) {
+          let value = string.utf_codepoint_to_int(cp)
+          value != 34 && value != 92
+        })
+      let scanner =
+        Scanner(
+          ..scanner,
+          code_total: scanner.code_total + list.length(plain),
+          code_tail: list.fold(plain, scanner.code_tail, queue_push),
+        )
+        |> add_head_codepoints(plain)
+      case remaining {
+        [] -> scanner
+        [cp, ..rest] -> scan_codepoints(scan_codepoint(scanner, cp), rest)
+      }
+    }
+    _, _, _, _ ->
+      case codepoints {
+        [] -> scanner
+        [cp, ..rest] -> scan_codepoints(scan_codepoint(scanner, cp), rest)
       }
   }
 }
 
 fn scan_codepoint(scanner: Scanner, character: UtfCodepoint) -> Scanner {
-  case scanner.disabled {
-    True -> scanner
-    False ->
-      case scanner.in_string {
-        True -> scan_string(scanner, character)
-        False -> scan_outside(scanner, character)
-      }
+  use <- bool.guard(when: scanner.disabled, return: scanner)
+  case scanner.in_string {
+    True -> scan_string(scanner, character)
+    False -> scan_outside(scanner, character)
   }
 }
 
@@ -660,10 +649,11 @@ fn decode_escape(scanner: Scanner, character: String) -> Scanner {
     "u" -> Scanner(..scanner, code_escape: Unicode(""))
     _ ->
       case decoded {
-        Some(text) -> {
-          let assert [cp] = string.to_utf_codepoints(text)
-          add_code(Scanner(..scanner, code_escape: Plain), cp)
-        }
+        Some(text) ->
+          case string.to_utf_codepoints(text) {
+            [cp] -> add_code(Scanner(..scanner, code_escape: Plain), cp)
+            _ -> disable_scanner(scanner)
+          }
         None -> disable_scanner(scanner)
       }
   }
@@ -775,16 +765,8 @@ fn bounded_codepoints(
 }
 
 fn utf8_size(value: Int) -> Int {
-  case value <= 127 {
-    True -> 1
-    False ->
-      case value <= 2047 {
-        True -> 2
-        False ->
-          case value <= 65_535 {
-            True -> 3
-            False -> 4
-          }
-      }
-  }
+  use <- bool.guard(when: value <= 127, return: 1)
+  use <- bool.guard(when: value <= 2047, return: 2)
+  use <- bool.guard(when: value <= 65_535, return: 3)
+  4
 }

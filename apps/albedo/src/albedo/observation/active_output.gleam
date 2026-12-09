@@ -2,8 +2,9 @@
 
 import albedo/refusal.{type Refusal}
 import albedo/storage/active_output_store.{
-  type OutputKind, Draft, DraftSegment, SegmentOrigin, Text,
+  type DraftSegment, type OutputKind, Draft, DraftSegment, SegmentOrigin, Text,
 }
+import gleam/bool
 import gleam/dict
 import gleam/int
 import gleam/json
@@ -127,85 +128,10 @@ pub fn observe(
   case projection.failure {
     Some(reason) ->
       failed_segment(projection, run_id, message_id, kind, elapsed_ms, reason)
-    None -> {
-      let updated = {
-        let total = case projection.run_id == Some(run_id) {
-          True -> projection.total + string.code_unit_size(text)
-          False -> string.code_unit_size(text)
-        }
-        use _ <- result.try(case total <= 67_108_864 {
-          True -> Ok(Nil)
-          False -> Error("active output exceeds the run size limit")
-        })
-        let existing =
-          list.find(projection.segments, fn(segment) {
-            segment.message_id == message_id
-          })
-        use _ <- result.try(
-          case existing, list.length(projection.segments) < 256 {
-            Error(_), False -> Error("active output exceeds the segment limit")
-            _, _ -> Ok(Nil)
-          },
-        )
-        let segment =
-          result.unwrap(
-            existing,
-            Segment(
-              message_id,
-              run_id,
-              kind,
-              projection.next_order,
-              0,
-              None,
-              "",
-              2,
-              None,
-              "",
-            ),
-          )
-        let base =
-          Projection(
-            ..projection,
-            total: total,
-            run_id: Some(run_id),
-            next_order: case existing {
-              Error(_) -> projection.next_order + 1
-              Ok(_) -> projection.next_order
-            },
-            draft_dirty: projection.draft_dirty
-              || { kind == Text && text != "" },
-            encoded: case existing {
-              Error(_) -> projection.encoded + 2
-              Ok(_) -> projection.encoded
-            },
-          )
-        use #(base, segment) <- result.try(append_segment(
-          base,
-          segment,
-          text,
-          elapsed_ms,
-        ))
-        let segments = case existing {
-          Error(_) -> list.append(base.segments, [segment])
-          Ok(_) ->
-            list.map(base.segments, fn(previous) {
-              case previous.message_id == message_id {
-                True -> segment
-                False -> previous
-              }
-            })
-        }
-        let next = Projection(..base, segments: segments)
-        case next.pending >= 16_384 {
-          True ->
-            case flush(next) {
-              Ok(flushed) -> Ok(flushed)
-              Error(reason) -> Ok(Projection(..next, failure: Some(reason)))
-            }
-          False -> Ok(next)
-        }
-      }
-      case updated {
+    None ->
+      case
+        observe_active(projection, run_id, message_id, kind, text, elapsed_ms)
+      {
         Ok(updated) -> updated
         Error(reason) ->
           failed_segment(
@@ -217,7 +143,88 @@ pub fn observe(
             reason,
           )
       }
-    }
+  }
+}
+
+fn observe_active(
+  projection: Projection,
+  run_id: String,
+  message_id: String,
+  kind: OutputKind,
+  text: String,
+  elapsed_ms: Option(Int),
+) -> Result(Projection, String) {
+  let total = case projection.run_id == Some(run_id) {
+    True -> projection.total + string.code_unit_size(text)
+    False -> string.code_unit_size(text)
+  }
+  use _ <- result.try(case total <= 67_108_864 {
+    True -> Ok(Nil)
+    False -> Error("active output exceeds the run size limit")
+  })
+  let existing =
+    list.find(projection.segments, fn(segment) {
+      segment.message_id == message_id
+    })
+  use _ <- result.try(case existing, list.length(projection.segments) < 256 {
+    Error(_), False -> Error("active output exceeds the segment limit")
+    _, _ -> Ok(Nil)
+  })
+  let segment =
+    result.unwrap(
+      existing,
+      Segment(
+        message_id,
+        run_id,
+        kind,
+        projection.next_order,
+        0,
+        None,
+        "",
+        2,
+        None,
+        "",
+      ),
+    )
+  let base =
+    Projection(
+      ..projection,
+      total: total,
+      run_id: Some(run_id),
+      next_order: case existing {
+        Error(_) -> projection.next_order + 1
+        Ok(_) -> projection.next_order
+      },
+      draft_dirty: projection.draft_dirty || { kind == Text && text != "" },
+      encoded: case existing {
+        Error(_) -> projection.encoded + 2
+        Ok(_) -> projection.encoded
+      },
+    )
+  use #(base, segment) <- result.try(append_segment(
+    base,
+    segment,
+    text,
+    elapsed_ms,
+  ))
+  let segments = case existing {
+    Error(_) -> list.append(base.segments, [segment])
+    Ok(_) ->
+      list.map(base.segments, fn(previous) {
+        case previous.message_id == message_id {
+          True -> segment
+          False -> previous
+        }
+      })
+  }
+  let next = Projection(..base, segments: segments)
+  case next.pending >= 16_384 {
+    True ->
+      case flush(next) {
+        Ok(flushed) -> Ok(flushed)
+        Error(reason) -> Ok(Projection(..next, failure: Some(reason)))
+      }
+    False -> Ok(next)
   }
 }
 
@@ -291,49 +298,51 @@ fn append_segment(
               encoded: segment.encoded + encoded,
             ),
           ))
-        False -> {
-          use content_id <- result.try(active_output_store.create(
-            projection.home,
-            projection.session,
-            SegmentOrigin(
-              segment.run_id,
-              segment.message_id,
-              segment.kind,
-              segment.order,
-              projection.high_water,
-              segment.kind == Text,
-            ),
-          ))
-          case
-            active_output_store.append(
-              projection.home,
-              content_id,
-              0,
-              segment.text <> text,
-            )
-          {
-            Error(reason) -> {
-              active_output_store.release(projection.home, content_id)
-              Error(reason)
-            }
-            Ok(_) ->
-              Ok(#(
-                Projection(
-                  ..projection,
-                  raw: projection.raw - string.code_unit_size(segment.text),
-                  encoded: projection.encoded - segment.encoded,
-                ),
-                Segment(
-                  ..next,
-                  text: "",
-                  encoded: 0,
-                  content_id: Some(content_id),
-                ),
-              ))
-          }
-        }
+        False -> spill_segment(projection, segment, next, text)
       }
     }
+  }
+}
+
+fn spill_segment(
+  projection: Projection,
+  segment: Segment,
+  next: Segment,
+  text: String,
+) -> Result(#(Projection, Segment), String) {
+  use content_id <- result.try(active_output_store.create(
+    projection.home,
+    projection.session,
+    SegmentOrigin(
+      segment.run_id,
+      segment.message_id,
+      segment.kind,
+      segment.order,
+      projection.high_water,
+      segment.kind == Text,
+    ),
+  ))
+  case
+    active_output_store.append(
+      projection.home,
+      content_id,
+      0,
+      segment.text <> text,
+    )
+  {
+    Error(reason) -> {
+      active_output_store.release(projection.home, content_id)
+      Error(reason)
+    }
+    Ok(_) ->
+      Ok(#(
+        Projection(
+          ..projection,
+          raw: projection.raw - string.code_unit_size(segment.text),
+          encoded: projection.encoded - segment.encoded,
+        ),
+        Segment(..next, text: "", encoded: 0, content_id: Some(content_id)),
+      ))
   }
 }
 
@@ -420,34 +429,31 @@ fn read_whole(
   cutoff: Int,
   read_so_far: string_tree.StringTree,
 ) -> Result(String, String) {
-  case offset < cutoff {
-    False -> Ok(string_tree.to_string(read_so_far))
-    True -> {
-      use #(text, next, done) <- result.try(
-        active_output_store.read(
-          projection.home,
-          projection.session,
-          content_id,
-          offset,
-          262_144,
-          cutoff,
-        )
-        |> result.map_error(fn(failure) {
-          case failure {
-            active_output_store.Expired -> "active_output_expired"
-            active_output_store.InsideCharacter ->
-              "active output offset is inside a character"
-            active_output_store.Unreadable ->
-              "active output content is unavailable"
-          }
-        }),
-      )
-      let read_so_far = string_tree.append(read_so_far, text)
-      case done || next <= offset {
-        True -> Ok(string_tree.to_string(read_so_far))
-        False -> read_whole(projection, content_id, next, cutoff, read_so_far)
+  use <- bool.lazy_guard(when: offset >= cutoff, return: fn() {
+    Ok(string_tree.to_string(read_so_far))
+  })
+  use #(text, next, done) <- result.try(
+    active_output_store.read(
+      projection.home,
+      projection.session,
+      content_id,
+      offset,
+      262_144,
+      cutoff,
+    )
+    |> result.map_error(fn(failure) {
+      case failure {
+        active_output_store.Expired -> "active_output_expired"
+        active_output_store.InsideCharacter ->
+          "active output offset is inside a character"
+        active_output_store.Unreadable -> "active output content is unavailable"
       }
-    }
+    }),
+  )
+  let read_so_far = string_tree.append(read_so_far, text)
+  case done || next <= offset {
+    True -> Ok(string_tree.to_string(read_so_far))
+    False -> read_whole(projection, content_id, next, cutoff, read_so_far)
   }
 }
 
@@ -459,55 +465,9 @@ pub fn flush_text(projection: Projection) -> Projection {
     True, Some(run_id) -> {
       let #(segments, flushed_bytes, inline_texts) =
         list.fold(projection.segments, #([], 0, []), fn(acc, segment) {
-          let #(rev_segments, flushed, inline) = acc
-          case segment.kind == Text, segment.content_id {
-            True, Some(content_id) if segment.pending != "" ->
-              case
-                active_output_store.append(
-                  projection.home,
-                  content_id,
-                  segment.bytes - string.code_unit_size(segment.pending),
-                  segment.pending,
-                )
-              {
-                Ok(_) -> #(
-                  [Segment(..segment, pending: ""), ..rev_segments],
-                  flushed + string.code_unit_size(segment.pending),
-                  inline,
-                )
-                Error(_) -> #([segment, ..rev_segments], flushed, inline)
-              }
-            True, None if segment.text != "" -> #(
-              [segment, ..rev_segments],
-              flushed,
-              [
-                DraftSegment(segment.message_id, segment.order, segment.text),
-                ..inline
-              ],
-            )
-            _, _ -> #([segment, ..rev_segments], flushed, inline)
-          }
+          flush_text_segment(projection.home, acc, segment)
         })
-      let draft_written = case inline_texts {
-        [] -> {
-          case projection.draft_written {
-            True ->
-              active_output_store.clear_draft(
-                projection.home,
-                projection.session,
-              )
-            False -> Nil
-          }
-          False
-        }
-        items ->
-          active_output_store.save_draft(
-            projection.home,
-            projection.session,
-            Draft(run_id, projection.high_water, list.reverse(items)),
-          )
-          |> result.is_ok
-      }
+      let draft_written = sync_draft(projection, run_id, inline_texts)
       Projection(
         ..projection,
         segments: list.reverse(segments),
@@ -516,6 +476,61 @@ pub fn flush_text(projection: Projection) -> Projection {
         draft_written: draft_written,
       )
     }
+  }
+}
+
+fn flush_text_segment(
+  home: String,
+  acc: #(List(Segment), Int, List(DraftSegment)),
+  segment: Segment,
+) -> #(List(Segment), Int, List(DraftSegment)) {
+  let #(rev_segments, flushed, inline) = acc
+  case segment.kind == Text, segment.content_id {
+    True, Some(content_id) if segment.pending != "" ->
+      case
+        active_output_store.append(
+          home,
+          content_id,
+          segment.bytes - string.code_unit_size(segment.pending),
+          segment.pending,
+        )
+      {
+        Ok(_) -> #(
+          [Segment(..segment, pending: ""), ..rev_segments],
+          flushed + string.code_unit_size(segment.pending),
+          inline,
+        )
+        Error(_) -> #([segment, ..rev_segments], flushed, inline)
+      }
+    True, None if segment.text != "" -> #([segment, ..rev_segments], flushed, [
+      DraftSegment(segment.message_id, segment.order, segment.text),
+      ..inline
+    ])
+    _, _ -> #([segment, ..rev_segments], flushed, inline)
+  }
+}
+
+fn sync_draft(
+  projection: Projection,
+  run_id: String,
+  inline_texts: List(DraftSegment),
+) -> Bool {
+  case inline_texts {
+    [] -> {
+      case projection.draft_written {
+        True ->
+          active_output_store.clear_draft(projection.home, projection.session)
+        False -> Nil
+      }
+      False
+    }
+    items ->
+      active_output_store.save_draft(
+        projection.home,
+        projection.session,
+        Draft(run_id, projection.high_water, list.reverse(items)),
+      )
+      |> result.is_ok
   }
 }
 

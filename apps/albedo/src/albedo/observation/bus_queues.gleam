@@ -14,6 +14,7 @@
 import albedo_process/registry.{type Registry}
 import albedo_protect
 import gleam/bit_array
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -107,8 +108,8 @@ pub fn subscribe_filtered(
         |> process.selector_receive_forever
       case outcome {
         OwnerDown -> {
-          let _ = ets_delete(bus.subscribers, ref)
-          let _ = ets_delete(bus.queues, ref)
+          let _removed_sub = ets_delete(bus.subscribers, ref)
+          let _removed_queue = ets_delete(bus.queues, ref)
           Nil
         }
         Stopped -> process.demonitor_process(monitor)
@@ -134,8 +135,8 @@ pub fn subscribe_filtered(
 
 /// Remove the queue and stop the owner watch.
 pub fn unsubscribe(subscription: Subscription) -> Nil {
-  let _ = ets_delete(subscription.bus.subscribers, subscription.ref)
-  let _ = ets_delete(subscription.bus.queues, subscription.ref)
+  let _removed_sub = ets_delete(subscription.bus.subscribers, subscription.ref)
+  let _removed_queue = ets_delete(subscription.bus.queues, subscription.ref)
   process.send(subscription.stop, Nil)
 }
 
@@ -217,7 +218,7 @@ pub fn set_filter(
       if current == revision
     -> {
       let next = #(owner, notify, control, #(revision + 1, members(sessions)))
-      let _ =
+      let _swapped =
         replace(subscription.bus.subscribers, subscription.ref, previous, next)
       Nil
     }
@@ -296,49 +297,72 @@ fn admit(
     _, _ ->
       case lookup_pending(bus, ref) {
         Error(Nil) -> Nil
-        Ok(previous) -> {
-          let #(queue, count, held, invalidated) = previous
-          case count + 1 > event_limit || held + bytes > byte_limit {
-            True ->
-              case replace(bus.queues, ref, previous, previous) {
-                True -> overflow(bus, ref, notify, control)
-                False ->
-                  admit(
-                    bus,
-                    ref,
-                    event,
-                    bytes,
-                    invalidates,
-                    notify,
-                    control,
-                    attempts - 1,
-                  )
-              }
-            False -> {
-              let next = #(
-                queue_in(event, queue),
-                count + 1,
-                held + bytes,
-                invalidated || invalidates,
-              )
-              case replace(bus.queues, ref, previous, next) {
-                True -> wake(notify, control)
-                False ->
-                  admit(
-                    bus,
-                    ref,
-                    event,
-                    bytes,
-                    invalidates,
-                    notify,
-                    control,
-                    attempts - 1,
-                  )
-              }
-            }
-          }
-        }
+        Ok(previous) ->
+          admit_pending(
+            bus,
+            ref,
+            event,
+            bytes,
+            invalidates,
+            notify,
+            control,
+            attempts,
+            previous,
+          )
       }
+  }
+}
+
+fn admit_pending(
+  bus: Bus,
+  ref: Reference,
+  event: String,
+  bytes: Int,
+  invalidates: Bool,
+  notify: fn() -> Nil,
+  control: Control,
+  attempts: Int,
+  previous: Pending,
+) -> Nil {
+  let #(queue, count, held, invalidated) = previous
+  case count + 1 > event_limit || held + bytes > byte_limit {
+    True ->
+      case replace(bus.queues, ref, previous, previous) {
+        True -> overflow(bus, ref, notify, control)
+        False ->
+          admit(
+            bus,
+            ref,
+            event,
+            bytes,
+            invalidates,
+            notify,
+            control,
+            attempts - 1,
+          )
+      }
+    False -> {
+      let next = #(
+        queue_in(event, queue),
+        count + 1,
+        held + bytes,
+        invalidated || invalidates,
+      )
+      case replace(bus.queues, ref, previous, next) {
+        True -> wake(notify, control)
+        False ->
+          admit(
+            bus,
+            ref,
+            event,
+            bytes,
+            invalidates,
+            notify,
+            control,
+            attempts - 1,
+          )
+      }
+    }
   }
 }
 
@@ -351,23 +375,21 @@ fn overflow(
   notify: fn() -> Nil,
   control: Control,
 ) -> Nil {
-  case compare_exchange(control, overflowed, 0, 1) == ok() {
-    True -> {
-      let _ = ets_delete(bus.queues, ref)
-      wake(notify, control)
-    }
-    False -> Nil
-  }
+  use <- bool.guard(
+    when: compare_exchange(control, overflowed, 0, 1) != ok(),
+    return: Nil,
+  )
+  let _deleted = ets_delete(bus.queues, ref)
+  wake(notify, control)
 }
 
 fn wake(notify: fn() -> Nil, control: Control) -> Nil {
-  case compare_exchange(control, woken, 0, 1) == ok() {
-    True -> {
-      let _ = albedo_protect.attempt(notify)
-      Nil
-    }
-    False -> Nil
-  }
+  use <- bool.guard(
+    when: compare_exchange(control, woken, 0, 1) != ok(),
+    return: Nil,
+  )
+  let _notified = albedo_protect.attempt(notify)
+  Nil
 }
 
 /// A batch of encoded events and whether any came from an invalidation, or
@@ -395,7 +417,7 @@ fn drain_queue(
 ) -> Result(#(List(String), Bool), Nil) {
   case atomics_get(control, overflowed), attempts {
     1, _ -> {
-      let _ = ets_delete(bus.queues, ref)
+      let _deleted = ets_delete(bus.queues, ref)
       Error(Nil)
     }
     _, 0 -> {
@@ -406,17 +428,28 @@ fn drain_queue(
       case lookup_pending(bus, ref) {
         Error(Nil) -> Ok(#([], False))
         Ok(previous) ->
-          case replace(bus.queues, ref, previous, #(queue_new(), 0, 0, False)) {
-            False -> drain_queue(bus, ref, notify, control, attempts - 1)
-            True ->
-              case atomics_get(control, overflowed) {
-                1 -> {
-                  let _ = ets_delete(bus.queues, ref)
-                  Error(Nil)
-                }
-                _ -> Ok(#(queue_to_list(previous.0), previous.3))
-              }
-          }
+          drain_pending(bus, ref, notify, control, attempts, previous)
+      }
+  }
+}
+
+fn drain_pending(
+  bus: Bus,
+  ref: Reference,
+  notify: fn() -> Nil,
+  control: Control,
+  attempts: Int,
+  previous: Pending,
+) -> Result(#(List(String), Bool), Nil) {
+  case replace(bus.queues, ref, previous, #(queue_new(), 0, 0, False)) {
+    False -> drain_queue(bus, ref, notify, control, attempts - 1)
+    True ->
+      case atomics_get(control, overflowed) {
+        1 -> {
+          let _deleted = ets_delete(bus.queues, ref)
+          Error(Nil)
+        }
+        _ -> Ok(#(queue_to_list(previous.0), previous.3))
       }
   }
 }
@@ -428,7 +461,7 @@ pub fn rearm(subscription: Subscription, wake_consumed: Bool) -> Nil {
     Ok(#(_, notify, control, _)) -> {
       case wake_consumed {
         True -> {
-          let _ = atomics_put(control, woken, 0)
+          let _cleared = atomics_put(control, woken, 0)
           Nil
         }
         False -> Nil
@@ -466,7 +499,7 @@ pub fn running(session: String) -> Bool {
 
 /// Delayed cleanup from a former owner must preserve its replacement.
 pub fn forget(session: String, owner: Pid) -> Nil {
-  let _ =
+  let _deleted =
     albedo_protect.attempt(fn() {
       delete_object(atom.create("albedo_running"), #(session, owner))
     })
@@ -489,12 +522,12 @@ pub fn register_owner(
   registry.register(progress_rows(), session, #(owner, publish))
   process.spawn_unlinked(fn() {
     let monitor = process.monitor(owner)
-    let _ =
+    let _down =
       process.new_selector()
       |> process.select_specific_monitor(monitor, fn(_) { Nil })
       |> process.selector_receive_forever
     forget(session, owner)
-    let _ =
+    let _deleted =
       albedo_protect.attempt(fn() {
         delete_object(atom.create("albedo_session_progress"), #(
           session,
@@ -548,15 +581,14 @@ fn size(event: String) -> Int {
 }
 
 fn each_subscriber(bus: Bus, run: fn(Reference, Subscriber) -> Nil) -> Nil {
-  case
-    ets_whereis(bus.subscribers) == atom.to_dynamic(atom.create("undefined"))
-  {
-    True -> Nil
-    False ->
-      list.each(tab2list(bus.subscribers), fn(row: #(Reference, Subscriber)) {
-        run(row.0, row.1)
-      })
-  }
+  use <- bool.guard(
+    when: ets_whereis(bus.subscribers)
+      == atom.to_dynamic(atom.create("undefined")),
+    return: Nil,
+  )
+  list.each(tab2list(bus.subscribers), fn(row: #(Reference, Subscriber)) {
+    run(row.0, row.1)
+  })
 }
 
 fn lookup_subscriber(bus: Bus, ref: Reference) -> Result(Subscriber, Nil) {

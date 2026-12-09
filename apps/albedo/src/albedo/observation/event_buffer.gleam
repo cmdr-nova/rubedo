@@ -1,8 +1,8 @@
 //// A contiguous replay window. Appends evict only what exceeds the budget;
 //// they never walk or copy the whole window for every streamed token.
 
+import gleam/bool
 import gleam/dict.{type Dict}
-import gleam/int
 import gleam/json
 import gleam/string
 
@@ -36,16 +36,18 @@ pub fn push(buffer: Buffer, sequence: Int, event: json.Json) -> Buffer {
 }
 
 fn trim(buffer: Buffer) -> Buffer {
-  case dict.size(buffer.entries) > 256 || buffer.bytes > budget {
-    False -> buffer
-    True -> {
-      let assert Ok(#(_, size)) = dict.get(buffer.entries, buffer.oldest)
+  use <- bool.guard(
+    when: dict.size(buffer.entries) <= 256 && buffer.bytes <= budget,
+    return: buffer,
+  )
+  case dict.get(buffer.entries, buffer.oldest) {
+    Ok(#(_, size)) ->
       trim(Buffer(
         buffer.oldest + 1,
         dict.delete(buffer.entries, buffer.oldest),
         buffer.bytes - size,
       ))
-    }
+    Error(Nil) -> buffer
   }
 }
 
@@ -59,14 +61,22 @@ pub fn since(
   after: Int,
   sequence: Int,
 ) -> Result(List(json.Json), Nil) {
-  case after < 0 || after > sequence || after < buffer.oldest - 1 {
-    True -> Error(Nil)
-    False ->
-      Ok(
-        int.range(sequence, after, [], fn(events, cursor) {
-          let assert Ok(#(event, _)) = dict.get(buffer.entries, cursor)
-          [event, ..events]
-        }),
-      )
+  use <- bool.guard(
+    when: after < 0 || after > sequence || after < buffer.oldest - 1,
+    return: Error(Nil),
+  )
+  collect_since(buffer.entries, sequence, after, [])
+}
+
+fn collect_since(
+  entries: Dict(Int, #(json.Json, Int)),
+  cursor: Int,
+  after: Int,
+  acc: List(json.Json),
+) -> Result(List(json.Json), Nil) {
+  use <- bool.guard(when: cursor <= after, return: Ok(acc))
+  case dict.get(entries, cursor) {
+    Ok(#(event, _)) -> collect_since(entries, cursor - 1, after, [event, ..acc])
+    Error(Nil) -> Error(Nil)
   }
 }

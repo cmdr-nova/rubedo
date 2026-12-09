@@ -8,7 +8,7 @@ import albedo_sdk/store
 import albedo_sqlite/schema
 import gleam/bool
 import gleam/list
-import gleam/option.{None, Some}
+import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 import sqlight
@@ -93,22 +93,25 @@ fn pages(
 ) -> Result(Nil, String) {
   use page <- result.try(
     store.query(ledger, fn(db) {
-      store.transaction(db, fn() {
-        use ends <- result.try(session_prompts_sql.page_end(db:, after:))
-        case ends {
-          [] -> Ok(None)
-          [last, ..] -> {
-            list.try_each(statements, fn(statement) {
-              statement(db, after, last)
-            })
-            |> result.replace(Some(last))
-          }
-        }
-      })
+      store.transaction(db, fn() { copy_page_in(db, statements, after) })
     }),
   )
   case page {
     None -> Ok(Nil)
     Some(last) -> pages(ledger, statements, last)
+  }
+}
+
+fn copy_page_in(
+  db: sqlight.Connection,
+  statements: List(PageStatement),
+  after: String,
+) -> Result(Option(String), String) {
+  use ends <- result.try(session_prompts_sql.page_end(db:, after:))
+  case ends {
+    [] -> Ok(None)
+    [last, ..] ->
+      list.try_each(statements, fn(statement) { statement(db, after, last) })
+      |> result.replace(Some(last))
   }
 }

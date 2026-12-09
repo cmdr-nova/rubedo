@@ -18,6 +18,7 @@ import albedo_process/pinned
 import albedo_protect
 import albedo_sdk/http_api
 import gleam/bit_array
+import gleam/bool
 import gleam/crypto
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -110,25 +111,18 @@ pub fn create(
   guarded(fn() {
     locked(home, fn() {
       use _ <- result.try(ensure_directory(home))
-      case meta_count(home) < meta_limit {
-        True -> Nil
-        False -> {
-          cleanup(home, albedo_clock.system_ms())
-          let assert True = meta_count(home) < meta_limit
-          Nil
-        }
-      }
+      use count <- result.try(meta_count(home))
+      use _ <- result.try(ensure_meta_capacity(home, count))
       let id = digest.hex(crypto.strong_random_bytes(16))
-      save(
+      use _ <- result.try(save(
         meta_path(home, id),
         new_meta(session, process.self(), instance(), 0, origin),
-      )
+      ))
       case albedo_file.create_exclusive(data_path(home, id), <<>>) {
-        Ok(Nil) -> {
-          let assert Ok(Nil) =
-            albedo_file.change_mode(data_path(home, id), 0o600)
-          Ok(id)
-        }
+        Ok(Nil) ->
+          albedo_file.change_mode(data_path(home, id), 0o600)
+          |> result.replace(id)
+          |> result.replace_error(unavailable)
         Error(_) -> {
           albedo_file.delete(meta_path(home, id))
           Error(unavailable)
@@ -138,26 +132,32 @@ pub fn create(
   })
 }
 
+fn ensure_meta_capacity(home: String, count: Int) -> Result(Nil, String) {
+  use <- bool.guard(when: count < meta_limit, return: Ok(Nil))
+  cleanup(home, albedo_clock.system_ms())
+  use after <- result.try(meta_count(home))
+  use <- bool.guard(when: after < meta_limit, return: Ok(Nil))
+  Error(unavailable)
+}
+
 fn ensure_directory(home: String) -> Result(Nil, String) {
   let directory = directory(home)
   case albedo_file.make_directory(directory) {
-    Ok(Nil) -> {
-      let assert Ok(Nil) = albedo_file.change_mode(directory, 0o700)
-      Ok(Nil)
-    }
+    Ok(Nil) ->
+      albedo_file.change_mode(directory, 0o700)
+      |> result.replace_error(unavailable)
     Error(albedo_file.WriteError(reason:)) ->
-      case reason == atom("eexist") {
-        True -> {
-          let assert True = albedo_file.is_directory(directory)
-          Ok(Nil)
-        }
+      case reason == atom("eexist") && albedo_file.is_directory(directory) {
+        True -> Ok(Nil)
         False -> Error("active output directory not made")
       }
   }
 }
 
-fn meta_count(home: String) -> Int {
-  let assert Ok(names) = file_info.list(directory(home))
+fn meta_count(home: String) -> Result(Int, String) {
+  use names <- result.map(
+    file_info.list(directory(home)) |> result.replace_error(unavailable),
+  )
   list.count(names, fn(name) { albedo_file.extension(name) == ".meta" })
 }
 
@@ -175,40 +175,48 @@ pub fn append(
     <<>> -> Ok(Nil)
     _ ->
       guarded(fn() {
-        locked(home, fn() {
-          let assert True = valid_id(id)
-          let existing = file_size(data_path(home, id))
-          let assert True = existing >= offset
-          let skip = int.max(0, existing - offset)
-          let length = bit_array.byte_size(text)
-          case skip >= length {
-            True -> Ok(Nil)
-            False -> {
-              let assert Ok(suffix) = bit_array.slice(text, skip, length - skip)
-              let size = bit_array.byte_size(suffix)
-              use current <- result.try(usage(home))
-              use base <- result.try(case current + size <= disk {
-                True -> Ok(current)
-                False -> {
-                  cleanup(home, albedo_clock.system_ms())
-                  usage(home)
-                }
-              })
-              let reserved = base + size
-              let assert True = reserved <= disk
-              save(usage_path(home), reserved)
-              case albedo_file.append(data_path(home, id), suffix) {
-                Ok(Nil) -> Ok(Nil)
-                Error(_) -> {
-                  let after = file_size(data_path(home, id))
-                  save(usage_path(home), base + after - existing)
-                  Error(unavailable)
-                }
-              }
-            }
-          }
-        })
+        locked(home, fn() { append_locked(home, id, offset, text) })
       })
+  }
+}
+
+fn append_locked(
+  home: String,
+  id: String,
+  offset: Int,
+  text: BitArray,
+) -> Result(Nil, String) {
+  use <- bool.guard(when: !valid_id(id), return: Error(unavailable))
+  use existing <- result.try(file_size(data_path(home, id)))
+  use <- bool.guard(when: existing < offset, return: Error(unavailable))
+  let skip = int.max(0, existing - offset)
+  let length = bit_array.byte_size(text)
+  use <- bool.guard(when: skip >= length, return: Ok(Nil))
+  use suffix <- result.try(
+    bit_array.slice(text, skip, length - skip)
+    |> result.replace_error(unavailable),
+  )
+  let size = bit_array.byte_size(suffix)
+  use current <- result.try(usage(home))
+  use base <- result.try(case current + size <= disk {
+    True -> Ok(current)
+    False -> {
+      cleanup(home, albedo_clock.system_ms())
+      usage(home)
+    }
+  })
+  let reserved = base + size
+  use <- bool.guard(when: reserved > disk, return: Error(unavailable))
+  use _ <- result.try(save(usage_path(home), reserved))
+  case albedo_file.append(data_path(home, id), suffix) {
+    Ok(Nil) -> Ok(Nil)
+    Error(_) -> {
+      let _rolled_back = case file_size(data_path(home, id)) {
+        Ok(after) -> save(usage_path(home), base + after - existing)
+        Error(_) -> Ok(Nil)
+      }
+      Error(unavailable)
+    }
   }
 }
 
@@ -228,10 +236,13 @@ pub fn lease_at(
 ) -> Result(Nil, String) {
   guarded(fn() {
     locked(home, fn() {
-      let meta = metadata(home, id)
-      let assert True = meta_session(meta) == session
+      use meta <- result.try(metadata(home, id))
+      use owner_session <- result.try(meta_session(meta))
+      use <- bool.guard(
+        when: owner_session != session,
+        return: Error(unavailable),
+      )
       save(meta_path(home, id), map_put(atom("expires"), now + lease_ms, meta))
-      Ok(Nil)
     })
   })
 }
@@ -244,7 +255,7 @@ pub fn release(home: String, id: String) -> Nil {
 
 /// `release` at wall-clock time `now`.
 pub fn release_at(home: String, id: String, now: Int) -> Nil {
-  let _ =
+  let _released =
     albedo_protect.attempt(fn() {
       locked(home, fn() { release_unlocked(home, id, now) })
     })
@@ -252,20 +263,21 @@ pub fn release_at(home: String, id: String, now: Int) -> Nil {
 }
 
 fn release_unlocked(home: String, id: String, now: Int) -> Nil {
-  let meta = metadata(home, id)
-  case meta_expires(meta) > now {
-    True -> {
-      let updated =
-        meta
-        |> map_put(atom("owner"), atom.to_dynamic(atom("none")), _)
-        |> map_put(atom("recoverable"), False, _)
-      save(meta_path(home, id), updated)
-    }
-    False -> {
-      let _ = delete_content(home, id)
-      Nil
+  let _released = {
+    use meta <- result.try(metadata(home, id))
+    use expires <- result.try(meta_expires(meta))
+    case expires > now {
+      True -> {
+        let updated =
+          meta
+          |> map_put(atom("owner"), atom.to_dynamic(atom("none")), _)
+          |> map_put(atom("recoverable"), False, _)
+        save(meta_path(home, id), updated)
+      }
+      False -> delete_content(home, id)
     }
   }
+  Nil
 }
 
 /// Why a stored output cannot be read back.
@@ -303,33 +315,26 @@ pub fn read_at(
 ) -> Result(#(String, Int, Bool), ReadFailure) {
   let outcome =
     albedo_protect.attempt(fn() {
-      let assert True = valid_id(id)
-      let assert True = offset >= 0 && offset <= cutoff
-      let assert True = limit > 0 && limit <= read_limit
-      let opened =
-        locked(home, fn() {
-          use meta <- result.try(read_metadata(home, id))
-          case meta_session(meta) == session && meta_expires(meta) > now {
-            False -> Error(Expired)
-            True -> {
-              let assert True = cutoff <= file_size(data_path(home, id))
-              let assert Ok(file) =
-                open(data_path(home, id), [Read, Binary, Raw])
-              Ok(file)
-            }
-          }
-        })
-      use file <- result.try(opened)
+      use <- bool.guard(when: !valid_id(id), return: Error(Unreadable))
+      use <- bool.guard(
+        when: offset < 0 || offset > cutoff,
+        return: Error(Unreadable),
+      )
+      use <- bool.guard(
+        when: limit <= 0 || limit > read_limit,
+        return: Error(Unreadable),
+      )
+      use file <- result.try(
+        locked(home, fn() { open_leased(home, session, id, cutoff, now) }),
+      )
       let answer = pread(file, offset, int.min(limit + 4, cutoff - offset))
-      let _ = close(file)
-      let bytes = case answer == atom.to_dynamic(atom("eof")) {
-        True -> ""
-        False -> {
-          let assert Ok(bytes) =
-            decode.run(answer, decode.at([1], text_bytes()))
-          bytes
-        }
-      }
+      let _closed = close(file)
+      use bytes <- result.try(case answer == atom.to_dynamic(atom("eof")) {
+        True -> Ok("")
+        False ->
+          decode.run(answer, decode.at([1], text_bytes()))
+          |> result.replace_error(Unreadable)
+      })
       // The store holds whole characters, so only an offset inside one
       // starts on a continuation byte.
       case
@@ -351,6 +356,32 @@ pub fn read_at(
   }
 }
 
+fn open_leased(
+  home: String,
+  session: String,
+  id: String,
+  cutoff: Int,
+  now: Int,
+) -> Result(File, ReadFailure) {
+  use meta <- result.try(read_metadata(home, id))
+  use owner_session <- result.try(
+    meta_session(meta) |> result.replace_error(Unreadable),
+  )
+  use expires <- result.try(
+    meta_expires(meta) |> result.replace_error(Unreadable),
+  )
+  use <- bool.guard(
+    when: owner_session != session || expires <= now,
+    return: Error(Expired),
+  )
+  use size <- result.try(
+    file_size(data_path(home, id)) |> result.replace_error(Unreadable),
+  )
+  use <- bool.guard(when: cutoff > size, return: Error(Unreadable))
+  open(data_path(home, id), [Read, Binary, Raw])
+  |> result.replace_error(Unreadable)
+}
+
 /// The first sweep after start removes unheld expired files (keeping
 /// recoverable spills within `lease_ms`) and recounts usage. Later sweeps
 /// filter outside the lock and recheck inside it.
@@ -360,40 +391,46 @@ pub fn maintenance(home: String) -> Nil {
 
 /// `maintenance` at wall-clock time `now`.
 pub fn maintenance_at(home: String, now: Int) -> Nil {
-  let _ =
+  let _maintained =
     albedo_protect.attempt(fn() {
       case pinned.get(recovered_pin(), home) == Ok(True) {
-        False ->
-          locked(home, fn() {
-            cleanup(home, now)
-            case is_dir(directory(home)) {
-              True ->
-                case disk_bytes(home) {
-                  Ok(total) -> {
-                    save(usage_path(home), total)
-                    pinned.put(recovered_pin(), home, True)
-                  }
-                  Error(_) -> Nil
-                }
-              False -> pinned.put(recovered_pin(), home, True)
-            }
-          })
-        True ->
-          case list_dir(directory(home)) {
-            Ok(names) ->
-              list.each(names, fn(name) {
-                let _ =
-                  albedo_protect.attempt(fn() {
-                    case removable(home, name, now) {
-                      True ->
-                        locked(home, fn() { cleanup_file(home, name, now) })
-                      False -> Nil
-                    }
-                  })
-                Nil
-              })
-            Error(_) -> Nil
+        False -> recover_maintenance(home, now)
+        True -> sweep_maintenance(home, now)
+      }
+    })
+  Nil
+}
+
+fn recover_maintenance(home: String, now: Int) -> Nil {
+  locked(home, fn() {
+    cleanup(home, now)
+    case is_dir(directory(home)) {
+      True ->
+        case disk_bytes(home) {
+          Ok(total) -> {
+            let _saved = save(usage_path(home), total)
+            pinned.put(recovered_pin(), home, True)
           }
+          Error(_) -> Nil
+        }
+      False -> pinned.put(recovered_pin(), home, True)
+    }
+  })
+}
+
+fn sweep_maintenance(home: String, now: Int) -> Nil {
+  case list_dir(directory(home)) {
+    Ok(names) -> list.each(names, sweep_maintenance_entry(home, _, now))
+    Error(_) -> Nil
+  }
+}
+
+fn sweep_maintenance_entry(home: String, name: String, now: Int) -> Nil {
+  let _swept =
+    albedo_protect.attempt(fn() {
+      case removable(home, name, now) {
+        True -> locked(home, fn() { cleanup_file(home, name, now) })
+        False -> Nil
       }
     })
   Nil
@@ -406,67 +443,54 @@ pub fn save_draft(
   session: String,
   draft: Draft,
 ) -> Result(Nil, String) {
-  case valid_session(session) {
-    False -> Error(unavailable)
-    True ->
-      guarded(fn() {
-        draft_locked(home, session, fn() {
-          use _ <- result.try(ensure_directory(home))
-          let encoded =
-            json.object([
-              #("run_id", json.string(draft.run_id)),
-              #("high_water", json.int(draft.high_water)),
-              #("created", json.int(albedo_clock.system_ms())),
-              #("instance", json.string(instance_hex())),
-              #("owner", json.string(pid_string(process.self()))),
-              #(
-                "segments",
-                json.array(draft.segments, fn(segment) {
-                  json.object([
-                    #("message_id", json.string(segment.message_id)),
-                    #("order", json.int(segment.order)),
-                    #("text", json.string(segment.text)),
-                  ])
-                }),
-              ),
-            ])
-            |> json.to_string
-          save_bytes(draft_path(home, session), bit_array.from_string(encoded))
-          Ok(Nil)
-        })
-      })
-  }
+  use <- bool.guard(when: !valid_session(session), return: Error(unavailable))
+  guarded(fn() {
+    draft_locked(home, session, fn() {
+      use _ <- result.try(ensure_directory(home))
+      let encoded =
+        json.object([
+          #("run_id", json.string(draft.run_id)),
+          #("high_water", json.int(draft.high_water)),
+          #("created", json.int(albedo_clock.system_ms())),
+          #("instance", json.string(instance_hex())),
+          #("owner", json.string(pid_string(process.self()))),
+          #(
+            "segments",
+            json.array(draft.segments, fn(segment) {
+              json.object([
+                #("message_id", json.string(segment.message_id)),
+                #("order", json.int(segment.order)),
+                #("text", json.string(segment.text)),
+              ])
+            }),
+          ),
+        ])
+        |> json.to_string
+      save_bytes(draft_path(home, session), bit_array.from_string(encoded))
+    })
+  })
 }
 
 /// Reads the saved recovery draft for `session`, if present and valid.
 pub fn load_draft(home: String, session: String) -> Option(Draft) {
-  case valid_session(session) {
-    False -> None
-    True ->
-      albedo_protect.attempt(fn() {
-        draft_locked(home, session, fn() {
-          case read_file(draft_path(home, session)) {
-            Ok(bytes) -> decode_draft(bytes)
-            Error(_) -> None
-          }
-        })
-      })
-      |> result.unwrap(None)
-  }
+  use <- bool.guard(when: !valid_session(session), return: None)
+  albedo_protect.attempt(fn() {
+    draft_locked(home, session, fn() {
+      case read_file(draft_path(home, session)) {
+        Ok(bytes) -> decode_draft(bytes)
+        Error(_) -> None
+      }
+    })
+  })
+  |> result.unwrap(None)
 }
 
 /// Deletes any saved recovery draft for `session`.
 pub fn clear_draft(home: String, session: String) -> Nil {
-  let _ =
+  let _cleared =
     albedo_protect.attempt(fn() {
-      case valid_session(session) {
-        False -> Nil
-        True ->
-          draft_locked(home, session, fn() {
-            let _ = delete(draft_path(home, session))
-            Nil
-          })
-      }
+      use <- bool.guard(when: !valid_session(session), return: Nil)
+      draft_locked(home, session, fn() { delete(draft_path(home, session)) })
     })
   Nil
 }
@@ -478,17 +502,20 @@ pub fn list_session_metas(home: String, session: String) -> List(SpillMeta) {
     locked(home, fn() {
       case list_dir(directory(home)) {
         Error(_) -> []
-        Ok(names) ->
-          list.filter_map(names, fn(name) {
-            case extension(name) == ".meta" {
-              False -> Error(Nil)
-              True -> read_spill_meta(home, rootname(name), session)
-            }
-          })
+        Ok(names) -> list.filter_map(names, read_meta_entry(home, session, _))
       }
     })
   })
   |> result.unwrap([])
+}
+
+fn read_meta_entry(
+  home: String,
+  session: String,
+  name: String,
+) -> Result(SpillMeta, Nil) {
+  use <- bool.guard(when: extension(name) != ".meta", return: Error(Nil))
+  read_spill_meta(home, rootname(name), session)
 }
 
 fn read_spill_meta(
@@ -496,25 +523,22 @@ fn read_spill_meta(
   id: String,
   session: String,
 ) -> Result(SpillMeta, Nil) {
-  case albedo_protect.attempt(fn() { metadata(home, id) }) {
-    Error(_) -> Error(Nil)
-    Ok(meta) ->
-      case meta_session(meta) == session {
-        False -> Error(Nil)
-        True ->
-          Ok(SpillMeta(
-            id: id,
-            run_id: meta_string(atom("run_id"), meta, ""),
-            message_id: meta_string(atom("message_id"), meta, id),
-            kind: meta_string(atom("kind"), meta, "")
-              |> parse_kind
-              |> option.from_result,
-            order: meta_int(atom("order"), meta, 0),
-            high_water: meta_int(atom("high_water"), meta, -1),
-            recoverable: meta_bool(atom("recoverable"), meta, False),
-          ))
-      }
-  }
+  use meta <- result.try(metadata(home, id) |> result.replace_error(Nil))
+  use owner_session <- result.try(
+    meta_session(meta) |> result.replace_error(Nil),
+  )
+  use <- bool.guard(when: owner_session != session, return: Error(Nil))
+  Ok(SpillMeta(
+    id: id,
+    run_id: meta_string(atom("run_id"), meta, ""),
+    message_id: meta_string(atom("message_id"), meta, id),
+    kind: meta_string(atom("kind"), meta, "")
+      |> parse_kind
+      |> option.from_result,
+    order: meta_int(atom("order"), meta, 0),
+    high_water: meta_int(atom("high_water"), meta, -1),
+    recoverable: meta_bool(atom("recoverable"), meta, False),
+  ))
 }
 
 /// Reads the whole `.data` file for `id`, trimming any torn trailing UTF-8 sequence.
@@ -545,12 +569,12 @@ pub fn finish_recovery(
         False -> Error(Nil)
       }
     })
-  let _ =
+  let _finished =
     albedo_protect.attempt(fn() {
       locked(home, fn() {
         list.unique(list.append(ids, extra))
         |> list.each(fn(id) {
-          let _ =
+          let _released =
             albedo_protect.attempt(fn() {
               release_unlocked(home, id, albedo_clock.system_ms())
             })
@@ -564,33 +588,27 @@ pub fn finish_recovery(
 /// Remove every content of `session`.
 pub fn revoke(home: String, session: String) -> Nil {
   clear_draft(home, session)
-  let _ =
+  let _revoked =
     albedo_protect.attempt(fn() {
       locked(home, fn() {
         case list_dir(directory(home)) {
           Error(_) -> Nil
-          Ok(names) ->
-            list.each(names, fn(name) {
-              case extension(name) == ".meta" {
-                False -> Nil
-                True -> {
-                  let id = rootname(name)
-                  let _ =
-                    albedo_protect.attempt(fn() {
-                      case meta_session(metadata(home, id)) == session {
-                        True -> {
-                          let _ = delete_content(home, id)
-                          Nil
-                        }
-                        False -> Nil
-                      }
-                    })
-                  Nil
-                }
-              }
-            })
+          Ok(names) -> list.each(names, revoke_entry(home, session, _))
         }
       })
+    })
+  Nil
+}
+
+fn revoke_entry(home: String, session: String, name: String) -> Nil {
+  use <- bool.guard(when: extension(name) != ".meta", return: Nil)
+  let id = rootname(name)
+  let _deleted =
+    albedo_protect.attempt(fn() {
+      use meta <- result.try(metadata(home, id))
+      use owner_session <- result.try(meta_session(meta))
+      use <- bool.guard(when: owner_session != session, return: Ok(Nil))
+      delete_content(home, id)
     })
   Nil
 }
@@ -601,7 +619,8 @@ fn cleanup(home: String, now: Int) -> Nil {
   case list_dir(directory(home)) {
     Ok(names) ->
       list.each(names, fn(name) {
-        let _ = albedo_protect.attempt(fn() { cleanup_file(home, name, now) })
+        let _cleaned =
+          albedo_protect.attempt(fn() { cleanup_file(home, name, now) })
         Nil
       })
     Error(_) -> Nil
@@ -612,26 +631,10 @@ fn cleanup(home: String, now: Int) -> Nil {
 /// without its `.meta`, an expired unheld draft, or a temporary file.
 fn removable(home: String, name: String, now: Int) -> Bool {
   case extension(name) {
-    ".meta" -> {
-      let id = rootname(name)
-      case albedo_protect.attempt(fn() { metadata(home, id) }) {
-        Error(_) -> True
-        Ok(meta) -> {
-          let alive =
-            map_get(atom("instance"), meta, atom.to_dynamic(atom("none")))
-            == instance()
-            && owner_alive(map_get_strict(atom("owner"), meta))
-          let keep_recoverable =
-            meta_bool(atom("recoverable"), meta, False)
-            && spill_fresh(data_path(home, id), meta, now)
-          !alive && !keep_recoverable && meta_expires(meta) <= now
-        }
-      }
-    }
+    ".meta" -> meta_removable(home, rootname(name), now)
     ".data" -> {
       let id = rootname(name)
-      let assert True = valid_id(id)
-      !is_file(meta_path(home, id))
+      valid_id(id) && !is_file(meta_path(home, id))
     }
     ".json" ->
       case string.starts_with(name, "draft-") {
@@ -647,6 +650,26 @@ fn removable(home: String, name: String, now: Int) -> Bool {
   }
 }
 
+fn meta_removable(home: String, id: String, now: Int) -> Bool {
+  case metadata(home, id) {
+    Error(_) -> True
+    Ok(meta) ->
+      case meta_expires(meta) {
+        Error(_) -> True
+        Ok(expires) -> {
+          let alive =
+            map_get(atom("instance"), meta, atom.to_dynamic(atom("none")))
+            == instance()
+            && owner_alive(map_get_strict(atom("owner"), meta))
+          let keep_recoverable =
+            meta_bool(atom("recoverable"), meta, False)
+            && spill_fresh(data_path(home, id), meta, now)
+          !alive && !keep_recoverable && expires <= now
+        }
+      }
+  }
+}
+
 fn spill_fresh(path: String, meta: Dynamic, now: Int) -> Bool {
   case disk.info(path) {
     Ok(info) if info.size > 0 ->
@@ -656,19 +679,13 @@ fn spill_fresh(path: String, meta: Dynamic, now: Int) -> Bool {
 }
 
 fn cleanup_file(home: String, name: String, now: Int) -> Nil {
-  case removable(home, name, now) {
-    False -> Nil
-    True ->
-      case extension(name) {
-        ".tmp" | ".json" -> {
-          let _ = delete(join(directory(home), name))
-          Nil
-        }
-        _ -> {
-          let _ = delete_content(home, rootname(name))
-          Nil
-        }
-      }
+  use <- bool.guard(when: !removable(home, name, now), return: Nil)
+  case extension(name) {
+    ".tmp" | ".json" -> delete(join(directory(home), name))
+    _ -> {
+      let _deleted = delete_content(home, rootname(name))
+      Nil
+    }
   }
 }
 
@@ -679,10 +696,7 @@ fn delete_content(home: String, id: String) -> Result(Nil, String) {
   }
   use total <- result.try(usage(home))
   use _ <- result.try(case albedo_file.remove(data_path(home, id)) {
-    Ok(Nil) -> {
-      save(usage_path(home), int.max(0, total - bytes))
-      Ok(Nil)
-    }
+    Ok(Nil) -> save(usage_path(home), int.max(0, total - bytes))
     Error(albedo_file.WriteError(reason:)) ->
       case reason == atom("enoent") {
         True -> Ok(Nil)
@@ -720,9 +734,10 @@ fn disk_bytes(home: String) -> Result(Int, String) {
 fn usage(home: String) -> Result(Int, String) {
   case albedo_file.read_detailed(usage_path(home)) {
     Ok(bytes) -> {
-      let assert Ok(decoded) = term_codec.decode_safe(bytes)
-      let assert Ok(total) = decode.run(decoded, decode.int)
-      Ok(total)
+      use decoded <- result.try(
+        term_codec.decode_safe(bytes) |> result.replace_error(unavailable),
+      )
+      decode.run(decoded, decode.int) |> result.replace_error(unavailable)
     }
     Error(file_info.Missing) -> disk_bytes(home)
     Error(file_info.Unreadable(_)) -> Error("active output usage unreadable")
@@ -752,11 +767,12 @@ fn new_meta(
   |> map_put(atom("high_water"), origin.high_water, _)
 }
 
-fn metadata(home: String, id: String) -> Dynamic {
-  let assert True = valid_id(id)
-  let assert Ok(bytes) = albedo_file.read(meta_path(home, id))
-  let assert Ok(meta) = term_codec.decode_safe(bytes)
-  meta
+fn metadata(home: String, id: String) -> Result(Dynamic, String) {
+  use <- bool.guard(when: !valid_id(id), return: Error(unavailable))
+  use bytes <- result.try(
+    albedo_file.read(meta_path(home, id)) |> result.replace_error(unavailable),
+  )
+  term_codec.decode_safe(bytes) |> result.replace_error(unavailable)
 }
 
 fn read_metadata(home: String, id: String) -> Result(Dynamic, ReadFailure) {
@@ -768,16 +784,20 @@ fn read_metadata(home: String, id: String) -> Result(Dynamic, ReadFailure) {
   }
 }
 
-fn meta_session(meta: Dynamic) -> String {
-  let assert Ok(session) =
-    decode.run(map_get_strict(atom("session"), meta), decode.string)
-  session
+fn meta_session(meta: Dynamic) -> Result(String, String) {
+  use raw <- result.try(
+    albedo_protect.attempt(fn() { map_get_strict(atom("session"), meta) })
+    |> result.replace_error(unavailable),
+  )
+  decode.run(raw, decode.string) |> result.replace_error(unavailable)
 }
 
-fn meta_expires(meta: Dynamic) -> Int {
-  let assert Ok(expires) =
-    decode.run(map_get_strict(atom("expires"), meta), decode.int)
-  expires
+fn meta_expires(meta: Dynamic) -> Result(Int, String) {
+  use raw <- result.try(
+    albedo_protect.attempt(fn() { map_get_strict(atom("expires"), meta) })
+    |> result.replace_error(unavailable),
+  )
+  decode.run(raw, decode.int) |> result.replace_error(unavailable)
 }
 
 fn meta_bool(key: Atom, meta: Dynamic, default: Bool) -> Bool {
@@ -802,13 +822,10 @@ fn meta_string(key: Atom, meta: Dynamic, default: String) -> String {
 /// dead distributed node atoms are never passed to `binary_to_term([safe])`.
 fn owner_alive(raw: Dynamic) -> Bool {
   let pid = case decode.run(raw, decode.bit_array) {
-    Ok(bytes) -> {
-      let assert Ok(decoded) = term_codec.decode_safe(bytes)
-      decoded
-    }
-    Error(_) -> raw
+    Ok(bytes) -> term_codec.decode_safe(bytes) |> result.replace_error(Nil)
+    Error(_) -> Ok(raw)
   }
-  case albedo_process.decode_pid(pid) {
+  case result.try(pid, albedo_process.decode_pid) {
     Ok(pid) -> process.is_alive(pid)
     Error(Nil) -> False
   }
@@ -875,17 +892,23 @@ fn draft_removable(bytes: BitArray, now: Int) -> Bool {
 }
 
 /// Write `value` as an external term through a private temporary file.
-fn save(path: String, value: a) -> Nil {
+fn save(path: String, value: a) -> Result(Nil, String) {
   save_bytes(path, term_codec.encode(value))
 }
 
-fn save_bytes(path: String, bytes: BitArray) -> Nil {
+fn save_bytes(path: String, bytes: BitArray) -> Result(Nil, String) {
   let temporary = path <> ".tmp"
-  let assert Ok(Nil) = albedo_file.write(temporary, <<>>)
-  let assert Ok(Nil) = albedo_file.change_mode(temporary, 0o600)
-  let assert Ok(Nil) = albedo_file.write(temporary, bytes)
-  let assert Ok(Nil) = albedo_file.move(temporary, path)
-  Nil
+  use _ <- result.try(
+    albedo_file.write(temporary, <<>>) |> result.replace_error(unavailable),
+  )
+  use _ <- result.try(
+    albedo_file.change_mode(temporary, 0o600)
+    |> result.replace_error(unavailable),
+  )
+  use _ <- result.try(
+    albedo_file.write(temporary, bytes) |> result.replace_error(unavailable),
+  )
+  albedo_file.move(temporary, path) |> result.replace_error(unavailable)
 }
 
 /// One rarely installed immutable token distinguishes owner pids across VMs.
@@ -944,17 +967,12 @@ fn pid_string(pid: Pid) -> String {
 }
 
 fn pid_string_alive(text: String) -> Bool {
-  case text == "" {
-    True -> False
-    False ->
-      case
-        albedo_protect.attempt(fn() {
-          erl_list_to_pid(binary_to_charlist(text))
-        })
-      {
-        Ok(pid) -> process.is_alive(pid)
-        Error(_) -> False
-      }
+  use <- bool.guard(when: text == "", return: False)
+  case
+    albedo_protect.attempt(fn() { erl_list_to_pid(binary_to_charlist(text)) })
+  {
+    Ok(pid) -> process.is_alive(pid)
+    Error(_) -> False
   }
 }
 
@@ -998,9 +1016,10 @@ fn valid_id(id: String) -> Bool {
   })
 }
 
-fn file_size(path: String) -> Int {
-  let assert Ok(info) = file_info.read(path)
-  info.size
+fn file_size(path: String) -> Result(Int, String) {
+  file_info.read(path)
+  |> result.map(fn(info) { info.size })
+  |> result.replace_error(unavailable)
 }
 
 fn text_bytes() -> decode.Decoder(String) {

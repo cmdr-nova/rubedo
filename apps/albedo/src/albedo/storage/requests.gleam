@@ -23,6 +23,7 @@ import albedo_sdk/core_tables
 import albedo_sdk/request_history.{Prefix}
 import albedo_sdk/store
 import gleam/bit_array
+import gleam/bool
 import gleam/crypto
 import gleam/dict
 import gleam/dynamic/decode
@@ -83,10 +84,8 @@ pub fn outcome(result: Result(a, types.Error)) -> Outcome {
 const detail_limit = 2000
 
 fn bounded(text: String) -> String {
-  case scalars.length(text) > detail_limit {
-    True -> scalars.take(text, detail_limit) <> "…[truncated]"
-    False -> text
-  }
+  use <- bool.guard(when: scalars.length(text) <= detail_limit, return: text)
+  scalars.take(text, detail_limit) <> "…[truncated]"
 }
 
 /// A request's prefix identity. `sdk/request_history` owns the value type.

@@ -201,37 +201,7 @@ fn project_row(
     ]
     None ->
       case item.input {
-        types.User(text) ->
-          case user_view(text, ownership) {
-            None -> []
-            Some(#(kind, shown, origin)) -> {
-              let metadata = case origin {
-                Some(origin) -> [Value("origin", json.string(origin))]
-                None -> []
-              }
-              // a user's slash activation reads as its command; the prompt
-              // it submitted names the skill it loaded
-              let metadata = case kind, ownership.kind {
-                "user", Some(transcript.Activation(_, load)) -> [
-                  Value("skill", skills.load_json(load)),
-                  ..metadata
-                ]
-                _, _ -> metadata
-              }
-              [
-                entry(
-                  "",
-                  kind,
-                  [Text("text", shown), ..metadata],
-                  case kind {
-                    "user" -> Some(id)
-                    _ -> None
-                  },
-                  None,
-                ),
-              ]
-            }
-          }
+        types.User(text) -> project_user_row(text, ownership, id, entry)
         types.UserImage(text, images) -> [
           entry(
             "",
@@ -277,24 +247,7 @@ fn project_row(
             |> result.replace_error(Nil)
             |> result.try(fn(cell) { list.key_find(traces, cell) })
             |> option.from_result
-          let arguments = case association {
-            None -> []
-            Some(tool) ->
-              case tool.arguments {
-                Some(arguments) -> [
-                  Value("arguments", transcript.argument_json(arguments)),
-                ]
-                None -> [
-                  Reference(
-                    "arguments",
-                    int.to_string(tool.call_position)
-                      <> "-call-"
-                      <> int.to_string(tool.call_index),
-                    tool.arguments_bytes,
-                  ),
-                ]
-              }
-          }
+          let arguments = tool_argument_parts(association)
           let parts =
             [Value("result", json.string(text)), ..arguments]
             |> list.append(
@@ -356,6 +309,68 @@ fn project_row(
             _ -> shown
           }
         }
+      }
+  }
+}
+
+fn project_user_row(
+  text: String,
+  ownership: conversation.TranscriptOwnership,
+  id: String,
+  entry: fn(String, String, List(Part), Option(String), Option(types.ToolCall)) ->
+    Entry,
+) -> List(Entry) {
+  case user_view(text, ownership) {
+    None -> []
+    Some(#(kind, shown, origin)) -> {
+      let metadata = case origin {
+        Some(origin) -> [Value("origin", json.string(origin))]
+        None -> []
+      }
+      // a user's slash activation reads as its command; the prompt
+      // it submitted names the skill it loaded
+      let metadata = case kind, ownership.kind {
+        "user", Some(transcript.Activation(_, load)) -> [
+          Value("skill", skills.load_json(load)),
+          ..metadata
+        ]
+        _, _ -> metadata
+      }
+      [
+        entry(
+          "",
+          kind,
+          [Text("text", shown), ..metadata],
+          case kind {
+            "user" -> Some(id)
+            _ -> None
+          },
+          None,
+        ),
+      ]
+    }
+  }
+}
+
+fn tool_argument_parts(
+  association: Option(conversation.ToolAssociation),
+) -> List(Part) {
+  case association {
+    None -> []
+    Some(tool) ->
+      case tool.arguments {
+        Some(arguments) -> [
+          Value("arguments", transcript.argument_json(arguments)),
+        ]
+        None -> [
+          Reference(
+            "arguments",
+            int.to_string(tool.call_position)
+              <> "-call-"
+              <> int.to_string(tool.call_index),
+            tool.arguments_bytes,
+          ),
+        ]
       }
   }
 }
@@ -505,37 +520,7 @@ fn encode_part(
       ]),
       False,
     )
-    Text(field, text) -> {
-      let bytes = string.code_unit_size(text)
-      // Escaping cannot shorten UTF-8. An oversized body needs no encoded
-      // copy merely to decide that the client must fetch its reference.
-      let value = case bytes > budget {
-        True -> None
-        False -> {
-          let value = json.string(text)
-          case sdk_http_api.encoded_size(value) <= budget {
-            True -> Some(value)
-            False -> None
-          }
-        }
-      }
-      case value {
-        Some(value) -> #(
-          json.object([
-            #("kind", json.string("text")),
-            #("text", value),
-          ]),
-          True,
-        )
-        None -> #(
-          json.object([
-            #("kind", json.string("reference")),
-            #("reference", reference(session, id, field, bytes)),
-          ]),
-          False,
-        )
-      }
-    }
+    Text(field, text) -> encode_text_part(session, id, field, text, budget)
     Value(field, value) -> {
       let bytes = sdk_http_api.encoded_size(value)
       case bytes <= budget {
@@ -608,6 +593,44 @@ fn encode_part(
         False,
       )
     }
+  }
+}
+
+fn encode_text_part(
+  session: String,
+  id: String,
+  field: String,
+  text: String,
+  budget: Int,
+) -> #(json.Json, Bool) {
+  let bytes = string.code_unit_size(text)
+  // Escaping cannot shorten UTF-8. An oversized body needs no encoded
+  // copy merely to decide that the client must fetch its reference.
+  let value = case bytes > budget {
+    True -> None
+    False -> {
+      let value = json.string(text)
+      case sdk_http_api.encoded_size(value) <= budget {
+        True -> Some(value)
+        False -> None
+      }
+    }
+  }
+  case value {
+    Some(value) -> #(
+      json.object([
+        #("kind", json.string("text")),
+        #("text", value),
+      ]),
+      True,
+    )
+    None -> #(
+      json.object([
+        #("kind", json.string("reference")),
+        #("reference", reference(session, id, field, bytes)),
+      ]),
+      False,
+    )
   }
 }
 

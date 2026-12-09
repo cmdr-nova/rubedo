@@ -245,33 +245,38 @@ fn scope_display_metadata(db: sqlight.Connection) -> Result(Nil, String) {
         #("submission_events", operations_sql.scope_submission_events),
         #("continuation_markers", operations_sql.scope_continuation_markers),
       ],
-      fn(metadata) {
-        let #(table_name, rebuild) = metadata
-        use indexes <- result.try(schema_sql.indexes(db:, name: table_name))
-        use global <- result.try(
-          list.try_fold(indexes, False, fn(found, index) {
-            case found || index.is_unique != 1 {
-              True -> Ok(found)
-              False -> {
-                use columns <- result.map(schema_sql.index_columns(
-                  db:,
-                  name: index.name,
-                ))
-                case columns {
-                  [column] -> column.name == Some("operation_id")
-                  _ -> False
-                }
-              }
-            }
-          }),
-        )
-        case global {
-          False -> Ok(Nil)
-          True -> rebuild(db)
-        }
-      },
+      fn(metadata) { scope_table_metadata(db, metadata.0, metadata.1) },
     )
   })
+}
+
+fn scope_table_metadata(
+  db: sqlight.Connection,
+  table_name: String,
+  rebuild: fn(sqlight.Connection) -> Result(Nil, String),
+) -> Result(Nil, String) {
+  use indexes <- result.try(schema_sql.indexes(db:, name: table_name))
+  use global <- result.try(
+    list.try_fold(indexes, False, fn(found, index) {
+      case found || index.is_unique != 1 {
+        True -> Ok(found)
+        False -> {
+          use columns <- result.map(schema_sql.index_columns(
+            db:,
+            name: index.name,
+          ))
+          case columns {
+            [column] -> column.name == Some("operation_id")
+            _ -> False
+          }
+        }
+      }
+    }),
+  )
+  case global {
+    False -> Ok(Nil)
+    True -> rebuild(db)
+  }
 }
 
 pub fn input_outcome(
@@ -413,9 +418,18 @@ fn encode_display(display: Display) -> BitArray {
 /// A safe decode refuses an atom nobody created yet. This module constructs
 /// every record tag a display holds, so the tags exist once it is loaded.
 pub fn decode_display(payload: BitArray) -> Display {
-  let assert Ok(decoded) = term_codec.decode_safe(payload)
-  let assert Ok(display) = decode.run(decoded, saved_display())
-  display
+  case try_decode_display(payload) {
+    Ok(display) -> display
+    Error(Nil) -> {
+      // nolint: avoid_panic -- Public Display decoder preserves non-Result crash contract for callers across subsystems; rows are written by encode_display.
+      panic as "invalid stored display"
+    }
+  }
+}
+
+fn try_decode_display(payload: BitArray) -> Result(Display, Nil) {
+  use decoded <- result.try(term_codec.decode_safe(payload))
+  decode.run(decoded, saved_display()) |> result.replace_error(Nil)
 }
 
 fn saved_display() -> decode.Decoder(Display) {

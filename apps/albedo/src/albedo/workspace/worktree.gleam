@@ -409,17 +409,23 @@ pub fn for_sessions(
         query_rows(ledger, worktree_sql.for_sessions(db: _, sessions:, paths:))
       {
         Error(_) -> dict.new()
-        Ok(rows) ->
-          list.filter_map(normalized, fn(pair) {
-            let #(session, at) = pair
-            resolve_for_session(rows, session, at)
-            |> option.map(fn(wt) { #(session, wt) })
-            |> option.to_result(Nil)
-          })
-          |> dict.from_list
+        Ok(rows) -> index_session_worktrees(normalized, rows)
       }
     }
   }
+}
+
+fn index_session_worktrees(
+  normalized: List(#(String, String)),
+  rows: List(Worktree),
+) -> Dict(String, Worktree) {
+  list.filter_map(normalized, fn(pair) {
+    let #(session, at) = pair
+    resolve_for_session(rows, session, at)
+    |> option.map(fn(wt) { #(session, wt) })
+    |> option.to_result(Nil)
+  })
+  |> dict.from_list
 }
 
 fn resolve_for_session(

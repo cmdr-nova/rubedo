@@ -22,6 +22,7 @@ import albedo_sqlite/generated/sql/schema_sql
 import albedo_sqlite/identifier.{type Identifier} as sqlite_identifier
 import albedo_sqlite/statement.{type Statement}
 import gleam/bit_array
+import gleam/bool
 import gleam/crypto.{type Hasher}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -142,92 +143,91 @@ pub fn export_redacted(
   redacted: List(String),
   disabled: List(String),
 ) -> Result(Segment, String) {
-  case max_bytes >= 0 && max_bytes <= max_int {
-    False -> Error("invalid transfer byte limit")
-    True -> {
-      use <- guard
-      use table_id <- result.try(sqlite_identifier.parse(table.name))
-      use columns <- result.try(columns(db, table.name))
-      let target = sqlite_identifier.sql(table_id)
-      let column_entries =
-        list.map(columns, fn(column) {
-          let raw = sqlite_identifier.name(column)
-          let cell = case
-            list.contains(redacted, raw),
-            list.contains(disabled, raw)
-          {
-            True, _ -> Redacted
-            False, True -> Disabled
-            False, False -> Copied
-          }
-          #(raw, sqlite_identifier.sql(column), cell)
-        })
-      let #(scope, arguments) = scope(sessions, workspace, images)
-      let sizes =
-        column_entries
-        |> list.map(fn(entry) {
-          case entry.2 {
-            Redacted -> codec_sql.redacted_cell_bytes
-            Disabled -> codec_sql.disabled_cell_bytes
-            Copied -> codec_sql.cell_bytes(entry.1)
-          }
-        })
-        |> string.join(" + ")
-      let check =
-        codec_sql.oversized_row(
-          scope:,
-          table: target,
-          filter: table.filter_sql,
-          sizes:,
-          limit: int.to_string(transfer.row_bytes),
-        )
-      use Nil <- result.try(
-        with_statement(db, check, arguments, fn(statement) {
-          case step(statement) {
-            Ok(Done) -> Ok(Nil)
-            Ok(Values(_)) -> Error("transfer row exceeds 32 MiB")
-            Error(message) -> Error(message)
-          }
-        }),
+  use <- bool.guard(
+    when: max_bytes < 0 || max_bytes > max_int,
+    return: Error("invalid transfer byte limit"),
+  )
+  use <- guard
+  use table_id <- result.try(sqlite_identifier.parse(table.name))
+  use columns <- result.try(columns(db, table.name))
+  let target = sqlite_identifier.sql(table_id)
+  let column_entries =
+    list.map(columns, fn(column) {
+      let raw = sqlite_identifier.name(column)
+      let cell = case
+        list.contains(redacted, raw),
+        list.contains(disabled, raw)
+      {
+        True, _ -> Redacted
+        False, True -> Disabled
+        False, False -> Copied
+      }
+      #(raw, sqlite_identifier.sql(column), cell)
+    })
+  let #(scope, arguments) = scope(sessions, workspace, images)
+  let sizes =
+    column_entries
+    |> list.map(fn(entry) {
+      case entry.2 {
+        Redacted -> codec_sql.redacted_cell_bytes
+        Disabled -> codec_sql.disabled_cell_bytes
+        Copied -> codec_sql.cell_bytes(entry.1)
+      }
+    })
+    |> string.join(" + ")
+  let check =
+    codec_sql.oversized_row(
+      scope:,
+      table: target,
+      filter: table.filter_sql,
+      sizes:,
+      limit: int.to_string(transfer.row_bytes),
+    )
+  use Nil <- result.try(
+    with_statement(db, check, arguments, fn(statement) {
+      case step(statement) {
+        Ok(Done) -> Ok(Nil)
+        Ok(Values(_)) -> Error("transfer row exceeds 32 MiB")
+        Error(message) -> Error(message)
+      }
+    }),
+  )
+  let select =
+    column_entries
+    |> list.map(fn(entry) {
+      case entry.2 {
+        Redacted -> codec_sql.redacted_cell
+        Disabled -> codec_sql.disabled_cell
+        Copied -> codec_sql.typed_cell(entry.1)
+      }
+    })
+    |> string.join(",")
+  with_statement(
+    db,
+    codec_sql.export_rows(
+      scope:,
+      projection: select,
+      table: target,
+      filter: table.filter_sql,
+    ),
+    arguments,
+    fn(statement) {
+      use #(rows, bytes, digest) <- result.map(export_file(
+        statement,
+        output_path,
+        max_bytes,
+      ))
+      Segment(
+        owner,
+        table.name,
+        table.version,
+        list.map(columns, sqlite_identifier.name),
+        rows,
+        bytes,
+        digest,
       )
-      let select =
-        column_entries
-        |> list.map(fn(entry) {
-          case entry.2 {
-            Redacted -> codec_sql.redacted_cell
-            Disabled -> codec_sql.disabled_cell
-            Copied -> codec_sql.typed_cell(entry.1)
-          }
-        })
-        |> string.join(",")
-      with_statement(
-        db,
-        codec_sql.export_rows(
-          scope:,
-          projection: select,
-          table: target,
-          filter: table.filter_sql,
-        ),
-        arguments,
-        fn(statement) {
-          use #(rows, bytes, digest) <- result.map(export_file(
-            statement,
-            output_path,
-            max_bytes,
-          ))
-          Segment(
-            owner,
-            table.name,
-            table.version,
-            list.map(columns, sqlite_identifier.name),
-            rows,
-            bytes,
-            digest,
-          )
-        },
-      )
-    }
-  }
+    },
+  )
 }
 
 /// The segment `export` would describe for `table`, without its rows: the
@@ -382,8 +382,14 @@ fn write_chunks(
     0 -> Ok(hasher)
     _ -> {
       let length = int.min(size, chunk_bytes)
-      let assert Ok(chunk) = bit_array.slice(bytes, 0, length)
-      let assert Ok(rest) = bit_array.slice(bytes, length, size - length)
+      use chunk <- result.try(
+        bit_array.slice(bytes, 0, length)
+        |> result.replace_error("cannot slice transfer chunk"),
+      )
+      use rest <- result.try(
+        bit_array.slice(bytes, length, size - length)
+        |> result.replace_error("cannot slice transfer remainder"),
+      )
       use Nil <- result.try(checked(file_write(file, chunk)))
       write_chunks(file, rest, crypto.hash_chunk(hasher, chunk))
     }
@@ -505,7 +511,10 @@ fn verify_rows(
     }
     _, _ if rows > 0 && bytes >= 4 -> {
       use #(header, hasher) <- result.try(read_hashed(file, 4, hasher, <<>>))
-      let assert <<size:32>> = header
+      use size <- result.try(case header {
+        <<size:32>> -> Ok(size)
+        _ -> Error("truncated or unreadable transfer segment")
+      })
       use Nil <- result.try(require(
         size <= transfer.row_bytes && size <= bytes - 4,
         "invalid transfer row length",
@@ -565,17 +574,16 @@ fn valid_utf8(value: BitArray) -> Result(Nil, String) {
 
 /// Reads at most one transfer chunk; EOF returns an empty bit array.
 pub fn read_chunk(path: String, offset: Int) -> Result(BitArray, String) {
-  case offset >= 0 && offset <= max_int {
-    False -> Error("invalid transfer chunk offset")
-    True -> {
-      use <- guard
-      use file <- with_file(path, [Read, Binary, Raw])
-      case decode_read(file_pread(file, offset, chunk_bytes)) {
-        Ok(Some(bytes)) -> Ok(bytes)
-        Ok(None) -> Ok(<<>>)
-        Error(Nil) -> Error("cannot read transfer chunk")
-      }
-    }
+  use <- bool.guard(
+    when: offset < 0 || offset > max_int,
+    return: Error("invalid transfer chunk offset"),
+  )
+  use <- guard
+  use file <- with_file(path, [Read, Binary, Raw])
+  case decode_read(file_pread(file, offset, chunk_bytes)) {
+    Ok(Some(bytes)) -> Ok(bytes)
+    Ok(None) -> Ok(<<>>)
+    Error(Nil) -> Error("cannot read transfer chunk")
   }
 }
 
@@ -628,10 +636,8 @@ fn checked(answer: Dynamic) -> Result(Nil, String) {
 }
 
 fn require(holds: Bool, message: String) -> Result(Nil, String) {
-  case holds {
-    True -> Ok(Nil)
-    False -> Error(message)
-  }
+  use <- bool.guard(when: holds, return: Ok(Nil))
+  Error(message)
 }
 
 fn hex(hasher: Hasher) -> String {
@@ -804,7 +810,8 @@ pub fn discard(
   use #(cursor, Nil) <- result.map(
     rows_from(path, from, rows, max_rows, max_bytes, Nil, fn(cells, _) {
       use changed <- result.try(transform(name, columns, cells, plan))
-      write_row(db, statement, name, list.map(indexes, cell_at(_, changed)))
+      use key_cells <- result.try(list.try_map(indexes, cell_at(_, changed)))
+      write_row(db, statement, name, key_cells)
     }),
   )
   cursor
@@ -844,35 +851,34 @@ fn next_row(
   state: a,
   each: fn(List(Cell), a) -> Result(a, String),
 ) -> Result(#(Cursor, a), String) {
-  case cursor.rows >= total || left <= 0 || room <= 0 {
-    True -> Ok(#(cursor, state))
-    False -> {
-      let truncated = "truncated or unreadable transfer segment"
-      use size <- result.try(case read(file, 4) {
-        Ok(Some(<<size:32>>)) if size <= transfer.row_bytes -> Ok(size)
-        _ -> Error(truncated)
-      })
-      use row <- result.try(case read(file, size) {
-        Ok(Some(row)) ->
-          case bit_array.byte_size(row) == size {
-            True -> Ok(row)
-            False -> Error(truncated)
-          }
-        _ -> Error(truncated)
-      })
-      use cells <- result.try(decode_cells(row, []))
-      use state <- result.try(each(cells, state))
-      next_row(
-        file,
-        Cursor(cursor.rows + 1, cursor.bytes + 4 + size),
-        total,
-        left - 1,
-        room - 4 - size,
-        state,
-        each,
-      )
-    }
-  }
+  use <- bool.guard(
+    when: cursor.rows >= total || left <= 0 || room <= 0,
+    return: Ok(#(cursor, state)),
+  )
+  let truncated = "truncated or unreadable transfer segment"
+  use size <- result.try(case read(file, 4) {
+    Ok(Some(<<size:32>>)) if size <= transfer.row_bytes -> Ok(size)
+    _ -> Error(truncated)
+  })
+  use row <- result.try(case read(file, size) {
+    Ok(Some(row)) ->
+      case bit_array.byte_size(row) == size {
+        True -> Ok(row)
+        False -> Error(truncated)
+      }
+    _ -> Error(truncated)
+  })
+  use cells <- result.try(decode_cells(row, []))
+  use state <- result.try(each(cells, state))
+  next_row(
+    file,
+    Cursor(cursor.rows + 1, cursor.bytes + 4 + size),
+    total,
+    left - 1,
+    room - 4 - size,
+    state,
+    each,
+  )
 }
 
 fn decode_cells(
@@ -1072,7 +1078,7 @@ fn probe(
 
 /// Whether a row with these key cells exists; a NULL key cell never matches.
 fn exists(probe: Probe, cells: List(Cell)) -> Result(Bool, String) {
-  let key = list.map(probe.indexes, cell_at(_, cells))
+  use key <- result.try(list.try_map(probe.indexes, cell_at(_, cells)))
   case list.contains(key, Null) {
     True -> Ok(False)
     False -> {
@@ -1197,14 +1203,15 @@ fn index_from(
   }
 }
 
-fn cell_at(index: Int, cells: List(Cell)) -> Cell {
-  let assert Ok(cell) = list.drop(cells, index - 1) |> list.first
-  cell
+fn cell_at(index: Int, cells: List(Cell)) -> Result(Cell, String) {
+  list.drop(cells, index - 1)
+  |> list.first
+  |> result.replace_error("transfer column is missing")
 }
 
 fn integer_at(index: Int, cells: List(Cell)) -> Int {
   case cell_at(index, cells) {
-    Integer(value) -> value
+    Ok(Integer(value)) -> value
     _ -> 0
   }
 }

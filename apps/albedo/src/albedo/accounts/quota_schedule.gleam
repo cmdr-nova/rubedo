@@ -4,6 +4,7 @@
 //// reports back what happened, with the time, so every rule here is a pure
 //// step a test can replay against a model.
 
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/int
 import gleam/list
@@ -57,39 +58,34 @@ pub fn tick(
   settings: Settings,
   now: Int,
 ) -> #(Schedule, List(Effect)) {
-  case settings.enabled {
-    False -> #(Schedule(..schedule, slots: dict.new()), [])
-    True -> {
-      let #(schedule, discovery) = case
-        schedule.enumerating,
-        now - schedule.last_enumerated >= settings.poll_seconds * 1000
-      {
-        False, True -> #(
-          Schedule(..schedule, enumerating: True, last_enumerated: now),
-          [Enumerate],
-        )
-        _, _ -> #(schedule, [])
-      }
-      let due =
-        dict.to_list(schedule.slots)
-        |> list.filter(fn(entry) {
-          { entry.1 }.next_due <= now && !{ entry.1 }.polling
-        })
-        |> list.map(fn(entry) { entry.0 })
-        |> list.sort(string.compare)
-      let slots =
-        list.fold(due, schedule.slots, fn(slots, key) {
-          dict.upsert(slots, key, fn(slot) {
-            let assert Some(slot) = slot
-            Slot(..slot, polling: True)
-          })
-        })
-      #(
-        Schedule(..schedule, slots:),
-        list.append(discovery, list.map(due, Poll)),
-      )
-    }
+  use <- bool.guard(
+    when: !settings.enabled,
+    return: #(Schedule(..schedule, slots: dict.new()), []),
+  )
+  let #(schedule, discovery) = case
+    schedule.enumerating,
+    now - schedule.last_enumerated >= settings.poll_seconds * 1000
+  {
+    False, True -> #(
+      Schedule(..schedule, enumerating: True, last_enumerated: now),
+      [Enumerate],
+    )
+    _, _ -> #(schedule, [])
   }
+  let due =
+    dict.to_list(schedule.slots)
+    |> list.filter(fn(entry) {
+      { entry.1 }.next_due <= now && !{ entry.1 }.polling
+    })
+    |> list.sort(fn(left, right) { string.compare(left.0, right.0) })
+  let slots =
+    list.fold(due, schedule.slots, fn(slots, entry) {
+      dict.insert(slots, entry.0, Slot(..entry.1, polling: True))
+    })
+  #(
+    Schedule(..schedule, slots:),
+    list.append(discovery, list.map(due, fn(entry) { Poll(entry.0) })),
+  )
 }
 
 /// Discovery listed `keys` at `now`. A new account is due at once; one that

@@ -396,24 +396,7 @@ pub fn create_child_identified(
           operations.admit_pending_in(
             db,
             child.input,
-            fn(db) {
-              case
-                mail.put(
-                  db,
-                  child.task,
-                  mail.Stored(
-                    ..mail.stored(child.task.kind),
-                    display: Some(mail.display(child.task)),
-                    payload: Some(child.payload),
-                  ),
-                )
-              {
-                Ok(True) -> Ok(Nil)
-                Ok(False) ->
-                  Error(refusal.Unavailable("child task inbox is full"))
-                Error(error) -> Error(refusal.Unavailable(error))
-              }
-            },
+            put_child_task_in(_, child),
             202,
             "{}",
           )
@@ -422,6 +405,27 @@ pub fn create_child_identified(
       )
     })
   })
+}
+
+fn put_child_task_in(
+  db: sqlight.Connection,
+  child: ChildCreation,
+) -> Result(Nil, Refusal) {
+  case
+    mail.put(
+      db,
+      child.task,
+      mail.Stored(
+        ..mail.stored(child.task.kind),
+        display: Some(mail.display(child.task)),
+        payload: Some(child.payload),
+      ),
+    )
+  {
+    Ok(True) -> Ok(Nil)
+    Ok(False) -> Error(refusal.Unavailable("child task inbox is full"))
+    Error(error) -> Error(refusal.Unavailable(error))
+  }
 }
 
 /// Creation preconditions apply before receipt recovery. A retained decision
@@ -836,33 +840,41 @@ fn recover_sessions(db: sqlight.Connection) -> Result(Nil, String) {
       conversation_sql.transcript_head(db: db, session: id)
       |> albedo_sqlite.first(missing: "could not recover session activity"),
     )
-    use recovered_title <- result.try(
-      case
-        saved_title == ""
-        || { saved_title == "new session" && activity_seq < 0 }
-      {
-        False -> Ok(saved_title)
-        True ->
-          conversation_sql.recovery_title_entries(db:, session: id)
-          |> result.map(fn(rows) {
-            rows
-            |> list.filter_map(fn(row) {
-              codec.unpack(row.payload, unread)
-              |> result.map(fn(input) {
-                #(input, parse_saved_kind(row.row_kind))
-              })
-            })
-            |> latest_user
-            |> title_or_default
-          })
-      },
-    )
+    use recovered_title <- result.try(recover_session_title_in(
+      db,
+      id,
+      saved_title,
+      activity_seq,
+    ))
     conversation_sql.recover_title_and_activity(
       db:,
       id:,
       title: recovered_title,
       last_seq: Some(last_seq),
     )
+  })
+}
+
+fn recover_session_title_in(
+  db: sqlight.Connection,
+  id: String,
+  saved_title: String,
+  activity_seq: Int,
+) -> Result(String, String) {
+  use <- bool.guard(
+    when: saved_title != ""
+      && { saved_title != "new session" || activity_seq >= 0 },
+    return: Ok(saved_title),
+  )
+  conversation_sql.recovery_title_entries(db:, session: id)
+  |> result.map(fn(rows) {
+    rows
+    |> list.filter_map(fn(row) {
+      codec.unpack(row.payload, unread)
+      |> result.map(fn(input) { #(input, parse_saved_kind(row.row_kind)) })
+    })
+    |> latest_user
+    |> title_or_default
   })
 }
 
@@ -1811,21 +1823,10 @@ fn tool_associations_in(
         session:,
       ))
       list.try_map(rows, fn(row) {
-        use arguments <- result.try(case row.payload {
-          None -> Ok(None)
-          Some(payload) -> {
-            use input <- result.try(
-              codec.unpack(payload, unread)
-              |> result.replace_error("invalid saved tool call"),
-            )
-            use call <- result.try(
-              events.calls(input)
-              |> list.find(fn(call) { call.id == row.call_id })
-              |> result.replace_error("saved tool call association is invalid"),
-            )
-            Ok(Some(call.arguments))
-          }
-        })
+        use arguments <- result.try(decode_tool_arguments(
+          row.payload,
+          row.call_id,
+        ))
         Ok(ToolAssociation(
           row.result_position,
           row.call_id,
@@ -1839,6 +1840,27 @@ fn tool_associations_in(
           row.failed != 0,
         ))
       })
+    }
+  }
+}
+
+fn decode_tool_arguments(
+  payload: Option(BitArray),
+  call_id: String,
+) -> Result(Option(String), String) {
+  case payload {
+    None -> Ok(None)
+    Some(payload) -> {
+      use input <- result.try(
+        codec.unpack(payload, unread)
+        |> result.replace_error("invalid saved tool call"),
+      )
+      use call <- result.try(
+        events.calls(input)
+        |> list.find(fn(call) { call.id == call_id })
+        |> result.replace_error("saved tool call association is invalid"),
+      )
+      Ok(Some(call.arguments))
     }
   }
 }
@@ -2121,8 +2143,8 @@ pub fn read_range(
     )
     use directions <- result.try(case selected {
       [] -> Ok(#(False, False))
-      [first, ..] -> {
-        let assert Ok(last) = list.last(selected)
+      [first, ..rest] -> {
+        let last = list.last(rest) |> result.unwrap(first)
         conversation_sql.history_page_directions(
           db: db,
           session: range.snapshot.session,
@@ -2451,35 +2473,39 @@ pub fn acknowledge_shells(
     _ -> {
       let sent = set.from_list(texts)
       store.query(ledger, fn(db) {
-        store.transaction(db, fn() {
-          use pending <- result.try(
-            conversation_sql.acknowledge_shells(db: db, session: session)
-            |> result.map(
-              list.map(_, fn(row) {
-                let id = row.id
-                let payload = row.payload
-                #(id, payload)
-              }),
-            ),
-          )
-          pending
-          |> list.filter_map(fn(row) {
-            case codec.unpack(row.1, unread) {
-              Ok(types.User(text)) ->
-                case set.contains(sent, text) {
-                  True -> Ok(row.0)
-                  False -> Error(Nil)
-                }
-              _ -> Error(Nil)
-            }
-          })
-          |> list.try_map(fn(id) {
-            shell_commands.mark_delivered_in(db, session, id)
-          })
-        })
+        store.transaction(db, fn() { acknowledge_shells_in(db, session, sent) })
       })
     }
   }
+}
+
+fn acknowledge_shells_in(
+  db: sqlight.Connection,
+  session: String,
+  sent: set.Set(String),
+) -> Result(List(shell_commands.Command), String) {
+  use pending <- result.try(
+    conversation_sql.acknowledge_shells(db: db, session: session)
+    |> result.map(
+      list.map(_, fn(row) {
+        let id = row.id
+        let payload = row.payload
+        #(id, payload)
+      }),
+    ),
+  )
+  pending
+  |> list.filter_map(fn(row) {
+    case codec.unpack(row.1, unread) {
+      Ok(types.User(text)) ->
+        case set.contains(sent, text) {
+          True -> Ok(row.0)
+          False -> Error(Nil)
+        }
+      _ -> Error(Nil)
+    }
+  })
+  |> list.try_map(fn(id) { shell_commands.mark_delivered_in(db, session, id) })
 }
 
 /// The receipts of the session's attached shell commands that no response has
@@ -2794,14 +2820,7 @@ fn commit_with_letters(
           let #(entry, offset) = indexed
           let kind = row_kind(entry.input, follow.kinds, offset)
           use input <- result.try(images.externalize(db, entry.input, read))
-          let tool_failed = case input {
-            types.ToolOutput(call_id, _, _) ->
-              option.map(tool, fn(value) { value.failed })
-              |> option.or(
-                list.key_find(tool_outcomes, call_id) |> option.from_result,
-              )
-            _ -> None
-          }
+          let tool_failed = tool_failure_flag(input, tool, tool_outcomes)
           use position <- result.try(
             conversation_sql.commit_entry(
               db:,
@@ -2814,12 +2833,7 @@ fn commit_with_letters(
               turn_id:,
               progress_call_id: option.map(tool, fn(value) { value.progress_id }),
               tool_title: option.then(tool, fn(value) { value.title }),
-              tool_failed: option.map(tool_failed, fn(failed) {
-                case failed {
-                  True -> 1
-                  False -> 0
-                }
-              }),
+              tool_failed:,
               phase: entry.phase,
               produced_by: follow.request,
               row_kind: option.map(kind, transcript.kind_json),
@@ -2879,6 +2893,25 @@ fn commit_with_letters(
       Ok(linked)
     })
     |> result.map(fn(linked) { #(timestamp, linked) })
+  })
+}
+
+fn tool_failure_flag(
+  input: types.Input,
+  tool: Option(ToolIdentity),
+  tool_outcomes: List(#(String, Bool)),
+) -> Option(Int) {
+  let failed = case input {
+    types.ToolOutput(call_id, _, _) ->
+      option.map(tool, fn(value) { value.failed })
+      |> option.or(list.key_find(tool_outcomes, call_id) |> option.from_result)
+    _ -> None
+  }
+  option.map(failed, fn(is_failed) {
+    case is_failed {
+      True -> 1
+      False -> 0
+    }
   })
 }
 

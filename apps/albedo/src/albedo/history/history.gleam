@@ -69,60 +69,66 @@ pub fn fork_identified(
         201,
         request.creation.submitted,
         None,
-        fn(db) {
-          use info <- result.try(fork_in(
-            db,
-            followers,
-            request.source_id,
-            request.branch_id,
-            request.checkpoint,
-          ))
-          use _ <- result.try(
-            list.try_each(request.tail, fn(input) {
-              append_input(
-                db,
-                request.branch_id,
-                info.provider,
-                input,
-                Some(transcript.Said(None)),
-              )
-            })
-            |> refusal.storage,
-          )
-          use info <- result.try(
-            case
-              conversation.latest_user(
-                list.map(request.tail, fn(input) {
-                  #(input, Some(transcript.Said(None)))
-                }),
-              )
-            {
-              None -> Ok(info)
-              Some(text) -> {
-                let title = conversation.title(text)
-                use _ <- result.map(history_sql.fork_identified(
-                  db: db,
-                  title: title,
-                  id: request.branch_id,
-                ))
-                session_info.Info(..info, title: title)
-              }
-            }
-            |> refusal.storage,
-          )
-          conversation.record_creation_in(
-            db,
-            request.branch_id,
-            conversation.Creation(
-              ..request.creation,
-              resolved: conversation.resolved_creation(info),
-            ),
-          )
-          |> refusal.storage
-        },
+        fn(db) { admit_fork_in(db, followers, request) },
       )
     })
   })
+}
+
+fn admit_fork_in(
+  db: sqlight.Connection,
+  followers: List(follow.Follower),
+  request: ForkCreation,
+) -> Result(Nil, Refusal) {
+  use info <- result.try(fork_in(
+    db,
+    followers,
+    request.source_id,
+    request.branch_id,
+    request.checkpoint,
+  ))
+  use _ <- result.try(
+    list.try_each(request.tail, fn(input) {
+      append_input(
+        db,
+        request.branch_id,
+        info.provider,
+        input,
+        Some(transcript.Said(None)),
+      )
+    })
+    |> refusal.storage,
+  )
+  use info <- result.try(
+    case
+      conversation.latest_user(
+        list.map(request.tail, fn(input) {
+          #(input, Some(transcript.Said(None)))
+        }),
+      )
+    {
+      None -> Ok(info)
+      Some(text) -> {
+        let title = conversation.title(text)
+        use _ <- result.map(history_sql.fork_identified(
+          db: db,
+          title: title,
+          id: request.branch_id,
+        ))
+        session_info.Info(..info, title: title)
+      }
+    }
+    |> refusal.storage,
+  )
+  conversation.record_creation_in(
+    db,
+    request.branch_id,
+    conversation.Creation(
+      ..request.creation,
+      resolved: conversation.resolved_creation(info),
+    ),
+  )
+  |> refusal.storage
 }
 
 pub fn fork(

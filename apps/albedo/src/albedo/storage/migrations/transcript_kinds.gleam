@@ -11,6 +11,7 @@ import albedo_sdk/skills/catalog as skills
 import albedo_sdk/store
 import albedo_sdk/transcript.{type Kind}
 import albedo_sdk/transcript_codec
+import gleam/bool
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list
@@ -104,22 +105,17 @@ fn without_trailing_note(text: String) -> String {
 
 /// The origin and body of a note. An untagged note comes from "note".
 fn note(text: String) -> Option(#(String, String)) {
-  case string.ends_with(text, note_close) {
-    False -> None
-    True -> {
-      let inner =
-        scalars.take(text, scalars.length(text) - scalars.length(note_close))
-      case string.split_once(inner, ">") {
-        Ok(#("<system-note", body)) -> Some(#("note", body))
-        Ok(#("<system-note origin=\"" <> origin, body)) ->
-          case string.ends_with(origin, "\"") {
-            True ->
-              Some(#(scalars.take(origin, scalars.length(origin) - 1), body))
-            False -> None
-          }
-        _ -> None
+  use <- bool.guard(when: !string.ends_with(text, note_close), return: None)
+  let inner =
+    scalars.take(text, scalars.length(text) - scalars.length(note_close))
+  case string.split_once(inner, ">") {
+    Ok(#("<system-note", body)) -> Some(#("note", body))
+    Ok(#("<system-note origin=\"" <> origin, body)) ->
+      case string.ends_with(origin, "\"") {
+        True -> Some(#(scalars.take(origin, scalars.length(origin) - 1), body))
+        False -> None
       }
-    }
+    _ -> None
   }
 }
 

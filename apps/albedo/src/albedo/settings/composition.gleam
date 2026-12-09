@@ -21,17 +21,18 @@ pub fn mcp_definitions(home: String) -> Result(List(#(String, Bool)), String) {
     settings_store.read(home, "extensions.json")
     |> settings_store.object("mcp", _)
     |> settings_store.object("servers", _)
-  dict.to_list(servers)
-  |> list.map(fn(entry) {
-    let assert Ok(enabled) =
+  use entries <- result.map(
+    dict.to_list(servers)
+    |> list.try_map(fn(entry) {
       decode.run(
         entry.1,
         decode.optional_field("enabled", True, decode.bool, decode.success),
       )
-    #(entry.0, enabled)
-  })
-  |> list.sort(fn(a, b) { string.compare(a.0, b.0) })
-  |> Ok
+      |> result.map(fn(enabled) { #(entry.0, enabled) })
+      |> result.replace_error("invalid MCP server definition: " <> entry.0)
+    }),
+  )
+  list.sort(entries, fn(a, b) { string.compare(a.0, b.0) })
 }
 
 /// A hash of the redacted composition groups and their revision counters.
@@ -44,17 +45,24 @@ pub fn composition_revision(home: String) -> Result(String, String) {
     ["extensions.json", "capabilities.json", "creds.json"]
     |> list.map(fn(file) { #(file, settings_store.read_dynamic(home, file)) })
     |> dict.from_list
-  let assert Ok(groups) = projection.composition_groups(documents)
+  use groups <- result.try(
+    projection.composition_groups(documents)
+    |> result.replace_error("invalid settings composition groups"),
+  )
   let revisions = settings_store.read(home, "settings-revisions.json")
-  let selected =
-    list.map(["extensions", "mcp", "capabilities"], fn(name) {
-      let assert Ok(group) = dict.get(groups, name)
+  use selected <- result.map(
+    list.try_map(["extensions", "mcp", "capabilities"], fn(name) {
+      use group <- result.map(
+        dict.get(groups, name)
+        |> result.replace_error("missing settings group: " <> name),
+      )
       #(
         name,
         group,
         dict.get(revisions, name)
           |> result.unwrap(settings_store.to_dynamic(0)),
       )
-    })
-  Ok(digest.hex(digest.sha256(term_codec.encode(selected))))
+    }),
+  )
+  digest.hex(digest.sha256(term_codec.encode(selected)))
 }

@@ -6,6 +6,7 @@ import albedo_bytes/scalars
 import albedo_sdk/letter
 import albedo_sdk/session_identity as identity
 
+import gleam/bool
 import gleam/erlang/process
 import gleam/json
 import gleam/list
@@ -18,38 +19,35 @@ pub fn invalidate(
   session_ids: List(String),
   scope_dirty: Bool,
 ) -> Nil {
-  case bus_queues.has_subscribers(bus_queues.daemon()) {
-    False -> Nil
-    True -> {
-      let truncated = list.length(urls) > 200 || list.length(session_ids) > 200
-      bus_queues.publish_invalidate(
-        bus_queues.daemon(),
+  use <- bool.guard(
+    when: !bus_queues.has_subscribers(bus_queues.daemon()),
+    return: Nil,
+  )
+  let truncated = list.length(urls) > 200 || list.length(session_ids) > 200
+  bus_queues.publish_invalidate(
+    bus_queues.daemon(),
+    json.object([
+      #("type", json.string("invalidate")),
+      #(
+        "data",
         json.object([
-          #("type", json.string("invalidate")),
-          #(
-            "data",
-            json.object([
-              #("urls", json.array(list.take(urls, 200), json.string)),
-              #(
-                "session_ids",
-                json.array(list.take(session_ids, 200), json.string),
-              ),
-              #("scope_dirty", json.bool(scope_dirty || truncated)),
-            ]),
-          ),
-        ])
-          |> json.to_string,
-        list.take(session_ids, 200),
-      )
-    }
-  }
+          #("urls", json.array(list.take(urls, 200), json.string)),
+          #("session_ids", json.array(list.take(session_ids, 200), json.string)),
+          #("scope_dirty", json.bool(scope_dirty || truncated)),
+        ]),
+      ),
+    ])
+      |> json.to_string,
+    list.take(session_ids, 200),
+  )
 }
 
 pub fn activity(session: String, encode: fn() -> String) -> Nil {
-  case bus_queues.has_subscribers(bus_queues.daemon()) {
-    False -> Nil
-    True -> bus_queues.publish_activity(bus_queues.daemon(), session, encode())
-  }
+  use <- bool.guard(
+    when: !bus_queues.has_subscribers(bus_queues.daemon()),
+    return: Nil,
+  )
+  bus_queues.publish_activity(bus_queues.daemon(), session, encode())
 }
 
 pub fn running(session: String, running: Bool) -> Nil {

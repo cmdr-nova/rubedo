@@ -15,6 +15,7 @@ import gleam/json
 import gleam/list
 import gleam/result
 import gleam/string
+import sqlight
 
 /// The index holds only trigrams and the rows they occur in: no copy of the
 /// text and no positions, which a candidate filter does not need. Merging
@@ -48,38 +49,44 @@ pub fn index(
   bytes: Int,
 ) -> Result(Int, String) {
   store.query(ledger, fn(db) {
-    store.transaction(db, fn() {
-      use pending <- result.try(transcript_text_sql.pending(
-        db:,
-        limit: rows,
-        bytes:,
-      ))
-      case list.last(pending) {
-        Error(Nil) -> Ok(0)
-        Ok(oldest) -> {
-          let entries =
-            json.array(pending, fn(row) {
-              let text =
-                codec.unpack(row.payload, conversation.unread)
-                |> result.map(tool.row_text)
-                |> result.unwrap("")
-              json.preprocessed_array([
-                json.int(row.seq),
-                json.string(string.lowercase(text)),
-              ])
-            })
-            |> json.to_string
-          use _ <- result.try(transcript_text_sql.insert_batch(db:, entries:))
-          // The turn took every pending row from `oldest` on.
-          use _ <- result.map(transcript_text_sql.clear_pending(
-            db:,
-            seq: oldest.seq,
-          ))
-          list.length(pending)
-        }
-      }
-    })
+    store.transaction(db, fn() { index_pending_in(db, rows, bytes) })
   })
+}
+
+fn index_pending_in(
+  db: sqlight.Connection,
+  rows: Int,
+  bytes: Int,
+) -> Result(Int, String) {
+  use pending <- result.try(transcript_text_sql.pending(
+    db:,
+    limit: rows,
+    bytes:,
+  ))
+  case list.last(pending) {
+    Error(Nil) -> Ok(0)
+    Ok(oldest) -> {
+      let entries =
+        json.array(pending, fn(row) {
+          let text =
+            codec.unpack(row.payload, conversation.unread)
+            |> result.map(tool.row_text)
+            |> result.unwrap("")
+          json.preprocessed_array([
+            json.int(row.seq),
+            json.string(string.lowercase(text)),
+          ])
+        })
+        |> json.to_string
+      use _ <- result.try(transcript_text_sql.insert_batch(db:, entries:))
+      // The turn took every pending row from `oldest` on.
+      use _ <- result.map(transcript_text_sql.clear_pending(
+        db:,
+        seq: oldest.seq,
+      ))
+      list.length(pending)
+    }
+  }
 }
 
 /// Indexes pending rows one bounded turn after another while `more()` holds,

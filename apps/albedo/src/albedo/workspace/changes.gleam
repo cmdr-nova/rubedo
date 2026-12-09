@@ -405,19 +405,27 @@ fn new_file(
         True, _, _ -> change(0, True, Error(Binary))
         False, True, _ -> change(lines, False, Error(TooLarge))
         False, False, True -> change(lines, False, Error(OverBudget))
-        False, False, False ->
-          case bit_array.to_string(bytes) {
-            Ok(text) -> {
-              let diff = added_diff(path, text, lines)
-              case string.code_unit_size(diff) > file_limit {
-                True -> change(lines, False, Error(TooLarge))
-                False -> change(lines, False, Ok(diff))
-              }
-            }
-            Error(Nil) -> change(lines, True, Error(Binary))
-          }
+        False, False, False -> new_text_file(path, status, lines, bytes)
       }
     }
+  }
+}
+
+fn new_text_file(
+  path: String,
+  status: Status,
+  lines: Int,
+  bytes: BitArray,
+) -> FileChange {
+  case bit_array.to_string(bytes) {
+    Ok(text) -> {
+      let diff = added_diff(path, text, lines)
+      case string.code_unit_size(diff) > file_limit {
+        True -> FileChange(path, None, status, lines, 0, False, Error(TooLarge))
+        False -> FileChange(path, None, status, lines, 0, False, Ok(diff))
+      }
+    }
+    Error(Nil) -> FileChange(path, None, status, lines, 0, True, Error(Binary))
   }
 }
 
@@ -796,11 +804,7 @@ fn jj_header(header: String) -> #(Status, Option(String), String) {
         after("+++ b/")
         |> result.lazy_or(fn() { after("--- a/") })
         |> result.lazy_or(fn() {
-          after("diff --git a/")
-          |> result.map(fn(both) {
-            // `P b/P`: the same path twice.
-            scalars.take(both, { scalars.length(both) - 3 } / 2)
-          })
+          after("diff --git a/") |> result.map(unpair_git_header)
         })
         |> result.unwrap("")
       let status = case has("new file mode"), has("deleted file mode") {
@@ -811,6 +815,11 @@ fn jj_header(header: String) -> #(Status, Option(String), String) {
       #(status, None, path)
     }
   }
+}
+
+/// `P b/P`: the same path twice.
+fn unpair_git_header(both: String) -> String {
+  scalars.take(both, { scalars.length(both) - 3 } / 2)
 }
 
 // running -----------------------------------------------------------------
@@ -1064,9 +1073,8 @@ fn sections(patch: BitArray) -> List(Section) {
   let starts = list.append(first, later)
   let ends = list.drop(starts, 1) |> list.append([bit_array.byte_size(patch)])
   list.zip(starts, ends)
-  |> list.map(fn(range) {
-    let assert Ok(text) = bit_array.slice(patch, range.0, range.1 - range.0)
-    section(text)
+  |> list.filter_map(fn(range) {
+    bit_array.slice(patch, range.0, range.1 - range.0) |> result.map(section)
   })
 }
 
@@ -1132,9 +1140,12 @@ fn run_all(
   commands
   |> list.map(fn(command) {
     let answer = process.new_subject()
-    let assert [program, ..arguments] = command
     process.spawn(fn() {
-      process.send(answer, run(program, arguments, cwd, timeout_ms, cap))
+      let outcome = case command {
+        [program, ..arguments] -> run(program, arguments, cwd, timeout_ms, cap)
+        [] -> Error(Missing)
+      }
+      process.send(answer, outcome)
     })
     answer
   })
@@ -1196,7 +1207,7 @@ fn drain(
     Ok(albedo_ports.Exited(status)) -> {
       let bytes = bit_array.concat(list.reverse(kept))
       let length = int.min(cap, bit_array.byte_size(bytes))
-      let assert Ok(stdout) = bit_array.slice(bytes, 0, length)
+      let stdout = bit_array.slice(bytes, 0, length) |> result.unwrap(bytes)
       Ok(Ran(status, stdout, size > cap))
     }
     Ok(_) -> drain(port, kept, size, cap, deadline)
@@ -1240,14 +1251,12 @@ fn read_head(
         True -> size
         False -> int.min(size, sniff_bytes)
       }
+      let spent = case whole {
+        True -> size
+        False -> 0
+      }
       case read_lines(path, size, want) {
-        Ok(#(lines, bytes)) -> {
-          let spent = case whole {
-            True -> size
-            False -> 0
-          }
-          #(left - spent, Ok(Head(size, lines, bytes)))
-        }
+        Ok(#(lines, bytes)) -> #(left - spent, Ok(Head(size, lines, bytes)))
         Error(Nil) -> #(left, Error(Nil))
       }
     }
@@ -1274,7 +1283,7 @@ fn read_prefix(
   case read(int.max(want, 1)) {
     Ok(bytes) -> {
       let keep = int.min(want, bit_array.byte_size(bytes))
-      let assert Ok(kept) = bit_array.slice(bytes, 0, keep)
+      let kept = bit_array.slice(bytes, 0, keep) |> result.unwrap(bytes)
       Ok(#(0, kept))
     }
     Error(Nil) -> Error(Nil)
@@ -1300,14 +1309,15 @@ fn count_lines(
       let have = bit_array.byte_size(kept)
       let kept = case have < want {
         True -> {
-          let assert Ok(more) =
+          let more =
             bit_array.slice(chunk, 0, int.min(want - have, size))
+            |> result.unwrap(<<>>)
           bit_array.append(kept, more)
         }
         False -> kept
       }
       let newlines = list.length(binary_matches(chunk, <<"\n">>))
-      let assert Ok(last) = bit_array.slice(chunk, size - 1, 1)
+      let last = bit_array.slice(chunk, size - 1, 1) |> result.unwrap(last)
       count_lines(read, want, count + newlines, kept, last)
     }
     Error(Nil) -> Error(Nil)

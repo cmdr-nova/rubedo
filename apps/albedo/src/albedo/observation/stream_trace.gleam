@@ -113,12 +113,12 @@ fn count(
   now_ms: Int,
   text: Option(#(Int, String)),
 ) -> Nil {
-  let _ = case get(counters, events) {
+  let _recorded = case get(counters, events) {
     0 -> put(counters, first_event, now_ms - started_ms)
     _ -> dynamic.nil()
   }
-  let _ = add(counters, events, 1)
-  let _ = case text {
+  let _incremented = add(counters, events, 1)
+  let _added = case text {
     Some(#(counter, text)) ->
       add(counters, counter, string.code_unit_size(text))
     None -> dynamic.nil()

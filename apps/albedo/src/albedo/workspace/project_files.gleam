@@ -138,7 +138,7 @@ fn replace(
   files: List(#(String, BitArray)),
 ) -> Result(Nil, String) {
   let next = mirror <> ".next"
-  let _ = albedo_file.delete_tree(next)
+  let _cleared = albedo_file.delete_tree(next)
   let replaced = {
     use _ <- result.try(file_result(albedo_file.ensure_directory(next)))
     use _ <- result.try(
@@ -150,13 +150,13 @@ fn replace(
       }),
     )
     use _ <- result.try(file_result(albedo_file.write(stamp(next), <<>>)))
-    let _ = albedo_file.delete_tree(mirror)
+    let _removed = albedo_file.delete_tree(mirror)
     file_result(albedo_file.move(next, mirror))
   }
   case replaced {
     Ok(Nil) -> Ok(Nil)
     Error(reason) -> {
-      let _ = albedo_file.delete_tree(next)
+      let _cleaned = albedo_file.delete_tree(next)
       Error("mirroring project files failed: " <> reason)
     }
   }

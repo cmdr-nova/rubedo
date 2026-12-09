@@ -10,6 +10,7 @@ import albedo_sdk/store
 import albedo_sdk/transcript_codec
 import gleam/list
 import gleam/result
+import sqlight
 
 /// Moves inline images in existing transcript rows into `images`, once per
 /// database. The database is first copied to `backup` with VACUUM INTO. Rows
@@ -116,18 +117,7 @@ fn migrate_pages(
       use count <- result.try(
         store.transaction(db, fn() {
           list.try_fold(rows, 0, fn(count, row) {
-            case migrate_row(row.payload, read) {
-              Keep -> Ok(count)
-              Rewrite(payload, blobs) -> {
-                use _ <- result.try(images.insert(
-                  storage.host(ledger),
-                  db,
-                  blobs,
-                ))
-                images_sql.write_transcript_payload(db:, payload:, seq: row.seq)
-                |> result.replace(count + 1)
-              }
-            }
+            migrate_page_row(ledger, db, read, count, row)
           })
         }),
       )
@@ -137,6 +127,23 @@ fn migrate_pages(
     Error(e) -> Error("image store migration failed: " <> e)
     Ok(#(count, Ok(last))) -> migrate_pages(ledger, read, last, moved + count)
     Ok(#(count, Error(_))) -> Ok(moved + count)
+  }
+}
+
+fn migrate_page_row(
+  ledger: store.Store,
+  db: sqlight.Connection,
+  read: fn(String) -> Result(String, Nil),
+  count: Int,
+  row: image_store_sql.LegacyTranscriptRow,
+) -> Result(Int, String) {
+  case migrate_row(row.payload, read) {
+    Keep -> Ok(count)
+    Rewrite(payload, blobs) -> {
+      use _ <- result.try(images.insert(storage.host(ledger), db, blobs))
+      images_sql.write_transcript_payload(db:, payload:, seq: row.seq)
+      |> result.replace(count + 1)
+    }
   }
 }
 

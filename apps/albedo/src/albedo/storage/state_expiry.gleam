@@ -1,5 +1,6 @@
 //// Pure policy for deciding which saved session states are safe to expire.
 
+import gleam/int
 import gleam/list
 import gleam/option.{type Option, Some}
 
@@ -25,8 +26,5 @@ pub fn expired(
 
 /// Checks at most daily in production, but follows short test retentions.
 pub fn sweep_seconds(retention: Int) -> Int {
-  case retention < 86_400 {
-    True -> retention
-    False -> 86_400
-  }
+  int.min(retention, 86_400)
 }

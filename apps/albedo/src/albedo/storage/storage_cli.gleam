@@ -112,7 +112,7 @@ fn read_line() -> Result(Option(String), String) {
 /// protocol lines have been consumed. Halting the VM stops SQLite work as well
 /// as BEAM processes and releases the home lock.
 fn watch_owner() -> Nil {
-  let _ = process.spawn_unlinked(drain_owner)
+  let _watcher = process.spawn_unlinked(drain_owner)
   Nil
 }
 
@@ -330,7 +330,7 @@ fn with_database(
     }),
   )
   let outcome = run(connection)
-  let _ = albedo_sqlite.close(connection)
+  let _closed = albedo_sqlite.close(connection)
   outcome
 }
 
@@ -469,30 +469,45 @@ pub fn maintain(
       )
       case work.apply {
         False -> Ok(Nil)
-        True -> {
-          watch_owner()
-          use _ <- result.try(
-            list.zip(paths, captured)
-            |> list.try_each(fn(entry) {
-              let #(path, approved) = entry
-              use fresh <- result.try(required_identity(path))
-              case fresh == approved {
-                True -> Ok(Nil)
-                False ->
-                  Error(
-                    "file changed after the preview; cleanup stopped: " <> path,
-                  )
-              }
-            }),
+        True ->
+          apply_maintenance(
+            home,
+            paths,
+            captured,
+            work,
+            remove_file,
+            vacuum_database,
           )
-          use _ <- result.try(list.try_each(paths, remove_file))
-          use report <- result.try(shrink(home, work, vacuum_database))
-          io.println(json.to_string(json.object([#("result", report)])))
-          Ok(Nil)
-        }
       }
     }
   }
+}
+
+fn apply_maintenance(
+  home: String,
+  paths: List(String),
+  captured: List(FileIdentity),
+  work: Authorization,
+  remove_file: fn(String) -> Result(Nil, String),
+  vacuum_database: fn(String) -> Result(Nil, String),
+) -> Result(Nil, String) {
+  watch_owner()
+  use _ <- result.try(
+    list.zip(paths, captured)
+    |> list.try_each(fn(entry) {
+      let #(path, approved) = entry
+      use fresh <- result.try(required_identity(path))
+      case fresh == approved {
+        True -> Ok(Nil)
+        False ->
+          Error("file changed after the preview; cleanup stopped: " <> path)
+      }
+    }),
+  )
+  use _ <- result.try(list.try_each(paths, remove_file))
+  use report <- result.try(shrink(home, work, vacuum_database))
+  io.println(json.to_string(json.object([#("result", report)])))
+  Ok(Nil)
 }
 
 fn shrink(

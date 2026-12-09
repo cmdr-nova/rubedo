@@ -13,6 +13,7 @@
 import albedo/workspace/local_run
 import albedo_file
 import albedo_sdk/local_command
+import gleam/bool
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -192,18 +193,14 @@ pub fn tracked(
 
 /// The command `tracked` runs, for a gather that sizes what it lists.
 pub fn tracked_command(jj: Bool) -> Command {
-  case jj {
-    True -> jj_tracked
-    False -> git_tracked
-  }
+  use <- bool.guard(when: jj, return: jj_tracked)
+  git_tracked
 }
 
 /// How `tracked` output splits into paths, for a gather that sizes them.
 pub fn tracked_separator(jj: Bool) -> String {
-  case jj {
-    True -> "\n"
-    False -> "\u{0}"
-  }
+  use <- bool.guard(when: jj, return: "\n")
+  "\u{0}"
 }
 
 /// The paths with uncommitted changes (for jj, the files `@` changes),
