@@ -4,6 +4,7 @@
 //// listed in `edges` with a reason and verified by
 //// `albedo-lint --check-allowlists`.
 
+import albedo_lint/edge_scan
 import albedo_lint/index.{type Index}
 import albedo_lint/layout
 import glance
@@ -48,73 +49,29 @@ pub fn stale_edges(
   let inspected =
     index.sources(indexed)
     |> list.filter_map(inspect_source(_, needed_modules))
-  let indexed_read_errors =
-    index.source_read_errors(indexed)
-    |> list.filter_map(fn(entry) {
-      let #(path, reason) = entry
-      use module_name <- result.try(layout.module_of(path))
-      case list.contains(needed_modules, module_name) {
-        True -> Ok(#(module_name, UnreadableFile(path:, reason:)))
-        False -> Error(Nil)
-      }
-    })
+  let scan = edge_scan.collect(inspected, False, fn(a, b) { a || b })
   let parse_errors =
-    list.filter_map(inspected, fn(item) {
-      case item {
-        #(_, Error(path)) -> Ok(ParseError(path))
-        _ -> Error(Nil)
-      }
-    })
-  let found_by_module =
-    list.fold(inspected, dict.new(), fn(acc, item) {
-      case item {
-        #(module_name, Ok(has_external)) -> {
-          let existing = dict.get(acc, module_name) |> result.unwrap(False)
-          dict.insert(acc, module_name, existing || has_external)
-        }
-        _ -> acc
-      }
-    })
-  let already_failed =
-    list.append(
-      list.filter_map(inspected, fn(item) {
-        case item {
-          #(module_name, Error(_)) -> Ok(module_name)
-          _ -> Error(Nil)
-        }
-      }),
-      list.map(indexed_read_errors, fn(item) { item.0 }),
-    )
-  let fallback_read_errors =
-    needed_modules
-    |> list.filter(fn(module_name) {
-      !dict.has_key(found_by_module, module_name)
-      && !list.contains(already_failed, module_name)
-    })
-    |> list.filter_map(fn(module_name) {
-      probe_unreadable_module(indexed, module_name)
-      |> result.map(fn(problem) { #(module_name, problem) })
-    })
-  let read_errors =
-    list.append(indexed_read_errors, fallback_read_errors)
-    |> list.map(fn(item) { item.1 })
-  let failed_modules =
-    list.append(
-      already_failed,
-      list.map(fallback_read_errors, fn(item) { item.0 }),
+    list.map(scan.failures, fn(failure) { ParseError(failure.1) })
+  let read_failures =
+    edge_scan.read_failures(
+      indexed,
+      needed_modules,
+      scan,
+      UnreadableFile,
+      probe_unreadable_module(indexed, _),
     )
   let stale =
     list.filter_map(edge_list, fn(edge) {
       let #(module_name, _) = edge
       case
-        list.contains(failed_modules, module_name)
-        || result.unwrap(dict.get(found_by_module, module_name), False)
+        list.contains(read_failures.modules, module_name)
+        || result.unwrap(dict.get(scan.found, module_name), False)
       {
         True -> Error(Nil)
         False -> Ok(StaleEdge(module_name))
       }
     })
-  list.flatten([read_errors, parse_errors, stale])
+  list.flatten([read_failures.errors, parse_errors, stale])
 }
 
 fn probe_unreadable_module(
