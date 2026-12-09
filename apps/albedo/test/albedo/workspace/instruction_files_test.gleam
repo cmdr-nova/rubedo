@@ -208,6 +208,15 @@ pub fn system_takes_the_first_match_and_append_takes_every_match_test_() -> albe
     True -> Ok(workspace)
     False -> Error("on another host")
   }
+  check_first_prompt(layout, project, home)
+  check_appended_prompts(layout, project, home)
+}
+
+fn check_first_prompt(
+  layout: Layout,
+  project: Result(String, String),
+  home: String,
+) -> Nil {
   let system = prompt_candidates(layout, "system.md")
   let replacement =
     instruction_files.named(project, home, "SYSTEM.md", instruction_files.First)
@@ -226,6 +235,13 @@ pub fn system_takes_the_first_match_and_append_takes_every_match_test_() -> albe
         }
       }
   }
+}
+
+fn check_appended_prompts(
+  layout: Layout,
+  project: Result(String, String),
+  home: String,
+) -> Nil {
   let appended = prompt_candidates(layout, "append_system.md")
   let all =
     instruction_files.named(
