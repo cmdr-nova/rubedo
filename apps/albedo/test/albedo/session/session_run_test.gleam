@@ -399,20 +399,7 @@ pub fn worker_calls_follow_the_owner_protocol_test_() -> albedo_property.Timed {
   let ledger = ledger()
   // The owner pops one behaviour per message it receives; the model says
   // which calls send one.
-  let #(_, _, sent, script) =
-    list.fold(steps, #(True, False, 0, []), fn(state, step) {
-      let #(alive, raised, sent, script) = state
-      case step {
-        Raise -> #(alive, True, sent, script)
-        Send(c, behaviour) -> {
-          let #(_, message, alive, raised) = expect(c, behaviour, alive, raised)
-          case message {
-            True -> #(alive, raised, sent + 1, [behaviour, ..script])
-            False -> #(alive, raised, sent, script)
-          }
-        }
-      }
-    })
+  let #(_, _, sent, script) = expected_script(steps)
   let owner = scripted_owner(list.reverse(script), stop, process.self())
   let #(alive, _) =
     list.fold(steps, #(True, False), fn(state, step) {
@@ -446,6 +433,22 @@ pub fn worker_calls_follow_the_owner_protocol_test_() -> albedo_property.Timed {
     }
     False -> Nil
   }
+}
+
+fn expected_script(steps: List(Step)) -> #(Bool, Bool, Int, List(Behaviour)) {
+  list.fold(steps, #(True, False, 0, []), fn(state, step) {
+    let #(alive, raised, sent, script) = state
+    case step {
+      Raise -> #(alive, True, sent, script)
+      Send(c, behaviour) -> {
+        let #(_, message, alive, raised) = expect(c, behaviour, alive, raised)
+        case message {
+          True -> #(alive, raised, sent + 1, [behaviour, ..script])
+          False -> #(alive, raised, sent, script)
+        }
+      }
+    }
+  })
 }
 
 fn idle_provider(started: Subject(process.Pid)) -> extension.Upstream {
