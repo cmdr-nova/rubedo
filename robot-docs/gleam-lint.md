@@ -239,13 +239,16 @@ module outside `albedo_file` and `albedo_file/*`.
 - It flags `@external(erlang, "file"|"filename"|"filelib", _)` in any source
   module (`layout.is_source` over `index.paths_of`), so an identical file in
   `test/`, in `albedo_file`, or in an edge module never hides a source finding.
-- Use `albedo_file.with_reader` for sequential descriptor reads. Modules that
-  require other low-level descriptor I/O, `file:set_cwd`, `filelib:wildcard`,
-  raw-mode `file:copy`, or sit below `albedo_file` in the package dependency
-  graph are listed in `edges` per `#(erlang_module, erlang_function)` with a
-  one-line reason. Even an edge module cannot bind high-level path or whole-file
-  operations outside its listed functions, and `albedo-lint --check-allowlists`
-  fails if any listed edge no longer matches a declaration. See
+- For `file:open`, `file:read`, and `file:close`, the diagnostic points
+  sequential readers to `albedo_file.with_reader`, which closes the descriptor
+  after the callback. For `file:read_file`, it names the whole-file readers.
+  Modules that require other low-level descriptor I/O, `file:set_cwd`,
+  `filelib:wildcard`, raw-mode `file:copy`, or sit below `albedo_file` in the
+  package dependency graph are listed in `edges` per
+  `#(erlang_module, erlang_function)` with a one-line reason. Even an edge
+  module cannot bind high-level path or whole-file operations outside its listed
+  functions, and `albedo-lint --check-allowlists` fails if any listed edge no
+  longer matches a declaration. See
   [`file_owner.gleam`](../tools/lint/src/albedo_lint/rules/file_owner.gleam) for
   the current allow-list and
   [file_owner_test.gleam](../tools/lint/test/albedo_lint/file_owner_test.gleam)

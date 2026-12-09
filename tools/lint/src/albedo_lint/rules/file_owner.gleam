@@ -305,7 +305,8 @@ fn on_function(
               message: erlang_module
                 <> ":"
                 <> erlang_function
-                <> " is a file/path external outside albedo_file",
+                <> " is a file/path external outside albedo_file. "
+                <> guidance(erlang_module, erlang_function),
               details: "Use albedo_file, albedo_file/info, or albedo_file/revision instead of declaring direct Erlang file/filename/filelib bindings.",
               location: span,
             ))
@@ -314,4 +315,13 @@ fn on_function(
       _ -> Error(Nil)
     }
   })
+}
+
+fn guidance(module: String, function: String) -> String {
+  case module, function {
+    "file", "open" | "file", "read" | "file", "close" ->
+      "For sequential reads, use albedo_file.with_reader. It closes the descriptor after the callback."
+    "file", "read_file" -> "Use albedo_file.read or albedo_file.read_detailed."
+    _, _ -> "Use albedo_file, albedo_file/info, or albedo_file/revision."
+  }
 }
