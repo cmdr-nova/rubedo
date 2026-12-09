@@ -932,93 +932,7 @@ pub fn input(
         use blocks <- decode.field("blocks", acp_blocks())
         decode.success(AcpPromptInput(blocks))
       })
-    "message" ->
-      sdk_http_api.body(
-        req,
-        [
-          "kind",
-          "text",
-          "images",
-          "pastes",
-          "files",
-          "client_id",
-          "observed_answer",
-        ],
-        {
-          use text <- decode.field("text", decode.string)
-          use images <- decode.optional_field(
-            "images",
-            [],
-            decode.list(
-              decode.one_of(
-                sdk_http_api.object(["mime_type", "data"], {
-                  use mime_type <- decode.field(
-                    "mime_type",
-                    sdk_http_api.bounded_string(256, True),
-                  )
-                  use data <- decode.field("data", decode.string)
-                  decode.success(ImageUpload(mime_type, data))
-                }),
-                [
-                  sdk_http_api.object(["upload"], {
-                    use id <- decode.field("upload", upload_id())
-                    decode.success(UploadReference(id))
-                  }),
-                ],
-              ),
-            ),
-          )
-          use pastes <- decode.optional_field(
-            "pastes",
-            [],
-            decode.list(decode.string),
-          )
-          use client_id <- nullable_string("client_id")
-          use files <- decode.optional_field(
-            "files",
-            [],
-            decode.list(
-              sdk_http_api.object(["name", "data"], {
-                use name <- decode.field(
-                  "name",
-                  sdk_http_api.bounded_string(255, True),
-                )
-                use data <- decode.field("data", decode.string)
-                decode.success(uploads.Upload(name, data))
-              }),
-            ),
-          )
-          use observed_answer <- decode.optional_field(
-            "observed_answer",
-            None,
-            decode.map(sdk_http_api.bounded_string(512, True), Some),
-          )
-          decode.success(MessageInput(
-            text,
-            images,
-            pastes,
-            files,
-            client_id,
-            observed_answer,
-          ))
-        },
-      )
-      |> result.try(fn(input) {
-        case input {
-          MessageInput(images:, pastes:, files:, ..) ->
-            case
-              list.length(images) > max_message_images,
-              list.length(pastes) > max_message_pastes,
-              list.length(files) > uploads.max_files
-            {
-              True, _, _ -> Error(at_most(max_message_images, "images"))
-              _, True, _ -> Error(at_most(max_message_pastes, "pastes"))
-              _, _, True -> Error(at_most(uploads.max_files, "files"))
-              False, False, False -> Ok(input)
-            }
-          _ -> Ok(input)
-        }
-      })
+    "message" -> message_input(req)
     "continue" ->
       sdk_http_api.body(req, ["kind", "client_id"], {
         use client_id <- nullable_string("client_id")
@@ -1054,6 +968,97 @@ pub fn input(
       })
     _ -> Error(sdk_http_api.invalid("unknown input kind"))
   }
+}
+
+fn message_input(
+  req: request.Request(BitArray),
+) -> Result(Input, sdk_http_api.Failure) {
+  sdk_http_api.body(
+    req,
+    [
+      "kind",
+      "text",
+      "images",
+      "pastes",
+      "files",
+      "client_id",
+      "observed_answer",
+    ],
+    {
+      use text <- decode.field("text", decode.string)
+      use images <- decode.optional_field(
+        "images",
+        [],
+        decode.list(
+          decode.one_of(
+            sdk_http_api.object(["mime_type", "data"], {
+              use mime_type <- decode.field(
+                "mime_type",
+                sdk_http_api.bounded_string(256, True),
+              )
+              use data <- decode.field("data", decode.string)
+              decode.success(ImageUpload(mime_type, data))
+            }),
+            [
+              sdk_http_api.object(["upload"], {
+                use id <- decode.field("upload", upload_id())
+                decode.success(UploadReference(id))
+              }),
+            ],
+          ),
+        ),
+      )
+      use pastes <- decode.optional_field(
+        "pastes",
+        [],
+        decode.list(decode.string),
+      )
+      use client_id <- nullable_string("client_id")
+      use files <- decode.optional_field(
+        "files",
+        [],
+        decode.list(
+          sdk_http_api.object(["name", "data"], {
+            use name <- decode.field(
+              "name",
+              sdk_http_api.bounded_string(255, True),
+            )
+            use data <- decode.field("data", decode.string)
+            decode.success(uploads.Upload(name, data))
+          }),
+        ),
+      )
+      use observed_answer <- decode.optional_field(
+        "observed_answer",
+        None,
+        decode.map(sdk_http_api.bounded_string(512, True), Some),
+      )
+      decode.success(MessageInput(
+        text,
+        images,
+        pastes,
+        files,
+        client_id,
+        observed_answer,
+      ))
+    },
+  )
+  |> result.try(fn(input) {
+    case input {
+      MessageInput(images:, pastes:, files:, ..) ->
+        case
+          list.length(images) > max_message_images,
+          list.length(pastes) > max_message_pastes,
+          list.length(files) > uploads.max_files
+        {
+          True, _, _ -> Error(at_most(max_message_images, "images"))
+          _, True, _ -> Error(at_most(max_message_pastes, "pastes"))
+          _, _, True -> Error(at_most(uploads.max_files, "files"))
+          False, False, False -> Ok(input)
+        }
+      _ -> Ok(input)
+    }
+  })
 }
 
 /// only the shape is checked, the clock window errors fall through to success
