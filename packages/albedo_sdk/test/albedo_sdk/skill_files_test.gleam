@@ -318,24 +318,31 @@ pub fn a_selected_skill_needs_a_reload_only_when_its_files_change_test_() -> alb
           copies,
         )
       }
-      let readable = model.same_files && model.recorded == model.description
-      case catalog.activate(found, "pinned", ""), readable {
-        Ok(activation), True -> {
-          assert string.contains(activation.instructions, model.body)
-        }
-        Error(error), False -> {
-          assert string.contains(error, "reload")
-        }
-        got, _ ->
-          panic as { string.inspect(ops) <> " -> " <> string.inspect(got) }
-      }
-      let assert True =
-        result_is_ok(content(found, "pinned", "resource.txt")) == readable
-      let assert True =
-        result_is_ok(catalog.resources(found, "pinned")) == readable
+      assert_skill_readability(model, found, ops)
       #(model, found, copies)
     })
   let assert Ok(Nil) = albedo_file.delete_tree(base)
+  Nil
+}
+
+fn assert_skill_readability(
+  model: Model,
+  found: catalog.Catalog,
+  ops: List(Op),
+) -> Nil {
+  let readable = model.same_files && model.recorded == model.description
+  case catalog.activate(found, "pinned", ""), readable {
+    Ok(activation), True -> {
+      assert string.contains(activation.instructions, model.body)
+    }
+    Error(error), False -> {
+      assert string.contains(error, "reload")
+    }
+    got, _ -> panic as { string.inspect(ops) <> " -> " <> string.inspect(got) }
+  }
+  let assert True =
+    result_is_ok(content(found, "pinned", "resource.txt")) == readable
+  let assert True = result_is_ok(catalog.resources(found, "pinned")) == readable
   Nil
 }
 
