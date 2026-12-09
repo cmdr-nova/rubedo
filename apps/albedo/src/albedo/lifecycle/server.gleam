@@ -159,29 +159,7 @@ fn start(
   }
   // A name, not a pid: handlers keep reaching the registry across restarts.
   runtime.resume_kernels(host, registry.rewarm(process.named_subject(name), _))
-  // A move the last daemon left half way goes on from its recorded state.
-  case
-    moves.resume(
-      config.home,
-      runtime.ledger(host),
-      http_transfers.adapters(host),
-    )
-  {
-    Ok(_) -> Nil
-    Error(reason) -> log.warning("moves: not resumed: " <> reason)
-  }
-  // An activation the last daemon left half way goes on from its receipt.
-  case
-    transfers.resume(
-      runtime.ledger(host),
-      config.home,
-      http_transfers.adapters(host),
-      registry.adopt(process.named_subject(name), _),
-    )
-  {
-    Ok(_) -> Nil
-    Error(reason) -> log.warning("transfers: not resumed: " <> reason)
-  }
+  resume_transfers(config, host, name)
   let registry = process.named_subject(name)
   let instance_id = http_api.instance_id()
   let iroh_name = process.new_name("albedo_iroh")
@@ -229,6 +207,36 @@ fn start(
   startup.finished("services", services_began)
   webhook_intake.publish(intake_port)
   Ok(#(port, intake_port))
+}
+
+fn resume_transfers(
+  config: Config,
+  host: runtime.Runtime,
+  name: process.Name(Message),
+) -> Nil {
+  // A move the last daemon left half way goes on from its recorded state.
+  case
+    moves.resume(
+      config.home,
+      runtime.ledger(host),
+      http_transfers.adapters(host),
+    )
+  {
+    Ok(_) -> Nil
+    Error(reason) -> log.warning("moves: not resumed: " <> reason)
+  }
+  // An activation the last daemon left half way goes on from its receipt.
+  case
+    transfers.resume(
+      runtime.ledger(host),
+      config.home,
+      http_transfers.adapters(host),
+      registry.adopt(process.named_subject(name), _),
+    )
+  {
+    Ok(_) -> Nil
+    Error(reason) -> log.warning("transfers: not resumed: " <> reason)
+  }
 }
 
 const listener_wait = 5000
