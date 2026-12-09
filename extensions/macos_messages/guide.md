@@ -8,7 +8,8 @@ messages as your signed-in Apple Messages account within explicit scopes.
 
 macOS protects both the Messages database and `Messages.app` automation.
 
-1. **Full Disk Access** (required to read `~/Library/Messages/chat.db`): open
+1. **Full Disk Access** (required to read `~/Library/Messages/chat.db` and
+   resolve contact names from `~/Library/Application Support/AddressBook`): open
    **System Settings -> Privacy & Security -> Full Disk Access** and enable the
    app running the Albedo daemon (your terminal, or `Albedo.app` when managed by
    Home Manager, see

@@ -117,13 +117,81 @@ class ChatRow:
     is_group: bool
 
 
+@dataclass(frozen=True, slots=True)
+class ContactRecord:
+    name: str
+    nickname: str
+    organization: str
+    phones: tuple[str, ...]
+    emails: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ContactBook:
+    readable: bool
+    records: tuple[ContactRecord, ...]
+    by_exact: dict[str, ContactRecord]
+    by_last10: dict[str, ContactRecord]
+
+    def resolve(self, handle: str) -> ContactRecord | None:
+        trimmed = handle.strip()
+        if not trimmed:
+            return None
+        if "@" in trimmed:
+            return self.by_exact.get(trimmed.lower())
+        digits = "".join(ch for ch in trimmed if ch.isdigit())
+        if not digits:
+            return None
+        direct = self.by_exact.get(digits)
+        if direct is not None:
+            return direct
+        if len(digits) >= 10:
+            return self.by_last10.get(digits[-10:])
+        return None
+
+    def name_for(self, handle: str) -> str | None:
+        record = self.resolve(handle)
+        return record.name if record is not None else None
+
+    def names_for(self, handles: list[str]) -> dict[str, str]:
+        resolved: dict[str, str] = {}
+        for handle in handles:
+            name = self.name_for(handle)
+            if name is not None:
+                resolved[handle] = name
+        return resolved
+
+    def search_terms_for(self, handle: str) -> list[str]:
+        record = self.resolve(handle)
+        if record is None:
+            return []
+        return [
+            term for term in (record.name, record.nickname, record.organization) if term
+        ]
+
+
+EMPTY_CONTACTS = ContactBook(readable=False, records=(), by_exact={}, by_last10={})
+
+
+def _phone_digits(raw: str) -> str:
+    return "".join(ch for ch in raw if ch.isdigit())
+
+
+def _same_phone_digits(left: str, right: str) -> bool:
+    if left == right:
+        return True
+    if len(left) == 11 and left.startswith("1") and left[1:] == right:
+        return True
+    return len(right) == 11 and right.startswith("1") and right[1:] == left
+
+
 def normalize_handle(raw: str) -> str:
     """Normalize a phone number or email handle for consistent comparison."""
     trimmed = raw.strip()
     if "@" in trimmed:
         return trimmed.lower()
     has_plus = trimmed.startswith("+")
-    digits = "".join(ch for ch in trimmed if ch.isdigit())
+    digits = _phone_digits(trimmed)
     if not digits:
         return trimmed.lower()
     return f"+{digits}" if has_plus else digits
@@ -136,7 +204,7 @@ def _handles_match(candidate: str, allowed: str) -> bool:
         return True
     if "@" in left or "@" in right:
         return False
-    return left.lstrip("+") == right.lstrip("+")
+    return _same_phone_digits(left.lstrip("+"), right.lstrip("+"))
 
 
 def _is_group_chat(guid: str, style: int | None) -> bool:
@@ -348,10 +416,165 @@ def _latest_message(
     return timestamp, body or None
 
 
-def _chat_matches_query(chat: ChatRow, participants: list[str], needle: str) -> bool:
+def _discover_address_book_dbs(address_book_dir: str | None) -> list[Path]:
+    if not address_book_dir:
+        return []
+    root = Path(address_book_dir).expanduser()
+    if root.is_file():
+        return [root]
+    if not root.is_dir():
+        return []
+    return sorted(
+        {
+            *root.glob("AddressBook-v22.abcddb"),
+            *root.glob("Sources/*/AddressBook-v22.abcddb"),
+        }
+    )
+
+
+def _format_contact_name(
+    first: str, last: str, org: str, nickname: str, fallback: str
+) -> str:
+    full = " ".join(part for part in (first, last) if part)
+    return full or org or nickname or fallback
+
+
+def _open_address_book_db(db_path: Path) -> sqlite3.Connection | None:
+    uri = "file:" + urllib.parse.quote(str(db_path), safe="/") + "?mode=ro"
+    try:
+        with db_path.open("rb") as handle:
+            handle.read(16)
+        conn = sqlite3.connect(uri, uri=True, timeout=2.0)
+        conn.execute("PRAGMA query_only = ON")
+        conn.execute("PRAGMA busy_timeout = 2000")
+    except OSError, sqlite3.Error:
+        return None
+    return conn
+
+
+def _read_contact_db_rows(
+    conn: sqlite3.Connection,
+) -> list[ContactRecord]:
+    tables = {
+        str(row[0])
+        for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'"
+        ).fetchall()
+    }
+    required = {"ZABCDRECORD", "ZABCDPHONENUMBER", "ZABCDEMAILADDRESS"}
+    if not required.issubset(tables):
+        return []
+    phones_by_owner: dict[int, list[str]] = {}
+    for owner, number in conn.execute(
+        "SELECT ZOWNER, ZFULLNUMBER FROM ZABCDPHONENUMBER WHERE ZFULLNUMBER IS NOT NULL"
+    ):
+        normalized = normalize_handle(str(number))
+        if normalized:
+            phones_by_owner.setdefault(int(owner), []).append(normalized)
+    emails_by_owner: dict[int, list[str]] = {}
+    for owner, addr in conn.execute(
+        "SELECT ZOWNER, ZADDRESS FROM ZABCDEMAILADDRESS WHERE ZADDRESS IS NOT NULL"
+    ):
+        normalized = str(addr).strip().lower()
+        if normalized:
+            emails_by_owner.setdefault(int(owner), []).append(normalized)
+    records: list[ContactRecord] = []
+    for pk, first, last, nick, org, fallback in conn.execute(
+        """
+        SELECT Z_PK, COALESCE(ZFIRSTNAME, ''), COALESCE(ZLASTNAME, ''),
+               COALESCE(ZNICKNAME, ''), COALESCE(ZORGANIZATION, ''),
+               COALESCE(ZNAME, '')
+        FROM ZABCDRECORD
+        """
+    ):
+        phones = tuple(dict.fromkeys(phones_by_owner.get(int(pk), [])))
+        emails = tuple(dict.fromkeys(emails_by_owner.get(int(pk), [])))
+        if not phones and not emails:
+            continue
+        name = _format_contact_name(
+            str(first).strip(),
+            str(last).strip(),
+            str(org).strip(),
+            str(nick).strip(),
+            str(fallback).strip(),
+        )
+        if not name:
+            continue
+        records.append(
+            ContactRecord(
+                name=name,
+                nickname=str(nick).strip(),
+                organization=str(org).strip(),
+                phones=phones,
+                emails=emails,
+            )
+        )
+    return records
+
+
+def _index_contacts(records: list[ContactRecord], *, readable: bool) -> ContactBook:
+    by_exact: dict[str, ContactRecord] = {}
+    by_last10: dict[str, ContactRecord] = {}
+    for record in records:
+        for phone in record.phones:
+            digits = _phone_digits(phone)
+            if not digits:
+                continue
+            by_exact.setdefault(digits, record)
+            if len(digits) >= 10:
+                by_last10.setdefault(digits[-10:], record)
+        for email in record.emails:
+            by_exact.setdefault(email, record)
+    return ContactBook(
+        readable=readable,
+        records=tuple(records),
+        by_exact=by_exact,
+        by_last10=by_last10,
+    )
+
+
+def load_contacts(address_book_dir: str | None) -> ContactBook:
+    """Load Apple Contacts from read-only AddressBook SQLite databases."""
+    dbs = _discover_address_book_dbs(address_book_dir)
+    if not dbs:
+        return EMPTY_CONTACTS
+    records: list[ContactRecord] = []
+    readable = False
+    for db_path in dbs:
+        conn = _open_address_book_db(db_path)
+        if conn is None:
+            continue
+        readable = True
+        with closing(conn):
+            try:
+                records.extend(_read_contact_db_rows(conn))
+            except sqlite3.Error:
+                continue
+    return _index_contacts(records, readable=readable)
+
+
+def _chat_display_name(chat: ChatRow, contacts: ContactBook) -> str:
+    if chat.display_name:
+        return chat.display_name
+    if not chat.is_group:
+        return contacts.name_for(chat.identifier) or ""
+    return ""
+
+
+def _chat_matches_query(
+    chat: ChatRow, participants: list[str], contacts: ContactBook, needle: str
+) -> bool:
     if not needle:
         return True
-    haystacks = [chat.guid, chat.identifier, chat.display_name, *participants]
+    haystacks = [
+        chat.guid,
+        chat.identifier,
+        chat.display_name,
+        *participants,
+        *contacts.search_terms_for(chat.identifier),
+    ]
+    for participant in participants:
+        haystacks.extend(contacts.search_terms_for(participant))
     return any(needle in item.lower() for item in haystacks)
 
 
@@ -386,6 +609,7 @@ def _load_chats(db: sqlite3.Connection) -> list[ChatRow]:
 
 def handle_status(request: dict[str, object]) -> dict[str, object]:
     db_path = str(request.get("db_path", ""))
+    address_book_dir = _str_or_none(request.get("address_book_dir"))
     osascript_ok = os.access(OSASCRIPT_PATH, os.X_OK)
     db_readable = False
     db_error: str | None = None
@@ -394,12 +618,78 @@ def handle_status(request: dict[str, object]) -> dict[str, object]:
             db_readable = True
     except MessagesHelperError as error:
         db_error = error.message
+    contacts = load_contacts(address_book_dir)
     return {
         "db_path": str(Path(db_path).expanduser()),
         "db_readable": db_readable,
         "db_error": db_error,
+        "contacts_readable": contacts.readable,
         "osascript_available": osascript_ok,
     }
+
+
+def _contact_in_scope(
+    record: ContactRecord, mode: str, allowed_handles: frozenset[str]
+) -> bool:
+    if mode != "allowlist":
+        return True
+    all_handles = (*record.phones, *record.emails)
+    return any(
+        _handles_match(handle, allowed)
+        for handle in all_handles
+        for allowed in allowed_handles
+    )
+
+
+def _contact_matches_query(record: ContactRecord, needle: str) -> bool:
+    if not needle:
+        return True
+    haystacks = [
+        record.name,
+        record.nickname,
+        record.organization,
+        *record.phones,
+        *record.emails,
+    ]
+    return any(needle in item.lower() for item in haystacks)
+
+
+def handle_contacts(request: dict[str, object]) -> dict[str, object]:
+    address_book_dir = _str_or_none(request.get("address_book_dir"))
+    limit = max(1, int(str(request.get("limit", 20))))
+    needle = (_str_or_none(request.get("query")) or "").lower()
+    raw_scope = request.get("scope")
+    mode = "allowlist"
+    allowed: frozenset[str] = frozenset()
+    if isinstance(raw_scope, dict):
+        mode = str(raw_scope.get("mode", "allowlist"))
+        allowed = frozenset(
+            str(item) for item in _list_of_strings(raw_scope.get("handles")) if item
+        )
+    contacts = load_contacts(address_book_dir)
+    results: list[dict[str, object]] = []
+    seen: set[tuple[str, tuple[str, ...], tuple[str, ...]]] = set()
+    for record in contacts.records:
+        if not _contact_in_scope(record, mode, allowed):
+            continue
+        if not _contact_matches_query(record, needle):
+            continue
+        key = (record.name.lower(), record.phones, record.emails)
+        if key in seen:
+            continue
+        seen.add(key)
+        results.append(
+            {
+                "name": record.name,
+                "nickname": record.nickname,
+                "organization": record.organization,
+                "phones": list(record.phones),
+                "emails": list(record.emails),
+            }
+        )
+        if len(results) >= limit:
+            break
+    return {"contacts": results}
 
 
 def handle_chats(request: dict[str, object]) -> dict[str, object]:
@@ -407,23 +697,25 @@ def handle_chats(request: dict[str, object]) -> dict[str, object]:
     limit = max(1, int(str(request.get("limit", 20))))
     scope = _parse_scope(request.get("scope"))
     needle = (_str_or_none(request.get("query")) or "").lower()
+    contacts = load_contacts(_str_or_none(request.get("address_book_dir")))
     results: list[dict[str, object]] = []
     with closing(_open_readonly(db_path)) as db:
         for chat in _load_chats(db):
             if not _chat_in_scope(chat, scope):
                 continue
             participants = _chat_participants(db, chat.rowid)
-            if not _chat_matches_query(chat, participants, needle):
+            if not _chat_matches_query(chat, participants, contacts, needle):
                 continue
             last_at, preview = _latest_message(db, chat.rowid)
             results.append(
                 {
                     "guid": chat.guid,
                     "identifier": chat.identifier,
-                    "display_name": chat.display_name,
+                    "display_name": _chat_display_name(chat, contacts),
                     "service": chat.service,
                     "is_group": chat.is_group,
                     "participants": participants,
+                    "participant_names": contacts.names_for(participants),
                     "last_message_at": last_at,
                     "last_message_preview": preview,
                 }
@@ -498,6 +790,7 @@ def _format_message_row(
     db: sqlite3.Connection,
     row: tuple[object, ...],
     chat: ChatRow,
+    contacts: ContactBook = EMPTY_CONTACTS,
 ) -> dict[str, object]:
     rowid = int(str(row[0]))
     guid = str(row[1] or "")
@@ -507,6 +800,7 @@ def _format_message_row(
     )
     is_from_me = bool(row[4])
     sender = "me" if is_from_me else str(row[5] or chat.identifier)
+    sender_name = None if is_from_me else contacts.name_for(sender)
     timestamp = apple_date_to_iso(row[6] if isinstance(row[6], int) else None)
     assoc_type = int(str(row[7] or 0))
     assoc_guid = _str_or_none(row[8])
@@ -517,6 +811,7 @@ def _format_message_row(
         "guid": guid,
         "chat_guid": chat.guid,
         "sender": sender,
+        "sender_name": sender_name,
         "is_from_me": is_from_me,
         "timestamp": timestamp,
         "text": text,
@@ -586,6 +881,7 @@ def handle_read(request: dict[str, object]) -> dict[str, object]:
     db_path = str(request.get("db_path", ""))
     limit = max(1, int(str(request.get("limit", 20))))
     scope = _parse_scope(request.get("scope"))
+    contacts = load_contacts(_str_or_none(request.get("address_book_dir")))
     with closing(_open_readonly(db_path)) as db:
         chats = _find_matching_chats(
             db,
@@ -616,18 +912,20 @@ def handle_read(request: dict[str, object]) -> dict[str, object]:
             ),
         ).fetchall()
         primary = chats[0]
+        participants = _chat_participants(db, primary.rowid)
         messages = [
-            _format_message_row(db, row, chat_by_id[int(row[11])])
+            _format_message_row(db, row, chat_by_id[int(row[11])], contacts)
             for row in reversed(rows)
         ]
         return {
             "chat": {
                 "guid": primary.guid,
                 "identifier": primary.identifier,
-                "display_name": primary.display_name,
+                "display_name": _chat_display_name(primary, contacts),
                 "service": primary.service,
                 "is_group": primary.is_group,
-                "participants": _chat_participants(db, primary.rowid),
+                "participants": participants,
+                "participant_names": contacts.names_for(participants),
             },
             "messages": messages,
         }
@@ -643,6 +941,7 @@ def handle_search(request: dict[str, object]) -> dict[str, object]:
     chat_guid = _str_or_none(request.get("chat_guid"))
     handle = _str_or_none(request.get("handle"))
     group_id = _str_or_none(request.get("group_id"))
+    contacts = load_contacts(_str_or_none(request.get("address_book_dir")))
 
     with closing(_open_readonly(db_path)) as db:
         if any(value is not None for value in (chat_guid, handle, group_id)):
@@ -662,7 +961,9 @@ def handle_search(request: dict[str, object]) -> dict[str, object]:
                 row[3] if isinstance(row[3], bytes) else None,
             )
             if query in body.lower():
-                matches.append(_format_message_row(db, row, chat_by_id[int(row[11])]))
+                matches.append(
+                    _format_message_row(db, row, chat_by_id[int(row[11])], contacts)
+                )
                 if len(matches) >= limit:
                     break
         return {"matches": matches}
@@ -763,6 +1064,8 @@ def dispatch(request: dict[str, object], runner: CommandRunner) -> dict[str, obj
     op = request.get("op")
     if op == "status":
         return handle_status(request)
+    if op == "contacts":
+        return handle_contacts(request)
     if op == "chats":
         return handle_chats(request)
     if op == "read":

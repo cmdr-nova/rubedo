@@ -341,3 +341,122 @@ def test_send_translates_automation_denial_and_passes_clean_argv() -> None:
         assert "Automation" in error.message
     else:
         raise AssertionError("expected automation_denied error")
+
+
+ADDRESS_BOOK_SCHEMA = """
+CREATE TABLE ZABCDRECORD (
+    Z_PK INTEGER PRIMARY KEY,
+    ZFIRSTNAME TEXT,
+    ZLASTNAME TEXT,
+    ZNICKNAME TEXT,
+    ZORGANIZATION TEXT,
+    ZNAME TEXT
+);
+CREATE TABLE ZABCDPHONENUMBER (
+    Z_PK INTEGER PRIMARY KEY,
+    ZOWNER INTEGER,
+    ZFULLNUMBER TEXT
+);
+CREATE TABLE ZABCDEMAILADDRESS (
+    Z_PK INTEGER PRIMARY KEY,
+    ZOWNER INTEGER,
+    ZADDRESS TEXT
+);
+"""
+
+
+def _seed_address_book(root: Path) -> None:
+    source_dir = root / "Sources" / "icloud-test"
+    source_dir.mkdir(parents=True)
+    db_path = source_dir / "AddressBook-v22.abcddb"
+    with closing(sqlite3.connect(db_path)) as db:
+        db.executescript(ADDRESS_BOOK_SCHEMA)
+        db.execute(
+            "INSERT INTO ZABCDRECORD"
+            " (Z_PK, ZFIRSTNAME, ZLASTNAME, ZNICKNAME, ZORGANIZATION, ZNAME)"
+            " VALUES (1, 'Alice', 'Wonder', 'Ali', '', ''),"
+            " (2, 'Bob', 'Builder', '', 'FixIt Co', '')"
+        )
+        # 10-digit formatted phone in Contacts matches +15551234567 in chat.db
+        db.execute(
+            "INSERT INTO ZABCDPHONENUMBER (Z_PK, ZOWNER, ZFULLNUMBER)"
+            " VALUES (1, 1, '(555) 123-4567'), (2, 2, '+1 (555) 999-9999')"
+        )
+        db.execute(
+            "INSERT INTO ZABCDEMAILADDRESS (Z_PK, ZOWNER, ZADDRESS)"
+            " VALUES (1, 1, 'Alice@Example.com')"
+        )
+        db.commit()
+
+
+def test_contacts_resolve_names_and_respect_scope() -> None:
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        db_path = root / "chat.db"
+        ab_dir = root / "AddressBook"
+        _seed_sample_db(db_path)
+        _seed_address_book(ab_dir)
+        scope = {
+            "mode": "allowlist",
+            "handles": ["+15551234567"],
+            "guids": [],
+            "group_ids": [],
+        }
+
+        status = helper.handle_status(
+            {"db_path": str(db_path), "address_book_dir": str(ab_dir)}
+        )
+        assert status["contacts_readable"] is True
+
+        # Querying chats by nickname resolves Alice's chat and populates display_name.
+        chats = helper.handle_chats(
+            {
+                "db_path": str(db_path),
+                "address_book_dir": str(ab_dir),
+                "query": "ali",
+                "limit": 20,
+                "scope": scope,
+            }
+        )["chats"]
+        assert isinstance(chats, list)
+        assert len(chats) == 1
+        assert chats[0]["display_name"] == "Alice Wonder"
+        assert chats[0]["participant_names"] == {"+15551234567": "Alice Wonder"}
+
+        history = helper.handle_read(
+            {
+                "db_path": str(db_path),
+                "address_book_dir": str(ab_dir),
+                "handle": "+15551234567",
+                "limit": 20,
+                "scope": scope,
+            }
+        )
+        msgs = history["messages"]
+        assert isinstance(msgs, list)
+        assert msgs[0]["sender_name"] == "Alice Wonder"
+        assert msgs[1]["sender_name"] == "Alice Wonder"
+        assert msgs[2]["sender_name"] is None
+
+        # Allowlist scope exposes only Alice, never Bob.
+        scoped_contacts = helper.handle_contacts(
+            {
+                "address_book_dir": str(ab_dir),
+                "limit": 20,
+                "scope": {"mode": "allowlist", "handles": ["+15551234567"]},
+            }
+        )["contacts"]
+        assert isinstance(scoped_contacts, list)
+        assert [c["name"] for c in scoped_contacts] == ["Alice Wonder"]
+
+        # Open scope finds Bob by organization name.
+        open_contacts = helper.handle_contacts(
+            {
+                "address_book_dir": str(ab_dir),
+                "query": "fixit",
+                "limit": 20,
+                "scope": {"mode": "open", "handles": []},
+            }
+        )["contacts"]
+        assert isinstance(open_contacts, list)
+        assert [c["name"] for c in open_contacts] == ["Bob Builder"]

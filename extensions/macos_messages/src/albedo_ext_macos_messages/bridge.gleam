@@ -37,16 +37,21 @@ pub fn status(cfg: Config) -> Result(Json, BridgeError) {
     json.object([
       #("op", json.string("status")),
       #("db_path", json.string(db_path)),
+      #(
+        "address_book_dir",
+        json.nullable(config.effective_address_book_path(cfg), json.string),
+      ),
     ])
   use raw <- result.try(call_helper(payload))
-  use #(path, db_readable, db_error, osascript_ok) <- result.map(decode_status(
-    raw,
-  ))
+  use #(path, db_readable, db_error, contacts_ok, osascript_ok) <- result.map(
+    decode_status(raw),
+  )
   json.object([
     #("platform", json.string(platform.name(platform.MacOS))),
     #("db_path", json.string(path)),
     #("db_readable", json.bool(db_readable)),
     #("db_error", json.nullable(db_error, json.string)),
+    #("contacts_readable", json.bool(contacts_ok)),
     #("osascript_available", json.bool(osascript_ok)),
     #("read_scope", json.string(config.read_scope_name(cfg.read_scope))),
     #("send_scope", json.string(config.send_scope_name(cfg.send_scope))),
@@ -55,6 +60,33 @@ pub fn status(cfg: Config) -> Result(Json, BridgeError) {
     #("max_messages", json.int(cfg.max_messages)),
     #("max_sends_per_hour", json.int(cfg.max_sends_per_hour)),
   ])
+}
+
+/// Lists in-scope Apple Contacts entries and re-verifies every handle against `cfg`.
+pub fn contacts(
+  cfg: Config,
+  limit: Int,
+  query: Option(String),
+) -> Result(Json, BridgeError) {
+  let payload =
+    json.object([
+      #("op", json.string("contacts")),
+      #(
+        "address_book_dir",
+        json.nullable(config.effective_address_book_path(cfg), json.string),
+      ),
+      #("limit", json.int(limit)),
+      #("query", json.nullable(query, json.string)),
+      #("scope", encode_contact_scope(cfg)),
+    ])
+  use raw <- result.try(call_helper(payload))
+  use items <- result.map(decode_contacts(raw))
+  let filtered =
+    items
+    |> list.filter_map(filter_contact(cfg, _))
+    |> list.take(limit)
+    |> list.map(encode_contact)
+  json.array(filtered, fn(item) { item })
 }
 
 /// Lists in-scope chats and re-verifies every returned row against `cfg`.
@@ -68,6 +100,10 @@ pub fn chats(
     json.object([
       #("op", json.string("chats")),
       #("db_path", json.string(db_path)),
+      #(
+        "address_book_dir",
+        json.nullable(config.effective_address_book_path(cfg), json.string),
+      ),
       #("limit", json.int(limit)),
       #("query", json.nullable(query, json.string)),
       #("scope", encode_read_scope(cfg)),
@@ -99,6 +135,10 @@ pub fn read(
         [
           #("op", json.string("read")),
           #("db_path", json.string(db_path)),
+          #(
+            "address_book_dir",
+            json.nullable(config.effective_address_book_path(cfg), json.string),
+          ),
           #("limit", json.int(limit)),
           #("before", json.nullable(before, json.string)),
           #("after", json.nullable(after, json.string)),
@@ -143,6 +183,10 @@ pub fn search(
         [
           #("op", json.string("search")),
           #("db_path", json.string(db_path)),
+          #(
+            "address_book_dir",
+            json.nullable(config.effective_address_book_path(cfg), json.string),
+          ),
           #("query", json.string(query)),
           #("limit", json.int(limit)),
           #("scope", encode_read_scope(cfg)),
@@ -224,6 +268,30 @@ fn encode_read_scope(cfg: Config) -> Json {
   ])
 }
 
+fn encode_contact_scope(cfg: Config) -> Json {
+  case config.contact_scope_open(cfg) {
+    True ->
+      json.object([
+        #("mode", json.string("open")),
+        #("handles", json.array([], json.string)),
+      ])
+    False -> {
+      let handles =
+        list.append(dict.values(cfg.allow_read), dict.values(cfg.allow_send))
+        |> list.filter_map(fn(entry) {
+          case entry {
+            target.DirectHandle(normalized, _) -> Ok(normalized)
+            _ -> Error(Nil)
+          }
+        })
+      json.object([
+        #("mode", json.string("allowlist")),
+        #("handles", json.array(handles, json.string)),
+      ])
+    }
+  }
+}
+
 fn call_helper(payload: Json) -> Result(Dynamic, BridgeError) {
   let request = json.to_string(payload)
   case helper.run(helper_script, helper_label, request, helper_timeout_ms) {
@@ -301,8 +369,19 @@ type ChatSummary {
     service: String,
     is_group: Bool,
     participants: List(String),
+    participant_names: dict.Dict(String, String),
     last_message_at: Option(String),
     last_message_preview: Option(String),
+  )
+}
+
+type ContactEntry {
+  ContactEntry(
+    name: String,
+    nickname: String,
+    organization: String,
+    phones: List(String),
+    emails: List(String),
   )
 }
 
@@ -319,6 +398,7 @@ type MessageEntry {
     guid: String,
     chat_guid: String,
     sender: String,
+    sender_name: Option(String),
     is_from_me: Bool,
     timestamp: Option(String),
     text: String,
@@ -330,7 +410,7 @@ type MessageEntry {
 
 fn decode_status(
   raw: Dynamic,
-) -> Result(#(String, Bool, Option(String), Bool), BridgeError) {
+) -> Result(#(String, Bool, Option(String), Bool, Bool), BridgeError) {
   let decoder = {
     use path <- decode.field("db_path", decode.string)
     use readable <- decode.field("db_readable", decode.bool)
@@ -339,14 +419,37 @@ fn decode_status(
       None,
       decode.optional(decode.string),
     )
+    use contacts_ok <- decode.optional_field(
+      "contacts_readable",
+      False,
+      decode.bool,
+    )
     use osascript <- decode.field("osascript_available", decode.bool)
-    decode.success(#(path, readable, err, osascript))
+    decode.success(#(path, readable, err, contacts_ok, osascript))
   }
   decode.run(raw, decoder)
   |> result.replace_error(Uncertain(
     "failed",
     "unexpected status payload from helper",
   ))
+}
+
+fn decode_contacts(raw: Dynamic) -> Result(List(ContactEntry), BridgeError) {
+  let decoder = decode.at(["contacts"], decode.list(contact_decoder()))
+  decode.run(raw, decoder)
+  |> result.replace_error(Uncertain(
+    "failed",
+    "unexpected contacts payload from helper",
+  ))
+}
+
+fn contact_decoder() -> decode.Decoder(ContactEntry) {
+  use name <- decode.field("name", decode.string)
+  use nickname <- decode.optional_field("nickname", "", decode.string)
+  use organization <- decode.optional_field("organization", "", decode.string)
+  use phones <- decode.optional_field("phones", [], decode.list(decode.string))
+  use emails <- decode.optional_field("emails", [], decode.list(decode.string))
+  decode.success(ContactEntry(name:, nickname:, organization:, phones:, emails:))
 }
 
 fn decode_chats(raw: Dynamic) -> Result(List(ChatSummary), BridgeError) {
@@ -403,6 +506,11 @@ fn chat_header_decoder() -> decode.Decoder(ChatSummary) {
   use service <- decode.field("service", decode.string)
   use is_group <- decode.field("is_group", decode.bool)
   use participants <- decode.field("participants", decode.list(decode.string))
+  use participant_names <- decode.optional_field(
+    "participant_names",
+    dict.new(),
+    decode.dict(decode.string, decode.string),
+  )
   decode.success(ChatSummary(
     guid:,
     identifier:,
@@ -410,6 +518,7 @@ fn chat_header_decoder() -> decode.Decoder(ChatSummary) {
     service:,
     is_group:,
     participants:,
+    participant_names:,
     last_message_at: None,
     last_message_preview: None,
   ))
@@ -452,6 +561,11 @@ fn message_decoder() -> decode.Decoder(MessageEntry) {
   use guid <- decode.field("guid", decode.string)
   use chat_guid <- decode.field("chat_guid", decode.string)
   use sender <- decode.field("sender", decode.string)
+  use sender_name <- decode.optional_field(
+    "sender_name",
+    None,
+    decode.optional(decode.string),
+  )
   use is_from_me <- decode.field("is_from_me", decode.bool)
   use timestamp <- decode.optional_field(
     "timestamp",
@@ -478,6 +592,7 @@ fn message_decoder() -> decode.Decoder(MessageEntry) {
     guid:,
     chat_guid:,
     sender:,
+    sender_name:,
     is_from_me:,
     timestamp:,
     text:,
@@ -485,6 +600,32 @@ fn message_decoder() -> decode.Decoder(MessageEntry) {
     reaction:,
     reply_to_guid:,
   ))
+}
+
+fn filter_contact(
+  cfg: Config,
+  entry: ContactEntry,
+) -> Result(ContactEntry, Nil) {
+  let phones = list.filter(entry.phones, config.handle_in_contact_scope(cfg, _))
+  let emails = list.filter(entry.emails, config.handle_in_contact_scope(cfg, _))
+  case phones, emails {
+    [], [] -> Error(Nil)
+    _, _ -> Ok(ContactEntry(..entry, phones:, emails:))
+  }
+}
+
+fn encode_contact(entry: ContactEntry) -> Json {
+  json.object([
+    #("name", json.string(entry.name)),
+    #("nickname", json.string(entry.nickname)),
+    #("organization", json.string(entry.organization)),
+    #("phones", json.array(entry.phones, json.string)),
+    #("emails", json.array(entry.emails, json.string)),
+  ])
+}
+
+fn encode_participant_names(names: dict.Dict(String, String)) -> Json {
+  json.dict(names, fn(handle) { handle }, json.string)
 }
 
 fn encode_chat(cfg: Config, chat: ChatSummary) -> Json {
@@ -502,6 +643,7 @@ fn encode_chat(cfg: Config, chat: ChatSummary) -> Json {
     #("service", json.string(chat.service)),
     #("is_group", json.bool(chat.is_group)),
     #("participants", json.array(chat.participants, json.string)),
+    #("participant_names", encode_participant_names(chat.participant_names)),
     #("last_message_at", json.nullable(chat.last_message_at, json.string)),
     #(
       "last_message_preview",
@@ -525,6 +667,7 @@ fn encode_chat_header(cfg: Config, chat: ChatSummary) -> Json {
     #("service", json.string(chat.service)),
     #("is_group", json.bool(chat.is_group)),
     #("participants", json.array(chat.participants, json.string)),
+    #("participant_names", encode_participant_names(chat.participant_names)),
   ])
 }
 
@@ -533,6 +676,7 @@ fn encode_message(entry: MessageEntry) -> Json {
     #("guid", json.string(entry.guid)),
     #("chat_guid", json.string(entry.chat_guid)),
     #("sender", json.string(entry.sender)),
+    #("sender_name", json.nullable(entry.sender_name, json.string)),
     #("is_from_me", json.bool(entry.is_from_me)),
     #("timestamp", json.nullable(entry.timestamp, json.string)),
     #("text", json.string(entry.text)),

@@ -35,13 +35,22 @@ async def _call_list(method: str, args: dict[str, object]) -> list[dict[str, obj
 
 class Messages:
     async def status(self) -> dict[str, object]:
-        """Inspect macOS Messages readiness, database access, and active scopes."""
+        """Inspect macOS Messages readiness, database/Contacts access, and scopes."""
         return await _call_dict("macos_messages.status", {})
+
+    async def contacts(
+        self, query: str | None = None, *, limit: int = 20
+    ) -> list[dict[str, object]]:
+        """Search in-scope Apple Contacts by name, nickname, organization, or handle."""
+        args: dict[str, object] = {"limit": limit}
+        if query is not None:
+            args["query"] = query
+        return await _call_list("macos_messages.contacts", args)
 
     async def chats(
         self, limit: int = 20, *, query: str | None = None
     ) -> list[dict[str, object]]:
-        """List recent in-scope macOS Messages chats."""
+        """List recent in-scope macOS Messages chats, matching contact names too."""
         args: dict[str, object] = {"limit": limit}
         if query is not None:
             args["query"] = query

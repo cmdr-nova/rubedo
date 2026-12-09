@@ -32,6 +32,7 @@ pub fn dispatch(
   )
   case method {
     "macos_messages.status" -> status(cfg, arguments)
+    "macos_messages.contacts" -> contacts(cfg, arguments)
     "macos_messages.chats" -> chats(cfg, arguments)
     "macos_messages.read" -> read(cfg, arguments)
     "macos_messages.search" -> search(cfg, arguments)
@@ -51,6 +52,29 @@ fn status(
     "status takes no arguments",
   ))
   bridge.status(cfg) |> result.map_error(bridge_error)
+}
+
+fn contacts(
+  cfg: config.Config,
+  arguments: Dynamic,
+) -> Result(Json, #(String, String)) {
+  use #(limit, query) <- result.try(decode_args(
+    arguments,
+    ["limit", "query"],
+    {
+      use limit <- decode.optional_field("limit", 20, decode.int)
+      use query <- decode.optional_field(
+        "query",
+        None,
+        decode.optional(decode.string),
+      )
+      decode.success(#(limit, query))
+    },
+    "contacts takes optional limit (int) and query (string)",
+  ))
+  use limit <- result.try(validate_limit(limit, cfg.max_messages))
+  bridge.contacts(cfg, limit, normalize_optional(query))
+  |> result.map_error(bridge_error)
 }
 
 fn chats(

@@ -32,7 +32,7 @@ pub fn phone_formatting_matches_direct_chats_only_property_test() -> Nil {
   let formatted = case fmt {
     0 -> "+1" <> digits
     1 -> "1" <> digits
-    _ -> "+1-" <> digits
+    _ -> digits
   }
   assert target.matches_chat(
     allowed,
@@ -72,6 +72,7 @@ pub fn scope_policy_enforces_read_and_send_boundaries_property_test() -> Nil {
       max_messages: 50,
       max_sends_per_hour: 20,
       database_path: None,
+      address_book_path: None,
     )
 
   // Read policy checks:
@@ -150,6 +151,7 @@ pub fn bare_group_id_is_refused_for_send_test() -> Nil {
       max_messages: 50,
       max_sends_per_hour: 20,
       database_path: None,
+      address_book_path: None,
     )
   assert config.resolve_read_target(cfg, "team")
     == Ok(config.ByGroupId("chat999"))

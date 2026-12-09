@@ -46,6 +46,7 @@ pub type Config {
     max_messages: Int,
     max_sends_per_hour: Int,
     database_path: Option(String),
+    address_book_path: Option(String),
   )
 }
 
@@ -71,6 +72,7 @@ type RawConfig {
     max_messages: Int,
     max_sends_per_hour: Int,
     database_path: Option(String),
+    address_book_path: Option(String),
   )
 }
 
@@ -136,6 +138,12 @@ fn section() -> settings.Section(RawConfig) {
       "chat.db path",
       "Optional override for ~/Library/Messages/chat.db.",
     )
+  let ab_path =
+    settings.optional_text(
+      "addressBookPath",
+      "AddressBook path",
+      "Optional override for ~/Library/Application Support/AddressBook used to resolve contact names.",
+    )
   settings.section(
     "macos-messages",
     "macOS Messages",
@@ -154,6 +162,7 @@ fn section() -> settings.Section(RawConfig) {
       settings.field(max_messages),
       settings.field(max_sends),
       settings.field(db_path),
+      settings.field(ab_path),
     ],
     {
       use raw_read <- settings.value(read_scope)
@@ -163,6 +172,7 @@ fn section() -> settings.Section(RawConfig) {
       use max_messages <- settings.value(max_messages)
       use max_sends_per_hour <- settings.value(max_sends)
       use database_path <- settings.value(db_path)
+      use address_book_path <- settings.value(ab_path)
       decode.success(RawConfig(
         raw_read,
         raw_send,
@@ -171,6 +181,7 @@ fn section() -> settings.Section(RawConfig) {
         max_messages,
         max_sends_per_hour,
         database_path,
+        address_book_path,
       ))
     },
     fn(raw) { parse_config(raw) |> result.replace(raw) },
@@ -190,6 +201,7 @@ fn parse_config(raw: RawConfig) -> Result(Config, String) {
     max_messages: raw.max_messages,
     max_sends_per_hour: raw.max_sends_per_hour,
     database_path: raw.database_path,
+    address_book_path: raw.address_book_path,
   ))
 }
 
@@ -256,6 +268,36 @@ pub fn effective_database_path(cfg: Config) -> Result(String, String) {
         _ -> Error("HOME is not set; configure macos-messages.databasePath")
       }
   }
+}
+
+/// Resolves the Apple Contacts AddressBook directory, or `None` when a custom
+/// `databasePath` is configured without an explicit `addressBookPath`.
+pub fn effective_address_book_path(cfg: Config) -> Option(String) {
+  case cfg.address_book_path, cfg.database_path {
+    Some(path), _ -> Some(path)
+    None, Some(_) -> None
+    None, None ->
+      case albedo_env.lookup("HOME") {
+        Some(home) if home != "" ->
+          Some(albedo_file.join(home, "Library/Application Support/AddressBook"))
+        _ -> None
+      }
+  }
+}
+
+/// Whether Contacts lookup is unrestricted (`direct` or `all` read/send scope)
+/// or restricted to direct handles listed in `allowRead`/`allowSend`.
+pub fn contact_scope_open(cfg: Config) -> Bool {
+  cfg.read_scope != ReadAllowlist
+  || cfg.send_scope == SendDirect
+  || cfg.send_scope == SendAll
+}
+
+/// Whether `cfg` allows surfacing a contact handle in `messages.contacts()`.
+pub fn handle_in_contact_scope(cfg: Config, handle: String) -> Bool {
+  use <- bool.guard(contact_scope_open(cfg), True)
+  matches_any(cfg.allow_read, "", handle, False)
+  || matches_any(cfg.allow_send, "", handle, False)
 }
 
 /// Whether `cfg` allows reading a chat with `guid`, `identifier`, and `is_group`.

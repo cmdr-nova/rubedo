@@ -35,8 +35,20 @@ fn handles_match(left: String, right: String) -> Bool {
     False ->
       case string.contains(left, "@") || string.contains(right, "@") {
         True -> False
-        False -> strip_plus(left) == strip_plus(right)
+        False -> same_phone_digits(strip_plus(left), strip_plus(right))
       }
+  }
+}
+
+fn same_phone_digits(left: String, right: String) -> Bool {
+  use <- bool.guard(left == right, True)
+  is_nanp_pair(left, right) || is_nanp_pair(right, left)
+}
+
+fn is_nanp_pair(with_country: String, local: String) -> Bool {
+  case with_country {
+    "1" <> tail -> string.code_unit_size(tail) == 10 && tail == local
+    _ -> False
   }
 }
 

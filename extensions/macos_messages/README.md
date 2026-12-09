@@ -33,6 +33,8 @@ and explicit, fail-closed scopes:
 - `maxMessages`: `1..200`, default `50`
 - `maxSendsPerHour`: `1..200`, default `20`
 - `databasePath`: optional path overriding `~/Library/Messages/chat.db`
+- `addressBookPath`: optional path overriding
+  `~/Library/Application Support/AddressBook` (for contact name resolution)
 
 [`target.gleam`](src/albedo_ext_macos_messages/target.gleam) normalizes phone
 numbers and lowercases emails for matching. A direct handle in `allowRead` or
@@ -54,7 +56,11 @@ Python helper
   Apple's `typedstream` `message.attributedBody` blobs, converts CoreData
   timestamps (nanoseconds or seconds since 2001-01-01 UTC) to RFC3339, and
   returns Tapback reactions, thread reply references, and attachment metadata
-  (basename, MIME type, byte size).
+  (basename, MIME type, byte size). It also reads local Apple Contacts
+  (`~/Library/Application Support/AddressBook/**/AddressBook-v22.abcddb`,
+  covered by Full Disk Access) strictly read-only to populate chat
+  `display_name`, `participant_names`, message `sender_name`, name-based chat
+  search, and scoped `contacts()` lookup.
 - **Defense in depth**: `bridge.gleam` re-checks every returned chat and search
   hit against `config.chat_readable` before returning JSON to the kernel.
 - **Argv-only AppleScript sending**: outbound sends invoke `/usr/bin/osascript`
@@ -77,6 +83,7 @@ Python helper
 route in [`rpc.gleam`](src/albedo_ext_macos_messages/rpc.gleam):
 
 - `await messages.status()`
+- `await messages.contacts(query=None, limit=20)`
 - `await messages.chats(limit=20, query=None)`
 - `await messages.read(chat, limit=20, before=None, after=None)`
 - `await messages.search(query, chat=None, limit=20)`

@@ -124,7 +124,8 @@ def _seed_db(path: Path) -> None:
 PROBE_CELL = """
 import json
 status = await messages.status()
-chats = await messages.chats()
+contacts = await messages.contacts()
+chats = await messages.chats(query="wonder")
 alice = await messages.read("alice")
 hits = await messages.search("secret")
 errors = {}
@@ -138,12 +139,43 @@ except MessagesError as err:
     errors["send_disabled"] = err.code
 print(json.dumps({
     "status": status,
+    "contacts": contacts,
     "chats": chats,
     "alice": alice,
     "hits": hits,
     "errors": errors,
 }))
 """
+
+
+def _seed_address_book(ab_dir: Path) -> None:
+    ab_dir.mkdir(parents=True)
+    with closing(sqlite3.connect(ab_dir / "AddressBook-v22.abcddb")) as db:
+        db.executescript(
+            """
+            CREATE TABLE ZABCDRECORD (
+                Z_PK INTEGER PRIMARY KEY,
+                ZFIRSTNAME TEXT, ZLASTNAME TEXT, ZNICKNAME TEXT,
+                ZORGANIZATION TEXT, ZNAME TEXT
+            );
+            CREATE TABLE ZABCDPHONENUMBER (
+                Z_PK INTEGER PRIMARY KEY, ZOWNER INTEGER, ZFULLNUMBER TEXT
+            );
+            CREATE TABLE ZABCDEMAILADDRESS (
+                Z_PK INTEGER PRIMARY KEY, ZOWNER INTEGER, ZADDRESS TEXT
+            );
+            """
+        )
+        db.execute(
+            "INSERT INTO ZABCDRECORD VALUES"
+            " (1, 'Alice', 'Wonder', '', '', ''),"
+            " (2, 'Bob', 'Stranger', '', '', '')"
+        )
+        db.execute(
+            "INSERT INTO ZABCDPHONENUMBER VALUES"
+            " (1, 1, '(555) 123-4567'), (2, 2, '+15559999999')"
+        )
+        db.commit()
 
 
 def test_macos_messages_platform_scoping_and_runtime_enforcement() -> None:
@@ -168,7 +200,9 @@ def test_macos_messages_platform_scoping_and_runtime_enforcement() -> None:
 
     with tempfile.TemporaryDirectory() as directory:
         db_path = Path(directory) / "chat.db"
+        ab_dir = Path(directory) / "AddressBook"
         _seed_db(db_path)
+        _seed_address_book(ab_dir)
 
         def configure(app: Albedo) -> None:
             (app.home / "extensions.json").write_text(
@@ -180,6 +214,7 @@ def test_macos_messages_platform_scoping_and_runtime_enforcement() -> None:
                             "sendScope": "disabled",
                             "allowRead": {"alice": "+15551234567"},
                             "databasePath": str(db_path),
+                            "addressBookPath": str(ab_dir),
                         },
                     }
                 )
@@ -210,15 +245,22 @@ def test_macos_messages_platform_scoping_and_runtime_enforcement() -> None:
             )
             observed = json.loads(raw_output)
             assert observed["status"]["db_readable"] is True
+            assert observed["status"]["contacts_readable"] is True
             assert observed["status"]["read_scope"] == "allowlist"
             assert observed["status"]["send_scope"] == "disabled"
+            assert [c["name"] for c in observed["contacts"]] == ["Alice Wonder"]
             assert [chat["guid"] for chat in observed["chats"]] == [
                 "iMessage;-;+15551234567"
             ]
             assert observed["chats"][0]["alias"] == "alice"
+            assert observed["chats"][0]["display_name"] == "Alice Wonder"
+            assert observed["chats"][0]["participant_names"] == {
+                "+15551234567": "Alice Wonder"
+            }
             assert [msg["text"] for msg in observed["alice"]["messages"]] == [
                 "secret from alice"
             ]
+            assert observed["alice"]["messages"][0]["sender_name"] == "Alice Wonder"
             assert [hit["guid"] for hit in observed["hits"]] == ["g-alice"]
             assert observed["errors"] == {
                 "read_out_of_scope": "denied",
