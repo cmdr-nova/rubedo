@@ -1448,10 +1448,12 @@ pub fn gate_daemon(daemon: Daemon, extension: Extension) -> Daemon {
   Daemon(
     ..daemon,
     inbox: gated_inbox(extension, daemon.inbox),
-    upstream: {
-      use refusal <- gate(extension, capability.Upstream, daemon.upstream)
-      fn(_, _, _) { Error(refusal()) }
-    },
+    upstream: gate(
+      extension,
+      capability.Upstream,
+      daemon.upstream,
+      refused_three,
+    ),
     models: {
       use refusal <- gate(extension, capability.Models, daemon.models)
       fn(_, _) {
@@ -1459,22 +1461,8 @@ pub fn gate_daemon(daemon: Daemon, extension: Extension) -> Daemon {
         []
       }
     },
-    efforts: {
-      use refusal <- gate(extension, capability.Models, daemon.efforts)
-      fn(_) {
-        fn(_, _) {
-          let _logged = refusal()
-          []
-        }
-      }
-    },
-    sessions: {
-      use refusal <- gate(extension, capability.Sessions, daemon.sessions)
-      fn() {
-        let _logged = refusal()
-        []
-      }
-    },
+    efforts: gated_daemon_efforts(extension, daemon),
+    sessions: gated_daemon_sessions(extension, daemon),
     searches: {
       use refusal <- gate(extension, capability.Providers, daemon.searches)
       fn() { Error(refusal()) }
@@ -1491,50 +1479,86 @@ pub fn gate_daemon(daemon: Daemon, extension: Extension) -> Daemon {
       use refusal <- gate(extension, capability.Remote, daemon.hook_gone)
       fn(_, _) { refusal() }
     },
-    session_state: {
-      use refusal <- gate(extension, capability.SessionState, fn(session) {
-        let state = daemon.session_state(session)
-        let state = case
-          list.all(capability.state_operations(), declares(extension, _))
-        {
-          True -> state
-          False -> ruled_state(state, daemon.storage)
-        }
-        command.Context(
-          ..state,
-          intake_port: gated_port(extension, state.intake_port),
-        )
-      })
-      fn(session) {
-        command.Context(
-          state: fn(_) { Error(command.Other(refusal())) },
-          session:,
-          intake_port: gated_port(extension, daemon.intake_port),
-        )
-      }
-    },
+    session_state: gated_daemon_session_state(extension, daemon),
     control: gated_control(extension, daemon.control),
     intake_port: gated_port(extension, daemon.intake_port),
-    kernel_jobs: {
-      use refusal <- gate(extension, capability.KernelJobs, daemon.kernel_jobs)
-      kernel.Jobs(
-        list: fn(_, _) { Error(kernel.Unavailable(refusal())) },
-        read: fn(_, _, _, _, _) { Error(kernel.Unavailable(refusal())) },
-      )
-    },
+    kernel_jobs: gated_daemon_kernel_jobs(extension, daemon),
     hosts: gated_hosts(extension, daemon.hosts),
-    linked_summaries: {
-      use refusal <- gate(
-        extension,
-        capability.Sessions,
-        daemon.linked_summaries,
-      )
-      fn(_) {
-        let _logged = refusal()
-        dict.new()
-      }
-    },
+    linked_summaries: gated_daemon_linked_summaries(extension, daemon),
   )
+}
+
+fn gated_daemon_session_state(
+  extension: Extension,
+  daemon: Daemon,
+) -> fn(String) -> command.Context {
+  use refusal <- gate(extension, capability.SessionState, fn(session) {
+    let state = daemon.session_state(session)
+    let state = case
+      list.all(capability.state_operations(), declares(extension, _))
+    {
+      True -> state
+      False -> ruled_state(state, daemon.storage)
+    }
+    command.Context(
+      ..state,
+      intake_port: gated_port(extension, state.intake_port),
+    )
+  })
+  fn(session) {
+    command.Context(
+      state: fn(_) { Error(command.Other(refusal())) },
+      session:,
+      intake_port: gated_port(extension, daemon.intake_port),
+    )
+  }
+}
+
+fn gated_daemon_kernel_jobs(
+  extension: Extension,
+  daemon: Daemon,
+) -> kernel.Jobs {
+  use refusal <- gate(extension, capability.KernelJobs, daemon.kernel_jobs)
+  kernel.Jobs(
+    list: fn(_, _) { Error(kernel.Unavailable(refusal())) },
+    read: fn(_, _, _, _, _) { Error(kernel.Unavailable(refusal())) },
+  )
+}
+
+fn gated_daemon_efforts(
+  extension: Extension,
+  daemon: Daemon,
+) -> fn(Option(Dict(String, Dynamic))) ->
+  fn(String, String) -> List(types.Effort) {
+  use refusal <- gate(extension, capability.Models, daemon.efforts)
+  fn(_) {
+    fn(_, _) {
+      let _logged = refusal()
+      []
+    }
+  }
+}
+
+fn gated_daemon_linked_summaries(
+  extension: Extension,
+  daemon: Daemon,
+) -> fn(List(LinkedRecipient)) -> Dict(String, List(String)) {
+  use refusal <- gate(extension, capability.Sessions, daemon.linked_summaries)
+  fn(_) {
+    let _logged = refusal()
+    dict.new()
+  }
+}
+
+fn gated_daemon_sessions(
+  extension: Extension,
+  daemon: Daemon,
+) -> fn() -> List(session_info.Info) {
+  use refusal <- gate(extension, capability.Sessions, daemon.sessions)
+  fn() {
+    let _logged = refusal()
+    []
+  }
 }
 
 /// `preparation` with every capability `extension` does not declare
