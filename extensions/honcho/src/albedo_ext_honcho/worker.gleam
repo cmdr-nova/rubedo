@@ -629,6 +629,15 @@ fn send_one(
     }
   }
   use receipt <- result.try(sent)
+  acknowledge_delivery(access, row, message, receipt)
+}
+
+fn acknowledge_delivery(
+  access: ledger.Access,
+  row: sql.BindingRow,
+  message: sql.PendingRow,
+  receipt: String,
+) -> Result(Nil, client.Failure) {
   let saved = {
     use conn <- storage.writing(access.storage)
     use <- storage.transaction(conn)
