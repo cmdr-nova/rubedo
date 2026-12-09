@@ -1384,26 +1384,28 @@ pub fn gate_host(context: host.Context, extension: Extension) -> host.Context {
       True -> context.imagegens
       False -> []
     },
-    read_shell_output: {
-      use refusal <- gate(
-        extension,
-        capability.ShellOutput,
-        context.read_shell_output,
-      )
-      fn(_, _, _) { Error(refusal()) }
-    },
+    read_shell_output: gate(
+      extension,
+      capability.ShellOutput,
+      context.read_shell_output,
+      refused_three,
+    ),
     stage_media: {
       use refusal <- gate(extension, capability.CellMedia, context.stage_media)
       fn(_, _) { Error(refusal()) }
     },
-    send_mail: {
-      use refusal <- gate(extension, capability.Mail, context.send_mail)
-      fn(_, _, _) { Error(refusal()) }
-    },
-    ask_moved: {
-      use refusal <- gate(extension, capability.Remote, context.ask_moved)
-      fn(_, _, _) { Error(refusal()) }
-    },
+    send_mail: gate(
+      extension,
+      capability.Mail,
+      context.send_mail,
+      refused_three,
+    ),
+    ask_moved: gate(
+      extension,
+      capability.Remote,
+      context.ask_moved,
+      refused_three,
+    ),
     correspondents: {
       use refusal <- gate(extension, capability.Remote, context.correspondents)
       fn(_, _) { Error(refusal()) }
@@ -1412,21 +1414,30 @@ pub fn gate_host(context: host.Context, extension: Extension) -> host.Context {
     control: gated_control(extension, context.control),
     // `recorded` answers every session's kernels, so it needs `Sessions`
     // as well, as `capability.fields` lists.
-    kernel_resources: {
-      let sessions = {
-        use refusal <- gate(
-          extension,
-          capability.Sessions,
-          context.kernel_resources,
-        )
-        kernel.Resources(recorded: fn(_) { Error(refusal()) })
-      }
-      use refusal <- gate(extension, capability.KernelResources, sessions)
-      kernel.Resources(recorded: fn(_) { Error(refusal()) })
-    },
+    kernel_resources: gated_context_kernel_resources(extension, context),
     peers: gated_peers(extension, context.peers),
     invalidate: gated_invalidate(extension, context.invalidate),
   )
+}
+
+fn gated_context_kernel_resources(
+  extension: Extension,
+  context: host.Context,
+) -> kernel.Resources {
+  let sessions = {
+    use refusal <- gate(
+      extension,
+      capability.Sessions,
+      context.kernel_resources,
+    )
+    kernel.Resources(recorded: fn(_) { Error(refusal()) })
+  }
+  use refusal <- gate(extension, capability.KernelResources, sessions)
+  kernel.Resources(recorded: fn(_) { Error(refusal()) })
+}
+
+fn refused_three(refusal: fn() -> String) -> fn(a, b, c) -> Result(d, String) {
+  fn(_, _, _) { Error(refusal()) }
 }
 
 /// `daemon` with every capability `extension` does not declare replaced by
