@@ -89,40 +89,7 @@ pub fn reclaim_deletes_exactly_the_documented_files_test() -> Nil {
   let kernels = home <> "/kernels"
   let _ = make_dir(kernels)
   let pairs = list.zip(ids, entries)
-  list.each(pairs, fn(pair) {
-    let #(id, entry) = pair
-    let path = kernels <> "/" <> id <> ".state"
-    case entry.state {
-      True -> {
-        let _ = write_file(path, <<"state">>)
-        Nil
-      }
-      False -> Nil
-    }
-    case entry.jobs {
-      True -> {
-        let _ = write_file(path <> ".jobs.json", <<"[]">>)
-        Nil
-      }
-      False -> Nil
-    }
-    case entry.originals {
-      True -> {
-        let _ = make_dir(path <> ".originals")
-        let _ = write_file(path <> ".originals/original.state", <<"o">>)
-        Nil
-      }
-      False -> Nil
-    }
-  })
-  let select = fn(keep: fn(Entry) -> Bool) {
-    list.filter_map(pairs, fn(pair) {
-      case keep(pair.1) {
-        True -> Ok(pair.0)
-        False -> Error(Nil)
-      }
-    })
-  }
+  list.each(pairs, write_entry(kernels, _))
   // The files were written just now; `now` places them a minute or two days
   // in the past.
   let now = case old {
@@ -132,9 +99,9 @@ pub fn reclaim_deletes_exactly_the_documented_files_test() -> Nil {
   maintenance.reclaim(
     home,
     now,
-    select(fn(entry) { entry.expired }),
-    select(fn(entry) { entry.protected }),
-    select(fn(entry) { entry.known }),
+    selected_ids(pairs, fn(entry) { entry.expired }),
+    selected_ids(pairs, fn(entry) { entry.protected }),
+    selected_ids(pairs, fn(entry) { entry.known }),
   )
   let observed =
     list.map(ids, fn(id) {
@@ -172,4 +139,43 @@ pub fn pastes_older_than_the_cutoff_are_pruned_test() -> Nil {
   assert pastes.prune_tree(root, now + 60) == 4
   assert !is_dir(root <> "/a") && !is_dir(root <> "/b")
   scratch.cleanup(home)
+}
+
+fn write_entry(kernels: String, pair: #(String, Entry)) -> Nil {
+  let #(id, entry) = pair
+  let path = kernels <> "/" <> id <> ".state"
+  case entry.state {
+    True -> {
+      let _ = write_file(path, <<"state">>)
+      Nil
+    }
+    False -> Nil
+  }
+  case entry.jobs {
+    True -> {
+      let _ = write_file(path <> ".jobs.json", <<"[]">>)
+      Nil
+    }
+    False -> Nil
+  }
+  case entry.originals {
+    True -> {
+      let _ = make_dir(path <> ".originals")
+      let _ = write_file(path <> ".originals/original.state", <<"o">>)
+      Nil
+    }
+    False -> Nil
+  }
+}
+
+fn selected_ids(
+  pairs: List(#(String, Entry)),
+  keep: fn(Entry) -> Bool,
+) -> List(String) {
+  list.filter_map(pairs, fn(pair) {
+    case keep(pair.1) {
+      True -> Ok(pair.0)
+      False -> Error(Nil)
+    }
+  })
 }
