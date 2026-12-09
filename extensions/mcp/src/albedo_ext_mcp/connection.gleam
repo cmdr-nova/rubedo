@@ -206,26 +206,7 @@ fn held(state: State, server: Endpoint) -> State {
 
 fn loop(state: State, lifetime: worker.Lifetime) -> Nil {
   let policy = state.policy
-  let selector =
-    worker.signals(lifetime)
-    |> process.map_selector(Signal)
-    |> process.select_map(state.inbox, Business)
-    |> process.select_trapped_exits(fn(_) { Exited })
-  let selector = case connector.dial_attempt(policy) {
-    Some(#(_, #(_, monitor))) ->
-      process.select_specific_monitor(selector, monitor, fn(_) { DialDown })
-    None -> selector
-  }
-  let selector = case connector.connection(policy) {
-    Some(#(_, monitor)) ->
-      process.select_specific_monitor(selector, monitor, fn(_) { ClientDown })
-    None -> selector
-  }
-  let selector = case connector.refresh_attempt(policy) {
-    connector.Refreshing(_, #(_, monitor), _) ->
-      process.select_specific_monitor(selector, monitor, fn(_) { RefreshDown })
-    connector.Idle -> selector
-  }
+  let selector = connection_selector(state, lifetime)
   case process.selector_receive_forever(selector) {
     Signal(worker.Ended) -> stop(state)
     Signal(worker.Adoption(caller, reply)) -> {
@@ -244,6 +225,33 @@ fn loop(state: State, lifetime: worker.Lifetime) -> Nil {
     RefreshDown ->
       loop(State(..state, policy: connector.refresh_failed(policy)), lifetime)
     Exited -> loop(state, lifetime)
+  }
+}
+
+fn connection_selector(
+  state: State,
+  lifetime: worker.Lifetime,
+) -> process.Selector(Next) {
+  let policy = state.policy
+  let selector =
+    worker.signals(lifetime)
+    |> process.map_selector(Signal)
+    |> process.select_map(state.inbox, Business)
+    |> process.select_trapped_exits(fn(_) { Exited })
+  let selector = case connector.dial_attempt(policy) {
+    Some(#(_, #(_, monitor))) ->
+      process.select_specific_monitor(selector, monitor, fn(_) { DialDown })
+    None -> selector
+  }
+  let selector = case connector.connection(policy) {
+    Some(#(_, monitor)) ->
+      process.select_specific_monitor(selector, monitor, fn(_) { ClientDown })
+    None -> selector
+  }
+  case connector.refresh_attempt(policy) {
+    connector.Refreshing(_, #(_, monitor), _) ->
+      process.select_specific_monitor(selector, monitor, fn(_) { RefreshDown })
+    connector.Idle -> selector
   }
 }
 
