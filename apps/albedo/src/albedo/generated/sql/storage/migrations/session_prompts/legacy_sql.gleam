@@ -4,7 +4,7 @@ import sqlight
 
 /// Generated from src/albedo/storage/migrations/session_prompts/legacy/sql/clear_column.sql
 pub fn clear_column(column column: String) -> String {
-  "" <> column <> " = NULL"
+  column <> " = NULL"
 }
 
 /// Generated from src/albedo/storage/migrations/session_prompts/legacy/sql/clear_page.sql

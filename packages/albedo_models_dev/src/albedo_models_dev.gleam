@@ -216,7 +216,7 @@ fn native_lookup(
       Error(reason) -> Error(Unavailable(reason))
     }
   })
-  |> result.map_error(fn(_) { Unavailable("models catalog lookup failed") })
+  |> result.replace_error(Unavailable("models catalog lookup failed"))
   |> result.flatten
 }
 
@@ -238,7 +238,7 @@ fn native_lookup_provider(
       Error(reason) -> Error(Unavailable(reason))
     }
   })
-  |> result.map_error(fn(_) { Unavailable("models catalog lookup failed") })
+  |> result.replace_error(Unavailable("models catalog lookup failed"))
   |> result.flatten
 }
 
@@ -259,7 +259,7 @@ fn native_list(
     use #(_, providers) <- result.try(catalog_cache.catalog(path))
     catalog.list_provider(providers, provider, catalog.host_of(endpoint))
   })
-  |> result.map_error(fn(_) { "models catalog listing failed" })
+  |> result.replace_error("models catalog listing failed")
   |> result.flatten
 }
 

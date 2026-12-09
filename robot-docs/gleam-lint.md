@@ -11,12 +11,12 @@ errors. [gleam.toml](../apps/albedo/gleam.toml) and the manual profiles
 [glinter-all.toml](../test/manual/glinter-all.toml)) ignore the project's
 `albedo_*` rules, except `albedo_package_external` and `albedo_nolint_reason`,
 in each package's top-level test directory (`apps/albedo/test/`,
-`packages/*/test/`, `extensions/*/test/`, and `tools/*/test/`). The default and
-review profiles check production function names for a trailing underscore, while
-allowing that suffix in tests because EUnit discovers generators by their
-`_test_` suffix. Glinter's other enabled rules and `albedo_nolint_reason` still
-check tests and tooling, and the workspace project rules below target source
-modules in albedo's `src/` and each workspace package's `src/`, as
+`packages/*/test/`, `extensions/*/test/`, and `tools/*/test/`). The default
+profile also ignores `avoid_panic`, `short_variable_name`, `string_inspect`, and
+`trailing_underscore` (EUnit discovers generators by their `_test_` suffix) in
+those test directories; glinter's other enabled rules and `albedo_nolint_reason`
+still check tests and tooling, and the workspace project rules below target
+source modules in albedo's `src/` and each workspace package's `src/`, as
 [code in workspace packages](#code-in-workspace-packages) describes.
 [test/quick.sh](../test/quick.sh) runs it as part of the commit gate.
 

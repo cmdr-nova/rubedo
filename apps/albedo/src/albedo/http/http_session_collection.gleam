@@ -202,17 +202,15 @@ pub fn read(
           Ok(token) -> {
             use state <- result.try(
               sdk_http_api.page_state(config.token, binding, token)
-              |> result.map_error(fn(_) {
-                sdk_http_api.invalid(
-                  "session continuation does not belong to this query",
-                )
-              }),
+              |> result.replace_error(sdk_http_api.invalid(
+                "session continuation does not belong to this query",
+              )),
             )
             json.parse(state, collection_key())
             |> result.map(Some)
-            |> result.map_error(fn(_) {
-              sdk_http_api.invalid("invalid session continuation")
-            })
+            |> result.replace_error(sdk_http_api.invalid(
+              "invalid session continuation",
+            ))
           }
         })
         use page <- result.try(

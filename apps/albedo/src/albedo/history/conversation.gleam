@@ -1971,8 +1971,13 @@ fn conversation_message(
 ) -> Result(Option(conversation_text.Message), String) {
   case row.display {
     Some(saved) -> {
-      let d = operations.decode_display(saved)
-      let text = operations.human_text(d.operation_id, d.source, d.title_text)
+      let display = operations.decode_display(saved)
+      let text =
+        operations.human_text(
+          display.operation_id,
+          display.source,
+          display.title_text,
+        )
       Ok(
         option.map(text, conversation_text.Message(
           row.seq,

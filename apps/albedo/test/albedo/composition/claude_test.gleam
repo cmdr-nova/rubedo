@@ -1017,9 +1017,7 @@ pub fn claude_accounts_without_a_refresh_token_stay_enumerable_test() -> Nil {
     scratch.write(
       home,
       "creds.json",
-      "{\"accounts\":{\"anthropic\":[{\"type\":\"oauth\",\"access\":\"legacy-access\"},"
-        <> "{\"type\":\"oauth\",\"access\":\"fresh-access\",\"refresh\":\"r\","
-        <> "\"expires\":4102444800000}]}}",
+      "{\"accounts\":{\"anthropic\":[{\"type\":\"oauth\",\"access\":\"legacy-access\"},{\"type\":\"oauth\",\"access\":\"fresh-access\",\"refresh\":\"r\",\"expires\":4102444800000}]}}",
     )
   let access = decode.at(["access"], decode.string)
   let assert [Ok("legacy-access"), Ok("fresh-access")] =

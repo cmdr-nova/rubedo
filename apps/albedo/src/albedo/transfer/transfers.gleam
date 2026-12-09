@@ -2118,7 +2118,7 @@ pub fn encode_manifest(manifest: Manifest) -> String {
     #(
       "segments",
       json.array(manifest.entries, fn(entry) {
-        let s = entry.segment
+        let segment = entry.segment
         json.object([
           #(
             "kind",
@@ -2127,13 +2127,13 @@ pub fn encode_manifest(manifest: Manifest) -> String {
               File -> "file"
             }),
           ),
-          #("owner", json.string(s.owner)),
-          #("name", json.string(s.name)),
-          #("version", json.int(s.version)),
-          #("columns", json.array(s.columns, json.string)),
-          #("rows", json.int(s.rows)),
-          #("bytes", json.int(s.bytes)),
-          #("digest", json.string(s.digest)),
+          #("owner", json.string(segment.owner)),
+          #("name", json.string(segment.name)),
+          #("version", json.int(segment.version)),
+          #("columns", json.array(segment.columns, json.string)),
+          #("rows", json.int(segment.rows)),
+          #("bytes", json.int(segment.bytes)),
+          #("digest", json.string(segment.digest)),
         ])
       }),
     ),

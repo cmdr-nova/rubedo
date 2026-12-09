@@ -52,9 +52,7 @@ pub fn native_schema_reads_ignore_main_and_temp_pragma_collisions_test() -> Nil 
   })
   let assert Ok(Nil) =
     sqlight.exec(
-      "CREATE TABLE \"old \"\" name\"(Existing INTEGER PRIMARY KEY, note REFERENCES \"old \"\" name\");"
-        <> "CREATE UNIQUE INDEX \"quoted ' index\" ON \"old \"\" name\"(lower(note));"
-        <> "CREATE TABLE empty_indexes(value);",
+      "CREATE TABLE \"old \"\" name\"(Existing INTEGER PRIMARY KEY, note REFERENCES \"old \"\" name\");CREATE UNIQUE INDEX \"quoted ' index\" ON \"old \"\" name\"(lower(note));CREATE TABLE empty_indexes(value);",
       db,
     )
   let name = "old \" name"

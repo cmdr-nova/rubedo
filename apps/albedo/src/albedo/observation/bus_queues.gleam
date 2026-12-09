@@ -125,7 +125,10 @@ pub fn subscribe_filtered(
       process.demonitor_process(started)
       Subscription(bus, ref, stop)
     }
-    Error(_) -> panic as "subscription_failed"
+    Error(_) -> {
+      // nolint: avoid_panic -- Infallible watcher spawn only fails if the VM or ETS table is gone.
+      panic as "subscription_failed"
+    }
   }
 }
 

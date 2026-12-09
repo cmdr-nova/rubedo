@@ -735,61 +735,74 @@ fn glinter_test_ignores_and_twins(root: String) -> Nil {
     "import gleam/erlang/process\n\npub fn main() -> Nil {\n  process.sleep(1)\n}\n",
   )
   let test_only_violations =
-    "import albedo_ext_alpha/feature\n"
-    <> "import albedo_file\n"
-    <> "import albedo_http\n"
-    <> "import albedo_sdk/store\n"
-    <> "import gleam/erlang/process\n"
-    <> "import gleam/string\n"
-    <> "import sqlight\n\n"
-    <> "@external(erlang, \"erlang\", \"register\")\n"
-    <> "fn register_raw(name: String, pid: Int) -> Bool\n\n"
-    <> "@external(erlang, \"os\", \"getenv\")\n"
-    <> "fn env_raw(name: String) -> String\n\n"
-    <> "@external(erlang, \"erlang\", \"term_to_binary\")\n"
-    <> "fn term_raw(value: a) -> BitArray\n\n"
-    <> "@external(erlang, \"unicode\", \"characters_to_binary\")\n"
-    <> "fn unicode_raw(value: String) -> String\n\n"
-    <> "fn estimate_size(text: String) -> Int {\n"
-    <> "  string.byte_size(text) / 4\n"
-    <> "}\n\n"
-    <> "fn check_sql() -> String {\n"
-    <> "  \"SELECT * FROM sessions\"\n"
-    <> "}\n\n"
-    <> "pub fn main(conn: sqlight.Connection) -> #(\n"
-    <> "  Bool,\n"
-    <> "  Int,\n"
-    <> "  Int,\n"
-    <> "  String,\n"
-    <> "  Bool,\n"
-    <> "  String,\n"
-    <> "  BitArray,\n"
-    <> "  String,\n"
-    <> "  a,\n"
-    <> "  b,\n"
-    <> "  Nil,\n"
-    <> "  Result(Nil, sqlight.Error),\n"
-    <> "  Result(String, albedo_file.ContainedError),\n"
-    <> "  albedo_http.Options,\n"
-    <> ") {\n"
-    <> "  let error = \"boom\"\n"
-    <> "  #(\n"
-    <> "    error == \"boom\",\n"
-    <> "    string.length(\"abc\"),\n"
-    <> "    estimate_size(\"abc\"),\n"
-    <> "    check_sql(),\n"
-    <> "    register_raw(\"name\", 1),\n"
-    <> "    env_raw(\"HOME\"),\n"
-    <> "    term_raw(1),\n"
-    <> "    unicode_raw(\"abc\"),\n"
-    <> "    feature.run(),\n"
-    <> "    store.empty(),\n"
-    <> "    process.sleep(1),\n"
-    <> "    sqlight.close(conn),\n"
-    <> "    albedo_file.resolve_within(\"/tmp\", \"a\"),\n"
-    <> "    albedo_http.options(),\n"
-    <> "  )\n"
-    <> "}\n"
+    string.join(
+      [
+        "import albedo_ext_alpha/feature",
+        "import albedo_file",
+        "import albedo_http",
+        "import albedo_sdk/store",
+        "import gleam/erlang/process",
+        "import gleam/string",
+        "import sqlight",
+        "",
+        "@external(erlang, \"erlang\", \"register\")",
+        "fn register_raw(name: String, pid: Int) -> Bool",
+        "",
+        "@external(erlang, \"os\", \"getenv\")",
+        "fn env_raw(name: String) -> String",
+        "",
+        "@external(erlang, \"erlang\", \"term_to_binary\")",
+        "fn term_raw(value: a) -> BitArray",
+        "",
+        "@external(erlang, \"unicode\", \"characters_to_binary\")",
+        "fn unicode_raw(value: String) -> String",
+        "",
+        "fn estimate_size(text: String) -> Int {",
+        "  string.byte_size(text) / 4",
+        "}",
+        "",
+        "fn check_sql() -> String {",
+        "  \"SELECT * FROM sessions\"",
+        "}",
+        "",
+        "pub fn main(conn: sqlight.Connection) -> #(",
+        "  Bool,",
+        "  Int,",
+        "  Int,",
+        "  String,",
+        "  Bool,",
+        "  String,",
+        "  BitArray,",
+        "  String,",
+        "  a,",
+        "  b,",
+        "  Nil,",
+        "  Result(Nil, sqlight.Error),",
+        "  Result(String, albedo_file.ContainedError),",
+        "  albedo_http.Options,",
+        ") {",
+        "  let error = \"boom\"",
+        "  #(",
+        "    error == \"boom\",",
+        "    string.length(\"abc\"),",
+        "    estimate_size(\"abc\"),",
+        "    check_sql(),",
+        "    register_raw(\"name\", 1),",
+        "    env_raw(\"HOME\"),",
+        "    term_raw(1),",
+        "    unicode_raw(\"abc\"),",
+        "    feature.run(),",
+        "    store.empty(),",
+        "    process.sleep(1),",
+        "    sqlight.close(conn),",
+        "    albedo_file.resolve_within(\"/tmp\", \"a\"),",
+        "    albedo_http.options(),",
+        "  )",
+        "}",
+        "",
+      ],
+      "\n",
+    )
   write(exempt_root, "apps/albedo/test/x_test.gleam", test_only_violations)
   write(exempt_root, "packages/foo/test/x_test.gleam", test_only_violations)
   write(exempt_root, "extensions/alpha/test/x_test.gleam", test_only_violations)

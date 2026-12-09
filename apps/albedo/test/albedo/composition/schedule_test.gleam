@@ -150,8 +150,7 @@ pub fn a_storage_refusal_is_not_a_missing_schedule_test() -> Nil {
   let assert Ok(Nil) =
     store.query(ledger_store, fn(connection) {
       sqlight.exec(
-        "CREATE TRIGGER reject_schedule BEFORE INSERT ON schedules "
-          <> "BEGIN SELECT RAISE(FAIL, 'schedule not found'); END",
+        "CREATE TRIGGER reject_schedule BEFORE INSERT ON schedules BEGIN SELECT RAISE(FAIL, 'schedule not found'); END",
         connection,
       )
     })

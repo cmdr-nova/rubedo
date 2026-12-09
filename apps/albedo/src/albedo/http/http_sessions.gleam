@@ -668,11 +668,9 @@ pub fn catalog(
       Ok(token) -> {
         use state <- result.try(
           sdk_http_api.page_state(config.token, binding, token)
-          |> result.map_error(fn(_) {
-            sdk_http_api.invalid(
-              "catalog continuation does not belong to this query",
-            )
-          }),
+          |> result.replace_error(sdk_http_api.invalid(
+            "catalog continuation does not belong to this query",
+          )),
         )
         use cursor <- result.try(
           json.parse(state, {
@@ -681,9 +679,9 @@ pub fn catalog(
             use revision <- decode.field("revision", decode.string)
             decode.success(#(section, offset, revision))
           })
-          |> result.map_error(fn(_) {
-            sdk_http_api.invalid("invalid catalog continuation")
-          }),
+          |> result.replace_error(sdk_http_api.invalid(
+            "invalid catalog continuation",
+          )),
         )
         let revision = case cursor.0 {
           "discovery" ->
@@ -1941,9 +1939,9 @@ pub fn fast_mode(
             use state <- decode.field("state", decode.string)
             decode.success(state)
           })
-          |> result.map_error(fn(_) {
-            sdk_http_api.invalid("state must be on, off, or toggle")
-          }),
+          |> result.replace_error(sdk_http_api.invalid(
+            "state must be on, off, or toggle",
+          )),
         )
         use _ <- result.try(case state {
           "on" | "off" | "toggle" -> Ok(Nil)

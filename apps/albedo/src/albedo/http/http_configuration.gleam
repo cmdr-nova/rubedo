@@ -296,11 +296,9 @@ pub fn change(
       )
   }
   decode.run(raw, decoder)
-  |> result.map_error(fn(_) {
-    sdk_http_api.invalid(
-      "configuration fields have invalid values or unknown fields",
-    )
-  })
+  |> result.replace_error(sdk_http_api.invalid(
+    "configuration fields have invalid values or unknown fields",
+  ))
 }
 
 pub fn revision(value: session_configuration.Configuration) -> String {

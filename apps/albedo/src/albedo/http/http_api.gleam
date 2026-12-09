@@ -1252,7 +1252,7 @@ pub fn page_offset(
     None -> Ok(initial)
     Some(state) ->
       int.parse(state)
-      |> result.map_error(fn(_) { sdk_http_api.invalid("invalid continuation") })
+      |> result.replace_error(sdk_http_api.invalid("invalid continuation"))
   }
 }
 

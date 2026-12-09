@@ -751,8 +751,7 @@ fn open_fixture(
       ":memory:",
       fn(conn) {
         use _ <- result.try(albedo_sqlite.exec(
-          "CREATE TABLE sessions(id TEXT PRIMARY KEY, stage TEXT NOT NULL DEFAULT 'idle', moved TEXT);"
-            <> "INSERT INTO sessions(id, stage, moved) VALUES('s1', 'idle', NULL), ('s2', 'idle', NULL);",
+          "CREATE TABLE sessions(id TEXT PRIMARY KEY, stage TEXT NOT NULL DEFAULT 'idle', moved TEXT);INSERT INTO sessions(id, stage, moved) VALUES('s1', 'idle', NULL), ('s2', 'idle', NULL);",
           on: conn,
         ))
         use _ <- result.try(extension_sql.create_session_extensions(db: conn))

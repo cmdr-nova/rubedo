@@ -29,23 +29,14 @@ pub fn golden_test() -> Nil {
   exec(db, "CREATE TABLE g (session_id TEXT, n, r, t, b)")
   exec(
     db,
-    "INSERT INTO g VALUES ('s1', 0, -0.25, '', x''), "
-      <> "('s1', -1, 1e300, 'café ✓', x'deadbeef'), "
-      <> "('s2', 9223372036854775807, NULL, NULL, NULL), "
-      <> "('s1', 42, 3.0, 'line' || char(10) || 'next', zeroblob(3)), "
-      <> "('s3', 1, 1.0, 'out', x'00')",
+    "INSERT INTO g VALUES ('s1', 0, -0.25, '', x''), ('s1', -1, 1e300, 'café ✓', x'deadbeef'), ('s2', 9223372036854775807, NULL, NULL, NULL), ('s1', 42, 3.0, 'line' || char(10) || 'next', zeroblob(3)), ('s3', 1, 1.0, 'out', x'00')",
   )
   let path = albedo_file.join(dir, "seg")
   let digest =
     "f2363bc8f5330d267c59396dc5e34f6f9026b4ed9cff95e1977db08c5b0dfe6c"
   let assert Ok(golden) =
     bit_array.base16_decode(
-      "000000230300000002733101000000000000000002bfd0000000000000030000"
-      <> "00000400000000000000300300000002733101ffffffffffffffff027e37e43c"
-      <> "8800759c0300000009636166c3a920e29c930400000004deadbeef0000001303"
-      <> "000000027332017fffffffffffffff0000000000002f03000000027331010000"
-      <> "00000000002a02400800000000000003000000096c696e650a6e657874040000"
-      <> "0003000000",
+      "000000230300000002733101000000000000000002bfd000000000000003000000000400000000000000300300000002733101ffffffffffffffff027e37e43c8800759c0300000009636166c3a920e29c930400000004deadbeef0000001303000000027332017fffffffffffffff0000000000002f0300000002733101000000000000002a02400800000000000003000000096c696e650a6e6578740400000003000000",
     )
   let assert Ok(segment) =
     codec.export(
@@ -213,16 +204,11 @@ pub fn insert_test() -> Nil {
   use db, dir <- fixture
   exec(
     db,
-    "CREATE TABLE \"parent \"\" table\" (\"foreign \"\" key\" TEXT PRIMARY KEY);"
-      <> "CREATE TABLE t (id INTEGER PRIMARY KEY AUTOINCREMENT, seq INTEGER, ws TEXT, body TEXT,"
-      <> " sender TEXT REFERENCES \"parent \"\" table\"(\"foreign \"\" key\") ON DELETE SET NULL);"
-      <> "PRAGMA foreign_keys=ON; INSERT INTO \"parent \"\" table\" VALUES ('kept'), ('gone')",
+    "CREATE TABLE \"parent \"\" table\" (\"foreign \"\" key\" TEXT PRIMARY KEY);CREATE TABLE t (id INTEGER PRIMARY KEY AUTOINCREMENT, seq INTEGER, ws TEXT, body TEXT, sender TEXT REFERENCES \"parent \"\" table\"(\"foreign \"\" key\") ON DELETE SET NULL);PRAGMA foreign_keys=ON; INSERT INTO \"parent \"\" table\" VALUES ('kept'), ('gone')",
   )
   exec(
     db,
-    "INSERT INTO t(id,seq,ws,body,sender) VALUES"
-      <> " (1, 7, '/src', 'at 7', 'kept'), (2, 0, '/src/sub', 'none', 'gone'),"
-      <> " (3, NULL, '/srcx', 'other', NULL)",
+    "INSERT INTO t(id,seq,ws,body,sender) VALUES (1, 7, '/src', 'at 7', 'kept'), (2, 0, '/src/sub', 'none', 'gone'), (3, NULL, '/srcx', 'other', NULL)",
   )
   let path = albedo_file.join(dir, "seg")
   let assert Ok(segment) = export(db, "1", path, "t")

@@ -11,18 +11,18 @@ import gleam/option
 
 /// Whether `a` and `b` are at least `threshold` alike.
 pub fn at_least(a: String, b: String, threshold: Float) -> Bool {
-  let a = scalars(a)
-  let b = scalars(b)
-  let la = list.length(a)
-  let lb = list.length(b)
+  let left = scalars(a)
+  let right = scalars(b)
+  let la = list.length(left)
+  let lb = list.length(right)
   let total = la + lb
   let bound = fn(matches: Int) {
     total == 0
     || 2.0 *. int.to_float(matches) /. int.to_float(total) >=. threshold
   }
   bound(int.min(la, lb))
-  && bound(common(a, b))
-  && bound(matched(to_tuple(a), to_tuple(b), la, lb))
+  && bound(common(left, right))
+  && bound(matched(to_tuple(left), to_tuple(right), la, lb))
 }
 
 /// The text's Unicode scalar values.
@@ -149,12 +149,12 @@ fn row(
     [j, ..] if j >= bhi -> #(next, best)
     [j, ..js] if j < blo -> row(js, i, blo, bhi, lengths, next, best)
     [j, ..js] -> {
-      let k = get_or(j - 1, lengths, 0) + 1
-      let best = case k > best.2 {
-        True -> #(i - k + 1, j - k + 1, k)
+      let run_len = get_or(j - 1, lengths, 0) + 1
+      let best = case run_len > best.2 {
+        True -> #(i - run_len + 1, j - run_len + 1, run_len)
         False -> best
       }
-      row(js, i, blo, bhi, lengths, dict.insert(next, j, k), best)
+      row(js, i, blo, bhi, lengths, dict.insert(next, j, run_len), best)
     }
   }
 }

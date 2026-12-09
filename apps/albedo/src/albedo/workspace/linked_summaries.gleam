@@ -21,6 +21,7 @@
 import albedo/runtime
 import albedo_clock
 import albedo_env/log
+import albedo_protect
 import albedo_sdk/extension.{type LinkedRecipient}
 import gleam/dict.{type Dict}
 import gleam/erlang/process.{type Pid, type Subject}
@@ -28,7 +29,6 @@ import gleam/int
 import gleam/list
 import gleam/option
 import gleam/result
-import gleam/string
 
 /// How long the daemon collects every recipient's answers, once the runtime
 /// has said which plugins apply: a collection deadline, not a bound on the
@@ -214,7 +214,10 @@ fn watch(
         Exited(process.ExitMessage(pid, reason)) ->
           case dict.get(helpers, pid), reason {
             Ok(index), process.Abnormal(cause) -> {
-              process.send(answers, #(index, Error(string.inspect(cause))))
+              process.send(answers, #(
+                index,
+                Error(albedo_protect.describe(cause)),
+              ))
               watch(selector, dict.delete(helpers, pid), answers)
             }
             Ok(index), process.Killed -> {

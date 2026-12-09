@@ -1166,10 +1166,11 @@ fn set_null_references(
 }
 
 fn prepared(db: sqlight.Connection, sql: String) -> Result(Statement, String) {
-  statement.prepare(db, sql)
-  |> result.map_error(fn(_) {
-    "cannot prepare transfer statement: " <> error_message(db)
-  })
+  case statement.prepare(db, sql) {
+    Ok(stmt) -> Ok(stmt)
+    Error(_) ->
+      Error("cannot prepare transfer statement: " <> error_message(db))
+  }
 }
 
 fn error_message(db: sqlight.Connection) -> String {

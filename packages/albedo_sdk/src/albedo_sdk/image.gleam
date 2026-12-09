@@ -4,8 +4,8 @@
 
 import albedo_image
 import albedo_model as types
+import albedo_model/refusal
 import gleam/result
-import gleam/string
 
 /// Decode canonical base64 and derive MIME and dimensions from bounded headers.
 /// This verifies transport metadata and that the stream reaches its end, not
@@ -19,7 +19,7 @@ pub fn validate(
 ) -> Result(types.Image, String) {
   use image <- result.try(
     types.image(mime_type, data, width, height, bytes)
-    |> result.map_error(string.inspect),
+    |> result.map_error(refusal.describe),
   )
   use inspected <- result.try(
     albedo_image.inspect(data, types.max_image_bytes)
@@ -57,7 +57,7 @@ fn construct(
   |> result.map_error(fn(error) {
     case error {
       types.InvalidRequest(message) -> message
-      other -> string.inspect(other)
+      other -> refusal.describe(other)
     }
   })
 }

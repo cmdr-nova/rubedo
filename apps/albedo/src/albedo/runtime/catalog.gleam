@@ -156,9 +156,9 @@ pub fn inputs(
     |> failed,
   )
   Ok(Inputs(
-    fingerprint(string.inspect(#(choices, group, sources.0))),
+    fingerprint_term(#(choices, group, sources.0)),
     sources.1,
-    fingerprint(string.inspect(#(choices, saved))),
+    fingerprint_term(#(choices, saved)),
   ))
 }
 
@@ -171,7 +171,7 @@ pub fn saved_key(
 ) -> Result(String, Failure) {
   use choices <- result.try(saved_choices(inventory, id))
   use saved <- result.try(native_saved(home) |> failed)
-  Ok(fingerprint(string.inspect(#(choices, saved))))
+  Ok(fingerprint_term(#(choices, saved)))
 }
 
 /// The workspaces linked with `workspace`, with their worktrees, as
@@ -449,32 +449,28 @@ fn read_snapshot(
   let candidates = list.append(extensions, files) |> list.append(servers)
   use settings_revision <- result.try(composition.composition_revision(home))
   let revision =
-    fingerprint(
-      string.inspect(#(
-        captured.info.cwd,
-        file_revision,
-        settings_revision,
-        candidates,
-      )),
-    )
+    fingerprint_term(#(
+      captured.info.cwd,
+      file_revision,
+      settings_revision,
+      candidates,
+    ))
   let basis =
-    fingerprint(
-      string.inspect(#(
-        captured.info.cwd,
-        observed_inputs.basis,
-        candidates
-          |> list.filter(fn(candidate) {
-            candidate.kind != capability_catalog.Extension
-          })
-          |> list.map(fn(candidate) {
-            #(
-              candidate.kind,
-              candidate.preference_key,
-              candidate.session_override,
-            )
-          }),
-      )),
-    )
+    fingerprint_term(#(
+      captured.info.cwd,
+      observed_inputs.basis,
+      candidates
+        |> list.filter(fn(candidate) {
+          candidate.kind != capability_catalog.Extension
+        })
+        |> list.map(fn(candidate) {
+          #(
+            candidate.kind,
+            candidate.preference_key,
+            candidate.session_override,
+          )
+        }),
+    ))
   Ok(Snapshot(captured.info.cwd, revision, candidates, diagnostics, basis))
 }
 
@@ -484,12 +480,14 @@ pub fn composition_revision(
   snapshot: Snapshot,
   selected: List(String),
 ) -> String {
-  fingerprint(
-    string.inspect(#(snapshot.basis, list.sort(selected, string.compare))),
-  )
+  fingerprint_term(#(snapshot.basis, list.sort(selected, string.compare)))
 }
 
 /// The lowercase hex SHA-256 of `value`.
 pub fn fingerprint(value: String) -> String {
   bit_array.from_string(value) |> digest.sha256 |> digest.hex
+}
+
+fn fingerprint_term(value: a) -> String {
+  term_codec.encode_deterministic(value) |> digest.sha256 |> digest.hex
 }

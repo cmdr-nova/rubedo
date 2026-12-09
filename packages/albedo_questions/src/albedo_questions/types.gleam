@@ -662,7 +662,7 @@ pub fn decode_stored_questions(raw: String) -> Result(List(Question), String) {
     use description <- decode.optional_field("description", "", decode.string)
     decode.success(OptionItem(label:, description:))
   }
-  let q = {
+  let question_decoder = {
     use id <- decode.field("id", decode.string)
     use label <- decode.field("label", decode.string)
     use question <- decode.field("question", decode.string)
@@ -684,7 +684,7 @@ pub fn decode_stored_questions(raw: String) -> Result(List(Question), String) {
       placeholder:,
     ))
   }
-  json.parse(raw, decode.list(q))
+  json.parse(raw, decode.list(question_decoder))
   |> result.replace_error("corrupt stored questions_json")
 }
 

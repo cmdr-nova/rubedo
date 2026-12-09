@@ -6853,7 +6853,7 @@ pub fn publish_acp_overlay(
     candidate,
     _,
   ))
-  |> result.map_error(fn(_) { acp_session.Uncertain })
+  |> result.replace_error(acp_session.Uncertain)
   |> result.flatten
 }
 

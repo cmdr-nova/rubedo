@@ -204,7 +204,7 @@ pub fn closed_mail_model_test_() -> albedo_property.Timed {
                   name,
                   family.Limits(settings.Unlimited, settings.Unlimited),
                 )
-                |> result.map_error(fn(_) { "refused" })
+                |> result.replace_error("refused")
               })
             })
           {

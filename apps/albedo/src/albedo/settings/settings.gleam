@@ -1019,8 +1019,8 @@ fn ui_candidate(
           case
             list.length(points) <= 80
             && list.all(points, fn(cp) {
-              let n = string.utf_codepoint_to_int(cp)
-              n >= 32 && { n < 127 || n > 159 }
+              let code = string.utf_codepoint_to_int(cp)
+              code >= 32 && { code < 127 || code > 159 }
             })
           {
             True -> Ok(Nil)

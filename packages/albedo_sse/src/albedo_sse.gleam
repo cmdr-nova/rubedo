@@ -58,7 +58,10 @@ fn field(line: String) -> #(String, String) {
 
 pub fn new(max_event_bytes: Int) -> Parser {
   case max_event_bytes < 1 {
-    True -> panic as "max_event_bytes must be >= 1"
+    True -> {
+      // nolint: avoid_panic -- Public non-Result constructor rejects invalid static limit < 1.
+      panic as "max_event_bytes must be >= 1"
+    }
     False -> Nil
   }
   Parser([], 0, False, <<>>, False, "", [], 0, max_event_bytes, "", "", None)

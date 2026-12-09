@@ -149,27 +149,27 @@ echo = "error"
 avoid_todo = "error"
 todo_without_message = "error"
 division_by_zero = "error"
-short_variable_name = "off"
+short_variable_name = "error"
 trailing_underscore = "error"
 nolint_unused = "error"
 nolint_inline = "error"
 assert_ok_pattern = "off"
-avoid_panic = "off"
+avoid_panic = "error"
 panic_without_message = "error"
 discarded_result = "off"
 thrown_away_error = "off"
-error_context_lost = "off"
+error_context_lost = "error"
 unused_exports = "off"
 redundant_case = "error"
 label_possible = "off"
 prefer_guard_clause = "off"
 stringly_typed_error = "off"
 unwrap_used = "off"
-unnecessary_string_concatenation = "off"
+unnecessary_string_concatenation = "error"
 function_complexity = "off"
 module_complexity = "off"
 deep_nesting = "off"
-string_inspect = "off"
+string_inspect = "error"
 ffi_usage = "off"
 # albedo's own rules (tools/lint).
 albedo_actor_call = "error"
@@ -197,6 +197,9 @@ albedo_http_options = "error"
 # Only each package's top-level test/ directory is exempt; a test/ directory
 # nested under src/ is production code.
 "apps/albedo/test/**/*.gleam" = [
+  "avoid_panic",
+  "short_variable_name",
+  "string_inspect",
   "trailing_underscore",
   "albedo_actor_call",
   "albedo_clock",
@@ -223,6 +226,9 @@ albedo_http_options = "error"
   "albedo_http_options",
 ]
 "packages/*/test/**/*.gleam" = [
+  "avoid_panic",
+  "short_variable_name",
+  "string_inspect",
   "trailing_underscore",
   "albedo_actor_call",
   "albedo_clock",
@@ -249,11 +255,16 @@ albedo_http_options = "error"
   "albedo_http_options",
 ]
 "extensions/*/test/**/*.gleam" = [
+  "avoid_panic",
+  "short_variable_name",
+  "string_inspect",
   "trailing_underscore",
   "albedo_actor_call",
   "albedo_clock",
   "albedo_env_owner",
   "albedo_file_owner",
+  "albedo_logging_owner",
+  "albedo_store_discipline",
   "albedo_term_codec",
   "albedo_unchecked_cast",
   "albedo_unicode_owner",
@@ -273,6 +284,10 @@ albedo_http_options = "error"
   "albedo_http_options",
 ]
 "tools/*/test/**/*.gleam" = [
+  "avoid_panic",
+  "short_variable_name",
+  "string_inspect",
+  "trailing_underscore",
   "albedo_actor_call",
   "albedo_clock",
   "albedo_env_owner",

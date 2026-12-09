@@ -210,6 +210,7 @@ fn capability_table_of(
         })
       {
         True ->
+          // nolint: avoid_panic -- startup invariant: capability table must load when extensions exist
           panic as {
             "albedo-lint: extensions declare capabilities, but "
             <> reason

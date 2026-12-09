@@ -504,11 +504,11 @@ fn context(ledger: store.Store, session: String) -> Result(String, String) {
       ))
       let msgs =
         list.filter_map(list.reverse(subs), fn(payload) {
-          let d = operations.decode_display(payload)
-          let raw = case d.title_text, d.source {
+          let display = operations.decode_display(payload)
+          let raw = case display.title_text, display.source {
             Some(t), operations.DisplayAcp | Some(t), operations.DisplayChat ->
               t
-            None, operations.DisplayChat -> d.text
+            None, operations.DisplayChat -> display.text
             _, _ -> ""
           }
           case string.trim(raw) {

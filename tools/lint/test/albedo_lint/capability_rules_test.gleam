@@ -156,13 +156,20 @@ pub fn run(root: String) -> Nil {
   // second parameter, directly or through a generic type an argument
   // instantiates.
   let shapes =
-    "import albedo_sdk/command\nimport albedo_sdk/hook\n"
-    <> "pub type Late(c) { Late(run: fn(Int, c) -> Nil) }\n"
-    <> "pub type Shape {\n"
-    <> "  HookSecond(ask: fn(Int, hook.Context) -> Nil)\n"
-    <> "  LateCommand(late: List(Late(command.Invocation)))\n"
-    <> "  Plain(late: Late(Int))\n"
-    <> "}\n"
+    string.join(
+      [
+        "import albedo_sdk/command",
+        "import albedo_sdk/hook",
+        "pub type Late(c) { Late(run: fn(Int, c) -> Nil) }",
+        "pub type Shape {",
+        "  HookSecond(ask: fn(Int, hook.Context) -> Nil)",
+        "  LateCommand(late: List(Late(command.Invocation)))",
+        "  Plain(late: Late(Int))",
+        "}",
+        "",
+      ],
+      "\n",
+    )
   let shaped = [
     #("packages/albedo_sdk/src/albedo_sdk/zz_shapes.gleam", shapes),
     ..real

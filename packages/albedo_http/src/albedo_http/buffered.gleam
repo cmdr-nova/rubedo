@@ -22,6 +22,7 @@ import albedo_clock
 import albedo_http.{type Options}
 import albedo_http/route.{Direct}
 import albedo_http/tls
+import albedo_protect
 import gleam/bit_array
 import gleam/bool
 import gleam/dynamic.{type Dynamic}
@@ -69,7 +70,7 @@ pub fn describe(error: Error) -> String {
     Stream(error) -> term.to_dynamic(error)
   }
   text.to_string(format(charlist.from_string("~0p"), [term]))
-  |> result.lazy_unwrap(fn() { string.inspect(term) })
+  |> result.lazy_unwrap(fn() { albedo_protect.describe(term) })
 }
 
 /// Whether `send` accepts `method`, compared without case.

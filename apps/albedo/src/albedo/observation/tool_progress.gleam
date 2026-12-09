@@ -405,8 +405,8 @@ pub fn call_title(call: types.ToolCall) -> Option(String) {
   case call.name {
     name if name == cell_tool.name -> {
       let prefix = scalars.take(call.arguments, 512)
-      let s = scan(scanner(), prefix)
-      resolve_title(s)
+      let state = scan(scanner(), prefix)
+      resolve_title(state)
     }
     _ -> None
   }

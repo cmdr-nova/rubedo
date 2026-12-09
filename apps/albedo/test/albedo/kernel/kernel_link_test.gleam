@@ -225,9 +225,7 @@ pub fn the_jobs_of_a_kernel_found_gone_are_named_until_the_next_one_boots_test()
   // Two awaited jobs (one with no command) and a service, as the port owner
   // records them; only what a model waits on is reported, by id.
   let owned =
-    "{\"pid\":1,\"groups\":{\"b\":{\"command\":\"sleep 5\",\"service\":false},"
-    <> "\"a\":{\"command\":null,\"service\":false},"
-    <> "\"s\":{\"command\":\"serve\",\"service\":true}}}"
+    "{\"pid\":1,\"groups\":{\"b\":{\"command\":\"sleep 5\",\"service\":false},\"a\":{\"command\":null,\"service\":false},\"s\":{\"command\":\"serve\",\"service\":true}}}"
   link.lose_with_reason(
     ledger,
     link_sql.KernelRow(..record, owned: owned),

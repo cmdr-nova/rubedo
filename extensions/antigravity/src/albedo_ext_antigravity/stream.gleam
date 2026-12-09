@@ -113,7 +113,7 @@ fn decode_chunk(
       decode.run(value, chunk_decoder())
       |> result.map_error(fn(e) {
         types.InvalidEvent(
-          "invalid Cloud Code Assist chunk: " <> string.inspect(e),
+          "invalid Cloud Code Assist chunk: " <> decoding.decode_errors(e),
         )
       })
       |> result.try(apply(state, _))

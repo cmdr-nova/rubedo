@@ -416,7 +416,7 @@ fn actions() -> List(client_api.Action) {
       fields: [
         client_api.Field(
           ..client_api.text_field("reply", True),
-          default_binding: Some(client_api.Row("/resource/value/" <> "reply")),
+          default_binding: Some(client_api.Row("/resource/value/reply")),
         ),
       ],
       operation: client_api.Operation(
@@ -457,9 +457,7 @@ fn actions() -> List(client_api.Action) {
       fields: [
         client_api.Field(
           ..client_api.text_field("resolution", False),
-          default_binding: Some(client_api.Row(
-            "/resource/value/" <> "resolution",
-          )),
+          default_binding: Some(client_api.Row("/resource/value/resolution")),
         ),
       ],
       operation: client_api.Operation(

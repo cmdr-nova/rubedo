@@ -189,7 +189,10 @@ fn encode_segment(bytes: BitArray, parts: List(String)) -> String {
       }
       encode_segment(rest, [part, ..parts])
     }
-    _ -> panic as "model ids are byte-aligned UTF-8 strings"
+    _ -> {
+      // nolint: avoid_panic -- bit_array.from_string always produces byte-aligned bytes.
+      panic as "model ids are byte-aligned UTF-8 strings"
+    }
   }
 }
 

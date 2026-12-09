@@ -444,13 +444,14 @@ pub fn promote_blocking(
         "question set is already " <> types.status_name(current.status),
       )),
     )
-    use row <- result.try(
+    use rows <- result.try(
       ledger_sql.promote_blocking(db: db, now: now, id: id, session: session)
-      |> albedo_sqlite.first(missing: "question set changed concurrently")
-      |> result.map_error(fn(_) {
-        Conflict("question set changed concurrently")
-      }),
+      |> result.map_error(Storage),
     )
+    use row <- result.try(case rows {
+      [row, ..] -> Ok(row)
+      [] -> Error(Conflict("question set changed concurrently"))
+    })
     from_row(row)
   })
 }

@@ -29,7 +29,7 @@ pub fn load(paths: List(String)) -> Result(prompts.PromptSet, String) {
       ))
       use file_info <- result.try(
         info.read(path)
-        |> result.map_error(fn(_) { "cannot inspect prompt file " <> path }),
+        |> result.replace_error("cannot inspect prompt file " <> path),
       )
       use _ <- result.try(check(
         file_info.kind == info.Regular,
@@ -47,7 +47,7 @@ pub fn load(paths: List(String)) -> Result(prompts.PromptSet, String) {
       ))
       use bytes <- result.try(
         albedo_file.read_prefix(path, remaining + 1)
-        |> result.map_error(fn(_) { "cannot read prompt file " <> path }),
+        |> result.replace_error("cannot read prompt file " <> path),
       )
       use _ <- result.try(check(
         bit_array.byte_size(bytes) <= remaining,
@@ -55,7 +55,7 @@ pub fn load(paths: List(String)) -> Result(prompts.PromptSet, String) {
       ))
       use body <- result.try(
         bit_array.to_string(bytes)
-        |> result.map_error(fn(_) { "prompt file is not UTF-8: " <> path }),
+        |> result.replace_error("prompt file is not UTF-8: " <> path),
       )
       let combined = case sources {
         [] -> body

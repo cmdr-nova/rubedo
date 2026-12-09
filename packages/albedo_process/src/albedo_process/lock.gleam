@@ -17,7 +17,6 @@ import gleam/erlang/atom
 import gleam/erlang/process.{type Monitor, type Pid, type Subject}
 import gleam/erlang/reference.{type Reference}
 import gleam/list
-import gleam/string
 
 /// A request to the owner. `tag` names one acquisition.
 type Request {
@@ -119,8 +118,12 @@ fn server() -> Pid {
       process.demonitor_process(monitor)
       case started {
         Ok(Nil) -> server()
-        Error(down) ->
-          panic as { "lock owner did not start: " <> string.inspect(down) }
+        Error(down) -> {
+          // nolint: avoid_panic -- Infallible lock owner spawn only fails if the VM cannot start it.
+          panic as {
+            "lock owner did not start: " <> albedo_process.describe_down(down)
+          }
+        }
       }
     }
   }

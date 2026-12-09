@@ -314,14 +314,12 @@ pub fn cursor_of(
       "/sessions/" <> id <> "/history?" <> view <> ":" <> int.to_string(limit),
       token,
     )
-    |> result.map_error(fn(_) {
-      sdk_http_api.invalid("history continuation does not belong to this view")
-    }),
+    |> result.replace_error(sdk_http_api.invalid(
+      "history continuation does not belong to this view",
+    )),
   )
   json.parse(state, history_cursor_decoder())
-  |> result.map_error(fn(_) {
-    sdk_http_api.invalid("invalid history continuation")
-  })
+  |> result.replace_error(sdk_http_api.invalid("invalid history continuation"))
 }
 
 pub fn history(
@@ -407,26 +405,24 @@ pub fn content(
     use parameters <- result.try(http_api.json_parameters(req, ["next"]))
     use ledger <- result.try(storage |> result.map_error(refusal.failure))
     use entry <- result.try(history_entry(ledger, id, entry_id))
-    let revision = etag.strong(string.inspect(entry_id))
+    let revision = etag.strong(entry_id)
     use cursor <- result.try(case list.key_find(parameters, "next") {
       Error(_) -> Ok(#(0, 0))
       Ok(token) -> {
         use state <- result.try(
           sdk_http_api.page_state(secret, req.path <> revision, token)
-          |> result.map_error(fn(_) {
-            sdk_http_api.invalid(
-              "content continuation does not belong to this entry",
-            )
-          }),
+          |> result.replace_error(sdk_http_api.invalid(
+            "content continuation does not belong to this entry",
+          )),
         )
         json.parse(state, {
           use part <- decode.field("part", decode.int)
           use offset <- decode.field("offset", decode.int)
           decode.success(#(part, offset))
         })
-        |> result.map_error(fn(_) {
-          sdk_http_api.invalid("invalid content continuation")
-        })
+        |> result.replace_error(sdk_http_api.invalid(
+          "invalid content continuation",
+        ))
       }
     })
     // Image fields are served whole by `image`, never as pages here.
@@ -546,16 +542,14 @@ pub fn contents(
       Ok(token) -> {
         use state <- result.try(
           sdk_http_api.page_state(secret, binding, token)
-          |> result.map_error(fn(_) {
-            sdk_http_api.invalid(
-              "content continuation does not belong to these entries",
-            )
-          }),
+          |> result.replace_error(sdk_http_api.invalid(
+            "content continuation does not belong to these entries",
+          )),
         )
         json.parse(state, content_cursor_decoder())
-        |> result.map_error(fn(_) {
-          sdk_http_api.invalid("invalid content continuation")
-        })
+        |> result.replace_error(sdk_http_api.invalid(
+          "invalid content continuation",
+        ))
       }
     })
     use entries <- result.try(
@@ -932,13 +926,11 @@ fn history_entry(
         string.split(entry_id, "-")
         |> list.first
         |> result.try(int.parse)
-        |> result.map_error(fn(_) {
-          sdk_http_api.Failure(
-            404,
-            "entry_unknown",
-            "history entry was not found",
-          )
-        }),
+        |> result.replace_error(sdk_http_api.Failure(
+          404,
+          "entry_unknown",
+          "history entry was not found",
+        )),
       )
       use source <- result.try(
         conversation.read_range(
@@ -949,13 +941,11 @@ fn history_entry(
       )
       http_history.project(source)
       |> list.find(fn(entry) { entry.id == entry_id })
-      |> result.map_error(fn(_) {
-        sdk_http_api.Failure(
-          404,
-          "entry_unknown",
-          "history entry was not found",
-        )
-      })
+      |> result.replace_error(sdk_http_api.Failure(
+        404,
+        "entry_unknown",
+        "history entry was not found",
+      ))
     }
   }
 }

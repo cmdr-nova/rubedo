@@ -125,6 +125,17 @@ pub type Error {
   Detached
 }
 
+/// Formats a kernel error for logs and status messages.
+pub fn describe_error(error: Error) -> String {
+  case error {
+    Unavailable(reason) -> "unavailable: " <> reason
+    Busy -> "busy"
+    Lost -> "lost"
+    Invalid(reason) -> "invalid: " <> reason
+    Detached -> "detached"
+  }
+}
+
 pub type Outcome {
   Outcome(
     id: String,

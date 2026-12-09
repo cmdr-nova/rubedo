@@ -309,7 +309,10 @@ pub fn canonical(term: a) -> Dynamic {
     })
   case hashed {
     Ok(term) -> term
-    Error(Nil) -> panic as "canonical image hashing does not fail"
+    Error(Nil) -> {
+      // nolint: avoid_panic -- Canonical image hashing callback always returns an Image tuple wrapped in Ok.
+      panic as "canonical image hashing does not fail"
+    }
   }
 }
 

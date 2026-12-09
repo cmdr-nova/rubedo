@@ -25,7 +25,10 @@ pub fn publish(value: a) -> Shared(a) {
 pub fn read(shared: Shared(a)) -> a {
   case get(shared, Error(Nil)) {
     Ok(value) -> value
-    Error(Nil) -> panic as "shared value was released"
+    Error(Nil) -> {
+      // nolint: avoid_panic -- Reading a released Shared handle is a documented lifecycle bug.
+      panic as "shared value was released"
+    }
   }
 }
 

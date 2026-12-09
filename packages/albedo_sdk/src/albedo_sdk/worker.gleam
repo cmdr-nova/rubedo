@@ -13,7 +13,6 @@ import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
-import gleam/string
 
 /// The worker process's own view of its inbox and lifetime.
 pub opaque type Running(message) {
@@ -327,7 +326,9 @@ pub fn await_down(
       case process.selector_receive(down, albedo_clock.delay_ms(grace_ms)) {
         Ok(Nil) -> Nil
         Error(Nil) -> {
-          log.error("worker cleanup unconfirmed for " <> string.inspect(pid))
+          log.error(
+            "worker cleanup unconfirmed for " <> albedo_process.format_pid(pid),
+          )
           process.demonitor_process(monitor)
         }
       }

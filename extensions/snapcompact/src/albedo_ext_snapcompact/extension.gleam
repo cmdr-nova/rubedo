@@ -16,6 +16,7 @@ import albedo_ext_snapcompact/transcript
 import albedo_ext_snapcompact/transfer
 import albedo_file
 import albedo_model as types
+import albedo_model/refusal
 import albedo_model/size
 import albedo_rolling as rolling
 import albedo_sdk/compaction
@@ -1163,7 +1164,7 @@ fn frame_image(
     row.height,
     row.bytes,
   )
-  |> result.map_error(fn(error) { string.inspect(error) })
+  |> result.map_error(refusal.describe)
 }
 
 fn archive_inputs(

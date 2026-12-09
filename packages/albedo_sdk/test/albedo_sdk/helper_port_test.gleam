@@ -103,14 +103,7 @@ pub fn oversized_pipe_line_and_sync_close_recover_cleanly_test() -> Nil {
   let assert Ok(python) = subprocess.on_path("python3")
   let lines = process.new_subject()
   let script =
-    "import json, sys\n"
-    <> "sys.stdout.write(json.dumps({'type': 'oversized', 'pad': 'x' * 17000000}) + '\\n')\n"
-    <> "sys.stdout.write(json.dumps({'type': 'ready'}) + '\\n')\n"
-    <> "sys.stdout.flush()\n"
-    <> "for raw in sys.stdin:\n"
-    <> "    req = json.loads(raw)\n"
-    <> "    sys.stdout.write(json.dumps({'type': 'reply', 'id': req['id'], 'ok': True, 'result': 'pong'}) + '\\n')\n"
-    <> "    sys.stdout.flush()\n"
+    "import json, sys\nsys.stdout.write(json.dumps({'type': 'oversized', 'pad': 'x' * 17000000}) + '\\n')\nsys.stdout.write(json.dumps({'type': 'ready'}) + '\\n')\nsys.stdout.flush()\nfor raw in sys.stdin:\n    req = json.loads(raw)\n    sys.stdout.write(json.dumps({'type': 'reply', 'id': req['id'], 'ok': True, 'result': 'pong'}) + '\\n')\n    sys.stdout.flush()\n"
   let assert Ok(helper) =
     helper_port.open_command(python, ["-u", "-c", script], 65_536, fn(line) {
       process.send(lines, line)

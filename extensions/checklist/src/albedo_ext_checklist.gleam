@@ -26,5 +26,5 @@ pub fn plan(
     |> list.sort(fn(a, b) { int.compare(a.id, b.id) })
     |> list.map(ledger.to_json)
   })
-  |> result.map_error(fn(_) { "could not read the session checklist" })
+  |> result.replace_error("could not read the session checklist")
 }

@@ -69,10 +69,28 @@ pub fn parse(body: BitArray) -> Result(Completion, String) {
   use fields <- result.try(
     json.parse_bits(body, request_decoder())
     |> result.map_error(fn(error) {
-      "invalid chat completion request: " <> string.inspect(error)
+      "invalid chat completion request: " <> describe_json_error(error)
     }),
   )
   from_fields(fields)
+}
+
+fn describe_json_error(error: json.DecodeError) -> String {
+  case error {
+    json.UnexpectedEndOfInput -> "unexpected end of JSON"
+    json.UnexpectedByte(_) -> "unexpected JSON byte"
+    json.UnexpectedSequence(_) -> "unexpected JSON sequence"
+    json.UnableToDecode(errors) ->
+      errors
+      |> list.map(fn(err) {
+        let path = case err.path {
+          [] -> "$"
+          fields -> "$." <> string.join(fields, ".")
+        }
+        path <> ": expected " <> err.expected <> ", found " <> err.found
+      })
+      |> string.join("; ")
+  }
 }
 
 pub fn from_fields(
@@ -159,10 +177,7 @@ fn log_unknown_fields(fields: List(String)) -> Nil {
   case fields {
     [] -> Nil
     _ ->
-      log.debug(
-        "proxy ignored request fields: "
-        <> string.inspect(list.map(fields, bit_array.from_string)),
-      )
+      log.debug("proxy ignored request fields: " <> string.join(fields, ", "))
   }
 }
 

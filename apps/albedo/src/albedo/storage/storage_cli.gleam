@@ -9,6 +9,7 @@ import albedo/storage/storage_report
 import albedo/workspace/disk
 import albedo_bytes/text
 import albedo_file
+import albedo_protect
 import albedo_sdk/generated/sql/store_sql
 import albedo_sqlite
 import albedo_sqlite/generated/sql/schema_sql
@@ -23,7 +24,6 @@ import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
-import gleam/string
 import sqlight
 
 /// What identifies a file's contents between two reads: its device, inode,
@@ -82,7 +82,7 @@ fn error_reason(answer: Dynamic) -> Result(Dynamic, Nil) {
 fn reason_name(reason: Dynamic) -> String {
   case decode.run(reason, atom.decoder()) {
     Ok(name) -> atom.to_string(name)
-    Error(_) -> string.inspect(reason)
+    Error(_) -> albedo_protect.describe(reason)
   }
 }
 
@@ -355,9 +355,9 @@ pub fn projection(connection: sqlight.Connection) -> Result(json.Json, String) {
   }
   use sessions <- result.try(
     sessions
-    |> result.map_error(fn(_) {
-      "unsupported storage layout: invalid session identity; use a compatible daemon to inspect this database"
-    }),
+    |> result.replace_error(
+      "unsupported storage layout: invalid session identity; use a compatible daemon to inspect this database",
+    ),
   )
   let identities = list.map(sessions, fn(session) { session.id })
   use _ <- result.try(case list.any(identities, fn(id) { id == "" }) {

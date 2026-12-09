@@ -2,11 +2,14 @@
 //// without its environment, and collecting a process's garbage once what it
 //// holds grows.
 
+import albedo_protect
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}
+import gleam/erlang/charlist.{type Charlist}
 import gleam/erlang/process
 import gleam/list
+import gleam/otp/actor
 import gleam/result
 
 /// Names the calling process for observation, as `{Kind, Id}`, the label
@@ -96,6 +99,43 @@ fn process_info(pid: Dynamic, item: Atom) -> Dynamic
 
 @external(erlang, "erlang", "garbage_collect")
 fn garbage_collect() -> Bool
+
+/// Formats an Erlang pid in standard `<A.B.C>` notation.
+pub fn format_pid(pid: process.Pid) -> String {
+  charlist.to_string(pid_to_list(pid))
+}
+
+/// Formats an OTP exit reason for logs and error messages.
+pub fn describe_exit_reason(reason: process.ExitReason) -> String {
+  case reason {
+    process.Normal -> "normal"
+    process.Killed -> "killed"
+    process.Abnormal(cause) -> albedo_protect.describe(cause)
+  }
+}
+
+/// Formats an `actor.StartError` for logs and error messages.
+pub fn describe_start_error(error: actor.StartError) -> String {
+  case error {
+    actor.InitFailed(reason) -> reason
+    actor.InitTimeout -> "initialisation timed out"
+    actor.InitExited(reason) ->
+      "initialiser exited: " <> describe_exit_reason(reason)
+  }
+}
+
+/// Formats a monitor `Down` notification for logs and error messages.
+pub fn describe_down(down: process.Down) -> String {
+  case down {
+    process.ProcessDown(_, pid, reason) ->
+      format_pid(pid) <> " exited: " <> describe_exit_reason(reason)
+    process.PortDown(_, _, reason) ->
+      "port exited: " <> describe_exit_reason(reason)
+  }
+}
+
+@external(erlang, "erlang", "pid_to_list")
+fn pid_to_list(pid: process.Pid) -> Charlist
 
 @external(erlang, "erlang", "is_pid")
 fn is_pid(value: Dynamic) -> Bool

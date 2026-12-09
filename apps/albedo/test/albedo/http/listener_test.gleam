@@ -337,8 +337,7 @@ pub fn repeated_field_lines_reach_the_handler_combined_test_() -> albedo_propert
   let answer =
     exchange(
       port,
-      "GET /origin HTTP/1.1\r\nhost: x\r\norigin: https://evil.example\r\n"
-        <> "origin: https://app.example\r\n\r\n",
+      "GET /origin HTTP/1.1\r\nhost: x\r\norigin: https://evil.example\r\norigin: https://app.example\r\n\r\n",
     )
   assert string.ends_with(
     answer,
@@ -377,8 +376,7 @@ pub fn repeated_length_and_host_lines_are_refused_test_() -> albedo_property.Tim
     |> mist.start
   process.unlink(started.pid)
   let lengths =
-    "GET / HTTP/1.1\r\nhost: x\r\ncontent-length: 0\r\n"
-    <> "content-length: 0\r\n\r\n"
+    "GET / HTTP/1.1\r\nhost: x\r\ncontent-length: 0\r\ncontent-length: 0\r\n\r\n"
   assert string.starts_with(exchange(port, lengths), "HTTP/1.1 400")
   let hosts = "GET / HTTP/1.1\r\nhost: x\r\nhost: x\r\n\r\n"
   assert string.starts_with(exchange(port, hosts), "HTTP/1.1 400")

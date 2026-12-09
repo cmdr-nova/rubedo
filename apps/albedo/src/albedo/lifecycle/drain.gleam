@@ -3,6 +3,7 @@
 //// the steps do.
 
 import albedo_clock
+import albedo_process
 import gleam/erlang/process
 import gleam/int
 import gleam/list
@@ -89,7 +90,7 @@ fn await_drain(
       "shutdown: "
       <> current
       <> " failed ("
-      <> string.inspect(reason)
+      <> albedo_process.describe_exit_reason(reason)
       <> "); stopping without it"
     Error(Nil) ->
       "shutdown: still "

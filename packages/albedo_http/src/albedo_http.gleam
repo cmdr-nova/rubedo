@@ -37,7 +37,6 @@ import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
-import gleam/string
 import gleam/string_tree.{type StringTree}
 import gleam/uri
 
@@ -1104,7 +1103,7 @@ fn request_target(path: String, query: Option(String)) -> String {
 fn failure(context: String, reason: Dynamic) -> String {
   let detail =
     text.to_string(io_lib_format("~0p", [reason]))
-    |> result.lazy_unwrap(fn() { string.inspect(reason) })
+    |> result.lazy_unwrap(fn() { albedo_protect.describe(reason) })
   let hint = case has_bytes(detail, "bad_record_mac") {
     True ->
       "TLS record authentication failed (network or TLS intermediary; not a Codex API error); "

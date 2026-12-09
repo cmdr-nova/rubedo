@@ -400,7 +400,7 @@ fn log_duration(caller: process.Pid, callback: String, began: Int) -> Nil {
         "store: one query held the store "
         <> int.to_string(held)
         <> " ms for "
-        <> string.inspect(caller_label(caller))
+        <> albedo_protect.describe(caller_label(caller))
         <> " in "
         <> callback,
       )

@@ -8,12 +8,12 @@ import albedo_ext_mcp/catalogue
 import albedo_ext_mcp/client
 import albedo_ext_mcp/secrets
 import albedo_ext_mcp/servers
+import albedo_process
 import albedo_protect
 import albedo_sdk/extension
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/process.{type Pid}
 import gleam/result
-import gleam/string
 
 /// How long a close waits for a process to end before killing it, and then
 /// for the kill.
@@ -171,7 +171,8 @@ pub fn close(endpoint: Endpoint) -> Nil {
         Ok(Nil) -> Nil
         Error(Nil) ->
           log.error(
-            "MCP client cleanup unconfirmed for " <> string.inspect(pid),
+            "MCP client cleanup unconfirmed for "
+            <> albedo_process.format_pid(pid),
           )
       }
     }

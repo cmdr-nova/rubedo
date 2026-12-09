@@ -141,8 +141,7 @@ pub fn run(root: String) -> Nil {
   write_file(
     stale_root,
     "apps/albedo/src/albedo/live.gleam",
-    "@external(erlang, \"gleam_stdlib\", \"identity\")\nfn kept(value: a) -> b\n"
-      <> "fn normal(value: a) -> a {\n  value\n}\n",
+    "@external(erlang, \"gleam_stdlib\", \"identity\")\nfn kept(value: a) -> b\nfn normal(value: a) -> a {\n  value\n}\n",
   )
   write_file(stale_root, "apps/albedo/src/albedo/broken.gleam", "pub fn (\n")
   let entries = [

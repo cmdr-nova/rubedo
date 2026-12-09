@@ -63,13 +63,11 @@ pub fn configure(
   connection: mist.Connection,
 ) -> Result(Nil, sdk_http_api.Failure) {
   bounded_socket(connection)
-  |> result.map_error(fn(_) {
-    sdk_http_api.Failure(
-      503,
-      "stream_unavailable",
-      "stream socket could not be configured",
-    )
-  })
+  |> result.replace_error(sdk_http_api.Failure(
+    503,
+    "stream_unavailable",
+    "stream socket could not be configured",
+  ))
 }
 
 pub fn send(writer: Writer, encoded: String) -> Result(Nil, Nil) {

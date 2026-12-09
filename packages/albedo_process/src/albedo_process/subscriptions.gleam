@@ -8,13 +8,13 @@
 //// published until the next subscription creates the table again, and wake
 //// at their timeouts instead.
 
+import albedo_process
 import albedo_process/internal/table
 import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}
 import gleam/erlang/process.{type Monitor, type Pid, type Subject}
 import gleam/erlang/reference.{type Reference}
 import gleam/list
-import gleam/string
 
 /// A subscription belongs to the process that creates it. Do not transfer it.
 /// Closing it or owner death releases its registry entry and monitor.
@@ -57,7 +57,10 @@ pub fn subscribe(namespace: String, key: String) -> Subscription {
     |> process.selector_receive_forever
   case started {
     Ok(Nil) -> Subscription(owner, notifier, monitor, wakes, id)
-    Error(down) -> panic as { "subscription failed: " <> string.inspect(down) }
+    Error(down) -> {
+      // nolint: avoid_panic -- Infallible notifier spawn only fails if the VM or ETS table is gone.
+      panic as { "subscription failed: " <> albedo_process.describe_down(down) }
+    }
   }
 }
 
@@ -68,7 +71,10 @@ pub fn wait(subscription: Subscription, timeout: Int) -> Nil {
   owned(subscription)
   case timeout >= 0 {
     True -> Nil
-    False -> panic as "subscription wait timeout must be nonnegative"
+    False -> {
+      // nolint: avoid_panic -- Caller contract violation: negative wait timeout.
+      panic as "subscription wait timeout must be nonnegative"
+    }
   }
   let _ = process.receive(subscription.wakes, timeout)
   close(subscription)
@@ -231,7 +237,10 @@ fn receive_signal(owner_monitor: Monitor) -> Event {
 fn owned(subscription: Subscription) -> Nil {
   case subscription.owner == process.self() {
     True -> Nil
-    False -> panic as "a subscription belongs to the process that created it"
+    False -> {
+      // nolint: avoid_panic -- Caller contract violation: subscription used from non-owning process.
+      panic as "a subscription belongs to the process that created it"
+    }
   }
 }
 

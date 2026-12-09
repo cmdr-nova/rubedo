@@ -10,6 +10,7 @@
 //// callback from a publisher that later fails startup.
 
 import albedo_bytes/term
+import albedo_process
 import albedo_process/actor_call
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -18,7 +19,6 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/otp/actor
 import gleam/result
-import gleam/string
 
 pub opaque type Key(service) {
   Key(id: String, publisher: String, consumers: List(String))
@@ -166,7 +166,8 @@ pub fn start(installed: List(String)) -> Result(#(Peers, fn() -> Nil), String) {
     |> actor.on_message(handle)
     |> actor.start
     |> result.map_error(fn(err) {
-      "could not start peer registry: " <> string.inspect(err)
+      "could not start peer registry: "
+      <> albedo_process.describe_start_error(err)
     })
   use started <- result.map(started)
   let subject = started.data

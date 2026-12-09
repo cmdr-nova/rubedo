@@ -1,4 +1,5 @@
 import albedo_bytes/term
+import albedo_json/decoding
 import albedo_json/fields
 import albedo_model as types
 import albedo_model/cost
@@ -92,7 +93,9 @@ pub fn feed(
       use value <- result.try(
         json.parse(data, decode.dynamic)
         |> result.map_error(fn(error) {
-          types.InvalidEvent("invalid chat JSON: " <> string.inspect(error))
+          types.InvalidEvent(
+            "invalid chat JSON: " <> decoding.json_error(error),
+          )
         }),
       )
       use chunk <- result.try(case text_chunk(value) {
@@ -118,7 +121,7 @@ fn decode_chunk(value: dynamic.Dynamic) -> Result(Chunk, types.Error) {
       decode.run(value, chunk_decoder())
       |> result.map_error(fn(error) {
         types.InvalidEvent(
-          "invalid chat completion chunk: " <> string.inspect(error),
+          "invalid chat completion chunk: " <> decoding.decode_errors(error),
         )
       })
   }
@@ -521,7 +524,8 @@ fn finish(
     |> result.map(fn(item) { [item] })
     |> result.map_error(fn(error) {
       types.InvalidEvent(
-        "invalid accumulated assistant message: " <> string.inspect(error),
+        "invalid accumulated assistant message: "
+        <> decoding.decode_errors(error),
       )
     }),
   )

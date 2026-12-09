@@ -30,7 +30,7 @@ pub const empty_scope = "SELECT NULL WHERE 0"
 
 /// Generated from src/albedo/transfer/codec/sql/equal_cell.sql
 pub fn equal_cell(column column: String) -> String {
-  "" <> column <> "=?"
+  column <> "=?"
 }
 
 /// Generated from src/albedo/transfer/codec/sql/export_rows.sql
@@ -40,8 +40,7 @@ pub fn export_rows(
   table table: String,
   filter filter: String,
 ) -> String {
-  ""
-  <> scope
+  scope
   <> " SELECT "
   <> projection
   <> " FROM "
@@ -83,8 +82,7 @@ pub fn oversized_row(
   sizes sizes: String,
   limit limit: String,
 ) -> String {
-  ""
-  <> scope
+  scope
   <> " SELECT 1 FROM "
   <> table
   <> " WHERE ("
@@ -114,7 +112,7 @@ pub fn row_match(table table: String, condition condition: String) -> String {
 
 /// Generated from src/albedo/transfer/codec/sql/same_cell.sql
 pub fn same_cell(column column: String) -> String {
-  "" <> column <> " IS ?"
+  column <> " IS ?"
 }
 
 /// Generated from src/albedo/transfer/codec/sql/session_scope.sql

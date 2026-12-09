@@ -534,20 +534,20 @@ fn send_one(
   row: sql.BindingRow,
   message: sql.PendingRow,
 ) -> Result(Nil, client.Failure) {
-  let d = ledger.dest(row)
+  let dest = ledger.dest(row)
   let check = fn() { claim(access, row, message, message.attempted) }
   let sent = case message.attempted {
     0 -> {
       // The first successful send proves the destination already exists.
       use _ <- result.try(case row.last_delivery {
-        0 -> client.ensure(d, row.remote, check)
+        0 -> client.ensure(dest, row.remote, check)
         _ -> Ok(Nil)
       })
       use #(peer, content, created) <- result.try(case message.copy_remote {
         "" -> Ok(#(message.peer, message.content, message.created))
         remote ->
           client.copy_part(
-            d,
+            dest,
             remote,
             message.copy_source,
             message.copy_receipt,
@@ -556,7 +556,7 @@ fn send_one(
       })
       case
         client.create(
-          d,
+          dest,
           row.remote,
           peer,
           message.source_key,
@@ -586,7 +586,7 @@ fn send_one(
     }
     _ -> {
       use found <- result.try(client.find(
-        d,
+        dest,
         row.remote,
         message.source_key,
         check,

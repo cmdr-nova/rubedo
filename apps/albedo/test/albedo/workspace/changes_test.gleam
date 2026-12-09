@@ -183,9 +183,7 @@ pub fn a_git_checkout_reports_every_change_against_head_and_upstream_test() -> N
   assert #(added, removed) == #(2, 0)
   assert diff
     == Ok(
-      "diff --git a/new.txt b/new.txt\nnew file mode 100644\n"
-      <> "--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1,2 @@\n+u1\n+u2\n"
-      <> "\\ No newline at end of file",
+      "diff --git a/new.txt b/new.txt\nnew file mode 100644\n--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1,2 @@\n+u1\n+u2\n\\ No newline at end of file",
     )
 
   let upstream = read(repo, Upstream)

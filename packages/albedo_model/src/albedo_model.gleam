@@ -938,7 +938,10 @@ pub fn replay_json_with(item: ReplayItem, field: String, value: Json) -> Json {
         raw(","),
         raw(rest),
       ])
-    _ -> panic as "a replay item's JSON is an object"
+    _ -> {
+      // nolint: avoid_panic -- ReplayItem constructors guarantee item.json is a JSON object.
+      panic as "a replay item's JSON is an object"
+    }
   }
 }
 

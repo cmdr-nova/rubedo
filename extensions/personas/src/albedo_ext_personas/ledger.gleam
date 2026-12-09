@@ -128,23 +128,25 @@ fn insert(
   original: Definition,
   revision: Int,
 ) -> Result(Definition, Error) {
-  let d = Definition(..original, revision: revision, archived: False)
+  let definition = Definition(..original, revision: revision, archived: False)
   storage.transaction(db, fn() {
     use _ <- result.try(ledger_sql.insert_definition(
       db:,
-      workspace: d.workspace,
-      id: d.id,
-      revision: d.revision,
-      definition: json.to_string(personas.encode(d)),
-      metadata: json.to_string(personas.encode_metadata(personas.metadata(d))),
+      workspace: definition.workspace,
+      id: definition.id,
+      revision: definition.revision,
+      definition: json.to_string(personas.encode(definition)),
+      metadata: json.to_string(
+        personas.encode_metadata(personas.metadata(definition)),
+      ),
     ))
     use _ <- result.try(ledger_sql.upsert_head(
       db:,
-      workspace: d.workspace,
-      id: d.id,
-      revision: d.revision,
+      workspace: definition.workspace,
+      id: definition.id,
+      revision: definition.revision,
     ))
-    Ok(d)
+    Ok(definition)
   })
   |> result.map_error(Storage)
 }

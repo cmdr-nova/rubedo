@@ -74,7 +74,7 @@ pub fn decode_response_for_model(
   use value <- result.try(
     json.parse(body, decode.dynamic)
     |> result.map_error(fn(error) {
-      invalid("invalid response JSON " <> string.inspect(error))
+      invalid("invalid response JSON " <> describe_json_error(error))
     }),
   )
   use role <- result.try(read(
@@ -232,7 +232,28 @@ fn invalid(message: String) -> types.Error {
 
 fn read(value: Dynamic, decoder: decode.Decoder(a)) -> Result(a, types.Error) {
   decode.run(value, decoder)
-  |> result.map_error(fn(error) { invalid(string.inspect(error)) })
+  |> result.map_error(fn(error) { invalid(describe_decode_errors(error)) })
+}
+
+fn describe_json_error(error: json.DecodeError) -> String {
+  case error {
+    json.UnexpectedEndOfInput -> "unexpected end of JSON"
+    json.UnexpectedByte(_) -> "unexpected JSON byte"
+    json.UnexpectedSequence(_) -> "unexpected JSON sequence"
+    json.UnableToDecode(errors) -> describe_decode_errors(errors)
+  }
+}
+
+fn describe_decode_errors(errors: List(decode.DecodeError)) -> String {
+  errors
+  |> list.map(fn(error) {
+    let path = case error.path {
+      [] -> "$"
+      fields -> "$." <> string.join(fields, ".")
+    }
+    path <> ": expected " <> error.expected <> ", found " <> error.found
+  })
+  |> string.join("; ")
 }
 
 fn object(value: Dynamic) -> Result(Dict(String, Dynamic), types.Error) {
@@ -246,7 +267,7 @@ fn feed(
   use value <- result.try(
     json.parse(data, decode.dynamic)
     |> result.map_error(fn(error) {
-      invalid("invalid JSON " <> string.inspect(error))
+      invalid("invalid JSON " <> describe_json_error(error))
     }),
   )
   use envelope <- result.try(object(value))

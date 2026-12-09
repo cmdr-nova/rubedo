@@ -1001,13 +1001,7 @@ fn with_link_memo(run: fn() -> a) -> a {
   let key = memo_key()
   case local.get(key) {
     Some(_) -> run()
-    None ->
-      local.with_value(key, dict.new(), fn() {
-        case albedo_protect.attempt(run) {
-          Ok(value) -> value
-          Error(crash) -> panic as crash
-        }
-      })
+    None -> local.with_value(key, dict.new(), run)
   }
 }
 

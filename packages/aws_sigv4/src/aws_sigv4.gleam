@@ -220,7 +220,10 @@ fn encode_path(bytes: BitArray, encoded: List(String)) -> String {
       }
       encode_path(rest, [escaped, ..encoded])
     }
-    _ -> panic as "canonical URI input must contain complete bytes"
+    _ -> {
+      // nolint: avoid_panic -- bit_array.from_string always produces byte-aligned bytes.
+      panic as "canonical URI input must contain complete bytes"
+    }
   }
 }
 

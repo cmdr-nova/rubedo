@@ -2,11 +2,11 @@
 //// traps the supervisor's exit, so a supervisor that gives up cannot take the
 //// runtime down with it, and it stops the supervisor when the store closes.
 
+import albedo_process
 import albedo_protect
 import gleam/erlang/atom
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/result
-import gleam/string
 
 type Answer {
   Answered(Result(Nil, String))
@@ -62,7 +62,10 @@ pub fn start_owned(
           Error(reason)
         }
         OwnerDown(down) ->
-          Error("extension startup owner stopped: " <> string.inspect(down))
+          Error(
+            "extension startup owner stopped: "
+            <> albedo_process.describe_down(down),
+          )
       }
     }
   }

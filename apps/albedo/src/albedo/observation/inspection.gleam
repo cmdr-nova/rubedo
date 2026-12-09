@@ -23,6 +23,7 @@ import gleam/erlang/charlist.{type Charlist}
 import gleam/erlang/process
 import gleam/int
 import gleam/io
+import gleam/json
 import gleam/option.{None, Some}
 import gleam/string
 
@@ -81,7 +82,7 @@ fn epmd() -> Result(Nil, String) {
     False ->
       case charlist.to_string(os_cmd(charlist.from_string("epmd -daemon"))) {
         "" -> await_epmd(albedo_clock.monotonic_ms() + epmd_wait_ms)
-        output -> Error("{epmd," <> string.inspect(output) <> "}")
+        output -> Error("{epmd," <> json.to_string(json.string(output)) <> "}")
       }
   }
 }

@@ -109,7 +109,7 @@ pub fn create(
 ) -> Result(String, String) {
   guarded(fn() {
     locked(home, fn() {
-      ensure_directory(home)
+      use _ <- result.try(ensure_directory(home))
       case meta_count(home) < meta_limit {
         True -> Nil
         False -> {
@@ -131,27 +131,27 @@ pub fn create(
         }
         Error(_) -> {
           albedo_file.delete(meta_path(home, id))
-          panic as "active output data not made"
+          Error(unavailable)
         }
       }
     })
   })
 }
 
-fn ensure_directory(home: String) -> Nil {
+fn ensure_directory(home: String) -> Result(Nil, String) {
   let directory = directory(home)
   case albedo_file.make_directory(directory) {
     Ok(Nil) -> {
       let assert Ok(Nil) = albedo_file.change_mode(directory, 0o700)
-      Nil
+      Ok(Nil)
     }
     Error(albedo_file.WriteError(reason:)) ->
       case reason == atom("eexist") {
         True -> {
           let assert True = albedo_file.is_directory(directory)
-          Nil
+          Ok(Nil)
         }
-        False -> panic as "active output directory not made"
+        False -> Error("active output directory not made")
       }
   }
 }
@@ -186,14 +186,14 @@ pub fn append(
             False -> {
               let assert Ok(suffix) = bit_array.slice(text, skip, length - skip)
               let size = bit_array.byte_size(suffix)
-              let current = usage(home)
-              let base = case current + size <= disk {
-                True -> current
+              use current <- result.try(usage(home))
+              use base <- result.try(case current + size <= disk {
+                True -> Ok(current)
                 False -> {
                   cleanup(home, albedo_clock.system_ms())
                   usage(home)
                 }
-              }
+              })
               let reserved = base + size
               let assert True = reserved <= disk
               save(usage_path(home), reserved)
@@ -202,7 +202,7 @@ pub fn append(
                 Error(_) -> {
                   let after = file_size(data_path(home, id))
                   save(usage_path(home), base + after - existing)
-                  panic as "active output not appended"
+                  Error(unavailable)
                 }
               }
             }
@@ -261,7 +261,10 @@ fn release_unlocked(home: String, id: String, now: Int) -> Nil {
         |> map_put(atom("recoverable"), False, _)
       save(meta_path(home, id), updated)
     }
-    False -> delete_content(home, id)
+    False -> {
+      let _ = delete_content(home, id)
+      Nil
+    }
   }
 }
 
@@ -364,10 +367,16 @@ pub fn maintenance_at(home: String, now: Int) -> Nil {
           locked(home, fn() {
             cleanup(home, now)
             case is_dir(directory(home)) {
-              True -> save(usage_path(home), disk_bytes(home))
-              False -> Nil
+              True ->
+                case disk_bytes(home) {
+                  Ok(total) -> {
+                    save(usage_path(home), total)
+                    pinned.put(recovered_pin(), home, True)
+                  }
+                  Error(_) -> Nil
+                }
+              False -> pinned.put(recovered_pin(), home, True)
             }
-            pinned.put(recovered_pin(), home, True)
           })
         True ->
           case list_dir(directory(home)) {
@@ -402,7 +411,7 @@ pub fn save_draft(
     True ->
       guarded(fn() {
         draft_locked(home, session, fn() {
-          ensure_directory(home)
+          use _ <- result.try(ensure_directory(home))
           let encoded =
             json.object([
               #("run_id", json.string(draft.run_id)),
@@ -569,7 +578,10 @@ pub fn revoke(home: String, session: String) -> Nil {
                   let _ =
                     albedo_protect.attempt(fn() {
                       case meta_session(metadata(home, id)) == session {
-                        True -> delete_content(home, id)
+                        True -> {
+                          let _ = delete_content(home, id)
+                          Nil
+                        }
                         False -> Nil
                       }
                     })
@@ -652,36 +664,42 @@ fn cleanup_file(home: String, name: String, now: Int) -> Nil {
           let _ = delete(join(directory(home), name))
           Nil
         }
-        _ -> delete_content(home, rootname(name))
+        _ -> {
+          let _ = delete_content(home, rootname(name))
+          Nil
+        }
       }
   }
 }
 
-fn delete_content(home: String, id: String) -> Nil {
+fn delete_content(home: String, id: String) -> Result(Nil, String) {
   let bytes = case file_info.read(data_path(home, id)) {
     Ok(info) -> info.size
     Error(_) -> 0
   }
-  let total = usage(home)
-  case albedo_file.remove(data_path(home, id)) {
-    Ok(Nil) -> save(usage_path(home), int.max(0, total - bytes))
+  use total <- result.try(usage(home))
+  use _ <- result.try(case albedo_file.remove(data_path(home, id)) {
+    Ok(Nil) -> {
+      save(usage_path(home), int.max(0, total - bytes))
+      Ok(Nil)
+    }
     Error(albedo_file.WriteError(reason:)) ->
       case reason == atom("enoent") {
-        True -> Nil
-        False -> panic as "active output data not deleted"
+        True -> Ok(Nil)
+        False -> Error("active output data not deleted")
       }
-  }
+  })
   case albedo_file.remove(meta_path(home, id)) {
-    Ok(Nil) -> Nil
+    Ok(Nil) -> Ok(Nil)
     Error(albedo_file.WriteError(reason:)) ->
       case reason == atom("enoent") {
-        True -> Nil
-        False -> panic as "active output lease not deleted"
+        True -> Ok(Nil)
+        False -> Error("active output lease not deleted")
       }
   }
 }
 
-fn disk_bytes(home: String) -> Int {
+fn disk_bytes(home: String) -> Result(Int, String) {
   case file_info.list(directory(home)) {
     Ok(names) ->
       names
@@ -693,20 +711,21 @@ fn disk_bytes(home: String) -> Int {
         }
       })
       |> int.sum
-    Error(file_info.Missing) -> 0
-    Error(file_info.Unreadable(_)) -> panic as "active output dir unreadable"
+      |> Ok
+    Error(file_info.Missing) -> Ok(0)
+    Error(file_info.Unreadable(_)) -> Error("active output dir unreadable")
   }
 }
 
-fn usage(home: String) -> Int {
+fn usage(home: String) -> Result(Int, String) {
   case albedo_file.read_detailed(usage_path(home)) {
     Ok(bytes) -> {
       let assert Ok(decoded) = term_codec.decode_safe(bytes)
       let assert Ok(total) = decode.run(decoded, decode.int)
-      total
+      Ok(total)
     }
     Error(file_info.Missing) -> disk_bytes(home)
-    Error(file_info.Unreadable(_)) -> panic as "active output usage unreadable"
+    Error(file_info.Unreadable(_)) -> Error("active output usage unreadable")
   }
 }
 

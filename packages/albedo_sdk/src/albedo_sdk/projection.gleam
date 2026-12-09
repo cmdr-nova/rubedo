@@ -1,6 +1,7 @@
 //// Converts durable provider output into the portable model-input subset.
 //// Raw replay remains untouched only for the provider/protocol that produced it.
 
+import albedo_json/decoding
 import albedo_model as types
 import albedo_model/replay
 import albedo_sdk/message_content as events
@@ -172,7 +173,7 @@ fn response_semantics(
     other ->
       Error(
         "cannot transfer Responses output item type "
-        <> string.inspect(other)
+        <> json.to_string(json.string(other))
         <> "; its semantics are not portable",
       )
   }
@@ -445,7 +446,7 @@ fn replay_item(
 ) -> Result(types.ReplayItem, String) {
   types.replay_from_json(protocol, value)
   |> result.map_error(fn(error) {
-    "could not construct portable replay item: " <> string.inspect(error)
+    "could not construct portable replay item: " <> decoding.json_error(error)
   })
 }
 
@@ -455,5 +456,7 @@ fn inspect(
   context: String,
 ) -> Result(a, String) {
   types.inspect_item(item, decoder)
-  |> result.map_error(fn(error) { context <> ": " <> string.inspect(error) })
+  |> result.map_error(fn(error) {
+    context <> ": " <> decoding.decode_errors(error)
+  })
 }

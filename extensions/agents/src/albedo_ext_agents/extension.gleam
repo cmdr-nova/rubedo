@@ -160,7 +160,7 @@ fn doctrine(
   <> "\" of \""
   <> family.name_of(db, member.parent)
   <> "\", depth "
-  <> string.inspect(member.depth)
+  <> int.to_string(member.depth)
   <> ". "
   <> child_tool_instructions
   <> worktree_note(db, worktrees, member.session, workspace)

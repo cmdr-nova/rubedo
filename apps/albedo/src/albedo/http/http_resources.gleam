@@ -17,6 +17,7 @@ import albedo/workspace/changes
 import albedo/workspace/folders
 import albedo/workspace/hosts
 import albedo/workspace/ssh
+import albedo_bytes/term_codec
 import albedo_clock
 import albedo_model as types
 import albedo_process/within
@@ -290,7 +291,8 @@ pub fn workspaces(
           session_collection.workspaces(runtime.ledger(host), worktree)
           |> result.map_error(refusal.unavailable),
         )
-        let revision = etag.strong(string.inspect(workspaces))
+        let revision =
+          etag.strong_bytes(term_codec.encode_deterministic(workspaces))
         use offset <- result.try(http_api.page_offset(
           config.token,
           req,
@@ -347,7 +349,8 @@ pub fn workspaces(
           fn() { folders.directory(at, files) },
           folder_failure,
         ))
-        let revision = etag.strong(string.inspect(directory))
+        let revision =
+          etag.strong_bytes(term_codec.encode_deterministic(directory))
         use offset <- result.try(http_api.page_offset(
           config.token,
           req,
@@ -1149,7 +1152,8 @@ pub fn storage(
       |> list.append(
         list.map(files.old_backups, fn(file) { #(file, "backup", "old_backup") }),
       )
-    let file_revision = etag.strong(string.inspect(file_items))
+    let file_revision =
+      etag.strong_bytes(term_codec.encode_deterministic(file_items))
     let file_parameters = case list.key_find(parameters, "files_next") {
       Ok(token) -> [#("next", token), ..base]
       Error(_) -> base

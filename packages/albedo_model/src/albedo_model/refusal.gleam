@@ -18,7 +18,19 @@ pub fn describe(error: Error) -> String {
     types.Refused(_, Some(status), detail) ->
       "provider error (" <> int.to_string(status) <> "): " <> detail
     types.Refused(_, None, detail) -> "provider error: " <> detail
-    _ -> string.inspect(error)
+    types.InvalidRequest(message) -> "invalid request: " <> message
+    types.ConnectionError(message) -> "connection error: " <> message
+    types.Timeout(phase, waited_ms) ->
+      "timed out during "
+      <> types.phase_name(phase)
+      <> " after "
+      <> int.to_string(waited_ms)
+      <> " ms"
+    types.Cancelled -> "cancelled"
+    types.InvalidEvent(message) -> "invalid event: " <> message
+    types.EventTooLarge -> "event too large"
+    types.UnexpectedEnd -> "unexpected end of stream"
+    types.Unsupported(message) -> "unsupported: " <> message
   }
 }
 

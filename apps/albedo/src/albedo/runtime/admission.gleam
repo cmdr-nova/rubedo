@@ -520,16 +520,12 @@ fn rows(pool: Pool) -> List(#(Ticket, SlotRow)) {
     }
   }
   select(pool.table, spec)
-  |> list.map(fn(row) {
-    #(
-      Ticket(
-        pool:,
-        key: row.key,
-        reference: reference_of(row),
-        gate: gate_of(row),
-      ),
-      row,
-    )
+  |> list.filter_map(fn(row) {
+    case row {
+      Slot(key:, reference:, gate:, ..) ->
+        Ok(#(Ticket(pool:, key:, reference:, gate:), row))
+      Free(..) -> Error(Nil)
+    }
   })
 }
 
@@ -565,20 +561,6 @@ fn metadata_spec() -> List(#(SlotRow, List(Nil), List(#(SlotRow)))) {
     )
   let projection = Slot(..head, failed: None, payload: Cleared, anchor: None)
   [#(head, [], [#(projection)])]
-}
-
-fn reference_of(row: SlotRow) -> Reference {
-  case row {
-    Slot(reference:, ..) -> reference
-    Free(..) -> panic as "a free admission row has no reference"
-  }
-}
-
-fn gate_of(row: SlotRow) -> Gate {
-  case row {
-    Slot(gate:, ..) -> gate
-    Free(..) -> panic as "a free admission row has no gate"
-  }
 }
 
 fn forward(ticket: Ticket, owner: Owner) -> Nil {

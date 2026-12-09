@@ -865,7 +865,7 @@
    "/// Generated from "
    <> q.path
    <> "\n"
-@@ -720,30 +440,184 @@
+@@ -720,30 +440,189 @@
    <> params
    <> ") -> Result(List("
    <> row_type
@@ -1021,17 +1021,22 @@
 +}
 +
 +fn render_slots(q: Query) -> String {
++  let prefix = case q.sql {
++    "" -> []
++    sql -> ["\"" <> escape_script(sql) <> "\""]
++  }
 +  let parts =
-+    list.map(q.slots, fn(part) {
++    list.flat_map(q.slots, fn(part) {
 +      let #(slot, suffix) = part
-+      " <> "
-+      <> slot
-+      <> case suffix {
-+        "" -> ""
-+        _ -> " <> \"" <> escape_script(suffix) <> "\""
++      case suffix {
++        "" -> [slot]
++        _ -> [slot, "\"" <> escape_script(suffix) <> "\""]
 +      }
 +    })
-+  "\"" <> escape_script(q.sql) <> "\"" <> string.join(parts, "")
++  case list.append(prefix, parts) {
++    [] -> "\"\""
++    pieces -> string.join(pieces, " <> ")
++  }
 +}
 +
 +fn generate_statement(q: Query) -> String {

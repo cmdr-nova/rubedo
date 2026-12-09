@@ -6,6 +6,7 @@ import albedo_ext_discord/memory
 import albedo_ext_discord/rpc
 import albedo_ext_discord/service
 import albedo_ext_discord/transfer
+import albedo_process
 import albedo_questions/ledger as questions
 import albedo_sdk/capability
 import albedo_sdk/credential_sweeper
@@ -27,7 +28,6 @@ import gleam/option.{None, Some}
 import gleam/otp/static_supervisor as supervisor
 import gleam/otp/supervision
 import gleam/result
-import gleam/string
 
 pub fn extension() -> extension.Extension {
   extension.Extension(
@@ -218,7 +218,8 @@ fn start_manager(
         |> supervisor.start
         |> result.map(fn(started) { started.pid })
         |> result.map_error(fn(reason) {
-          "discord supervisor failed: " <> string.inspect(reason)
+          "discord supervisor failed: "
+          <> albedo_process.describe_start_error(reason)
         })
       },
       fn(stop) { storage.stop_before_close(db, stop) },

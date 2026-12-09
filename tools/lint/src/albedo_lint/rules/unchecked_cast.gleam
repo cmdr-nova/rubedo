@@ -12,6 +12,7 @@ import albedo_lint/index.{type Index}
 import albedo_lint/layout
 import glance
 import gleam/dict
+import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
@@ -507,6 +508,6 @@ fn var_name(index: Int) -> String {
     3 -> "d"
     4 -> "e"
     5 -> "f"
-    _ -> "t" <> string.inspect(index)
+    _ -> "t" <> int.to_string(index)
   }
 }

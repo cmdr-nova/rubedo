@@ -195,7 +195,10 @@ pub fn held_kernels(runtime: Runtime) -> List(#(String, Session)) {
     "",
     runtime_state.HeldKernels,
     5000,
-    fn(reason) { panic as reason },
+    fn(reason) {
+      // nolint: avoid_panic -- Public non-Result API; dead runtime is a fatal host invariant violation.
+      panic as reason
+    },
   )
 }
 
@@ -301,7 +304,7 @@ pub fn start_with_options(
         store.start(database, runtime_sql.configure_store, core_store.tables())
       })
       |> result.map_error(fn(error) {
-        "could not open storage: " <> string.inspect(error)
+        "could not open storage: " <> albedo_process.describe_start_error(error)
       }),
     )
     // A failed setup still owns the ledger: close it before the error escapes.
@@ -727,7 +730,10 @@ pub fn peek_prompt(
     "",
     runtime_state.PeekPrompt(id, _),
     10_000,
-    fn(reason) { panic as reason },
+    fn(reason) {
+      // nolint: avoid_panic -- Public non-Result API; dead runtime is a fatal host invariant violation.
+      panic as reason
+    },
   )
 }
 
@@ -816,6 +822,7 @@ pub fn reset_session(runtime: Runtime, id: String) -> Nil {
     10_000,
     fn(reason) {
       reset_session_async(runtime, id)
+      // nolint: avoid_panic -- Public non-Result API; dead or timed-out runtime is fatal after queuing async reset.
       panic as reason
     },
   )
@@ -831,6 +838,7 @@ pub fn forget_session(runtime: Runtime, id: String) -> Nil {
     10_000,
     fn(reason) {
       forget_session_async(runtime, id)
+      // nolint: avoid_panic -- Public non-Result API; dead or timed-out runtime is fatal after queuing async forget.
       panic as reason
     },
   )
@@ -965,6 +973,7 @@ pub fn stop_by(runtime: Runtime, deadline: Int) -> Nil {
 /// kernels keep their namespaces and jobs for the next daemon.
 pub fn detach_kernels(runtime: Runtime) -> Nil {
   call(runtime, admission.Control, "", runtime_state.Detach, 10_000, fn(reason) {
+    // nolint: avoid_panic -- Shutdown control call must confirm detach or fail the drain step.
     panic as reason
   })
 }
@@ -1010,7 +1019,10 @@ pub fn reattach_session(runtime: Runtime, id: String, cwd: String) -> Nil {
     id,
     runtime_state.Reattach(id, cwd, _),
     60_000,
-    fn(reason) { panic as reason },
+    fn(reason) {
+      // nolint: avoid_panic -- Public non-Result API; dead runtime is a fatal host invariant violation.
+      panic as reason
+    },
   )
 }
 

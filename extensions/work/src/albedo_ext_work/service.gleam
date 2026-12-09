@@ -535,11 +535,11 @@ fn actions(workspace: String) -> List(client_api.Action) {
       fields: [
         client_api.Field(
           ..client_api.text_field("title", False),
-          default_binding: Some(client_api.Row("/resource/value/" <> "title")),
+          default_binding: Some(client_api.Row("/resource/value/title")),
         ),
         client_api.Field(
           ..client_api.text_field("notes", False),
-          default_binding: Some(client_api.Row("/resource/value/" <> "notes")),
+          default_binding: Some(client_api.Row("/resource/value/notes")),
         ),
         client_api.Field(
           ..client_api.choice_field("status", False, [
@@ -549,7 +549,7 @@ fn actions(workspace: String) -> List(client_api.Action) {
             "done",
             "cancelled",
           ]),
-          default_binding: Some(client_api.Row("/resource/value/" <> "status")),
+          default_binding: Some(client_api.Row("/resource/value/status")),
         ),
       ],
       operation: client_api.Operation(

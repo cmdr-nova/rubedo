@@ -142,8 +142,7 @@ fn recall(
 /// the same UTC date and minute. Honcho sends these observations as Markdown.
 pub fn recall_note(representation: String) -> String {
   let header =
-    "^([ \\t]*(?:[0-9]+\\. )?\\[([0-9]{4}-[0-9]{2}-[0-9]{2}) "
-    <> "([0-9]{2}:[0-9]{2}):[0-9]{2}\\] [^\\r\\n]+)"
+    "^([ \\t]*(?:[0-9]+\\. )?\\[([0-9]{4}-[0-9]{2}-[0-9]{2}) ([0-9]{2}:[0-9]{2}):[0-9]{2}\\] [^\\r\\n]+)"
   let pattern = header <> " \\(stated on \\2 at \\3\\)([.!?]?[ \\t]*\\r?)$"
   let assert Ok(re) = regexp.from_string(pattern)
   representation

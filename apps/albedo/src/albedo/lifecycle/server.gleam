@@ -52,6 +52,7 @@ import albedo_bytes/scalars
 import albedo_clock
 import albedo_env
 import albedo_env/log
+import albedo_process
 import albedo_process/within
 import albedo_sdk/credentials
 import albedo_sdk/extension
@@ -113,7 +114,7 @@ pub fn start(
         actor.InitTimeout -> "could not start runtime: initialisation timed out"
         actor.InitExited(reason) ->
           "could not start runtime: initialiser exited: "
-          <> string.inspect(reason)
+          <> albedo_process.describe_exit_reason(reason)
       }
     }),
   )
@@ -1180,7 +1181,10 @@ pub fn main() -> Nil {
     Error(sqlight.SqlightError(code: sqlight.Busy, ..))
     | Error(sqlight.SqlightError(code: sqlight.Locked, ..)) ->
       lifecycle.refuse_home(home)
-    Error(error) -> panic as error.message
+    Error(error) -> {
+      // nolint: avoid_panic -- Fatal daemon boot refusal when home lock fails unexpectedly.
+      panic as error.message
+    }
   }
   // Capture the shipment identity before code paths move into the home cache.
   let _ = startup.measure("build digest", build_identity.build_digest)
@@ -1192,8 +1196,10 @@ pub fn main() -> Nil {
     Ok(registry.Ready) -> Nil
     Ok(registry.Refused(names)) ->
       lifecycle.refuse_storage(migration.refusal(names))
-    Error(reason) ->
+    Error(reason) -> {
+      // nolint: avoid_panic -- Fatal daemon boot refusal when migration record cannot be checked.
       panic as { "could not check the migration record: " <> reason }
+    }
   }
   // A fixed port gives services such as the proxy a stable base url.
   let #(port, webhook_port) = case
@@ -1205,7 +1211,10 @@ pub fn main() -> Nil {
     )
   {
     Ok(ports) -> ports
-    Error(message) -> panic as message
+    Error(message) -> {
+      // nolint: avoid_panic -- Fatal daemon boot refusal when core runtime or HTTP server cannot start.
+      panic as message
+    }
   }
   // Before readiness, so a client that sees the daemon can already inspect it.
   inspection.start(home)
@@ -1423,9 +1432,11 @@ fn protocol_server(
     })
     use host <- result.try(
       registry.host(registry)
-      |> result.map_error(fn(_) {
-        sdk_http_api.Failure(503, "daemon_unavailable", "daemon is unavailable")
-      }),
+      |> result.replace_error(sdk_http_api.Failure(
+        503,
+        "daemon_unavailable",
+        "daemon is unavailable",
+      )),
     )
     // Clients find a live daemon through this answer, so a reading or notice
     // list that a slow disk or a held settings lock delays is left out of it

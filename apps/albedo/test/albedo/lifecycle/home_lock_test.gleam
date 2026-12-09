@@ -21,7 +21,7 @@ pub fn second_daemon_cannot_claim_a_held_home_test() -> Nil {
   first |> should.equal(Ok(Nil))
 
   server.claim_home(home)
-  |> result.map_error(fn(_) { Nil })
+  |> result.replace_error(Nil)
   |> should.equal(Error(Nil))
 
   // The connection closes when the owner's resources are freed, which can land

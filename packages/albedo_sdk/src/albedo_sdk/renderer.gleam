@@ -178,7 +178,7 @@ pub fn in_scratch(
     Ok(Nil) -> {
       let outcome =
         albedo_protect.attempt(fn() { render(directory) })
-        |> result.map_error(fn(_) { crashed })
+        |> result.replace_error(crashed)
         |> result.flatten
       let _ = albedo_file.delete_tree(directory)
       outcome

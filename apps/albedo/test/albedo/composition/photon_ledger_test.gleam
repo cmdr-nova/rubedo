@@ -127,12 +127,7 @@ fn open_store() -> #(store.Store, storage.Storage) {
   let assert Ok(ledger_store) =
     store_fixture.start_with_schema(
       ":memory:",
-      "PRAGMA foreign_keys=ON;"
-        <> "CREATE TABLE sessions(id TEXT PRIMARY KEY, stage TEXT NOT NULL DEFAULT 'idle', moved TEXT);"
-        <> "INSERT INTO sessions(id, stage, moved) VALUES"
-        <> "('s1', 'idle', NULL), ('s2', 'idle', NULL),"
-        <> "('disabled', 'idle', NULL), ('revoked', 'idle', NULL),"
-        <> "('moved', 'idle', 'other-daemon'), ('importing', 'importing', NULL);",
+      "PRAGMA foreign_keys=ON;CREATE TABLE sessions(id TEXT PRIMARY KEY, stage TEXT NOT NULL DEFAULT 'idle', moved TEXT);INSERT INTO sessions(id, stage, moved) VALUES('s1', 'idle', NULL), ('s2', 'idle', NULL),('disabled', 'idle', NULL), ('revoked', 'idle', NULL),('moved', 'idle', 'other-daemon'), ('importing', 'importing', NULL);",
       core_store.tables(),
     )
   let assert Ok(Nil) =

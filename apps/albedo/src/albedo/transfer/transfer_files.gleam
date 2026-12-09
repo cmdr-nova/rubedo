@@ -210,7 +210,10 @@ pub fn append_at(
   let size = case info.read(path) {
     Ok(found) -> found.size
     Error(info.Missing) -> 0
-    Error(info.Unreadable(_)) -> panic as "partial file not readable"
+    Error(info.Unreadable(_)) -> {
+      // nolint: avoid_panic -- Local disk I/O failure is not a client segment_conflict; host boundary catches it as 503.
+      panic as "partial file not readable"
+    }
   }
   let length = bit_array.byte_size(bytes)
   let end = offset + length

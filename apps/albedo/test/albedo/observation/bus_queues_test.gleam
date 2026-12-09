@@ -101,9 +101,7 @@ pub fn membership_keeps_a_session_that_moves_above_a_page_cursor_test() -> Nil {
   let assert Ok(Nil) =
     store.query(ledger, fn(db) {
       albedo_sqlite.exec(
-        "WITH RECURSIVE numbers(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM numbers WHERE n<205) "
-          <> "INSERT INTO sessions(id,cwd,model,protocol,created_at,activity_at) "
-          <> "SELECT printf('membership-%03d',n),'/membership','test','chat',1,1000-n FROM numbers",
+        "WITH RECURSIVE numbers(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM numbers WHERE n<205) INSERT INTO sessions(id,cwd,model,protocol,created_at,activity_at) SELECT printf('membership-%03d',n),'/membership','test','chat',1,1000-n FROM numbers",
         on: db,
       )
     })

@@ -98,9 +98,7 @@ pub fn device_start_at(
                   decode.success(key)
                 })
                 |> result.map(credential)
-                |> result.map_error(fn(_) {
-                  "Mistral sign-in returned no API key."
-                })
+                |> result.replace_error("Mistral sign-in returned no API key.")
               },
             ),
           )
@@ -121,7 +119,7 @@ fn post(
 ) -> Result(BitArray, String) {
   use response <- result.try(
     http.post_json(url, headers, body, timeouts)
-    |> result.map_error(fn(_) { unreachable(url) }),
+    |> result.replace_error(unreachable(url)),
   )
   case response {
     #(200, bytes) -> Ok(bytes)

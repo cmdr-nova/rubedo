@@ -7,11 +7,11 @@
 //// with it, and the next caller creates it again. Each table module keeps its
 //// `ets:new` binding, so each table's registration is reviewed on its own.
 
+import albedo_process
 import albedo_protect
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom
 import gleam/erlang/process.{type Subject}
-import gleam/string
 
 /// Starts the owner of the table `name` when there is no such table.
 /// `create` makes the table and runs in the owner.
@@ -30,13 +30,12 @@ pub fn ensure(name: name, create: fn() -> created) -> Nil {
       process.demonitor_process(monitor)
       case started {
         Ok(Nil) -> Nil
-        Error(down) ->
+        Error(down) -> {
+          // nolint: avoid_panic -- Infallible ETS owner spawn only fails if the VM cannot create the table.
           panic as {
-            "table "
-            <> string.inspect(name)
-            <> " did not start: "
-            <> string.inspect(down)
+            "table did not start: " <> albedo_process.describe_down(down)
           }
+        }
       }
     }
   }

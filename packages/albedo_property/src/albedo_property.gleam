@@ -58,6 +58,7 @@ pub fn run(
           decode.at([atom.create("message")], decode.string),
         )
         |> result.lazy_unwrap(fn() { albedo_protect.describe(crash.reason) })
+      // nolint: avoid_panic -- Test runner fails the EUnit test with the seed and shrunk report.
       panic as {
         "property failed with ALBEDO_PROPERTY_SEED="
         <> int.to_string(seed)
@@ -124,6 +125,7 @@ pub fn sequence(
   min: Int,
   max: Int,
 ) -> qcheck.Generator(List(a)) {
+  let assert [first, ..rest] = choices as "sequence needs at least one choice"
   let total = list.fold(choices, 0, fn(sum, choice) { sum + choice.0 })
   let assert True = total > 0 && min >= 0 && max >= min
     as "sequence needs a positive total weight and 0 <= min <= max"
@@ -131,11 +133,12 @@ pub fn sequence(
     qcheck.bounded_int(min, max),
     qcheck.bounded_int(0, 2_147_483_646),
   ))
-  expand(choices, total, length, mix(seed), [])
+  expand(first, rest, total, length, mix(seed), [])
 }
 
 fn expand(
-  choices: List(#(Int, qcheck.Generator(a))),
+  first: #(Int, qcheck.Generator(a)),
+  rest: List(#(Int, qcheck.Generator(a))),
   total: Int,
   left: Int,
   state: Int,
@@ -148,23 +151,29 @@ fn expand(
       let pick = { state / 65_536 } % total
       let state = step(state)
       let assert #([value, ..], _) =
-        qcheck.generate(chosen(choices, pick), 1, qcheck.seed(state / 65_536))
-      expand(choices, total, left - 1, state, [value, ..drawn])
+        qcheck.generate(
+          chosen(first, rest, pick),
+          1,
+          qcheck.seed(state / 65_536),
+        )
+      expand(first, rest, total, left - 1, state, [value, ..drawn])
     }
   }
 }
 
 fn chosen(
-  choices: List(#(Int, qcheck.Generator(a))),
+  first: #(Int, qcheck.Generator(a)),
+  rest: List(#(Int, qcheck.Generator(a))),
   pick: Int,
 ) -> qcheck.Generator(a) {
-  case choices {
-    [#(weight, generator), ..rest] ->
-      case pick < weight || rest == [] {
+  let #(weight, generator) = first
+  case rest {
+    [] -> generator
+    [next, ..more] ->
+      case pick < weight {
         True -> generator
-        False -> chosen(rest, pick - weight)
+        False -> chosen(next, more, pick - weight)
       }
-    [] -> panic as "sequence needs at least one choice"
   }
 }
 

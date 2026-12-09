@@ -105,7 +105,10 @@ pub fn new() -> Decoder {
 /// empty message.
 pub fn new_with_limit(max_bytes: Int) -> Decoder {
   case max_bytes < 16 {
-    True -> panic as "event-stream max_bytes must be >= 16"
+    True -> {
+      // nolint: avoid_panic -- Documented public non-Result constructor rejects invalid limit < 16.
+      panic as "event-stream max_bytes must be >= 16"
+    }
     False -> Decoder(Prelude(<<>>), int.min(max_bytes, max_message_bytes))
   }
 }

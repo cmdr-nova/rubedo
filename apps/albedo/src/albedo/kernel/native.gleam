@@ -8,7 +8,6 @@
 import albedo/lifecycle/process_name as python_name
 import albedo_bytes/term
 import albedo_bytes/term_codec
-import albedo_bytes/text
 import albedo_process
 import albedo_protect
 import gleam/bytes_tree.{type BytesTree}
@@ -21,7 +20,6 @@ import gleam/erlang/process.{type Pid, type Selector}
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
-import gleam/string
 
 /// An `open_port` setting, spelled as the Erlang term it encodes.
 pub type Setting {
@@ -304,8 +302,7 @@ pub fn socket_to_dynamic(socket: Socket) -> Dynamic {
 
 /// A term as `~p` prints it, for error text.
 pub fn term_text(term: Dynamic) -> String {
-  text.to_string(io_lib_format(charlist.from_string("~p"), [term]))
-  |> result.lazy_unwrap(fn() { string.inspect(term) })
+  albedo_protect.describe(term)
 }
 
 @external(erlang, "erlang", "open_port")
@@ -340,9 +337,6 @@ fn gen_tcp_send(socket: Socket, data: BytesTree) -> Dynamic
 
 @external(erlang, "gen_tcp", "close")
 fn gen_tcp_close(socket: Socket) -> Dynamic
-
-@external(erlang, "io_lib", "format")
-fn io_lib_format(pattern: Charlist, args: List(Dynamic)) -> Dynamic
 
 /// Logs an owner event to the daemon log, as `albedo_python: Event` printed
 /// like an Erlang term. The log is pinned to this node's user: a process

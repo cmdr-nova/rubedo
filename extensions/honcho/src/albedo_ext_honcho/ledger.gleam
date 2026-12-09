@@ -297,15 +297,15 @@ fn insert(
     }
     _ -> {
       use _ <- result.try(sql.forget(conn, session))
-      let d = opening.dest
+      let dest = opening.dest
       sql.bind(
         conn,
         session,
         opening.token,
-        d.endpoint,
-        d.workspace,
-        d.human,
-        d.assistant,
+        dest.endpoint,
+        dest.workspace,
+        dest.human,
+        dest.assistant,
         ids.random_hex(16),
         int.max(floor, opening.upper),
         floor,

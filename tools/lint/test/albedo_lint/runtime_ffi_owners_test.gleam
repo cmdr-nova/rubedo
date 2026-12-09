@@ -74,10 +74,7 @@ fn env_owner_checks(root: String) -> Nil {
 
   // Owner is exempt for all four functions.
   let all_four =
-    "@external(erlang, \"os\", \"getenv\")\nfn a() -> Nil\n"
-    <> "@external(erlang, \"os\", \"putenv\")\nfn b() -> Nil\n"
-    <> "@external(erlang, \"os\", \"unsetenv\")\nfn c() -> Nil\n"
-    <> "@external(erlang, \"os\", \"env\")\nfn d() -> Nil\n"
+    "@external(erlang, \"os\", \"getenv\")\nfn a() -> Nil\n@external(erlang, \"os\", \"putenv\")\nfn b() -> Nil\n@external(erlang, \"os\", \"unsetenv\")\nfn c() -> Nil\n@external(erlang, \"os\", \"env\")\nfn d() -> Nil\n"
   check(
     root,
     env_owner.rule,
@@ -136,8 +133,7 @@ fn term_codec_checks(root: String) -> Nil {
 
   // Owner is exempt.
   let both =
-    "@external(erlang, \"erlang\", \"term_to_binary\")\nfn a() -> Nil\n"
-    <> "@external(erlang, \"erlang\", \"binary_to_term\")\nfn b() -> Nil\n"
+    "@external(erlang, \"erlang\", \"term_to_binary\")\nfn a() -> Nil\n@external(erlang, \"erlang\", \"binary_to_term\")\nfn b() -> Nil\n"
   check(
     root,
     term_codec.rule,

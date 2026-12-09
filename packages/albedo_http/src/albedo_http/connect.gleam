@@ -13,7 +13,6 @@
 import albedo_clock
 import albedo_http/proxy
 import albedo_http/route.{type Route, Direct, Proxy}
-import albedo_protect
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom
 import gleam/erlang/charlist.{type Charlist}
@@ -410,17 +409,13 @@ fn coordinate(
       reported: [],
       sockets: [],
     )
-  case albedo_protect.attempt(fn() { run(coordinator) }) {
-    Ok(#(result, coordinator)) -> {
-      close_retained(cleanup(coordinator))
-      let acknowledge = process.new_subject()
-      process.send(outcomes, Finished(result, acknowledge))
-      process.receive_forever(acknowledge)
-    }
-    // Every attempt is linked to the coordinator, so the attempts end with
-    // it. Retained sockets close with their owner.
-    Error(crash) -> panic as crash
-  }
+  // Every attempt is linked to the coordinator, so if `run` crashes the
+  // attempts end with it and retained sockets close with their owner.
+  let #(result, coordinator) = run(coordinator)
+  close_retained(cleanup(coordinator))
+  let acknowledge = process.new_subject()
+  process.send(outcomes, Finished(result, acknowledge))
+  process.receive_forever(acknowledge)
 }
 
 fn await_result(

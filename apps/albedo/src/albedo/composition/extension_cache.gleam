@@ -84,13 +84,11 @@ pub fn write(
     })
     construct()
   }
-  let built =
-    albedo_protect.attempt(fn() { #(constructed("a"), constructed("b")) })
-  list.each(saved, restore)
-  let #(first, second) = case built {
-    Ok(pair) -> pair
-    Error(crash) -> panic as { "extension construction crashed: " <> crash }
-  }
+  let #(first, second) =
+    albedo_protect.finally(
+      run: fn() { #(constructed("a"), constructed("b")) },
+      after: fn() { list.each(saved, restore) },
+    )
   clear(app_dir)
   case first == second {
     True -> {

@@ -431,18 +431,16 @@ fn actions(session: String) -> List(client_api.Action) {
             "recurring",
             "heartbeat",
           ]),
-          default_binding: Some(client_api.Row("/resource/value/" <> "kind")),
+          default_binding: Some(client_api.Row("/resource/value/kind")),
         ),
         client_api.Field(
           ..client_api.text_field("prompt", False),
-          default_binding: Some(client_api.Row("/resource/value/" <> "prompt")),
+          default_binding: Some(client_api.Row("/resource/value/prompt")),
         ),
         client_api.integer_field("delay_seconds", False),
         client_api.Field(
           ..client_api.integer_field("every_seconds", False),
-          default_binding: Some(client_api.Row(
-            "/resource/value/" <> "every_seconds",
-          )),
+          default_binding: Some(client_api.Row("/resource/value/every_seconds")),
         ),
       ],
       operation: client_api.Operation(

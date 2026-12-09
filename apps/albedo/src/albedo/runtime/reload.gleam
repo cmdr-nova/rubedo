@@ -18,7 +18,6 @@ import gleam/erlang/reference.{type Reference}
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
-import gleam/string
 
 /// A reload candidate whose runtime stopped before settling it: release it
 /// and the session's kernel, and tell the caller.
@@ -363,7 +362,7 @@ pub fn settle(
             id,
             application.previous,
             waiters,
-            "could not reload extensions: " <> string.inspect(error),
+            "could not reload extensions: " <> python.describe_error(error),
             application.reply,
           )
         }

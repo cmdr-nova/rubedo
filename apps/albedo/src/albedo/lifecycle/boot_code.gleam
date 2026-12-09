@@ -11,6 +11,7 @@ import albedo_env
 import albedo_file
 import albedo_file/native_path
 import albedo_ports
+import albedo_process
 import albedo_protect
 import albedo_sdk/priv
 import gleam/bit_array
@@ -289,7 +290,7 @@ fn in_worker(work: fn() -> Result(a, String)) -> Result(a, String) {
     process.new_selector()
     |> process.select(reply)
     |> process.select_specific_monitor(monitor, fn(down) {
-      Error(string.inspect(down))
+      Error(albedo_process.describe_down(down))
     })
     |> process.selector_receive_forever
   process.demonitor_process(monitor)
@@ -646,7 +647,7 @@ fn undefined() -> Dynamic {
 fn reason_text(reason: Dynamic) -> String {
   case decode.run(reason, atom.decoder()) {
     Ok(name) -> atom.to_string(name)
-    Error(_) -> string.inspect(reason)
+    Error(_) -> albedo_protect.describe(reason)
   }
 }
 

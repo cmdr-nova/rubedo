@@ -157,9 +157,8 @@ pub fn a_meta_value_keeps_at_most_256_scalars_test() -> Nil {
 }
 
 pub fn a_header_value_is_escaped_onto_its_line_test() -> Nil {
-  let value = "a" <> "\\" <> "b" <> "\"" <> "c" <> "\n" <> "d" <> "\r" <> "e"
-  let escaped =
-    "a" <> "\\\\" <> "b" <> "\\\"" <> "c" <> "\\n" <> "d" <> "\\r" <> "e"
+  let value = "a\\b\"c\nd\re"
+  let escaped = "a\\\\b\\\"c\\nd\\re"
   channels_wire.render("fake", Event("body", [#("k", value)]))
   |> should.equal("[mcp:fake k=\"" <> escaped <> "\"]\nbody")
 }

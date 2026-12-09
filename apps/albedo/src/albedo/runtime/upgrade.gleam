@@ -16,7 +16,6 @@ import gleam/erlang/reference.{type Reference}
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
-import gleam/string
 
 // The HTTP caller can time out while the actual action remains in flight.
 // Keep its one completion waiter until ownership settles or the owner dies.
@@ -76,7 +75,9 @@ pub fn swap_stale(
   {
     Ok(Ok(#(session, _))) -> Ok(session)
     Ok(Error(error)) -> {
-      log.warning("kernel upgrade waits: " <> string.inspect(error.reason))
+      log.warning(
+        "kernel upgrade waits: " <> python.describe_error(error.reason),
+      )
       kept_unless_gone(session, error.reason)
     }
     Error(crash) -> {
@@ -227,7 +228,7 @@ pub fn upgrade_value(
                 True -> Some(current)
                 False -> None
               },
-              Some(string.inspect(error.reason)),
+              Some(python.describe_error(error.reason)),
               [],
               error.stopped_jobs,
             )

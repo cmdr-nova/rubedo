@@ -371,11 +371,9 @@ fn device_credential(
 fn entitlement_error(user: Dict(String, Dynamic)) -> String {
   case field(user, "can_signup_for_limited", decode.bool, False) {
     True ->
-      "This GitHub account is not signed up for GitHub Copilot. Sign up for Copilot Free at "
-      <> "https://github.com/features/copilot/plans and connect again."
+      "This GitHub account is not signed up for GitHub Copilot. Sign up for Copilot Free at https://github.com/features/copilot/plans and connect again."
     False ->
-      "This GitHub account has no GitHub Copilot access; it needs an active Copilot "
-      <> "subscription or a seat from an organization."
+      "This GitHub account has no GitHub Copilot access; it needs an active Copilot subscription or a seat from an organization."
   }
 }
 

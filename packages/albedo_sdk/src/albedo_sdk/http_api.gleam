@@ -556,7 +556,7 @@ pub fn fields(encoded: String) -> Result(List(#(String, json.Json)), Failure) {
     strict_json(bit_array.from_string(encoded)) |> result.map_error(invalid),
   )
   decode.run(value, decode.dict(decode.string, decode.dynamic))
-  |> result.map_error(fn(_) { invalid("expected a JSON object") })
+  |> result.replace_error(invalid("expected a JSON object"))
   |> result.map(fn(fields) {
     dict.to_list(fields)
     |> list.map(fn(field) { #(field.0, albedo_json.to_json(field.1)) })

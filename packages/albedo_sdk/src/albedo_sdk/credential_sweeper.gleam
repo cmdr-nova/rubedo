@@ -6,6 +6,7 @@
 //// leave behind is removed within that interval.
 
 import albedo_clock
+import albedo_process
 import albedo_protect
 import albedo_sdk/log
 import albedo_sdk/storage
@@ -15,7 +16,6 @@ import gleam/otp/actor
 import gleam/otp/static_supervisor as supervisor
 import gleam/otp/supervision
 import gleam/result
-import gleam/string
 
 /// How often the worker sweeps after its first sweep.
 pub const interval_ms = 60_000
@@ -37,7 +37,9 @@ pub fn start(
       |> supervisor.start
       |> result.map(fn(started) { started.pid })
       |> result.map_error(fn(reason) {
-        label <> " secret sweeper failed: " <> string.inspect(reason)
+        label
+        <> " secret sweeper failed: "
+        <> albedo_process.describe_start_error(reason)
       })
     },
     fn(stop) { storage.stop_before_close(db, stop) },
