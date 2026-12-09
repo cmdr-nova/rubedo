@@ -1,0 +1,472 @@
+//// OAuth wire protocol helpers for streamable HTTP MCP servers: token
+//// endpoint requests, response decoding, JWT account labels, WWW-Authenticate
+//// Bearer challenge parsing, RFC 8707/9728 URL canonicalization and
+//// validation, and JSON object helpers.
+
+import albedo_bytes/scalars
+import albedo_bytes/term
+import albedo_clock
+import albedo_http/buffered
+import albedo_model as types
+import albedo_sdk/http
+import albedo_sdk/oauth
+import gleam/bit_array
+import gleam/dict.{type Dict}
+import gleam/dynamic.{type Dynamic}
+import gleam/dynamic/decode
+import gleam/int
+import gleam/json
+import gleam/list
+import gleam/option.{type Option, None, Some}
+import gleam/regexp
+import gleam/result
+import gleam/string
+import gleam/uri
+
+const fetch_ms = 15_000
+
+const max_body = 1_048_576
+
+/// A sign-in record, a token response, or a metadata document.
+pub type Object =
+  Dict(String, Dynamic)
+
+pub type TokenAnswer {
+  Tokens(Object)
+  /// The authorization server answered with an OAuth error.
+  Refused(String)
+  /// The authorization server could not be asked.
+  Unasked(String)
+  /// The saved client metadata names no usable token endpoint or client
+  /// ID, so no refresh can ever be asked.
+  MetadataInvalid(String)
+}
+
+/// The scope the last sign-in asked for or a challenge named.
+pub fn requested(saved: Object) -> Option(String) {
+  ["stepUp", "scope", "challengeScope"]
+  |> list.find_map(fn(key) { text(saved, key) |> option.to_result(Nil) })
+  |> option.from_result
+}
+
+/// The words of `first` then those of `second` it lacks.
+pub fn union(first: Option(String), second: Option(String)) -> String {
+  case first, second {
+    None, None -> ""
+    Some(first), None -> first
+    None, Some(second) -> second
+    Some(first), Some(second) -> {
+      let words = lexemes(first)
+      list.append(
+        words,
+        list.filter(lexemes(second), fn(word) { !list.contains(words, word) }),
+      )
+      |> string.join(" ")
+    }
+  }
+}
+
+fn lexemes(value: String) -> List(String) {
+  string.split(value, " ") |> list.filter(fn(word) { word != "" })
+}
+
+/// The `Bearer` parameters of a WWW-Authenticate value (RFC 6750 section 3,
+/// RFC 9728 section 5.1), lower-cased names to unquoted values.
+pub fn parse_challenge(header: String) -> Dict(String, String) {
+  let bearer = case
+    regexp.compile(
+      "\\bbearer\\b(.*)",
+      regexp.Options(case_insensitive: True, multi_line: False),
+    )
+  {
+    Ok(re) ->
+      case regexp.scan(re, header) {
+        [regexp.Match(submatches: [Some(rest), ..], ..), ..] -> rest
+        _ -> ""
+      }
+    Error(_) -> ""
+  }
+  case
+    regexp.from_string(
+      "([A-Za-z_]+)\\s*=\\s*(?:\"((?:[^\"\\\\]|\\\\.)*)\"|([^,\\s]*))",
+    )
+  {
+    Ok(re) ->
+      list.fold(regexp.scan(re, bearer), dict.new(), fn(found, match) {
+        case match.submatches {
+          [Some(key), Some(quoted), ..] ->
+            dict.insert(found, string.lowercase(key), unescape(quoted, ""))
+          [Some(key), None, Some(token), ..] ->
+            dict.insert(found, string.lowercase(key), token)
+          [Some(key), ..] -> dict.insert(found, string.lowercase(key), "")
+          _ -> found
+        }
+      })
+    Error(_) -> dict.new()
+  }
+}
+
+/// Each backslash-escaped character as itself.
+fn unescape(rest: String, done: String) -> String {
+  case string.split_once(rest, "\\") {
+    Error(Nil) -> done <> rest
+    Ok(#(before, after)) ->
+      case string.pop_grapheme(after) {
+        Ok(#(escaped, after)) -> unescape(after, done <> before <> escaped)
+        Error(Nil) -> done <> before <> "\\"
+      }
+  }
+}
+
+pub fn canonical(url: String) -> Result(String, Nil) {
+  case uri.parse(url) {
+    Ok(uri.Uri(
+      scheme: Some(scheme),
+      host: Some(host),
+      port: port,
+      path: path,
+      query: query,
+      ..,
+    )) -> {
+      let query = case query {
+        Some(query) -> "?" <> query
+        None -> ""
+      }
+      Ok(
+        origin(string.lowercase(scheme), string.lowercase(host), port)
+        <> trim_slashes(path)
+        <> query,
+      )
+    }
+    _ -> Error(Nil)
+  }
+}
+
+/// A URL's origin, its path without trailing slashes, and the parsed URL.
+pub fn located(url: String) -> Result(#(String, String, uri.Uri), Nil) {
+  case uri.parse(url) {
+    Ok(
+      uri.Uri(scheme: Some(scheme), host: Some(host), port: port, path:, ..) as parsed,
+    ) -> Ok(#(origin(scheme, host, port), trim_slashes(path), parsed))
+    _ -> Error(Nil)
+  }
+}
+
+fn trim_slashes(path: String) -> String {
+  let bytes = bit_array.from_string(path)
+  let size = bit_array.byte_size(bytes)
+  case bit_array.slice(bytes, size - 1, 1) {
+    Ok(<<"/">>) ->
+      bit_array.slice(bytes, 0, size - 1)
+      |> result.try(bit_array.to_string)
+      |> result.unwrap("")
+      |> trim_slashes
+    _ -> path
+  }
+}
+
+fn origin(scheme: String, host: String, port: Option(Int)) -> String {
+  let host = case string.contains(host, ":") {
+    True -> "[" <> host <> "]"
+    False -> host
+  }
+  case port {
+    None -> scheme <> "://" <> host
+    Some(port) -> scheme <> "://" <> host <> ":" <> int.to_string(port)
+  }
+}
+
+/// Whether `url` is an http or https URL with a host, and with neither user
+/// information nor a fragment.
+pub fn url_allowed(url: String) -> Bool {
+  case uri.parse(url) {
+    Ok(uri.Uri(
+      scheme: Some(scheme),
+      host: Some(host),
+      userinfo: None,
+      fragment: None,
+      ..,
+    )) ->
+      host != ""
+      && {
+        scheme == "https"
+        && string.starts_with(url, "https:")
+        || scheme == "http"
+        && string.starts_with(url, "http:")
+      }
+    _ -> False
+  }
+}
+
+/// A credential with the token response folded in: the access token, a new
+/// refresh token or the old one, when it expires, the granted scope, and the
+/// account a token names, for "signed in as".
+pub fn with_tokens(
+  saved: Object,
+  tokens: Object,
+  requested: Dynamic,
+) -> Object {
+  let expires = case decode_field(tokens, "expires_in", decode.int) {
+    Ok(seconds) if seconds > 0 ->
+      dynamic.int(albedo_clock.system_ms() + seconds * 1000)
+    _ -> term.json_null()
+  }
+  let refresh = case text(tokens, "refresh_token") {
+    Some(refresh) -> dynamic.string(refresh)
+    None -> field(saved, "refresh")
+  }
+  let granted = case text(tokens, "scope") {
+    Some(scope) -> dynamic.string(scope)
+    None -> requested
+  }
+  let label =
+    account_label(
+      tokens,
+      field(saved, "label"),
+      dict.get(saved, "issuer") |> result.unwrap(dynamic.string("")),
+    )
+  saved
+  |> dict.insert("state", dynamic.string("signed_in"))
+  |> dict.insert("access", field(tokens, "access_token"))
+  |> dict.insert("refresh", refresh)
+  |> dict.insert("expires", expires)
+  |> dict.insert("scope", granted)
+  |> dict.insert("label", label)
+  |> dict.drop(["reason", "stepUp"])
+}
+
+fn account_label(
+  tokens: Object,
+  previous: Dynamic,
+  issuer: Dynamic,
+) -> Dynamic {
+  let named =
+    ["id_token", "access_token"]
+    |> list.filter_map(fn(key) {
+      text(tokens, key) |> option.to_result(Nil) |> result.try(jwt_claims)
+    })
+    |> list.flat_map(fn(claims) {
+      list.filter_map(["email", "preferred_username", "name", "sub"], fn(key) {
+        case text(claims, key) {
+          Some(value) if value != "" -> Ok(value)
+          _ -> Error(Nil)
+        }
+      })
+    })
+  case named, decode.run(previous, decode.string) {
+    [name, ..], _ -> dynamic.string(scalars.take(name, 256))
+    [], Ok(_) -> previous
+    [], Error(_) ->
+      case decode.run(issuer, decode.string) {
+        Ok(issuer_url) ->
+          case uri.parse(issuer_url) {
+            Ok(uri.Uri(host: Some(host), ..)) -> dynamic.string(host)
+            _ -> issuer
+          }
+        Error(_) -> issuer
+      }
+  }
+}
+
+fn jwt_claims(token: String) -> Result(Object, Nil) {
+  case string.split(token, ".") {
+    [_, payload, _] -> {
+      use bytes <- result.try(bit_array.base64_url_decode(payload))
+      json.parse_bits(bytes, object_decoder()) |> result.replace_error(Nil)
+    }
+    _ -> Error(Nil)
+  }
+}
+
+pub fn token_request(
+  client: Object,
+  form: List(#(String, String)),
+) -> TokenAnswer {
+  case client_metadata(client) {
+    Ok(#(endpoint, id)) -> {
+      let method =
+        dict.get(client, "authMethod") |> result.unwrap(dynamic.string("none"))
+      let secret = text(client, "clientSecret")
+      let #(form, headers) = case decode.run(method, decode.string), secret {
+        Ok("client_secret_basic"), Some(secret) -> {
+          let basic =
+            bit_array.base64_encode(
+              bit_array.from_string(
+                oauth.form_component(id) <> ":" <> oauth.form_component(secret),
+              ),
+              True,
+            )
+          #(form, [#("authorization", "Basic " <> basic)])
+        }
+        Ok("client_secret_post"), Some(secret) -> #(
+          list.append(form, [#("client_id", id), #("client_secret", secret)]),
+          [],
+        )
+        _, _ -> #(list.append(form, [#("client_id", id)]), [])
+      }
+      let body =
+        buffered.Body(
+          "application/x-www-form-urlencoded",
+          bit_array.from_string(oauth.form_query(form)),
+        )
+      case fetch_json("post", endpoint, headers, Some(body)) {
+        Ok(#(200, Some(answer))) -> decode_token_response(answer)
+        Ok(#(status, answer)) if status >= 400 && status < 500 ->
+          Refused(described("the token request", status, answer))
+        Ok(#(status, answer)) ->
+          Unasked(described("the token request", status, answer))
+        Error(reason) -> Unasked(reason)
+      }
+    }
+    Error(Nil) -> MetadataInvalid("MCP OAuth client metadata is invalid")
+  }
+}
+
+fn decode_token_response(answer: Dynamic) -> TokenAnswer {
+  case decode.run(answer, object_decoder()) {
+    Error(_) -> Unasked(described("the token request", 200, Some(answer)))
+    Ok(tokens) ->
+      case text(tokens, "access_token"), sendable(tokens) {
+        None, _ -> Unasked(described("the token request", 200, Some(answer)))
+        Some(_), True -> Tokens(tokens)
+        Some(_), False ->
+          Refused("the authorization server issued a token albedo cannot send")
+      }
+  }
+}
+
+/// The token endpoint and client ID a token request uses: an http(s) URL
+/// with a host, and a nonempty ID. Anything else can never be asked, so it
+/// is refused as invalid metadata rather than as a request that failed.
+fn client_metadata(client: Object) -> Result(#(String, String), Nil) {
+  use endpoint <- result.try(decode_field(
+    client,
+    "tokenEndpoint",
+    decode.string,
+  ))
+  use id <- result.try(decode_field(client, "clientId", decode.string))
+  case uri.parse(endpoint), id {
+    _, "" -> Error(Nil)
+    Ok(uri.Uri(scheme: Some(scheme), host: Some(host), ..)), _ if host != "" ->
+      case string.lowercase(scheme) {
+        "https" | "http" -> Ok(#(endpoint, id))
+        _ -> Error(Nil)
+      }
+    _, _ -> Error(Nil)
+  }
+}
+
+/// Whether a token response's fields describe a token albedo can send: a
+/// bearer token, in any case, or one with no `token_type` at all.
+pub fn sendable(tokens: Object) -> Bool {
+  token_type(tokens) == Ok("bearer")
+}
+
+/// The lowercase token type. Bearer is the default only when the field is
+/// absent; a present value that is not a string is an error.
+fn token_type(tokens: Object) -> Result(String, Nil) {
+  case dict.get(tokens, "token_type") {
+    Error(_) -> Ok("bearer")
+    Ok(kind) ->
+      decode.run(kind, decode.string)
+      |> result.map(string.lowercase)
+      |> result.replace_error(Nil)
+  }
+}
+
+pub fn described(what: String, status: Int, answer: Option(Dynamic)) -> String {
+  let error =
+    option.to_result(answer, Nil)
+    |> result.try(fn(answer) {
+      decode.run(answer, object_decoder()) |> result.replace_error(Nil)
+    })
+  case
+    result.try(error, fn(answer) {
+      option.to_result(text(answer, "error"), Nil)
+    })
+  {
+    Ok(error_code) -> {
+      let detail = case
+        result.try(error, fn(answer) {
+          option.to_result(text(answer, "error_description"), Nil)
+        })
+      {
+        Ok(detail) -> ": " <> scalars.take(detail, 512)
+        Error(Nil) -> ""
+      }
+      what <> " was refused (" <> error_code <> detail <> ")"
+    }
+    Error(Nil) -> what <> " failed with HTTP " <> int.to_string(status)
+  }
+}
+
+/// The status and decoded JSON body of one request, None for a body that is
+/// not JSON, or why the server could not be asked.
+pub fn fetch_json(
+  method: String,
+  url: String,
+  headers: List(#(String, String)),
+  body: Option(buffered.Body),
+) -> Result(#(Int, Option(Dynamic)), String) {
+  case
+    http.request(
+      method,
+      url,
+      [#("accept", "application/json"), ..headers],
+      body,
+      buffered.Timeouts(fetch_ms, fetch_ms),
+    )
+  {
+    Ok(buffered.Response(status, _, response)) ->
+      case bit_array.byte_size(response) <= max_body {
+        True ->
+          Ok(#(
+            status,
+            json.parse_bits(response, decode.dynamic) |> option.from_result,
+          ))
+        False -> Error("the answer was too large")
+      }
+    Error(_) -> {
+      let host = case uri.parse(url) {
+        Ok(uri.Uri(host: Some(host), ..)) -> host
+        _ -> url
+      }
+      Error("could not reach " <> host)
+    }
+  }
+}
+
+pub fn object_decoder() -> decode.Decoder(Object) {
+  decode.dict(decode.string, decode.dynamic)
+}
+
+pub fn to_dynamic(value: Object) -> Dynamic {
+  value
+  |> dict.to_list
+  |> list.map(fn(entry) { #(dynamic.string(entry.0), entry.1) })
+  |> dynamic.properties
+}
+
+pub fn encode_json(value: Dynamic) -> String {
+  types.encode_value(value) |> json.to_string
+}
+
+/// A field's value, or null when it is absent.
+pub fn field(value: Object, key: String) -> Dynamic {
+  dict.get(value, key) |> result.unwrap(term.json_null())
+}
+
+pub fn text(value: Object, key: String) -> Option(String) {
+  decode_field(value, key, decode.string) |> option.from_result
+}
+
+pub fn decode_field(
+  value: Object,
+  key: String,
+  decoder: decode.Decoder(a),
+) -> Result(a, Nil) {
+  dict.get(value, key)
+  |> result.try(fn(value) {
+    decode.run(value, decoder) |> result.replace_error(Nil)
+  })
+}

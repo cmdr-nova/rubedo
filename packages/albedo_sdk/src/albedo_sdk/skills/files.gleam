@@ -10,10 +10,10 @@ import albedo_bytes/digest
 import albedo_bytes/term_codec
 import albedo_file
 import albedo_file/info as file_info
-import albedo_process/local
 import albedo_protect
 import albedo_sdk/file_fingerprint
 import albedo_sdk/skills/frontmatter
+import albedo_sdk/skills/paths
 import gleam/bit_array
 import gleam/bool
 import gleam/dict.{type Dict}
@@ -39,9 +39,6 @@ const max_resource_entries = 2048
 const max_resource_depth = 16
 
 const max_read_bytes = 65_536
-
-/// Lookups past this many symbolic links fail with `eloop`.
-const max_link_hops = 40
 
 pub type Candidate {
   Candidate(
@@ -126,7 +123,7 @@ pub fn discover(
   home: String,
   builtin: String,
 ) -> Result(Discovery, String) {
-  use <- with_link_memo
+  use <- paths.with_link_memo
   use scanned <- result.try(scan(workspace, home, builtin))
   let #(candidates, diagnostics, limited) = scanned
   let fingerprints =
@@ -144,7 +141,7 @@ pub fn select(
   home: String,
   builtin: String,
 ) -> Result(Selection, String) {
-  use <- with_link_memo
+  use <- paths.with_link_memo
   use #(candidates, diagnostics, _) <- result.try(scan(workspace, home, builtin))
   let collected =
     list.try_fold(candidates, [], fn(acc, candidate) {
@@ -182,7 +179,7 @@ fn selected(
   resolved: String,
 ) -> Result(Selected, Nil) {
   use directory <- result.try(
-    realpath(albedo_file.dirname(source)) |> result.replace_error(Nil),
+    paths.realpath(albedo_file.dirname(source)) |> result.replace_error(Nil),
   )
   use identity <- result.map(selection_identity(directory, resolved))
   Selected(name, description, source, directory, resolved, identity)
@@ -345,7 +342,7 @@ type RootListing {
 }
 
 fn root_entries(root: String) -> RootListing {
-  case realpath(root) {
+  case paths.realpath(root) {
     Ok(resolved) ->
       case file_info.list(resolved) {
         Ok(entries) ->
@@ -461,10 +458,10 @@ type Entry {
 }
 
 fn candidate(path: String, entry: String) -> Entry {
-  case link_info(path) {
+  case paths.link_info(path) {
     Ok(file_info.Info(kind: file_info.Directory, ..))
     | Ok(file_info.Info(kind: file_info.Symlink, ..)) ->
-      case realpath(path) {
+      case paths.realpath(path) {
         Ok(directory) ->
           case file_info.read(directory) {
             Ok(file_info.Info(kind: file_info.Directory, ..)) ->
@@ -479,7 +476,7 @@ fn candidate(path: String, entry: String) -> Entry {
 }
 
 fn parse_skill(path: String, entry: String) -> Entry {
-  case realpath(path) {
+  case paths.realpath(path) {
     Ok(skill_file) ->
       case file_info.read(skill_file) {
         Ok(file_info.Info(kind: file_info.Regular, size:, ..))
@@ -525,7 +522,7 @@ type Source {
 }
 
 pub fn inputs(workspace: String, home: String, builtin: String) -> Inputs {
-  use <- with_link_memo
+  use <- paths.with_link_memo
   let #(sources, _) =
     input_roots(
       list.append(roots(workspace, home), builtin_roots(builtin)),
@@ -592,7 +589,7 @@ fn input_entry(
   sources: List(Source),
   count: Int,
 ) -> #(List(Source), Int) {
-  case link_info(path) {
+  case paths.link_info(path) {
     Ok(file_info.Info(kind: file_info.Directory, ..))
     | Ok(file_info.Info(kind: file_info.Symlink, ..)) ->
       case file_info.read(path) {
@@ -628,8 +625,8 @@ type Fingerprint {
 }
 
 fn bounded_fingerprint(path: String) -> Fingerprint {
-  let directory = realpath(albedo_file.dirname(path))
-  case realpath(path) {
+  let directory = paths.realpath(albedo_file.dirname(path))
+  case paths.realpath(path) {
     Ok(actual) -> {
       let identity = case directory {
         Ok(actual_directory) -> selection_identity(actual_directory, actual)
@@ -738,7 +735,10 @@ pub fn read_resource(
 /// files are still the ones the session selected and its frontmatter still
 /// says the same.
 fn check_selected(skill: Recorded) -> Result(#(String, String), String) {
-  case realpath(albedo_file.dirname(skill.source)), realpath(skill.source) {
+  case
+    paths.realpath(albedo_file.dirname(skill.source)),
+    paths.realpath(skill.source)
+  {
     Ok(directory), Ok(canonical) -> {
       let same =
         directory == skill.directory
@@ -874,7 +874,7 @@ fn walk_entry(
     _ -> albedo_file.join_all([relative, name])
   }
   let counted = Walk(..walk, entries: walk.entries + 1)
-  case realpath(lexical) {
+  case paths.realpath(lexical) {
     Ok(actual) ->
       case file_info.read(actual) {
         Ok(file_info.Info(kind: file_info.Directory, ..)) ->
@@ -909,10 +909,10 @@ fn read_selected_resource(
   limit: Int,
 ) -> Result(Page, String) {
   use <- bool.guard(
-    when: !valid_relative(relative),
+    when: !paths.valid_relative(relative),
     return: Error("resource must be a relative path without parent traversal"),
   )
-  case realpath(albedo_file.join_all([root, relative])) {
+  case paths.realpath(albedo_file.join_all([root, relative])) {
     Ok(actual) -> read_page(actual, offset, limit)
     Error(reason) ->
       case reason == atom.create("enoent") {
@@ -943,117 +943,6 @@ fn read_page(path: String, offset: Int, limit: Int) -> Result(Page, String) {
       }
     Ok(_) -> Error("resource is not a regular file")
     Error(_) -> Error("resource cannot be inspected")
-  }
-}
-
-fn valid_relative(relative: String) -> Bool {
-  relative != ""
-  && !albedo_file.is_absolute(relative)
-  && !string.contains(relative, "\u{0}")
-  && list.all(albedo_file.split(relative), fn(part) {
-    part != "" && part != "." && part != ".."
-  })
-}
-
-// ---------------------------------------------------------------------------
-// Paths
-
-/// `path` made absolute with every symbolic link resolved, one component at
-/// a time.
-fn realpath(path: String) -> Result(String, Atom) {
-  resolve_path(albedo_file.absolute(path), 0)
-}
-
-fn resolve_path(path: String, hops: Int) -> Result(String, Atom) {
-  use <- bool.lazy_guard(when: hops > max_link_hops, return: fn() {
-    Error(atom.create("eloop"))
-  })
-  case albedo_file.split(albedo_file.absolute(path)) {
-    [root, ..parts] -> resolve_parts(root, parts, hops)
-    [] -> Error(atom.create("enoent"))
-  }
-}
-
-fn resolve_parts(
-  current: String,
-  parts: List(String),
-  hops: Int,
-) -> Result(String, Atom) {
-  case parts {
-    [] ->
-      case link_info(current) {
-        Ok(file_info.Info(kind: file_info.Symlink, ..)) ->
-          resolve_link(current, [], hops)
-        Ok(_) -> Ok(albedo_file.absolute(current))
-        Error(reason) -> Error(file_info.reason(reason))
-      }
-    [".", ..rest] -> resolve_parts(current, rest, hops)
-    ["..", ..rest] -> resolve_parts(albedo_file.dirname(current), rest, hops)
-    [part, ..rest] -> {
-      let next = albedo_file.join_all([current, part])
-      case link_info(next) {
-        Ok(file_info.Info(kind: file_info.Symlink, ..)) ->
-          resolve_link(next, rest, hops)
-        Ok(_) -> resolve_parts(next, rest, hops)
-        Error(reason) -> Error(file_info.reason(reason))
-      }
-    }
-  }
-}
-
-fn resolve_link(
-  link: String,
-  rest: List(String),
-  hops: Int,
-) -> Result(String, Atom) {
-  case albedo_file.read_link(link) {
-    Ok(target) -> {
-      let base = case albedo_file.is_absolute(target) {
-        True -> target
-        False -> albedo_file.join_all([albedo_file.dirname(link), target])
-      }
-      resolve_path(albedo_file.join_all([base, ..rest]), hops + 1)
-    }
-    Error(err) -> Error(file_info.reason(err))
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Link lookups shared within one walk
-
-/// While a walk runs, every path component's link lookup is kept in the
-/// process dictionary, so one walk looks each shared prefix up once. On a
-/// machine starved of CPU every lookup is a wait, so the same facts are read
-/// in far fewer of them. Threading the memo through every resolution would
-/// change every signature here for a cache that lives for one call.
-fn with_link_memo(run: fn() -> a) -> a {
-  let key = memo_key()
-  case local.get(key) {
-    Some(_) -> run()
-    None -> local.with_value(key, dict.new(), run)
-  }
-}
-
-fn memo_key() -> local.Key(
-  Nil,
-  Dict(String, Result(file_info.Info, file_info.Error)),
-) {
-  local.key("albedo_sdk/skills/files", Nil)
-}
-
-fn link_info(path: String) -> Result(file_info.Info, file_info.Error) {
-  let key = memo_key()
-  case local.get(key) {
-    None -> file_info.read_link(path)
-    Some(memo) ->
-      case dict.get(memo, path) {
-        Ok(known) -> known
-        Error(Nil) -> {
-          let fresh = file_info.read_link(path)
-          local.put(key, dict.insert(memo, path, fresh))
-          fresh
-        }
-      }
   }
 }
 

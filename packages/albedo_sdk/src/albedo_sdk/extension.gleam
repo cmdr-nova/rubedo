@@ -12,6 +12,7 @@ import albedo_sdk/command
 import albedo_sdk/compaction
 import albedo_sdk/context_limits
 import albedo_sdk/editor_mcp
+import albedo_sdk/extension/conflicts
 import albedo_sdk/extension/grants
 import albedo_sdk/follow
 import albedo_sdk/generated/sql/extension_sql
@@ -57,7 +58,6 @@ import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
-import gleam/set
 import gleam/string
 import mist
 import sqlight
@@ -2507,9 +2507,7 @@ pub fn duplicate_capabilities(values: List(Managed)) -> Bool {
       list.map(value.routes, fn(route) { route.0 })
     })
   ]
-  tools != list.unique(tools)
-  || overlapping_routes(namespaces)
-  || commands != list.unique(commands)
+  conflicts.duplicate_capabilities(tools, namespaces, commands)
 }
 
 /// Host composition helper: return the first compaction strategy in the supplied
@@ -3395,97 +3393,18 @@ fn scope_model(context: ModelContext, extension: Extension) -> ModelContext {
 /// two contributions without every contributor placing it in
 /// `shared_python_modules`, or a module mixed between exclusive and shared.
 pub fn module_clash(contributions: List(Prepared)) -> Option(String) {
-  let declarations =
-    list.flat_map(contributions, fn(item) {
-      let exclusive =
-        list.map(item.value.python_modules, fn(module) {
-          #(canonical_module(module), item.extension, False)
-        })
-      let shared =
-        list.map(item.value.shared_python_modules, fn(module) {
-          #(canonical_module(module), item.extension, True)
-        })
-      list.append(exclusive, shared)
-    })
-  declarations
-  |> list.find_map(fn(entry) {
-    let #(module, extension, _) = entry
-    let matches = list.filter(declarations, fn(other) { other.0 == module })
-    let any_exclusive = list.any(matches, fn(other) { !other.2 })
-    let any_shared = list.any(matches, fn(other) { other.2 })
-    let owners =
-      matches
-      |> list.map(fn(other) { other.1 })
-      |> list.unique
-    case any_exclusive, owners, any_shared {
-      True, [first, second, ..], _ ->
-        Ok(
-          "python module "
-          <> module
-          <> " comes from both "
-          <> first
-          <> " and "
-          <> second,
-        )
-      True, [_], True ->
-        Ok(
-          "python module "
-          <> module
-          <> " cannot be declared as both exclusive and shared by "
-          <> extension,
-        )
-      True, [_], False ->
-        case list.length(matches) > 1 {
-          True ->
-            Ok(
-              "python module "
-              <> module
-              <> " comes from both "
-              <> extension
-              <> " and "
-              <> extension,
-            )
-          False -> Error(Nil)
-        }
-      True, [], _ | False, _, _ -> Error(Nil)
-    }
+  list.map(contributions, fn(item) {
+    #(
+      item.extension,
+      item.value.python_modules,
+      item.value.shared_python_modules,
+    )
   })
-  |> option.from_result
+  |> conflicts.module_clash
 }
 
 /// Deduplicate `modules` by canonical module name while preserving the first
 /// occurrence's spelling.
 pub fn unique_python_modules(modules: List(String)) -> List(String) {
-  let #(kept, _) =
-    list.fold(modules, #([], set.new()), fn(acc, module) {
-      let #(kept, seen) = acc
-      let canonical = canonical_module(module)
-      case set.contains(seen, canonical) {
-        True -> acc
-        False -> #([module, ..kept], set.insert(seen, canonical))
-      }
-    })
-  list.reverse(kept)
-}
-
-fn canonical_module(name: String) -> String {
-  case name, string.contains(name, ".") {
-    "hook", _ | "albedo_hook", _ | "albedo_plugins.hook", _ -> "albedo_hook"
-    _, True -> name
-    _, False -> "albedo_plugins." <> name
-  }
-}
-
-fn overlapping_routes(routes: List(String)) -> Bool {
-  case routes {
-    [] -> False
-    [route, ..rest] ->
-      route == ""
-      || list.any(rest, fn(other) {
-        route == other
-        || string.starts_with(route, other <> ".")
-        || string.starts_with(other, route <> ".")
-      })
-      || overlapping_routes(rest)
-  }
+  conflicts.unique_python_modules(modules)
 }

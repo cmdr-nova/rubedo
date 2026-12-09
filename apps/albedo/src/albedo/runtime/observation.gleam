@@ -5,6 +5,8 @@
 import albedo/composition/capability_catalog
 import albedo/composition/composition
 import albedo/composition/selection
+import albedo/kernel as python
+import albedo/kernel/link
 import albedo/runtime/catalog as session_catalog
 import albedo/runtime/shared
 import albedo/runtime/state as runtime_state
@@ -12,6 +14,7 @@ import albedo_protect
 import albedo_sdk/extension
 import albedo_sdk/settings
 import gleam/dict
+import gleam/erlang/process
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -330,4 +333,121 @@ pub fn retained_basis(
     dict.values(state.compositions)
       |> list.filter_map(fn(cached) { option.to_result(cached.basis, Nil) }),
   )
+}
+
+pub fn observation_failure(
+  state: runtime_state.State,
+  id: String,
+  captured: Option(runtime_state.Cached),
+  discovered: Result(runtime_state.Desired, session_catalog.Failure),
+) -> Option(session_catalog.Failure) {
+  case dict.get(state.compositions, id) |> option.from_result {
+    current if current != captured ->
+      Some(session_catalog.Superseded(session_catalog.LoadedComposition))
+    _ ->
+      case discovered {
+        Error(reason) -> Some(reason)
+        Ok(_) -> None
+      }
+  }
+}
+
+pub fn deliver_observation(
+  reply: runtime_state.ObservationReply,
+  observed: runtime_state.ObservationResult,
+  failure: Option(session_catalog.Failure),
+) -> Nil {
+  case reply, observed {
+    runtime_state.CompositionReply(reply),
+      runtime_state.CompositionResult(value)
+    ->
+      process.send(reply, case failure {
+        Some(reason) -> Error(reason)
+        None -> value
+      })
+    runtime_state.CatalogReply(reply), runtime_state.CatalogResult(value) ->
+      process.send(reply, catalog_observation_reply(value, failure))
+    _, _ -> Nil
+  }
+}
+
+fn catalog_observation_reply(
+  value: Result(runtime_state.CatalogObservation, session_catalog.Failure),
+  failure: Option(session_catalog.Failure),
+) -> Result(runtime_state.CatalogObservation, session_catalog.Failure) {
+  case failure {
+    Some(session_catalog.Superseded(session_catalog.LoadedComposition))
+    | Some(session_catalog.SessionMissing) ->
+      Error(option.unwrap(failure, session_catalog.SessionMissing))
+    // A desired-read failure must retain available loaded commands.
+    Some(reason) ->
+      case value {
+        Ok(value) ->
+          Ok(
+            runtime_state.CatalogObservation(..value, discovery: Error(reason)),
+          )
+        Error(_) -> Error(reason)
+      }
+    None -> value
+  }
+}
+
+pub fn observe_loaded_state(
+  state: runtime_state.State,
+  id: String,
+) -> Result(runtime_state.LoadedObservation, String) {
+  let revision =
+    dict.get(state.compositions, id)
+    |> option.from_result
+    |> option.then(fn(cached) { cached.loaded_revision })
+  use #(kernel, lost) <- result.try(observe_loaded_kernel(state, id))
+  use recorded <- result.try(case kernel {
+    Some(_) -> Ok(None)
+    None -> link.lookup(state.ledger, id)
+  })
+  let phase =
+    loaded_kernel_phase(dict.has_key(state.booting, id), kernel, lost, recorded)
+  Ok(runtime_state.LoadedObservation(
+    revision,
+    kernel,
+    phase,
+    option.map(recorded, fn(record) { record.kernel }),
+  ))
+}
+
+fn observe_loaded_kernel(
+  state: runtime_state.State,
+  id: String,
+) -> Result(#(Option(python.Observation), Bool), String) {
+  case dict.get(state.sessions, id) {
+    Error(_) -> Ok(#(None, False))
+    Ok(current) ->
+      case python.observation(current.kernel) {
+        Ok(observed) -> Ok(#(Some(observed), False))
+        Error(_) ->
+          case python.alive(current.kernel) {
+            False -> Ok(#(None, True))
+            True -> Error("loaded kernel observation is unavailable")
+          }
+      }
+  }
+}
+
+fn loaded_kernel_phase(
+  booting: Bool,
+  kernel: Option(python.Observation),
+  lost: Bool,
+  recorded: Option(link.Record),
+) -> runtime_state.KernelState {
+  case booting, kernel, lost, recorded {
+    True, _, _, _ -> runtime_state.KernelBooting
+    False, Some(observed), _, _ ->
+      case observed.linked {
+        True -> runtime_state.KernelAttached
+        False -> runtime_state.KernelReattaching
+      }
+    False, None, True, _ -> runtime_state.KernelLost
+    False, None, False, Some(_) -> runtime_state.KernelLost
+    False, None, False, None -> runtime_state.NoKernel
+  }
 }

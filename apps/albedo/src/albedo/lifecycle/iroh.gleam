@@ -95,35 +95,27 @@
 //// in `Timing`. Pairing turns on only while the helper's whole start still
 //// fits, so an invitation that fails for time saves nothing.
 
-import albedo/kernel/environment
+import albedo/lifecycle/iroh_companion.{
+  type Credentials, type GrantsState, GrantsState,
+}
 import albedo/lifecycle/iroh_relay
 import albedo/lifecycle/pairing.{
-  type Addresses, type Change, type Endpoint, type Invitation, Invitation,
+  type Addresses, type Change, type Endpoint, type Invitation,
 }
 import albedo/refusal.{type Refusal}
 import albedo/storage/iroh_grants.{type Browser, type Grants, Grants}
-import albedo/transfer/forwarding
-import albedo_bytes/digest
 import albedo_bytes/ids
-import albedo_bytes/term
 import albedo_clock
-import albedo_env
 import albedo_env/log
-import albedo_file
 import albedo_ports
 import albedo_process/actor_call
-import albedo_process/pinned
 import albedo_protect
-import gleam/bit_array
 import gleam/bool
-import gleam/dict
 import gleam/erlang/atom
-import gleam/erlang/charlist
 import gleam/erlang/port.{type Port}
 import gleam/erlang/process.{type Name, type Selector, type Subject, type Timer}
 import gleam/erlang/reference.{type Reference}
 import gleam/int
-import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/otp/actor
 import gleam/otp/static_supervisor as supervisor
@@ -346,19 +338,6 @@ pub opaque type Ingress {
   Ingress(key: String)
 }
 
-/// Digests of the companion credentials the actor would accept now: the
-/// running companion's, and the retiring one's, which may only confirm its
-/// last delivery.
-type Credentials {
-  Credentials(active: Option(BitArray), retiring: Option(BitArray))
-}
-
-const no_credentials = Credentials(None, None)
-
-fn published() -> pinned.Pinned(Credentials) {
-  pinned.new("albedo/lifecycle/iroh")
-}
-
 pub fn ingress(home: String) -> Ingress {
   Ingress(home)
 }
@@ -367,22 +346,12 @@ pub fn ingress(home: String) -> Ingress {
 /// published it. A refusal here needs no call to the actor, which may be busy
 /// writing the grants file. The actor still checks every call itself.
 pub fn current(ingress: Ingress, token: String) -> Bool {
-  case pinned.get(published(), ingress.key) {
-    Ok(Credentials(active: Some(active), ..)) -> matches(active, token)
-    _ -> False
-  }
+  iroh_companion.current_credential(ingress.key, token)
 }
 
 /// Whether `token` is the retiring companion's credential.
 pub fn retiring(ingress: Ingress, token: String) -> Bool {
-  case pinned.get(published(), ingress.key) {
-    Ok(Credentials(retiring: Some(retiring), ..)) -> matches(retiring, token)
-    _ -> False
-  }
-}
-
-fn matches(published: BitArray, token: String) -> Bool {
-  token != "" && digest.secure_equal(digest.sha256(<<token:utf8>>), published)
+  iroh_companion.retiring_credential(ingress.key, token)
 }
 
 /// What the actor does outside itself. `supervise` supplies the real ones;
@@ -421,7 +390,9 @@ type State {
     effects: Effects,
     owner: Subject(Message),
     subject: Subject(Message),
-    grants: Result(Grants, Nil),
+    /// Durable grants and whether their directory sync is pending.
+    /// See "Durability" in the module comment.
+    grants_state: GrantsState,
     companion: Option(Companion),
     retiring: Option(Retiring),
     invite: Option(pairing.Pending),
@@ -431,10 +402,6 @@ type State {
     flush_scheduled: Bool,
     /// What the actor last published for HTTP ingress.
     credentials: Credentials,
-    /// The grants file holds `grants`, but its directory has not been synced
-    /// since the file was put in place, so a crash could bring back the file
-    /// before it. See "Durability" in the module comment.
-    unsynced: Bool,
     moving: Option(Move),
     /// The measurement of the candidate relays in flight for the first
     /// invitation. See "The first invitation".
@@ -478,7 +445,7 @@ pub fn supervise(
               process.send_abnormal_exit(started.pid, atom.create("shutdown"))
             False -> log.warning("pairing service stopped")
           }
-          pinned.erase(published(), ingress.key)
+          iroh_companion.erase_credentials(ingress.key)
         }
       }
     })
@@ -488,7 +455,7 @@ pub fn supervise(
 fn companion_effects(home: String, port: Int, ingress: Ingress) -> Effects {
   Effects(
     find: executable,
-    spawn: fn(binary, relay) { spawn(binary, home, port, relay) },
+    spawn: fn(binary, relay) { iroh_companion.spawn(binary, home, port, relay) },
     load: fn() { iroh_grants.load(home) },
     save: fn(grants) { iroh_grants.save(home, grants) },
     sync: fn() { iroh_grants.sync(home) },
@@ -510,18 +477,15 @@ pub fn start(effects: Effects, name: Name(Message)) -> actor.StartResult(Nil) {
   actor.new_with_initialiser(1000, fn(owner) {
     // A restarted actor has no companion, so nothing its predecessor
     // published holds any more.
-    pinned.erase(published(), effects.ingress.key)
+    iroh_companion.erase_credentials(effects.ingress.key)
     let subject = process.new_subject()
-    let #(grants, unsynced) = case effects.load() {
-      Ok(iroh_grants.Loaded(grants:, settled:)) -> #(Ok(grants), !settled)
-      Error(Nil) -> #(Error(Nil), False)
-    }
+    let grants_state = iroh_companion.load_grants(effects.load())
     let state =
       State(
         effects:,
         owner:,
         subject:,
-        grants:,
+        grants_state:,
         companion: None,
         retiring: None,
         invite: None,
@@ -529,8 +493,7 @@ pub fn start(effects: Effects, name: Name(Message)) -> actor.StartResult(Nil) {
         retry: None,
         retry_ms: initial_retry_ms,
         flush_scheduled: False,
-        credentials: no_credentials,
-        unsynced:,
+        credentials: iroh_companion.no_credentials,
         moving: None,
         measuring: None,
         committed: None,
@@ -678,17 +641,9 @@ fn list_browsers(
   process.send(
     reply,
     admitted(state, caller)
-      |> result.try(fn(_) { grants(state) })
-      |> result.map(fn(grants) {
-        let browsers =
-          dict.values(grants.browsers)
-          |> list.sort(fn(left, right) { string.compare(left.id, right.id) })
-        Listing(
-          grants.enabled,
-          browsers,
-          addresses(grants),
-          pairing.measures(grants, albedo_env.get("ALBEDO_IROH_RELAY")),
-        )
+      |> result.try(fn(_) { iroh_companion.browser_listing(state.grants_state) })
+      |> result.map(fn(listing) {
+        Listing(listing.0, listing.1, listing.2, listing.3)
       }),
   )
   state
@@ -847,7 +802,7 @@ fn retirement_expired(state: State, id: Reference) -> State {
 }
 
 fn boot_enabled(state: State) -> State {
-  case state.grants, state.companion, state.retry {
+  case state.grants_state.grants, state.companion, state.retry {
     Ok(Grants(enabled: True, ..)), None, None ->
       start_companion(state, state.effects.find())
     _, _, _ -> state
@@ -901,26 +856,14 @@ fn admitted(state: State, caller: Caller) -> Result(Nil, Refusal) {
 /// Publishes the credentials HTTP ingress may let through when they changed:
 /// a companion started, retired, or stopped.
 fn publish(state: State) -> State {
-  let token = fn(companion: Companion) {
-    digest.sha256(<<companion.token:utf8>>)
-  }
   let credentials =
-    Credentials(
-      active: option.map(state.companion, token),
-      retiring: option.map(state.retiring, fn(retiring) {
-        token(retiring.companion)
-      }),
+    iroh_companion.sync_credentials(
+      state.effects.ingress.key,
+      state.credentials,
+      option.map(state.companion, fn(companion) { companion.token }),
+      option.map(state.retiring, fn(retiring) { retiring.companion.token }),
     )
-  case credentials == state.credentials {
-    True -> state
-    False -> {
-      case credentials == no_credentials {
-        True -> pinned.erase(published(), state.effects.ingress.key)
-        False -> pinned.put(published(), state.effects.ingress.key, credentials)
-      }
-      State(..state, credentials:)
-    }
-  }
+  State(..state, credentials:)
 }
 
 fn selector(state: State) -> Selector(Message) {
@@ -947,7 +890,7 @@ fn select_port(selector: Selector(Message), port: Port) -> Selector(Message) {
 fn delivered(state: State, token: String, stream: String) -> Bool {
   case state.retiring {
     Some(retiring) ->
-      digest.secure_equal(<<token:utf8>>, <<retiring.companion.token:utf8>>)
+      iroh_companion.secure_token_equal(token, retiring.companion.token)
       && retiring.stream == stream
     None -> False
   }
@@ -1039,21 +982,8 @@ fn start_companion(state: State, binary: Result(String, Nil)) -> State {
 }
 
 fn launch_companion(state: State, binary: Result(String, Nil)) -> State {
-  let relay = case state.grants {
-    Ok(grants) -> addresses(grants).relay
-    Error(Nil) -> pairing.default_relay
-  }
-  // A relay from the environment is not checked when it is set. Say so here,
-  // or an unusable one only ever shows as pairing never becoming ready.
-  case pairing.relay_origin(relay) {
-    Ok(_) -> Nil
-    Error(Nil) ->
-      log.warning(
-        "pairing: the relay "
-        <> relay
-        <> " is not an HTTPS origin albedo can use. Check ALBEDO_IROH_RELAY or run albedo pair config --relay default.",
-      )
-  }
+  let relay = iroh_companion.active_relay(state.grants_state)
+  iroh_companion.warn_invalid_relay(relay)
   case result.try(binary, state.effects.spawn(_, relay)) {
     Ok(#(port, token)) -> {
       let companion = Companion(port, token, None)
@@ -1073,133 +1003,38 @@ fn executable() -> Result(String, Nil) {
   iroh_relay.executable()
 }
 
-fn spawn(
-  executable: String,
-  home: String,
-  port: Int,
-  relay: String,
-) -> Result(#(Port, String), Nil) {
-  let token = ids.random_url(32)
-  let env =
-    list.map(
-      [
-        #("ALBEDO_IROH_DAEMON_PORT", int.to_string(port)),
-        #("ALBEDO_IROH_TOKEN", token),
-      ],
-      fn(pair) {
-        #(
-          charlist.from_string(pair.0),
-          term.to_dynamic(charlist.from_string(pair.1)),
-        )
-      },
-    )
-  let inherited =
-    environment.clean()
-    |> list.filter(fn(entry) { !result.is_ok(list.key_find(env, entry.0)) })
-  let env = list.append(inherited, env)
-  let args = [
-    "serve",
-    "--state-dir",
-    albedo_file.join(home, "iroh"),
-    "--relay",
-    relay,
-  ]
-  case
-    albedo_ports.start(executable, [
-      albedo_ports.Args(args),
-      albedo_ports.Env(env),
-      albedo_ports.Binary,
-      // The helper reports on a relay move one line at a time.
-      albedo_ports.Line(4096),
-      albedo_ports.ExitStatus,
-      albedo_ports.UseStdio,
-    ])
-  {
-    Ok(port) -> Ok(#(port, token))
-    Error(_) -> {
-      log.error("could not start albedo-iroh")
-      Error(Nil)
-    }
-  }
-}
-
 fn grants(state: State) -> Result(Grants, Refusal) {
-  state.grants
-  |> result.replace_error(refusal.Unavailable(
-    "Albedo could not read iroh-grants.json in its home folder, so pairing is off. Fix or remove the file, then restart the daemon.",
-  ))
+  iroh_companion.grants(state.grants_state)
 }
 
-/// Saves `next` and puts it in force. A save whose file is in place but not
-/// yet durable is in force too, because a restart would read that file: it
-/// answers `Ok` and marks the state unsynced, and `acknowledged` turns that
-/// into a refusal for the caller.
 fn save(state: State, next: Grants) -> #(State, Result(Nil, Refusal)) {
-  case state.effects.save(next) {
-    Ok(_) -> #(saved(state, next, False), Ok(Nil))
-    Error(iroh_grants.NotDurable) -> #(saved(state, next, True), Ok(Nil))
-    Error(iroh_grants.NotSaved) -> #(state, Error(not_saved()))
-  }
+  let #(grants_state, outcome) =
+    iroh_companion.save(
+      state.grants_state,
+      next,
+      state.effects.save,
+      state.effects.chose,
+    )
+  #(State(..state, grants_state:), outcome)
 }
 
-/// `next` in force. A new automatic choice is reported here, where it takes
-/// effect, since it decides which relay every paired app uses.
-fn saved(state: State, next: Grants, unsynced: Bool) -> State {
-  case next.automatic_relay, state.grants {
-    Some(relay), Ok(Grants(automatic_relay: before, ..))
-      if before != next.automatic_relay
-    -> state.effects.chose(relay)
-    _, _ -> Nil
-  }
-  State(..state, grants: Ok(next), unsynced:)
-}
-
-fn not_saved() -> Refusal {
-  refusal.Unavailable("Albedo could not save the pairing change.")
-}
-
-/// Retries the directory sync of an earlier save before an operation, so no
-/// later answer acknowledges a change a crash could still undo.
 fn settled(state: State) -> Result(State, Refusal) {
-  use <- bool.guard(when: !state.unsynced, return: Ok(state))
-  case state.effects.sync() {
-    Ok(Nil) -> Ok(State(..state, unsynced: False))
-    Error(Nil) -> Error(not_saved())
-  }
+  iroh_companion.settled(state.grants_state, state.effects.sync)
+  |> result.map(fn(grants_state) { State(..state, grants_state:) })
 }
 
-/// `outcome`, unless the change behind it is not yet durable.
 fn acknowledged(
   state: State,
   outcome: Result(value, Refusal),
 ) -> Result(value, Refusal) {
-  case state.unsynced, outcome {
-    True, Ok(_) -> Error(not_saved())
-    _, _ -> outcome
-  }
-}
-
-fn addresses(grants: Grants) -> Addresses {
-  pairing.addresses(grants, albedo_env.get("ALBEDO_IROH_RELAY"))
+  iroh_companion.acknowledged(state.grants_state, outcome)
 }
 
 /// The short host name, when the invitation's reader accepts it: 1 to 32
 /// ASCII letters, digits, and hyphens. An address or any other name is left
 /// out rather than shown altered.
 pub fn computer_name(host: String) -> String {
-  let plain =
-    string.to_utf_codepoints(host)
-    |> list.all(fn(point) {
-      let code = string.utf_codepoint_to_int(point)
-      code == 45
-      || { code >= 48 && code <= 57 }
-      || { code >= 65 && code <= 90 }
-      || { code >= 97 && code <= 122 }
-    })
-  case plain && host != "" && string.code_unit_size(host) <= 32 {
-    True -> host
-    False -> ""
-  }
+  iroh_companion.computer_name(host)
 }
 
 /// The address change made from the addresses tagged `observed`, decided
@@ -1210,10 +1045,9 @@ fn plan(
   web_url: Change,
   relay: Change,
 ) -> Result(pairing.Reconfiguration, Refusal) {
-  use grants <- result.try(grants(state))
-  pairing.configure(
-    pairing.State(grants, state.invite),
-    albedo_env.get("ALBEDO_IROH_RELAY"),
+  iroh_companion.plan(
+    state.grants_state,
+    state.invite,
     observed,
     web_url,
     relay,
@@ -1226,30 +1060,34 @@ fn configure(
   caller: Caller,
   decision: pairing.Reconfiguration,
 ) -> #(State, Result(Addresses, Refusal)) {
-  case decision, caller {
-    pairing.Reconfiguration(save: False, addresses:, ..), _ -> #(
-      state,
-      Ok(addresses),
+  let is_paired = case caller {
+    Paired(..) -> True
+    Local -> False
+  }
+  case
+    iroh_companion.configure(
+      state.grants_state,
+      is_paired,
+      decision,
+      state.effects.save,
+      state.effects.chose,
     )
-    // The paired app would lose its own connection with nothing proven.
-    pairing.Reconfiguration(restart: True, ..), Paired(..) -> #(
-      state,
-      Error(refusal.IrohMoveRequired),
-    )
-    pairing.Reconfiguration(state: next, addresses:, restart:, ..), _ ->
-      // A saved change ends the pending move. A failed save changes
-      // nothing, so the move and its helper endpoint stay as they were.
-      case save(state, next.grants) {
-        #(_, Error(reason)) -> #(state, Error(reason))
-        #(state, Ok(Nil)) ->
-          apply_saved_configuration(state, next, addresses, restart)
-      }
+  {
+    iroh_companion.ConfigureUnchanged(addresses) -> #(state, Ok(addresses))
+    iroh_companion.ConfigureRefused(reason) -> #(state, Error(reason))
+    iroh_companion.ConfigureSaved(grants_state:, invite:, addresses:, restart:) ->
+      apply_saved_configuration(
+        State(..state, grants_state:),
+        invite,
+        addresses,
+        restart,
+      )
   }
 }
 
 fn apply_saved_configuration(
   state: State,
-  next: pairing.State,
+  next_invite: Option(pairing.Pending),
   addresses: Addresses,
   restart: Bool,
 ) -> #(State, Result(Addresses, Refusal)) {
@@ -1263,12 +1101,7 @@ fn apply_saved_configuration(
       ),
     )
   let state =
-    State(
-      ..state,
-      invite: next.invitation,
-      retry: None,
-      retry_ms: initial_retry_ms,
-    )
+    State(..state, invite: next_invite, retry: None, retry_ms: initial_retry_ms)
   // Only a local caller restarts the companion: a paired app's
   // relay change is staged instead.
   let state = stop_companion(state, Local)
@@ -1279,28 +1112,18 @@ fn enable(
   state: State,
   measured: Option(String),
 ) -> #(State, Result(Nil, Refusal)) {
-  let environment_relay = albedo_env.get("ALBEDO_IROH_RELAY")
-  case
-    result.map(grants(state), pairing.enable(_, environment_relay, measured))
-  {
-    Error(reason) -> #(state, Error(reason))
-    Ok(None) -> #(state, Ok(Nil))
-    Ok(Some(next)) ->
-      case state.effects.find() {
-        Error(Nil) -> #(
-          state,
-          Error(refusal.Unavailable(
-            "albedo-iroh is not installed on the daemon host",
-          )),
-        )
-        Ok(binary) -> {
-          let #(state, outcome) = save(state, next)
-          case outcome {
-            Ok(Nil) -> #(start_companion(state, Ok(binary)), outcome)
-            Error(_) -> #(state, outcome)
-          }
-        }
-      }
+  let #(grants_state, started, outcome) =
+    iroh_companion.enable(
+      state.grants_state,
+      measured,
+      state.effects.find,
+      state.effects.save,
+      state.effects.chose,
+    )
+  let state = State(..state, grants_state:)
+  case started {
+    Some(binary) -> #(start_companion(state, Ok(binary)), outcome)
+    None -> #(state, outcome)
   }
 }
 
@@ -1318,37 +1141,39 @@ fn disable(state: State, caller: Caller) -> #(State, Result(Nil, Refusal)) {
     Local -> drop_retiring(state)
     Paired(..) -> state
   }
-  let decided =
-    grants(state)
-    |> result.map(fn(grants) {
-      pairing.disable(pairing.State(grants, state.invite))
-    })
-  case decided {
-    Error(reason) -> #(state, Error(reason))
-    Ok(None) -> #(state, Ok(Nil))
-    Ok(Some(next)) -> {
-      let #(state, outcome) = save(state, next.grants)
-      case outcome, caller {
+  case
+    iroh_companion.disable(
+      state.grants_state,
+      state.invite,
+      state.effects.save,
+      state.effects.chose,
+    )
+  {
+    iroh_companion.DisableFailed(reason) -> #(state, Error(reason))
+    iroh_companion.DisableUnchanged -> #(state, Ok(Nil))
+    iroh_companion.DisableSaveFailed(grants_state, reason) -> {
+      let state = State(..state, grants_state:)
+      case caller {
         // The file still says pairing is on, but the computer asked for the
         // helper to stop, and it stops until the next start or invitation.
-        Error(reason), Local -> #(
+        Local -> #(
           cancel_waiting(stop_companion(state, Local), reason),
           Error(reason),
         )
-        Error(reason), Paired(..) -> #(state, Error(reason))
-        Ok(Nil), _ -> {
-          let state = cancel_waiting(state, paused())
-          #(
-            State(
-              ..stop_companion(state, caller),
-              invite: next.invitation,
-              retry: None,
-              retry_ms: initial_retry_ms,
-            ),
-            Ok(Nil),
-          )
-        }
+        Paired(..) -> #(state, Error(reason))
       }
+    }
+    iroh_companion.DisableSaved(grants_state:, invite:) -> {
+      let state = cancel_waiting(State(..state, grants_state:), paused())
+      #(
+        State(
+          ..stop_companion(state, caller),
+          invite:,
+          retry: None,
+          retry_ms: initial_retry_ms,
+        ),
+        Ok(Nil),
+      )
     }
   }
 }
@@ -1370,11 +1195,7 @@ fn request_invitation(
   name: Option(String),
   reply: Subject(Result(Invitation, Refusal)),
 ) -> State {
-  let first = case state.grants {
-    Ok(grants) -> pairing.measures(grants, albedo_env.get("ALBEDO_IROH_RELAY"))
-    Error(Nil) -> False
-  }
-  case first {
+  case iroh_companion.should_measure(state.grants_state) {
     True -> await_measurement(state, caller, deadline, name, reply)
     False -> turn_on(state, caller, deadline, name, None, reply)
   }
@@ -1455,10 +1276,11 @@ fn turn_on(
   reply: Subject(Result(Invitation, Refusal)),
 ) -> State {
   let remaining = deadline - albedo_clock.monotonic_ms()
-  let needed = case state.grants {
-    Ok(Grants(enabled: False, ..)) -> state.effects.timing.online_ms
-    _ -> 1
-  }
+  let needed =
+    iroh_companion.needed_start_ms(
+      state.grants_state,
+      state.effects.timing.online_ms,
+    )
   use <- bool.lazy_guard(when: remaining < needed, return: fn() {
     process.send(reply, Error(companion_not_ready()))
     state
@@ -1581,19 +1403,8 @@ fn issue(
   name: Option(String),
   reply: Subject(Result(Invitation, Refusal)),
 ) -> State {
-  let web_url = case state.grants {
-    Ok(grants) -> addresses(grants).web_url
-    Error(Nil) -> pairing.default_web_url
-  }
-  let invite =
-    Invitation(
-      ids.random_url(32),
-      pairing.wire_expiry(albedo_clock.system_seconds()),
-      endpoint,
-      web_url,
-      computer_name(forwarding.hostname()),
-    )
-  let pending = pairing.pending(invite.code, name, albedo_clock.monotonic_ms())
+  let #(invite, pending) =
+    iroh_companion.build_invitation(state.grants_state, endpoint, name)
   process.send(reply, Ok(invite))
   State(..state, invite: Some(pending))
 }
@@ -1601,7 +1412,7 @@ fn issue(
 fn authenticate(state: State, token: String) -> Result(Companion, Refusal) {
   case state.companion {
     Some(companion) ->
-      case digest.secure_equal(<<token:utf8>>, <<companion.token:utf8>>) {
+      case iroh_companion.secure_token_equal(token, companion.token) {
         True -> Ok(companion)
         False -> Error(refusal.IrohAuthenticationRequired)
       }
@@ -1618,9 +1429,12 @@ fn authorized_browser(
   token: String,
   id: String,
 ) -> Result(Grants, Refusal) {
-  use _ <- result.try(authenticate(state, token))
-  use grants <- result.try(grants(state))
-  pairing.authorized(grants, id) |> result.replace(grants)
+  iroh_companion.authorized_browser(
+    state.grants_state,
+    option.map(state.companion, fn(companion) { companion.token }),
+    token,
+    id,
+  )
 }
 
 fn redeem(
@@ -1630,26 +1444,21 @@ fn redeem(
   id: String,
   name: String,
 ) -> #(State, Result(Nil, Refusal)) {
-  let decided = {
-    use _ <- result.try(authenticate(state, token))
-    use grants <- result.try(grants(state))
-    pairing.redeem(
-      pairing.State(grants, state.invite),
-      code,
-      id,
-      name,
-      albedo_clock.monotonic_ms(),
-      albedo_clock.system_seconds(),
-    )
-  }
-  case decided {
+  case authenticate(state, token) {
     Error(reason) -> #(state, Error(reason))
-    Ok(pairing.AlreadyGranted) -> #(state, Ok(Nil))
-    Ok(pairing.Granted(next)) ->
-      case save(state, next.grants) {
-        #(saved, Ok(Nil)) -> #(State(..saved, invite: next.invitation), Ok(Nil))
-        #(_, Error(reason)) -> #(state, Error(reason))
-      }
+    Ok(_) -> {
+      let #(grants_state, invite, outcome) =
+        iroh_companion.redeem(
+          state.grants_state,
+          state.invite,
+          code,
+          id,
+          name,
+          state.effects.save,
+          state.effects.chose,
+        )
+      #(State(..state, grants_state:, invite:), outcome)
+    }
   }
 }
 
@@ -1658,7 +1467,13 @@ fn redeem(
 fn record_connection(state: State, grants: Grants, id: String) -> State {
   case pairing.record_connection(grants, id, albedo_clock.system_seconds()) {
     None -> state
-    Some(grants) -> schedule_flush(State(..state, grants: Ok(grants)))
+    Some(grants) ->
+      schedule_flush(
+        State(
+          ..state,
+          grants_state: GrantsState(..state.grants_state, grants: Ok(grants)),
+        ),
+      )
   }
 }
 
@@ -1670,15 +1485,16 @@ fn schedule_flush(state: State) -> State {
 }
 
 fn flush_connections(state: State) -> State {
-  let state = State(..state, flush_scheduled: False)
-  case state.grants {
-    Error(_) -> state
-    Ok(grants) ->
-      case save(state, grants) {
-        #(next, Ok(_)) if !next.unsynced -> next
-        #(next, Ok(_)) -> schedule_flush(next)
-        #(_, Error(_)) -> schedule_flush(state)
-      }
+  let #(grants_state, reschedule) =
+    iroh_companion.flush_grants(
+      state.grants_state,
+      state.effects.save,
+      state.effects.chose,
+    )
+  let state = State(..state, flush_scheduled: False, grants_state:)
+  case reschedule {
+    True -> schedule_flush(state)
+    False -> state
   }
 }
 
@@ -1687,26 +1503,29 @@ fn rename(
   id: String,
   name: String,
 ) -> #(State, Result(Bool, Refusal)) {
-  case result.map(grants(state), pairing.rename(_, id, name)) {
-    Error(reason) -> #(state, Error(reason))
-    Ok(Error(Nil)) -> #(state, Ok(False))
-    Ok(Ok(None)) -> #(state, Ok(True))
-    Ok(Ok(Some(next))) -> {
-      let #(state, outcome) = save(state, next)
-      #(state, result.replace(outcome, True))
-    }
-  }
+  let #(grants_state, outcome) =
+    iroh_companion.rename(
+      state.grants_state,
+      id,
+      name,
+      state.effects.save,
+      state.effects.chose,
+    )
+  #(State(..state, grants_state:), outcome)
 }
 
 fn revoke(state: State, id: String) -> #(State, Result(Nil, Refusal)) {
-  case result.map(grants(state), pairing.revoke(_, id)) {
-    Error(reason) -> #(state, Error(reason))
-    Ok(None) -> #(state, Ok(Nil))
-    Ok(Some(next)) ->
-      case save(state, next) {
-        #(state, Ok(Nil)) -> #(revoked(state, id), Ok(Nil))
-        failed -> failed
-      }
+  let #(grants_state, was_revoked, outcome) =
+    iroh_companion.revoke(
+      state.grants_state,
+      id,
+      state.effects.save,
+      state.effects.chose,
+    )
+  let state = State(..state, grants_state:)
+  case was_revoked {
+    True -> #(revoked(state, id), outcome)
+    False -> #(state, outcome)
   }
 }
 
@@ -1801,11 +1620,10 @@ fn answer_move(
 /// A line the running helper wrote: `online <tag>` once it serves the new
 /// relay of move `tag` too, or `offline <tag>` when it could not.
 fn reported(state: State, line: BitArray) -> State {
-  let report = bit_array.to_string(line) |> result.unwrap("")
-  case state.moving, string.split_once(report, " ") {
-    Some(move), Ok(#(kind, tag)) ->
-      case tag == int.to_string(move.tag), kind, move.phase {
-        True, "online", Coming(reply) -> {
+  case state.moving {
+    Some(move) ->
+      case iroh_companion.parse_move_report(line, move.tag), move.phase {
+        iroh_companion.MoveOnline, Coming(reply) -> {
           let _cancelled = process.cancel_timer(move.timer)
           let id = reference.new()
           let confirm_ms = state.effects.move_ms.1
@@ -1820,10 +1638,11 @@ fn reported(state: State, line: BitArray) -> State {
             moving: Some(Move(..move, id:, timer:, phase: Proving)),
           )
         }
-        True, "offline", _ -> abandon_move(state, refusal.IrohRelayUnreachable)
-        _, _, _ -> state
+        iroh_companion.MoveOffline, _ ->
+          abandon_move(state, refusal.IrohRelayUnreachable)
+        _, _ -> state
       }
-    _, _ -> state
+    None -> state
   }
 }
 
@@ -1853,10 +1672,6 @@ fn confirm_move(
   }
 }
 
-fn token_matches(signer: String, token: String, expected: String) -> Bool {
-  signer != "" && digest.secure_equal(<<token:utf8>>, <<expected:utf8>>)
-}
-
 fn confirm_proving_move(
   state: State,
   signer: String,
@@ -1865,7 +1680,7 @@ fn confirm_proving_move(
   companion: Companion,
   endpoint: Endpoint,
 ) -> #(State, Result(Addresses, Refusal)) {
-  use <- bool.guard(!token_matches(signer, token, move.token), #(
+  use <- bool.guard(!iroh_companion.token_matches(signer, token, move.token), #(
     state,
     Error(refusal.IrohMoveNotFound),
   ))
@@ -1878,8 +1693,8 @@ fn confirm_committed_move(
   token: String,
   committed: String,
 ) -> #(State, Result(Addresses, Refusal)) {
-  case token_matches(signer, token, committed), grants(state) {
-    True, Ok(grants) -> #(state, Ok(addresses(grants)))
+  case iroh_companion.token_matches(signer, token, committed), grants(state) {
+    True, Ok(grants) -> #(state, Ok(iroh_companion.addresses(grants)))
     _, _ -> #(state, Error(refusal.IrohMoveNotFound))
   }
 }
@@ -1898,7 +1713,7 @@ fn commit_move(
     use grants <- result.try(grants(state))
     plan(
       state,
-      pairing.addresses_tag(addresses(grants)),
+      pairing.addresses_tag(iroh_companion.addresses(grants)),
       pairing.Keep,
       move.change,
     )

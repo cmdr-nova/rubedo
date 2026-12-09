@@ -13,6 +13,10 @@
 
 import albedo_clock
 import albedo_ext_mcp/channels_wire
+import albedo_ext_mcp/client_protocol.{
+  type Channel, type Era, type Frames, Closed, Exited, Frames, Legacy, Line,
+  Modern, Other,
+} as protocol
 import albedo_ext_mcp/http
 import albedo_ext_mcp/jsonrpc.{type Incoming, type Rejection}
 import albedo_http/buffered
@@ -23,9 +27,8 @@ import albedo_ports/unix_socket
 import albedo_process/actor_call
 import albedo_sdk/network
 import albedo_sdk/network_context
-import gleam/bit_array
 import gleam/bool
-import gleam/bytes_tree.{type BytesTree}
+import gleam/bytes_tree
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -36,19 +39,7 @@ import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
-import gleam/string
 import gleam/string_tree.{type StringTree}
-
-const newest_modern_version = "2026-07-28"
-
-/// Revisions without a handshake, newest first: each request carries its
-/// version and the client's capabilities in `_meta`.
-const modern_versions = [newest_modern_version]
-
-const offered_legacy_version = "2025-11-25"
-
-/// Revisions opened with `initialize`, newest first; the first is offered.
-const legacy = [offered_legacy_version, "2025-06-18", "2025-03-26", "2024-11-05"]
 
 /// How long a stdio server may leave the `server/discover` probe unanswered
 /// before `initialize` follows it. The probe stays open, so a slow 2026-07-28
@@ -62,7 +53,7 @@ const max_pages = 100
 /// basic/versioning). A server advertising it under `capabilities.extensions`
 /// may be sent `events/*`; a client declares it per request to say it
 /// understands them.
-pub const events_extension = "io.modelcontextprotocol/events"
+pub const events_extension = protocol.events_extension
 
 /// How long closing an HTTP session waits for its DELETE.
 const delete_ms = 1500
@@ -133,33 +124,6 @@ pub opaque type Client {
   /// which, because only a 2026-07-28 server negotiates extensions per
   /// request.
   Client(subject: Subject(Message), pid: Pid, opened: Dynamic, modern: Bool)
-}
-
-/// What one byte channel reported: the stdio server's port, or the socket a
-/// socket server answers on.
-type Channel {
-  /// A frame's bytes, without the newline, and whether a newline ended it
-  /// rather than the channel's buffer.
-  Line(bytes: BitArray, complete: Bool)
-  /// The stdio server's program exited with `status`.
-  Exited(status: Int)
-  /// The socket's peer closed it, or the connection failed.
-  Closed
-  Other
-}
-
-/// The bytes of a frame still arriving over a byte channel, and how many so
-/// far, which the line cap is checked against.
-type Frames {
-  Frames(bytes: BytesTree, size: Int)
-}
-
-/// The protocol a server was found to speak.
-type Era {
-  /// A 2026-07-28 or later server: no session, `_meta` on every request.
-  Modern(version: String)
-  /// A server that `initialize` opened at this version.
-  Legacy(version: String)
 }
 
 type Message {
@@ -372,7 +336,7 @@ pub fn pid(client: Client) -> Pid {
 /// The capabilities the server declared in `server/discover` or
 /// `initialize`.
 pub fn capabilities(client: Client) -> Dynamic {
-  declared(client.opened)
+  protocol.declared(client.opened)
 }
 
 /// Whether the server speaks a 2026-07-28 revision. Only such a server
@@ -400,20 +364,7 @@ pub fn extension(client: Client, identifier: String) -> Option(Dynamic) {
 /// experimental object is not revision-scoped, so a server opened with the
 /// legacy `initialize` handshake declares it too, and `modern` is not asked.
 pub fn channel(client: Client) -> Bool {
-  declares_channel(declared(client.opened))
-}
-
-/// Whether a `capabilities` object declares the channel capability, which
-/// the contract spells as an object under its name.
-fn declares_channel(capabilities: Dynamic) -> Bool {
-  decode.run(
-    capabilities,
-    decode.at(
-      ["experimental", "claude/channel"],
-      decode.dict(decode.string, decode.dynamic),
-    ),
-  )
-  |> result.is_ok
+  protocol.declares_channel(protocol.declared(client.opened))
 }
 
 /// Has the client hand `notify` each channel event the server pushes: first
@@ -428,22 +379,10 @@ pub fn on_channel(
   process.send(client.subject, WatchChannel(notify))
 }
 
-fn declared(opened: Dynamic) -> Dynamic {
-  decode.run(opened, decode.at(["capabilities"], decode.dynamic))
-  |> result.unwrap(dynamic.properties([]))
-}
-
 /// What the server says about itself when it opens: its `instructions`, else
 /// its `serverInfo` description or title, else "". Untrusted and unbounded.
 pub fn description(client: Client) -> String {
-  [["instructions"], ["serverInfo", "description"], ["serverInfo", "title"]]
-  |> list.find_map(fn(path) {
-    case decode.run(client.opened, decode.at(path, decode.string)) {
-      Ok(text) if text != "" -> Ok(text)
-      _ -> Error(Nil)
-    }
-  })
-  |> result.unwrap("")
+  protocol.description(client.opened)
 }
 
 /// Has the client call `changed` whenever the server says its tools,
@@ -538,27 +477,13 @@ fn pages(
   collected: List(List(Dynamic)),
   left: Int,
 ) -> Result(List(Dynamic), Failure) {
-  let params = case cursor {
-    None -> "{}"
-    Some(cursor) ->
-      json.to_string(json.object([#("cursor", json.string(cursor))]))
-  }
+  let params = protocol.page_params(cursor)
   use page <- result.try(request(client, method, params, timeout))
-  let decoder = {
-    use items <- decode.field(key, decode.list(decode.dynamic))
-    use next <- decode.optional_field(
-      "nextCursor",
-      None,
-      decode.optional(decode.string),
-    )
-    decode.success(#(items, next))
-  }
-  case decode.run(page, decoder) {
-    Error(_) -> Error(Invalid(method <> " returned no " <> key))
-    Ok(#(items, None)) -> Ok(list.flatten(list.reverse([items, ..collected])))
-    Ok(#(_, Some(_))) if left <= 1 ->
-      Error(Invalid(method <> " paginated past " <> int.to_string(max_pages)))
-    Ok(#(items, next)) ->
+  case protocol.decode_page(method, key, page, left, max_pages) {
+    protocol.PageInvalid(reason) -> Error(Invalid(reason))
+    protocol.PageDone(items) ->
+      Ok(list.flatten(list.reverse([items, ..collected])))
+    protocol.PageMore(items, next) ->
       pages(client, method, key, timeout, next, [items, ..collected], left - 1)
   }
 }
@@ -585,9 +510,11 @@ fn run(
   let subject = process.new_subject()
   let link = case transport {
     Stdio(executable, arguments, environment) ->
-      open(executable, arguments, environment) |> result.map(Pipe)
+      protocol.open_port(executable, arguments, environment)
+      |> result.map(Pipe)
     Socket(path) ->
-      unix_socket.connect(path, line_bytes, startup_ms) |> result.map(Wire)
+      unix_socket.connect(path, protocol.line_bytes, startup_ms)
+      |> result.map(Wire)
     Http(url, headers, auth) -> Ok(Web(url, headers, auth, None, dict.new()))
   }
   case link {
@@ -642,7 +569,7 @@ fn probe(state: State) -> Result(State, String) {
     [],
     [],
     wait,
-    Some(Modern(newest_modern_version)),
+    Some(Modern(protocol.newest_modern_version)),
   ))
   update_opening(state, fn(opening) { Opening(..opening, probe: Some(id)) })
 }
@@ -663,13 +590,15 @@ fn loop(state: State) -> Nil {
   let selector = case state.link {
     Pipe(port) ->
       selector
-      |> albedo_ports.select(port, fn(event) { FromChannel(classify(event)) })
+      |> albedo_ports.select(port, fn(event) {
+        FromChannel(protocol.classify(event))
+      })
       |> process.select_other(fn(_) { FromChannel(Other) })
     Wire(socket) -> {
       // One line a pass: the rest waits in the socket until the loop is back.
       unix_socket.ready(socket)
       unix_socket.select(selector, socket, fn(event) {
-        FromChannel(classify_socket(event))
+        FromChannel(protocol.classify_socket(event))
       })
     }
     Web(..) -> selector
@@ -821,101 +750,9 @@ fn send_request(
       next_id: id + 1,
       pending: dict.insert(state.pending, id, Pending(waiter, timer)),
     )
-  let #(params, headers) = framed(era, method, params, parameters, extensions)
+  let #(params, headers) =
+    protocol.framed(era, method, params, parameters, extensions)
   send(state, Some(id), jsonrpc.request(id, method, params), headers, timeout)
-}
-
-/// A request's params and the HTTP headers its revision asks for.
-fn framed(
-  era: Option(Era),
-  method: String,
-  params: String,
-  parameters: List(#(String, String)),
-  extensions: List(String),
-) -> #(String, List(#(String, String))) {
-  case era {
-    None -> #(params, [])
-    Some(Legacy(_)) -> #(params, [])
-    Some(Modern(version)) -> {
-      let headers = [
-        #("mcp-protocol-version", version),
-        #("mcp-method", method),
-        ..list.map(parameters, fn(header) {
-          #(header.0, header_value(header.1))
-        })
-      ]
-      let headers = case named(method, params) {
-        Some(name) -> [#("mcp-name", header_value(name)), ..headers]
-        None -> headers
-      }
-      #(jsonrpc.with_meta(params, meta(version, extensions)), headers)
-    }
-  }
-}
-
-/// The per-request `_meta` of the 2026-07-28 revision (basic/index, "_meta").
-/// Each extension in `extensions` is declared with empty settings, which says
-/// the client understands it.
-fn meta(version: String, extensions: List(String)) -> json.Json {
-  let capabilities = case extensions {
-    [] -> json.object([])
-    _ ->
-      json.object([
-        #(
-          "extensions",
-          json.object(
-            list.map(extensions, fn(identifier) {
-              #(identifier, json.object([]))
-            }),
-          ),
-        ),
-      ])
-  }
-  json.object([
-    #("io.modelcontextprotocol/protocolVersion", json.string(version)),
-    #(
-      "io.modelcontextprotocol/clientInfo",
-      json.object([
-        #("name", json.string("albedo")),
-        #("version", json.string("1")),
-      ]),
-    ),
-    #("io.modelcontextprotocol/clientCapabilities", capabilities),
-  ])
-}
-
-/// What `Mcp-Name` carries: the tool, prompt, or event type name, or the
-/// resource URI. `events/poll` names the event type it subscribes to.
-fn named(method: String, params: String) -> Option(String) {
-  let key = case method {
-    "tools/call" | "prompts/get" | "events/poll" -> Ok("name")
-    "resources/read" -> Ok("uri")
-    _ -> Error(Nil)
-  }
-  case key {
-    Error(Nil) -> None
-    Ok(key) ->
-      json.parse(params, decode.at([key], decode.string)) |> option.from_result
-  }
-}
-
-/// A header value as the 2026-07-28 Streamable HTTP "Value Encoding" asks:
-/// as is when it is plain visible ASCII, else base64 between the sentinels.
-fn header_value(value: String) -> String {
-  let plain =
-    list.all(string.to_utf_codepoints(value), fn(point) {
-      let code = string.utf_codepoint_to_int(point)
-      code >= 0x20 && code <= 0x7E
-    })
-    && string.trim(value) == value
-    && !{
-      string.starts_with(value, "=?base64?") && string.ends_with(value, "?=")
-    }
-  case plain {
-    True -> value
-    False ->
-      "=?base64?" <> bit_array.base64_encode(<<value:utf8>>, True) <> "?="
-  }
 }
 
 /// Sends one frame. Over HTTP a worker posts it; `id` is the request it
@@ -928,21 +765,25 @@ fn send(
   timeout: Int,
 ) -> Result(State, String) {
   case state.link {
-    Pipe(port) -> sent(albedo_ports.send(port, frame_line(frame)), state)
-    Wire(socket) -> sent(unix_socket.send(socket, frame_line(frame)), state)
+    Pipe(port) ->
+      sent(albedo_ports.send(port, protocol.frame_line(frame)), state)
+    Wire(socket) ->
+      sent(unix_socket.send(socket, protocol.frame_line(frame)), state)
     Web(url, base, auth, session, workers) as web -> {
       let owner = state.subject
-      let headers = post_headers(base, session, state.era, headers)
+      let headers = protocol.post_headers(base, session, state.era, headers)
       let resumable = case state.era {
         Some(Legacy(_)) -> True
         _ -> False
       }
       let in_session = session != None
       let sink = sink(owner)
+      let auth_callbacks =
+        option.map(auth, fn(auth) { #(auth.token, auth.challenged) })
       let worker =
         spawn_routed(fn() {
           let posted =
-            authorized(auth, headers, fn(headers) {
+            protocol.authorized(auth_callbacks, headers, fn(headers) {
               http.post(
                 url,
                 headers,
@@ -976,57 +817,6 @@ fn send(
           )
       }
     }
-  }
-}
-
-/// Runs `post` with the sign-in's bearer token. A 401 refreshes the token
-/// once and posts again (2026-07-28 basic/authorization, "Token
-/// Handling"); a challenge that remains, or a 403 for a wider scope, is the
-/// sign-in's to record (Error). The server refused before running anything,
-/// so posting again is safe. Without a sign-in a challenge is a refusal.
-fn authorized(
-  auth: Option(Auth),
-  headers: List(#(String, String)),
-  post: fn(List(#(String, String))) -> http.Outcome,
-) -> Result(http.Outcome, String) {
-  case auth {
-    None ->
-      case post(headers) {
-        http.Challenged(status, _) -> Ok(http.Refused(status))
-        outcome -> Ok(outcome)
-      }
-    Some(auth) -> authorized_with(auth, headers, post)
-  }
-}
-
-fn authorized_with(
-  auth: Auth,
-  headers: List(#(String, String)),
-  post: fn(List(#(String, String))) -> http.Outcome,
-) -> Result(http.Outcome, String) {
-  use token <- result.try(auth.token(None))
-  case post(bearer(headers, token)), token {
-    http.Challenged(401, _), Some(refused) -> {
-      use fresh <- result.try(auth.token(Some(refused)))
-      case post(bearer(headers, fresh)) {
-        http.Challenged(status, challenge) ->
-          Error(auth.challenged(status, challenge))
-        outcome -> Ok(outcome)
-      }
-    }
-    http.Challenged(status, challenge), _ ->
-      Error(auth.challenged(status, challenge))
-    outcome, _ -> Ok(outcome)
-  }
-}
-
-fn bearer(
-  headers: List(#(String, String)),
-  token: Option(String),
-) -> List(#(String, String)) {
-  case token {
-    Some(token) -> [#("authorization", "Bearer " <> token), ..headers]
-    None -> headers
   }
 }
 
@@ -1120,27 +910,11 @@ fn line(
   bytes: BitArray,
   complete: Bool,
 ) -> Result(State, String) {
-  let Frames(partial, size) = state.frames
-  let size = size + bit_array.byte_size(bytes)
-  use <- bool.guard(
-    when: size > http.max_message_bytes,
-    return: Error("the MCP server sent a line too long"),
-  )
-  let partial = bytes_tree.append(partial, bytes)
-  case complete {
-    False -> Ok(State(..state, frames: Frames(partial, size)))
-    True -> {
-      let state = State(..state, frames: Frames(bytes_tree.new(), 0))
-      case bit_array.to_string(bytes_tree.to_bit_array(partial)) {
-        Ok("") -> Ok(state)
-        Ok(text) ->
-          case jsonrpc.decode(text) {
-            Ok(messages) -> list.try_fold(messages, state, receive)
-            Error(Nil) -> Ok(state)
-          }
-        Error(Nil) -> Ok(state)
-      }
-    }
+  use step <- result.try(protocol.append_line(state.frames, bytes, complete))
+  case step {
+    protocol.Partial(frames) -> Ok(State(..state, frames:))
+    protocol.Complete(frames, messages) ->
+      list.try_fold(messages, State(..state, frames:), receive)
   }
 }
 
@@ -1221,7 +995,7 @@ fn receive_channel(state: State, params: Dynamic) -> State {
 /// message hop before the listener registers. A server that declared no
 /// channel capability has its notification dropped either way.
 fn channel_notification(state: State, event: channels_wire.Event) -> State {
-  case declares_channel(state.capabilities), state.channel {
+  case protocol.declares_channel(state.capabilities), state.channel {
     False, _ -> state
     True, Some(notify) -> {
       notify(event)
@@ -1273,71 +1047,15 @@ fn opened(
   }
 }
 
-/// Reads the probe's answer: a DiscoverResult or an
-/// UnsupportedProtocolVersionError names the versions a modern server
-/// speaks; any other error means a server that needs `initialize`
-/// (2026-07-28 basic/versioning, "Backward Compatibility"). Albedo speaks
-/// one modern version, the one it probed with, so a modern server that
-/// refuses it can only be opened with `initialize`.
 fn discovered(
   state: State,
   outcome: Result(Dynamic, Rejection),
 ) -> Result(State, String) {
-  let versions = case outcome {
-    Ok(value) -> {
-      let decoder = {
-        use versions <- decode.field(
-          "supportedVersions",
-          decode.list(decode.string),
-        )
-        decode.success(#(versions, value))
-      }
-      decode.run(value, decoder) |> option.from_result
-    }
-    Error(jsonrpc.Rejection(code:, data:, ..))
-      if code == jsonrpc.unsupported_protocol_version
-    ->
-      decode.run(data, decode.at(["supported"], decode.list(decode.string)))
-      |> result.map(fn(versions) { #(versions, dynamic.properties([])) })
-      |> option.from_result
-    Error(_) -> None
-  }
-  case versions, outcome {
-    Some(#(versions, opened)), Ok(_) ->
-      case first_shared(modern_versions, versions) {
-        Ok(version) -> ready(state, Modern(version), opened)
-        Error(Nil) -> handshake_for(state, versions)
-      }
-    // A modern server that does not speak albedo's modern version.
-    Some(#(versions, _)), Error(_) -> handshake_for(state, versions)
-    None, Error(jsonrpc.Rejection(code:, message:, ..))
-      if code == jsonrpc.header_mismatch
-      || code == jsonrpc.missing_client_capability
-    -> Error("the MCP server refused server/discover: " <> message)
-    None, _ -> handshake(state)
-  }
-}
-
-fn first_shared(
-  ours: List(String),
-  theirs: List(String),
-) -> Result(String, Nil) {
-  list.find(ours, list.contains(theirs, _))
-}
-
-/// Falls back to `initialize` when the versions a modern server named
-/// include one albedo opens that way.
-fn handshake_for(
-  state: State,
-  versions: List(String),
-) -> Result(State, String) {
-  case first_shared(legacy, versions) {
-    Ok(_) -> handshake(state)
-    Error(Nil) ->
-      Error(
-        "the MCP server speaks no protocol albedo supports: "
-        <> string.join(versions, ", "),
-      )
+  case protocol.evaluate_discover(outcome) {
+    protocol.ReadyModern(version, opened) ->
+      ready(state, Modern(version), opened)
+    protocol.FallbackHandshake -> handshake(state)
+    protocol.DiscoverFailed(reason) -> Error(reason)
   }
 }
 
@@ -1346,19 +1064,7 @@ fn handshake(state: State) -> Result(State, String) {
   case state.opening {
     Some(Opening(handshake: Declined(reason), ..)) -> Error(reason)
     Some(Opening(handshake: Unsent, ..)) -> {
-      let params =
-        json.object([
-          #("protocolVersion", json.string(offered_legacy_version)),
-          #("capabilities", json.object([])),
-          #(
-            "clientInfo",
-            json.object([
-              #("name", json.string("albedo")),
-              #("version", json.string("1")),
-            ]),
-          ),
-        ])
-        |> json.to_string
+      let params = protocol.initialize_params()
       let id = state.next_id
       use state <- result.map(send_request(
         state,
@@ -1383,26 +1089,7 @@ fn initialized(
   opening: Opening,
   outcome: Result(Dynamic, Rejection),
 ) -> Result(State, String) {
-  let decoder = {
-    use version <- decode.field("protocolVersion", decode.string)
-    decode.success(version)
-  }
-  let accepted = case outcome {
-    Error(rejection) ->
-      Error("the MCP server refused to initialize: " <> rejection.message)
-    Ok(value) ->
-      case decode.run(value, decoder) {
-        Error(_) ->
-          Error("the MCP server answered initialize without a protocol version")
-        Ok(version) ->
-          case list.contains(legacy, version) {
-            True -> Ok(#(version, value))
-            False ->
-              Error("the MCP server speaks unsupported protocol " <> version)
-          }
-      }
-  }
-  case accepted, opening.probe {
+  case protocol.evaluate_initialize(outcome), opening.probe {
     // A stdio probe still open may yet be answered by a modern server.
     Error(reason), Some(_) ->
       Ok(
@@ -1458,7 +1145,7 @@ fn ready(state: State, era: Era, opened: Dynamic) -> Result(State, String) {
     Legacy(_) -> False
   }
   process.send(opening.started, Ok(#(state.subject, opened, modern)))
-  let capabilities = declared(opened)
+  let capabilities = protocol.declared(opened)
   let state = case opening.probe {
     Some(id) -> forget(state, id)
     None -> state
@@ -1473,32 +1160,12 @@ fn ready(state: State, era: Era, opened: Dynamic) -> Result(State, String) {
     Legacy(_), Pipe(_) -> Ok(state)
     Legacy(_), Wire(_) -> Ok(state)
     Modern(_), _ ->
-      case changes(capabilities) {
+      case protocol.changes(capabilities) {
         True -> subscribe(state)
         False -> Ok(state)
       }
     Legacy(_), Web(..) -> Ok(listen(state, 0))
   }
-}
-
-/// Whether the server says any of its lists can change, event types
-/// included.
-fn changes(capabilities: Dynamic) -> Bool {
-  list.any(["tools", "resources", "prompts"], fn(kind) {
-    decode.run(capabilities, decode.at([kind, "listChanged"], decode.bool))
-    == Ok(True)
-  })
-  || events_changes(capabilities)
-}
-
-/// Whether the server declared that its event types can change
-/// (`extensions["io.modelcontextprotocol/events"].listChanged`).
-fn events_changes(capabilities: Dynamic) -> Bool {
-  decode.run(
-    capabilities,
-    decode.at(["extensions", events_extension, "listChanged"], decode.bool),
-  )
-  == Ok(True)
 }
 
 /// Asks a modern server for its list changes with `subscriptions/listen`
@@ -1510,35 +1177,10 @@ fn subscribe(state: State) -> Result(State, String) {
     Pipe(_) | Wire(_) -> {
       let id = state.next_id
       let state = State(..state, next_id: id + 1)
-      let #(frame, _) = subscription(state, id)
+      let #(frame, _) = protocol.subscription(state.era, state.capabilities, id)
       send(state, None, frame, [], 10_000)
     }
   }
-}
-
-fn subscription(
-  state: State,
-  id: Int,
-) -> #(StringTree, List(#(String, String))) {
-  let filters = [
-    #("toolsListChanged", json.bool(True)),
-    #("resourcesListChanged", json.bool(True)),
-    #("promptsListChanged", json.bool(True)),
-  ]
-  let filters = case events_changes(state.capabilities) {
-    True -> list.append(filters, [#("eventsListChanged", json.bool(True))])
-    False -> filters
-  }
-  let params =
-    json.object([#("notifications", json.object(filters))])
-    |> json.to_string
-  let extensions = case events_changes(state.capabilities) {
-    True -> [events_extension]
-    False -> []
-  }
-  let #(params, headers) =
-    framed(state.era, "subscriptions/listen", params, [], extensions)
-  #(jsonrpc.request(id, "subscriptions/listen", params), headers)
 }
 
 /// Opens the stream an HTTP server sends its own messages on: the GET
@@ -1552,18 +1194,19 @@ fn listen(state: State, failures: Int) -> State {
         Some(Modern(_)) -> {
           let id = state.next_id
           let state = State(..state, next_id: id + 1)
-          let #(frame, headers) = subscription(state, id)
+          let #(frame, headers) =
+            protocol.subscription(state.era, state.capabilities, id)
           #(http.Subscribe(frame, id), headers, state)
         }
         _ -> #(http.Get(state.last_event), [], state)
       }
-      let headers = post_headers(base, session, state.era, headers)
+      let headers = protocol.post_headers(base, session, state.era, headers)
       let in_session = session != None
       let owner = state.subject
       let sink = sink(owner)
       let worker =
         spawn_routed(fn() {
-          let headers = bearer(headers, current_token(auth))
+          let headers = protocol.bearer(headers, current_token(auth))
           process.send(
             owner,
             Listened(http.listen(url, headers, how, in_session, sink)),
@@ -1586,30 +1229,19 @@ fn listened(state: State, end: http.StreamEnd) -> Result(State, String) {
     Listening(_, failures) -> failures
     _ -> 0
   }
-  case end {
-    http.Unsupported | http.Closed -> Ok(State(..state, listener: Silent))
-    http.StreamSessionGone -> Error("the MCP server ended the session")
-    http.Dropped(last_event, retry, heard) -> {
-      let failures = case heard {
-        True -> 0
-        False -> failures + 1
-      }
-      let state = State(..state, last_event: last_event)
-      case failures > max_listen_failures {
-        True -> Ok(State(..state, listener: Silent))
-        False -> {
-          let backoff =
-            int.min(
-              1000 * int.bitwise_shift_left(1, failures),
-              max_listen_wait_ms,
-            )
-          let wait =
-            int.max(backoff, option.unwrap(retry, 0))
-            |> int.min(max_listen_wait_ms)
-          albedo_clock.send_after(state.subject, wait, Relisten)
-          Ok(State(..state, listener: Waiting(failures)))
-        }
-      }
+  case
+    protocol.evaluate_stream_end(
+      end,
+      failures,
+      max_listen_failures,
+      max_listen_wait_ms,
+    )
+  {
+    protocol.StopListening -> Ok(State(..state, listener: Silent))
+    protocol.StreamSessionEnded -> Error("the MCP server ended the session")
+    protocol.Reconnect(last_event, failures, wait) -> {
+      albedo_clock.send_after(state.subject, wait, Relisten)
+      Ok(State(..state, last_event:, listener: Waiting(failures)))
     }
   }
 }
@@ -1717,8 +1349,8 @@ fn shut(state: State, failure: StartError) -> Nil {
           network_context.connection_options(),
           "DELETE",
           url,
-          post_headers(headers, Some(session), era, [])
-            |> bearer(current_token(auth)),
+          protocol.post_headers(headers, Some(session), era, [])
+            |> protocol.bearer(current_token(auth)),
           None,
           buffered.Timeouts(delete_ms, delete_ms),
           follow_redirects: False,
@@ -1727,56 +1359,6 @@ fn shut(state: State, failure: StartError) -> Nil {
     }
     Web(..), _ -> Nil
   }
-}
-
-/// The headers of one HTTP request: a 2025-11-25 session's id and version
-/// go on every one after `initialize`; `extra` are the message's own.
-fn post_headers(
-  headers: List(#(String, String)),
-  session: Option(String),
-  era: Option(Era),
-  extra: List(#(String, String)),
-) -> List(#(String, String)) {
-  let extra = case era {
-    Some(Legacy(version)) -> [#("mcp-protocol-version", version), ..extra]
-    _ -> extra
-  }
-  let extra = case session {
-    Some(session) -> [#("mcp-session-id", session), ..extra]
-    None -> extra
-  }
-  [
-    #("content-type", "application/json"),
-    #("accept", "application/json, text/event-stream"),
-    ..list.append(extra, headers)
-  ]
-}
-
-/// Lines longer than this arrive in pieces the client joins, over a port or
-/// a socket.
-const line_bytes = 1_048_576
-
-/// Opens the server's port: newline-delimited frames in, lines out. The
-/// calling process owns it.
-fn open(
-  executable: String,
-  arguments: List(String),
-  environment: Environment,
-) -> Result(Port, String) {
-  albedo_ports.start(executable, [
-    albedo_ports.Args(arguments),
-    albedo_ports.Env(environment),
-    albedo_ports.Line(line_bytes),
-    albedo_ports.Binary,
-    albedo_ports.UseStdio,
-    albedo_ports.ExitStatus,
-    albedo_ports.Hide,
-  ])
-}
-
-/// The frame and the newline that ends it, as both local channels send it.
-fn frame_line(frame: StringTree) -> BytesTree {
-  bytes_tree.from_string_tree(string_tree.append(frame, "\n"))
 }
 
 /// The connection after a channel took the frame, or ended because its peer
@@ -1791,20 +1373,4 @@ fn sent(written: Result(Nil, String), state: State) -> Result(State, String) {
 /// Closing the port closes the server's stdin, which ends it.
 fn close_port(port: Port) -> Nil {
   albedo_ports.close(port)
-}
-
-fn classify(event: albedo_ports.Event) -> Channel {
-  case event {
-    albedo_ports.LineData(bytes, complete) -> Line(bytes, complete)
-    albedo_ports.Exited(status) -> Exited(status)
-    _ -> Other
-  }
-}
-
-fn classify_socket(event: unix_socket.Event) -> Channel {
-  case event {
-    unix_socket.Line(bytes, complete) -> Line(bytes, complete)
-    unix_socket.Closed -> Closed
-    unix_socket.Other -> Other
-  }
 }

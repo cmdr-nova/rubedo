@@ -25,6 +25,7 @@ import albedo_http/pool
 import albedo_http/route.{type Route}
 import albedo_http/socket.{type Socket}
 import albedo_http/tls.{type Trust}
+import albedo_http/wire
 import albedo_protect
 import gleam/bit_array
 import gleam/bool
@@ -39,7 +40,6 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string_tree.{type StringTree}
-import gleam/uri
 
 /// A streaming HTTP connection owned by the process that opened it.
 pub opaque type Connection {
@@ -314,51 +314,7 @@ fn valid_header(header: #(String, String)) -> Bool {
 
 /// Whether `name` is a nonempty RFC 9110 HTTP field-name token.
 pub fn is_field_name(name: String) -> Bool {
-  name != "" && token(bit_array.from_string(name))
-}
-
-// HTTP field names use the ASCII token alphabet.
-fn token(name: BitArray) -> Bool {
-  case name {
-    <<>> -> True
-    <<byte, rest:bytes>> -> is_token_byte(byte) && token(rest)
-    _ -> False
-  }
-}
-
-fn is_token_byte(byte: Int) -> Bool {
-  is_ascii_alnum(byte) || is_token_symbol(byte)
-}
-
-fn is_ascii_alnum(byte: Int) -> Bool {
-  in_range(byte, 0x61, 0x7A)
-  || in_range(byte, 0x41, 0x5A)
-  || in_range(byte, 0x30, 0x39)
-}
-
-fn in_range(byte: Int, low: Int, high: Int) -> Bool {
-  byte >= low && byte <= high
-}
-
-fn is_token_symbol(byte: Int) -> Bool {
-  case byte {
-    0x21
-    | 0x23
-    | 0x24
-    | 0x25
-    | 0x26
-    | 0x27
-    | 0x2A
-    | 0x2B
-    | 0x2D
-    | 0x2E
-    | 0x5E
-    | 0x5F
-    | 0x60
-    | 0x7C
-    | 0x7E -> True
-    _ -> False
-  }
+  wire.is_field_name(name)
 }
 
 // A body `request_body.zstd` or `gzip` wrapped goes out compressed, under
@@ -617,43 +573,16 @@ fn send_prepared(
   length: Int,
   prepared: request_body.Prepared,
 ) -> Result(Nil, SendFailure) {
-  // A caller that signs its host header (Bedrock's SigV4) sends its own.
-  let signed = list.any(headers, fn(header) { lowercase(header.0) == "host" })
   let head =
-    string_tree.from_strings([
+    wire.request_head(
       request.method,
-      " ",
       request.target,
-      " HTTP/1.1\r\n",
-    ])
-  let head = case signed {
-    True -> head
-    False ->
-      string_tree.append_tree(
-        head,
-        string_tree.from_strings(["host: ", host_header(request), "\r\n"]),
-      )
-  }
-  let head = case request.method {
-    "GET" -> head
-    _ ->
-      string_tree.append_tree(
-        head,
-        string_tree.from_strings([
-          "content-length: ",
-          int.to_string(length),
-          "\r\n",
-        ]),
-      )
-  }
-  let head =
-    list.fold(headers, head, fn(head, header) {
-      string_tree.append_tree(
-        head,
-        string_tree.from_strings([header.0, ": ", header.1, "\r\n"]),
-      )
-    })
-    |> string_tree.append("\r\n")
+      request.transport,
+      request.host,
+      request.port,
+      headers,
+      length,
+    )
   // No HTTP head or body bytes precede this check, including on pool reuse.
   case check_guard(request.guard) {
     Error(why) -> Error(Refused(why))
@@ -688,17 +617,6 @@ fn check_guard(guard: Option(Guard)) -> Result(Nil, String) {
         Ok(result) -> result
         Error(Nil) -> Error("request guard failed")
       }
-  }
-}
-
-fn host_header(request: Request) -> String {
-  let name = case has_bytes(request.host, ":") {
-    True -> "[" <> request.host <> "]"
-    False -> request.host
-  }
-  case request.transport, request.port {
-    Tcp, 80 | Tls, 443 -> name
-    _, port -> name <> ":" <> int.to_string(port)
   }
 }
 
@@ -831,14 +749,11 @@ fn handle_head(
   rest: BitArray,
 ) -> Result(#(Message, State), #(Error, State)) {
   // An interim response; the final one follows.
-  case status >= 100 && status < 200 && status != 101 {
+  case wire.is_interim_status(status) {
     True -> next(State(..state, phase: ReadingHead(rest)))
     False -> {
       let frame = framing.of(status, headers)
-      let reusable =
-        version == #(1, 1)
-        && frame != framing.Close
-        && !framing.closing(headers)
+      let reusable = wire.is_reusable(version, frame, headers)
       Ok(#(
         Headers(status, headers, frame == framing.Done),
         State(..state, phase: ReadingBody(frame, rest), reusable:),
@@ -897,24 +812,15 @@ fn await(
   on_close: OnClose,
   wait: Option(Int),
 ) -> Result(#(Message, State), #(Error, State)) {
-  case state.receive_deadline {
-    Some(deadline) -> {
-      let remaining = deadline - albedo_clock.monotonic_ms()
-      case remaining <= 0, wait {
-        True, _ -> Error(#(TimedOut, state))
-        False, Some(wait) ->
-          await_bytes(
-            state,
-            buffer,
-            phase,
-            on_close,
-            Some(int.min(wait, remaining)),
-          )
-        False, None ->
-          await_bytes(state, buffer, phase, on_close, Some(remaining))
-      }
-    }
-    None -> await_bytes(state, buffer, phase, on_close, wait)
+  case
+    wire.effective_wait(
+      state.receive_deadline,
+      albedo_clock.monotonic_ms(),
+      wait,
+    )
+  {
+    Ok(wait) -> await_bytes(state, buffer, phase, on_close, wait)
+    Error(Nil) -> Error(#(TimedOut, state))
   }
 }
 
@@ -1076,50 +982,17 @@ fn parse_url(
   method: String,
   options: Options,
 ) -> Result(Request, Nil) {
-  use parsed <- result.try(uri.parse(url))
-  let transport = case parsed.scheme {
-    Some("https") -> Ok(#(Tls, 443))
-    Some("http") -> Ok(#(Tcp, 80))
-    _ -> Error(Nil)
-  }
-  let host = case parsed.host {
-    Some("") | None -> Error(Nil)
-    Some(host) -> Ok(host)
-  }
-  let forbidden =
-    option.is_some(parsed.userinfo) || option.is_some(parsed.fragment)
-  case transport, host, forbidden {
-    Ok(#(transport, default)), Ok(host), False -> {
-      let port = case parsed.port {
-        None -> Ok(default)
-        Some(port) if port > 0 && port <= 65_535 -> Ok(port)
-        Some(_) -> Error(Nil)
-      }
-      use port <- result.map(port)
-      Request(
-        transport:,
-        host:,
-        port:,
-        target: request_target(parsed.path, parsed.query),
-        method:,
-        guard: options.guard,
-        route: options.route,
-        trust: options.trust,
-      )
-    }
-    _, _, _ -> Error(Nil)
-  }
-}
-
-fn request_target(path: String, query: Option(String)) -> String {
-  let path = case path {
-    "" -> "/"
-    path -> path
-  }
-  case query {
-    Some(query) -> path <> "?" <> query
-    None -> path
-  }
+  use parsed <- result.map(wire.parse_url(url))
+  Request(
+    transport: parsed.transport,
+    host: parsed.host,
+    port: parsed.port,
+    target: parsed.target,
+    method:,
+    guard: options.guard,
+    route: options.route,
+    trust: options.trust,
+  )
 }
 
 fn failure(context: String, reason: Dynamic) -> String {
