@@ -319,13 +319,7 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
       process.send(reply, Nil)
       actor.continue(state)
     }
-    Lookup(bot, reply) -> {
-      process.send(reply, case dict.get(state.bots, bot) {
-        Ok(live) -> #(live.bot, live.status)
-        Error(_) -> #(None, unknown())
-      })
-      actor.continue(state)
-    }
+    Lookup(bot, reply) -> lookup_live_bot(state, bot, reply)
     MemoryReply(session, bot, channel, msg, reply) -> {
       process.send(
         reply,
@@ -346,24 +340,41 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
           actor.continue(line_from(state, bot, live, line))
         _ -> actor.continue(state)
       }
-    Down(process.ProcessDown(pid: pid, ..)) -> {
-      let crashed =
-        dict.to_list(state.bots)
-        |> list.find(fn(entry) {
-          option.map({ entry.1 }.bot, port.pid) == Some(pid)
-        })
-      case crashed {
-        Ok(#(bot, live)) ->
-          actor.continue(put(
-            state,
-            bot,
-            failed(live, "the bot process stopped unexpectedly"),
-          ))
-        Error(_) -> actor.continue(state)
-      }
-    }
+    Down(process.ProcessDown(pid: pid, ..)) -> bot_process_down(state, pid)
     Down(process.PortDown(..)) -> actor.continue(state)
   }
+}
+
+fn bot_process_down(
+  state: State,
+  pid: process.Pid,
+) -> actor.Next(State, Message) {
+  let crashed =
+    dict.to_list(state.bots)
+    |> list.find(fn(entry) {
+      option.map({ entry.1 }.bot, port.pid) == Some(pid)
+    })
+  case crashed {
+    Ok(#(bot, live)) ->
+      actor.continue(put(
+        state,
+        bot,
+        failed(live, "the bot process stopped unexpectedly"),
+      ))
+    Error(_) -> actor.continue(state)
+  }
+}
+
+fn lookup_live_bot(
+  state: State,
+  bot: String,
+  reply: Subject(#(Option(port.Bot), Status)),
+) -> actor.Next(State, Message) {
+  process.send(reply, case dict.get(state.bots, bot) {
+    Ok(live) -> #(live.bot, live.status)
+    Error(_) -> #(None, unknown())
+  })
+  actor.continue(state)
 }
 
 fn permit_memory_reply(
