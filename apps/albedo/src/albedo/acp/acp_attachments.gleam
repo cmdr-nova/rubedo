@@ -301,20 +301,7 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
       }
     }
     Release(session, digest, reply) -> {
-      let entry = entry(state, session)
-      case entry.attachment {
-        Some(held) ->
-          case acp.same(held.digest, digest) {
-            True ->
-              reply_with(
-                put(state, session, Entry(..entry, attachment: None)),
-                reply,
-                Nil,
-              )
-            False -> reply_with(state, reply, Nil)
-          }
-        None -> reply_with(state, reply, Nil)
-      }
+      release_lease(state, session, digest, reply)
     }
     ClaimUnused(session, ledger, cutoff, token, reply) -> {
       let claimed = case entry(state, session).attachment {
@@ -363,6 +350,28 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
         fingerprint,
         catalogue,
       )
+  }
+}
+
+fn release_lease(
+  state: State,
+  session: String,
+  digest: acp.Digest,
+  reply: Subject(Nil),
+) -> actor.Next(State, Message) {
+  let entry = entry(state, session)
+  case entry.attachment {
+    Some(held) ->
+      case acp.same(held.digest, digest) {
+        True ->
+          reply_with(
+            put(state, session, Entry(..entry, attachment: None)),
+            reply,
+            Nil,
+          )
+        False -> reply_with(state, reply, Nil)
+      }
+    None -> reply_with(state, reply, Nil)
   }
 }
 
