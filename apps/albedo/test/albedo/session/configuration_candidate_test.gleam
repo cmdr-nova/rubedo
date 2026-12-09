@@ -165,45 +165,51 @@ fn step(harness: h.Harness, op: Op) -> Nil {
         }
       }
     }
-    Race(names) -> {
-      let answers = process.new_subject()
-      list.each(names, fn(name) {
-        let racer =
-          Edit(
-            stale: False,
-            name: Some(name),
-            pinned: None,
-            archived: None,
-            model: None,
-            effort: None,
-            pin_before: None,
-          )
-        process.spawn(fn() {
-          process.send(answers, #(name, change(harness, before, racer)))
-        })
-      })
-      let outcomes =
-        list.map(names, fn(_) {
-          let assert Ok(outcome) = process.receive(answers, 30_000)
-          outcome
-        })
-      let winners =
-        list.filter_map(outcomes, fn(outcome) {
-          case outcome.1 {
-            Ok(_) -> Ok(outcome.0)
-            Error(reason) -> {
-              assert reason == refusal.ConfigurationChanged
-                as string.inspect(outcomes)
-              Error(Nil)
-            }
-          }
-        })
-      let after = configuration(harness)
-      let assert [winner] = winners as string.inspect(outcomes)
-      assert after.name == Some(winner)
-      assert after.revision == before.revision + 1
-    }
+    Race(names) -> race_changes(harness, before, names)
   }
+}
+
+fn race_changes(
+  harness: h.Harness,
+  before: config.Configuration,
+  names: List(String),
+) -> Nil {
+  let answers = process.new_subject()
+  list.each(names, fn(name) {
+    let racer =
+      Edit(
+        stale: False,
+        name: Some(name),
+        pinned: None,
+        archived: None,
+        model: None,
+        effort: None,
+        pin_before: None,
+      )
+    process.spawn(fn() {
+      process.send(answers, #(name, change(harness, before, racer)))
+    })
+  })
+  let outcomes =
+    list.map(names, fn(_) {
+      let assert Ok(outcome) = process.receive(answers, 30_000)
+      outcome
+    })
+  let winners =
+    list.filter_map(outcomes, fn(outcome) {
+      case outcome.1 {
+        Ok(_) -> Ok(outcome.0)
+        Error(reason) -> {
+          assert reason == refusal.ConfigurationChanged
+            as string.inspect(outcomes)
+          Error(Nil)
+        }
+      }
+    })
+  let after = configuration(harness)
+  let assert [winner] = winners as string.inspect(outcomes)
+  assert after.name == Some(winner)
+  assert after.revision == before.revision + 1
 }
 
 /// Fields the contract always accepts on a current revision.
