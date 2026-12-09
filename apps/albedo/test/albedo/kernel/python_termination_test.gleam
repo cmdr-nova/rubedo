@@ -2,6 +2,7 @@
 //// the signal helper return a partial response or duplicate a target identity.
 
 import albedo/kernel/driver
+import albedo/kernel/kernel_link_fixture
 import albedo/kernel/launch
 import albedo/kernel/link
 import albedo/kernel/native
@@ -44,22 +45,7 @@ fn failing_stop_rig() -> StopRig {
     }
   }
   let own = fn(groups) { process.send(listener, groups) }
-  let ledger =
-    link.Link(
-      persist: fn(_, _, _, _) { Ok(Nil) },
-      ack: fn(_) { Nil },
-      number: fn(_) { Ok(Nil) },
-      renumber: fn(_, _) { Ok(Nil) },
-      pending: fn() { Ok([]) },
-      call: fn(_) { link.Fresh },
-      reply: fn(_, _, _, _) { Ok(Nil) },
-      record: fn(_) { Nil },
-      forget:,
-      own:,
-      orphan: fn() { Ok(Nil) },
-      read_media: fn(_, _) { Error("no cell media") },
-      lose: fn(_) { Nil },
-    )
+  let ledger = link.Link(..kernel_link_fixture.new(), forget:, own:)
   let ready = process.new_subject()
   let relay = process.spawn_unlinked(fn() { stand_in_relay(ready) })
   let assert Ok(named) = process.receive(ready, 5000)
