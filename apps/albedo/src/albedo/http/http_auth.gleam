@@ -220,20 +220,7 @@ fn apply_settings_patch(
           current,
           changes,
         )
-        |> result.map_error(fn(error) {
-          case error {
-            selection.ConflictingStrategies -> #(
-              400,
-              "selection_conflict",
-              "choose one compaction strategy in each patch",
-            )
-            selection.InvalidSelection(detail) -> #(
-              400,
-              "selection_invalid",
-              detail,
-            )
-          }
-        })
+        |> result.map_error(selection_patch_error)
       },
       commit_defaults,
       core_settings.all(runtime.installed(host)),
@@ -265,6 +252,19 @@ fn apply_settings_patch(
         })
       })
     _ -> patch_group(fn(_, publish) { publish() })
+  }
+}
+
+fn selection_patch_error(
+  error: selection.SelectionError,
+) -> #(Int, String, String) {
+  case error {
+    selection.ConflictingStrategies -> #(
+      400,
+      "selection_conflict",
+      "choose one compaction strategy in each patch",
+    )
+    selection.InvalidSelection(detail) -> #(400, "selection_invalid", detail)
   }
 }
 
