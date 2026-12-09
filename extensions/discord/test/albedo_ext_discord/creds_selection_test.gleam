@@ -845,23 +845,7 @@ fn gate_case_gen() -> qcheck.Generator(GateCase) {
 pub fn selection_and_standing_gating_property_test_() -> albedo_property.Timed {
   use <- albedo_property.within(500)
   use gc <- albedo_property.run(24, gate_case_gen())
-  let state_box: Subject(Result(#(Bool, Bool), Subject(#(Bool, Bool)))) = {
-    let assert Ok(s) =
-      // A bot is created only in a session that is not importing, so the
-      // generated standing applies once it exists.
-      actor.new(#(False, gc.moved))
-      |> actor.on_message(fn(cur, msg) {
-        case msg {
-          Ok(next) -> actor.continue(next)
-          Error(reply) -> {
-            process.send(reply, cur)
-            actor.continue(cur)
-          }
-        }
-      })
-      |> actor.start
-    s.data
-  }
+  let state_box = standing_actor(gc.moved)
   let standing_fn = fn() {
     let #(imp, mov) = actor.call(state_box, 5000, Error)
     Some(Standing(importing: imp, moved: mov))
@@ -873,7 +857,44 @@ pub fn selection_and_standing_gating_property_test_() -> albedo_property.Timed {
     },
     standing: standing_fn,
   ))
-  case gc.override {
+  set_session_override(fix, gc.override)
+  let assert Ok(bot) =
+    ledger.create_at(fix.db, fix.home, session, "gate-bot", tok_a, owner_id)
+  actor.send(state_box, Ok(#(gc.importing, gc.moved)))
+  let want =
+    case gc.override {
+      Some(v) -> v
+      None -> gc.default_enabled
+    }
+    && !gc.importing
+    && !gc.moved
+
+  check_ingest_gate(fix, bot, want)
+  check_manager_gate(fix, bot, want, state_box)
+}
+
+fn standing_actor(
+  moved: Bool,
+) -> Subject(Result(#(Bool, Bool), Subject(#(Bool, Bool)))) {
+  let assert Ok(s) =
+    // A bot is created only in a session that is not importing, so the
+    // generated standing applies once it exists.
+    actor.new(#(False, moved))
+    |> actor.on_message(fn(cur, msg) {
+      case msg {
+        Ok(next) -> actor.continue(next)
+        Error(reply) -> {
+          process.send(reply, cur)
+          actor.continue(cur)
+        }
+      }
+    })
+    |> actor.start
+  s.data
+}
+
+fn set_session_override(fix: Fixture, flag: Option(Bool)) -> Nil {
+  case flag {
     None -> Nil
     Some(flag) -> {
       let val = case flag {
@@ -893,17 +914,9 @@ pub fn selection_and_standing_gating_property_test_() -> albedo_property.Timed {
       Nil
     }
   }
-  let assert Ok(bot) =
-    ledger.create_at(fix.db, fix.home, session, "gate-bot", tok_a, owner_id)
-  actor.send(state_box, Ok(#(gc.importing, gc.moved)))
-  let want =
-    case gc.override {
-      Some(v) -> v
-      None -> gc.default_enabled
-    }
-    && !gc.importing
-    && !gc.moved
+}
 
+fn check_ingest_gate(fix: Fixture, bot: ledger.Bot, want: Bool) -> Nil {
   // 1. Ingest gates: message, recall capture, reaction, and typing.
   let _ = fix.inbox.take()
   let #(hooks, woke) = wake_hooks()
@@ -959,7 +972,14 @@ pub fn selection_and_standing_gating_property_test_() -> albedo_property.Timed {
       assert recorded == []
     }
   }
+}
 
+fn check_manager_gate(
+  fix: Fixture,
+  bot: ledger.Bot,
+  want: Bool,
+  state_box: Subject(Result(#(Bool, Bool), Subject(#(Bool, Bool)))),
+) -> Nil {
   // 2. Manager reconcile & MemoryReply gate.
   let launches = process.new_subject()
   let gateway = manager.new()
