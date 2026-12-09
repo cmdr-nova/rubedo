@@ -131,20 +131,7 @@ pub fn settings_tables_route(
       |> result.map_error(invalid),
     )
     use values <- result.try(
-      list.try_fold(sections, dict.new(), fn(values, section) {
-        let decoder =
-          decode.optional_field(
-            section,
-            None,
-            decode.optional(decode.dict(decode.string, decode.dynamic)),
-            decode.success,
-          )
-        case decode.run(document, decoder) {
-          Ok(None) -> Ok(values)
-          Ok(Some(fields)) -> Ok(dict.merge(values, fields))
-          Error(_) -> Error(section <> " settings must be an object")
-        }
-      })
+      settings_values(sections, document)
       |> result.map_error(invalid),
     )
     let read = fn(fields, key, decoder, kind) {
@@ -175,5 +162,25 @@ pub fn settings_tables_route(
       read(fields, key, table, "a table of strings")
     })
     |> result.map(json.object)
+  })
+}
+
+fn settings_values(
+  sections: List(String),
+  document: Dynamic,
+) -> Result(dict.Dict(String, Dynamic), String) {
+  list.try_fold(sections, dict.new(), fn(values, section) {
+    let decoder =
+      decode.optional_field(
+        section,
+        None,
+        decode.optional(decode.dict(decode.string, decode.dynamic)),
+        decode.success,
+      )
+    case decode.run(document, decoder) {
+      Ok(None) -> Ok(values)
+      Ok(Some(fields)) -> Ok(dict.merge(values, fields))
+      Error(_) -> Error(section <> " settings must be an object")
+    }
   })
 }
