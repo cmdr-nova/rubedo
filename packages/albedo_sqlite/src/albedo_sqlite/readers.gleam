@@ -5,6 +5,7 @@
 //// exits.
 
 import albedo_process
+import albedo_process/actor_call
 import albedo_sqlite
 import albedo_sqlite/generated/sql/readers_sql
 import gleam/erlang/process.{type Subject}
@@ -177,10 +178,14 @@ pub fn run(pool: Pool, run: fn(sqlight.Connection) -> a) -> Result(a, Nil) {
 /// connection whose close SQLite refused.
 /// A callback queued after `close` never runs, and its `run` answers
 /// `Error(Nil)` once the pool stops. The caller waits at most five seconds
-/// and crashes after that.
+/// and returns an error if the pool stops or times out.
 pub fn close(pool: Pool) -> Result(Nil, String) {
   let Pool(subject) = pool
-  actor.call(subject, 5000, Close)
+  case actor_call.try_call(subject, 5000, Close) {
+    Ok(outcome) -> outcome
+    Error(actor_call.CalleeDown) -> Error("sqlite reader pool stopped")
+    Error(actor_call.TimedOut) -> Error("sqlite reader pool timed out closing")
+  }
 }
 
 fn open(

@@ -1,8 +1,10 @@
 //// Entry point for the parser-rule suites. Each suite owns a temporary fixture.
 
+import albedo_lint/actor_call_test
 import albedo_lint/api_lockins_test
 import albedo_lint/capability_rules_test
 import albedo_lint/extension_boundary_test
+import albedo_lint/extension_spawn_test
 import albedo_lint/file_owner_test
 import albedo_lint/nolint_reason_test
 import albedo_lint/package_rules_test
@@ -36,6 +38,8 @@ pub fn main() -> Nil {
   unchecked_cast_test.run(root <> "/unchecked_cast_test")
   nolint_reason_test.run()
   api_lockins_test.run(root <> "/api_lockins_test")
+  actor_call_test.run(root <> "/actor_call_test")
+  extension_spawn_test.run(root <> "/extension_spawn_test")
   let assert Ok(_) = simplifile.delete(root)
   Nil
 }

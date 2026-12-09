@@ -1,6 +1,7 @@
 import albedo_clock
 import albedo_sdk/hosts.{type Hosts}
 import albedo_sdk/location
+import albedo_sdk/network_context
 import gleam/erlang/process
 import gleam/int
 import gleam/list
@@ -42,7 +43,7 @@ pub fn presences(
     list.map(members, fn(member) {
       let answer = process.new_subject()
       let check =
-        process.spawn_unlinked(fn() {
+        network_context.spawn_unlinked(fn() {
           process.send(answer, presence(reach, member, wait_ms))
         })
       #(member, answer, check)

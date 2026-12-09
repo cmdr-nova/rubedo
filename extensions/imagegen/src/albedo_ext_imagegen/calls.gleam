@@ -12,6 +12,7 @@
 import albedo_process/actor_call
 import albedo_protect
 import albedo_sdk/extension
+import albedo_sdk/network_context
 import albedo_sdk/supervisor_owner
 import albedo_sdk/worker
 import gleam/bit_array
@@ -191,7 +192,7 @@ pub fn start(owner: Pid) -> Result(Started(a), Nil) {
     True -> {
       let started = process.new_subject()
       let _ =
-        process.spawn_unlinked(fn() {
+        network_context.spawn_unlinked(fn() {
           process.send(started, start_supervised(owner, register))
         })
       case process.receive(started, gate_ms) {
@@ -778,7 +779,7 @@ fn start_coordinator(arg: #(Key, Pid)) -> actor.StartResult(CoordData(a)) {
     let ready_timer = process.new_subject()
     let coord_pid = process.self()
     let _ =
-      process.spawn(fn() {
+      network_context.spawn(fn() {
         let stop_timer = process.new_subject()
         let coord_down = process.monitor(coord_pid)
         process.send(ready_timer, stop_timer)
@@ -833,7 +834,7 @@ fn execute(
   let results = process.new_subject()
   let work = run.work
   let worker =
-    process.spawn(fn() {
+    network_context.spawn(fn() {
       let reply = case albedo_protect.attempt(work) {
         Ok(reply) -> reply
         Error(_) -> uncertain("request worker failed")

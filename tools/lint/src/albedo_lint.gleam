@@ -8,12 +8,14 @@
 import albedo_lint/erlang_registrations
 import albedo_lint/index
 import albedo_lint/registrations
+import albedo_lint/rules/actor_call
 import albedo_lint/rules/clock
 import albedo_lint/rules/core_extension_import
 import albedo_lint/rules/env_owner
 import albedo_lint/rules/extension_capability
 import albedo_lint/rules/extension_external
 import albedo_lint/rules/extension_raw_store
+import albedo_lint/rules/extension_spawn
 import albedo_lint/rules/file_owner
 import albedo_lint/rules/http_options
 import albedo_lint/rules/nolint_reason
@@ -61,6 +63,7 @@ pub fn main() -> Nil {
         text_scalars.rule(index),
         text_decisions.rule(index),
         token_estimates.rule(index),
+        actor_call.rule(index),
         clock.rule(index),
         env_owner.rule(index),
         file_owner.rule(index),
@@ -68,6 +71,7 @@ pub fn main() -> Nil {
         unchecked_cast.rule(index),
         unicode_owner.rule(index),
         extension_external.rule(index),
+        extension_spawn.rule(index),
         core_extension_import.rule(index),
         process_registration.rule(index),
         package_external.rule(index),

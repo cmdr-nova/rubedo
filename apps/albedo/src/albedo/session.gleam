@@ -943,7 +943,9 @@ pub fn cancel_input(
   input_id: String,
   digest: Option(acp.Digest),
 ) -> Result(InputCancellation, Refusal) {
-  actor.call(session, 5000, CancelInput(input_id, digest, _))
+  actor_call.try_call(session, 5000, CancelInput(input_id, digest, _))
+  |> result.replace_error(refusal.Unavailable("the session did not answer"))
+  |> result.flatten
 }
 
 /// This session's materialized command catalog and the context that runs them.
@@ -951,7 +953,9 @@ pub fn cancel_input(
 pub fn commands(
   session: Session,
 ) -> Result(#(List(command.Command(command.Context)), command.Context), String) {
-  actor.call(session, 15_000, ReadCommands)
+  actor_call.try_call(session, 15_000, ReadCommands)
+  |> result.replace_error("the session did not answer")
+  |> result.flatten
 }
 
 /// Current fast preference and provider/account/model support.
@@ -976,7 +980,8 @@ pub fn read_compact_at(session: Session) -> Result(json.Json, String) {
 }
 
 pub fn interrupt(session: Session) -> Bool {
-  actor.call(session, 5000, Interrupt)
+  actor_call.try_call(session, 5000, Interrupt)
+  |> result.unwrap(False)
 }
 
 /// The observed run and input prefix are the full scope of this request.
@@ -985,7 +990,13 @@ pub fn interrupt_captured(
   run_id: Option(String),
   through_input_order: Int,
 ) -> Result(Interruption, String) {
-  actor.call(session, 5000, InterruptCaptured(run_id, through_input_order, _))
+  actor_call.try_call(session, 5000, InterruptCaptured(
+    run_id,
+    through_input_order,
+    _,
+  ))
+  |> result.replace_error("the session did not answer")
+  |> result.flatten
 }
 
 /// How long a client's read of a session waits for the actor to answer.
@@ -1027,7 +1038,9 @@ pub fn switch_model(
   provider: String,
   model: String,
 ) -> Result(Bool, String) {
-  actor.call(session, 30_000, SwitchModel(caller, provider, model, _))
+  actor_call.try_call(session, 30_000, SwitchModel(caller, provider, model, _))
+  |> result.replace_error("the session did not answer")
+  |> result.flatten
 }
 
 pub fn change_configuration(
@@ -1036,12 +1049,14 @@ pub fn change_configuration(
   patch: session_configuration.Patch,
   attachment: Option(acp.Digest),
 ) -> Result(Capture, Refusal) {
-  actor.call(session, 30_000, ChangeConfiguration(
+  actor_call.try_call(session, 30_000, ChangeConfiguration(
     expected,
     patch,
     attachment,
     _,
   ))
+  |> result.replace_error(refusal.Unavailable("the session did not answer"))
+  |> result.flatten
   |> result.try(fn(observe) { observe() })
 }
 
@@ -1077,7 +1092,9 @@ pub fn consumed(
 /// session state; the HTTP owner reads history through its durable boundary.
 pub fn read(session: Session, after: Option(Cursor)) -> Result(Page, Refusal) {
   use #(cursor, events, unobserved) <- result.try(
-    actor.call(session, 5000, Read(after, _)),
+    actor_call.try_call(session, 5000, Read(after, _))
+    |> result.replace_error(refusal.Unavailable("the session did not answer"))
+    |> result.flatten,
   )
   case unobserved {
     None -> Ok(Page(cursor, events, None))
@@ -1093,24 +1110,32 @@ pub fn prepared_context(
   session: Session,
   expected: Option(String),
 ) -> Result(context_snapshot.Snapshot, Refusal) {
-  let snapshot = actor.call(session, 5000, ReadContext)
+  use snapshot <- result.try(
+    actor_call.try_call(session, 5000, ReadContext)
+    |> result.replace_error(refusal.Unavailable("the session did not answer")),
+  )
   case expected, context_snapshot.identity(snapshot) {
     Some(id), actual if actual != Some(id) -> Error(refusal.ContextChanged)
     _, _ -> Ok(snapshot)
   }
 }
 
-fn context(session: Session) -> json.Json {
-  actor.call(session, 5000, ReadContext) |> context_snapshot.summary
+fn context(session: Session) -> Result(json.Json, command.StateError) {
+  actor_call.try_call(session, 5000, ReadContext)
+  |> result.map(context_snapshot.summary)
+  |> result.replace_error(command.SessionUnavailable)
 }
 
 fn context_page(
   session: Session,
   section: String,
   page: Int,
-) -> Result(json.Json, String) {
-  actor.call(session, 5000, ReadContext)
-  |> context_snapshot.page(section, page)
+) -> Result(json.Json, command.StateError) {
+  use snapshot <- result.try(
+    actor_call.try_call(session, 5000, ReadContext)
+    |> result.replace_error(command.SessionUnavailable),
+  )
+  context_snapshot.page(snapshot, section, page)
   |> result.map(fn(part) {
     json.object([
       #("snapshot_id", json.string(part.snapshot_id)),
@@ -1121,6 +1146,7 @@ fn context_page(
       #("omitted", json.nullable(part.omitted, json.string)),
     ])
   })
+  |> result.map_error(command.Other)
 }
 
 /// Remove the saved variables after a session has stopped.
@@ -1226,7 +1252,8 @@ pub fn rename_profiles(
 }
 
 pub fn close(session: Session) -> Nil {
-  actor.call(session, 30_000, Close)
+  let _ = actor_call.try_call(session, 30_000, Close)
+  Nil
 }
 
 /// Close an agent without deleting its transcript, files or saved namespace.
@@ -1307,8 +1334,8 @@ pub fn close_agent_kernel(
 }
 
 /// Whether this session holds a kernel, and how long since a client last spoke.
-pub fn report(session: Session) -> Report {
-  actor.call(session, 5000, Idle)
+pub fn report(session: Session) -> Result(Report, actor_call.CallError) {
+  actor_call.try_call(session, 5000, Idle)
 }
 
 /// Delete the saved variables unless a kernel, turn or boot uses them now.
@@ -1371,7 +1398,8 @@ pub fn summarize_tail(
 /// Drop an idle actor's reloadable transcript cache without touching its event
 /// cursor or durable requests. Active runs always retain their prepared history.
 pub fn evict_history(session: Session) -> Bool {
-  actor.call(session, 5000, EvictHistory)
+  actor_call.try_call(session, 5000, EvictHistory)
+  |> result.unwrap(False)
 }
 
 /// `write` for `write_then`, answering also the history's boundary right
@@ -4043,44 +4071,36 @@ fn command_op(
 ) -> Result(command.StateResult, command.StateError) {
   case op {
     command.ModelGet ->
-      Ok(command.SelectedModel(actor.call(session, 5000, ReadSelection)))
-    command.ModelSelect(model, provider, effort) ->
-      actor.call(session, 5000, ChangeModel(model, provider, effort, _))
+      actor_call.try_call(session, 5000, ReadSelection)
       |> result.map(command.SelectedModel)
-      |> result.map_error(command.Other)
-    command.EffortGet ->
-      actor.call(session, 5000, ReadEffort)
-      |> result.map(command.JsonState)
-      |> result.map_error(command.Other)
+      |> result.replace_error(command.SessionUnavailable)
+    command.ModelSelect(model, provider, effort) ->
+      actor_call.try_call(session, 5000, ChangeModel(model, provider, effort, _))
+      |> result.replace_error(command.SessionUnavailable)
+      |> result.try(fn(outcome) {
+        outcome
+        |> result.map(command.SelectedModel)
+        |> result.map_error(command.Other)
+      })
+    command.EffortGet -> call_json_state(session, ReadEffort)
     command.EffortSelect(level) ->
-      actor.call(session, 5000, ChangeEffort(level, _))
-      |> result.map(command.JsonState)
-      |> result.map_error(command.Other)
-    command.ExtensionChanged(url) -> {
-      actor.call(session, 5000, ExtensionChanged(url, _))
-      Ok(command.JsonState(json.null()))
-    }
-    command.NameGet ->
-      actor.call(session, 5000, ReadName)
-      |> result.map(command.JsonState)
-      |> result.map_error(command.Other)
-    command.NameSelect(name) ->
-      actor.call(session, 5000, ChangeName(name, _))
-      |> result.map(command.JsonState)
-      |> result.map_error(command.Other)
-    command.NameSuggest(name) ->
-      actor.call(session, 5000, SuggestName(name, _))
-      |> result.map(command.JsonState)
-      |> result.map_error(command.Other)
+      call_json_state(session, ChangeEffort(level, _))
+    command.ExtensionChanged(url) ->
+      actor_call.try_call(session, 5000, ExtensionChanged(url, _))
+      |> result.replace(command.JsonState(json.null()))
+      |> result.replace_error(command.SessionUnavailable)
+    command.NameGet -> call_json_state(session, ReadName)
+    command.NameSelect(name) -> call_json_state(session, ChangeName(name, _))
+    command.NameSuggest(name) -> call_json_state(session, SuggestName(name, _))
     command.CompactAtGet ->
       read_compact_at(session)
       |> result.map(command.JsonState)
       |> result.map_error(command.Other)
     command.CompactAtSet(tokens) ->
-      actor.call(session, 5000, ChangeCompactAt(tokens, _))
+      call_json_state(session, ChangeCompactAt(tokens, _))
+    command.ContextSummary ->
+      context(session)
       |> result.map(command.JsonState)
-      |> result.map_error(command.Other)
-    command.ContextSummary -> Ok(command.JsonState(context(session)))
     // Switching strategy reloads the session's extensions first.
     command.Compact(strategy) ->
       compact_session(session, strategy)
@@ -4132,7 +4152,6 @@ fn command_op(
     command.ContextPage(section, page) ->
       context_page(session, section, page)
       |> result.map(command.JsonState)
-      |> result.map_error(command.Other)
     command.Submit(display, text, client) ->
       inbox.post(
         runtime.ledger(host),
@@ -4234,7 +4253,9 @@ fn command_op(
       })
       |> result.map_error(command.Other)
     command.KernelStopJob(id) ->
-      actor.call(session, 5000, StopJob(id, _))
+      actor_call.try_call(session, 5000, StopJob(id, _))
+      |> result.replace_error(command.SessionUnavailable)
+      |> result.flatten
       |> result.map(fn(_) {
         command.JsonState(json.object([#("stopped", json.bool(True))]))
       })
@@ -4253,6 +4274,19 @@ fn command_op(
         |> result.map_error(command.Other)
       })
   }
+}
+
+fn call_json_state(
+  session: Session,
+  make: fn(Subject(Result(json.Json, String))) -> Message,
+) -> Result(command.StateResult, command.StateError) {
+  actor_call.try_call(session, 5000, make)
+  |> result.replace_error(command.SessionUnavailable)
+  |> result.try(fn(outcome) {
+    outcome
+    |> result.map(command.JsonState)
+    |> result.map_error(command.Other)
+  })
 }
 
 fn model_selection(info: conversation.Info) -> ModelSelection {
@@ -6506,12 +6540,18 @@ pub fn change_workspace(
   session: Session,
   request: session_workspace.Request,
 ) -> Result(session_workspace.Recorded, session_workspace.ChangeFailure) {
-  actor.call(session, 20_000, ChangeWorkspace(request, _))
+  actor_call.try_call(session, 20_000, ChangeWorkspace(request, _))
+  |> result.replace_error(
+    session_workspace.Native(refusal.Unavailable("the session did not answer")),
+  )
+  |> result.flatten
 }
 
 /// Apply a recorded destination, or report that an existing run still owns it.
 pub fn apply_workspace(session: Session) -> Result(Bool, String) {
-  actor.call(session, 20_000, ApplyWorkspace)
+  actor_call.try_call(session, 20_000, ApplyWorkspace)
+  |> result.replace_error("the session did not answer")
+  |> result.flatten
 }
 
 fn workspace_changed(state: State) -> State {
@@ -6742,14 +6782,15 @@ pub fn admit_durable(
   observed_answer: Option(String),
 ) -> Result(operations.Receipt, Refusal) {
   let committed = process.new_subject()
-  actor.call(worker, 15_000, AdmitOperation(
+  actor_call.try_call(worker, 15_000, AdmitOperation(
     operation,
     submission,
     observed_answer,
     committed,
     _,
   ))
-  |> admitted(worker, committed)
+  |> result.map_error(admission_call_error)
+  |> result.try(admitted(_, worker, committed))
 }
 
 pub fn admit_acp(
@@ -6759,14 +6800,22 @@ pub fn admit_acp(
   digest: acp.Digest,
 ) -> Result(operations.Receipt, Refusal) {
   let committed = process.new_subject()
-  actor.call(worker, 15_000, AdmitACP(
+  actor_call.try_call(worker, 15_000, AdmitACP(
     operation,
     submission,
     digest,
     committed,
     _,
   ))
-  |> admitted(worker, committed)
+  |> result.map_error(admission_call_error)
+  |> result.try(admitted(_, worker, committed))
+}
+
+fn admission_call_error(error: actor_call.CallError) -> Refusal {
+  case error {
+    actor_call.CalleeDown -> refusal.AdmissionInterrupted
+    actor_call.TimedOut -> refusal.Unavailable("the session did not answer")
+  }
 }
 
 /// What the session decided about an input before any write.

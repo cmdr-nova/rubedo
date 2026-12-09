@@ -2,9 +2,9 @@
 
 import albedo_models_dev as catalogue
 import albedo_sdk/extension
+import albedo_sdk/network_context
 import albedo_sdk/settings
 import albedo_sdk/storage
-import gleam/erlang/process
 import gleam/option.{Some}
 
 pub fn extension() -> extension.Extension {
@@ -31,6 +31,6 @@ pub fn extension() -> extension.Extension {
 
 fn initialise(_storage: storage.Storage) -> Result(Nil, String) {
   // Settings can wait on the home lock, so refresh outside the initializer ack.
-  let _ = process.spawn_unlinked(catalogue.refresh)
+  let _ = network_context.spawn_unlinked(catalogue.refresh)
   Ok(Nil)
 }

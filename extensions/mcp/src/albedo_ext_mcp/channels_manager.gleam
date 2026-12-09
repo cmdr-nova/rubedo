@@ -26,6 +26,7 @@ import albedo_ext_mcp/endpoint
 import albedo_ext_mcp/leases.{type Leases}
 import albedo_protect
 import albedo_sdk/input
+import albedo_sdk/network_context
 import albedo_sdk/storage
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
@@ -439,7 +440,7 @@ fn spawn_worker(
   let started = process.new_subject()
   // Linked: a manager that is killed takes its workers with it.
   let pid =
-    process.spawn(fn() {
+    network_context.spawn(fn() {
       let wake = process.new_subject()
       process.send(started, wake)
       let context = Context(seams, manager, pair, wake, process.new_subject())

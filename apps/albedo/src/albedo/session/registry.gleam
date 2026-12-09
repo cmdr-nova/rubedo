@@ -973,18 +973,24 @@ pub fn start(
                 _, Some(_) ->
                   Error(refusal.Unavailable("unsupported cyber_access"))
               }
-              actor.call(self, 60_000, AgentOp(op, Some(checked), _))
+              actor_call.try_call(self, 60_000, AgentOp(op, Some(checked), _))
+              |> result.replace_error("session registry is unavailable")
+              |> result.flatten
               |> result.try(run_agent_plan(self, _))
             }
             agents.Start(caller, _, _, model, _, _, _, _, _) ->
-              actor.call(self, 60_000, AgentOp(
+              actor_call.try_call(self, 60_000, AgentOp(
                 op,
                 Some(resolve(caller, model)),
                 _,
               ))
+              |> result.replace_error("session registry is unavailable")
+              |> result.flatten
               |> result.try(run_agent_plan(self, _))
             _ ->
-              actor.call(self, 60_000, AgentOp(op, None, _))
+              actor_call.try_call(self, 60_000, AgentOp(op, None, _))
+              |> result.replace_error("session registry is unavailable")
+              |> result.flatten
               |> result.try(run_agent_plan(self, _))
           }
         })

@@ -25,6 +25,7 @@ import albedo_ext_mcp/watcher.{type Watcher}
 import albedo_process/actor_call
 import albedo_protect
 import albedo_sdk/extension
+import albedo_sdk/network_context
 import albedo_sdk/worker
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/process.{type Monitor, type Pid, type Subject}
@@ -331,7 +332,7 @@ fn start_refresh(state: State, server: Endpoint) -> State {
   let attempt = reference.new()
   let State(name:, watcher:, inbox:, seams:, known:, ..) = state
   let pid =
-    process.spawn(fn() {
+    network_context.spawn(fn() {
       let found = case seams.discover(server) {
         Ok(found) if found == known.catalogue -> Ok(None)
         Ok(found) ->
@@ -382,7 +383,7 @@ fn dial(state: State, purpose: Purpose) -> State {
   let connector_pid = process.self()
   let State(name:, config:, secrets:, watcher:, inbox:, seams:, ..) = state
   let pid =
-    process.spawn(fn() {
+    network_context.spawn(fn() {
       let watching = process.monitor(connector_pid)
       let accepted = process.new_subject()
       // Until accepted, the client must die with this attempt, not wait for

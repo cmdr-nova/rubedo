@@ -8,6 +8,7 @@ import albedo_model_stream/http
 import albedo_process/local
 import albedo_sdk/host_resources
 import albedo_sdk/network.{type Service}
+import gleam/erlang/process
 import gleam/int
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -50,7 +51,7 @@ fn provider_timeout_cap() -> Option(Int) {
 }
 
 /// Restore the outer route on return or exception. Spawned workers do not
-/// inherit it; wrap their function with `carried`.
+/// inherit it automatically; use `spawn`, `spawn_unlinked`, or `carried`.
 pub fn with_route(route: Route, run: fn() -> value) -> value {
   local.with_value(route_key(), route, run)
 }
@@ -69,4 +70,14 @@ pub fn routed(
 pub fn carried(run: fn() -> value) -> fn() -> value {
   let route = current()
   fn() { with_route(route, run) }
+}
+
+/// Spawn a linked process running `run` under the caller's current route.
+pub fn spawn(run: fn() -> value) -> process.Pid {
+  process.spawn(carried(run))
+}
+
+/// Spawn an unlinked process running `run` under the caller's current route.
+pub fn spawn_unlinked(run: fn() -> value) -> process.Pid {
+  process.spawn_unlinked(carried(run))
 }

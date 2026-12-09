@@ -138,6 +138,7 @@ albedo_core_extension_import = "error"
 albedo_process_registration = "error"
 albedo_package_external = "error"
 albedo_extension_raw_store = "error"
+albedo_extension_spawn = "error"
 
 missing_type_annotation = "error"
 missing_labels = "error"
@@ -171,6 +172,7 @@ deep_nesting = "off"
 string_inspect = "off"
 ffi_usage = "off"
 # albedo's own rules (tools/lint).
+albedo_actor_call = "error"
 albedo_clock = "error"
 albedo_env_owner = "error"
 albedo_file_owner = "error"
@@ -194,6 +196,7 @@ albedo_http_options = "error"
 # nested under src/ is production code.
 "apps/albedo/test/**/*.gleam" = [
   "trailing_underscore",
+  "albedo_actor_call",
   "albedo_clock",
   "albedo_env_owner",
   "albedo_file_owner",
@@ -204,6 +207,7 @@ albedo_http_options = "error"
   "albedo_text_decisions",
   "albedo_token_estimates",
   "albedo_extension_raw_store",
+  "albedo_extension_spawn",
   "albedo_extension_external",
   "albedo_core_extension_import",
   "albedo_process_registration",
@@ -216,6 +220,7 @@ albedo_http_options = "error"
 ]
 "packages/*/test/**/*.gleam" = [
   "trailing_underscore",
+  "albedo_actor_call",
   "albedo_clock",
   "albedo_env_owner",
   "albedo_file_owner",
@@ -226,6 +231,7 @@ albedo_http_options = "error"
   "albedo_text_decisions",
   "albedo_token_estimates",
   "albedo_extension_raw_store",
+  "albedo_extension_spawn",
   "albedo_extension_external",
   "albedo_core_extension_import",
   "albedo_process_registration",
@@ -238,6 +244,7 @@ albedo_http_options = "error"
 ]
 "extensions/*/test/**/*.gleam" = [
   "trailing_underscore",
+  "albedo_actor_call",
   "albedo_clock",
   "albedo_env_owner",
   "albedo_file_owner",
@@ -248,6 +255,7 @@ albedo_http_options = "error"
   "albedo_text_decisions",
   "albedo_token_estimates",
   "albedo_extension_raw_store",
+  "albedo_extension_spawn",
   "albedo_extension_external",
   "albedo_core_extension_import",
   "albedo_process_registration",
@@ -259,6 +267,7 @@ albedo_http_options = "error"
   "albedo_http_options",
 ]
 "tools/*/test/**/*.gleam" = [
+  "albedo_actor_call",
   "albedo_clock",
   "albedo_env_owner",
   "albedo_file_owner",
@@ -270,6 +279,7 @@ albedo_http_options = "error"
   "albedo_token_estimates",
   "albedo_extension_raw_store",
   "albedo_extension_external",
+  "albedo_extension_spawn",
   "albedo_core_extension_import",
   "albedo_process_registration",
   "albedo_table_ownership",

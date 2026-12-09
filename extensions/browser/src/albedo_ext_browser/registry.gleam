@@ -9,6 +9,7 @@
 //// at most `per_session_limit` browsers.
 
 import albedo_process/actor_call
+import albedo_sdk/network_context
 import gleam/dict.{type Dict}
 import gleam/erlang/process.{type Subject}
 import gleam/list
@@ -66,7 +67,7 @@ type State {
 pub fn start() -> Result(Registry, Nil) {
   let ready = process.new_subject()
   let _ =
-    process.spawn_unlinked(fn() {
+    network_context.spawn_unlinked(fn() {
       let subject = process.new_subject()
       process.send(ready, Ok(subject))
       loop(State(dict.new()), subject)

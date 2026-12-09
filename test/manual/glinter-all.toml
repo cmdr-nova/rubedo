@@ -48,6 +48,7 @@ ffi_usage = "off"
 # nested under src/ is production code.
 "apps/albedo/test/**/*.gleam" = [
   "albedo_clock",
+  "albedo_actor_call",
   "albedo_env_owner",
   "albedo_file_owner",
   "albedo_term_codec",
@@ -57,6 +58,7 @@ ffi_usage = "off"
   "albedo_text_decisions",
   "albedo_token_estimates",
   "albedo_extension_raw_store",
+  "albedo_extension_spawn",
   "albedo_extension_external",
   "albedo_core_extension_import",
   "albedo_process_registration",
@@ -69,6 +71,7 @@ ffi_usage = "off"
 ]
 "packages/*/test/**/*.gleam" = [
   "albedo_clock",
+  "albedo_actor_call",
   "albedo_env_owner",
   "albedo_file_owner",
   "albedo_term_codec",
@@ -78,6 +81,7 @@ ffi_usage = "off"
   "albedo_text_decisions",
   "albedo_token_estimates",
   "albedo_extension_raw_store",
+  "albedo_extension_spawn",
   "albedo_extension_external",
   "albedo_core_extension_import",
   "albedo_process_registration",
@@ -90,6 +94,7 @@ ffi_usage = "off"
 ]
 "extensions/*/test/**/*.gleam" = [
   "albedo_clock",
+  "albedo_actor_call",
   "albedo_env_owner",
   "albedo_file_owner",
   "albedo_term_codec",
@@ -99,6 +104,7 @@ ffi_usage = "off"
   "albedo_text_decisions",
   "albedo_token_estimates",
   "albedo_extension_raw_store",
+  "albedo_extension_spawn",
   "albedo_extension_external",
   "albedo_core_extension_import",
   "albedo_process_registration",
@@ -110,6 +116,7 @@ ffi_usage = "off"
   "albedo_http_options",
 ]
 "tools/*/test/**/*.gleam" = [
+  "albedo_actor_call",
   "albedo_clock",
   "albedo_env_owner",
   "albedo_file_owner",
@@ -121,6 +128,7 @@ ffi_usage = "off"
   "albedo_token_estimates",
   "albedo_extension_raw_store",
   "albedo_extension_external",
+  "albedo_extension_spawn",
   "albedo_core_extension_import",
   "albedo_process_registration",
   "albedo_table_ownership",

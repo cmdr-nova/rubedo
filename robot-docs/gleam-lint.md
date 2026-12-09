@@ -31,6 +31,8 @@ the default gate.
 
 [albedo-lint](../tools/lint/src/albedo_lint.gleam) registers project rules in
 addition to glinter's rules. The rule implementations cover
+[monitored actor calls](#actor-call-rule) outside
+[`albedo_process/actor_call`](../packages/albedo_process/src/albedo_process/actor_call.gleam),
 [clock access](#clock-rules) outside
 [`albedo_clock`](../packages/albedo_clock/src/albedo_clock.gleam),
 [runtime FFI ownership](#runtime-ffi-owner-rules) for environment variables,
@@ -45,6 +47,7 @@ external terms, and native UTF-8 conversion,
 [process-wide registrations and Erlang headers](#process-wide-registration-checks),
 [nolint directive reasons](#nolint-reason-rule),
 [API lock-in rules](#api-lock-in-rules), [package bindings](#package-bindings),
+[extension spawns](#extension-spawn-rule),
 [extension storage](#extension-storage-rules), and
 [extension capabilities](#extension-capability-rule). Their configured
 severities and built-in rules are in `gleam.toml`. See
@@ -113,6 +116,47 @@ releases the facts when its body returns, and do not keep the handle past that
 body. glinter's own syntax-tree copies remain, so peak memory still grows with
 the source tree. Measure a change with `/usr/bin/time -v test/gleam-lint.sh`
 before and after modifying rules.
+
+## Actor call rule
+
+[`albedo_actor_call`](../tools/lint/src/albedo_lint/rules/actor_call.gleam)
+enforces monitored actor calls outside
+[`albedo_process/actor_call`](../packages/albedo_process/src/albedo_process/actor_call.gleam).
+It is an error in the default profile and checks every first-party source module
+(`layout.is_source` over `index.paths_of`), so an identical file in `test/` or
+in `albedo_process/actor_call` never hides a source finding.
+
+- It flags qualified calls, value references, and unqualified imports of
+  `gleam/otp/actor.call`, `gleam/otp/actor.call_forever`,
+  `gleam/erlang/process.call`, and `gleam/erlang/process.call_forever` under any
+  import alias, reading expressions through
+  [`expressions.gleam`](../tools/lint/src/albedo_lint/expressions.gleam).
+- Use `albedo_process/actor_call.try_call` or `await_reply` so timeouts and dead
+  callees return `Result(_, CallError)` instead of panicking.
+- See
+  [actor_call_test.gleam](../tools/lint/test/albedo_lint/actor_call_test.gleam)
+  for the rule tests.
+
+## Extension spawn rule
+
+[`albedo_extension_spawn`](../tools/lint/src/albedo_lint/rules/extension_spawn.gleam)
+enforces outbound network route propagation on processes spawned by extensions
+and shared libraries (`layout.extension_of` and `layout.library_of` over
+`layout.is_source` paths). It is an error in the default and review profiles.
+
+- Outbound routing in
+  [`albedo_sdk/network_context`](../packages/albedo_sdk/src/albedo_sdk/network_context.gleam)
+  lives in the calling process's dictionary and is not inherited by raw process
+  spawns.
+- The rule flags qualified calls, value references, and unqualified imports of
+  `gleam/erlang/process.spawn` and `gleam/erlang/process.spawn_unlinked` under
+  any import alias, reading expressions through
+  [`expressions.gleam`](../tools/lint/src/albedo_lint/expressions.gleam).
+- Use `albedo_sdk/network_context.spawn` or `network_context.spawn_unlinked` so
+  spawned workers carry the caller's outbound route.
+- See
+  [extension_spawn_test.gleam](../tools/lint/test/albedo_lint/extension_spawn_test.gleam)
+  for the rule tests.
 
 ## Clock rules
 
@@ -300,11 +344,12 @@ named `estimate_*`, outside
 [`albedo_model/size`](../packages/albedo_model/src/albedo_model/size.gleam),
 which owns the bytes-per-token figure.
 
-`albedo_clock`, `albedo_file_owner`, `albedo_unchecked_cast`,
-`albedo_extension_raw_store`, `albedo_text_decisions`, `albedo_text_scalars`,
-and `albedo_token_estimates` all filter `index.paths_of(index, source)` with
-`layout.is_source` so test files never mask a `src/` finding. Meanwhile, the
-top-level test directory ignores in [gleam.toml](../apps/albedo/gleam.toml),
+`albedo_actor_call`, `albedo_clock`, `albedo_file_owner`,
+`albedo_unchecked_cast`, `albedo_extension_raw_store`, `albedo_extension_spawn`,
+`albedo_text_decisions`, `albedo_text_scalars`, and `albedo_token_estimates` all
+filter `index.paths_of(index, source)` with `layout.is_source` so test files
+never mask a `src/` finding. Meanwhile, the top-level test directory ignores in
+[gleam.toml](../apps/albedo/gleam.toml),
 [glinter-review.toml](../test/manual/glinter-review.toml), and
 [glinter-all.toml](../test/manual/glinter-all.toml) disable the project's
 `albedo_*` rules on test files directly, except `albedo_package_external` (which
@@ -318,14 +363,15 @@ therefore never hide a `src/` finding. A `test/` directory nested under `src/`
 is source and gets every rule. Owners and edges are module paths, and an edge
 ending in `/` covers all modules under it.
 
-`albedo_clock` and `albedo_extension_raw_store` flag `qualifier.member` whenever
-`qualifier` names an import, even if a local variable shares that name. Gleam
-resolves such an access as record field access when the local's type has that
-field and falls back to the module otherwise; the lint has no types, so it
-cannot tell the two apart and treats every such access as the module call.
-Rename a local that collides with an import qualifier.
+`albedo_actor_call`, `albedo_clock`, `albedo_extension_raw_store`, and
+`albedo_extension_spawn` flag `qualifier.member` whenever `qualifier` names an
+import, even if a local variable shares that name. Gleam resolves such an access
+as record field access when the local's type has that field and falls back to
+the module otherwise. The lint has no types, so it cannot tell the two apart and
+treats every such access as the module call. Rename a local that collides with
+an import qualifier.
 
-Both rules read every expression through
+Those rules read every expression through
 [`expressions.gleam`](../tools/lint/src/albedo_lint/expressions.gleam) rather
 than glinter's expression visitors, which skip `assert` and `let assert`
 messages, bit array size options, and constant values. A rule that matches an

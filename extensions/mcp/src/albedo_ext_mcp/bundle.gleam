@@ -18,6 +18,7 @@ import albedo_protect
 import albedo_sdk/capabilities
 import albedo_sdk/editor_mcp
 import albedo_sdk/extension
+import albedo_sdk/network_context
 import albedo_sdk/worker
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -590,7 +591,7 @@ fn timed_dispatch(
 ) -> Result(Dynamic, client.Failure) {
   let results = process.new_subject()
   let worker =
-    process.spawn_unlinked(fn() {
+    network_context.spawn_unlinked(fn() {
       albedo_protect.attempt(fn() {
         dispatch.dispatch(operation, server.client, arguments)
       })

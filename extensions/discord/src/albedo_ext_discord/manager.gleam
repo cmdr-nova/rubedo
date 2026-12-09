@@ -22,6 +22,7 @@ import albedo_process/actor_call
 import albedo_questions/ledger as questions
 import albedo_sdk/input
 import albedo_sdk/network
+import albedo_sdk/network_context
 import albedo_sdk/peers
 import albedo_sdk/settings
 import albedo_sdk/storage
@@ -804,7 +805,7 @@ fn interacted(
   interaction: interactions.Interaction,
 ) -> Nil {
   let State(db:, inbox:, invalidate:, ..) = state
-  process.spawn_unlinked(fn() {
+  network_context.spawn_unlinked(fn() {
     let interactions.Response(body, changed) =
       interactions.respond(db, inbox, bot, interaction)
     case changed {
@@ -839,7 +840,7 @@ fn sweep_cards(state: State) -> Nil {
   case dict.get(state.bots, stale.bot) {
     Ok(Live(bot: Some(helper), status: Status(state: "online", ..), ..)) -> {
       let db = state.db
-      process.spawn_unlinked(fn() {
+      network_context.spawn_unlinked(fn() {
         case
           port.call(
             helper,
@@ -886,7 +887,7 @@ fn online(db: storage.Storage, bot: String, live: Live, status: Status) -> Nil {
     Some(helper) ->
       case ledger.cursors(db, bot) {
         Ok([_, ..] as cursors) -> {
-          process.spawn_unlinked(fn() { catch_up(helper, cursors) })
+          network_context.spawn_unlinked(fn() { catch_up(helper, cursors) })
           Nil
         }
         _ -> Nil

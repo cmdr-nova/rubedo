@@ -305,7 +305,7 @@ fn start_with_owners(
   })
   let started = process.new_subject()
   let pid =
-    process.spawn_unlinked(fn() {
+    network_context.spawn_unlinked(fn() {
       use <- network_context.with_route(route)
       run(transport, startup_ms, started, owners)
     })
@@ -1543,7 +1543,7 @@ fn listen(state: State, failures: Int) -> State {
 
 /// A linked worker on the client's route.
 fn spawn_routed(run: fn() -> Nil) -> Pid {
-  process.spawn(network_context.carried(run))
+  network_context.spawn(run)
 }
 
 /// Reconnects a stream that dropped, after the wait the server asked for

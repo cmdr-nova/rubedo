@@ -151,9 +151,9 @@ pub fn known(target: String) -> Result(Host, Failure) {
 /// `known` on `cache`.
 pub fn known_in(cache: Cache, target: String) -> Result(Host, Failure) {
   let Cache(subject) = cache
-  case process.call(subject, call_ms, Peek(target, _)) {
-    Ok(answer) -> decoded(answer)
-    Error(Nil) -> Error(Warming)
+  case actor_call.try_call(subject, call_ms, Peek(target, _)) {
+    Ok(Ok(answer)) -> decoded(answer)
+    Ok(Error(Nil)) | Error(_) -> Error(Warming)
   }
 }
 
@@ -442,13 +442,15 @@ type State {
 /// Cached facts and whether a probe is running. Only an explicit refresh
 /// starts or joins a probe, discarding the previous answer first.
 fn observe_cached(target: String, refresh: Bool) -> Result(String, Bool) {
-  process.call(server(), call_ms, Observe(target, refresh, _))
+  actor_call.try_call(server(), call_ms, Observe(target, refresh, _))
+  |> result.unwrap(Error(False))
 }
 
 /// What a running probe is doing past connecting: `staging` while it copies
 /// albedo's bundle to the host, "" otherwise.
 pub fn step(target: String) -> String {
-  process.call(server(), call_ms, Step(target, _))
+  actor_call.try_call(server(), call_ms, Step(target, _))
+  |> result.unwrap("")
 }
 
 /// The `Host` names of ~/.ssh/config and its includes, as a JSON list.

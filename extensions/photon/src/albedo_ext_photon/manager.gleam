@@ -10,6 +10,7 @@ import albedo_sdk/extension
 import albedo_sdk/helper_port
 import albedo_sdk/host_resources
 import albedo_sdk/network
+import albedo_sdk/network_context
 import albedo_sdk/selection
 import albedo_sdk/storage
 import gleam/bool
@@ -609,7 +610,7 @@ fn drain(state: State, pair: Pair, helper: helper_port.Helper) -> State {
       let thread = state.threaded_answers
       let send_reply = state.deps.send_reply
       let pid =
-        process.spawn_unlinked(fn() {
+        network_context.spawn_unlinked(fn() {
           case
             albedo_protect.attempt(fn() {
               send_reply(db, pair, helper, guid, text, thread)

@@ -19,6 +19,7 @@ import albedo_model/refusal
 import albedo_sdk/capability
 import albedo_sdk/extension
 import albedo_sdk/http_api
+import albedo_sdk/network_context
 import albedo_sdk/profiles as configuration
 import albedo_sdk/projection
 import albedo_sdk/python_repair
@@ -374,7 +375,7 @@ fn stream(
     fn(self) {
       let sink = process.self()
       let worker =
-        process.spawn(fn() {
+        network_context.spawn(fn() {
           process.send(self, Chunk(chat.opening(reply)))
           let outcome =
             upstream.stream(request, fn(event) {
@@ -387,7 +388,7 @@ fn stream(
               process.send(self, Failed(chat.error(describe(upstream, error))))
           }
         })
-      process.spawn_unlinked(fn() {
+      network_context.spawn_unlinked(fn() {
         let selector =
           process.new_selector()
           |> process.select_specific_monitor(process.monitor(sink), fn(_) {

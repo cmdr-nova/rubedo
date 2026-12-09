@@ -14,6 +14,7 @@ import albedo_ext_mcp/leases.{type Leases}
 import albedo_protect
 import albedo_sdk/input
 import albedo_sdk/kernel as sdk_kernel
+import albedo_sdk/network_context
 import albedo_sdk/storage
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -255,7 +256,7 @@ fn spawn_worker(state: State, pair: Pair) -> Result(Worker, Nil) {
   let State(host:, seams:, self: manager, ..) = state
   let started = process.new_subject()
   let pid =
-    process.spawn(fn() {
+    network_context.spawn(fn() {
       let wake = process.new_subject()
       process.send(started, wake)
       let _ =

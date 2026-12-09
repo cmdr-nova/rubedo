@@ -21,6 +21,7 @@
 //// leave one of the values; there is no read-modify-write operation.
 
 import albedo_clock
+import albedo_process/actor_call
 import albedo_process/internal/term
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -97,20 +98,25 @@ fn native_put(
   entry: #(value, Deadline),
 ) -> Nil {
   let #(value, deadline) = entry
-  process.call(owner(), call_timeout_ms, Put(
-    namespace,
-    key,
-    #(term.to_dynamic(value), deadline),
-    _,
-  ))
+  let _ =
+    actor_call.try_call(owner(), call_timeout_ms, Put(
+      namespace,
+      key,
+      #(term.to_dynamic(value), deadline),
+      _,
+    ))
+  Nil
 }
 
 fn native_get(namespace: String, key: String) -> Result(Entry, Nil) {
-  process.call(owner(), call_timeout_ms, Get(namespace, key, _))
+  actor_call.try_call(owner(), call_timeout_ms, Get(namespace, key, _))
+  |> result.unwrap(Error(Nil))
 }
 
 fn native_remove(namespace: String, key: String) -> Nil {
-  process.call(owner(), call_timeout_ms, Remove(namespace, key, _))
+  let _ =
+    actor_call.try_call(owner(), call_timeout_ms, Remove(namespace, key, _))
+  Nil
 }
 
 // One owner serializes cache mutation, capacity eviction, and expiry

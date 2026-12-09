@@ -16,6 +16,7 @@ albedo_extension_external = "error"
 albedo_core_extension_import = "error"
 albedo_process_registration = "error"
 albedo_extension_raw_store = "error"
+albedo_extension_spawn = "error"
 albedo_extension_capability = "error"
 
 missing_type_annotation = "error"
@@ -59,6 +60,7 @@ ffi_usage = "off"
   "assert_ok_pattern",
   "avoid_panic",
   "unused_exports",
+  "albedo_actor_call",
   "albedo_clock",
   "albedo_env_owner",
   "albedo_file_owner",
@@ -69,6 +71,7 @@ ffi_usage = "off"
   "albedo_text_decisions",
   "albedo_token_estimates",
   "albedo_extension_raw_store",
+  "albedo_extension_spawn",
   "albedo_extension_external",
   "albedo_core_extension_import",
   "albedo_process_registration",
@@ -84,6 +87,7 @@ ffi_usage = "off"
   "assert_ok_pattern",
   "avoid_panic",
   "unused_exports",
+  "albedo_actor_call",
   "albedo_clock",
   "albedo_env_owner",
   "albedo_file_owner",
@@ -94,6 +98,7 @@ ffi_usage = "off"
   "albedo_text_decisions",
   "albedo_token_estimates",
   "albedo_extension_raw_store",
+  "albedo_extension_spawn",
   "albedo_extension_external",
   "albedo_core_extension_import",
   "albedo_process_registration",
@@ -109,6 +114,7 @@ ffi_usage = "off"
   "assert_ok_pattern",
   "avoid_panic",
   "unused_exports",
+  "albedo_actor_call",
   "albedo_clock",
   "albedo_env_owner",
   "albedo_file_owner",
@@ -119,6 +125,7 @@ ffi_usage = "off"
   "albedo_text_decisions",
   "albedo_token_estimates",
   "albedo_extension_raw_store",
+  "albedo_extension_spawn",
   "albedo_extension_external",
   "albedo_core_extension_import",
   "albedo_process_registration",
@@ -134,6 +141,7 @@ ffi_usage = "off"
   "avoid_panic",
   "panic_without_message",
   "unused_exports",
+  "albedo_actor_call",
   "albedo_clock",
   "albedo_env_owner",
   "albedo_file_owner",
@@ -145,6 +153,7 @@ ffi_usage = "off"
   "albedo_token_estimates",
   "albedo_extension_raw_store",
   "albedo_extension_external",
+  "albedo_extension_spawn",
   "albedo_core_extension_import",
   "albedo_process_registration",
   "albedo_table_ownership",

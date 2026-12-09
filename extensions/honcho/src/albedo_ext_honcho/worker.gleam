@@ -11,6 +11,7 @@ import albedo_ext_honcho/generated/sql/discord_sql
 import albedo_ext_honcho/generated/sql/ledger_sql as sql
 import albedo_ext_honcho/ledger
 import albedo_process/actor_call
+import albedo_sdk/network_context
 import albedo_sdk/selection
 import albedo_sdk/storage
 import albedo_sqlite
@@ -273,7 +274,7 @@ fn dispatch(
     True, [key, ..rest] -> {
       let done = state.done
       let pid =
-        process.spawn(fn() {
+        network_context.spawn(fn() {
           let outcome = run_key(access, allowed, reply, key)
           process.send(done, #(key, process.self(), outcome))
         })
