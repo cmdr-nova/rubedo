@@ -66,35 +66,45 @@ fn failure_constructions(module: glance.Module) -> List(rule.RuleError) {
   case qualifiers, unqualified_names {
     [], [] -> []
     _, _ ->
-      list.filter_map(expressions.in_module(module), fn(expression) {
-        case expression {
-          glance.FieldAccess(span, glance.Variable(_, qualifier), label)
-            if label == constructor_name
-          ->
-            case list.contains(qualifiers, qualifier) {
-              True -> Ok(refusal_error(span))
-              False -> Error(Nil)
-            }
-          glance.Variable(span, name) ->
-            case list.contains(unqualified_names, name) {
-              True -> Ok(refusal_error(span))
-              False -> Error(Nil)
-            }
-          glance.RecordUpdate(span, module: Some(qualifier), constructor:, ..)
-            if constructor == constructor_name
-          ->
-            case list.contains(qualifiers, qualifier) {
-              True -> Ok(refusal_error(span))
-              False -> Error(Nil)
-            }
-          glance.RecordUpdate(span, module: None, constructor:, ..) ->
-            case list.contains(unqualified_names, constructor) {
-              True -> Ok(refusal_error(span))
-              False -> Error(Nil)
-            }
-          _ -> Error(Nil)
-        }
-      })
+      list.filter_map(expressions.in_module(module), failure_reference(
+        _,
+        qualifiers,
+        unqualified_names,
+      ))
+  }
+}
+
+fn failure_reference(
+  expression: glance.Expression,
+  qualifiers: List(String),
+  unqualified_names: List(String),
+) -> Result(rule.RuleError, Nil) {
+  case expression {
+    glance.FieldAccess(span, glance.Variable(_, qualifier), label)
+      if label == constructor_name
+    ->
+      case list.contains(qualifiers, qualifier) {
+        True -> Ok(refusal_error(span))
+        False -> Error(Nil)
+      }
+    glance.Variable(span, name) ->
+      case list.contains(unqualified_names, name) {
+        True -> Ok(refusal_error(span))
+        False -> Error(Nil)
+      }
+    glance.RecordUpdate(span, module: Some(qualifier), constructor:, ..)
+      if constructor == constructor_name
+    ->
+      case list.contains(qualifiers, qualifier) {
+        True -> Ok(refusal_error(span))
+        False -> Error(Nil)
+      }
+    glance.RecordUpdate(span, module: None, constructor:, ..) ->
+      case list.contains(unqualified_names, constructor) {
+        True -> Ok(refusal_error(span))
+        False -> Error(Nil)
+      }
+    _ -> Error(Nil)
   }
 }
 
