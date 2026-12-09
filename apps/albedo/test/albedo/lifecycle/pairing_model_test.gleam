@@ -162,37 +162,7 @@ fn model_step(world: World, op: Op) -> #(Model, Outcome) {
       ),
       Done,
     )
-    Redeem(code, signer, offered) -> {
-      let code = chosen(code, world.issued)
-      case model.invitation {
-        Some(invitation)
-          if invitation.code == code && world.monotonic < invitation.expires_ms
-        ->
-          case list.contains(model.revoked, signer), invitation.used_by {
-            True, _ -> #(model, Refused("iroh_invitation_forbidden"))
-            False, Some(peer) if peer == signer -> #(model, Done)
-            False, Some(_) -> #(model, Refused("iroh_invitation_used"))
-            False, None -> {
-              let name = case dict.get(model.granted, signer) {
-                Ok(name) -> name
-                Error(_) -> label(invitation.name, offered, signer)
-              }
-              #(
-                Model(
-                  ..model,
-                  granted: dict.insert(model.granted, signer, name),
-                  times: connected(model.times, signer, world.wall),
-                  invitation: Some(
-                    Invitation(..invitation, used_by: Some(signer)),
-                  ),
-                ),
-                Done,
-              )
-            }
-          }
-        _ -> #(model, Refused("iroh_invitation_forbidden"))
-      }
-    }
+    Redeem(code, signer, offered) -> redeem_model(world, code, signer, offered)
     Revoke(signer) ->
       case dict.has_key(model.granted, signer) {
         True -> #(
@@ -481,4 +451,41 @@ pub fn a_used_invitation_is_told_apart_only_with_its_code_test() -> Nil {
     == Error(refusal.IrohInvitationForbidden)
   let used = refusal.failure(refusal.IrohInvitationUsed)
   assert #(used.status, used.code) == #(403, "iroh_invitation_used")
+}
+
+fn redeem_model(
+  world: World,
+  code: Code,
+  signer: String,
+  offered: String,
+) -> #(Model, Outcome) {
+  let model = world.model
+
+  let code = chosen(code, world.issued)
+  case model.invitation {
+    Some(invitation)
+      if invitation.code == code && world.monotonic < invitation.expires_ms
+    ->
+      case list.contains(model.revoked, signer), invitation.used_by {
+        True, _ -> #(model, Refused("iroh_invitation_forbidden"))
+        False, Some(peer) if peer == signer -> #(model, Done)
+        False, Some(_) -> #(model, Refused("iroh_invitation_used"))
+        False, None -> {
+          let name = case dict.get(model.granted, signer) {
+            Ok(name) -> name
+            Error(_) -> label(invitation.name, offered, signer)
+          }
+          #(
+            Model(
+              ..model,
+              granted: dict.insert(model.granted, signer, name),
+              times: connected(model.times, signer, world.wall),
+              invitation: Some(Invitation(..invitation, used_by: Some(signer))),
+            ),
+            Done,
+          )
+        }
+      }
+    _ -> #(model, Refused("iroh_invitation_forbidden"))
+  }
 }
