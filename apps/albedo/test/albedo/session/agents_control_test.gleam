@@ -479,9 +479,7 @@ fn context(world: World, caller: String) -> host.Context {
     fn(_, _, _) { Error("no mail") },
     fn(_, _, _) { Ok(None) },
     fn(_, _) { Ok(None) },
-    command.Context(fn(_) { Ok(command.JsonState(json.null())) }, caller, fn() {
-      Error(Nil)
-    }),
+    command_context(caller),
     coordinator(world.asked, running),
     fn(_, _) { Error("no cell media") },
     sdk_kernel.Resources(recorded: fn(_) { Ok(dict.new()) }),
@@ -491,6 +489,12 @@ fn context(world: World, caller: String) -> host.Context {
     storage.host(runtime.ledger(world.host)),
     fn() { Error(Nil) },
   )
+}
+
+fn command_context(caller: String) -> command.Context {
+  command.Context(fn(_) { Ok(command.JsonState(json.null())) }, caller, fn() {
+    Error(Nil)
+  })
 }
 
 /// A coordinator that records each op and answers as a session in the
