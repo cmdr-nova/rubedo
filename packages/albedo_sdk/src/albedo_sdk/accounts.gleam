@@ -3,6 +3,7 @@
 
 import albedo_clock
 import albedo_file
+import albedo_process
 import albedo_process/local
 import albedo_process/registry.{type Registry}
 import albedo_sdk/credential_store
@@ -217,7 +218,11 @@ fn signed_out(value: Dynamic) -> Bool {
 pub fn remember(scope: String, session: String, identity: String) -> Nil {
   use <- bool.guard(when: sticky(scope, session) == Some(identity), return: Nil)
   registry.register(affinity(), #(scope, session), identity)
-  registry.register(assignments(), #(scope, identity), unique_integer())
+  registry.register(
+    assignments(),
+    #(scope, identity),
+    albedo_process.unique_monotonic_positive_integer(),
+  )
 }
 
 /// Drop every account a session was given, when the session is deleted or
@@ -530,15 +535,6 @@ pub fn local_time(ms: Int) -> String {
 fn pad(number: Int, width: Int) -> String {
   int.to_string(number) |> string.pad_start(width, "0")
 }
-
-/// A daemon-wide increasing integer, so two assignments in the same
-/// millisecond still order.
-fn unique_integer() -> Int {
-  unique_monotonic([atom.create("monotonic"), atom.create("positive")])
-}
-
-@external(erlang, "erlang", "unique_integer")
-fn unique_monotonic(options: List(Atom)) -> Int
 
 @external(erlang, "ets", "select_delete")
 fn select_delete(

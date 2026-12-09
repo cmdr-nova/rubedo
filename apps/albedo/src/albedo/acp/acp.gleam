@@ -6,6 +6,7 @@
 import albedo_file
 import albedo_file/info as file_info
 import albedo_model
+import albedo_process
 import albedo_sdk/editor_mcp
 import albedo_sdk/image
 import gleam/bit_array
@@ -145,7 +146,8 @@ fn fingerprint_key(home: String) -> Result(BitArray, String) {
 /// and this one is discarded.
 fn create_key(path: String) -> Result(BitArray, String) {
   let key = crypto.strong_random_bytes(32)
-  let temporary = path <> ".tmp." <> int.to_string(unique_integer([Positive]))
+  let temporary =
+    path <> ".tmp." <> int.to_string(albedo_process.unique_positive_integer())
   let written = case open_file(temporary, [Write, Raw, Binary, Exclusive]) {
     Ok(device) -> write_key_file(temporary, device, key)
     Error(_) -> False
@@ -198,13 +200,12 @@ fn file_ok() -> Dynamic {
 
 type Device
 
-/// `file:open` modes and the `unique_integer` option, as Erlang atoms.
+/// `file:open` modes, as Erlang atoms.
 type FileOption {
   Write
   Raw
   Binary
   Exclusive
-  Positive
 }
 
 @external(erlang, "file", "open")
@@ -218,9 +219,6 @@ fn sync_file(device: Device) -> Dynamic
 
 @external(erlang, "file", "close")
 fn close_file(device: Device) -> Dynamic
-
-@external(erlang, "erlang", "unique_integer")
-fn unique_integer(options: List(FileOption)) -> Int
 
 /// Why a server list cannot be an overlay; `Conflict` is a 409.
 pub type Rejection {

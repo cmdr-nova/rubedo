@@ -10,10 +10,10 @@ import albedo_env
 import albedo_file
 import albedo_ports
 import albedo_ports/subprocess
+import albedo_process
 import albedo_protect
 import albedo_sdk/priv
 import gleam/bit_array
-import gleam/erlang/atom.{type Atom}
 import gleam/erlang/charlist.{type Charlist}
 import gleam/erlang/port.{type Port}
 import gleam/int
@@ -180,7 +180,7 @@ fn scratch(prefix: String) -> String {
     prefix
       <> charlist.to_string(os_pid())
       <> "-"
-      <> int.to_string(unique_integer([atom.create("positive")])),
+      <> int.to_string(albedo_process.unique_positive_integer()),
   )
 }
 
@@ -324,9 +324,6 @@ fn collect_loop(port: Port, deadline: Int, kept: Kept) -> Collected {
 
 @external(erlang, "binary", "split")
 fn binary_split(subject: BitArray, pattern: BitArray) -> List(BitArray)
-
-@external(erlang, "erlang", "unique_integer")
-fn unique_integer(options: List(Atom)) -> Int
 
 @external(erlang, "os", "getpid")
 fn os_pid() -> Charlist

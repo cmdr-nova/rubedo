@@ -95,6 +95,33 @@ fn process_info(pid: Dynamic, item: Atom) -> Dynamic
 @external(erlang, "erlang", "garbage_collect")
 fn garbage_collect() -> Bool
 
+/// Returns an integer unique within this Erlang VM instance for the default
+/// `erlang:unique_integer/0` modifier set (values from different modifier sets
+/// can overlap).
+@external(erlang, "erlang", "unique_integer")
+pub fn unique_integer() -> Int
+
+/// Returns a positive integer unique within this Erlang VM instance for the
+/// `[positive]` modifier set (values from different modifier sets can overlap).
+pub fn unique_positive_integer() -> Int {
+  erlang_unique_integer([Positive])
+}
+
+/// Returns a strictly increasing positive integer unique within this Erlang VM
+/// instance for the `[monotonic, positive]` modifier set (values from different
+/// modifier sets can overlap).
+pub fn unique_monotonic_positive_integer() -> Int {
+  erlang_unique_integer([Monotonic, Positive])
+}
+
+type UniqueOption {
+  Monotonic
+  Positive
+}
+
+@external(erlang, "erlang", "unique_integer")
+fn erlang_unique_integer(options: List(UniqueOption)) -> Int
+
 /// Formats an Erlang pid in standard `<A.B.C>` notation.
 pub fn format_pid(pid: process.Pid) -> String {
   charlist.to_string(pid_to_list(pid))

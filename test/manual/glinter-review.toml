@@ -26,6 +26,7 @@ albedo_extension_spawn = "error"
 albedo_extension_capability = "error"
 albedo_atomics_owner = "error"
 albedo_dynamic_atom = "error"
+albedo_unique_integer_owner = "error"
 albedo_unused_exports = "warning"
 
 missing_type_annotation = "error"
@@ -81,6 +82,7 @@ ffi_usage = "off"
   "albedo_term_codec",
   "albedo_unchecked_cast",
   "albedo_unicode_owner",
+  "albedo_unique_integer_owner",
   "albedo_text_scalars",
   "albedo_text_decisions",
   "albedo_token_estimates",
@@ -119,6 +121,7 @@ ffi_usage = "off"
   "albedo_term_codec",
   "albedo_unchecked_cast",
   "albedo_unicode_owner",
+  "albedo_unique_integer_owner",
   "albedo_text_scalars",
   "albedo_text_decisions",
   "albedo_token_estimates",
@@ -157,6 +160,7 @@ ffi_usage = "off"
   "albedo_term_codec",
   "albedo_unchecked_cast",
   "albedo_unicode_owner",
+  "albedo_unique_integer_owner",
   "albedo_text_scalars",
   "albedo_text_decisions",
   "albedo_token_estimates",
@@ -195,6 +199,7 @@ ffi_usage = "off"
   "albedo_term_codec",
   "albedo_unchecked_cast",
   "albedo_unicode_owner",
+  "albedo_unique_integer_owner",
   "albedo_text_scalars",
   "albedo_text_decisions",
   "albedo_token_estimates",

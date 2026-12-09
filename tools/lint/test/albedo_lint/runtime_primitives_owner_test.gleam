@@ -1,9 +1,13 @@
 //// Parser-based tests for runtime primitive ownership rules:
 //// - `albedo_atomics_owner`: BEAM `atomics:*` bindings stay in
 ////   `albedo_process/atomic` with zero exceptions.
+//// - `albedo_unique_integer_owner`: `erlang:unique_integer` stays in
+////   `albedo_process`, except for the lower-tier `albedo_bytes/ids` edge
+////   verified by `--check-allowlists`.
 
 import albedo_lint/index
 import albedo_lint/rules/atomics_owner
+import albedo_lint/rules/unique_integer_owner
 import argv
 import glance
 import gleam/int
@@ -21,6 +25,10 @@ const ext = "extensions/demo/src/albedo_ext_demo/fixture.gleam"
 
 const atomic_owner = "packages/albedo_process/src/albedo_process/atomic.gleam"
 
+const process_owner = "packages/albedo_process/src/albedo_process.gleam"
+
+const bytes_ids_edge = "packages/albedo_bytes/src/albedo_bytes/ids.gleam"
+
 pub fn main() -> Nil {
   let assert [root] = argv.load().arguments
   run(root)
@@ -30,6 +38,7 @@ pub fn main() -> Nil {
 pub fn run(root: String) -> Nil {
   let assert Ok(_) = simplifile.create_directory_all(root)
   test_atomics_owner(root)
+  test_unique_integer_owner(root)
   Nil
 }
 
@@ -100,6 +109,151 @@ fn test_atomics_owner(root: String) -> Nil {
     new_src,
     1,
   )
+}
+
+fn test_unique_integer_owner(root: String) -> Nil {
+  let unique_src =
+    "@external(erlang, \"erlang\", \"unique_integer\")\nfn unique() -> Int\n"
+  let unique_opts_src =
+    "@external(erlang, \"erlang\", \"unique_integer\")\nfn unique(options: List(a)) -> Int\n"
+  let other_src =
+    "@external(erlang, \"erlang\", \"process_info\")\nfn info(pid: a, item: b) -> c\n"
+
+  // Flagged across daemon, SDK, extension, non-owner albedo_process
+  // submodules, and non-edge albedo_bytes modules.
+  check(root, unique_integer_owner.rule, daemon, unique_src, 1)
+  check(root, unique_integer_owner.rule, sdk, unique_opts_src, 1)
+  check(root, unique_integer_owner.rule, ext, unique_src, 1)
+  check(
+    root,
+    unique_integer_owner.rule,
+    "packages/albedo_process/src/albedo_process/atomic.gleam",
+    unique_src,
+    1,
+  )
+  check(
+    root,
+    unique_integer_owner.rule,
+    "packages/albedo_bytes/src/albedo_bytes.gleam",
+    unique_src,
+    1,
+  )
+
+  // Unrelated erlang:* externals pass.
+  check(root, unique_integer_owner.rule, daemon, other_src, 0)
+
+  // Owner module and explicit lower-tier edge pass.
+  check(root, unique_integer_owner.rule, process_owner, unique_src, 0)
+  check(root, unique_integer_owner.rule, process_owner, unique_opts_src, 0)
+  check(root, unique_integer_owner.rule, bytes_ids_edge, unique_opts_src, 0)
+
+  // Test files are exempt.
+  check(
+    root,
+    unique_integer_owner.rule,
+    "apps/albedo/test/albedo/session/fixture_test.gleam",
+    unique_src,
+    0,
+  )
+  check(
+    root,
+    unique_integer_owner.rule,
+    "packages/albedo_file/test/albedo_file_test.gleam",
+    unique_opts_src,
+    0,
+  )
+
+  // Twin-file safety: an identical source in the owner, edge, or test file
+  // must never hide a finding in a non-exempt source module.
+  check_pair(
+    root,
+    unique_integer_owner.rule,
+    process_owner,
+    daemon,
+    unique_src,
+    1,
+  )
+  check_pair(
+    root,
+    unique_integer_owner.rule,
+    bytes_ids_edge,
+    daemon,
+    unique_opts_src,
+    1,
+  )
+  check_pair(
+    root,
+    unique_integer_owner.rule,
+    "apps/albedo/test/albedo/session/fixture_test.gleam",
+    daemon,
+    unique_src,
+    1,
+  )
+
+  // Stale edge entries, unreadable files, and parse errors are reported
+  // distinctly.
+  let stale_root = root <> "/stale_unique_integer"
+  let _ = write_fixture(stale_root, bytes_ids_edge, unique_opts_src)
+  let _ =
+    write_fixture(
+      stale_root,
+      "packages/albedo_bytes/src/albedo_bytes/broken.gleam",
+      "pub fn (\n",
+    )
+  let _ =
+    write_fixture(
+      stale_root,
+      "apps/albedo/src/albedo/session/clean.gleam",
+      "pub fn clean() -> Nil { Nil }\n",
+    )
+  let unreadable_dir =
+    stale_root <> "/apps/albedo/src/albedo/session/unreadable.gleam"
+  let assert Ok(_) = simplifile.create_directory_all(unreadable_dir)
+  use stale_index <- index.scoped(stale_root)
+  let problems =
+    unique_integer_owner.stale_edges(stale_index, [
+      #("albedo_bytes/ids", "valid"),
+      #("albedo_bytes/broken", "broken"),
+      #("albedo/session/unreadable", "unreadable"),
+      #("albedo/session/clean", "clean"),
+      #("albedo/session/missing", "missing"),
+    ])
+  let assert True =
+    problems
+    == [
+      unique_integer_owner.UnreadableFile(
+        "apps/albedo/src/albedo/session/unreadable.gleam",
+        simplifile.Eisdir,
+      ),
+      unique_integer_owner.ParseError(
+        "packages/albedo_bytes/src/albedo_bytes/broken.gleam",
+      ),
+      unique_integer_owner.StaleEdge("albedo/session/clean"),
+      unique_integer_owner.StaleEdge("albedo/session/missing"),
+    ]
+  let assert True =
+    string.contains(
+      unique_integer_owner.describe_stale(unique_integer_owner.StaleEdge(
+        "albedo/session/clean",
+      )),
+      "unique_integer_owner.gleam",
+    )
+  let assert True =
+    !string.contains(
+      unique_integer_owner.describe_stale(unique_integer_owner.ParseError(
+        "packages/albedo_bytes/src/albedo_bytes/broken.gleam",
+      )),
+      "Delete it",
+    )
+  let assert True =
+    !string.contains(
+      unique_integer_owner.describe_stale(unique_integer_owner.UnreadableFile(
+        "apps/albedo/src/albedo/session/unreadable.gleam",
+        simplifile.Eisdir,
+      )),
+      "Delete it",
+    )
+  Nil
 }
 
 fn check(

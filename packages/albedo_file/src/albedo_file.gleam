@@ -7,6 +7,7 @@
 //// file's size and modification time.
 
 import albedo_file/info
+import albedo_process
 import albedo_process/lock
 import albedo_protect
 import gleam/bit_array
@@ -229,7 +230,7 @@ pub fn replace(
   mode mode: Option(Int),
 ) -> Result(Nil, WriteError) {
   let temporary =
-    path <> ".tmp." <> int.to_string(unique_integer([atom.create("positive")]))
+    path <> ".tmp." <> int.to_string(albedo_process.unique_positive_integer())
   let _ensured = ensure_dir(path)
   case open_file(temporary, [Write, Binary, Exclusive]) {
     Error(reason) -> Error(write_error(reason))
@@ -1115,6 +1116,3 @@ fn rename_file(from: String, to: String) -> Dynamic
 
 @external(erlang, "file", "copy")
 fn copy_file(from: String, to: String) -> Result(Int, Dynamic)
-
-@external(erlang, "erlang", "unique_integer")
-fn unique_integer(modifiers: List(Atom)) -> Int

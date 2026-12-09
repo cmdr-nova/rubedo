@@ -188,6 +188,7 @@ albedo_store_discipline = "error"
 albedo_term_codec = "error"
 albedo_unchecked_cast = "error"
 albedo_unicode_owner = "error"
+albedo_unique_integer_owner = "error"
 albedo_text_scalars = "error"
 albedo_text_decisions = "error"
 albedo_token_estimates = "error"
@@ -226,6 +227,7 @@ albedo_unused_exports = "error"
   "albedo_term_codec",
   "albedo_unchecked_cast",
   "albedo_unicode_owner",
+  "albedo_unique_integer_owner",
   "albedo_text_scalars",
   "albedo_text_decisions",
   "albedo_token_estimates",
@@ -268,6 +270,7 @@ albedo_unused_exports = "error"
   "albedo_term_codec",
   "albedo_unchecked_cast",
   "albedo_unicode_owner",
+  "albedo_unique_integer_owner",
   "albedo_text_scalars",
   "albedo_text_decisions",
   "albedo_token_estimates",
@@ -310,6 +313,7 @@ albedo_unused_exports = "error"
   "albedo_term_codec",
   "albedo_unchecked_cast",
   "albedo_unicode_owner",
+  "albedo_unique_integer_owner",
   "albedo_text_scalars",
   "albedo_text_decisions",
   "albedo_token_estimates",
@@ -352,6 +356,7 @@ albedo_unused_exports = "error"
   "albedo_term_codec",
   "albedo_unchecked_cast",
   "albedo_unicode_owner",
+  "albedo_unique_integer_owner",
   "albedo_text_scalars",
   "albedo_text_decisions",
   "albedo_token_estimates",

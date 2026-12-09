@@ -391,11 +391,8 @@ fn erlang_register(name: Atom, pid: Pid) -> Bool
 
 /// A positive integer unique in this node.
 pub fn unique() -> Int {
-  unique_integer([atom.create("positive")])
+  albedo_process.unique_positive_integer()
 }
-
-@external(erlang, "erlang", "unique_integer")
-fn unique_integer(options: List(Atom)) -> Int
 
 /// This VM's OS pid.
 pub fn os_getpid() -> String {

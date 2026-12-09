@@ -36,6 +36,8 @@ addition to glinter's rules. The rule implementations cover
 [`albedo_process/actor_call`](../packages/albedo_process/src/albedo_process/actor_call.gleam),
 [BEAM atomics bindings](#atomics-ownership-rule) outside
 [`albedo_process/atomic`](../packages/albedo_process/src/albedo_process/atomic.gleam),
+[unique integer bindings](#unique-integer-ownership-rule) outside
+[`albedo_process`](../packages/albedo_process/src/albedo_process.gleam),
 [clock access](#clock-rules) outside
 [`albedo_clock`](../packages/albedo_clock/src/albedo_clock.gleam),
 [runtime FFI ownership](#runtime-ffi-owner-rules) for environment variables,
@@ -344,6 +346,28 @@ zero exceptions.
   [runtime_primitives_owner_test.gleam](../tools/lint/test/albedo_lint/runtime_primitives_owner_test.gleam)
   for the rule tests.
 
+## Unique integer ownership rule
+
+[`albedo_unique_integer_owner`](../tools/lint/src/albedo_lint/rules/unique_integer_owner.gleam)
+enforces [`albedo_process`](../packages/albedo_process/src/albedo_process.gleam)
+as the owner of `erlang:unique_integer` across albedo and its workspace
+packages. It is an error in the default and review profiles and checks every
+first-party source module (`layout.is_source` over `index.paths_of`).
+
+- It flags `@external(erlang, "erlang", "unique_integer")` outside
+  `albedo_process` and its explicit `edges` list.
+- Use `albedo_process.unique_integer`, `unique_positive_integer`, or
+  `unique_monotonic_positive_integer` instead of declaring direct
+  `erlang:unique_integer` externals.
+- `albedo_bytes/ids` (tier 1, below `albedo_process` at tier 2) is the sole
+  explicit edge. `albedo-lint --check-allowlists` calls
+  `unique_integer_owner.stale_edges` and fails if any listed edge module is
+  unreadable, cannot be parsed, is missing, or no longer declares
+  `erlang:unique_integer`.
+- See
+  [runtime_primitives_owner_test.gleam](../tools/lint/test/albedo_lint/runtime_primitives_owner_test.gleam)
+  for the rule tests.
+
 ## Store discipline rule
 
 [`albedo_store_discipline`](../tools/lint/src/albedo_lint/rules/store_discipline.gleam)
@@ -611,7 +635,7 @@ which owns the bytes-per-token figure.
 `albedo_actor_call`, `albedo_atomics_owner`, `albedo_clock`,
 `albedo_dynamic_atom`, `albedo_file_owner`, `albedo_logging_owner`,
 `albedo_process_local_owner`, `albedo_refusal_owner`, `albedo_store_discipline`,
-`albedo_unchecked_cast`,
+`albedo_unchecked_cast`, `albedo_unique_integer_owner`,
 `albedo_extension_raw_store`, `albedo_extension_spawn`, `albedo_text_decisions`,
 `albedo_text_scalars`, and `albedo_token_estimates` all filter
 `index.paths_of(index, source)` with `layout.is_source` so test files never mask

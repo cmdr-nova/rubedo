@@ -197,11 +197,6 @@ type TableOption {
   WriteConcurrency(Bool)
 }
 
-type UniqueOption {
-  Monotonic
-  Positive
-}
-
 type Owner {
   Owner(
     pool: Pool,
@@ -1535,7 +1530,7 @@ fn info(pid: Pid, item: Atom) -> Int {
 }
 
 fn unique_order() -> Int {
-  unique_integer([Monotonic, Positive])
+  albedo_process.unique_monotonic_positive_integer()
 }
 
 /// A match-spec variable or wildcard, placed in a typed row pattern.
@@ -1576,9 +1571,6 @@ fn retained_bytes(term: a) -> Int
 
 @external(erlang, "gleam_stdlib", "identity")
 fn coerce(value: a) -> b
-
-@external(erlang, "erlang", "unique_integer")
-fn unique_integer(options: List(UniqueOption)) -> Int
 
 @external(erlang, "erlang", "process_info")
 fn process_info(pid: Pid, item: Atom) -> Dynamic

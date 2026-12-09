@@ -33,6 +33,7 @@ import albedo_lint/rules/text_decisions
 import albedo_lint/rules/text_scalars
 import albedo_lint/rules/token_estimates
 import albedo_lint/rules/unicode_owner
+import albedo_lint/rules/unique_integer_owner
 import albedo_lint/rules/unused_exports
 import argv
 import glance
@@ -786,6 +787,9 @@ fn glinter_test_ignores_and_twins(root: String) -> Nil {
         "@external(erlang, \"atomics\", \"new\")",
         "fn atomics_raw(size: Int, options: List(Nil)) -> a",
         "",
+        "@external(erlang, \"erlang\", \"unique_integer\")",
+        "fn unique_raw() -> Int",
+        "",
         "fn estimate_size(text: String) -> Int {",
         "  string.byte_size(text) / 4",
         "}",
@@ -808,6 +812,7 @@ fn glinter_test_ignores_and_twins(root: String) -> Nil {
         "  atom.Atom,",
         "  atom.Atom,",
         "  c,",
+        "  Int,",
         "  a,",
         "  b,",
         "  Nil,",
@@ -831,6 +836,7 @@ fn glinter_test_ignores_and_twins(root: String) -> Nil {
         "    atom_raw(error),",
         "    atom.create(error),",
         "    atomics_raw(1, []),",
+        "    unique_raw(),",
         "    feature.run(),",
         "    store.empty(),",
         "    process.sleep(1),",
@@ -962,6 +968,7 @@ fn all_project_rules(indexed: index.Index) -> List(rule.Rule) {
     process_local_owner.rule(indexed),
     term_codec.rule(indexed),
     unicode_owner.rule(indexed),
+    unique_integer_owner.rule(indexed),
     extension_external.rule(indexed),
     extension_isolation.rule(indexed),
     core_extension_import.rule(indexed),

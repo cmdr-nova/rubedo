@@ -40,6 +40,7 @@ import albedo_lint/rules/text_scalars
 import albedo_lint/rules/token_estimates
 import albedo_lint/rules/unchecked_cast
 import albedo_lint/rules/unicode_owner
+import albedo_lint/rules/unique_integer_owner
 import albedo_lint/rules/unused_exports
 import argv
 import gleam/dict
@@ -94,6 +95,7 @@ pub fn main() -> Nil {
         term_codec.rule(index),
         unchecked_cast.rule(index),
         unicode_owner.rule(index),
+        unique_integer_owner.rule(index),
         extension_external.rule(index),
         extension_isolation.rule(index),
         extension_spawn.rule(index),
@@ -230,6 +232,8 @@ fn check_allowlists_main(root: String) -> Nil {
         |> list.map(logging_owner.describe_stale),
       process_local_owner.stale_edges(index, process_local_owner.edges)
         |> list.map(process_local_owner.describe_stale),
+      unique_integer_owner.stale_edges(index, unique_integer_owner.edges)
+        |> list.map(unique_integer_owner.describe_stale),
       unchecked_cast.stale_entries(index, unchecked_cast.reviewed)
         |> list.map(unchecked_cast.describe_stale),
       core_layers.stale_edges(root, core_layers.edges)

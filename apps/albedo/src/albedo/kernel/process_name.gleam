@@ -3,6 +3,7 @@
 //// bin directory, or in `$ALBEDO_HOME/bin` for other interpreters.
 
 import albedo_file
+import albedo_process
 import albedo_sdk/settings
 import gleam/erlang/atom.{type Atom}
 import gleam/erlang/charlist.{type Charlist}
@@ -89,7 +90,7 @@ fn refresh(python: String, path: String) -> String {
     <> "."
     <> charlist.to_string(os_getpid())
     <> "."
-    <> int.to_string(unique_integer([atom.create("positive")]))
+    <> int.to_string(albedo_process.unique_positive_integer())
   let answer = case
     result.is_ok(albedo_file.make_parent(path))
     && result.is_ok(albedo_file.make_symlink(python, temporary))
@@ -111,6 +112,3 @@ fn os_type() -> #(Atom, Atom)
 
 @external(erlang, "os", "getpid")
 fn os_getpid() -> Charlist
-
-@external(erlang, "erlang", "unique_integer")
-fn unique_integer(options: List(Atom)) -> Int

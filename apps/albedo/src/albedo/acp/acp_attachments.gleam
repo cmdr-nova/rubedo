@@ -9,6 +9,7 @@ import albedo/acp/acp
 import albedo/refusal.{type Refusal}
 import albedo/session/family
 import albedo_clock
+import albedo_process
 import albedo_process/actor_call
 import albedo_process/pinned
 import albedo_sdk/editor_mcp
@@ -120,10 +121,6 @@ pub opaque type Message {
     catalogue: BitArray,
   )
 }
-
-// Unique across attachment-actor restarts within the same daemon VM.
-@external(erlang, "erlang", "unique_integer")
-fn unique_generation() -> Int
 
 /// The attachment actor's registered name. A fixed atom, not a fresh name,
 /// so a restarted actor keeps the address its callers use.
@@ -404,7 +401,8 @@ fn attach_open_session(
         }
       }
     _ -> {
-      let generation = unique_generation()
+      // Unique across attachment-actor restarts within the same daemon VM.
+      let generation = albedo_process.unique_integer()
       let attachment = extend(Attachment(digest, generation, 0), now)
       reply_with(
         put(state, session, Entry(..entry, attachment: Some(attachment))),
@@ -428,7 +426,7 @@ fn handle_publish(
   let entry = entry(state, session)
   case live(entry, digest, now) {
     Some(held) if held.generation == generation -> {
-      let revision = unique_generation()
+      let revision = albedo_process.unique_integer()
       let overlay =
         Overlay(
           revision,

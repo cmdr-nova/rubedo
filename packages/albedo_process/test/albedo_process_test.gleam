@@ -34,3 +34,22 @@ pub fn decode_pid_accepts_pids_and_rejects_other_terms_test() -> Nil {
     decode.run(dynamic.string("not a pid"), albedo_process.pid_decoder())
   Nil
 }
+
+pub fn unique_integer_helpers_preserve_uniqueness_sign_and_order_test() -> Nil {
+  let first = albedo_process.unique_integer()
+  let second = albedo_process.unique_integer()
+  assert first != second
+
+  let pos_first = albedo_process.unique_positive_integer()
+  let pos_second = albedo_process.unique_positive_integer()
+  assert pos_first > 0
+  assert pos_second > 0
+  assert pos_first != pos_second
+
+  let mono_first = albedo_process.unique_monotonic_positive_integer()
+  let mono_second = albedo_process.unique_monotonic_positive_integer()
+  let mono_third = albedo_process.unique_monotonic_positive_integer()
+  assert mono_first > 0
+  assert mono_second > mono_first
+  assert mono_third > mono_second
+}

@@ -67,8 +67,10 @@ package's name, so the module `albedo_process/memo` compiles to the atom
   one, `get` reads both as `""`, `set` and `unset` change one, and
   `albedo_env/log` logs a message.
 - [`albedo_process`](../packages/albedo_process/src/albedo_process.gleam) labels
-  processes and names callbacks, and `collect_over` garbage-collects the calling
-  process once its heap and referenced off-heap binaries pass a combined size.
+  processes, names callbacks, generates VM-unique integers (`unique_integer`,
+  `unique_positive_integer`, and `unique_monotonic_positive_integer`), and
+  `collect_over` garbage-collects the calling process once its heap and
+  referenced off-heap binaries pass a combined size.
   - `albedo_process/actor_call` makes monitored calls, `memo` keeps expiring
     values under the registered owner `albedo_process_memo`, and `lock` holds a
     mutex per key under the registered owner `albedo_process_lock`.

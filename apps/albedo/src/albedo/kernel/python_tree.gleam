@@ -24,6 +24,7 @@ import albedo_file
 import albedo_file/info as file_info
 import albedo_file/revision
 import albedo_ports/subprocess
+import albedo_process
 import albedo_sdk/priv
 import albedo_sdk/settings
 import gleam/bit_array
@@ -507,19 +508,12 @@ fn written(
 }
 
 fn unique() -> String {
-  int.to_string(unique_integer([Positive]))
+  int.to_string(albedo_process.unique_positive_integer())
 }
 
 fn join_all(root: String, parts: List(String)) -> String {
   list.fold(parts, root, join)
 }
-
-type UniqueOption {
-  Positive
-}
-
-@external(erlang, "erlang", "unique_integer")
-fn unique_integer(options: List(UniqueOption)) -> Int
 
 fn join(directory: String, name: String) -> String {
   albedo_file.join(directory, name)
