@@ -85,27 +85,7 @@ pub fn the_key_store_follows_a_map_of_what_was_saved_test_() -> albedo_property.
 fn expected(model: Model, op: Op) -> #(Model, Result(Bool, Int)) {
   case op {
     Put(id, provider, endpoint, key, label) -> {
-      let wanted = Saved(provider, endpoint, key, label)
-      case dict.get(model.saved, id) {
-        Ok(found) if found == wanted -> #(model, Ok(False))
-        Ok(_) -> #(model, Error(409))
-        Error(Nil) -> {
-          let twin =
-            dict.values(model.saved)
-            |> list.any(fn(saved) {
-              saved.provider == provider
-              && saved.endpoint == endpoint
-              && saved.key == key
-            })
-          case twin {
-            True -> #(model, Error(409))
-            False -> #(
-              Model(..model, saved: dict.insert(model.saved, id, wanted)),
-              Ok(True),
-            )
-          }
-        }
-      }
+      expected_put(model, id, provider, endpoint, key, label)
     }
     Rename(id, label) ->
       case dict.get(model.saved, id) {
@@ -132,6 +112,37 @@ fn expected(model: Model, op: Op) -> #(Model, Result(Bool, Int)) {
           #(Model(dict.delete(model.saved, id), rotation), Ok(False))
         }
       }
+  }
+}
+
+fn expected_put(
+  model: Model,
+  id: String,
+  provider: String,
+  endpoint: String,
+  key: String,
+  label: String,
+) -> #(Model, Result(Bool, Int)) {
+  let wanted = Saved(provider, endpoint, key, label)
+  case dict.get(model.saved, id) {
+    Ok(found) if found == wanted -> #(model, Ok(False))
+    Ok(_) -> #(model, Error(409))
+    Error(Nil) -> {
+      let twin =
+        dict.values(model.saved)
+        |> list.any(fn(saved) {
+          saved.provider == provider
+          && saved.endpoint == endpoint
+          && saved.key == key
+        })
+      case twin {
+        True -> #(model, Error(409))
+        False -> #(
+          Model(..model, saved: dict.insert(model.saved, id, wanted)),
+          Ok(True),
+        )
+      }
+    }
   }
 }
 
