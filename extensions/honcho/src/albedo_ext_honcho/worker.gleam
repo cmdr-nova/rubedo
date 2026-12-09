@@ -183,51 +183,72 @@ fn handle_event(
         _ -> actor.continue(state)
       }
     Finished(key, pid, outcome) ->
-      case dict.get(state.running, key) == Ok(pid) {
-        False -> actor.continue(state)
-        True -> {
-          let was_dirty = set.contains(state.dirty, key)
-          let state =
-            State(
-              ..state,
-              running: dict.delete(state.running, key),
-              by_pid: dict.delete(state.by_pid, pid),
-              dirty: set.delete(state.dirty, key),
-            )
-          let state = case was_dirty, outcome {
-            True, _ | _, Ok(More) -> enqueue(state, key)
-            False, Ok(Idle) -> state
-            False, Ok(Later(ms)) -> schedule_retry(state, key, int.max(1, ms))
-            False, Error(_) -> schedule_retry(state, key, 5000)
-          }
-          dispatch(state, access, allowed, reply) |> actor.continue
-        }
+      finish_job(state, key, pid, outcome, access, allowed, reply)
+    WorkerExit(exit) -> worker_exited(state, exit, access, allowed, reply)
+  }
+}
+
+fn finish_job(
+  state: State,
+  key: Key,
+  pid: Pid,
+  outcome: Result(Next, String),
+  access: ledger.Access,
+  allowed: discord.Allowed,
+  reply: discord.Reply,
+) -> actor.Next(State, Event) {
+  case dict.get(state.running, key) == Ok(pid) {
+    False -> actor.continue(state)
+    True -> {
+      let was_dirty = set.contains(state.dirty, key)
+      let state =
+        State(
+          ..state,
+          running: dict.delete(state.running, key),
+          by_pid: dict.delete(state.by_pid, pid),
+          dirty: set.delete(state.dirty, key),
+        )
+      let state = case was_dirty, outcome {
+        True, _ | _, Ok(More) -> enqueue(state, key)
+        False, Ok(Idle) -> state
+        False, Ok(Later(ms)) -> schedule_retry(state, key, int.max(1, ms))
+        False, Error(_) -> schedule_retry(state, key, 5000)
       }
-    WorkerExit(exit) ->
-      case dict.get(state.by_pid, exit.pid) {
-        Ok(key) -> {
-          let was_dirty = set.contains(state.dirty, key)
-          let state =
-            State(
-              ..state,
-              running: dict.delete(state.running, key),
-              by_pid: dict.delete(state.by_pid, exit.pid),
-              dirty: set.delete(state.dirty, key),
-            )
-          let state = case was_dirty {
-            True -> enqueue(state, key)
-            False -> schedule_retry(state, key, 5000)
-          }
-          dispatch(state, access, allowed, reply) |> actor.continue
+      dispatch(state, access, allowed, reply) |> actor.continue
+    }
+  }
+}
+
+fn worker_exited(
+  state: State,
+  exit: process.ExitMessage,
+  access: ledger.Access,
+  allowed: discord.Allowed,
+  reply: discord.Reply,
+) -> actor.Next(State, Event) {
+  case dict.get(state.by_pid, exit.pid) {
+    Ok(key) -> {
+      let was_dirty = set.contains(state.dirty, key)
+      let state =
+        State(
+          ..state,
+          running: dict.delete(state.running, key),
+          by_pid: dict.delete(state.by_pid, exit.pid),
+          dirty: set.delete(state.dirty, key),
+        )
+      let state = case was_dirty {
+        True -> enqueue(state, key)
+        False -> schedule_retry(state, key, 5000)
+      }
+      dispatch(state, access, allowed, reply) |> actor.continue
+    }
+    Error(Nil) ->
+      case exit.reason {
+        process.Normal -> actor.continue(state)
+        process.Killed | process.Abnormal(_) -> {
+          dict.values(state.running) |> list.each(process.kill)
+          actor.stop()
         }
-        Error(Nil) ->
-          case exit.reason {
-            process.Normal -> actor.continue(state)
-            process.Killed | process.Abnormal(_) -> {
-              dict.values(state.running) |> list.each(process.kill)
-              actor.stop()
-            }
-          }
       }
   }
 }
