@@ -447,19 +447,7 @@ fn check(db: storage.Storage, home: String, model: Model) -> Nil {
         assert decode.run(row, decode.dict(decode.string, decode.dynamic))
           |> result.map(dict.size)
           == Ok(1)
-        let mine = list.filter(model.stored, fn(s) { s.hook == n })
-        let want = fn(read) {
-          mine
-          |> list.filter(fn(s) { s.read == read })
-          |> list.map(fn(s) { s.id })
-          |> list.sort(string.compare)
-        }
-        assert ids(webhooks.receipts(db, target.id, "all", "", 1000))
-          == want(True) |> list.append(want(False)) |> list.sort(string.compare)
-        assert ids(webhooks.receipts(db, target.id, "pending", "", 1000))
-          == want(False)
-        assert ids(webhooks.receipts(db, target.id, "delivered", "", 1000))
-          == want(True)
+        check_receipts(db, model, n, target)
       }
     }
   })
@@ -468,6 +456,27 @@ fn check(db: storage.Storage, home: String, model: Model) -> Nil {
   list.each(model.stored, fn(s) {
     assert list.contains(posted, s.id)
   })
+}
+
+fn check_receipts(
+  db: storage.Storage,
+  model: Model,
+  n: Int,
+  target: Hook,
+) -> Nil {
+  let mine = list.filter(model.stored, fn(s) { s.hook == n })
+  let want = fn(read) {
+    mine
+    |> list.filter(fn(s) { s.read == read })
+    |> list.map(fn(s) { s.id })
+    |> list.sort(string.compare)
+  }
+  assert ids(webhooks.receipts(db, target.id, "all", "", 1000))
+    == want(True) |> list.append(want(False)) |> list.sort(string.compare)
+  assert ids(webhooks.receipts(db, target.id, "pending", "", 1000))
+    == want(False)
+  assert ids(webhooks.receipts(db, target.id, "delivered", "", 1000))
+    == want(True)
 }
 
 pub fn the_ledger_matches_a_model_test_() -> albedo_property.Timed {
