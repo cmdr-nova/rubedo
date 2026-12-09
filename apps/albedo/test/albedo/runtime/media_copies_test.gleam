@@ -351,26 +351,8 @@ pub fn each_clip_is_copied_once_per_model_profile_test() -> Nil {
           0 -> 200_000
           _ -> 200_001
         }
-        let #(copies, encodes, sent_copy) = case model {
-          2 -> #(copies, encodes, False)
-          _ ->
-            case dict.get(copies, #(index, model)) {
-              Ok(Copied) -> #(copies, encodes, True)
-              Ok(_) -> #(copies, encodes, False)
-              Error(Nil) -> {
-                let made = case mode {
-                  Copies -> Copied
-                  Dies -> Waiting
-                  TooLarge -> Kept
-                }
-                #(
-                  dict.insert(copies, #(index, model), made),
-                  encodes + 1,
-                  made == Copied,
-                )
-              }
-            }
-        }
+        let #(copies, encodes, sent_copy) =
+          predict_copy(copies, mode, encodes, index, model)
         let assert [types.UserImage(text, [sent])] =
           media_copies.apply(ledger, model_limits(model), [
             types.UserImage("hear", [clip(samples)]),
@@ -416,4 +398,33 @@ pub fn only_an_interrupted_encode_is_tried_again_test() -> Nil {
   let assert Ok(Nil) = albedo_file.write_private(tools <> "/mode", <<"copy">>)
   sent() |> should_equal("audio/wav")
   calls(tools) |> should_equal(1)
+}
+
+fn predict_copy(
+  copies: dict.Dict(#(Int, Int), Copy),
+  mode: Mode,
+  encodes: Int,
+  index: Int,
+  model: Int,
+) -> #(dict.Dict(#(Int, Int), Copy), Int, Bool) {
+  case model {
+    2 -> #(copies, encodes, False)
+    _ ->
+      case dict.get(copies, #(index, model)) {
+        Ok(Copied) -> #(copies, encodes, True)
+        Ok(_) -> #(copies, encodes, False)
+        Error(Nil) -> {
+          let made = case mode {
+            Copies -> Copied
+            Dies -> Waiting
+            TooLarge -> Kept
+          }
+          #(
+            dict.insert(copies, #(index, model), made),
+            encodes + 1,
+            made == Copied,
+          )
+        }
+      }
+  }
 }
