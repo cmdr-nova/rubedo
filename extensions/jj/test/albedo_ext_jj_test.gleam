@@ -558,6 +558,17 @@ pub fn remove_forgets_a_confirmed_workspace_and_fails_closed_test() -> Nil {
   let assert Error(worktree.Unclean(_)) =
     provider.remove(no_diff, repo, "wt", wt, False)
 
+  check_old_versions(owned, repo, wt)
+  let _ = worktree.delete_tree(root)
+  Nil
+}
+
+fn check_old_versions(
+  owned: List(#(String, String)),
+  repo: worktree.Repo,
+  wt: String,
+) -> Nil {
+  let provider = extension.provider()
   // A jj too old to name tracked objects cannot verify a clean checkout.
   let old = fn(version) {
     fn(command: local_command.Command) {
@@ -578,8 +589,6 @@ pub fn remove_forgets_a_confirmed_workspace_and_fails_closed_test() -> Nil {
       Nil
     },
   )
-  let _ = worktree.delete_tree(root)
-  Nil
 }
 
 @external(erlang, "file", "change_mode")
