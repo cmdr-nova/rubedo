@@ -207,16 +207,7 @@ fn observe_active(
     text,
     elapsed_ms,
   ))
-  let segments = case existing {
-    Error(_) -> list.append(base.segments, [segment])
-    Ok(_) ->
-      list.map(base.segments, fn(previous) {
-        case previous.message_id == message_id {
-          True -> segment
-          False -> previous
-        }
-      })
-  }
+  let segments = replace_segment(existing, base, segment)
   let next = Projection(..base, segments: segments)
   case next.pending >= 16_384 {
     True ->
@@ -225,6 +216,23 @@ fn observe_active(
         Error(reason) -> Ok(Projection(..next, failure: Some(reason)))
       }
     False -> Ok(next)
+  }
+}
+
+fn replace_segment(
+  existing: Result(Segment, Nil),
+  base: Projection,
+  segment: Segment,
+) -> List(Segment) {
+  case existing {
+    Error(_) -> list.append(base.segments, [segment])
+    Ok(_) ->
+      list.map(base.segments, fn(previous) {
+        case previous.message_id == segment.message_id {
+          True -> segment
+          False -> previous
+        }
+      })
   }
 }
 
