@@ -517,9 +517,13 @@ When no profile uses the extension, the sign-in creates one named after it
 (`name`, `name-2`, and so on) with `rotation: failover`, and makes it the
 default when no default is set. Its model is the first one listed by the
 extension's catalog, matching what clients pick, and its protocol is the one the
-adapter takes. `http_auth` supplies that model as `start_identified`'s
-`first_profile`, and the flow requests it outside the settings lock only when no
-profile uses the extension. With no listed model, no profile is created.
+adapter takes. The flow requests the model outside the settings lock only when
+no profile uses the extension. ChatGPT uses its newly exchanged credential to
+refresh that account's catalog before the account is saved. Other model sign-ins
+use the catalog supplied by `http_auth`. With no listed model, the credential is
+saved without a profile. Signing in again creates the missing profile when the
+catalog offers a model. An empty configuration object reports that the provider
+is not configured.
 
 A descriptor's `id` names the account, and signing in again replaces a saved
 account only when the IDs are equal. Replacement swaps the credential while the

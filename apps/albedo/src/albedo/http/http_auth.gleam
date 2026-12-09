@@ -404,19 +404,9 @@ fn first_profile(
   let keys = runtime.key_environment(host)
   fn() {
     case extension.provider_model_names(installed, provider, None, keys) {
-      [model, ..] -> Some(#(model, sign_in_protocol(provider)))
+      [model, ..] -> Some(#(model, "chat_completions"))
       [] -> None
     }
-  }
-}
-
-/// The wire protocol a sign-in provider's adapter requires: ChatGPT's takes
-/// the Responses API, every other sign-in chat completions. The clients'
-/// sign-in tables hold the same rule.
-fn sign_in_protocol(provider: String) -> String {
-  case provider {
-    "codex" -> "responses"
-    _ -> "chat_completions"
   }
 }
 

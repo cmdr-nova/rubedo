@@ -2,14 +2,18 @@
 import albedo/support/scratch
 import albedo/support/uuid
 import albedo_clock
+import albedo_ext_codex
+import albedo_ext_codex/catalog
 import albedo_http
 import albedo_http/buffered
 import albedo_property
 import albedo_sdk/auth_accounts
+import albedo_sdk/extension
 import albedo_sdk/key_environment
 import albedo_sdk/oauth
 import albedo_sdk/oauth_flows
 import albedo_sdk/oauth_page
+import albedo_sdk/profiles
 import albedo_web/etag
 import gleam/bit_array
 import gleam/dict
@@ -108,17 +112,26 @@ fn sign_in(
   code: String,
   first: Option(#(String, String)),
 ) -> String {
-  let login = ephemeral()
+  sign_in_using(flows, home, ephemeral(), code, first)
+}
+
+fn sign_in_using(
+  flows: oauth_flows.Service,
+  home: String,
+  login: oauth.Login,
+  code: String,
+  first: Option(#(String, String)),
+) -> String {
   let id = uuid.v7()
   let assert Ok(#(True, flow)) =
     oauth_flows.start_identified(
       flows,
       home,
       id,
-      "fake",
+      login.provider,
       Some(login),
       None,
-      "{\"provider\":\"fake\"}",
+      login.provider,
       fn() { first },
     )
   let assert Ok(state) = list.key_find(query(field(flow, "url")), "state")
@@ -227,6 +240,53 @@ pub fn a_model_sign_in_joins_its_service_profiles_test() -> Nil {
   let again = sign_in(flows, home, "two", None)
   assert account_ids(again) == [two]
   assert profile_ids(home, "fake-2") == Ok([one, two])
+  scratch.cleanup(root)
+}
+
+/// A fresh home has no saved account to select while OAuth is committing.
+pub fn first_chatgpt_sign_in_and_repeat_sign_in_repair_the_profile_test() -> Nil {
+  let #(root, _, home) = scratch.fixture()
+  let assert [codex] = extension.logins([albedo_ext_codex.extension()])
+  let login =
+    oauth.Login(..codex, callback: ephemeral().callback, exchange: fn(_, _, _) {
+      Ok(
+        dict.from_list([
+          #("type", dynamic.string("oauth")),
+          #("access", dynamic.string("fixture")),
+          #("accountId", dynamic.string("workspace")),
+          #("accountUserId", dynamic.string("user")),
+        ]),
+      )
+    })
+  // Prime only the HTTP cache. The ordinary catalog filters out this account
+  // until its credential is committed.
+  let assert Ok(_) =
+    catalog.refresh_at(
+      home,
+      "fixture",
+      "workspace",
+      0,
+      albedo_clock.system_ms(),
+      fn(url, _) {
+        let body = case string.starts_with(url, "https://registry.npmjs.org/") {
+          True -> "{\"version\":\"1.2.3\"}"
+          False ->
+            "{\"models\":[{\"slug\":\"fixture-model\",\"visibility\":\"list\"}]}"
+        }
+        Ok(catalog.Response(200, [], <<body:utf8>>))
+      },
+    )
+  let flows = service()
+  let completed = sign_in_using(flows, home, login, "one", None)
+  let assert [id] = account_ids(completed)
+  let assert Ok(profile) = profiles.active(home)
+  assert #(profile.name, profile.model, profile.account_ids)
+    == #("codex", "fixture-model", Some([id]))
+  let _ = write_file(home <> "/config.json", "{}")
+  assert profiles.active(home) == Error(profiles.NotConfigured)
+  let repaired = sign_in_using(flows, home, login, "two", None)
+  assert account_ids(repaired) == [id]
+  assert profiles.active(home) == Ok(profile)
   scratch.cleanup(root)
 }
 

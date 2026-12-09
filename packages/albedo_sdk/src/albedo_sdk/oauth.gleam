@@ -24,6 +24,11 @@ import gleam/uri
 
 pub type LoginKind {
   Model
+  /// Look up the first profile with the credential just exchanged, before
+  /// the sign-in commits it to the supplied home.
+  ModelWithCatalog(
+    first_profile: fn(String, Dynamic) -> Option(#(String, String)),
+  )
   Service
 }
 

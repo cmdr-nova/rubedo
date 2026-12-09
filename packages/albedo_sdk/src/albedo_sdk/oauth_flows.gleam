@@ -560,7 +560,7 @@ fn spawn_flow(
 ) -> Pid {
   let owner_pid = process.self()
   let save = fn(store, credential, account) {
-    let join = flow_join(home, login, keep, first_profile)
+    let join = flow_join(home, login, keep, first_profile, credential)
     store_with_owner(
       owner_pid,
       owner.direct,
@@ -591,14 +591,23 @@ fn flow_join(
   login: Login,
   keep: Option(Keep),
   first_profile: FirstProfile,
+  credential: Dict(String, Dynamic),
 ) -> Join {
-  case login.kind, keep {
-    oauth.Model, None ->
-      Joins(case profile_uses(home, login.provider) {
-        True -> None
-        False -> first_profile()
-      })
-    _, _ -> NoJoin
+  let lookup = case login.kind, keep {
+    oauth.Model, None -> Some(first_profile)
+    oauth.ModelWithCatalog(lookup), None ->
+      Some(fn() { lookup(home, to_map(credential)) })
+    _, _ -> None
+  }
+  case lookup {
+    Some(lookup) -> {
+      let config = credential_store.config(home) |> result.unwrap(dict.new())
+      case profile_uses(config, login.provider) {
+        True -> Joins(None)
+        False -> Joins(lookup())
+      }
+    }
+    None -> NoJoin
   }
 }
 
@@ -931,9 +940,18 @@ fn store_credential(
       // sign-in again keeps the account's id and place.
       use config <- result.try(
         case join, known_account(creds, store, public_id) {
-          Joins(first), False ->
+          Joins(first), known if !known || first != None -> {
+            let current = settings_store.read_dynamic(home, "config.json")
+            use <- bool.guard(
+              known
+                && profile_uses(
+                credential_store.object(current) |> result.unwrap(dict.new()),
+                flow.provider,
+              ),
+              Ok(None),
+            )
             auth_accounts.joined(
-              settings_store.read_dynamic(home, "config.json"),
+              current,
               next_creds,
               store,
               flow.provider,
@@ -941,6 +959,7 @@ fn store_credential(
               first,
             )
             |> result.map(Some)
+          }
           _, _ -> Ok(None)
         },
       )
@@ -1733,30 +1752,23 @@ fn known_account(creds: Dynamic, store: String, id: String) -> Bool {
   }
 }
 
-/// Whether a saved profile uses `extension`, read without the settings lock:
-/// the commit decides again under it.
-fn profile_uses(home: String, extension: String) -> Bool {
-  case credential_store.config(home) {
-    Ok(config) ->
-      case
-        dict.get(config, "providers") |> result.try(credential_store.object)
-      {
-        Ok(profiles) ->
-          dict.values(profiles)
-          |> list.any(fn(profile) {
-            decode.run(
-              profile,
-              decode.optional_field(
-                "extension",
-                "openai",
-                decode.string,
-                decode.success,
-              ),
-            )
-            == Ok(extension)
-          })
-        Error(_) -> False
-      }
+/// Whether a profile already uses this extension in the supplied settings.
+fn profile_uses(config: credential_store.Object, extension: String) -> Bool {
+  case dict.get(config, "providers") |> result.try(credential_store.object) {
+    Ok(profiles) ->
+      dict.values(profiles)
+      |> list.any(fn(profile) {
+        decode.run(
+          profile,
+          decode.optional_field(
+            "extension",
+            "openai",
+            decode.string,
+            decode.success,
+          ),
+        )
+        == Ok(extension)
+      })
     Error(_) -> False
   }
 }

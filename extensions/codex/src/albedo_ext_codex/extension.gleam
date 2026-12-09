@@ -134,6 +134,21 @@ fn search_model(home: String, access: Access) -> Result(String, String) {
   |> result.replace_error("ChatGPT lists no models for this account")
 }
 
+fn first_profile(
+  home: String,
+  credential: Dynamic,
+) -> Option(#(String, String)) {
+  use account <- option.then(
+    decode.run(credential, accounts.decoder()) |> option.from_result,
+  )
+  let id = accounts.account_id(account)
+  let _refresh = catalog.refresh(home, account.access, id)
+  catalog.listed(home, [id])
+  |> list.first
+  |> option.from_result
+  |> option.map(fn(model) { #(model, "responses") })
+}
+
 /// The Codex CLI browser flow, with its endpoints and its 127.0.0.1:1455
 /// redirect: the address the callback listener binds, so a browser that
 /// resolves `localhost` to ::1 cannot miss it. OpenAI allowlists the port,
@@ -143,7 +158,7 @@ fn login() -> oauth.Login {
     "codex",
     "ChatGPT",
     "supports multiple accounts",
-    oauth.Model,
+    oauth.ModelWithCatalog(first_profile),
     "openai-codex",
     oauth.Callback("127.0.0.1", 1455, "/auth/callback", True),
     fn(grant) {

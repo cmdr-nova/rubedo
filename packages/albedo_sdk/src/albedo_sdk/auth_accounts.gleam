@@ -451,7 +451,7 @@ pub fn auth_snapshot(
 
 fn kind(login: Login) -> String {
   case login.kind {
-    oauth.Model -> "model"
+    oauth.Model | oauth.ModelWithCatalog(_) -> "model"
     oauth.Service -> "service"
   }
 }
@@ -913,7 +913,7 @@ fn providers_without_accounts(
   environment: List(Dynamic),
 ) -> List(String) {
   list.filter(logins, fn(login) {
-    login.kind == oauth.Model
+    login.kind != oauth.Service
     && list.any(credential_store.values(stored, login.store), fn(value) {
       field(value, "_albedo_account_id") == dyn(id)
     })
