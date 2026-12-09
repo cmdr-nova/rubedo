@@ -212,56 +212,52 @@ fn decode_byte_list(
   bytes: List(Int),
   acc: List(UtfCodepoint),
 ) -> List(UtfCodepoint) {
-  let assert Ok(fffd) = string.utf_codepoint(0xFFFD)
   case bytes {
     [] -> list.reverse(acc)
-    [b1, ..rest] if b1 <= 0x7F -> {
-      let assert Ok(cp) = string.utf_codepoint(b1)
-      decode_byte_list(rest, [cp, ..acc])
-    }
-    [b1, b2, ..rest] if b1 >= 0xC2 && b1 <= 0xDF && b2 >= 0x80 && b2 <= 0xBF -> {
-      let value = { { b1 - 0xC0 } * 64 } + { b2 - 0x80 }
+    [lead, ..rest] -> {
+      let #(value, tail) = case lead {
+        ascii if ascii < 0x80 -> #(ascii, rest)
+        byte if byte >= 0xC2 && byte <= 0xDF ->
+          continuation(rest, byte - 0xC0, 1, 0x80, 0xBF)
+        byte if byte >= 0xE0 && byte <= 0xEF -> {
+          let #(low, high) = first_continuation_range(byte)
+          continuation(rest, byte - 0xE0, 2, low, high)
+        }
+        byte if byte >= 0xF0 && byte <= 0xF4 -> {
+          let #(low, high) = first_continuation_range(byte)
+          continuation(rest, byte - 0xF0, 3, low, high)
+        }
+        _ -> #(0xFFFD, rest)
+      }
       let assert Ok(cp) = string.utf_codepoint(value)
-      decode_byte_list(rest, [cp, ..acc])
+      decode_byte_list(tail, [cp, ..acc])
     }
-    [b1, b2, ..rest] if b1 >= 0xE0 && b1 <= 0xEF && b2 >= 0x80 && b2 <= 0xBF ->
-      case { b1 == 0xE0 && b2 < 0xA0 } || { b1 == 0xED && b2 > 0x9F } {
-        True -> decode_byte_list([b2, ..rest], [fffd, ..acc])
-        False ->
-          case rest {
-            [b3, ..tail] if b3 >= 0x80 && b3 <= 0xBF -> {
-              let value =
-                { { b1 - 0xE0 } * 4096 }
-                + { { b2 - 0x80 } * 64 }
-                + { b3 - 0x80 }
-              let assert Ok(cp) = string.utf_codepoint(value)
-              decode_byte_list(tail, [cp, ..acc])
-            }
-            _ -> decode_byte_list(rest, [fffd, ..acc])
-          }
-      }
-    [b1, b2, ..rest] if b1 >= 0xF0 && b1 <= 0xF4 && b2 >= 0x80 && b2 <= 0xBF ->
-      case { b1 == 0xF0 && b2 < 0x90 } || { b1 == 0xF4 && b2 > 0x8F } {
-        True -> decode_byte_list([b2, ..rest], [fffd, ..acc])
-        False ->
-          case rest {
-            [b3, b4, ..tail]
-              if b3 >= 0x80 && b3 <= 0xBF && b4 >= 0x80 && b4 <= 0xBF
-            -> {
-              let value =
-                { { b1 - 0xF0 } * 262_144 }
-                + { { b2 - 0x80 } * 4096 }
-                + { { b3 - 0x80 } * 64 }
-                + { b4 - 0x80 }
-              let assert Ok(cp) = string.utf_codepoint(value)
-              decode_byte_list(tail, [cp, ..acc])
-            }
-            [b3, ..tail] if b3 >= 0x80 && b3 <= 0xBF ->
-              decode_byte_list(tail, [fffd, ..acc])
-            _ -> decode_byte_list(rest, [fffd, ..acc])
-          }
-      }
-    [_, ..rest] -> decode_byte_list(rest, [fffd, ..acc])
+  }
+}
+
+fn first_continuation_range(lead: Int) -> #(Int, Int) {
+  case lead {
+    0xE0 -> #(0xA0, 0xBF)
+    0xED -> #(0x80, 0x9F)
+    0xF0 -> #(0x90, 0xBF)
+    0xF4 -> #(0x80, 0x8F)
+    _ -> #(0x80, 0xBF)
+  }
+}
+
+// A malformed sequence consumes only its valid prefix.
+fn continuation(
+  bytes: List(Int),
+  value: Int,
+  remaining: Int,
+  low: Int,
+  high: Int,
+) -> #(Int, List(Int)) {
+  case remaining, bytes {
+    0, _ -> #(value, bytes)
+    _, [byte, ..rest] if byte >= low && byte <= high ->
+      continuation(rest, value * 64 + byte - 0x80, remaining - 1, 0x80, 0xBF)
+    _, _ -> #(0xFFFD, bytes)
   }
 }
 
