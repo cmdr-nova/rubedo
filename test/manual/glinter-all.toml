@@ -40,7 +40,7 @@ short_variable_name = "error"
 unnecessary_variable = "error"
 discarded_result = "error"
 division_by_zero = "error"
-unused_exports = "error"
+unused_exports = "off"
 albedo_unused_exports = "error"
 ffi_usage = "off"
 

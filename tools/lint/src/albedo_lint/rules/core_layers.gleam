@@ -233,10 +233,17 @@ pub type EdgeProblem {
   UnneededEdge(source: String, target: String)
   /// The entry attempts to allow a zero-exception boundary import.
   ForbiddenEdge(source: String, target: String)
+  /// The entry references an unclassified core subsystem (`albedo/<subsystem>`).
+  UnclassifiedEdge(source: String, target: String, subsystem: String)
   /// Reading the source file failed for a reason other than absence (`Enoent`).
   UnreadableFile(path: String, reason: simplifile.FileError)
   /// The source file could not be parsed by Glance.
   ParseError(path: String)
+}
+
+type Subsystem {
+  Root
+  Child(String)
 }
 
 type SourceInspection {
@@ -258,32 +265,53 @@ type ImportVerdict {
   UnclassifiedSubsystem(subsystem: String)
 }
 
-/// The top-level subsystem of a core module path (`albedo` -> `"albedo"`,
-/// `albedo/session/turn` -> `"session"`, `albedo/refusal` -> `"refusal"`).
-fn subsystem_of(module_name: String) -> Result(String, Nil) {
+/// The top-level subsystem of a core module path: exact root `"albedo"` maps
+/// to `Root`, while `"albedo/<subsystem>/..."` (including `"albedo/albedo/..."`)
+/// maps to `Child(<subsystem>)`.
+fn subsystem_of(module_name: String) -> Result(Subsystem, Nil) {
   case module_name {
-    "albedo" -> Ok("albedo")
+    "albedo" -> Ok(Root)
     _ ->
       case string.split(module_name, "/") {
-        ["albedo", subsystem, ..] if subsystem != "" -> Ok(subsystem)
+        ["albedo", subsystem, ..] if subsystem != "" -> Ok(Child(subsystem))
         _ -> Error(Nil)
       }
   }
 }
 
-/// The architectural tier (0..7) of a core subsystem under
-/// `apps/albedo/src/albedo`.
-fn tier_of(subsystem: String) -> Result(Int, Nil) {
+fn subsystem_name(subsystem: Subsystem) -> String {
   case subsystem {
-    "generated" -> Ok(0)
-    "refusal" | "network" | "accounts" -> Ok(1)
-    "settings" | "usage" | "storage" | "attachments" | "workspace" -> Ok(2)
-    "kernel" | "commands" | "history" | "observation" | "acp" -> Ok(3)
-    "composition" | "model_loop" | "runtime" | "session" | "transfer" -> Ok(4)
-    "http" -> Ok(5)
-    "lifecycle" -> Ok(6)
-    "albedo" -> Ok(7)
-    _ -> Error(Nil)
+    Root -> "albedo"
+    Child(name) -> name
+  }
+}
+
+/// The architectural tier (0..7) of a core subsystem under
+/// `apps/albedo/src/albedo`. Tier 7 is reserved strictly for the root `albedo`
+/// module, never for a child directory `albedo/albedo/*`.
+fn tier_of(subsystem: Subsystem) -> Result(Int, Nil) {
+  case subsystem {
+    Child("generated") -> Ok(0)
+    Child("refusal") | Child("network") | Child("accounts") -> Ok(1)
+    Child("settings")
+    | Child("usage")
+    | Child("storage")
+    | Child("attachments")
+    | Child("workspace") -> Ok(2)
+    Child("kernel")
+    | Child("commands")
+    | Child("history")
+    | Child("observation")
+    | Child("acp") -> Ok(3)
+    Child("composition")
+    | Child("model_loop")
+    | Child("runtime")
+    | Child("session")
+    | Child("transfer") -> Ok(4)
+    Child("http") -> Ok(5)
+    Child("lifecycle") -> Ok(6)
+    Root -> Ok(7)
+    Child(_) -> Error(Nil)
   }
 }
 
@@ -344,7 +372,13 @@ pub fn stale_edges(
           Ok(ForbiddenEdge(source: source_module, target: target_module))
         AllowedByTier ->
           Ok(UnneededEdge(source: source_module, target: target_module))
-        UpwardViolation(..) | UnclassifiedSubsystem(_) ->
+        UnclassifiedSubsystem(subsystem:) ->
+          Ok(UnclassifiedEdge(
+            source: source_module,
+            target: target_module,
+            subsystem:,
+          ))
+        UpwardViolation(..) ->
           case dict.get(by_source, source_module) {
             Ok(SourceImports(imported)) ->
               case list.contains(imported, target_module) {
@@ -391,6 +425,15 @@ pub fn describe_stale(problem: EdgeProblem) -> String {
       <> ": the edge entry for "
       <> target
       <> " crosses a zero-exception boundary and is not allowed. Remove the import and delete the entry from tools/lint/src/albedo_lint/rules/core_layers.gleam."
+    UnclassifiedEdge(source:, target:, subsystem:) ->
+      source
+      <> ": "
+      <> name
+      <> ": the edge entry for "
+      <> target
+      <> " names unclassified core subsystem albedo/"
+      <> subsystem
+      <> ". Assign the subsystem a tier in tier_of or delete the entry from tools/lint/src/albedo_lint/rules/core_layers.gleam."
     UnreadableFile(path:, reason:) ->
       path
       <> ": "
@@ -529,12 +572,12 @@ fn classify_import(
     Ok(source_subsystem), Ok(target_subsystem) ->
       case
         target_module == "albedo",
-        target_subsystem == "http"
-        && source_subsystem != "http"
-        && source_subsystem != "lifecycle",
+        target_subsystem == Child("http")
+        && source_subsystem != Child("http")
+        && source_subsystem != Child("lifecycle"),
         target_module == "albedo/lifecycle/server"
-        && source_subsystem != "lifecycle"
-        && source_subsystem != "albedo"
+        && source_subsystem != Child("lifecycle")
+        && source_module != "albedo"
       {
         True, _, _ ->
           HardForbidden(
@@ -557,8 +600,10 @@ fn classify_import(
           )
         False, False, False ->
           case tier_of(source_subsystem), tier_of(target_subsystem) {
-            Error(Nil), _ -> UnclassifiedSubsystem(source_subsystem)
-            _, Error(Nil) -> UnclassifiedSubsystem(target_subsystem)
+            Error(Nil), _ ->
+              UnclassifiedSubsystem(subsystem_name(source_subsystem))
+            _, Error(Nil) ->
+              UnclassifiedSubsystem(subsystem_name(target_subsystem))
             Ok(source_tier), Ok(target_tier) ->
               case
                 source_subsystem == target_subsystem,
@@ -568,9 +613,9 @@ fn classify_import(
                 True, _, _ | _, True, _ | _, _, True -> AllowedByTier
                 False, False, False ->
                   UpwardViolation(
-                    source_subsystem:,
+                    source_subsystem: subsystem_name(source_subsystem),
                     source_tier:,
-                    target_subsystem:,
+                    target_subsystem: subsystem_name(target_subsystem),
                     target_tier:,
                   )
               }

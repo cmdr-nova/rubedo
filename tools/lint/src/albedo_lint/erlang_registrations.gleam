@@ -40,12 +40,15 @@ import gleam/result
 import gleam/string
 import simplifile
 
-/// A call outside the allow-list, a disallowed `-include` directive, or an
-/// allow-list entry that matches nothing.
+/// A call outside the allow-list, a disallowed `-include` directive, an
+/// unreadable directory/file, a tokenization failure, or an allow-list entry
+/// that matches nothing.
 pub type Finding {
   Unreviewed(path: String, line: Int, target: String)
   IncludedHeader(path: String, line: Int, header: String)
   Stale(entry: Allowed)
+  UnreadableFile(path: String, reason: simplifile.FileError)
+  ScanError(path: String)
 }
 
 /// Check every Erlang file in scope under the project root.
@@ -55,15 +58,52 @@ pub fn check(root: String, entries: List(Allowed)) -> List(Finding) {
     False -> root <> "/"
   }
   let packages = index.workspace_packages(prefix)
-  let src_files =
+  let #(src_files, src_read_errors) =
     erlang_files(prefix, list.map(packages, fn(package) { package <> "/src" }))
-  let test_files =
+  let #(test_files, test_read_errors) =
     erlang_files(prefix, list.map(packages, fn(package) { package <> "/test" }))
-  let found =
-    list.flat_map(src_files, fn(file) {
+  let read_errors = list.append(src_read_errors, test_read_errors)
+  let scanned_src =
+    list.map(src_files, fn(file) {
       let #(path, source) = file
-      calls(source)
-      |> list.map(fn(call) { #(path, call.0, call.1) })
+      #(path, tokenize(source))
+    })
+  let scanned_test =
+    list.map(test_files, fn(file) {
+      let #(path, source) = file
+      #(path, tokenize(source))
+    })
+  let scan_errors =
+    list.append(scanned_src, scanned_test)
+    |> list.filter_map(fn(item) {
+      case item {
+        #(path, Error(Nil)) -> Ok(ScanError(path:))
+        _ -> Error(Nil)
+      }
+    })
+  let failed_paths =
+    list.append(
+      list.filter_map(read_errors, fn(finding) {
+        case finding {
+          UnreadableFile(path:, ..) -> Ok(path)
+          _ -> Error(Nil)
+        }
+      }),
+      list.filter_map(scan_errors, fn(finding) {
+        case finding {
+          ScanError(path:) -> Ok(path)
+          _ -> Error(Nil)
+        }
+      }),
+    )
+  let found =
+    list.flat_map(scanned_src, fn(item) {
+      case item {
+        #(path, Ok(tokens)) ->
+          calls_from_tokens(tokens)
+          |> list.map(fn(call) { #(path, call.0, call.1) })
+        #(_, Error(Nil)) -> []
+      }
     })
   let unreviewed =
     list.filter_map(found, fn(call) {
@@ -74,46 +114,64 @@ pub fn check(root: String, entries: List(Allowed)) -> List(Finding) {
       }
     })
   let included_headers =
-    list.append(src_files, test_files)
+    list.append(scanned_src, scanned_test)
     |> list.sort(fn(left, right) { string.compare(left.0, right.0) })
-    |> list.flat_map(fn(file) {
-      let #(path, source) = file
-      includes(source)
-      |> list.map(fn(entry) {
-        IncludedHeader(path:, line: entry.1, header: entry.0)
-      })
+    |> list.flat_map(fn(item) {
+      case item {
+        #(path, Ok(tokens)) ->
+          scan_includes(tokens, True, [])
+          |> list.map(fn(entry) {
+            IncludedHeader(path:, line: entry.1, header: entry.0)
+          })
+        #(_, Error(Nil)) -> []
+      }
     })
   let stale =
     entries
-    |> list.filter(fn(entry) { erlang_file(entry.path) })
+    |> list.filter(fn(entry) {
+      erlang_file(entry.path) && !list.contains(failed_paths, entry.path)
+    })
     |> list.filter(fn(entry) {
       !list.any(found, fn(call) {
         call.0 == entry.path && call.1 == entry.target
       })
     })
     |> list.map(Stale)
-  list.flatten([unreviewed, included_headers, stale])
+  list.flatten([read_errors, scan_errors, unreviewed, included_headers, stale])
 }
 
 fn erlang_files(
   prefix: String,
   directories: List(String),
-) -> List(#(String, String)) {
-  list.flat_map(directories, fn(directory) {
-    case simplifile.get_files(prefix <> directory) {
-      Ok(files) -> files
-      Error(_) -> []
-    }
-  })
-  |> list.filter(erlang_file)
-  |> list.sort(string.compare)
-  |> list.filter_map(fn(file) {
-    let path = string.drop_start(file, string.length(prefix))
-    case simplifile.read(file) {
-      Ok(source) -> Ok(#(path, source))
-      Error(_) -> Error(Nil)
-    }
-  })
+) -> #(List(#(String, String)), List(Finding)) {
+  let #(listed, dir_errors) =
+    list.fold(directories, #([], []), fn(acc, directory) {
+      let #(files_acc, errors_acc) = acc
+      case simplifile.get_files(prefix <> directory) {
+        Ok(files) -> #(list.append(files_acc, files), errors_acc)
+        Error(simplifile.Enoent) -> acc
+        Error(reason) -> #(files_acc, [
+          UnreadableFile(path: directory, reason:),
+          ..errors_acc
+        ])
+      }
+    })
+  let #(sources_rev, file_errors_rev) =
+    listed
+    |> list.filter(erlang_file)
+    |> list.sort(string.compare)
+    |> list.fold(#([], []), fn(acc, file) {
+      let #(sources, errors) = acc
+      let path = string.drop_start(file, string.length(prefix))
+      case simplifile.read(file) {
+        Ok(source) -> #([#(path, source), ..sources], errors)
+        Error(reason) -> #(sources, [UnreadableFile(path:, reason:), ..errors])
+      }
+    })
+  #(
+    list.reverse(sources_rev),
+    list.append(list.reverse(dir_errors), list.reverse(file_errors_rev)),
+  )
 }
 
 pub fn describe(finding: Finding) -> String {
@@ -137,6 +195,12 @@ pub fn describe(finding: Finding) -> String {
       <> ": the allow-list entry for "
       <> entry.target
       <> " matches no call. Delete it from tools/lint/src/albedo_lint/registrations.gleam."
+    UnreadableFile(path:, reason:) ->
+      path
+      <> ": could not read Erlang source ("
+      <> simplifile.describe_error(reason)
+      <> ")."
+    ScanError(path:) -> path <> ": could not tokenize Erlang source."
   }
 }
 
@@ -191,37 +255,44 @@ type Declarations {
   )
 }
 
+fn tokenize(source: String) -> Result(List(Token), Nil) {
+  decode.run(erl_scan_string(to_charlist(source), 1), scanned_decoder())
+  |> result.replace_error(Nil)
+}
+
 /// Each registration call in an Erlang source, as `module:function` and the
 /// line it starts on.
 pub fn calls(source: String) -> List(#(String, Int)) {
-  case decode.run(erl_scan_string(to_charlist(source), 1), scanned_decoder()) {
-    Ok(tokens) -> {
-      let branches = branch_starts(tokens, True, 0, [], [#(0, [])])
-      let #(tokens, locals) = drop_heads(tokens, True, branches, [], dict.new())
-      let declarations =
-        collect_declarations(
-          tokens,
-          True,
-          branches,
-          Declarations(
-            imports: dict.new(),
-            import_branches: dict.new(),
-            no_auto_import: dict.new(),
-            locals:,
-          ),
-        )
-      scan(tokens, branches, declarations, [])
-    }
-    Error(_) -> []
+  case tokenize(source) {
+    Ok(tokens) -> calls_from_tokens(tokens)
+    Error(Nil) -> []
   }
+}
+
+fn calls_from_tokens(tokens: List(Token)) -> List(#(String, Int)) {
+  let branches = branch_starts(tokens, True, 0, [], [#(0, [])])
+  let #(tokens, locals) = drop_heads(tokens, True, branches, [], dict.new())
+  let declarations =
+    collect_declarations(
+      tokens,
+      True,
+      branches,
+      Declarations(
+        imports: dict.new(),
+        import_branches: dict.new(),
+        no_auto_import: dict.new(),
+        locals:,
+      ),
+    )
+  scan(tokens, branches, declarations, [])
 }
 
 /// Each disallowed `-include(...)` or `-include_lib("*_records.hrl")`
 /// directive in an Erlang source, as header path and line number.
 pub fn includes(source: String) -> List(#(String, Int)) {
-  case decode.run(erl_scan_string(to_charlist(source), 1), scanned_decoder()) {
+  case tokenize(source) {
     Ok(tokens) -> scan_includes(tokens, True, [])
-    Error(_) -> []
+    Error(Nil) -> []
   }
 }
 
@@ -236,28 +307,44 @@ fn scan_includes(
       Mark("-", line),
       Atom("include", _),
       Mark("(", _),
-      StringLiteral(header, _),
+      StringLiteral(first, _),
       ..rest
     ],
       True
-    -> scan_includes(rest, False, [#(header, line), ..found])
+    -> {
+      let #(header, remaining) = collect_adjacent_strings(rest, first)
+      scan_includes(remaining, False, [#(header, line), ..found])
+    }
     [Mark("-", line), Atom("include", _), Mark("(", _), ..rest], True ->
       scan_includes(rest, False, [#("<non-literal>", line), ..found])
     [
       Mark("-", line),
       Atom("include_lib", _),
       Mark("(", _),
-      StringLiteral(header, _),
+      StringLiteral(first, _),
       ..rest
     ],
       True
-    ->
+    -> {
+      let #(header, remaining) = collect_adjacent_strings(rest, first)
       case string.ends_with(header, "_records.hrl") {
-        True -> scan_includes(rest, False, [#(header, line), ..found])
-        False -> scan_includes(rest, False, found)
+        True -> scan_includes(remaining, False, [#(header, line), ..found])
+        False -> scan_includes(remaining, False, found)
       }
+    }
     [Dot(_), ..rest], _ -> scan_includes(rest, True, found)
     [_, ..rest], _ -> scan_includes(rest, False, found)
+  }
+}
+
+fn collect_adjacent_strings(
+  tokens: List(Token),
+  acc: String,
+) -> #(String, List(Token)) {
+  case tokens {
+    [StringLiteral(part, _), ..rest] ->
+      collect_adjacent_strings(rest, acc <> part)
+    _ -> #(acc, tokens)
   }
 }
 

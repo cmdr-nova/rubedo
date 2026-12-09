@@ -2,7 +2,9 @@
 //// rule over Gleam bindings and APIs, and the Erlang text scan. Daemon
 //// scenarios cannot exercise lint policy.
 
-import albedo_lint/erlang_registrations.{IncludedHeader, Stale, Unreviewed}
+import albedo_lint/erlang_registrations.{
+  IncludedHeader, ScanError, Stale, UnreadableFile, Unreviewed,
+}
 import albedo_lint/index
 import albedo_lint/registrations.{Allowed, Cache, DaemonService, Facility, Lock}
 import albedo_lint/rules/process_registration
@@ -732,6 +734,16 @@ fn erlang_includes_check(root: String) -> Nil {
     erlang_registrations.includes(
       "-module(bad).\n-include_lib(\"albedo/include/albedo_foo_records.hrl\").\n",
     )
+  // Adjacent string literals in `-include` and `-include_lib` are joined before
+  // checking `_records.hrl`.
+  let assert [#("pkg/include/sample_records.hrl", 2)] =
+    erlang_registrations.includes(
+      "-module(bad).\n-include_lib(\"pkg/include/sample\" \"_records.hrl\").\n",
+    )
+  let assert [#("local_records.hrl", 2)] =
+    erlang_registrations.includes(
+      "-module(bad).\n-include(\"local\" \"_records.hrl\").\n",
+    )
   let assert [#("albedo_bar_records.hrl", 3)] =
     erlang_registrations.includes(
       "-module(cond).\n-ifdef(TEST).\n-include(\"albedo_bar_records.hrl\").\n-endif.\n",
@@ -774,6 +786,40 @@ fn erlang_includes_check(root: String) -> Nil {
       let text = erlang_registrations.describe(finding)
       string.contains(text, "-include") && string.contains(text, "-include_lib")
     })
+
+  // Malformed/unscannable and unreadable Erlang files are reported explicitly
+  // instead of being silently dropped, and do not mark entries on them stale.
+  let err_root = root <> "/errors"
+  write(err_root, "apps/albedo/gleam.toml", "name = \"albedo\"\n")
+  let broken_erl = "apps/albedo/src/albedo/broken_ffi.erl"
+  write(err_root, broken_erl, "-module(broken_ffi).\nf() -> \"unterminated\n")
+  let unreadable_dir = err_root <> "/apps/albedo/test"
+  write(err_root, "apps/albedo/test", "not a directory")
+  let _ = unreadable_dir
+  let err_findings =
+    erlang_registrations.check(err_root, [
+      Allowed(broken_erl, "ets:lookup", Facility, "entry on broken file"),
+    ])
+  let assert True = list.contains(err_findings, ScanError(broken_erl))
+  let assert True =
+    list.any(err_findings, fn(finding) {
+      case finding {
+        UnreadableFile(path: "apps/albedo/test", ..) -> True
+        _ -> False
+      }
+    })
+  let assert False =
+    list.any(err_findings, fn(finding) {
+      case finding {
+        Stale(_) -> True
+        _ -> False
+      }
+    })
+  let assert True =
+    string.contains(
+      erlang_registrations.describe(ScanError(broken_erl)),
+      "tokenize",
+    )
   Nil
 }
 

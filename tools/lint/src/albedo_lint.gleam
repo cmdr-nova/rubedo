@@ -36,18 +36,23 @@ import albedo_lint/rules/unchecked_cast
 import albedo_lint/rules/unicode_owner
 import albedo_lint/rules/unused_exports
 import argv
+import gleam/dict
 import gleam/io
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/set.{type Set}
 import gleam/string
 import glinter
+import glinter/config
+import glinter/ignore
 import glinter/rule
+import glinter/source
 import simplifile
-import tom
 
 pub fn main() -> Nil {
   let arguments = argv.load().arguments
-  let root = project_root(arguments)
+  let #(project_dir, cli_paths) = parse_cli_args(arguments)
+  let root = option.unwrap(project_dir, ".")
   case
     list.contains(arguments, "--erlang-registrations"),
     list.contains(arguments, "--check-allowlists")
@@ -55,7 +60,16 @@ pub fn main() -> Nil {
     True, _ -> erlang_registrations_main(root)
     _, True -> check_allowlists_main(root)
     False, False -> {
-      let unused_exports_severity = configured_unused_exports_severity(root)
+      let project_prefix = case project_dir {
+        Some(dir) ->
+          case string.ends_with(dir, "/") {
+            True -> dir
+            False -> dir <> "/"
+          }
+        None -> ""
+      }
+      let cfg = load_config(project_prefix <> "gleam.toml")
+      let unused_exports_severity = configured_unused_exports_severity(cfg)
       use index <- scoped_for_run(root, unused_exports_severity)
       check_sql_sources(index)
       let extra_rules = [
@@ -88,10 +102,12 @@ pub fn main() -> Nil {
         refusal_owner.rule(index),
       ]
       let extra_rules = case unused_exports_severity {
-        Some(severity) ->
+        Some(severity) -> {
+          let targets = target_file_set(project_prefix, cli_paths, cfg)
           list.append(extra_rules, [
-            unused_exports.rule_with_severity(index, severity),
+            unused_exports.rule_for_files(index, severity, Some(targets)),
           ])
+        }
         None -> extra_rules
       }
       glinter.run(extra_rules:)
@@ -110,31 +126,67 @@ fn scoped_for_run(
   }
 }
 
-fn configured_unused_exports_severity(root: String) -> Option(rule.Severity) {
-  let prefix = case string.ends_with(root, "/") {
-    True -> root
-    False -> root <> "/"
-  }
-  case simplifile.read(prefix <> "gleam.toml") {
-    Error(_) -> None
+fn load_config(path: String) -> config.Config {
+  case simplifile.read(path) {
+    Error(_) -> config.default()
     Ok(text) ->
-      case tom.parse(text) {
-        Error(_) -> None
-        Ok(document) ->
-          case
-            tom.get_string(document, [
-              "tools",
-              "glinter",
-              "rules",
-              "albedo_unused_exports",
-            ])
-          {
-            Ok("error") -> Some(rule.Error)
-            Ok("warning") -> Some(rule.Warning)
-            _ -> None
-          }
+      case config.parse(text) {
+        Error(_) -> config.default()
+        Ok(cfg) -> cfg
       }
   }
+}
+
+fn configured_unused_exports_severity(
+  cfg: config.Config,
+) -> Option(rule.Severity) {
+  case dict.get(cfg.rules, "albedo_unused_exports") {
+    Ok(Some(config.SeverityError)) -> Some(rule.Error)
+    Ok(Some(config.SeverityWarning)) -> Some(rule.Warning)
+    _ -> None
+  }
+}
+
+fn target_file_set(
+  project_prefix: String,
+  cli_paths: List(String),
+  cfg: config.Config,
+) -> Set(String) {
+  let effective_paths = case cli_paths {
+    [] ->
+      case cfg.include {
+        [] -> [project_prefix <> "src/"]
+        dirs -> list.map(dirs, fn(dir) { project_prefix <> dir })
+      }
+    _ ->
+      list.map(cli_paths, fn(path) {
+        case string.starts_with(path, "/") || project_prefix == "" {
+          True -> path
+          False -> project_prefix <> path
+        }
+      })
+  }
+  discover_gleam_files(effective_paths)
+  |> list.map(source.strip_prefix(_, project_prefix))
+  |> list.filter(fn(file) { !ignore.is_file_excluded(file, cfg.exclude) })
+  |> set.from_list
+}
+
+fn discover_gleam_files(paths: List(String)) -> List(String) {
+  list.flat_map(paths, fn(path) {
+    case simplifile.is_directory(path) {
+      Ok(True) ->
+        case simplifile.get_files(path) {
+          Ok(files) -> list.filter(files, string.ends_with(_, ".gleam"))
+          Error(_) -> []
+        }
+      _ ->
+        case string.ends_with(path, ".gleam") {
+          True -> [path]
+          False -> []
+        }
+    }
+  })
 }
 
 fn check_sql_sources(indexed: index.Index) -> Nil {
@@ -191,10 +243,32 @@ fn erlang_registrations_main(root: String) -> Nil {
 @external(erlang, "erlang", "halt")
 fn halt(status: Int) -> Nil
 
-fn project_root(arguments: List(String)) -> String {
+/// Resolves `--project <dir>` from CLI arguments, matching glinter's
+/// last-flag-wins semantics.
+pub fn project_root(arguments: List(String)) -> String {
+  let #(project_dir, _) = parse_cli_args(arguments)
+  option.unwrap(project_dir, ".")
+}
+
+fn parse_cli_args(arguments: List(String)) -> #(Option(String), List(String)) {
+  let #(project_dir, reversed_paths) = parse_cli_args_loop(arguments, None, [])
+  #(project_dir, list.reverse(reversed_paths))
+}
+
+fn parse_cli_args_loop(
+  arguments: List(String),
+  project_dir: Option(String),
+  paths: List(String),
+) -> #(Option(String), List(String)) {
   case arguments {
-    ["--project", directory, ..] -> directory
-    [_, ..rest] -> project_root(rest)
-    [] -> "."
+    [] -> #(project_dir, paths)
+    ["--project", directory, ..rest] ->
+      parse_cli_args_loop(rest, Some(directory), paths)
+    ["--format", _, ..rest] -> parse_cli_args_loop(rest, project_dir, paths)
+    ["--stats", ..rest]
+    | ["--erlang-registrations", ..rest]
+    | ["--check-allowlists", ..rest] ->
+      parse_cli_args_loop(rest, project_dir, paths)
+    [path, ..rest] -> parse_cli_args_loop(rest, project_dir, [path, ..paths])
   }
 }

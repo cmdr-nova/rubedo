@@ -47,7 +47,6 @@ pub fn run() -> Nil {
     "// nolint: albedo_text_scalars --   \t  \npub fn a() -> Nil { Nil }\n",
     ["// nolint: albedo_text_scalars --   \t  "],
   )
-  check("// nolint\npub fn a() -> Nil { Nil }\n", ["// nolint"])
   check("//nolint: avoid_panic\npub fn a() -> Nil { Nil }\n", [
     "//nolint: avoid_panic",
   ])
@@ -67,11 +66,17 @@ pub fn run() -> Nil {
     ["// nolint: avoid_panic"],
   )
 
-  // Ordinary comments that discuss nolint in prose are not directives.
+  // Ordinary comments that discuss nolint in prose and module doc comments
+  // (`//// ...`) are not glinter directives.
   check(
     "// Explain nolint directives in prose.\npub fn a() -> Nil { Nil }\n",
     [],
   )
+  check(
+    "// nolint is the directive used here.\npub fn a() -> Nil { Nil }\n",
+    [],
+  )
+  check("//// nolint: avoid_panic\npub fn a() -> Nil { Nil }\n", [])
 
   // Quotes inside a comment do not confuse subsequent comment scanning.
   check(

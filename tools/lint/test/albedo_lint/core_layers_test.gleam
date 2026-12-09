@@ -96,6 +96,20 @@ pub fn run(root: String) -> Nil {
     "import albedo/lifecycle/server\nimport albedo/storage/storage_cli\n",
     0,
   )
+  // A nested `albedo/albedo/*` module is NOT the root `albedo` module: it does
+  // not get tier 7 or the `albedo/lifecycle/server` exemption.
+  check(
+    root,
+    "apps/albedo/src/albedo/albedo/probe.gleam",
+    "import albedo/lifecycle/server\n",
+    1,
+  )
+  check(
+    root,
+    "apps/albedo/src/albedo/albedo/probe.gleam",
+    "import albedo/refusal\n",
+    1,
+  )
 
   // Zero-exception root entrypoint boundary: nothing may import `albedo`.
   check(
@@ -269,6 +283,12 @@ pub fn run(root: String) -> Nil {
       "apps/albedo/src/albedo/storage/broken.gleam",
       "pub fn (\n",
     )
+  let _ =
+    write_fixture(
+      stale_root,
+      "apps/albedo/src/albedo/storage/mystery_user.gleam",
+      "import albedo/mystery/target\n",
+    )
   let unreadable_dir =
     stale_root <> "/apps/albedo/src/albedo/storage/unreadable.gleam"
   let assert Ok(_) = simplifile.create_directory_all(unreadable_dir)
@@ -285,6 +305,7 @@ pub fn run(root: String) -> Nil {
       #("albedo/session/sample", "albedo/storage/mail", "unneeded"),
       #("albedo/session/sample", "albedo/http/http_api", "forbidden http"),
       #("albedo/storage/sample", "albedo/lifecycle/server", "forbidden server"),
+      #("albedo/storage/mystery_user", "albedo/mystery/target", "unclassified"),
       #("albedo/storage/broken", "albedo/session/family", "parse error"),
       #("albedo/storage/unreadable", "albedo/session/family", "unreadable"),
     ])
@@ -336,7 +357,16 @@ pub fn run(root: String) -> Nil {
         "albedo/lifecycle/server",
       ),
     )
-  let assert True = list.length(problems) == 7
+  let assert True =
+    list.contains(
+      problems,
+      core_layers.UnclassifiedEdge(
+        "albedo/storage/mystery_user",
+        "albedo/mystery/target",
+        "mystery",
+      ),
+    )
+  let assert True = list.length(problems) == 8
 
   // Parse errors and unreadable files must not tell contributors to delete the entry.
   let assert True =

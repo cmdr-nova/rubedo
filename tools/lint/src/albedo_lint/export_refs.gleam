@@ -14,44 +14,90 @@ import gleam/string
 
 const atom_module = "gleam/erlang/atom"
 
-/// Parse and collect cross-module references from a batch of Gleam sources.
-/// Invoked inline for small projects and per chunk via `rpc:pmap` for large
-/// checkouts.
-pub fn collect_gleam_sources(sources: List(String)) -> Set(#(String, String)) {
-  list.fold(sources, set.new(), fn(acc, source) {
-    case glance.module(source) {
-      Ok(module) -> collect_gleam_module(module, acc)
-      Error(_) -> acc
-    }
-  })
+/// Whether an exported declaration is a `pub fn` or a `pub const`.
+pub type ExportKind {
+  PubFunction
+  PubConstant
+}
+
+/// A `pub fn` or `pub const` declaration in a Gleam module.
+pub type Export {
+  Export(kind: ExportKind, name: String, location: glance.Span)
+}
+
+/// Collect the public functions and constants declared by `module`.
+pub fn module_exports(module: glance.Module) -> List(Export) {
+  let functions =
+    list.filter_map(module.functions, fn(definition) {
+      let function = definition.definition
+      use <- bool.guard(function.publicity != glance.Public, Error(Nil))
+      Ok(Export(
+        kind: PubFunction,
+        name: function.name,
+        location: function.location,
+      ))
+    })
+  let constants =
+    list.filter_map(module.constants, fn(definition) {
+      let constant = definition.definition
+      use <- bool.guard(constant.publicity != glance.Public, Error(Nil))
+      Ok(Export(
+        kind: PubConstant,
+        name: constant.name,
+        location: constant.location,
+      ))
+    })
+  list.append(functions, constants)
+}
+
+/// Parse a batch of Gleam sources once, returning their combined cross-module
+/// export references and each source's own public declarations in input order.
+pub fn analyze_gleam_sources(
+  sources: List(String),
+) -> #(Set(#(String, String)), List(List(Export))) {
+  let #(refs, reversed_exports) =
+    list.fold(sources, #(set.new(), []), fn(state, source) {
+      let #(acc_refs, acc_exports) = state
+      case glance.module(source) {
+        Ok(module) -> #(collect_gleam_module(module, acc_refs), [
+          module_exports(module),
+          ..acc_exports
+        ])
+        Error(_) -> #(acc_refs, [[], ..acc_exports])
+      }
+    })
+  #(refs, list.reverse(reversed_exports))
 }
 
 /// Add every cross-module `#(module_path, name)` reference found in `module`
 /// into `acc`:
 /// - unqualified value imports (`import foo/bar.{baz, qux as q}`)
 /// - qualified member accesses (`alias.member`) in every expression position
-/// - MFA trace tuples (`#(atom.create("a@b"), atom.create("fn"), arity)`)
+/// - MFA trace tuples (`#(atom.create("a@b"), atom.create("fn"), arity)`),
+///   including unqualified and aliased `atom.create` imports
 /// - `@external(erlang, "a@b@c", "fn_name")` bindings on functions
 pub fn collect_gleam_module(
   module: glance.Module,
   acc: Set(#(String, String)),
 ) -> Set(#(String, String)) {
-  let #(qualifiers, atom_qualifiers, has_unqualified_atom_create, acc) =
+  let #(qualifiers, atom_qualifiers, unqualified_atom_creates, acc) =
     collect_imports(module.imports, acc)
   let acc =
     collect_expressions(
       module,
       qualifiers,
       atom_qualifiers,
-      has_unqualified_atom_create,
+      unqualified_atom_creates,
       acc,
     )
   collect_externals(module.functions, acc)
 }
 
-/// Add every remote Erlang call `mod:func` (and literal `apply(mod, func, _)`
-/// / `{mod, func, _}` MFA tuples) found in an Erlang source file into `acc`,
-/// converting Gleam's `@` module separators back to `/`.
+/// Add every remote Erlang call `mod:func`, `-import(mod, [func/arity, ...])`,
+/// literal `apply(mod, func, _)` / `erlang:apply(mod, func, _)`,
+/// `rpc:call/cast/async_call(_, mod, func, _)`, and `{mod, func, _}` MFA tuple
+/// found in an Erlang `.erl` or `.hrl` source file into `acc`, converting
+/// Gleam's `@` module separators back to `/`.
 pub fn collect_erlang_source(
   source: String,
   acc: Set(#(String, String)),
@@ -63,7 +109,8 @@ pub fn collect_erlang_source(
 }
 
 /// Scan a non-Erlang build/shipment script (such as `apps/albedo/shipment.nix`)
-/// for Erlang `-eval` calls of the form `a@b@c:fn(` or `'a@b@c':fn(`.
+/// for Erlang `-eval` calls of the form `a@b@c:fn(`, `'a@b@c':fn(`,
+/// `a@b : fn(`, or `foo:start(`.
 pub fn collect_erl_eval_refs(
   source: String,
   acc: Set(#(String, String)),
@@ -92,9 +139,10 @@ fn collect_colon_pairs(
 }
 
 fn trailing_erlang_module(left: String) -> Result(String, Nil) {
-  let trimmed = case string.ends_with(left, "'") {
-    True -> string.drop_end(left, 1)
-    False -> left
+  let trimmed = string.trim_end(left)
+  let trimmed = case string.ends_with(trimmed, "'") {
+    True -> string.drop_end(trimmed, 1)
+    False -> trimmed
   }
   let module =
     string.to_graphemes(trimmed)
@@ -102,21 +150,38 @@ fn trailing_erlang_module(left: String) -> Result(String, Nil) {
     |> list.take_while(is_erlang_module_char)
     |> list.reverse
     |> string.concat
-  case string.contains(module, "@") && starts_lowercase(module) {
+  case starts_lowercase(module) {
     True -> Ok(module)
     False -> Error(Nil)
   }
 }
 
 fn leading_erlang_fn(right: String) -> Result(String, Nil) {
-  let graphemes = string.to_graphemes(right)
+  let trimmed = string.trim_start(right)
+  let trimmed = case string.starts_with(trimmed, "'") {
+    True -> string.drop_start(trimmed, 1)
+    False -> trimmed
+  }
+  let graphemes = string.to_graphemes(trimmed)
   let name_chars = list.take_while(graphemes, is_identifier_char)
   let after = list.drop(graphemes, list.length(name_chars))
+  let after = case after {
+    ["'", ..rest] -> rest
+    _ -> after
+  }
+  let after = list.drop_while(after, is_space)
   let name = string.concat(name_chars)
   case starts_lowercase(name), after {
     True, ["(", ..] | True, ["/", ..] | True, [",", ..] -> Ok(name)
     _, _ -> Error(Nil)
   }
+}
+
+fn is_space(character: String) -> Bool {
+  character == " "
+  || character == "\t"
+  || character == "\n"
+  || character == "\r"
 }
 
 fn is_erlang_module_char(character: String) -> Bool {
@@ -137,22 +202,33 @@ fn starts_lowercase(text: String) -> Bool {
 fn collect_imports(
   imports: List(glance.Definition(glance.Import)),
   acc: Set(#(String, String)),
-) -> #(Dict(String, List(String)), List(String), Bool, Set(#(String, String))) {
-  list.fold(imports, #(dict.new(), [], False, acc), fn(state, definition) {
-    let #(qualifiers, atom_qualifiers, unqualified_create, refs) = state
+) -> #(
+  Dict(String, List(String)),
+  List(String),
+  List(String),
+  Set(#(String, String)),
+) {
+  list.fold(imports, #(dict.new(), [], [], acc), fn(state, definition) {
+    let #(qualifiers, atom_qualifiers, unqualified_creates, refs) = state
     let imported = definition.definition
     let next_refs =
       list.fold(imported.unqualified_values, refs, fn(found, value) {
         set.insert(found, #(imported.module, value.name))
       })
-    let next_unqualified_create =
-      unqualified_create
-      || {
-        imported.module == atom_module
-        && list.any(imported.unqualified_values, fn(value) {
-          value.name == "create"
-        })
-      }
+    let next_unqualified_creates = case imported.module == atom_module {
+      False -> unqualified_creates
+      True ->
+        list.fold(
+          imported.unqualified_values,
+          unqualified_creates,
+          fn(names, value) {
+            case value.name == "create" {
+              True -> [option.unwrap(value.alias, value.name), ..names]
+              False -> names
+            }
+          },
+        )
+    }
     case import_qualifier(imported) {
       Ok(qualifier) -> {
         let next_qualifiers =
@@ -164,14 +240,14 @@ fn collect_imports(
         #(
           next_qualifiers,
           next_atom_qualifiers,
-          next_unqualified_create,
+          next_unqualified_creates,
           next_refs,
         )
       }
       Error(Nil) -> #(
         qualifiers,
         atom_qualifiers,
-        next_unqualified_create,
+        next_unqualified_creates,
         next_refs,
       )
     }
@@ -205,14 +281,14 @@ fn collect_expressions(
   module: glance.Module,
   qualifiers: Dict(String, List(String)),
   atom_qualifiers: List(String),
-  has_unqualified_atom_create: Bool,
+  unqualified_atom_creates: List(String),
   acc: Set(#(String, String)),
 ) -> Set(#(String, String)) {
   use <- bool.guard(
-    dict.is_empty(qualifiers) && !has_unqualified_atom_create,
+    dict.is_empty(qualifiers) && unqualified_atom_creates == [],
     acc,
   )
-  let check_mfa = atom_qualifiers != [] || has_unqualified_atom_create
+  let check_mfa = atom_qualifiers != [] || unqualified_atom_creates != []
   list.fold(expressions.in_module(module), acc, fn(found, expression) {
     case expression {
       glance.FieldAccess(_, glance.Variable(_, qualifier), member) ->
@@ -222,7 +298,7 @@ fn collect_expressions(
           mod_expr,
           fn_expr,
           atom_qualifiers,
-          has_unqualified_atom_create,
+          unqualified_atom_creates,
           found,
         )
       _ -> found
@@ -249,12 +325,12 @@ fn insert_atom_mfa_ref(
   mod_expr: glance.Expression,
   fn_expr: glance.Expression,
   atom_qualifiers: List(String),
-  has_unqualified_atom_create: Bool,
+  unqualified_atom_creates: List(String),
   acc: Set(#(String, String)),
 ) -> Set(#(String, String)) {
   case
-    atom_create_literal(mod_expr, atom_qualifiers, has_unqualified_atom_create),
-    atom_create_literal(fn_expr, atom_qualifiers, has_unqualified_atom_create)
+    atom_create_literal(mod_expr, atom_qualifiers, unqualified_atom_creates),
+    atom_create_literal(fn_expr, atom_qualifiers, unqualified_atom_creates)
   {
     Ok(erlang_module), Ok(function) ->
       insert_erlang_ref(acc, erlang_module, function)
@@ -265,13 +341,11 @@ fn insert_atom_mfa_ref(
 fn atom_create_literal(
   expression: glance.Expression,
   atom_qualifiers: List(String),
-  has_unqualified_atom_create: Bool,
+  unqualified_atom_creates: List(String),
 ) -> Result(String, Nil) {
   case expression {
     glance.Call(_, callee, [glance.UnlabelledField(glance.String(_, literal))]) ->
-      case
-        is_atom_create(callee, atom_qualifiers, has_unqualified_atom_create)
-      {
+      case is_atom_create(callee, atom_qualifiers, unqualified_atom_creates) {
         True -> Ok(literal)
         False -> Error(Nil)
       }
@@ -282,12 +356,12 @@ fn atom_create_literal(
 fn is_atom_create(
   callee: glance.Expression,
   atom_qualifiers: List(String),
-  has_unqualified_atom_create: Bool,
+  unqualified_atom_creates: List(String),
 ) -> Bool {
   case callee {
     glance.FieldAccess(_, glance.Variable(_, qualifier), "create") ->
       list.contains(atom_qualifiers, qualifier)
-    glance.Variable(_, "create") -> has_unqualified_atom_create
+    glance.Variable(_, local) -> list.contains(unqualified_atom_creates, local)
     _ -> False
   }
 }
@@ -318,6 +392,7 @@ fn collect_externals(
 type ErlangToken {
   Atom(String)
   Mark(String)
+  Integer
   Other
 }
 
@@ -327,9 +402,21 @@ fn scan_erlang_tokens(
 ) -> Set(#(String, String)) {
   case tokens {
     [] -> acc
-    [Atom(module), Mark(":"), Atom(function), ..rest] ->
-      scan_erlang_tokens(rest, insert_erlang_ref(acc, module, function))
     [
+      Mark("-"),
+      Atom("import"),
+      Mark("("),
+      Atom(module),
+      Mark(","),
+      Mark("["),
+      ..rest
+    ] -> {
+      let #(next_acc, remaining) = collect_erlang_imports(module, rest, acc)
+      scan_erlang_tokens(remaining, next_acc)
+    }
+    [
+      Atom("erlang"),
+      Mark(":"),
       Atom("apply"),
       Mark("("),
       Atom(module),
@@ -337,10 +424,76 @@ fn scan_erlang_tokens(
       Atom(function),
       Mark(","),
       ..rest
-    ] -> scan_erlang_tokens(rest, insert_erlang_ref(acc, module, function))
+    ]
+    | [
+        Atom("apply"),
+        Mark("("),
+        Atom(module),
+        Mark(","),
+        Atom(function),
+        Mark(","),
+        ..rest
+      ] -> scan_erlang_tokens(rest, insert_erlang_ref(acc, module, function))
+    [Atom("rpc"), Mark(":"), Atom(rpc_fn), Mark("("), ..rest]
+      if rpc_fn == "call" || rpc_fn == "cast" || rpc_fn == "async_call"
+    -> {
+      let next_acc = collect_rpc_target(rest, acc)
+      scan_erlang_tokens(rest, next_acc)
+    }
+    [Atom(module), Mark(":"), Atom(function), ..rest] ->
+      scan_erlang_tokens(rest, insert_erlang_ref(acc, module, function))
     [Mark("{"), Atom(module), Mark(","), Atom(function), Mark(","), ..rest] ->
       scan_erlang_tokens(rest, insert_erlang_ref(acc, module, function))
     [_, ..rest] -> scan_erlang_tokens(rest, acc)
+  }
+}
+
+fn collect_erlang_imports(
+  module: String,
+  tokens: List(ErlangToken),
+  acc: Set(#(String, String)),
+) -> #(Set(#(String, String)), List(ErlangToken)) {
+  case tokens {
+    [Atom(function), Mark("/"), Integer, Mark(","), ..rest] ->
+      collect_erlang_imports(
+        module,
+        rest,
+        insert_erlang_ref(acc, module, function),
+      )
+    [Atom(function), Mark("/"), Integer, Mark("]"), ..rest] -> #(
+      insert_erlang_ref(acc, module, function),
+      rest,
+    )
+    [Mark("]"), ..rest] -> #(acc, rest)
+    _ -> #(acc, tokens)
+  }
+}
+
+fn collect_rpc_target(
+  tokens: List(ErlangToken),
+  acc: Set(#(String, String)),
+) -> Set(#(String, String)) {
+  case after_first_arg(tokens, 0) {
+    [Atom(module), Mark(","), Atom(function), Mark(","), ..] ->
+      insert_erlang_ref(acc, module, function)
+    _ -> acc
+  }
+}
+
+fn after_first_arg(tokens: List(ErlangToken), depth: Int) -> List(ErlangToken) {
+  case tokens {
+    [] -> []
+    [Mark(","), ..rest] if depth == 0 -> rest
+    [Mark(")"), ..] if depth == 0 -> []
+    [Mark("("), ..rest]
+    | [Mark("["), ..rest]
+    | [Mark("{"), ..rest]
+    | [Mark("<<"), ..rest] -> after_first_arg(rest, depth + 1)
+    [Mark(")"), ..rest]
+    | [Mark("]"), ..rest]
+    | [Mark("}"), ..rest]
+    | [Mark(">>"), ..rest] -> after_first_arg(rest, depth - 1)
+    [_, ..rest] -> after_first_arg(rest, depth)
   }
 }
 
@@ -367,7 +520,9 @@ fn token_decoder() -> decode.Decoder(ErlangToken) {
       use name <- decode.subfield([2], atom_name_decoder())
       decode.success(Atom(name))
     }
-    ":" | "(" | "," | "{" -> decode.success(Mark(tag))
+    "integer" -> decode.success(Integer)
+    ":" | "(" | ")" | "," | "{" | "}" | "[" | "]" | "<<" | ">>" | "-" | "/" ->
+      decode.success(Mark(tag))
     _ -> decode.success(Other)
   }
 }

@@ -271,8 +271,11 @@ profile and checks every first-party source module (`layout.is_source` over
   `albedo_env` are listed in `edges` per `gleam/io` function with a one-line
   reason. An edge module cannot call unlisted `gleam/io` functions.
 - `albedo-lint --check-allowlists` calls `logging_owner.stale_edges` and fails
-  if any listed edge module is missing, cannot be parsed, or no longer uses that
-  `gleam/io` function. See
+  if any listed edge module is unreadable, cannot be parsed, is missing, or no
+  longer uses that `gleam/io` function. Both the lint rule and `stale_edges`
+  treat typed or locally constructed record fields (such as a local record
+  `io.println`) consistently as record accesses rather than `gleam/io` calls.
+  See
   [`logging_owner.gleam`](../tools/lint/src/albedo_lint/rules/logging_owner.gleam)
   for the current allow-list and
   [logging_owner_test.gleam](../tools/lint/test/albedo_lint/logging_owner_test.gleam)
@@ -288,26 +291,37 @@ error in the default profile.
 - **Writer lock order.** Inside any callback passed to `store.query`,
   `store.query_then` (both `run` and `delivered`), `store.writing`,
   `storage.query`, `storage.query_then`, or `storage.writing` (whether an inline
-  `fn`, a `use` binding, a pipe, or a direct function argument), the rule flags
-  calls or references to lock-taking or settings-reading functions in
-  `albedo_sdk/settings_store`, `albedo_sdk/settings`,
-  `albedo/settings/settings`, `albedo/settings/capability_preferences`, and
-  `albedo/settings/composition`. Always take the settings lock before entering a
-  store writer callback, or read published defaults from SQLite.
+  `fn`, a locally bound callback variable in the same function/block, a `use`
+  binding, a pipe or piped capture, or a direct function argument), the rule
+  flags calls or references to lock-taking or settings-reading functions in
+  `albedo_sdk/settings_store`, `albedo_sdk/settings_documents`,
+  `albedo_sdk/settings`, `albedo/settings/settings`,
+  `albedo/settings/capability_preferences`, and `albedo/settings/composition`.
+  Eagerly evaluated capture arguments run before the writer callback and are not
+  flagged as running inside it; local bindings shadow unqualified imports before
+  resolution. Always take the settings lock before entering a store writer
+  callback, or read published defaults from SQLite.
 - **SQL read/write separation.** The
   [lint index](../tools/lint/src/albedo_lint/index.gleam) classifies every
-  Marmot `.sql` source via `sql.tokens` in `persistent_term` (`index.sql_kind`),
-  so rule closures hold no query map. A query is classified as read-only only
-  when it starts with `SELECT`, `WITH`, or a non-mutating `PRAGMA` and contains
-  no `INSERT`, `UPDATE`, `DELETE`, `REPLACE`, `CREATE`, `ALTER`, `DROP`, or
-  `VACUUM` tokens. Inside any `store.reading`, `storage.reading`,
-  `store.snapshot`, or `storage.snapshot` callback (including captures and piped
-  arguments), the rule flags any call to a write SQL query. Inside any
-  `store.query`, `storage.query`, `store.writing`, or `storage.writing` callback
-  whose body runs only a single read SQL query with no writes, transactions,
-  `after_commit`, or other helper calls that could write, the rule flags it as a
-  pure read queued behind the shared writer. Run pure reads through `reading` or
-  `snapshot` instead.
+  Marmot `.sql` source in `persistent_term` (`index.sql_kind`) by tokenizing
+  with `sql.tokens` (stripping comments and string literals), splitting
+  top-level statements on `;`, and inspecting each statement head:
+  `WITH [RECURSIVE] ...` walks past CTE definitions to the main verb; `EXPLAIN`
+  and `EXPLAIN QUERY PLAN` classify the inner statement; bare read-only
+  `PRAGMA name` (without `=`, `(`, or a mutating pragma such as
+  `wal_checkpoint`) is `SqlRead`, while parameterized or assigned `PRAGMA` forms
+  are `SqlWrite`; `SELECT` and `VALUES` are `SqlRead`; mutating verbs (`INSERT`,
+  `UPDATE`, `DELETE`, `REPLACE`, `CREATE`, `DROP`, `ALTER`, `REINDEX`, `VACUUM`,
+  `ANALYZE`, `ATTACH`, `DETACH`, `BEGIN`, `COMMIT`, `END`, `ROLLBACK`,
+  `SAVEPOINT`, `RELEASE`) are `SqlWrite`; and any unclassified non-fragment
+  statement is `SqlUnknown`. Inside any `store.reading`, `storage.reading`,
+  `store.snapshot`, or `storage.snapshot` callback (including captures, local
+  bindings, and piped arguments), the rule flags any call to a write or
+  unclassified SQL query. Inside any `store.query`, `storage.query`,
+  `store.writing`, or `storage.writing` callback whose body runs only a single
+  read SQL query with no writes, transactions, `after_commit`, or other helper
+  calls that could write, the rule flags it as a pure read queued behind the
+  shared writer. Run pure reads through `reading` or `snapshot` instead.
 - See
   [store_discipline_test.gleam](../tools/lint/test/albedo_lint/store_discipline_test.gleam)
   for the rule tests.
@@ -346,14 +360,15 @@ profile.
 
 [`albedo_nolint_reason`](../tools/lint/src/albedo_lint/rules/nolint_reason.gleam)
 scans every linted `.gleam` file, including tests and `tools/`, and flags any
-`// nolint...` or `/// nolint...` directive that omits a non-empty explanation
-after `--` (such as
+`// nolint:` or `/// nolint:` directive that omits a non-empty explanation after
+`--` (such as
 `// nolint: albedo_text_scalars -- Page offsets count graphemes.`). It is an
 error in the default profile and is not ignored in test directories.
 
-The scanner tracks string literals across lines so `// nolint` text inside
+The scanner tracks string literals across lines so `// nolint:` text inside
 single-line or multi-line strings does not trigger a finding, and it ignores
-ordinary comments that mention `nolint` later in prose. Rule tests live in
+module doc comments (`//// ...`) as well as ordinary comments that mention
+`nolint` in prose without a `nolint:` prefix. Rule tests live in
 [nolint_reason_test.gleam](../tools/lint/test/albedo_lint/nolint_reason_test.gleam).
 
 ## API lock-in rules
@@ -391,32 +406,48 @@ owner exemptions, and twin-file behavior.
 
 [`albedo_unused_exports`](../tools/lint/src/albedo_lint/rules/unused_exports.gleam)
 is an index-backed dead-export check that replaces glinter's slower built-in
-`unused_exports` across the monorepo. It checks `pub fn` and `pub const`
-declarations in every first-party source module (`layout.any_source_module_of`
-over `index.paths_of`, covering `apps/*/src/`, `packages/*/src/`,
-`extensions/*/src/`, and `tools/*/src/`). It intentionally does not flag
-`pub type` declarations, because callers frequently rely on Gleam's type
-inference without naming an exported opaque or return type in syntax.
+`unused_exports` across the monorepo (built-in `unused_exports` is `"off"` in
+both `gleam.toml` and the manual review/all profiles). It runs as a glinter
+`ProjectRule` and checks `pub fn` and `pub const` declarations in every
+first-party source module (`layout.any_source_module_of` per exact file path,
+covering `apps/*/src/`, `packages/*/src/`, `extensions/*/src/`, and
+`tools/*/src/`), so byte-identical twin files are checked independently with no
+cross-file false positives. It intentionally does not flag `pub type`
+declarations, because callers frequently rely on Gleam's type inference without
+naming an exported opaque or return type in syntax.
 
 - The [lint index](../tools/lint/src/albedo_lint/index.gleam) precomputes the
-  cross-module reference set once in parallel through
-  [`export_refs.gleam`](../tools/lint/src/albedo_lint/export_refs.gleam) and
-  stores it in `persistent_term`, so the rule closure captures only the opaque
-  `Index` handle.
+  cross-module reference set and each file's public declarations once in
+  parallel through
+  [`export_refs.gleam`](../tools/lint/src/albedo_lint/export_refs.gleam) using
+  bounded local workers and stores them in `persistent_term`, releasing the key
+  via an Erlang `try ... after` guard when `index.scoped` exits. The rule
+  closure captures only the opaque `Index` handle and target file set.
+- When `--project` points to a workspace member (such as `apps/albedo`), the
+  index detects the enclosing monorepo root and scans callers and `shipment.nix`
+  scripts across the workspace.
 - References come from every `.gleam` source and test file across `apps/`,
   `packages/`, `extensions/`, and `tools/` (unqualified value imports, qualified
   member accesses via `expressions.in_module` under any alias,
   `@external(erlang, ...)` bindings, and
-  `#(atom.create(mod), atom.create(fn), _)` MFA tuples), every `.erl` file in
-  those trees (remote `mod:fn` calls and literal `apply`/MFA tuples with `@`
-  mapped back to `/`), and `apps/*/shipment.nix` `-eval` calls.
-- Exemptions cover `pub fn main`, Marmot-generated modules under `*/generated/`,
-  extension and shared-library `pub const tables` lists (read from source by
-  `albedo_table_ownership`), and `albedo_sdk/capability` metadata constants
-  (`fields`, `functions`, `session_functions`, read from source by
+  `#(atom.create(mod), atom.create(fn), _)` MFA tuples including aliased
+  unqualified `atom.create` imports), every `.erl` and `.hrl` file in those
+  trees (remote `mod:fn` calls, `-import(mod, [fn/arity, ...])`, literal
+  `apply`/`erlang:apply`, `rpc:call`/`cast`/`async_call`, and MFA tuples with
+  `@` mapped back to `/`), and `shipment.nix` / `apps/*/shipment.nix` `-eval`
+  calls. Qualified access matching (`alias.member`) is intentionally
+  conservative: without type information, a record field access on a local
+  variable sharing an import qualifier also counts as a reference to that member
+  name, favoring zero false positives over flagging shadowed names.
+- Exemptions cover `pub fn main`, explicit external CLI/Nix/shell entrypoints in
+  `external_entrypoints` (currently
+  `albedo/lifecycle/build_identity.seal_build`), Marmot-generated modules under
+  `*/generated/`, extension and shared-library `pub const tables` lists (read
+  from source by `albedo_table_ownership`), and `albedo_sdk/capability` metadata
+  constants (`fields`, `functions`, `session_functions`, read from source by
   `albedo_lint/capability_table`). Top-level test directories are excluded both
   by `layout.any_source_module_of` and by the `[tools.glinter.ignore]` test
-  blocks, while twin files in `test/` never hide a finding in `src/`.
+  blocks.
 - See
   [unused_exports_test.gleam](../tools/lint/test/albedo_lint/unused_exports_test.gleam)
   for the rule tests.
@@ -564,21 +595,21 @@ module.
 
 Subsystems are ordered into eight tiers (0 through 7):
 
-| Tier | Subsystems                                                    | Allowed core imports                              |
-| ---- | ------------------------------------------------------------- | ------------------------------------------------- |
-| 0    | `generated`                                                   | Same subsystem only (no other `albedo/*` imports) |
-| 1    | `refusal`, `network`, `accounts`                              | Same subsystem and tier 0 (no peer cross-imports) |
-| 2    | `settings`, `usage`, `storage`, `attachments`, `workspace`    | Tiers 0–2                                         |
-| 3    | `kernel`, `commands`, `history`, `observation`, `acp`         | Tiers 0–3                                         |
-| 4    | `composition`, `model_loop`, `runtime`, `session`, `transfer` | Tiers 0–4                                         |
-| 5    | `http`                                                        | Tiers 0–5                                         |
-| 6    | `lifecycle`                                                   | Tiers 0–6                                         |
-| 7    | `albedo` (CLI entrypoint)                                     | Tiers 0–7                                         |
+| Tier | Subsystems                                                       | Allowed core imports                              |
+| ---- | ---------------------------------------------------------------- | ------------------------------------------------- |
+| 0    | `generated`                                                      | Same subsystem only (no other `albedo/*` imports) |
+| 1    | `refusal`, `network`, `accounts`                                 | Same subsystem and tier 0 (no peer cross-imports) |
+| 2    | `settings`, `usage`, `storage`, `attachments`, `workspace`       | Tiers 0–2                                         |
+| 3    | `kernel`, `commands`, `history`, `observation`, `acp`            | Tiers 0–3                                         |
+| 4    | `composition`, `model_loop`, `runtime`, `session`, `transfer`    | Tiers 0–4                                         |
+| 5    | `http`                                                           | Tiers 0–5                                         |
+| 6    | `lifecycle`                                                      | Tiers 0–6                                         |
+| 7    | `albedo` (exact root CLI entrypoint only, not `albedo/albedo/*`) | Tiers 0–7                                         |
 
 Three hard boundaries have zero exceptions (not even via `edges`):
 
 - Only `albedo/http/*` and `albedo/lifecycle/*` may import `albedo/http/*`.
-- Only `albedo/lifecycle/*` and root `albedo` may import
+- Only `albedo/lifecycle/*` and exact root `albedo` may import
   `albedo/lifecycle/server`.
 - Nothing may import the root CLI entrypoint `albedo`.
 
@@ -588,8 +619,8 @@ remaining audited upward edge is listed explicitly as
 `#(source_module, target_module, reason)` in `core_layers.edges`.
 `albedo-lint --check-allowlists` runs `core_layers.stale_edges` and fails on any
 entry whose source file is unreadable, cannot be parsed, is missing, no longer
-imports that target, is already permitted by tier rules, or crosses a
-zero-exception boundary. See
+imports that target, is already permitted by tier rules, names an unclassified
+subsystem, or crosses a zero-exception boundary. See
 [core_layers_test.gleam](../tools/lint/test/albedo_lint/core_layers_test.gleam)
 for the rule tests.
 

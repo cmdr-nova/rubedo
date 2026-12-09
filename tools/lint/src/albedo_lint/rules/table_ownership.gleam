@@ -18,6 +18,7 @@
 //// operations"). The SDK's own tables, such as `session_extensions`, stay
 //// open to it.
 
+import albedo_lint/expressions
 import albedo_lint/index.{type Index}
 import albedo_lint/layout
 import albedo_lint/sql
@@ -59,7 +60,7 @@ pub fn rule(index: Index) -> rule.Rule {
           list.flat_map(module.constants, fn(constant) {
             check_constant(index, path, constant.definition.value)
           }),
-          reference_errors(index, path, references(module, source)),
+          reference_errors(index, path, references(module)),
           owned(index, path, module),
         ])
       })
@@ -74,28 +75,26 @@ pub fn runtime_sql_rule(index: Index) -> rule.Rule {
     name: "albedo_runtime_marmot",
     default_severity: rule.Error,
     run: fn(module, source) {
-      let paths = index.paths_of(index, source)
-      let runtime =
-        paths
-        |> list.any(fn(path) {
+      let runtime_paths =
+        index.paths_of(index, source)
+        |> list.filter(fn(path) {
           layout.is_source(path)
           && !string.contains(path, "/generated/")
           && layout.module_of(path) != Ok("albedo_sqlite")
           && layout.module_of(path) != Ok("albedo_sqlite/schema")
         })
-      case runtime {
-        False -> []
-        True ->
+      case runtime_paths {
+        [] -> []
+        _ -> {
+          let all_codec =
+            list.all(runtime_paths, fn(path) {
+              layout.module_of(path) == Ok("albedo/transfer/codec")
+            })
           list.append(
-            embedded(module, source, sql.is_statement),
-            raw_execution(
-              module,
-              source,
-              list.any(paths, fn(path) {
-                layout.module_of(path) == Ok("albedo/transfer/codec")
-              }),
-            ),
+            embedded(module, sql.is_statement),
+            raw_execution(module, all_codec),
           )
+        }
       }
     },
   )
@@ -103,7 +102,6 @@ pub fn runtime_sql_rule(index: Index) -> rule.Rule {
 
 fn raw_execution(
   module: glance.Module,
-  source: String,
   is_codec: Bool,
 ) -> List(rule.RuleError) {
   let #(qualified, unqualified) =
@@ -142,27 +140,32 @@ fn raw_execution(
         }
       }
     })
-  let schema =
-    rule.new(name: "albedo_runtime_marmot")
-    |> rule.with_simple_expression_visitor(visitor: fn(expression, location) {
-      let raw = case expression {
-        glance.FieldAccess(_, glance.Variable(_, module), name) ->
-          list.contains(result.unwrap(dict.get(qualified, module), []), name)
-        glance.Variable(_, name) -> list.contains(unqualified, name)
-        _ -> False
-      }
-      case raw {
-        True -> [
-          rule.error(
-            message: "Call an owner-local Marmot operation instead of raw SQLite execution.",
-            details: "Raw execution belongs to generated bindings and the shared SQLite implementation.",
-            location:,
-          ),
-        ]
-        False -> []
-      }
+  expressions.in_module(module)
+  |> list.filter_map(fn(expression) {
+    let raw = case expression {
+      glance.FieldAccess(location, glance.Variable(_, mod), fn_name) ->
+        case
+          list.contains(result.unwrap(dict.get(qualified, mod), []), fn_name)
+        {
+          True -> Ok(location)
+          False -> Error(Nil)
+        }
+      glance.Variable(location, fn_name) ->
+        case list.contains(unqualified, fn_name) {
+          True -> Ok(location)
+          False -> Error(Nil)
+        }
+      _ -> Error(Nil)
+    }
+    result.map(raw, fn(location) {
+      rule.error(
+        message: "Call an owner-local Marmot operation instead of raw SQLite execution.",
+        details: "Raw execution belongs to generated bindings and the shared SQLite implementation.",
+        location:,
+      )
     })
-  rule.visit_module(module:, schema:, source:).0 |> list.unique
+  })
+  |> list.unique
 }
 
 fn on_expression(
@@ -390,8 +393,8 @@ fn exempt(table: String) -> Bool {
 }
 
 /// The tables named by a module's embedded SQL statements.
-fn references(module: glance.Module, source: String) -> List(Reference) {
-  embedded(module, source, fn(text) { sql.statement_uses(text) != [] })
+fn references(module: glance.Module) -> List(Reference) {
+  embedded(module, fn(text) { sql.statement_uses(text) != [] })
   |> list.flat_map(fn(item) {
     sql.statement_uses(rule.error_details(item))
     |> list.map(fn(found) {
@@ -441,24 +444,14 @@ fn embedded_error(
 
 fn embedded(
   module: glance.Module,
-  source: String,
   matches: fn(String) -> Bool,
 ) -> List(rule.RuleError) {
   let constants = string_constants(module)
-  let visitor = fn(expression, span) {
-    embedded_error(expression, span, constants, matches)
-  }
-  let schema =
-    rule.new(name: "albedo_table_references")
-    |> rule.with_simple_expression_visitor(visitor:)
   let found =
-    list.append(
-      rule.visit_module(module:, schema:, source:).0,
-      list.flat_map(module.constants, fn(constant) {
-        let value = constant.definition.value
-        visitor(value, value.location)
-      }),
-    )
+    expressions.in_module(module)
+    |> list.flat_map(fn(expression) {
+      embedded_error(expression, expression.location, constants, matches)
+    })
   // A string inside a chain is visited again on its own: keep the chain.
   list.filter(found, fn(item) {
     !list.any(found, fn(other) {

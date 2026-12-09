@@ -68,6 +68,36 @@ pub fn run(root: String) -> Nil {
   let _ =
     write_fixture(
       root,
+      "apps/albedo/src/albedo/demo/sql/pragma_call_write.sql",
+      "PRAGMA query_only(OFF);",
+    )
+  let _ =
+    write_fixture(
+      root,
+      "apps/albedo/src/albedo/demo/sql/pragma_user_version.sql",
+      "PRAGMA user_version;",
+    )
+  let _ =
+    write_fixture(
+      root,
+      "apps/albedo/src/albedo/demo/sql/reindex_items.sql",
+      "REINDEX items;",
+    )
+  let _ =
+    write_fixture(
+      root,
+      "apps/albedo/src/albedo/demo/sql/select_replace.sql",
+      "SELECT replace('alpha', 'a', 'b') AS label FROM items;",
+    )
+  let _ =
+    write_fixture(
+      root,
+      "apps/albedo/src/albedo/demo/sql/unknown_verb.sql",
+      "EXOTIC_COMMAND items;",
+    )
+  let _ =
+    write_fixture(
+      root,
       "apps/albedo/src/albedo/demo/sql/filter_frag.sql",
       "-- albedo: fragment\nAND id = ?",
     )
@@ -206,6 +236,83 @@ pub fn f(ledger, home) {
 ",
     1,
   )
+  // `albedo_sdk/settings_documents.with_lock` / `read` / `commit_group` flagged.
+  check(
+    root,
+    daemon,
+    "import albedo_sdk/settings_documents
+import albedo_sdk/store
+pub fn f(ledger, home) {
+  store.query(ledger, fn(_db) { settings_documents.with_lock(home, fn() { Ok(Nil) }) })
+}
+",
+    1,
+  )
+  check(
+    root,
+    daemon,
+    "import albedo_sdk/settings_documents
+import albedo_sdk/store
+pub fn f(ledger, home) {
+  let _ = store.query(ledger, fn(_db) { settings_documents.read(home, \"config.json\") })
+  store.writing(ledger, fn(_db) { settings_documents.commit_group(home, docs) })
+}
+",
+    2,
+  )
+  // Locally bound callback in the same function/block is inspected.
+  check(
+    root,
+    daemon,
+    "import albedo_sdk/settings_store
+import albedo_sdk/store
+pub fn f(ledger, home) {
+  let run = fn(_db) { settings_store.with_lock(home, fn() { Ok(Nil) }) }
+  store.query(ledger, run)
+}
+",
+    1,
+  )
+  // Piped capture: `ledger |> store.query(_, fn(_) { ... })`.
+  check(
+    root,
+    daemon,
+    "import albedo_sdk/settings_store
+import albedo_sdk/store
+pub fn f(ledger, home) {
+  ledger |> store.query(_, fn(_db) { settings_store.with_lock(home, fn() { Ok(Nil) }) })
+}
+",
+    1,
+  )
+  // Eager capture arguments run BEFORE the writer callback and must NOT be flagged.
+  check(
+    root,
+    daemon,
+    "import albedo_sdk/settings
+import albedo_sdk/store
+fn return_value(val, _db) { val }
+pub fn f(ledger, home) {
+  store.query(ledger, return_value(settings.sections(home), _))
+}
+",
+    0,
+  )
+  // Locally shadowed unqualified imports inside a callback must NOT false-positive.
+  check(
+    root,
+    daemon,
+    "import albedo_sdk/settings_store.{load}
+import albedo_sdk/store
+pub fn f(ledger, home) {
+  store.query(ledger, fn(_db) {
+    let load = fn(_h, _f) { Ok(Nil) }
+    load(home, \"config.json\")
+  })
+}
+",
+    0,
+  )
 }
 
 fn write_in_reader_checks(root: String) -> Nil {
@@ -270,7 +377,43 @@ pub fn f(ledger) {
 ",
     1,
   )
-  // Read queries inside reading / snapshot are allowed.
+  // Mutating PRAGMA with parenthesized argument (`PRAGMA query_only(OFF)`),
+  // `REINDEX t`, and unclassified SQL verbs are all flagged on readers.
+  check(
+    root,
+    daemon,
+    "import albedo/generated/sql/demo_sql
+import albedo_sdk/store
+pub fn f(ledger) {
+  store.reading(ledger, demo_sql.pragma_call_write(db: _))
+}
+",
+    1,
+  )
+  check(
+    root,
+    daemon,
+    "import albedo/generated/sql/demo_sql
+import albedo_sdk/store
+pub fn f(ledger) {
+  store.reading(ledger, demo_sql.reindex_items(db: _))
+}
+",
+    1,
+  )
+  check(
+    root,
+    daemon,
+    "import albedo/generated/sql/demo_sql
+import albedo_sdk/store
+pub fn f(ledger) {
+  store.reading(ledger, demo_sql.unknown_verb(db: _))
+}
+",
+    1,
+  )
+  // Read queries inside reading / snapshot are allowed, including
+  // `SELECT replace(...)` and bare `PRAGMA user_version`.
   check(
     root,
     daemon,
@@ -279,6 +422,8 @@ import albedo_sdk/store
 pub fn f(ledger) {
   let _ = store.reading(ledger, demo_sql.get_item(db: _))
   let _ = store.reading(ledger, demo_sql.pragma_read(db: _))
+  let _ = store.reading(ledger, demo_sql.pragma_user_version(db: _))
+  let _ = store.reading(ledger, demo_sql.select_replace(db: _))
   store.snapshot(ledger, fn(db) {
     let _ = demo_sql.get_item(db:)
     demo_sql.cte_read(db:)
@@ -342,6 +487,20 @@ pub fn f(s) {
 }
 ",
     1,
+  )
+  // `SELECT replace(...)` and bare `PRAGMA user_version` classify as reads,
+  // so running them alone on the shared writer is flagged.
+  check(
+    root,
+    daemon,
+    "import albedo/generated/sql/demo_sql
+import albedo_sdk/store
+pub fn f(ledger) {
+  let _ = store.query(ledger, demo_sql.select_replace(db: _))
+  store.query(ledger, demo_sql.pragma_user_version(db: _))
+}
+",
+    2,
   )
   // `use db <- store.query(ledger)` with a single read.
   check(

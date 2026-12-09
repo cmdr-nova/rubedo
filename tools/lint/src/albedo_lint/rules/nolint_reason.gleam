@@ -5,8 +5,8 @@
 
 import glance
 import gleam/bit_array
-import gleam/bool
 import gleam/list
+import gleam/result
 import gleam/string
 import glinter/rule
 
@@ -97,11 +97,12 @@ fn slice_comment(all: BitArray, start: Int, end: Int) -> Result(String, Nil) {
   }
 }
 
-/// Whether `comment` (starting at `//`) is a nolint directive without a
-/// non-empty `-- <reason>` explanation.
+/// Whether `comment` (starting at `//`) is a glinter `// nolint:` or
+/// `/// nolint:` directive without a non-empty `-- <reason>` explanation.
+/// Module comments (`//// ...`) and ordinary prose starting with `nolint`
+/// (without `:`) are not glinter directives.
 fn missing_reason(comment: String) -> Bool {
-  let body = strip_slashes(comment) |> string.trim
-  case after_nolint_keyword(body) {
+  case directive_rest(comment) {
     Ok(rest) ->
       case string.split_once(rest, "--") {
         Ok(#(_, reason)) -> string.trim(reason) == ""
@@ -111,22 +112,16 @@ fn missing_reason(comment: String) -> Bool {
   }
 }
 
-fn strip_slashes(text: String) -> String {
-  use <- bool.guard(!string.starts_with(text, "/"), text)
-  strip_slashes(string.drop_start(text, 1))
-}
-
-fn after_nolint_keyword(body: String) -> Result(String, Nil) {
-  case body {
-    "nolint" -> Ok("")
-    _ ->
-      case
-        string.starts_with(body, "nolint:")
-        || string.starts_with(body, "nolint ")
-        || string.starts_with(body, "nolint\t")
-      {
-        True -> Ok(string.drop_start(body, 6))
-        False -> Error(Nil)
-      }
+fn directive_rest(comment: String) -> Result(String, Nil) {
+  let body = case comment {
+    "////" <> _ -> Error(Nil)
+    "///" <> rest -> Ok(string.trim(rest))
+    "//" <> rest -> Ok(string.trim(rest))
+    _ -> Error(Nil)
+  }
+  use trimmed <- result.try(body)
+  case string.starts_with(trimmed, "nolint:") {
+    True -> Ok(string.drop_start(trimmed, 7))
+    False -> Error(Nil)
   }
 }

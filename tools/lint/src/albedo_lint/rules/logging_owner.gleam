@@ -9,11 +9,12 @@ import albedo_lint/expressions
 import albedo_lint/index.{type Index}
 import albedo_lint/layout
 import glance
-import gleam/dict
+import gleam/dict.{type Dict}
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
 import glinter/rule
+import simplifile
 
 const name = "albedo_logging_owner"
 
@@ -82,31 +83,37 @@ pub type EdgeProblem {
   /// An edge function no longer matches any `gleam/io` reference or
   /// unqualified import in the named module.
   StaleEdge(module: String, function: String)
+  /// Reading the module's source file failed for a reason other than absence.
+  UnreadableFile(path: String, reason: simplifile.FileError)
   /// The module named by `edges` could not be parsed by Glance.
   ParseError(path: String)
 }
 
 /// Checks every `#(module, functions, reason)` entry in `edge_list` against
-/// the indexed first-party sources, reporting stale edges and parse errors.
+/// the indexed first-party sources, reporting unreadable files, parse errors,
+/// and stale edges.
 pub fn stale_edges(
-  index: Index,
+  indexed: Index,
   edge_list: List(#(String, List(String), String)),
 ) -> List(EdgeProblem) {
   let needed_modules = list.map(edge_list, fn(edge) { edge.0 }) |> list.unique
   let inspected =
-    index.sources(index)
+    index.sources(indexed)
     |> list.filter_map(inspect_source(_, needed_modules))
+  let indexed_read_errors =
+    index.source_read_errors(indexed)
+    |> list.filter_map(fn(entry) {
+      let #(path, reason) = entry
+      use module_name <- result.try(layout.module_of(path))
+      case list.contains(needed_modules, module_name) {
+        True -> Ok(#(module_name, UnreadableFile(path:, reason:)))
+        False -> Error(Nil)
+      }
+    })
   let parse_errors =
     list.filter_map(inspected, fn(item) {
       case item {
         #(_, Error(path)) -> Ok(ParseError(path))
-        _ -> Error(Nil)
-      }
-    })
-  let failed_modules =
-    list.filter_map(inspected, fn(item) {
-      case item {
-        #(module_name, Error(_)) -> Ok(module_name)
         _ -> Error(Nil)
       }
     })
@@ -120,6 +127,34 @@ pub fn stale_edges(
         _ -> acc
       }
     })
+  let already_failed =
+    list.append(
+      list.filter_map(inspected, fn(item) {
+        case item {
+          #(module_name, Error(_)) -> Ok(module_name)
+          _ -> Error(Nil)
+        }
+      }),
+      list.map(indexed_read_errors, fn(item) { item.0 }),
+    )
+  let fallback_read_errors =
+    needed_modules
+    |> list.filter(fn(module_name) {
+      !dict.has_key(found_by_module, module_name)
+      && !list.contains(already_failed, module_name)
+    })
+    |> list.filter_map(fn(module_name) {
+      probe_unreadable_module(indexed, module_name)
+      |> result.map(fn(problem) { #(module_name, problem) })
+    })
+  let read_errors =
+    list.append(indexed_read_errors, fallback_read_errors)
+    |> list.map(fn(item) { item.1 })
+  let failed_modules =
+    list.append(
+      already_failed,
+      list.map(fallback_read_errors, fn(item) { item.0 }),
+    )
   let stale =
     list.flat_map(edge_list, fn(edge) {
       let #(module_name, functions, _) = edge
@@ -132,7 +167,26 @@ pub fn stale_edges(
         }
       }
     })
-  list.append(parse_errors, stale)
+  list.flatten([read_errors, parse_errors, stale])
+}
+
+fn probe_unreadable_module(
+  indexed: Index,
+  module_name: String,
+) -> Result(EdgeProblem, Nil) {
+  let root = index.root(indexed)
+  let candidates = [
+    "src/" <> module_name <> ".gleam",
+    ..list.map(index.workspace_packages(root), fn(package) {
+      package <> "/src/" <> module_name <> ".gleam"
+    })
+  ]
+  list.find_map(candidates, fn(path) {
+    case simplifile.read(root <> path) {
+      Ok(_) | Error(simplifile.Enoent) -> Error(Nil)
+      Error(reason) -> Ok(UnreadableFile(path:, reason:))
+    }
+  })
 }
 
 fn inspect_source(
@@ -181,6 +235,13 @@ pub fn describe_stale(problem: EdgeProblem) -> String {
       <> ": the edge entry for gleam/io."
       <> function
       <> " matches no call, reference, or unqualified import. Delete it from tools/lint/src/albedo_lint/rules/logging_owner.gleam."
+    UnreadableFile(path:, reason:) ->
+      path
+      <> ": "
+      <> name
+      <> ": could not read file while checking logging_owner edges ("
+      <> simplifile.describe_error(reason)
+      <> ")."
     ParseError(path) ->
       path
       <> ": "
@@ -229,6 +290,7 @@ fn allowed_edge(path: String, function: String) -> Bool {
 
 fn io_uses(module: glance.Module) -> List(#(String, glance.Span)) {
   let qualifiers = import_qualifiers(module)
+  let #(record_fields, variant_fields) = local_record_fields(module)
   let unqualified =
     list.flat_map(module.imports, fn(definition) {
       let imported = definition.definition
@@ -243,25 +305,143 @@ fn io_uses(module: glance.Module) -> List(#(String, glance.Span)) {
         False -> []
       }
     })
-  // Every `qualifier.member` naming a `gleam/io` import counts, even when a
-  // local shares the qualifier: Gleam falls back to the module when the
-  // local's type has no such field, and the lint has no types to tell them
-  // apart.
-  let qualified =
-    list.flat_map(expressions.in_module(module), fn(expression) {
-      case expression {
-        glance.FieldAccess(span, glance.Variable(_, qualifier), function) ->
-          case
-            list.contains(qualifiers, qualifier)
-            && list.contains(io_functions, function)
-          {
-            True -> [#(function, span)]
-            False -> []
-          }
-        _ -> []
-      }
+  let function_accesses =
+    list.flat_map(module.functions, fn(definition) {
+      let local_fields =
+        parameter_record_fields(definition.definition.parameters, record_fields)
+      let body_fields =
+        assignment_record_fields(
+          definition.definition.body,
+          record_fields,
+          variant_fields,
+        )
+      let shadowed = dict.merge(local_fields, body_fields)
+      expressions.in_body(definition.definition.body)
+      |> matching_io_accesses(qualifiers, shadowed)
     })
-  list.append(unqualified, qualified)
+  let constant_accesses =
+    list.flat_map(module.constants, fn(definition) {
+      expressions.within(definition.definition.value)
+      |> matching_io_accesses(qualifiers, dict.new())
+    })
+  list.flatten([unqualified, function_accesses, constant_accesses])
+}
+
+fn matching_io_accesses(
+  found: List(glance.Expression),
+  qualifiers: List(String),
+  shadowed: Dict(String, List(String)),
+) -> List(#(String, glance.Span)) {
+  list.filter_map(found, fn(expression) {
+    case expression {
+      glance.FieldAccess(span, glance.Variable(_, qualifier), function) ->
+        case
+          list.contains(qualifiers, qualifier)
+          && list.contains(io_functions, function)
+          && !is_shadowed_field(shadowed, qualifier, function)
+        {
+          True -> Ok(#(function, span))
+          False -> Error(Nil)
+        }
+      _ -> Error(Nil)
+    }
+  })
+}
+
+fn is_shadowed_field(
+  shadowed: Dict(String, List(String)),
+  local: String,
+  field: String,
+) -> Bool {
+  case dict.get(shadowed, local) {
+    Ok(fields) -> list.contains(fields, field)
+    Error(Nil) -> False
+  }
+}
+
+/// Maps each local custom type name and each variant constructor name to the
+/// labelled fields declared on that custom type. Gleam resolves `var.field` as
+/// a record field before falling back to an imported module of the same name.
+fn local_record_fields(
+  module: glance.Module,
+) -> #(Dict(String, List(String)), Dict(String, List(String))) {
+  list.fold(module.custom_types, #(dict.new(), dict.new()), fn(acc, definition) {
+    let #(by_type, by_variant) = acc
+    let custom = definition.definition
+    let fields =
+      list.flat_map(custom.variants, fn(variant) {
+        list.filter_map(variant.fields, fn(field) {
+          case field {
+            glance.LabelledVariantField(label:, ..) -> Ok(label)
+            glance.UnlabelledVariantField(_) -> Error(Nil)
+          }
+        })
+      })
+      |> list.unique
+    case fields {
+      [] -> acc
+      _ -> {
+        let next_variants =
+          list.fold(custom.variants, by_variant, fn(variants, variant) {
+            dict.insert(variants, variant.name, fields)
+          })
+        #(dict.insert(by_type, custom.name, fields), next_variants)
+      }
+    }
+  })
+}
+
+fn parameter_record_fields(
+  parameters: List(glance.FunctionParameter),
+  record_fields: Dict(String, List(String)),
+) -> Dict(String, List(String)) {
+  list.fold(parameters, dict.new(), fn(acc, parameter) {
+    case parameter.name, parameter.type_ {
+      glance.Named(var),
+        Some(glance.NamedType(name: type_name, module: None, ..))
+      ->
+        case dict.get(record_fields, type_name) {
+          Ok(fields) -> dict.insert(acc, var, fields)
+          Error(Nil) -> acc
+        }
+      _, _ -> acc
+    }
+  })
+}
+
+fn assignment_record_fields(
+  body: List(glance.Statement),
+  record_fields: Dict(String, List(String)),
+  variant_fields: Dict(String, List(String)),
+) -> Dict(String, List(String)) {
+  list.fold(body, dict.new(), fn(acc, statement) {
+    case statement {
+      glance.Assignment(
+        pattern: glance.PatternVariable(_, var),
+        annotation: Some(glance.NamedType(name: type_name, module: None, ..)),
+        ..,
+      ) ->
+        case dict.get(record_fields, type_name) {
+          Ok(fields) -> dict.insert(acc, var, fields)
+          Error(Nil) -> acc
+        }
+      glance.Assignment(
+        pattern: glance.PatternVariable(_, var),
+        value: glance.Call(_, glance.Variable(_, constructor), _),
+        ..,
+      )
+      | glance.Assignment(
+          pattern: glance.PatternVariable(_, var),
+          value: glance.Variable(_, constructor),
+          ..,
+        ) ->
+        case dict.get(variant_fields, constructor) {
+          Ok(fields) -> dict.insert(acc, var, fields)
+          Error(Nil) -> acc
+        }
+      _ -> acc
+    }
+  })
 }
 
 fn import_qualifiers(module: glance.Module) -> List(String) {

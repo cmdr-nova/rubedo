@@ -157,7 +157,31 @@ pub fn run(root: String) -> Nil {
     1,
   )
 
-  // Stale edge entries and parse errors are reported distinctly.
+  // Local record shadowing: a typed local record `io` whose field is `println`
+  // is resolved as a record field (not flagged), while a non-field `println_error`
+  // still falls back to `gleam/io` and IS flagged.
+  let record_shadow_ok =
+    "import gleam/io
+pub type Writer { Writer(println: fn(String) -> Nil) }
+pub fn f(io: Writer) -> Nil { io.println(\"hi\") }
+pub fn g() -> Nil {
+  let io = Writer(println: fn(_) { Nil })
+  io.println(\"hi\")
+}
+"
+  let record_shadow_mixed =
+    "import gleam/io
+pub type Writer { Writer(println: fn(String) -> Nil) }
+pub fn f(io: Writer) -> Nil {
+  io.println(\"hi\")
+  io.println_error(\"err\")
+}
+"
+  check(root, daemon, record_shadow_ok, 0)
+  check(root, daemon, record_shadow_mixed, 1)
+
+  // Stale edge entries, unreadable files, parse errors, and local record
+  // shadowing (which must not keep a stale edge alive) are reported distinctly.
   let stale_root = root <> "/stale"
   let _ =
     write_fixture(
@@ -168,21 +192,37 @@ pub fn run(root: String) -> Nil {
   let _ =
     write_fixture(
       stale_root,
+      "apps/albedo/src/albedo/lifecycle/shadow_only.gleam",
+      record_shadow_ok,
+    )
+  let _ =
+    write_fixture(
+      stale_root,
       "apps/albedo/src/albedo/lifecycle/broken.gleam",
       "pub fn (\n",
     )
+  let unreadable_dir =
+    stale_root <> "/apps/albedo/src/albedo/lifecycle/unreadable.gleam"
+  let assert Ok(_) = simplifile.create_directory_all(unreadable_dir)
   use stale_index <- index.scoped(stale_root)
   let problems =
     logging_owner.stale_edges(stale_index, [
       #("albedo/lifecycle/server", ["println", "println_error"], "test"),
+      #("albedo/lifecycle/shadow_only", ["println"], "shadowed"),
       #("albedo/lifecycle/broken", ["println"], "broken"),
+      #("albedo/lifecycle/unreadable", ["println"], "unreadable"),
       #("albedo/lifecycle/missing", ["println"], "missing"),
     ])
   let assert True =
     problems
     == [
+      logging_owner.UnreadableFile(
+        "apps/albedo/src/albedo/lifecycle/unreadable.gleam",
+        simplifile.Eisdir,
+      ),
       logging_owner.ParseError("apps/albedo/src/albedo/lifecycle/broken.gleam"),
       logging_owner.StaleEdge("albedo/lifecycle/server", "println_error"),
+      logging_owner.StaleEdge("albedo/lifecycle/shadow_only", "println"),
       logging_owner.StaleEdge("albedo/lifecycle/missing", "println"),
     ]
   let assert True =
@@ -197,6 +237,14 @@ pub fn run(root: String) -> Nil {
     !string.contains(
       logging_owner.describe_stale(logging_owner.ParseError(
         "apps/albedo/src/albedo/lifecycle/broken.gleam",
+      )),
+      "Delete it",
+    )
+  let assert True =
+    !string.contains(
+      logging_owner.describe_stale(logging_owner.UnreadableFile(
+        "apps/albedo/src/albedo/lifecycle/unreadable.gleam",
+        simplifile.Eisdir,
       )),
       "Delete it",
     )

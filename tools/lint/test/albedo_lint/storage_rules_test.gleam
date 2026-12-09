@@ -150,6 +150,51 @@ pub fn run(root: String) -> Nil {
     "import albedo_sqlite\npub fn load(db) { albedo_sqlite.exec(\"PRAGMA query_only=ON\", db) }",
     0,
   )
+  // Raw SQLite execution inside `assert ... as` messages and constants is
+  // caught via `expressions.in_module`.
+  check_at_errors(
+    root,
+    table_ownership.runtime_sql_rule,
+    "src/albedo/storage/probe.gleam",
+    "import sqlight\npub fn check_assert(ok, db) { assert ok as { let _ = sqlight.exec(\"PRAGMA user_version\", db)\n \"failed\" } }",
+    [
+      #(
+        "Call an owner-local Marmot operation instead of raw SQLite execution.",
+        "sqlight.exec",
+      ),
+      #(
+        "Move embedded SQL to its owner-local Marmot source.",
+        "\"PRAGMA user_version\"",
+      ),
+    ],
+  )
+  // `albedo/transfer/codec` may call `albedo_sqlite/statement.prepare`, but an
+  // identical twin outside `albedo/transfer/codec` must still be flagged.
+  check_at(
+    root,
+    table_ownership.runtime_sql_rule,
+    "src/albedo/transfer/codec.gleam",
+    "import albedo_sqlite/statement\npub fn prep() { statement.prepare }",
+    0,
+  )
+  check_with_errors(
+    root,
+    table_ownership.runtime_sql_rule,
+    [
+      #(
+        "src/albedo/transfer/codec.gleam",
+        "import albedo_sqlite/statement\npub fn prep() { statement.prepare }",
+      ),
+    ],
+    "src/albedo/storage/twin_codec.gleam",
+    "import albedo_sqlite/statement\npub fn prep() { statement.prepare }",
+    [
+      #(
+        "Call an owner-local Marmot operation instead of raw SQLite execution.",
+        "statement.prepare",
+      ),
+    ],
+  )
 
   // SQL text: common table expressions, trigger `UPDATE OF`, and prose.
   let assert [#("items", Read), #("other", Read)] =
