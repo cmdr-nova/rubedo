@@ -506,26 +506,8 @@ fn cache_actor(
 
 fn handle(state: State, message: Message) -> actor.Next(State, Message) {
   case message {
-    Probe(target, reply) ->
-      case fresh(state, target) {
-        Ok(answer) -> {
-          process.send(reply, answer)
-          actor.continue(state)
-        }
-        Error(Nil) -> actor.continue(start(state, target, Some(reply)))
-      }
-    Reach(target, reply) ->
-      case fresh(state, target) {
-        Ok(answer) ->
-          case is_ready(answer) {
-            True -> {
-              process.send(reply, answer)
-              actor.continue(state)
-            }
-            False -> actor.continue(start(state, target, Some(reply)))
-          }
-        Error(Nil) -> actor.continue(start(state, target, Some(reply)))
-      }
+    Probe(target, reply) -> probe_cached(state, target, reply, False)
+    Reach(target, reply) -> probe_cached(state, target, reply, True)
     Peek(target, reply) ->
       case fresh(state, target) {
         Ok(answer) -> {
@@ -537,22 +519,8 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
           actor.continue(start(state, target, None))
         }
       }
-    Observe(target, refresh, reply) -> {
-      let state = case refresh {
-        True ->
-          start(
-            State(..state, hosts: dict.delete(state.hosts, target)),
-            target,
-            None,
-          )
-        False -> state
-      }
-      process.send(reply, case fresh(state, target) {
-        Ok(answer) -> Ok(answer)
-        Error(Nil) -> Error(dict.has_key(state.running, target))
-      })
-      actor.continue(state)
-    }
+    Observe(target, refresh, reply) ->
+      observe_target(state, target, refresh, reply)
     Step(target, reply) -> {
       process.send(reply, dict.get(state.steps, target) |> result.unwrap(""))
       actor.continue(state)
@@ -582,6 +550,47 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
         False -> actor.continue(state)
       }
   }
+}
+
+fn probe_cached(
+  state: State,
+  target: String,
+  reply: Subject(String),
+  require_ready: Bool,
+) -> actor.Next(State, Message) {
+  case fresh(state, target) {
+    Ok(answer) ->
+      case !require_ready || is_ready(answer) {
+        True -> {
+          process.send(reply, answer)
+          actor.continue(state)
+        }
+        False -> actor.continue(start(state, target, Some(reply)))
+      }
+    Error(Nil) -> actor.continue(start(state, target, Some(reply)))
+  }
+}
+
+fn observe_target(
+  state: State,
+  target: String,
+  refresh: Bool,
+  reply: Subject(Result(String, Bool)),
+) -> actor.Next(State, Message) {
+  let state = case refresh {
+    True ->
+      start(
+        State(..state, hosts: dict.delete(state.hosts, target)),
+        target,
+        None,
+      )
+    False -> state
+  }
+  process.send(reply, case fresh(state, target) {
+    Ok(answer) -> Ok(answer)
+    Error(Nil) -> Error(dict.has_key(state.running, target))
+  })
+  actor.continue(state)
 }
 
 fn fresh(state: State, target: String) -> Result(String, Nil) {
