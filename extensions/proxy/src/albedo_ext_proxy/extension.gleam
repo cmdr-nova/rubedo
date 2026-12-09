@@ -375,64 +375,81 @@ fn stream(
   streaming: Streaming,
   request: types.Request,
 ) -> response.Response(mist.ResponseData) {
-  let Streaming(profile, upstream, reply, token, include_usage) = streaming
+  let Streaming(_, upstream, reply, token, _) = streaming
   mist.server_sent_events(
     req,
     response.new(200) |> response.set_header("cache-control", "no-cache"),
     fn(self) {
-      let sink = process.self()
-      let worker =
-        network_context.spawn(fn() {
-          process.send(self, Chunk(chat.opening(reply)))
-          let outcome =
-            upstream.stream(request, fn(event) {
-              process.send(self, Streamed(event))
-              types.Continue
-            })
-          case outcome {
-            Ok(turn) -> process.send(self, Finished(turn))
-            Error(error) ->
-              process.send(self, Failed(chat.error(describe(upstream, error))))
-          }
-        })
-      network_context.spawn_unlinked(fn() {
-        let selector =
-          process.new_selector()
-          |> process.select_specific_monitor(process.monitor(sink), fn(_) {
-            True
-          })
-          |> process.select_specific_monitor(process.monitor(worker), fn(_) {
-            False
-          })
-        case process.selector_receive_forever(selector) {
-          True -> process.kill(worker)
-          False -> Nil
-        }
-      })
+      start_stream(self, upstream, reply, request)
       chat.calls(token)
     },
     fn(calls, message, connection) {
-      case message {
-        Chunk(value) ->
-          emit(connection, [value], fn() { actor.continue(calls) })
-        Streamed(event) ->
-          case chat.delta(reply, calls, event) {
-            #(calls, option.Some(value)) ->
-              emit(connection, [value], fn() { actor.continue(calls) })
-            #(calls, option.None) -> actor.continue(calls)
-          }
-        Finished(turn) -> {
-          let #(calls, chunks) = chat.closing(reply, calls, turn, include_usage)
-          case chat.carries(calls) {
-            True -> save(daemon, token, turn, profile, upstream.protocol)
-            False -> Nil
-          }
-          emit(connection, chunks, fn() { done(connection) })
-        }
-        Failed(value) -> emit(connection, [value], fn() { done(connection) })
-      }
+      stream_message(daemon, streaming, calls, message, connection)
     },
   )
+}
+
+fn start_stream(
+  self: process.Subject(Out),
+  upstream: extension.Upstream,
+  reply: chat.Reply,
+  request: types.Request,
+) -> process.Pid {
+  let sink = process.self()
+  let worker =
+    network_context.spawn(fn() {
+      process.send(self, Chunk(chat.opening(reply)))
+      let outcome =
+        upstream.stream(request, fn(event) {
+          process.send(self, Streamed(event))
+          types.Continue
+        })
+      case outcome {
+        Ok(turn) -> process.send(self, Finished(turn))
+        Error(error) ->
+          process.send(self, Failed(chat.error(describe(upstream, error))))
+      }
+    })
+  network_context.spawn_unlinked(fn() {
+    let selector =
+      process.new_selector()
+      |> process.select_specific_monitor(process.monitor(sink), fn(_) { True })
+      |> process.select_specific_monitor(process.monitor(worker), fn(_) {
+        False
+      })
+    case process.selector_receive_forever(selector) {
+      True -> process.kill(worker)
+      False -> Nil
+    }
+  })
+}
+
+fn stream_message(
+  daemon: extension.Daemon,
+  streaming: Streaming,
+  calls: chat.Calls,
+  message: Out,
+  connection: mist.SSEConnection,
+) -> actor.Next(chat.Calls, Out) {
+  let Streaming(profile, upstream, reply, token, include_usage) = streaming
+  case message {
+    Chunk(value) -> emit(connection, [value], fn() { actor.continue(calls) })
+    Streamed(event) ->
+      case chat.delta(reply, calls, event) {
+        #(calls, option.Some(value)) ->
+          emit(connection, [value], fn() { actor.continue(calls) })
+        #(calls, option.None) -> actor.continue(calls)
+      }
+    Finished(turn) -> {
+      let #(calls, chunks) = chat.closing(reply, calls, turn, include_usage)
+      case chat.carries(calls) {
+        True -> save(daemon, token, turn, profile, upstream.protocol)
+        False -> Nil
+      }
+      emit(connection, chunks, fn() { done(connection) })
+    }
+    Failed(value) -> emit(connection, [value], fn() { done(connection) })
+  }
 }
 
 /// Sends `values` in order, then goes on as `next` says, or stops at the
