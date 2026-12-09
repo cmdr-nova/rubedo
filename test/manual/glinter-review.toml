@@ -13,8 +13,11 @@ stats = true
 
 [tools.glinter.rules]
 albedo_extension_external = "error"
+albedo_extension_isolation = "error"
 albedo_core_extension_import = "error"
 albedo_core_layers = "error"
+albedo_package_layers = "error"
+albedo_banned_stdlib = "error"
 albedo_process_registration = "error"
 albedo_extension_raw_store = "error"
 albedo_extension_spawn = "error"
@@ -77,8 +80,11 @@ ffi_usage = "off"
   "albedo_extension_raw_store",
   "albedo_extension_spawn",
   "albedo_extension_external",
+  "albedo_extension_isolation",
   "albedo_core_extension_import",
   "albedo_core_layers",
+  "albedo_package_layers",
+  "albedo_banned_stdlib",
   "albedo_process_registration",
   "albedo_table_ownership",
   "albedo_runtime_marmot",
@@ -109,8 +115,11 @@ ffi_usage = "off"
   "albedo_extension_raw_store",
   "albedo_extension_spawn",
   "albedo_extension_external",
+  "albedo_extension_isolation",
   "albedo_core_extension_import",
   "albedo_core_layers",
+  "albedo_package_layers",
+  "albedo_banned_stdlib",
   "albedo_process_registration",
   "albedo_table_ownership",
   "albedo_runtime_marmot",
@@ -141,8 +150,11 @@ ffi_usage = "off"
   "albedo_extension_raw_store",
   "albedo_extension_spawn",
   "albedo_extension_external",
+  "albedo_extension_isolation",
   "albedo_core_extension_import",
   "albedo_core_layers",
+  "albedo_package_layers",
+  "albedo_banned_stdlib",
   "albedo_process_registration",
   "albedo_table_ownership",
   "albedo_runtime_marmot",
@@ -172,9 +184,12 @@ ffi_usage = "off"
   "albedo_token_estimates",
   "albedo_extension_raw_store",
   "albedo_extension_external",
+  "albedo_extension_isolation",
   "albedo_extension_spawn",
   "albedo_core_extension_import",
   "albedo_core_layers",
+  "albedo_package_layers",
+  "albedo_banned_stdlib",
   "albedo_process_registration",
   "albedo_table_ownership",
   "albedo_runtime_marmot",

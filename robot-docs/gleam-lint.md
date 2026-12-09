@@ -49,7 +49,10 @@ external terms, and native UTF-8 conversion,
 [`albedo_bytes/scalars`](../packages/albedo_bytes/src/albedo_bytes/scalars.gleam),
 [text decisions and token estimates](#text-and-token-rules),
 [core imports of extension modules](../tools/lint/src/albedo_lint/rules/core_extension_import.gleam),
+[extension isolation](#extension-isolation-rule),
 [core subsystem layering](#core-subsystem-layering-rule),
+[workspace package DAG layering](#package-layering-rule),
+[banned stdlib wrapper bypasses](#banned-stdlib-rule),
 [process-wide registrations and Erlang headers](#process-wide-registration-checks),
 [nolint directive reasons](#nolint-reason-rule),
 [API lock-in rules](#api-lock-in-rules),
@@ -625,6 +628,88 @@ imports that target, is already permitted by tier rules, names an unclassified
 subsystem, or crosses a zero-exception boundary. See
 [core_layers_test.gleam](../tools/lint/test/albedo_lint/core_layers_test.gleam)
 for the rule tests.
+
+## Extension isolation rule
+
+[`albedo_extension_isolation`](../tools/lint/src/albedo_lint/rules/extension_isolation.gleam)
+keeps every extension package isolated from other extensions and from core
+daemon modules. It is an error in the default and review profiles and checks
+every extension source file (`layout.is_source` and `layout.extension_of` over
+`index.paths_of`), so an exempt test file or an owning extension's twin source
+never hides a violation in another extension.
+
+- An extension `albedo_ext_<own>` may import its own modules (`albedo_ext_<own>`
+  and `albedo_ext_<own>/*`), workspace packages, and external dependencies.
+- It flags imports of any other extension (`albedo_ext_<other>` where
+  `<other> != <own>`) and imports of core daemon modules (`albedo` or
+  `albedo/*`).
+- The rule has zero exceptions. Move code shared across extensions into a shared
+  library under `packages/`, or coordinate through an `albedo_sdk` plugin
+  contract.
+- See
+  [architecture_lockins_test.gleam](../tools/lint/test/albedo_lint/architecture_lockins_test.gleam)
+  for the rule tests.
+
+## Package layering rule
+
+[`albedo_package_layers`](../tools/lint/src/albedo_lint/rules/package_layers.gleam)
+enforces a strict downward DAG across workspace packages under `packages/*/src/`
+(`layout.is_source` and `layout.package_of` filtered to `packages/` over
+`index.paths_of`, excluding `apps/` and `extensions/`). It is an error in the
+default and review profiles and has zero exceptions.
+
+Workspace packages are ordered into nine tiers (0 through 8). Same-package
+imports are allowed at every tier, and cross-package imports must go strictly
+downward (`target_tier < source_tier`), with no same-tier peer imports and no
+upward edges:
+
+| Tier | Workspace packages                                                                                                            | Allowed workspace imports  |
+| ---- | ----------------------------------------------------------------------------------------------------------------------------- | -------------------------- |
+| 0    | `albedo_env`, `albedo_image`, `albedo_protect`, `aws_event_stream`, `aws_sigv4`                                               | Same package only          |
+| 1    | `albedo_bytes`, `albedo_clock`, `albedo_jwt`                                                                                  | Same package and tier 0    |
+| 2    | `albedo_http`, `albedo_json`, `albedo_oauth`, `albedo_ports`, `albedo_process`, `albedo_property`, `albedo_sse`, `albedo_web` | Same package and tiers 0–1 |
+| 3    | `albedo_file`, `albedo_model`, `albedo_sqlite`                                                                                | Same package and tiers 0–2 |
+| 4    | `albedo_model_stream`                                                                                                         | Same package and tiers 0–3 |
+| 5    | `albedo_anthropic`, `albedo_gemini`, `albedo_openai`                                                                          | Same package and tiers 0–4 |
+| 6    | `albedo_opencode`                                                                                                             | Same package and tiers 0–5 |
+| 7    | `albedo_sdk`                                                                                                                  | Same package and tiers 0–6 |
+| 8    | `albedo_lcm`, `albedo_models_dev`, `albedo_questions`, `albedo_rolling`                                                       | Same package and tiers 0–7 |
+
+Three additional boundaries apply with zero exceptions:
+
+- No workspace package under `packages/*/src/` may import core daemon modules
+  (`albedo` or `albedo/*`).
+- No workspace package under `packages/*/src/` may import extension modules
+  (`albedo_ext_*`).
+- Any new unclassified `albedo_*` package or workspace package under `packages/`
+  that participates in workspace imports is flagged until assigned a tier in
+  `package_layers.tier_of`.
+
+See
+[architecture_lockins_test.gleam](../tools/lint/test/albedo_lint/architecture_lockins_test.gleam)
+for the rule tests.
+
+## Banned stdlib rule
+
+[`albedo_banned_stdlib`](../tools/lint/src/albedo_lint/rules/banned_stdlib.gleam)
+prevents first-party runtime sources from bypassing Albedo's owning wrapper
+packages. It is an error in the default and review profiles and checks every
+first-party source module (`layout.is_source` over `index.paths_of`, covering
+`apps/*/src/`, `packages/*/src/`, and `extensions/*/src/` while excluding
+`tools/` and top-level `test/` directories).
+
+- It flags imports of `simplifile` and `simplifile/*`. Use
+  [`albedo_file`](../packages/albedo_file/src/albedo_file.gleam) instead.
+- It flags imports of `gleam/httpc` and `gleam/httpc/*`. Use
+  [`albedo_http`](../packages/albedo_http/src/albedo_http.gleam) or
+  [`albedo_sdk/http`](../packages/albedo_sdk/src/albedo_sdk/http.gleam) instead.
+- It flags imports of `envoy` and `envoy/*`. Use
+  [`albedo_env`](../packages/albedo_env/src/albedo_env.gleam) instead.
+- Tooling under `tools/` (such as `tools/lint` itself) is outside
+  `layout.is_source` and may continue importing `simplifile`.
+- See
+  [architecture_lockins_test.gleam](../tools/lint/test/albedo_lint/architecture_lockins_test.gleam)
+  for the rule tests.
 
 ## Package bindings
 

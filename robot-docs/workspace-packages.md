@@ -916,7 +916,9 @@ libraries use `../../packages/<library>`, and the daemon depends on it through
 6. Add the files to git, then run `nix build .#<name>`,
    `test/packages.sh check`, and the gate.
 
-The shared Nix builder, gate, and lint need no edit for a new package.
+The shared Nix builder and gate need no edit for a new package. If the package
+participates in workspace imports, assign its tier in
+[`package_layers.gleam`](../tools/lint/src/albedo_lint/rules/package_layers.gleam).
 
 ## Naming and licence
 

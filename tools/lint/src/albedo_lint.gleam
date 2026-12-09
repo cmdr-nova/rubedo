@@ -9,12 +9,14 @@ import albedo_lint/erlang_registrations
 import albedo_lint/index
 import albedo_lint/registrations
 import albedo_lint/rules/actor_call
+import albedo_lint/rules/banned_stdlib
 import albedo_lint/rules/clock
 import albedo_lint/rules/core_extension_import
 import albedo_lint/rules/core_layers
 import albedo_lint/rules/env_owner
 import albedo_lint/rules/extension_capability
 import albedo_lint/rules/extension_external
+import albedo_lint/rules/extension_isolation
 import albedo_lint/rules/extension_raw_store
 import albedo_lint/rules/extension_spawn
 import albedo_lint/rules/file_owner
@@ -22,6 +24,7 @@ import albedo_lint/rules/http_options
 import albedo_lint/rules/logging_owner
 import albedo_lint/rules/nolint_reason
 import albedo_lint/rules/package_external
+import albedo_lint/rules/package_layers
 import albedo_lint/rules/process_registration
 import albedo_lint/rules/refusal_owner
 import albedo_lint/rules/resolve_within
@@ -86,11 +89,14 @@ pub fn main() -> Nil {
         unchecked_cast.rule(index),
         unicode_owner.rule(index),
         extension_external.rule(index),
+        extension_isolation.rule(index),
         extension_spawn.rule(index),
         core_extension_import.rule(index),
         core_layers.rule(index),
         process_registration.rule(index),
         package_external.rule(index),
+        package_layers.rule(index),
+        banned_stdlib.rule(index),
         extension_raw_store.rule(index),
         table_ownership.rule(index),
         table_ownership.runtime_sql_rule(index),

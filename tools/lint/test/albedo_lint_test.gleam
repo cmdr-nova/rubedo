@@ -2,6 +2,7 @@
 
 import albedo_lint/actor_call_test
 import albedo_lint/api_lockins_test
+import albedo_lint/architecture_lockins_test
 import albedo_lint/capability_rules_test
 import albedo_lint/core_layers_test
 import albedo_lint/extension_boundary_test
@@ -49,6 +50,7 @@ pub fn main() -> Nil {
   extension_spawn_test.run(root <> "/extension_spawn_test")
   refusal_owner_test.run(root <> "/refusal_owner_test")
   core_layers_test.run(root <> "/core_layers_test")
+  architecture_lockins_test.run(root <> "/architecture_lockins_test")
   unused_exports_test.run(root <> "/unused_exports_test")
   let assert Ok(_) = simplifile.delete(root)
   Nil

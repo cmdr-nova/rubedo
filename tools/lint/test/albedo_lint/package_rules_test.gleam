@@ -6,16 +6,19 @@
 import albedo_lint/capability_table
 import albedo_lint/index
 import albedo_lint/layout
+import albedo_lint/rules/banned_stdlib
 import albedo_lint/rules/clock
 import albedo_lint/rules/core_extension_import
 import albedo_lint/rules/core_layers
 import albedo_lint/rules/env_owner
 import albedo_lint/rules/extension_capability
 import albedo_lint/rules/extension_external
+import albedo_lint/rules/extension_isolation
 import albedo_lint/rules/extension_raw_store
 import albedo_lint/rules/http_options
 import albedo_lint/rules/nolint_reason
 import albedo_lint/rules/package_external
+import albedo_lint/rules/package_layers
 import albedo_lint/rules/process_registration
 import albedo_lint/rules/refusal_owner
 import albedo_lint/rules/resolve_within
@@ -740,13 +743,18 @@ fn glinter_test_ignores_and_twins(root: String) -> Nil {
   let test_only_violations =
     string.join(
       [
+        "import albedo/session",
         "import albedo_ext_alpha/feature",
+        "import albedo_ext_beta/feature as beta_feature",
         "import albedo_file",
         "import albedo_http",
         "import albedo_sdk/http_api as sdk_http_api",
         "import albedo_sdk/store",
+        "import envoy",
         "import gleam/erlang/process",
+        "import gleam/httpc",
         "import gleam/string",
+        "import simplifile",
         "import sqlight",
         "",
         "@external(erlang, \"erlang\", \"register\")",
@@ -924,10 +932,13 @@ fn all_project_rules(indexed: index.Index) -> List(rule.Rule) {
     term_codec.rule(indexed),
     unicode_owner.rule(indexed),
     extension_external.rule(indexed),
+    extension_isolation.rule(indexed),
     core_extension_import.rule(indexed),
     core_layers.rule(indexed),
     process_registration.rule(indexed),
     package_external.rule(indexed),
+    package_layers.rule(indexed),
+    banned_stdlib.rule(indexed),
     extension_raw_store.rule(indexed),
     table_ownership.rule(indexed),
     table_ownership.runtime_sql_rule(indexed),
