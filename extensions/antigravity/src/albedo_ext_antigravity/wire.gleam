@@ -247,50 +247,8 @@ fn add(
       Ok(push(history, "user", parts))
     }
     Assistant(text) -> Ok(push(history, "model", [text_part(text)]))
-    ToolOutput(id, output, images) -> {
-      use name <- result.try(
-        dict.get(history.calls, id)
-        |> result.replace_error(InvalidRequest(
-          "tool output " <> id <> " has no preceding call",
-        )),
-      )
-      let text = case output, images {
-        "", [_, ..] -> "(see attached image)"
-        _, _ -> output
-      }
-      // function responses only nest pictures. clips follow as user parts.
-      let #(pictures, clips) =
-        list.partition(images, fn(image) {
-          types.media_kind(image) == types.Picture
-        })
-      let nested = pictures != [] && catalog.images_in_tool_results(model)
-      let response =
-        [
-          #("name", json.string(name)),
-          #("response", json.object([#("output", json.string(text))])),
-        ]
-        |> when(catalog.correlates_calls(model), #("id", json.string(id)))
-        |> when(nested, #(
-          "parts",
-          json.array(pictures, gemini_request.inline_part),
-        ))
-      let history =
-        push(history, "user", [
-          json.object([#("functionResponse", json.object(response))]),
-        ])
-      let following = case nested {
-        True -> clips
-        False -> images
-      }
-      Ok(case following {
-        [] -> history
-        _ ->
-          push(history, "user", [
-            text_part(types.attached_label(following)),
-            ..list.map(following, gemini_request.inline_part)
-          ])
-      })
-    }
+    ToolOutput(id, output, images) ->
+      add_tool_output(history, id, output, images, model)
     Replay(item) -> {
       use <- bool.guard(
         types.replay_protocol(item) == types.Responses,
@@ -318,6 +276,54 @@ fn add(
       Ok(push(History(..history, calls: calls), "model", parts))
     }
   }
+}
+
+fn add_tool_output(
+  history: History,
+  id: String,
+  output: String,
+  images: List(types.Image),
+  model: Model,
+) -> Result(History, Error) {
+  use name <- result.try(
+    dict.get(history.calls, id)
+    |> result.replace_error(InvalidRequest(
+      "tool output " <> id <> " has no preceding call",
+    )),
+  )
+  let text = case output, images {
+    "", [_, ..] -> "(see attached image)"
+    _, _ -> output
+  }
+  // function responses only nest pictures. clips follow as user parts.
+  let #(pictures, clips) =
+    list.partition(images, fn(image) {
+      types.media_kind(image) == types.Picture
+    })
+  let nested = pictures != [] && catalog.images_in_tool_results(model)
+  let response =
+    [
+      #("name", json.string(name)),
+      #("response", json.object([#("output", json.string(text))])),
+    ]
+    |> when(catalog.correlates_calls(model), #("id", json.string(id)))
+    |> when(nested, #("parts", json.array(pictures, gemini_request.inline_part)))
+  let history =
+    push(history, "user", [
+      json.object([#("functionResponse", json.object(response))]),
+    ])
+  let following = case nested {
+    True -> clips
+    False -> images
+  }
+  Ok(case following {
+    [] -> history
+    _ ->
+      push(history, "user", [
+        text_part(types.attached_label(following)),
+        ..list.map(following, gemini_request.inline_part)
+      ])
+  })
 }
 
 /// Output from `from` replays exactly to `model` when both are effort tiers
