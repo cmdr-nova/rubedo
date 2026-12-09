@@ -232,50 +232,11 @@ fn run(
     rotation.Pool(
       current: fn() { Ok(current(case_.accounts)) },
       mark: fn(account: Account, limit: types.RateLimit) {
-        case limit.scope {
-          Some("unattributed") -> None
-          _ -> {
-            let kind = case limit.limit {
-              Some(types.Lasting) -> Lasting
-              _ -> Brief
-            }
-            let state = get()
-            let limited = dict.insert(state.limited, account.id, kind)
-            put(Pool(..state, limited:))
-            let room =
-              list.any(int_range(case_.accounts), fn(id) {
-                !dict.has_key(limited, id)
-              })
-            Some(rotation.Marked(
-              case kind {
-                Lasting -> types.Lasting
-                _ -> types.Brief
-              },
-              room,
-            ))
-          }
-        }
+        mark_account(case_, account, limit)
       },
       same: fn(a, b) { a == b },
       stream: fn(account, _, _) { attempt(account) },
-      reject: fn(account: Account) {
-        case case_.renewable {
-          True -> {
-            let state = get()
-            put(
-              Pool(
-                ..state,
-                generations: dict.insert(
-                  state.generations,
-                  account.id,
-                  account.generation + 1,
-                ),
-              ),
-            )
-          }
-          False -> Nil
-        }
-      },
+      reject: fn(account: Account) { reject_account(case_, account) },
     )
   let pause = fn(ms) {
     let state = get()
@@ -296,6 +257,55 @@ fn run(
     )
   let state = get()
   #(result, list.reverse(state.attempts), list.reverse(state.pauses))
+}
+
+fn mark_account(
+  case_: Case,
+  account: Account,
+  limit: types.RateLimit,
+) -> option.Option(rotation.Marked) {
+  case limit.scope {
+    Some("unattributed") -> None
+    _ -> {
+      let kind = case limit.limit {
+        Some(types.Lasting) -> Lasting
+        _ -> Brief
+      }
+      let state = get()
+      let limited = dict.insert(state.limited, account.id, kind)
+      put(Pool(..state, limited:))
+      let room =
+        list.any(int_range(case_.accounts), fn(id) {
+          !dict.has_key(limited, id)
+        })
+      Some(rotation.Marked(
+        case kind {
+          Lasting -> types.Lasting
+          _ -> types.Brief
+        },
+        room,
+      ))
+    }
+  }
+}
+
+fn reject_account(case_: Case, account: Account) -> Nil {
+  case case_.renewable {
+    True -> {
+      let state = get()
+      put(
+        Pool(
+          ..state,
+          generations: dict.insert(
+            state.generations,
+            account.id,
+            account.generation + 1,
+          ),
+        ),
+      )
+    }
+    False -> Nil
+  }
 }
 
 /// The session's account while it has room, else the first ready one in
