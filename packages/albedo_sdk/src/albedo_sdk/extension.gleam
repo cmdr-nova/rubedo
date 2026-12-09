@@ -73,18 +73,10 @@ pub type Context {
     images: types.ImageLimits,
     /// negative when the session's clips already exceed the request budget
     clip_room: Int,
-    /// How full the request that made this call was, when known.
-    fill: Option(Fill),
     /// The store scoped to the extension whose tool runs. The composition
     /// sets it before the tool is invoked.
     storage: storage.Storage,
   )
-}
-
-/// How full a request was: its size in tokens and the size at which the
-/// session's compaction strategy compacts, when it has a threshold.
-pub type Fill {
-  Fill(tokens: Int, compact_at: Option(Int))
 }
 
 /// A host route: calls whose method starts with `namespace.` reach its handler.

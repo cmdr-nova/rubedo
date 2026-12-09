@@ -163,16 +163,6 @@ fn text_decoder(at: Option(Int)) -> decode.Decoder(String) {
     [],
     decode.list(decode.string),
   )
-  use context_tokens <- decode.optional_field(
-    "context_tokens",
-    None,
-    decode.optional(decode.int),
-  )
-  use compact_at <- decode.optional_field(
-    "compact_at",
-    None,
-    decode.optional(decode.int),
-  )
   let header =
     [
       Some(#("status", json.string(status))),
@@ -199,10 +189,6 @@ fn text_decoder(at: Option(Int)) -> decode.Decoder(String) {
         [] -> None
         errors -> Some(#("image_errors", json.array(errors, json.string)))
       },
-      option.map(context_tokens, fn(tokens) {
-        #("context_tokens", json.int(tokens))
-      }),
-      option.map(compact_at, fn(tokens) { #("compact_at", json.int(tokens)) }),
     ]
     |> option.values
     |> json.object

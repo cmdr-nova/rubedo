@@ -8,7 +8,6 @@ import albedo_model as types
 import albedo_property
 import albedo_sdk/transcript
 import gleam/dynamic
-import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}
 import gleam/erlang/process.{type Pid}
 import gleam/int
@@ -149,56 +148,4 @@ pub fn reusing_rendered_views_avoids_reparsing_earlier_outputs_test() -> Nil {
 
   assert list.length(inputs) == list.length(grown)
   assert warm * 10 < cold
-}
-
-fn maybe_tokens() -> Generator(Option(Int)) {
-  qcheck.from_generators(qcheck.return(None), [
-    qcheck.map(qcheck.bounded_int(0, 2_000_000), Some),
-  ])
-}
-
-/// A cell result saved with how full its request was shows the model both
-/// numbers in its header, and shows neither when the result has none.
-pub fn a_cell_header_carries_the_saved_context_fill_test() -> Nil {
-  use #(tokens, compact_at) <- albedo_property.run(
-    200,
-    qcheck.tuple2(maybe_tokens(), maybe_tokens()),
-  )
-  let optional = fn(name, value) {
-    case value {
-      Some(count) -> [#(name, json.int(count))]
-      None -> []
-    }
-  }
-  let stored =
-    json.object([
-      #("cell_id", json.string("c1")),
-      #("status", json.string("ok")),
-      #("duration", json.float(0.25)),
-      #("output", json.string("")),
-      #("value", json.string("")),
-      #("truncated", json.bool(False)),
-      ..list.append(
-        optional("context_tokens", tokens),
-        optional("compact_at", compact_at),
-      )
-    ])
-    |> json.to_string
-  let cells = result_view.cell_calls([call("a", tool.name)])
-  let assert types.ToolOutput(_, text, _) =
-    result_view.request_entry(types.ToolOutput("a", stored, []), None, cells)
-  let header = {
-    use tokens <- decode.optional_field(
-      "context_tokens",
-      None,
-      decode.optional(decode.int),
-    )
-    use compact_at <- decode.optional_field(
-      "compact_at",
-      None,
-      decode.optional(decode.int),
-    )
-    decode.success(#(tokens, compact_at))
-  }
-  assert json.parse(text, header) == Ok(#(tokens, compact_at))
 }

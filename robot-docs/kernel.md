@@ -114,14 +114,7 @@ The modules in `apps/albedo/src/albedo/kernel` divide the work as follows:
 - [`kernel/result_view`](../apps/albedo/src/albedo/kernel/result_view.gleam)
   renders a stored cell result for a model request. `request_entries` returns
   the views it rendered, keyed by call ID, timestamp, and stored size, and
-  reuses the ones a caller passes back so a turn parses each result once. The
-  header shows `context_tokens` and `compact_at` when the result has them. The
-  model loop passes the calling request's fill to the tool
-  (`extension.Context.fill`), using the provider's input count or else the
-  strategy's size, along with the strategy's `trigger_tokens`. The python tool
-  saves both numbers with the result instead of reading them when the request is
-  rendered, so an earlier result reads the same in every later request and the
-  prompt cache holds.
+  reuses the ones a caller passes back so a turn parses each result once.
 - [`kernel/tool`](../apps/albedo/src/albedo/kernel/tool.gleam) names the cell
   tool. Core matches calls against `tool.name` for binding rewrites, progress,
   repetition, and the composed instructions. Do not spell the name as a literal
