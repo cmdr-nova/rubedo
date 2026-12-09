@@ -295,31 +295,7 @@ fn apply(harness: Harness, op: Op) -> #(Harness, Expect, Bool) {
         )
       }
     }
-    Done(cell, status) -> {
-      let harness =
-        kernel_frame(
-          harness,
-          json.object([
-            #("type", json.string("done")),
-            #("id", json.string(cell_id(cell))),
-            #("status", json.string(status_name(status))),
-            #("output", json.string("")),
-          ]),
-        )
-      let #(model, answers) = case model.active, status {
-        Some(#(active, waiter)), Background if active == cell -> #(
-          Model(..model, active: None, running: set.insert(model.running, cell)),
-          [#(waiter, Result("backgrounded"))],
-        )
-        Some(#(active, waiter)), _ if active == cell -> #(
-          Model(..model, active: None, running: set.delete(model.running, cell)),
-          [#(waiter, Result(status_name(status)))],
-        )
-        _, Background -> #(model, [])
-        _, _ -> #(Model(..model, running: set.delete(model.running, cell)), [])
-      }
-      #(Harness(..harness, model:), Expect(answers, []), False)
-    }
+    Done(cell, status) -> finish_cell(harness, cell, status)
     Deadline(current) -> {
       // The driver's own tag is only how the test names the armed timer;
       // whether one is armed is the model's to say.
@@ -354,37 +330,7 @@ fn apply(harness: Harness, op: Op) -> #(Harness, Expect, Bool) {
       Expect([], []),
       True,
     )
-    Call(call) -> {
-      let id = "c" <> int.to_string(call)
-      let harness =
-        kernel_frame(
-          harness,
-          json.object([
-            #("type", json.string("call")),
-            #("id", json.string(id)),
-            #("method", json.string("noop")),
-            #("args", json.object([])),
-          ]),
-        )
-      case set.contains(model.answered, call) {
-        // Answered before: its reply is on its way through the outbox.
-        True -> #(harness, Expect([], []), False)
-        False -> {
-          // The host runs on a worker, which answers through a tick.
-          let assert Ok(tick) =
-            process.receive(driver.ticks(process.self()), 2000)
-          let harness = step(harness, driver.FromTimer(tick))
-          #(
-            Harness(
-              ..harness,
-              model: Model(..model, answered: set.insert(model.answered, call)),
-            ),
-            Expect([], ["reply"]),
-            False,
-          )
-        }
-      }
-    }
+    Call(call) -> receive_call(harness, call)
     Advance(ms) -> #(
       Harness(..harness, now: harness.now + ms),
       Expect([], []),
@@ -706,4 +652,67 @@ pub fn a_kernel_asleep_with_nothing_bounding_it_is_ended_at_the_idle_limit_test(
   assert ended_at >= limit + 10_000
   assert ended_at <= limit + 15_000
   assert stops(pid)
+}
+
+fn finish_cell(
+  harness: Harness,
+  cell: Int,
+  status: Status,
+) -> #(Harness, Expect, Bool) {
+  let model = harness.model
+  let harness =
+    kernel_frame(
+      harness,
+      json.object([
+        #("type", json.string("done")),
+        #("id", json.string(cell_id(cell))),
+        #("status", json.string(status_name(status))),
+        #("output", json.string("")),
+      ]),
+    )
+  let #(model, answers) = case model.active, status {
+    Some(#(active, waiter)), Background if active == cell -> #(
+      Model(..model, active: None, running: set.insert(model.running, cell)),
+      [#(waiter, Result("backgrounded"))],
+    )
+    Some(#(active, waiter)), _ if active == cell -> #(
+      Model(..model, active: None, running: set.delete(model.running, cell)),
+      [#(waiter, Result(status_name(status)))],
+    )
+    _, Background -> #(model, [])
+    _, _ -> #(Model(..model, running: set.delete(model.running, cell)), [])
+  }
+  #(Harness(..harness, model:), Expect(answers, []), False)
+}
+
+fn receive_call(harness: Harness, call: Int) -> #(Harness, Expect, Bool) {
+  let model = harness.model
+  let id = "c" <> int.to_string(call)
+  let harness =
+    kernel_frame(
+      harness,
+      json.object([
+        #("type", json.string("call")),
+        #("id", json.string(id)),
+        #("method", json.string("noop")),
+        #("args", json.object([])),
+      ]),
+    )
+  case set.contains(model.answered, call) {
+    // Answered before: its reply is on its way through the outbox.
+    True -> #(harness, Expect([], []), False)
+    False -> {
+      // The host runs on a worker, which answers through a tick.
+      let assert Ok(tick) = process.receive(driver.ticks(process.self()), 2000)
+      let harness = step(harness, driver.FromTimer(tick))
+      #(
+        Harness(
+          ..harness,
+          model: Model(..model, answered: set.insert(model.answered, call)),
+        ),
+        Expect([], ["reply"]),
+        False,
+      )
+    }
+  }
 }
