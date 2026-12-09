@@ -119,54 +119,68 @@ pub fn a_turn_opens_with_one_bounded_batch_test() -> Nil {
     Ok(starter) -> {
       // The first row that starts a turn is always read.
       assert list.contains(ids, starter.id)
-      case starter.delivery {
-        // A row read alone takes its turn by itself, and what waits ahead
-        // of it goes without it.
-        mail_value.Alone ->
-          case list.first(queue) {
-            Ok(first) if first.delivery == mail_value.Alone ->
-              check(ids == [first.id])
-            _ -> {
-              let ahead =
-                list.take_while(queue, fn(row) {
-                  row.delivery != mail_value.Alone
-                })
-              case list.any(ahead, starts) {
-                True -> Nil
-                False -> check(ids == [starter.id])
-              }
-            }
-          }
-        _ -> Nil
-      }
-      // Without a row read alone, the batch is the queue's bounded prefix
-      // up to the first row read alone, plus the first starter when the
-      // bounds cut it off.
-      case list.any(opened, fn(row) { row.delivery == mail_value.Alone }) {
-        True -> check(list.length(ids) == 1)
-        False -> {
-          let candidates =
+      check_alone_starter(queue, starter, ids)
+      check_bounded_batch(queue, opened, starter)
+    }
+  }
+}
+
+fn check_alone_starter(
+  queue: List(Queued),
+  starter: Queued,
+  ids: List(String),
+) -> Nil {
+  case starter.delivery {
+    // A row read alone takes its turn by itself, and what waits ahead
+    // of it goes without it.
+    mail_value.Alone ->
+      case list.first(queue) {
+        Ok(first) if first.delivery == mail_value.Alone ->
+          check(ids == [first.id])
+        _ -> {
+          let ahead =
             list.take_while(queue, fn(row) { row.delivery != mail_value.Alone })
-          let in_order =
-            list.sort(opened, fn(a, b) {
-              int.compare(position(queue, a.id), position(queue, b.id))
-            })
-          // A bounded batch from the front of the candidates, then, only
-          // when the batch holds no starter, the first starter. That starter
-          // may be the very next candidate the bounds left out.
-          let shared = list.length(common_prefix(in_order, candidates))
-          let split = fn(size) {
-            let batch = list.take(in_order, size)
-            bounded_prefix(batch, candidates)
-            && case list.drop(in_order, size) {
-              [] -> True
-              [extra] -> extra == starter && !list.any(batch, starts)
-              _ -> False
-            }
+          case list.any(ahead, starts) {
+            True -> Nil
+            False -> check(ids == [starter.id])
           }
-          assert split(shared) || { shared > 0 && split(shared - 1) }
         }
       }
+    _ -> Nil
+  }
+}
+
+fn check_bounded_batch(
+  queue: List(Queued),
+  opened: List(Queued),
+  starter: Queued,
+) -> Nil {
+  // Without a row read alone, the batch is the queue's bounded prefix
+  // up to the first row read alone, plus the first starter when the
+  // bounds cut it off.
+  case list.any(opened, fn(row) { row.delivery == mail_value.Alone }) {
+    True -> check(list.length(opened) == 1)
+    False -> {
+      let candidates =
+        list.take_while(queue, fn(row) { row.delivery != mail_value.Alone })
+      let in_order =
+        list.sort(opened, fn(a, b) {
+          int.compare(position(queue, a.id), position(queue, b.id))
+        })
+      // A bounded batch from the front of the candidates, then, only
+      // when the batch holds no starter, the first starter. That starter
+      // may be the very next candidate the bounds left out.
+      let shared = list.length(common_prefix(in_order, candidates))
+      let split = fn(size) {
+        let batch = list.take(in_order, size)
+        bounded_prefix(batch, candidates)
+        && case list.drop(in_order, size) {
+          [] -> True
+          [extra] -> extra == starter && !list.any(batch, starts)
+          _ -> False
+        }
+      }
+      assert split(shared) || { shared > 0 && split(shared - 1) }
     }
   }
 }
