@@ -709,6 +709,70 @@ pub fn prepare_storage(
     _ -> initialise()
   })
   use _ <- result.try(transfers.expire(ledger, config.home))
+  use upgraded <- result.try(migrate_session_data(host, config))
+  // Before anything reattaches: kernels another daemon booted stay its own.
+  use disowned <- result.try(link.disown(runtime.ledger(host)))
+  use _ <- result.try(
+    startup.measure("recover staged", fn() {
+      python.recover_staged(runtime.ledger(host))
+    }),
+  )
+  report_storage_recovery(upgraded, disowned)
+  case
+    startup.measure("credentials migration", fn() {
+      credentials.migrate(config.home, int.to_string(usage.now()))
+    })
+  {
+    Ok([]) -> Nil
+    Ok(moved) ->
+      io.println(
+        "credentials: moved secrets from "
+        <> string.join(moved, ", ")
+        <> " into creds.json",
+      )
+    Error(reason) -> io.println("credentials: not migrated: " <> reason)
+  }
+  use _ <- result.try(case configuration.legacy(config.home) {
+    Ok(provider) ->
+      conversation.assign_provider(runtime.ledger(host), provider.name)
+    Error(_) -> Ok(Nil)
+  })
+  use _ <- result.try(
+    startup.measure("preference migration", fn() {
+      session_preferences.migrate(config.home, runtime.inventory(host))
+    }),
+  )
+  Ok(Nil)
+}
+
+fn report_storage_recovery(
+  upgraded: List(#(String, Int)),
+  disowned: Int,
+) -> Nil {
+  list.each(upgraded, fn(migration) {
+    case migration.1 {
+      0 -> Nil
+      rows ->
+        io.println(
+          "migration " <> migration.0 <> ": " <> int.to_string(rows) <> " rows",
+        )
+    }
+  })
+  case disowned {
+    0 -> Nil
+    rows ->
+      io.println(
+        "kernel records: left "
+        <> int.to_string(rows)
+        <> " kernels of another daemon's home alone",
+      )
+  }
+}
+
+fn migrate_session_data(
+  host: runtime.Runtime,
+  config: Config,
+) -> Result(List(#(String, Int)), String) {
   let backup =
     config.home
     <> "/backups/albedo-before-image-store-"
@@ -741,57 +805,7 @@ pub fn prepare_storage(
       runtime.migrate(host, config.home, backup)
     }),
   )
-  let upgraded = list.flatten([core, [#(cell_images.name, cells)], upgraded])
-  // Before anything reattaches: kernels another daemon booted stay its own.
-  use disowned <- result.try(link.disown(runtime.ledger(host)))
-  use _ <- result.try(
-    startup.measure("recover staged", fn() {
-      python.recover_staged(runtime.ledger(host))
-    }),
-  )
-  list.each(upgraded, fn(migration) {
-    case migration.1 {
-      0 -> Nil
-      rows ->
-        io.println(
-          "migration " <> migration.0 <> ": " <> int.to_string(rows) <> " rows",
-        )
-    }
-  })
-  case disowned {
-    0 -> Nil
-    rows ->
-      io.println(
-        "kernel records: left "
-        <> int.to_string(rows)
-        <> " kernels of another daemon's home alone",
-      )
-  }
-  case
-    startup.measure("credentials migration", fn() {
-      credentials.migrate(config.home, int.to_string(usage.now()))
-    })
-  {
-    Ok([]) -> Nil
-    Ok(moved) ->
-      io.println(
-        "credentials: moved secrets from "
-        <> string.join(moved, ", ")
-        <> " into creds.json",
-      )
-    Error(reason) -> io.println("credentials: not migrated: " <> reason)
-  }
-  use _ <- result.try(case configuration.legacy(config.home) {
-    Ok(provider) ->
-      conversation.assign_provider(runtime.ledger(host), provider.name)
-    Error(_) -> Ok(Nil)
-  })
-  use _ <- result.try(
-    startup.measure("preference migration", fn() {
-      session_preferences.migrate(config.home, runtime.inventory(host))
-    }),
-  )
-  Ok(Nil)
+  Ok(list.flatten([core, [#(cell_images.name, cells)], upgraded]))
 }
 
 /// The session registry. It restarts on a crash: sessions keep running, since
