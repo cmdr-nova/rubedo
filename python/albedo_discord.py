@@ -323,7 +323,7 @@ def download_media(url: str, api: str, proxy: albedo_proxy.Route | None) -> byte
             else albedo_proxy_http.HTTPConnection
         )
         path = urllib.parse.urlunsplit(("", "", target.path or "/", target.query, ""))
-        connection = transport(target.hostname, target.port, timeout=10, route=proxy)
+        connection = transport(target.netloc.lower(), timeout=10, route=proxy)
         try:
             connection.request("GET", path)
             with connection.getresponse() as response:

@@ -17,7 +17,7 @@ import urllib.parse
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol, override
+from typing import Protocol, TypedDict, Unpack, override
 lazy import http.client
 lazy import urllib.error
 lazy import urllib.request
@@ -66,6 +66,14 @@ class ColabSshSessionError(ColabError):
     """The runtime refused ssh because its single session slot is occupied."""
 
 
+class _ConnectOptions(TypedDict, total=False):
+    remote_cwd: str | None
+    python: str | None
+    modules: list[str] | None
+    timeout: float
+    ssh_key: str | None
+
+
 class ColabInstance(Record):
     """One Google Colab runtime instance."""
 
@@ -98,7 +106,7 @@ class ColabInstance(Record):
 
     async def connect(
         self,
-        **options: Any,  # noqa: ANN401
+        **options: Unpack[_ConnectOptions],
     ) -> RemoteConnection:
         """`colab.connect(self, **options)`."""
         return await connect(self, **options)

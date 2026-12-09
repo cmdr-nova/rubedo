@@ -126,12 +126,14 @@ async def main(address: str) -> None:
 
     for raw in blobs:
         file = describe.decode(G + "FileDescriptorProto", raw)
-        scope = "." + file["package"] if file.get("package") else ""
-        for message in file.get("message_type", []):
+        package = file.field("package", str, "")
+        scope = f".{package}" if package else ""
+        for message in file.repeated("message_type", spaces._Decoded):
             walk(scope, message)
-        for enum in file.get("enum_type", []):
+        for enum in file.repeated("enum_type", spaces._Decoded):
             enums[f"{scope}.{enum['name']}"] = {
-                v["name"]: v.get("number", 0) for v in enum.get("value", [])
+                v.required("name", str): v.field("number", int, 0)
+                for v in enum.repeated("value", spaces._Decoded)
             }
     methods = {
         m: [

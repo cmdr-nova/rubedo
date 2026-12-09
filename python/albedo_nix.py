@@ -37,7 +37,7 @@ import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, NoReturn, NotRequired, TypedDict
+from typing import NoReturn, NotRequired, TypedDict
 from urllib.parse import quote
 
 # the first line albedo_shims.NIX writes after its shebang, in every generation
@@ -94,6 +94,21 @@ class Change(TypedDict):
     set: dict[str, str]
     prepend: dict[str, str]
     unset: list[str]
+
+
+class _DumpFlag(TypedDict, total=False):
+    arity: int
+    shortName: str
+
+
+class _DumpArgument(TypedDict, total=False):
+    label: str
+
+
+class _DumpCommand(TypedDict, total=False):
+    flags: dict[str, _DumpFlag]
+    args: list[_DumpArgument]
+    commands: dict[str, _DumpCommand]
 
 
 class FlagTable(TypedDict):
@@ -218,9 +233,11 @@ def flag_table(nix: str) -> FlagTable:
         pass
     else:
         return loaded
-    dump = json.loads(_step([binary, "__dump-cli"], None, "nix __dump-cli"))["args"]
+    dump: _DumpCommand = json.loads(
+        _step([binary, "__dump-cli"], None, "nix __dump-cli")
+    )["args"]
 
-    def node(command: dict[str, Any]) -> FlagTable:  # noqa: AL021 -- recursive nix __dump-cli JSON.
+    def node(command: _DumpCommand) -> FlagTable:
         flags = command.get("flags", {})
         return {
             "flags": {name: flag.get("arity") or 0 for name, flag in flags.items()},

@@ -20,7 +20,7 @@ and neither may appear in an error string.
 """
 
 from collections.abc import Callable
-from typing import Literal, NotRequired, TypedDict, TypeIs, cast
+from typing import Literal, NotRequired, TypedDict, TypeIs
 
 
 class Execute(TypedDict):
@@ -309,6 +309,12 @@ class Blob(TypedDict):
     parts: int
 
 
+class _CellsObservation(TypedDict):
+    """A remote kernel publishes its cell count for its local owner."""
+
+    type: Literal["cells"]
+
+
 RemoteMessage = (
     Ready
     | StartupError
@@ -323,21 +329,9 @@ RemoteMessage = (
     | CellClaimReply
     | HookScopeReply
     | Blob
+    | _CellsObservation
 )
 
-
-class _CellsObservation(TypedDict):
-    """A kernel's cell-count observation: counted by its owner, never typed.
-
-    It has no `RemoteMessage` fields, but a remote kernel publishes it to the
-    same reader, so remote validation accepts and passes it through.
-    """
-
-    type: Literal["cells"]
-
-
-# What `parse_remote` accepts: the typed replies plus the count observation.
-_RemoteWire = RemoteMessage | _CellsObservation
 
 # Strict field checks: a bool is not an int, a float is not an int, and no
 # string is coerced to either. A float field accepts an int, as JSON numbers
@@ -578,28 +572,19 @@ _INCOMING_VALIDATORS: dict[str, Callable[[dict[str, object], str], None]] = {
 }
 
 
+def _is_incoming(value: object) -> TypeIs[Incoming]:
+    message, kind = _envelope(value)
+    validate = _INCOMING_VALIDATORS.get(kind)
+    if validate is None:
+        return False
+    validate(message, kind)
+    return True
+
+
 def parse_incoming(value: object) -> Incoming:
     """Validate a kernel request before it reaches the event loop."""
-    message, kind = _envelope(value)
-    if kind in (
-        "execute",
-        "reply",
-        "interrupt",
-        "shutdown",
-        "invoke",
-        "introspect",
-        "release",
-        "snapshot",
-        "restore",
-        "hook_scope",
-        "job_stop",
-        "job_list",
-        "job_read",
-        "cell_claim",
-        "event",
-    ):
-        _INCOMING_VALIDATORS[kind](message, kind)
-        return cast("Incoming", message)  # noqa: AL027 -- validated against schema
+    if _is_incoming(value):
+        return value
     raise ValueError("message.type: unknown message type")
 
 
@@ -680,29 +665,17 @@ _REMOTE_VALIDATORS: dict[str, Callable[[dict[str, object], str], None]] = {
 }
 
 
+def _is_remote(value: object) -> TypeIs[RemoteMessage]:
+    message, kind = _envelope(value)
+    validate = _REMOTE_VALIDATORS.get(kind)
+    if validate is None:
+        return False
+    validate(message, kind)
+    return True
+
+
 def parse_remote(value: object) -> RemoteMessage:
     """Validate remote replies and the event fields the owner consumes."""
-    message, kind = _envelope(value)
-    if kind in (
-        "ready",
-        "startup_error",
-        "call",
-        "invoked",
-        "introspected",
-        "mirror",
-        "cleanup",
-        "job_stop",
-        "job_list",
-        "job_read",
-        "hook_scope",
-        "cell_claim",
-        "blob",
-        "job_start",
-        "job",
-        "trace",
-        "done",
-        "cells",
-    ):
-        _REMOTE_VALIDATORS[kind](message, kind)
-        return cast("RemoteMessage", message)  # noqa: AL027 -- validated against schema
+    if _is_remote(value):
+        return value
     raise ValueError("message.type: unknown message type")

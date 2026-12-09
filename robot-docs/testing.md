@@ -280,6 +280,13 @@ command. `format` runs first because it rewrites what it fixes. The other checks
 run side by side, and the script prints the log of each one that fails. See
 [Gleam lint](gleam-lint.md) for lint profiles.
 
+The [Python dead-code check](../test/dead_code.py) runs Vulture on production
+modules. It counts literal dictionary keys in the declaring module as uses of
+`TypedDict` fields. For fields consumed elsewhere, it also checks the modules
+that read or write that schema. The [whitelist](../test/vulture_whitelist.py)
+names keys selected dynamically or read by external callers. These uses apply
+only to the field declaration.
+
 Each check runs the tools on `PATH`. Inside `nix develop` they are the pinned
 versions from the [development shell](../nix/devShells.nix). Without Nix,
 install the tools a check names and run that check by name. `format` needs Nix,

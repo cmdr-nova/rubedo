@@ -635,6 +635,7 @@ async def _connect_boots_the_kernel_and_answers_every_tool(fx: Kernel) -> None:
         "-c",
         "import time; print('loopback-echo', flush=True); time.sleep(0.2)",
     )
+    assert isinstance(job, remote.RemoteRef)
     assert "pending" in repr(job)
     assert job.poll() is None
     assert job.tail() == ""
@@ -862,7 +863,9 @@ async def _remote_jobs_pipe_and_read_lines_like_local_ones(fx: Kernel) -> None:
         Path(fx.workspace, "sub", "notes.txt").write_text("b\na\nb\n", encoding="utf-8")
 
     await asyncio.to_thread(write_notes)
-    job = await rem.run("cat", "notes.txt", cwd="sub").pipe("sort").pipe("uniq", "-c")
+    producer = rem.run("cat", "notes.txt", cwd="sub")
+    assert isinstance(producer, remote.RemoteRef)
+    job = await producer.pipe("sort").pipe("uniq", "-c")
     assert job.exit_code == 0
     assert job.tail(lines=1).split() == ["2", "b"]
     assert (await job.head(lines=1)).split() == ["1", "a"]

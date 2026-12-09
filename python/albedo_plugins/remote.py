@@ -28,7 +28,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
-from typing import Any, NotRequired, Protocol, TypedDict, cast, override
+from typing import Any, NotRequired, Protocol, TypedDict, override
 
 import albedo_hook as hook
 import albedo_notices
@@ -678,6 +678,18 @@ SHELL_ONLY_DEGRADED = (
     "rem.shell is only available in degraded SSH command mode; "
     "use rem.run(...).pipe(...) instead"
 )
+
+
+class _CommandRunner(Protocol):
+    def __call__(
+        self,
+        program: object,
+        *args: object,
+        cwd: str | None = None,
+        env: dict[str, object] | None = None,
+        stdin: object = None,
+        timeout: float = 300,
+    ) -> FallbackJob: ...
 
 
 class _ShellRunner(Protocol):
@@ -1607,7 +1619,7 @@ class RemoteConnection:
     # --- degraded mode ---
 
     @property
-    def run(self) -> Any:  # noqa: ANN401
+    def run(self) -> _RemoteCall | _CommandRunner:
         """rem.run: the remote binding in kernel mode, command mode otherwise."""
         self._require_open()
         if self.degraded is None:
@@ -1618,7 +1630,7 @@ class RemoteConnection:
             *args: object,
             cwd: str | None = None,
             env: dict[str, object] | None = None,
-            stdin: str | bytes | None = None,
+            stdin: object = None,
             timeout: float = 300,
         ) -> FallbackJob:
             self._require_open()
@@ -2040,11 +2052,6 @@ class FallbackJob(JobOutput):
                 self._owe_unread()
         return self
 
-    @property
-    def pipeline(self) -> str:
-        """The command line this job ran, matching `Job.pipeline`."""
-        return self.command
-
     def text(self, *, check: bool = True) -> PendingText:
         """Wait for the command and return its whole output as plain text:
         escape codes dropped, a redrawn line at its last draw. Nonzero
@@ -2055,7 +2062,7 @@ class FallbackJob(JobOutput):
         await self
         output = plain(self.read())
         if check and (self.exit_code != 0 or self.timed_out):
-            raise JobFailed(cast("Any", self), output)  # noqa: AL027
+            raise JobFailed(self, output)
         return Text(output)
 
     def poll(self) -> int | None:

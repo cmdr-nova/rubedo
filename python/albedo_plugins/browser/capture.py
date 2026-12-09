@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 from albedo_plugins.browser.errors import ProtocolError
 from albedo_plugins.browser.observation import (
+    AXNode,
     Node,
     attributes_from_snapshot,
     ax_properties,
@@ -67,15 +68,19 @@ async def _fetch_frame_ax(
     dom_by_session: dict[str, dict[int, dict[str, str]]],
     limits: CaptureLimits,
     warnings: list[JSON],
-) -> list[JSON] | None:
+) -> list[AXNode] | None:
     sid = frame["session_id"]
     try:
         if sid not in dom_by_session:
+            snapshot = await state.cdp.send(
+                "DOMSnapshot.captureSnapshot",
+                {"computedStyles": []},
+            )
             dom_by_session[sid] = attributes_from_snapshot(
-                await state.cdp.send(
-                    "DOMSnapshot.captureSnapshot",
-                    {"computedStyles": []},
-                )
+                {
+                    "strings": snapshot.get("strings", []),
+                    "documents": snapshot.get("documents", []),
+                }
             )
         return (
             await state.cdp.send(
@@ -98,7 +103,7 @@ async def _fetch_frame_ax(
 
 
 def _build_ax_row(
-    ax: JSON,
+    ax: AXNode,
     *,
     frame_id: str,
     row_id: str,

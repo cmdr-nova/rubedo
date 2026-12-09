@@ -34,7 +34,7 @@ check_python_type_lint() {
   python3 test/lint_types.py
 }
 check_python_dead_code() {
-  vulture
+  python3 test/dead_code.py
 }
 check_uv_lock() {
   uv lock --check --offline --no-python-downloads --project python

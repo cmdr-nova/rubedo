@@ -42,6 +42,7 @@ from albedo_plugins.browser.errors import (
 from albedo_plugins.browser.events import EventOptions, EventScope
 from albedo_plugins.browser.observation import (
     Node,
+    NodeQuery,
     Observation,
     attributes_from_node,
     find,
@@ -982,7 +983,7 @@ class Page:
         *,
         interval: float,
         state: str,
-        query: JSON,
+        query: NodeQuery,
         last_coverage: list[JSON],
     ) -> Node | None:
         while True:
@@ -1015,7 +1016,7 @@ class Page:
         timeout: float = 10,  # noqa: ASYNC109
         interval: float = 0.15,
         state: str = "present",
-        **query: Any,  # noqa: ANN401
+        **query: Unpack[NodeQuery],
     ) -> Node | None:
         """Poll semantic state; no input is dispatched. 'absent' requires full
         coverage."""

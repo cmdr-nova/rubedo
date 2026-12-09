@@ -16,7 +16,7 @@ NATIVE = ROOT / "apps/albedo/src/albedo/kernel"
 REMOTE_REQUESTS = {"invoke", "introspect", "release"}
 REMOTE_REPLIES = {"invoked", "introspected", "mirror"}
 # Count observations are sent and handled but have no protocol TypedDict yet.
-UNTYPED_OBSERVATIONS = {"cells", "jobs"}
+UNTYPED_OBSERVATIONS = {"jobs"}
 
 
 def strings(node: ast.AST) -> set[str]:
@@ -135,30 +135,20 @@ def test_python_request_handlers_match_types() -> None:
                 for value in comparators:
                     handled |= strings(value)
     assert handled == incoming
-    # Inbound validation dispatches on `type` in the two parsers, so
-    # their branches must cover the typed members above (plus `cells`).
+    # The parsers select their validator by the wire discriminator.
+    protocol = ast.parse((PYTHON / "albedo_protocol.py").read_text())
+    registries = {
+        node.target.id: {
+            key.value for key in node.value.keys if isinstance(key, ast.Constant)
+        }
+        for node in protocol.body
+        if isinstance(node, ast.AnnAssign)
+        and isinstance(node.target, ast.Name)
+        and isinstance(node.value, ast.Dict)
+    }
     _, outgoing = typed_frames()
-    protocol_tree = ast.parse((PYTHON / "albedo_protocol.py").read_text())
-
-    def branch_kinds(function_name: str) -> set[str]:
-        kinds: set[str] = set()
-        for node in ast.walk(protocol_tree):
-            if isinstance(node, ast.FunctionDef) and node.name == function_name:
-                for child in ast.walk(node):
-                    if (
-                        isinstance(child, ast.Compare)
-                        and isinstance(child.left, ast.Name)
-                        and child.left.id == "kind"
-                        and any(
-                            isinstance(operator, (ast.Eq, ast.In))
-                            for operator in child.ops
-                        )
-                    ):
-                        kinds |= strings(child)
-        return kinds - {"type"}
-
-    assert branch_kinds("parse_incoming") == incoming
-    assert branch_kinds("parse_remote") == outgoing | {"cells"}
+    assert registries["_INCOMING_VALIDATORS"] == incoming
+    assert registries["_REMOTE_VALIDATORS"] == outgoing
 
 
 def test_daemon_consumers_have_python_types() -> None:

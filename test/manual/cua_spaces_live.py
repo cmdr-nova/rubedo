@@ -54,6 +54,7 @@ async def main() -> None:
 
     computer = cua.spaces.computer(args.computer)
     caps = await computer.caps()
+    assert isinstance(caps, dict)
     print("computer", caps["hostname"], caps["version"], caps["os"]["pretty_name"])
     print("spaces", [space["name"] for space in await computer.spaces()])
     if args.space:
@@ -67,8 +68,12 @@ async def main() -> None:
         print("created", box.id, f"{time.monotonic() - started:.1f}s")
         try:
             await drive(box, "throwaway")
-            print("click", (await box.click(10, 10)).report)
-            print("type", (await box.type_text("x")).report)
+            click = await box.click(10, 10)
+            assert isinstance(click, dict)
+            print("click", click.report)
+            typed = await box.type_text("x")
+            assert isinstance(typed, dict)
+            print("type", typed.report)
             print("stop", await box.stop())
             print("start", await box.start())
         finally:

@@ -109,7 +109,7 @@
       '';
       python-dead-code = pkgs.runCommand "albedo-python-dead-code" {} ''
         cd ${pythonSrc}
-        ${photonTestEnv}/bin/vulture
+        ${photonTestEnv}/bin/python3 test/dead_code.py
         touch "$out"
       '';
     };

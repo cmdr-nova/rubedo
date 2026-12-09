@@ -4,19 +4,43 @@ import http.client
 import ssl
 import urllib.request
 from functools import partial
-from typing import Any, override
+from types import EllipsisType
+from typing import TypedDict, Unpack, override
 
 from albedo_proxy import Route, open_socket
+
+
+class _ConnectionOptions(TypedDict, total=False):
+    timeout: float | None
+    source_address: tuple[str, int] | None
+    blocksize: int
+    max_response_headers: int | None
+
+
+class _TLSOptions(_ConnectionOptions, total=False):
+    context: ssl.SSLContext | None
 
 
 class HTTPConnection(http.client.HTTPConnection):
     def __init__(
         self,
-        *args: Any,  # noqa: ANN401
+        host: str,
+        port: int | None = None,
+        timeout: float | None | EllipsisType = ...,
+        source_address: tuple[str, int] | None = None,
+        blocksize: int = 8192,
+        *,
         route: Route | None,
-        **kwargs: Any,  # noqa: ANN401
+        max_response_headers: int | None = None,
     ) -> None:
-        super().__init__(*args, **kwargs)
+        options: _ConnectionOptions = {
+            "source_address": source_address,
+            "blocksize": blocksize,
+            "max_response_headers": max_response_headers,
+        }
+        if timeout is not ...:
+            options["timeout"] = timeout
+        super().__init__(host, port, **options)
         self.route = route
 
     @override
@@ -26,6 +50,17 @@ class HTTPConnection(http.client.HTTPConnection):
 
 class HTTPSConnection(HTTPConnection, http.client.HTTPSConnection):
     _context: ssl.SSLContext
+
+    def __init__(
+        self,
+        host: str,
+        port: int | None = None,
+        *,
+        route: Route | None,
+        **options: Unpack[_TLSOptions],
+    ) -> None:
+        http.client.HTTPSConnection.__init__(self, host, port, **options)
+        self.route = route
 
     @override
     def connect(self) -> None:
@@ -39,11 +74,11 @@ class _Handler(urllib.request.HTTPHandler, urllib.request.HTTPSHandler):
         self.route = route
 
     @override
-    def http_open(self, req: urllib.request.Request) -> Any:
+    def http_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
         return self.do_open(partial(HTTPConnection, route=self.route), req)
 
     @override
-    def https_open(self, req: urllib.request.Request) -> Any:
+    def https_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
         return self.do_open(partial(HTTPSConnection, route=self.route), req)
 
 

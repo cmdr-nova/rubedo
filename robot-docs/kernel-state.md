@@ -133,8 +133,11 @@ input. A successful restore does not imply every name survived. The `Saved`
 report also includes `output_lost` when the saved kernel state reports lost
 output or job-book channels. See [`restore_kernel`](../python/albedo_cells.py).
 
-The job book preserves the cell that started each retained job. A job restored
-from an older snapshot without that field appears without a parent.
+The [run extension](../python/albedo_plugins/run.py) checks each saved job
+record before restoring its handle. If a record has invalid fields, the kernel
+includes the run extension's error in `output_lost`. The job book preserves the
+cell that started each retained job. A job restored from an older snapshot
+without that field appears without a parent.
 
 ## Unchanged snapshots
 

@@ -126,10 +126,17 @@ def read_window(
 
 
 class JobOutput:
+    command: str
+    timed_out: bool
     capture: OutputCapture
     duration: float | None
     exit_code: int | None
     _read_flag: bool = False
+
+    @property
+    def pipeline(self) -> str:
+        """The command line this job ran."""
+        return self.command
 
     @property
     def _read(self) -> bool:

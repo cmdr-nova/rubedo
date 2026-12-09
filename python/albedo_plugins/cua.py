@@ -22,7 +22,7 @@ import warnings
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, override
+from typing import TypedDict, Unpack, override
 
 import albedo_helper_lifetime
 import albedo_hook as hook
@@ -75,6 +75,17 @@ class CuaError(RuntimeError):
         return {"code": self.code, "message": str(self), **self.details}
 
 
+class _ElementQuery(TypedDict, total=False, extra_items=object):
+    role: str | None
+    label: str | None
+    name: str | None
+    text: str | None
+    value: str | None
+    enabled: bool | None
+    selected: bool | None
+    exact: bool
+
+
 class Observation(Record):
     """A window or desktop snapshot record with `.render()`, `.find()`, and
     `.one()` helpers."""
@@ -108,7 +119,7 @@ class Observation(Record):
             **fields,
         )
 
-    def one(self, **query: Any) -> Record:  # noqa: ANN401
+    def one(self, **query: Unpack[_ElementQuery]) -> Record:
         return one(self, **query)
 
 
@@ -1195,7 +1206,7 @@ def find(
     return matches
 
 
-def one(observation: Mapping[str, object], **query: Any) -> Record:  # noqa: ANN401
+def one(observation: Mapping[str, object], **query: Unpack[_ElementQuery]) -> Record:
     """Return the single matching element from `observation`, or raise CuaError."""
     matches = find(observation, **query)
     if len(matches) != 1:
@@ -1811,7 +1822,7 @@ class Cua:
     def find(
         self,
         observation: Mapping[str, object],
-        **query: Any,  # noqa: ANN401
+        **query: Unpack[_ElementQuery],
     ) -> list[Record]:
         """Find matching accessibility elements in a window observation."""
         return find(observation, **query)
@@ -1819,7 +1830,7 @@ class Cua:
     def one(
         self,
         observation: Mapping[str, object],
-        **query: Any,  # noqa: ANN401
+        **query: Unpack[_ElementQuery],
     ) -> Record:
         """Require exactly one matching accessibility element in a window
         observation."""

@@ -444,7 +444,8 @@ def test_process_events_we_encode_fold_into_the_sdks_output(
         ".cua.env.v1.StartProcessRequest",
         oracle().server.received["cua.env.v1.ProcessService/StartProcess"],
     )
-    assert (sent["config"]["command"], sent["config"].get("args", [])) == (
+    config = sent.message("config")
+    assert (config["command"], config.get("args", [])) == (
         program,
         args,
     )

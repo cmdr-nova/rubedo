@@ -1,9 +1,52 @@
 """Plain-data observation schemas, selection, and rendering. No browser I/O here."""
 
 import json
-from typing import Any, NotRequired, TypedDict
+from typing import NotRequired, Required, TypedDict, Unpack
 
 from albedo_plugins.browser.errors import SelectionError
+
+
+class NodeQuery(TypedDict, total=False, extra_items=object):
+    role: str | None
+    name: str | None
+    text: str | None
+    frame_id: str | None
+    exact: bool
+
+
+class _SnapshotNodes(TypedDict, total=False):
+    backendNodeId: list[int]
+    attributes: list[list[int]]
+
+
+class _SnapshotDocument(TypedDict, total=False):
+    nodes: _SnapshotNodes
+
+
+class _DOMSnapshot(TypedDict, total=False):
+    strings: list[str]
+    documents: list[_SnapshotDocument]
+
+
+class _DescribedNode(TypedDict, total=False):
+    attributes: list[str]
+
+
+class _AXProperty(TypedDict):
+    name: str
+    value: NotRequired[dict[str, object]]
+
+
+class AXNode(TypedDict, total=False):
+    nodeId: Required[str]
+    parentId: str
+    childIds: list[str]
+    ignored: bool
+    role: dict[str, str]
+    name: dict[str, str]
+    value: dict[str, object]
+    properties: list[_AXProperty]
+    backendDOMNodeId: int
 
 
 class Node(TypedDict):
@@ -16,14 +59,15 @@ class Node(TypedDict):
     depth: int
     value: NotRequired[object]
     href: NotRequired[str]
-    disabled: NotRequired[bool]
+    # These properties preserve Chrome's AX values, including null.
+    disabled: NotRequired[object]
     checked: NotRequired[object]
-    selected: NotRequired[bool]
-    expanded: NotRequired[bool]
-    readonly: NotRequired[bool]
-    focused: NotRequired[bool]
-    required: NotRequired[bool]
-    level: NotRequired[int]
+    selected: NotRequired[object]
+    expanded: NotRequired[object]
+    readonly: NotRequired[object]
+    focused: NotRequired[object]
+    required: NotRequired[object]
+    level: NotRequired[object]
     attributes: NotRequired[dict[str, str]]
     name_truncated: NotRequired[bool]
 
@@ -52,9 +96,7 @@ IDENTITY_ATTRIBUTES = (
 )
 
 
-def attributes_from_snapshot(
-    data: dict[str, Any],  # noqa: AL021
-) -> dict[int, dict[str, str]]:
+def attributes_from_snapshot(data: _DOMSnapshot) -> dict[int, dict[str, str]]:
     strings = data.get("strings", [])
     result: dict[int, dict[str, str]] = {}
     for document in data.get("documents", []):
@@ -72,25 +114,25 @@ def attributes_from_snapshot(
     return result
 
 
-def attributes_from_node(node: dict[str, Any]) -> dict[str, str]:  # noqa: AL021
+def attributes_from_node(node: _DescribedNode) -> dict[str, str]:
     flat = node.get("attributes", [])
     attrs = dict(zip(flat[::2], flat[1::2], strict=False))
     return {k: attrs[k] for k in IDENTITY_ATTRIBUTES if k in attrs}
 
 
-def ax_properties(node: dict[str, Any]) -> dict[str, Any]:  # noqa: AL021
+def ax_properties(node: AXNode) -> dict[str, object]:
     return {
         p["name"]: p.get("value", {}).get("value") for p in node.get("properties", [])
     }
 
 
 def walk_ax(
-    nodes: list[dict[str, Any]],  # noqa: AL021
-) -> list[tuple[dict[str, Any], str | None, int]]:  # noqa: AL021
+    nodes: list[AXNode],
+) -> list[tuple[AXNode, str | None, int]]:
     """Reorder Chrome's breadth-first response into reading order, keeping context."""
     by_id = {n["nodeId"]: n for n in nodes}
     roots = [n for n in nodes if n.get("parentId") not in by_id]
-    stack: list[tuple[dict[str, Any], str | None, int]] = [  # noqa: AL021
+    stack: list[tuple[AXNode, str | None, int]] = [
         (node, None, 0) for node in reversed(roots)
     ]
     seen = set()
@@ -147,7 +189,7 @@ def find(
     return result
 
 
-def one(observation: Observation, **query: Any) -> Node:  # noqa: ANN401
+def one(observation: Observation, **query: Unpack[NodeQuery]) -> Node:
     """Require exactly one match; never choose the first ambiguous element."""
     matches = find(observation, **query)
     if len(matches) != 1:

@@ -36,9 +36,44 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import Literal, NotRequired, TypedDict
 
-PlanCommand = tuple[str, list[str], str]
+type WireCommand = list[str | list[str]]
+
+
+class Tracked(TypedDict):
+    command: WireCommand
+    separator: str
+
+
+class FileRequest(TypedDict):
+    route: Literal["file"]
+    path: str
+    limit: int
+
+
+class RunRequest(TypedDict):
+    route: Literal["run"]
+    root: str
+    deadline: float
+    commands: list[list[str]]
+    cap: int
+    reads: list[str]
+    head_limit: int
+    head_budget: int
+
+
+class DirectoryRequest(TypedDict):
+    route: Literal["repo", "list", "preview", "project", "exists"]
+    dir: str
+    files: NotRequired[bool]
+    plans: NotRequired[dict[str, list[WireCommand]]]
+    tracked: NotRequired[dict[str, Tracked]]
+    deadline: NotRequired[float]
+    counted: NotRequired[int]
+
+
+type Request = FileRequest | RunRequest | DirectoryRequest
 
 
 class FileHead(TypedDict):
@@ -137,13 +172,25 @@ def key(program: str, args: list[str]) -> str:
     return "\0".join([program, *args])
 
 
+def plan_command(command: WireCommand) -> tuple[str, list[str], str]:
+    program, args, at = command
+    if (
+        isinstance(program, str)
+        and isinstance(args, list)
+        and all(isinstance(arg, str) for arg in args)
+        and isinstance(at, str)
+    ):
+        return program, args, at
+    raise ValueError("expected a gather command with program, arguments and location")
+
+
 def run(
-    command: PlanCommand | list[Any],  # noqa: AL021 -- decoded JSON command tuple
+    command: WireCommand,
     root: str,
     directory: str,
     deadline: float,
 ) -> tuple[str, str | None]:
-    program, args, at = command
+    program, args, at = plan_command(command)
     try:
         done = subprocess.run(  # noqa: S603  # vetted gather plan argv list
             [program, *args],
@@ -296,7 +343,7 @@ def head(path: str, limit: int, budget: int) -> tuple[FileHead | None, int]:
     return found, budget - (size if whole else 0)
 
 
-def changes(request: dict[str, Any]) -> dict[str, object]:  # noqa: AL021 -- decoded stdin JSON request
+def changes(request: RunRequest) -> dict[str, object]:
     root, deadline = request["root"], float(request["deadline"])
     commands = request["commands"]
     with ThreadPoolExecutor(max_workers=max(1, len(commands))) as pool:
@@ -324,7 +371,7 @@ def _populate_preview_subdirs(
 
 
 def _collect_preview_sizes(
-    request: dict[str, Any],  # noqa: AL021 -- decoded stdin JSON request
+    request: DirectoryRequest,
     kind: str,
     directory: str,
     outputs: dict[str, str],
@@ -332,7 +379,7 @@ def _collect_preview_sizes(
     relatives: list[str] = []
     tracked = request.get("tracked", {}).get(kind)
     if tracked is not None:
-        program, args, _ = tracked["command"]
+        program, args, _ = plan_command(tracked["command"])
         listing = outputs.get(key(program, args)) or ""
         relatives = listing.split(tracked["separator"])
     sizes: dict[str, int] = {}
@@ -357,7 +404,7 @@ def _mark_subdirs(
             marks(child(directory, str(name)), exists)
 
 
-def gather(request: dict[str, Any]) -> dict[str, object]:  # noqa: AL021 -- decoded stdin JSON request
+def gather(request: Request) -> dict[str, object]:
     if request["route"] == "file":
         return read(request["path"], int(request["limit"]))
     if request["route"] == "run":
@@ -395,7 +442,7 @@ def gather(request: dict[str, Any]) -> dict[str, object]:  # noqa: AL021 -- deco
 
 
 def main() -> int:
-    request = json.loads(sys.stdin.readline())
+    request: Request = json.loads(sys.stdin.readline())
     print(json.dumps(gather(request)))
     return 0
 

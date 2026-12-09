@@ -22,13 +22,16 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from pathlib import Path
-from typing import Any, Protocol, override
+from typing import Protocol, override
 
 from albedo_api import Record, check_timeout
 from albedo_api import nested_record as _record
 from albedo_ws import ConnectionClosed, SimpleWebSocketClient
 lazy from albedo_plugins import cua as _cua_module
 lazy from albedo_plugins.cua import CuaError as _CuaError
+
+type RpcResult = Record | list[Record]
+
 
 CALL_TIMEOUT = 60.0
 DEFAULT_PACKAGE = "cua.env.v1"
@@ -196,6 +199,34 @@ class _Method:
     output: str
 
 
+def _expect[T](value: object, expected: type[T]) -> T:
+    if isinstance(value, expected):
+        return value
+    raise ValueError(f"expected {expected.__name__}, got {type(value).__name__}")
+
+
+class _Decoded(dict[str, object]):
+    """Fields present on the wire. Readers check the fields their RPC uses."""
+
+    __slots__ = ()
+
+    def required[T](self, name: str, expected: type[T]) -> T:
+        return _expect(self[name], expected)
+
+    def field[T](self, name: str, expected: type[T], default: T) -> T:
+        return _expect(self.get(name, default), expected)
+
+    def message(self, name: str) -> _Decoded:
+        if name not in self:
+            return _Decoded()
+        return _expect(self[name], _Decoded)
+
+    def repeated[T](self, name: str, expected: type[T]) -> Iterable[T]:
+        if name in self:
+            for value in _expect(self[name], list):
+                yield _expect(value, expected)
+
+
 class _Schema:
     """Messages, enums and methods by fully qualified name ('.pkg.Name',
     'pkg.Service/Method')."""
@@ -218,64 +249,65 @@ class _Schema:
     def add_file(self, raw: bytes) -> list[str]:
         """Register one serialized FileDescriptorProto; returns the files it imports."""
         file = BOOTSTRAP.decode(".google.protobuf.FileDescriptorProto", raw)
-        name = file.get("name", "")
+        name = file.field("name", str, "")
         if name in self.files:
             return []
         self.files.add(name)
-        package = file.get("package", "")
+        package = file.field("package", str, "")
         scope = f".{package}" if package else ""
-        for message in file.get("message_type", []):
+        for message in file.repeated("message_type", _Decoded):
             self._add_message(scope, message)
-        for enum in file.get("enum_type", []):
+        for enum in file.repeated("enum_type", _Decoded):
             self._add_enum(scope, enum)
-        for service in file.get("service", []):
+        for service in file.repeated("service", _Decoded):
             qualified = f"{package}.{service['name']}" if package else service["name"]
-            for method in service.get("method", []):
+            for method in service.repeated("method", _Decoded):
                 path = f"{qualified}/{method['name']}"
                 self.methods[path] = _Method(
                     path,
-                    method.get("input_type", ""),
-                    method.get("output_type", ""),
+                    method.field("input_type", str, ""),
+                    method.field("output_type", str, ""),
                 )
-        return list(file.get("dependency", []))
+        return list(file.repeated("dependency", str))
 
     def _add_message(
         self,
         scope: str,
-        message: dict[str, Any],  # noqa: AL021
+        message: _Decoded,
     ) -> None:
         name = f"{scope}.{message['name']}"
         self.define(
             name,
             *(
                 _Field(
-                    f["name"],
-                    f.get("number", 0),
-                    f.get("type", 0),
+                    f.required("name", str),
+                    f.field("number", int, 0),
+                    f.field("type", int, 0),
                     f.get("label") == 3,
-                    f.get("type_name", ""),
-                    f.get("json_name", ""),
+                    f.field("type_name", str, ""),
+                    f.field("json_name", str, ""),
                 )
-                for f in message.get("field", [])
+                for f in message.repeated("field", _Decoded)
             ),
-            map_entry=bool(message.get("options", {}).get("map_entry")),
+            map_entry=bool(message.message("options").get("map_entry")),
         )
-        for nested in message.get("nested_type", []):
+        for nested in message.repeated("nested_type", _Decoded):
             self._add_message(name, nested)
-        for enum in message.get("enum_type", []):
+        for enum in message.repeated("enum_type", _Decoded):
             self._add_enum(name, enum)
 
-    def _add_enum(self, scope: str, enum: dict[str, Any]) -> None:  # noqa: AL021
+    def _add_enum(self, scope: str, enum: _Decoded) -> None:
         self.enums[f"{scope}.{enum['name']}"] = {
-            v["name"]: v.get("number", 0) for v in enum.get("value", [])
+            v.required("name", str): v.field("number", int, 0)
+            for v in enum.repeated("value", _Decoded)
         }
 
     # decoding
 
-    def decode(self, type_name: str, data: bytes) -> dict[str, Any]:  # noqa: AL021
+    def decode(self, type_name: str, data: bytes) -> _Decoded:
         """The message as a dict of the fields present on the wire, maps as dicts."""
         message = self.message(type_name)
-        out: dict[str, Any] = {}  # noqa: AL021
+        out = _Decoded()
         for number, wire, value in _wire_fields(data):
             spec = message.fields.get(number)
             if spec is None:
@@ -285,7 +317,7 @@ class _Schema:
             else:
                 items = [self._value(spec, wire, value)]
             if spec.repeated:
-                out.setdefault(spec.name, []).extend(items)
+                _expect(out.setdefault(spec.name, []), list).extend(items)
             else:
                 out[spec.name] = items[-1]
         for spec in message.fields.values():
@@ -295,7 +327,7 @@ class _Schema:
                     item.get("key", _default(entry[1])): item.get(
                         "value", _default(entry[2])
                     )
-                    for item in out[spec.name]
+                    for item in out.repeated(spec.name, _Decoded)
                 }
         return out
 
@@ -748,10 +780,12 @@ def _status_error(
                 ".google.rpc.Status",
                 base64.b64decode(packed + "=" * (-len(packed) % 4)),
             )
-            for item in rich.get("details", []):
-                type_name = "." + item.get("type_url", "").rsplit("/", 1)[-1]
+            for item in rich.repeated("details", _Decoded):
+                type_name = "." + item.field("type_url", str, "").rsplit("/", 1)[-1]
                 if type_name in schema.messages:
-                    details.update(schema.decode(type_name, item.get("value", b"")))
+                    details.update(
+                        schema.decode(type_name, item.field("value", bytes, b""))
+                    )
     details.pop("message", None)
     return _error(
         message,
@@ -817,10 +851,13 @@ class Endpoint:
                     "TunnelService/Forward", {"port": self.port}, timeout=timeout
                 )
             )[0]
-            expires = float(
-                forward.get("expires_at", {}).get("seconds", time.time() + 600)
+            timestamp = forward.message("expires_at")
+            expires = (
+                float(timestamp.required("seconds", int))
+                if "seconds" in timestamp
+                else time.time() + 600
             )
-            self._ticket = (forward["ws_path"], expires)
+            self._ticket = (forward.required("ws_path", str), expires)
         base = self.via.url.replace("http://", "ws://", 1).replace(
             "https://", "wss://", 1
         )
@@ -971,14 +1008,14 @@ class Endpoint:
                     ".grpc.reflection.v1.ServerReflectionResponse", raw
                 )
                 if "error_response" in answer:
-                    error = answer["error_response"]
+                    error = answer.message("error_response")
                     raise _error(
                         f"reflection: {error.get('error_message', 'failed')}",
                         code="reflection_failed",
                         grpc_status=error.get("error_code", 0),
                     )
-                files = answer.get("file_descriptor_response", {}).get(
-                    "file_descriptor_proto", []
+                files = answer.message("file_descriptor_response").repeated(
+                    "file_descriptor_proto", bytes
                 )
                 for imported in [
                     dep for blob in files for dep in self.schema.add_file(blob)
@@ -1019,7 +1056,7 @@ class Endpoint:
         request: Mapping[str, object] | None = None,
         *,
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
-    ) -> list[dict[str, Any]]:  # noqa: AL021
+    ) -> list[_Decoded]:
         """Every response message of one call; a unary call answers with one."""
         method = await self.method(name, timeout=timeout)
         if method.path != CAPABILITIES:
@@ -1036,8 +1073,8 @@ class Endpoint:
         if self.protocol is None:
             caps = (await self.call(CAPABILITIES, timeout=timeout))[0]
             self.protocol = (
-                caps.get("protocol_version", 0),
-                caps.get("protocol_revision", 0),
+                caps.field("protocol_version", int, 0),
+                caps.field("protocol_revision", int, 0),
             )
             if protocol_verdict(self.protocol) == "newer":
                 warnings.warn(
@@ -1216,7 +1253,7 @@ class Space(Record):
         *,
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
         **fields: object,
-    ) -> Any:  # noqa: ANN401
+    ) -> RpcResult:
         """Call any cua.env.v1 RPC (`'ComputerService/Screenshot'`) with proto
         field names."""
         answers = await self._reach().call(
@@ -1230,7 +1267,7 @@ class Space(Record):
         self,
         *,
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
-    ) -> Record:
+    ) -> RpcResult:
         """SystemService.GetCapabilities: version, OS, displays and features."""
         return await self.call("SystemService/GetCapabilities", timeout=timeout)
 
@@ -1259,13 +1296,13 @@ class Space(Record):
             {"config": config, "kill_on_disconnect": True},
             timeout=timeout + 15,
         )
-        stdout, stderr, end = bytearray(), bytearray(), {}
+        stdout, stderr, end = bytearray(), bytearray(), _Decoded()
         for item in events:
-            event = item.get("event", {})
-            data = event.get("data", {})
-            stdout += data.get("stdout", b"") + data.get("pty", b"")
-            stderr += data.get("stderr", b"")
-            end = event.get("end", end)
+            event = item.message("event")
+            data = event.message("data")
+            stdout += data.field("stdout", bytes, b"") + data.field("pty", bytes, b"")
+            stderr += data.field("stderr", bytes, b"")
+            end = event.field("end", _Decoded, end)
         if "exit_code" not in end and end.get("error"):
             raise _error(
                 f"{program}: {end['error']}", code="exec_failed", program=program
@@ -1296,10 +1333,16 @@ class Space(Record):
                 timeout=timeout,
             )
         )[0]
-        shot = Screenshot(answer.get("image", b""))
-        size = answer.get("image_size", {})
-        shot.width, shot.height = size.get("width", 0), size.get("height", 0)
-        shot.scale, shot.id = answer.get("scale", 1.0), answer.get("screenshot_id", "")
+        shot = Screenshot(answer.field("image", bytes, b""))
+        size = answer.message("image_size")
+        shot.width, shot.height = (
+            size.field("width", int, 0),
+            size.field("height", int, 0),
+        )
+        shot.scale, shot.id = (
+            answer.field("scale", float, 1.0),
+            answer.field("screenshot_id", str, ""),
+        )
         self._shot = shot.id or None
         attach_media = _cua().current_attach_media()
         if attach and shot and attach_media is not None:
@@ -1319,7 +1362,7 @@ class Space(Record):
         action: str,
         body: Mapping[str, object],
         timeout: float,  # noqa: ASYNC109
-    ) -> Record:
+    ) -> RpcResult:
         return await self.call(
             "ComputerService/Pointer",
             {"target": self._target(), action: body},
@@ -1331,7 +1374,7 @@ class Space(Record):
         action: str,
         body: Mapping[str, object],
         timeout: float,  # noqa: ASYNC109
-    ) -> Record:
+    ) -> RpcResult:
         return await self.call(
             "ComputerService/Keyboard", {"target": {}, action: body}, timeout=timeout
         )
@@ -1344,7 +1387,7 @@ class Space(Record):
         button: str = "left",
         count: int = 1,
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
-    ) -> Record:
+    ) -> RpcResult:
         """Click at x, y: pixels of this handle's latest screenshot, else
         screen points."""
         body = {"position": _point(x, y), "button": button, "count": count}
@@ -1356,7 +1399,7 @@ class Space(Record):
         y: float,
         *,
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
-    ) -> Record:
+    ) -> RpcResult:
         return await self.click(x, y, count=2, timeout=timeout)
 
     async def right_click(
@@ -1365,7 +1408,7 @@ class Space(Record):
         y: float,
         *,
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
-    ) -> Record:
+    ) -> RpcResult:
         return await self.click(x, y, button="right", timeout=timeout)
 
     async def move(
@@ -1374,7 +1417,7 @@ class Space(Record):
         y: float,
         *,
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
-    ) -> Record:
+    ) -> RpcResult:
         return await self._pointer("move", {"position": _point(x, y)}, timeout)
 
     async def drag(
@@ -1385,7 +1428,7 @@ class Space(Record):
         to_y: float,
         *,
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
-    ) -> Record:
+    ) -> RpcResult:
         body = {"from": _point(from_x, from_y), "to": _point(to_x, to_y)}
         return await self._pointer("drag", body, timeout)
 
@@ -1397,7 +1440,7 @@ class Space(Record):
         direction: str = "down",
         amount: int = 3,
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
-    ) -> Record:
+    ) -> RpcResult:
         """Scroll `amount` lines at x, y; direction is down, up, left or right."""
         if direction not in SCROLL:
             raise _error(
@@ -1418,7 +1461,7 @@ class Space(Record):
         text: str,
         *,
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
-    ) -> Record:
+    ) -> RpcResult:
         """Type text into the focused window; newlines are typed as Enter."""
         return await self._keyboard("type", {"text": text}, timeout)
 
@@ -1427,7 +1470,7 @@ class Space(Record):
         key: str,
         *,
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
-    ) -> Record:
+    ) -> RpcResult:
         """Press one key: a name (enter, escape, tab, f5, arrow_up, ...) or a
         single character."""
         return await self._keyboard("press", {"key": _key(key)}, timeout)
@@ -1436,7 +1479,7 @@ class Space(Record):
         self,
         *keys: str,
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
-    ) -> Record:
+    ) -> RpcResult:
         """Press a key chord such as `"ctrl"`, `"shift"`, `"t"`."""
         return await self._keyboard(
             "hotkey", {"keys": [_key(k) for k in keys]}, timeout
@@ -1454,11 +1497,12 @@ class Space(Record):
             "ttl": SIGNED_URL_TTL,
             "create_parents": method == "PUT",
         }
-        return (
+        answer = (
             await self._reach().call(
                 "FilesystemService/CreateSignedUrl", request, timeout=timeout
             )
-        )[0]["url_path"]
+        )[0]
+        return answer.required("url_path", str)
 
     async def upload(
         self,
@@ -1538,21 +1582,21 @@ class Space(Record):
         self,
         *,
         timeout: float = CREATE_TIMEOUT,  # noqa: ASYNC109
-    ) -> Record:
+    ) -> RpcResult:
         return await self._owner().start(self, timeout=timeout)
 
     async def stop(
         self,
         *,
         timeout: float = CREATE_TIMEOUT,  # noqa: ASYNC109
-    ) -> Record:
+    ) -> RpcResult:
         return await self._owner().stop(self, timeout=timeout)
 
     async def remove(
         self,
         *,
         timeout: float = CREATE_TIMEOUT,  # noqa: ASYNC109
-    ) -> Record:
+    ) -> RpcResult:
         return await self._owner().remove(self, timeout=timeout)
 
 
@@ -1578,7 +1622,7 @@ class Computer(Record):
         *,
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
         **fields: object,
-    ) -> Any:  # noqa: ANN401
+    ) -> RpcResult:
         """Call any cua.env.v1 RPC on the computer itself (its own desktop,
         shell and host services)."""
         answers = await self._endpoint.call(
@@ -1592,7 +1636,7 @@ class Computer(Record):
         self,
         *,
         timeout: float = CALL_TIMEOUT,  # noqa: ASYNC109
-    ) -> Record:
+    ) -> RpcResult:
         return await self.call("SystemService/GetCapabilities", timeout=timeout)
 
     def _space(self, info: Mapping[str, object]) -> Space:
@@ -1618,7 +1662,7 @@ class Computer(Record):
                 "HostSpacesService/GetHostSpaces", timeout=timeout
             )
         )[0]
-        return [self._space(item) for item in answer.get("spaces", [])]
+        return [self._space(item) for item in answer.repeated("spaces", _Decoded)]
 
     def space(
         self, name: str, *, port: int | None = None, token: str | None = None
@@ -1658,13 +1702,18 @@ class Computer(Record):
             "routed": True,
             "create_key": name or f"albedo-{os.urandom(6).hex()}",
         }
-        made = (
+        answer = (
             await self._endpoint.call(
                 "HostSpacesService/CreateHostSpace", request, timeout=timeout
             )
-        )[0]["space"]
+        )[0]
+        made = answer.required("space", _Decoded)
         if made.get("direct_port"):
-            self._route(made["name"], made["direct_port"], made.get("direct_token", ""))
+            self._route(
+                made.required("name", str),
+                made.required("direct_port", int),
+                made.field("direct_token", str, ""),
+            )
         return self._space(made)
 
     async def _power(
@@ -1673,7 +1722,7 @@ class Computer(Record):
         *,
         on: bool,
         timeout: float,  # noqa: ASYNC109
-    ) -> Record:
+    ) -> RpcResult:
         request = {"space": _space_ref(space), "on": on}
         return await self.call(
             "HostSpacesService/SetHostSpacePower", request, timeout=timeout
@@ -1684,7 +1733,7 @@ class Computer(Record):
         space: Space | str,
         *,
         timeout: float = CREATE_TIMEOUT,  # noqa: ASYNC109
-    ) -> Record:
+    ) -> RpcResult:
         """Boot or resume a Space; returns its state, how it powers off, and
         a message."""
         return await self._power(space, on=True, timeout=timeout)
@@ -1694,7 +1743,7 @@ class Computer(Record):
         space: Space | str,
         *,
         timeout: float = CREATE_TIMEOUT,  # noqa: ASYNC109
-    ) -> Record:
+    ) -> RpcResult:
         """Turn a Space off, keeping its disk; returns its state, power mode
         and a message."""
         return await self._power(space, on=False, timeout=timeout)
@@ -1704,7 +1753,7 @@ class Computer(Record):
         space: Space | str,
         *,
         timeout: float = CREATE_TIMEOUT,  # noqa: ASYNC109
-    ) -> Record:
+    ) -> RpcResult:
         """Delete a Space and its sandbox (HostSpacesService.DeleteHostSpace)."""
         ref = _space_ref(space)
         answer = await self.call(
@@ -1750,6 +1799,7 @@ class Spaces:
             except Exception as error:  # noqa: BLE001
                 computer.update(online=False, error=str(error))
             else:
+                caps = _expect(caps, Record)
                 os_info = caps.get("os", {})
                 computer.update(
                     online=True,
