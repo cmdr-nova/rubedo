@@ -164,13 +164,27 @@ pub fn a_session_runs_its_overrides_over_the_defaults_test_() -> albedo_property
       }
     }
   })
+  check_strategies(registry, selected, wanted, case_.overrides)
+  // A saved choice for `python`, or for a name nothing installs, changes
+  // nothing.
+  let without =
+    list.filter(case_.overrides, fn(pair) { !list.contains(absent, pair.0) })
+  assert names(selection.select(installed, defaults, without)) == selected
+}
+
+fn check_strategies(
+  registry: List(String),
+  selected: List(String),
+  wanted: fn(String) -> Bool,
+  overrides: List(#(String, Bool)),
+) -> Nil {
   // A strategy runs only if wanted. When one wanted strategy is chosen
   // explicitly, the strategies only the defaults enable give way to it.
   let wanted_strategies =
     list.filter(registry, fn(name) { compaction(name) && wanted(name) })
   let chosen =
     list.filter(wanted_strategies, fn(name) {
-      list.key_find(case_.overrides, name) == Ok(True)
+      list.key_find(overrides, name) == Ok(True)
     })
   let running = list.filter(selected, compaction)
   case list.length(wanted_strategies) > 1, chosen {
@@ -181,11 +195,6 @@ pub fn a_session_runs_its_overrides_over_the_defaults_test_() -> albedo_property
       assert running == wanted_strategies
     }
   }
-  // A saved choice for `python`, or for a name nothing installs, changes
-  // nothing.
-  let without =
-    list.filter(case_.overrides, fn(pair) { !list.contains(absent, pair.0) })
-  assert names(selection.select(installed, defaults, without)) == selected
 }
 
 pub fn global_choices_replace_built_in_defaults_test_() -> albedo_property.Timed {
