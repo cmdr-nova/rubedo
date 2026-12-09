@@ -94,8 +94,10 @@ pub fn input_audio_must_be_the_format_it_names_test() -> Nil {
 }
 
 pub fn input_audio_belongs_to_user_messages_test() -> Nil {
-  let assert Error(_) = parse(audio_request("wav", "assistant"))
-  Nil
+  list.each(["system", "developer", "assistant", "tool"], fn(role) {
+    let assert Error(_) = parse(audio_request("wav", role))
+    Nil
+  })
 }
 
 const token = "0123456789abcdef0123456789abcdef"

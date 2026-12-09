@@ -362,53 +362,7 @@ fn tool_choice_decoder() -> decode.Decoder(types.ToolChoice) {
 }
 
 fn message_decoder() -> decode.Decoder(Message) {
-  let part =
-    api.object(["type", "text", "image_url", "input_audio"], {
-      use kind <- decode.field("type", decode.string)
-      case kind {
-        "text" ->
-          api.object(
-            ["type", "text"],
-            decode.at(["text"], decode.string) |> decode.map(Text),
-          )
-        "image_url" -> {
-          api.object(
-            ["type", "image_url"],
-            decode.field(
-              "image_url",
-              api.object(["url", "detail"], {
-                use url <- decode.field("url", decode.string)
-                use _ <- decode.optional_field(
-                  "detail",
-                  "auto",
-                  enum_string(["auto", "low", "high"]),
-                )
-                decode.success(ImageUrl(url))
-              }),
-              decode.success,
-            ),
-          )
-        }
-        "input_audio" ->
-          api.object(
-            ["type", "input_audio"],
-            decode.field(
-              "input_audio",
-              api.object(["data", "format"], {
-                use data <- decode.field("data", decode.string)
-                use format <- decode.field("format", audio_format())
-                decode.success(InputAudio(format, data))
-              }),
-              decode.success,
-            ),
-          )
-        other ->
-          decode.failure(
-            Text(""),
-            "text, image_url or input_audio part, got " <> other,
-          )
-      }
-    })
+  let part = part_decoder()
   let content =
     decode.one_of(decode.string |> decode.map(fn(text) { [Text(text)] }), [
       decode.list(part),
@@ -475,24 +429,78 @@ fn message_decoder() -> decode.Decoder(Message) {
           call_id,
           option.unwrap(option.or(thinking, reasoning), ""),
         )
-      let has_media =
-        list.any(parts, fn(part) {
-          case part {
-            ImageUrl(_) | InputAudio(..) -> True
-            Text(_) -> False
-          }
-        })
-      case
-        list.length(calls) <= 200
-        && { !has_media || role == "user" }
-        && { calls == [] || role == "assistant" }
-        && { role != "tool" || call_id != "" }
-      {
-        True -> decode.success(message)
-        False -> decode.failure(message, "message fields appropriate for role")
-      }
+      validate_message(message)
     },
   )
+}
+
+fn part_decoder() -> decode.Decoder(Part) {
+  api.object(["type", "text", "image_url", "input_audio"], {
+    use kind <- decode.field("type", decode.string)
+    case kind {
+      "text" ->
+        api.object(
+          ["type", "text"],
+          decode.at(["text"], decode.string) |> decode.map(Text),
+        )
+      "image_url" -> {
+        api.object(
+          ["type", "image_url"],
+          decode.field(
+            "image_url",
+            api.object(["url", "detail"], {
+              use url <- decode.field("url", decode.string)
+              use _ <- decode.optional_field(
+                "detail",
+                "auto",
+                enum_string(["auto", "low", "high"]),
+              )
+              decode.success(ImageUrl(url))
+            }),
+            decode.success,
+          ),
+        )
+      }
+      "input_audio" ->
+        api.object(
+          ["type", "input_audio"],
+          decode.field(
+            "input_audio",
+            api.object(["data", "format"], {
+              use data <- decode.field("data", decode.string)
+              use format <- decode.field("format", audio_format())
+              decode.success(InputAudio(format, data))
+            }),
+            decode.success,
+          ),
+        )
+      other ->
+        decode.failure(
+          Text(""),
+          "text, image_url or input_audio part, got " <> other,
+        )
+    }
+  })
+}
+
+fn validate_message(message: Message) -> decode.Decoder(Message) {
+  let Message(role:, parts:, calls:, call_id:, ..) = message
+  let has_media =
+    list.any(parts, fn(part) {
+      case part {
+        ImageUrl(_) | InputAudio(..) -> True
+        Text(_) -> False
+      }
+    })
+  case
+    list.length(calls) <= 200
+    && { !has_media || role == "user" }
+    && { calls == [] || role == "assistant" }
+    && { role != "tool" || call_id != "" }
+  {
+    True -> decode.success(message)
+    False -> decode.failure(message, "message fields appropriate for role")
+  }
 }
 
 fn literal(expected: String) -> decode.Decoder(String) {
