@@ -58,20 +58,7 @@ fn section(owner: extension.Extension) -> Nil {
   let declared = extension.declared(owner)
   let tools = list.flat_map(declared, fn(part) { part.tools })
   let instructions = list.map(declared, fn(part) { part.instructions })
-  // These plugins attach their bindings at startup or session preparation.
-  let extra = case owner.name {
-    "agents" -> [agents.child_tool_instructions]
-    "discord" -> [discord.instructions]
-    "honcho" -> [albedo_ext_honcho.instructions]
-    "photon" -> [albedo_ext_photon.instructions]
-    "editor-mcp" -> [mcp.binding_instructions]
-    "mcp" -> [
-      mcp.binding_instructions,
-      mcp.event_instructions,
-      mcp.channel_instructions,
-    ]
-    _ -> []
-  }
+  let extra = binding_instructions(owner.name)
   let declared_commands = list.flat_map(declared, fn(part) { part.commands })
   let prepared_commands = case owner.name {
     "skills" -> {
@@ -92,7 +79,32 @@ fn section(owner: extension.Extension) -> Nil {
     list.append(instructions, extra)
     |> list.append([rows])
     |> list.filter(fn(value) { value != "" })
-  io.println("\n## " <> owner.name <> "\n")
+  render_section(owner.name, tools, blocks)
+}
+
+fn binding_instructions(name: String) -> List(String) {
+  // These plugins attach their bindings at startup or session preparation.
+  case name {
+    "agents" -> [agents.child_tool_instructions]
+    "discord" -> [discord.instructions]
+    "honcho" -> [albedo_ext_honcho.instructions]
+    "photon" -> [albedo_ext_photon.instructions]
+    "editor-mcp" -> [mcp.binding_instructions]
+    "mcp" -> [
+      mcp.binding_instructions,
+      mcp.event_instructions,
+      mcp.channel_instructions,
+    ]
+    _ -> []
+  }
+}
+
+fn render_section(
+  name: String,
+  tools: List(extension.Tool),
+  blocks: List(String),
+) -> Nil {
+  io.println("\n## " <> name <> "\n")
   case tools, blocks {
     [], [] -> io.println("Adds no model tool or callable command.")
     _, _ -> {
