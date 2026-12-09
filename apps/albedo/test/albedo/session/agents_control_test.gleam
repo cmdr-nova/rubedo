@@ -633,19 +633,23 @@ fn verifier_hook(
       fn() { Ok(capabilities.unscoped()) },
       fn() { Ok(workspace) },
       fn(_) { Ok(#("", [])) },
-      hosts.Hosts(
-        observe: fn(target, _) {
-          hosts.Observation(target, "ready", None, None, None, None)
-        },
-        exists: fn(_, _) { Ok(True) },
-        workspace: fn(_) { Error(location.Unavailable("host")) },
-      ),
+      verifier_hosts(),
       worktree.capability([], []),
       worktree.origins(),
       storage,
     ))
   let assert Some(ask) = extension.owned_value(owned).hook
   fn(event) { ask(hook.Context(session, workspace, storage), event) }
+}
+
+fn verifier_hosts() -> hosts.Hosts {
+  hosts.Hosts(
+    observe: fn(target, _) {
+      hosts.Observation(target, "ready", None, None, None, None)
+    },
+    exists: fn(_, _) { Ok(True) },
+    workspace: fn(_) { Error(location.Unavailable("host")) },
+  )
 }
 
 /// A session `agents.sessions` may list: a root or a child of an earlier
