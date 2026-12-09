@@ -8,6 +8,7 @@ import albedo/kernel as python
 import albedo/kernel/driver
 import albedo/kernel/frame as kernel_frame
 import albedo/kernel/journal
+import albedo/kernel/kernel_link_fixture
 import albedo/kernel/launch
 import albedo/kernel/link
 import albedo/kernel/native
@@ -276,19 +277,10 @@ fn failing_link(
   reply: Result(Nil, String),
 ) -> link.Link {
   link.Link(
+    ..kernel_link_fixture.new(),
     persist: fn(_, _, _, _) { persist },
-    ack: fn(_) { Nil },
-    number: fn(_) { Ok(Nil) },
-    renumber: fn(_, _) { Ok(Nil) },
-    pending: fn() { Ok([]) },
     call: fn(_) { call },
     reply: fn(_, _, _, _) { reply },
-    record: fn(_) { Nil },
-    forget: fn() { Ok(Nil) },
-    own: fn(_) { Nil },
-    orphan: fn() { Ok(Nil) },
-    read_media: fn(_, _) { Error("no cell media") },
-    lose: fn(_) { Nil },
   )
 }
 
