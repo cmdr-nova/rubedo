@@ -174,38 +174,43 @@ pub fn images_insert_validates_digests_base64_and_host_handle_test() -> Nil {
           images.insert(host, db, [#(other_hash, b64)])
         })
 
-      // Empty, invalid base64, and non-canonical (whitespace or unpadded) payloads fail.
-      let assert Error(_) =
-        storage.query(host, fn(db) {
-          images.insert(host, db, [
-            #(digest.hex(digest.sha256(<<>>)), ""),
-          ])
-        })
-      let bad_b64 = "not!base64!"
-      let assert Error(_) =
-        storage.query(host, fn(db) {
-          images.insert(host, db, [
-            #(digest.hex(digest.sha256(<<bad_b64:utf8>>)), bad_b64),
-          ])
-        })
-      let padded_b64 = bit_array.base64_encode(<<"x":utf8>>, False)
-      let assert Error(_) =
-        storage.query(host, fn(db) {
-          images.insert(host, db, [
-            #(digest.hex(digest.sha256(<<padded_b64:utf8>>)), padded_b64),
-          ])
-        })
-      let spaced_b64 = b64 <> "\n"
-      let assert Error(_) =
-        storage.query(host, fn(db) {
-          images.insert(host, db, [
-            #(digest.hex(digest.sha256(<<spaced_b64:utf8>>)), spaced_b64),
-          ])
-        })
+      assert_invalid_image_encodings(host, b64)
       Nil
     },
   )
   assert store.close(ledger) == Ok(Nil)
+}
+
+fn assert_invalid_image_encodings(host: storage.Storage, b64: String) -> Nil {
+  // Empty, invalid base64, and non-canonical (whitespace or unpadded) payloads fail.
+  let assert Error(_) =
+    storage.query(host, fn(db) {
+      images.insert(host, db, [
+        #(digest.hex(digest.sha256(<<>>)), ""),
+      ])
+    })
+  let bad_b64 = "not!base64!"
+  let assert Error(_) =
+    storage.query(host, fn(db) {
+      images.insert(host, db, [
+        #(digest.hex(digest.sha256(<<bad_b64:utf8>>)), bad_b64),
+      ])
+    })
+  let padded_b64 = bit_array.base64_encode(<<"x":utf8>>, False)
+  let assert Error(_) =
+    storage.query(host, fn(db) {
+      images.insert(host, db, [
+        #(digest.hex(digest.sha256(<<padded_b64:utf8>>)), padded_b64),
+      ])
+    })
+  let spaced_b64 = b64 <> "\n"
+  let assert Error(_) =
+    storage.query(host, fn(db) {
+      images.insert(host, db, [
+        #(digest.hex(digest.sha256(<<spaced_b64:utf8>>)), spaced_b64),
+      ])
+    })
+  Nil
 }
 
 pub fn images_reader_and_bytes_gate_unbound_extension_handles_test() -> Nil {
