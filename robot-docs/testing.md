@@ -287,6 +287,11 @@ that read or write that schema. The [whitelist](../test/vulture_whitelist.py)
 names keys selected dynamically or read by external callers. These uses apply
 only to the field declaration.
 
+The [Go dead-code check](../test/go_deadcode.py) runs `deadcode -test` for Linux
+and macOS. It reports a function only when every platform that builds its file
+finds it unreachable, so a helper called only from a `//go:build linux` test
+passes on a Mac.
+
 Each check runs the tools on `PATH`. Inside `nix develop` they are the pinned
 versions from the [development shell](../nix/devShells.nix). Without Nix,
 install the tools a check names and run that check by name. `format` needs Nix,

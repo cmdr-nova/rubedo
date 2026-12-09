@@ -13,7 +13,7 @@ import (
 // before Wait, and reports none for a process that keeps running. It sees
 // the exit of a child that is not yet reaped, which a PID check misses.
 func TestTheExitWatchSeesTheExit(t *testing.T) {
-	process := exec.Command("sleep", "60")
+	process := exec.CommandContext(t.Context(), "sleep", "60")
 	if err := process.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -22,7 +22,7 @@ func TestTheExitWatchSeesTheExit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer watch.Close()
+	defer func() { _ = watch.Close() }()
 	// A short wait is enough to show the running process has not exited.
 	if watch.Wait(100 * time.Millisecond) {
 		t.Fatal("a running process read as exited")

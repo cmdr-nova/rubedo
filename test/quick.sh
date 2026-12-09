@@ -51,12 +51,8 @@ check_go_lint() {
   (cd cli/tools/apigen && golangci-lint run --config ../../.golangci.yml ./...)
 }
 check_go_deadcode() {
-  local out
-  out=$(cd cli && CGO_ENABLED=0 deadcode -test ./internal/... ./cmd/...)
-  if [[ -n $out ]]; then
-    printf '%s\n' "$out" >&2
-    return 1
-  fi
+  # Every supported platform, so a function only another platform calls stays.
+  python3 test/go_deadcode.py cli
 }
 check_python_types() {
   # The dev shell names the interpreter that has every optional dependency.

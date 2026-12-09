@@ -117,7 +117,10 @@ func shellOutput(ctx context.Context, dir string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	type identity struct{ device, inode uint64 }
+	type identity struct {
+		device deviceID
+		inode  uint64
+	}
 	seen := map[identity]bool{}
 	var total int64
 	for _, session := range sessions {
@@ -140,8 +143,7 @@ func shellOutput(ctx context.Context, dir string) (int64, error) {
 			if !info.Mode().IsRegular() || !ok {
 				continue
 			}
-			//nolint:unconvert // syscall.Stat_t.Dev is int32 on darwin and uint64 on linux
-			key := identity{uint64(stat.Dev), stat.Ino}
+			key := identity{stat.Dev, stat.Ino}
 			if !seen[key] {
 				seen[key] = true
 				total += info.Size()
