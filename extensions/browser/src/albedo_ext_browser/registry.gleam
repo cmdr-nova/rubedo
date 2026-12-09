@@ -163,34 +163,9 @@ fn loop(state: State, subject: Subject(Message)) -> Nil {
 
 fn handle(state: State, message: Message) -> State {
   case message {
-    Register(session, record, reply) -> {
-      let held =
-        dict.get(state.by_session, session)
-        |> result.unwrap([])
-        |> list.filter(fn(item) { item.id != record.id })
-      case list.length(held) >= per_session_limit {
-        True -> {
-          process.send(reply, Error(Full))
-          state
-        }
-        False -> {
-          process.send(reply, Ok(Nil))
-          State(dict.insert(state.by_session, session, [record, ..held]))
-        }
-      }
-    }
-    Unregister(session, id) -> {
-      let kept =
-        dict.get(state.by_session, session)
-        |> result.unwrap([])
-        |> list.filter(fn(item) { item.id != id })
-      // A session with nothing left is forgotten, so the table holds only
-      // sessions with a browser rather than every session that ever had one.
-      case kept {
-        [] -> State(dict.delete(state.by_session, session))
-        _ -> State(dict.insert(state.by_session, session, kept))
-      }
-    }
+    Register(session, record, reply) ->
+      register_record(state, session, record, reply)
+    Unregister(session, id) -> forget_record(state, session, id)
     Sessions(reply) -> {
       process.send(reply, dict.keys(state.by_session))
       state
@@ -212,5 +187,40 @@ fn handle(state: State, message: Message) -> State {
       process.send(reply, found)
       state
     }
+  }
+}
+
+fn register_record(
+  state: State,
+  session: String,
+  record: Record,
+  reply: Subject(Result(Nil, Error)),
+) -> State {
+  let held =
+    dict.get(state.by_session, session)
+    |> result.unwrap([])
+    |> list.filter(fn(item) { item.id != record.id })
+  case list.length(held) >= per_session_limit {
+    True -> {
+      process.send(reply, Error(Full))
+      state
+    }
+    False -> {
+      process.send(reply, Ok(Nil))
+      State(dict.insert(state.by_session, session, [record, ..held]))
+    }
+  }
+}
+
+fn forget_record(state: State, session: String, id: String) -> State {
+  let kept =
+    dict.get(state.by_session, session)
+    |> result.unwrap([])
+    |> list.filter(fn(item) { item.id != id })
+  // A session with nothing left is forgotten, so the table holds only
+  // sessions with a browser rather than every session that ever had one.
+  case kept {
+    [] -> State(dict.delete(state.by_session, session))
+    _ -> State(dict.insert(state.by_session, session, kept))
   }
 }
