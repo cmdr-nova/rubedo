@@ -547,93 +547,102 @@ fn delta_block(
       })
       Ok(#(Text([text, ..parts]), [types.TextDelta(0, index, text)]))
     }
-    "toolUse" -> {
-      use incoming <- result.try(object(value))
-      use <- bool.guard(
-        dict.keys(incoming) != ["input"],
-        Error(types.Unsupported("unknown Converse tool argument delta field")),
-      )
-      use fragment <- result.try(read(
-        value,
-        decode.field("input", decode.string, decode.success),
-      ))
-      case current {
-        Some(Builder(Tool(id, name, parts, extras), _)) ->
-          Ok(
-            #(Tool(id, name, [fragment, ..parts], extras), [
-              types.ArgumentsDelta(index, name, fragment),
-            ]),
-          )
-        _ -> Error(invalid("tool delta without tool start"))
-      }
-    }
-    "reasoningContent" -> {
-      use incoming <- result.try(object(value))
-      use #(parts, signatures, old) <- result.try(case current {
-        None -> Ok(#([], [], dict.new()))
-        Some(Builder(Reasoning(parts, signatures, unknown_fields), _)) ->
-          Ok(#(parts, signatures, unknown_fields))
-        _ -> Error(invalid("reasoning delta changed block kind"))
-      })
-      // reasoningText belongs to complete responses, not to this delta
-      // union. It must not silently override text/signature assembled here.
-      use <- bool.guard(
-        dict.has_key(incoming, "reasoningText"),
-        Error(types.Unsupported(
-          "reasoningText is not a Converse reasoning delta",
-        )),
-      )
-      // Each delta selects at most one known union member. Text followed by
-      // signature is valid; redacted bytes cannot share a reasoning block.
-      use <- bool.guard(
-        list.length(
-          list.filter(["text", "signature", "redactedContent"], fn(key) {
-            dict.has_key(incoming, key)
-          }),
-        )
-          > 1,
-        Error(invalid("mixed reasoningContent delta union")),
-      )
-      let has_text_or_signature =
-        parts != []
-        || signatures != []
-        || dict.has_key(incoming, "text")
-        || dict.has_key(incoming, "signature")
-      let has_redacted =
-        dict.has_key(old, "redactedContent")
-        || dict.has_key(incoming, "redactedContent")
-      use <- bool.guard(
-        has_redacted && has_text_or_signature,
-        Error(invalid("mixed redacted and text reasoning")),
-      )
-      use text <- result.try(case dict.get(incoming, "text") {
-        Error(_) -> Ok(None)
-        Ok(value) -> read(value, decode.string) |> result.map(Some)
-      })
-      use signature <- result.try(case dict.get(incoming, "signature") {
-        Error(_) -> Ok(None)
-        Ok(value) -> read(value, decode.string) |> result.map(Some)
-      })
-      let unknown_fields =
-        incoming |> dict.delete("text") |> dict.delete("signature")
-      use _ <- result.try(validate_redacted(unknown_fields))
-      use merged <- result.try(merge_opaque(old, unknown_fields))
-      let parts = case text {
-        Some(t) -> [t, ..parts]
-        None -> parts
-      }
-      let signatures = case signature {
-        Some(s) -> [s, ..signatures]
-        None -> signatures
-      }
-      let events = case text {
-        Some(t) if t != "" -> [types.ThinkingDelta(t)]
-        _ -> []
-      }
-      Ok(#(Reasoning(parts, signatures, merged), events))
-    }
+    "toolUse" -> tool_delta(current, value, index)
+    "reasoningContent" -> reasoning_delta(current, value)
     _ -> Error(types.Unsupported("unknown Converse content delta " <> kind))
   }
+}
+
+fn tool_delta(
+  current: Option(Builder),
+  value: Dynamic,
+  index: Int,
+) -> Result(#(Block, List(types.Event)), types.Error) {
+  use incoming <- result.try(object(value))
+  use <- bool.guard(
+    dict.keys(incoming) != ["input"],
+    Error(types.Unsupported("unknown Converse tool argument delta field")),
+  )
+  use fragment <- result.try(read(
+    value,
+    decode.field("input", decode.string, decode.success),
+  ))
+  case current {
+    Some(Builder(Tool(id, name, parts, extras), _)) ->
+      Ok(
+        #(Tool(id, name, [fragment, ..parts], extras), [
+          types.ArgumentsDelta(index, name, fragment),
+        ]),
+      )
+    _ -> Error(invalid("tool delta without tool start"))
+  }
+}
+
+fn reasoning_delta(
+  current: Option(Builder),
+  value: Dynamic,
+) -> Result(#(Block, List(types.Event)), types.Error) {
+  use incoming <- result.try(object(value))
+  use #(parts, signatures, old) <- result.try(case current {
+    None -> Ok(#([], [], dict.new()))
+    Some(Builder(Reasoning(parts, signatures, unknown_fields), _)) ->
+      Ok(#(parts, signatures, unknown_fields))
+    _ -> Error(invalid("reasoning delta changed block kind"))
+  })
+  // reasoningText belongs to complete responses, not to this delta
+  // union. It must not silently override text/signature assembled here.
+  use <- bool.guard(
+    dict.has_key(incoming, "reasoningText"),
+    Error(types.Unsupported("reasoningText is not a Converse reasoning delta")),
+  )
+  // Each delta selects at most one known union member. Text followed by
+  // signature is valid; redacted bytes cannot share a reasoning block.
+  use <- bool.guard(
+    list.length(
+      list.filter(["text", "signature", "redactedContent"], fn(key) {
+        dict.has_key(incoming, key)
+      }),
+    )
+      > 1,
+    Error(invalid("mixed reasoningContent delta union")),
+  )
+  let has_text_or_signature =
+    parts != []
+    || signatures != []
+    || dict.has_key(incoming, "text")
+    || dict.has_key(incoming, "signature")
+  let has_redacted =
+    dict.has_key(old, "redactedContent")
+    || dict.has_key(incoming, "redactedContent")
+  use <- bool.guard(
+    has_redacted && has_text_or_signature,
+    Error(invalid("mixed redacted and text reasoning")),
+  )
+  use text <- result.try(case dict.get(incoming, "text") {
+    Error(_) -> Ok(None)
+    Ok(value) -> read(value, decode.string) |> result.map(Some)
+  })
+  use signature <- result.try(case dict.get(incoming, "signature") {
+    Error(_) -> Ok(None)
+    Ok(value) -> read(value, decode.string) |> result.map(Some)
+  })
+  let unknown_fields =
+    incoming |> dict.delete("text") |> dict.delete("signature")
+  use _ <- result.try(validate_redacted(unknown_fields))
+  use merged <- result.try(merge_opaque(old, unknown_fields))
+  let parts = case text {
+    Some(t) -> [t, ..parts]
+    None -> parts
+  }
+  let signatures = case signature {
+    Some(s) -> [s, ..signatures]
+    None -> signatures
+  }
+  let events = case text {
+    Some(t) if t != "" -> [types.ThinkingDelta(t)]
+    _ -> []
+  }
+  Ok(#(Reasoning(parts, signatures, merged), events))
 }
 
 /// Preserve opaque reasoning fields. Concatenate redactedContent as binary,
