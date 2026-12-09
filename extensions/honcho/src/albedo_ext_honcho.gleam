@@ -53,14 +53,7 @@ pub fn extension() -> extension.Extension {
 fn start(host: extension.Startup) -> Result(List(extension.Started), String) {
   let manager = worker.new()
   let gateway = fn() { peers.lookup(host.peers, peers.discord_gateway()) }
-  let attachment: ledger.Lookup = fn(session) {
-    case peers.lookup_status(host.peers, peers.discord_gateway()) {
-      peers.Present(peer) -> peer.attachment(session)
-      peers.NotInstalled -> Ok(#(None, ""))
-      peers.Starting | peers.Unavailable ->
-        Error("Discord attachment state is unavailable")
-    }
-  }
+  let attachment = discord_attachment(host.peers, _)
   let allowed: discord.Allowed = fn(session, bot, channel, author, message) {
     case gateway() {
       Some(peer) -> peer.allowed(session, bot, channel, author, message)
@@ -114,6 +107,18 @@ fn start(host: extension.Startup) -> Result(List(extension.Started), String) {
     ]),
     ..started
   ]
+}
+
+fn discord_attachment(
+  registry: peers.Peers,
+  session: String,
+) -> Result(#(option.Option(String), String), String) {
+  case peers.lookup_status(registry, peers.discord_gateway()) {
+    peers.Present(peer) -> peer.attachment(session)
+    peers.NotInstalled -> Ok(#(None, ""))
+    peers.Starting | peers.Unavailable ->
+      Error("Discord attachment state is unavailable")
+  }
 }
 
 fn recall(
