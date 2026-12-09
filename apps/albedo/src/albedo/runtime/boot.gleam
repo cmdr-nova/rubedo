@@ -251,19 +251,7 @@ fn start(
   request: runtime_state.BootRequest,
   spare: Option(python.Spare),
 ) -> runtime_state.State {
-  case request {
-    runtime_state.Observe(ticket: Some(ticket), ..) ->
-      admission.running_ticket(ticket)
-    runtime_state.Compose(id: id, generation: generation, ..)
-    | runtime_state.BootKernel(id, generation, ..)
-    | runtime_state.AttachKernel(id, generation, ..)
-    | runtime_state.UpgradeKernel(id, generation, ..)
-    | runtime_state.RecomposeDesired(id, generation, ..)
-    | runtime_state.SwapStale(id, generation, ..)
-    | runtime_state.ApplyReload(id, generation, ..) ->
-      admission.running(state.admission, id, generation)
-    _ -> Nil
-  }
+  mark_worker_running(state, request)
   let runtime_owner =
     process.subject_owner(state.self) |> result.unwrap(process.self())
   let owner = state.ledger
@@ -272,25 +260,8 @@ fn start(
     runtime_state.Abandoned(request, kind <> " worker exited before reporting")
   }
   case request {
-    runtime_state.WarmSpare(ticket) -> {
-      let preload = shared.read(state.installed).preload
-      work(
-        state,
-        Some(request),
-        fn() {
-          albedo_protect.attempt(fn() {
-            state.start_spare(runtime_owner, preload)
-          })
-          |> result.replace_error(python.Unavailable("spare worker exited"))
-          |> result.flatten
-        },
-        Report(
-          runtime_state.SpareReady(ticket, _),
-          stop_orphaned_spare,
-          runtime_state.SpareAbandoned(ticket),
-        ),
-      )
-    }
+    runtime_state.WarmSpare(ticket) ->
+      start_spare_worker(state, request, ticket, runtime_owner)
     runtime_state.StopSpare(ticket, spare) ->
       work(
         state,
@@ -321,81 +292,26 @@ fn start(
           ),
         ),
       )
-    runtime_state.Observe(id, home, reply, retries, _) -> {
-      let retained = observation.bases_for(state, id)
-      let cached = dict.get(state.compositions, id) |> option.from_result
-      let reason =
-        catalog.Failed("composition observation worker exited before reporting")
-      work(
+    runtime_state.Observe(id, home, reply, retries, _) ->
+      start_observation_worker(
         state,
-        Some(request),
-        fn() {
-          observation.observe(inventory, retained, cached, home, id, reply)
-        },
-        Report(
-          fn(
-            read: #(
-              Result(runtime_state.Desired, catalog.Failure),
-              runtime_state.ObservationResult,
-            ),
-          ) {
-            runtime_state.Observed(
-              id,
-              home,
-              retries,
-              cached,
-              read.0,
-              reply,
-              read.1,
-            )
-          },
-          ignored,
-          runtime_state.Observed(
-            id,
-            home,
-            retries,
-            cached,
-            Error(reason),
-            reply,
-            case reply {
-              runtime_state.CompositionReply(_) ->
-                runtime_state.CompositionResult(Error(reason))
-              runtime_state.CatalogReply(_) ->
-                runtime_state.CatalogResult(Error(reason))
-            },
-          ),
-        ),
+        request,
+        id,
+        home,
+        reply,
+        retries,
+        inventory,
       )
-    }
-    runtime_state.Compose(id, cwd, generation) -> {
-      let retained = observation.retained_basis(state)
-      work(
+    runtime_state.Compose(id, cwd, generation) ->
+      start_composition_worker(
         state,
-        Some(request),
-        fn() {
-          let preparation = extension.preparation_owner(runtime_owner)
-          preparation.build_cached(
-            inventory,
-            preparation,
-            id,
-            cwd,
-            None,
-            [],
-            retained,
-          )
-        },
-        Report(
-          runtime_state.Composed(id, generation, _),
-          fn(prepared) {
-            case prepared {
-              Ok(cached) -> composition.close(cached.composition)
-              Error(_) -> Nil
-            }
-          },
-          runtime_state.PreparationAbandoned(request),
-        ),
+        request,
+        id,
+        cwd,
+        generation,
+        runtime_owner,
+        inventory,
       )
-    }
     runtime_state.BootKernel(id, generation, cached) ->
       work(
         state,
@@ -424,43 +340,27 @@ fn start(
         ),
       )
     runtime_state.AttachKernel(id, generation, cached, reply) ->
-      work(
+      start_reattach_worker(
         state,
-        Some(request),
-        fn() { Ok(kernels.resume_kernel(owner, id, cached)) },
-        Report(
-          runtime_state.Reattached(id, generation, cached, _, reply),
-          fn(outcome) {
-            case outcome {
-              Ok(Some(session)) ->
-                kernels.drop_kernel(
-                  "reattach for a stopped runtime",
-                  session.kernel,
-                )
-              _ -> Nil
-            }
-            process.send(reply, Nil)
-          },
-          lost("kernel reattach"),
-        ),
+        request,
+        id,
+        generation,
+        cached,
+        reply,
+        owner,
+        lost,
       )
     runtime_state.UpgradeKernel(id, generation, cached, previous, answer) ->
-      work(
+      start_upgrade_worker(
         state,
-        Some(request),
-        fn() { upgrade.upgrade_value(owner, id, cached, previous) },
-        Report(
-          runtime_state.UpgradedKernel(id, generation, previous, _, answer),
-          fn(outcome) {
-            case upgrade.discard_upgrade(previous, outcome) {
-              Ok(_) -> Nil
-              Error(reason) ->
-                log.warning("orphaned upgrade cleanup: " <> reason)
-            }
-            answer(Error("runtime owner stopped during kernel upgrade"))
-          },
-          lost("kernel upgrade"),
-        ),
+        request,
+        id,
+        generation,
+        cached,
+        previous,
+        answer,
+        owner,
+        lost,
       )
     runtime_state.RecomposeDesired(
       id,
@@ -469,32 +369,19 @@ fn start(
       previous,
       active_strategy,
       reply,
-    ) -> {
-      let retained = observation.retained_basis(state)
-      work(
+    ) ->
+      start_recomposition_worker(
         state,
-        Some(request),
-        fn() {
-          let preparation = extension.preparation_owner(runtime_owner)
-          reload.recompose_desired(
-            inventory,
-            preparation,
-            retained,
-            id,
-            cwd,
-            active_strategy,
-          )
-          |> result.map_error(fn(reason) {
-            "could not reload extensions: " <> reason
-          })
-        },
-        Report(
-          runtime_state.Recomposed(id, generation, previous, _, reply),
-          reload.orphaned_candidate(previous, _, reply),
-          runtime_state.PreparationAbandoned(request),
-        ),
+        request,
+        id,
+        generation,
+        cwd,
+        previous,
+        active_strategy,
+        reply,
+        runtime_owner,
+        inventory,
       )
-    }
     runtime_state.ApplyReload(id, generation, application) ->
       work(
         state,
@@ -507,6 +394,230 @@ fn start(
         ),
       )
   }
+}
+
+fn mark_worker_running(
+  state: runtime_state.State,
+  request: runtime_state.BootRequest,
+) -> Nil {
+  case request {
+    runtime_state.Observe(ticket: Some(ticket), ..) ->
+      admission.running_ticket(ticket)
+    runtime_state.Compose(id: id, generation: generation, ..)
+    | runtime_state.BootKernel(id, generation, ..)
+    | runtime_state.AttachKernel(id, generation, ..)
+    | runtime_state.UpgradeKernel(id, generation, ..)
+    | runtime_state.RecomposeDesired(id, generation, ..)
+    | runtime_state.SwapStale(id, generation, ..)
+    | runtime_state.ApplyReload(id, generation, ..) ->
+      admission.running(state.admission, id, generation)
+    _ -> Nil
+  }
+}
+
+fn start_spare_worker(
+  state: runtime_state.State,
+  request: runtime_state.BootRequest,
+  ticket: Reference,
+  runtime_owner: process.Pid,
+) -> runtime_state.State {
+  let preload = shared.read(state.installed).preload
+  work(
+    state,
+    Some(request),
+    fn() {
+      albedo_protect.attempt(fn() { state.start_spare(runtime_owner, preload) })
+      |> result.replace_error(python.Unavailable("spare worker exited"))
+      |> result.flatten
+    },
+    Report(
+      runtime_state.SpareReady(ticket, _),
+      stop_orphaned_spare,
+      runtime_state.SpareAbandoned(ticket),
+    ),
+  )
+}
+
+fn start_observation_worker(
+  state: runtime_state.State,
+  request: runtime_state.BootRequest,
+  id: String,
+  home: String,
+  reply: runtime_state.ObservationReply,
+  retries: Int,
+  inventory: catalog.Inventory,
+) -> runtime_state.State {
+  let retained = observation.bases_for(state, id)
+  let cached = dict.get(state.compositions, id) |> option.from_result
+  let reason =
+    catalog.Failed("composition observation worker exited before reporting")
+  work(
+    state,
+    Some(request),
+    fn() { observation.observe(inventory, retained, cached, home, id, reply) },
+    Report(
+      fn(
+        read: #(
+          Result(runtime_state.Desired, catalog.Failure),
+          runtime_state.ObservationResult,
+        ),
+      ) {
+        runtime_state.Observed(id, home, retries, cached, read.0, reply, read.1)
+      },
+      ignored,
+      runtime_state.Observed(
+        id,
+        home,
+        retries,
+        cached,
+        Error(reason),
+        reply,
+        case reply {
+          runtime_state.CompositionReply(_) ->
+            runtime_state.CompositionResult(Error(reason))
+          runtime_state.CatalogReply(_) ->
+            runtime_state.CatalogResult(Error(reason))
+        },
+      ),
+    ),
+  )
+}
+
+fn start_composition_worker(
+  state: runtime_state.State,
+  request: runtime_state.BootRequest,
+  id: String,
+  cwd: String,
+  generation: Reference,
+  runtime_owner: process.Pid,
+  inventory: catalog.Inventory,
+) -> runtime_state.State {
+  let retained = observation.retained_basis(state)
+  work(
+    state,
+    Some(request),
+    fn() {
+      let preparation = extension.preparation_owner(runtime_owner)
+      preparation.build_cached(
+        inventory,
+        preparation,
+        id,
+        cwd,
+        None,
+        [],
+        retained,
+      )
+    },
+    Report(
+      runtime_state.Composed(id, generation, _),
+      fn(prepared) {
+        case prepared {
+          Ok(cached) -> composition.close(cached.composition)
+          Error(_) -> Nil
+        }
+      },
+      runtime_state.PreparationAbandoned(request),
+    ),
+  )
+}
+
+fn start_reattach_worker(
+  state: runtime_state.State,
+  request: runtime_state.BootRequest,
+  id: String,
+  generation: Reference,
+  cached: runtime_state.Cached,
+  reply: Subject(Nil),
+  owner: store.Store,
+  lost: fn(String) -> runtime_state.Message,
+) -> runtime_state.State {
+  work(
+    state,
+    Some(request),
+    fn() { Ok(kernels.resume_kernel(owner, id, cached)) },
+    Report(
+      runtime_state.Reattached(id, generation, cached, _, reply),
+      fn(outcome) {
+        case outcome {
+          Ok(Some(session)) ->
+            kernels.drop_kernel(
+              "reattach for a stopped runtime",
+              session.kernel,
+            )
+          _ -> Nil
+        }
+        process.send(reply, Nil)
+      },
+      lost("kernel reattach"),
+    ),
+  )
+}
+
+fn start_upgrade_worker(
+  state: runtime_state.State,
+  request: runtime_state.BootRequest,
+  id: String,
+  generation: Reference,
+  cached: runtime_state.Cached,
+  previous: Option(runtime_state.Session),
+  answer: fn(Result(runtime_state.KernelUpgrade, String)) -> Nil,
+  owner: store.Store,
+  lost: fn(String) -> runtime_state.Message,
+) -> runtime_state.State {
+  work(
+    state,
+    Some(request),
+    fn() { upgrade.upgrade_value(owner, id, cached, previous) },
+    Report(
+      runtime_state.UpgradedKernel(id, generation, previous, _, answer),
+      fn(outcome) {
+        case upgrade.discard_upgrade(previous, outcome) {
+          Ok(_) -> Nil
+          Error(reason) -> log.warning("orphaned upgrade cleanup: " <> reason)
+        }
+        answer(Error("runtime owner stopped during kernel upgrade"))
+      },
+      lost("kernel upgrade"),
+    ),
+  )
+}
+
+fn start_recomposition_worker(
+  state: runtime_state.State,
+  request: runtime_state.BootRequest,
+  id: String,
+  generation: Reference,
+  cwd: String,
+  previous: Option(runtime_state.Session),
+  active_strategy: Option(String),
+  reply: Subject(runtime_state.Application),
+  runtime_owner: process.Pid,
+  inventory: catalog.Inventory,
+) -> runtime_state.State {
+  let retained = observation.retained_basis(state)
+  work(
+    state,
+    Some(request),
+    fn() {
+      let preparation = extension.preparation_owner(runtime_owner)
+      reload.recompose_desired(
+        inventory,
+        preparation,
+        retained,
+        id,
+        cwd,
+        active_strategy,
+      )
+      |> result.map_error(fn(reason) {
+        "could not reload extensions: " <> reason
+      })
+    },
+    Report(
+      runtime_state.Recomposed(id, generation, previous, _, reply),
+      reload.orphaned_candidate(previous, _, reply),
+      runtime_state.PreparationAbandoned(request),
+    ),
+  )
 }
 
 fn work_class(request: runtime_state.BootRequest) -> runtime_state.WorkClass {
