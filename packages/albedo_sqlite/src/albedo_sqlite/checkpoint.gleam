@@ -188,30 +188,35 @@ pub fn start(
       }
     }
   })
-  |> actor.on_message(fn(state, message) {
-    case message {
-      Tick -> {
-        let state = tick(state)
-        let _timer = albedo_clock.send_after(state.self, tick_ms, Tick)
-        actor.continue(state)
-      }
-      Close(reply) -> {
-        let _backfilled = backfill(state.db)
-        process.send(
-          reply,
-          albedo_sqlite.close(state.db) |> result.map_error(string.inspect),
-        )
-        actor.stop()
-      }
-      WriterStopped -> {
-        let _backfilled = backfill(state.db)
-        let _closed = albedo_sqlite.close(state.db)
-        actor.stop()
-      }
-    }
-  })
+  |> actor.on_message(handle_message)
   |> actor.start
   |> result.map(fn(started) { started.data })
+}
+
+fn handle_message(
+  state: State,
+  message: Message,
+) -> actor.Next(State, Message) {
+  case message {
+    Tick -> {
+      let state = tick(state)
+      let _timer = albedo_clock.send_after(state.self, tick_ms, Tick)
+      actor.continue(state)
+    }
+    Close(reply) -> {
+      let _backfilled = backfill(state.db)
+      process.send(
+        reply,
+        albedo_sqlite.close(state.db) |> result.map_error(string.inspect),
+      )
+      actor.stop()
+    }
+    WriterStopped -> {
+      let _backfilled = backfill(state.db)
+      let _closed = albedo_sqlite.close(state.db)
+      actor.stop()
+    }
+  }
 }
 
 /// Backfills commits once the WAL's current cycle holds `backfill_bytes` or
