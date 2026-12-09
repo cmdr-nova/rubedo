@@ -991,60 +991,12 @@ fn model_json(
   access: Option(Result(Bool, String)),
 ) -> json.Json {
   let fact = fn(read) { option.then(model.info, read) }
-  let host =
-    option.then(endpoint, fn(endpoint) {
-      uri.parse(endpoint)
-      |> result.map(fn(uri) { uri.host })
-      |> result.unwrap(None)
-    })
-    |> option.unwrap("")
-  let policy = cache_ttl.lookup(provider, host, model.id)
-  let ttl =
-    option.then(policy, cache_ttl.clock_tier)
-    |> option.map(fn(tier) { tier.seconds })
-  let cyber = case access {
-    Some(Ok(True)) -> json.object([#("status", json.string("supported"))])
-    Some(Ok(False)) ->
-      json.object([
-        #("status", json.string("unsupported")),
-        #(
-          "detail",
-          json.string("this account/model does not advertise Daybreak Blue"),
-        ),
-      ])
-    Some(Error(reason)) ->
-      json.object([
-        #("status", json.string("unknown")),
-        #("detail", json.string(reason)),
-      ])
-    None ->
-      json.object([
-        #("status", json.string("unsupported")),
-        #(
-          "detail",
-          json.string(
-            "select a Codex profile to inspect account-specific access",
-          ),
-        ),
-      ])
-  }
+
+  let cyber = cyber_access_json(access)
   json.object([
     #("cyber_access", cyber),
     #("id", json.string(model.id)),
-    #(
-      "label",
-      json.string(
-        option.then(model.info, fn(info) { info.display_name })
-        |> option.map(string.trim)
-        |> option.then(fn(name) {
-          case name {
-            "" -> None
-            _ -> Some(name)
-          }
-        })
-        |> option.unwrap(model.id),
-      ),
-    ),
+    #("label", model_label(model)),
     #(
       "default_effort_source",
       json.string(
@@ -1094,19 +1046,7 @@ fn model_json(
     #("raised", json.bool(list.contains(selection.raised_caps(), model.id))),
     #("compact_at", json.nullable(selection.compact_at(model.id), json.int)),
     #("cap_key", json.string(model.id)),
-    #(
-      "cache_policy",
-      json.object([
-        #("ttl_seconds", json.nullable(ttl, json.int)),
-        #(
-          "source",
-          json.nullable(
-            option.map(policy, fn(policy) { policy.source }),
-            json.string,
-          ),
-        ),
-      ]),
-    ),
+    #("cache_policy", model_cache_policy(provider, endpoint, model)),
     #(
       "source",
       json.string(
@@ -1115,6 +1055,77 @@ fn model_json(
       ),
     ),
     #("observed_at", json.null()),
+  ])
+}
+
+fn cyber_access_json(access: Option(Result(Bool, String))) -> json.Json {
+  case access {
+    Some(Ok(True)) -> json.object([#("status", json.string("supported"))])
+    Some(Ok(False)) ->
+      json.object([
+        #("status", json.string("unsupported")),
+        #(
+          "detail",
+          json.string("this account/model does not advertise Daybreak Blue"),
+        ),
+      ])
+    Some(Error(reason)) ->
+      json.object([
+        #("status", json.string("unknown")),
+        #("detail", json.string(reason)),
+      ])
+    None ->
+      json.object([
+        #("status", json.string("unsupported")),
+        #(
+          "detail",
+          json.string(
+            "select a Codex profile to inspect account-specific access",
+          ),
+        ),
+      ])
+  }
+}
+
+fn model_label(model: runtime.ListedModel) -> json.Json {
+  json.string(
+    option.then(model.info, fn(info) { info.display_name })
+    |> option.map(string.trim)
+    |> option.then(fn(name) {
+      case name {
+        "" -> None
+        _ -> Some(name)
+      }
+    })
+    |> option.unwrap(model.id),
+  )
+}
+
+fn model_cache_policy(
+  provider: String,
+  endpoint: Option(String),
+  model: runtime.ListedModel,
+) -> json.Json {
+  let host =
+    option.then(endpoint, fn(endpoint) {
+      uri.parse(endpoint)
+      |> result.map(fn(uri) { uri.host })
+      |> result.unwrap(None)
+    })
+    |> option.unwrap("")
+  let policy = cache_ttl.lookup(provider, host, model.id)
+  let ttl =
+    option.then(policy, cache_ttl.clock_tier)
+    |> option.map(fn(tier) { tier.seconds })
+  json.object([
+    #("ttl_seconds", json.nullable(ttl, json.int)),
+    #(
+      "source",
+      json.nullable(
+        option.map(policy, fn(policy) { policy.source }),
+        json.string,
+      ),
+    ),
   ])
 }
 
