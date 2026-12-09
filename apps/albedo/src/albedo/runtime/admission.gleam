@@ -1001,17 +1001,7 @@ type RelayEvent(a) {
 }
 
 fn relay_wait(relay: Relay(a), deadline: Option(Int)) -> Nil {
-  let selector =
-    process.new_selector()
-    |> process.select_map(relay.inbox, Answered)
-    |> process.select_map(relay.cancel, fn(_) { RelayCancelled })
-    |> process.select_specific_monitor(relay.pool, fn(_) { PoolDown })
-    |> process.select_specific_monitor(relay.runtime, fn(_) { RuntimeDown })
-  let selector = case relay.requester {
-    Some(watch) ->
-      process.select_specific_monitor(selector, watch, fn(_) { RequesterDown })
-    None -> selector
-  }
+  let selector = relay_selector(relay)
   let event = case deadline {
     None -> Ok(process.selector_receive_forever(selector))
     Some(deadline) ->
@@ -1036,6 +1026,20 @@ fn relay_wait(relay: Relay(a), deadline: Option(Int)) -> Nil {
       fail(ticket, "runtime request timed out", True)
       relay_wait(relay, None)
     }
+  }
+}
+
+fn relay_selector(relay: Relay(a)) -> process.Selector(RelayEvent(a)) {
+  let selector =
+    process.new_selector()
+    |> process.select_map(relay.inbox, Answered)
+    |> process.select_map(relay.cancel, fn(_) { RelayCancelled })
+    |> process.select_specific_monitor(relay.pool, fn(_) { PoolDown })
+    |> process.select_specific_monitor(relay.runtime, fn(_) { RuntimeDown })
+  case relay.requester {
+    Some(watch) ->
+      process.select_specific_monitor(selector, watch, fn(_) { RequesterDown })
+    None -> selector
   }
 }
 
