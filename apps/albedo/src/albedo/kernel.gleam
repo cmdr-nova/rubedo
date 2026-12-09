@@ -1211,11 +1211,7 @@ pub fn upgrade(
       |> option.to_result(Unavailable("the session has no recorded kernel")),
     )
     let path = record.run_dir <> "/namespace.state"
-    use saved <- result.try(case snapshot(old, path, state_timeout), reason {
-      Ok(saved), _ -> Ok(Some(saved))
-      Error(_), Protocol -> Ok(None)
-      Error(error), _ -> Error(error)
-    })
+    use saved <- result.try(save_before_upgrade(old, path, reason))
     use staged <- result.try(stage(store, session, cwd, host, modules))
     Ok(#(reason, path, saved, staged))
   }
@@ -1236,55 +1232,13 @@ pub fn upgrade(
       False ->
         Error(Unavailable("replacement kernel is not current and attached"))
     })
-    use restored <- result.try(case saved {
-      None ->
-        Ok(Saved(
-          [],
-          [#("namespace", "the old kernel could not save it")],
-          "",
-          [],
-          [],
-          None,
-          None,
-        ))
-      Some(snapshot) -> {
-        // The old run directory is removed when its kernel stops. Keep its
-        // original alongside the durable session checkpoint across that swap.
-        use durable <- result.try(
-          state_file.path(settings.home(), session)
-          |> option.to_result(Invalid("session has no state file")),
-        )
-        let archive = state_file.originals(durable)
-        let target =
-          location.parse(cwd)
-          |> result.replace_error(Nil)
-          |> result.try(location.ssh_target)
-          |> option.from_result
-        let originals = case target {
-          None -> Some(archive)
-          Some(_) -> None
-        }
-        use restored <- result.try(state(
-          kernel,
-          wire.Restore(id: "restore", path:, originals:),
-          state_timeout,
-        ))
-        use _ <- result.try(case target, restored.original_sha256 {
-          Some(target), Some(digest) ->
-            ssh.fetch_snapshot(target, path, archive, digest)
-            |> result.map_error(Unavailable)
-          _, _ -> Ok(Nil)
-        })
-        Ok(
-          Saved(
-            ..restored,
-            // The restore reports the save's skips again.
-            missed: list.unique(list.append(snapshot.missed, restored.missed)),
-            largest: snapshot.largest,
-          ),
-        )
-      }
-    })
+    use restored <- result.try(restore_upgrade_snapshot(
+      saved,
+      kernel,
+      session,
+      cwd,
+      path,
+    ))
     use _ <- result.try(
       link.ready(store, staged) |> result.map_error(Unavailable),
     )
@@ -1317,19 +1271,95 @@ pub fn upgrade(
       ))
       Ok(value)
     }
-    Error(failure) ->
-      case stop(kernel) {
-        Ok(_) -> Error(failure)
-        Error(cleanup) ->
-          Error(UpgradeFailure(
-            Unavailable(
-              describe(failure.reason)
-              <> "; replacement cleanup failed: "
-              <> cleanup,
-            ),
-            failure.stopped_jobs,
-          ))
+    Error(failure) -> cleanup_failed_upgrade(kernel, failure)
+  }
+}
+
+fn save_before_upgrade(
+  old: Kernel,
+  path: String,
+  reason: Stale,
+) -> Result(Option(Saved), Error) {
+  case snapshot(old, path, state_timeout), reason {
+    Ok(saved), _ -> Ok(Some(saved))
+    Error(_), Protocol -> Ok(None)
+    Error(error), _ -> Error(error)
+  }
+}
+
+fn restore_upgrade_snapshot(
+  saved: Option(Saved),
+  kernel: Kernel,
+  session: String,
+  cwd: String,
+  path: String,
+) -> Result(Saved, Error) {
+  case saved {
+    None ->
+      Ok(Saved(
+        [],
+        [#("namespace", "the old kernel could not save it")],
+        "",
+        [],
+        [],
+        None,
+        None,
+      ))
+    Some(snapshot) -> {
+      // The old run directory is removed when its kernel stops. Keep its
+      // original alongside the durable session checkpoint across that swap.
+      use durable <- result.try(
+        state_file.path(settings.home(), session)
+        |> option.to_result(Invalid("session has no state file")),
+      )
+      let archive = state_file.originals(durable)
+      let target =
+        location.parse(cwd)
+        |> result.replace_error(Nil)
+        |> result.try(location.ssh_target)
+        |> option.from_result
+      let originals = case target {
+        None -> Some(archive)
+        Some(_) -> None
       }
+      use restored <- result.try(state(
+        kernel,
+        wire.Restore(id: "restore", path:, originals:),
+        state_timeout,
+      ))
+      use _ <- result.try(case target, restored.original_sha256 {
+        Some(target), Some(digest) ->
+          ssh.fetch_snapshot(target, path, archive, digest)
+          |> result.map_error(Unavailable)
+        _, _ -> Ok(Nil)
+      })
+      Ok(
+        Saved(
+          ..restored,
+          // The restore reports the save's skips again.
+          missed: list.unique(list.append(snapshot.missed, restored.missed)),
+          largest: snapshot.largest,
+        ),
+      )
+    }
+  }
+}
+
+fn cleanup_failed_upgrade(
+  kernel: Kernel,
+  failure: UpgradeFailure,
+) -> Result(a, UpgradeFailure) {
+  case stop(kernel) {
+    Ok(_) -> Error(failure)
+    Error(cleanup) ->
+      Error(UpgradeFailure(
+        Unavailable(
+          describe(failure.reason)
+          <> "; replacement cleanup failed: "
+          <> cleanup,
+        ),
+        failure.stopped_jobs,
+      ))
   }
 }
 
