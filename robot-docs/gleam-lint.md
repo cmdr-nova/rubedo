@@ -50,7 +50,9 @@ external terms, and native UTF-8 conversion,
 [core imports of extension modules](../tools/lint/src/albedo_lint/rules/core_extension_import.gleam),
 [process-wide registrations and Erlang headers](#process-wide-registration-checks),
 [nolint directive reasons](#nolint-reason-rule),
-[API lock-in rules](#api-lock-in-rules), [package bindings](#package-bindings),
+[API lock-in rules](#api-lock-in-rules),
+[refusal ownership](#refusal-ownership-rule),
+[package bindings](#package-bindings),
 [extension spawns](#extension-spawn-rule),
 [extension storage](#extension-storage-rules), and
 [extension capabilities](#extension-capability-rule). Their configured
@@ -382,6 +384,33 @@ The rule tests in
 verify direct calls, pipes, value references, aliases, unqualified imports,
 owner exemptions, and twin-file behavior.
 
+## Refusal ownership rule
+
+[`albedo_refusal_owner`](../tools/lint/src/albedo_lint/rules/refusal_owner.gleam)
+keeps direct `albedo_sdk/http_api.Failure` construction inside
+[`albedo/refusal`](../apps/albedo/src/albedo/refusal.gleam) (typed daemon
+refusals) and
+[`albedo/http/http_api`](../apps/albedo/src/albedo/http/http_api.gleam)
+(wire-level HTTP syntax helpers). It is an error in the default profile and
+checks core daemon source modules under `apps/albedo/src/` (`layout.is_source`
+over `index.paths_of`, excluding workspace packages and extensions, which
+construct `Failure` across the SDK boundary).
+
+- It walks every expression through
+  [`expressions.gleam`](../tools/lint/src/albedo_lint/expressions.gleam) and
+  flags any qualified, aliased, unqualified, value-reference, capture, or
+  record-update construction of `albedo_sdk/http_api.Failure` outside
+  `albedo/refusal` and `albedo/http/http_api`.
+- Pattern matches on `Failure`, type annotations referencing `Failure`,
+  `sdk_http_api.invalid`, and `Failure` constructors from unrelated modules
+  (such as `view.Failure`) are allowed.
+- Return a typed `albedo/refusal.Refusal` variant mapped through
+  `refusal.failure`, or use `albedo/http/http_api` (or `sdk_http_api.invalid`)
+  for wire-level syntax validation.
+- See
+  [refusal_owner_test.gleam](../tools/lint/test/albedo_lint/refusal_owner_test.gleam)
+  for the rule tests.
+
 ## Text and token rules
 
 Three rules keep text slicing, text decisions, and token estimates in their
@@ -409,11 +438,11 @@ named `estimate_*`, outside
 which owns the bytes-per-token figure.
 
 `albedo_actor_call`, `albedo_clock`, `albedo_file_owner`,
-`albedo_logging_owner`, `albedo_store_discipline`, `albedo_unchecked_cast`,
-`albedo_extension_raw_store`, `albedo_extension_spawn`, `albedo_text_decisions`,
-`albedo_text_scalars`, and `albedo_token_estimates` all filter
-`index.paths_of(index, source)` with `layout.is_source` so test files never mask
-a `src/` finding. Meanwhile, the top-level test directory ignores in
+`albedo_logging_owner`, `albedo_refusal_owner`, `albedo_store_discipline`,
+`albedo_unchecked_cast`, `albedo_extension_raw_store`, `albedo_extension_spawn`,
+`albedo_text_decisions`, `albedo_text_scalars`, and `albedo_token_estimates` all
+filter `index.paths_of(index, source)` with `layout.is_source` so test files
+never mask a `src/` finding. Meanwhile, the top-level test directory ignores in
 [gleam.toml](../apps/albedo/gleam.toml),
 [glinter-review.toml](../test/manual/glinter-review.toml), and
 [glinter-all.toml](../test/manual/glinter-all.toml) disable the project's

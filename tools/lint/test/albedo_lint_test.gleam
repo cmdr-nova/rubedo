@@ -10,6 +10,7 @@ import albedo_lint/logging_owner_test
 import albedo_lint/nolint_reason_test
 import albedo_lint/package_rules_test
 import albedo_lint/process_registration_test
+import albedo_lint/refusal_owner_test
 import albedo_lint/runtime_ffi_owners_test
 import albedo_lint/storage_rules_test
 import albedo_lint/store_discipline_test
@@ -44,6 +45,7 @@ pub fn main() -> Nil {
   api_lockins_test.run(root <> "/api_lockins_test")
   actor_call_test.run(root <> "/actor_call_test")
   extension_spawn_test.run(root <> "/extension_spawn_test")
+  refusal_owner_test.run(root <> "/refusal_owner_test")
   let assert Ok(_) = simplifile.delete(root)
   Nil
 }

@@ -102,7 +102,10 @@ variant, and `refusal.failure` is the only place that chooses its HTTP status,
 problem code, and sentence. A storage or dependency failure that no caller
 treats specially travels as `Unavailable`. Do not branch on the text of an
 error, and do not build a `Failure` from a code string. Add a variant when a
-caller needs to tell the failure apart.
+caller needs to tell the failure apart. The `albedo_refusal_owner`
+[lint](gleam-lint.md#refusal-ownership-rule) refuses direct
+`albedo_sdk/http_api.Failure` construction anywhere in `apps/albedo/src/`
+outside `albedo/refusal` and `albedo/http/http_api`.
 
 The `albedo_text_decisions` [lint](gleam-lint.md#text-and-token-rules) refuses a
 search, a literal `case` arm, or a literal comparison on a value named like an

@@ -49,7 +49,49 @@ pub type Refusal {
   OverlayReattachRequired
   /// The installed editor overlay needs a reload the editor must request.
   OverlayReloadFailed
+  /// The installed editor overlay could not be reloaded right now.
+  OverlayReloadUnavailable(detail: String)
+  /// The editor MCP overlay update could not be confirmed.
+  OverlayUpdateUncertain
+  McpOverlayFailed(detail: String)
+  McpOverlayConflict(detail: String)
+  AcpOwned
+  NotAcpSession
+  AttachmentHeld
   AttachmentLost
+  WorkspaceMismatch
+  ActiveOutputExpired
+  ActiveOutputStalled
+  SignInUnavailable(detail: String)
+  FollowLimit(most: Int)
+  StreamUnavailable
+  SnapshotTooLarge
+  SideQuestionInvalid
+  SideQuestionConflict
+  SideQuestionBusy
+  SideQuestionNoContext(detail: String)
+  SideQuestionUnanswered
+  SideQuestionContinuing
+  SideQuestionContinued
+  SideQuestionUnavailable
+  EntryUnknown
+  ContentUnknown(detail: String)
+  ContentUnavailable(detail: String)
+  CreationUnavailable(detail: String)
+  CatalogContinuationChanged
+  SessionMoved(detail: String)
+  InputResourceConflict
+  InputUnknown
+  /// A persisted operation rejection replayed from the operations ledger.
+  RetainedRejection(status: Int, code: String, detail: String)
+  /// A retained rejected operation that has no recorded rejection detail.
+  RejectionUnavailable(status: Int)
+  ContextSummaryChanged
+  ContextSectionUnknown(detail: String)
+  ShakeRefused(detail: String)
+  RewindSummaryFailed(detail: String)
+  KernelRestartFailed(detail: String)
+  CompactionUnknown
   ImageInvalid
   AttachmentInvalid(detail: String)
   AttachmentsTooLarge
@@ -93,10 +135,32 @@ pub type Refusal {
   InvalidShellOutputRange
   /// A workspace path the client sent is not usable.
   WorkspaceInvalid(detail: String)
+  /// A workspace request could not be accepted as written.
+  WorkspaceUnavailableRequest(detail: String)
+  /// A workspace path does not name an existing directory.
+  WorkspaceNotFound(detail: String)
+  /// A remote workspace probe or gather failed at the gateway.
+  WorkspaceGatewayFailed(detail: String)
   /// A workspace could not be checked right now.
   WorkspaceUnavailable(detail: String)
+  NotARepository(detail: String)
+  NoUpstream(detail: String)
+  VcsTimeout(detail: String)
+  VcsFailed(detail: String)
+  FileNotFound(detail: String)
+  FileTooLarge(detail: String)
+  FileNotText(location: String)
+  /// A transfer or move refusal carrying its wire code and detail.
+  Transfer(code: String, detail: String)
+  ProfileUnavailable(detail: String)
+  StorageFailed(detail: String)
+  StorageError(detail: String)
   IrohAuthenticationRequired
   IrohBrowserForbidden
+  IrohBrowserNotFound
+  IrohPreconditionRequired
+  IrohRelayRefused(named: String)
+  IrohUnavailable(checked: String)
   /// The pairing addresses changed after the caller read them.
   IrohAddressesChanged
   IrohInvitationForbidden
@@ -114,6 +178,19 @@ pub type Refusal {
   IrohMoveUnproven
   /// The helper could not come online on the new relay.
   IrohRelayUnreachable
+  DaemonUnavailable(detail: String)
+  AuthenticationRequired
+  OriginForbidden
+  RequestAuthorityInvalid
+  PreflightForbidden
+  RouteNotFound(detail: String)
+  ResourceNotFound
+  MethodNotAllowed
+  RequestBodyTooLarge
+  UnsupportedEncoding
+  UnsupportedTransferEncoding
+  SettingsUnavailable(detail: String)
+  InstanceChanged
   ReloadUnavailable(detail: String)
   Unavailable(detail: String)
 }
@@ -295,11 +372,181 @@ pub fn failure(refusal: Refusal) -> sdk_http_api.Failure {
         "overlay_installed_reload_failed",
         "the installed editor MCP overlay requires a reload; resume from the editor to retry",
       )
+    OverlayReloadUnavailable(detail) ->
+      sdk_http_api.Failure(503, "overlay_installed_reload_failed", detail)
+    OverlayUpdateUncertain ->
+      sdk_http_api.Failure(
+        503,
+        "overlay_update_uncertain",
+        "Albedo could not confirm the editor MCP server update. It may still complete.",
+      )
+    McpOverlayFailed(detail) ->
+      sdk_http_api.Failure(409, "mcp_overlay_failed", detail)
+    McpOverlayConflict(detail) ->
+      sdk_http_api.Failure(409, "mcp_overlay_conflict", detail)
+    AcpOwned ->
+      sdk_http_api.Failure(
+        409,
+        "acp_owned",
+        "an editor owns this session over ACP; it can be read, stopped, or deleted here",
+      )
+    NotAcpSession ->
+      sdk_http_api.Failure(
+        409,
+        "not_acp_session",
+        "this session was not created over ACP",
+      )
+    AttachmentHeld ->
+      sdk_http_api.Failure(
+        409,
+        "attachment_held",
+        "another connection holds this session's attachment",
+      )
     AttachmentLost ->
       sdk_http_api.Failure(
         409,
         "attachment_lost",
         "this connection no longer holds the session's attachment",
+      )
+    WorkspaceMismatch ->
+      sdk_http_api.Failure(
+        409,
+        "workspace_mismatch",
+        "the workspace is not this session's workspace",
+      )
+    ActiveOutputExpired ->
+      sdk_http_api.Failure(
+        410,
+        "active_output_expired",
+        "refresh the session snapshot",
+      )
+    ActiveOutputStalled ->
+      sdk_http_api.Failure(
+        503,
+        "active_output_unavailable",
+        "unfinished output read made no progress",
+      )
+    SignInUnavailable(detail) ->
+      sdk_http_api.Failure(409, "sign_in_unavailable", detail)
+    FollowLimit(most) ->
+      sdk_http_api.Failure(
+        429,
+        "follow_limit",
+        "socket follow limit is " <> int.to_string(most),
+      )
+    StreamUnavailable ->
+      sdk_http_api.Failure(
+        503,
+        "stream_unavailable",
+        "stream socket could not be configured",
+      )
+    SnapshotTooLarge ->
+      sdk_http_api.Failure(
+        503,
+        "snapshot_too_large",
+        "captured session exceeds the response budget",
+      )
+    SideQuestionInvalid ->
+      sdk_http_api.Failure(
+        400,
+        "invalid_side_question",
+        "question must contain 1 to 16384 UTF-8 bytes and no NUL",
+      )
+    SideQuestionConflict ->
+      sdk_http_api.Failure(
+        409,
+        "side_question_conflict",
+        "question identity has different intent",
+      )
+    SideQuestionBusy ->
+      sdk_http_api.Failure(
+        409,
+        "side_question_busy",
+        "a side question is already running",
+      )
+    SideQuestionNoContext(detail) ->
+      sdk_http_api.Failure(409, "side_question_no_context", detail)
+    SideQuestionUnanswered ->
+      sdk_http_api.Failure(
+        409,
+        "side_question_unanswered",
+        "side question has no answer",
+      )
+    SideQuestionContinuing ->
+      sdk_http_api.Failure(
+        409,
+        "side_question_continuing",
+        "continuation creation is in progress",
+      )
+    SideQuestionContinued ->
+      sdk_http_api.Failure(
+        409,
+        "side_question_continued",
+        "open the continuation session",
+      )
+    SideQuestionUnavailable ->
+      sdk_http_api.Failure(
+        503,
+        "side_question_unavailable",
+        "session did not answer",
+      )
+    EntryUnknown ->
+      sdk_http_api.Failure(404, "entry_unknown", "history entry was not found")
+    ContentUnknown(detail) ->
+      sdk_http_api.Failure(404, "content_unknown", detail)
+    ContentUnavailable(detail) ->
+      sdk_http_api.Failure(503, "content_unavailable", detail)
+    CreationUnavailable(detail) ->
+      sdk_http_api.Failure(503, "creation_unavailable", detail)
+    CatalogContinuationChanged ->
+      sdk_http_api.Failure(
+        409,
+        "catalog_changed",
+        "catalog continuation belongs to an earlier observation",
+      )
+    SessionMoved(detail) -> sdk_http_api.Failure(409, "session_moved", detail)
+    InputResourceConflict ->
+      sdk_http_api.Failure(
+        409,
+        "input_conflict",
+        "identity belongs to another resource",
+      )
+    InputUnknown ->
+      sdk_http_api.Failure(404, "input_unknown", "input decision is not known")
+    RetainedRejection(status, code, detail) ->
+      sdk_http_api.Failure(status, code, detail)
+    RejectionUnavailable(status) ->
+      sdk_http_api.Failure(
+        status,
+        "rejection_unavailable",
+        "the retained decision has no recorded rejection detail",
+      )
+    ContextSummaryChanged ->
+      sdk_http_api.Failure(
+        410,
+        "context_changed",
+        "prepared context changed; refresh the summary",
+      )
+    ContextSectionUnknown(detail) ->
+      sdk_http_api.Failure(404, "context_section_unknown", detail)
+    ShakeRefused(detail) -> sdk_http_api.Failure(409, "shake_refused", detail)
+    RewindSummaryFailed(detail) ->
+      sdk_http_api.Failure(
+        502,
+        "rewind_summary_failed",
+        scalars.take(detail, 512),
+      )
+    KernelRestartFailed(detail) ->
+      sdk_http_api.Failure(
+        503,
+        "kernel_restart_failed",
+        scalars.take(detail, 512),
+      )
+    CompactionUnknown ->
+      sdk_http_api.Failure(
+        404,
+        "compaction_unknown",
+        "compaction receipt not found",
       )
     ImageInvalid ->
       sdk_http_api.Failure(400, "image_invalid", "image payload is invalid")
@@ -496,8 +743,33 @@ pub fn failure(refusal: Refusal) -> sdk_http_api.Failure {
       )
     WorkspaceInvalid(detail) ->
       sdk_http_api.Failure(400, "workspace_invalid", detail)
+    WorkspaceUnavailableRequest(detail) ->
+      sdk_http_api.Failure(400, "workspace_unavailable", detail)
+    WorkspaceNotFound(detail) ->
+      sdk_http_api.Failure(404, "workspace_unavailable", detail)
+    WorkspaceGatewayFailed(detail) ->
+      sdk_http_api.Failure(502, "workspace_unavailable", detail)
     WorkspaceUnavailable(detail) ->
       sdk_http_api.Failure(503, "workspace_unavailable", detail)
+    NotARepository(detail) ->
+      sdk_http_api.Failure(409, "not_a_repository", detail)
+    NoUpstream(detail) -> sdk_http_api.Failure(409, "no_upstream", detail)
+    VcsTimeout(detail) -> sdk_http_api.Failure(504, "vcs_timeout", detail)
+    VcsFailed(detail) -> sdk_http_api.Failure(502, "vcs_failed", detail)
+    FileNotFound(detail) -> sdk_http_api.Failure(404, "file_not_found", detail)
+    FileTooLarge(detail) -> sdk_http_api.Failure(413, "file_too_large", detail)
+    FileNotText(location) ->
+      sdk_http_api.Failure(
+        415,
+        "file_not_text",
+        location <> " is not UTF-8 text",
+      )
+    Transfer(code, detail) ->
+      sdk_http_api.Failure(transfer_status(code), code, detail)
+    ProfileUnavailable(detail) ->
+      sdk_http_api.Failure(422, "profile_unavailable", detail)
+    StorageFailed(detail) -> sdk_http_api.Failure(503, "storage_failed", detail)
+    StorageError(detail) -> sdk_http_api.Failure(500, "storage", detail)
     IrohAuthenticationRequired ->
       sdk_http_api.Failure(
         401,
@@ -509,6 +781,32 @@ pub fn failure(refusal: Refusal) -> sdk_http_api.Failure {
         403,
         "iroh_browser_forbidden",
         "This app is not paired with this computer, or pairing does not allow that request.",
+      )
+    IrohBrowserNotFound ->
+      sdk_http_api.Failure(
+        404,
+        "iroh_browser_not_found",
+        "No paired app has that ID. Run albedo pair list to see the IDs.",
+      )
+    IrohPreconditionRequired ->
+      sdk_http_api.Failure(
+        428,
+        "precondition_required",
+        "If-Match is required. Read the pairing addresses and send their ETag with the change.",
+      )
+    IrohRelayRefused(named) ->
+      sdk_http_api.Failure(
+        400,
+        "iroh_relay_refused",
+        "The pairing helper cannot use " <> named <> ". Check the host name.",
+      )
+    IrohUnavailable(checked) ->
+      sdk_http_api.Failure(
+        503,
+        "iroh_unavailable",
+        "albedo-iroh is not installed on the daemon host, or could not check "
+          <> checked
+          <> ".",
       )
     IrohAddressesChanged ->
       sdk_http_api.Failure(
@@ -558,6 +856,63 @@ pub fn failure(refusal: Refusal) -> sdk_http_api.Failure {
         "iroh_relay_unreachable",
         "This computer could not reach the new relay. The relay did not change.",
       )
+    DaemonUnavailable(detail) ->
+      sdk_http_api.Failure(503, "daemon_unavailable", detail)
+    AuthenticationRequired ->
+      sdk_http_api.Failure(
+        401,
+        "authentication_required",
+        "bearer authentication is required",
+      )
+    OriginForbidden ->
+      sdk_http_api.Failure(403, "origin_forbidden", "origin is not allowed")
+    RequestAuthorityInvalid ->
+      sdk_http_api.Failure(
+        403,
+        "request_authority_invalid",
+        "origin header must be unambiguous",
+      )
+    PreflightForbidden ->
+      sdk_http_api.Failure(
+        403,
+        "preflight_forbidden",
+        "preflight requests an unsupported method or header",
+      )
+    RouteNotFound(detail) -> sdk_http_api.Failure(404, "not_found", detail)
+    ResourceNotFound ->
+      sdk_http_api.Failure(404, "resource_not_found", "resource was not found")
+    MethodNotAllowed ->
+      sdk_http_api.Failure(
+        405,
+        "method_not_allowed",
+        "method is not allowed for this resource",
+      )
+    RequestBodyTooLarge ->
+      sdk_http_api.Failure(
+        413,
+        "request_body_too_large",
+        "request body exceeds its limit",
+      )
+    UnsupportedEncoding ->
+      sdk_http_api.Failure(
+        415,
+        "unsupported_encoding",
+        "content encoding is unsupported",
+      )
+    UnsupportedTransferEncoding ->
+      sdk_http_api.Failure(
+        400,
+        "unsupported_transfer_encoding",
+        "transfer encoding is unsupported",
+      )
+    SettingsUnavailable(detail) ->
+      sdk_http_api.Failure(503, "settings_unavailable", detail)
+    InstanceChanged ->
+      sdk_http_api.Failure(
+        409,
+        "instance_changed",
+        "daemon instance or shutdown timeout is invalid",
+      )
     ReloadUnavailable(detail) ->
       sdk_http_api.Failure(503, "reload_unavailable", detail)
     Unavailable(detail) ->
@@ -566,5 +921,29 @@ pub fn failure(refusal: Refusal) -> sdk_http_api.Failure {
         "request_unavailable",
         scalars.take(detail, 4096),
       )
+  }
+}
+
+fn transfer_status(code: String) -> Int {
+  case code {
+    "transfer_not_found" | "session_not_found" | "segment_not_found" -> 404
+    "transfer_conflict"
+    | "move_in_progress"
+    | "session_moved"
+    | "session_busy"
+    | "session_exists"
+    | "transfer_state"
+    | "segment_incomplete"
+    | "segment_conflict"
+    | "segment_invalid"
+    | "transfer_collision" -> 409
+    "profile_unavailable"
+    | "transfer_version"
+    | "transfer_unsupported"
+    | "transfer_extension_unavailable"
+    | "transfer_protocol" -> 422
+    "transfer_space" | "transfer_quota" -> 507
+    "invalid_request" | "invalid_manifest" -> 400
+    _ -> 500
   }
 }

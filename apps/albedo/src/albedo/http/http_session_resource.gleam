@@ -46,29 +46,29 @@ pub fn creation(
     Some(submitted), Some(resolved) -> {
       use submitted <- result.try(
         sdk_http_api.json_value(submitted)
-        |> result.replace_error(sdk_http_api.Failure(
-          503,
-          "creation_unavailable",
-          "stored creation intent is unavailable",
-        )),
+        |> result.replace_error(
+          refusal.failure(refusal.CreationUnavailable(
+            "stored creation intent is unavailable",
+          )),
+        ),
       )
       use resolved <- result.try(
         sdk_http_api.json_value(resolved)
-        |> result.replace_error(sdk_http_api.Failure(
-          503,
-          "creation_unavailable",
-          "stored creation resolution is unavailable",
-        )),
+        |> result.replace_error(
+          refusal.failure(refusal.CreationUnavailable(
+            "stored creation resolution is unavailable",
+          )),
+        ),
       )
       Ok(json.object([#("submitted", submitted), #("resolved", resolved)]))
     }
     None, None -> Ok(json.null())
     _, _ ->
-      Error(sdk_http_api.Failure(
-        503,
-        "creation_unavailable",
-        "stored creation provenance is incomplete",
-      ))
+      Error(
+        refusal.failure(refusal.CreationUnavailable(
+          "stored creation provenance is incomplete",
+        )),
+      )
   }
 }
 

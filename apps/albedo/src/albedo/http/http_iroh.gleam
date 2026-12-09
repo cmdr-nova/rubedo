@@ -361,12 +361,7 @@ pub fn handle_measuring(
       use found <- result.try(call(owner, iroh.Rename(caller, id, name, _)))
       case found {
         True -> Ok(http_api.no_content())
-        False ->
-          Error(http_api.Failure(
-            404,
-            "iroh_browser_not_found",
-            "No paired app has that ID. Run albedo pair list to see the IDs.",
-          ))
+        False -> Error(refusal.failure(refusal.IrohBrowserNotFound))
       }
     }
     BrowserConnected(id) -> {
@@ -420,7 +415,7 @@ pub fn handle_measuring(
       Ok(http_api.no_content())
     }
     Unknown ->
-      Error(http_api.Failure(404, "not_found", "pairing route not found"))
+      Error(refusal.failure(refusal.RouteNotFound("pairing route not found")))
   }
   case outcome {
     Ok(reply) -> reply
@@ -449,11 +444,7 @@ fn paired_only(caller: Caller) -> Result(Nil, http_api.Failure) {
 
 fn if_match(req: Request(body)) -> Result(String, http_api.Failure) {
   request.get_header(req, "if-match")
-  |> result.replace_error(http_api.Failure(
-    428,
-    "precondition_required",
-    "If-Match is required. Read the pairing addresses and send their ETag with the change.",
-  ))
+  |> result.replace_error(refusal.failure(refusal.IrohPreconditionRequired))
 }
 
 fn ingress_failure(reason: refusal.Refusal) -> Response(ResponseData) {
@@ -477,9 +468,7 @@ fn validate_id(id: String) -> Result(Nil, http_api.Failure) {
   case endpoint_id(id) {
     True -> Ok(Nil)
     False ->
-      Error(http_api.Failure(
-        400,
-        "invalid_request",
+      Error(http_api.invalid(
         "invalid browser ID; use the full ID from albedo pair list",
       ))
   }
@@ -602,24 +591,14 @@ fn helper_relay(
   case iroh_relay.check(relay) {
     Ok(relay) -> Ok(relay)
     Error(iroh_relay.Refused) ->
-      Error(http_api.Failure(
-        400,
-        "iroh_relay_refused",
-        "The pairing helper cannot use " <> named <> ". Check the host name.",
-      ))
+      Error(refusal.failure(refusal.IrohRelayRefused(named)))
     Error(iroh_relay.Unavailable) -> Error(helper_unavailable("the relay"))
   }
 }
 
 /// The helper could not check `checked`, so nothing is changed.
 fn helper_unavailable(checked: String) -> http_api.Failure {
-  http_api.Failure(
-    503,
-    "iroh_unavailable",
-    "albedo-iroh is not installed on the daemon host, or could not check "
-      <> checked
-      <> ".",
-  )
+  refusal.failure(refusal.IrohUnavailable(checked))
 }
 
 fn endpoint_decoder() -> decode.Decoder(pairing.Endpoint) {

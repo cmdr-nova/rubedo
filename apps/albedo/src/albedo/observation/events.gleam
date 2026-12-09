@@ -10,6 +10,7 @@ import albedo/composition/selection
 import albedo/http/http_history
 import albedo/kernel as python
 import albedo/observation/tool_progress as progress
+import albedo/refusal
 import albedo/session/session_activity
 import albedo/session/side_question
 import albedo/storage/mail
@@ -608,11 +609,13 @@ pub fn input(value: operations.InputOutcome) -> json.Json {
   let admitted = receipt.status == operations.Accepted
   let problem =
     json.nullable(receipt.rejection, fn(rejection) {
-      sdk_http_api.problem(sdk_http_api.Failure(
-        rejection.status,
-        rejection.code,
-        rejection.detail,
-      ))
+      sdk_http_api.problem(
+        refusal.failure(refusal.RetainedRejection(
+          rejection.status,
+          rejection.code,
+          rejection.detail,
+        )),
+      )
     })
   json.object([
     #("id", json.string(receipt.operation.id)),

@@ -24,54 +24,17 @@ import gleam/result
 import mist
 
 pub fn failure(reason: side_question.Refusal) -> sdk_http_api.Failure {
-  let #(status, code, detail) = case reason {
-    side_question.Invalid -> #(
-      400,
-      "invalid_side_question",
-      "question must contain 1 to 16384 UTF-8 bytes and no NUL",
-    )
-    side_question.Conflict -> #(
-      409,
-      "side_question_conflict",
-      "question identity has different intent",
-    )
-    side_question.Busy -> #(
-      409,
-      "side_question_busy",
-      "a side question is already running",
-    )
-    side_question.NoContext(detail) -> #(
-      409,
-      "side_question_no_context",
-      detail,
-    )
-    side_question.NotFound -> #(
-      404,
-      "side_question_not_found",
-      "side question not found",
-    )
-    side_question.Unanswered -> #(
-      409,
-      "side_question_unanswered",
-      "side question has no answer",
-    )
-    side_question.ContinuingElsewhere -> #(
-      409,
-      "side_question_continuing",
-      "continuation creation is in progress",
-    )
-    side_question.ContinuedElsewhere(_) -> #(
-      409,
-      "side_question_continued",
-      "open the continuation session",
-    )
-    side_question.Unavailable -> #(
-      503,
-      "side_question_unavailable",
-      "session did not answer",
-    )
-  }
-  sdk_http_api.Failure(status, code, detail)
+  refusal.failure(case reason {
+    side_question.Invalid -> refusal.SideQuestionInvalid
+    side_question.Conflict -> refusal.SideQuestionConflict
+    side_question.Busy -> refusal.SideQuestionBusy
+    side_question.NoContext(detail) -> refusal.SideQuestionNoContext(detail)
+    side_question.NotFound -> refusal.SideQuestionNotFound
+    side_question.Unanswered -> refusal.SideQuestionUnanswered
+    side_question.ContinuingElsewhere -> refusal.SideQuestionContinuing
+    side_question.ContinuedElsewhere(_) -> refusal.SideQuestionContinued
+    side_question.Unavailable -> refusal.SideQuestionUnavailable
+  })
 }
 
 fn envelope(

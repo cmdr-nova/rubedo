@@ -2,6 +2,7 @@
 //// this module reports that its entire batch reached the socket.
 
 import albedo/http/http_coding
+import albedo/refusal
 import albedo_sdk/http_api as sdk_http_api
 import gleam/bit_array
 import gleam/http/request
@@ -63,11 +64,7 @@ pub fn configure(
   connection: mist.Connection,
 ) -> Result(Nil, sdk_http_api.Failure) {
   bounded_socket(connection)
-  |> result.replace_error(sdk_http_api.Failure(
-    503,
-    "stream_unavailable",
-    "stream socket could not be configured",
-  ))
+  |> result.replace_error(refusal.failure(refusal.StreamUnavailable))
 }
 
 pub fn send(writer: Writer, encoded: String) -> Result(Nil, Nil) {

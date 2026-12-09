@@ -36,26 +36,8 @@ pub fn adapters(host: runtime.Runtime) -> List(transfer.Adapter) {
   core_transfer.adapters(host)
 }
 
-fn failure(refusal: transfers.Refusal) -> sdk_http_api.Failure {
-  let status = case refusal.code {
-    "transfer_not_found" | "session_not_found" | "segment_not_found" -> 404
-    "transfer_conflict"
-    | "session_busy"
-    | "session_exists"
-    | "transfer_state"
-    | "segment_incomplete"
-    | "segment_conflict"
-    | "segment_invalid"
-    | "transfer_collision" -> 409
-    "transfer_version"
-    | "transfer_unsupported"
-    | "transfer_extension_unavailable"
-    | "transfer_protocol" -> 422
-    "transfer_space" | "transfer_quota" -> 507
-    "invalid_request" | "invalid_manifest" -> 400
-    _ -> 500
-  }
-  sdk_http_api.Failure(status, refusal.code, refusal.detail)
+fn failure(error: transfers.Refusal) -> sdk_http_api.Failure {
+  refusal.failure(refusal.Transfer(error.code, error.detail))
 }
 
 fn answer(
@@ -314,7 +296,7 @@ pub fn activate(
 }
 
 fn unavailable(detail: String) -> Result(a, sdk_http_api.Failure) {
-  Error(sdk_http_api.Failure(422, "profile_unavailable", detail))
+  Error(refusal.failure(refusal.ProfileUnavailable(detail)))
 }
 
 /// One session's (id, profile, model) as a source names it.

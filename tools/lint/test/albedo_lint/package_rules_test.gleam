@@ -16,6 +16,7 @@ import albedo_lint/rules/http_options
 import albedo_lint/rules/nolint_reason
 import albedo_lint/rules/package_external
 import albedo_lint/rules/process_registration
+import albedo_lint/rules/refusal_owner
 import albedo_lint/rules/resolve_within
 import albedo_lint/rules/sqlite_close
 import albedo_lint/rules/table_ownership
@@ -740,6 +741,7 @@ fn glinter_test_ignores_and_twins(root: String) -> Nil {
         "import albedo_ext_alpha/feature",
         "import albedo_file",
         "import albedo_http",
+        "import albedo_sdk/http_api as sdk_http_api",
         "import albedo_sdk/store",
         "import gleam/erlang/process",
         "import gleam/string",
@@ -780,6 +782,7 @@ fn glinter_test_ignores_and_twins(root: String) -> Nil {
         "  Result(Nil, sqlight.Error),",
         "  Result(String, albedo_file.ContainedError),",
         "  albedo_http.Options,",
+        "  sdk_http_api.Failure,",
         ") {",
         "  let error = \"boom\"",
         "  #(",
@@ -797,6 +800,7 @@ fn glinter_test_ignores_and_twins(root: String) -> Nil {
         "    sqlight.close(conn),",
         "    albedo_file.resolve_within(\"/tmp\", \"a\"),",
         "    albedo_http.options(),",
+        "    sdk_http_api.Failure(500, \"test\", \"test\"),",
         "  )",
         "}",
         "",
@@ -929,6 +933,7 @@ fn all_project_rules(indexed: index.Index) -> List(rule.Rule) {
     sqlite_close.rule(indexed),
     resolve_within.rule(indexed),
     http_options.rule(indexed),
+    refusal_owner.rule(indexed),
   ]
 }
 

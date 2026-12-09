@@ -77,11 +77,7 @@ fn boundary_json(boundary: Boundary) -> json.Json {
 }
 
 fn expired() -> sdk_http_api.Failure {
-  sdk_http_api.Failure(
-    410,
-    "active_output_expired",
-    "refresh the session snapshot",
-  )
+  refusal.failure(refusal.ActiveOutputExpired)
 }
 
 fn captured_boundary(
@@ -239,12 +235,7 @@ fn encoded_page(
 ) -> Result(#(json.Json, Int, Bool), sdk_http_api.Failure) {
   use _ <- result.try(case read.1 > offset || read.2 {
     True -> Ok(Nil)
-    False ->
-      Error(sdk_http_api.Failure(
-        503,
-        "active_output_unavailable",
-        "unfinished output read made no progress",
-      ))
+    False -> Error(refusal.failure(refusal.ActiveOutputStalled))
   })
   let value = json.string(read.0)
   case sdk_http_api.encoded_size(value) <= content_page_bytes {

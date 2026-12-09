@@ -553,7 +553,7 @@ fn resolved_login(
     None -> Ok(#(None, None))
     Some(Ok(#(login, keep))) -> Ok(#(Some(login), Some(keep)))
     Some(Error(reason)) ->
-      Error(sdk_http_api.Failure(409, "sign_in_unavailable", reason))
+      Error(refusal.failure(refusal.SignInUnavailable(reason)))
   }
 }
 

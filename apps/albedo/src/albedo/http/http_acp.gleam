@@ -36,27 +36,15 @@ import gleam/result
 import mist
 
 fn owned() -> sdk_http_api.Failure {
-  sdk_http_api.Failure(
-    409,
-    "acp_owned",
-    "an editor owns this session over ACP; it can be read, stopped, or deleted here",
-  )
+  refusal.failure(refusal.AcpOwned)
 }
 
 fn not_acp() -> sdk_http_api.Failure {
-  sdk_http_api.Failure(
-    409,
-    "not_acp_session",
-    "this session was not created over ACP",
-  )
+  refusal.failure(refusal.NotAcpSession)
 }
 
 fn lost() -> sdk_http_api.Failure {
-  sdk_http_api.Failure(
-    409,
-    "attachment_lost",
-    "this connection no longer holds the session's attachment",
-  )
+  refusal.failure(refusal.AttachmentLost)
 }
 
 fn ledger(
@@ -256,13 +244,12 @@ fn take_attachment(
     Ok(Error(acp_attachments.AttachmentHeld)) -> Error(held())
     Ok(Error(acp_attachments.SessionUnavailable(reason))) ->
       Error(refusal.failure(reason))
-    Error(reason) ->
-      Error(sdk_http_api.Failure(503, "daemon_unavailable", reason))
+    Error(reason) -> Error(refusal.failure(refusal.DaemonUnavailable(reason)))
   }
 }
 
 fn overlay_failed(detail: String) -> sdk_http_api.Failure {
-  sdk_http_api.Failure(409, "mcp_overlay_failed", detail)
+  refusal.failure(refusal.McpOverlayFailed(detail))
 }
 
 /// Resolve the editor servers against the installed MCP settings contribution.
@@ -275,14 +262,16 @@ pub fn resolve_servers(
       Some(configured) -> configured.names()
       None -> Ok([])
     }
-    |> result.map_error(sdk_http_api.Failure(503, "daemon_unavailable", _)),
+    |> result.map_error(fn(reason) {
+      refusal.failure(refusal.DaemonUnavailable(reason))
+    }),
   )
   acp.resolve_servers(servers, configured)
   |> result.map_error(fn(rejection) {
     case rejection {
       acp.Invalid(detail) -> sdk_http_api.invalid(detail)
       acp.Conflict(detail) ->
-        sdk_http_api.Failure(409, "mcp_overlay_conflict", detail)
+        refusal.failure(refusal.McpOverlayConflict(detail))
     }
   })
 }
@@ -305,11 +294,7 @@ pub fn probe_overlay(
 }
 
 fn held() -> sdk_http_api.Failure {
-  sdk_http_api.Failure(
-    409,
-    "attachment_held",
-    "another connection holds this session's attachment",
-  )
+  refusal.failure(refusal.AttachmentHeld)
 }
 
 pub fn attach(
@@ -337,12 +322,7 @@ pub fn attach(
         |> result.map(location.to_string)
       {
         Ok(workspace) if workspace == info.cwd -> Ok(Nil)
-        _ ->
-          Error(sdk_http_api.Failure(
-            409,
-            "workspace_mismatch",
-            "the workspace is not this session's workspace",
-          ))
+        _ -> Error(refusal.failure(refusal.WorkspaceMismatch))
       },
     )
     use worker <- result.try(
@@ -373,11 +353,11 @@ pub fn attach(
           None, session_activity.Idle ->
             probe_overlay(extensions, servers, info.cwd)
           _, _ ->
-            Error(sdk_http_api.Failure(
-              409,
-              "session_busy",
-              "the MCP servers can change only while no turn runs",
-            ))
+            Error(
+              refusal.failure(refusal.Busy(
+                "the MCP servers can change only while no turn runs",
+              )),
+            )
         }
       }
     })
@@ -455,22 +435,15 @@ fn publish_overlay_and_reload(
   |> result.map_error(fn(failure) {
     case failure {
       acp_session.Busy ->
-        sdk_http_api.Failure(
-          409,
-          "session_busy",
+        refusal.failure(refusal.Busy(
           "the MCP servers can change only while no turn runs",
-        )
+        ))
       acp_session.AttachmentChanged ->
         overlay_failed("the attachment changed while the overlay was prepared")
       acp_session.Storage(reason) -> refusal.unavailable(reason)
-      acp_session.Uncertain ->
-        sdk_http_api.Failure(
-          503,
-          "overlay_update_uncertain",
-          "Albedo could not confirm the editor MCP server update. It may still complete.",
-        )
+      acp_session.Uncertain -> refusal.failure(refusal.OverlayUpdateUncertain)
       acp_session.ReloadFailed(reason) ->
-        sdk_http_api.Failure(503, "overlay_installed_reload_failed", reason)
+        refusal.failure(refusal.OverlayReloadUnavailable(reason))
     }
   })
 }
@@ -519,8 +492,7 @@ pub fn renew(
     case acp_attachments.renew(id, digest) {
       Ok(Ok(_)) -> Ok(sdk_http_api.no_content())
       Ok(Error(Nil)) -> Error(lost())
-      Error(reason) ->
-        Error(sdk_http_api.Failure(503, "daemon_unavailable", reason))
+      Error(reason) -> Error(refusal.failure(refusal.DaemonUnavailable(reason)))
     }
   }
   http_api.answer(outcome)
@@ -537,7 +509,9 @@ pub fn release(
     use _ <- result.try(marked(ledger, id))
     use _ <- result.try(
       acp_attachments.release(id, digest)
-      |> result.map_error(sdk_http_api.Failure(503, "daemon_unavailable", _)),
+      |> result.map_error(fn(reason) {
+        refusal.failure(refusal.DaemonUnavailable(reason))
+      }),
     )
     Ok(sdk_http_api.no_content())
   }

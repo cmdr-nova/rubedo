@@ -25,18 +25,8 @@ import gleam/option.{None, Some}
 import gleam/result
 import mist
 
-fn failure(refusal: transfers.Refusal) -> sdk_http_api.Failure {
-  let status = case refusal.code {
-    "transfer_not_found" | "session_not_found" -> 404
-    "transfer_conflict"
-    | "move_in_progress"
-    | "session_moved"
-    | "transfer_state" -> 409
-    "invalid_request" -> 400
-    "profile_unavailable" -> 422
-    _ -> 500
-  }
-  sdk_http_api.Failure(status, refusal.code, refusal.detail)
+fn failure(error: transfers.Refusal) -> sdk_http_api.Failure {
+  refusal.failure(refusal.Transfer(error.code, error.detail))
 }
 
 fn host(

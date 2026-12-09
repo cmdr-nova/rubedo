@@ -83,6 +83,7 @@ ffi_usage = "off"
   "albedo_sqlite_close",
   "albedo_resolve_within",
   "albedo_http_options",
+  "albedo_refusal_owner",
 ]
 "packages/*/test/**/*.gleam" = [
   "trailing_underscore",
@@ -112,6 +113,7 @@ ffi_usage = "off"
   "albedo_sqlite_close",
   "albedo_resolve_within",
   "albedo_http_options",
+  "albedo_refusal_owner",
 ]
 "extensions/*/test/**/*.gleam" = [
   "trailing_underscore",
@@ -141,6 +143,7 @@ ffi_usage = "off"
   "albedo_sqlite_close",
   "albedo_resolve_within",
   "albedo_http_options",
+  "albedo_refusal_owner",
 ]
 "tools/*/test/**/*.gleam" = [
   "assert_ok_pattern",
@@ -170,4 +173,5 @@ ffi_usage = "off"
   "albedo_sqlite_close",
   "albedo_resolve_within",
   "albedo_http_options",
+  "albedo_refusal_owner",
 ]

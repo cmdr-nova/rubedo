@@ -22,6 +22,7 @@ import albedo_lint/rules/logging_owner
 import albedo_lint/rules/nolint_reason
 import albedo_lint/rules/package_external
 import albedo_lint/rules/process_registration
+import albedo_lint/rules/refusal_owner
 import albedo_lint/rules/resolve_within
 import albedo_lint/rules/sqlite_close
 import albedo_lint/rules/store_discipline
@@ -87,6 +88,7 @@ pub fn main() -> Nil {
         sqlite_close.rule(index),
         resolve_within.rule(index),
         http_options.rule(index),
+        refusal_owner.rule(index),
       ])
     }
   }

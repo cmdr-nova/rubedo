@@ -240,11 +240,11 @@ fn folder_read(
   case within.run(folder_read_ms, read) {
     Ok(found) -> result.map_error(found, refuse)
     Error(Nil) ->
-      Error(sdk_http_api.Failure(
-        503,
-        "workspace_unavailable",
-        "the folder did not answer in time",
-      ))
+      Error(
+        refusal.failure(refusal.WorkspaceUnavailable(
+          "the folder did not answer in time",
+        )),
+      )
   }
 }
 
@@ -255,7 +255,12 @@ fn folder_failure(failure: folders.Failure) -> sdk_http_api.Failure {
       decode.field("error", decode.string, decode.success),
     )
     |> result.unwrap("workspace is unavailable")
-  sdk_http_api.Failure(failure.0, "workspace_unavailable", detail)
+  refusal.failure(case failure.0 {
+    400 -> refusal.WorkspaceUnavailableRequest(detail)
+    404 -> refusal.WorkspaceNotFound(detail)
+    502 -> refusal.WorkspaceGatewayFailed(detail)
+    _ -> refusal.WorkspaceUnavailable(detail)
+  })
 }
 
 pub fn workspaces(
@@ -488,7 +493,7 @@ pub fn changes(
     use workspace <- result.try(
       location.parse(info.cwd)
       |> result.map_error(fn(why) {
-        sdk_http_api.Failure(503, "workspace_unavailable", why)
+        refusal.failure(refusal.WorkspaceUnavailable(why))
       }),
     )
     use found <- result.try(
@@ -589,12 +594,10 @@ fn changes_json(found: changes.Changes) -> json.Json {
 fn changes_failure(failure: changes.Failure) -> sdk_http_api.Failure {
   case failure {
     changes.NotARepository(detail) ->
-      sdk_http_api.Failure(409, "not_a_repository", detail)
-    changes.NoUpstream(detail) ->
-      sdk_http_api.Failure(409, "no_upstream", detail)
-    changes.TimedOut(detail) -> sdk_http_api.Failure(504, "vcs_timeout", detail)
-    changes.CommandFailed(detail) ->
-      sdk_http_api.Failure(502, "vcs_failed", detail)
+      refusal.failure(refusal.NotARepository(detail))
+    changes.NoUpstream(detail) -> refusal.failure(refusal.NoUpstream(detail))
+    changes.TimedOut(detail) -> refusal.failure(refusal.VcsTimeout(detail))
+    changes.CommandFailed(detail) -> refusal.failure(refusal.VcsFailed(detail))
     changes.Unavailable(failure) -> folder_failure(failure)
   }
 }
@@ -622,7 +625,7 @@ pub fn file(
     use workspace <- result.try(
       location.parse(info.cwd)
       |> result.map_error(fn(why) {
-        sdk_http_api.Failure(503, "workspace_unavailable", why)
+        refusal.failure(refusal.WorkspaceUnavailable(why))
       }),
     )
     use file <- result.try(folder_read(
@@ -639,11 +642,11 @@ pub fn file(
     // Escaping can carry a file within the read limit past the response one.
     case sdk_http_api.encoded_size(body) > sdk_http_api.response_limit {
       True ->
-        Error(sdk_http_api.Failure(
-          413,
-          "file_too_large",
-          file.location <> " is too large to answer as JSON",
-        ))
+        Error(
+          refusal.failure(refusal.FileTooLarge(
+            file.location <> " is too large to answer as JSON",
+          )),
+        )
       False -> Ok(sdk_http_api.reply(200, body))
     }
   }
@@ -654,24 +657,17 @@ fn file_failure(failure: folders.FileFailure) -> sdk_http_api.Failure {
   case failure {
     folders.BadPath(detail) -> sdk_http_api.invalid(detail)
     folders.NotAFile(location, why) ->
-      sdk_http_api.Failure(404, "file_not_found", location <> " " <> why)
+      refusal.failure(refusal.FileNotFound(location <> " " <> why))
     folders.TooLarge(location, size) ->
-      sdk_http_api.Failure(
-        413,
-        "file_too_large",
+      refusal.failure(refusal.FileTooLarge(
         location
-          <> " is "
-          <> int.to_string(size)
-          <> " bytes, over the "
-          <> int.to_string(folders.file_limit)
-          <> " byte limit",
-      )
-    folders.NotText(location) ->
-      sdk_http_api.Failure(
-        415,
-        "file_not_text",
-        location <> " is not UTF-8 text",
-      )
+        <> " is "
+        <> int.to_string(size)
+        <> " bytes, over the "
+        <> int.to_string(folders.file_limit)
+        <> " byte limit",
+      ))
+    folders.NotText(location) -> refusal.failure(refusal.FileNotText(location))
     folders.FileUnavailable(failure) -> folder_failure(failure)
   }
 }

@@ -436,21 +436,19 @@ pub fn content(
     use page <- result.try(case list.drop(parts, cursor.0), cursor {
       [], #(0, 0) -> Ok(None)
       [], _ ->
-        Error(sdk_http_api.Failure(
-          404,
-          "content_unknown",
-          "entry content was not found",
-        ))
+        Error(
+          refusal.failure(refusal.ContentUnknown("entry content was not found")),
+        )
       [part, ..], _ -> {
         use #(field, text) <- result.try(stored_text(ledger, id, part))
         use sliced <- result.try(
           text
           |> result.try(sdk_http_api.content_slice(_, cursor.1, 262_144))
-          |> result.replace_error(sdk_http_api.Failure(
-            503,
-            "content_unavailable",
-            "entry content is unavailable",
-          )),
+          |> result.replace_error(
+            refusal.failure(refusal.ContentUnavailable(
+              "entry content is unavailable",
+            )),
+          ),
         )
         Ok(Some(#(field, sliced)))
       }
@@ -653,11 +651,11 @@ fn content_walk(
           use #(piece, next_offset, complete) <- result.try(
             text
             |> result.try(sdk_http_api.content_slice(_, cursor.offset, 262_144))
-            |> result.replace_error(sdk_http_api.Failure(
-              503,
-              "content_unavailable",
-              "entry content is unavailable",
-            )),
+            |> result.replace_error(
+              refusal.failure(refusal.ContentUnavailable(
+                "entry content is unavailable",
+              )),
+            ),
           )
           let encoded =
             json.object([
@@ -707,11 +705,11 @@ fn stored_text(
       use source <- result.try(history_entry(ledger, id, source_id))
       list.find(source.parts, fn(part) { part.field == field })
       |> result.map(fn(part) { #(field, part_text(part)) })
-      |> result.replace_error(sdk_http_api.Failure(
-        503,
-        "content_unavailable",
-        "associated tool content is unavailable",
-      ))
+      |> result.replace_error(
+        refusal.failure(refusal.ContentUnavailable(
+          "associated tool content is unavailable",
+        )),
+      )
     }
     _ -> Ok(#(part.field, part_text(part)))
   }
@@ -806,19 +804,15 @@ pub fn image(
           _ -> Error(Nil)
         }
       })
-      |> result.replace_error(sdk_http_api.Failure(
-        404,
-        "content_unknown",
-        "entry image was not found",
-      )),
+      |> result.replace_error(
+        refusal.failure(refusal.ContentUnknown("entry image was not found")),
+      ),
     )
     use bytes <- result.try(
       images.bytes(storage.host(ledger), image)
-      |> result.replace_error(sdk_http_api.Failure(
-        503,
-        "content_unavailable",
-        "entry image is unavailable",
-      )),
+      |> result.replace_error(
+        refusal.failure(refusal.ContentUnavailable("entry image is unavailable")),
+      ),
     )
     let #(mime, body) = fitted_image(ledger, image, bytes, edge)
     // a fitted picture is a rendering. a range would index the wrong bytes.
@@ -893,11 +887,7 @@ fn history_entry(
       )
       use marker <- result.try(option.to_result(
         marker,
-        sdk_http_api.Failure(
-          404,
-          "entry_unknown",
-          "history entry was not found",
-        ),
+        refusal.failure(refusal.EntryUnknown),
       ))
       Ok(
         http_history.Entry(
@@ -926,11 +916,7 @@ fn history_entry(
         string.split(entry_id, "-")
         |> list.first
         |> result.try(int.parse)
-        |> result.replace_error(sdk_http_api.Failure(
-          404,
-          "entry_unknown",
-          "history entry was not found",
-        )),
+        |> result.replace_error(refusal.failure(refusal.EntryUnknown)),
       )
       use source <- result.try(
         conversation.read_range(
@@ -941,11 +927,7 @@ fn history_entry(
       )
       http_history.project(source)
       |> list.find(fn(entry) { entry.id == entry_id })
-      |> result.replace_error(sdk_http_api.Failure(
-        404,
-        "entry_unknown",
-        "history entry was not found",
-      ))
+      |> result.replace_error(refusal.failure(refusal.EntryUnknown))
     }
   }
 }

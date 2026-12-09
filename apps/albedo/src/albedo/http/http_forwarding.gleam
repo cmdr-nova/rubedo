@@ -81,7 +81,7 @@ pub fn collect(
       )
     })
     |> result.map_error(fn(reason) {
-      sdk_http_api.Failure(503, "storage_failed", reason)
+      refusal.failure(refusal.StorageFailed(reason))
     })
   })
 }
@@ -141,7 +141,7 @@ pub fn family(
       Error(family.UnknownSession(session)) ->
         Error(sdk_http_api.invalid("unknown session: " <> session))
       Error(family.StubStorage(reason)) ->
-        Error(sdk_http_api.Failure(503, "storage_failed", reason))
+        Error(refusal.failure(refusal.StorageFailed(reason)))
     }
   })
 }

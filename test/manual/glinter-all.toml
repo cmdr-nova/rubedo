@@ -70,6 +70,7 @@ ffi_usage = "off"
   "albedo_sqlite_close",
   "albedo_resolve_within",
   "albedo_http_options",
+  "albedo_refusal_owner",
 ]
 "packages/*/test/**/*.gleam" = [
   "albedo_clock",
@@ -95,6 +96,7 @@ ffi_usage = "off"
   "albedo_sqlite_close",
   "albedo_resolve_within",
   "albedo_http_options",
+  "albedo_refusal_owner",
 ]
 "extensions/*/test/**/*.gleam" = [
   "albedo_clock",
@@ -120,6 +122,7 @@ ffi_usage = "off"
   "albedo_sqlite_close",
   "albedo_resolve_within",
   "albedo_http_options",
+  "albedo_refusal_owner",
 ]
 "tools/*/test/**/*.gleam" = [
   "albedo_actor_call",
@@ -145,4 +148,5 @@ ffi_usage = "off"
   "albedo_sqlite_close",
   "albedo_resolve_within",
   "albedo_http_options",
+  "albedo_refusal_owner",
 ]

@@ -339,7 +339,9 @@ fn intake_route(
     Post, ["extensions", "webhooks", "hooks", _, "deliveries"] ->
       route(config, registry, boundary, req)
     _, _ ->
-      ingress_error(404, "not_found", "route is not on the webhook intake")
+      ingress_refusal(refusal.RouteNotFound(
+        "route is not on the webhook intake",
+      ))
   }
 }
 
@@ -367,11 +369,11 @@ fn route(
         <> ": "
         <> why,
       )
-      sdk_http_api.fail(sdk_http_api.Failure(
-        503,
-        "daemon_unavailable",
-        "daemon request process is unavailable",
-      ))
+      sdk_http_api.fail(
+        refusal.failure(refusal.DaemonUnavailable(
+          "daemon request process is unavailable",
+        )),
+      )
       |> response.set_header("connection", "close")
     }
   }
@@ -444,14 +446,9 @@ fn handle_request(
           )
           |> response.set_header("vary", "Origin, Accept")
         }
-        False -> ingress_error(403, "origin_forbidden", "origin is not allowed")
+        False -> ingress_refusal(refusal.OriginForbidden)
       }
-    _, _, _ ->
-      ingress_error(
-        403,
-        "request_authority_invalid",
-        "origin header must be unambiguous",
-      )
+    _, _, _ -> ingress_refusal(refusal.RequestAuthorityInvalid)
   }
 }
 
@@ -488,8 +485,7 @@ fn route_trusted(
   case path {
     ["extensions", name, ..rest] ->
       case registry.host(registry) {
-        Error(_) ->
-          ingress_error(503, "daemon_unavailable", "daemon is unavailable")
+        Error(_) -> ingress_refusal(refusal.DaemonShuttingDown)
         Ok(host) ->
           case
             runtime.global(host)
@@ -547,12 +543,7 @@ fn preflight(
     list.contains(["GET", "PUT", "PATCH", "POST", "DELETE"], method)
     && list.all(headers, list.contains(allowed_headers, _))
   case allowed {
-    False ->
-      ingress_error(
-        403,
-        "preflight_forbidden",
-        "preflight requests an unsupported method or header",
-      )
+    False -> ingress_refusal(refusal.PreflightForbidden)
     True ->
       response.new(204)
       |> response.set_header(
@@ -609,17 +600,16 @@ fn admitted(
   req: request.Request(mist.Connection),
   next: fn(request.Request(BitArray)) -> response.Response(mist.ResponseData),
 ) -> response.Response(mist.ResponseData) {
-  let failure = case admission {
-    extension.Admission(..) -> ingress_error
-    extension.RelayAdmission(..) -> relay_error
+  let refuse = fn(failure: sdk_http_api.Failure) {
+    case admission {
+      extension.Admission(..) -> ingress_failure(failure)
+      extension.RelayAdmission(..) ->
+        relay_error(failure.status, failure.code, failure.detail)
+    }
   }
   case admission.authorization == extension.DaemonToken && !bearer_valid {
     True ->
-      failure(
-        401,
-        "authentication_required",
-        "bearer authentication is required",
-      )
+      refuse(refusal.failure(refusal.AuthenticationRequired))
       |> response.set_header("www-authenticate", "Bearer")
     False -> {
       let encodings =
@@ -638,15 +628,10 @@ fn admitted(
         _, _ -> Error(Nil)
       }
       case compressed {
-        Error(_) ->
-          failure(
-            415,
-            "unsupported_encoding",
-            "content encoding is unsupported",
-          )
+        Error(_) -> refuse(refusal.failure(refusal.UnsupportedEncoding))
         Ok(compressed) ->
-          case body_length(req.headers, admission.body_limit, failure) {
-            Error(refusal) -> refusal
+          case parse_body_length(req.headers, admission.body_limit) {
+            Error(reason) -> refuse(body_length_failure(reason))
             Ok(length) -> {
               let read = case length {
                 // Mist reads the header itself and takes an unparsable value
@@ -666,7 +651,7 @@ fn admitted(
                     let size = bit_array.byte_size(body)
                     case length, compressed {
                       Some(length), _ if size != length ->
-                        failure(400, "invalid_request", "invalid request body")
+                        refuse(sdk_http_api.invalid("invalid request body"))
                       _, False -> next(request.set_body(req, body))
                       _, True ->
                         case
@@ -674,11 +659,9 @@ fn admitted(
                         {
                           Ok(body) -> next(request.set_body(req, body))
                           Error(_) ->
-                            failure(
-                              400,
-                              "invalid_request",
+                            refuse(sdk_http_api.invalid(
                               "request body does not decode within its limit",
-                            )
+                            ))
                         }
                     }
                   }
@@ -690,18 +673,32 @@ fn admitted(
                   }
                 }
                 Error(mist.MalformedBody) ->
-                  failure(400, "invalid_request", "invalid request body")
+                  refuse(sdk_http_api.invalid("invalid request body"))
                 Error(mist.ExcessBody) ->
-                  failure(
-                    413,
-                    "request_body_too_large",
-                    "request body exceeds its limit",
-                  )
+                  refuse(refusal.failure(refusal.RequestBodyTooLarge))
               }
             }
           }
       }
     }
+  }
+}
+
+type BodyLengthError {
+  AmbiguousFraming
+  UnsupportedTransfer
+  BodyTooLarge
+  InvalidContentLength
+  InvalidFraming
+}
+
+fn body_length_failure(error: BodyLengthError) -> sdk_http_api.Failure {
+  case error {
+    AmbiguousFraming -> sdk_http_api.invalid("ambiguous request framing")
+    UnsupportedTransfer -> refusal.failure(refusal.UnsupportedTransferEncoding)
+    BodyTooLarge -> refusal.failure(refusal.RequestBodyTooLarge)
+    InvalidContentLength -> sdk_http_api.invalid("invalid content length")
+    InvalidFraming -> sdk_http_api.invalid("invalid request framing")
   }
 }
 
@@ -714,6 +711,17 @@ pub fn body_length(
   limit: Int,
   failure: fn(Int, String, String) -> refusal,
 ) -> Result(Option(Int), refusal) {
+  parse_body_length(headers, limit)
+  |> result.map_error(fn(error) {
+    let problem = body_length_failure(error)
+    failure(problem.status, problem.code, problem.detail)
+  })
+}
+
+fn parse_body_length(
+  headers: List(#(String, String)),
+  limit: Int,
+) -> Result(Option(Int), BodyLengthError) {
   let lengths =
     list.filter(headers, fn(header) {
       string.lowercase(header.0) == "content-length"
@@ -728,25 +736,15 @@ pub fn body_length(
     || list.length(encodings) > 1
     || { lengths != [] && encodings != [] }
   {
-    True -> Error(failure(400, "invalid_request", "ambiguous request framing"))
+    True -> Error(AmbiguousFraming)
     False ->
       case encodings, lengths {
         [#(_, coding)], [] ->
           case chunked(coding) {
             True -> Ok(None)
-            False ->
-              Error(failure(
-                400,
-                "unsupported_transfer_encoding",
-                "transfer encoding is unsupported",
-              ))
+            False -> Error(UnsupportedTransfer)
           }
-        [_, ..], _ ->
-          Error(failure(
-            400,
-            "unsupported_transfer_encoding",
-            "transfer encoding is unsupported",
-          ))
+        [_, ..], _ -> Error(UnsupportedTransfer)
         [], [] -> Ok(Some(0))
         [], [#(_, value)] -> {
           let value = trim_ows(value)
@@ -760,18 +758,11 @@ pub fn body_length(
             })
           case valid, int.parse(value) {
             True, Ok(length) if length <= limit -> Ok(Some(length))
-            True, Ok(_) ->
-              Error(failure(
-                413,
-                "request_body_too_large",
-                "request body exceeds its limit",
-              ))
-            _, _ ->
-              Error(failure(400, "invalid_request", "invalid content length"))
+            True, Ok(_) -> Error(BodyTooLarge)
+            _, _ -> Error(InvalidContentLength)
           }
         }
-        _, _ ->
-          Error(failure(400, "invalid_request", "invalid request framing"))
+        _, _ -> Error(InvalidFraming)
       }
   }
 }
@@ -789,12 +780,16 @@ fn trim_ows(value: String) -> String {
 }
 
 /// The body has not been consumed, so Mist must close after this response.
-fn ingress_error(
-  status: Int,
-  code: String,
-  message: String,
+fn ingress_refusal(
+  reason: refusal.Refusal,
 ) -> response.Response(mist.ResponseData) {
-  sdk_http_api.fail(sdk_http_api.Failure(status, code, message))
+  ingress_failure(refusal.failure(reason))
+}
+
+fn ingress_failure(
+  failure: sdk_http_api.Failure,
+) -> response.Response(mist.ResponseData) {
+  sdk_http_api.fail(failure)
   |> response.set_header("connection", "close")
 }
 
@@ -1336,18 +1331,9 @@ fn protocol_method(path: List(String)) -> response.Response(mist.ResponseData) {
   }
   case methods {
     Some(methods) ->
-      sdk_http_api.fail(sdk_http_api.Failure(
-        405,
-        "method_not_allowed",
-        "method is not allowed for this resource",
-      ))
+      sdk_http_api.fail(refusal.failure(refusal.MethodNotAllowed))
       |> response.set_header("allow", methods)
-    None ->
-      sdk_http_api.fail(sdk_http_api.Failure(
-        404,
-        "resource_not_found",
-        "resource was not found",
-      ))
+    None -> sdk_http_api.fail(refusal.failure(refusal.ResourceNotFound))
   }
 }
 
@@ -1398,11 +1384,11 @@ fn dismissed_notices(
       decode.success,
     ),
   )
-  |> result.replace_error(sdk_http_api.Failure(
-    503,
-    "settings_unavailable",
-    "saved notice preferences are unavailable",
-  ))
+  |> result.replace_error(
+    refusal.failure(refusal.SettingsUnavailable(
+      "saved notice preferences are unavailable",
+    )),
+  )
 }
 
 fn protocol_server(
@@ -1432,11 +1418,7 @@ fn protocol_server(
     })
     use host <- result.try(
       registry.host(registry)
-      |> result.replace_error(sdk_http_api.Failure(
-        503,
-        "daemon_unavailable",
-        "daemon is unavailable",
-      )),
+      |> result.replace_error(refusal.failure(refusal.DaemonShuttingDown)),
     )
     // Clients find a live daemon through this answer, so a reading or notice
     // list that a slow disk or a held settings lock delays is left out of it
@@ -1616,12 +1598,7 @@ fn protocol_shutdown(
     use _ <- result.try(
       case supplied.0 == instance_id && supplied.1 > 0 && supplied.1 <= 30_000 {
         True -> Ok(Nil)
-        False ->
-          Error(sdk_http_api.Failure(
-            409,
-            "instance_changed",
-            "daemon instance or shutdown timeout is invalid",
-          ))
+        False -> Error(refusal.failure(refusal.InstanceChanged))
       },
     )
     let _ =

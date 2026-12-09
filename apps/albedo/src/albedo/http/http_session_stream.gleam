@@ -86,12 +86,7 @@ fn session_batch(
   use batch <- result.try(result.map(batch, json.to_string))
   case string.code_unit_size(batch) <= sdk_http_api.response_limit - 1024 {
     True -> Ok(batch)
-    False ->
-      Error(sdk_http_api.Failure(
-        503,
-        "snapshot_too_large",
-        "captured session exceeds the response budget",
-      ))
+    False -> Error(refusal.failure(refusal.SnapshotTooLarge))
   }
 }
 

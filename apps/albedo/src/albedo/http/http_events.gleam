@@ -274,12 +274,7 @@ fn subscribe(
     dict.has_key(state.follows, key) || dict.size(state.follows) < follow_limit
   {
     True -> Ok(Nil)
-    False ->
-      Error(sdk_http_api.Failure(
-        429,
-        "follow_limit",
-        "socket follow limit is 64",
-      ))
+    False -> Error(refusal.failure(refusal.FollowLimit(follow_limit)))
   }
   let state = case admission {
     Ok(_) -> drop(state, key)

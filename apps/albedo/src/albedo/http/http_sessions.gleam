@@ -419,7 +419,9 @@ fn acp_creation(
       use servers <- result.try(http_acp.resolve_servers(installed, servers))
       use identities <- result.try(
         acp.identities(config.home, servers)
-        |> result.map_error(sdk_http_api.Failure(503, "daemon_unavailable", _)),
+        |> result.map_error(fn(reason) {
+          refusal.failure(refusal.DaemonUnavailable(reason))
+        }),
       )
       let fresh = case history.get(storage.host(ledger), id) {
         Ok(_) -> None
@@ -693,12 +695,7 @@ pub fn catalog(
         use _ <- result.try(
           case cursor.1 >= 0 && revision != "" && cursor.2 == revision {
             True -> Ok(Nil)
-            False ->
-              Error(sdk_http_api.Failure(
-                409,
-                "catalog_changed",
-                "catalog continuation belongs to an earlier observation",
-              ))
+            False -> Error(refusal.failure(refusal.CatalogContinuationChanged))
           },
         )
         Ok(#(cursor.0, cursor.1))
@@ -943,10 +940,10 @@ pub fn input(
         use _ <- result.try(case moves.moved(ledger, id) {
           Ok(Some(record)) -> {
             let moved = moves.refusal(record)
-            Error(sdk_http_api.Failure(409, moved.code, moved.detail))
+            Error(refusal.failure(refusal.SessionMoved(moved.detail)))
           }
           Ok(None) -> Ok(Nil)
-          Error(reason) -> Error(sdk_http_api.Failure(500, "storage", reason))
+          Error(reason) -> Error(refusal.failure(refusal.StorageError(reason)))
         })
         use marker <- result.try(
           history.acp_marker(storage.host(ledger), id)
@@ -1235,22 +1232,13 @@ fn input_outcome(
       if outcome.receipt.operation.target == session_id
       && outcome.receipt.operation.kind != operations.Create
     -> Ok(outcome)
-    Some(_) ->
-      Error(sdk_http_api.Failure(
-        409,
-        "input_conflict",
-        "identity belongs to another resource",
-      ))
+    Some(_) -> Error(refusal.failure(refusal.InputResourceConflict))
     None -> {
       use _ <- result.try(
         operations.validate_id(id, usage.now())
         |> result.map_error(refusal.failure),
       )
-      Error(sdk_http_api.Failure(
-        404,
-        "input_unknown",
-        "input decision is not known",
-      ))
+      Error(refusal.failure(refusal.InputUnknown))
     }
   }
 }
@@ -1285,13 +1273,12 @@ fn input_decision_response(
 fn rejection_failure(receipt: operations.Receipt) -> sdk_http_api.Failure {
   case receipt.rejection {
     Some(reason) ->
-      sdk_http_api.Failure(reason.status, reason.code, reason.detail)
-    None ->
-      sdk_http_api.Failure(
-        receipt.http_status,
-        "rejection_unavailable",
-        "the retained decision has no recorded rejection detail",
-      )
+      refusal.failure(refusal.RetainedRejection(
+        reason.status,
+        reason.code,
+        reason.detail,
+      ))
+    None -> refusal.failure(refusal.RejectionUnavailable(receipt.http_status))
   }
 }
 
@@ -1645,11 +1632,7 @@ pub fn context(
           |> result.map_error(fn(reason) {
             case reason {
               refusal.ContextChanged ->
-                sdk_http_api.Failure(
-                  410,
-                  "context_changed",
-                  "prepared context changed; refresh the summary",
-                )
+                refusal.failure(refusal.ContextSummaryChanged)
               _ -> refusal.failure(reason)
             }
           }),
@@ -1665,7 +1648,7 @@ pub fn context(
             use section <- result.try(
               context_snapshot.page(snapshot, section, page)
               |> result.map_error(fn(reason) {
-                sdk_http_api.Failure(404, "context_section_unknown", reason)
+                refusal.failure(refusal.ContextSectionUnknown(reason))
               }),
             )
             Ok(sdk_http_api.reply(200, http_wire.context_page(section)))
@@ -2185,7 +2168,7 @@ fn shaken(
   session.shake(worker, selectors)
   |> result.map(sdk_http_api.reply(200, _))
   |> result.map_error(fn(reason) {
-    sdk_http_api.Failure(409, "shake_refused", reason)
+    refusal.failure(refusal.ShakeRefused(reason))
   })
 }
 
@@ -2266,12 +2249,7 @@ pub fn rewind(
 fn summary_failure(error: Refusal) -> sdk_http_api.Failure {
   case error {
     refusal.Busy(_) | refusal.CheckpointNotFound -> refusal.failure(error)
-    _ ->
-      sdk_http_api.Failure(
-        502,
-        "rewind_summary_failed",
-        sdk_http_api.scalar_prefix(refusal.explain(error), 512),
-      )
+    _ -> refusal.failure(refusal.RewindSummaryFailed(refusal.explain(error)))
   }
 }
 
@@ -2390,11 +2368,7 @@ pub fn restart(
     use report <- result.try(
       session.restart_kernel(worker, None)
       |> result.map_error(fn(reason) {
-        sdk_http_api.Failure(
-          503,
-          "kernel_restart_failed",
-          sdk_http_api.scalar_prefix(reason, 512),
-        )
+        refusal.failure(refusal.KernelRestartFailed(reason))
       }),
     )
     Ok(sdk_http_api.reply(200, session.kernel_restart_json(report)))
@@ -2430,11 +2404,7 @@ pub fn compaction(
               operations.validate_id(action_id, usage.now())
               |> result.map_error(refusal.failure),
             )
-            Error(sdk_http_api.Failure(
-              404,
-              "compaction_unknown",
-              "compaction receipt not found",
-            ))
+            Error(refusal.failure(refusal.CompactionUnknown))
           }
         }
       }
