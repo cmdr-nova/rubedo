@@ -337,38 +337,7 @@ fn admit(
         )
       })
   })
-  let request = request(base, id, fingerprint, target)
-  let submission =
-    turn.Submission(
-      "input " <> int.to_string(id),
-      "input " <> int.to_string(id),
-      "",
-      turn.Chat,
-      [],
-      Some(request.id),
-      Some(request.id),
-      None,
-      [],
-      None,
-    )
-  let outcome =
-    store.query(ledger, fn(db) {
-      store.transaction_with(db, refusal.Unavailable, fn() {
-        operations.admit_pending_in(
-          db,
-          request,
-          fn(db) {
-            case inbox.insert(db, session(target), "you", submission) {
-              Ok(True) -> Ok(Nil)
-              Ok(False) -> Error(refusal.QueueFull)
-              Error(error) -> Error(refusal.Unavailable(error))
-            }
-          },
-          202,
-          "",
-        )
-      })
-    })
+  let outcome = submit_pending(ledger, base, id, fingerprint, target)
   option.map(trigger, fn(_) {
     let assert Ok(Nil) =
       store.query(ledger, fn(db) {
@@ -415,6 +384,47 @@ fn admit(
         }
       }
   }
+}
+
+fn submit_pending(
+  ledger: store.Store,
+  base: Int,
+  id: Int,
+  fingerprint: Int,
+  target: Int,
+) -> Result(operations.Receipt, refusal.Refusal) {
+  let request = request(base, id, fingerprint, target)
+  let submission =
+    turn.Submission(
+      "input " <> int.to_string(id),
+      "input " <> int.to_string(id),
+      "",
+      turn.Chat,
+      [],
+      Some(request.id),
+      Some(request.id),
+      None,
+      [],
+      None,
+    )
+
+  store.query(ledger, fn(db) {
+    store.transaction_with(db, refusal.Unavailable, fn() {
+      operations.admit_pending_in(
+        db,
+        request,
+        fn(db) {
+          case inbox.insert(db, session(target), "you", submission) {
+            Ok(True) -> Ok(Nil)
+            Ok(False) -> Error(refusal.QueueFull)
+            Error(error) -> Error(refusal.Unavailable(error))
+          }
+        },
+        202,
+        "",
+      )
+    })
+  })
 }
 
 /// A repeat of a known id: the same intent replays the receipt, another is
