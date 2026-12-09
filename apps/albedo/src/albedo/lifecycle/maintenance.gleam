@@ -422,31 +422,39 @@ fn release_unowned(
       }
     })
   // Still over the budget: the kept ones go too, the longest unattended first.
-  let _remaining_over =
-    list.reverse(kept)
-    |> list.fold(over, fn(over, entry) {
-      let #(id, kernel) = entry
-      case over > 0 {
-        True -> {
-          io.println(
-            "kernel budget: released session "
-            <> id
-            <> "'s reattached kernel with state it could not save; its next restore names what was lost",
-          )
-          restart_log.log(restart_log.describe(
-            id,
-            instance(kernel),
-            None,
-            restart_log.Budget,
-            None,
-          ))
-          runtime.forget_session(sweep.host, id)
-          over - kilobytes(kernel)
-        }
-        False -> over
-      }
-    })
+  let _remaining_over = release_unsaved_kernels(kept, over, sweep, kilobytes)
   Nil
+}
+
+fn release_unsaved_kernels(
+  kept: List(#(String, runtime.Session)),
+  over: Int,
+  sweep: Sweep,
+  kilobytes: fn(runtime.Session) -> Int,
+) -> Int {
+  list.reverse(kept)
+  |> list.fold(over, fn(over, entry) {
+    let #(id, kernel) = entry
+    case over > 0 {
+      True -> {
+        io.println(
+          "kernel budget: released session "
+          <> id
+          <> "'s reattached kernel with state it could not save; its next restore names what was lost",
+        )
+        restart_log.log(restart_log.describe(
+          id,
+          instance(kernel),
+          None,
+          restart_log.Budget,
+          None,
+        ))
+        runtime.forget_session(sweep.host, id)
+        over - kilobytes(kernel)
+      }
+      False -> over
+    }
+  })
 }
 
 fn expire(
