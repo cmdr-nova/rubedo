@@ -101,43 +101,7 @@ fn claimed(model: Model) -> List(String) {
 /// The expected outcome of `op`, written from the documented rules.
 fn step(model: Model, op: Op) -> #(Model, Result(Nil, refusal.Refusal)) {
   case op {
-    Spawn(parent, name) -> {
-      let assert Ok(above) = nth(model.nodes, parent)
-      let name = "agent" <> int.to_string(name)
-      let siblings = children(model, above.id)
-      let depth = above.depth + 1
-      let open = list.count(siblings, fn(node) { !node.closed })
-      case
-        list.contains(claimed(model), above.id),
-        model.limits.depth,
-        model.limits.children,
-        list.any(siblings, fn(node) { node.name == name })
-      {
-        True, _, _, _ -> #(model, Error(refusal.DeletionInProgress))
-        _, settings.Limited(deepest), _, _ if depth > deepest -> #(
-          model,
-          Error(refusal.DepthLimit(deepest)),
-        )
-        _, _, settings.Limited(most), _ if open >= most -> #(
-          model,
-          Error(refusal.ChildrenLimit(most)),
-        )
-        _, _, _, True -> #(model, Error(refusal.ChildAddressTaken(name)))
-        _, _, _, False -> {
-          let id = "node-" <> int.to_string(model.next)
-          #(
-            Model(
-              ..model,
-              nodes: list.append(model.nodes, [
-                Node(id, Some(above.id), name, depth, False),
-              ]),
-              next: model.next + 1,
-            ),
-            Ok(Nil),
-          )
-        }
-      }
-    }
+    Spawn(parent, name) -> spawn_child(model, parent, name)
     Close(node) -> {
       let assert Ok(target) = nth(model.nodes, node)
       #(
@@ -153,31 +117,7 @@ fn step(model: Model, op: Op) -> #(Model, Result(Nil, refusal.Refusal)) {
         Ok(Nil),
       )
     }
-    Claim(node, whole) -> {
-      let assert Ok(target) = nth(model.nodes, node)
-      let captured = case whole {
-        True -> subtree(model, target.id)
-        False -> [target.id]
-      }
-      case
-        !whole && children(model, target.id) != [],
-        list.any(captured, list.contains(claimed(model), _))
-      {
-        True, _ -> #(model, Error(refusal.SessionHasChildren))
-        _, True -> #(model, Error(refusal.DeletionInProgress))
-        False, False -> {
-          let token = "claim-" <> int.to_string(model.next)
-          #(
-            Model(
-              ..model,
-              claims: list.append(model.claims, [#(token, captured)]),
-              next: model.next + 1,
-            ),
-            Ok(Nil),
-          )
-        }
-      }
-    }
+    Claim(node, whole) -> claim_nodes(model, node, whole)
     Release(claim) ->
       case nth(model.claims, claim) {
         Error(Nil) -> #(model, Ok(Nil))
@@ -189,6 +129,78 @@ fn step(model: Model, op: Op) -> #(Model, Result(Nil, refusal.Refusal)) {
           Ok(Nil),
         )
       }
+  }
+}
+
+fn spawn_child(
+  model: Model,
+  parent: Int,
+  name: Int,
+) -> #(Model, Result(Nil, refusal.Refusal)) {
+  let assert Ok(above) = nth(model.nodes, parent)
+  let name = "agent" <> int.to_string(name)
+  let siblings = children(model, above.id)
+  let depth = above.depth + 1
+  let open = list.count(siblings, fn(node) { !node.closed })
+  case
+    list.contains(claimed(model), above.id),
+    model.limits.depth,
+    model.limits.children,
+    list.any(siblings, fn(node) { node.name == name })
+  {
+    True, _, _, _ -> #(model, Error(refusal.DeletionInProgress))
+    _, settings.Limited(deepest), _, _ if depth > deepest -> #(
+      model,
+      Error(refusal.DepthLimit(deepest)),
+    )
+    _, _, settings.Limited(most), _ if open >= most -> #(
+      model,
+      Error(refusal.ChildrenLimit(most)),
+    )
+    _, _, _, True -> #(model, Error(refusal.ChildAddressTaken(name)))
+    _, _, _, False -> {
+      let id = "node-" <> int.to_string(model.next)
+      #(
+        Model(
+          ..model,
+          nodes: list.append(model.nodes, [
+            Node(id, Some(above.id), name, depth, False),
+          ]),
+          next: model.next + 1,
+        ),
+        Ok(Nil),
+      )
+    }
+  }
+}
+
+fn claim_nodes(
+  model: Model,
+  node: Int,
+  whole: Bool,
+) -> #(Model, Result(Nil, refusal.Refusal)) {
+  let assert Ok(target) = nth(model.nodes, node)
+  let captured = case whole {
+    True -> subtree(model, target.id)
+    False -> [target.id]
+  }
+  case
+    !whole && children(model, target.id) != [],
+    list.any(captured, list.contains(claimed(model), _))
+  {
+    True, _ -> #(model, Error(refusal.SessionHasChildren))
+    _, True -> #(model, Error(refusal.DeletionInProgress))
+    False, False -> {
+      let token = "claim-" <> int.to_string(model.next)
+      #(
+        Model(
+          ..model,
+          claims: list.append(model.claims, [#(token, captured)]),
+          next: model.next + 1,
+        ),
+        Ok(Nil),
+      )
+    }
   }
 }
 
