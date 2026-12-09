@@ -185,13 +185,7 @@ pub fn describe(
       Error("MCP catalogue is too large or ambiguous")
     }
     True -> {
-      let sign_in =
-        list.filter_map(offline, fn(server) {
-          case server.2 {
-            NeedsSignIn(reason) -> Ok(#(server.0, reason))
-            _ -> Error(Nil)
-          }
-        })
+      let sign_in = sign_in_reasons(offline)
       let context =
         list.append(
           catalogue.catalogue_context(label, catalogues),
@@ -219,6 +213,15 @@ pub fn describe(
       ))
     }
   }
+}
+
+fn sign_in_reasons(offline: List(Offline)) -> List(#(String, String)) {
+  list.filter_map(offline, fn(server) {
+    case server.2 {
+      NeedsSignIn(reason) -> Ok(#(server.0, reason))
+      _ -> Error(Nil)
+    }
+  })
 }
 
 /// Each successful link has acknowledged ownership of its cold client. On
