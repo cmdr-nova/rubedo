@@ -27,41 +27,61 @@ const jobCommandCap = 48
 var jobDuration = regexp.MustCompile(`^\d+(\.\d+)?s$`)
 
 func parseJobLine(line string) (jobLine, bool) {
-	var item jobLine
-	rest, ok := strings.CutPrefix(line, "job finished")
+	rest, host, isCell, ok := parseJobPrefix(line)
 	if !ok {
-		if rest, item.cell = strings.CutPrefix(line, "cell finished"); !item.cell {
-			return item, false
-		}
-	} else if after, remote := strings.CutPrefix(rest, " on "); remote {
-		host, tail, found := strings.Cut(after, " (")
-		if !found {
-			return item, false
-		}
-		item.host, rest = strings.TrimSpace(host), " ("+tail
+		return jobLine{}, false
 	}
 	summary, found := strings.CutPrefix(rest, " (")
 	if !found {
-		return item, false
+		return jobLine{}, false
 	}
 	summary, command, found := strings.Cut(summary, "): ")
 	if !found {
-		return item, false
+		return jobLine{}, false
 	}
+	outcome, failed := parseJobSummary(summary)
+	return jobLine{
+		cell:    isCell,
+		host:    host,
+		outcome: outcome,
+		command: formatJobCommand(command, isCell),
+		failed:  failed,
+	}, true
+}
+
+func parseJobPrefix(line string) (rest, host string, isCell, ok bool) {
+	if after, found := strings.CutPrefix(line, "job finished"); found {
+		if remoteTail, remote := strings.CutPrefix(after, " on "); remote {
+			remoteHost, tail, cut := strings.Cut(remoteTail, " (")
+			if !cut {
+				return "", "", false, false
+			}
+			return " (" + tail, strings.TrimSpace(remoteHost), false, true
+		}
+		return after, "", false, true
+	}
+	if after, found := strings.CutPrefix(line, "cell finished"); found {
+		return after, "", true, true
+	}
+	return "", "", false, false
+}
+
+func parseJobSummary(summary string) (string, bool) {
 	var notes []string
 	duration := ""
+	failed := false
 	for part := range strings.SplitSeq(summary, ",") {
 		part = strings.TrimSpace(part)
 		switch {
 		case part == "" || part == "exit_code=0" || part == "status=ok" || part == "unknown duration":
 		case strings.HasPrefix(part, "exit_code="):
-			item.failed = true
+			failed = true
 			notes = append(notes, "exit "+strings.TrimPrefix(part, "exit_code="))
 		case strings.HasPrefix(part, "status="):
-			item.failed = true
+			failed = true
 			notes = append(notes, strings.TrimPrefix(part, "status="))
 		case part == "timed out":
-			item.failed = true
+			failed = true
 			notes = append(notes, part)
 		case strings.HasPrefix(part, "ran "):
 			duration = strings.TrimPrefix(part, "ran ")
@@ -74,16 +94,19 @@ func parseJobLine(line string) (jobLine, bool) {
 	if duration != "" {
 		notes = append(notes, duration)
 	}
-	item.outcome = strings.Join(notes, " · ")
+	return strings.Join(notes, " · "), failed
+}
+
+func formatJobCommand(command string, isCell bool) string {
 	fields := strings.Fields(command)
-	if !item.cell && len(fields) > 0 && strings.Contains(fields[0], "/") {
+	if !isCell && len(fields) > 0 && strings.Contains(fields[0], "/") {
 		fields[0] = path.Base(fields[0])
 	}
-	item.command = strings.Join(fields, " ")
-	if runes := []rune(item.command); len(runes) > jobCommandCap {
-		item.command = string(runes[:jobCommandCap-1]) + "…"
+	formatted := strings.Join(fields, " ")
+	if runes := []rune(formatted); len(runes) > jobCommandCap {
+		return string(runes[:jobCommandCap-1]) + "…"
 	}
-	return item, true
+	return formatted
 }
 
 // compactJobNote is the one-row summary of a note made only of job and cell
@@ -105,21 +128,29 @@ func compactJobNote(text string) (string, bool) {
 		return "", false
 	}
 	if len(items) == 1 {
-		item := items[0]
-		parts := []string{"job"}
-		switch {
-		case item.cell:
-			parts[0] = "cell"
-		case item.host != "":
-			parts[0] = "job on " + item.host
-		}
-		for _, part := range []string{item.command, item.outcome} {
-			if part != "" {
-				parts = append(parts, part)
-			}
-		}
-		return strings.Join(parts, " · "), true
+		return formatSingleJobNote(items[0]), true
 	}
+	return formatMultiJobNote(items), true
+}
+
+func formatSingleJobNote(item jobLine) string {
+	label := "job"
+	switch {
+	case item.cell:
+		label = "cell"
+	case item.host != "":
+		label = "job on " + item.host
+	}
+	parts := []string{label}
+	for _, part := range []string{item.command, item.outcome} {
+		if part != "" {
+			parts = append(parts, part)
+		}
+	}
+	return strings.Join(parts, " · ")
+}
+
+func formatMultiJobNote(items []jobLine) string {
 	failed, cells := 0, 0
 	for _, item := range items {
 		if item.failed {
@@ -143,5 +174,5 @@ func compactJobNote(text string) (string, bool) {
 	if items[0].command != "" {
 		label += fmt.Sprintf(" · %s (+%d)", items[0].command, len(items)-1)
 	}
-	return label, true
+	return label
 }

@@ -29,68 +29,84 @@ type ShortcutMenu struct {
 	selected, first, visible, inner, inset, left, top int
 }
 
+func collectShortcutActions(hints []Hint) (map[string]string, []shortcutAction, int) {
+	labels := make(map[string]string, len(hints))
+	bindings := map[string][]string{}
+	primary := map[string]bool{}
+	for _, hint := range hints {
+		labels[hint.Key] = hint.KeyLabel()
+		if hint.AliasFor == "" {
+			primary[hint.Key] = true
+			continue
+		}
+		if !slices.Contains(bindings[hint.AliasFor], hint.Key) {
+			bindings[hint.AliasFor] = append(bindings[hint.AliasFor], hint.Key)
+		}
+	}
+	var actions []shortcutAction
+	labelWidth := 0
+	seen := map[string]bool{}
+	for _, hint := range hints {
+		if hint.Key == "" || seen[hint.Key] || hint.AliasFor != "" && primary[hint.AliasFor] {
+			continue
+		}
+		actions = append(actions, shortcutAction{name: hint.Does, keys: append([]string{hint.Key}, bindings[hint.Key]...)})
+		labelWidth = max(labelWidth, ansi.StringWidth(hint.Does))
+		seen[hint.Key] = true
+	}
+	return labels, actions, labelWidth
+}
+
+func layoutActionLines(actionIndex int, action shortcutAction, labels map[string]string, labelWidth, gap, inner int) []shortcutLine {
+	label := ansi.Truncate(action.name, labelWidth, "…")
+	column := labelWidth + gap
+	line := shortcutLine{
+		action:      actionIndex,
+		aliasColumn: column,
+		text:        DefaultStyles.Faint.Render(label) + strings.Repeat(" ", column-ansi.StringWidth(label)),
+	}
+	var lines []shortcutLine
+	for keyIndex, id := range action.keys {
+		key := labels[id]
+		separator := ""
+		if keyIndex != line.firstKey {
+			separator = "  "
+		}
+		if ansi.StringWidth(line.text)+len(separator)+ansi.StringWidth(key) > inner {
+			separator = ""
+			line.endKey = keyIndex
+			lines = append(lines, line)
+			line = shortcutLine{action: actionIndex, firstKey: keyIndex, aliasColumn: 0}
+		}
+		line.text += separator + DefaultStyles.Prompt.Bold(true).Render(key)
+	}
+	line.endKey = len(action.keys)
+	return append(lines, line)
+}
+
 func NewShortcutMenu(hints []Hint, selected, offset, width, height int) ShortcutMenu {
 	inset, gap := MenuSpacing(width)
 	frame := 2 * (1 + inset)
-	m := ShortcutMenu{inset: inset, inner: max(1, min(56, width-frame))}
-	m.labels = make(map[string]string, len(hints))
-	bindings := map[string][]string{}
-	primary := map[string]bool{}
-	for _, h := range hints {
-		m.labels[h.Key] = h.KeyLabel()
-		if h.AliasFor == "" {
-			primary[h.Key] = true
-			continue
-		}
-		if !slices.Contains(bindings[h.AliasFor], h.Key) {
-			bindings[h.AliasFor] = append(bindings[h.AliasFor], h.Key)
-		}
-	}
-	labelWidth := 0
-	seen := map[string]bool{}
-	for _, h := range hints {
-		if h.Key == "" || seen[h.Key] || h.AliasFor != "" && primary[h.AliasFor] {
-			continue
-		}
-		m.actions = append(m.actions, shortcutAction{name: h.Does, keys: append([]string{h.Key}, bindings[h.Key]...)})
-		labelWidth = max(labelWidth, ansi.StringWidth(h.Does))
-		seen[h.Key] = true
-	}
-	m.selected = max(-1, min(selected, len(m.actions)-1))
-	labelWidth = min(labelWidth, max(1, m.inner/2-2))
+	menu := ShortcutMenu{inset: inset, inner: max(1, min(56, width-frame))}
+	var labelWidth int
+	menu.labels, menu.actions, labelWidth = collectShortcutActions(hints)
+	menu.selected = max(-1, min(selected, len(menu.actions)-1))
+	labelWidth = min(labelWidth, max(1, menu.inner/2-2))
 	start, end := 0, 0
-	for i, a := range m.actions {
-		if i == m.selected {
-			start = len(m.lines)
+	for i, action := range menu.actions {
+		if i == menu.selected {
+			start = len(menu.lines)
 		}
-		label := ansi.Truncate(a.name, labelWidth, "…")
-		column := labelWidth + gap
-		line := shortcutLine{action: i, aliasColumn: column, text: DefaultStyles.Faint.Render(label) + strings.Repeat(" ", column-ansi.StringWidth(label))}
-		for k, id := range a.keys {
-			key := m.labels[id]
-			separator := ""
-			if k != line.firstKey {
-				separator = "  "
-			}
-			if ansi.StringWidth(line.text)+len(separator)+ansi.StringWidth(key) > m.inner {
-				separator = ""
-				line.endKey = k
-				m.lines = append(m.lines, line)
-				line = shortcutLine{action: i, firstKey: k, aliasColumn: 0}
-			}
-			line.text += separator + DefaultStyles.Prompt.Bold(true).Render(key)
-		}
-		line.endKey = len(a.keys)
-		m.lines = append(m.lines, line)
-		if i == m.selected {
-			end = len(m.lines)
+		menu.lines = append(menu.lines, layoutActionLines(i, action, menu.labels, labelWidth, gap, menu.inner)...)
+		if i == menu.selected {
+			end = len(menu.lines)
 		}
 	}
-	m.visible = min(len(m.lines), max(1, height-6))
-	m.first = min(max(0, len(m.lines)-m.visible), min(start, max(offset, end-m.visible)))
-	m.left = max(0, (width-m.inner-frame)/2) + 1 + inset
-	m.top = max(0, (height-min(height, m.visible+6))/2) + 3
-	return m
+	menu.visible = min(len(menu.lines), max(1, height-6))
+	menu.first = min(max(0, len(menu.lines)-menu.visible), min(start, max(offset, end-menu.visible)))
+	menu.left = max(0, (width-menu.inner-frame)/2) + 1 + inset
+	menu.top = max(0, (height-min(height, menu.visible+6))/2) + 3
+	return menu
 }
 
 func (m ShortcutMenu) Cursor() (selected, offset int) { return m.selected, m.first }

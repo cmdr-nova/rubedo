@@ -254,7 +254,7 @@ func (m *ChatModel) handleBtwResult(msg tea.Msg) (tea.Cmd, bool) {
 }
 
 func (m *ChatModel) handleSideQuestionAsked(msg ChatSideQuestionAskedMsg) tea.Cmd {
-	if msg.SessionID != m.SessionID || msg.Generation != m.Generation {
+	if !m.isCurrentSession(msg.SessionID, msg.Generation) {
 		return nil
 	}
 	if m.btw.pending == nil || msg.QuestionID != m.btw.pending.id {
@@ -263,13 +263,7 @@ func (m *ChatModel) handleSideQuestionAsked(msg ChatSideQuestionAskedMsg) tea.Cm
 	observed, dismissed := m.btw.pending.observed, m.btw.pending.dismissed
 	m.btw.pending = nil
 	if observed {
-		if msg.Err != nil && m.btw.exchange != nil && m.btw.exchange.ID != msg.QuestionID {
-			m.AddError(msg.Err.Error())
-		}
-		if dismissed && m.btw.exchange != nil && m.btw.exchange.ID == msg.QuestionID && m.btw.exchange.Status == "running" {
-			return m.btwCancelCmd(msg.QuestionID)
-		}
-		return nil
+		return m.handleObservedSideQuestion(msg, dismissed)
 	}
 	if msg.Err != nil {
 		m.btw.open = false
@@ -281,6 +275,16 @@ func (m *ChatModel) handleSideQuestionAsked(msg ChatSideQuestionAskedMsg) tea.Cm
 	m.setSideQuestion(msg.Result)
 	m.btw.open = !dismissed
 	if dismissed && msg.Result.Status == "running" {
+		return m.btwCancelCmd(msg.QuestionID)
+	}
+	return nil
+}
+
+func (m *ChatModel) handleObservedSideQuestion(msg ChatSideQuestionAskedMsg, dismissed bool) tea.Cmd {
+	if msg.Err != nil && m.btw.exchange != nil && m.btw.exchange.ID != msg.QuestionID {
+		m.AddError(msg.Err.Error())
+	}
+	if dismissed && m.btw.exchange != nil && m.btw.exchange.ID == msg.QuestionID && m.btw.exchange.Status == "running" {
 		return m.btwCancelCmd(msg.QuestionID)
 	}
 	return nil
@@ -314,30 +318,50 @@ func (m *ChatModel) btwPanelView(width, height int) []string {
 	inner := max(10, outer-6)
 	maxRows := max(7, height*2/5)
 
-	var question, status string
-	var answer []string
+	question, status, answer := m.btwPanelContent(inner)
+	head := m.btwPanelHeader(question, status, inner)
+	hint := ansi.Strip(chrome.KeyHints(m.btwPanelHints(len(answer) > 0)...))
+
+	// head, a blank row and the hint stay; the answer gets what is left.
+	visible := max(1, maxRows-2-len(head)-2)
+	m.btw.maxScroll = max(0, len(answer)-visible)
+	m.btw.scroll = max(0, min(m.btw.scroll, m.btw.maxScroll))
+	body := slices.Clone(head)
+	if len(answer) > 0 {
+		body = append(body, "")
+		body = append(body, answer[m.btw.scroll:min(len(answer), m.btw.scroll+visible)]...)
+	}
+	body = append(body, "")
+	body = append(body, strings.Repeat(" ", max(0, inner-ansi.StringWidth(hint)))+chrome.DefaultStyles.Faint.Render(hint))
+	return cdFrame("/btw", body, outer)
+}
+
+func (m *ChatModel) btwPanelContent(inner int) (question, status string, answer []string) {
 	switch {
 	case m.btw.pending != nil && !m.btw.pending.observed:
-		question, status = m.btw.pending.question, "asking…"
+		return m.btw.pending.question, "asking…", nil
 	case m.btw.exchange != nil:
 		exchange := m.btw.exchange
-		question = exchange.Question
 		switch exchange.Status {
 		case "running":
-			status = "asking…"
+			return exchange.Question, "asking…", nil
 		case "failed":
-			status = btwText(exchange.Error)
+			return exchange.Question, btwText(exchange.Error), nil
 		case "cancelled":
-			status = "cancelled"
+			return exchange.Question, "cancelled", nil
 		case "answered":
-			answer = strings.Split(strings.Trim(RenderMarkdownAnsi(btwText(exchange.Answer), inner), "\n"), "\n")
+			rendered := strings.Trim(RenderMarkdownAnsi(btwText(exchange.Answer), inner), "\n")
+			return exchange.Question, "", strings.Split(rendered, "\n")
 		}
+		return exchange.Question, "", nil
 	case m.btw.notice != "":
-		question = m.btw.notice
+		return m.btw.notice, "", nil
 	default:
-		question = "No side question yet."
+		return "No side question yet.", "", nil
 	}
+}
 
+func (m *ChatModel) btwPanelHeader(question, status string, inner int) []string {
 	var head []string
 	for line := range strings.SplitSeq(ansi.Wrap(question, inner, " "), "\n") {
 		head = append(head, line)
@@ -356,21 +380,7 @@ func (m *ChatModel) btwPanelView(width, height int) []string {
 			head = append(head, chrome.DefaultStyles.Error.Render(line))
 		}
 	}
-
-	hint := ansi.Strip(chrome.KeyHints(m.btwPanelHints(len(answer) > 0)...))
-
-	// head, a blank row and the hint stay; the answer gets what is left.
-	visible := max(1, maxRows-2-len(head)-2)
-	m.btw.maxScroll = max(0, len(answer)-visible)
-	m.btw.scroll = max(0, min(m.btw.scroll, m.btw.maxScroll))
-	body := slices.Clone(head)
-	if len(answer) > 0 {
-		body = append(body, "")
-		body = append(body, answer[m.btw.scroll:min(len(answer), m.btw.scroll+visible)]...)
-	}
-	body = append(body, "")
-	body = append(body, strings.Repeat(" ", max(0, inner-ansi.StringWidth(hint)))+chrome.DefaultStyles.Faint.Render(hint))
-	return cdFrame("/btw", body, outer)
+	return head
 }
 
 func (m *ChatModel) btwPanelHints(hasAnswer bool) []chrome.Hint {

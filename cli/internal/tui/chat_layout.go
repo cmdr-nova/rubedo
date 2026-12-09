@@ -13,6 +13,11 @@ func wrapOrChunkLine(line string, width int) []string {
 	if ansi.StringWidth(line) <= width {
 		return []string{line}
 	}
+	rows := wrapLineWords(line, width)
+	return reopenRowStyles(rows)
+}
+
+func wrapLineWords(line string, width int) []string {
 	// Match wrap-ansi's hard:true, trim:false word placement: a separator
 	// consumes a cell before deciding whether the next word fits.
 	words := strings.Split(line, " ")
@@ -20,53 +25,70 @@ func wrapOrChunkLine(line string, width int) []string {
 	used := 0
 	for i, word := range words {
 		if i > 0 {
-			if used >= width {
-				rows = append(rows, "")
-				used = 0
-			}
-			rows[len(rows)-1] += " "
-			used++
+			rows, used = appendSeparatorSpace(rows, used, width)
 		}
-		wordWidth := ansi.StringWidth(word)
-		if wordWidth > width {
-			remaining := width - used
-			breaksHere := 1 + (wordWidth-remaining-1)/width
-			breaksNext := (wordWidth - 1) / width
-			if breaksNext < breaksHere {
-				rows = append(rows, "")
-			}
-			wrapped := strings.Split(ansi.Hardwrap(rows[len(rows)-1]+word, width, true), "\n")
-			rows[len(rows)-1] = wrapped[0]
-			rows = append(rows, wrapped[1:]...)
-			used = ansi.StringWidth(rows[len(rows)-1])
-			continue
-		}
-		if used+wordWidth > width && used > 0 && wordWidth > 0 {
-			rows = append(rows, "")
-			used = 0
-		}
-		rows[len(rows)-1] += word
-		used += wordWidth
+		rows, used = appendWrappedWord(rows, word, used, width)
 	}
-	// Every viewport row can be rendered alone after a history scroll. Reopen
-	// styles that cross a physical wrap, as wrap-ansi does for the TS rows.
+	return rows
+}
+
+func appendSeparatorSpace(rows []string, used, width int) ([]string, int) {
+	if used >= width {
+		rows = append(rows, "")
+		used = 0
+	}
+	rows[len(rows)-1] += " "
+	return rows, used + 1
+}
+
+func appendWrappedWord(rows []string, word string, used, width int) ([]string, int) {
+	wordWidth := ansi.StringWidth(word)
+	if wordWidth > width {
+		remaining := width - used
+		breaksHere := 1 + (wordWidth-remaining-1)/width
+		breaksNext := (wordWidth - 1) / width
+		if breaksNext < breaksHere {
+			rows = append(rows, "")
+		}
+		wrapped := strings.Split(ansi.Hardwrap(rows[len(rows)-1]+word, width, true), "\n")
+		rows[len(rows)-1] = wrapped[0]
+		rows = append(rows, wrapped[1:]...)
+		return rows, ansi.StringWidth(rows[len(rows)-1])
+	}
+	if used+wordWidth > width && used > 0 && wordWidth > 0 {
+		rows = append(rows, "")
+		used = 0
+	}
+	rows[len(rows)-1] += word
+	return rows, used + wordWidth
+}
+
+// reopenRowStyles ensures every viewport row can be rendered alone after a
+// history scroll by reopening styles that cross a physical wrap, as wrap-ansi
+// does for the TS rows.
+func reopenRowStyles(rows []string) []string {
 	style := ""
 	for i, row := range rows {
 		if style != "" {
 			rows[i] = style + row
 		}
-		for _, code := range sgrCode.FindAllString(row, -1) {
-			if code == "\x1b[0m" || code == "\x1b[m" {
-				style = ""
-			} else {
-				style += code
-			}
-		}
+		style = advanceRowStyle(style, row)
 		if style != "" && i < len(rows)-1 {
 			rows[i] += "\x1b[0m"
 		}
 	}
 	return rows
+}
+
+func advanceRowStyle(style, row string) string {
+	for _, code := range sgrCode.FindAllString(row, -1) {
+		if code == "\x1b[0m" || code == "\x1b[m" {
+			style = ""
+		} else {
+			style += code
+		}
+	}
+	return style
 }
 
 func (m *ChatModel) promptLines() int {

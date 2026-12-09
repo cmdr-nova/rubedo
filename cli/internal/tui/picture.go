@@ -112,29 +112,9 @@ func webpDims(chunks []byte) (int, int, error) {
 		if size > len(chunks)-8 {
 			return 0, 0, errors.New("a webp chunk runs past the file")
 		}
-		body := chunks[8 : 8+size]
-		switch string(chunks[:4]) {
-		case "VP8X":
-			if size < 10 {
-				return 0, 0, errors.New("the webp header is short")
-			}
-			width := int(body[4]) | int(body[5])<<8 | int(body[6])<<16
-			height := int(body[7]) | int(body[8])<<8 | int(body[9])<<16
-			return width + 1, height + 1, nil
-		case "VP8L":
-			if size >= 5 && body[0] == 0x2f {
-				bits := binary.LittleEndian.Uint32(body[1:5])
-				return int(bits&0x3fff) + 1, int(bits>>14&0x3fff) + 1, nil
-			}
-		case "VP8 ":
-			if size >= 10 && body[3] == 0x9d && body[4] == 0x01 && body[5] == 0x2a {
-				width := int(binary.LittleEndian.Uint16(body[6:8]) & 0x3fff)
-				height := int(binary.LittleEndian.Uint16(body[8:10]) & 0x3fff)
-				if width == 0 || height == 0 {
-					return 0, 0, errors.New("the webp has no dimensions")
-				}
-				return width, height, nil
-			}
+		width, height, found, err := parseWebpChunkDims(string(chunks[:4]), chunks[8:8+size])
+		if err != nil || found {
+			return width, height, err
 		}
 		step := 8 + size + size%2
 		if step > len(chunks) {
@@ -143,6 +123,33 @@ func webpDims(chunks []byte) (int, int, error) {
 		chunks = chunks[step:]
 	}
 	return 0, 0, errors.New("no webp image header")
+}
+
+func parseWebpChunkDims(fourCC string, body []byte) (width, height int, found bool, err error) {
+	switch fourCC {
+	case "VP8X":
+		if len(body) < 10 {
+			return 0, 0, false, errors.New("the webp header is short")
+		}
+		width = int(body[4]) | int(body[5])<<8 | int(body[6])<<16
+		height = int(body[7]) | int(body[8])<<8 | int(body[9])<<16
+		return width + 1, height + 1, true, nil
+	case "VP8L":
+		if len(body) >= 5 && body[0] == 0x2f {
+			bits := binary.LittleEndian.Uint32(body[1:5])
+			return int(bits&0x3fff) + 1, int(bits>>14&0x3fff) + 1, true, nil
+		}
+	case "VP8 ":
+		if len(body) >= 10 && body[3] == 0x9d && body[4] == 0x01 && body[5] == 0x2a {
+			width = int(binary.LittleEndian.Uint16(body[6:8]) & 0x3fff)
+			height = int(binary.LittleEndian.Uint16(body[8:10]) & 0x3fff)
+			if width == 0 || height == 0 {
+				return 0, 0, false, errors.New("the webp has no dimensions")
+			}
+			return width, height, true, nil
+		}
+	}
+	return 0, 0, false, nil
 }
 
 // fitScale is the factor that brings a picture under the edge and pixel
@@ -193,29 +200,12 @@ func fitPicture(p picture) (picture, error) {
 	}
 	width, height := fittedSize(p.width, p.height)
 	for range 6 {
-		img := src
-		if width != p.width || height != p.height {
-			img = resample(src, width, height)
+		fitted, ok, err := tryFitPictureAtSize(src, p, width, height)
+		if err != nil {
+			return picture{}, err
 		}
-		// a png written back at its own size costs what it already does;
-		// only a smaller canvas can bring it under the byte budget.
-		if p.format == "png" && (width != p.width || height != p.height) {
-			data, err := encodePicture(img, "png", 0)
-			if err != nil {
-				return picture{}, err
-			}
-			if len(data) <= MaxImageBytes {
-				return picture{data, "png", width, height}, nil
-			}
-		}
-		for _, quality := range jpegQualities {
-			data, err := encodePicture(img, "jpeg", quality)
-			if err != nil {
-				return picture{}, err
-			}
-			if len(data) <= MaxImageBytes {
-				return picture{data, "jpeg", width, height}, nil
-			}
+		if ok {
+			return fitted, nil
 		}
 		width, height = max(1, width*3/4), max(1, height*3/4)
 	}
@@ -223,6 +213,35 @@ func fitPicture(p picture) (picture, error) {
 		"cannot be fitted under the %d MiB a prompt holds",
 		MaxImageBytes>>20,
 	)
+}
+
+func tryFitPictureAtSize(src image.Image, original picture, width, height int) (picture, bool, error) {
+	resized := width != original.width || height != original.height
+	img := src
+	if resized {
+		img = resample(src, width, height)
+	}
+	// a png written back at its own size costs what it already does;
+	// only a smaller canvas can bring it under the byte budget.
+	if original.format == "png" && resized {
+		data, err := encodePicture(img, "png", 0)
+		if err != nil {
+			return picture{}, false, err
+		}
+		if len(data) <= MaxImageBytes {
+			return picture{data, "png", width, height}, true, nil
+		}
+	}
+	for _, quality := range jpegQualities {
+		data, err := encodePicture(img, "jpeg", quality)
+		if err != nil {
+			return picture{}, false, err
+		}
+		if len(data) <= MaxImageBytes {
+			return picture{data, "jpeg", width, height}, true, nil
+		}
+	}
+	return picture{}, false, nil
 }
 
 func encodePicture(img image.Image, format string, quality int) ([]byte, error) {

@@ -152,31 +152,49 @@ func (m *Model) confirmKey(msg tea.KeyPressMsg) tea.Cmd {
 	return nil
 }
 
-func (m *Model) dispatchKey(msg tea.KeyPressMsg, s string, empty bool) tea.Cmd {
-	switch {
-	case s == "ctrl+f":
+func cycleDirection(key string, empty bool) int {
+	switch key {
+	case "tab":
+		return 1
+	case "shift+tab":
+		return -1
+	}
+	if !empty {
+		return 0
+	}
+	switch key {
+	case "right", "down":
+		return 1
+	case "left", "up":
+		return -1
+	default:
+		return 0
+	}
+}
+
+func (m *Model) dispatchKey(msg tea.KeyPressMsg, key string, empty bool) tea.Cmd {
+	if direction := cycleDirection(key, empty); direction != 0 {
+		m.cycle(direction)
+		return tea.Batch(m.hold(), m.seedCmd())
+	}
+	switch key {
+	case "ctrl+f":
 		return m.openFind()
-	case s == "ctrl+l":
+	case "ctrl+l":
 		return m.restartStream()
-	case s == "ctrl+r":
+	case "ctrl+r":
 		m.openSelectedRename()
 		return nil
-	case s == "ctrl+x":
+	case "ctrl+x":
 		m.requestSelectedDelete()
 		return nil
-	case s == "esc" || s == "ctrl+c" || s == "ctrl+o":
-		if !empty && s == "esc" {
+	case "esc", "ctrl+c", "ctrl+o":
+		if !empty && key == "esc" {
 			m.input.SetValue("")
 			return nil
 		}
 		return func() tea.Msg { return DoneMsg{} }
-	case s == "tab" || (empty && (s == "right" || s == "down")):
-		m.cycle(1)
-		return tea.Batch(m.hold(), m.seedCmd())
-	case s == "shift+tab" || (empty && (s == "left" || s == "up")):
-		m.cycle(-1)
-		return tea.Batch(m.hold(), m.seedCmd())
-	case s == "enter":
+	case "enter":
 		return m.submitKey()
 	}
 	var cmd tea.Cmd

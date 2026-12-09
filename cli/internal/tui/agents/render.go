@@ -42,6 +42,52 @@ func nodeState(n *agentNode) string {
 	}
 }
 
+func styledHue(hue chrome.RGB, text string) string {
+	return chrome.Sgr(hue.Hex(), "") + text + chrome.AnsiReset
+}
+
+func (m *Model) nodeMeta(node *agentNode) string {
+	var meta []string
+	if node.model != "" {
+		meta = append(meta, node.model)
+	}
+	if node.id != agentsYou {
+		meta = append(meta, fmt.Sprintf("depth %d", node.depth))
+	}
+	if parent := m.nodes[node.parent]; parent != nil {
+		meta = append(meta, "parent "+parent.name)
+	}
+	return strings.Join(meta, " · ")
+}
+
+func appendWrappedField(rows []string, label, text string, width int) []string {
+	if text == "" {
+		return rows
+	}
+	rows = append(rows, chrome.DefaultStyles.Muted.Render(label))
+	wrapped := strings.Split(ansi.Wrap(text, max(1, width), " "), "\n")
+	if len(wrapped) > 3 {
+		wrapped = wrapped[:3]
+		wrapped[2] = ansi.Truncate(wrapped[2], max(1, width-1), "") + "…"
+	}
+	return append(rows, wrapped...)
+}
+
+func appendNodeMail(rows []string, mail []agentMail, width int, mailHue chrome.RGB) []string {
+	if len(mail) == 0 {
+		return rows
+	}
+	rows = append(rows, chrome.DefaultStyles.Muted.Render("mail"))
+	for _, item := range mail[max(0, len(mail)-5):] {
+		arrow := chrome.DefaultStyles.Faint.Render("→ ")
+		if item.incoming {
+			arrow = styledHue(mailHue, "← ")
+		}
+		rows = append(rows, ansi.Truncate(arrow+item.who+" "+chrome.DefaultStyles.Faint.Render(item.kind), width, "…"))
+	}
+	return append(rows, "")
+}
+
 func (m *Model) paneHeader() []string {
 	// One column goes to the space after the divider.
 	width := m.paneWidth() - 1
@@ -49,61 +95,28 @@ func (m *Model) paneHeader() []string {
 		width = max(1, m.Width-2)
 	}
 	rows := make([]string, 0, 12)
-	if f := m.folds[m.selected]; f != nil {
-		return m.foldPane(f, width)
+	if fold := m.folds[m.selected]; fold != nil {
+		return m.foldPane(fold, width)
 	}
-	n := m.nodes[m.selected]
-	if n == nil || width <= 0 {
+	node := m.nodes[m.selected]
+	if node == nil || width <= 0 {
 		return rows
 	}
 	colors := chrome.AgentColors()
-	styled := func(hue chrome.RGB, s string) string { return chrome.Sgr(hue.Hex(), "") + s + chrome.AnsiReset }
-	rows = append(rows, styled(n.hue, "● ")+chrome.DefaultStyles.Bold.Render(n.name)+"  "+chrome.DefaultStyles.Faint.Render(nodeState(n)))
-	var meta []string
-	if n.model != "" {
-		meta = append(meta, n.model)
-	}
-	if n.id != agentsYou {
-		meta = append(meta, fmt.Sprintf("depth %d", n.depth))
-	}
-	if parent := m.nodes[n.parent]; parent != nil {
-		meta = append(meta, "parent "+parent.name)
-	}
-	rows = append(rows, chrome.DefaultStyles.Faint.Render(ansi.Truncate(strings.Join(meta, " · "), width, "…")))
-	if usage := providerCall(n.usage); usage != "" {
+	rows = append(rows, styledHue(node.hue, "● ")+chrome.DefaultStyles.Bold.Render(node.name)+"  "+chrome.DefaultStyles.Faint.Render(nodeState(node)))
+	rows = append(rows, chrome.DefaultStyles.Faint.Render(ansi.Truncate(m.nodeMeta(node), width, "…")))
+	if usage := providerCall(node.usage); usage != "" {
 		rows = append(rows, chrome.DefaultStyles.Faint.Render(ansi.Truncate(usage, width, "…")))
 	}
 	rows = append(rows, "")
-	for _, field := range []struct{ label, text string }{{"request", n.currentRequest}, {"latest", n.latestProgress}} {
-		if field.text == "" {
-			continue
-		}
-		rows = append(rows, chrome.DefaultStyles.Muted.Render(field.label))
-		wrapped := strings.Split(ansi.Wrap(field.text, max(1, width), " "), "\n")
-		if len(wrapped) > 3 {
-			wrapped = wrapped[:3]
-			wrapped[2] = ansi.Truncate(wrapped[2], max(1, width-1), "") + "…"
-		}
-		rows = append(rows, wrapped...)
-	}
-	if len(n.mail) > 0 {
-		rows = append(rows, chrome.DefaultStyles.Muted.Render("mail"))
-		for _, mail := range n.mail[max(0, len(n.mail)-5):] {
-			var arrow string
-			if mail.incoming {
-				arrow = styled(colors.Mail, "← ")
-			} else {
-				arrow = chrome.DefaultStyles.Faint.Render("→ ")
-			}
-			rows = append(rows, ansi.Truncate(arrow+mail.who+" "+chrome.DefaultStyles.Faint.Render(mail.kind), width, "…"))
-		}
-		rows = append(rows, "")
-	}
+	rows = appendWrappedField(rows, "request", node.currentRequest, width)
+	rows = appendWrappedField(rows, "latest", node.latestProgress, width)
+	rows = appendNodeMail(rows, node.mail, width, colors.Mail)
 	live := chrome.DefaultStyles.Muted.Render("tail")
-	if n.running {
-		live += " " + styled(n.hue, "●") + chrome.DefaultStyles.Faint.Render(" live")
+	if node.running {
+		live += " " + styledHue(node.hue, "●") + chrome.DefaultStyles.Faint.Render(" live")
 	}
-	if n.tail.omitted || n.preview.omitted {
+	if node.tail.omitted || node.preview.omitted {
 		live += chrome.DefaultStyles.Faint.Render(" · earlier output omitted")
 	}
 	return append(rows, live)
@@ -213,93 +226,111 @@ func (m *Model) graphOffset(height int) int {
 	return max(0, min(bottom-height, y-1))
 }
 
+func (m *Model) headerStats() string {
+	live, written := 0, 0
+	for id, node := range m.nodes {
+		if id == agentsYou {
+			continue
+		}
+		if node.running {
+			live++
+		}
+		written += node.outputBytes
+	}
+	return chrome.DefaultStyles.Faint.Render(fmt.Sprintf("%d agents · %d running · ▴%s out", len(m.nodes)-1, live, compactBytes(written)))
+}
+
+func (m *Model) renderCanvas(width, height int) []string {
+	m.graphHeight = height
+	if height == 0 {
+		return nil
+	}
+	canvas := newCanvas(width, height, m.graphOffset(height))
+	m.drawEdges(canvas)
+	m.drawNodes(canvas)
+	lines := make([]string, height)
+	for i := range lines {
+		lines[i] = canvas.line(i)
+	}
+	return lines
+}
+
+func (m *Model) stackedSummary() []string {
+	// The stacked detail has no live tail. Omit its tail heading.
+	header := m.paneHeader()
+	header = header[:max(0, len(header)-1)]
+	for len(header) > 0 && header[len(header)-1] == "" {
+		header = header[:len(header)-1]
+	}
+	return header
+}
+
+func (m *Model) statusLine() string {
+	switch {
+	case m.rename.Active():
+		status := chrome.DefaultStyles.Muted.Render("rename ") + chrome.DefaultStyles.Bold.Render(m.label(m.rename.ID, ""))
+		if node := m.nodes[m.rename.ID]; node != nil && node.address != "" {
+			status += chrome.DefaultStyles.Faint.Render(" · its family can still mail it at ") + chrome.DefaultStyles.Muted.Render(node.address)
+		}
+		return status
+	case m.err != nil:
+		return chrome.DefaultStyles.Error.Render(m.err.Error() + " · ctrl+l retries")
+	case len(m.pendingOperations) > 0:
+		ids := slices.Sorted(maps.Keys(m.pendingOperations))
+		return chrome.DefaultStyles.Error.Render("Unresolved request: " + strings.Join(ids, ", "))
+	case m.noticeT > 0:
+		return chrome.DefaultStyles.Muted.Render(m.notice)
+	default:
+		return ""
+	}
+}
+
+func (m *Model) inputPlaceholderView() string {
+	if m.input.Value() != "" {
+		return m.input.View()
+	}
+	if m.folds[m.selected] != nil {
+		return chrome.DefaultStyles.Faint.Render("closed agents, folded · pick one to message it")
+	}
+	target := m.label(m.selected, "agent")
+	return chrome.DefaultStyles.Faint.Render("message " + target + "…  or /spawn <name> <task>")
+}
+
+func (m *Model) footerActions(render chrome.FooterRenderer) []string {
+	if m.confirm.Asking() {
+		return strings.Split(m.confirm.RenderFooter(render, max(1, m.Width), ""), "\n")
+	}
+	actions := []string{" " + m.statusLine()}
+	hints := m.hints()
+	switch node := m.nodes[m.rename.ID]; {
+	case m.find.active():
+		return append(actions, " "+m.findLine(), render(m.Width, hints, "", false))
+	case node != nil && m.rename.Active():
+		draft := " " + chrome.DefaultStyles.Prompt.Render("✎ ") + m.rename.View(m.Width-chrome.PromptMarkWidth-1)
+		keys := render(m.Width, chrome.RenameHints(), "", false)
+		note := chrome.DefaultStyles.Faint.Render("empty restores " + renameBlank(node))
+		return append(actions, draft, keys+chrome.DefaultStyles.Decor.Render(" · ")+note)
+	default:
+		return append(actions, " "+chrome.PromptLead()+m.inputPlaceholderView(), render(m.Width, hints, "", false))
+	}
+}
+
 func (m *Model) View() string { return m.ViewWithFooter(chrome.FooterLine) }
 func (m *Model) ViewWithFooter(render chrome.FooterRenderer) string {
 	if m.Width <= 0 || m.Height <= 0 {
 		return ""
 	}
-	live, written := 0, 0
-	for id, n := range m.nodes {
-		if id == agentsYou {
-			continue
-		}
-		if n.running {
-			live++
-		}
-		written += n.outputBytes
-	}
-	right := chrome.DefaultStyles.Faint.Render(fmt.Sprintf("%d agents · %d running · ▴%s out", len(m.nodes)-1, live, compactBytes(written)))
 	page := terminalui.Graph{
-		Header:  chrome.TitleRule(m.Width-1, chrome.Brand("albedo")+" "+chrome.DefaultStyles.Muted.Render("/agents"), right),
+		Header:  chrome.TitleRule(m.Width-1, chrome.Brand("albedo")+" "+chrome.DefaultStyles.Muted.Render("/agents"), m.headerStats()),
 		Divider: chrome.DefaultStyles.Decor.Render("│"),
 		Detail:  m.pane,
-		Canvas: func(w, h int) []string {
-			m.graphHeight = h
-			if h == 0 {
-				return nil
-			}
-			canvas := newCanvas(w, h, m.graphOffset(h))
-			m.drawEdges(canvas)
-			m.drawNodes(canvas)
-			lines := make([]string, h)
-			for i := range lines {
-				lines[i] = canvas.line(i)
-			}
-			return lines
-		},
+		Canvas:  m.renderCanvas,
 	}
 	if m.paneWidth() == 0 {
-		// The stacked detail has no live tail. Omit its tail heading.
-		header := m.paneHeader()
-		header = header[:max(0, len(header)-1)]
-		for len(header) > 0 && header[len(header)-1] == "" {
-			header = header[:len(header)-1]
-		}
-		page.Summary = header
+		page.Summary = m.stackedSummary()
 		page.Rule = chrome.DefaultStyles.Decor.Render(strings.Repeat("─", max(0, m.Width-2)))
 	}
-	status := ""
-	switch {
-	case m.rename.Active():
-		status = chrome.DefaultStyles.Muted.Render("rename ") + chrome.DefaultStyles.Bold.Render(m.label(m.rename.ID, ""))
-		if n := m.nodes[m.rename.ID]; n != nil && n.address != "" {
-			status += chrome.DefaultStyles.Faint.Render(" · its family can still mail it at ") + chrome.DefaultStyles.Muted.Render(n.address)
-		}
-	case m.err != nil:
-		status = chrome.DefaultStyles.Error.Render(m.err.Error() + " · ctrl+l retries")
-	case len(m.pendingOperations) > 0:
-		ids := slices.Sorted(maps.Keys(m.pendingOperations))
-		status = chrome.DefaultStyles.Error.Render("Unresolved request: " + strings.Join(ids, ", "))
-	case m.noticeT > 0:
-		status = chrome.DefaultStyles.Muted.Render(m.notice)
-	}
-	if m.confirm.Asking() {
-		page.Actions = strings.Split(m.confirm.RenderFooter(render, max(1, m.Width), ""), "\n")
-	} else {
-		page.Actions = append(page.Actions, " "+status)
-	}
-	target := m.label(m.selected, "agent")
-	input := m.input.View()
-	switch {
-	case m.input.Value() != "":
-	case m.folds[m.selected] != nil:
-		input = chrome.DefaultStyles.Faint.Render("closed agents, folded · pick one to message it")
-	default:
-		input = chrome.DefaultStyles.Faint.Render("message " + target + "…  or /spawn <name> <task>")
-	}
-	hints := m.hints()
-	switch n := m.nodes[m.rename.ID]; {
-	case m.confirm.Asking():
-	case m.find.active():
-		page.Actions = append(page.Actions, " "+m.findLine(), render(m.Width, hints, "", false))
-	case n != nil && m.rename.Active():
-		draft := " " + chrome.DefaultStyles.Prompt.Render("✎ ") + m.rename.View(m.Width-chrome.PromptMarkWidth-1)
-		keys := render(m.Width, chrome.RenameHints(), "", false)
-		note := chrome.DefaultStyles.Faint.Render("empty restores " + renameBlank(n))
-		page.Actions = append(page.Actions, draft, keys+chrome.DefaultStyles.Decor.Render(" · ")+note)
-	default:
-		page.Actions = append(page.Actions, " "+chrome.PromptLead()+input, render(m.Width, hints, "", false))
-	}
+	page.Actions = m.footerActions(render)
 	return page.Render(m.Width, m.Height)
 }
 

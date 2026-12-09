@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"errors"
 	"time"
 
@@ -75,59 +76,77 @@ func (m *ChatModel) waitForNextEvent() tea.Cmd {
 }
 
 func (m *ChatModel) startStreamSubscription() tea.Cmd {
-	client, ctx, ch := m.client, m.streamCtx, m.eventChan
-	go func() {
-		defer close(ch)
-		defer client.ResetStream()
-		deliver := func(value streamDelivery) bool {
-			select {
-			case ch <- value:
-				return true
-			case <-ctx.Done():
-				return false
-			}
-		}
-		recovered := false
-		delay := 500 * time.Millisecond
-		for ctx.Err() == nil {
-			err := client.StreamWithProgress(ctx, olderPageRows, func(evt daemon.StreamEvent) error {
-				if !deliver(streamDelivery{Event: &evt}) {
-					return ctx.Err()
-				}
-				return nil
-			}, func() { delay = 500 * time.Millisecond })
-			if ctx.Err() != nil {
-				return
-			}
-			if failure, ok := errors.AsType[*daemon.StreamError](err); ok {
-				switch failure.Kind {
-				case daemon.StreamProtocol:
-					if recovered {
-						deliver(streamDelivery{Err: err})
-						return
-					}
-					recovered = true
-					if !deliver(streamDelivery{Err: err, Recovering: true}) {
-						return
-					}
-					client.ResetStream()
-				case daemon.StreamTerminal:
-					deliver(streamDelivery{Err: err})
-					return
-				case daemon.StreamTransient:
-				}
-			}
-			timer := time.NewTimer(delay)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return
-			case <-timer.C:
-			}
-			delay = min(delay*2, 5*time.Second)
-		}
-	}()
+	go runStreamSubscription(m.streamCtx, m.client, m.eventChan)
 	return m.waitForNextEvent()
+}
+
+func runStreamSubscription(ctx context.Context, client *daemon.ChatClient, ch chan<- streamDelivery) {
+	defer close(ch)
+	defer client.ResetStream()
+	recovered := false
+	delay := 500 * time.Millisecond
+	for ctx.Err() == nil {
+		err := client.StreamWithProgress(ctx, olderPageRows, func(evt daemon.StreamEvent) error {
+			if !deliverStreamValue(ctx, ch, streamDelivery{Event: &evt}) {
+				return ctx.Err()
+			}
+			return nil
+		}, func() { delay = 500 * time.Millisecond })
+		if ctx.Err() != nil {
+			return
+		}
+		if handleStreamFailure(ctx, client, ch, err, &recovered) {
+			return
+		}
+		if !waitStreamBackoff(ctx, delay) {
+			return
+		}
+		delay = min(delay*2, 5*time.Second)
+	}
+}
+
+func deliverStreamValue(ctx context.Context, ch chan<- streamDelivery, value streamDelivery) bool {
+	select {
+	case ch <- value:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func handleStreamFailure(ctx context.Context, client *daemon.ChatClient, ch chan<- streamDelivery, err error, recovered *bool) bool {
+	failure, ok := errors.AsType[*daemon.StreamError](err)
+	if !ok {
+		return false
+	}
+	switch failure.Kind {
+	case daemon.StreamProtocol:
+		if *recovered {
+			deliverStreamValue(ctx, ch, streamDelivery{Err: err})
+			return true
+		}
+		*recovered = true
+		if !deliverStreamValue(ctx, ch, streamDelivery{Err: err, Recovering: true}) {
+			return true
+		}
+		client.ResetStream()
+	case daemon.StreamTerminal:
+		deliverStreamValue(ctx, ch, streamDelivery{Err: err})
+		return true
+	case daemon.StreamTransient:
+	}
+	return false
+}
+
+func waitStreamBackoff(ctx context.Context, delay time.Duration) bool {
+	timer := time.NewTimer(delay)
+	select {
+	case <-ctx.Done():
+		timer.Stop()
+		return false
+	case <-timer.C:
+		return true
+	}
 }
 
 func (m *ChatModel) clearCopyStatusCmd() tea.Cmd {

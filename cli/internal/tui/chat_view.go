@@ -128,32 +128,11 @@ func (m *ChatModel) renderThought() string {
 }
 
 func (m *ChatModel) statusLine() string {
-	if m.moveStatus != "" {
-		return m.moveStatus
+	if line, handled := m.priorityStatusLine(); handled {
+		return line
 	}
-	if m.TurnFailed || m.Notices.HasError() {
-		return "reply failed"
-	}
-	if m.Stopping {
-		return "stopping…"
-	}
-	if m.Status.Running && m.Status.Phase != nil && *m.Status.Phase == daemon.PhaseCompacting {
-		return m.compactionStatusLine()
-	}
-	// an idle session says nothing unless verbose: the transcript already
-	// ends in the turn's signoff.
-	if m.Stopped {
-		if m.Flags.Tools {
-			return "stopped"
-		}
-		return ""
-	}
-	if host := m.reaching(); host != "" {
-		return reachingText(host, m.Status.KernelStep)
-	}
-	// the port owner gave up and forgot the kernel, so nothing reattaches
-	if host, _ := daemon.SplitLocation(m.Workspace); host != "" && m.Status.KernelLink == "lost" {
-		return "kernel on " + cmp.Or(m.Host, host) + " lost · the next turn starts a fresh one"
+	if line := m.kernelStatusLine(); line != "" {
+		return line
 	}
 	if m.isSending || m.pendingSendCount() > 0 && !m.Status.Running {
 		return "preparing"
@@ -165,6 +144,42 @@ func (m *ChatModel) statusLine() string {
 		// the action row above already names what runs
 		return "running"
 	}
+	return m.idleOrRunningStatusLine()
+}
+
+func (m *ChatModel) priorityStatusLine() (string, bool) {
+	switch {
+	case m.moveStatus != "":
+		return m.moveStatus, true
+	case m.TurnFailed || m.Notices.HasError():
+		return "reply failed", true
+	case m.Stopping:
+		return "stopping…", true
+	case m.Status.Running && m.Status.Phase != nil && *m.Status.Phase == daemon.PhaseCompacting:
+		return m.compactionStatusLine(), true
+	case m.Stopped:
+		// an idle session says nothing unless verbose: the transcript already
+		// ends in the turn's signoff.
+		if m.Flags.Tools {
+			return "stopped", true
+		}
+		return "", true
+	}
+	return "", false
+}
+
+func (m *ChatModel) kernelStatusLine() string {
+	if host := m.reaching(); host != "" {
+		return reachingText(host, m.Status.KernelStep)
+	}
+	// the port owner gave up and forgot the kernel, so nothing reattaches
+	if host, _ := daemon.SplitLocation(m.Workspace); host != "" && m.Status.KernelLink == "lost" {
+		return "kernel on " + cmp.Or(m.Host, host) + " lost · the next turn starts a fresh one"
+	}
+	return ""
+}
+
+func (m *ChatModel) idleOrRunningStatusLine() string {
 	if m.Status.Running && !m.Status.Idle {
 		return m.runningStatusLine()
 	}
@@ -223,25 +238,8 @@ func (m *ChatModel) compactionStatusLine() string {
 	if progress == nil {
 		return "compacting context"
 	}
-	label := "compacting history"
-	shortStage := "history"
-	switch progress.Stage {
-	case "preparing":
-		label, shortStage = "preparing history", "preparing"
-	case "summarizing":
-		label, shortStage = "summarizing chunks", "summarizing"
-	case "merging":
-		label, shortStage = "combining summaries", "combining"
-	case "notes":
-		label, shortStage = "rewriting notes", "notes"
-	}
-	count := ""
-	if progress.Total != nil && (progress.Stage == "summarizing" || *progress.Total > 1) {
-		count = fmt.Sprintf("%d/%d", progress.Completed, *progress.Total)
-	} else if progress.Completed > 0 {
-		count = fmt.Sprintf("%d completed", progress.Completed)
-	}
-	if count != "" {
+	label, shortStage := compactionStageLabels(progress.Stage)
+	if count := compactionCountLabel(progress.Stage, progress.Completed, progress.Total); count != "" {
 		if m.Width > 0 && m.Width <= 80 {
 			label = shortStage
 		}
@@ -251,8 +249,7 @@ func (m *ChatModel) compactionStatusLine() string {
 		label += fmt.Sprintf(" · %d active", *progress.Active)
 	}
 	if started, err := time.Parse(time.RFC3339, progress.StartedAt); err == nil {
-		elapsed := time.Since(started).Milliseconds()
-		if elapsed >= 0 {
+		if elapsed := time.Since(started).Milliseconds(); elapsed >= 0 {
 			label += " · " + formatElapsed(elapsed)
 		}
 	}
@@ -261,6 +258,31 @@ func (m *ChatModel) compactionStatusLine() string {
 		title += " · " + progress.Strategy
 	}
 	return title + " · " + label
+}
+
+func compactionStageLabels(stage string) (longLabel, shortLabel string) {
+	switch stage {
+	case "preparing":
+		return "preparing history", "preparing"
+	case "summarizing":
+		return "summarizing chunks", "summarizing"
+	case "merging":
+		return "combining summaries", "combining"
+	case "notes":
+		return "rewriting notes", "notes"
+	default:
+		return "compacting history", "history"
+	}
+}
+
+func compactionCountLabel(stage string, completed int64, total *int64) string {
+	if total != nil && (stage == "summarizing" || *total > 1) {
+		return fmt.Sprintf("%d/%d", completed, *total)
+	}
+	if completed > 0 {
+		return fmt.Sprintf("%d completed", completed)
+	}
+	return ""
 }
 
 // phaseMood is the face class for the phase statusLine names.
@@ -394,18 +416,26 @@ func (m *ChatModel) ViewWithFooter(render chrome.FooterRenderer) string {
 		Notices:  m.noticeRows(width),
 		Messages: m.body(),
 		Rule:     chrome.DefaultStyles.Decor.Render(strings.Repeat("─", width)),
+		Status:   m.renderStatusBar(width),
 		Footer:   m.footerLine(render),
 	}
+	m.populatePageInput(&page, width)
+	m.frame.content = m.frame.transcript.Render(page, stripPrivateMarks)
+	if m.terms != nil {
+		return overlay(m.frame.content, m.terms.view(m.Width, m.Height), m.Width, m.Height)
+	}
+	if m.btw.open {
+		return overlay(m.frame.content, m.btwPanelView(m.Width, m.Height), m.Width, m.Height)
+	}
+	return m.frame.content
+}
+
+func (m *ChatModel) renderStatusBar(width int) string {
 	// one row: a job's command may span lines, or run past the width
 	status := ansi.Truncate(oneLine(m.statusLine()), width, "…")
 	// the face trails the text, so its frames never move anything
 	if m.animating() && !m.TurnFailed && !m.Notices.HasError() {
-		face := m.phaseMood().frame(m.moodSeed, m.ProgressFrame, m.Fast)
-		if host := m.reaching(); host != "" {
-			face = connectingFace(host, m.ProgressFrame) // the picker's face for this host
-		} else if turn := m.transcript.turn; turn != nil && m.Status.Running && m.Status.Compaction == nil {
-			face = formatElapsed(max(0, m.progressAt-turn.start)) + " " + face
-		}
+		face := m.statusFace()
 		face = ansi.Truncate(face, width, "…")
 		status = ansi.Truncate(status, max(0, width-ansi.StringWidth(face)-1), "…")
 		if status != "" {
@@ -423,10 +453,30 @@ func (m *ChatModel) ViewWithFooter(render chrome.FooterRenderer) string {
 	if m.TurnFailed || m.Notices.HasError() {
 		statusStyle = chrome.DefaultStyles.Error
 	}
-	page.Status = statusStyle.Render(status)
+	return statusStyle.Render(status)
+}
+
+func (m *ChatModel) statusFace() string {
+	if host := m.reaching(); host != "" {
+		return connectingFace(host, m.ProgressFrame) // the picker's face for this host
+	}
+	face := m.phaseMood().frame(m.moodSeed, m.ProgressFrame, m.Fast)
+	if turn := m.transcript.turn; turn != nil && m.Status.Running && m.Status.Compaction == nil {
+		return formatElapsed(max(0, m.progressAt-turn.start)) + " " + face
+	}
+	return face
+}
+
+func (m *ChatModel) populatePageInput(page *terminalui.Conversation, width int) {
 	switch {
 	case len(m.effortOptions) > 0:
-		page.Input = []string{"", chrome.DefaultStyles.Bold.Render(ansi.Truncate("reasoning · "+reasoningValue(m.selectedEffort(), m.effortDefault, m.effortProfile), width, "")), chrome.DefaultStyles.Faint.Render(ansi.Truncate(m.effortSelectorDescription(), width, "…")), m.effortSelectorView(), chrome.DefaultStyles.Faint.Render(ansi.Truncate(m.effortSelectorHint(), width, ""))}
+		page.Input = []string{
+			"",
+			chrome.DefaultStyles.Bold.Render(ansi.Truncate("reasoning · "+reasoningValue(m.selectedEffort(), m.effortDefault, m.effortProfile), width, "")),
+			chrome.DefaultStyles.Faint.Render(ansi.Truncate(m.effortSelectorDescription(), width, "…")),
+			m.effortSelectorView(),
+			chrome.DefaultStyles.Faint.Render(ansi.Truncate(m.effortSelectorHint(), width, "")),
+		}
 	case m.questions.focused():
 		page.Input = m.questions.dockRows(width, m.Height)
 	default:
@@ -435,20 +485,11 @@ func (m *ChatModel) ViewWithFooter(render chrome.FooterRenderer) string {
 		page.Accessories = append(page.Accessories, m.direnvRows(width)...)
 		page.Accessories = append(page.Accessories, m.movedRows(width)...)
 		page.Input = append(page.Input, m.editRows(width)...)
-		lines := m.composer()
-		page.Input = append(page.Input, lines...)
+		page.Input = append(page.Input, m.composer()...)
 		if menu := m.CommandMenu.View(m.TextArea.Value(), m.composerCursor(), width); menu != "" {
 			page.Input = append(page.Input, strings.Split(strings.TrimSuffix(menu, "\n"), "\n")...)
 		}
 	}
-	m.frame.content = m.frame.transcript.Render(page, stripPrivateMarks)
-	if m.terms != nil {
-		return overlay(m.frame.content, m.terms.view(m.Width, m.Height), m.Width, m.Height)
-	}
-	if m.btw.open {
-		return overlay(m.frame.content, m.btwPanelView(m.Width, m.Height), m.Width, m.Height)
-	}
-	return m.frame.content
 }
 
 // noticeRows are the notices wrapped to the width, never cut: a notice may

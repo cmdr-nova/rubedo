@@ -289,47 +289,75 @@ func (m *Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	return *m, tea.Batch(cmd, m.frameCmd(m.Gen))
 }
 
+func (m *Model) updateStream(msg tea.Msg) (tea.Cmd, bool) {
+	switch msg := msg.(type) {
+	case agentsSnapshotMsg:
+		return m.handleSnapshot(msg), true
+	case agentsSeedMsg:
+		m.handleSeed(msg)
+		return nil, true
+	case agentsSeedErrMsg:
+		m.handleSeedErr(msg)
+		return nil, true
+	case agentsEventsMsg:
+		return m.handleEvents(msg), true
+	case agentsStreamClosedMsg:
+		return m.handleStreamClosed(msg), true
+	case agentsReconnectMsg:
+		return m.restartStream(), true
+	case agentsSnapshotRetryMsg:
+		return m.handleSnapshotRetry(), true
+	default:
+		return nil, false
+	}
+}
+
+func (m *Model) handleSnapshotRetry() tea.Cmd {
+	if !m.streamReady || m.snapshotInFlight {
+		return nil
+	}
+	m.snapshotInFlight = true
+	return m.snapshotCmd(m.Gen)
+}
+
+func (m *Model) handleSettle(msg agentsSettleMsg) {
+	if msg.Until.Equal(m.holdUntil) {
+		m.holdUntil = time.Time{}
+		m.layout()
+	}
+}
+
+func (m *Model) handleFrame() tea.Cmd {
+	m.step()
+	if m.ticking = m.moving(); !m.ticking {
+		return nil
+	}
+	return m.frameCmd(m.Gen)
+}
+
+func (m *Model) handleOperationPoll(msg agentsOperationPollMsg) tea.Cmd {
+	pending, ok := m.pendingOperations[msg.ID]
+	if !ok || pending.Expired || msg.Gen != m.viewGen {
+		return nil
+	}
+	return m.resolveAgentOperation(pending)
+}
+
 func (m *Model) update(msg tea.Msg) tea.Cmd {
 	if g, ok := msg.(agentsGenMsg); ok && g.gen() != m.Gen {
 		return nil
 	}
+	if cmd, handled := m.updateStream(msg); handled {
+		return cmd
+	}
 	switch msg := msg.(type) {
-	case agentsSnapshotMsg:
-		return m.handleSnapshot(msg)
-	case agentsSeedMsg:
-		return m.handleSeed(msg)
-	case agentsSeedErrMsg:
-		return m.handleSeedErr(msg)
-	case agentsEventsMsg:
-		return m.handleEvents(msg)
-	case agentsStreamClosedMsg:
-		return m.handleStreamClosed(msg)
-	case agentsReconnectMsg:
-		return m.restartStream()
-	case agentsSnapshotRetryMsg:
-		if !m.streamReady || m.snapshotInFlight {
-			return nil
-		}
-		m.snapshotInFlight = true
-		return m.snapshotCmd(m.Gen)
 	case agentsSettleMsg:
-		if msg.Until.Equal(m.holdUntil) {
-			m.holdUntil = time.Time{}
-			m.layout()
-		}
+		m.handleSettle(msg)
 		return nil
 	case agentsFrameMsg:
-		m.step()
-		if m.ticking = m.moving(); !m.ticking {
-			return nil
-		}
-		return m.frameCmd(m.Gen)
+		return m.handleFrame()
 	case agentsOperationPollMsg:
-		pending, ok := m.pendingOperations[msg.ID]
-		if !ok || pending.Expired || msg.Gen != m.viewGen {
-			return nil
-		}
-		return m.resolveAgentOperation(pending)
+		return m.handleOperationPoll(msg)
 	case OperationResultMsg:
 		return m.handleOperationResult(msg)
 	case chrome.SessionRenamedMsg:
@@ -406,13 +434,13 @@ func (m *Model) handleSnapshot(msg agentsSnapshotMsg) tea.Cmd {
 	return m.seedCmd()
 }
 
-func (m *Model) handleSeed(msg agentsSeedMsg) tea.Cmd {
+func (m *Model) handleSeed(msg agentsSeedMsg) {
 	if msg.Snapshot != m.snapshotRevision {
-		return nil
+		return
 	}
 	n := m.nodes[msg.ID]
 	if n == nil {
-		return nil
+		return
 	}
 	var seeded agentTail
 	for _, item := range msg.Items {
@@ -438,19 +466,17 @@ func (m *Model) handleSeed(msg agentsSeedMsg) tea.Cmd {
 		}
 	}
 	n.revision++
-	return nil
 }
 
-func (m *Model) handleSeedErr(msg agentsSeedErrMsg) tea.Cmd {
+func (m *Model) handleSeedErr(msg agentsSeedErrMsg) {
 	if msg.Snapshot != m.snapshotRevision {
-		return nil
+		return
 	}
 	// The seed died; unseed its node so the next selection tries again.
 	if n := m.nodes[msg.ID]; n != nil {
 		n.seeded = false
 		m.say("Could not load recent messages for " + m.label(msg.ID, "this agent") + ". Select it again to retry: " + msg.Err.Error())
 	}
-	return nil
 }
 
 func (m *Model) handleEvents(msg agentsEventsMsg) tea.Cmd {
@@ -521,27 +547,39 @@ func (m *Model) handleOperationResult(msg OperationResultMsg) tea.Cmd {
 	return m.handleOperationError(msg)
 }
 
+func isPermanentOperationRejection(err error, expired, uncertain bool) bool {
+	if expired || uncertain {
+		return false
+	}
+	api, ok := errors.AsType[*daemon.APIError](err)
+	return ok && api.StatusCode >= 400 && api.StatusCode < 500 && api.StatusCode != http.StatusNotFound
+}
+
+func (m *Model) handleRecoverableOperationError(msg OperationResultMsg, uncertain bool) tea.Cmd {
+	if m.pendingOperations == nil {
+		m.pendingOperations = map[string]agentPendingOperation{}
+	}
+	pending := agentPendingOperation{Handle: msg.Handle, Action: msg.Action, Draft: msg.Draft, Expired: daemon.IsOperationExpired(msg.Err)}
+	if isPermanentOperationRejection(msg.Err, pending.Expired, uncertain) {
+		delete(m.pendingOperations, msg.Handle.ID())
+		if m.input.Value() == "" {
+			m.input.SetValue(msg.Draft)
+		}
+		m.say(msg.Err.Error())
+		return nil
+	}
+	m.pendingOperations[msg.Handle.ID()] = pending
+	m.say(chrome.OperationError(msg.Err, "Could not "+msg.Action+": ", "The outcome for "+msg.Handle.ID()+" remains unresolved."))
+	if pending.Expired {
+		return nil
+	}
+	return agentOperationTick(msg.Handle.ID(), m.viewGen)
+}
+
 func (m *Model) handleOperationError(msg OperationResultMsg) tea.Cmd {
 	_, uncertain := errors.AsType[*daemon.UncertainOutcomeError](msg.Err)
 	if msg.Handle != nil && (uncertain || msg.Recovery) {
-		if m.pendingOperations == nil {
-			m.pendingOperations = map[string]agentPendingOperation{}
-		}
-		pending := agentPendingOperation{Handle: msg.Handle, Action: msg.Action, Draft: msg.Draft, Expired: daemon.IsOperationExpired(msg.Err)}
-		if api, ok := errors.AsType[*daemon.APIError](msg.Err); ok && api.StatusCode >= 400 && api.StatusCode < 500 && api.StatusCode != http.StatusNotFound && !pending.Expired && !uncertain {
-			delete(m.pendingOperations, msg.Handle.ID())
-			if m.input.Value() == "" {
-				m.input.SetValue(msg.Draft)
-			}
-			m.say(msg.Err.Error())
-			return nil
-		}
-		m.pendingOperations[msg.Handle.ID()] = pending
-		m.say(chrome.OperationError(msg.Err, "Could not "+msg.Action+": ", "The outcome for "+msg.Handle.ID()+" remains unresolved."))
-		if pending.Expired {
-			return nil
-		}
-		return agentOperationTick(msg.Handle.ID(), m.viewGen)
+		return m.handleRecoverableOperationError(msg, uncertain)
 	}
 	if msg.Draft != "" && m.input.Value() == "" {
 		m.input.SetValue(msg.Draft)

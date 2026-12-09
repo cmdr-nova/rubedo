@@ -130,71 +130,87 @@ func factsOf(entry HistoryEntry) entryFacts {
 	if entry.facts != nil {
 		return *entry.facts
 	}
-	f := entryFacts{key: entryKey(entry)}
+	facts := entryFacts{key: entryKey(entry)}
 	if entry.Kind == EntryThinking {
-		f.thoughtMs, f.untimed = entry.ElapsedMs, entry.ElapsedMs <= 0
-		return f
+		facts.thoughtMs, facts.untimed = entry.ElapsedMs, entry.ElapsedMs <= 0
+		return facts
 	}
 	if entry.Kind != EntryTool {
-		return f
+		return facts
 	}
-	f.failed = toolFailed(entry)
-	arg := func(key string) string {
-		s, _ := entry.ToolArgs[key].(string)
-		return s
-	}
+	facts.failed = toolFailed(entry)
 	if trace := entry.ToolTrace; trace != nil && (len(trace.Activities) > 0 || len(trace.Changes) > 0) {
-		for _, change := range trace.Changes {
-			f.edited = append(f.edited, prepareTarget(change.Path))
-			f.added += change.Added
-			f.removed += change.Removed
-			f.changes = append(f.changes, change)
-		}
-		for _, activity := range trace.Activities {
-			switch activity.Kind {
-			case "read":
-				f.read = append(f.read, activity.Target)
-			case "list":
-				f.read = append(f.read, strings.TrimSuffix(activity.Target, "/")+"/")
-			case "search":
-				f.searched = append(f.searched, oneLine(activity.Target))
-			case "web":
-				key := fmt.Sprintf("%x-%x", entry.Timestamp, fnv1a(fnvOffset64, f.key+"\x00"+activity.Target))
-				f.looked = append(f.looked, lookup{key, activity.Target, activity.Title, activity.Description, activity.Detail})
-			case "display":
-				key := fmt.Sprintf("%x-%x", entry.Timestamp, fnv1a(fnvOffset64, fmt.Sprintf("%s\x00display:%d\x00%s", f.key, len(f.displayed), activity.Target)))
-				f.displayed = append(f.displayed, lookup{key, activity.Target, activity.Title, activity.Description, activity.Detail})
-			case "run":
-				f.ran = append(f.ran, commandName(activity.Target))
-			case "artifact":
-				if activity.Artifact == nil {
-					break
-				}
-				f.artifacts = append(f.artifacts, activity)
-				if activity.Artifact.Version > 1 {
-					f.updated = append(f.updated, oneLine(activity.Target))
-				} else {
-					f.made = append(f.made, oneLine(activity.Target))
-				}
-			case "skill":
-				f.skills = append(f.skills, oneLine(activity.Target))
-			}
-		}
-		return f
+		addTraceFacts(&facts, entry.Timestamp, trace)
+		return facts
+	}
+	addFallbackToolFacts(&facts, entry)
+	return facts
+}
+
+func addTraceFacts(facts *entryFacts, timestamp int64, trace *daemon.ToolTrace) {
+	for _, change := range trace.Changes {
+		facts.edited = append(facts.edited, prepareTarget(change.Path))
+		facts.added += change.Added
+		facts.removed += change.Removed
+		facts.changes = append(facts.changes, change)
+	}
+	for _, activity := range trace.Activities {
+		addTraceActivity(facts, timestamp, activity)
+	}
+}
+
+func addTraceActivity(facts *entryFacts, timestamp int64, activity daemon.ToolActivity) {
+	switch activity.Kind {
+	case "read":
+		facts.read = append(facts.read, activity.Target)
+	case "list":
+		facts.read = append(facts.read, strings.TrimSuffix(activity.Target, "/")+"/")
+	case "search":
+		facts.searched = append(facts.searched, oneLine(activity.Target))
+	case "web":
+		key := fmt.Sprintf("%x-%x", timestamp, fnv1a(fnvOffset64, facts.key+"\x00"+activity.Target))
+		facts.looked = append(facts.looked, lookup{key, activity.Target, activity.Title, activity.Description, activity.Detail})
+	case "display":
+		key := fmt.Sprintf("%x-%x", timestamp, fnv1a(fnvOffset64, fmt.Sprintf("%s\x00display:%d\x00%s", facts.key, len(facts.displayed), activity.Target)))
+		facts.displayed = append(facts.displayed, lookup{key, activity.Target, activity.Title, activity.Description, activity.Detail})
+	case "run":
+		facts.ran = append(facts.ran, commandName(activity.Target))
+	case "artifact":
+		addArtifactActivity(facts, activity)
+	case "skill":
+		facts.skills = append(facts.skills, oneLine(activity.Target))
+	}
+}
+
+func addArtifactActivity(facts *entryFacts, activity daemon.ToolActivity) {
+	if activity.Artifact == nil {
+		return
+	}
+	facts.artifacts = append(facts.artifacts, activity)
+	if activity.Artifact.Version > 1 {
+		facts.updated = append(facts.updated, oneLine(activity.Target))
+	} else {
+		facts.made = append(facts.made, oneLine(activity.Target))
+	}
+}
+
+func addFallbackToolFacts(facts *entryFacts, entry HistoryEntry) {
+	arg := func(key string) string {
+		text, _ := entry.ToolArgs[key].(string)
+		return text
 	}
 	switch entry.ToolName {
 	case "python":
-		f.py = append(f.py, cmp.Or(pyLabel(entry.ToolTitle, arg("code")), "cell"))
+		facts.py = append(facts.py, cmp.Or(pyLabel(entry.ToolTitle, arg("code")), "cell"))
 	case "shell", "bash":
-		f.ran = append(f.ran, cmp.Or(commandName(arg("command")), entry.ToolName))
+		facts.ran = append(facts.ran, cmp.Or(commandName(arg("command")), entry.ToolName))
 	case "read_file":
-		f.read = append(f.read, prepareTarget(arg("path")))
+		facts.read = append(facts.read, prepareTarget(arg("path")))
 	case "write_file", "edit_file":
-		f.edited = append(f.edited, prepareTarget(arg("path")))
+		facts.edited = append(facts.edited, prepareTarget(arg("path")))
 	default:
-		f.used = append(f.used, entry.ToolName)
+		facts.used = append(facts.used, entry.ToolName)
 	}
-	return f
 }
 
 type burst struct {

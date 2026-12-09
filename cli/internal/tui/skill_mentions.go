@@ -79,28 +79,33 @@ func skillMentionProse(prefix string) bool {
 		if indented {
 			continue
 		}
-		for i := 0; i < len(line); i++ {
-			if line[i] == '\\' && ticks == 0 {
-				i++
-				continue
-			}
-			if line[i] != '`' {
-				continue
-			}
-			size := 1
-			for i+size < len(line) && line[i+size] == '`' {
-				size++
-			}
-			switch ticks {
-			case 0:
-				ticks = size
-			case size:
-				ticks = 0
-			}
-			i += size - 1
-		}
+		ticks = scanInlineCodeTicks(line, ticks)
 	}
 	return fence == "" && ticks == 0 && !indented
+}
+
+func scanInlineCodeTicks(line string, ticks int) int {
+	for i := 0; i < len(line); i++ {
+		if line[i] == '\\' && ticks == 0 {
+			i++
+			continue
+		}
+		if line[i] != '`' {
+			continue
+		}
+		size := 1
+		for i+size < len(line) && line[i+size] == '`' {
+			size++
+		}
+		switch ticks {
+		case 0:
+			ticks = size
+		case size:
+			ticks = 0
+		}
+		i += size - 1
+	}
+	return ticks
 }
 
 // fenceMarker returns a line's run of three or more backticks or tildes and

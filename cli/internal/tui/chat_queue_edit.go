@@ -73,34 +73,35 @@ type ChatQueueDroppedMsg struct {
 func (m *ChatModel) handleQueueEdit(msg tea.Msg) (tea.Cmd, bool) {
 	switch msg := msg.(type) {
 	case ChatQueueHeldMsg:
-		if msg.SessionID != m.SessionID || msg.Generation != m.Generation {
+		if !m.isCurrentSession(msg.SessionID, msg.Generation) {
 			return nil, true
 		}
 		return m.queueHeld(msg), true
 	case ChatQueueRenewMsg:
-		if msg.SessionID != m.SessionID || msg.Generation != m.Generation {
-			return nil, true
-		}
-		if m.editing == nil || m.editing.id != msg.ID {
-			return nil, true
-		}
-		if m.editing.saving {
-			return m.renewLater(msg.ID, m.editing.lease), true
-		}
-		return m.holdQueued(msg.ID, true), true
+		return m.queueRenew(msg), true
 	case ChatQueueEditedMsg:
-		if msg.SessionID != m.SessionID || msg.Generation != m.Generation {
+		if !m.isCurrentSession(msg.SessionID, msg.Generation) {
 			return nil, true
 		}
 		return m.queueEdited(msg), true
 	case ChatQueueDroppedMsg:
-		if msg.SessionID != m.SessionID || msg.Generation != m.Generation {
+		if !m.isCurrentSession(msg.SessionID, msg.Generation) {
 			return nil, true
 		}
 		m.queueDropped(msg)
 		return nil, true
 	}
 	return nil, false
+}
+
+func (m *ChatModel) queueRenew(msg ChatQueueRenewMsg) tea.Cmd {
+	if !m.isCurrentSession(msg.SessionID, msg.Generation) || m.editing == nil || m.editing.id != msg.ID {
+		return nil
+	}
+	if m.editing.saving {
+		return m.renewLater(msg.ID, m.editing.lease)
+	}
+	return m.holdQueued(msg.ID, true)
 }
 
 // queueHeld loads a held message into the composer, or, while already editing,

@@ -139,41 +139,47 @@ type questionOptionAnswer struct {
 //nolint:forbidigo // daemon.ChatClient.AnswerQuestions requires map[string]any for polymorphic JSON answers
 func (d *questionDock) buildPayload(set daemon.QuestionSet) map[string]any {
 	out := make(map[string]any, len(set.Questions)) //nolint:forbidigo // daemon.ChatClient.AnswerQuestions requires map[string]any for polymorphic JSON answers
-	for _, q := range set.Questions {
-		dr := d.draftFor(set.ID, q.ID)
-		if len(q.Options) == 0 {
-			if c := strings.TrimSpace(dr.custom); c != "" {
-				out[q.ID] = c
+	for _, question := range set.Questions {
+		draft := d.draftFor(set.ID, question.ID)
+		if len(question.Options) == 0 {
+			if custom := strings.TrimSpace(draft.custom); custom != "" {
+				out[question.ID] = custom
 			} else {
-				out[q.ID] = nil
+				out[question.ID] = nil
 			}
 			continue
 		}
-		if q.Multi {
-			sel := make([]string, 0, len(dr.selected))
-			for _, idx := range dr.selected {
-				if idx >= 0 && idx < len(q.Options) {
-					sel = append(sel, q.Options[idx].Label)
-				}
-			}
-			custom := strings.TrimSpace(dr.custom)
-			if len(sel) == 0 && custom == "" {
-				out[q.ID] = nil
-			} else {
-				out[q.ID] = questionOptionAnswer{Selected: sel, Custom: custom}
-			}
-			continue
-		}
-		switch {
-		case dr.useCustom && strings.TrimSpace(dr.custom) != "":
-			out[q.ID] = questionOptionAnswer{Selected: []string{}, Custom: strings.TrimSpace(dr.custom)}
-		case len(dr.selected) > 0 && dr.selected[0] >= 0 && dr.selected[0] < len(q.Options):
-			out[q.ID] = questionOptionAnswer{Selected: []string{q.Options[dr.selected[0]].Label}, Custom: ""}
-		default:
-			out[q.ID] = nil
+		if answer, ok := buildOptionAnswer(question, draft); ok {
+			out[question.ID] = answer
+		} else {
+			out[question.ID] = nil
 		}
 	}
 	return out
+}
+
+func buildOptionAnswer(question daemon.QuestionItem, draft *questionDraft) (questionOptionAnswer, bool) {
+	if question.Multi {
+		selected := make([]string, 0, len(draft.selected))
+		for _, idx := range draft.selected {
+			if idx >= 0 && idx < len(question.Options) {
+				selected = append(selected, question.Options[idx].Label)
+			}
+		}
+		custom := strings.TrimSpace(draft.custom)
+		if len(selected) == 0 && custom == "" {
+			return questionOptionAnswer{}, false
+		}
+		return questionOptionAnswer{Selected: selected, Custom: custom}, true
+	}
+	switch {
+	case draft.useCustom && strings.TrimSpace(draft.custom) != "":
+		return questionOptionAnswer{Selected: []string{}, Custom: strings.TrimSpace(draft.custom)}, true
+	case len(draft.selected) > 0 && draft.selected[0] >= 0 && draft.selected[0] < len(question.Options):
+		return questionOptionAnswer{Selected: []string{question.Options[draft.selected[0]].Label}, Custom: ""}, true
+	default:
+		return questionOptionAnswer{}, false
+	}
 }
 
 // applySets merges fresh open sets from the daemon, preserving local drafts
@@ -185,30 +191,36 @@ func (d *questionDock) applySets(sets []daemon.QuestionSet, composerBusy, forceO
 		activeID = cur.ID
 	}
 	prevIDs := make(map[string]bool, len(d.sets))
-	for _, s := range d.sets {
-		prevIDs[s.ID] = true
+	for _, set := range d.sets {
+		prevIDs[set.ID] = true
 	}
 
 	d.sets = sets
 	d.submitting = false
-
 	if len(sets) == 0 {
-		d.errMsg = ""
-		d.setIdx, d.qIdx, d.cursor = 0, 0, 0
-		d.review, d.typing, d.stowed = false, false, false
-		d.drafts = nil
+		d.resetEmptySets()
 		return
 	}
 
-	// Prune drafts for settled sets.
+	newAny, newBlocking := d.pruneDrafts(sets, prevIDs)
+	d.selectActiveSet(sets, activeID)
+	d.updateSetVisibility(hadOpen, newAny, newBlocking, composerBusy, forceOpen)
+}
+
+func (d *questionDock) resetEmptySets() {
+	d.errMsg = ""
+	d.setIdx, d.qIdx, d.cursor = 0, 0, 0
+	d.review, d.typing, d.stowed = false, false, false
+	d.drafts = nil
+}
+
+func (d *questionDock) pruneDrafts(sets []daemon.QuestionSet, prevIDs map[string]bool) (newAny, newBlocking bool) {
 	alive := make(map[string]bool, len(sets))
-	newBlocking := false
-	newAny := false
-	for _, s := range sets {
-		alive[s.ID] = true
-		if !prevIDs[s.ID] {
+	for _, set := range sets {
+		alive[set.ID] = true
+		if !prevIDs[set.ID] {
 			newAny = true
-			if s.Blocking {
+			if set.Blocking {
 				newBlocking = true
 			}
 		}
@@ -218,15 +230,15 @@ func (d *questionDock) applySets(sets []daemon.QuestionSet, composerBusy, forceO
 			delete(d.drafts, id)
 		}
 	}
+	return newAny, newBlocking
+}
 
+func (d *questionDock) selectActiveSet(sets []daemon.QuestionSet, activeID string) {
 	// Keep active set selection when it is still open; otherwise move to first.
 	d.setIdx = 0
 	if activeID != "" {
-		for i, s := range sets {
-			if s.ID == activeID {
-				d.setIdx = i
-				break
-			}
+		if idx := slices.IndexFunc(sets, func(set daemon.QuestionSet) bool { return set.ID == activeID }); idx >= 0 {
+			d.setIdx = idx
 		}
 	}
 	cur := d.activeSet()
@@ -235,12 +247,12 @@ func (d *questionDock) applySets(sets []daemon.QuestionSet, composerBusy, forceO
 		d.errMsg = ""
 	}
 	if cur != nil && d.qIdx >= len(cur.Questions) {
-		d.qIdx = 0
-		d.cursor = 0
-		d.review = false
-		d.typing = false
+		d.qIdx, d.cursor = 0, 0
+		d.review, d.typing = false, false
 	}
+}
 
+func (d *questionDock) updateSetVisibility(hadOpen, newAny, newBlocking, composerBusy, forceOpen bool) {
 	switch {
 	case forceOpen:
 		d.stowed = false
@@ -403,26 +415,20 @@ func (d *questionDock) handleTypingKey(msg tea.KeyPressMsg, key string, q daemon
 	case "enter":
 		return d.advance(total)
 	case "backspace", "ctrl+h":
-		if runes := []rune(dr.custom); len(runes) > 0 {
-			dr.custom = string(runes[:len(runes)-1])
-			if !q.Multi && !freeOnly {
-				dr.useCustom = strings.TrimSpace(dr.custom) != ""
-			}
-		}
+		d.backspaceCustom(q, dr, freeOnly)
 	case "ctrl+u":
 		dr.custom = ""
 		if !q.Multi && !freeOnly {
 			dr.useCustom = false
 		}
-	case "left":
+	case "left", "right":
 		if dr.custom == "" {
+			delta := 1
+			if key == "left" {
+				delta = -1
+			}
 			d.typing = false
-			d.stepTab(total, -1)
-		}
-	case "right":
-		if dr.custom == "" {
-			d.typing = false
-			d.stepTab(total, 1)
+			d.stepTab(total, delta)
 		}
 	default:
 		if msg.Text != "" {
@@ -430,6 +436,17 @@ func (d *questionDock) handleTypingKey(msg tea.KeyPressMsg, key string, q daemon
 		}
 	}
 	return questionNone
+}
+
+func (d *questionDock) backspaceCustom(q daemon.QuestionItem, dr *questionDraft, freeOnly bool) {
+	runes := []rune(dr.custom)
+	if len(runes) == 0 {
+		return
+	}
+	dr.custom = string(runes[:len(runes)-1])
+	if !q.Multi && !freeOnly {
+		dr.useCustom = strings.TrimSpace(dr.custom) != ""
+	}
 }
 
 func (d *questionDock) handleOptionKey(msg tea.KeyPressMsg, key string, set *daemon.QuestionSet, q daemon.QuestionItem, dr *questionDraft, total int) questionAction {
@@ -450,38 +467,46 @@ func (d *questionDock) handleOptionKey(msg tea.KeyPressMsg, key string, set *dae
 			d.typing = true
 		}
 	case "enter":
-		if d.cursor == len(q.Options) {
-			d.typing = true
-			return questionNone
-		}
-		if !q.Multi {
-			dr.selected = []int{d.cursor}
-			dr.useCustom = false
-		}
-		return d.advance(total)
+		return d.handleOptionEnter(q, dr, total)
 	default:
-		switch {
-		case len(key) == 1 && key[0] >= '1' && key[0] <= '9':
-			idx := int(key[0] - '1')
-			if idx < len(q.Options) {
-				d.cursor = idx
-				d.toggleOption(set.ID, q, idx)
-			} else if idx == len(q.Options) {
-				d.cursor = idx
-				d.typing = true
-			}
-		case len(d.sets) > 1 && key == "[":
-			d.switchSet(-1)
-		case len(d.sets) > 1 && key == "]":
-			d.switchSet(1)
-		case msg.Text != "":
-			// Any other character starts an own answer, so no letter is a command.
-			d.cursor = len(q.Options)
-			d.typing = true
-			d.typeCustom(q, dr, msg.Text)
-		}
+		d.handleOptionDefaultKey(msg, key, set, q, dr)
 	}
 	return questionNone
+}
+
+func (d *questionDock) handleOptionEnter(q daemon.QuestionItem, dr *questionDraft, total int) questionAction {
+	if d.cursor == len(q.Options) {
+		d.typing = true
+		return questionNone
+	}
+	if !q.Multi {
+		dr.selected = []int{d.cursor}
+		dr.useCustom = false
+	}
+	return d.advance(total)
+}
+
+func (d *questionDock) handleOptionDefaultKey(msg tea.KeyPressMsg, key string, set *daemon.QuestionSet, q daemon.QuestionItem, dr *questionDraft) {
+	switch {
+	case len(key) == 1 && key[0] >= '1' && key[0] <= '9':
+		idx := int(key[0] - '1')
+		if idx < len(q.Options) {
+			d.cursor = idx
+			d.toggleOption(set.ID, q, idx)
+		} else if idx == len(q.Options) {
+			d.cursor = idx
+			d.typing = true
+		}
+	case len(d.sets) > 1 && key == "[":
+		d.switchSet(-1)
+	case len(d.sets) > 1 && key == "]":
+		d.switchSet(1)
+	case msg.Text != "":
+		// Any other character starts an own answer, so no letter is a command.
+		d.cursor = len(q.Options)
+		d.typing = true
+		d.typeCustom(q, dr, msg.Text)
+	}
 }
 
 func (d *questionDock) stepTab(total, delta int) {

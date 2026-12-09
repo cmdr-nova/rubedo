@@ -140,51 +140,63 @@ func (m *ChatModel) shellOutputCmd(id string) tea.Cmd {
 	if m.shellOutputLoading[id] {
 		return nil
 	}
-	var target int64
-	for _, entry := range m.History.Entries() {
-		if entry.ID == id && entry.ShellCommand != nil {
-			target = entry.ShellCommand.OutputBytes
-			break
-		}
-	}
+	target := m.shellOutputTargetBytes(id)
 	if target <= 0 {
 		return nil
 	}
+	m.collapseOtherShellOutputs(id)
+	m.shellOutputLoading[id] = true
+	session, generation, client := m.SessionID, m.Generation, m.client
+	return func() tea.Msg {
+		text, err := fetchShellOutput(client, id, target)
+		return ChatShellOutputMsg{Err: err, ID: id, Text: text, SessionID: session, Generation: generation}
+	}
+}
+
+func (m *ChatModel) shellOutputTargetBytes(id string) int64 {
+	for _, entry := range m.History.Entries() {
+		if entry.ID == id && entry.ShellCommand != nil {
+			return entry.ShellCommand.OutputBytes
+		}
+	}
+	return 0
+}
+
+func (m *ChatModel) collapseOtherShellOutputs(keepID string) {
 	if m.Renderer.Open == nil {
 		m.Renderer.Open = map[string]bool{}
 	}
 	for _, entry := range m.History.Entries() {
-		if entry.ID != id && entry.ShellOutputLoaded {
+		if entry.ID != keepID && entry.ShellOutputLoaded {
 			m.Renderer.Open[entryKey(entry)] = false
 			entry.ShellOutputLoaded = false
 			entry.ShellExpandedOutput = ""
 			m.History.Replace(entry)
 		}
 	}
-	m.shellOutputLoading[id] = true
-	session, generation, client := m.SessionID, m.Generation, m.client
-	return func() tea.Msg {
-		var output strings.Builder
-		offset := int64(0)
-		for offset < target {
-			page, err := client.GetShellCommandOutput(context.Background(), id, offset, 65536)
-			if err != nil {
-				return ChatShellOutputMsg{Err: err, ID: id, SessionID: session, Generation: generation}
-			}
-			output.WriteString(page.Text)
-			offset += int64(len(page.Text))
-			if page.NextOffset == nil || *page.NextOffset <= offset-int64(len(page.Text)) {
-				break
-			}
-			if *page.NextOffset != offset {
-				return ChatShellOutputMsg{Err: errors.New("could not load the full shell output"), ID: id, SessionID: session, Generation: generation}
-			}
+}
+
+func fetchShellOutput(client *daemon.ChatClient, id string, target int64) (string, error) {
+	var output strings.Builder
+	offset := int64(0)
+	for offset < target {
+		page, err := client.GetShellCommandOutput(context.Background(), id, offset, 65536)
+		if err != nil {
+			return "", err
 		}
-		if offset != target {
-			return ChatShellOutputMsg{Err: errors.New("could not load the full shell output"), ID: id, SessionID: session, Generation: generation}
+		output.WriteString(page.Text)
+		offset += int64(len(page.Text))
+		if page.NextOffset == nil || *page.NextOffset <= offset-int64(len(page.Text)) {
+			break
 		}
-		return ChatShellOutputMsg{ID: id, Text: output.String(), SessionID: session, Generation: generation}
+		if *page.NextOffset != offset {
+			return "", errors.New("could not load the full shell output")
+		}
 	}
+	if offset != target {
+		return "", errors.New("could not load the full shell output")
+	}
+	return output.String(), nil
 }
 
 func (m *ChatModel) expandShellEntry(entry HistoryEntry) tea.Cmd {
@@ -231,51 +243,66 @@ func (m *ChatModel) toggleLatestShell() tea.Cmd {
 func (m *ChatModel) handleShellResult(msg tea.Msg) (tea.Cmd, bool) {
 	switch msg := msg.(type) {
 	case ChatShellSubmitMsg:
-		if msg.SessionID != m.SessionID || msg.Generation != m.Generation {
-			return nil, true
-		}
-		m.shellSubmitting = false
-		if msg.Err != nil {
-			m.TextArea.SetValue(msg.OriginalInput)
-			m.syncLayout()
-			m.AddError(fmt.Sprintf("shell command was not confirmed: %v", msg.Err))
-			return nil, true
-		}
-		delete(m.shellIDsByCommand, msg.Command.Command)
-		m.upsertShellCommand(msg.Command)
+		m.handleShellSubmitMsg(msg)
 		return nil, true
 	case ChatShellCancelMsg:
-		if msg.SessionID != m.SessionID || msg.Generation != m.Generation {
-			return nil, true
-		}
-		if msg.Err != nil {
-			m.AddError(msg.Err.Error())
-		} else {
-			m.upsertShellCommand(msg.Command)
-		}
+		m.handleShellCancelMsg(msg)
 		return nil, true
 	case ChatShellOutputMsg:
-		if msg.SessionID != m.SessionID || msg.Generation != m.Generation {
-			return nil, true
-		}
-		delete(m.shellOutputLoading, msg.ID)
-		if msg.Err != nil {
-			m.AddError(msg.Err.Error())
-			return nil, true
-		}
-		if at := m.History.Find(msg.ID); at >= 0 {
-			entry := m.History.Entries()[at]
-			if entry.ShellCommand != nil {
-				if entry.ShellCommand.OutputBytes > int64(len(msg.Text)) {
-					return m.shellOutputCmd(msg.ID), true
-				}
-				entry.ShellExpandedOutput, entry.ShellOutputLoaded = msg.Text, true
-				m.History.Replace(entry)
-				m.rebuildSettledLines()
-				m.refreshViewportContent()
-			}
-		}
-		return nil, true
+		return m.handleShellOutputMsg(msg), true
 	}
 	return nil, false
+}
+
+func (m *ChatModel) handleShellSubmitMsg(msg ChatShellSubmitMsg) {
+	if !m.isCurrentSession(msg.SessionID, msg.Generation) {
+		return
+	}
+	m.shellSubmitting = false
+	if msg.Err != nil {
+		m.TextArea.SetValue(msg.OriginalInput)
+		m.syncLayout()
+		m.AddError(fmt.Sprintf("shell command was not confirmed: %v", msg.Err))
+		return
+	}
+	delete(m.shellIDsByCommand, msg.Command.Command)
+	m.upsertShellCommand(msg.Command)
+}
+
+func (m *ChatModel) handleShellCancelMsg(msg ChatShellCancelMsg) {
+	if !m.isCurrentSession(msg.SessionID, msg.Generation) {
+		return
+	}
+	if msg.Err != nil {
+		m.AddError(msg.Err.Error())
+		return
+	}
+	m.upsertShellCommand(msg.Command)
+}
+
+func (m *ChatModel) handleShellOutputMsg(msg ChatShellOutputMsg) tea.Cmd {
+	if !m.isCurrentSession(msg.SessionID, msg.Generation) {
+		return nil
+	}
+	delete(m.shellOutputLoading, msg.ID)
+	if msg.Err != nil {
+		m.AddError(msg.Err.Error())
+		return nil
+	}
+	at := m.History.Find(msg.ID)
+	if at < 0 {
+		return nil
+	}
+	entry := m.History.Entries()[at]
+	if entry.ShellCommand == nil {
+		return nil
+	}
+	if entry.ShellCommand.OutputBytes > int64(len(msg.Text)) {
+		return m.shellOutputCmd(msg.ID)
+	}
+	entry.ShellExpandedOutput, entry.ShellOutputLoaded = msg.Text, true
+	m.History.Replace(entry)
+	m.rebuildSettledLines()
+	m.refreshViewportContent()
+	return nil
 }

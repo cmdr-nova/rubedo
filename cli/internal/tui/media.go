@@ -49,24 +49,35 @@ func mediaFile(path string) (*daemon.ImageAttachment, error) {
 
 // mirrors albedo_image/clip.gleam. change both together.
 func clipType(data []byte) string {
+	if mime, matched := containerClipType(data); matched {
+		return mime
+	}
+	return mpegFrameClipType(data)
+}
+
+func containerClipType(data []byte) (string, bool) {
 	switch {
 	case len(data) >= 12 && string(data[:4]) == "RIFF" && string(data[8:12]) == "WAVE":
-		return "audio/wav"
+		return "audio/wav", true
 	case bytes.HasPrefix(data, []byte("fLaC")):
-		return "audio/flac"
+		return "audio/flac", true
 	case bytes.HasPrefix(data, []byte("OggS")):
-		return "audio/ogg"
+		return "audio/ogg", true
 	case len(data) >= 12 && string(data[4:8]) == "ftyp":
 		switch string(data[8:12]) {
 		case "M4A ", "M4B ":
-			return "audio/mp4"
+			return "audio/mp4", true
 		case "qt  ":
-			return ""
+			return "", true
 		}
-		return "video/mp4"
+		return "video/mp4", true
 	case bytes.HasPrefix(data, []byte{0x1a, 0x45, 0xdf, 0xa3}):
-		return "video/webm"
+		return "video/webm", true
 	}
+	return "", false
+}
+
+func mpegFrameClipType(data []byte) string {
 	at := skipID3(data)
 	if at+2 > len(data) || data[at] != 0xff || data[at+1]&0xe0 != 0xe0 {
 		return ""

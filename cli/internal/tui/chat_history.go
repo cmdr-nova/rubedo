@@ -119,23 +119,28 @@ func placeWithin(rows []string, offset, oldRows int, want string, hasWant bool) 
 	}
 	scaled := max(0, min(len(rows)-1, offset*len(rows)/max(1, oldRows)))
 	if hasWant {
-		best, bestDist := -1, len(rows)+1
-		for i, row := range rows {
-			if row == want {
-				dist := i - scaled
-				if dist < 0 {
-					dist = -dist
-				}
-				if dist < bestDist {
-					best, bestDist = i, dist
-				}
-			}
-		}
-		if best >= 0 {
+		if best, found := nearestMatchingRow(rows, want, scaled); found {
 			return best
 		}
 	}
 	return scaled
+}
+
+func nearestMatchingRow(rows []string, want string, scaled int) (int, bool) {
+	best, bestDist := -1, len(rows)+1
+	for i, row := range rows {
+		if row != want {
+			continue
+		}
+		dist := i - scaled
+		if dist < 0 {
+			dist = -dist
+		}
+		if dist < bestDist {
+			best, bestDist = i, dist
+		}
+	}
+	return best, best >= 0
 }
 
 func (m *ChatModel) anchorForRetire(firstRetired int) readingAnchor {
@@ -189,33 +194,11 @@ func (m *ChatModel) rebuildSettledLinesWith(anchor readingAnchor) {
 	newTarget := -1
 	for i := range entries {
 		blockStart := len(m.settledLines)
-		key, named := m.settledKey(entries[:i], entries[i])
-		block, ok := m.settled[key]
-		if !named || !ok {
-			block.rows, block.head = m.Renderer.Settle(entries[:i], entries[i], m.Flags)
-		}
-		if named && kept != nil {
-			kept[key] = block
-		}
+		block := m.settleEntryBlock(entries[:i], entries[i], kept)
 		m.appendRows(entries[i], block)
 		if newTarget < 0 {
-			switch {
-			case anchor.tail && i == anchor.entry:
-				newTarget = blockStart + anchor.offset
-			case anchor.inHead && i == anchor.entry && block.head > 0:
-				if anchor.oldRows == 1 {
-					newTarget = max(0, blockStart+block.head-1)
-				} else {
-					newTarget = blockStart + placeWithin(block.rows[:block.head], anchor.offset, anchor.oldRows, anchor.row, anchor.hasRow)
-				}
-			case anchor.inHead && i >= anchor.burst && i <= anchor.entry && len(block.rows) > 0:
-				newTarget = blockStart + block.head
-			case !anchor.tail && !anchor.inHead && i == anchor.entry:
-				if len(block.rows) > block.head {
-					newTarget = blockStart + block.head + placeWithin(block.rows[block.head:], anchor.offset, anchor.oldRows, anchor.row, anchor.hasRow)
-				} else {
-					newTarget = blockStart
-				}
+			if target, ok := anchorTargetForBlock(anchor, i, blockStart, block); ok {
+				newTarget = target
 			}
 		}
 	}
@@ -231,6 +214,38 @@ func (m *ChatModel) rebuildSettledLinesWith(anchor readingAnchor) {
 	if !m.Follow {
 		m.scrollOffset = max(0, m.settledOffset+m.scrollOffset-anchor.screenRow)
 	}
+}
+
+func (m *ChatModel) settleEntryBlock(before []HistoryEntry, entry HistoryEntry, kept map[settledKey]settledBlock) settledBlock {
+	key, named := m.settledKey(before, entry)
+	block, ok := m.settled[key]
+	if !named || !ok {
+		block.rows, block.head = m.Renderer.Settle(before, entry, m.Flags)
+	}
+	if named && kept != nil {
+		kept[key] = block
+	}
+	return block
+}
+
+func anchorTargetForBlock(anchor readingAnchor, index, blockStart int, block settledBlock) (int, bool) {
+	switch {
+	case anchor.tail && index == anchor.entry:
+		return blockStart + anchor.offset, true
+	case anchor.inHead && index == anchor.entry && block.head > 0:
+		if anchor.oldRows == 1 {
+			return max(0, blockStart+block.head-1), true
+		}
+		return blockStart + placeWithin(block.rows[:block.head], anchor.offset, anchor.oldRows, anchor.row, anchor.hasRow), true
+	case anchor.inHead && index >= anchor.burst && index <= anchor.entry && len(block.rows) > 0:
+		return blockStart + block.head, true
+	case !anchor.tail && !anchor.inHead && index == anchor.entry:
+		if len(block.rows) > block.head {
+			return blockStart + block.head + placeWithin(block.rows[block.head:], anchor.offset, anchor.oldRows, anchor.row, anchor.hasRow), true
+		}
+		return blockStart, true
+	}
+	return 0, false
 }
 
 // headerLines lead the transcript: where older history stands. Their count
@@ -488,16 +503,7 @@ func (m *ChatModel) refreshViewportContent() int {
 		m.SetSize(m.Width, m.Height)
 		return m.scrollLimit
 	}
-	if m.Follow {
-		// Reading older history stretched both caps; at the end they return.
-		beforeEvicted := m.History.EvictedCount()
-		m.History.Trim()
-		m.syncHistoryEviction(beforeEvicted)
-		m.trimSettledLines()
-		m.settled = nil
-	} else {
-		m.History.SetReading(true)
-	}
+	m.syncFollowRetention()
 	allLines := m.headerLines()
 	if !m.Follow {
 		// a header growing or shrinking above must not move what you read
@@ -505,7 +511,26 @@ func (m *ChatModel) refreshViewportContent() int {
 	}
 	m.settledOffset = len(allLines)
 	allLines = append(allLines, m.settledLines...)
+	allLines = m.appendLiveTranscriptRows(allLines)
+	allLines = append(allLines, m.pendingRows()...)
+	m.frameLines = allLines
+	return m.sliceViewportRows(allLines)
+}
 
+func (m *ChatModel) syncFollowRetention() {
+	if !m.Follow {
+		m.History.SetReading(true)
+		return
+	}
+	// Reading older history stretched both caps; at the end they return.
+	beforeEvicted := m.History.EvictedCount()
+	m.History.Trim()
+	m.syncHistoryEviction(beforeEvicted)
+	m.trimSettledLines()
+	m.settled = nil
+}
+
+func (m *ChatModel) appendLiveTranscriptRows(allLines []string) []string {
 	last, stacks := laneNone, false
 	if entries := m.History.Entries(); len(entries) > 0 {
 		last = laneOf(entries[len(entries)-1])
@@ -524,27 +549,31 @@ func (m *ChatModel) refreshViewportContent() int {
 		allLines = append(allLines, m.liveBlock(activeEntry)...)
 		last, stacks = laneOf(activeEntry), false
 	}
-
-	// One live-tail slot stays occupied by the last action until another begins.
-	action := ""
-	switch {
-	case m.transcript.activeKind == StreamKindThinking && m.transcript.activeText != "" && !m.Flags.Thinking:
-		action = m.renderThought()
-	case m.toolLabel() != "" && (m.latestProgress() != nil || !m.Flags.Tools):
-		action = m.renderProgress()
-	case m.ThoughtProgressText != "" && !m.Flags.Thinking:
-		width := max(1, m.Renderer.BodyWidth-m.Renderer.railWidth())
-		action = markChrome + chrome.DefaultStyles.Faint.Render(ansi.Truncate(m.ThoughtProgressText, width, "…"))
-	}
-	if action != "" {
+	if action := m.liveTailAction(); action != "" {
 		if len(allLines) > 0 && !stacks {
 			allLines = append(allLines, strings.TrimRight(m.Renderer.rail(joint(last, laneBusy)), " "))
 		}
 		allLines = append(allLines, m.Renderer.rail(laneBusy)+action)
 	}
-	allLines = append(allLines, m.pendingRows()...)
-	m.frameLines = allLines
+	return allLines
+}
 
+// liveTailAction returns the single live-tail slot occupied by the last action
+// until another begins.
+func (m *ChatModel) liveTailAction() string {
+	switch {
+	case m.transcript.activeKind == StreamKindThinking && m.transcript.activeText != "" && !m.Flags.Thinking:
+		return m.renderThought()
+	case m.toolLabel() != "" && (m.latestProgress() != nil || !m.Flags.Tools):
+		return m.renderProgress()
+	case m.ThoughtProgressText != "" && !m.Flags.Thinking:
+		width := max(1, m.Renderer.BodyWidth-m.Renderer.railWidth())
+		return markChrome + chrome.DefaultStyles.Faint.Render(ansi.Truncate(m.ThoughtProgressText, width, "…"))
+	}
+	return ""
+}
+
+func (m *ChatModel) sliceViewportRows(allLines []string) int {
 	totalLines := len(allLines)
 	vpHeight := max(1, m.Viewport.Height())
 	maxScroll := max(0, totalLines-vpHeight)
@@ -663,34 +692,10 @@ func (m *ChatModel) pendingRows() []string {
 	if len(m.pendingUsers) == 0 && len(m.pendingContinuations) == 0 {
 		return nil
 	}
-	before := slices.Clone(recent(m.History.Entries()))
-	if m.transcript.activeKind != StreamKindNone && m.transcript.activeText != "" {
-		before = append(before, HistoryEntry{Kind: m.transcript.activeEntryKind(), Speaker: m.AgentName})
-	}
-	if m.toolLabel() != "" && (m.latestProgress() != nil || !m.Flags.Tools) {
-		before = append(before, HistoryEntry{Kind: EntryTool, Speaker: m.AgentName})
-	} else if m.ThoughtProgressText != "" && !m.Flags.Thinking {
-		before = append(before, HistoryEntry{Kind: EntryThinking, Speaker: m.AgentName})
-	}
+	before := m.pendingContextEntries()
 	var rows []string
-	for _, p := range m.pendingUsers {
-		state := sending
-		if p.Queued {
-			state = queued
-		}
-		text := p.Text
-		if m.editing != nil && m.editing.id == p.OperationID {
-			state = editing
-			text += "\nediting in the composer"
-		}
-		if p.Expired {
-			state = unresolved
-			text += "\nOperation " + p.OperationID + " expired; its outcome is unknown."
-		}
-		if p.BlockingReason != "" && !p.Expired {
-			text += "\nWaiting: " + p.BlockingReason
-		}
-		entry := HistoryEntry{Kind: EntryUser, Speaker: "You", Text: text, Timestamp: p.At, Pending: state}
+	for _, turn := range m.pendingUsers {
+		entry := m.pendingUserEntry(turn)
 		block, _ := m.Renderer.Block(before, entry, m.Flags)
 		rows = append(rows, block...)
 		before = append(before, entry)
@@ -705,6 +710,39 @@ func (m *ChatModel) pendingRows() []string {
 	return rows
 }
 
+func (m *ChatModel) pendingContextEntries() []HistoryEntry {
+	before := slices.Clone(recent(m.History.Entries()))
+	if m.transcript.activeKind != StreamKindNone && m.transcript.activeText != "" {
+		before = append(before, HistoryEntry{Kind: m.transcript.activeEntryKind(), Speaker: m.AgentName})
+	}
+	if m.toolLabel() != "" && (m.latestProgress() != nil || !m.Flags.Tools) {
+		before = append(before, HistoryEntry{Kind: EntryTool, Speaker: m.AgentName})
+	} else if m.ThoughtProgressText != "" && !m.Flags.Thinking {
+		before = append(before, HistoryEntry{Kind: EntryThinking, Speaker: m.AgentName})
+	}
+	return before
+}
+
+func (m *ChatModel) pendingUserEntry(turn PendingUserTurn) HistoryEntry {
+	state := sending
+	if turn.Queued {
+		state = queued
+	}
+	text := turn.Text
+	if m.editing != nil && m.editing.id == turn.OperationID {
+		state = editing
+		text += "\nediting in the composer"
+	}
+	if turn.Expired {
+		state = unresolved
+		text += "\nOperation " + turn.OperationID + " expired; its outcome is unknown."
+	}
+	if turn.BlockingReason != "" && !turn.Expired {
+		text += "\nWaiting: " + turn.BlockingReason
+	}
+	return HistoryEntry{Kind: EntryUser, Speaker: "You", Text: text, Timestamp: turn.At, Pending: state}
+}
+
 // jumpToYou scrolls to the start of your previous or next message. Past
 // your newest message it follows the live transcript again.
 func (m *ChatModel) jumpToYou(back bool) {
@@ -712,34 +750,9 @@ func (m *ChatModel) jumpToYou(back bool) {
 	if m.Follow {
 		at = m.scrollLimit
 	}
-	target := -1
-	for _, row := range m.userRows {
-		row += m.settledOffset
-		if back && row < at {
-			target = row
-		}
-		if !back && row > at {
-			target = row
-			break
-		}
-	}
+	target := m.findUserRowTarget(at, back)
 	if back && target < 0 && m.droppedSettledLines > 0 {
-		wasFollow := m.Follow
-		if wasFollow {
-			m.scrollOffset = m.scrollLimit
-		}
-		m.Follow = false
-		m.rebuildSettledLines()
-		at = m.scrollOffset
-		for _, row := range m.userRows {
-			row += m.settledOffset
-			if row < at {
-				target = row
-			}
-		}
-		if target < 0 {
-			m.Follow = wasFollow
-		}
+		target = m.findEarlierUserRowTarget()
 	}
 	switch {
 	case target >= 0 && target < m.scrollLimit:
@@ -749,6 +762,34 @@ func (m *ChatModel) jumpToYou(back bool) {
 		m.Follow = true
 	}
 	m.refreshViewportContent()
+}
+
+func (m *ChatModel) findUserRowTarget(at int, back bool) int {
+	target := -1
+	for _, row := range m.userRows {
+		row += m.settledOffset
+		if back && row < at {
+			target = row
+		}
+		if !back && row > at {
+			return row
+		}
+	}
+	return target
+}
+
+func (m *ChatModel) findEarlierUserRowTarget() int {
+	wasFollow := m.Follow
+	if wasFollow {
+		m.scrollOffset = m.scrollLimit
+	}
+	m.Follow = false
+	m.rebuildSettledLines()
+	target := m.findUserRowTarget(m.scrollOffset, true)
+	if target < 0 {
+		m.Follow = wasFollow
+	}
+	return target
 }
 
 // scrollBy moves through the complete rendered transcript, including live output.

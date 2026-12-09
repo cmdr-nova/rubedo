@@ -179,6 +179,47 @@ type agentTailCache struct {
 	height   int
 }
 
+func (cache *agentTailCache) matches(node *agentNode, width, height int) bool {
+	return cache.node == node &&
+		cache.revision == node.revision &&
+		cache.width == width &&
+		cache.height == height &&
+		cache.ink == chrome.CurrentInk
+}
+
+func appendTailLine(rows []string, line tailLine, width, height int) ([]string, bool) {
+	wrapped := drawTail(line, width, height-len(rows))
+	for _, row := range slices.Backward(wrapped) {
+		rows = append(rows, row)
+	}
+	return rows, len(rows) < height
+}
+
+func buildTailRows(node *agentNode, width, height int) []string {
+	rows := make([]string, 0, height)
+	for line := range node.preview.newest(node.lineKind == tailCode) {
+		if line.text == "" && node.lineKind != tailCode {
+			continue
+		}
+		var more bool
+		rows, more = appendTailLine(rows, line, width, height)
+		if !more {
+			break
+		}
+	}
+	if len(rows) < height {
+		for line := range node.tail.newest(false) {
+			var more bool
+			rows, more = appendTailLine(rows, line, width, height)
+			if !more {
+				break
+			}
+		}
+	}
+	slices.Reverse(rows)
+	return rows
+}
+
 // refreshTail runs after updates, never from View. Only the selected node
 // needs wrapped rows; animation-only frames reuse the previous result.
 func (m *Model) refreshTail() {
@@ -189,32 +230,9 @@ func (m *Model) refreshTail() {
 		*cache = agentTailCache{}
 		return
 	}
-	if cache.node == node && cache.revision == node.revision && cache.width == width && cache.height == height && cache.ink == chrome.CurrentInk {
+	if cache.matches(node, width, height) {
 		return
 	}
-	rows := make([]string, 0, height)
-	appendLine := func(line tailLine) bool {
-		wrapped := drawTail(line, width, height-len(rows))
-		for _, row := range slices.Backward(wrapped) {
-			rows = append(rows, row)
-		}
-		return len(rows) < height
-	}
-	for line := range node.preview.newest(node.lineKind == tailCode) {
-		if line.text == "" && node.lineKind != tailCode {
-			continue
-		}
-		if !appendLine(line) {
-			break
-		}
-	}
-	if len(rows) < height {
-		for line := range node.tail.newest(false) {
-			if !appendLine(line) {
-				break
-			}
-		}
-	}
-	slices.Reverse(rows)
+	rows := buildTailRows(node, width, height)
 	*cache = agentTailCache{node: node, rows: rows, ink: chrome.CurrentInk, revision: node.revision, width: width, height: height}
 }
