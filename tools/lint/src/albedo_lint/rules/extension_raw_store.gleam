@@ -154,34 +154,8 @@ fn restricted_uses(
   module: glance.Module,
   library: Bool,
 ) -> List(rule.RuleError) {
-  let host_pairs =
-    list.flat_map(host_only_modules, fn(entry) {
-      let #(path, names) = entry
-      let names = case path == storage && !library {
-        True -> ["owned_by", ..names]
-        False -> names
-      }
-      list.map(names, fn(name) { #(path, name, HostOnly) })
-    })
-  let reader_pairs =
-    list.map(host_readers, fn(entry) { #(entry.0, entry.1, RawReader) })
-  let restricted = list.append(host_pairs, reader_pairs)
-  let qualifiers =
-    list.filter_map(module.imports, fn(definition) {
-      let imported = definition.definition
-      case list.any(restricted, fn(entry) { entry.0 == imported.module }) {
-        False -> Error(Nil)
-        True ->
-          case imported.alias {
-            Some(glance.Named(alias)) -> Ok(#(alias, imported.module))
-            Some(glance.Discarded(_)) -> Error(Nil)
-            None ->
-              string.split(imported.module, "/")
-              |> list.last
-              |> result.map(fn(last) { #(last, imported.module) })
-          }
-      }
-    })
+  let restricted = restricted_members(library)
+  let qualifiers = restricted_qualifiers(module, restricted)
   let unqualified =
     list.flat_map(module.imports, fn(definition) {
       let imported = definition.definition
@@ -216,6 +190,42 @@ fn restricted_uses(
       }
     })
   list.append(unqualified, qualified)
+}
+
+fn restricted_members(library: Bool) -> List(#(String, String, Restriction)) {
+  let host_pairs =
+    list.flat_map(host_only_modules, fn(entry) {
+      let #(path, names) = entry
+      let names = case path == storage && !library {
+        True -> ["owned_by", ..names]
+        False -> names
+      }
+      list.map(names, fn(name) { #(path, name, HostOnly) })
+    })
+  let reader_pairs =
+    list.map(host_readers, fn(entry) { #(entry.0, entry.1, RawReader) })
+  list.append(host_pairs, reader_pairs)
+}
+
+fn restricted_qualifiers(
+  module: glance.Module,
+  restricted: List(#(String, String, Restriction)),
+) -> List(#(String, String)) {
+  list.filter_map(module.imports, fn(definition) {
+    let imported = definition.definition
+    case list.any(restricted, fn(entry) { entry.0 == imported.module }) {
+      False -> Error(Nil)
+      True ->
+        case imported.alias {
+          Some(glance.Named(alias)) -> Ok(#(alias, imported.module))
+          Some(glance.Discarded(_)) -> Error(Nil)
+          None ->
+            string.split(imported.module, "/")
+            |> list.last
+            |> result.map(fn(last) { #(last, imported.module) })
+        }
+    }
+  })
 }
 
 fn find_restriction(
