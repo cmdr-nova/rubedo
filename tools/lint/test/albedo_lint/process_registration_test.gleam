@@ -2,7 +2,7 @@
 //// rule over Gleam bindings and APIs, and the Erlang text scan. Daemon
 //// scenarios cannot exercise lint policy.
 
-import albedo_lint/erlang_registrations.{Stale, Unreviewed}
+import albedo_lint/erlang_registrations.{IncludedHeader, Stale, Unreviewed}
 import albedo_lint/index
 import albedo_lint/registrations.{Allowed, Cache, DaemonService, Facility, Lock}
 import albedo_lint/rules/process_registration
@@ -21,19 +21,20 @@ const extension = "extensions/alpha/src/albedo_ext_alpha/"
 
 const package = "packages/beta/"
 
-pub fn main() {
+pub fn main() -> Nil {
   let assert [root] = argv.load().arguments
   run(root)
 }
 
 /// Check the rule against a private fixture directory.
-pub fn run(root: String) {
+pub fn run(root: String) -> Nil {
   let assert Ok(_) = simplifile.create_directory_all(root)
   gleam_rule(root <> "/gleam")
   erlang_check(root <> "/erlang")
+  erlang_includes_check(root <> "/erlang_includes")
 }
 
-fn gleam_rule(root: String) {
+fn gleam_rule(root: String) -> Nil {
   write(root, "extensions/alpha/gleam.toml", "name = \"albedo_ext_alpha\"\n")
   let allowed = [
     Allowed(extension <> "cache.gleam", "persistent_term:get", Cache, "test"),
@@ -364,7 +365,7 @@ fn gleam(
   path: String,
   source: String,
   count: Int,
-) {
+) -> Nil {
   write(root, path, source)
   let assert Ok(module) = glance.module(source)
   use indexed <- index.scoped(root)
@@ -375,6 +376,7 @@ fn gleam(
       source,
     )
   let assert True = list.length(errors) == count
+  Nil
 }
 
 fn gleam_errors(
@@ -383,7 +385,7 @@ fn gleam_errors(
   path: String,
   source: String,
   expected: List(#(String, String)),
-) {
+) -> Nil {
   write(root, path, source)
   let assert Ok(module) = glance.module(source)
   use indexed <- index.scoped(root)
@@ -433,7 +435,7 @@ fn slice_span(source: String, span: glance.Span) -> String {
   }
 }
 
-fn erlang_check(root: String) {
+fn erlang_check(root: String) -> Nil {
   write(root, "extensions/alpha/gleam.toml", "name = \"albedo_ext_alpha\"\n")
   // The SDK is a workspace package, so its natives are read there.
   let sdk = "packages/albedo_sdk/src/albedo_sdk/"
@@ -711,9 +713,71 @@ lookup(Table, Key) -> ets:lookup(Table, Key).
     )
   let assert [] = erlang_registrations.calls("f() -> register(a, b, c).")
   let assert [] = erlang_registrations.calls("\"unterminated")
+  Nil
 }
 
-fn write(root: String, path: String, source: String) {
+fn erlang_includes_check(root: String) -> Nil {
+  // Direct `-include(...)` and `-include_lib("*_records.hrl")` are flagged;
+  // OTP `-include_lib(...)` headers, comments, strings, and expressions are
+  // allowed.
+  let assert [#("albedo_foo_records.hrl", 2)] =
+    erlang_registrations.includes(
+      "-module(bad).\n-include(\"albedo_foo_records.hrl\").\n",
+    )
+  let assert [#("local.hrl", 2)] =
+    erlang_registrations.includes("-module(bad).\n-include(\"local.hrl\").\n")
+  let assert [#("<non-literal>", 2)] =
+    erlang_registrations.includes("-module(bad).\n-include(?HDR).\n")
+  let assert [#("albedo/include/albedo_foo_records.hrl", 2)] =
+    erlang_registrations.includes(
+      "-module(bad).\n-include_lib(\"albedo/include/albedo_foo_records.hrl\").\n",
+    )
+  let assert [#("albedo_bar_records.hrl", 3)] =
+    erlang_registrations.includes(
+      "-module(cond).\n-ifdef(TEST).\n-include(\"albedo_bar_records.hrl\").\n-endif.\n",
+    )
+  let assert [] =
+    erlang_registrations.includes(
+      "-module(ok).\n-include_lib(\"kernel/include/file.hrl\").\n-include_lib(\"stdlib/include/assert.hrl\").\n%% -include(\"albedo_foo_records.hrl\").\nf() -> \"-include(\\\"foo_records.hrl\\\").\".\ng() -> 1 - include(\"x.hrl\").\n",
+    )
+
+  // Both `src/` and `test/` Erlang modules in workspace packages are checked.
+  write(root, "apps/albedo/gleam.toml", "name = \"albedo\"\n")
+  write(root, "packages/albedo_file/gleam.toml", "name = \"albedo_file\"\n")
+  let bad_src = "apps/albedo/src/albedo/bad_ffi.erl"
+  let bad_test = "apps/albedo/test/albedo/bad_test_ffi.erl"
+  let ok_src = "packages/albedo_file/src/albedo_file_info_ffi.erl"
+  write(
+    root,
+    bad_src,
+    "-module(bad_ffi).\n-include(\"albedo_session_records.hrl\").\n",
+  )
+  write(
+    root,
+    bad_test,
+    "-module(bad_test_ffi).\n-include(\"albedo_session_records.hrl\").\n",
+  )
+  write(
+    root,
+    ok_src,
+    "-module(albedo_file_info_ffi).\n-include_lib(\"kernel/include/file.hrl\").\n",
+  )
+  let findings = erlang_registrations.check(root, [])
+  let assert True =
+    findings
+    == [
+      IncludedHeader(bad_src, 2, "albedo_session_records.hrl"),
+      IncludedHeader(bad_test, 2, "albedo_session_records.hrl"),
+    ]
+  let assert True =
+    list.all(findings, fn(finding) {
+      let text = erlang_registrations.describe(finding)
+      string.contains(text, "-include") && string.contains(text, "-include_lib")
+    })
+  Nil
+}
+
+fn write(root: String, path: String, source: String) -> Nil {
   let file = root <> "/" <> path
   let assert [_, ..parents] = list.reverse(string.split(file, "/"))
   let assert Ok(_) =

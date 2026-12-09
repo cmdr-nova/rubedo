@@ -1,5 +1,5 @@
 import marmot
 
-pub fn main() {
+pub fn main() -> Nil {
   marmot.main()
 }

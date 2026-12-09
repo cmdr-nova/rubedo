@@ -11,13 +11,13 @@ import gleam/string
 import glinter/rule
 import simplifile
 
-pub fn main() {
+pub fn main() -> Nil {
   let assert [root] = argv.load().arguments
   run(root)
 }
 
 /// Check the rule against a private fixture directory.
-pub fn run(root: String) {
+pub fn run(root: String) -> Nil {
   let assert Ok(_) = simplifile.create_directory_all(root)
   let directory = root <> "/extensions/alpha/src/albedo_ext_alpha/nested"
   let assert Ok(_) = simplifile.create_directory_all(directory)
@@ -209,7 +209,7 @@ fn check(
   relative: String,
   source: String,
   count: Int,
-) {
+) -> Nil {
   check_at(
     root,
     make_rule,
@@ -226,7 +226,7 @@ fn check_at(
   path: String,
   source: String,
   count: Int,
-) {
+) -> Nil {
   let file = root <> "/" <> path
   let assert [_, ..parents] = list.reverse(string.split(file, "/"))
   let assert Ok(_) =
@@ -236,4 +236,5 @@ fn check_at(
   let assert Ok(module) = glance.module(source)
   let errors = rule.run_on_module(make_rule(indexed), module, source)
   let assert True = list.length(errors) == count
+  Nil
 }

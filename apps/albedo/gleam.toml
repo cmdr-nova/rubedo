@@ -119,7 +119,15 @@ albedo_property = { path = "../../packages/albedo_property" }
 [tools.glinter]
 # Workspace packages get glinter's rules, and albedo's rules find code by module path
 # in src/ and each package's src/ (robot-docs/gleam-lint.md).
-include = ["apps/albedo/src/", "apps/albedo/test/", "packages/", "extensions/"]
+include = [
+  "apps/albedo/src/",
+  "apps/albedo/test/",
+  "packages/",
+  "extensions/",
+  "tools/lint/src/",
+  "tools/lint/test/",
+  "tools/marmot/src/",
+]
 exclude = ["packages/*/build/", "extensions/*/build/", "apps/albedo/build/"]
 stats = true
 warnings_as_errors = true
@@ -173,7 +181,12 @@ albedo_text_scalars = "error"
 albedo_text_decisions = "error"
 albedo_token_estimates = "error"
 albedo_table_ownership = "error"
+albedo_runtime_marmot = "error"
 albedo_extension_capability = "error"
+albedo_nolint_reason = "error"
+albedo_sqlite_close = "error"
+albedo_resolve_within = "error"
+albedo_http_options = "error"
 
 [tools.glinter.ignore]
 # EUnit discovers test generators by the required _test_ suffix.
@@ -197,6 +210,9 @@ albedo_extension_capability = "error"
   "albedo_table_ownership",
   "albedo_runtime_marmot",
   "albedo_extension_capability",
+  "albedo_sqlite_close",
+  "albedo_resolve_within",
+  "albedo_http_options",
 ]
 "packages/*/test/**/*.gleam" = [
   "trailing_underscore",
@@ -216,6 +232,9 @@ albedo_extension_capability = "error"
   "albedo_table_ownership",
   "albedo_runtime_marmot",
   "albedo_extension_capability",
+  "albedo_sqlite_close",
+  "albedo_resolve_within",
+  "albedo_http_options",
 ]
 "extensions/*/test/**/*.gleam" = [
   "trailing_underscore",
@@ -235,4 +254,28 @@ albedo_extension_capability = "error"
   "albedo_table_ownership",
   "albedo_runtime_marmot",
   "albedo_extension_capability",
+  "albedo_sqlite_close",
+  "albedo_resolve_within",
+  "albedo_http_options",
+]
+"tools/*/test/**/*.gleam" = [
+  "albedo_clock",
+  "albedo_env_owner",
+  "albedo_file_owner",
+  "albedo_term_codec",
+  "albedo_unchecked_cast",
+  "albedo_unicode_owner",
+  "albedo_text_scalars",
+  "albedo_text_decisions",
+  "albedo_token_estimates",
+  "albedo_extension_raw_store",
+  "albedo_extension_external",
+  "albedo_core_extension_import",
+  "albedo_process_registration",
+  "albedo_table_ownership",
+  "albedo_runtime_marmot",
+  "albedo_extension_capability",
+  "albedo_sqlite_close",
+  "albedo_resolve_within",
+  "albedo_http_options",
 ]

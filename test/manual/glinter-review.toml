@@ -1,6 +1,14 @@
 # Manual review prompts, including the focused checks.
 [tools.glinter]
-include = ["apps/albedo/src/", "apps/albedo/test/", "packages/", "extensions/"]
+include = [
+  "apps/albedo/src/",
+  "apps/albedo/test/",
+  "packages/",
+  "extensions/",
+  "tools/lint/src/",
+  "tools/lint/test/",
+  "tools/marmot/src/",
+]
 stats = true
 
 [tools.glinter.rules]
@@ -67,6 +75,9 @@ ffi_usage = "off"
   "albedo_table_ownership",
   "albedo_runtime_marmot",
   "albedo_extension_capability",
+  "albedo_sqlite_close",
+  "albedo_resolve_within",
+  "albedo_http_options",
 ]
 "packages/*/test/**/*.gleam" = [
   "trailing_underscore",
@@ -89,6 +100,9 @@ ffi_usage = "off"
   "albedo_table_ownership",
   "albedo_runtime_marmot",
   "albedo_extension_capability",
+  "albedo_sqlite_close",
+  "albedo_resolve_within",
+  "albedo_http_options",
 ]
 "extensions/*/test/**/*.gleam" = [
   "trailing_underscore",
@@ -111,4 +125,32 @@ ffi_usage = "off"
   "albedo_table_ownership",
   "albedo_runtime_marmot",
   "albedo_extension_capability",
+  "albedo_sqlite_close",
+  "albedo_resolve_within",
+  "albedo_http_options",
+]
+"tools/*/test/**/*.gleam" = [
+  "assert_ok_pattern",
+  "avoid_panic",
+  "panic_without_message",
+  "unused_exports",
+  "albedo_clock",
+  "albedo_env_owner",
+  "albedo_file_owner",
+  "albedo_term_codec",
+  "albedo_unchecked_cast",
+  "albedo_unicode_owner",
+  "albedo_text_scalars",
+  "albedo_text_decisions",
+  "albedo_token_estimates",
+  "albedo_extension_raw_store",
+  "albedo_extension_external",
+  "albedo_core_extension_import",
+  "albedo_process_registration",
+  "albedo_table_ownership",
+  "albedo_runtime_marmot",
+  "albedo_extension_capability",
+  "albedo_sqlite_close",
+  "albedo_resolve_within",
+  "albedo_http_options",
 ]

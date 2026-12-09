@@ -21,6 +21,61 @@ pub fn in_module(module: glance.Module) -> List(glance.Expression) {
   )
 }
 
+/// Every unqualified import and qualified reference (`qualifier.member`) to
+/// `target_module.member` in `module`, resolving import aliases and the
+/// `default_qualifier`.
+///
+/// Every `qualifier.member` naming an import counts, even when a local shares
+/// the qualifier: Gleam falls back to the module when the local's type has no
+/// such field, and the lint has no types to tell the two apart.
+pub fn member_references(
+  module: glance.Module,
+  target_module: String,
+  default_qualifier: String,
+  member: String,
+) -> List(glance.Span) {
+  let unqualified =
+    list.flat_map(module.imports, fn(definition) {
+      let imported = definition.definition
+      case imported.module == target_module {
+        True ->
+          list.filter_map(imported.unqualified_values, fn(value) {
+            case value.name == member {
+              True -> Ok(imported.location)
+              False -> Error(Nil)
+            }
+          })
+        False -> []
+      }
+    })
+  let qualifiers =
+    list.filter_map(module.imports, fn(definition) {
+      let imported = definition.definition
+      case imported.module == target_module, imported.alias {
+        True, Some(glance.Named(alias)) -> Ok(alias)
+        True, None -> Ok(default_qualifier)
+        _, _ -> Error(Nil)
+      }
+    })
+  let qualified = case qualifiers {
+    [] -> []
+    _ ->
+      list.filter_map(in_module(module), fn(expression) {
+        case expression {
+          glance.FieldAccess(span, glance.Variable(_, qualifier), function)
+            if function == member
+          ->
+            case list.contains(qualifiers, qualifier) {
+              True -> Ok(span)
+              False -> Error(Nil)
+            }
+          _ -> Error(Nil)
+        }
+      })
+  }
+  list.append(unqualified, qualified)
+}
+
 /// Every expression in a list of statements.
 pub fn in_body(body: List(glance.Statement)) -> List(glance.Expression) {
   list.flat_map(body, fn(statement) {

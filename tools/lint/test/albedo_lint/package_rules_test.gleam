@@ -12,8 +12,12 @@ import albedo_lint/rules/env_owner
 import albedo_lint/rules/extension_capability
 import albedo_lint/rules/extension_external
 import albedo_lint/rules/extension_raw_store
+import albedo_lint/rules/http_options
+import albedo_lint/rules/nolint_reason
 import albedo_lint/rules/package_external
 import albedo_lint/rules/process_registration
+import albedo_lint/rules/resolve_within
+import albedo_lint/rules/sqlite_close
 import albedo_lint/rules/table_ownership
 import albedo_lint/rules/term_codec
 import albedo_lint/rules/text_decisions
@@ -62,7 +66,7 @@ pub fn main() -> Nil {
 }
 
 /// Check the rule against a private fixture directory.
-pub fn run(root: String) {
+pub fn run(root: String) -> Nil {
   let assert Ok(_) = simplifile.create_directory_all(root)
   layout_names_modules()
   write(root, helper <> "gleam.toml", helper_config)
@@ -732,9 +736,12 @@ fn glinter_test_ignores_and_twins(root: String) -> Nil {
   )
   let test_only_violations =
     "import albedo_ext_alpha/feature\n"
+    <> "import albedo_file\n"
+    <> "import albedo_http\n"
     <> "import albedo_sdk/store\n"
     <> "import gleam/erlang/process\n"
-    <> "import gleam/string\n\n"
+    <> "import gleam/string\n"
+    <> "import sqlight\n\n"
     <> "@external(erlang, \"erlang\", \"register\")\n"
     <> "fn register_raw(name: String, pid: Int) -> Bool\n\n"
     <> "@external(erlang, \"os\", \"getenv\")\n"
@@ -749,7 +756,7 @@ fn glinter_test_ignores_and_twins(root: String) -> Nil {
     <> "fn check_sql() -> String {\n"
     <> "  \"SELECT * FROM sessions\"\n"
     <> "}\n\n"
-    <> "pub fn main() -> #(\n"
+    <> "pub fn main(conn: sqlight.Connection) -> #(\n"
     <> "  Bool,\n"
     <> "  Int,\n"
     <> "  Int,\n"
@@ -761,6 +768,9 @@ fn glinter_test_ignores_and_twins(root: String) -> Nil {
     <> "  a,\n"
     <> "  b,\n"
     <> "  Nil,\n"
+    <> "  Result(Nil, sqlight.Error),\n"
+    <> "  Result(String, albedo_file.ContainedError),\n"
+    <> "  albedo_http.Options,\n"
     <> ") {\n"
     <> "  let error = \"boom\"\n"
     <> "  #(\n"
@@ -775,11 +785,15 @@ fn glinter_test_ignores_and_twins(root: String) -> Nil {
     <> "    feature.run(),\n"
     <> "    store.empty(),\n"
     <> "    process.sleep(1),\n"
+    <> "    sqlight.close(conn),\n"
+    <> "    albedo_file.resolve_within(\"/tmp\", \"a\"),\n"
+    <> "    albedo_http.options(),\n"
     <> "  )\n"
     <> "}\n"
   write(exempt_root, "apps/albedo/test/x_test.gleam", test_only_violations)
   write(exempt_root, "packages/foo/test/x_test.gleam", test_only_violations)
   write(exempt_root, "extensions/alpha/test/x_test.gleam", test_only_violations)
+  write(exempt_root, "tools/lint/test/x_test.gleam", test_only_violations)
 
   list.each([root_toml, review_toml, all_toml], fn(toml) {
     write(exempt_root, "gleam.toml", toml)
@@ -822,6 +836,12 @@ fn glinter_test_ignores_and_twins(root: String) -> Nil {
     foreign_test,
     "@external(erlang, \"not_a_dependency_module\", \"f\")\nfn f() -> Nil\n\npub fn main() -> Nil {\n  f()\n}\n",
   )
+  let bare_nolint_test = "tools/lint/test/bare_nolint_test.gleam"
+  write(
+    nested_root,
+    bare_nolint_test,
+    "// nolint: avoid_panic\npub fn main() -> Nil {\n  Nil\n}\n",
+  )
   list.each([root_toml, review_toml, all_toml], fn(toml) {
     write(nested_root, "gleam.toml", toml)
     let result = {
@@ -857,6 +877,21 @@ fn glinter_test_ignores_and_twins(root: String) -> Nil {
         panic as "albedo_package_external skipped a top-level test/ directory"
       }
     }
+    let missing_nolint_reason =
+      string.split(result.output, "\n")
+      |> list.any(fn(line) {
+        string.starts_with(line, bare_nolint_test <> ":")
+        && string.contains(line, "albedo_nolint_reason")
+      })
+    case missing_nolint_reason {
+      True -> Nil
+      False -> {
+        io.println_error(
+          "missing nolint reason finding in tools test:\n" <> result.output,
+        )
+        panic as "albedo_nolint_reason skipped a top-level test/ directory"
+      }
+    }
   })
 }
 
@@ -877,6 +912,10 @@ fn all_project_rules(indexed: index.Index) -> List(rule.Rule) {
     table_ownership.rule(indexed),
     table_ownership.runtime_sql_rule(indexed),
     extension_capability.rule(indexed),
+    nolint_reason.rule(),
+    sqlite_close.rule(indexed),
+    resolve_within.rule(indexed),
+    http_options.rule(indexed),
   ]
 }
 

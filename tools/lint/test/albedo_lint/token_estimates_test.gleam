@@ -15,13 +15,13 @@ import simplifile
 
 const daemon = "src/albedo/session/fixture.gleam"
 
-pub fn main() {
+pub fn main() -> Nil {
   let assert [root] = argv.load().arguments
   run(root)
 }
 
 /// Check the rule against a private fixture directory.
-pub fn run(root: String) {
+pub fn run(root: String) -> Nil {
   let assert Ok(_) = simplifile.create_directory_all(root)
 
   // A length divided by 3 or 4, bare, in a block, through a conversion, or
@@ -70,13 +70,13 @@ pub fn run(root: String) {
   check(root, "src/albedo/model_loop/loop.gleam", source, 2)
 }
 
-fn check(root: String, path: String, source: String, count: Int) {
+fn check(root: String, path: String, source: String, count: Int) -> Nil {
   check_at(root, path, source, count)
 }
 
 /// Check a source written at a path relative to the fixture root, then
 /// remove it.
-fn check_at(root: String, path: String, source: String, count: Int) {
+fn check_at(root: String, path: String, source: String, count: Int) -> Nil {
   let file = root <> "/" <> path
   let assert [_, ..parents] = list.reverse(string.split(file, "/"))
   let assert Ok(_) =

@@ -22,7 +22,11 @@
 ////
 //// `albedo-lint --erlang-registrations --project DIR` runs it. It also fails
 //// on `.erl` and `.hrl` allow-list entries that match nothing, so a removed
-//// use takes its exemption with it.
+//// use takes its exemption with it, and flags `-include(...)` directives and
+//// `-include_lib("*_records.hrl")` across every workspace package's `src/`
+//// and `test/` so Erlang modules cannot include generated Gleam record
+//// headers (robot-docs/contributing.md). OTP `-include_lib(...)` headers
+//// remain allowed.
 
 import albedo_lint/index
 import albedo_lint/registrations.{type Allowed}
@@ -32,12 +36,15 @@ import gleam/dynamic/decode
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/result
 import gleam/string
 import simplifile
 
-/// A call outside the allow-list, or an allow-list entry that matches nothing.
+/// A call outside the allow-list, a disallowed `-include` directive, or an
+/// allow-list entry that matches nothing.
 pub type Finding {
   Unreviewed(path: String, line: Int, target: String)
+  IncludedHeader(path: String, line: Int, header: String)
   Stale(entry: Allowed)
 }
 
@@ -47,26 +54,16 @@ pub fn check(root: String, entries: List(Allowed)) -> List(Finding) {
     True -> root
     False -> root <> "/"
   }
-  let package_sources =
-    index.workspace_packages(prefix)
-    |> list.map(fn(package) { package <> "/src" })
+  let packages = index.workspace_packages(prefix)
+  let src_files =
+    erlang_files(prefix, list.map(packages, fn(package) { package <> "/src" }))
+  let test_files =
+    erlang_files(prefix, list.map(packages, fn(package) { package <> "/test" }))
   let found =
-    list.flat_map(package_sources, fn(directory) {
-      case simplifile.get_files(prefix <> directory) {
-        Ok(files) -> files
-        Error(_) -> []
-      }
-    })
-    |> list.filter(erlang_file)
-    |> list.sort(string.compare)
-    |> list.flat_map(fn(file) {
-      let path = string.drop_start(file, string.length(prefix))
-      case simplifile.read(file) {
-        Ok(source) ->
-          calls(source)
-          |> list.map(fn(call) { #(path, call.0, call.1) })
-        Error(_) -> []
-      }
+    list.flat_map(src_files, fn(file) {
+      let #(path, source) = file
+      calls(source)
+      |> list.map(fn(call) { #(path, call.0, call.1) })
     })
   let unreviewed =
     list.filter_map(found, fn(call) {
@@ -75,6 +72,16 @@ pub fn check(root: String, entries: List(Allowed)) -> List(Finding) {
         True -> Error(Nil)
         False -> Ok(Unreviewed(path:, line:, target:))
       }
+    })
+  let included_headers =
+    list.append(src_files, test_files)
+    |> list.sort(fn(left, right) { string.compare(left.0, right.0) })
+    |> list.flat_map(fn(file) {
+      let #(path, source) = file
+      includes(source)
+      |> list.map(fn(entry) {
+        IncludedHeader(path:, line: entry.1, header: entry.0)
+      })
     })
   let stale =
     entries
@@ -85,7 +92,28 @@ pub fn check(root: String, entries: List(Allowed)) -> List(Finding) {
       })
     })
     |> list.map(Stale)
-  list.append(unreviewed, stale)
+  list.flatten([unreviewed, included_headers, stale])
+}
+
+fn erlang_files(
+  prefix: String,
+  directories: List(String),
+) -> List(#(String, String)) {
+  list.flat_map(directories, fn(directory) {
+    case simplifile.get_files(prefix <> directory) {
+      Ok(files) -> files
+      Error(_) -> []
+    }
+  })
+  |> list.filter(erlang_file)
+  |> list.sort(string.compare)
+  |> list.filter_map(fn(file) {
+    let path = string.drop_start(file, string.length(prefix))
+    case simplifile.read(file) {
+      Ok(source) -> Ok(#(path, source))
+      Error(_) -> Error(Nil)
+    }
+  })
 }
 
 pub fn describe(finding: Finding) -> String {
@@ -97,6 +125,13 @@ pub fn describe(finding: Finding) -> String {
       <> ": "
       <> target
       <> " reaches a process-wide registration. Pass a capability or handle in the context instead. Caches, single-flight claims, subscriptions, locks, and handle names may be added to the reviewed allow-list in tools/lint/src/albedo_lint/registrations.gleam."
+    IncludedHeader(path:, line:, header:) ->
+      path
+      <> ":"
+      <> int.to_string(line)
+      <> ": -include(\""
+      <> header
+      <> "\") is disallowed in Erlang sources. Do not -include generated Gleam record headers or local headers in Erlang; write the typed logic in Gleam instead (OTP -include_lib headers are allowed)."
     Stale(entry:) ->
       entry.path
       <> ": the allow-list entry for "
@@ -123,11 +158,18 @@ fn is_atom(data: Dynamic) -> Bool
 @external(erlang, "erlang", "atom_to_binary")
 fn atom_to_binary(atom: Dynamic) -> String
 
+@external(erlang, "erlang", "is_list")
+fn is_list(data: Dynamic) -> Bool
+
+@external(erlang, "unicode", "characters_to_binary")
+fn characters_to_binary(chars: Dynamic) -> Dynamic
+
 type Token {
   Atom(name: String, line: Int)
   Mark(text: String, line: Int)
   Dot(line: Int)
   Integer(value: Int, line: Int)
+  StringLiteral(value: String, line: Int)
   Variable(line: Int)
   Other(line: Int)
 }
@@ -174,6 +216,51 @@ pub fn calls(source: String) -> List(#(String, Int)) {
   }
 }
 
+/// Each disallowed `-include(...)` or `-include_lib("*_records.hrl")`
+/// directive in an Erlang source, as header path and line number.
+pub fn includes(source: String) -> List(#(String, Int)) {
+  case decode.run(erl_scan_string(to_charlist(source), 1), scanned_decoder()) {
+    Ok(tokens) -> scan_includes(tokens, True, [])
+    Error(_) -> []
+  }
+}
+
+fn scan_includes(
+  tokens: List(Token),
+  at_form_start: Bool,
+  found: List(#(String, Int)),
+) -> List(#(String, Int)) {
+  case tokens, at_form_start {
+    [], _ -> list.reverse(found)
+    [
+      Mark("-", line),
+      Atom("include", _),
+      Mark("(", _),
+      StringLiteral(header, _),
+      ..rest
+    ],
+      True
+    -> scan_includes(rest, False, [#(header, line), ..found])
+    [Mark("-", line), Atom("include", _), Mark("(", _), ..rest], True ->
+      scan_includes(rest, False, [#("<non-literal>", line), ..found])
+    [
+      Mark("-", line),
+      Atom("include_lib", _),
+      Mark("(", _),
+      StringLiteral(header, _),
+      ..rest
+    ],
+      True
+    ->
+      case string.ends_with(header, "_records.hrl") {
+        True -> scan_includes(rest, False, [#(header, line), ..found])
+        False -> scan_includes(rest, False, found)
+      }
+    [Dot(_), ..rest], _ -> scan_includes(rest, True, found)
+    [_, ..rest], _ -> scan_includes(rest, False, found)
+  }
+}
+
 fn scanned_decoder() -> decode.Decoder(List(Token)) {
   use tag <- decode.subfield([0], atom_name_decoder())
   case tag {
@@ -217,8 +304,23 @@ fn token_decoder() -> decode.Decoder(Token) {
       use value <- decode.subfield([2], decode.int)
       decode.success(Integer(value, line))
     }
+    "string" -> {
+      use value <- decode.subfield([2], charlist_decoder())
+      decode.success(StringLiteral(value, line))
+    }
     _ -> decode.success(Other(line))
   }
+}
+
+fn charlist_decoder() -> decode.Decoder(String) {
+  decode.new_primitive_decoder("Charlist", fn(data) {
+    case is_list(data) {
+      True ->
+        decode.run(characters_to_binary(data), decode.string)
+        |> result.replace_error("")
+      False -> Error("")
+    }
+  })
 }
 
 fn atom_name_decoder() -> decode.Decoder(String) {

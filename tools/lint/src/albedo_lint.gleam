@@ -15,8 +15,12 @@ import albedo_lint/rules/extension_capability
 import albedo_lint/rules/extension_external
 import albedo_lint/rules/extension_raw_store
 import albedo_lint/rules/file_owner
+import albedo_lint/rules/http_options
+import albedo_lint/rules/nolint_reason
 import albedo_lint/rules/package_external
 import albedo_lint/rules/process_registration
+import albedo_lint/rules/resolve_within
+import albedo_lint/rules/sqlite_close
 import albedo_lint/rules/table_ownership
 import albedo_lint/rules/term_codec
 import albedo_lint/rules/text_decisions
@@ -71,6 +75,10 @@ pub fn main() -> Nil {
         table_ownership.rule(index),
         table_ownership.runtime_sql_rule(index),
         extension_capability.rule(index),
+        nolint_reason.rule(),
+        sqlite_close.rule(index),
+        resolve_within.rule(index),
+        http_options.rule(index),
       ])
     }
   }

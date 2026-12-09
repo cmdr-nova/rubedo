@@ -18,13 +18,13 @@ import gleam/string
 import glinter/rule
 import simplifile
 
-pub fn main() {
+pub fn main() -> Nil {
   let assert [root] = argv.load().arguments
   run(root)
 }
 
 /// Check the rule against a private fixture directory.
-pub fn run(root: String) {
+pub fn run(root: String) -> Nil {
   let assert Ok(_) = simplifile.create_directory_all(root)
   // The index reads a workspace package's sources once it has a manifest.
   write(
@@ -1128,7 +1128,7 @@ fn check_with(
   path: String,
   source: String,
   count: Int,
-) {
+) -> Nil {
   list.each(others, fn(other) { write(root, other.0, other.1) })
   check_at(root, make_rule, path, source, count)
   list.each(others, fn(other) {
@@ -1145,7 +1145,7 @@ fn check_with_errors(
   path: String,
   source: String,
   expected: List(#(String, String)),
-) {
+) -> Nil {
   list.each(others, fn(other) { write(root, other.0, other.1) })
   check_at_errors(root, make_rule, path, source, expected)
   list.each(others, fn(other) {
@@ -1161,7 +1161,7 @@ fn check_errors(
   relative: String,
   source: String,
   expected: List(#(String, String)),
-) {
+) -> Nil {
   check_at_errors(
     root,
     make_rule,
@@ -1177,7 +1177,7 @@ fn check_at_errors(
   path: String,
   source: String,
   expected: List(#(String, String)),
-) {
+) -> Nil {
   write(root, path, source)
   use indexed <- index.scoped(root)
   let assert Ok(module) = glance.module(source)
@@ -1222,7 +1222,7 @@ fn slice_span(source: String, span: glance.Span) -> String {
   }
 }
 
-fn write(root: String, path: String, source: String) {
+fn write(root: String, path: String, source: String) -> Nil {
   let file = root <> "/" <> path
   let assert [_, ..parents] = list.reverse(string.split(file, "/"))
   let assert Ok(_) =
@@ -1237,7 +1237,7 @@ fn check(
   relative: String,
   source: String,
   count: Int,
-) {
+) -> Nil {
   check_at(root, make_rule, "src/albedo_ext_" <> relative, source, count)
 }
 
@@ -1248,7 +1248,7 @@ fn check_at(
   path: String,
   source: String,
   count: Int,
-) {
+) -> Nil {
   write(root, path, source)
   use indexed <- index.scoped(root)
   let assert Ok(module) = glance.module(source)

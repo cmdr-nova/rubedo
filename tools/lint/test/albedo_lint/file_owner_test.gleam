@@ -16,13 +16,13 @@ import simplifile
 
 const daemon = "apps/albedo/src/albedo/session/fixture.gleam"
 
-pub fn main() {
+pub fn main() -> Nil {
   let assert [root] = argv.load().arguments
   run(root)
 }
 
 /// Check the rule against a private fixture directory.
-pub fn run(root: String) {
+pub fn run(root: String) -> Nil {
   let assert Ok(_) = simplifile.create_directory_all(root)
 
   // Raw file, filename, and filelib externals are flagged in daemon, SDK,
@@ -196,7 +196,7 @@ pub fn run(root: String) {
   )
 }
 
-fn check(root: String, path: String, source: String, count: Int) {
+fn check(root: String, path: String, source: String, count: Int) -> Nil {
   let file = write_fixture(root, path, source)
   use indexed <- index.scoped(root)
   let assert Ok(module) = glance.module(source)
@@ -211,7 +211,7 @@ fn check_pair(
   checked_path: String,
   source: String,
   count: Int,
-) {
+) -> Nil {
   let exempt_file = write_fixture(root, exempt_path, source)
   let checked_file = write_fixture(root, checked_path, source)
   use indexed <- index.scoped(root)
@@ -248,7 +248,7 @@ fn write_fixture(root: String, path: String, source: String) -> String {
   file
 }
 
-fn assert_count(path: String, errors: List(rule.RuleError), count: Int) {
+fn assert_count(path: String, errors: List(rule.RuleError), count: Int) -> Nil {
   case list.length(errors) == count {
     True -> Nil
     False -> {

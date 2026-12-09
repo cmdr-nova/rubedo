@@ -2,21 +2,23 @@
 
 [test/gleam-lint.sh](../test/gleam-lint.sh) runs `albedo-lint`, the project's
 glinter wrapper. The default profile in [gleam.toml](../apps/albedo/gleam.toml)
-includes `apps/albedo/src/`, `apps/albedo/test/`, and the
+includes `apps/albedo/src/`, `apps/albedo/test/`, the
 [workspace packages](workspace-packages.md) under `packages/` and `extensions/`,
-excluding each package's `build/`, and promotes warnings to errors.
-[gleam.toml](../apps/albedo/gleam.toml) and the manual profiles
+and the Gleam tooling under `tools/lint/src/`, `tools/lint/test/`, and
+`tools/marmot/src/`, excluding each package's `build/`, and promotes warnings to
+errors. [gleam.toml](../apps/albedo/gleam.toml) and the manual profiles
 ([glinter-review.toml](../test/manual/glinter-review.toml) and
 [glinter-all.toml](../test/manual/glinter-all.toml)) ignore the project's
-`albedo_*` rules, except `albedo_package_external`, in each package's top-level
-test directory (`apps/albedo/test/`, `packages/*/test/`, and
-`extensions/*/test/`). The default and review profiles check production function
-names for a trailing underscore. They allow that suffix in tests because EUnit
-discovers generators by their `_test_` suffix. Both profiles reject
-single-branch cases and panics without a message in source and tests. The
-project rules below target source modules in albedo's `src/` and each workspace
-package's `src/`, as [code in workspace packages](#code-in-workspace-packages)
-describes. [test/quick.sh](../test/quick.sh) runs it as part of the commit gate.
+`albedo_*` rules, except `albedo_package_external` and `albedo_nolint_reason`,
+in each package's top-level test directory (`apps/albedo/test/`,
+`packages/*/test/`, `extensions/*/test/`, and `tools/*/test/`). The default and
+review profiles check production function names for a trailing underscore, while
+allowing that suffix in tests because EUnit discovers generators by their
+`_test_` suffix. Glinter's other enabled rules and `albedo_nolint_reason` still
+check tests and tooling, and the workspace project rules below target source
+modules in albedo's `src/` and each workspace package's `src/`, as
+[code in workspace packages](#code-in-workspace-packages) describes.
+[test/quick.sh](../test/quick.sh) runs it as part of the commit gate.
 
 ## Profiles
 
@@ -40,8 +42,9 @@ external terms, and native UTF-8 conversion,
 [`albedo_bytes/scalars`](../packages/albedo_bytes/src/albedo_bytes/scalars.gleam),
 [text decisions and token estimates](#text-and-token-rules),
 [core imports of extension modules](../tools/lint/src/albedo_lint/rules/core_extension_import.gleam),
-[process-wide registrations](#process-wide-registration-checks),
-[package bindings](#package-bindings),
+[process-wide registrations and Erlang headers](#process-wide-registration-checks),
+[nolint directive reasons](#nolint-reason-rule),
+[API lock-in rules](#api-lock-in-rules), [package bindings](#package-bindings),
 [extension storage](#extension-storage-rules), and
 [extension capabilities](#extension-capability-rule). Their configured
 severities and built-in rules are in `gleam.toml`. See
@@ -226,6 +229,51 @@ profile.
   [unchecked_cast_test.gleam](../tools/lint/test/albedo_lint/unchecked_cast_test.gleam)
   for the rule tests.
 
+## Nolint reason rule
+
+[`albedo_nolint_reason`](../tools/lint/src/albedo_lint/rules/nolint_reason.gleam)
+scans every linted `.gleam` file, including tests and `tools/`, and flags any
+`// nolint...` or `/// nolint...` directive that omits a non-empty explanation
+after `--` (such as
+`// nolint: albedo_text_scalars -- Page offsets count graphemes.`). It is an
+error in the default profile and is not ignored in test directories.
+
+The scanner tracks string literals across lines so `// nolint` text inside
+single-line or multi-line strings does not trigger a finding, and it ignores
+ordinary comments that mention `nolint` later in prose. Rule tests live in
+[nolint_reason_test.gleam](../tools/lint/test/albedo_lint/nolint_reason_test.gleam).
+
+## API lock-in rules
+
+Three rules enforce safe wrapper APIs across `apps/albedo` and workspace
+packages. All three are errors in the default profile, filter
+`index.paths_of(index, source)` through `layout.is_source` and
+`layout.module_of` so test files and exempt owners never mask a `src/` finding,
+and read qualified calls, value references, import aliases, and unqualified
+imports through `expressions.member_references` in
+[`expressions.gleam`](../tools/lint/src/albedo_lint/expressions.gleam):
+
+- [`albedo_sqlite_close`](../tools/lint/src/albedo_lint/rules/sqlite_close.gleam)
+  flags `sqlight.close` outside
+  [`albedo_sqlite`](../packages/albedo_sqlite/src/albedo_sqlite.gleam). Use
+  `albedo_sqlite.close` so unreferenced statements finalize before the
+  connection closes.
+- [`albedo_resolve_within`](../tools/lint/src/albedo_lint/rules/resolve_within.gleam)
+  flags `albedo_file.resolve_within` outside
+  [`albedo_file`](../packages/albedo_file/src/albedo_file.gleam). Use
+  `albedo_file.read_within` so containment is enforced when opening the file.
+- [`albedo_http_options`](../tools/lint/src/albedo_lint/rules/http_options.gleam)
+  flags `albedo_http.options` outside
+  [`albedo_sdk/network_context`](../packages/albedo_sdk/src/albedo_sdk/network_context.gleam),
+  [`albedo_http`](../packages/albedo_http/src/albedo_http.gleam), and modules
+  under `albedo_http/`. Use `network_context.connection_options()` so outbound
+  requests inherit the process route and trusted roots.
+
+The rule tests in
+[api_lockins_test.gleam](../tools/lint/test/albedo_lint/api_lockins_test.gleam)
+verify direct calls, pipes, value references, aliases, unqualified imports,
+owner exemptions, and twin-file behavior.
+
 ## Text and token rules
 
 Three rules keep text slicing, text decisions, and token estimates in their
@@ -259,15 +307,16 @@ and `albedo_token_estimates` all filter `index.paths_of(index, source)` with
 top-level test directory ignores in [gleam.toml](../apps/albedo/gleam.toml),
 [glinter-review.toml](../test/manual/glinter-review.toml), and
 [glinter-all.toml](../test/manual/glinter-all.toml) disable the project's
-`albedo_*` rules on test files directly, except `albedo_package_external`, which
-still checks test bindings. The five non-extension rules resolve source modules
-through `layout.module_of` and run whenever any `src/` module with that source
-text is outside its owner or edge list (and `albedo_clock` enables the
-`process.sleep` and `process.send_after` check whenever any such module is
-outside the function's `unscaled_edges`). Identical files in `test/` or an
-exempt module therefore never hide a `src/` finding. A `test/` directory nested
-under `src/` is source and gets every rule. Owners and edges are module paths,
-and an edge ending in `/` covers all modules under it.
+`albedo_*` rules on test files directly, except `albedo_package_external` (which
+still checks test bindings) and `albedo_nolint_reason` (which checks every
+linted file). The non-extension rules resolve source modules through
+`layout.module_of` and run whenever any `src/` module with that source text is
+outside its owner or edge list (and `albedo_clock` enables the `process.sleep`
+and `process.send_after` check whenever any such module is outside the
+function's `unscaled_edges`). Identical files in `test/` or an exempt module
+therefore never hide a `src/` finding. A `test/` directory nested under `src/`
+is source and gets every rule. Owners and edges are module paths, and an edge
+ending in `/` covers all modules under it.
 
 `albedo_clock` and `albedo_extension_raw_store` flag `qualifier.member` whenever
 `qualifier` names an import, even if a local variable shares that name. Gleam
@@ -486,9 +535,11 @@ according to these rules:
 
 ### Marmot SQL enforcement
 
-The `albedo_runtime_marmot` rule rejects embedded SQL and raw SQLite execution
-references in first-party runtime modules. Generated modules, test fixtures,
-tooling, and the shared execution implementation are outside its scope.
+The `albedo_runtime_marmot` rule is configured as an error in
+[gleam.toml](../apps/albedo/gleam.toml) and rejects embedded SQL and raw SQLite
+execution references in first-party runtime modules. Generated modules, test
+fixtures, tooling, and the shared execution implementation are outside its
+scope.
 
 The lint checks owner-local SQL source files directly, even before generation.
 Neither rule has a baseline, so every extension module is checked. Fix any
@@ -734,7 +785,13 @@ The
 checks `.erl` and `.hrl` files under `<package>/src` for every workspace package
 returned by `index.workspace_packages`, including `apps/albedo/src` (where
 `albedo_runtime_admission.erl`'s `ets:lookup` is listed in
-`registrations.reviewed` under `Facility`), the SDK, and extensions.
+`registrations.reviewed` under `Facility`), the SDK, and extensions. It also
+checks `.erl` and `.hrl` files under `<package>/src` and `<package>/test` for
+disallowed `-include(...)` directives and `-include_lib("*_records.hrl")`
+headers, enforcing the
+[Erlang record-header rule](contributing.md#write-gleam-and-keep-values-typed)
+while keeping OTP `-include_lib(...)` headers such as
+`-include_lib("kernel/include/file.hrl")` allowed.
 `albedo-lint --erlang-registrations --project DIR` runs it, and
 [test/gleam-lint.sh](../test/gleam-lint.sh) runs it against the checkout before
 glinter in every profile. It tokenizes sources with OTP's `erl_scan`, so

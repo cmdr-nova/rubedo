@@ -2,7 +2,15 @@
 [tools.glinter]
 stats = true
 warnings_as_errors = true
-include = ["apps/albedo/src/", "apps/albedo/test/", "packages/", "extensions/"]
+include = [
+  "apps/albedo/src/",
+  "apps/albedo/test/",
+  "packages/",
+  "extensions/",
+  "tools/lint/src/",
+  "tools/lint/test/",
+  "tools/marmot/src/",
+]
 
 [tools.glinter.rules]
 avoid_panic = "error"
@@ -55,6 +63,9 @@ ffi_usage = "off"
   "albedo_table_ownership",
   "albedo_runtime_marmot",
   "albedo_extension_capability",
+  "albedo_sqlite_close",
+  "albedo_resolve_within",
+  "albedo_http_options",
 ]
 "packages/*/test/**/*.gleam" = [
   "albedo_clock",
@@ -73,6 +84,9 @@ ffi_usage = "off"
   "albedo_table_ownership",
   "albedo_runtime_marmot",
   "albedo_extension_capability",
+  "albedo_sqlite_close",
+  "albedo_resolve_within",
+  "albedo_http_options",
 ]
 "extensions/*/test/**/*.gleam" = [
   "albedo_clock",
@@ -91,4 +105,28 @@ ffi_usage = "off"
   "albedo_table_ownership",
   "albedo_runtime_marmot",
   "albedo_extension_capability",
+  "albedo_sqlite_close",
+  "albedo_resolve_within",
+  "albedo_http_options",
+]
+"tools/*/test/**/*.gleam" = [
+  "albedo_clock",
+  "albedo_env_owner",
+  "albedo_file_owner",
+  "albedo_term_codec",
+  "albedo_unchecked_cast",
+  "albedo_unicode_owner",
+  "albedo_text_scalars",
+  "albedo_text_decisions",
+  "albedo_token_estimates",
+  "albedo_extension_raw_store",
+  "albedo_extension_external",
+  "albedo_core_extension_import",
+  "albedo_process_registration",
+  "albedo_table_ownership",
+  "albedo_runtime_marmot",
+  "albedo_extension_capability",
+  "albedo_sqlite_close",
+  "albedo_resolve_within",
+  "albedo_http_options",
 ]

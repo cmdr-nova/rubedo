@@ -18,7 +18,7 @@ case "${1:-}" in
   ;;
 esac
 cp "$profile" "$project/gleam.toml"
-for directory in apps packages extensions vendor; do
+for directory in apps packages extensions tools vendor; do
   ln -s "$root/$directory" "$project/$directory"
 done
 # A dev shell reused after tools/lint changed carries the old rules, so the
