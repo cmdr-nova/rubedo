@@ -526,10 +526,8 @@ fn host_context(world: World) -> host.Context {
     fn(_, _, _) { Error("no mail") },
     fn(_, _, _) { Ok(None) },
     fn(_, _) { Ok(None) },
-    command.Context(fn(_) { Ok(command.JsonState(json.null())) }, own, fn() {
-      Error(Nil)
-    }),
-    fn(_) { Ok(session_control.RunningState(True)) },
+    answering_state(own),
+    answering_control,
     fn(_, _) { Ok(host.MediaReceipt("ticket", "image/png", 1, 1, 80)) },
     sdk_kernel.Resources(recorded: fn(_) { Ok(dict.new()) }),
     worktree.origins(),
@@ -538,6 +536,18 @@ fn host_context(world: World) -> host.Context {
     storage.host(world.ledger),
     fn() { Ok(10_001) },
   )
+}
+
+fn answering_state(session: String) -> command.Context {
+  command.Context(fn(_) { Ok(command.JsonState(json.null())) }, session, fn() {
+    Error(Nil)
+  })
+}
+
+fn answering_control(
+  _: session_control.Op,
+) -> Result(session_control.Reply, String) {
+  Ok(session_control.RunningState(True))
 }
 
 /// A daemon whose capabilities all answer, so a refusal comes from the gate.
