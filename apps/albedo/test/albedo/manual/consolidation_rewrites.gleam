@@ -125,15 +125,7 @@ fn by_level(life: Life) -> Life {
 /// Passes of one compaction; `written` are the memories its merges wrote.
 fn level_passes(life: Life, left: Int, written: List(Int)) -> Life {
   let aim = budget * 6 / 10
-  let sizes =
-    dict.from_list(
-      list.map(life.frontier, fn(node) { #(node.id, node.tokens) }),
-    )
-  let count = fn(batch: List(consolidation.Memory)) -> Int {
-    list.fold(batch, 0, fn(total, memory) {
-      total + { dict.get(sizes, memory.id) |> result.unwrap(0) }
-    })
-  }
+  let count = batch_counter(life)
   let measured = fn(tokens) { size.Total(tokens, False, 0, option.None) }
   let sized =
     list.map(life.frontier, fn(node) {
@@ -171,6 +163,18 @@ fn level_passes(life: Life, left: Int, written: List(Int)) -> Life {
           level_passes(merged, left - 1, list.append(written, fresh))
         }
       }
+  }
+}
+
+fn batch_counter(life: Life) -> fn(List(consolidation.Memory)) -> Int {
+  let sizes =
+    dict.from_list(
+      list.map(life.frontier, fn(node) { #(node.id, node.tokens) }),
+    )
+  fn(batch: List(consolidation.Memory)) -> Int {
+    list.fold(batch, 0, fn(total, memory) {
+      total + { dict.get(sizes, memory.id) |> result.unwrap(0) }
+    })
   }
 }
 
