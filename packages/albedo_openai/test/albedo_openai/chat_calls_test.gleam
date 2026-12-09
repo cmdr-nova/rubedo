@@ -29,18 +29,7 @@ pub fn announced_calls_are_the_calls_the_turn_publishes_test() -> Nil {
   )
   let #(events, turn) = read(chunks(calls, interleave))
   let assert Some(turn) = turn
-  // A call whose id an earlier call already took is renamed by its index.
-  let expected =
-    list.index_fold(calls, [], fn(taken, call, index) {
-      let id = case
-        list.any(taken, fn(other: types.ToolCall) { other.id == call.id })
-      {
-        True -> call.id <> "_" <> int.to_string(index)
-        False -> call.id
-      }
-      [types.ToolCall(id, call.name, string.concat(call.fragments)), ..taken]
-    })
-    |> list.reverse
+  let expected = expected_calls(calls)
   assert turn.tool_calls == expected
   let ids = list.map(turn.tool_calls, fn(call) { call.id })
   assert list.unique(ids) == ids
@@ -71,6 +60,20 @@ pub fn announced_calls_are_the_calls_the_turn_publishes_test() -> Nil {
     assert first_fragment(events, index) > position(events, index)
   })
   Nil
+}
+
+fn expected_calls(calls: List(Call)) -> List(types.ToolCall) {
+  // A call whose id an earlier call already took is renamed by its index.
+  list.index_fold(calls, [], fn(taken, call, index) {
+    let id = case
+      list.any(taken, fn(other: types.ToolCall) { other.id == call.id })
+    {
+      True -> call.id <> "_" <> int.to_string(index)
+      False -> call.id
+    }
+    [types.ToolCall(id, call.name, string.concat(call.fragments)), ..taken]
+  })
+  |> list.reverse
 }
 
 /// Where call `index` was announced among the events.
