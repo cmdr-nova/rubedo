@@ -313,7 +313,32 @@ pub fn propose(
   )
   use current <- result.try(overrides(storage.host(ledger), session))
   let defaults = resolved_defaults(installed, default_enabled)
+  use _ <- result.try(validate_strategy_change(
+    change,
+    installed,
+    defaults,
+    current,
+  ))
+  let #(defaults, current) =
+    proposed_choices(change, name, installed, defaults, current)
   use _ <- result.try(case change {
+    SetGlobal(..) ->
+      validate_selection(select(installed, defaults, []))
+      |> result.map_error(fn(error) { "as the global default: " <> error })
+    _ -> Ok(Nil)
+  })
+  let selected = select(installed, defaults, current)
+  use _ <- result.try(validate_selection(selected))
+  Ok(selected)
+}
+
+fn validate_strategy_change(
+  change: Change,
+  installed: List(extension.Extension),
+  defaults: List(String),
+  current: List(#(String, Bool)),
+) -> Result(Nil, String) {
+  case change {
     SetSession(name, False) ->
       case
         compaction_named(installed, name)
@@ -325,7 +350,16 @@ pub fn propose(
         False -> Ok(Nil)
       }
     _ -> Ok(Nil)
-  })
+  }
+}
+
+fn proposed_choices(
+  change: Change,
+  name: String,
+  installed: List(extension.Extension),
+  defaults: List(String),
+  current: List(#(String, Bool)),
+) -> #(List(String), List(#(String, Bool))) {
   let switching = case change {
     SetSession(_, True) | SetGlobal(_, True) ->
       compaction_named(installed, name)
@@ -365,15 +399,7 @@ pub fn propose(
       )
     _, _ -> current
   }
-  use _ <- result.try(case change {
-    SetGlobal(..) ->
-      validate_selection(select(installed, defaults, []))
-      |> result.map_error(fn(error) { "as the global default: " <> error })
-    _ -> Ok(Nil)
-  })
-  let selected = select(installed, defaults, current)
-  use _ <- result.try(validate_selection(selected))
-  Ok(selected)
+  #(defaults, current)
 }
 
 /// Whether another override or default keeps its place beside a compaction
