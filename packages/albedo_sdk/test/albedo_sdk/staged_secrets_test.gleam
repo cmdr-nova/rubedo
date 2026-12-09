@@ -100,67 +100,92 @@ pub fn staged_secrets_match_their_committed_references_test() -> Nil {
 fn step(home: String, model: Model, op: Op) -> Model {
   let secret = "secret-" <> int.to_string(model.next)
   let model = Model(..model, next: model.next + 1)
-  let id = fn(row) { "hook-" <> int.to_string(row) }
+
   case op {
     Commit(row) -> {
       let assert Ok(reference) =
-        credentials.replace(home, section, id(row), secret, Ok, fn(reason) {
+        credentials.replace(home, section, hook_id(row), secret, Ok, fn(reason) {
           reason
         })
       let stored = SecretColumn(reference, Some(reference))
-      Model(..model, rows: dict.insert(model.rows, id(row), #(stored, secret)))
+      Model(
+        ..model,
+        rows: dict.insert(model.rows, hook_id(row), #(stored, secret)),
+      )
     }
     Fail(row) -> {
-      let assert Error("refused") =
-        credentials.replace(
-          home,
-          section,
-          id(row),
-          secret,
-          fn(_) { Error("refused") },
-          fn(reason) { reason },
-        )
-      model
+      refuse_secret(home, row, secret, model)
     }
     Interrupt(row) -> {
-      let assert Ok(_) = credentials.stage(home, section, id(row), secret)
+      let assert Ok(_) = credentials.stage(home, section, hook_id(row), secret)
       model
     }
-    Delete(row) ->
-      case dict.get(model.rows, id(row)) {
-        Ok(#(stored, _)) -> {
-          let assert Ok(Nil) =
-            credentials.forget(home, section, id(row), stored)
-          Model(..model, rows: dict.delete(model.rows, id(row)))
-        }
-        Error(Nil) -> model
-      }
-    Cascade(row) -> Model(..model, rows: dict.delete(model.rows, id(row)))
+    Delete(row) -> delete_secret(home, model, row)
+    Cascade(row) -> Model(..model, rows: dict.delete(model.rows, hook_id(row)))
     Legacy(row, lookalike) -> {
       let value = case lookalike {
         True -> "albedo-creds:" <> secret
         False -> secret
       }
       let stored = SecretColumn(value, None)
-      Model(..model, rows: dict.insert(model.rows, id(row), #(stored, value)))
+      Model(
+        ..model,
+        rows: dict.insert(model.rows, hook_id(row), #(stored, value)),
+      )
     }
-    Downgraded(row) ->
-      case dict.get(model.rows, id(row)) {
-        Ok(#(SecretColumn(_, marker), _)) -> {
-          let stored = SecretColumn(secret, marker)
-          Model(
-            ..model,
-            rows: dict.insert(model.rows, id(row), #(stored, secret)),
-          )
-        }
-        Error(Nil) -> model
-      }
+    Downgraded(row) -> downgrade_secret(model, row, secret)
     Sweep -> {
       let live = dict.map_values(model.rows, fn(_, row) { row.0 })
       let assert Ok(Nil) = credentials.sweep(home, section, fn() { Ok(live) })
       model
     }
   }
+}
+
+fn hook_id(row: Int) -> String {
+  "hook-" <> int.to_string(row)
+}
+
+fn delete_secret(home: String, model: Model, row: Int) -> Model {
+  case dict.get(model.rows, hook_id(row)) {
+    Ok(#(stored, _)) -> {
+      let assert Ok(Nil) =
+        credentials.forget(home, section, hook_id(row), stored)
+      Model(..model, rows: dict.delete(model.rows, hook_id(row)))
+    }
+    Error(Nil) -> model
+  }
+}
+
+fn downgrade_secret(model: Model, row: Int, secret: String) -> Model {
+  case dict.get(model.rows, hook_id(row)) {
+    Ok(#(SecretColumn(_, marker), _)) -> {
+      let stored = SecretColumn(secret, marker)
+      Model(
+        ..model,
+        rows: dict.insert(model.rows, hook_id(row), #(stored, secret)),
+      )
+    }
+    Error(Nil) -> model
+  }
+}
+
+fn refuse_secret(
+  home: String,
+  row: Int,
+  secret: String,
+  model: Model,
+) -> Model {
+  let assert Error("refused") =
+    credentials.replace(
+      home,
+      section,
+      hook_id(row),
+      secret,
+      fn(_) { Error("refused") },
+      fn(reason) { reason },
+    )
+  model
 }
 
 /// Regression: a sweep dropped secrets staged more than ten minutes earlier
