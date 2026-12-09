@@ -433,36 +433,9 @@ fn dummy_preparation(
   db: storage.Storage,
   session: String,
 ) -> extension.Preparation {
-  let dummy_letters =
-    mail.Letters(
-      owed_requesters: fn(_, _) { Ok([]) },
-      owes_reply: fn(_, _, _) { Ok(False) },
-      crossed: fn(_, _, _) { Ok(False) },
-      open_json: fn(_, _) { Ok(json.null()) },
-    )
-  let dummy_hosts =
-    hosts.Hosts(
-      observe: fn(target, _) {
-        hosts.Observation(target, "unknown", None, None, None, None)
-      },
-      exists: fn(_, _) { Ok(True) },
-      workspace: fn(_) { Error(location.Invalid("unused")) },
-    )
-  let dummy_worktrees =
-    worktree.Worktrees(
-      create: fn(_, _) { Error("unused") },
-      create_for_agent: fn(_, _, _, _) { Error("unused") },
-      attach_session: fn(_, _, _) { Ok(Nil) },
-      get: fn(_, _, _) { Error("unused") },
-      for_session: fn(_, _, _) { None },
-      list: fn(_, _, _, _) { Ok([]) },
-      remove: fn(_, _, _, _) { Ok(False) },
-      running_occupant: fn(_, _) { None },
-      for_sessions: fn(_, _) { dict.new() },
-    )
   extension.Preparation(
     extension.preparation_owner(process.self()),
-    dummy_letters,
+    preparation_letters(),
     session,
     "/work",
     fn() { Ok(None) },
@@ -470,10 +443,43 @@ fn dummy_preparation(
     fn() { Ok(capabilities.unscoped()) },
     fn() { Ok("/work") },
     fn(_) { Ok(#("", [])) },
-    dummy_hosts,
-    dummy_worktrees,
+    preparation_hosts(),
+    preparation_worktrees(),
     worktree.no_origins(),
     db,
+  )
+}
+
+fn preparation_letters() -> mail.Letters {
+  mail.Letters(
+    owed_requesters: fn(_, _) { Ok([]) },
+    owes_reply: fn(_, _, _) { Ok(False) },
+    crossed: fn(_, _, _) { Ok(False) },
+    open_json: fn(_, _) { Ok(json.null()) },
+  )
+}
+
+fn preparation_hosts() -> hosts.Hosts {
+  hosts.Hosts(
+    observe: fn(target, _) {
+      hosts.Observation(target, "unknown", None, None, None, None)
+    },
+    exists: fn(_, _) { Ok(True) },
+    workspace: fn(_) { Error(location.Invalid("unused")) },
+  )
+}
+
+fn preparation_worktrees() -> worktree.Worktrees {
+  worktree.Worktrees(
+    create: honcho_test_support.unused_two,
+    create_for_agent: honcho_test_support.unused_four,
+    attach_session: fn(_, _, _) { Ok(Nil) },
+    get: honcho_test_support.unused_three,
+    for_session: fn(_, _, _) { None },
+    list: fn(_, _, _, _) { Ok([]) },
+    remove: fn(_, _, _, _) { Ok(False) },
+    running_occupant: fn(_, _) { None },
+    for_sessions: fn(_, _) { dict.new() },
   )
 }
 
