@@ -197,147 +197,10 @@ pub fn handle_measuring(
   nearest: fn() -> option.Option(String),
 ) -> Response(ResponseData) {
   let outcome = case operation {
-    Invite -> {
-      // The invitation's deadline counts from here, so it covers the web
-      // address check below.
-      let started = albedo_clock.monotonic_ms()
-      use #(name, web_url) <- result.try(
-        http_api.body(req, ["name", "web_url"], {
-          use name <- decode.optional_field(
-            "name",
-            None,
-            decode.map(browser_name_decoder(), Some),
-          )
-          use web_url <- decode.optional_field(
-            "web_url",
-            None,
-            decode.map(http_api.bounded_string(address_chars, True), Some),
-          )
-          decode.success(#(name, web_url))
-        }),
-      )
-      // A web address for this invitation only. It is checked before the
-      // invitation is made, because a new invitation replaces the open one.
-      use web_url <- result.try(case web_url {
-        None -> Ok(None)
-        Some(value) ->
-          web_policy(string.trim(value))
-          |> result.try(helper_web_address)
-          |> result.map(Some)
-      })
-      use invite <- result.try(
-        iroh.invite(owner, caller, name, started)
-        |> result.map_error(refusal.failure),
-      )
-      Ok(http_api.reply(
-        201,
-        json.object(
-          list.flatten([
-            case invite.name {
-              "" -> []
-              name -> [#("name", json.string(name))]
-            },
-            [
-              #("code", json.string(invite.code)),
-              #("expires_at", json.int(invite.expires_at)),
-              #("endpoint_id", json.string(invite.endpoint.id)),
-              #("relay", json.string(invite.endpoint.relay)),
-              #("web_url", json.string(option.unwrap(web_url, invite.web_url))),
-            ],
-          ]),
-        ),
-      ))
-    }
-    ListBrowsers -> {
-      use _ <- result.try(http_api.empty_body(req))
-      use listing <- result.try(call(owner, iroh.ListBrowsers(caller, _)))
-      Ok(
-        http_api.reply(
-          200,
-          json.object([
-            #("enabled", json.bool(listing.enabled)),
-            #("measures_relay", json.bool(listing.measures)),
-            #(
-              "browsers",
-              json.array(listing.browsers, iroh_grants.browser_json),
-            ),
-            ..list.append(
-              addresses_json(listing.addresses),
-              case listing.addresses.default_relay {
-                Some(relay) -> [#("default_relay", json.string(relay))]
-                None -> []
-              },
-            )
-          ]),
-        )
-        |> response.set_header("etag", pairing.addresses_tag(listing.addresses)),
-      )
-    }
-    Configure -> {
-      use #(web_url, relay) <- result.try(
-        http_api.body(req, ["web_url", "relay"], {
-          use web_url <- decode.optional_field(
-            "web_url",
-            pairing.Keep,
-            change(),
-          )
-          use relay <- decode.optional_field("relay", pairing.Keep, change())
-          decode.success(#(web_url, relay))
-        }),
-      )
-      use web_url <- result.try(case web_url {
-        pairing.Set(value) -> web_policy(value) |> result.map(pairing.Set)
-        pairing.Keep | pairing.Reset | pairing.Remeasured(_) -> Ok(web_url)
-      })
-      use #(observed, relay) <- result.try(relay_request(
-        owner,
-        caller,
-        req,
-        relay,
-        nearest,
-      ))
-      use web_url <- result.try(case web_url {
-        pairing.Set(value) ->
-          helper_web_address(value) |> result.map(pairing.Set)
-        pairing.Keep | pairing.Reset | pairing.Remeasured(_) -> Ok(web_url)
-      })
-      use addresses <- result.try(
-        call(owner, iroh.Configure(caller, observed, web_url, relay, _)),
-      )
-      Ok(addresses_reply(addresses))
-    }
-    PrepareMove -> {
-      use _ <- result.try(paired_only(caller))
-      use relay <- result.try(
-        http_api.body(req, ["relay"], {
-          use relay <- decode.field("relay", change())
-          decode.success(relay)
-        }),
-      )
-      use #(observed, relay) <- result.try(relay_request(
-        owner,
-        caller,
-        req,
-        relay,
-        nearest,
-      ))
-      use moving <- result.try(
-        iroh.prepare_move(owner, caller, observed, relay)
-        |> result.map_error(refusal.failure),
-      )
-      case moving {
-        iroh.Moved(addresses) -> Ok(addresses_reply(addresses))
-        iroh.Prepared(token:, relay:, expires_in:) ->
-          Ok(http_api.reply(
-            202,
-            json.object([
-              #("move", json.string(token)),
-              #("relay", json.string(relay)),
-              #("expires_in", json.int(expires_in)),
-            ]),
-          ))
-      }
-    }
+    Invite -> invite_browser(owner, caller, req)
+    ListBrowsers -> browser_listing(owner, caller, req)
+    Configure -> configure_pairing(owner, caller, req, nearest)
+    PrepareMove -> prepare_relay_move(owner, caller, req, nearest)
     ConfirmMove(token) -> {
       use _ <- result.try(paired_only(caller))
       use _ <- result.try(http_api.empty_body(req))
@@ -350,20 +213,7 @@ pub fn handle_measuring(
       )
       Ok(addresses_reply(addresses))
     }
-    RenameBrowser(id) -> {
-      use _ <- result.try(validate_id(id))
-      use name <- result.try(
-        http_api.body(req, ["name"], {
-          use name <- decode.field("name", browser_name_decoder())
-          decode.success(name)
-        }),
-      )
-      use found <- result.try(call(owner, iroh.Rename(caller, id, name, _)))
-      case found {
-        True -> Ok(http_api.no_content())
-        False -> Error(refusal.failure(refusal.IrohBrowserNotFound))
-      }
-    }
+    RenameBrowser(id) -> rename_browser(owner, caller, req, id)
     BrowserConnected(id) -> {
       use _ <- result.try(http_api.empty_body(req))
       use _ <- result.try(validate_id(id))
@@ -420,6 +270,181 @@ pub fn handle_measuring(
   case outcome {
     Ok(reply) -> reply
     Error(reason) -> http_api.fail(reason)
+  }
+}
+
+fn invite_browser(
+  owner: Subject(Message),
+  caller: Caller,
+  req: Request(BitArray),
+) -> Result(Response(ResponseData), http_api.Failure) {
+  // The invitation's deadline counts from here, so it covers the web
+  // address check below.
+  let started = albedo_clock.monotonic_ms()
+  use #(name, web_url) <- result.try(
+    http_api.body(req, ["name", "web_url"], {
+      use name <- decode.optional_field(
+        "name",
+        None,
+        decode.map(browser_name_decoder(), Some),
+      )
+      use web_url <- decode.optional_field(
+        "web_url",
+        None,
+        decode.map(http_api.bounded_string(address_chars, True), Some),
+      )
+      decode.success(#(name, web_url))
+    }),
+  )
+  // A web address for this invitation only. It is checked before the
+  // invitation is made, because a new invitation replaces the open one.
+  use web_url <- result.try(case web_url {
+    None -> Ok(None)
+    Some(value) ->
+      web_policy(string.trim(value))
+      |> result.try(helper_web_address)
+      |> result.map(Some)
+  })
+  use invite <- result.try(
+    iroh.invite(owner, caller, name, started)
+    |> result.map_error(refusal.failure),
+  )
+  Ok(http_api.reply(
+    201,
+    json.object(
+      list.flatten([
+        case invite.name {
+          "" -> []
+          name -> [#("name", json.string(name))]
+        },
+        [
+          #("code", json.string(invite.code)),
+          #("expires_at", json.int(invite.expires_at)),
+          #("endpoint_id", json.string(invite.endpoint.id)),
+          #("relay", json.string(invite.endpoint.relay)),
+          #("web_url", json.string(option.unwrap(web_url, invite.web_url))),
+        ],
+      ]),
+    ),
+  ))
+}
+
+fn browser_listing(
+  owner: Subject(Message),
+  caller: Caller,
+  req: Request(BitArray),
+) -> Result(Response(ResponseData), http_api.Failure) {
+  use _ <- result.try(http_api.empty_body(req))
+  use listing <- result.try(call(owner, iroh.ListBrowsers(caller, _)))
+  Ok(
+    http_api.reply(
+      200,
+      json.object([
+        #("enabled", json.bool(listing.enabled)),
+        #("measures_relay", json.bool(listing.measures)),
+        #("browsers", json.array(listing.browsers, iroh_grants.browser_json)),
+        ..list.append(
+          addresses_json(listing.addresses),
+          case listing.addresses.default_relay {
+            Some(relay) -> [#("default_relay", json.string(relay))]
+            None -> []
+          },
+        )
+      ]),
+    )
+    |> response.set_header("etag", pairing.addresses_tag(listing.addresses)),
+  )
+}
+
+fn configure_pairing(
+  owner: Subject(Message),
+  caller: Caller,
+  req: Request(BitArray),
+  nearest: fn() -> option.Option(String),
+) -> Result(Response(ResponseData), http_api.Failure) {
+  use #(web_url, relay) <- result.try(
+    http_api.body(req, ["web_url", "relay"], {
+      use web_url <- decode.optional_field("web_url", pairing.Keep, change())
+      use relay <- decode.optional_field("relay", pairing.Keep, change())
+      decode.success(#(web_url, relay))
+    }),
+  )
+  use web_url <- result.try(case web_url {
+    pairing.Set(value) -> web_policy(value) |> result.map(pairing.Set)
+    pairing.Keep | pairing.Reset | pairing.Remeasured(_) -> Ok(web_url)
+  })
+  use #(observed, relay) <- result.try(relay_request(
+    owner,
+    caller,
+    req,
+    relay,
+    nearest,
+  ))
+  use web_url <- result.try(case web_url {
+    pairing.Set(value) -> helper_web_address(value) |> result.map(pairing.Set)
+    pairing.Keep | pairing.Reset | pairing.Remeasured(_) -> Ok(web_url)
+  })
+  use addresses <- result.try(
+    call(owner, iroh.Configure(caller, observed, web_url, relay, _)),
+  )
+  Ok(addresses_reply(addresses))
+}
+
+fn prepare_relay_move(
+  owner: Subject(Message),
+  caller: Caller,
+  req: Request(BitArray),
+  nearest: fn() -> option.Option(String),
+) -> Result(Response(ResponseData), http_api.Failure) {
+  use _ <- result.try(paired_only(caller))
+  use relay <- result.try(
+    http_api.body(req, ["relay"], {
+      use relay <- decode.field("relay", change())
+      decode.success(relay)
+    }),
+  )
+  use #(observed, relay) <- result.try(relay_request(
+    owner,
+    caller,
+    req,
+    relay,
+    nearest,
+  ))
+  use moving <- result.try(
+    iroh.prepare_move(owner, caller, observed, relay)
+    |> result.map_error(refusal.failure),
+  )
+  case moving {
+    iroh.Moved(addresses) -> Ok(addresses_reply(addresses))
+    iroh.Prepared(token:, relay:, expires_in:) ->
+      Ok(http_api.reply(
+        202,
+        json.object([
+          #("move", json.string(token)),
+          #("relay", json.string(relay)),
+          #("expires_in", json.int(expires_in)),
+        ]),
+      ))
+  }
+}
+
+fn rename_browser(
+  owner: Subject(Message),
+  caller: Caller,
+  req: Request(BitArray),
+  id: String,
+) -> Result(Response(ResponseData), http_api.Failure) {
+  use _ <- result.try(validate_id(id))
+  use name <- result.try(
+    http_api.body(req, ["name"], {
+      use name <- decode.field("name", browser_name_decoder())
+      decode.success(name)
+    }),
+  )
+  use found <- result.try(call(owner, iroh.Rename(caller, id, name, _)))
+  case found {
+    True -> Ok(http_api.no_content())
+    False -> Error(refusal.failure(refusal.IrohBrowserNotFound))
   }
 }
 
