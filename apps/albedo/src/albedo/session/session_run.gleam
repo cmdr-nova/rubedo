@@ -528,155 +528,26 @@ pub fn start(
   let owner = state.self
   let ledger = runtime.ledger(state.host)
   let stop = turn.latch()
-  let exclusive = turn.exclusive(state.active_submissions)
-  let isolated = turn.isolated_event(state.active_submissions) != None
-  let restart = case work {
-    turn.Turn(..) if !exclusive && !isolated -> Some(stop)
-    _ -> None
-  }
   let client = case work {
     turn.Turn(..) ->
       delivery_client(client, ledger, state.info.id, owner, run_id, messages)
     _ -> client
   }
   let client = stoppable(client, owner, stop)
-  let #(session, provider, protocol) = #(
-    state.info.id,
-    state.info.provider,
-    state.info.protocol,
-  )
-  let given = case history {
-    Given(inputs) -> inputs
-    ThroughOpening -> []
-  }
+  let protocol = state.info.protocol
   // The worker's closures must capture these fields, never `state`: a spawn
   // copies everything its closure references, and the session state carries
   // the loaded transcript.
-  let worker =
-    loop.Loop(
-      state.info.model,
-      client.resolved_effort,
-      state.host,
-      prepared,
-      acquire_fn(owner, run_id, messages),
-      state.pin,
-      client,
-      publish_fn(owner, run_id, messages, stop, waiting: 30_000),
-      state.generation,
-      tool_progress_delta_fn(owner, run_id, messages, stop, waiting: 30_000),
-      tool_progress_running_fn(owner, run_id, messages, stop, waiting: 30_000),
-      tool_progress_reset_fn(owner, run_id, messages),
-      tool_progress_finish_fn(owner, run_id, messages),
-      commit_fn(owner, ledger, run_id, messages, waiting: 10_000),
-      fn(provider, protocol, route, request, observation, compacted) {
-        let snapshot =
-          context_snapshot.from_request(
-            Some(usage.now()),
-            provider,
-            conversation.protocol(protocol),
-            protocol,
-            route,
-            request,
-            observation,
-          )
-        // Inspection and post-compaction cleanup must not kill the turn if
-        // the session actor stalls; leave the message queued after the bound.
-        report(owner, messages.context(run_id, snapshot, compacted, _))
-      },
-      drain_fn(owner, ledger, run_id, messages, waiting: 10_000),
-      fn(head) { report(owner, messages.pin(run_id, head, _)) },
-      fn(call) { report(owner, messages.sent(run_id, call, _)) },
-      // Who this session's provider requests are recorded under.
-      state.info.id,
-      state.info.provider,
-      run_id,
-      // Saved usage may describe a request a compaction since replaced.
-      None,
-      fn(update) { report(owner, messages.compacting(run_id, update, _)) },
-      False,
-      0,
-      salvage_fn(owner, ledger, run_id, messages, waiting: 10_000),
-      0,
-      0,
-      fn() {
-        confirm(
-          owner,
-          "model request boundary",
-          waiting: 30_000,
-          sending: messages.boundary(run_id, _),
-        )
-        |> result.map(fn(refreshed) {
-          case refreshed {
-            loop.Switched(selected) ->
-              loop.Switched(
-                loop.Selection(
-                  ..selected,
-                  upstream: stoppable(selected.upstream, owner, stop),
-                ),
-              )
-            _ -> refreshed
-          }
-        })
-      },
-      fn() { exclusive || turn.quieted(stop) },
-      fn() { turn.quieted(stop) },
-      fn() { turn.unquiet(stop) },
-      repetition.new(),
-      isolated,
-      False,
-      restart,
-      session_submission.human_prompt(state.active_submissions),
-      result_view.fresh(),
-    )
+  let worker = turn_loop(state, prepared, client, run_id, messages, stop, work)
   let pid =
     process.spawn_unlinked(fn() {
       albedo_process.label(atom.create("albedo_worker"), run_id)
       process.send(
         owner,
-        messages.finished(run_id, case work {
-          turn.Compaction(..) ->
-            loop.compact(worker, given)
-            |> result.map_error(loop.RunFailed)
-            |> result.replace(None)
-          // The session opens the turn once its inputs are committed; the
-          // history read then is at least that commit's.
-          turn.Turn(..) ->
-            case turn.await_open(stop), history {
-              Some(_), Given(inputs) -> loop.run(worker, run_id, inputs, 0)
-              Some(upper), ThroughOpening ->
-                session_history.opening_entries(
-                  ledger,
-                  session,
-                  provider,
-                  protocol,
-                  upper,
-                )
-                |> result.map_error(loop.RunFailed)
-                |> result.try(fn(entries) {
-                  // The decoded rows are garbage now; the request built next
-                  // need not stack on them.
-                  let _collected = collect_garbage()
-                  loop.run(worker, run_id, entries, 0)
-                })
-              None, _ ->
-                Error(loop.RunFailed("cancelled before the turn began"))
-            }
-          // A background call never starts here; start_background owns it.
-          turn.Background(_) ->
-            Error(loop.RunFailed(
-              "background calls run through start_background",
-            ))
-          // The summary or its failure goes straight to its caller, so the
-          // run itself always ends cleanly.
-          turn.Summary(instructions, last, reply) -> {
-            process.send(
-              reply,
-              loop.summarize_branch(worker, given, instructions)
-                |> result.map(fn(text) { #(text, last) }),
-            )
-            Ok(None)
-          }
-        }),
+        messages.finished(
+          run_id,
+          execute_work(worker, work, history, stop, protocol),
+        ),
       )
     })
   let run = turn.new_run(run_id, pid, process.monitor(pid), stop, work)
@@ -698,6 +569,163 @@ pub fn start(
       turn.Turn(..) -> session_state.unprepared()
     },
   )
+}
+
+fn turn_loop(
+  state: session_state.State(message),
+  prepared: runtime.Prepared,
+  client: extension.Upstream,
+  run_id: String,
+  messages: Messages(message),
+  stop: turn.Latch,
+  work: turn.Work,
+) -> loop.Loop {
+  let exclusive = turn.exclusive(state.active_submissions)
+  let isolated = turn.isolated_event(state.active_submissions) != None
+  let restart = case work {
+    turn.Turn(..) if !exclusive && !isolated -> Some(stop)
+    _ -> None
+  }
+  let owner = state.self
+  let ledger = runtime.ledger(state.host)
+  loop.Loop(
+    state.info.model,
+    client.resolved_effort,
+    state.host,
+    prepared,
+    acquire_fn(owner, run_id, messages),
+    state.pin,
+    client,
+    publish_fn(owner, run_id, messages, stop, waiting: 30_000),
+    state.generation,
+    tool_progress_delta_fn(owner, run_id, messages, stop, waiting: 30_000),
+    tool_progress_running_fn(owner, run_id, messages, stop, waiting: 30_000),
+    tool_progress_reset_fn(owner, run_id, messages),
+    tool_progress_finish_fn(owner, run_id, messages),
+    commit_fn(owner, ledger, run_id, messages, waiting: 10_000),
+    fn(provider, protocol, route, request, observation, compacted) {
+      let snapshot =
+        context_snapshot.from_request(
+          Some(usage.now()),
+          provider,
+          conversation.protocol(protocol),
+          protocol,
+          route,
+          request,
+          observation,
+        )
+      // Inspection and post-compaction cleanup must not kill the turn if
+      // the session actor stalls; leave the message queued after the bound.
+      report(owner, messages.context(run_id, snapshot, compacted, _))
+    },
+    drain_fn(owner, ledger, run_id, messages, waiting: 10_000),
+    fn(head) { report(owner, messages.pin(run_id, head, _)) },
+    fn(call) { report(owner, messages.sent(run_id, call, _)) },
+    // Who this session's provider requests are recorded under.
+    state.info.id,
+    state.info.provider,
+    run_id,
+    // Saved usage may describe a request a compaction since replaced.
+    None,
+    fn(update) { report(owner, messages.compacting(run_id, update, _)) },
+    False,
+    0,
+    salvage_fn(owner, ledger, run_id, messages, waiting: 10_000),
+    0,
+    0,
+    refresh_fn(owner, run_id, messages, stop),
+    fn() { exclusive || turn.quieted(stop) },
+    fn() { turn.quieted(stop) },
+    fn() { turn.unquiet(stop) },
+    repetition.new(),
+    isolated,
+    False,
+    restart,
+    session_submission.human_prompt(state.active_submissions),
+    result_view.fresh(),
+  )
+}
+
+fn refresh_fn(
+  owner: Subject(message),
+  run_id: String,
+  messages: Messages(message),
+  stop: turn.Latch,
+) -> fn() -> Result(loop.Refresh, String) {
+  fn() {
+    confirm(
+      owner,
+      "model request boundary",
+      waiting: 30_000,
+      sending: messages.boundary(run_id, _),
+    )
+    |> result.map(fn(refreshed) {
+      case refreshed {
+        loop.Switched(selected) ->
+          loop.Switched(
+            loop.Selection(
+              ..selected,
+              upstream: stoppable(selected.upstream, owner, stop),
+            ),
+          )
+        _ -> refreshed
+      }
+    })
+  }
+}
+
+fn execute_work(
+  worker: loop.Loop,
+  work: turn.Work,
+  history: History,
+  stop: turn.Latch,
+  protocol: types.Protocol,
+) -> Result(Option(String), loop.Failure) {
+  let given = case history {
+    Given(inputs) -> inputs
+    ThroughOpening -> []
+  }
+  case work {
+    turn.Compaction(..) ->
+      loop.compact(worker, given)
+      |> result.map_error(loop.RunFailed)
+      |> result.replace(None)
+    // The session opens the turn once its inputs are committed; the
+    // history read then is at least that commit's.
+    turn.Turn(..) ->
+      case turn.await_open(stop), history {
+        Some(_), Given(inputs) -> loop.run(worker, worker.run_id, inputs, 0)
+        Some(upper), ThroughOpening ->
+          session_history.opening_entries(
+            runtime.ledger(worker.host),
+            worker.session,
+            worker.profile,
+            protocol,
+            upper,
+          )
+          |> result.map_error(loop.RunFailed)
+          |> result.try(fn(entries) {
+            // The decoded rows are garbage now; the request built next
+            // need not stack on them.
+            let _collected = collect_garbage()
+            loop.run(worker, worker.run_id, entries, 0)
+          })
+        None, _ -> Error(loop.RunFailed("cancelled before the turn began"))
+      }
+    // A background call never starts here; start_background owns it.
+    turn.Background(_) ->
+      Error(loop.RunFailed("background calls run through start_background"))
+    // The summary or its failure goes straight to its caller, so the
+    // run itself always ends cleanly.
+    turn.Summary(instructions, last, reply) -> {
+      process.send(
+        reply,
+        loop.summarize_branch(worker, given, instructions)
+          |> result.map(fn(text) { #(text, last) }),
+      )
+      Ok(None)
+    }
+  }
 }
 
 /// One background call an extension asked for. It commits nothing and
