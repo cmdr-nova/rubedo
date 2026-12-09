@@ -104,6 +104,16 @@ pub type StartError {
 pub type Environment =
   subprocess.PortEnvironment
 
+/// The albedo session a client works for, which every message it sends names
+/// in `_meta` so a session-aware server can tell sessions apart.
+pub type Identity =
+  protocol.Identity
+
+/// Constructs a session `Identity` for a client.
+pub fn identity(id: String, name: String) -> Identity {
+  protocol.Identity(id:, name:)
+}
+
 pub type Failure {
   /// No answer within the request's timeout; the request was cancelled and
   /// its outcome is unknown.
@@ -234,6 +244,7 @@ type State {
     listener: Listener,
     /// The last event the server's stream delivered, "" before any.
     last_event: String,
+    session: Option(Identity),
     owner_monitors: List(process.Monitor),
     /// POST workers carrying no request id; they end in `shut` too.
     anonymous_workers: List(Pid),
@@ -250,7 +261,7 @@ pub fn start(
   startup_ms: Int,
   owner: Pid,
 ) -> Result(Client, StartError) {
-  start_with_owners(transport, startup_ms, [owner])
+  start_with_owners(transport, startup_ms, [owner], None)
 }
 
 /// Cold preparation watches both owners until transfer to an owned connector.
@@ -259,14 +270,31 @@ pub fn start_owned(
   startup_ms: Int,
   preparer: Pid,
   runtime: Pid,
+  session: Option(Identity),
 ) -> Result(Client, StartError) {
-  start_with_owners(transport, startup_ms, list.unique([preparer, runtime]))
+  start_with_owners(
+    transport,
+    startup_ms,
+    list.unique([preparer, runtime]),
+    session,
+  )
+}
+
+/// `start` for a client that works for `session`.
+pub fn start_for(
+  transport: Transport,
+  startup_ms: Int,
+  owner: Pid,
+  session: Option(Identity),
+) -> Result(Client, StartError) {
+  start_with_owners(transport, startup_ms, [owner], session)
 }
 
 fn start_with_owners(
   transport: Transport,
   startup_ms: Int,
   owners: List(Pid),
+  session: Option(Identity),
 ) -> Result(Client, StartError) {
   use route <- result.try(case transport {
     Stdio(..) | Socket(..) -> Ok(route.Direct)
@@ -276,7 +304,7 @@ fn start_with_owners(
   let pid =
     network_context.spawn_unlinked(fn() {
       use <- network_context.with_route(route)
-      run(transport, startup_ms, started, owners)
+      run(transport, startup_ms, started, owners, session)
     })
   let monitor = process.monitor(pid)
   let outcome =
@@ -499,6 +527,7 @@ fn run(
   startup_ms: Int,
   started: Subject(Result(#(Subject(Message), Dynamic, Bool), StartError)),
   owners: List(Pid),
+  session: Option(Identity),
 ) -> Nil {
   let owner_monitors = list.map(owners, process.monitor)
   use <- bool.lazy_guard(
@@ -537,6 +566,7 @@ fn run(
           channel_backlog: [],
           listener: Silent,
           last_event: "",
+          session:,
           owner_monitors: owner_monitors,
           anonymous_workers: [],
         )
@@ -751,7 +781,7 @@ fn send_request(
       pending: dict.insert(state.pending, id, Pending(waiter, timer)),
     )
   let #(params, headers) =
-    protocol.framed(era, method, params, parameters, extensions)
+    protocol.framed(era, method, params, parameters, extensions, state.session)
   send(state, Some(id), jsonrpc.request(id, method, params), headers, timeout)
 }
 
@@ -837,8 +867,9 @@ fn sink(owner: Subject(Message)) -> http.Sink {
 fn notify(
   state: State,
   method: String,
-  params: json.Json,
+  fields: List(#(String, json.Json)),
 ) -> Result(State, String) {
+  let params = protocol.notification_params(fields, state.session)
   send(state, None, jsonrpc.notification(method, params), [], 10_000)
 }
 
@@ -860,14 +891,10 @@ fn expire(state: State, id: Int) -> Result(State, String) {
         // streamable-http, "Cancellation").
         Some(Modern(_)), Web(..) -> Ok(state)
         _, _ ->
-          notify(
-            state,
-            "notifications/cancelled",
-            json.object([
-              #("requestId", json.int(id)),
-              #("reason", json.string("timed out")),
-            ]),
-          )
+          notify(state, "notifications/cancelled", [
+            #("requestId", json.int(id)),
+            #("reason", json.string("timed out")),
+          ])
       }
     }
   }
@@ -922,7 +949,13 @@ fn receive(state: State, message: Incoming) -> Result(State, String) {
   case message {
     jsonrpc.Response(id, outcome) -> receive_response(state, id, outcome)
     jsonrpc.Request(id, "ping") ->
-      send(state, None, jsonrpc.result(id, json.object([])), [], 10_000)
+      send(
+        state,
+        None,
+        jsonrpc.result(id, protocol.result_meta(state.session)),
+        [],
+        10_000,
+      )
     jsonrpc.Request(id, method) ->
       send(
         state,
@@ -1124,11 +1157,11 @@ fn finish_initialize(
         |> update_opening(fn(opening) {
           Opening(..opening, announcing: Some(opened))
         })
-      notify(state, "notifications/initialized", json.object([]))
+      notify(state, "notifications/initialized", [])
     }
     Pipe(_) | Wire(_) -> {
       use state <- result.try(ready(state, Legacy(version), opened))
-      notify(state, "notifications/initialized", json.object([]))
+      notify(state, "notifications/initialized", [])
     }
   }
 }
@@ -1177,7 +1210,8 @@ fn subscribe(state: State) -> Result(State, String) {
     Pipe(_) | Wire(_) -> {
       let id = state.next_id
       let state = State(..state, next_id: id + 1)
-      let #(frame, _) = protocol.subscription(state.era, state.capabilities, id)
+      let #(frame, _) =
+        protocol.subscription(state.era, state.capabilities, id, state.session)
       send(state, None, frame, [], 10_000)
     }
   }
@@ -1195,7 +1229,12 @@ fn listen(state: State, failures: Int) -> State {
           let id = state.next_id
           let state = State(..state, next_id: id + 1)
           let #(frame, headers) =
-            protocol.subscription(state.era, state.capabilities, id)
+            protocol.subscription(
+              state.era,
+              state.capabilities,
+              id,
+              state.session,
+            )
           #(http.Subscribe(frame, id), headers, state)
         }
         _ -> #(http.Get(state.last_event), [], state)

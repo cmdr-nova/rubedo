@@ -13,7 +13,7 @@ import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/process
-import gleam/option.{Some}
+import gleam/option.{type Option, Some}
 import gleam/result
 
 pub type Config {
@@ -62,12 +62,14 @@ pub fn read(server: String) -> Result(Config, String) {
 pub fn open(
   server: String,
   config: Config,
+  session: Option(client.Identity),
 ) -> Result(endpoint.Endpoint, client.Failure) {
   endpoint.open(
     server,
     config.definition,
     config.secret,
     endpoint.Owner(process.self()),
+    session,
   )
   |> result.map_error(fn(refusal) {
     case refusal {
@@ -80,11 +82,12 @@ pub fn open(
 /// Close temporary discovery/bootstrap clients on either result.
 pub fn with_endpoint(
   server: String,
+  session: Option(client.Identity),
   run: fn(Config, endpoint.Endpoint) -> Result(a, String),
 ) -> Result(a, String) {
   use config <- result.try(read(server))
   use connection <- result.try(
-    open(server, config) |> result.map_error(events_wire.failure_text),
+    open(server, config, session) |> result.map_error(events_wire.failure_text),
   )
   let answer =
     albedo_protect.attempt(fn() { run(config, connection) })

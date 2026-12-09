@@ -1,0 +1,180 @@
+//// Pure framing of MCP session identity metadata (`_meta["sh.albedo/session"]`).
+////
+//// Defects: malformed JSON when injecting `_meta` into empty, populated, or
+//// whitespace-padded params; dropping `sh.albedo/session` or existing
+//// `io.modelcontextprotocol/*` metadata on modern requests or subscriptions;
+//// leaking `_meta` onto sessionless legacy requests, notifications, or `ping`
+//// results; or losing original params or notification fields.
+
+import albedo_ext_mcp/client_protocol as protocol
+import albedo_property
+import gleam/dynamic.{type Dynamic}
+import gleam/dynamic/decode
+import gleam/json
+import gleam/option.{type Option, None, Some}
+import gleam/result
+import gleam/string_tree
+import qcheck.{type Generator}
+
+type Case {
+  Case(
+    era: Option(protocol.Era),
+    session: Option(protocol.Identity),
+    params_empty: Bool,
+    leading_space: Bool,
+    arg_value: String,
+    with_events: Bool,
+  )
+}
+
+fn identity_gen() -> Generator(Option(protocol.Identity)) {
+  let text = qcheck.string()
+  qcheck.option_from(qcheck.map2(text, text, protocol.Identity))
+}
+
+fn era_gen() -> Generator(Option(protocol.Era)) {
+  qcheck.from_generators(qcheck.return(None), [
+    qcheck.return(Some(protocol.Legacy("2025-11-25"))),
+    qcheck.return(Some(protocol.Modern(protocol.newest_modern_version))),
+  ])
+}
+
+fn case_gen() -> Generator(Case) {
+  qcheck.map6(
+    era_gen(),
+    identity_gen(),
+    qcheck.bool(),
+    qcheck.bool(),
+    qcheck.string(),
+    qcheck.bool(),
+    Case,
+  )
+}
+
+fn assert_session_meta(
+  meta: Dynamic,
+  expected: Option(protocol.Identity),
+) -> Nil {
+  let found =
+    decode.run(
+      meta,
+      decode.optional_field(
+        "sh.albedo/session",
+        None,
+        decode.optional({
+          use id <- decode.field("id", decode.string)
+          use name <- decode.field("name", decode.string)
+          decode.success(protocol.Identity(id:, name:))
+        }),
+        decode.success,
+      ),
+    )
+  assert found == Ok(expected)
+}
+
+pub fn framed_requests_carry_session_identity_and_preserve_params_test() -> Nil {
+  use item <- albedo_property.run(120, case_gen())
+  let raw_params = case item.params_empty {
+    True -> "{}"
+    False ->
+      json.object([#("value", json.string(item.arg_value))]) |> json.to_string
+  }
+  let raw_params = case item.leading_space {
+    True -> "  " <> raw_params
+    False -> raw_params
+  }
+  let extensions = case item.with_events {
+    True -> [protocol.events_extension]
+    False -> []
+  }
+  let #(framed_params, _) =
+    protocol.framed(
+      item.era,
+      "tools/call",
+      raw_params,
+      [],
+      extensions,
+      item.session,
+    )
+  let assert Ok(decoded) = json.parse(framed_params, decode.dynamic)
+  case item.params_empty {
+    True -> Nil
+    False -> {
+      assert decode.run(decoded, decode.at(["value"], decode.string))
+        == Ok(item.arg_value)
+    }
+  }
+  let meta = decode.run(decoded, decode.at(["_meta"], decode.dynamic))
+  case item.era, item.session {
+    Some(protocol.Modern(version)), _ -> {
+      let assert Ok(meta) = meta
+      assert decode.run(
+          meta,
+          decode.at(["io.modelcontextprotocol/protocolVersion"], decode.string),
+        )
+        == Ok(version)
+      assert_session_meta(meta, item.session)
+    }
+    _, Some(_) -> {
+      let assert Ok(meta) = meta
+      assert_session_meta(meta, item.session)
+    }
+    _, None -> {
+      assert result.is_error(meta)
+      assert framed_params == raw_params
+    }
+  }
+}
+
+pub fn notifications_subscriptions_and_ping_results_carry_session_identity_test() -> Nil {
+  use item <- albedo_property.run(120, case_gen())
+  // Notifications keep their fields and add `_meta` only when a session exists.
+  let notification =
+    protocol.notification_params(
+      [#("reason", json.string(item.arg_value))],
+      item.session,
+    )
+    |> json.to_string
+  let assert Ok(decoded_note) = json.parse(notification, decode.dynamic)
+  assert decode.run(decoded_note, decode.at(["reason"], decode.string))
+    == Ok(item.arg_value)
+  case item.session {
+    None -> {
+      assert decode.run(decoded_note, decode.at(["_meta"], decode.dynamic))
+        |> result.is_error
+    }
+    Some(_) -> {
+      let assert Ok(meta) =
+        decode.run(decoded_note, decode.at(["_meta"], decode.dynamic))
+      assert_session_meta(meta, item.session)
+    }
+  }
+
+  // `ping` results are `{}` without a session and carry `_meta` with one.
+  let ping_text = protocol.result_meta(item.session) |> json.to_string
+  let assert Ok(decoded_ping) = json.parse(ping_text, decode.dynamic)
+  case item.session {
+    None -> {
+      assert ping_text == "{}"
+    }
+    Some(_) -> {
+      let assert Ok(meta) =
+        decode.run(decoded_ping, decode.at(["_meta"], decode.dynamic))
+      assert_session_meta(meta, item.session)
+    }
+  }
+
+  // Modern `subscriptions/listen` frames carry session identity when present.
+  let #(frame, _) =
+    protocol.subscription(
+      Some(protocol.Modern(protocol.newest_modern_version)),
+      dynamic.properties([]),
+      7,
+      item.session,
+    )
+  let assert Ok(decoded_sub) =
+    json.parse(string_tree.to_string(frame), decode.dynamic)
+  let assert Ok(sub_meta) =
+    decode.run(decoded_sub, decode.at(["params", "_meta"], decode.dynamic))
+  assert_session_meta(sub_meta, item.session)
+}

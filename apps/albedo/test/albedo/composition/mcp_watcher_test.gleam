@@ -62,7 +62,7 @@ pub fn recovery_waits_for_turn_end_and_repeats_until_replaced_test() -> Nil {
 pub fn queued_turn_end_uses_first_callback_and_runtime_death_stops_watcher_test() -> Nil {
   let runtime = mcp_owner_support.start_runtime()
   let assert Ok(watching) =
-    watcher.start(extension.preparation_owner(runtime.pid), [], 100)
+    watcher.start(extension.preparation_owner(runtime.pid), [], 100, None)
   let refreshed = process.new_subject()
   let wrong = process.new_subject()
   let observer = watcher.observer(watching)

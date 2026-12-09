@@ -76,7 +76,7 @@ fn seams(key: String, heard: Subject(Heard)) -> channels_manager.Seams {
     end_session: fn(session) { process.send(heard, EndSession(session)) },
     // What production's `open` does, against the fake: the worker owns the
     // client, and the test hears of it so it can ask the server to push.
-    open: fn(_) { open_channel(key, heard) },
+    open: fn(_, _) { open_channel(key, heard) },
     post: fn(pair, body, debounce_ms) {
       process.send(heard, Post(pair, body, debounce_ms, process.self()))
       Ok(True)

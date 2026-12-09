@@ -426,6 +426,109 @@ pub fn a_server_that_refuses_get_is_not_asked_again_test() -> Nil {
   stop(fake)
 }
 
+fn assert_session_named(container: Dynamic, id: String, name: String) -> Nil {
+  let meta = field(container, "_meta", decode.dynamic)
+  let named = field(meta, "sh.albedo/session", decode.dynamic)
+  assert field(named, "id", decode.string) == id
+  assert field(named, "name", decode.string) == name
+}
+
+fn assert_all_posts_name_session(
+  fake: Fake,
+  id: String,
+  name: String,
+) -> List(String) {
+  let sent = posts(fake)
+  assert sent != []
+  list.each(sent, fn(entry) {
+    let assert Some(message) = entry.message
+    case decode.run(message, decode.at(["params"], decode.dynamic)) {
+      Ok(params) -> assert_session_named(params, id, name)
+      Error(_) ->
+        case decode.run(message, decode.at(["result"], decode.dynamic)) {
+          Ok(result) -> assert_session_named(result, id, name)
+          Error(_) -> Nil
+        }
+    }
+  })
+  list.map(sent, method)
+}
+
+/// Every request and subscription on a modern server names the session in `_meta`.
+pub fn a_modern_server_is_told_the_session_test() -> Nil {
+  let fake = fake(["--modern"])
+  let assert Ok(opened) =
+    client.start_for(
+      transport(fake),
+      10_000,
+      process.self(),
+      Some(client.identity("s-1", "my session")),
+    )
+  assert tool_names(opened) == ["echo", "shout"]
+  let assert Ok(_) =
+    call_echo(opened, "hi", [#("Mcp-Param-Message", "hi")], 5000)
+  await(
+    fn() {
+      list.any(posts(fake), fn(entry) {
+        method(entry) == "subscriptions/listen"
+      })
+    },
+    "the subscription never opened",
+    10_000,
+  )
+  client.close(opened)
+  let methods = assert_all_posts_name_session(fake, "s-1", "my session")
+  assert list.contains(methods, "server/discover")
+  assert list.contains(methods, "tools/list")
+  assert list.contains(methods, "tools/call")
+  assert list.contains(methods, "subscriptions/listen")
+  stop(fake)
+}
+
+/// Every request, notification, and ping result on a legacy server names the session.
+pub fn a_legacy_server_is_told_the_session_test() -> Nil {
+  let fake = fake([])
+  let assert Ok(opened) =
+    client.start_for(
+      transport(fake),
+      10_000,
+      process.self(),
+      Some(client.identity("s-1", "my session")),
+    )
+  assert tool_names(opened) == ["echo", "shout"]
+  let assert Ok(_) = call_echo(opened, "hi", [], 5000)
+  let assert Ok(True) =
+    decode.run(ask(fake, json.object([#("streams", json.null())])), decode.bool)
+  let _ =
+    ask(
+      fake,
+      json.object([
+        #(
+          "push",
+          json.object([
+            #("jsonrpc", json.string("2.0")),
+            #("id", json.string("ping-meta")),
+            #("method", json.string("ping")),
+          ]),
+        ),
+      ]),
+    )
+  let answer = ask(fake, json.object([#("answer", json.string("ping-meta"))]))
+  assert_session_named(
+    field(answer, "result", decode.dynamic),
+    "s-1",
+    "my session",
+  )
+  client.close(opened)
+  let methods = assert_all_posts_name_session(fake, "s-1", "my session")
+  assert list.contains(methods, "server/discover")
+  assert list.contains(methods, "initialize")
+  assert list.contains(methods, "notifications/initialized")
+  assert list.contains(methods, "tools/list")
+  assert list.contains(methods, "tools/call")
+  stop(fake)
+}
+
 pub fn a_stateless_server_is_spoken_to_without_a_handshake_test() -> Nil {
   let fake = fake(["--modern"])
   let opened = open(fake)

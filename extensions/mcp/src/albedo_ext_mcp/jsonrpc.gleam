@@ -61,7 +61,7 @@ pub fn request(id: Int, method: String, params: String) -> StringTree {
 /// `params` (a JSON object's text) with `_meta` added as its first member.
 pub fn with_meta(params: String, meta: Json) -> String {
   let meta = "{\"_meta\":" <> json.to_string(meta)
-  case params {
+  case string.trim_start(params) {
     "{" <> rest ->
       case string.trim_start(rest) {
         "}" <> _ -> meta <> "}"

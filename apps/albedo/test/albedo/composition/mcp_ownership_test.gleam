@@ -327,6 +327,7 @@ pub fn cached_bundle_is_ready_before_transports_open_test() -> Nil {
       lookup,
       fn(_, _, _) { panic as "a cached bundle saved a catalogue" },
       extension.preparation_owner(runtime.pid),
+      None,
     )
   let closer = bundle.closer(prepared)
   let workers = worker_pids(closer)
@@ -363,6 +364,7 @@ pub fn failed_cold_cache_save_closes_the_entire_partial_bundle_test() -> Nil {
           }
         },
         owner,
+        None,
       )
     })
   let saving = held(at, "b")
@@ -414,6 +416,7 @@ fn cold(mode: Cold) -> Nil {
         never_saved,
         held_save(at, after),
         owner,
+        None,
       )
     })
   let first = held(at, "a")
@@ -524,6 +527,7 @@ fn interrupted_discovery(owner: Owner) -> Nil {
         never_saved,
         fn(_, _, _) { Nil },
         owner,
+        None,
       )
     })
   let first = held(at, "discover")
@@ -578,6 +582,7 @@ fn interrupted_links(stage: Linking) -> Nil {
         never_saved,
         fn(_, _, _) { process.send(cold, port_clients(process.self())) },
         owner,
+        None,
       )
     })
   let assert Ok([_]) = process.receive(cold, 15_000)
@@ -680,6 +685,7 @@ fn attempt(mode: Attempt) -> Nil {
           server_config(),
           no_secrets(),
           endpoint.Owner(process.self()),
+          None,
         )
       let stale_resources = resources([endpoint.pid(stale)])
       process.send(
@@ -701,6 +707,7 @@ fn attempt(mode: Attempt) -> Nil {
           server_config(),
           no_secrets(),
           endpoint.Owner(connector),
+          None,
         )
       let late_resources = resources([endpoint.pid(late)])
       worker.stop(connection.handle(link))
@@ -756,6 +763,7 @@ fn prepare_attempt(
         },
         held_save(at, after),
         owner,
+        None,
       )
     })
   case refreshing {
@@ -818,6 +826,7 @@ fn transfer_attempt(mode: Transfer) -> Nil {
         stale_catalogue,
         fn(_, _, _) { Nil },
         owner,
+        None,
       )
     })
   let assert #(Ok(prepared), _) = prepared(preparer)

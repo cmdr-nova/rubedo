@@ -13,6 +13,7 @@ import albedo_protect
 import albedo_sdk/extension
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/process.{type Pid}
+import gleam/option.{type Option}
 import gleam/result
 
 /// How long a close waits for a process to end before killing it, and then
@@ -84,8 +85,9 @@ pub fn open(
   config: Dynamic,
   secrets: Dynamic,
   owners: Owners,
+  session: Option(client.Identity),
 ) -> Result(Endpoint, Refusal) {
-  albedo_protect.attempt(fn() { start(name, config, secrets, owners) })
+  albedo_protect.attempt(fn() { start(name, config, secrets, owners, session) })
   |> result.unwrap(Error(Unreachable))
 }
 
@@ -94,6 +96,7 @@ fn start(
   config: Dynamic,
   secrets: Dynamic,
   owners: Owners,
+  session: Option(client.Identity),
 ) -> Result(Endpoint, Refusal) {
   use #(startup, call) <- result.try(
     servers.timeouts(config) |> result.replace_error(Unreachable),
@@ -103,13 +106,14 @@ fn start(
     |> result.replace_error(Unreachable),
   )
   let started = case owners {
-    Owner(owner) -> client.start(transport, startup, owner)
+    Owner(owner) -> client.start_for(transport, startup, owner, session)
     Preparing(owner) ->
       client.start_owned(
         transport,
         startup,
         extension.preparer(owner),
         extension.runtime_owner(owner),
+        session,
       )
   }
   case started {
@@ -126,9 +130,10 @@ pub fn connect(
   config: Dynamic,
   secrets: Dynamic,
   owners: Owners,
+  session: Option(client.Identity),
   seams: Seams,
 ) -> Result(#(Endpoint, Catalogue), Refusal) {
-  use endpoint <- result.try(open(name, config, secrets, owners))
+  use endpoint <- result.try(open(name, config, secrets, owners, session))
   case seams.discover(endpoint) {
     Ok(catalogue) -> Ok(#(endpoint, catalogue))
     Error(Nil) -> {
@@ -140,10 +145,14 @@ pub fn connect(
 
 /// Whether a configured server opens now, with its saved secrets. The
 /// client is closed before this returns.
-pub fn probe(name: String, config: Dynamic) -> Bool {
+pub fn probe(
+  name: String,
+  config: Dynamic,
+  session: Option(client.Identity),
+) -> Bool {
   case servers.valid_name(name), secrets.server(name) {
     True, Ok(secrets) ->
-      case open(name, config, secrets, Owner(process.self())) {
+      case open(name, config, secrets, Owner(process.self()), session) {
         Ok(endpoint) -> {
           close(endpoint)
           True

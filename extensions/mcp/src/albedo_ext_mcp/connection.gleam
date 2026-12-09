@@ -87,6 +87,7 @@ type State {
     known: Known,
     policy: Policy,
     inbox: Subject(Message),
+    session: Option(client.Identity),
     seams: Seams,
   )
 }
@@ -116,6 +117,7 @@ pub fn start(
   start: preparation.Start,
   watcher: Watcher,
   owner: extension.PreparationOwner,
+  session: Option(client.Identity),
   seams: Seams,
 ) -> Result(Link, Nil) {
   use #(startup, call) <- result.try(servers.timeouts(config))
@@ -137,6 +139,7 @@ pub fn start(
           known: Known(catalogue, fingerprint, save),
           policy: connector.new(),
           inbox:,
+          session:,
           seams:,
         )
       case start {
@@ -396,7 +399,8 @@ fn save(
 fn dial(state: State, purpose: Purpose) -> State {
   let attempt = reference.new()
   let connector_pid = process.self()
-  let State(name:, config:, secrets:, watcher:, inbox:, seams:, ..) = state
+  let State(name:, config:, secrets:, watcher:, inbox:, session:, seams:, ..) =
+    state
   let pid =
     network_context.spawn(fn() {
       let watching = process.monitor(connector_pid)
@@ -404,7 +408,9 @@ fn dial(state: State, purpose: Purpose) -> State {
       // Until accepted, the client must die with this attempt, not wait for
       // the longer-lived connector to end.
       let owner = endpoint.Owner(process.self())
-      case dialled(name, config, secrets, purpose, watcher, owner, seams) {
+      case
+        dialled(name, config, secrets, purpose, watcher, owner, session, seams)
+      {
         Error(Nil) -> Nil
         Ok(result) -> {
           process.send(inbox, Dialled(attempt, result, accepted))
@@ -431,16 +437,17 @@ fn dialled(
   purpose: Purpose,
   watcher: Watcher,
   owner: endpoint.Owners,
+  session: Option(client.Identity),
   seams: Seams,
 ) -> Result(Dial, Nil) {
   case purpose {
     Redial ->
-      Ok(case endpoint.open(name, config, secrets, owner) {
+      Ok(case endpoint.open(name, config, secrets, owner, session) {
         Ok(server) -> Opened(server, None)
         Error(refusal) -> Refused(refusal)
       })
     Confirm(expected, fingerprint, store) ->
-      case endpoint.connect(name, config, secrets, owner, seams) {
+      case endpoint.connect(name, config, secrets, owner, session, seams) {
         Ok(#(server, found)) if found == expected ->
           Ok(Opened(server, Some(expected)))
         Ok(#(server, found)) ->

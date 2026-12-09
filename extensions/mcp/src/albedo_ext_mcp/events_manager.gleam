@@ -10,6 +10,7 @@ import albedo_ext_mcp/endpoint
 import albedo_ext_mcp/events_config
 import albedo_ext_mcp/events_ledger
 import albedo_ext_mcp/events_wire
+import albedo_ext_mcp/identity
 import albedo_ext_mcp/leases.{type Leases}
 import albedo_protect
 import albedo_sdk/input
@@ -348,7 +349,9 @@ fn poll_due(
     _ -> {
       let names = list.map(matching, fn(sub) { sub.name })
       case
-        leased(context.manager, fn() { connect(server, config, held, names) })
+        leased(context.manager, fn() {
+          connect(context, server, config, held, names)
+        })
       {
         Error(Nil) -> held
         Ok(Error(failure)) -> {
@@ -383,6 +386,7 @@ fn poll_each(
 /// Reuse the held connection when its configuration and process are current,
 /// refreshing descriptors if the server changed them or one is missing.
 fn connect(
+  context: Context,
   server: String,
   config: events_config.Config,
   held: Option(Connected),
@@ -392,11 +396,11 @@ fn connect(
     Some(connection) if connection.fingerprint == config.fingerprint ->
       case process.is_alive(endpoint.pid(connection.endpoint)) {
         True -> refresh_if_stale(connection, names)
-        False -> open(server, config)
+        False -> open(context, server, config)
       }
     _ -> {
       close(held)
-      open(server, config)
+      open(context, server, config)
     }
   }
 }
@@ -417,10 +421,12 @@ fn refresh_if_stale(
 }
 
 fn open(
+  context: Context,
   server: String,
   config: events_config.Config,
 ) -> Result(Connected, client.Failure) {
-  use opened <- result.try(events_config.open(server, config))
+  let session = identity.of(context.host.storage, context.pair.0)
+  use opened <- result.try(events_config.open(server, config, session))
   let changed = process.new_subject()
   arm_changes(opened, changed)
   case events_wire.list(opened.client, opened.call_timeout) {

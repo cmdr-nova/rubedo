@@ -84,6 +84,7 @@ pub fn prepare(
   lookup: Lookup,
   save: preparation.Save,
   owner: extension.PreparationOwner,
+  session: Option(client.Identity),
 ) -> Result(Bundle, String) {
   use <- guarded(invalid_configuration)
   use #(candidates, retry) <- result.try(
@@ -103,7 +104,7 @@ pub fn prepare(
       #(lookup, save),
       endpoint.Preparing(owner),
       fn(name, config, cache, owners) {
-        configured_join(name, config, cache, owners, seams)
+        configured_join(name, config, cache, owners, session, seams)
       },
     ),
   )
@@ -113,6 +114,7 @@ pub fn prepare(
     retry,
     "Configured MCP servers",
     owner,
+    session,
     seams,
     invalid_configuration,
   )
@@ -128,6 +130,7 @@ pub fn prepare_overlay(
   lookup: Lookup,
   save: preparation.Save,
   owner: extension.PreparationOwner,
+  session: Option(client.Identity),
 ) -> Result(Bundle, String) {
   prepare_overlay_with(
     endpoint.seams(),
@@ -136,6 +139,7 @@ pub fn prepare_overlay(
     lookup,
     save,
     owner,
+    session,
   )
 }
 
@@ -147,6 +151,7 @@ pub fn prepare_overlay_with(
   lookup: Lookup,
   save: preparation.Save,
   owner: extension.PreparationOwner,
+  session: Option(client.Identity),
 ) -> Result(Bundle, String) {
   use <- guarded(invalid_overlay)
   use candidates <- result.try(
@@ -160,7 +165,7 @@ pub fn prepare_overlay_with(
       #(lookup, save),
       endpoint.Preparing(owner),
       fn(name, config, secrets, cache, owners) {
-        join(name, config, secrets, cache, owners, seams)
+        join(name, config, secrets, cache, owners, session, seams)
       },
     ),
   )
@@ -170,6 +175,7 @@ pub fn prepare_overlay_with(
     servers.default_retry(),
     "The editor's MCP servers",
     owner,
+    session,
     seams,
     invalid_overlay,
   )
@@ -194,7 +200,7 @@ pub fn probe_overlay(
       #(fn(_, _) { None }, fn(_, _, _) { Nil }),
       endpoint.Owner(process.self()),
       fn(name, config, secrets, cache, owners) {
-        join(name, config, secrets, cache, owners, seams)
+        join(name, config, secrets, cache, owners, None, seams)
       },
     ),
   )
@@ -219,7 +225,13 @@ pub fn check_candidate(
     Ok(False) -> Ok(Nil)
     _ ->
       case
-        endpoint.open(name, config, secrets, endpoint.Owner(process.self()))
+        endpoint.open(
+          name,
+          config,
+          secrets,
+          endpoint.Owner(process.self()),
+          None,
+        )
       {
         Ok(server) -> {
           endpoint.close(server)
@@ -244,6 +256,7 @@ fn configured_join(
   config: Dynamic,
   cache: preparation.Cache,
   owners: endpoint.Owners,
+  session: Option(client.Identity),
   seams: Seams,
 ) -> Result(Joined, preparation.Failure) {
   let joined =
@@ -253,7 +266,8 @@ fn configured_join(
         True ->
           case secrets.server(name) {
             Error(reason) -> Error(preparation.Invalid(reason))
-            Ok(secrets) -> join(name, config, secrets, cache, owners, seams)
+            Ok(secrets) ->
+              join(name, config, secrets, cache, owners, session, seams)
           }
       }
     })
@@ -268,10 +282,11 @@ fn join(
   secrets: Dynamic,
   cache: preparation.Cache,
   owners: endpoint.Owners,
+  session: Option(client.Identity),
   seams: Seams,
 ) -> Result(Joined, preparation.Failure) {
   let connect = fn(name, config, secrets, owners) {
-    endpoint.connect(name, config, secrets, owners, seams)
+    endpoint.connect(name, config, secrets, owners, session, seams)
     |> result.map_error(fn(refusal) {
       case refusal {
         endpoint.Unreachable -> preparation.Unavailable
@@ -291,6 +306,7 @@ fn finish(
   retry: Int,
   label: String,
   owner: extension.PreparationOwner,
+  session: Option(client.Identity),
   seams: Seams,
   invalid: String,
 ) -> Result(Bundle, String) {
@@ -300,7 +316,7 @@ fn finish(
     preparation.describe(joined, offline, label),
   )
   let offline = list.map(offline, fn(server) { #(server.0, server.1) })
-  case watcher.start(owner, offline, retry) {
+  case watcher.start(owner, offline, retry, session) {
     Error(Nil) -> {
       preparation.close_joined(joined)
       Error(invalid)
@@ -318,6 +334,7 @@ fn finish(
             start,
             watcher,
             owner,
+            session,
             seams,
           )
         })
@@ -448,7 +465,7 @@ pub fn test_bundle(
   operations: List(catalogue.Operation),
   owner: extension.PreparationOwner,
 ) -> Result(Bundle, Nil) {
-  use watcher <- result.map(watcher.start(owner, [], 30_000))
+  use watcher <- result.map(watcher.start(owner, [], 30_000, None))
   Bundle(
     links: [],
     definitions: compile_definitions(operations),

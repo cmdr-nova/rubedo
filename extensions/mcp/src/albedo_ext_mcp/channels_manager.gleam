@@ -23,6 +23,7 @@ import albedo_ext_mcp/channels_ledger.{type Deliverable}
 import albedo_ext_mcp/channels_wire
 import albedo_ext_mcp/client
 import albedo_ext_mcp/endpoint
+import albedo_ext_mcp/identity
 import albedo_ext_mcp/leases.{type Leases}
 import albedo_protect
 import albedo_sdk/input
@@ -108,7 +109,7 @@ pub type Seams {
     /// Removes the subscriptions of a session that ended.
     end_session: fn(String) -> Nil,
     /// Opens one server's client for the calling worker, which owns it.
-    open: fn(Server) -> Result(Opened, Refusal),
+    open: fn(String, Server) -> Result(Opened, Refusal),
     /// Posts one rendered event to the pair's session with the quiet window;
     /// Ok(False) when the session no longer takes it.
     post: fn(Pair, String, Int) -> Result(Bool, String),
@@ -132,7 +133,7 @@ pub fn seams(
       let _removed = channels_ledger.end_session(scope, session)
       Nil
     },
-    open:,
+    open: fn(session, server) { open(scope, session, server) },
     post: fn(pair, body, debounce_ms) {
       channels_ledger.post(
         scope,
@@ -154,13 +155,18 @@ pub fn seams(
 
 /// Opens `server`'s client with the calling worker as its owner, when the
 /// server offers a channel it can push on.
-fn open(server: Server) -> Result(Opened, Refusal) {
+fn open(
+  scope: storage.Storage,
+  session: String,
+  server: Server,
+) -> Result(Opened, Refusal) {
   use opened <- result.try(
     endpoint.open(
       server.name,
       server.definition,
       server.secret,
       endpoint.Owner(process.self()),
+      identity.of(scope, session),
     )
     |> result.map_error(fn(refusal) {
       case refusal {
@@ -558,7 +564,7 @@ fn open_held(context: Context, server: Server, failures: Int) -> Held {
   }
   let opened =
     leases.hold(context.manager, Claim, Release, claim_timeout_ms, fn() {
-      context.seams.open(server)
+      context.seams.open(context.pair.0, server)
     })
   case opened {
     // No lease came in time, so nothing was opened.

@@ -104,6 +104,14 @@ requests and rejects responses over 4 MiB. `bundle.call` kills timed-out workers
 250 ms after the operation timeout and closes that client because an unanswered
 request leaves the connection in an unknown state.
 
+Session-owned clients (configured bundles, editor overlays, offline-recovery
+probes, Events workers and RPCs, and channel listeners) identify their session
+in `_meta["sh.albedo/session"]` (`{"id", "name"}`) on every outgoing request,
+notification, and `ping` result across both 2026-07-28 and legacy revisions.
+[`identity.gleam`](src/albedo_ext_mcp/identity.gleam) resolves the session's
+current label through `sessions.label` when a client opens; sessionless probes
+(`check_candidate`, `probe_overlay`) omit the entry.
+
 ## Upstream events
 
 `"mcp"` supports poll delivery from the

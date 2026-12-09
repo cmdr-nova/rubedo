@@ -4,12 +4,14 @@ import albedo_ext_mcp/bundle.{type Bundle}
 import albedo_ext_mcp/channels_config
 import albedo_ext_mcp/channels_manager
 import albedo_ext_mcp/channels_rpc
+import albedo_ext_mcp/client
 import albedo_ext_mcp/events_config
 import albedo_ext_mcp/events_manager
 import albedo_ext_mcp/events_rpc
 import albedo_ext_mcp/generated/sql/channels_sql
 import albedo_ext_mcp/generated/sql/events_sql
 import albedo_ext_mcp/generated/sql/extension_sql
+import albedo_ext_mcp/identity
 import albedo_ext_mcp/servers
 import albedo_ext_mcp/sign_in
 import albedo_ext_mcp/transfer
@@ -271,7 +273,12 @@ fn prepare_editor(
   case overlay {
     None -> Ok(None)
     Some(overlay) ->
-      open_editor(preparation.owner, overlay, preparation.workspace)
+      open_editor(
+        preparation.owner,
+        overlay,
+        preparation.workspace,
+        identity.of(preparation.storage, preparation.session),
+      )
       |> result.map(Some)
   }
 }
@@ -288,6 +295,7 @@ fn open_editor(
   owner: extension.PreparationOwner,
   overlay: editor_mcp.Overlay,
   workspace: String,
+  session: Option(client.Identity),
 ) -> Result(extension.Owned, String) {
   use handle <- result.try(bundle.prepare_overlay(
     encode_editor(overlay.servers),
@@ -295,6 +303,7 @@ fn open_editor(
     overlay.lookup,
     overlay.save,
     owner,
+    session,
   ))
   finish_preparation(handle, "editor_mcp", [], fn(_, _) { Nil })
 }
@@ -371,7 +380,7 @@ fn prepare(
   preparation: extension.Preparation,
   config: Config,
 ) -> Result(Option(extension.Owned), String) {
-  let extension.Preparation(owner:, storage: scope, ..) = preparation
+  let extension.Preparation(owner:, storage: scope, session:, ..) = preparation
   use handle <- result.try(bundle.prepare(
     encode_config(config),
     preparation.preferences,
@@ -380,6 +389,7 @@ fn prepare(
       save_catalogue(scope, server, fingerprint, catalogue)
     },
     owner,
+    identity.of(scope, session),
   ))
   let warnings =
     list.append(

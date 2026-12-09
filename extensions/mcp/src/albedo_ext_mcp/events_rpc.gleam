@@ -4,6 +4,7 @@
 import albedo_ext_mcp/events_config
 import albedo_ext_mcp/events_ledger
 import albedo_ext_mcp/events_wire
+import albedo_ext_mcp/identity
 import albedo_model as types
 import albedo_sdk/host
 import albedo_sdk/input
@@ -100,11 +101,15 @@ fn route(
         decode.field("server", decode.string, decode.success),
         "events.list needs a server",
       ))
-      events_config.with_endpoint(server, fn(_, connection) {
-        events_wire.list(connection.client, connection.call_timeout)
-        |> result.map(fn(events) { json.array(events, encode_descriptor) })
-        |> result.map_error(events_wire.failure_text)
-      })
+      events_config.with_endpoint(
+        server,
+        identity.of(context.storage, context.session),
+        fn(_, connection) {
+          events_wire.list(connection.client, connection.call_timeout)
+          |> result.map(fn(events) { json.array(events, encode_descriptor) })
+          |> result.map_error(events_wire.failure_text)
+        },
+      )
     }
     Ok(#(_, "set_filter")) -> set_filter(context, args)
     Ok(#(_, "clear_filter")) -> {
@@ -228,44 +233,48 @@ fn subscribe(
     False ->
       Error("arguments exceed 16 KiB or max_age_ms is outside 0..2678400000")
     True ->
-      events_config.with_endpoint(server, fn(config, connection) {
-        use descriptors <- result.try(
-          events_wire.list(connection.client, connection.call_timeout)
-          |> result.map_error(events_wire.failure_text),
-        )
-        use descriptor <- result.try(
-          list.find(descriptors, fn(event) { event.name == name })
-          |> result.replace_error("unknown MCP event type"),
-        )
-        case list.contains(descriptor.delivery, "poll") {
-          False -> Error("this event type does not support poll delivery")
-          True -> {
-            use bootstrap <- result.try(
-              events_wire.poll(
-                connection.client,
-                descriptor,
-                arguments,
-                None,
-                max_age_ms,
-                connection.call_timeout,
+      events_config.with_endpoint(
+        server,
+        identity.of(context.storage, context.session),
+        fn(config, connection) {
+          use descriptors <- result.try(
+            events_wire.list(connection.client, connection.call_timeout)
+            |> result.map_error(events_wire.failure_text),
+          )
+          use descriptor <- result.try(
+            list.find(descriptors, fn(event) { event.name == name })
+            |> result.replace_error("unknown MCP event type"),
+          )
+          case list.contains(descriptor.delivery, "poll") {
+            False -> Error("this event type does not support poll delivery")
+            True -> {
+              use bootstrap <- result.try(
+                events_wire.poll(
+                  connection.client,
+                  descriptor,
+                  arguments,
+                  None,
+                  max_age_ms,
+                  connection.call_timeout,
+                )
+                |> result.map_error(events_wire.failure_text),
               )
-              |> result.map_error(events_wire.failure_text),
-            )
-            use subscription <- result.map(events_ledger.create(
-              context.storage,
-              context.session,
-              server,
-              config.fingerprint,
-              name,
-              argument_text,
-              max_age_ms,
-              bootstrap,
-              limits,
-            ))
-            encode_subscription(subscription)
+              use subscription <- result.map(events_ledger.create(
+                context.storage,
+                context.session,
+                server,
+                config.fingerprint,
+                name,
+                argument_text,
+                max_age_ms,
+                bootstrap,
+                limits,
+              ))
+              encode_subscription(subscription)
+            }
           }
-        }
-      })
+        },
+      )
   }
 }
 

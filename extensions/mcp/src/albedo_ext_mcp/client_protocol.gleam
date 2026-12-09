@@ -42,6 +42,15 @@ pub const events_extension = "io.modelcontextprotocol/events"
 /// a socket.
 pub const line_bytes = 1_048_576
 
+/// The `_meta` key that holds the `Identity`.
+const session_meta_key = "sh.albedo/session"
+
+/// The albedo session a client works for, which every message it sends names
+/// in `_meta` so a session-aware server can tell sessions apart.
+pub type Identity {
+  Identity(id: String, name: String)
+}
+
 /// The protocol a server was found to speak.
 pub type Era {
   /// A 2026-07-28 or later server: no session, `_meta` on every request.
@@ -167,10 +176,10 @@ pub fn framed(
   params: String,
   parameters: List(#(String, String)),
   extensions: List(String),
+  session: Option(Identity),
 ) -> #(String, List(#(String, String))) {
   case era {
-    None -> #(params, [])
-    Some(Legacy(_)) -> #(params, [])
+    None | Some(Legacy(_)) -> #(with_session(params, session), [])
     Some(Modern(version)) -> {
       let headers = [
         #("mcp-protocol-version", version),
@@ -183,7 +192,7 @@ pub fn framed(
         Some(name) -> [#("mcp-name", header_value(name)), ..headers]
         None -> headers
       }
-      #(jsonrpc.with_meta(params, meta(version, extensions)), headers)
+      #(jsonrpc.with_meta(params, meta(version, extensions, session)), headers)
     }
   }
 }
@@ -191,7 +200,11 @@ pub fn framed(
 /// The per-request `_meta` of the 2026-07-28 revision (basic/index, "_meta").
 /// Each extension in `extensions` is declared with empty settings, which says
 /// the client understands it.
-fn meta(version: String, extensions: List(String)) -> json.Json {
+fn meta(
+  version: String,
+  extensions: List(String),
+  session: Option(Identity),
+) -> json.Json {
   let capabilities = case extensions {
     [] -> json.object([])
     _ ->
@@ -216,7 +229,46 @@ fn meta(version: String, extensions: List(String)) -> json.Json {
       ]),
     ),
     #("io.modelcontextprotocol/clientCapabilities", capabilities),
+    ..session_entries(session)
   ])
+}
+
+/// The `_meta` member naming the session, none for a client with no session.
+fn session_entries(session: Option(Identity)) -> List(#(String, json.Json)) {
+  case session {
+    None -> []
+    Some(Identity(id, name)) -> [
+      #(
+        session_meta_key,
+        json.object([#("id", json.string(id)), #("name", json.string(name))]),
+      ),
+    ]
+  }
+}
+
+/// Notification `params` fields with the session's `_meta` added when there is
+/// one.
+pub fn notification_params(
+  fields: List(#(String, json.Json)),
+  session: Option(Identity),
+) -> json.Json {
+  case session_entries(session) {
+    [] -> json.object(fields)
+    entries -> json.object([#("_meta", json.object(entries)), ..fields])
+  }
+}
+
+/// An empty result, carrying the session's `_meta` when there is one.
+pub fn result_meta(session: Option(Identity)) -> json.Json {
+  notification_params([], session)
+}
+
+/// `params` (a JSON object's text) with the session's `_meta` added.
+fn with_session(params: String, session: Option(Identity)) -> String {
+  case session_entries(session) {
+    [] -> params
+    entries -> jsonrpc.with_meta(params, json.object(entries))
+  }
 }
 
 /// What `Mcp-Name` carries: the tool, prompt, or event type name, or the
@@ -468,6 +520,7 @@ pub fn subscription(
   era: Option(Era),
   capabilities: Dynamic,
   id: Int,
+  session: Option(Identity),
 ) -> #(StringTree, List(#(String, String))) {
   let filters = [
     #("toolsListChanged", json.bool(True)),
@@ -486,7 +539,7 @@ pub fn subscription(
     False -> []
   }
   let #(params, headers) =
-    framed(era, "subscriptions/listen", params, [], extensions)
+    framed(era, "subscriptions/listen", params, [], extensions, session)
   #(jsonrpc.request(id, "subscriptions/listen", params), headers)
 }
 
