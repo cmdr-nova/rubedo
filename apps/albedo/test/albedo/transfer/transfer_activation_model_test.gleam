@@ -185,29 +185,30 @@ fn step(
         )
       outcome(target, id, Gone)
     }
-    Resume, _ -> {
-      let assert Ok(Nil) =
-        transfers.resume(
-          target.ledger,
-          target.home,
-          transfer_pair.adapters(target),
-          ignore,
-        )
-      case state {
-        // An activation that stopped on a failure resumes to the end.
-        Stopped -> outcome(target, id, Live)
-        Waiting | Live | Gone -> {
-          let assert Ok(status) =
-            transfers.status(target.ledger, target.home, id)
-          assert status.state
-            == case state {
-              Waiting -> Ready
-              Live -> Active
-              _ -> Cancelled
-            }
-          state
+    Resume, _ -> resume_transfer(target, id, state)
+  }
+}
+
+fn resume_transfer(target: Daemon, id: String, state: State) -> State {
+  let assert Ok(Nil) =
+    transfers.resume(
+      target.ledger,
+      target.home,
+      transfer_pair.adapters(target),
+      ignore,
+    )
+  case state {
+    // An activation that stopped on a failure resumes to the end.
+    Stopped -> outcome(target, id, Live)
+    Waiting | Live | Gone -> {
+      let assert Ok(status) = transfers.status(target.ledger, target.home, id)
+      assert status.state
+        == case state {
+          Waiting -> Ready
+          Live -> Active
+          _ -> Cancelled
         }
-      }
+      state
     }
   }
 }
