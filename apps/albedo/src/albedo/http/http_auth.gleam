@@ -88,38 +88,13 @@ fn patch_settings_group(
   group: String,
   req: request.Request(BitArray),
 ) -> Result(response.Response(mist.ResponseData), sdk_http_api.Failure) {
-  let allowed = case group {
-    "providers" -> ["default_profile", "profiles", "renames"]
-    "mcp" -> ["definitions", "validate_connection"]
-    "extensions" -> ["defaults"]
-    "extension_settings" -> ["values"]
-    "capabilities" -> ["catalog_session_id", "catalog_revision", "choices"]
-    "models" -> ["raised_caps", "compact_at"]
-    _ -> [
-      "assistant_name",
-      "thinking",
-      "tools",
-      "dismissed_notices",
-      "web_allow",
-      "proxy_allow",
-    ]
-  }
+  let allowed = settings_patch_fields(group)
   use patch <- result.try(sdk_http_api.body(req, allowed, decode.dynamic))
   use host <- result.try(
     registry.host(registry) |> result.map_error(refusal.failure),
   )
   let logins = runtime.logins(host)
-  let providers =
-    runtime.installed(host)
-    |> list.filter(fn(item) {
-      list.any(item.plugins, fn(plugin) {
-        case plugin {
-          extension.ModelProviderPlugin(_) -> True
-          _ -> False
-        }
-      })
-    })
-    |> list.map(fn(item) { item.name })
+  let providers = provider_extensions(host)
   let composes =
     settings.parse_group(group)
     |> result.map(settings.composes)
@@ -186,6 +161,38 @@ fn patch_settings_group(
     200,
     json.object([#("application", application), ..fields]),
   ))
+}
+
+fn provider_extensions(host: runtime.Runtime) -> List(String) {
+  runtime.installed(host)
+  |> list.filter(fn(item) {
+    list.any(item.plugins, fn(plugin) {
+      case plugin {
+        extension.ModelProviderPlugin(_) -> True
+        _ -> False
+      }
+    })
+  })
+  |> list.map(fn(item) { item.name })
+}
+
+fn settings_patch_fields(group: String) -> List(String) {
+  case group {
+    "providers" -> ["default_profile", "profiles", "renames"]
+    "mcp" -> ["definitions", "validate_connection"]
+    "extensions" -> ["defaults"]
+    "extension_settings" -> ["values"]
+    "capabilities" -> ["catalog_session_id", "catalog_revision", "choices"]
+    "models" -> ["raised_caps", "compact_at"]
+    _ -> [
+      "assistant_name",
+      "thinking",
+      "tools",
+      "dismissed_notices",
+      "web_allow",
+      "proxy_allow",
+    ]
+  }
 }
 
 fn apply_settings_patch(
