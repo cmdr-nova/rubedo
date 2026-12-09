@@ -85,20 +85,7 @@ pub fn compose(
   let names = list.map(candidates, fn(item) { item.name })
   let composed =
     list.fold(candidates, empty, fn(composed, candidate) {
-      let active = list.map(composed.extensions, fn(item) { item.name })
-      let settled =
-        list.append(
-          active,
-          list.map(composed.failures, fn(item) { item.extension }),
-        )
-      // A requirement that is absent or already left out stops the
-      // dependent before it loads, prepares, or claims a name. One still
-      // pending is part of a cycle; `supported` settles it below.
-      let unmet =
-        list.filter(candidate.requires, fn(name) {
-          !list.contains(active, name)
-          && { !list.contains(names, name) || list.contains(settled, name) }
-        })
+      let unmet = unmet_requirements(composed, candidate, names)
       let #(static, load_failures) = case unmet {
         [] -> split(loaded(candidate, workspace))
         _ -> #([], [
@@ -125,24 +112,7 @@ pub fn compose(
       let claimed =
         list.flatten([composed.static, composed.managed, static, managed])
       let failures = case failures {
-        [] ->
-          case
-            extension.module_clash(claimed),
-            extension.duplicate_capabilities(list.map(claimed, value)),
-            unbound_client_command(candidate, list.append(static, managed))
-          {
-            option.Some(reason), _, _ -> [broken(candidate.name, reason)]
-            option.None, True, _ -> [
-              broken(candidate.name, "it duplicates tools, commands, or routes"),
-            ]
-            option.None, False, option.Some(name) -> [
-              broken(
-                candidate.name,
-                "client binding " <> name <> " has no command in this extension",
-              ),
-            ]
-            option.None, False, option.None -> []
-          }
+        [] -> claim_failures(candidate, claimed, list.append(static, managed))
         _ -> failures
       }
       case failures {
@@ -172,6 +142,55 @@ pub fn compose(
         }
       }
     })
+  retain_supported(composed)
+}
+
+fn unmet_requirements(
+  composed: Composition,
+  candidate: extension.Extension,
+  names: List(String),
+) -> List(String) {
+  let active = list.map(composed.extensions, fn(item) { item.name })
+  let settled =
+    list.append(
+      active,
+      list.map(composed.failures, fn(item) { item.extension }),
+    )
+  // A requirement that is absent or already left out stops the
+  // dependent before it loads, prepares, or claims a name. One still
+  // pending is part of a cycle; `supported` settles it below.
+
+  list.filter(candidate.requires, fn(name) {
+    !list.contains(active, name)
+    && { !list.contains(names, name) || list.contains(settled, name) }
+  })
+}
+
+fn claim_failures(
+  candidate: extension.Extension,
+  claimed: List(extension.Prepared),
+  contributions: List(extension.Prepared),
+) -> List(extension.Prepared) {
+  case
+    extension.module_clash(claimed),
+    extension.duplicate_capabilities(list.map(claimed, value)),
+    unbound_client_command(candidate, contributions)
+  {
+    option.Some(reason), _, _ -> [broken(candidate.name, reason)]
+    option.None, True, _ -> [
+      broken(candidate.name, "it duplicates tools, commands, or routes"),
+    ]
+    option.None, False, option.Some(name) -> [
+      broken(
+        candidate.name,
+        "client binding " <> name <> " has no command in this extension",
+      ),
+    ]
+    option.None, False, option.None -> []
+  }
+}
+
+fn retain_supported(composed: Composition) -> Composition {
   let active = supported(composed.extensions)
   let names = list.map(active, fn(item) { item.name })
   let kept = fn(item: extension.Prepared) {
