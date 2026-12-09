@@ -293,40 +293,9 @@ pub fn remove_guards_detached_commits_and_fails_closed_property_test() -> Nil {
     )
   albedo_property.run(60, gen, fn(pair) {
     let #(for_each_outcome, force) = pair
-    let run = fn(command: local_command.Command) {
-      case command.args {
-        [
-          "--no-optional-locks",
-          "for-each-ref",
-          "--contains",
-          "HEAD",
-          "--format=%(refname)",
-          "--",
-          "refs/heads",
-          "refs/tags",
-        ] -> {
-          assert !force
-          case for_each_outcome {
-            Ok(out) -> Ok(local_command.Exited(0, out))
-            Error(Nil) -> Ok(local_command.Exited(128, "fatal: bad HEAD"))
-          }
-        }
-        ["worktree", "remove", "--force", "--", got_path] -> {
-          assert force
-          assert got_path == dir
-          Ok(local_command.Exited(0, ""))
-        }
-        ["worktree", "remove", "--", got_path] -> {
-          assert !force
-          assert got_path == dir
-          Ok(local_command.Exited(0, ""))
-        }
-        _ -> Error(Nil)
-      }
-    }
     let res =
       extension.provider().remove(
-        run,
+        simulate_remove(_, for_each_outcome, force, dir),
         worktree.Repo("git", "/repo", "/repo", ""),
         "wt",
         dir,
@@ -346,4 +315,41 @@ pub fn remove_guards_detached_commits_and_fails_closed_property_test() -> Nil {
   })
   let _ = worktree.delete_tree(dir)
   Nil
+}
+
+fn simulate_remove(
+  command: local_command.Command,
+  for_each_outcome: Result(String, Nil),
+  force: Bool,
+  dir: String,
+) -> Result(local_command.Outcome, Nil) {
+  case command.args {
+    [
+      "--no-optional-locks",
+      "for-each-ref",
+      "--contains",
+      "HEAD",
+      "--format=%(refname)",
+      "--",
+      "refs/heads",
+      "refs/tags",
+    ] -> {
+      assert !force
+      case for_each_outcome {
+        Ok(out) -> Ok(local_command.Exited(0, out))
+        Error(Nil) -> Ok(local_command.Exited(128, "fatal: bad HEAD"))
+      }
+    }
+    ["worktree", "remove", "--force", "--", got_path] -> {
+      assert force
+      assert got_path == dir
+      Ok(local_command.Exited(0, ""))
+    }
+    ["worktree", "remove", "--", got_path] -> {
+      assert !force
+      assert got_path == dir
+      Ok(local_command.Exited(0, ""))
+    }
+    _ -> Error(Nil)
+  }
 }
