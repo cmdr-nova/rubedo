@@ -16,12 +16,12 @@
 import albedo_bytes/term
 import albedo_bytes/text
 import albedo_clock
+import albedo_env/log
 import albedo_process
 import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}
-import gleam/erlang/charlist
 import gleam/erlang/process.{type Pid}
 import gleam/int
 import gleam/option.{type Option, None, Some}
@@ -70,7 +70,7 @@ pub fn defaults() -> Options {
     now: albedo_clock.monotonic_ms,
     max_lines: 10,
     window_ms: 10_000,
-    report: log,
+    report: log.warning,
     name: Some(atom.create("albedo_stalls")),
   )
 }
@@ -329,11 +329,6 @@ fn name(pid: Dynamic) -> String {
   }
 }
 
-fn log(line: String) -> Nil {
-  let _logged = logger_warning(charlist.from_string("~s"), [to_dynamic(line)])
-  Nil
-}
-
 /// Erlang's own term formatting, which a stall line uses for pids, ports,
 /// and process labels.
 fn format(template: String, arguments: List(Dynamic)) -> String {
@@ -382,12 +377,6 @@ fn get_value(key: Atom, list: Dynamic, default: Dynamic) -> Dynamic
 
 @external(erlang, "io_lib", "format")
 fn io_lib_format(template: String, arguments: List(Dynamic)) -> Dynamic
-
-@external(erlang, "logger", "warning")
-fn logger_warning(
-  template: charlist.Charlist,
-  arguments: List(Dynamic),
-) -> Dynamic
 
 fn to_dynamic(value: a) -> Dynamic {
   term.to_dynamic(value)

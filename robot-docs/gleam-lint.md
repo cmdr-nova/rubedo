@@ -271,6 +271,11 @@ profile and checks every first-party source module (`layout.is_source` over
   `gleam/io.{print, print_error, println, println_error}` outside its explicit
   `edges` list, reading expressions through
   [`expressions.gleam`](../tools/lint/src/albedo_lint/expressions.gleam).
+- It flags `@external(erlang, "logger", ...)` logging bindings (`debug`, `info`,
+  `notice`, `warning`, `error`, `critical`, `alert`, `emergency`, `log`, and
+  `macro_log`) outside
+  [`albedo_env/log`](../packages/albedo_env/src/albedo_env/log.gleam). Handler
+  configuration bindings such as `logger:get_handler_config` stay allowed.
 - Modules that print CLI protocol output, startup banners, periodic summaries,
   structured stdout logs, exact stderr refusals before halting, or sit below
   `albedo_env` are listed in `edges` per `gleam/io` function with a one-line

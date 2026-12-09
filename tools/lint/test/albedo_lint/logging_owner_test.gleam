@@ -60,6 +60,79 @@ pub fn run(root: String) -> Nil {
   check(root, daemon, logger_src, 0)
   check(root, ext, sdk_logger_src, 0)
 
+  // Raw OTP logger logging externals are forbidden outside albedo_env/log,
+  // while handler configuration calls stay allowed.
+  let logger_bind = fn(function) {
+    "@external(erlang, \"logger\", \""
+    <> function
+    <> "\")\nfn log_raw(msg: String) -> Nil\n"
+  }
+  list.each(
+    [
+      "debug", "info", "notice", "warning", "error", "critical", "alert",
+      "emergency", "log", "macro_log",
+    ],
+    fn(function) { check(root, daemon, logger_bind(function), 1) },
+  )
+  check(root, sdk, logger_bind("warning"), 1)
+  check(root, ext, logger_bind("error"), 1)
+  check(
+    root,
+    "apps/albedo/src/albedo/lifecycle/server.gleam",
+    logger_bind("error"),
+    1,
+  )
+  check(
+    root,
+    "packages/albedo_env/src/albedo_env/log.gleam",
+    logger_bind("error"),
+    0,
+  )
+  check(
+    root,
+    "packages/albedo_env/src/albedo_env/log.gleam",
+    logger_bind("warning"),
+    0,
+  )
+  check(
+    root,
+    "packages/albedo_env/src/albedo_env/log.gleam",
+    logger_bind("log"),
+    0,
+  )
+  check(
+    root,
+    "apps/albedo/src/albedo/lifecycle/lifecycle.gleam",
+    "@external(erlang, \"logger\", \"get_handler_config\")\nfn handler_config() -> List(a)\n",
+    0,
+  )
+  check(
+    root,
+    daemon,
+    "@external(erlang, \"logger\", \"set_handler_config\")\nfn set_handler(id: a, cfg: b) -> c\n",
+    0,
+  )
+  check(
+    root,
+    "apps/albedo/test/albedo/session/fixture_test.gleam",
+    logger_bind("error"),
+    0,
+  )
+  check_pair(
+    root,
+    "packages/albedo_env/src/albedo_env/log.gleam",
+    daemon,
+    logger_bind("error"),
+    1,
+  )
+  check_pair(
+    root,
+    "apps/albedo/test/albedo/session/fixture_test.gleam",
+    daemon,
+    logger_bind("warning"),
+    1,
+  )
+
   // Test files are exempt.
   check(
     root,

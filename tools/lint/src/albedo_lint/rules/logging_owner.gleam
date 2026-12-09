@@ -1,9 +1,12 @@
 //// `albedo_env/log` (in core daemon modules) and `albedo_sdk/log` (in SDK and
 //// extension modules) own daemon and extension diagnostic logging
-//// (robot-docs/gleam-lint.md, "Logging ownership rule"). Modules that write
-//// genuine CLI output, stdout protocols, startup banners, or exact stderr
-//// contracts before halting, or sit below `albedo_env`, are listed in `edges`
-//// per `gleam/io` function with a reason.
+//// (robot-docs/gleam-lint.md, "Logging ownership rule"). Raw OTP
+//// `@external(erlang, "logger", ...)` logging bindings (`debug`, `info`,
+//// `notice`, `warning`, `error`, `critical`, `alert`, `emergency`, `log`) are
+//// refused outside `albedo_env/log`. Modules that write genuine CLI output,
+//// stdout protocols, startup banners, or exact stderr contracts before
+//// halting, or sit below `albedo_env`, are listed in `edges` per `gleam/io`
+//// function with a reason.
 
 import albedo_lint/expressions
 import albedo_lint/index.{type Index}
@@ -21,6 +24,15 @@ const name = "albedo_logging_owner"
 const io_module = "gleam/io"
 
 const io_functions = ["print", "print_error", "println", "println_error"]
+
+const logger_owner = "albedo_env/log"
+
+const logger_module = "logger"
+
+const logger_functions = [
+  "debug", "info", "notice", "warning", "error", "critical", "alert",
+  "emergency", "log", "macro_log",
+]
 
 /// Source modules allowed to call specific `gleam/io` output functions, by
 /// module path. Each entry names the exact `gleam/io` functions permitted and
@@ -262,7 +274,11 @@ pub fn rule(index: Index) -> rule.Rule {
         |> list.unique
       case modules {
         [] -> []
-        _ -> check_module_io(module, modules)
+        _ ->
+          list.append(
+            check_module_io(module, modules),
+            check_module_logger(module, modules),
+          )
       }
     },
   )
@@ -278,6 +294,41 @@ fn check_module_io(
     case list.any(modules, fn(path) { !allowed_edge(path, function) }) {
       True -> Ok(io_error(function, location))
       False -> Error(Nil)
+    }
+  })
+}
+
+fn check_module_logger(
+  module: glance.Module,
+  modules: List(String),
+) -> List(rule.RuleError) {
+  case list.any(modules, fn(path) { path != logger_owner }) {
+    False -> []
+    True -> list.flat_map(module.functions, logger_external_errors)
+  }
+}
+
+fn logger_external_errors(
+  definition: glance.Definition(glance.Function),
+) -> List(rule.RuleError) {
+  let location = definition.definition.location
+  list.filter_map(definition.attributes, fn(attribute) {
+    case attribute {
+      glance.Attribute(
+        "external",
+        [
+          glance.Variable(_, "erlang"),
+          glance.String(_, module_name),
+          glance.String(_, function),
+        ],
+      )
+        if module_name == logger_module
+      ->
+        case list.contains(logger_functions, function) {
+          True -> Ok(logger_error(function, location))
+          False -> Error(Nil)
+        }
+      _ -> Error(Nil)
     }
   })
 }
@@ -459,6 +510,14 @@ fn io_error(function: String, location: glance.Span) -> rule.RuleError {
   rule.error(
     message: "gleam/io." <> function <> " bypasses the daemon logger",
     details: "Use albedo_env/log in core daemon modules or albedo_sdk/log in SDK and extension modules instead of direct gleam/io output.",
+    location:,
+  )
+}
+
+fn logger_error(function: String, location: glance.Span) -> rule.RuleError {
+  rule.error(
+    message: "logger:" <> function <> " bypasses albedo_env/log",
+    details: "Use albedo_env/log in core daemon modules or albedo_sdk/log in SDK and extension modules instead of declaring direct OTP logger externals.",
     location:,
   )
 }

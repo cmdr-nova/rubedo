@@ -8,6 +8,7 @@
 import albedo/kernel/process_name as python_name
 import albedo_bytes/term
 import albedo_bytes/term_codec
+import albedo_env/log as env_log
 import albedo_process
 import albedo_protect
 import gleam/bytes_tree.{type BytesTree}
@@ -345,13 +346,10 @@ fn gen_tcp_close(socket: Socket) -> Dynamic
 pub fn log(event: a) -> Nil {
   let _logged =
     albedo_protect.attempt(fn() {
-      logger_error(
-        charlist.from_string("albedo_python: ~0p"),
-        [term.to_dynamic(event)],
-        dynamic.properties([
-          #(atom.to_dynamic(atom.create("gl")), whereis(atom.create("user"))),
-        ]),
-      )
+      let message = "albedo_python: " <> term_text(term.to_dynamic(event))
+      let leader =
+        option.unwrap(whereis_pid(atom.create("user")), process.self())
+      env_log.error_with_group_leader(message, leader)
     })
   Nil
 }
@@ -390,9 +388,6 @@ fn whereis(name: Atom) -> Dynamic
 
 @external(erlang, "erlang", "register")
 fn erlang_register(name: Atom, pid: Pid) -> Bool
-
-@external(erlang, "logger", "error")
-fn logger_error(format: Charlist, args: List(Dynamic), meta: Dynamic) -> Dynamic
 
 /// A positive integer unique in this node.
 pub fn unique() -> Int {

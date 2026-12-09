@@ -20,6 +20,7 @@ import albedo_protect
 import albedo_sdk/auth_accounts
 import albedo_sdk/credential_store
 import albedo_sdk/http_api
+import albedo_sdk/log
 import albedo_sdk/network
 import albedo_sdk/network_context
 import albedo_sdk/oauth.{type Account, type Keep, type Login}
@@ -35,6 +36,7 @@ import gleam/dynamic/decode
 import gleam/erlang/atom
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/int
+import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/otp/actor
@@ -1397,11 +1399,14 @@ fn bounded(text: String, max: Int) -> String {
 
 /// Kept out of the API, which only says the sign-in failed.
 fn log_failure(record: Record, reason: String) -> Nil {
-  log_warning("provider sign-in ~ts (~ts) failed: ~tp", [
-    record.id,
-    record.provider,
-    reason,
-  ])
+  log.warning(
+    "provider sign-in "
+    <> record.id
+    <> " ("
+    <> record.provider
+    <> ") failed: "
+    <> json.to_string(json.string(reason)),
+  )
 }
 
 fn decode_record(value: Dynamic) -> Result(Record, Failure) {
@@ -1768,6 +1773,3 @@ fn account_projection(
 ) -> Result(List(Dynamic), Failure) {
   auth_accounts.saved_accounts(home, logins)
 }
-
-@external(erlang, "logger", "warning")
-fn log_warning(format: String, arguments: List(String)) -> Nil

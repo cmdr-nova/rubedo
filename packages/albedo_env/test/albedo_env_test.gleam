@@ -2,6 +2,8 @@
 //// `unset` change what a lookup reads.
 
 import albedo_env
+import albedo_env/log
+import gleam/erlang/process
 import gleam/list
 import gleam/option.{None, Some}
 import gleeunit
@@ -23,5 +25,11 @@ pub fn unset_and_empty_variables_differ_test() -> Nil {
   albedo_env.unset(name)
   let assert None = albedo_env.lookup(name)
   assert !list.any(albedo_env.all(), fn(entry) { entry.0 == name })
+  Nil
+}
+
+pub fn error_with_group_leader_logs_without_raising_test() -> Nil {
+  // Verify OTP logger:error/3 accepts the Gleam Dict(Atom, Pid) metadata map.
+  log.error_with_group_leader("albedo_env test log", process.self())
   Nil
 }

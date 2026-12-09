@@ -13,6 +13,7 @@ import albedo/kernel/environment
 import albedo/kernel/process_name as python_name
 import albedo/kernel/python_tree
 import albedo_clock
+import albedo_env/log
 import albedo_file
 import albedo_ports
 import albedo_process/actor_call
@@ -503,7 +504,7 @@ fn start_worker(
           ))
         }
         Error(reason) -> {
-          logger_error("open_pty_port failed: ~ts", [reason])
+          log.error("open_pty_port failed: " <> reason)
           process.send(started, Error(reason))
         }
       }
@@ -995,9 +996,6 @@ fn atom_name(name: Atom) -> process.Name(ManagerMessage)
 
 @external(erlang, "erlang", "process_info")
 fn process_info(pid: Pid, item: Atom) -> Dynamic
-
-@external(erlang, "logger", "error")
-fn logger_error(format: String, arguments: List(String)) -> Dynamic
 
 fn process_name(python: String, role: Charlist) -> String {
   python_name.python(python, charlist.to_string(role))

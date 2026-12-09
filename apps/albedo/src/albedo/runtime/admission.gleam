@@ -13,6 +13,7 @@
 //// Cell 2 counts the producer and the cleanup intents anchored to it.
 
 import albedo_clock
+import albedo_env/log
 import albedo_process
 import albedo_process/actor_call
 import albedo_process/pinned
@@ -801,10 +802,7 @@ fn safely(failed: Option(fn(String) -> Nil), reason: String) -> Nil {
     Some(failed) ->
       case albedo_protect.attempt(fn() { failed(reason) }) {
         Ok(Nil) -> Nil
-        Error(crash) -> {
-          logger_error("admission callback ~ts", [crash])
-          Nil
-        }
+        Error(crash) -> log.error("admission callback " <> crash)
       }
   }
 }
@@ -1583,9 +1581,6 @@ fn alive(run: fn() -> a) -> Result(a, Nil)
 
 @external(erlang, "albedo_runtime_admission", "retained_bytes")
 fn retained_bytes(term: a) -> Int
-
-@external(erlang, "logger", "error")
-fn logger_error(format: String, arguments: List(String)) -> Dynamic
 
 @external(erlang, "gleam_stdlib", "identity")
 fn coerce(value: a) -> b
