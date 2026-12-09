@@ -147,30 +147,7 @@ pub fn every_callback_sees_its_own_extensions_storage_test() -> Nil {
   heard(seen) |> should.equal(#("beta prepare", "beta", ["beta_items"]))
 
   // One context for the whole composition, as the kernel's routes get.
-  let context =
-    host.Context(
-      inbox.extension_inbox(),
-      mail.letters(),
-      "s",
-      "/tmp",
-      [],
-      worktree.capability([], []),
-      [],
-      fn(_) { Nil },
-      fn(_, _, _) { Error("no shell output") },
-      fn(_, _, _) { Error("no mail") },
-      fn(_, _, _) { Ok(None) },
-      daemon_family.correspondents(ledger),
-      command_state.context("s"),
-      session_control.call,
-      fn(_, _) { Error("no cell media") },
-      resources.capability(),
-      worktree.origins(),
-      peers.empty(),
-      fn(_, _, _) { Nil },
-      extension.unscoped(ledger),
-      fn() { Error(Nil) },
-    )
+  let context = routing_context(ledger)
   list.each(["alpha", "beta"], fn(name) {
     let assert Ok(#(_, handle)) =
       list.find(composition.routes(composed), fn(route) { route.0 == name })
@@ -188,6 +165,32 @@ pub fn every_callback_sees_its_own_extensions_storage_test() -> Nil {
   heard(seen) |> should.equal(#("beta schedule", "beta", ["beta_items"]))
   composition.close(composed)
   assert store.close(ledger) == Ok(Nil)
+}
+
+fn routing_context(ledger: store.Store) -> host.Context {
+  host.Context(
+    inbox.extension_inbox(),
+    mail.letters(),
+    "s",
+    "/tmp",
+    [],
+    worktree.capability([], []),
+    [],
+    fn(_) { Nil },
+    fn(_, _, _) { Error("no shell output") },
+    fn(_, _, _) { Error("no mail") },
+    fn(_, _, _) { Ok(None) },
+    daemon_family.correspondents(ledger),
+    command_state.context("s"),
+    session_control.call,
+    fn(_, _) { Error("no cell media") },
+    resources.capability(),
+    worktree.origins(),
+    peers.empty(),
+    fn(_, _, _) { Nil },
+    extension.unscoped(ledger),
+    fn() { Error(Nil) },
+  )
 }
 
 /// The shipped dependents declare the owners of the features they call, and
