@@ -491,18 +491,7 @@ fn broken_packet() -> Generator(#(BitArray, Option(Int))) {
       decode.run(value, decode.dict(decode.string, decode.dynamic))
       |> result_then(Ok)
     })
-  let wrap = fn(fields: dict.Dict(String, Dynamic)) {
-    let text =
-      albedo_json.encode(dynamic.properties(
-        dict.to_list(fields)
-        |> list.map(fn(field) { #(dynamic.string(field.0), field.1) }),
-      ))
-    #(
-      string_tree.to_string(wire.envelope(seq, 0, text))
-        |> bit_array.from_string,
-      None,
-    )
-  }
+  let wrap = wrap_fields(seq, _)
   let required = required_fields(frame)
   let whole =
     string_tree.to_string(wire.envelope(seq, 0, wire.encode(frame)))
@@ -549,6 +538,22 @@ fn broken_packet() -> Generator(#(BitArray, Option(Int))) {
         }
       }
     ],
+  )
+}
+
+fn wrap_fields(
+  seq: Int,
+  fields: dict.Dict(String, Dynamic),
+) -> #(BitArray, Option(Int)) {
+  let text =
+    albedo_json.encode(dynamic.properties(
+      dict.to_list(fields)
+      |> list.map(fn(field) { #(dynamic.string(field.0), field.1) }),
+    ))
+  #(
+    string_tree.to_string(wire.envelope(seq, 0, text))
+      |> bit_array.from_string,
+    None,
   )
 }
 
