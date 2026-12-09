@@ -562,7 +562,7 @@ fn daemon(world: World) -> extension.Daemon {
     fn() { Ok([]) },
     fn(_, _, _) { process.send(world.heard, "invalidate") },
     fn(_, _) { process.send(world.heard, "tell_refused") },
-    fn(_, _) { "host" },
+    fn(_) { Some("host") },
     answering_state,
     answering_control,
     fn() { Ok(1) },
@@ -677,7 +677,7 @@ fn contexts(
       "extension.Daemon",
       [
         "home", "inbox", "upstream", "models", "efforts", "sessions", "searches",
-        "invalidate", "tell_refused", "hook_gone", "session_state", "control",
+        "invalidate", "tell_refused", "moved_host", "session_state", "control",
         "intake_port", "kernel_jobs", "hosts", "origins", "linked_summaries",
         "storage",
       ],
@@ -939,8 +939,8 @@ fn daemon_service_fields(world: World) -> List(Call) {
       d.tell_refused(own, "refused")
       heard(world, "tell_refused")
     }),
-    on_daemon(world, "hook_gone", [capability.Remote], fn(d) {
-      outcome(Error(d.hook_gone("hook", None)))
+    on_daemon(world, "moved_host", [capability.Remote], fn(d) {
+      some(d.moved_host(own))
     }),
     on_daemon(world, "session_state", [capability.SessionState], fn(d) {
       state_answers(d.session_state(own))

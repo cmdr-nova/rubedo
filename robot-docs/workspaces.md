@@ -172,9 +172,9 @@ Transfer adapters declare which extension data travels. See
 [carry rows when a session moves](../docs/extensions.md#carry-rows-when-a-session-moves)
 for an adapter's tables, shifts, and activation. A transfer is not ongoing
 synchronization between the daemons. After a move, extensions reach the
-session's new daemon through `host.Context.ask_moved`, and refuse arrivals for
-it through `extension.Daemon.tell_refused` and `hook_gone`. These callbacks keep
-relay and refusal behavior with
+session's new daemon through `host.Context.ask_moved`, record late arrivals
+through `extension.Daemon.tell_refused`, and read the destination host through
+`extension.Daemon.moved_host`. The move record belongs to
 [`moves`](../apps/albedo/src/albedo/transfer/moves.gleam). While listing
 bindings or accounting for late occurrences, the source skips an adapter when
 all of its declared tables are absent, whereas an adapter with a present table

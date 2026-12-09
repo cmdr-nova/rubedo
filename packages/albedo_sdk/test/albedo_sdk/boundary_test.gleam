@@ -582,7 +582,7 @@ fn dummy_daemon(declared: storage.Storage) -> extension.Daemon {
     fn() { Ok([]) },
     fn(_, _, _) { Nil },
     fn(_, _) { Nil },
-    fn(_, _) { "" },
+    fn(_) { None },
     dummy_session_context,
     fn(_) { Ok(session_control.RunningState(False)) },
     fn() { Error(Nil) },

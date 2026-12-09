@@ -72,7 +72,7 @@ fn daemon(home: String, ledger: store.Store) -> extension.Daemon {
     fn() { Ok([]) },
     fn(_, _, _) { Nil },
     fn(_, _) { Nil },
-    fn(_, _) { "" },
+    fn(_) { None },
     job_session,
     fn(_) { Ok(session_control.RunningState(True)) },
     unavailable,

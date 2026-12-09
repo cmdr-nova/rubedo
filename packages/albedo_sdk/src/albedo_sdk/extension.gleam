@@ -1020,10 +1020,8 @@ pub type Daemon {
     /// after the session (the first) moved to another daemon. Does nothing for
     /// a session with no move record. Note-write failures are logged.
     tell_refused: fn(String, String) -> Nil,
-    /// Describe where a moved session's webhook sender should send deliveries.
-    /// Includes the url when known; otherwise tells the sender to obtain a new
-    /// address on the daemon the session moved to.
-    hook_gone: fn(String, Option(String)) -> String,
+    /// The session's destination host, if its move record is available.
+    moved_host: fn(String) -> Option(String),
     /// The command context of the session the argument names, for services
     /// that act on a session their request names. Its state calls serialize
     /// through that session's actor and answer "session unavailable" when the
@@ -1443,8 +1441,8 @@ fn refused_three(refusal: fn() -> String) -> fn(a, b, c) -> Result(d, String) {
 
 /// `daemon` with every capability `extension` does not declare replaced by
 /// a denying stand-in. `models`, `efforts`, `sessions`, and
-/// `linked_summaries` answer an empty list, `invalidate` and `tell_refused` do nothing, and `hook_gone`
-/// answers the refusal as its description; each logs the refusal.
+/// `linked_summaries` answer an empty list. `invalidate` and `tell_refused` do
+/// nothing. `moved_host` answers `None`. Each logs the refusal.
 pub fn gate_daemon(daemon: Daemon, extension: Extension) -> Daemon {
   Daemon(
     ..daemon,
@@ -1476,9 +1474,12 @@ pub fn gate_daemon(daemon: Daemon, extension: Extension) -> Daemon {
         Nil
       }
     },
-    hook_gone: {
-      use refusal <- gate(extension, capability.Remote, daemon.hook_gone)
-      fn(_, _) { refusal() }
+    moved_host: {
+      use refusal <- gate(extension, capability.Remote, daemon.moved_host)
+      fn(_) {
+        let _logged = refusal()
+        None
+      }
     },
     session_state: gated_daemon_session_state(extension, daemon),
     control: gated_control(extension, daemon.control),

@@ -30,6 +30,7 @@ import gleam/http
 import gleam/http/request
 import gleam/json
 import gleam/list
+import gleam/option.{None}
 import gleam/string
 import mist
 
@@ -44,7 +45,7 @@ fn daemon(harness: h.Harness) -> extension.Daemon {
     fn() { Ok([]) },
     fn(_, _, _) { Nil },
     fn(_, _) { Nil },
-    fn(_, _) { "" },
+    fn(_) { None },
     command_context,
     fn(_) { Ok(session_control.RunningState(True)) },
     unavailable,

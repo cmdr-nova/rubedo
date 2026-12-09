@@ -2075,26 +2075,6 @@ pub fn tell_refused(ledger: store.Store, session: String, what: String) -> Nil {
   }
 }
 
-/// What a sender posting to a moved session's hook is told.
-pub fn hook_gone(
-  ledger: store.Store,
-  session: String,
-  url: Option(String),
-) -> String {
-  let host = case moved(ledger, session) {
-    Ok(Some(record)) -> record.host
-    _ -> "another daemon"
-  }
-  case url {
-    Some(url) ->
-      "this hook's session moved to " <> host <> "; send deliveries to " <> url
-    None ->
-      "this hook's session moved to "
-      <> host
-      <> ", which has no url for this hook; ask its owner for one there"
-  }
-}
-
 /// True for the first live process to claim a move. It holds the claim until
 /// it exits.
 fn claim(id: String) -> Bool {

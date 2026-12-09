@@ -21,6 +21,7 @@ import albedo_sdk/store
 import albedo_sdk/transfer
 import albedo_sqlite
 import gleam/bit_array
+import gleam/bytes_tree
 import gleam/crypto
 import gleam/dict
 import gleam/dynamic
@@ -30,11 +31,13 @@ import gleam/erlang/process
 import gleam/http
 import gleam/http/request
 import gleam/int
+import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
 import gleam/string
 import gleeunit/should
+import mist
 import sqlight
 
 fn sign(body: BitArray, secret: String) -> String {
@@ -492,7 +495,7 @@ pub fn an_import_settles_its_sessions_deliveries_test() -> Nil {
 /// The intake reaches a hook through the mounted service, which exists only
 /// while `webhooks` is enabled globally. A session that disabled `webhooks`
 /// refuses deliveries through that route.
-pub fn the_mounted_intake_honors_a_session_disable_test() -> Nil {
+pub fn the_mounted_intake_refuses_disabled_and_moved_sessions_test() -> Nil {
   use home <- sdk_c_support.home
   let db = database()
   let assert Ok(webhooks.Provisioned(hook, secret)) =
@@ -503,25 +506,67 @@ pub fn the_mounted_intake_honors_a_session_disable_test() -> Nil {
   service.admission(path, http.Post).authorization
   |> should.equal(extension.SignedBody)
   let body = bit_array.from_string("{\"status\":\"down\"}")
-  let deliver = fn() {
+  let daemon = routing_daemon(home, storage.ledger(db))
+  let deliver = fn(daemon, id, secret) {
     let req =
       request.new()
       |> request.set_method(http.Post)
       |> request.set_header("x-albedo-signature", sign(body, secret))
       |> request.set_body(body)
     service.handle(
-      routing_daemon(home, storage.ledger(db)),
-      path,
+      daemon,
+      ["hooks", id, "deliveries"],
       req,
       request.new() |> request.set_body(coerce(Nil)),
-    ).status
+    )
   }
-  deliver() |> should.equal(202)
+  let assert Ok(webhooks.Provisioned(second_hook, second_secret)) =
+    webhooks.create_at(db, home, webhooks.Human, "infra", "updates", None)
+  deliver(daemon, hook.id, secret).status |> should.equal(202)
   exec(
     db,
     "UPDATE session_extensions SET enabled=0 WHERE session='infra' AND name='webhooks'",
   )
-  deliver() |> should.equal(404)
+  deliver(daemon, hook.id, secret).status |> should.equal(404)
+
+  exec(db, "UPDATE sessions SET moved='{}' WHERE id='infra'")
+  let notes = process.new_subject()
+  let daemon =
+    extension.Daemon(..daemon, tell_refused: fn(session, what) {
+      process.send(notes, #(session, what))
+    })
+  let check_gone = fn(daemon, id, secret, detail) {
+    let reply = deliver(daemon, id, secret)
+    assert reply.status == 410
+    let assert mist.Bytes(tree) = reply.body
+    let assert Ok(body) = bytes_tree.to_bit_array(tree) |> bit_array.to_string
+    assert json.parse(body, decode.at(["code"], decode.string))
+      == Ok("session_moved")
+    assert json.parse(body, decode.at(["detail"], decode.string)) == Ok(detail)
+  }
+  check_gone(
+    daemon,
+    hook.id,
+    secret,
+    "this hook's session moved to another daemon, which has no url for this hook; ask its owner for one there",
+  )
+  assert process.receive(notes, 0)
+    == Ok(#("infra", "A delivery to webhook outage"))
+
+  let url = "https://new.example/hooks/outage"
+  let assert Ok(_) = webhooks.retire(db, second_hook.id, url)
+  let known_host =
+    extension.Daemon(..daemon, moved_host: fn(session) {
+      assert session == "infra"
+      Some("new-host")
+    })
+  let detail =
+    "this hook's session moved to new-host; send deliveries to " <> url
+  check_gone(known_host, second_hook.id, second_secret, detail)
+  assert process.receive(notes, 0)
+    == Ok(#("infra", "A delivery to webhook updates"))
+  check_gone(known_host, second_hook.id, second_secret, detail)
+  assert process.receive(notes, 0) == Error(Nil)
   assert store.close(storage.ledger(db)) == Ok(Nil)
 }
 
@@ -591,7 +636,7 @@ fn routing_daemon(home: String, ledger: store.Store) -> extension.Daemon {
     fn() { Ok([]) },
     ignore_invalidation,
     fn(_, _) { Nil },
-    fn(_, _) { "" },
+    fn(_) { None },
     routing_state,
     fn(_) { Ok(session_control.RunningState(True)) },
     fn() { Error(Nil) },

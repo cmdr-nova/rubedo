@@ -1098,7 +1098,7 @@ constructor. A record update such as
 | `Sessions`        | `Daemon.sessions`, `Daemon.linked_summaries`, `host.Context.kernel_resources` with `KernelResources`, and worktrees with `Worktrees` |
 | `History`         | none (the SDK reads another session's history)                                                                                       |
 | `Correspondence`  | none (the SDK reads and changes another session's letters)                                                                           |
-| `Remote`          | `host.Context.correspondents` and `ask_moved`, and `Daemon.tell_refused` and `hook_gone`                                             |
+| `Remote`          | `host.Context.correspondents` and `ask_moved`, and `Daemon.tell_refused` and `moved_host`                                            |
 | `Intake`          | `intake_port` on `Daemon`, `Preparation`, `host.Context` and `command.Invocation`, and `transfer.BindingsContext.intake_url`         |
 | `ShellOutput`     | `host.Context.read_shell_output`                                                                                                     |
 | `Upstream`        | `Daemon.upstream`                                                                                                                    |
@@ -1163,8 +1163,7 @@ with a stand-in of the same type:
   the selection's `raised_caps` return an empty list, while `session_allows`,
   `enabled_by_default`, `session_enabled`, `session_enabled_in`, `deliverable`,
   and `deliverable_in` return `False`. `invalidate` and `tell_refused` do
-  nothing, `hook_gone` returns the refusal text as its description, and
-  `intake_url` returns `None`.
+  nothing. Both `moved_host` and `intake_url` return `None`.
 - On `host.Context`, a denied `Providers` capability passes empty lists for
   `searches` and `imagegens` without logging because reading a list calls
   nothing. On `Startup.peers` and `host.Context.peers`, a denied `Providers`
@@ -1633,9 +1632,9 @@ family tables, their schema, and every statement on them, along with child
 admission, limits, closing, family revisions, remote stubs, and deletion claims.
 [`sdk/session_identity`](../packages/albedo_sdk/src/albedo_sdk/session_identity.gleam)
 owns the shared family member, address, stub, and local or remote destination
-values. `host.Context.ask_moved`, `extension.Daemon.tell_refused`, and
-`extension.Daemon.hook_gone` keep forwarding and refusal behavior for moved
-sessions with the daemon's
+values. Extensions forward requests with `host.Context.ask_moved`, record late
+arrivals with `extension.Daemon.tell_refused`, and read the destination host
+with `extension.Daemon.moved_host`. These operations use the daemon's
 [move owner](../apps/albedo/src/albedo/transfer/moves.gleam).
 
 `extension.Preparation.editor_overlay` resolves an authorized editor overlay for

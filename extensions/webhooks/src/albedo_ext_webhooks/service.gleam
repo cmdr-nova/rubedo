@@ -466,7 +466,11 @@ fn handle_deliver(
               daemon.tell_refused(session, "A delivery to webhook " <> name)
             False -> Nil
           }
-          api.Failure(410, "session_moved", daemon.hook_gone(session, url))
+          api.Failure(
+            410,
+            "session_moved",
+            moved_detail(daemon.moved_host(session), url),
+          )
         }
         _ -> failure(error)
       }
@@ -486,6 +490,18 @@ fn handle_deliver(
     False,
   )
   Ok(api.reply(202, json.object([#("delivery_id", json.string(delivery))])))
+}
+
+fn moved_detail(destination: Option(String), url: Option(String)) -> String {
+  let host = option.unwrap(destination, "another daemon")
+  case url {
+    Some(url) ->
+      "this hook's session moved to " <> host <> "; send deliveries to " <> url
+    None ->
+      "this hook's session moved to "
+      <> host
+      <> ", which has no url for this hook; ask its owner for one there"
+  }
 }
 
 fn handle_list_deliveries(

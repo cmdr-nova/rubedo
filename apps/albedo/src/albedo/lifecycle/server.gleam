@@ -902,7 +902,11 @@ fn daemon(
     fn(session, what) {
       moves.tell_refused(runtime.ledger(host), session, what)
     },
-    fn(session, url) { moves.hook_gone(runtime.ledger(host), session, url) },
+    fn(session) {
+      moves.moved(runtime.ledger(host), session)
+      |> result.unwrap(None)
+      |> option.map(fn(record) { record.host })
+    },
     command_state.context,
     session_control.call,
     webhook_intake.port,

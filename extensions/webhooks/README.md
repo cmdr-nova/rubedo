@@ -61,13 +61,14 @@ the effective secret is empty, so an unarmed hook fails verification
 (`403 invalid_signature`) rather than accepting an empty-key HMAC.
 
 After signature verification, deliveries to moved sessions return HTTP 410,
-notify the source session once through `Daemon.tell_refused`, and report through
-`Daemon.hook_gone`
-([`moves.gleam`](../../apps/albedo/src/albedo/transfer/moves.gleam)). Non-moved
-hooks gate intake on `selection.deliverable_in`, returning `404 NotFound` while
-the session is importing or when `webhooks` is not enabled for the target
-session. The intake route is a `ServicePlugin` route, so it exists only while
-`webhooks` is enabled globally
+notify the source session once through `Daemon.tell_refused`, and name the
+destination from `Daemon.moved_host` (or "another daemon" if unknown). The
+[delivery handler](src/albedo_ext_webhooks/service.gleam) includes the new hook
+URL when known and otherwise directs the sender to the owner. Non-moved hooks
+gate intake on `selection.deliverable_in`, returning `404 NotFound` while the
+session is importing or when `webhooks` is not enabled for the target session.
+The intake route is a `ServicePlugin` route, so it exists only while `webhooks`
+is enabled globally
 ([HTTP services](../../robot-docs/plugins.md#http-services)). A per-session
 opt-in alone does not mount it. Accepted requests reject bodies over 64 KiB,
 store the delivery, and post a bounded preview as an `input.Filed` letter to the

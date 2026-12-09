@@ -754,7 +754,7 @@ fn test_daemon(
     fn() { Ok([]) },
     fn(_, _, _) { Nil },
     fn(_, _) { Nil },
-    fn(_, _) { "" },
+    fn(_) { None },
     test_context,
     fn(_) { Error("unused") },
     fn() { Error(Nil) },

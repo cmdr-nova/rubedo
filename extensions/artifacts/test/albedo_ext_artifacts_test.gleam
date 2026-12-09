@@ -375,7 +375,7 @@ fn test_daemon(ledger_store: store.Store) -> sdk_extension.Daemon {
     fn() { Ok([]) },
     push_invalidation,
     fn(_, _) { Nil },
-    fn(_, _) { "" },
+    fn(_) { None },
     test_command_context,
     unused_one,
     fn() { Error(Nil) },

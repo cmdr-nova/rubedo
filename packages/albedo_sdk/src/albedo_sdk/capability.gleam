@@ -45,7 +45,7 @@ pub type Capability {
   /// `History` grants no letters.
   Correspondence
   /// `host.Context.correspondents`, `host.Context.ask_moved`, and
-  /// `Daemon.tell_refused` and `Daemon.hook_gone`: find and reach sessions on
+  /// `Daemon.tell_refused` and `Daemon.moved_host`: find and reach sessions on
   /// other daemons, and answer for sessions that moved there.
   Remote
   /// `intake_port` on daemon, preparation, route and command contexts, and the transfer
@@ -132,7 +132,7 @@ pub const fields = [
   #("extension.Daemon", "searches", Providers),
   #("extension.Daemon", "invalidate", Invalidate),
   #("extension.Daemon", "tell_refused", Remote),
-  #("extension.Daemon", "hook_gone", Remote),
+  #("extension.Daemon", "moved_host", Remote),
   #("extension.Daemon", "session_state", SessionState),
   #("extension.Daemon", "control", SessionControl),
   #("extension.Daemon", "intake_port", Intake),
