@@ -63,18 +63,10 @@ pub fn check(root: String, entries: List(Allowed)) -> List(Finding) {
   let #(test_files, test_read_errors) =
     erlang_files(prefix, list.map(packages, fn(package) { package <> "/test" }))
   let read_errors = list.append(src_read_errors, test_read_errors)
-  let scanned_src =
-    list.map(src_files, fn(file) {
-      let #(path, source) = file
-      #(path, tokenize(source))
-    })
-  let scanned_test =
-    list.map(test_files, fn(file) {
-      let #(path, source) = file
-      #(path, tokenize(source))
-    })
+  let scanned_src = list.map(src_files, scan_file)
+  let scanned = list.append(scanned_src, list.map(test_files, scan_file))
   let scan_errors =
-    list.append(scanned_src, scanned_test)
+    scanned
     |> list.filter_map(fn(item) {
       case item {
         #(path, Error(Nil)) -> Ok(ScanError(path:))
@@ -82,29 +74,8 @@ pub fn check(root: String, entries: List(Allowed)) -> List(Finding) {
       }
     })
   let failed_paths =
-    list.append(
-      list.filter_map(read_errors, fn(finding) {
-        case finding {
-          UnreadableFile(path:, ..) -> Ok(path)
-          _ -> Error(Nil)
-        }
-      }),
-      list.filter_map(scan_errors, fn(finding) {
-        case finding {
-          ScanError(path:) -> Ok(path)
-          _ -> Error(Nil)
-        }
-      }),
-    )
-  let found =
-    list.flat_map(scanned_src, fn(item) {
-      case item {
-        #(path, Ok(tokens)) ->
-          calls_from_tokens(tokens)
-          |> list.map(fn(call) { #(path, call.0, call.1) })
-        #(_, Error(Nil)) -> []
-      }
-    })
+    list.filter_map(list.append(read_errors, scan_errors), failed_path)
+  let found = registration_calls(scanned_src)
   let unreviewed =
     list.filter_map(found, fn(call) {
       let #(path, target, line) = call
@@ -113,31 +84,67 @@ pub fn check(root: String, entries: List(Allowed)) -> List(Finding) {
         False -> Ok(Unreviewed(path:, line:, target:))
       }
     })
-  let included_headers =
-    list.append(scanned_src, scanned_test)
-    |> list.sort(fn(left, right) { string.compare(left.0, right.0) })
-    |> list.flat_map(fn(item) {
-      case item {
-        #(path, Ok(tokens)) ->
-          scan_includes(tokens, True, [])
-          |> list.map(fn(entry) {
-            IncludedHeader(path:, line: entry.1, header: entry.0)
-          })
-        #(_, Error(Nil)) -> []
-      }
-    })
-  let stale =
-    entries
-    |> list.filter(fn(entry) {
-      erlang_file(entry.path) && !list.contains(failed_paths, entry.path)
-    })
-    |> list.filter(fn(entry) {
-      !list.any(found, fn(call) {
-        call.0 == entry.path && call.1 == entry.target
-      })
-    })
-    |> list.map(Stale)
+  let included_headers = header_findings(scanned)
+  let stale = stale_entries(entries, failed_paths, found)
   list.flatten([read_errors, scan_errors, unreviewed, included_headers, stale])
+}
+
+type ScannedFile =
+  #(String, Result(List(Token), Nil))
+
+fn scan_file(file: #(String, String)) -> ScannedFile {
+  let #(path, source) = file
+  #(path, tokenize(source))
+}
+
+fn failed_path(finding: Finding) -> Result(String, Nil) {
+  case finding {
+    UnreadableFile(path:, ..) | ScanError(path:) -> Ok(path)
+    _ -> Error(Nil)
+  }
+}
+
+fn registration_calls(
+  scanned_src: List(ScannedFile),
+) -> List(#(String, String, Int)) {
+  list.flat_map(scanned_src, fn(item) {
+    case item {
+      #(path, Ok(tokens)) ->
+        calls_from_tokens(tokens)
+        |> list.map(fn(call) { #(path, call.0, call.1) })
+      #(_, Error(Nil)) -> []
+    }
+  })
+}
+
+fn header_findings(scanned: List(ScannedFile)) -> List(Finding) {
+  scanned
+  |> list.sort(fn(left, right) { string.compare(left.0, right.0) })
+  |> list.flat_map(fn(item) {
+    case item {
+      #(path, Ok(tokens)) ->
+        scan_includes(tokens, True, [])
+        |> list.map(fn(entry) {
+          IncludedHeader(path:, line: entry.1, header: entry.0)
+        })
+      #(_, Error(Nil)) -> []
+    }
+  })
+}
+
+fn stale_entries(
+  entries: List(Allowed),
+  failed_paths: List(String),
+  found: List(#(String, String, Int)),
+) -> List(Finding) {
+  entries
+  |> list.filter(fn(entry) {
+    erlang_file(entry.path) && !list.contains(failed_paths, entry.path)
+  })
+  |> list.filter(fn(entry) {
+    !list.any(found, fn(call) { call.0 == entry.path && call.1 == entry.target })
+  })
+  |> list.map(Stale)
 }
 
 fn erlang_files(
