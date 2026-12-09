@@ -72,44 +72,11 @@ fn seams(key: String, heard: Subject(Heard)) -> channels_manager.Seams {
       Ok(Config(servers, 1500, []))
     },
     pairs: fn() { Ok(facts(key).pairs) },
-    standing: fn(session) {
-      let facts = facts(key)
-      case
-        list.contains(facts.ended, session),
-        list.contains(facts.suspended, session)
-      {
-        True, _ -> Ended
-        False, True -> Suspended
-        False, False -> Listening
-      }
-    },
+    standing: fn(session) { session_standing(key, session) },
     end_session: fn(session) { process.send(heard, EndSession(session)) },
     // What production's `open` does, against the fake: the worker owns the
     // client, and the test hears of it so it can ask the server to push.
-    open: fn(_) {
-      let declared = facts(key).declared
-      let assert Ok(connection) =
-        client.start(
-          channel_support.transport("modern", declared),
-          channel_support.wait_ms,
-          process.self(),
-        )
-      process.send(heard, Open(connection))
-      case declared {
-        False -> {
-          client.close(connection)
-          Error(Unusable("no channel"))
-        }
-        True ->
-          Ok(
-            Opened(
-              pid: client.pid(connection),
-              listen: client.on_channel(connection, _),
-              close: fn() { client.close(connection) },
-            ),
-          )
-      }
-    },
+    open: fn(_) { open_channel(key, heard) },
     post: fn(pair, body, debounce_ms) {
       process.send(heard, Post(pair, body, debounce_ms, process.self()))
       Ok(True)
@@ -118,6 +85,46 @@ fn seams(key: String, heard: Subject(Heard)) -> channels_manager.Seams {
       process.send(heard, Report(pair, status, detail))
     },
   )
+}
+
+fn session_standing(key: String, session: String) -> channels_manager.Standing {
+  let facts = facts(key)
+  case
+    list.contains(facts.ended, session),
+    list.contains(facts.suspended, session)
+  {
+    True, _ -> Ended
+    False, True -> Suspended
+    False, False -> Listening
+  }
+}
+
+fn open_channel(
+  key: String,
+  heard: Subject(Heard),
+) -> Result(channels_manager.Opened, channels_manager.Refusal) {
+  let declared = facts(key).declared
+  let assert Ok(connection) =
+    client.start(
+      channel_support.transport("modern", declared),
+      channel_support.wait_ms,
+      process.self(),
+    )
+  process.send(heard, Open(connection))
+  case declared {
+    False -> {
+      client.close(connection)
+      Error(Unusable("no channel"))
+    }
+    True ->
+      Ok(
+        Opened(
+          pid: client.pid(connection),
+          listen: client.on_channel(connection, _),
+          close: fn() { client.close(connection) },
+        ),
+      )
+  }
 }
 
 /// The next thing heard that `pick` takes, skipping what it does not.
