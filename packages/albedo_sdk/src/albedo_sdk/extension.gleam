@@ -3345,20 +3345,20 @@ pub fn upstream(
       }
     },
   )
-  |> result.map(fn(upstream) {
-    let stream = upstream.stream
-    Upstream(
-      ..upstream,
-      stream: fn(request, on_event) {
-        network_context.with_route(route, fn() { stream(request, on_event) })
-      },
-      count: option.map(upstream.count, fn(count) {
-        fn(request) {
-          network_context.with_route(route, fn() { count(request) })
-        }
-      }),
-    )
-  })
+  |> result.map(fn(upstream) { route_upstream(upstream, route) })
+}
+
+fn route_upstream(upstream: Upstream, route: route.Route) -> Upstream {
+  let stream = upstream.stream
+  Upstream(
+    ..upstream,
+    stream: fn(request, on_event) {
+      network_context.with_route(route, fn() { stream(request, on_event) })
+    },
+    count: option.map(upstream.count, fn(count) {
+      fn(request) { network_context.with_route(route, fn() { count(request) }) }
+    }),
+  )
 }
 
 /// The base url the session's profile saves, when it names one: the host a
