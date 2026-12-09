@@ -148,13 +148,7 @@ fn release_idle(
   unowned: List(#(String, runtime.Session)),
   sweep: Sweep,
 ) -> #(Int, List(#(Int, Int))) {
-  let held =
-    list.filter_map(reports, fn(entry) {
-      case entry.2.kernel {
-        Some(pid) -> Ok(#(pid, entry.1, entry.2))
-        None -> Error(Nil)
-      }
-    })
+  let held = reported_kernels(reports)
   let unowned_pids =
     list.filter_map(unowned, fn(entry) { runtime.kernel_pid(entry.1) })
   let usage =
@@ -162,22 +156,12 @@ fn release_idle(
       list.map(held, fn(entry) { entry.0 }),
       unowned_pids,
     ))
-  let candidates =
-    list.map(held, fn(entry) {
-      let #(pid, _, report) = entry
-      reaper.Candidate(
-        pid: pid,
-        idle_ms: report.idle_ms,
-        running: report.running,
-        jobs: report.jobs,
-        kilobytes: list.key_find(usage, pid) |> result.unwrap(0),
-      )
-    })
+  let candidates = reaper_candidates(held, usage)
   let workers = list.map(held, fn(entry) { #(entry.0, entry.1) })
   let sessions =
     list.filter_map(reports, fn(entry) {
-      option.to_result(entry.2.kernel, Nil)
-      |> result.map(fn(pid) { #(pid, entry.0) })
+      option.map(entry.2.kernel, fn(pid) { #(pid, entry.0) })
+      |> option.to_result(Nil)
     })
   // Kernels no actor has loaded count against the budget too.
   // `release_unowned` keeps their namespaces under the same save rules.
@@ -187,11 +171,73 @@ fn release_idle(
     })
   let total_kb =
     list.fold(candidates, unowned_kb, fn(sum, one) { sum + one.kilobytes })
+  let limits =
+    reaper_limits(
+      sweep,
+      total_kb,
+      list.length(candidates) + list.length(unowned_pids),
+    )
+  // Every release asks a loaded session's actor, which writes the restart log
+  // line itself; a kernel with no actor is logged here.
+  let release = fn(victim, automatic) {
+    release_worker_kernel(workers, victim, automatic)
+  }
+  let over =
+    release_victims(candidates, limits, total_kb, sweep, release, sessions)
+  evict_idle_histories(reports, sweep)
+  #(over, usage)
+}
+
+fn release_worker_kernel(
+  workers: List(#(Int, session.Session)),
+  victim: reaper.Candidate,
+  automatic: Bool,
+) -> Bool {
+  case list.key_find(workers, victim.pid) {
+    Ok(worker) ->
+      actor_call.try_call(worker, waiting: 40_000, sending: session.Release(
+        _,
+        automatic:,
+        budget: True,
+      ))
+      == Ok(True)
+    Error(_) -> False
+  }
+}
+
+fn reported_kernels(
+  reports: List(#(String, session.Session, session.Report)),
+) -> List(#(Int, session.Session, session.Report)) {
+  list.filter_map(reports, fn(entry) {
+    case entry.2.kernel {
+      Some(pid) -> Ok(#(pid, entry.1, entry.2))
+      None -> Error(Nil)
+    }
+  })
+}
+
+fn reaper_candidates(
+  held: List(#(Int, session.Session, session.Report)),
+  usage: List(#(Int, Int)),
+) -> List(reaper.Candidate) {
+  list.map(held, fn(entry) {
+    let #(pid, _, report) = entry
+    reaper.Candidate(
+      pid: pid,
+      idle_ms: report.idle_ms,
+      running: report.running,
+      jobs: report.jobs,
+      kilobytes: list.key_find(usage, pid) |> result.unwrap(0),
+    )
+  })
+}
+
+fn reaper_limits(sweep: Sweep, total_kb: Int, count: Int) -> reaper.Limits {
   // Pressure shortens the idle grace. Only a pool still over the budget once
   // every kernel that saves whole has gone releases one at a loss.
   let pressed = sweep.budget_kb == 0 || total_kb * 10 > sweep.budget_kb * 9
   host_memory.set_kernel_pressure(pressed)
-  case list.length(candidates) + list.length(unowned_pids) {
+  case count {
     0 -> Nil
     count -> host_memory.set_kernel_average(total_kb / count)
   }
@@ -199,21 +245,17 @@ fn release_idle(
     True -> int.min(sweep.idle_ms, sweep.detached_ms)
     False -> sweep.idle_ms
   }
-  let limits = reaper.Limits(idle_ms, sweep.budget_kb, sweep.detached_ms)
-  // Every release asks a loaded session's actor, which writes the restart log
-  // line itself; a kernel with no actor is logged here.
-  let release = fn(victim: reaper.Candidate, automatic: Bool) {
-    case list.key_find(workers, victim.pid) {
-      Ok(worker) ->
-        actor_call.try_call(worker, waiting: 40_000, sending: session.Release(
-          _,
-          automatic:,
-          budget: True,
-        ))
-        == Ok(True)
-      Error(_) -> False
-    }
-  }
+  reaper.Limits(idle_ms, sweep.budget_kb, sweep.detached_ms)
+}
+
+fn release_victims(
+  candidates: List(reaper.Candidate),
+  limits: reaper.Limits,
+  total_kb: Int,
+  sweep: Sweep,
+  release: fn(reaper.Candidate, Bool) -> Bool,
+  sessions: List(#(Int, String)),
+) -> Int {
   let victims = reaper.victims(candidates, limits)
   let kept = list.filter(victims, fn(victim) { !release(victim, True) })
   let over = total_kb - sum_kb(victims) + sum_kb(kept) - sweep.budget_kb
@@ -239,6 +281,13 @@ fn release_idle(
       }
       released
     })
+  over
+}
+
+fn evict_idle_histories(
+  reports: List(#(String, session.Session, session.Report)),
+  sweep: Sweep,
+) -> Nil {
   list.each(reports, fn(entry) {
     let report = entry.2
     case
@@ -258,7 +307,6 @@ fn release_idle(
       False -> Nil
     }
   })
-  #(over, usage)
 }
 
 /// Releases `order` one kernel at a time while `over` (kilobytes past the
