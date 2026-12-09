@@ -130,26 +130,7 @@ fn family() -> Generator(Dict(Int, Member)) {
 pub fn a_parent_awaits_what_runs_beneath_it_through_open_children_test() -> Nil {
   use members <- albedo_property.run(400, family())
   let name = fn(index) { "s" <> int.to_string(index) }
-  let index_of = fn(id: String) {
-    let assert Ok(index) = int.parse(id |> drop_prefix)
-    index
-  }
-  let get = fn(index) {
-    let assert Ok(member) = dict.get(members, index)
-    member
-  }
-  let walk =
-    awaited.Family(
-      children: fn(id) {
-        let parent = index_of(id)
-        dict.to_list(members)
-        |> list.filter(fn(entry) { { entry.1 }.parent == Some(parent) })
-        |> list.sort(fn(a, b) { int.compare(a.0, b.0) })
-        |> list.map(fn(entry) { #(name(entry.0), { entry.1 }.closed) })
-      },
-      running: fn(id) { get(index_of(id)).activity == InTurn },
-      awaiting_jobs: fn(id) { get(index_of(id)).activity == OnJob },
-    )
+  let walk = walk_family(members, name)
   dict.each(members, fn(asking, _) {
     // Some busy, open session has `asking` as an ancestor, and every
     // session on the way up to it, the busy one included, is open.
@@ -161,6 +142,32 @@ pub fn a_parent_awaits_what_runs_beneath_it_through_open_children_test() -> Nil 
       })
     assert awaited.children_working(walk, name(asking)) == expected
   })
+}
+
+fn walk_family(
+  members: Dict(Int, Member),
+  name: fn(Int) -> String,
+) -> awaited.Family {
+  let index_of = fn(id: String) {
+    let assert Ok(index) = int.parse(id |> drop_prefix)
+    index
+  }
+  let get = fn(index) {
+    let assert Ok(member) = dict.get(members, index)
+    member
+  }
+
+  awaited.Family(
+    children: fn(id) {
+      let parent = index_of(id)
+      dict.to_list(members)
+      |> list.filter(fn(entry) { { entry.1 }.parent == Some(parent) })
+      |> list.sort(fn(a, b) { int.compare(a.0, b.0) })
+      |> list.map(fn(entry) { #(name(entry.0), { entry.1 }.closed) })
+    },
+    running: fn(id) { get(index_of(id)).activity == InTurn },
+    awaiting_jobs: fn(id) { get(index_of(id)).activity == OnJob },
+  )
 }
 
 /// Whether `from` lies strictly beneath `ancestor`, with `from` and every
