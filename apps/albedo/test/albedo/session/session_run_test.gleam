@@ -230,70 +230,88 @@ fn scripted_owner(
             Stall -> actor.continue(state)
             Die -> actor.stop()
             AckThenStop if !acknowledges -> actor.stop()
-            _ -> {
-              case behaviour {
-                RaiseThenAnswer -> cancel_worker(stop, worker)
-                _ -> Nil
-              }
-              let keep = case behaviour {
-                Answer(keep) -> keep
-                Unexpected -> False
-                _ -> True
-              }
-              case message, behaviour {
-                Publish(reply), _ | Progress(reply), _ -> {
-                  process.send(reply, keep)
-                  actor.continue(state)
-                }
-                Commit(_, ack), AckThenStop | Drain(_, ack), AckThenStop -> {
-                  process.send(ack, Nil)
-                  actor.stop()
-                }
-                Commit(answer, ack), AckLate -> {
-                  process.send(ack, Nil)
-                  process.spawn(fn() {
-                    process.sleep(20)
-                    process.send(answer, Ok(#(7, None)))
-                  })
-                  actor.continue(state)
-                }
-                Drain(answer, ack), AckLate -> {
-                  process.send(ack, Nil)
-                  process.spawn(fn() {
-                    process.sleep(20)
-                    process.send(answer, Ok(#(7, [])))
-                  })
-                  actor.continue(state)
-                }
-                Commit(answer, ack), Unexpected -> {
-                  process.send(ack, Nil)
-                  process.send(answer, Error("unexpected"))
-                  actor.continue(state)
-                }
-                Drain(answer, ack), Unexpected -> {
-                  process.send(ack, Nil)
-                  process.send(answer, Error("unexpected"))
-                  actor.continue(state)
-                }
-                Commit(answer, ack), _ -> {
-                  process.send(ack, Nil)
-                  process.send(answer, Ok(#(7, None)))
-                  actor.continue(state)
-                }
-                Drain(answer, ack), _ -> {
-                  process.send(ack, Nil)
-                  process.send(answer, Ok(#(7, [])))
-                  actor.continue(state)
-                }
-                _, _ -> actor.continue(state)
-              }
-            }
+            _ -> reply_to_worker(state, message, behaviour, stop, worker)
           }
         }
       }
     })
     |> actor.start
   started.data
+}
+
+fn reply_to_worker(
+  state: Scripted,
+  message: Owner,
+  behaviour: Behaviour,
+  stop: turn.Latch,
+  worker: process.Pid,
+) -> actor.Next(Scripted, Owner) {
+  case behaviour {
+    RaiseThenAnswer -> cancel_worker(stop, worker)
+    _ -> Nil
+  }
+  let keep = case behaviour {
+    Answer(keep) -> keep
+    Unexpected -> False
+    _ -> True
+  }
+  case message, behaviour {
+    Publish(reply), _ | Progress(reply), _ -> {
+      process.send(reply, keep)
+      actor.continue(state)
+    }
+    Commit(_, ack), AckThenStop | Drain(_, ack), AckThenStop -> {
+      process.send(ack, Nil)
+      actor.stop()
+    }
+    _, _ -> answer_request(state, message, behaviour)
+  }
+}
+
+fn answer_request(
+  state: Scripted,
+  message: Owner,
+  behaviour: Behaviour,
+) -> actor.Next(Scripted, Owner) {
+  case message, behaviour {
+    Commit(answer, ack), AckLate -> {
+      process.send(ack, Nil)
+      process.spawn(fn() {
+        process.sleep(20)
+        process.send(answer, Ok(#(7, None)))
+      })
+      actor.continue(state)
+    }
+    Drain(answer, ack), AckLate -> {
+      process.send(ack, Nil)
+      process.spawn(fn() {
+        process.sleep(20)
+        process.send(answer, Ok(#(7, [])))
+      })
+      actor.continue(state)
+    }
+    Commit(answer, ack), Unexpected -> {
+      process.send(ack, Nil)
+      process.send(answer, Error("unexpected"))
+      actor.continue(state)
+    }
+    Drain(answer, ack), Unexpected -> {
+      process.send(ack, Nil)
+      process.send(answer, Error("unexpected"))
+      actor.continue(state)
+    }
+    Commit(answer, ack), _ -> {
+      process.send(ack, Nil)
+      process.send(answer, Ok(#(7, None)))
+      actor.continue(state)
+    }
+    Drain(answer, ack), _ -> {
+      process.send(ack, Nil)
+      process.send(answer, Ok(#(7, [])))
+      actor.continue(state)
+    }
+    _, _ -> actor.continue(state)
+  }
 }
 
 fn call(
