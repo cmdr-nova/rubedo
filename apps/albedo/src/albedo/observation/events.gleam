@@ -681,24 +681,72 @@ pub fn usage(
   spent: Option(types.Cost),
 ) -> json.Json {
   let tokens = option.then(metadata, fn(value) { value.tokens })
-  let counter = fn(read) { json.nullable(option.map(tokens, read), json.int) }
   let #(missed, drifted) =
     usage.loss_tokens(option.then(metadata, fn(value) { value.cache_loss }))
-  json.object([
-    #(
-      "model",
-      json.nullable(
-        option.map(metadata, fn(value) { value.model }),
-        json.string,
-      ),
-    ),
-    #(
-      "observed_at",
-      json.nullable(
-        option.map(metadata, fn(value) { value.recorded_at }),
-        timestamp,
-      ),
-    ),
+  json.object(
+    list.flatten([
+      [
+        #(
+          "model",
+          json.nullable(
+            option.map(metadata, fn(value) { value.model }),
+            json.string,
+          ),
+        ),
+        #(
+          "observed_at",
+          json.nullable(
+            option.map(metadata, fn(value) { value.recorded_at }),
+            timestamp,
+          ),
+        ),
+      ],
+      token_fields(tokens),
+      [
+        #(
+          "elapsed_ms",
+          json.nullable(
+            option.then(metadata, fn(value) { value.elapsed_ms }),
+            json.int,
+          ),
+        ),
+        #(
+          "tokens_per_second",
+          json.nullable(
+            option.then(metadata, usage.tokens_per_second),
+            json.float,
+          ),
+        ),
+        #(
+          "size",
+          json.nullable(
+            option.then(metadata, fn(value) { value.size }),
+            size.total_json,
+          ),
+        ),
+        #("cache_miss_tokens", json.nullable(missed, json.int)),
+        #("cache_drift_tokens", json.nullable(drifted, json.int)),
+        #("spent", cost(spent)),
+        #("context_window_tokens", json.null()),
+        #("cache_ttl_seconds", json.null()),
+        #("cache_fade", case option.then(metadata, fn(value) { value.cache }) {
+          None -> json.array([], fn(value) { value })
+          Some(fade) ->
+            json.array(list.take(fade.steps, 200), fn(step) {
+              json.object([
+                #("at", timestamp(fade.anchor_ms + step.after_ms)),
+                #("cached_tokens", json.nullable(step.cached, json.int)),
+              ])
+            })
+        }),
+      ],
+    ]),
+  )
+}
+
+fn token_fields(tokens: Option(usage.Tokens)) -> List(#(String, json.Json)) {
+  let counter = fn(read) { json.nullable(option.map(tokens, read), json.int) }
+  [
     #("prompt_tokens", counter(fn(value) { value.prompt_tokens })),
     #(
       "cached_prompt_tokens",
@@ -719,40 +767,7 @@ pub fn usage(
       "total_tokens",
       counter(fn(value) { value.prompt_tokens + value.completion_tokens }),
     ),
-    #(
-      "elapsed_ms",
-      json.nullable(
-        option.then(metadata, fn(value) { value.elapsed_ms }),
-        json.int,
-      ),
-    ),
-    #(
-      "tokens_per_second",
-      json.nullable(option.then(metadata, usage.tokens_per_second), json.float),
-    ),
-    #(
-      "size",
-      json.nullable(
-        option.then(metadata, fn(value) { value.size }),
-        size.total_json,
-      ),
-    ),
-    #("cache_miss_tokens", json.nullable(missed, json.int)),
-    #("cache_drift_tokens", json.nullable(drifted, json.int)),
-    #("spent", cost(spent)),
-    #("context_window_tokens", json.null()),
-    #("cache_ttl_seconds", json.null()),
-    #("cache_fade", case option.then(metadata, fn(value) { value.cache }) {
-      None -> json.array([], fn(value) { value })
-      Some(fade) ->
-        json.array(list.take(fade.steps, 200), fn(step) {
-          json.object([
-            #("at", timestamp(fade.anchor_ms + step.after_ms)),
-            #("cached_tokens", json.nullable(step.cached, json.int)),
-          ])
-        })
-    }),
-  ])
+  ]
 }
 
 fn timestamp(value: Int) -> json.Json {
