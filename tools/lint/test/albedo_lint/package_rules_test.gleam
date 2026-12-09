@@ -722,6 +722,12 @@ fn glinter_test_ignores_and_twins(root: String) -> Nil {
     )
   let assert False = string.contains(twin_result.output, "x_test.gleam")
 
+  let profiles = [root_toml, review_toml, all_toml]
+  check_exempt_profiles(root, profiles)
+  check_nested_profiles(root, profiles, violating)
+}
+
+fn check_exempt_profiles(root: String, profiles: List(String)) -> Nil {
   // An exempt src/ + test/ twin and test files breaking every src/-only rule
   // get 0 errors across the default, review, and audit profiles.
   let exempt_root = root <> "/glinter-exempt"
@@ -867,7 +873,7 @@ fn glinter_test_ignores_and_twins(root: String) -> Nil {
   write(exempt_root, "extensions/alpha/test/x_test.gleam", test_only_violations)
   write(exempt_root, "tools/lint/test/x_test.gleam", test_only_violations)
 
-  list.each([root_toml, review_toml, all_toml], fn(toml) {
+  list.each(profiles, fn(toml) {
     write(exempt_root, "gleam.toml", toml)
     let result = {
       use indexed <- index.scoped(exempt_root)
@@ -888,7 +894,13 @@ fn glinter_test_ignores_and_twins(root: String) -> Nil {
       }
     }
   })
+}
 
+fn check_nested_profiles(
+  root: String,
+  profiles: List(String),
+  violating: String,
+) -> Nil {
   // Every profile still checks a test/ directory nested under src/, and
   // keeps albedo_package_external on a package's top-level test/ directory.
   let nested_root = root <> "/glinter-nested"
@@ -914,7 +926,7 @@ fn glinter_test_ignores_and_twins(root: String) -> Nil {
     bare_nolint_test,
     "// nolint: avoid_panic\npub fn main() -> Nil {\n  Nil\n}\n",
   )
-  list.each([root_toml, review_toml, all_toml], fn(toml) {
+  list.each(profiles, fn(toml) {
     write(nested_root, "gleam.toml", toml)
     let result = {
       use indexed <- index.scoped(nested_root)
