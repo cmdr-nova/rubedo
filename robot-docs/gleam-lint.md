@@ -36,6 +36,8 @@ addition to glinter's rules. The rule implementations cover
 [`albedo_process/actor_call`](../packages/albedo_process/src/albedo_process/actor_call.gleam),
 [BEAM atomics bindings](#atomics-ownership-rule) outside
 [`albedo_process/atomic`](../packages/albedo_process/src/albedo_process/atomic.gleam),
+[base64 bindings](#base64-ownership-rule) outside
+[`albedo_bytes`](../packages/albedo_bytes/src/albedo_bytes.gleam),
 [unique integer bindings](#unique-integer-ownership-rule) outside
 [`albedo_process`](../packages/albedo_process/src/albedo_process.gleam),
 [clock access](#clock-rules) outside
@@ -377,6 +379,24 @@ zero exceptions.
   [runtime_primitives_owner_test.gleam](../tools/lint/test/albedo_lint/runtime_primitives_owner_test.gleam)
   for the rule tests.
 
+## Base64 ownership rule
+
+[`albedo_base64_owner`](../tools/lint/src/albedo_lint/rules/base64_owner.gleam)
+enforces [`albedo_bytes`](../packages/albedo_bytes/src/albedo_bytes.gleam) as
+the single owner of Erlang `base64:*` bindings across albedo and its workspace
+packages. It is an error in the default and review profiles, checks every
+first-party source module (`layout.is_source` over `index.paths_of`), and has
+zero exceptions.
+
+- It flags any `@external(erlang, "base64", _)` outside `albedo_bytes`.
+- Use `albedo_bytes.base64_decode` (standard base64 with whitespace skipping and
+  required padding), `albedo_bytes.base64_url_decode` (unpadded URL-safe
+  base64), or `gleam/bit_array` (`base64_encode`, `base64_decode`,
+  `base64_url_encode`) instead of declaring direct `base64` externals.
+- See
+  [os_base64_owner_test.gleam](../tools/lint/test/albedo_lint/os_base64_owner_test.gleam)
+  for the rule tests.
+
 ## Unique integer ownership rule
 
 [`albedo_unique_integer_owner`](../tools/lint/src/albedo_lint/rules/unique_integer_owner.gleam)
@@ -663,10 +683,10 @@ named `estimate_*`, outside
 [`albedo_model/size`](../packages/albedo_model/src/albedo_model/size.gleam),
 which owns the bytes-per-token figure.
 
-`albedo_actor_call`, `albedo_atomics_owner`, `albedo_clock`,
-`albedo_dynamic_atom`, `albedo_file_owner`, `albedo_logging_owner`,
-`albedo_os_owner`, `albedo_process_local_owner`, `albedo_refusal_owner`,
-`albedo_store_discipline`, `albedo_unchecked_cast`,
+`albedo_actor_call`, `albedo_atomics_owner`, `albedo_base64_owner`,
+`albedo_clock`, `albedo_dynamic_atom`, `albedo_file_owner`,
+`albedo_logging_owner`, `albedo_os_owner`, `albedo_process_local_owner`,
+`albedo_refusal_owner`, `albedo_store_discipline`, `albedo_unchecked_cast`,
 `albedo_unique_integer_owner`, `albedo_extension_raw_store`,
 `albedo_extension_spawn`, `albedo_text_decisions`, `albedo_text_scalars`, and
 `albedo_token_estimates` all filter `index.paths_of(index, source)` with

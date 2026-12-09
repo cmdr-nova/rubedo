@@ -11,6 +11,7 @@ import albedo_lint/registrations
 import albedo_lint/rules/actor_call
 import albedo_lint/rules/atomics_owner
 import albedo_lint/rules/banned_stdlib
+import albedo_lint/rules/base64_owner
 import albedo_lint/rules/clock
 import albedo_lint/rules/core_extension_import
 import albedo_lint/rules/core_layers
@@ -86,6 +87,7 @@ pub fn main() -> Nil {
         token_estimates.rule(index),
         actor_call.rule(index),
         atomics_owner.rule(index),
+        base64_owner.rule(index),
         clock.rule(index),
         dynamic_atom.rule(index),
         env_owner.rule(index),

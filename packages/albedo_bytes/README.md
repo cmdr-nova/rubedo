@@ -4,7 +4,7 @@
 Erlang-target Gleam code. Its modules cover these operations:
 
 - [`albedo_bytes`](src/albedo_bytes.gleam) validates UTF-8, finds line endings,
-  compacts binaries, and decodes URL-safe base64.
+  compacts binaries, and decodes standard and URL-safe base64.
 - [`albedo_bytes/scalars`](src/albedo_bytes/scalars.gleam) counts and slices
   Unicode scalars rather than grapheme clusters.
 - [`albedo_bytes/digest`](src/albedo_bytes/digest.gleam) hashes and encodes

@@ -8,6 +8,7 @@ import albedo_lint/index
 import albedo_lint/layout
 import albedo_lint/rules/atomics_owner
 import albedo_lint/rules/banned_stdlib
+import albedo_lint/rules/base64_owner
 import albedo_lint/rules/clock
 import albedo_lint/rules/core_extension_import
 import albedo_lint/rules/core_layers
@@ -794,6 +795,9 @@ fn glinter_test_ignores_and_twins(root: String) -> Nil {
         "@external(erlang, \"erlang\", \"unique_integer\")",
         "fn unique_raw() -> Int",
         "",
+        "@external(erlang, \"base64\", \"decode\")",
+        "fn base64_raw(data: String) -> BitArray",
+        "",
         "fn estimate_size(text: String) -> Int {",
         "  string.byte_size(text) / 4",
         "}",
@@ -818,6 +822,7 @@ fn glinter_test_ignores_and_twins(root: String) -> Nil {
         "  atom.Atom,",
         "  c,",
         "  Int,",
+        "  BitArray,",
         "  a,",
         "  b,",
         "  Nil,",
@@ -843,6 +848,7 @@ fn glinter_test_ignores_and_twins(root: String) -> Nil {
         "    atom.create(error),",
         "    atomics_raw(1, []),",
         "    unique_raw(),",
+        "    base64_raw(\"YQ==\"),",
         "    feature.run(),",
         "    store.empty(),",
         "    process.sleep(1),",
@@ -967,6 +973,7 @@ fn all_project_rules(indexed: index.Index) -> List(rule.Rule) {
     text_decisions.rule(indexed),
     token_estimates.rule(indexed),
     atomics_owner.rule(indexed),
+    base64_owner.rule(indexed),
     clock.rule(indexed),
     dynamic_atom.rule(indexed),
     env_owner.rule(indexed),

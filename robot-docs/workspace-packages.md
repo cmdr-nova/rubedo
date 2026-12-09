@@ -54,7 +54,8 @@ package's name, so the module `albedo_process/memo` compiles to the atom
   and the package reads no environment variables. See
   [clocks](runtime.md#clocks).
 - [`albedo_bytes`](../packages/albedo_bytes/src/albedo_bytes.gleam) compacts,
-  validates, and searches binaries for protocol decoders, and provides
+  validates, and searches binaries for protocol decoders, provides
+  `base64_decode` and `base64_url_decode` for standard and URL-safe base64,
   `utf8_lossy` for lossy UTF-8 decoding with `U+FFFD` replacement, and
   `utf8_lossy_prefix` to decode only a bounded prefix of untrusted output. Its
   submodules `albedo_bytes/scalars`, `text`, `digest`, `ids`, `zlib`, `term`,

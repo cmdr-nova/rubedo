@@ -19,7 +19,6 @@ import albedo_bytes/digest
 import albedo_bytes/term_codec
 import albedo_image
 import albedo_model as types
-import albedo_protect
 import gleam/bit_array
 import gleam/bool
 import gleam/dynamic.{type Dynamic}
@@ -486,8 +485,7 @@ pub fn encode_base64(data: BitArray) -> String {
 /// A damaged legacy row fails migration without discarding its original
 /// text.
 pub fn decode_legacy_base64(data: String) -> Result(BitArray, Nil) {
-  albedo_protect.attempt(fn() { base64_decode(data) })
-  |> result.replace_error(Nil)
+  albedo_bytes.base64_decode(data)
 }
 
 /// The stable digest of a term: its deterministic external term format,
@@ -557,9 +555,6 @@ fn compile_pattern(patterns: List(String)) -> Dynamic
 
 @external(erlang, "binary", "matches")
 fn matches(subject: BitArray, pattern: Dynamic) -> List(#(Int, Int))
-
-@external(erlang, "base64", "decode")
-fn base64_decode(data: String) -> BitArray
 
 @external(erlang, "gleam_stdlib", "identity")
 fn coerce(value: a) -> b

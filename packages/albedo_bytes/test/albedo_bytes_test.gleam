@@ -273,6 +273,19 @@ pub fn a_line_ends_at_the_first_lf_or_cr_test() -> Nil {
   Nil
 }
 
+pub fn base64_decode_round_trips_and_refuses_invalid_input_test() -> Nil {
+  albedo_property.run(100, qcheck.byte_aligned_bit_array(), fn(bytes) {
+    let encoded = bit_array.base64_encode(bytes, True)
+    assert albedo_bytes.base64_decode(encoded) == Ok(bytes)
+    assert albedo_bytes.base64_decode(" " <> encoded <> "\n") == Ok(bytes)
+  })
+  // Requires standard padding and refuses URL-safe alphabet and invalid chars.
+  let assert Error(Nil) = albedo_bytes.base64_decode("YQ")
+  let assert Error(Nil) = albedo_bytes.base64_decode("AAAB-vv8_f7_AQ==")
+  let assert Error(Nil) = albedo_bytes.base64_decode("not base64!")
+  Nil
+}
+
 pub fn base64_url_decodes_with_or_without_padding_test() -> Nil {
   let assert Ok(<<0, 0, 1, 250, 251, 252, 253, 254, 255, 1>>) =
     albedo_bytes.base64_url_decode("AAAB-vv8_f7_AQ")

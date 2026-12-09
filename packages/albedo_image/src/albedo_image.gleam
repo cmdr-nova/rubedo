@@ -30,7 +30,8 @@ pub type Image {
 /// without copying it to re-encode.
 pub fn inspect(data: String, max_bytes: Int) -> Result(Image, Nil) {
   use size <- result.try(canonical_size(data, max_bytes))
-  use #(mime, width, height, rest) <- result.try(header(decode_base64(data)))
+  use bytes <- result.try(bit_array.base64_decode(data))
+  use #(mime, width, height, rest) <- result.try(header(bytes))
   case complete(mime, rest) {
     True -> Ok(Image(mime, width, height, size))
     False -> Error(Nil)
@@ -40,7 +41,8 @@ pub fn inspect(data: String, max_bytes: Int) -> Result(Image, Nil) {
 /// clips have no dimensions. width and height are 0.
 pub fn inspect_media(data: String, max_bytes: Int) -> Result(Image, Nil) {
   use _ <- result.try(canonical_size(data, max_bytes))
-  inspect_media_bytes(decode_base64(data), max_bytes)
+  use bytes <- result.try(bit_array.base64_decode(data))
+  inspect_media_bytes(bytes, max_bytes)
 }
 
 pub fn inspect_media_bytes(
@@ -75,7 +77,9 @@ fn media_header(bytes: BitArray, size: Int) -> Result(Image, Nil) {
 pub fn matches(data: String, image: Image, max_bytes: Int) -> Bool {
   case canonical_size(data, max_bytes) {
     Ok(size) if size == image.bytes && image.width == 0 && image.height == 0 ->
-      clip.kind(decode_base64_bytes(prefix_bytes(data))) == Ok(image.mime_type)
+      decode_prefix(data)
+      |> result.try(clip.kind)
+      == Ok(image.mime_type)
     Ok(size) if size == image.bytes ->
       header_dimensions(data)
       == Ok(#(image.mime_type, image.width, image.height))
@@ -96,26 +100,27 @@ const header_chars = 65_536
 fn header_dimensions(data: String) -> Result(#(String, Int, Int), Nil) {
   case <<data:utf8>> {
     <<prefix:bytes-size(header_chars), rest:bytes>> if rest != <<>> ->
-      case dimensions(decode_base64_bytes(prefix)) {
-        Ok(#("image/webp", _, _)) | Error(_) -> dimensions(decode_base64(data))
+      case
+        prefix
+        |> bit_array.to_string
+        |> result.try(bit_array.base64_decode)
+        |> result.try(dimensions)
+      {
+        Ok(#("image/webp", _, _)) | Error(_) ->
+          bit_array.base64_decode(data) |> result.try(dimensions)
         found -> found
       }
-    _ -> dimensions(decode_base64(data))
+    _ -> bit_array.base64_decode(data) |> result.try(dimensions)
   }
 }
 
-fn prefix_bytes(data: String) -> BitArray {
+fn decode_prefix(data: String) -> Result(BitArray, Nil) {
   case <<data:utf8>> {
-    <<prefix:bytes-size(header_chars), _:bytes>> -> prefix
-    bytes -> bytes
+    <<prefix:bytes-size(header_chars), _:bytes>> ->
+      prefix |> bit_array.to_string |> result.try(bit_array.base64_decode)
+    _ -> bit_array.base64_decode(data)
   }
 }
-
-@external(erlang, "base64", "decode")
-fn decode_base64(data: String) -> BitArray
-
-@external(erlang, "base64", "decode")
-fn decode_base64_bytes(data: BitArray) -> BitArray
 
 fn canonical_size(data: String, max_bytes: Int) -> Result(Int, Nil) {
   let size = string.code_unit_size(data)

@@ -3,8 +3,11 @@
 ////   and `os:type` stay in `albedo_env`, and explicit per-function edges
 ////   (`albedo_clock` `system_time`, `albedo_ports` `find_executable`,
 ////   `albedo_http` `type`) are verified by `--check-allowlists`.
+//// - `albedo_base64_owner`: Erlang `base64:*` bindings stay in `albedo_bytes`
+////   with zero exceptions.
 
 import albedo_lint/index
+import albedo_lint/rules/base64_owner
 import albedo_lint/rules/os_owner
 import argv
 import glance
@@ -29,6 +32,8 @@ const ports_edge = "packages/albedo_ports/src/albedo_ports.gleam"
 
 const http_edge = "packages/albedo_http/src/albedo_http.gleam"
 
+const bytes_owner = "packages/albedo_bytes/src/albedo_bytes.gleam"
+
 pub fn main() -> Nil {
   let assert [root] = argv.load().arguments
   run(root)
@@ -38,6 +43,7 @@ pub fn main() -> Nil {
 pub fn run(root: String) -> Nil {
   let assert Ok(_) = simplifile.create_directory_all(root)
   test_os_owner(root)
+  test_base64_owner(root)
   Nil
 }
 
@@ -211,6 +217,73 @@ fn test_os_owner(root: String) -> Nil {
     False -> Nil
   }
   Nil
+}
+
+fn test_base64_owner(root: String) -> Nil {
+  let bind = fn(function) {
+    "@external(erlang, \"base64\", \""
+    <> function
+    <> "\")\nfn raw(data: String) -> BitArray\n"
+  }
+  let decode_src = bind("decode")
+  let encode_src = bind("encode")
+  let other_src =
+    "@external(erlang, \"binary\", \"copy\")\nfn copy(bytes: BitArray) -> BitArray\n"
+
+  // Any base64:* external is flagged across daemon, SDK, extension,
+  // albedo_image, and other albedo_bytes submodules.
+  check(root, base64_owner.rule, daemon, decode_src, 1)
+  check(root, base64_owner.rule, sdk, encode_src, 1)
+  check(root, base64_owner.rule, ext, decode_src, 1)
+  check(
+    root,
+    base64_owner.rule,
+    "packages/albedo_image/src/albedo_image.gleam",
+    decode_src,
+    1,
+  )
+  check(
+    root,
+    base64_owner.rule,
+    "packages/albedo_bytes/src/albedo_bytes/digest.gleam",
+    decode_src,
+    1,
+  )
+
+  // Unrelated externals pass.
+  check(root, base64_owner.rule, daemon, other_src, 0)
+
+  // Owner module is exempt.
+  check(root, base64_owner.rule, bytes_owner, decode_src, 0)
+  check(root, base64_owner.rule, bytes_owner, encode_src, 0)
+
+  // Test files are exempt.
+  check(
+    root,
+    base64_owner.rule,
+    "apps/albedo/test/albedo/storage/images_test.gleam",
+    decode_src,
+    0,
+  )
+  check(
+    root,
+    base64_owner.rule,
+    "packages/albedo_bytes/test/albedo_bytes_test.gleam",
+    encode_src,
+    0,
+  )
+
+  // Twin-file safety: an identical source in the owner or a test file must
+  // never hide a finding in a non-exempt source module.
+  check_pair(root, base64_owner.rule, bytes_owner, daemon, decode_src, 1)
+  check_pair(
+    root,
+    base64_owner.rule,
+    "apps/albedo/test/albedo/storage/images_test.gleam",
+    daemon,
+    decode_src,
+    1,
+  )
 }
 
 fn check(

@@ -201,6 +201,16 @@ fn is_binary(value: Dynamic) -> Bool
 @external(erlang, "gleam_stdlib", "identity")
 fn unchecked_text(bytes: BitArray) -> String
 
+/// The bytes standard base64 `text` encodes, as OTP's `base64:decode/1` reads
+/// it. It skips whitespace, requires valid `=` padding, and refuses URL-safe
+/// `-` and `_`. Use `bit_array.base64_decode` when unpadded standard base64
+/// without whitespace is expected.
+pub fn base64_decode(text: String) -> Result(BitArray, Nil) {
+  // `base64:decode/1` reports invalid input by raising.
+  albedo_protect.attempt(fn() { erlang_base64_decode(text) })
+  |> result.replace_error(Nil)
+}
+
 /// The bytes URL-safe base64 `text` encodes, as OTP's `base64` module reads
 /// it without required padding. It skips whitespace and accepts padding, but
 /// refuses `+` and `/`. Encode with `bit_array.base64_url_encode`.
@@ -211,9 +221,15 @@ pub fn base64_url_decode(text: String) -> Result(BitArray, Nil) {
       #(atom.create("padding"), dynamic.bool(False)),
     ])
   // `base64:decode/2` reports invalid input by raising.
-  albedo_protect.attempt(fn() { base64_decode(text, options) })
+  albedo_protect.attempt(fn() { erlang_base64_decode_options(text, options) })
   |> result.replace_error(Nil)
 }
 
 @external(erlang, "base64", "decode")
-fn base64_decode(text: String, options: dict.Dict(Atom, Dynamic)) -> BitArray
+fn erlang_base64_decode(text: String) -> BitArray
+
+@external(erlang, "base64", "decode")
+fn erlang_base64_decode_options(
+  text: String,
+  options: dict.Dict(Atom, Dynamic),
+) -> BitArray

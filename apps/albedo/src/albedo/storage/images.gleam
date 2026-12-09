@@ -13,6 +13,7 @@ import albedo/generated/sql/storage/images_sql
 import albedo/kernel/cell_codec
 import albedo/kernel/cell_storage
 import albedo/storage/operations
+import albedo_bytes
 import albedo_bytes/digest
 import albedo_clock
 import albedo_model as types
@@ -179,16 +180,13 @@ fn insert(
   blobs: List(#(String, String)),
 ) -> Result(Nil, String) {
   list.try_each(blobs, fn(blob) {
-    images_sql.insert_image(
-      db:,
-      hash: Some(blob.0),
-      data: decode_base64(blob.1),
+    use data <- result.try(
+      albedo_bytes.base64_decode(blob.1)
+      |> result.replace_error("invalid base64 image payload"),
     )
+    images_sql.insert_image(db:, hash: Some(blob.0), data:)
   })
 }
-
-@external(erlang, "base64", "decode")
-fn decode_base64(data: String) -> BitArray
 
 /// The input with its inline images replaced by stored references, after
 /// writing their payloads. Runs inside the caller's transaction.
