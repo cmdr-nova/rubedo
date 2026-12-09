@@ -24,6 +24,9 @@ const sdk = "import albedo_sdk/extension\n"
 
 const declare = "import albedo_sdk/capability\n"
 
+const prepare =
+  "fn prepare(preparation: extension.Preparation) { preparation.editor_overlay() }\n"
+
 /// A function `function` that builds the extension `name` with `plugins`
 /// and the `uses` argument `uses`.
 fn build(
@@ -59,6 +62,17 @@ pub fn run(root: String) -> Nil {
   // function, and every entry names a capability.
   let real = project_sources()
   let assert Ok(table) = capability_table.load(real)
+  check_table_fields(table)
+  check_table_callbacks(real, table)
+  install_sdk_fixtures(root, real, table)
+  check_sdk_reads(root)
+  check_declarations(root)
+  check_shared_plugins(root)
+  check_declaration_bindings(root)
+  check_callback_contexts(root)
+}
+
+fn check_table_fields(table: capability_table.Table) -> Nil {
   let entries =
     list.flatten([table.fields, table.functions, table.session_functions])
   let assert True =
@@ -117,6 +131,13 @@ pub fn run(root: String) -> Nil {
     )
   // `command.Context` carries no handle, so it is not one.
   let assert False = list.contains(contexts, "command.Context")
+  Nil
+}
+
+fn check_table_callbacks(
+  real: List(#(String, String)),
+  table: capability_table.Table,
+) -> Nil {
   // The SDK's constructors and functions say where the host calls extension
   // code with a context. Each argument whose type passes a context to a
   // function is a callback or a route list the rule follows, so a new plugin
@@ -191,6 +212,14 @@ pub fn run(root: String) -> Nil {
     })
   let assert True =
     list.contains(table.routes, #("albedo_sdk/host", "Route", "host.Context"))
+  Nil
+}
+
+fn install_sdk_fixtures(
+  root: String,
+  real: List(#(String, String)),
+  table: capability_table.Table,
+) -> Nil {
   // The fixtures import the real SDK, in the packages it lives in.
   list.each(table.sources, fn(path) {
     let assert Ok(text) = list.key_find(real, path)
@@ -206,6 +235,10 @@ pub fn run(root: String) -> Nil {
     index.capabilities(indexed) == table
   }
 
+  Nil
+}
+
+fn check_sdk_reads(root: String) -> Nil {
   // An SDK function that grants a capability to a caller holding only a
   // store, under any alias, called, captured, or passed as a value.
   check(
@@ -482,7 +515,9 @@ pub fn run(root: String) -> Nil {
       <> "pub fn go() { extension.Managed(..extension.empty(), routes: [#(\"alpha\", fn(context, method, args) { context.control })]) }",
     1,
   )
+}
 
+fn check_declarations(root: String) -> Nil {
   // A constructor passes `[]` or a capability constant of its directory. A
   // constant no extension passes declares nothing.
   let reads_inbox =
@@ -616,13 +651,13 @@ pub fn run(root: String) -> Nil {
     declare <> "pub const uses = [capability.Inbox]",
     1,
   )
+}
 
+fn check_shared_plugins(root: String) -> Nil {
   // Extensions built in one module each declare their own `uses`. A
   // function only one constructor reaches, called or passed as a value,
   // runs only under that extension.
   let startup = "fn post(startup: extension.Startup) { startup.inbox }\n"
-  let prepare =
-    "fn prepare(preparation: extension.Preparation) { preparation.editor_overlay() }\n"
   check(
     root,
     "alpha/extension.gleam",
@@ -867,7 +902,9 @@ pub fn run(root: String) -> Nil {
       <> "pub fn prepare(context: extension.Preparation) { context.workspace }",
     0,
   )
+}
 
+fn check_declaration_bindings(root: String) -> Nil {
   // A bare `uses:` name bound locally is not the module's constant, so a
   // local `caps` cannot pass for the constant that declares the read. Each
   // case finds the argument, the undeclared read, and the unpassed constant.
@@ -938,7 +975,9 @@ pub fn run(root: String) -> Nil {
       <> "pub fn build() { extension.Extension(\"alpha\", \"\", [], [], extension.no_initialise, tables: [], uses: []) }",
     0,
   )
+}
 
+fn check_callback_contexts(root: String) -> Nil {
   // Callbacks the SDK calls with a context need no annotation.
   check(
     root,
