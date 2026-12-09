@@ -185,19 +185,7 @@ pub fn start(installed: List(String)) -> Result(#(Peers, fn() -> Nil), String) {
 fn make_root(subject: Subject(Message), owner: String, scoped: Bool) -> Peers {
   Peers(
     register: fn(key, value) {
-      case
-        actor_call.try_call(subject, call_timeout, Register(
-          owner,
-          scoped,
-          key,
-          value,
-          _,
-        ))
-      {
-        Ok(outcome) -> outcome
-        Error(actor_call.CalleeDown) -> Error("peer registry stopped")
-        Error(actor_call.TimedOut) -> Error("peer registry timed out")
-      }
+      register_peer(subject, owner, scoped, key, value)
     },
     lookup: fn(key) {
       case
@@ -238,6 +226,28 @@ fn make_root(subject: Subject(Message), owner: String, scoped: Bool) -> Peers {
       }
     },
   )
+}
+
+fn register_peer(
+  subject: Subject(Message),
+  owner: String,
+  scoped: Bool,
+  key: KeySpec,
+  value: Dynamic,
+) -> Result(Nil, String) {
+  case
+    actor_call.try_call(subject, call_timeout, Register(
+      owner,
+      scoped,
+      key,
+      value,
+      _,
+    ))
+  {
+    Ok(outcome) -> outcome
+    Error(actor_call.CalleeDown) -> Error("peer registry stopped")
+    Error(actor_call.TimedOut) -> Error("peer registry timed out")
+  }
 }
 
 fn handle(state: State, message: Message) -> actor.Next(State, Message) {
