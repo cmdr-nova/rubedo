@@ -39,9 +39,6 @@ pub fn command() -> Command(command.Invocation) {
         invocation
       let #(action, details) = page.args(args, "")
       let view = fn(hook) { hooks.to_json(hook, intake_port()) }
-      let receipt = fn(provisioned, generated) {
-        receipt(provisioned, generated, intake_port())
-      }
       let actor = case caller {
         UserCall -> hooks.Human
         ModelCall -> hooks.Agent(session)
@@ -63,88 +60,93 @@ pub fn command() -> Command(command.Invocation) {
         }
         "agent_on", ModelCall | "agent_off", ModelCall ->
           Error("only a human can change the agent permission")
-        "create", _ | "create_with_secret", _ -> {
-          let #(name, secret) = secret_args(action, details)
-          use p <- result.map(
-            check(hooks.create(db, actor, session, name, secret)),
-          )
-          changed(invocation, p.hook)
-          receipt(p, secret == None)
-        }
-        "create_in", UserCall -> {
-          let #(target_session, rest) = page.split(details)
-          let #(name, supplied) = page.split(rest)
-          let secret = case supplied {
-            "" -> None
-            _ -> Some(supplied)
-          }
-          use p <- result.map(
-            check(hooks.create(db, actor, target_session, name, secret)),
-          )
-          changed(invocation, p.hook)
-          receipt(p, secret == None)
-        }
-        "create_in", ModelCall ->
-          Error("an agent can only create hooks for its own session")
-        "signature", _ -> {
-          let #(id, setting) = page.split(details)
-          let #(header, prefix) = page.split(setting)
-          use hook <- result.try(target(db, actor, session, id))
-          use updated <- result.map(
-            check(hooks.configure(
-              db,
-              actor,
-              hook.session,
-              id,
-              hook.revision,
-              header,
-              prefix,
-            )),
-          )
-          changed(invocation, updated)
-          Data(view(updated))
-        }
-        "rotate", _ | "rotate_with_secret", _ -> {
-          let #(id, secret) = secret_args(action, details)
-          use hook <- result.try(target(db, actor, session, id))
-          use p <- result.map(
-            check(hooks.rotate(
-              db,
-              actor,
-              hook.session,
-              id,
-              hook.revision,
-              secret,
-            )),
-          )
-          changed(invocation, p.hook)
-          receipt(p, secret == None)
-        }
-        "enable", _ | "disable", _ | "delete", _ -> {
-          use hook <- result.try(target(db, actor, session, details))
-          use updated <- result.map(
-            case action {
-              "delete" ->
-                hooks.delete(db, actor, hook.session, details, hook.revision)
-              _ ->
-                hooks.set_enabled(
-                  db,
-                  actor,
-                  hook.session,
-                  details,
-                  hook.revision,
-                  action == "enable",
-                )
-            }
-            |> check,
-          )
-          changed(invocation, updated)
-          Data(view(updated))
-        }
-        _, _ -> Error("unknown webhook action")
+        _, _ -> manage_hook(invocation, actor, caller, action, details)
       }
     },
   )
+}
+
+fn manage_hook(
+  invocation: command.Invocation,
+  actor: hooks.Actor,
+  caller: command.Caller,
+  action: String,
+  details: String,
+) -> Result(command.Outcome, String) {
+  let command.Invocation(storage: db, session:, intake_port:, ..) = invocation
+  let view = fn(hook) { hooks.to_json(hook, intake_port()) }
+  case action, caller {
+    "create", _ | "create_with_secret", _ -> {
+      let #(name, secret) = secret_args(action, details)
+      use p <- result.map(check(hooks.create(db, actor, session, name, secret)))
+      changed(invocation, p.hook)
+      receipt(p, secret == None, intake_port())
+    }
+    "create_in", UserCall -> {
+      let #(target_session, rest) = page.split(details)
+      let #(name, supplied) = page.split(rest)
+      let secret = case supplied {
+        "" -> None
+        _ -> Some(supplied)
+      }
+      use p <- result.map(
+        check(hooks.create(db, actor, target_session, name, secret)),
+      )
+      changed(invocation, p.hook)
+      receipt(p, secret == None, intake_port())
+    }
+    "create_in", ModelCall ->
+      Error("an agent can only create hooks for its own session")
+    "signature", _ -> {
+      let #(id, setting) = page.split(details)
+      let #(header, prefix) = page.split(setting)
+      use hook <- result.try(target(db, actor, session, id))
+      use updated <- result.map(
+        check(hooks.configure(
+          db,
+          actor,
+          hook.session,
+          id,
+          hook.revision,
+          header,
+          prefix,
+        )),
+      )
+      changed(invocation, updated)
+      Data(view(updated))
+    }
+    "rotate", _ | "rotate_with_secret", _ -> {
+      let #(id, secret) = secret_args(action, details)
+      use hook <- result.try(target(db, actor, session, id))
+      use p <- result.map(
+        check(hooks.rotate(db, actor, hook.session, id, hook.revision, secret)),
+      )
+      changed(invocation, p.hook)
+      receipt(p, secret == None, intake_port())
+    }
+    "enable", _ | "disable", _ | "delete", _ -> {
+      use hook <- result.try(target(db, actor, session, details))
+      use updated <- result.map(
+        case action {
+          "delete" ->
+            hooks.delete(db, actor, hook.session, details, hook.revision)
+          _ ->
+            hooks.set_enabled(
+              db,
+              actor,
+              hook.session,
+              details,
+              hook.revision,
+              action == "enable",
+            )
+        }
+        |> check,
+      )
+      changed(invocation, updated)
+      Data(view(updated))
+    }
+    _, _ -> Error("unknown webhook action")
+  }
 }
 
 fn changed(invocation: command.Invocation, hook: hooks.Hook) -> Nil {
