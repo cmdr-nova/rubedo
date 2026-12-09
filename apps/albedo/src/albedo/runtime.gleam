@@ -316,21 +316,7 @@ pub fn start_with_options(
         error
       }),
     )
-    use #(peer_registry, stop_peers) <- result.try(
-      peers.start(list.map(installed, fn(item) { item.name }))
-      |> result.map_error(fn(error) {
-        close_after_failed_start(ledger)
-        error
-      }),
-    )
-    use _ <- result.try(
-      storage.stop_before_close(storage.host(ledger), stop_peers)
-      |> result.map_error(fn(error) {
-        stop_peers()
-        close_after_failed_start(ledger)
-        error
-      }),
-    )
+    use peer_registry <- result.try(start_runtime_peers(ledger, installed))
     use installation <- result.try(
       startup.measure("extensions", fn() {
         extension.install(
@@ -441,6 +427,28 @@ pub fn start_with_options(
   |> actor.on_message(handle)
   |> actor.start
   |> result.map(fn(started) { started.data })
+}
+
+fn start_runtime_peers(
+  ledger: store.Store,
+  installed: List(extension.Extension),
+) -> Result(peers.Peers, String) {
+  use #(peer_registry, stop_peers) <- result.try(
+    peers.start(list.map(installed, fn(item) { item.name }))
+    |> result.map_error(fn(error) {
+      close_after_failed_start(ledger)
+      error
+    }),
+  )
+  use _ <- result.try(
+    storage.stop_before_close(storage.host(ledger), stop_peers)
+    |> result.map_error(fn(error) {
+      stop_peers()
+      close_after_failed_start(ledger)
+      error
+    }),
+  )
+  Ok(peer_registry)
 }
 
 pub fn ledger(runtime: Runtime) -> store.Store {
