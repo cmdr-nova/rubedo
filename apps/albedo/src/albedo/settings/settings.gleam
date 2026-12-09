@@ -1252,12 +1252,24 @@ fn mcp_server(
     },
   )
   use secrets <- result.try(oauth_choices(secrets, secret_patch, signed_out))
+  use _ <- result.try(validate_mcp_transport(public, secrets))
+  use _ <- result.try(case dict.get(public, "startupTimeoutMs") {
+    Ok(millis) -> counter(millis, 1, 300_000)
+    Error(Nil) -> Ok(Nil)
+  })
+  Ok(#(public, secrets))
+}
+
+fn validate_mcp_transport(
+  public: Object,
+  secrets: Object,
+) -> Result(Nil, #(Int, String, String)) {
   let absent = fn(fields, name) { get_or(fields, name, null()) == null() }
   let none = fn(fields, name) {
     use found <- result.try(section(fields, name))
     ensure(dict.is_empty(found), invalid())
   }
-  use _ <- result.try(case dict.get(public, "type") |> result.map(text_of) {
+  case dict.get(public, "type") |> result.map(text_of) {
     Ok(Ok("http")) -> {
       use _ <- result.try(ensure(absent(public, "command"), invalid()))
       use _ <- result.try(ensure(absent(public, "cwd"), invalid()))
@@ -1291,12 +1303,7 @@ fn mcp_server(
       ensure(absent(secrets, "bearerToken"), invalid())
     }
     _ -> Error(invalid())
-  })
-  use _ <- result.try(case dict.get(public, "startupTimeoutMs") {
-    Ok(millis) -> counter(millis, 1, 300_000)
-    Error(Nil) -> Ok(Nil)
-  })
-  Ok(#(public, secrets))
+  }
 }
 
 /// `oauth: null` signs the server out, keeping what it asked for. A sign-in
