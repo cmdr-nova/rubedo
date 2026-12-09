@@ -151,41 +151,7 @@ fn book(model: Model, session: Int) -> Book {
 
 fn step(scope: storage.Storage, model: Model, op: Op) -> Model {
   case op {
-    Add(session, text) -> {
-      let answer = ledger.add(scope, session_name(session), raw(text))
-      let trimmed = string.trim(raw(text))
-      let current = book(model, session)
-      case text {
-        Blank | Long -> {
-          let assert Error(ledger.Invalid(_)) = answer
-          model
-        }
-        _ ->
-          case list.length(current.open) >= ledger.max_open {
-            True -> {
-              assert answer == Error(ledger.Full)
-              model
-            }
-            False -> {
-              let assert Ok(item) = answer
-              assert item.text == trimmed
-              assert !item.done
-              assert item.session == session_name(session)
-              // Ids are never reused, even after a delete.
-              assert !list.contains(model.created, item.id)
-              let current =
-                Book(
-                  ..current,
-                  open: list.append(current.open, [#(item.id, trimmed)]),
-                )
-              Model(
-                dict.insert(model.books, session, current),
-                list.append(model.created, [item.id]),
-              )
-            }
-          }
-      }
-    }
+    Add(session, text) -> add_step(scope, model, session, text)
     Burst(session, count) ->
       int.range(from: 0, to: count, with: model, run: fn(model, n) {
         step(scope, model, Add(session, Plain(n)))
@@ -210,6 +176,47 @@ fn step(scope: storage.Storage, model: Model, op: Op) -> Model {
         })
       Model(..model, books: dict.insert(model.books, session, Book([], [])))
     }
+  }
+}
+
+fn add_step(
+  scope: storage.Storage,
+  model: Model,
+  session: Int,
+  text: Text,
+) -> Model {
+  let answer = ledger.add(scope, session_name(session), raw(text))
+  let trimmed = string.trim(raw(text))
+  let current = book(model, session)
+  case text {
+    Blank | Long -> {
+      let assert Error(ledger.Invalid(_)) = answer
+      model
+    }
+    _ ->
+      case list.length(current.open) >= ledger.max_open {
+        True -> {
+          assert answer == Error(ledger.Full)
+          model
+        }
+        False -> {
+          let assert Ok(item) = answer
+          assert item.text == trimmed
+          assert !item.done
+          assert item.session == session_name(session)
+          // Ids are never reused, even after a delete.
+          assert !list.contains(model.created, item.id)
+          let current =
+            Book(
+              ..current,
+              open: list.append(current.open, [#(item.id, trimmed)]),
+            )
+          Model(
+            dict.insert(model.books, session, current),
+            list.append(model.created, [item.id]),
+          )
+        }
+      }
   }
 }
 
