@@ -48,6 +48,7 @@ import albedo_sdk/peers
 import albedo_sdk/session_control as control
 import albedo_sdk/session_info
 import albedo_sdk/storage
+import albedo_sdk/store
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
@@ -743,40 +744,7 @@ pub fn listed_sessions_are_filtered_before_they_are_paged_test_() -> albedo_prop
       list.index_map(case_.sessions, fn(_, index) {
         "listed-" <> run <> "-" <> int.to_string(index)
       })
-    list.zip(ids, case_.sessions)
-    |> list.each(fn(pair) {
-      let #(id, session) = pair
-      let info = info(id, workspace(session.second))
-      case session.root {
-        None -> {
-          let assert Ok(_) = conversation.create(ledger, info)
-          Nil
-        }
-        Some(root) -> {
-          let assert Ok(parent) = list.drop(ids, root) |> list.first
-          let assert Ok(_) =
-            conversation.create_child(ledger, info, parent, id, "", None, None)
-          Nil
-        }
-      }
-    })
-    // Closed only once every child exists: a closed parent takes no more.
-    list.zip(ids, case_.sessions)
-    |> list.each(fn(pair) {
-      let #(id, session) = pair
-      let sql = case session.root {
-        None -> "UPDATE sessions SET peer_closed_at=1 WHERE id=?"
-        Some(_) -> "UPDATE session_family SET closed_at=1 WHERE session=?"
-      }
-      case session.closed {
-        True -> {
-          let assert Ok(_) =
-            store_fixture.write(ledger, sql, [sqlight.text(id)])
-          Nil
-        }
-        False -> Nil
-      }
-    })
+    seed_listing(ledger, ids, case_.sessions, workspace)
     let kept =
       list.zip(ids, case_.sessions)
       |> list.filter(fn(pair) {
@@ -812,4 +780,45 @@ pub fn listed_sessions_are_filtered_before_they_are_paged_test_() -> albedo_prop
       as what
   })
   runtime.stop(host)
+}
+
+fn seed_listing(
+  ledger: store.Store,
+  ids: List(String),
+  sessions: List(Listed),
+  workspace: fn(Bool) -> String,
+) -> Nil {
+  list.zip(ids, sessions)
+  |> list.each(fn(pair) {
+    let #(id, session) = pair
+    let info = info(id, workspace(session.second))
+    case session.root {
+      None -> {
+        let assert Ok(_) = conversation.create(ledger, info)
+        Nil
+      }
+      Some(root) -> {
+        let assert Ok(parent) = list.drop(ids, root) |> list.first
+        let assert Ok(_) =
+          conversation.create_child(ledger, info, parent, id, "", None, None)
+        Nil
+      }
+    }
+  })
+  // Closed only once every child exists: a closed parent takes no more.
+  list.zip(ids, sessions)
+  |> list.each(fn(pair) {
+    let #(id, session) = pair
+    let sql = case session.root {
+      None -> "UPDATE sessions SET peer_closed_at=1 WHERE id=?"
+      Some(_) -> "UPDATE session_family SET closed_at=1 WHERE session=?"
+    }
+    case session.closed {
+      True -> {
+        let assert Ok(_) = store_fixture.write(ledger, sql, [sqlight.text(id)])
+        Nil
+      }
+      False -> Nil
+    }
+  })
 }
