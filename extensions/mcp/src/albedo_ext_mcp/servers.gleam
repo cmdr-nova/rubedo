@@ -182,7 +182,24 @@ fn validate_server(config: Dynamic) -> Result(Nil, Nil) {
       }
     }),
   )
-  use _ <- result.try(case text(get("type", term.json_null())) {
+  use _ <- result.try(validate_transport(fields, oauth))
+  use _ <- result.try(validate_references(get))
+  let variable = get("bearerTokenEnvVar", term.json_null())
+  case variable == term.json_null() {
+    True -> Ok(Nil)
+    False -> {
+      use name <- result.try(text(variable))
+      check(valid_env_name(name), fn() { Ok(Nil) })
+    }
+  }
+}
+
+fn validate_transport(
+  fields: dict.Dict(String, Dynamic),
+  oauth: Bool,
+) -> Result(Nil, Nil) {
+  let get = fn(key, default) { dict.get(fields, key) |> result.unwrap(default) }
+  case text(get("type", term.json_null())) {
     Ok("http") -> {
       use url <- result.try(text(get("url", term.json_null())))
       check(url_allowed(url), fn() {
@@ -202,31 +219,26 @@ fn validate_server(config: Dynamic) -> Result(Nil, Nil) {
       })
     }
     _ -> Error(Nil)
-  })
-  use _ <- result.try(
-    list.try_each(["headers", "env"], fn(field) {
-      use references <- result.try(object(get(field, dynamic.properties([]))))
-      dict.to_list(references)
-      |> list.try_each(fn(entry) {
-        let #(target, reference) = entry
-        use <- check(valid_target(field, target))
-        case environment_name(reference), text(reference) {
-          Ok(name), _ -> check(valid_env_name(name), fn() { Ok(Nil) })
-          _, Ok(literal) ->
-            check(field != "headers" || !has_newline(literal), fn() { Ok(Nil) })
-          _, _ -> Error(Nil)
-        }
-      })
-    }),
-  )
-  let variable = get("bearerTokenEnvVar", term.json_null())
-  case variable == term.json_null() {
-    True -> Ok(Nil)
-    False -> {
-      use name <- result.try(text(variable))
-      check(valid_env_name(name), fn() { Ok(Nil) })
-    }
   }
+}
+
+fn validate_references(
+  get: fn(String, Dynamic) -> Dynamic,
+) -> Result(Nil, Nil) {
+  list.try_each(["headers", "env"], fn(field) {
+    use references <- result.try(object(get(field, dynamic.properties([]))))
+    dict.to_list(references)
+    |> list.try_each(fn(entry) {
+      let #(target, reference) = entry
+      use <- check(valid_target(field, target))
+      case environment_name(reference), text(reference) {
+        Ok(name), _ -> check(valid_env_name(name), fn() { Ok(Nil) })
+        _, Ok(literal) ->
+          check(field != "headers" || !has_newline(literal), fn() { Ok(Nil) })
+        _, _ -> Error(Nil)
+      }
+    })
+  })
 }
 
 fn validate_secret(field: String, value: Dynamic) -> Result(Nil, Nil) {
