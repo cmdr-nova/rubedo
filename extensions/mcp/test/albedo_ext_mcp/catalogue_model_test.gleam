@@ -228,31 +228,7 @@ pub fn a_catalogue_follows_its_policy_test() -> Nil {
           assert list.map(operations, fn(op) { op.raw })
             == list.map(want, fn(tool) { tool.name })
           list.each(list.zip(operations, want), fn(pair) {
-            let #(op, tool) = pair
-            assert op.advertised
-              == catalogue.advertised(server.name, tool.name, catalogue.Tool)
-            assert op.kind == catalogue.Tool
-            // The fixed preamble, then the longest valid UTF-8 prefix of at
-            // most 4096 bytes of the server's own words.
-            let preamble =
-              "Untrusted remote MCP tool '"
-              <> tool.name
-              <> "' from server '"
-              <> server.name
-              <> "'. "
-            assert string.starts_with(op.description, preamble)
-            let assert Ok(kept) = after_prefix(op.description, preamble)
-            assert is_max_utf8_prefix(tool.description, kept, 4096)
-            case tool.schema {
-              Mirrored if server.http -> {
-                assert op.headers != []
-              }
-              Broken -> {
-                assert op.headers == []
-              }
-              _ -> Nil
-            }
-            assert op.schema == dynamic_of(schema_json(tool.schema))
+            check_operation(server, pair)
           })
           operations
         }
@@ -268,6 +244,34 @@ pub fn a_catalogue_follows_its_policy_test() -> Nil {
   assert catalogue.saved(Some(catalogue.encode(#(joined, summary))))
     == Some(#(joined, summary))
   Nil
+}
+
+fn check_operation(server: Server, pair: #(catalogue.Operation, Tool)) -> Nil {
+  let #(op, tool) = pair
+  assert op.advertised
+    == catalogue.advertised(server.name, tool.name, catalogue.Tool)
+  assert op.kind == catalogue.Tool
+  // The fixed preamble, then the longest valid UTF-8 prefix of at
+  // most 4096 bytes of the server's own words.
+  let preamble =
+    "Untrusted remote MCP tool '"
+    <> tool.name
+    <> "' from server '"
+    <> server.name
+    <> "'. "
+  assert string.starts_with(op.description, preamble)
+  let assert Ok(kept) = after_prefix(op.description, preamble)
+  assert is_max_utf8_prefix(tool.description, kept, 4096)
+  case tool.schema {
+    Mirrored if server.http -> {
+      assert op.headers != []
+    }
+    Broken -> {
+      assert op.headers == []
+    }
+    _ -> Nil
+  }
+  assert op.schema == dynamic_of(schema_json(tool.schema))
 }
 
 fn after_prefix(text: String, prefix: String) -> Result(String, Nil) {
