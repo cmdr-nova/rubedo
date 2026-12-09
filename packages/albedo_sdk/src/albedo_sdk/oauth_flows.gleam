@@ -312,51 +312,24 @@ fn call(
 fn handle(owner: Owner, message: Message) -> actor.Next(Owner, Message) {
   let flows = case message {
     Create(home, id, provider, login, keep, intent, first_profile, reply) -> {
-      let #(answer, flows) =
-        guard(owner.flows, fn() {
-          create(owner, home, id, provider, login, keep, intent, first_profile)
-        })
-      process.send(reply, answer)
-      flows
+      use <- reply_guarded(owner, reply)
+      create(owner, home, id, provider, login, keep, intent, first_profile)
     }
     Read(home, id, logins, reply) -> {
-      let #(answer, flows) =
-        guard(owner.flows, fn() {
-          use #(record, current) <- result.try(identified(owner, home, id))
-          use encoded <- result.map(encode_login(home, record, logins))
-          #(encoded, current)
-        })
-      process.send(reply, answer)
-      flows
+      use <- reply_guarded(owner, reply)
+      read_flow(owner, home, id, logins)
     }
     Input(home, id, match, text, logins, reply) -> {
-      let #(answer, flows) =
-        guard(owner.flows, fn() { input(owner, home, id, match, text, logins) })
-      process.send(reply, answer)
-      flows
+      use <- reply_guarded(owner, reply)
+      input(owner, home, id, match, text, logins)
     }
     Cancel(home, id, logins, reply) -> {
-      let #(answer, flows) =
-        guard(owner.flows, fn() { cancel(owner, home, id, logins) })
-      process.send(reply, answer)
-      flows
+      use <- reply_guarded(owner, reply)
+      cancel(owner, home, id, logins)
     }
     Store(id, home, store, credential, account, keep, join, reply) -> {
-      let #(answer, flows) =
-        guard(owner.flows, fn() {
-          store_credential(
-            owner,
-            id,
-            home,
-            store,
-            credential,
-            account,
-            keep,
-            join,
-          )
-        })
-      process.send(reply, answer)
-      flows
+      use <- reply_guarded(owner, reply)
+      store_credential(owner, id, home, store, credential, account, keep, join)
     }
     Settled(id, status, reply) -> {
       let flows = update(owner, id, status)
@@ -369,6 +342,27 @@ fn handle(owner: Owner, message: Message) -> actor.Next(Owner, Message) {
     Stopped(process.PortDown(..)) | Ignored -> owner.flows
   }
   actor.continue(Owner(..owner, flows:))
+}
+
+fn reply_guarded(
+  owner: Owner,
+  reply: process.Subject(Result(a, Failure)),
+  run: fn() -> Result(#(a, Dict(String, Active)), Failure),
+) -> Dict(String, Active) {
+  let #(answer, flows) = guard(owner.flows, run)
+  process.send(reply, answer)
+  flows
+}
+
+fn read_flow(
+  owner: Owner,
+  home: String,
+  id: String,
+  logins: List(Login),
+) -> Result(#(String, Dict(String, Active)), Failure) {
+  use #(record, current) <- result.try(identified(owner, home, id))
+  use encoded <- result.map(encode_login(home, record, logins))
+  #(encoded, current)
 }
 
 /// Run one request. A failure, or a crash in the storage it touches, leaves
