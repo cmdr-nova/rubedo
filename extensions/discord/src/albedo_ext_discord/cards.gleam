@@ -452,58 +452,23 @@ fn body(
           }),
         ),
       ])
-    options, True -> [
-      row([
-        json.object([
-          #("type", json.int(3)),
-          #("custom_id", json.string(custom_id(set.id, ["menu", at]))),
-          #("placeholder", json.string("Pick any that apply")),
-          #("min_values", json.int(0)),
-          #("max_values", json.int(list.length(options))),
-          #(
-            "options",
-            json.preprocessed_array(
-              list.index_map(options, fn(option, i) {
-                json.object(
-                  [
-                    #("label", json.string(clip(option.label, 100))),
-                    #("value", json.string(int.to_string(i))),
-                    #("default", json.bool(list.contains(pick.selected, i))),
-                  ]
-                  |> list.append(
-                    case
-                      option.description,
-                      list.contains(question.recommended, i)
-                    {
-                      "", False -> []
-                      "", True -> [#("description", json.string("recommended"))]
-                      description, False -> [
-                        #("description", json.string(clip(description, 100))),
-                      ]
-                      description, True -> [
-                        #(
-                          "description",
-                          json.string(clip("recommended · " <> description, 100)),
-                        ),
-                      ]
-                    },
-                  ),
-                )
-              }),
-            ),
-          ),
-        ]),
-      ]),
-      section(
-        case pick.custom {
-          "" -> "-# missing from the list?"
-          custom -> "Also: " <> clip(custom, preview_cap)
-        },
-        write(case pick.custom {
-          "" -> "Add your own"
-          _ -> "Edit"
-        }),
-      ),
+    options, True ->
+      multi_select(set.id, at, question.recommended, options, pick, write)
+  }
+}
+
+fn menu_description(
+  description: String,
+  recommended: Bool,
+) -> List(#(String, Json)) {
+  case description, recommended {
+    "", False -> []
+    "", True -> [#("description", json.string("recommended"))]
+    description, False -> [
+      #("description", json.string(clip(description, 100))),
+    ]
+    description, True -> [
+      #("description", json.string(clip("recommended · " <> description, 100))),
     ]
   }
 }
@@ -678,4 +643,59 @@ pub fn refuse(content: String) -> Json {
       ]),
     ),
   ])
+}
+
+fn menu_option(
+  option: types.OptionItem,
+  i: Int,
+  pick: Pick,
+  recommended: Bool,
+) -> Json {
+  json.object(
+    [
+      #("label", json.string(clip(option.label, 100))),
+      #("value", json.string(int.to_string(i))),
+      #("default", json.bool(list.contains(pick.selected, i))),
+    ]
+    |> list.append(menu_description(option.description, recommended)),
+  )
+}
+
+fn multi_select(
+  set_id: String,
+  at: String,
+  recommended: List(Int),
+  options: List(types.OptionItem),
+  pick: Pick,
+  write: fn(String) -> Json,
+) -> List(Json) {
+  [
+    row([
+      json.object([
+        #("type", json.int(3)),
+        #("custom_id", json.string(custom_id(set_id, ["menu", at]))),
+        #("placeholder", json.string("Pick any that apply")),
+        #("min_values", json.int(0)),
+        #("max_values", json.int(list.length(options))),
+        #(
+          "options",
+          json.preprocessed_array(
+            list.index_map(options, fn(option, i) {
+              menu_option(option, i, pick, list.contains(recommended, i))
+            }),
+          ),
+        ),
+      ]),
+    ]),
+    section(
+      case pick.custom {
+        "" -> "-# missing from the list?"
+        custom -> "Also: " <> clip(custom, preview_cap)
+      },
+      write(case pick.custom {
+        "" -> "Add your own"
+        _ -> "Edit"
+      }),
+    ),
+  ]
 }
