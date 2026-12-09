@@ -897,26 +897,12 @@ fn reform(config: Config, context: compaction.Context) -> Result(Bool, String) {
     dict.values(spans)
     |> list.fold(0, fn(latest, span) { int.max(latest, span.1) })
   let since = newest - config.reform_days * 86_400_000
-  use snapshot <- result.try(conversation.snapshot(
-    context.storage,
-    context.session,
+  use chosen <- result.try(reform_sources(
+    context,
+    voiced_frontier,
+    spans,
+    since,
   ))
-  use chosen <- result.try(
-    voiced_frontier
-    |> list.index_map(fn(entry, index) { #(entry.0, entry.1, index) })
-    |> list.filter(fn(entry) { reformable(entry.0, entry.1, spans, since) })
-    |> list.try_map(fn(entry) {
-      conversation.fold_sources(
-        context.storage,
-        snapshot,
-        entry.0.first_seq,
-        entry.0.last_seq,
-        [],
-        fn(rows, item) { transcript.Continue([item, ..rows]) },
-      )
-      |> result.map(fn(rows) { #(entry.0, entry.2, list.reverse(rows)) })
-    }),
-  )
   case chosen {
     [] -> Nil
     _ ->
@@ -962,6 +948,32 @@ fn reform(config: Config, context: compaction.Context) -> Result(Bool, String) {
     Ok(first) -> Error(first)
     Error(Nil) -> Ok(chosen != [])
   }
+}
+
+fn reform_sources(
+  context: compaction.Context,
+  voiced_frontier: List(#(graph.Node, String)),
+  spans: Dict(Int, #(Int, Int)),
+  since: Int,
+) -> Result(List(#(graph.Node, Int, List(transcript.SourcedEntry))), String) {
+  use snapshot <- result.try(conversation.snapshot(
+    context.storage,
+    context.session,
+  ))
+  voiced_frontier
+  |> list.index_map(fn(entry, index) { #(entry.0, entry.1, index) })
+  |> list.filter(fn(entry) { reformable(entry.0, entry.1, spans, since) })
+  |> list.try_map(fn(entry) {
+    conversation.fold_sources(
+      context.storage,
+      snapshot,
+      entry.0.first_seq,
+      entry.0.last_seq,
+      [],
+      fn(rows, item) { transcript.Continue([item, ..rows]) },
+    )
+    |> result.map(fn(rows) { #(entry.0, entry.2, list.reverse(rows)) })
+  })
 }
 
 /// A spec leaf with source rows that ended after `since` or whose summary
