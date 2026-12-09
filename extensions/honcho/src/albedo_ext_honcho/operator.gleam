@@ -229,12 +229,7 @@ fn snapshot(
       #(
         "next_attempt_ms",
         json.nullable(
-          option.then(row, fn(b) {
-            case b.next_attempt {
-              0 -> None
-              t -> Some(t)
-            }
-          }),
+          option.then(row, fn(b) { timestamp(b.next_attempt) }),
           json.int,
         ),
       ),
@@ -249,18 +244,20 @@ fn snapshot(
       #(
         "last_delivery_ms",
         json.nullable(
-          option.then(row, fn(b) {
-            case b.last_delivery {
-              0 -> None
-              t -> Some(t)
-            }
-          }),
+          option.then(row, fn(b) { timestamp(b.last_delivery) }),
           json.int,
         ),
       ),
       #("paused", json.nullable(paused, json.string)),
     ])
   Ok(Snapshot(details, enrolled, pending, paused, row, fork))
+}
+
+fn timestamp(ms: Int) -> option.Option(Int) {
+  case ms {
+    0 -> None
+    t -> Some(t)
+  }
 }
 
 fn status(access: ledger.Access, session: String) -> Result(json.Json, String) {
