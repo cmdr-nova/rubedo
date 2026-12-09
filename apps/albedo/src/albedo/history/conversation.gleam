@@ -2800,16 +2800,7 @@ fn commit_with_letters(
   let timestamp = usage.now()
   let turn_id = option.map(turn, fn(value) { value.0 })
   let read = image_store.reader(storage.host(store))
-  let shell_offsets = set.from_list(list.map(shells, fn(shell) { shell.0 }))
-  let titled_inputs =
-    inputs
-    |> list.index_map(fn(input, index) { #(input, index) })
-    |> list.filter_map(fn(indexed) {
-      case set.contains(shell_offsets, indexed.1) {
-        True -> Error(Nil)
-        False -> Ok(#(indexed.0, row_kind(indexed.0, follow.kinds, indexed.1)))
-      }
-    })
+  let titled_inputs = title_candidates(inputs, shells, follow)
   store.query(store, fn(db) {
     store.transaction(db, fn() {
       use _ <- result.try(case turn {
@@ -2828,46 +2819,19 @@ fn commit_with_letters(
       }
       // The first assistant row of the commit, so a caller that recorded the
       // provider call behind it can link to the transcript row it produced.
-      use linked <- result.try(
-        response_entries(
-          inputs,
-          Some(timestamp),
-          provider,
-          thought_ms,
-          follow.phase,
-        )
-        |> list.index_map(fn(entry, offset) { #(entry, offset) })
-        |> list.try_fold(None, fn(linked, indexed) {
-          let #(entry, offset) = indexed
-          let kind = row_kind(entry.input, follow.kinds, offset)
-          use input <- result.try(images.externalize(db, entry.input, read))
-          let tool_failed = tool_failure_flag(input, tool, tool_outcomes)
-          use position <- result.try(
-            conversation_sql.commit_entry(
-              db:,
-              session: id,
-              payload: codec.pack(input),
-              timestamp: Some(timestamp),
-              provider:,
-              thought_ms: entry.thought_ms,
-              row_class: Some(transcript.row_class(input)),
-              turn_id:,
-              progress_call_id: option.map(tool, fn(value) { value.progress_id }),
-              tool_title: option.then(tool, fn(value) { value.title }),
-              tool_failed:,
-              phase: entry.phase,
-              produced_by: follow.request,
-              row_kind: option.map(kind, transcript.kind_json),
-            )
-            |> albedo_sqlite.first(missing: "committed row sequence"),
-          )
-          use _ <- result.try(index_entry_in(db, id, position, input, kind))
-          case linked, is_assistant_row(input) || tool != None {
-            None, True -> Ok(Some(position))
-            _, _ -> Ok(linked)
-          }
-        }),
-      )
+      use linked <- result.try(write_response_entries(
+        db,
+        id,
+        inputs,
+        timestamp,
+        provider,
+        thought_ms,
+        follow,
+        read,
+        tool,
+        tool_outcomes,
+        turn_id,
+      ))
       use seq <- result.try(
         conversation_sql.transcript_head(db: db, session: id)
         |> albedo_sqlite.first(missing: "committed input sequence"),
@@ -2899,21 +2863,102 @@ fn commit_with_letters(
         activity_at:,
         advance:,
       ))
-      use _ <- result.try(case follow.request, linked {
-        Some(row), Some(seq) -> requests.attach_in(db, id, row, seq)
-        _, _ -> Ok(Nil)
-      })
-      use _ <- result.try(case follow.request {
-        Some(row) -> first_sent_in(db, id, row, follow.sent, turn_id)
-        None -> Ok(Nil)
-      })
-      use _ <- result.try(case follow.usage {
-        Some(metadata) -> record_usage_in(db, id, metadata)
-        None -> Ok(Nil)
-      })
+      use _ <- result.try(record_commit_followup(
+        db,
+        id,
+        follow,
+        linked,
+        turn_id,
+      ))
       Ok(linked)
     })
     |> result.map(fn(linked) { #(timestamp, linked) })
+  })
+}
+
+fn title_candidates(
+  inputs: List(types.Input),
+  shells: List(#(Int, String)),
+  follow: Follow,
+) -> List(#(types.Input, Option(transcript.Kind))) {
+  let shell_offsets = set.from_list(list.map(shells, fn(shell) { shell.0 }))
+
+  inputs
+  |> list.index_map(fn(input, index) { #(input, index) })
+  |> list.filter_map(fn(indexed) {
+    case set.contains(shell_offsets, indexed.1) {
+      True -> Error(Nil)
+      False -> Ok(#(indexed.0, row_kind(indexed.0, follow.kinds, indexed.1)))
+    }
+  })
+}
+
+fn record_commit_followup(
+  db: sqlight.Connection,
+  id: String,
+  follow: Follow,
+  linked: Option(Int),
+  turn_id: Option(String),
+) -> Result(Nil, String) {
+  use _ <- result.try(case follow.request, linked {
+    Some(row), Some(seq) -> requests.attach_in(db, id, row, seq)
+    _, _ -> Ok(Nil)
+  })
+  use _ <- result.try(case follow.request {
+    Some(row) -> first_sent_in(db, id, row, follow.sent, turn_id)
+    None -> Ok(Nil)
+  })
+  use _ <- result.try(case follow.usage {
+    Some(metadata) -> record_usage_in(db, id, metadata)
+    None -> Ok(Nil)
+  })
+  Ok(Nil)
+}
+
+fn write_response_entries(
+  db: sqlight.Connection,
+  id: String,
+  inputs: List(types.Input),
+  timestamp: Int,
+  provider: Option(String),
+  thought_ms: Option(Int),
+  follow: Follow,
+  read: fn(String) -> Result(String, Nil),
+  tool: Option(ToolIdentity),
+  tool_outcomes: List(#(String, Bool)),
+  turn_id: Option(String),
+) -> Result(Option(Int), String) {
+  response_entries(inputs, Some(timestamp), provider, thought_ms, follow.phase)
+  |> list.index_map(fn(entry, offset) { #(entry, offset) })
+  |> list.try_fold(None, fn(linked, indexed) {
+    let #(entry, offset) = indexed
+    let kind = row_kind(entry.input, follow.kinds, offset)
+    use input <- result.try(images.externalize(db, entry.input, read))
+    let tool_failed = tool_failure_flag(input, tool, tool_outcomes)
+    use position <- result.try(
+      conversation_sql.commit_entry(
+        db:,
+        session: id,
+        payload: codec.pack(input),
+        timestamp: Some(timestamp),
+        provider:,
+        thought_ms: entry.thought_ms,
+        row_class: Some(transcript.row_class(input)),
+        turn_id:,
+        progress_call_id: option.map(tool, fn(value) { value.progress_id }),
+        tool_title: option.then(tool, fn(value) { value.title }),
+        tool_failed:,
+        phase: entry.phase,
+        produced_by: follow.request,
+        row_kind: option.map(kind, transcript.kind_json),
+      )
+      |> albedo_sqlite.first(missing: "committed row sequence"),
+    )
+    use _ <- result.try(index_entry_in(db, id, position, input, kind))
+    case linked, is_assistant_row(input) || tool != None {
+      None, True -> Ok(Some(position))
+      _, _ -> Ok(linked)
+    }
   })
 }
 
