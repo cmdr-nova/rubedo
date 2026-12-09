@@ -70,7 +70,23 @@ pub fn change_defaults(
         Some(enabled) -> dict.insert(choices, change.0, enabled)
       }
     })
-  let choices = case strategies {
+  let choices =
+    remove_replaced_strategies(choices, strategies, installed, changes)
+  let choices = dict.to_list(choices)
+  use _ <- result.try(
+    validate_selection(select(installed, built_in, choices))
+    |> result.map_error(InvalidSelection),
+  )
+  Ok(choices)
+}
+
+fn remove_replaced_strategies(
+  choices: dict.Dict(String, Bool),
+  strategies: List(#(String, Option(Bool))),
+  installed: List(extension.Extension),
+  changes: List(#(String, Option(Bool))),
+) -> dict.Dict(String, Bool) {
+  case strategies {
     [chosen] ->
       dict.fold(choices, choices, fn(choices, name, enabled) {
         case
@@ -85,12 +101,6 @@ pub fn change_defaults(
       })
     _ -> choices
   }
-  let choices = dict.to_list(choices)
-  use _ <- result.try(
-    validate_selection(select(installed, built_in, choices))
-    |> result.map_error(InvalidSelection),
-  )
-  Ok(choices)
 }
 
 /// At most one compaction strategy runs: when several are enabled and one of
