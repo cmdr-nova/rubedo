@@ -52,12 +52,7 @@ pub fn rule(index: Index) -> rule.Rule {
       case modules {
         [] -> []
         _ -> {
-          let prohibited =
-            list.filter(unscaled_process_functions, fn(function) {
-              list.any(modules, fn(path) {
-                !list.contains(unscaled_edges, #(path, function))
-              })
-            })
+          let prohibited = prohibited_process_functions(modules)
           let checked =
             rule.new(name: "albedo_clock")
             |> rule.with_simple_import_visitor(visitor: on_import)
@@ -70,6 +65,14 @@ pub fn rule(index: Index) -> rule.Rule {
       }
     },
   )
+}
+
+fn prohibited_process_functions(modules: List(String)) -> List(String) {
+  list.filter(unscaled_process_functions, fn(function) {
+    list.any(modules, fn(path) {
+      !list.contains(unscaled_edges, #(path, function))
+    })
+  })
 }
 
 fn unqualified_unscaled(

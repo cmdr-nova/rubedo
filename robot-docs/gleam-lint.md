@@ -18,9 +18,8 @@ profile also ignores `assert_ok_pattern`, `avoid_panic`, `deep_nesting`,
 `_test_` suffix) in those test directories; glinter's other enabled rules and
 `albedo_nolint_reason` still check tests and tooling, and the workspace project
 rules below target source modules in albedo's `src/` and each workspace
-package's `src/`, as
-[code in workspace packages](#code-in-workspace-packages) describes.
-[test/quick.sh](../test/quick.sh) runs it as part of the commit gate.
+package's `src/`, as [code in workspace packages](#code-in-workspace-packages)
+describes. [test/quick.sh](../test/quick.sh) runs it as part of the commit gate.
 
 ## Profiles
 

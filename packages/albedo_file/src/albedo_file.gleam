@@ -148,16 +148,13 @@ pub fn with_reader(
 }
 
 fn read_chunk(file: File, size: Int) -> Result(BitArray, Nil) {
-  case size > 0 {
-    False -> Error(Nil)
-    True -> {
-      let answer = file_read(file, size)
-      case answer == atom.to_dynamic(atom.create("eof")) {
-        True -> Ok(<<>>)
-        False -> decode.run(answer, ok_bytes()) |> result.replace_error(Nil)
-      }
-    }
-  }
+  use <- bool.guard(when: size <= 0, return: Error(Nil))
+  let answer = file_read(file, size)
+  use <- bool.guard(
+    when: answer == atom.to_dynamic(atom.create("eof")),
+    return: Ok(<<>>),
+  )
+  decode.run(answer, ok_bytes()) |> result.replace_error(Nil)
 }
 
 /// Why a replacement failed: the error OTP's file module reported, such as

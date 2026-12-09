@@ -28,7 +28,7 @@ pub fn get(key: Key(name, value)) -> Option(value) {
 }
 
 pub fn put(key: Key(name, value), value: value) -> Nil {
-  let _ = write(key, Stored(value))
+  let _previous = write(key, Stored(value))
   Nil
 }
 
@@ -45,7 +45,7 @@ pub fn with_value(key: Key(name, value), value: value, run: fn() -> a) -> a {
   albedo_protect.finally(run, fn() {
     case previous {
       Undefined -> {
-        let _ = erase(key)
+        let _erased = erase(key)
         Nil
       }
       Stored(value) -> put(key, value)
