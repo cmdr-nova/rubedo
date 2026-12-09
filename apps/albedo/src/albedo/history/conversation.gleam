@@ -2048,16 +2048,7 @@ pub fn read_range(
     use letters <- result.try(mail.history_in(
       db,
       range.snapshot.session,
-      list.filter_map(rows, fn(row) {
-        case row.1.display {
-          Some(display)
-            if display.source == operations.DisplayMail
-            || display.source == operations.DisplayWebhook
-            || display.source == operations.DisplayEvent
-          -> option.to_result(row.1.input_id, Nil)
-          _ -> Error(Nil)
-        }
-      }),
+      mail_input_ids(rows),
     ))
     let rows =
       list.map(rows, fn(row) {
@@ -2066,50 +2057,20 @@ pub fn read_range(
           |> option.from_result
         #(row.0, TranscriptOwnership(..row.1, letter: letter))
       })
-    let selected = rows
-    let selected = case range.direction {
-      Before(_) -> list.reverse(selected)
-      After(_) -> selected
-    }
+    let selected = chronological_rows(rows, range.direction)
     use entries <- result.try(
       list.try_map(selected, fn(row) {
         codec.sourced_entry(range.snapshot.session, row.0, read)
       }),
     )
-    let cell_ids =
-      list.filter_map(entries, fn(entry) {
-        case entry.entry.input {
-          types.ToolOutput(_, output, _) ->
-            json.parse(
-              output,
-              decode.field("cell_id", decode.string, decode.success),
-            )
-            |> result.replace_error(Nil)
-          _ -> Error(Nil)
-        }
-      })
-      |> list.unique
+    let cell_ids = trace_cell_ids(entries)
     use traces <- result.try(traces_in(db, range.snapshot.session, cell_ids))
     use tools <- result.try(tool_associations_in(
       db,
       range.snapshot.session,
       entries,
     ))
-    let lower = case selected, range.direction, more_entries {
-      [first, ..], Before(_), True -> first.0.0
-      [_, ..], Before(_), False -> 0
-      [_, ..], After(position), _ -> int.max(0, position)
-      [], After(position), _ -> int.max(0, position)
-      [], Before(_), _ -> 0
-    }
-    let upper = case list.last(selected) {
-      Ok(last) -> last.0.0
-      Error(_) ->
-        case range.direction {
-          Before(position) -> int.min(range.snapshot.upper, position - 1)
-          After(_) -> range.snapshot.upper
-        }
-    }
+    let #(lower, upper) = continuation_bounds(selected, range, more_entries)
     let session = range.snapshot.session
     let marker_after = range.continuation_after
     let marker_upper = range.snapshot.continuation_upper
@@ -2141,27 +2102,7 @@ pub fn read_range(
       )
       |> result.map(list.map(_, decode_continuation)),
     )
-    use directions <- result.try(case selected {
-      [] -> Ok(#(False, False))
-      [first, ..rest] -> {
-        let last = list.last(rest) |> result.unwrap(first)
-        conversation_sql.history_page_directions(
-          db: db,
-          session: range.snapshot.session,
-          first_seq: first.0.0,
-          snapshot_upper: range.snapshot.upper,
-          last_seq: last.0.0,
-        )
-        |> result.map(
-          list.map(_, fn(row) {
-            let older = row.older != 0
-            let newer = row.newer != 0
-            #(older, newer)
-          }),
-        )
-        |> albedo_sqlite.first(missing: "history navigation unavailable")
-      }
-    })
+    use directions <- result.try(page_directions(db, selected, range))
     use shell_records <- result.try(shell_commands.history_in(
       db,
       range.snapshot.session,
@@ -2185,6 +2126,97 @@ pub fn read_range(
       tools,
     ))
   })
+}
+
+fn chronological_rows(
+  rows: List(#(SourceRow, TranscriptOwnership)),
+  direction: Direction,
+) -> List(#(SourceRow, TranscriptOwnership)) {
+  case direction {
+    Before(_) -> list.reverse(rows)
+    After(_) -> rows
+  }
+}
+
+fn mail_input_ids(
+  rows: List(#(SourceRow, TranscriptOwnership)),
+) -> List(String) {
+  list.filter_map(rows, fn(row) {
+    case row.1.display {
+      Some(display)
+        if display.source == operations.DisplayMail
+        || display.source == operations.DisplayWebhook
+        || display.source == operations.DisplayEvent
+      -> option.to_result(row.1.input_id, Nil)
+      _ -> Error(Nil)
+    }
+  })
+}
+
+fn continuation_bounds(
+  selected: List(#(SourceRow, TranscriptOwnership)),
+  range: Range,
+  more_entries: Bool,
+) -> #(Int, Int) {
+  let lower = case selected, range.direction, more_entries {
+    [first, ..], Before(_), True -> first.0.0
+    [_, ..], Before(_), False -> 0
+    [_, ..], After(position), _ -> int.max(0, position)
+    [], After(position), _ -> int.max(0, position)
+    [], Before(_), _ -> 0
+  }
+  let upper = case list.last(selected) {
+    Ok(last) -> last.0.0
+    Error(_) ->
+      case range.direction {
+        Before(position) -> int.min(range.snapshot.upper, position - 1)
+        After(_) -> range.snapshot.upper
+      }
+  }
+  #(lower, upper)
+}
+
+fn page_directions(
+  db: sqlight.Connection,
+  selected: List(#(SourceRow, TranscriptOwnership)),
+  range: Range,
+) -> Result(#(Bool, Bool), String) {
+  case selected {
+    [] -> Ok(#(False, False))
+    [first, ..rest] -> {
+      let last = list.last(rest) |> result.unwrap(first)
+      conversation_sql.history_page_directions(
+        db: db,
+        session: range.snapshot.session,
+        first_seq: first.0.0,
+        snapshot_upper: range.snapshot.upper,
+        last_seq: last.0.0,
+      )
+      |> result.map(
+        list.map(_, fn(row) {
+          let older = row.older != 0
+          let newer = row.newer != 0
+          #(older, newer)
+        }),
+      )
+      |> albedo_sqlite.first(missing: "history navigation unavailable")
+    }
+  }
+}
+
+fn trace_cell_ids(entries: List(transcript.SourcedEntry)) -> List(String) {
+  list.filter_map(entries, fn(entry) {
+    case entry.entry.input {
+      types.ToolOutput(_, output, _) ->
+        json.parse(
+          output,
+          decode.field("cell_id", decode.string, decode.success),
+        )
+        |> result.replace_error(Nil)
+      _ -> Error(Nil)
+    }
+  })
+  |> list.unique
 }
 
 /// The session's newest transcript sequence, or 0 when it has none.
