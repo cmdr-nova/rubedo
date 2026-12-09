@@ -111,45 +111,54 @@ pub fn start(
           _ -> Nil
         }
       }
-      let ask = fn(context: hook.Context, event) {
-        case event {
-          hook.Prompted(_, Some(_)) ->
-            within.run(
-              2000,
-              network_context.carried(fn() { recall(context, event) }),
-            )
-            |> result.unwrap(hook.proceed)
-          _ -> hook.proceed
-        }
-      }
       let published =
         Some(fn(db) {
-          use <- bool.guard(
-            !selection.deliverable(db, session, "honcho"),
-            Ok(Nil),
-          )
-          let access = ledger.Access(db, attachment)
-          let open = case upper {
-            Some(u) -> ledger.opening_at(access, session, u)
-            None -> ledger.opening(access, session)
-          }
-          case open {
-            Ok(o) -> {
-              use _ <- result.map(ledger.bind(access, session, o, False))
-              worker.send(manager, worker.Wake(session))
-            }
-            Error(_) -> Ok(Nil)
-          }
+          publish_enrollment(db, session, upper, attachment, manager)
         })
       Ok(
         extension.Managed(
           ..extension.empty(),
           observe:,
-          hook: Some(ask),
+          hook: Some(fn(ctx, event) { recall_on_prompt(recall, ctx, event) }),
           inner_hook_calls: Some([]),
           published:,
         ),
       )
     }),
   ]
+}
+
+fn publish_enrollment(
+  db: storage.Storage,
+  session: String,
+  upper: option.Option(Int),
+  attachment: ledger.Lookup,
+  manager: worker.Manager,
+) -> Result(Nil, String) {
+  use <- bool.guard(!selection.deliverable(db, session, "honcho"), Ok(Nil))
+  let access = ledger.Access(db, attachment)
+  let open = case upper {
+    Some(u) -> ledger.opening_at(access, session, u)
+    None -> ledger.opening(access, session)
+  }
+  case open {
+    Ok(o) -> {
+      use _ <- result.map(ledger.bind(access, session, o, False))
+      worker.send(manager, worker.Wake(session))
+    }
+    Error(_) -> Ok(Nil)
+  }
+}
+
+fn recall_on_prompt(
+  recall: fn(hook.Context, hook.Event) -> hook.Verdict,
+  context: hook.Context,
+  event: hook.Event,
+) -> hook.Verdict {
+  case event {
+    hook.Prompted(_, Some(_)) ->
+      within.run(2000, network_context.carried(fn() { recall(context, event) }))
+      |> result.unwrap(hook.proceed)
+    _ -> hook.proceed
+  }
 }
