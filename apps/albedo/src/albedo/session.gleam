@@ -5842,15 +5842,7 @@ fn finish_turn(
     failure |> result.map_error(loop.failure_message) |> result.replace(Nil)
   process.demonitor_process(run.monitor)
   let state = session_shake.release(state)
-  // A session closing for deletion keeps nothing of the turn.
-  let state = case run.work, run.cancelled, outcome {
-    _, _, _ if state.closing -> state
-    turn.Turn(..), True, Error(_) ->
-      salvage(state, run, session_salvage.Stopped)
-    turn.Turn(..), False, Error(error) ->
-      salvage(state, run, session_salvage.Failed(error))
-    _, _, _ -> state
-  }
+  let state = salvage_failed_turn(state, run, outcome)
   let ledger = runtime.ledger(state.host)
   let completion =
     conversation.RunCompletion(
@@ -5859,22 +5851,7 @@ fn finish_turn(
       turn.final_stage(run, outcome),
       turn_state(run, outcome),
     )
-  let record_answer = case
-    run.work,
-    run.cancelled,
-    state.closing,
-    failure,
-    turn.isolated_event(state.active_submissions),
-    session_state.composition(state)
-  {
-    turn.Turn(..), False, False, Ok(Some(text)), Some(letter_id), Some(prepared)
-    -> {
-      let answer = extension.ExternalAnswer(state.info.id, letter_id, text)
-      let recorders = runtime.external_answer_recorders(prepared)
-      fn(conn) { list.try_each(recorders, fn(record) { record(conn, answer) }) }
-    }
-    _, _, _, _, _, _ -> fn(_) { Ok(Nil) }
-  }
+  let record_answer = external_answer_recorder(state, run, failure)
   let state = case run.work, run.cancelled, state.closing, failure {
     turn.Turn(..),
       False,
@@ -5921,6 +5898,45 @@ fn finish_turn(
     },
   )
   |> actor.continue
+}
+
+fn external_answer_recorder(
+  state: State,
+  run: turn.Run,
+  failure: Result(Option(String), loop.Failure),
+) -> fn(sqlight.Connection) -> Result(Nil, String) {
+  case
+    run.work,
+    run.cancelled,
+    state.closing,
+    failure,
+    turn.isolated_event(state.active_submissions),
+    session_state.composition(state)
+  {
+    turn.Turn(..), False, False, Ok(Some(text)), Some(letter_id), Some(prepared)
+    -> {
+      let answer = extension.ExternalAnswer(state.info.id, letter_id, text)
+      let recorders = runtime.external_answer_recorders(prepared)
+      fn(conn) { list.try_each(recorders, fn(record) { record(conn, answer) }) }
+    }
+    _, _, _, _, _, _ -> fn(_) { Ok(Nil) }
+  }
+}
+
+fn salvage_failed_turn(
+  state: State,
+  run: turn.Run,
+  outcome: Result(Nil, String),
+) -> State {
+  // A session closing for deletion keeps nothing of the turn.
+  case run.work, run.cancelled, outcome {
+    _, _, _ if state.closing -> state
+    turn.Turn(..), True, Error(_) ->
+      salvage(state, run, session_salvage.Stopped)
+    turn.Turn(..), False, Error(error) ->
+      salvage(state, run, session_salvage.Failed(error))
+    _, _, _ -> state
+  }
 }
 
 fn finished_turn(
