@@ -309,23 +309,7 @@ pub fn every_fade_only_falls_and_survives_storage_test() -> Nil {
       { marks == [] } |> should.be_true
     }
     Some(fade) -> {
-      let afters = list.map(fade.steps, fn(step) { step.after_ms })
-      afters |> should.equal(list.unique(list.sort(afters, int_compare)))
-      let known =
-        list.filter_map(fade.steps, fn(step) {
-          option.to_result(step.cached, Nil)
-        })
-      known |> should.equal(list.sort(known, fn(a, b) { int_compare(b, a) }))
-      let read = case usage {
-        Some(types.Usage(cached_input_tokens: Some(read), ..)) -> read
-        _ -> 0
-      }
-      list.all(known, fn(cached) { cached <= read }) |> should.be_true
-      let assert Ok(last) = list.last(fade.steps)
-      case bounded {
-        True -> last.cached |> should.equal(Some(0))
-        False -> Nil
-      }
+      check_fade_steps(fade, usage, bounded)
       fade.anchor_ms
       |> should.equal(case fade.from_start {
         True -> started_ms
@@ -341,6 +325,28 @@ pub fn every_fade_only_falls_and_survives_storage_test() -> Nil {
       json.parse(json.to_string(cache_fade.to_json(fade)), cache_fade.decoder())
       |> should.equal(Ok(fade))
     }
+  }
+}
+
+fn check_fade_steps(
+  fade: cache_fade.Fade,
+  usage: Option(types.Usage),
+  bounded: Bool,
+) -> Nil {
+  let afters = list.map(fade.steps, fn(step) { step.after_ms })
+  afters |> should.equal(list.unique(list.sort(afters, int_compare)))
+  let known =
+    list.filter_map(fade.steps, fn(step) { option.to_result(step.cached, Nil) })
+  known |> should.equal(list.sort(known, fn(a, b) { int_compare(b, a) }))
+  let read = case usage {
+    Some(types.Usage(cached_input_tokens: Some(read), ..)) -> read
+    _ -> 0
+  }
+  list.all(known, fn(cached) { cached <= read }) |> should.be_true
+  let assert Ok(last) = list.last(fade.steps)
+  case bounded {
+    True -> last.cached |> should.equal(Some(0))
+    False -> Nil
   }
 }
 
