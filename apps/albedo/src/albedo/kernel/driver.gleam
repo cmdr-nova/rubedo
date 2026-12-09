@@ -1810,30 +1810,83 @@ fn requested(request: Request, state: State) -> Next {
       Continue(state)
     }
     StopJob(reply, id) -> stop_one_job(reply, id, state)
-    Event(reply, id, name, payload) -> {
-      // Unlike an ask, an event is worth persisting while the kernel is
-      // unreachable: deliver() holds it until the hello, and the outbox
-      // resends it after a reattach.
-      case send(wire.Event(id:, name:, payload:), state) {
-        Ok(sent) -> {
-          process.send(reply, Ok(Nil))
-          Continue(sent)
-        }
-        Error(#(reason, kept)) -> {
-          process.send(reply, Error(persistence_error(reason)))
-          Continue(kept)
-        }
-      }
-    }
-    Ask(reply, _, _) if state.conn == None -> {
-      process.send(reply, Error("kernel is unreachable"))
-      Continue(state)
-    }
+    Event(reply, id, name, payload) ->
+      queue_event(reply, id, name, payload, state)
     OpenClaims(reply) -> {
       process.send(reply, Nil)
       Continue(State(..state, claims_by: state.clock.now() + claim_timeout_ms))
     }
-    Ask(reply, question, Claims) -> {
+    Ask(reply, question, within) -> ask_kernel(reply, question, within, state)
+    ConfigureHooks(reply, names) -> configure_kernel_hooks(reply, names, state)
+    Rebind(reply, host) -> {
+      process.send(reply, Nil)
+      Continue(State(..state, host:))
+    }
+    Events(reply) -> {
+      process.send(reply, list.reverse(state.events))
+      Continue(State(..state, events: []))
+    }
+    GetStale(reply) -> {
+      process.send(reply, state.stale)
+      Continue(state)
+    }
+    MarkStale(reply, reason) -> {
+      let next = mark_driver_stale(state, reason)
+      process.send(reply, Nil)
+      Continue(next)
+    }
+    StopJobs(reply) -> stop_kernel_jobs(reply, state)
+    Stop(reply) -> stop_kernel(reply, state)
+    Detach(reply) -> {
+      conn_close(state.conn)
+      process.send(reply, Nil)
+      Halt
+    }
+    Interrupt -> Continue(interrupt_active(state, wire.Cancelled))
+  }
+}
+
+fn mark_driver_stale(state: State, reason: Stale) -> State {
+  case state.stale {
+    None -> publish_observation(State(..state, stale: Some(reason)))
+    Some(_) -> state
+  }
+}
+
+fn queue_event(
+  reply: Subject(Result(Nil, String)),
+  id: String,
+  name: String,
+  payload: json.Json,
+  state: State,
+) -> Next {
+  // Unlike an ask, an event is worth persisting while the kernel is
+  // unreachable: deliver() holds it until the hello, and the outbox
+  // resends it after a reattach.
+  case send(wire.Event(id:, name:, payload:), state) {
+    Ok(sent) -> {
+      process.send(reply, Ok(Nil))
+      Continue(sent)
+    }
+    Error(#(reason, kept)) -> {
+      process.send(reply, Error(persistence_error(reason)))
+      Continue(kept)
+    }
+  }
+}
+
+fn ask_kernel(
+  reply: Subject(Result(String, String)),
+  question: wire.Question,
+  within: Within,
+  state: State,
+) -> Next {
+  case within {
+    _ if state.conn == None -> {
+      process.send(reply, Error("kernel is unreachable"))
+      Continue(state)
+    }
+    Claims -> {
       case recovery.claim_wait(state.claims_by, state.clock.now()) {
         Ok(left) ->
           process.send(
@@ -1845,7 +1898,7 @@ fn requested(request: Request, state: State) -> Next {
       }
       Continue(state)
     }
-    Ask(reply, question, Within(timeout)) -> {
+    Within(timeout) -> {
       // The caller is not monitored: a dead caller only costs a reply
       // nobody reads.
       let rid = "ask-" <> int.to_string(native.unique())
@@ -1866,72 +1919,59 @@ fn requested(request: Request, state: State) -> Next {
         }
       }
     }
-    ConfigureHooks(reply, names) ->
-      case state.hook_scope_epoch {
-        None -> {
-          // Older kernels always send every hook report.
-          process.send(reply, Ok("{\"ok\":true}"))
-          Continue(state)
-        }
-        Some(epoch) ->
-          requested(
-            Ask(reply, wire.HookScope(epoch, names), Within(ask_timeout_ms)),
-            state,
-          )
-      }
-    Rebind(reply, host) -> {
-      process.send(reply, Nil)
-      Continue(State(..state, host:))
-    }
-    Events(reply) -> {
-      process.send(reply, list.reverse(state.events))
-      Continue(State(..state, events: []))
-    }
-    GetStale(reply) -> {
-      process.send(reply, state.stale)
+  }
+}
+
+fn configure_kernel_hooks(
+  reply: Subject(Result(String, String)),
+  names: Option(List(String)),
+  state: State,
+) -> Next {
+  case state.hook_scope_epoch {
+    None -> {
+      // Older kernels always send every hook report.
+      process.send(reply, Ok("{\"ok\":true}"))
       Continue(state)
     }
-    MarkStale(reply, reason) -> {
-      let next = case state.stale {
-        None -> publish_observation(State(..state, stale: Some(reason)))
-        Some(_) -> state
-      }
-      process.send(reply, Nil)
-      Continue(next)
-    }
-    StopJobs(reply) ->
-      case shutdown_state(state, supervision.term_ms, supervision.kill_ms) {
-        #(Ok(Nil), _, jobs) -> {
-          process.send(
-            reply,
-            Ok(dict.keys(jobs) |> list.sort(string.compare) |> list.take(200)),
-          )
-          Halt
-        }
-        #(Error(reason), retained, _) -> {
-          let next = notice(state, retained)
-          process.send(reply, Error(reason))
-          Continue(next)
-        }
-      }
-    Stop(reply) ->
-      case shutdown_state(state, supervision.term_ms, supervision.kill_ms) {
-        #(Ok(Nil), _, _) -> {
-          process.send(reply, Ok(Nil))
-          Halt
-        }
-        #(Error(reason), retained, _) -> {
-          let next = notice(state, retained)
-          process.send(reply, Error(reason))
-          Continue(next)
-        }
-      }
-    Detach(reply) -> {
-      conn_close(state.conn)
-      process.send(reply, Nil)
+    Some(epoch) ->
+      requested(
+        Ask(reply, wire.HookScope(epoch, names), Within(ask_timeout_ms)),
+        state,
+      )
+  }
+}
+
+fn stop_kernel_jobs(
+  reply: Subject(Result(List(String), String)),
+  state: State,
+) -> Next {
+  case shutdown_state(state, supervision.term_ms, supervision.kill_ms) {
+    #(Ok(Nil), _, jobs) -> {
+      process.send(
+        reply,
+        Ok(dict.keys(jobs) |> list.sort(string.compare) |> list.take(200)),
+      )
       Halt
     }
-    Interrupt -> Continue(interrupt_active(state, wire.Cancelled))
+    #(Error(reason), retained, _) -> {
+      let next = notice(state, retained)
+      process.send(reply, Error(reason))
+      Continue(next)
+    }
+  }
+}
+
+fn stop_kernel(reply: Subject(Result(Nil, String)), state: State) -> Next {
+  case shutdown_state(state, supervision.term_ms, supervision.kill_ms) {
+    #(Ok(Nil), _, _) -> {
+      process.send(reply, Ok(Nil))
+      Halt
+    }
+    #(Error(reason), retained, _) -> {
+      let next = notice(state, retained)
+      process.send(reply, Error(reason))
+      Continue(next)
+    }
   }
 }
 
