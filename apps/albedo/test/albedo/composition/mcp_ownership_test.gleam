@@ -440,56 +440,60 @@ fn cold(mode: Cold) -> Nil {
           process.is_alive(preparer.pid) |> should.be_true
         }
         _ -> {
-          release(second)
-          let assert #(Ok(prepared), finished) = prepared(preparer)
-          let closer = bundle.closer(prepared)
-          let workers = worker_pids(closer)
-          let allocated = resources(workers)
-          let #(_, watching) = bundle.workers(closer)
-          let refreshed = process.new_subject()
-          watcher.report(watching, "a")
-          watcher.observe(watcher.observer(watching), True, fn(_) {
-            process.send(refreshed, Nil)
-          })
-          // Refused, and answered only after the queued business, which
-          // must still wait for the runtime.
-          worker.adopt_handle(watcher.handle(watching)) |> should.be_error
-          quiet(refreshed, 0)
-          case mode {
-            RuntimeBefore -> mcp_owner_support.kill_wait(runtime.pid)
-            BeforeAdoption -> {
-              bundle.adopt(closer) |> should.be_error
-              finish(preparer, finished)
-            }
-            _ -> {
-              mcp_owner_support.on_runtime(runtime, fn() {
-                bundle.adopt(closer)
-              })
-              |> should.equal(Ok(Nil))
-              process.receive(refreshed, 5000) |> should.equal(Ok(Nil))
-              mcp_owner_support.on_runtime(runtime, fn() {
-                bundle.adopt(closer)
-              })
-              |> should.equal(Ok(Nil))
-              finish(preparer, finished)
-              // Adopted workers no longer watch the preparer.
-              mcp_owner_support.on_runtime(runtime, fn() {
-                bundle.adopt(closer)
-              })
-              |> should.equal(Ok(Nil))
-              list.all(workers, process.is_alive) |> should.be_true
-              mcp_owner_support.kill_wait(runtime.pid)
-            }
-          }
-          assert_down(allocated)
-          assert_down(clients)
-          bundle.close(closer)
-          bundle.close(closer)
+          check_cold_adoption(mode, second, preparer, runtime, clients)
         }
       }
     }
   }
   cleanup(preparer, runtime)
+}
+
+fn check_cold_adoption(
+  mode: Cold,
+  second: Held,
+  preparer: Preparer,
+  runtime: Runtime,
+  clients: Resources,
+) -> Nil {
+  release(second)
+  let assert #(Ok(prepared), finished) = prepared(preparer)
+  let closer = bundle.closer(prepared)
+  let workers = worker_pids(closer)
+  let allocated = resources(workers)
+  let #(_, watching) = bundle.workers(closer)
+  let refreshed = process.new_subject()
+  watcher.report(watching, "a")
+  watcher.observe(watcher.observer(watching), True, fn(_) {
+    process.send(refreshed, Nil)
+  })
+  // Refused, and answered only after the queued business, which
+  // must still wait for the runtime.
+  worker.adopt_handle(watcher.handle(watching)) |> should.be_error
+  quiet(refreshed, 0)
+  case mode {
+    RuntimeBefore -> mcp_owner_support.kill_wait(runtime.pid)
+    BeforeAdoption -> {
+      bundle.adopt(closer) |> should.be_error
+      finish(preparer, finished)
+    }
+    _ -> {
+      mcp_owner_support.on_runtime(runtime, fn() { bundle.adopt(closer) })
+      |> should.equal(Ok(Nil))
+      process.receive(refreshed, 5000) |> should.equal(Ok(Nil))
+      mcp_owner_support.on_runtime(runtime, fn() { bundle.adopt(closer) })
+      |> should.equal(Ok(Nil))
+      finish(preparer, finished)
+      // Adopted workers no longer watch the preparer.
+      mcp_owner_support.on_runtime(runtime, fn() { bundle.adopt(closer) })
+      |> should.equal(Ok(Nil))
+      list.all(workers, process.is_alive) |> should.be_true
+      mcp_owner_support.kill_wait(runtime.pid)
+    }
+  }
+  assert_down(allocated)
+  assert_down(clients)
+  bundle.close(closer)
+  bundle.close(closer)
 }
 
 type Owner {
