@@ -159,6 +159,7 @@ fn answer(
       types.ToolCall("call_1", name, "{}"),
       types.any_images,
       types.request_clip_budget,
+      None,
     )
   body
 }
@@ -248,6 +249,7 @@ pub fn a_fatal_tool_still_ends_the_turn_test() -> Nil {
     types.ToolCall("call_1", "record", "{}"),
     types.any_images,
     types.request_clip_budget,
+    None,
   )
   |> should.equal(Error("transcript storage failed"))
   runtime.stop(host)

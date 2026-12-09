@@ -1820,6 +1820,7 @@ fn tool_call(
   call: types.ToolCall,
   images: types.ImageLimits,
   clip_room: Int,
+  fill: Option(extension.Fill),
 ) -> Result(#(extension.Tool, extension.Context), Nil) {
   composition.tool(session.composition, call.name)
   |> result.map(fn(tool) {
@@ -1832,6 +1833,7 @@ fn tool_call(
         session.cwd,
         images,
         clip_room,
+        fill,
         extension.unscoped(runtime.ledger),
       ),
     )
@@ -1844,9 +1846,10 @@ pub fn invoke(
   call: types.ToolCall,
   images: types.ImageLimits,
   clip_room: Int,
+  fill: Option(extension.Fill),
 ) -> Result(#(types.Input, Bool), String) {
   use _ <- result.try(owned_by(runtime, session.owner))
-  case tool_call(runtime, session, call, images, clip_room) {
+  case tool_call(runtime, session, call, images, clip_room, fill) {
     Error(_) ->
       Ok(#(
         refusal(
@@ -1961,7 +1964,7 @@ fn recover(
   images: types.ImageLimits,
   clip_room: Int,
 ) -> #(types.Input, Bool) {
-  let saved = case tool_call(runtime, session, call, images, clip_room) {
+  let saved = case tool_call(runtime, session, call, images, clip_room, None) {
     Ok(#(tool, context)) -> extension.recover(tool, context)
     Error(_) -> None
   }

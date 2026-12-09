@@ -80,6 +80,7 @@ fn tool_context(
     workspace: "/tmp",
     images: types.any_images,
     clip_room: types.any_images.clip_budget,
+    fill: None,
     storage: storage.host(ledger),
   )
 }

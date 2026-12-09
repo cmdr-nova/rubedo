@@ -14,7 +14,7 @@ import albedo_sdk/storage
 import gleam/io
 import gleam/json
 import gleam/list
-import gleam/option.{Some}
+import gleam/option.{None, Some}
 import gleam/result
 import gleam/string
 
@@ -147,6 +147,7 @@ fn run(
                 call,
                 types.any_images,
                 types.request_clip_budget,
+                None,
               ))
               case output {
                 types.ToolOutput(_, text, _) ->

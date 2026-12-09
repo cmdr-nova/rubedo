@@ -650,6 +650,7 @@ fn converse(
     calls -> {
       let limits = state.upstream.images
       let held = runtime.clips_held(state.host, limits, history)
+      let fill = request_fill(turn.usage, prepared.observation)
       use #(ran, _) <- result.try(
         plain(
           list.try_fold(calls, #([], held), fn(acc, call) {
@@ -659,6 +660,7 @@ fn converse(
               step,
               attempt,
               limits,
+              fill,
               turn.call_indices,
               acc,
               call,
@@ -724,12 +726,32 @@ fn converse(
   }
 }
 
+/// How full the request that made a step's tool calls was: the provider's
+/// input count when it reported one, else the strategy's size, with the
+/// strategy's compaction threshold. A stream that never reported its input
+/// decodes it as 0, which counts as unreported.
+fn request_fill(
+  usage: Option(types.Usage),
+  observation: Option(compaction.Observation),
+) -> Option(extension.Fill) {
+  let compact_at = option.then(observation, fn(seen) { seen.trigger_tokens })
+  let tokens = case usage {
+    Some(usage) if usage.input_tokens > 0 -> Some(usage.input_tokens)
+    _ ->
+      observation
+      |> option.then(fn(seen) { seen.size })
+      |> option.map(size.total_tokens)
+  }
+  option.map(tokens, extension.Fill(_, compact_at))
+}
+
 fn run_tool_step(
   state: Loop,
   id: String,
   step: Int,
   attempt: Int,
   limits: types.ImageLimits,
+  fill: Option(extension.Fill),
   call_indices: List(#(String, Int)),
   acc: #(
     List(#(transcript.Entry, List(Told), Result(repetition.Cell, Nil))),
@@ -756,6 +778,7 @@ fn run_tool_step(
     binding.1,
     call,
     room,
+    fill,
   ))
   #(
     [item, ..ran],
@@ -1031,6 +1054,7 @@ fn run_tool(
   output_index: Int,
   call: types.ToolCall,
   clip_room: Int,
+  fill: Option(extension.Fill),
 ) -> Result(
   #(transcript.Entry, List(Told), Result(repetition.Cell, Nil)),
   String,
@@ -1046,7 +1070,7 @@ fn run_tool(
   case state.progress_running(step, attempt, output_index, call.id, call.name) {
     False -> Error("cancelled before tool execution")
     True -> {
-      let invoked = invoke(state, call, clip_room)
+      let invoked = invoke(state, call, clip_room, fill)
       // Drop the running projection before committing the result. A reset
       // racing with that commit must not snapshot the just-finished call.
       state.progress_finish(progress_id)
@@ -1167,6 +1191,7 @@ fn invoke(
   state: Loop,
   call: types.ToolCall,
   clip_room: Int,
+  fill: Option(extension.Fill),
 ) -> Result(Invoked, String) {
   // Before the hooks, so they judge the cell that runs.
   let call = runtime.as_cell(state.prepared, call)
@@ -1195,6 +1220,7 @@ fn invoke(
             call,
             state.upstream.images,
             clip_room,
+            fill,
           )
       }
   })

@@ -36,7 +36,7 @@ const default_timeout_ms = 300_000
 fn definition() -> types.Tool {
   types.Tool(
     cell_tool.name,
-    "Execute Python in your persistent session. Provide code (string); timeout_ms (integer, 1–3600000) is optional and defaults to 300000. Cells still running after 60 seconds return status=backgrounded and keep running under their cell id, with the original timeout_ms deadline. The session wakes automatically when they finish, so you can end your turn instead of polling or sleeping. Do other useful work without changing variables the running cell uses, or give the user a short status report and end your turn. await cells.cancel(id) cancels a running cell and suppresses its wake; jobs the cell started keep running, and the cancel names them. Read finished results with output.read(id) and await cells.info(id); reading output, source, status, or trace after completion suppresses its wake. Top-level await works. Variables stay alive. asyncio, base64, collections, datetime, functools, hashlib, itertools, json, math, os, pathlib.Path, re, shutil, sys, textwrap and time are already imported, and `from albedo import files` reaches any injected helper. A time.sleep of a second or more raises an error so it does not block the whole kernel: start the work with run() and do other useful work while it runs, and if nothing else is left, give the user a status report first, then wait with await asyncio.sleep(n). Injected tool names (files, run, cells, output, etc.) are reserved in cell globals; choose another variable name. A result is one JSON line, then the printed output as is: status and duration (the cell's wall seconds), value for a final expression, cell_id and repair when a cell fails, and truncated when the output passed the 32 KiB preview: the whole output (up to 16 MiB) is then in the file the result names, under $ALBEDO_HOME/output, kept 14 days, and output.read(cell_id, offset=32768, limit=65536) pages the retained output, including its spill file up to 16 MiB, while the cell is among the 16 most recent; offsets are bytes, and reads crossing discarded output raise. The kernel's memory is capped at 256 MiB: a cell that pushes it past the cap is interrupted and told so, the namespace stays, so del what you no longer need or work in smaller pieces. Failed cells are retained: await cells.read(id) for bounded source, await cells.info(id) for its status (ok, error, interrupted, started, saved) without source, await cells.trace(id) for recorded activity and file changes (traces can omit effects). await output.read_shell(command_id, offset=0, limit=4000) reads retained output from a human's ! shell command in this session without executing anything. It returns {text, next_offset}; follow next_offset until null. Offsets are sanitized UTF-8 bytes; limit is 4–65536, pages never split a codepoint, and capture retains at most 16 MiB. This differs from output.read for kernel cells/jobs.",
+    "Execute Python in your persistent session. Provide code (string); timeout_ms (integer, 1–3600000) is optional and defaults to 300000. Cells still running after 60 seconds return status=backgrounded and keep running under their cell id, with the original timeout_ms deadline. The session wakes automatically when they finish, so you can end your turn instead of polling or sleeping. Do other useful work without changing variables the running cell uses, or give the user a short status report and end your turn. await cells.cancel(id) cancels a running cell and suppresses its wake; jobs the cell started keep running, and the cancel names them. Read finished results with output.read(id) and await cells.info(id); reading output, source, status, or trace after completion suppresses its wake. Top-level await works. Variables stay alive. asyncio, base64, collections, datetime, functools, hashlib, itertools, json, math, os, pathlib.Path, re, shutil, sys, textwrap and time are already imported, and `from albedo import files` reaches any injected helper. A time.sleep of a second or more raises an error so it does not block the whole kernel: start the work with run() and do other useful work while it runs, and if nothing else is left, give the user a status report first, then wait with await asyncio.sleep(n). Injected tool names (files, run, cells, output, etc.) are reserved in cell globals; choose another variable name. A result is one JSON line, then the printed output as is: status and duration (the cell's wall seconds), value for a final expression, cell_id and repair when a cell fails, context_tokens (how many tokens the request that called the cell held) and compact_at (the size at which this session compacts older history) when known, and truncated when the output passed the 32 KiB preview: the whole output (up to 16 MiB) is then in the file the result names, under $ALBEDO_HOME/output, kept 14 days, and output.read(cell_id, offset=32768, limit=65536) pages the retained output, including its spill file up to 16 MiB, while the cell is among the 16 most recent; offsets are bytes, and reads crossing discarded output raise. The kernel's memory is capped at 256 MiB: a cell that pushes it past the cap is interrupted and told so, the namespace stays, so del what you no longer need or work in smaller pieces. Failed cells are retained: await cells.read(id) for bounded source, await cells.info(id) for its status (ok, error, interrupted, started, saved) without source, await cells.trace(id) for recorded activity and file changes (traces can omit effects). await output.read_shell(command_id, offset=0, limit=4000) reads retained output from a human's ! shell command in this session without executing anything. It returns {text, next_offset}; follow next_offset until null. Offsets are sanitized UTF-8 bytes; limit is 4–65536, pages never split a codepoint, and capture retains at most 16 MiB. This differs from output.read for kernel cells/jobs.",
     json.object([
       #("type", json.string("object")),
       #("additionalProperties", json.bool(False)),
@@ -247,7 +247,7 @@ fn outcome_output(
     Error(_) -> False
   }
   extension.Output(
-    json.to_string(outcome_json(id, outcome, repair, busy)),
+    json.to_string(outcome_json(id, outcome, repair, context.fill, busy)),
     images,
     case outcome {
       Ok(python.Outcome(status: cell_status.Succeeded, ..)) -> False
@@ -293,6 +293,7 @@ fn outcome_json(
   id: String,
   outcome: Result(python.Outcome, python.Error),
   repair: List(#(String, json.Json)),
+  fill: Option(extension.Fill),
   busy: Bool,
 ) -> json.Json {
   case outcome {
@@ -304,12 +305,31 @@ fn outcome_json(
         #("output", json.string(outcome.output)),
         #("value", json.string(outcome.value)),
         #("truncated", json.bool(outcome.truncated)),
-        ..list.append(repair, case outcome.image_errors {
-          [] -> []
-          errors -> [#("image_errors", json.array(errors, json.string))]
-        })
+        ..list.flatten([
+          repair,
+          case outcome.image_errors {
+            [] -> []
+            errors -> [#("image_errors", json.array(errors, json.string))]
+          },
+          fill_fields(fill),
+        ])
       ])
     Error(error) -> failure(id, reason(error, busy))
+  }
+}
+
+/// How full the request that ran the cell was, saved with its result so the
+/// model's view of that result never changes between requests.
+fn fill_fields(fill: Option(extension.Fill)) -> List(#(String, json.Json)) {
+  case fill {
+    None -> []
+    Some(extension.Fill(tokens, compact_at)) -> [
+      #("context_tokens", json.int(tokens)),
+      ..case compact_at {
+        Some(limit) -> [#("compact_at", json.int(limit))]
+        None -> []
+      }
+    ]
   }
 }
 
