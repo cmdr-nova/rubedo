@@ -114,8 +114,8 @@ fn replay(
   path: String,
   history: List(Op),
 ) -> #(store.Store, Model) {
-  let sessions = list.map([0, 1, 2], fn(_) { uuid.v7() })
-  let identities = list.map([0, 1, 2, 3], fn(_) { uuid.v7() })
+  let sessions = list.repeat(Nil, 3) |> list.map(fresh_id)
+  let identities = list.repeat(Nil, 4) |> list.map(fresh_id)
   list.each([0, 1], fn(index) { create(ledger, at(sessions, index)) })
   let model = Model(dict.from_list([#(0, 0), #(1, 0)]), dict.new(), dict.new())
   list.fold(history, #(ledger, model), fn(state, op) {
@@ -133,22 +133,16 @@ fn replay(
         #(ledger, Model(..model, opens: dict.delete(model.opens, index)))
       }
       Visit(index, identity) -> {
-        let session = at(sessions, index)
-        let id = case identity {
-          Known(k) -> at(identities, k)
-          Expired -> expired_id()
-          Malformed -> "visit-" <> session
-        }
-        let got = config.visit(ledger, session, id)
         #(
           ledger,
-          expect(model, index, identity, got)
-            |> fn(pair) {
-              let #(expected, model) = pair
-              assert got == expected
-                as { string.inspect(op) <> " answered " <> string.inspect(got) }
-              model
-            },
+          record_visit(
+            ledger,
+            model,
+            at(sessions, index),
+            identities,
+            index,
+            identity,
+          ),
         )
       }
     }
@@ -159,6 +153,30 @@ fn replay(
     })
     #(ledger, model)
   })
+}
+
+fn record_visit(
+  ledger: store.Store,
+  model: Model,
+  session: String,
+  identities: List(String),
+  index: Int,
+  identity: Identity,
+) -> Model {
+  let id = case identity {
+    Known(k) -> at(identities, k)
+    Expired -> expired_id()
+    Malformed -> "visit-" <> session
+  }
+  let got = config.visit(ledger, session, id)
+  let #(expected, model) = expect(model, index, identity, got)
+  assert got == expected
+    as {
+      string.inspect(Visit(index, identity))
+      <> " answered "
+      <> string.inspect(got)
+    }
+  model
 }
 
 /// What the contract answers for a visit, and the model after it.
@@ -311,3 +329,7 @@ fn at(values: List(String), index: Int) -> String {
 
 @external(erlang, "file", "delete")
 fn delete_file(path: String) -> Result(Nil, Nil)
+
+fn fresh_id(_: Nil) -> String {
+  uuid.v7()
+}
