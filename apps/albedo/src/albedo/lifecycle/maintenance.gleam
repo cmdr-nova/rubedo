@@ -474,12 +474,7 @@ fn expire_listed(
 ) -> Nil {
   // Missing replies do not establish that a captured owner is idle. Keep
   // its state files until a later sweep can obtain a real observation.
-  let active = fn(id) {
-    case list.find(reports, fn(entry) { entry.0 == id }) {
-      Ok(entry) -> entry.2.kernel != None || entry.2.running
-      Error(_) -> list.any(sweep.workers, fn(entry) { entry.0 == id })
-    }
-  }
+  let active = expiry_active(reports, sweep, _)
   let protected =
     infos
     |> list.filter(fn(info) { active(info.id) })
@@ -517,6 +512,17 @@ fn expire_listed(
     protected,
     list.map(infos, fn(info) { info.id }),
   )
+}
+
+fn expiry_active(
+  reports: List(#(String, session.Session, session.Report)),
+  sweep: Sweep,
+  id: String,
+) -> Bool {
+  case list.find(reports, fn(entry) { entry.0 == id }) {
+    Ok(entry) -> entry.2.kernel != None || entry.2.running
+    Error(_) -> list.any(sweep.workers, fn(entry) { entry.0 == id })
+  }
 }
 
 /// Delete the kernel state files `reclaim_files` selects at `now`, in system
