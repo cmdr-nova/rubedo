@@ -808,29 +808,7 @@ pub fn dial_waiters_hear_only_after_client_transfer_test() -> Nil {
 fn transfer_attempt(mode: Transfer) -> Nil {
   let runtime = mcp_owner_support.start_runtime()
   let at = process.new_subject()
-  let seams =
-    endpoint.Seams(
-      ..endpoint.seams(),
-      discover: fn(server) {
-        hold(at, "discover", [endpoint.pid(server)])
-        endpoint.discover(server)
-      },
-      transfer: fn(connection, owner) {
-        hold(at, "transfer", [])
-        case mode {
-          Accepted -> client.transfer(connection, owner)
-          Rejected -> Error(Nil)
-          Exception -> {
-            let assert Ok(Nil) = client.transfer(connection, owner)
-            panic as "the transfer reply failed"
-          }
-          Uncertain -> {
-            let assert Ok(Nil) = client.transfer(connection, owner)
-            Error(Nil)
-          }
-        }
-      },
-    )
+  let seams = transfer_seams(mode, at)
   let preparer =
     start_preparer(runtime, fn(owner) {
       bundle.prepare_overlay_with(
@@ -880,4 +858,29 @@ fn transfer_attempt(mode: Transfer) -> Nil {
     }
   }
   cleanup(preparer, runtime)
+}
+
+fn transfer_seams(mode: Transfer, at: Subject(Held)) -> endpoint.Seams {
+  endpoint.Seams(
+    ..endpoint.seams(),
+    discover: fn(server) {
+      hold(at, "discover", [endpoint.pid(server)])
+      endpoint.discover(server)
+    },
+    transfer: fn(connection, owner) {
+      hold(at, "transfer", [])
+      case mode {
+        Accepted -> client.transfer(connection, owner)
+        Rejected -> Error(Nil)
+        Exception -> {
+          let assert Ok(Nil) = client.transfer(connection, owner)
+          panic as "the transfer reply failed"
+        }
+        Uncertain -> {
+          let assert Ok(Nil) = client.transfer(connection, owner)
+          Error(Nil)
+        }
+      }
+    },
+  )
 }
