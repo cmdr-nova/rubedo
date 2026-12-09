@@ -99,24 +99,7 @@ pub fn prompt_values_follow_their_history_test_() -> albedo_property.Timed {
 
 fn apply(s: State, op: Op) -> State {
   case op {
-    Turn -> {
-      let prompt = "turn " <> int.to_string(s.turns)
-      h.push(s.harness, [h.text("ok")])
-      let _ = h.say(s.harness, prompt)
-      h.idle(s.harness, 30_000)
-      let assert Ok(request) =
-        h.requests(s.harness)
-        |> list.filter(fn(request) { !h.is_title(request) })
-        |> list.last
-      let sent = option.unwrap(request.instructions, "")
-      assert string.contains(sent, extension_context)
-      list.each([0, 1], fn(n) {
-        assert string.contains(sent, marker(n))
-          == { s.current.system == Some(n) }
-      })
-      assert string.contains(sent, system_file) == { s.current.system == None }
-      State(..s, turns: s.turns + 1)
-    }
+    Turn -> run_turn(s)
     SetPrompt(system) -> {
       patch(s.harness, Some(option.map(system, prompt_set)), None)
       record(s, Value(..s.current, system:))
@@ -145,32 +128,52 @@ fn apply(s: State, op: Op) -> State {
         })
       State(..s, branches:)
     }
-    Rewind(pick) -> {
-      case positions(s.harness, is_turn_prompt) {
-        [] -> s
-        rows -> {
-          let checkpoint = nth(rows, pick)
-          // The rewind keeps every row before the checkpoint.
-          let through =
-            positions(s.harness, fn(_) { True })
-            |> list.filter(fn(seq) { seq < checkpoint })
-            |> list.last
-            |> option.from_result
-            |> option.unwrap(0)
-          let archive = h.uuid_v7()
-          let assert Ok(_) =
-            session.rewind(s.harness.session, archive, checkpoint, None)
-          let harness = h.reopen(s.harness)
-          assert stored(harness, archive) == s.current
-          let restored = at(s.boundaries, through)
-          State(
-            ..s,
-            harness:,
-            current: restored,
-            boundaries: list.filter(s.boundaries, fn(b) { b.0 <= through }),
-          )
-        }
-      }
+    Rewind(pick) -> rewind_to_prompt(s, pick)
+  }
+}
+
+fn run_turn(s: State) -> State {
+  let prompt = "turn " <> int.to_string(s.turns)
+  h.push(s.harness, [h.text("ok")])
+  let _ = h.say(s.harness, prompt)
+  h.idle(s.harness, 30_000)
+  let assert Ok(request) =
+    h.requests(s.harness)
+    |> list.filter(fn(request) { !h.is_title(request) })
+    |> list.last
+  let sent = option.unwrap(request.instructions, "")
+  assert string.contains(sent, extension_context)
+  list.each([0, 1], fn(n) {
+    assert string.contains(sent, marker(n)) == { s.current.system == Some(n) }
+  })
+  assert string.contains(sent, system_file) == { s.current.system == None }
+  State(..s, turns: s.turns + 1)
+}
+
+fn rewind_to_prompt(s: State, pick: Int) -> State {
+  case positions(s.harness, is_turn_prompt) {
+    [] -> s
+    rows -> {
+      let checkpoint = nth(rows, pick)
+      // The rewind keeps every row before the checkpoint.
+      let through =
+        positions(s.harness, fn(_) { True })
+        |> list.filter(fn(seq) { seq < checkpoint })
+        |> list.last
+        |> option.from_result
+        |> option.unwrap(0)
+      let archive = h.uuid_v7()
+      let assert Ok(_) =
+        session.rewind(s.harness.session, archive, checkpoint, None)
+      let harness = h.reopen(s.harness)
+      assert stored(harness, archive) == s.current
+      let restored = at(s.boundaries, through)
+      State(
+        ..s,
+        harness:,
+        current: restored,
+        boundaries: list.filter(s.boundaries, fn(b) { b.0 <= through }),
+      )
     }
   }
 }
