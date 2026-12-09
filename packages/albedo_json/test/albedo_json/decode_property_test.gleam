@@ -159,29 +159,6 @@ fn duplicated(value: Value) -> Result(String, Nil) {
         )
       Ok("{" <> string.join(fields, ",") <> "}")
     }
-    Object(fields) ->
-      list.find_map(fields, fn(field) {
-        case duplicated(field.1) {
-          Ok(inner) ->
-            Ok(
-              "{"
-              <> string.join(
-                list.map(fields, fn(other) {
-                  "\""
-                  <> escape(other.0)
-                  <> "\":"
-                  <> case other.0 == field.0 {
-                    True -> inner
-                    False -> json.to_string(to_json(other.1))
-                  }
-                }),
-                ",",
-              )
-              <> "}",
-            )
-          Error(Nil) -> Error(Nil)
-        }
-      })
     Array(items) ->
       list.index_fold(items, Error(Nil), fn(found, item, index) {
         case found, duplicated(item) {
