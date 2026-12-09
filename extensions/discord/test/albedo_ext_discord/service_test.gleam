@@ -58,6 +58,14 @@ fn dummy_tables() -> core_tables.Tables {
   )
 }
 
+fn unused_one(_a: a) -> Result(value, String) {
+  Error("unused")
+}
+
+fn unused_three(_a: a, _b: b, _c: c) -> Result(value, String) {
+  Error("unused")
+}
+
 fn test_daemon(ledger_store: store.Store) -> sdk_extension.Daemon {
   let scoped =
     storage.new(ledger_store, "discord", ledger.tables)
@@ -67,44 +75,62 @@ fn test_daemon(ledger_store: store.Store) -> sdk_extension.Daemon {
   assert worktree.ensure_dir(home) == Ok(Nil)
   sdk_extension.Daemon(
     home,
-    input.Inbox(
-      initialise: fn(_) { Ok(Nil) },
-      post: fn(_, _) { Ok(False) },
-      post_in: fn(_, _) { Ok(False) },
-      post_image_event_in: fn(_, _) { Ok(False) },
-      defer_events_in: fn(_, _, _, _) { Ok(Nil) },
-      withdraw: fn(_, _, _) { Ok(False) },
-      waiting: fn(_, _, _) { Ok([]) },
-    ),
-    fn(_, _, _) { Error("unused") },
+    test_inbox(),
+    unused_three,
     fn(_, _) { [] },
-    fn(_) { fn(_, _) { [] } },
+    fn(_) { no_efforts },
     fn() { [] },
     fn() { Ok([]) },
     fn(_, _, _) { Nil },
     fn(_, _) { Nil },
     fn(_, _) { "" },
-    fn(s) {
-      command.Context(fn(_) { Ok(command.JsonState(json.null())) }, s, fn() {
-        Error(Nil)
-      })
-    },
-    fn(_) { Error("unused") },
+    test_command_context,
+    unused_one,
     fn() { Error(Nil) },
-    kernel.Jobs(list: fn(_, _) { Ok([]) }, read: fn(_, _, _, _, _) {
-      Error(kernel.Unavailable("unused"))
-    }),
-    hosts.Hosts(
-      observe: fn(t, _) {
-        hosts.Observation(t, "unknown", None, None, None, None)
-      },
-      exists: fn(_, _) { Error(hosts.Warming) },
-      workspace: fn(_) { Error(location.Invalid("/missing")) },
-    ),
+    test_jobs(),
+    test_hosts(),
     worktree.no_origins(),
     fn(_) { dict.new() },
     scoped,
   )
+}
+
+fn test_inbox() -> input.Inbox {
+  input.Inbox(
+    initialise: fn(_) { Ok(Nil) },
+    post: fn(_, _) { Ok(False) },
+    post_in: fn(_, _) { Ok(False) },
+    post_image_event_in: fn(_, _) { Ok(False) },
+    defer_events_in: fn(_, _, _, _) { Ok(Nil) },
+    withdraw: fn(_, _, _) { Ok(False) },
+    waiting: fn(_, _, _) { Ok([]) },
+  )
+}
+
+fn test_hosts() -> hosts.Hosts {
+  hosts.Hosts(
+    observe: fn(t, _) {
+      hosts.Observation(t, "unknown", None, None, None, None)
+    },
+    exists: fn(_, _) { Error(hosts.Warming) },
+    workspace: fn(_) { Error(location.Invalid("/missing")) },
+  )
+}
+
+fn test_jobs() -> kernel.Jobs {
+  kernel.Jobs(list: fn(_, _) { Ok([]) }, read: fn(_, _, _, _, _) {
+    Error(kernel.Unavailable("unused"))
+  })
+}
+
+fn test_command_context(s: String) -> command.Context {
+  command.Context(fn(_) { Ok(command.JsonState(json.null())) }, s, fn() {
+    Error(Nil)
+  })
+}
+
+fn no_efforts(_profile: String, _model: String) -> List(effort) {
+  []
 }
 
 fn initialise_db(conn: sqlight.Connection) -> Result(Nil, String) {
