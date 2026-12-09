@@ -599,278 +599,7 @@ pub fn start(
   home: String,
 ) -> Result(Session, actor.StartError) {
   actor.new_with_initialiser(10_000, fn(self) {
-    albedo_process.label(atom.create("albedo_session"), info.id)
-    // The one write a start waits for: registration is ordered with deletion
-    // claims on the writer. Orphaned shell commands end in the same turn.
-    use interrupted <- result.try(
-      store.query(runtime.ledger(host), fn(db) {
-        use active <- result.try(operations.active_compaction_in(db, info.id))
-        use _ <- result.try(
-          family.open_in(db, info.id) |> result.map_error(refusal.explain),
-        )
-        live_register(info.id, self)
-        use _ <- result.try(shell_commands_sql.interrupt_orphans_in(
-          db:,
-          session: info.id,
-        ))
-        use _ <- result.try(operations.interrupt_compactions_in(db, info.id))
-        Ok(active)
-      }),
-    )
-    let info = case interrupted {
-      True -> session_info.Info(..info, stage: session_info.Interrupted)
-      False -> info
-    }
-    // Watched before the read, so a move finishing in between still lands.
-    moves.watch(info.id, fn(record) {
-      process.send(self, MovedAway(moves.refusal(record).detail))
-    })
-    let moved =
-      moves.moved(runtime.ledger(host), info.id)
-      |> result.unwrap(None)
-      |> option.map(fn(record) { moves.refusal(record).detail })
-    use latest_usage <- result.try(conversation.load_usage(
-      runtime.ledger(host),
-      info.id,
-    ))
-    use spent <- result.try(conversation.load_spend(
-      runtime.ledger(host),
-      info.id,
-    ))
-    use captured <- result.try(
-      conversation.capture(runtime.ledger(host), info.id)
-      |> result.map_error(refusal.explain),
-    )
-    let recovered = case info.stage {
-      session_info.Idle | session_info.Importing -> {
-        active_output.finish_recovery(home, info.id, [])
-        False
-      }
-      _ ->
-        session_salvage.recover_crashed(
-          runtime.ledger(host),
-          home,
-          info,
-          captured.history_high_water,
-        )
-    }
-    use captured <- result.try(case recovered {
-      True ->
-        conversation.capture(runtime.ledger(host), info.id)
-        |> result.map_error(refusal.explain)
-      False -> Ok(captured)
-    })
-    let saved_switch = case
-      conversation.pending_switch(runtime.ledger(host), info.id)
-    {
-      Ok(found) -> found
-      Error(reason) -> {
-        log.warning("pending switch load skipped: " <> reason)
-        None
-      }
-    }
-    let saved_side = case
-      session_side_question.load(runtime.ledger(host), info.id)
-    {
-      Ok(found) -> found
-      Error(reason) -> {
-        log.warning("side question load skipped: " <> reason)
-        None
-      }
-    }
-    let now_sys = albedo_clock.system_ms()
-    let now_mono = albedo_clock.monotonic_ms()
-    let active_holds = case
-      mail.active_holds(runtime.ledger(host), info.id, now_sys)
-    {
-      Ok(rows) -> rows
-      Error(reason) -> {
-        log.warning("active holds load skipped: " <> reason)
-        []
-      }
-    }
-    let max_hold = albedo_clock.delay_ms(hold_ms)
-    let held_map =
-      list.fold(active_holds, dict.new(), fn(acc, entry) {
-        let #(id, until) = entry
-        let remaining = int.clamp(until - now_sys, 1, max_hold)
-        let deadline = now_mono + remaining
-        let _timer =
-          process.send_after(self, remaining, HoldLapsed(id, deadline))
-        dict.insert(acc, id, deadline)
-      })
-    use marker <- result.try(stored_history.acp_marker(
-      storage.host(runtime.ledger(host)),
-      info.id,
-    ))
-    use pinned <- result.try(conversation.prompt_pin(
-      runtime.ledger(host),
-      info.id,
-    ))
-    use prepared_head <- result.try(conversation.prepared_head(
-      runtime.ledger(host),
-      info.id,
-    ))
-    use shells <- result.try(shell_commands.pending(
-      runtime.ledger(host),
-      info.id,
-    ))
-    process.send(self, FlushAttached)
-    case conversation.resumable(info.stage) {
-      True -> process.send(self, Resume)
-      False -> Nil
-    }
-    let activity = case info.stage {
-      session_info.Idle -> turn.Resting
-      _ -> turn.Interrupted
-    }
-    // A finished command's receipt waits in the inbox; one that finished
-    // before this session loaded is posted now (once: its key is its id).
-    list.each(shells, fn(command) {
-      case command.status {
-        shell_commands.Running -> Ok(False)
-        _ ->
-          mail.post_input(
-            runtime.ledger(host),
-            shell_commands.receipt(info.id, command),
-          )
-      }
-    })
-    // What waits in the inbox starts a turn once the session is up. A closed
-    // agent leaves the letters it was sent there.
-    let closed =
-      families.closed(storage.host(runtime.ledger(host)), info.id) == Ok(True)
-    use waiting <- result.try(inbox.waiting(
-      runtime.ledger(host),
-      info.id,
-      [],
-      closed,
-    ))
-    let unheld =
-      list.take_while(waiting, fn(row) { !dict.has_key(held_map, row.id) })
-    let start_pending = turn.starts_turn(unheld)
-    case start_pending {
-      False -> Nil
-      True -> process.send(self, StartQueued)
-    }
-    case saved_switch, conversation.resumable(info.stage) {
-      Some(_), False -> process.send(self, ApplyPendingSwitch)
-      _, _ -> Nil
-    }
-    case captured.history_high_water > 0 {
-      True -> process.send(self, ResumeTitle)
-      False -> Nil
-    }
-    let generation = new_generation()
-    let state =
-      session_state.State(
-        title_job: None,
-        title_revision: 0,
-        active_output: active_output.new(home, info.id, generation)
-          |> active_output.set_high_water(captured.history_high_water),
-        side_question: saved_side,
-        shell_commands: shells,
-        shell_worker: None,
-        info: info,
-        acp: option.is_some(marker),
-        host: host,
-        kernel: None,
-        released: None,
-        prepared: None,
-        rest_token: 0,
-        home: home,
-        self: self,
-        history: None,
-        results_settled: False,
-        latest_usage: latest_usage,
-        spent: spent,
-        activity: activity,
-        pending_switch: option.map(saved_switch, fn(p) {
-          session_state.PendingSwitch(p.0, p.1, p.2)
-        }),
-        history_rewritten: False,
-        shaken: [],
-        admitting: 0,
-        finishing: False,
-        pending_agent_close: None,
-        active_submissions: [],
-        sequence: 0,
-        events: event_buffer.new(),
-        watchers: [],
-        notice: None,
-        context: session_state.unprepared(),
-        pin: case pinned {
-          Some(#(prompt, head)) -> loop.Pinned(prompt, Some(head))
-          None -> loop.Unpinned
-        },
-        prepared_head: prepared_head,
-        last_touch: albedo_clock.monotonic_ms(),
-        booting: None,
-        boot_ticket: None,
-        boot_token: 0,
-        workspace_reset: None,
-        workspace_probe: None,
-        start_pending:,
-        releasing: None,
-        checkpointing: None,
-        closing: False,
-        blocked_until: 0,
-        blocking: None,
-        safety_halted: None,
-        holding_failure: False,
-        event_hold: None,
-        inbox_changed_during_run: False,
-        held: held_map,
-        generation: generation,
-        tool_progress: tool_progress_state.new(),
-        progress_timer_token: 0,
-        progress_timer: None,
-        live_activity: session_activity.request(
-          session_activity.new(usage.now()),
-          captured.current_request,
-        ),
-        announced_status: None,
-        announced_kernel: None,
-        announced_glances: None,
-        glances_due: GlancesDue,
-        kernel_changed: KernelJobs,
-        glance_timer: None,
-        pending_output: [],
-        output_timer: None,
-        output_published_at: albedo_clock.monotonic_ms(),
-        publish_output: PublishOutput,
-        draft_timer: None,
-        flush_draft: FlushDraft,
-        landed: Landed,
-        writing: 0,
-        captures: [],
-        moved: moved,
-      )
-    command_state.register(info.id, fn(op) {
-      command_op(self, host, home, info.id, op)
-    })
-    bus.register_owner(
-      info.id,
-      process.self(),
-      fn(text) { process.send(self, AgentProgress(text)) },
-      fn() { process.send(self, CatalogLoaded) },
-    )
-    // Whoever stores a row in this session's inbox, it hears after the
-    // commit.
-    let actor_pid = process.self()
-    mail.register(info.id, fn() {
-      process.send(self, InboxChanged)
-      process.is_alive(actor_pid)
-    })
-    Ok(
-      actor.initialised(state)
-      |> actor.returning(self)
-      |> actor.selecting(
-        process.new_selector()
-        |> process.select(self)
-        |> process.select_monitors(Down),
-      ),
-    )
+    initialise_session(host, info, home, self)
   })
   |> actor.on_message(fn(state, message) {
     case message {
@@ -884,6 +613,328 @@ pub fn start(
     process.unlink(p.pid)
     p.data
   })
+}
+
+fn register_session(
+  host: runtime.Runtime,
+  id: String,
+  self: Session,
+) -> Result(Bool, String) {
+  store.query(runtime.ledger(host), fn(db) {
+    use active <- result.try(operations.active_compaction_in(db, id))
+    use _ <- result.try(
+      family.open_in(db, id) |> result.map_error(refusal.explain),
+    )
+    live_register(id, self)
+    use _ <- result.try(shell_commands_sql.interrupt_orphans_in(
+      db:,
+      session: id,
+    ))
+    use _ <- result.try(operations.interrupt_compactions_in(db, id))
+    Ok(active)
+  })
+}
+
+fn recover_session_history(
+  host: runtime.Runtime,
+  home: String,
+  info: conversation.Info,
+) -> Result(conversation.CapturedInfo, String) {
+  use captured <- result.try(
+    conversation.capture(runtime.ledger(host), info.id)
+    |> result.map_error(refusal.explain),
+  )
+  let recovered = case info.stage {
+    session_info.Idle | session_info.Importing -> {
+      active_output.finish_recovery(home, info.id, [])
+      False
+    }
+    _ ->
+      session_salvage.recover_crashed(
+        runtime.ledger(host),
+        home,
+        info,
+        captured.history_high_water,
+      )
+  }
+  case recovered {
+    True ->
+      conversation.capture(runtime.ledger(host), info.id)
+      |> result.map_error(refusal.explain)
+    False -> Ok(captured)
+  }
+}
+
+fn restore_input_holds(
+  host: runtime.Runtime,
+  id: String,
+  self: Session,
+) -> dict.Dict(String, Int) {
+  let now_sys = albedo_clock.system_ms()
+  let now_mono = albedo_clock.monotonic_ms()
+  let active_holds = case mail.active_holds(runtime.ledger(host), id, now_sys) {
+    Ok(rows) -> rows
+    Error(reason) -> {
+      log.warning("active holds load skipped: " <> reason)
+      []
+    }
+  }
+  let max_hold = albedo_clock.delay_ms(hold_ms)
+  list.fold(active_holds, dict.new(), fn(acc, entry) {
+    let #(id, until) = entry
+    let remaining = int.clamp(until - now_sys, 1, max_hold)
+    let deadline = now_mono + remaining
+    let _timer = process.send_after(self, remaining, HoldLapsed(id, deadline))
+    dict.insert(acc, id, deadline)
+  })
+}
+
+fn post_finished_shell_receipts(
+  host: runtime.Runtime,
+  id: String,
+  shells: List(shell_commands.Command),
+) -> Nil {
+  list.each(shells, fn(command) {
+    case command.status {
+      shell_commands.Running -> Ok(False)
+      _ ->
+        mail.post_input(
+          runtime.ledger(host),
+          shell_commands.receipt(id, command),
+        )
+    }
+  })
+}
+
+fn schedule_waiting_inputs(
+  host: runtime.Runtime,
+  id: String,
+  self: Session,
+  held_map: dict.Dict(String, Int),
+) -> Result(Bool, String) {
+  let closed =
+    families.closed(storage.host(runtime.ledger(host)), id) == Ok(True)
+  use waiting <- result.try(inbox.waiting(runtime.ledger(host), id, [], closed))
+  let unheld =
+    list.take_while(waiting, fn(row) { !dict.has_key(held_map, row.id) })
+  let start_pending = turn.starts_turn(unheld)
+  case start_pending {
+    False -> Nil
+    True -> process.send(self, StartQueued)
+  }
+  Ok(start_pending)
+}
+
+fn register_session_observers(
+  id: String,
+  self: Session,
+  host: runtime.Runtime,
+  home: String,
+) -> Nil {
+  command_state.register(id, fn(op) { command_op(self, host, home, id, op) })
+  bus.register_owner(
+    id,
+    process.self(),
+    fn(text) { process.send(self, AgentProgress(text)) },
+    fn() { process.send(self, CatalogLoaded) },
+  )
+  // Whoever stores a row in this session's inbox, it hears after the
+  // commit.
+  let actor_pid = process.self()
+  mail.register(id, fn() {
+    process.send(self, InboxChanged)
+    process.is_alive(actor_pid)
+  })
+}
+
+fn optional_session_data(
+  saved: Result(Option(a), String),
+  name: String,
+) -> Option(a) {
+  case saved {
+    Ok(found) -> found
+    Error(reason) -> {
+      log.warning(name <> " load skipped: " <> reason)
+      None
+    }
+  }
+}
+
+fn initialise_session(
+  host: runtime.Runtime,
+  info: conversation.Info,
+  home: String,
+  self: Session,
+) -> Result(actor.Initialised(State, Message, Session), String) {
+  albedo_process.label(atom.create("albedo_session"), info.id)
+  // The one write a start waits for: registration is ordered with deletion
+  // claims on the writer. Orphaned shell commands end in the same turn.
+  use interrupted <- result.try(register_session(host, info.id, self))
+  let info = case interrupted {
+    True -> session_info.Info(..info, stage: session_info.Interrupted)
+    False -> info
+  }
+  // Watched before the read, so a move finishing in between still lands.
+  moves.watch(info.id, fn(record) {
+    process.send(self, MovedAway(moves.refusal(record).detail))
+  })
+  let moved =
+    moves.moved(runtime.ledger(host), info.id)
+    |> result.unwrap(None)
+    |> option.map(fn(record) { moves.refusal(record).detail })
+  use latest_usage <- result.try(conversation.load_usage(
+    runtime.ledger(host),
+    info.id,
+  ))
+  use spent <- result.try(conversation.load_spend(runtime.ledger(host), info.id))
+  use captured <- result.try(recover_session_history(host, home, info))
+  let saved_switch =
+    optional_session_data(
+      conversation.pending_switch(runtime.ledger(host), info.id),
+      "pending switch",
+    )
+  let saved_side =
+    optional_session_data(
+      session_side_question.load(runtime.ledger(host), info.id),
+      "side question",
+    )
+  let held_map = restore_input_holds(host, info.id, self)
+  use marker <- result.try(stored_history.acp_marker(
+    storage.host(runtime.ledger(host)),
+    info.id,
+  ))
+  use pinned <- result.try(conversation.prompt_pin(
+    runtime.ledger(host),
+    info.id,
+  ))
+  use prepared_head <- result.try(conversation.prepared_head(
+    runtime.ledger(host),
+    info.id,
+  ))
+  use shells <- result.try(shell_commands.pending(runtime.ledger(host), info.id))
+  process.send(self, FlushAttached)
+  case conversation.resumable(info.stage) {
+    True -> process.send(self, Resume)
+    False -> Nil
+  }
+  let activity = case info.stage {
+    session_info.Idle -> turn.Resting
+    _ -> turn.Interrupted
+  }
+  // A finished command's receipt waits in the inbox; one that finished
+  // before this session loaded is posted now (once: its key is its id).
+  post_finished_shell_receipts(host, info.id, shells)
+  // What waits in the inbox starts a turn once the session is up. A closed
+  // agent leaves the letters it was sent there.
+  use start_pending <- result.try(schedule_waiting_inputs(
+    host,
+    info.id,
+    self,
+    held_map,
+  ))
+  case saved_switch, conversation.resumable(info.stage) {
+    Some(_), False -> process.send(self, ApplyPendingSwitch)
+    _, _ -> Nil
+  }
+  case captured.history_high_water > 0 {
+    True -> process.send(self, ResumeTitle)
+    False -> Nil
+  }
+  let generation = new_generation()
+  let state =
+    session_state.State(
+      title_job: None,
+      title_revision: 0,
+      active_output: active_output.new(home, info.id, generation)
+        |> active_output.set_high_water(captured.history_high_water),
+      side_question: saved_side,
+      shell_commands: shells,
+      shell_worker: None,
+      info: info,
+      acp: option.is_some(marker),
+      host: host,
+      kernel: None,
+      released: None,
+      prepared: None,
+      rest_token: 0,
+      home: home,
+      self: self,
+      history: None,
+      results_settled: False,
+      latest_usage: latest_usage,
+      spent: spent,
+      activity: activity,
+      pending_switch: option.map(saved_switch, fn(p) {
+        session_state.PendingSwitch(p.0, p.1, p.2)
+      }),
+      history_rewritten: False,
+      shaken: [],
+      admitting: 0,
+      finishing: False,
+      pending_agent_close: None,
+      active_submissions: [],
+      sequence: 0,
+      events: event_buffer.new(),
+      watchers: [],
+      notice: None,
+      context: session_state.unprepared(),
+      pin: case pinned {
+        Some(#(prompt, head)) -> loop.Pinned(prompt, Some(head))
+        None -> loop.Unpinned
+      },
+      prepared_head: prepared_head,
+      last_touch: albedo_clock.monotonic_ms(),
+      booting: None,
+      boot_ticket: None,
+      boot_token: 0,
+      workspace_reset: None,
+      workspace_probe: None,
+      start_pending:,
+      releasing: None,
+      checkpointing: None,
+      closing: False,
+      blocked_until: 0,
+      blocking: None,
+      safety_halted: None,
+      holding_failure: False,
+      event_hold: None,
+      inbox_changed_during_run: False,
+      held: held_map,
+      generation: generation,
+      tool_progress: tool_progress_state.new(),
+      progress_timer_token: 0,
+      progress_timer: None,
+      live_activity: session_activity.request(
+        session_activity.new(usage.now()),
+        captured.current_request,
+      ),
+      announced_status: None,
+      announced_kernel: None,
+      announced_glances: None,
+      glances_due: GlancesDue,
+      kernel_changed: KernelJobs,
+      glance_timer: None,
+      pending_output: [],
+      output_timer: None,
+      output_published_at: albedo_clock.monotonic_ms(),
+      publish_output: PublishOutput,
+      draft_timer: None,
+      flush_draft: FlushDraft,
+      landed: Landed,
+      writing: 0,
+      captures: [],
+      moved: moved,
+    )
+  register_session_observers(info.id, self, host, home)
+  Ok(
+    actor.initialised(state)
+    |> actor.returning(self)
+    |> actor.selecting(
+      process.new_selector()
+      |> process.select(self)
+      |> process.select_monitors(Down),
+    ),
+  )
 }
 
 /// Take these rows out of the session's queue for good and return the ones
