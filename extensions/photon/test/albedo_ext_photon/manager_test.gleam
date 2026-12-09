@@ -112,20 +112,7 @@ pub fn cached_state_avoids_rereads_on_line_and_lookup_and_invalidates_on_change_
   use <- albedo_protect.finally(run: _, after: fn() { stop_cell(state_cell) })
   let helpers = process.new_subject()
   let gw = manager.new()
-  let deps =
-    manager.Deps(
-      tick_ms: 60_000,
-      read_config: fn() {
-        update_cell(state_cell, fn(s) { #(s.0, s.1 + 1, s.2) }).0
-      },
-      is_permitted: fn(p) {
-        let _ = update_cell(state_cell, fn(s) { #(s.0, s.1, s.2 + 1) })
-        selection.deliverable(db, p.session, "photon")
-      },
-      read_threaded: fn() { False },
-      open_helper: spawn_stub_helper(helpers, ready: True),
-      send_reply: fn(_, _, _, _, _, _) { Ok("sent-ok") },
-    )
+  let deps = counted_deps(db, helpers, state_cell)
   let assert Ok(_) = manager.start_with(gw, startup, deps)
   use <- albedo_protect.finally(run: _, after: fn() { manager.stop(gw) })
 
@@ -170,6 +157,26 @@ pub fn cached_state_avoids_rereads_on_line_and_lookup_and_invalidates_on_change_
     })
   let _ = await_ready(gw, pair)
   assert helper_port.pid(helper2) != helper_port.pid(helper1)
+}
+
+fn counted_deps(
+  db: storage.Storage,
+  helpers: Subject(helper_port.Helper),
+  state_cell: Subject(CellMsg(#(option.Option(config.Loaded), Int, Int))),
+) -> manager.Deps {
+  manager.Deps(
+    tick_ms: 60_000,
+    read_config: fn() {
+      update_cell(state_cell, fn(s) { #(s.0, s.1 + 1, s.2) }).0
+    },
+    is_permitted: fn(p) {
+      let _ = update_cell(state_cell, fn(s) { #(s.0, s.1, s.2 + 1) })
+      selection.deliverable(db, p.session, "photon")
+    },
+    read_threaded: fn() { False },
+    open_helper: spawn_stub_helper(helpers, ready: True),
+    send_reply: fn(_, _, _, _, _, _) { Ok("sent-ok") },
+  )
 }
 
 /// Regression: `photon setup --session B` while session A's helper still runs.
