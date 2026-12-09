@@ -195,64 +195,9 @@ pub fn responses_reasoning_and_message_parts_property_test() -> Nil {
     150,
     responses_case_gen(),
   )
-  let base = [
-    #("type", json.string("reasoning")),
-    #("id", json.string("rs_1")),
-    #(
-      "summary",
-      json.array(summary_parts, reasoning_part_json("summary_text", _)),
-    ),
-    #(
-      "content",
-      json.array(content_parts, reasoning_part_json("reasoning_text", _)),
-    ),
-  ]
-  let reasoning_fields = case encrypted {
-    Some(blob) -> [#("encrypted_content", json.string(blob)), ..base]
-    None -> base
-  }
-  let assert Ok(reasoning_item) =
-    json.object(reasoning_fields)
-    |> json.to_string
-    |> json.parse(types.replay_decoder(types.Responses))
+  assert_reasoning_parts(summary_parts, content_parts, encrypted)
 
-  let expected_summary =
-    option.values(summary_parts) |> list.filter(fn(s) { s != "" })
-  let expected_content =
-    option.values(content_parts) |> list.filter(fn(s) { s != "" })
-  let expected_both =
-    list.append(expected_summary, expected_content)
-    |> list.unique
-    |> string.join("\n")
-
-  assert message_content.summary_thinking_text(reasoning_item) == expected_both
-  assert compaction.assistant_thinking(reasoning_item) == expected_both
-  let expected_thinking = case expected_summary {
-    [] -> string.join(expected_content, "\n\n")
-    _ -> string.join(expected_summary, "\n\n")
-  }
-  assert message_content.thinking_text(reasoning_item) == expected_thinking
-  assert !contains(
-    compaction.render_summary_input(types.Replay(reasoning_item)),
-    "ENC_BLOB",
-  )
-
-  let encoded_msg_parts =
-    list.map(msg_parts, fn(part) {
-      case part {
-        OutText(value) ->
-          json.object([
-            #("type", json.string("output_text")),
-            #("text", json.string(value)),
-          ])
-        OutRefusal(value) ->
-          json.object([
-            #("type", json.string("refusal")),
-            #("refusal", json.string(value)),
-          ])
-        MissingText -> json.object([#("type", json.string("output_text"))])
-      }
-    })
+  let encoded_msg_parts = encode_message_parts(msg_parts)
   let msg_body =
     json.object([
       #("type", json.string("message")),
@@ -314,6 +259,72 @@ pub fn responses_reasoning_and_message_parts_property_test() -> Nil {
         == [Some(spoken)]
     }
   }
+}
+
+fn assert_reasoning_parts(
+  summary_parts: List(Option(String)),
+  content_parts: List(Option(String)),
+  encrypted: Option(String),
+) -> Nil {
+  let base = [
+    #("type", json.string("reasoning")),
+    #("id", json.string("rs_1")),
+    #(
+      "summary",
+      json.array(summary_parts, reasoning_part_json("summary_text", _)),
+    ),
+    #(
+      "content",
+      json.array(content_parts, reasoning_part_json("reasoning_text", _)),
+    ),
+  ]
+  let reasoning_fields = case encrypted {
+    Some(blob) -> [#("encrypted_content", json.string(blob)), ..base]
+    None -> base
+  }
+  let assert Ok(reasoning_item) =
+    json.object(reasoning_fields)
+    |> json.to_string
+    |> json.parse(types.replay_decoder(types.Responses))
+
+  let expected_summary =
+    option.values(summary_parts) |> list.filter(fn(s) { s != "" })
+  let expected_content =
+    option.values(content_parts) |> list.filter(fn(s) { s != "" })
+  let expected_both =
+    list.append(expected_summary, expected_content)
+    |> list.unique
+    |> string.join("\n")
+
+  assert message_content.summary_thinking_text(reasoning_item) == expected_both
+  assert compaction.assistant_thinking(reasoning_item) == expected_both
+  let expected_thinking = case expected_summary {
+    [] -> string.join(expected_content, "\n\n")
+    _ -> string.join(expected_summary, "\n\n")
+  }
+  assert message_content.thinking_text(reasoning_item) == expected_thinking
+  assert !contains(
+    compaction.render_summary_input(types.Replay(reasoning_item)),
+    "ENC_BLOB",
+  )
+}
+
+fn encode_message_parts(msg_parts: List(MsgPart)) -> List(json.Json) {
+  list.map(msg_parts, fn(part) {
+    case part {
+      OutText(value) ->
+        json.object([
+          #("type", json.string("output_text")),
+          #("text", json.string(value)),
+        ])
+      OutRefusal(value) ->
+        json.object([
+          #("type", json.string("refusal")),
+          #("refusal", json.string(value)),
+        ])
+      MissingText -> json.object([#("type", json.string("output_text"))])
+    }
+  })
 }
 
 fn chat_replay_gen() -> Generator(#(Option(String), List(types.ToolCall))) {
