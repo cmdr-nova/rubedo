@@ -40,75 +40,74 @@ type Message {
 }
 
 pub fn a_messages_stream_reads_back_the_blocks_it_encodes_test_() -> albedo_property.Timed {
-  albedo_property.within(3600, fn() {
-    use #(message, interleave) <- albedo_property.run(
-      300,
-      qcheck.tuple2(message(), qcheck.bool()),
-    )
-    let #(result, text, thinking, calls) =
-      read(encode(message, interleave), True)
-    let assert Ok(turn) = result as "a complete stream failed"
-    let texts =
-      list.filter_map(message.blocks, fn(block) {
-        case block {
-          Text(chunks) -> Ok(string.concat(chunks))
-          _ -> Error(Nil)
-        }
-      })
-    let thoughts =
-      list.filter_map(message.blocks, fn(block) {
-        case block {
-          Thinking(chunks, _) -> Ok(string.concat(chunks))
-          _ -> Error(Nil)
-        }
-      })
-    let tools =
-      list.filter_map(message.blocks, fn(block) {
-        case block {
-          Tool(id, name, input) ->
-            Ok(types.ToolCall(id, name, arguments(input)))
-          _ -> Error(Nil)
-        }
-      })
-    // Streamed deltas arrive in wire order; the settled text in block order.
-    assert string.length(text) == string.length(string.concat(texts))
-    assert string.length(thinking) == string.length(string.concat(thoughts))
-    assert turn.tool_calls == tools
-    assert announced_before_arguments(calls)
-    assert list.map(turn.call_indices, fn(binding) {
-        list.key_find(announcements(calls), binding.1)
-      })
-      == list.map(tools, fn(call) { Ok(#(call.id, call.name)) })
-    assert turn.finish
-      == case message.stop, tools {
-        "max_tokens", _ -> types.LengthLimit
-        _, [] -> types.Complete
-        _, _ -> types.ToolCalls
+  use <- albedo_property.within(3600)
+  use #(message, interleave) <- albedo_property.run(
+    300,
+    qcheck.tuple2(message(), qcheck.bool()),
+  )
+  let #(result, text, thinking, calls) = read(encode(message, interleave), True)
+  let assert Ok(turn) = result as "a complete stream failed"
+  let texts =
+    list.filter_map(message.blocks, fn(block) {
+      case block {
+        Text(chunks) -> Ok(string.concat(chunks))
+        _ -> Error(Nil)
       }
-    assert option.map(turn.usage, fn(usage) {
-        #(usage.input_tokens, usage.output_tokens)
-      })
-      == Some(#(message.input_tokens, message.output_tokens))
-    let assert [item] = turn.output
-    let replay = types.replay_value(item)
-    assert decode.run(replay, decode.at(["content"], decode.string))
-      == Ok(string.concat(texts))
-    // Native blocks replay in order with their signatures; an unsigned
-    // thinking block cannot be replayed to Claude and is left out.
-    assert native(replay)
-      == list.filter_map(message.blocks, fn(block) {
-        case block {
-          Text(chunks) -> Ok(#("text", string.concat(chunks)))
-          Thinking(_, []) -> Error(Nil)
-          Thinking(chunks, signature) ->
-            Ok(#(
-              "thinking",
-              string.concat(chunks) <> "|" <> string.concat(signature),
-            ))
-          Redacted(data) -> Ok(#("redacted_thinking", data))
-          Tool(id, _, _) -> Ok(#("tool_use", id))
-        }
-      })
+    })
+  let thoughts =
+    list.filter_map(message.blocks, fn(block) {
+      case block {
+        Thinking(chunks, _) -> Ok(string.concat(chunks))
+        _ -> Error(Nil)
+      }
+    })
+  let tools = expected_tool_calls(message.blocks)
+  // Streamed deltas arrive in wire order; the settled text in block order.
+  assert string.length(text) == string.length(string.concat(texts))
+  assert string.length(thinking) == string.length(string.concat(thoughts))
+  assert turn.tool_calls == tools
+  assert announced_before_arguments(calls)
+  assert list.map(turn.call_indices, fn(binding) {
+      list.key_find(announcements(calls), binding.1)
+    })
+    == list.map(tools, fn(call) { Ok(#(call.id, call.name)) })
+  assert turn.finish
+    == case message.stop, tools {
+      "max_tokens", _ -> types.LengthLimit
+      _, [] -> types.Complete
+      _, _ -> types.ToolCalls
+    }
+  assert option.map(turn.usage, fn(usage) {
+      #(usage.input_tokens, usage.output_tokens)
+    })
+    == Some(#(message.input_tokens, message.output_tokens))
+  let assert [item] = turn.output
+  let replay = types.replay_value(item)
+  assert decode.run(replay, decode.at(["content"], decode.string))
+    == Ok(string.concat(texts))
+  // Native blocks replay in order with their signatures; an unsigned
+  // thinking block cannot be replayed to Claude and is left out.
+  assert native(replay)
+    == list.filter_map(message.blocks, expected_native_block)
+}
+
+fn expected_native_block(block: Block) -> Result(#(String, String), Nil) {
+  case block {
+    Text(chunks) -> Ok(#("text", string.concat(chunks)))
+    Thinking(_, []) -> Error(Nil)
+    Thinking(chunks, signature) ->
+      Ok(#("thinking", string.concat(chunks) <> "|" <> string.concat(signature)))
+    Redacted(data) -> Ok(#("redacted_thinking", data))
+    Tool(id, _, _) -> Ok(#("tool_use", id))
+  }
+}
+
+fn expected_tool_calls(blocks: List(Block)) -> List(types.ToolCall) {
+  list.filter_map(blocks, fn(block) {
+    case block {
+      Tool(id, name, input) -> Ok(types.ToolCall(id, name, arguments(input)))
+      _ -> Error(Nil)
+    }
   })
 }
 
