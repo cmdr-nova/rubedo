@@ -325,75 +325,9 @@ pub fn host_only_extension_extractors_refuse_declared_handles_test() -> Nil {
     )
   let assert Error(_) = extension.install([], [], [], startup)
 
-  let transfer_adapter =
-    transfer.Adapter(
-      ..transfer.declare("ext", [], []),
-      bindings: fn(_) {
-        ping()
-        Ok([])
-      },
-      disarm: fn(_, _) {
-        ping()
-        Ok(Nil)
-      },
-      occurrences: fn(_, _, _) {
-        ping()
-        Ok([])
-      },
-      refuse: fn(_, _) {
-        ping()
-        Ok(None)
-      },
-      activate: fn(_, _) {
-        ping()
-        Ok([])
-      },
-    )
-  let strategy =
-    compaction.Strategy(
-      "ext",
-      fn(_, _) {
-        ping()
-        Ok(compaction.View([], None, False, 0))
-      },
-      fn(_, _) {
-        ping()
-        Ok(False)
-      },
-      True,
-    )
-  let notes_layer =
-    compaction.Notes(
-      "ext",
-      fn(_, _, prepared) {
-        ping()
-        Ok(prepared)
-      },
-      fn(_, _, prepared) {
-        ping()
-        Ok(prepared)
-      },
-    )
-  let service =
-    extension.Service(
-      fn(_, _) { extension.Admission(extension.DaemonToken, 0) },
-      fn(_, _, _, _) {
-        ping()
-        response.new(204) |> response.set_body(mist.Bytes(bytes_tree.new()))
-      },
-    )
-  let provider =
-    extension.ModelProvider(
-      "ext",
-      fn(_) {
-        ping()
-        None
-      },
-      Some(fn(_) {
-        ping()
-        extension.FastUnavailable("unused")
-      }),
-    )
+  let transfer_adapter = observed_transfer(ping)
+  let #(strategy, notes_layer) = observed_compaction(ping)
+  let #(service, provider) = observed_providers(ping)
 
   let ext =
     extension.Extension(
@@ -421,102 +355,11 @@ pub fn host_only_extension_extractors_refuse_declared_handles_test() -> Nil {
     )
   let installed = [ext]
 
-  let assert [adapter] = extension.transfers(installed)
-  let assert Error(_) =
-    adapter.bindings(transfer.BindingsContext([], fn(_) { None }, declared))
-  let assert Error(_) =
-    adapter.disarm(
-      declared,
-      transfer.Binding(
-        transfer.Webhook,
-        "id",
-        "s",
-        "lbl",
-        "det",
-        None,
-        None,
-        None,
-      ),
-    )
-  let assert Error(_) = adapter.occurrences(declared, ["s"], 0)
-  let assert Error(_) =
-    adapter.refuse(declared, transfer.Arrival(transfer.Webhook, "id", "s"))
-  let assert Error(_) =
-    storage.query(host, fn(db) {
-      adapter.activate(transfer.Activation(["s"], dummy_inbox(), declared), db)
-    })
+  assert_transfer_refusals(installed, host, declared)
 
-  let assert Some(comp) = extension.compaction(installed)
-  let comp_ctx =
-    compaction.Context(
-      canonical_prefix: None,
-      session: "s",
-      model: "m",
-      source: "src",
-      capacity: None,
-      session_window: None,
-      force: False,
-      summarize: fn(_) { Error(compaction.Unfinished("unused")) },
-      prior: fn(a) { Ok(compaction.Prior([], a, None)) },
-      images: types.any_images,
-      compacting: fn(_) { Nil },
-      project: fn(rows) {
-        Ok(list.map(rows, fn(r) { r })) |> result.map(fn(_) { [] })
-      },
-      replayable: fn() { False },
-      current: None,
-      storage: declared,
-      sizing: compaction.estimated_sizing(
-        size.Route("", "", size.by_bytes),
-        "",
-        [],
-      ),
-    )
-  let assert Error(_) = comp.project(comp_ctx, [])
-  let assert Error(_) = comp.compact(comp_ctx, [])
+  assert_compaction_refusals(installed, declared)
 
-  let assert [note] = extension.notes(installed)
-  let prepared = compaction.Prepared([], None, False, 0)
-  let assert Error(_) = note.project(comp_ctx, [], prepared)
-  let assert Error(_) = note.compact(comp_ctx, [], prepared)
-
-  let assert Ok(svc) = extension.service(installed, "ext")
-  let daemon =
-    extension.Daemon(
-      "/tmp",
-      dummy_inbox(),
-      fn(_, _, _) { Error("unused") },
-      fn(_, _) { [] },
-      fn(_) { fn(_, _) { [] } },
-      fn() { [] },
-      fn() { Ok([]) },
-      fn(_, _, _) { Nil },
-      fn(_, _) { Nil },
-      fn(_, _) { "" },
-      fn(s) {
-        command.Context(fn(_) { Ok(coerce(Nil)) }, s, fn() { Error(Nil) })
-      },
-      fn(_) { Ok(session_control.RunningState(False)) },
-      fn() { Error(Nil) },
-      kernel.Jobs(list: fn(_, _) { Ok([]) }, read: fn(_, _, _, _, _) {
-        Error(kernel.Unavailable("unused"))
-      }),
-      hosts.Hosts(
-        observe: fn(t, _) {
-          hosts.Observation(t, "unknown", None, None, None, None)
-        },
-        exists: fn(_, _) { Error(hosts.Warming) },
-        workspace: fn(_) { Error(location.Invalid("/missing")) },
-      ),
-      worktree.no_origins(),
-      fn(_) { dict.new() },
-      declared,
-    )
-  let req =
-    request.new() |> request.set_method(http.Get) |> request.set_body(<<>>)
-  let live = request.new() |> request.set_body(coerce(Nil))
-  let resp = svc.handle(daemon, [], req, live)
-  assert resp.status == 403
+  assert_service_refusal(installed, declared)
 
   let model_ctx =
     extension.ModelContext(
@@ -553,6 +396,219 @@ pub fn host_only_extension_extractors_refuse_declared_handles_test() -> Nil {
   let assert Error(_) = extension.rename_session_choices(host, "old", "")
   let assert Ok(0) = extension.rename_session_choices(host, "old", "ext")
   assert store.close(ledger) == Ok(Nil)
+}
+
+fn observed_transfer(ping: fn() -> Nil) -> transfer.Adapter {
+  transfer.Adapter(
+    ..transfer.declare("ext", [], []),
+    bindings: fn(_) {
+      ping()
+      Ok([])
+    },
+    disarm: fn(_, _) {
+      ping()
+      Ok(Nil)
+    },
+    occurrences: fn(_, _, _) {
+      ping()
+      Ok([])
+    },
+    refuse: fn(_, _) {
+      ping()
+      Ok(None)
+    },
+    activate: fn(_, _) {
+      ping()
+      Ok([])
+    },
+  )
+}
+
+fn observed_compaction(
+  ping: fn() -> Nil,
+) -> #(compaction.Strategy, compaction.Notes) {
+  let strategy =
+    compaction.Strategy(
+      "ext",
+      fn(_, _) {
+        ping()
+        Ok(compaction.View([], None, False, 0))
+      },
+      fn(_, _) {
+        ping()
+        Ok(False)
+      },
+      True,
+    )
+  let notes_layer =
+    compaction.Notes(
+      "ext",
+      fn(_, _, prepared) {
+        ping()
+        Ok(prepared)
+      },
+      fn(_, _, prepared) {
+        ping()
+        Ok(prepared)
+      },
+    )
+  #(strategy, notes_layer)
+}
+
+fn observed_providers(
+  ping: fn() -> Nil,
+) -> #(extension.Service, extension.ModelProvider) {
+  let service =
+    extension.Service(
+      fn(_, _) { extension.Admission(extension.DaemonToken, 0) },
+      fn(_, _, _, _) {
+        ping()
+        response.new(204) |> response.set_body(mist.Bytes(bytes_tree.new()))
+      },
+    )
+  let provider =
+    extension.ModelProvider(
+      "ext",
+      fn(_) {
+        ping()
+        None
+      },
+      Some(fn(_) {
+        ping()
+        extension.FastUnavailable("unused")
+      }),
+    )
+  #(service, provider)
+}
+
+fn assert_transfer_refusals(
+  installed: List(extension.Extension),
+  host: storage.Storage,
+  declared: storage.Storage,
+) -> Nil {
+  let assert [adapter] = extension.transfers(installed)
+  let assert Error(_) =
+    adapter.bindings(transfer.BindingsContext([], fn(_) { None }, declared))
+  let assert Error(_) =
+    adapter.disarm(
+      declared,
+      transfer.Binding(
+        transfer.Webhook,
+        "id",
+        "s",
+        "lbl",
+        "det",
+        None,
+        None,
+        None,
+      ),
+    )
+  let assert Error(_) = adapter.occurrences(declared, ["s"], 0)
+  let assert Error(_) =
+    adapter.refuse(declared, transfer.Arrival(transfer.Webhook, "id", "s"))
+  let assert Error(_) =
+    storage.query(host, fn(db) {
+      adapter.activate(transfer.Activation(["s"], dummy_inbox(), declared), db)
+    })
+  Nil
+}
+
+fn assert_compaction_refusals(
+  installed: List(extension.Extension),
+  declared: storage.Storage,
+) -> Nil {
+  let assert Some(comp) = extension.compaction(installed)
+  let comp_ctx =
+    compaction.Context(
+      canonical_prefix: None,
+      session: "s",
+      model: "m",
+      source: "src",
+      capacity: None,
+      session_window: None,
+      force: False,
+      summarize: fn(_) { Error(compaction.Unfinished("unused")) },
+      prior: fn(a) { Ok(compaction.Prior([], a, None)) },
+      images: types.any_images,
+      compacting: fn(_) { Nil },
+      project: fn(_) { Ok([]) },
+      replayable: fn() { False },
+      current: None,
+      storage: declared,
+      sizing: compaction.estimated_sizing(
+        size.Route("", "", size.by_bytes),
+        "",
+        [],
+      ),
+    )
+  let assert Error(_) = comp.project(comp_ctx, [])
+  let assert Error(_) = comp.compact(comp_ctx, [])
+
+  let assert [note] = extension.notes(installed)
+  let prepared = compaction.Prepared([], None, False, 0)
+  let assert Error(_) = note.project(comp_ctx, [], prepared)
+  let assert Error(_) = note.compact(comp_ctx, [], prepared)
+  Nil
+}
+
+fn dummy_hosts() -> hosts.Hosts {
+  hosts.Hosts(
+    observe: fn(t, _) {
+      hosts.Observation(t, "unknown", None, None, None, None)
+    },
+    exists: fn(_, _) { Error(hosts.Warming) },
+    workspace: fn(_) { Error(location.Invalid("/missing")) },
+  )
+}
+
+fn dummy_kernel_jobs() -> kernel.Jobs {
+  kernel.Jobs(list: fn(_, _) { Ok([]) }, read: fn(_, _, _, _, _) {
+    Error(kernel.Unavailable("unused"))
+  })
+}
+
+fn dummy_session_context(s: String) -> command.Context {
+  command.Context(fn(_) { Ok(coerce(Nil)) }, s, fn() { Error(Nil) })
+}
+
+fn dummy_daemon(declared: storage.Storage) -> extension.Daemon {
+  extension.Daemon(
+    "/tmp",
+    dummy_inbox(),
+    fn(_, _, _) { Error("unused") },
+    empty_catalog,
+    fn(_) { empty_catalog },
+    fn() { [] },
+    fn() { Ok([]) },
+    fn(_, _, _) { Nil },
+    fn(_, _) { Nil },
+    fn(_, _) { "" },
+    dummy_session_context,
+    fn(_) { Ok(session_control.RunningState(False)) },
+    fn() { Error(Nil) },
+    dummy_kernel_jobs(),
+    dummy_hosts(),
+    worktree.no_origins(),
+    fn(_) { dict.new() },
+    declared,
+  )
+}
+
+fn assert_service_refusal(
+  installed: List(extension.Extension),
+  declared: storage.Storage,
+) -> Nil {
+  let assert Ok(svc) = extension.service(installed, "ext")
+  let daemon = dummy_daemon(declared)
+  let req =
+    request.new() |> request.set_method(http.Get) |> request.set_body(<<>>)
+  let live = request.new() |> request.set_body(coerce(Nil))
+  let resp = svc.handle(daemon, [], req, live)
+  assert resp.status == 403
+}
+
+fn empty_catalog(_: a, _: b) -> List(c) {
+  []
 }
 
 /// Regression: install published the global defaults, which takes the
