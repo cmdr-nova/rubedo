@@ -198,20 +198,7 @@ pub fn receipts_reach_the_first_request_after_they_finish_test_() -> albedo_prop
   let reached = process.new_subject()
   let harness = h.start([], [])
   let gates = harness.workspace
-  h.push(
-    harness,
-    list.flatten([
-      upto(case_.steps)
-        |> list.map(fn(step) {
-          held(
-            h.python("call" <> int.to_string(step), gated_cell(gates, step)),
-            reached,
-          )
-        }),
-      [held(h.text("final answer"), reached)],
-      list.repeat(opened(h.text("follow-up")), 10),
-    ]),
-  )
+  queue_replies(harness, case_.steps, gates, reached)
   let indexed = list.index_map(case_.acts, fn(entry, i) { #(i, entry) })
   let at = fn(when) {
     list.filter_map(indexed, fn(entry) {
@@ -252,6 +239,37 @@ pub fn receipts_reach_the_first_request_after_they_finish_test_() -> albedo_prop
     False -> Nil
   }
   let requests = turn_requests(harness)
+  check_request_order(requests, done)
+  check_delivered_receipts(harness, done)
+  h.stop(harness)
+}
+
+fn queue_replies(
+  harness: h.Harness,
+  steps: Int,
+  gates: String,
+  reached: Subject(Subject(Nil)),
+) -> Nil {
+  h.push(
+    harness,
+    list.flatten([
+      upto(steps)
+        |> list.map(fn(step) {
+          held(
+            h.python("call" <> int.to_string(step), gated_cell(gates, step)),
+            reached,
+          )
+        }),
+      [held(h.text("final answer"), reached)],
+      list.repeat(opened(h.text("follow-up")), 10),
+    ]),
+  )
+}
+
+fn check_request_order(
+  requests: List(String),
+  done: List(#(Int, Int, a)),
+) -> Nil {
   // Each act first appears in the first request sent after it, once.
   list.each(done, fn(entry) {
     let #(index, before, _) = entry
@@ -279,6 +297,12 @@ pub fn receipts_reach_the_first_request_after_they_finish_test_() -> albedo_prop
       }
     }
   })
+}
+
+fn check_delivered_receipts(
+  harness: h.Harness,
+  done: List(#(Int, a, Option(String))),
+) -> Nil {
   // Every receipt is delivered and kept in the transcript once.
   let kept = list.map(h.transcript(harness), h.describe)
   list.each(done, fn(entry) {
@@ -296,7 +320,6 @@ pub fn receipts_reach_the_first_request_after_they_finish_test_() -> albedo_prop
       _ -> Nil
     }
   })
-  h.stop(harness)
 }
 
 pub fn a_rejected_request_leaves_its_receipt_for_the_next_test() -> Nil {
