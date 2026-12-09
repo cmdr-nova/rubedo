@@ -279,20 +279,7 @@ fn apply(
           message,
           1500,
         )
-      let delivery = case dm, who {
-        _, Itself -> None
-        True, _ ->
-          case who == Owner || set.contains(model.allowed, author_id(who)) {
-            True -> Some("steer")
-            False -> None
-          }
-        False, _ ->
-          case config(model, channel) {
-            None -> None
-            Some(#(_, True)) if !mentions -> None
-            Some(#(delivery, _)) -> Some(steer_or_after(delivery))
-          }
-      }
+      let delivery = expected_delivery(model, channel, who, mentions)
       post(model, ingest.letter_id(bot, message.id), delivery)
     }
     React(channel, event, id, who, on_bot) -> {
@@ -325,25 +312,32 @@ fn apply(
           Some(self),
           reaction,
         )
-      let delivery = case dm, who {
-        _, Itself -> None
-        True, _ ->
-          case who == Owner || set.contains(model.allowed, author_id(who)) {
-            True -> Some("steer")
-            False -> None
-          }
-        False, _ ->
-          case config(model, channel) {
-            None -> None
-            // No letter here is ever delivered, so mentions-only lets
-            // through only reactions to the bot's own messages.
-            Some(#(_, True)) if !on_bot -> None
-            Some(#(delivery, _)) -> Some(steer_or_after(delivery))
-          }
-      }
+      let delivery = expected_delivery(model, channel, who, on_bot)
       let _ = db
       post(model, ingest.reaction_letter_id(bot, reaction.id), delivery)
     }
+  }
+}
+
+fn expected_delivery(
+  model: Model,
+  channel: Int,
+  who: Author,
+  directed_at_bot: Bool,
+) -> Option(String) {
+  case channel == 0, who {
+    _, Itself -> None
+    True, _ ->
+      case who == Owner || set.contains(model.allowed, author_id(who)) {
+        True -> Some("steer")
+        False -> None
+      }
+    False, _ ->
+      case config(model, channel) {
+        None -> None
+        Some(#(_, True)) if !directed_at_bot -> None
+        Some(#(delivery, _)) -> Some(steer_or_after(delivery))
+      }
   }
 }
 
