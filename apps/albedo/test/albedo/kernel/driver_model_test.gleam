@@ -11,6 +11,7 @@
 //// background, and which host calls were answered.
 
 import albedo/kernel/driver
+import albedo/kernel/kernel_link_fixture
 import albedo/kernel/launch
 import albedo/kernel/link
 import albedo/kernel/native
@@ -165,22 +166,12 @@ fn ledger_loop(
 
 fn fake_link(ledger: Subject(LedgerMessage)) -> link.Link {
   link.Link(
-    persist: fn(_, _, _, _) { Ok(Nil) },
-    ack: fn(_) { Nil },
-    number: fn(_) { Ok(Nil) },
-    renumber: fn(_, _) { Ok(Nil) },
-    pending: fn() { Ok([]) },
+    ..kernel_link_fixture.new(),
     call: fn(id) { process.call(ledger, 1000, fn(reply) { Claim(id, reply) }) },
     reply: fn(id, _, _, _) {
       process.send(ledger, Replied(id))
       Ok(Nil)
     },
-    record: fn(_) { Nil },
-    forget: fn() { Ok(Nil) },
-    own: fn(_) { Nil },
-    orphan: fn() { Ok(Nil) },
-    read_media: fn(_, _) { Error("no cell media") },
-    lose: fn(_) { Nil },
   )
 }
 
