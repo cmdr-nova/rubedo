@@ -66,6 +66,14 @@ pub fn routes(
         delete_bot(gateway, daemon, req, matched)
       },
     ),
+  ]
+  |> list.append(channel_routes(gateway))
+}
+
+fn channel_routes(
+  gateway: manager.Manager,
+) -> List(api.Route(extension.Daemon)) {
+  [
     api.Route(
       method: Get,
       path: [api.Lit("bots"), api.Param, api.Lit("guilds")],
