@@ -14,6 +14,7 @@ package = false
 # kernel environment does not (python/package.nix).
 [dependency-groups]
 test = [
+  "complexipy>=9,<10",
   "hypothesis>=6",
   "import-linter>=2.17,<3",
   "pytest>=9.2,<10",

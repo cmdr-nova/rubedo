@@ -87,7 +87,7 @@ static check, and `./test.sh` names each suite; `--list` prints their commands.
   `test/quick.sh format gleam-lint packages`, and the suites that cover the
   change, such as `./test.sh gleam packages`.
 - For Python, run
-  `test/quick.sh format python-types python-type-lint python-dead-code python-layers`.
+  `test/quick.sh format python-types python-type-lint python-complexity python-dead-code python-layers`.
 - For Go, run `test/quick.sh go-lint go-deadcode`, `./test.sh go`, and
   `python3 test/gopls_all.py` inside `nix develop`.
 - For the renderer, run `./test.sh rust`.

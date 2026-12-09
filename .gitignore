@@ -45,3 +45,4 @@ scripts/prompts.txt
 /e2e/fixtures/photon/node_modules/
 /.import_linter_cache/
 /.pytest_cache/
+/.complexipy_cache/

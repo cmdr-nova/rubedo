@@ -37,7 +37,7 @@ check_python_dead_code() {
   python3 test/dead_code.py
 }
 check_python_complexity() {
-  complexipy --plain
+  complexipy --plain --cache-dir "$scratch/complexipy-cache"
 }
 check_uv_lock() {
   uv lock --check --offline --no-python-downloads --project python

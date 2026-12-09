@@ -1,6 +1,5 @@
 {inputs, ...}: {
   perSystem = {
-    config,
     lib,
     pkgs,
     ...
@@ -19,6 +18,25 @@
             outputs = (old.outputs or ["out"]) ++ ["dist"];
             nativeBuildInputs = (old.nativeBuildInputs or []) ++ final.resolveBuildSystem {setuptools = [];};
           });
+          # complexipy 9.0.0 lacks a cp315 aarch64-linux wheel on PyPI, so supply
+          # Cargo/maturin inputs whenever uv2nix falls back to its sdist.
+          complexipy = prev.complexipy.overrideAttrs (old:
+            lib.optionalAttrs (!(lib.hasSuffix ".whl" (old.src.name or ""))) {
+              cargoDeps = pkgs.rustPlatform.fetchCargoVendor {
+                inherit (old) pname version src;
+                hash = "sha256-x9+JnSvtMFI42YOM5+S2nf67eN3lwprGwk2czA+OfL0=";
+              };
+              nativeBuildInputs =
+                (old.nativeBuildInputs or [])
+                ++ [
+                  pkgs.cargo
+                  pkgs.pkg-config
+                  pkgs.rustPlatform.cargoSetupHook
+                  pkgs.rustPlatform.maturinBuildHook
+                  pkgs.rustc
+                ];
+              buildInputs = (old.buildInputs or []) ++ [pkgs.oniguruma];
+            });
         })));
     # A role alias must live beside the venv interpreter for CPython to find
     # pyvenv.cfg. The daemon cannot create aliases in the immutable store.
@@ -116,7 +134,7 @@
       python-complexity = pkgs.runCommand "albedo-python-complexity" {} ''
         export HOME=$(mktemp -d)
         cd ${pythonSrc}
-        ${config.packages.complexipy}/bin/complexipy --plain
+        ${photonTestEnv}/bin/complexipy --plain --cache-dir "$HOME/complexipy-cache"
         touch "$out"
       '';
     };
