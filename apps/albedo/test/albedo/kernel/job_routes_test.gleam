@@ -62,28 +62,20 @@ fn saved_book(home: String) -> Nil {
 /// A daemon whose sessions read their books with no kernel attached, and
 /// whose kernels know only job `j1`.
 fn daemon(home: String, ledger: store.Store) -> extension.Daemon {
-  let state = fn(op) {
-    case op {
-      command.KernelRead -> Ok(command.AttachedKernel(None))
-      command.KernelStopJob("j1") -> Ok(command.JsonState(json.null()))
-      command.KernelStopJob(_) -> Error(command.JobNotFound)
-      _ -> panic as "the job routes asked for another operation"
-    }
-  }
   extension.Daemon(
     home,
     inbox.extension_inbox(),
     fn(_, _, _) { Error("no upstream") },
-    fn(_, _) { [] },
-    fn(_) { fn(_, _) { [] } },
+    empty_catalog,
+    fn(_) { empty_catalog },
     fn() { [] },
     fn() { Ok([]) },
     fn(_, _, _) { Nil },
     fn(_, _) { Nil },
     fn(_, _) { "" },
-    fn(session) { command.Context(state, session, fn() { Error(Nil) }) },
+    job_session,
     fn(_) { Ok(session_control.RunningState(True)) },
-    fn() { Error(Nil) },
+    unavailable,
     jobs.capability(home),
     locations.capability(),
     worktree.origins(),
@@ -209,4 +201,24 @@ pub fn a_job_reads_page_by_page_and_refuses_what_it_cannot_serve_test() -> Nil {
     == Answer(404, "job_not_found")
   assert store.close(ledger) == Ok(Nil)
   scratch.cleanup(home)
+}
+
+fn job_session(session: String) -> command.Context {
+  let state = fn(op) {
+    case op {
+      command.KernelRead -> Ok(command.AttachedKernel(None))
+      command.KernelStopJob("j1") -> Ok(command.JsonState(json.null()))
+      command.KernelStopJob(_) -> Error(command.JobNotFound)
+      _ -> panic as "the job routes asked for another operation"
+    }
+  }
+  command.Context(state, session, unavailable)
+}
+
+fn empty_catalog(_: a, _: b) -> List(c) {
+  []
+}
+
+fn unavailable() -> Result(Int, Nil) {
+  Error(Nil)
 }
