@@ -813,13 +813,7 @@ pub fn snapshot(pool: Pool) -> String {
 pub fn stats(pool: Pool) -> Dict(String, Int) {
   let table = pool.table
   let owner = owner(pool)
-  let current =
-    list.filter_map(rows(pool), fn(entry) {
-      case entry.1 {
-        Slot(..) as row -> Ok(row)
-        Free(..) -> Error(Nil)
-      }
-    })
+  let current = reserved_slots(pool)
   let now = albedo_clock.monotonic_us()
   let count = fn(keep: fn(SlotRow) -> Bool) {
     list.length(list.filter(current, keep))
@@ -832,12 +826,6 @@ pub fn stats(pool: Pool) -> Dict(String, Int) {
       }
     })
   }
-  let owned = fn(row: SlotRow) {
-    case row {
-      Slot(owned:, ..) -> owned
-      Free(..) -> False
-    }
-  }
   let credits =
     list.length(match_object(table, Credit(wildcard(), wildcard(), wildcard())))
   let unknown =
@@ -847,9 +835,9 @@ pub fn stats(pool: Pool) -> Dict(String, Int) {
     ))
   dict.from_list([
     #("reserved", list.length(current)),
-    #("public_reserved", count(fn(row) { !owned(row) })),
+    #("public_reserved", count(fn(row) { !owns_reservation(row) })),
     #("cleanup_anchors", phase_in([Retained])),
-    #("owned_reserved", count(owned)),
+    #("owned_reserved", count(owns_reservation)),
     #("pool_mailbox", info(owner, MessageQueueLen)),
     #("pool_bytes", info(owner, Memory)),
     #("table_bytes", ets_info(table, Memory) * word_size(Wordsize)),
@@ -884,6 +872,22 @@ pub fn stats(pool: Pool) -> Dict(String, Int) {
     #("cancelled", lookup_element(table, CancelledCount, 3)),
     #("completed", lookup_element(table, CompletedCount, 3)),
   ])
+}
+
+fn reserved_slots(pool: Pool) -> List(SlotRow) {
+  list.filter_map(rows(pool), fn(entry) {
+    case entry.1 {
+      Slot(..) as row -> Ok(row)
+      Free(..) -> Error(Nil)
+    }
+  })
+}
+
+fn owns_reservation(row: SlotRow) -> Bool {
+  case row {
+    Slot(owned:, ..) -> owned
+    Free(..) -> False
+  }
 }
 
 /// An anchor reserves storage, but its producer already settled. Do not replay
