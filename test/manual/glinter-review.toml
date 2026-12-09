@@ -19,6 +19,7 @@ albedo_core_layers = "error"
 albedo_package_layers = "error"
 albedo_banned_stdlib = "error"
 albedo_logging_owner = "error"
+albedo_os_owner = "error"
 albedo_process_local_owner = "error"
 albedo_process_registration = "error"
 albedo_extension_raw_store = "error"
@@ -77,6 +78,7 @@ ffi_usage = "off"
   "albedo_env_owner",
   "albedo_file_owner",
   "albedo_logging_owner",
+  "albedo_os_owner",
   "albedo_process_local_owner",
   "albedo_store_discipline",
   "albedo_term_codec",
@@ -116,6 +118,7 @@ ffi_usage = "off"
   "albedo_env_owner",
   "albedo_file_owner",
   "albedo_logging_owner",
+  "albedo_os_owner",
   "albedo_process_local_owner",
   "albedo_store_discipline",
   "albedo_term_codec",
@@ -155,6 +158,7 @@ ffi_usage = "off"
   "albedo_env_owner",
   "albedo_file_owner",
   "albedo_logging_owner",
+  "albedo_os_owner",
   "albedo_process_local_owner",
   "albedo_store_discipline",
   "albedo_term_codec",
@@ -194,6 +198,7 @@ ffi_usage = "off"
   "albedo_env_owner",
   "albedo_file_owner",
   "albedo_logging_owner",
+  "albedo_os_owner",
   "albedo_process_local_owner",
   "albedo_store_discipline",
   "albedo_term_codec",

@@ -63,9 +63,10 @@ package's name, so the module `albedo_process/memo` compiles to the atom
   random and seeded IDs, bounded inflation, term ordering, and safe
   external-term decoding.
 - [`albedo_env`](../packages/albedo_env/src/albedo_env.gleam) reads and edits
-  environment variables. `lookup` distinguishes an unset variable from an empty
-  one, `get` reads both as `""`, `set` and `unset` change one, and
-  `albedo_env/log` logs a message.
+  environment variables and host OS identity. `lookup` distinguishes an unset
+  variable from an empty one, `get` reads both as `""`, `set` and `unset` change
+  one, `os_pid` returns the VM's OS process ID, `os_type` returns its `OsFamily`
+  (`Unix(name)` or `Win32(name)`), and `albedo_env/log` logs a message.
 - [`albedo_process`](../packages/albedo_process/src/albedo_process.gleam) labels
   processes, names callbacks, generates VM-unique integers (`unique_integer`,
   `unique_positive_integer`, and `unique_monotonic_positive_integer`), and

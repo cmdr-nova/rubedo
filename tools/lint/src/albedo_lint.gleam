@@ -25,6 +25,7 @@ import albedo_lint/rules/file_owner
 import albedo_lint/rules/http_options
 import albedo_lint/rules/logging_owner
 import albedo_lint/rules/nolint_reason
+import albedo_lint/rules/os_owner
 import albedo_lint/rules/package_external
 import albedo_lint/rules/package_layers
 import albedo_lint/rules/process_local_owner
@@ -90,6 +91,7 @@ pub fn main() -> Nil {
         env_owner.rule(index),
         file_owner.rule(index),
         logging_owner.rule(index),
+        os_owner.rule(index),
         process_local_owner.rule(index),
         store_discipline.rule(index),
         term_codec.rule(index),
@@ -220,6 +222,21 @@ fn check_sql_sources(indexed: index.Index) -> Nil {
 
 fn check_allowlists_main(root: String) -> Nil {
   use index <- index.scoped_for_allowlists(root)
+  case index.discovery_errors(index) {
+    [] -> Nil
+    errors -> {
+      list.each(errors, fn(entry) {
+        let #(path, reason) = entry
+        io.println_error(
+          path
+          <> ": could not inspect workspace while checking allowlists ("
+          <> simplifile.describe_error(reason)
+          <> ").",
+        )
+      })
+      halt(1)
+    }
+  }
   let messages =
     list.flatten([
       process_registration.stale_entries(root, registrations.entries())
@@ -230,6 +247,8 @@ fn check_allowlists_main(root: String) -> Nil {
         |> list.map(file_owner.describe_stale),
       logging_owner.stale_edges(index, logging_owner.edges)
         |> list.map(logging_owner.describe_stale),
+      os_owner.stale_edges(index, os_owner.edges)
+        |> list.map(os_owner.describe_stale),
       process_local_owner.stale_edges(index, process_local_owner.edges)
         |> list.map(process_local_owner.describe_stale),
       unique_integer_owner.stale_edges(index, unique_integer_owner.edges)

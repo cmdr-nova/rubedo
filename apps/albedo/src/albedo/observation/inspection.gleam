@@ -13,6 +13,8 @@ import albedo_bytes/digest
 import albedo_clock
 import albedo_env
 import albedo_file
+import albedo_ports
+import albedo_ports/subprocess
 import gleam/bit_array
 import gleam/bool
 import gleam/crypto
@@ -80,14 +82,31 @@ fn start_periodic_report(home: String) -> Nil {
 }
 
 /// `epmd -daemon` returns once it has forked, and the forked epmd closes the
-/// pipe `os:cmd` waits on before it listens. Registering in that gap is
+/// pipe the subprocess waits on before it listens. Registering in that gap is
 /// refused. Return once epmd answers on the address `net_kernel` registers
 /// with.
 fn epmd() -> Result(Nil, String) {
   use <- bool.guard(when: epmd_answers(), return: Ok(Nil))
-  case charlist.to_string(os_cmd(charlist.from_string("epmd -daemon"))) {
-    "" -> await_epmd(albedo_clock.monotonic_ms() + epmd_wait_ms)
-    output -> Error("{epmd," <> json.to_string(json.string(output)) <> "}")
+  case
+    subprocess.run_with_environment(
+      "epmd",
+      ["-daemon"],
+      None,
+      Some(epmd_wait_ms),
+      [],
+    )
+  {
+    #(0, "") -> await_epmd(albedo_clock.monotonic_ms() + epmd_wait_ms)
+    #(status, "") ->
+      Error(
+        "{epmd,"
+        <> json.to_string(json.string(
+          "epmd " <> albedo_ports.describe_exit(status),
+        ))
+        <> "}",
+      )
+    #(_, output) ->
+      Error("{epmd," <> json.to_string(json.string(output)) <> "}")
   }
 }
 
@@ -155,9 +174,6 @@ fn report() -> String
 
 @external(erlang, "erl_epmd", "names")
 fn epmd_names(address: #(Int, Int, Int, Int)) -> Dynamic
-
-@external(erlang, "os", "cmd")
-fn os_cmd(command: Charlist) -> Charlist
 
 @external(erlang, "net_kernel", "start")
 fn net_kernel_start(

@@ -8,6 +8,7 @@
 
 import albedo_clock
 import albedo_protect
+import gleam/bool
 import gleam/bytes_tree.{type BytesTree}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -176,36 +177,71 @@ pub fn remaining(deadline: Int) -> Int {
   int.max(0, deadline - albedo_clock.monotonic_ms())
 }
 
-/// Close `port` and send its program KILL. Closing alone closes the pipes,
-/// and a child blocked on the network would keep running. A program that
-/// already exited and was reaped makes `kill` fail, which is the outcome
-/// wanted anyway. Waits up to a second for `kill` itself.
+/// Send `port`'s program KILL and close `port`. Closing alone closes the
+/// pipes, and a child blocked on the network would keep running. Resolving
+/// and sending the signal before closing keeps the OS PID valid while the
+/// port still owns the child. Falls back from `kill` on `PATH` to standard
+/// locations and `/bin/sh`'s builtin `kill` so a restricted `PATH` cannot
+/// silently leave a child alive.
 pub fn kill(port: Port) -> Nil {
-  let pid = os_pid(port)
-  close(port)
-  let killed = {
-    use pid <- result.try(pid)
-    use kill_program <- result.map(find_executable("kill"))
-    let killer =
-      open(kill_program, [
-        Args(["-KILL", int.to_string(pid)]),
-        ExitStatus,
-        Binary,
-        Hide,
-      ])
-    case await_exit(killer, albedo_clock.monotonic_ms() + 1000) {
-      True -> Nil
-      False -> close(killer)
+  case os_pid(port) {
+    Ok(pid) -> {
+      let _killed = kill_pid(pid)
+      Nil
     }
+    Error(Nil) -> Nil
   }
-  result.unwrap(killed, Nil)
+  close(port)
 }
 
-fn await_exit(port: Port, deadline: Int) -> Bool {
+/// Send SIGKILL to positive OS process `pid`, trying `kill` on `PATH`,
+/// standard `kill` locations, and `/bin/sh`'s builtin `kill`. Waits up to a
+/// second for each attempt and returns `Ok(Nil)` once one exits with status 0.
+pub fn kill_pid(pid: Int) -> Result(Nil, Nil) {
+  use <- bool.guard(when: pid <= 0, return: Error(Nil))
+  let pid_text = int.to_string(pid)
+  let path_candidate = case find_executable("kill") {
+    Ok(program) -> [#(program, ["-9", pid_text])]
+    Error(Nil) -> []
+  }
+  let candidates =
+    list.append(path_candidate, [
+      #("/bin/kill", ["-9", pid_text]),
+      #("/usr/bin/kill", ["-9", pid_text]),
+      #("/bin/sh", ["-c", "kill -9 \"$1\"", "sh", pid_text]),
+    ])
+    |> list.unique
+  try_kill_candidates(candidates)
+}
+
+fn try_kill_candidates(
+  candidates: List(#(String, List(String))),
+) -> Result(Nil, Nil) {
+  case candidates {
+    [] -> Error(Nil)
+    [#(program, args), ..rest] ->
+      case start(program, [Args(args), ExitStatus, Binary, Hide]) {
+        Ok(killer) ->
+          case await_exit_status(killer, albedo_clock.monotonic_ms() + 1000) {
+            Ok(0) -> {
+              close(killer)
+              Ok(Nil)
+            }
+            _ -> {
+              close(killer)
+              try_kill_candidates(rest)
+            }
+          }
+        Error(_) -> try_kill_candidates(rest)
+      }
+  }
+}
+
+fn await_exit_status(port: Port, deadline: Int) -> Result(Int, Nil) {
   case next(port, remaining(deadline)) {
-    Ok(Exited(_)) -> True
-    Ok(_) -> await_exit(port, deadline)
-    Error(Nil) -> False
+    Ok(Exited(status)) -> Ok(status)
+    Ok(_) -> await_exit_status(port, deadline)
+    Error(Nil) -> Error(Nil)
   }
 }
 

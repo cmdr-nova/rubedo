@@ -148,7 +148,8 @@ pub type Exit {
 /// first without a newline. `environment` is a native port environment.
 /// `cap` bounds the stdout kept; the rest is read and discarded. Stderr is
 /// not collected. Nothing the input or the output carries is logged: both
-/// can hold credentials.
+/// can hold credentials. A launch failure returns `Exited(126, reason)`
+/// instead of raising so callers can use their ordinary fallback paths.
 pub fn run(
   executable: String,
   args: List(String),
@@ -157,21 +158,26 @@ pub fn run(
   timeout_ms: Int,
   cap: Option(Int),
 ) -> Exit {
-  let port =
-    albedo_ports.open(executable, [
+  case
+    albedo_ports.start(executable, [
       albedo_ports.Args(args),
       albedo_ports.ExitStatus,
       albedo_ports.Binary,
       albedo_ports.Hide,
       albedo_ports.Env(environment),
     ])
-  case stdin {
-    Some(data) -> albedo_ports.command(port, bit_array.from_string(data))
-    None -> Nil
+  {
+    Error(reason) -> Exited(126, reason)
+    Ok(port) -> {
+      case stdin {
+        Some(data) -> albedo_ports.command(port, bit_array.from_string(data))
+        None -> Nil
+      }
+      // The deadline is computed once and counts down across every chunk, so a
+      // child that trickles a byte now and then still times out.
+      drain(port, [], 0, cap, albedo_clock.monotonic_ms() + timeout_ms)
+    }
   }
-  // The deadline is computed once and counts down across every chunk, so a
-  // child that trickles a byte now and then still times out.
-  drain(port, [], 0, cap, albedo_clock.monotonic_ms() + timeout_ms)
 }
 
 fn drain(

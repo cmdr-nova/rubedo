@@ -47,6 +47,8 @@ external terms, and native UTF-8 conversion,
 [daemon and extension logging](#logging-ownership-rule) through
 [`albedo_env/log`](../packages/albedo_env/src/albedo_env/log.gleam) and
 [`albedo_sdk/log`](../packages/albedo_sdk/src/albedo_sdk/log.gleam),
+[OS bindings](#os-ownership-rule) outside
+[`albedo_env`](../packages/albedo_env/src/albedo_env.gleam),
 [process-dictionary bindings](#process-local-ownership-rule) outside
 [`albedo_process/local`](../packages/albedo_process/src/albedo_process/local.gleam)
 and
@@ -298,6 +300,35 @@ profile and checks every first-party source module (`layout.is_source` over
   [`logging_owner.gleam`](../tools/lint/src/albedo_lint/rules/logging_owner.gleam)
   for the current allow-list and
   [logging_owner_test.gleam](../tools/lint/test/albedo_lint/logging_owner_test.gleam)
+  for the rule tests.
+
+## OS ownership rule
+
+[`albedo_os_owner`](../tools/lint/src/albedo_lint/rules/os_owner.gleam) locks
+down every non-environment Gleam `@external(erlang, "os", ...)` binding across
+albedo and its workspace packages (`albedo_env_owner` covers `getenv`, `putenv`,
+`unsetenv`, and `env`). It is an error in the default and review profiles and
+checks every first-party Gleam source module (`layout.is_source` over
+`index.paths_of`); direct Erlang modules such as `albedo_inspect.erl` and
+`albedo_file_contained_ffi.erl` are outside this Gleam AST check.
+
+- It bans `@external(erlang, "os", "cmd")` unconditionally across all `src/`
+  modules, including `albedo_env`. Use
+  [`albedo_ports/subprocess`](../packages/albedo_ports/src/albedo_ports/subprocess.gleam)
+  (`execute` or `run_with_environment`) or
+  [`albedo_ports`](../packages/albedo_ports/src/albedo_ports.gleam)
+  (`open`/`collect`/`kill`) for argv-safe, timeout-bounded child processes.
+- It flags `@external(erlang, "os", "getpid" | "type")` outside
+  [`albedo_env`](../packages/albedo_env/src/albedo_env.gleam) (and its explicit
+  edges). Use `albedo_env.os_pid()` and `albedo_env.os_type()` (`OsFamily`).
+- It flags all other non-env `os:*` bindings outside `edges`: `albedo_clock`
+  (`system_time`), `albedo_ports` (`find_executable`), and `albedo_http`
+  (`type`, since `albedo_http` does not depend on `albedo_env`).
+- `albedo-lint --check-allowlists` calls `os_owner.stale_edges` and fails if any
+  listed edge module is unreadable, cannot be parsed, is missing, or no longer
+  declares that external.
+- See
+  [os_base64_owner_test.gleam](../tools/lint/test/albedo_lint/os_base64_owner_test.gleam)
   for the rule tests.
 
 ## Process-local ownership rule
@@ -634,13 +665,13 @@ which owns the bytes-per-token figure.
 
 `albedo_actor_call`, `albedo_atomics_owner`, `albedo_clock`,
 `albedo_dynamic_atom`, `albedo_file_owner`, `albedo_logging_owner`,
-`albedo_process_local_owner`, `albedo_refusal_owner`, `albedo_store_discipline`,
-`albedo_unchecked_cast`, `albedo_unique_integer_owner`,
-`albedo_extension_raw_store`, `albedo_extension_spawn`, `albedo_text_decisions`,
-`albedo_text_scalars`, and `albedo_token_estimates` all filter
-`index.paths_of(index, source)` with `layout.is_source` so test files never mask
-a `src/` finding. Meanwhile, the top-level test directory ignores in
-[gleam.toml](../apps/albedo/gleam.toml),
+`albedo_os_owner`, `albedo_process_local_owner`, `albedo_refusal_owner`,
+`albedo_store_discipline`, `albedo_unchecked_cast`,
+`albedo_unique_integer_owner`, `albedo_extension_raw_store`,
+`albedo_extension_spawn`, `albedo_text_decisions`, `albedo_text_scalars`, and
+`albedo_token_estimates` all filter `index.paths_of(index, source)` with
+`layout.is_source` so test files never mask a `src/` finding. Meanwhile, the
+top-level test directory ignores in [gleam.toml](../apps/albedo/gleam.toml),
 [glinter-review.toml](../test/manual/glinter-review.toml), and
 [glinter-all.toml](../test/manual/glinter-all.toml) disable the project's
 `albedo_*` rules on test files directly, except `albedo_package_external` (which

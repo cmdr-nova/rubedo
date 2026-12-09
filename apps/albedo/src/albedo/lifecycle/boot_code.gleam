@@ -326,9 +326,8 @@ fn clone_paths(
   cache: Charlist,
   paths: List(#(Atom, Charlist)),
 ) -> Result(List(#(Atom, Charlist)), Nil) {
-  let #(_, family) = os_type()
-  let python = case atom.to_string(family) {
-    "darwin" ->
+  let python = case albedo_env.os_type() {
+    albedo_env.Unix("darwin") ->
       python_tree.local_paths()
       |> result.map(fn(paths) { paths.0 })
       |> result.replace_error(Nil)
@@ -776,9 +775,6 @@ fn copy_raw(
   source: #(Charlist, List(Mode)),
   target: #(Charlist, List(Mode)),
 ) -> Result(Int, Dynamic)
-
-@external(erlang, "os", "type")
-fn os_type() -> #(Atom, Atom)
 
 @external(erlang, "lists", "prefix")
 fn lists_prefix(prefix: Charlist, whole: Charlist) -> Bool

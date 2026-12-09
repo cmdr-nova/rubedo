@@ -14,7 +14,6 @@ import albedo_process
 import albedo_protect
 import albedo_sdk/priv
 import gleam/bit_array
-import gleam/erlang/charlist.{type Charlist}
 import gleam/erlang/port.{type Port}
 import gleam/int
 import gleam/list
@@ -178,7 +177,7 @@ fn scratch(prefix: String) -> String {
   albedo_file.join(
     temporary,
     prefix
-      <> charlist.to_string(os_pid())
+      <> albedo_env.os_pid()
       <> "-"
       <> int.to_string(albedo_process.unique_positive_integer()),
   )
@@ -324,6 +323,3 @@ fn collect_loop(port: Port, deadline: Int, kept: Kept) -> Collected {
 
 @external(erlang, "binary", "split")
 fn binary_split(subject: BitArray, pattern: BitArray) -> List(BitArray)
-
-@external(erlang, "os", "getpid")
-fn os_pid() -> Charlist

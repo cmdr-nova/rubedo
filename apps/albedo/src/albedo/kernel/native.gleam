@@ -8,6 +8,7 @@
 import albedo/kernel/process_name as python_name
 import albedo_bytes/term
 import albedo_bytes/term_codec
+import albedo_env
 import albedo_env/log as env_log
 import albedo_process
 import albedo_protect
@@ -396,8 +397,5 @@ pub fn unique() -> Int {
 
 /// This VM's OS pid.
 pub fn os_getpid() -> String {
-  charlist.to_string(getpid())
+  albedo_env.os_pid()
 }
-
-@external(erlang, "os", "getpid")
-fn getpid() -> Charlist

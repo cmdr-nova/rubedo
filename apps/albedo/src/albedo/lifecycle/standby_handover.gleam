@@ -21,7 +21,6 @@ import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}
-import gleam/erlang/charlist.{type Charlist}
 import gleam/erlang/port.{type Port}
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/int
@@ -55,7 +54,7 @@ fn serve(base: String) -> Nil {
     Ok(sealed) -> sealed
     Error(Nil) -> halt(0)
   }
-  let pid = charlist.to_string(getpid())
+  let pid = albedo_env.os_pid()
   // The digest is hex, so its first 16 bytes are its first 16 characters.
   let key = binary_part(digest, 0, 16)
   let paths =
@@ -140,7 +139,7 @@ fn listen(path: String) -> Result(Socket, Nil) {
 /// take this standby; the record stays when a newer standby replaced it.
 fn forget(paths: Paths) -> Nil {
   let _deleted_socket = delete_file(paths.socket)
-  let own = int.parse(charlist.to_string(getpid()))
+  let own = int.parse(albedo_env.os_pid())
   case standby.record_pid(paths.record) == own {
     True -> {
       let _deleted_record = delete_file(paths.record)
@@ -711,9 +710,6 @@ fn binary_part(text: String, start: Int, length: Int) -> String
 fn join(directory: String, name: String) -> String {
   albedo_file.join(directory, name)
 }
-
-@external(erlang, "os", "getpid")
-fn getpid() -> Charlist
 
 @external(erlang, "erlang", "processes")
 fn processes() -> List(Pid)

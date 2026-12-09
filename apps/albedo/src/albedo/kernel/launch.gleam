@@ -11,7 +11,6 @@ import albedo_env
 import gleam/bytes_tree.{type BytesTree}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
-import gleam/erlang/atom.{type Atom}
 import gleam/erlang/port.{type Port}
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/json
@@ -58,7 +57,7 @@ pub fn zygote_enabled() -> Bool {
   case albedo_env.lookup("ALBEDO_KERNEL_ZYGOTE") {
     Some("0") -> False
     Some("1") -> True
-    _ -> os_type() == #(atom.create("unix"), atom.create("linux"))
+    _ -> albedo_env.os_type() == albedo_env.Unix("linux")
   }
 }
 
@@ -87,9 +86,6 @@ pub fn readiness(line: BitArray) -> Readiness {
   json.parse_bits(line, decode.one_of(imported, [stale]))
   |> result.unwrap(Invalid)
 }
-
-@external(erlang, "os", "type")
-fn os_type() -> #(Atom, Atom)
 
 /// What a cold launch runs: the interpreter, its arguments, its folder, and
 /// the token it reads as its one line of stdin.

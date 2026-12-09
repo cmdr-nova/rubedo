@@ -3,9 +3,18 @@
 //// command.
 
 import albedo_clock
+import albedo_ports
 import albedo_ports/subprocess
+import albedo_protect
+import gleam/dynamic.{type Dynamic}
+import gleam/dynamic/decode
 import gleam/erlang/charlist.{type Charlist}
+import gleam/erlang/process
+import gleam/int
+import gleam/list
 import gleam/option.{None, Some}
+import gleam/result
+import gleam/string
 
 pub fn output_past_the_cap_is_dropped_test() -> Nil {
   let assert subprocess.Exited(0, "abc") =
@@ -63,6 +72,96 @@ pub fn a_variable_outside_the_allowlist_is_removed_test() -> Nil {
   let _ = unsetenv(charlist.from_string(name))
   Nil
 }
+
+/// A launch failure from `open_port` (such as EACCES on a non-executable file
+/// or ENOENT on a missing binary) returns status 126 rather than raising.
+pub fn a_launch_failure_returns_status_126_test() -> Nil {
+  let assert #(126, reason) =
+    subprocess.execute("./gleam.toml", [], None, Some(500))
+  assert reason != ""
+  let assert subprocess.Exited(126, missing_reason) =
+    subprocess.run("/albedo-ports-no-such-binary", [], None, [], 500, None)
+  assert missing_reason != ""
+  Nil
+}
+
+/// `albedo_ports.kill` still terminates a child opened by absolute path when
+/// `PATH` has no `kill` binary, and `kill_pid` rejects non-positive PIDs.
+pub fn kill_succeeds_under_restricted_path_test() -> Nil {
+  assert albedo_ports.kill_pid(0) == Error(Nil)
+  assert albedo_ports.kill_pid(-1) == Error(Nil)
+  let assert Ok(sleep_path) = albedo_ports.find_executable("sleep")
+  let port =
+    albedo_ports.open(sleep_path, [
+      albedo_ports.Args(["60"]),
+      albedo_ports.ExitStatus,
+      albedo_ports.Binary,
+      albedo_ports.Hide,
+    ])
+  let assert Ok(pid) = albedo_ports.os_pid(port)
+  let saved_path = read_env("PATH")
+  let outcome =
+    albedo_protect.rescue(fn() {
+      let _ =
+        putenv(
+          charlist.from_string("PATH"),
+          charlist.from_string("/definitely-absent"),
+        )
+      albedo_ports.kill(port)
+    })
+  restore_env("PATH", saved_path)
+  let assert Ok(Nil) = outcome
+  assert await_pid_gone(pid, albedo_clock.monotonic_ms() + 2000)
+}
+
+fn await_pid_gone(pid: Int, deadline: Int) -> Bool {
+  case
+    subprocess.run(
+      "/bin/sh",
+      ["-c", "kill -0 \"$1\" 2>/dev/null", "sh", int.to_string(pid)],
+      None,
+      [],
+      1000,
+      None,
+    )
+  {
+    subprocess.Exited(0, _) ->
+      case albedo_clock.monotonic_ms() < deadline {
+        True -> {
+          process.sleep(10)
+          await_pid_gone(pid, deadline)
+        }
+        False -> False
+      }
+    _ -> True
+  }
+}
+
+fn read_env(name: String) -> Result(String, Nil) {
+  case decode.run(getenv(charlist.from_string(name)), decode.list(decode.int)) {
+    Ok(codepoints) ->
+      list.try_map(codepoints, string.utf_codepoint)
+      |> result.map(string.from_utf_codepoints)
+    Error(_) -> Error(Nil)
+  }
+}
+
+fn restore_env(name: String, saved: Result(String, Nil)) -> Nil {
+  let key = charlist.from_string(name)
+  case saved {
+    Ok(value) -> {
+      let _ = putenv(key, charlist.from_string(value))
+      Nil
+    }
+    Error(Nil) -> {
+      let _ = unsetenv(key)
+      Nil
+    }
+  }
+}
+
+@external(erlang, "os", "getenv")
+fn getenv(name: Charlist) -> Dynamic
 
 @external(erlang, "os", "putenv")
 fn putenv(name: Charlist, value: Charlist) -> Bool

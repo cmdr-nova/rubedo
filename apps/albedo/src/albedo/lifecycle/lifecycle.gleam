@@ -150,7 +150,7 @@ pub fn directory(path: String) -> Bool {
 
 /// This VM's OS process id.
 pub fn os_pid() -> Int {
-  int.parse(charlist.to_string(getpid())) |> result.unwrap(0)
+  int.parse(albedo_env.os_pid()) |> result.unwrap(0)
 }
 
 /// Publish readiness: this daemon's pid, ports, token and build in
@@ -357,9 +357,6 @@ fn json_decode(bytes: BitArray) -> Dynamic
 
 @external(erlang, "maps", "remove")
 fn map_remove(key: String, map: Dynamic) -> Dynamic
-
-@external(erlang, "os", "getpid")
-fn getpid() -> Charlist
 
 @external(erlang, "erlang", "halt")
 fn halt(status: Int) -> Nil

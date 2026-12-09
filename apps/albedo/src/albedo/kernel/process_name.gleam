@@ -2,11 +2,10 @@
 //// changing Python's arguments. The alias lives in the virtual environment's
 //// bin directory, or in `$ALBEDO_HOME/bin` for other interpreters.
 
+import albedo_env
 import albedo_file
 import albedo_process
 import albedo_sdk/settings
-import gleam/erlang/atom.{type Atom}
-import gleam/erlang/charlist.{type Charlist}
 import gleam/int
 import gleam/result
 
@@ -88,7 +87,7 @@ fn refresh(python: String, path: String) -> String {
   let temporary =
     path
     <> "."
-    <> charlist.to_string(os_getpid())
+    <> albedo_env.os_pid()
     <> "."
     <> int.to_string(albedo_process.unique_positive_integer())
   let answer = case
@@ -104,11 +103,5 @@ fn refresh(python: String, path: String) -> String {
 }
 
 fn darwin() -> Bool {
-  os_type() == #(atom.create("unix"), atom.create("darwin"))
+  albedo_env.os_type() == albedo_env.Unix("darwin")
 }
-
-@external(erlang, "os", "type")
-fn os_type() -> #(Atom, Atom)
-
-@external(erlang, "os", "getpid")
-fn os_getpid() -> Charlist

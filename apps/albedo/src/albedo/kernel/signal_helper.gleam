@@ -13,6 +13,7 @@ import albedo/kernel/python_tree
 import albedo_bytes/term
 import albedo_bytes/term_codec
 import albedo_file
+import albedo_ports
 import albedo_process
 import albedo_protect
 import gleam/bit_array
@@ -171,8 +172,9 @@ fn init(started: Subject(Started)) -> Nil {
     Ok(_) ->
       case open() {
         Ok(port) -> {
+          let os_pid = albedo_ports.os_pid(port)
           process.send(started, Started)
-          serve(State(port, False, 0, dict.new(), <<>>))
+          serve(State(port, os_pid, False, 0, dict.new(), <<>>))
         }
         Error(Nil) -> process.send(started, NotStarted)
       }
@@ -203,6 +205,7 @@ fn open() -> Result(Port, Nil) {
 type State {
   State(
     port: Port,
+    os_pid: Result(Int, Nil),
     ready: Bool,
     next: Int,
     pending: Dict(Int, Subject(Reply)),
@@ -229,7 +232,7 @@ fn serve(state: State) -> Nil {
     False -> Ok(process.selector_receive_forever(selector))
   }
   case message {
-    Error(Nil) -> stop(state.port)
+    Error(Nil) -> stop(state.port, state.os_pid)
     Ok(Command(Request(reply, request))) -> {
       let id = state.next + 1
       port_command(state.port, [
@@ -252,7 +255,7 @@ fn serve(state: State) -> Nil {
       // A helper that overran its budget with nothing else in flight may be
       // wedged: end it, and the next request starts another.
       case dict.is_empty(rest) {
-        True -> stop(state.port)
+        True -> stop(state.port, state.os_pid)
         False -> serve(State(..state, pending: rest))
       }
     }
@@ -315,20 +318,17 @@ fn fail(pending: Dict(Int, Subject(Reply))) -> Nil {
 }
 
 /// Closing a port alone does not end its program, so the helper is killed by
-/// its OS pid.
-fn stop(port: Port) -> Nil {
-  let os_pid =
-    port_info(port, atom.create("os_pid"))
-    |> decode.run(decode.at([1], decode.int))
-  let _closed = albedo_protect.attempt(fn() { port_close(port) })
-  case os_pid {
+/// its OS pid before the port is closed. The PID is retained from startup in
+/// case `port_info` can no longer read it while the helper still owns the port.
+fn stop(port: Port, retained_pid: Result(Int, Nil)) -> Nil {
+  case albedo_ports.os_pid(port) |> result.or(retained_pid) {
     Ok(pid) -> {
-      let _killed =
-        os_cmd(charlist.from_string("kill -9 " <> int.to_string(pid)))
+      let _killed = albedo_ports.kill_pid(pid)
       Nil
     }
-    Error(_) -> Nil
+    Error(Nil) -> Nil
   }
+  albedo_ports.close(port)
 }
 
 fn port_message(message: Dynamic) -> Message {
@@ -396,15 +396,6 @@ fn open_port(name: PortName, settings: List(Setting)) -> Port
 
 @external(erlang, "erlang", "port_command")
 fn port_command(port: Port, data: List(BitArray)) -> Bool
-
-@external(erlang, "erlang", "port_close")
-fn port_close(port: Port) -> Bool
-
-@external(erlang, "erlang", "port_info")
-fn port_info(port: Port, item: Atom) -> Dynamic
-
-@external(erlang, "os", "cmd")
-fn os_cmd(command: Charlist) -> Charlist
 
 @external(erlang, "erlang", "register")
 fn register(name: Atom, pid: Pid) -> Bool

@@ -20,6 +20,7 @@ import albedo_lint/rules/extension_raw_store
 import albedo_lint/rules/http_options
 import albedo_lint/rules/logging_owner
 import albedo_lint/rules/nolint_reason
+import albedo_lint/rules/os_owner
 import albedo_lint/rules/package_external
 import albedo_lint/rules/package_layers
 import albedo_lint/rules/process_local_owner
@@ -769,6 +770,9 @@ fn glinter_test_ignores_and_twins(root: String) -> Nil {
         "@external(erlang, \"os\", \"getenv\")",
         "fn env_raw(name: String) -> String",
         "",
+        "@external(erlang, \"os\", \"cmd\")",
+        "fn os_cmd_raw(command: String) -> String",
+        "",
         "@external(erlang, \"erlang\", \"term_to_binary\")",
         "fn term_raw(value: a) -> BitArray",
         "",
@@ -805,6 +809,7 @@ fn glinter_test_ignores_and_twins(root: String) -> Nil {
         "  String,",
         "  Bool,",
         "  String,",
+        "  String,",
         "  BitArray,",
         "  String,",
         "  Nil,",
@@ -829,6 +834,7 @@ fn glinter_test_ignores_and_twins(root: String) -> Nil {
         "    check_sql(),",
         "    register_raw(\"name\", 1),",
         "    env_raw(\"HOME\"),",
+        "    os_cmd_raw(\"true\"),",
         "    term_raw(1),",
         "    unicode_raw(\"abc\"),",
         "    logger_raw(\"err\"),",
@@ -965,6 +971,7 @@ fn all_project_rules(indexed: index.Index) -> List(rule.Rule) {
     dynamic_atom.rule(indexed),
     env_owner.rule(indexed),
     logging_owner.rule(indexed),
+    os_owner.rule(indexed),
     process_local_owner.rule(indexed),
     term_codec.rule(indexed),
     unicode_owner.rule(indexed),

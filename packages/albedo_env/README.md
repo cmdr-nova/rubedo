@@ -8,6 +8,8 @@ logger. Its modules expose these helpers:
   empty string for either.
 - `set` and `unset` change the environment shared by VM processes and later
   child programs.
+- `os_pid` and `os_type` read the VM's OS process identifier and host operating
+  system (`OsFamily`).
 - [`albedo_env/log`](src/albedo_env/log.gleam) provides the logging functions.
 
 See [the workspace packages reference](../../robot-docs/workspace-packages.md).

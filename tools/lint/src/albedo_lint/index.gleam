@@ -49,6 +49,9 @@ type Facts {
     paths: Dict(String, List(String)),
     /// First-party Gleam source files whose contents could not be read.
     source_read_errors: List(#(String, simplifile.FileError)),
+    /// Workspace or package directories that could not be inspected while
+    /// discovering first-party sources.
+    discovery_errors: List(#(String, simplifile.FileError)),
     /// Each table created inside one extension to that extension's name.
     table_owners: Dict(String, String),
     sql_sources: List(#(String, String)),
@@ -134,13 +137,14 @@ fn scoped_with(root: String, collect_exports: Bool, body: fn(Index) -> a) -> a {
 
 fn build(root: String, collect_exports: Bool) -> Index {
   let prefix = ensure_trailing_slash(root)
+  let #(src_files, src_errors) =
+    gleam_files_with_errors(prefix <> "src", prefix)
+  let #(test_files, test_errors) =
+    gleam_files_with_errors(prefix <> "test", prefix)
+  let #(pkg_files, pkg_errors) = package_files_with_errors(prefix)
+  let discovery_errors = list.flatten([src_errors, test_errors, pkg_errors])
   let #(files, source_read_errors) =
-    list.flatten([
-      gleam_files(prefix <> "src"),
-      gleam_files(prefix <> "test"),
-      package_files(prefix),
-      tool_files(prefix),
-    ])
+    list.flatten([src_files, test_files, pkg_files, tool_files(prefix)])
     |> read_sources_with_errors(prefix)
   let #(sql_raw, _) =
     [
@@ -199,6 +203,7 @@ fn build(root: String, collect_exports: Bool) -> Index {
           ])
         }),
         source_read_errors:,
+        discovery_errors:,
         table_owners: owned_tables(schemas),
         sql_sources:,
         sql_kinds: classify_sql_sources(sql_sources),
@@ -288,6 +293,12 @@ pub fn source_read_errors(
   index: Index,
 ) -> List(#(String, simplifile.FileError)) {
   facts(index).source_read_errors
+}
+
+/// Workspace or package directories that could not be inspected while building
+/// `index`.
+pub fn discovery_errors(index: Index) -> List(#(String, simplifile.FileError)) {
+  facts(index).discovery_errors
 }
 
 /// The capability table the SDK's source declares.
@@ -926,33 +937,79 @@ fn gleam_files(directory: String) -> List(String) {
   }
 }
 
+fn gleam_files_with_errors(
+  directory: String,
+  prefix: String,
+) -> #(List(String), List(#(String, simplifile.FileError))) {
+  case simplifile.get_files(directory) {
+    Ok(files) -> #(list.filter(files, string.ends_with(_, ".gleam")), [])
+    Error(simplifile.Enoent) | Error(simplifile.Enotdir) -> #([], [])
+    Error(reason) -> #([], [
+      #(string.drop_start(directory, string.length(prefix)), reason),
+    ])
+  }
+}
+
 /// The Gleam sources and tests of each workspace package under `packages/`,
 /// leaving out the dependencies each package's `build/` holds.
 fn package_files(prefix: String) -> List(String) {
-  workspace_packages(prefix)
-  |> list.flat_map(fn(package) {
-    list.append(
-      gleam_files(prefix <> package <> "/src"),
-      gleam_files(prefix <> package <> "/test"),
-    )
-  })
+  package_files_with_errors(prefix).0
+}
+
+fn package_files_with_errors(
+  prefix: String,
+) -> #(List(String), List(#(String, simplifile.FileError))) {
+  let #(packages, workspace_errors) = workspace_packages_with_errors(prefix)
+  let #(file_lists, dir_errors) =
+    list.fold(packages, #([], []), fn(acc, package) {
+      let #(files_acc, errors_acc) = acc
+      let #(src_files, src_errors) =
+        gleam_files_with_errors(prefix <> package <> "/src", prefix)
+      let #(test_files, test_errors) =
+        gleam_files_with_errors(prefix <> package <> "/test", prefix)
+      #(
+        list.flatten([src_files, test_files, files_acc]),
+        list.flatten([src_errors, test_errors, errors_acc]),
+      )
+    })
+  #(file_lists, list.append(workspace_errors, dir_errors))
 }
 
 /// Each workspace package directory under the project, such as
 /// `packages/albedo_clock`.
 pub fn workspace_packages(prefix: String) -> List(String) {
-  list.flat_map(layout.workspaces, fn(workspace) {
-    case simplifile.read_directory(prefix <> workspace) {
-      Ok(names) ->
-        names
-        |> list.sort(string.compare)
-        |> list.map(fn(name) { workspace <> "/" <> name })
-        |> list.filter(fn(package) {
-          simplifile.is_file(prefix <> package <> "/gleam.toml") == Ok(True)
-        })
-      Error(_) -> []
-    }
-  })
+  workspace_packages_with_errors(prefix).0
+}
+
+fn workspace_packages_with_errors(
+  prefix: String,
+) -> #(List(String), List(#(String, simplifile.FileError))) {
+  let #(packages_rev, errors_rev) =
+    list.fold(layout.workspaces, #([], []), fn(acc, workspace) {
+      let #(pkgs, errs) = acc
+      case simplifile.read_directory(prefix <> workspace) {
+        Ok(names) ->
+          names
+          |> list.sort(string.compare)
+          |> list.fold(#(pkgs, errs), fn(inner, name) {
+            let #(inner_pkgs, inner_errs) = inner
+            let package = workspace <> "/" <> name
+            case simplifile.is_file(prefix <> package <> "/gleam.toml") {
+              Ok(True) -> #([package, ..inner_pkgs], inner_errs)
+              Ok(False)
+              | Error(simplifile.Enoent)
+              | Error(simplifile.Enotdir) -> inner
+              Error(reason) -> #(inner_pkgs, [
+                #(package <> "/gleam.toml", reason),
+                ..inner_errs
+              ])
+            }
+          })
+        Error(simplifile.Enoent) | Error(simplifile.Enotdir) -> acc
+        Error(reason) -> #(pkgs, [#(workspace, reason), ..errs])
+      }
+    })
+  #(list.reverse(packages_rev), list.reverse(errors_rev))
 }
 
 fn owned_tables(files: List(#(String, String))) -> Dict(String, String) {

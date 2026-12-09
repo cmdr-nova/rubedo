@@ -183,6 +183,7 @@ albedo_dynamic_atom = "error"
 albedo_env_owner = "error"
 albedo_file_owner = "error"
 albedo_logging_owner = "error"
+albedo_os_owner = "error"
 albedo_process_local_owner = "error"
 albedo_store_discipline = "error"
 albedo_term_codec = "error"
@@ -222,6 +223,7 @@ albedo_unused_exports = "error"
   "albedo_env_owner",
   "albedo_file_owner",
   "albedo_logging_owner",
+  "albedo_os_owner",
   "albedo_process_local_owner",
   "albedo_store_discipline",
   "albedo_term_codec",
@@ -265,6 +267,7 @@ albedo_unused_exports = "error"
   "albedo_env_owner",
   "albedo_file_owner",
   "albedo_logging_owner",
+  "albedo_os_owner",
   "albedo_process_local_owner",
   "albedo_store_discipline",
   "albedo_term_codec",
@@ -308,6 +311,7 @@ albedo_unused_exports = "error"
   "albedo_env_owner",
   "albedo_file_owner",
   "albedo_logging_owner",
+  "albedo_os_owner",
   "albedo_process_local_owner",
   "albedo_store_discipline",
   "albedo_term_codec",
@@ -351,6 +355,7 @@ albedo_unused_exports = "error"
   "albedo_env_owner",
   "albedo_file_owner",
   "albedo_logging_owner",
+  "albedo_os_owner",
   "albedo_process_local_owner",
   "albedo_store_discipline",
   "albedo_term_codec",

@@ -2,8 +2,10 @@
 //// memory, kernel resident sizes, the kernel pressure flag, and idle heap
 //// collection.
 
+import albedo_env
 import albedo_file
 import albedo_ports
+import albedo_ports/subprocess
 import albedo_process/atomic.{type Atomic}
 import albedo_process/pinned
 import gleam/bit_array
@@ -11,18 +13,17 @@ import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}
-import gleam/erlang/charlist.{type Charlist}
 import gleam/erlang/process.{type Pid}
 import gleam/int
 import gleam/list
+import gleam/option.{None, Some}
 import gleam/result
 import gleam/string
 
 /// Megabytes of physical memory, or 0 when it cannot be read.
 pub fn physical_memory_mb() -> Int {
-  let #(_, family) = os_type()
-  case atom.to_string(family) {
-    "linux" ->
+  case albedo_env.os_type() {
+    albedo_env.Unix("linux") ->
       case albedo_file.read("/proc/meminfo") {
         Ok(info) ->
           case
@@ -40,18 +41,22 @@ pub fn physical_memory_mb() -> Int {
           }
         Error(_) -> 0
       }
-    "darwin" ->
-      case
-        leading_integer(
-          charlist.to_string(
-            os_cmd(charlist.from_string("sysctl -n hw.memsize")),
-          ),
-        )
-      {
+    albedo_env.Unix("darwin") -> darwin_memory_mb()
+    _ -> 0
+  }
+}
+
+fn darwin_memory_mb() -> Int {
+  let sysctl =
+    albedo_ports.find_executable("sysctl")
+    |> result.unwrap("/usr/sbin/sysctl")
+  case subprocess.execute(sysctl, ["-n", "hw.memsize"], None, Some(5000)) {
+    #(0, output) ->
+      case leading_integer(output) {
         Ok(bytes) -> bytes / { 1024 * 1024 }
         Error(Nil) -> 0
       }
-    _ -> 0
+    #(_, _) -> 0
   }
 }
 
@@ -234,18 +239,12 @@ type CaptureType {
   Binary
 }
 
-@external(erlang, "os", "type")
-fn os_type() -> #(Atom, Atom)
-
 @external(erlang, "re", "run")
 fn run_regex(
   subject: BitArray,
   pattern: String,
   options: List(RegexOption),
 ) -> Dynamic
-
-@external(erlang, "os", "cmd")
-fn os_cmd(command: Charlist) -> Charlist
 
 @external(erlang, "erlang", "processes")
 fn processes() -> List(Pid)
