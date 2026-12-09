@@ -1855,32 +1855,13 @@ pub fn every_host_call_is_classified_test() -> Nil {
   let calls = calls(world)
   assert list.map(every, position)
     == list.index_map(every, fn(_, index) { index })
-  let keys = fn(kind) {
-    list.filter_map(calls, fn(call) {
-      case call.kind == kind {
-        True -> Ok(call.key)
-        False -> Error(Nil)
-      }
-    })
-    |> list.unique
-    |> list.sort(string.compare)
-  }
+  let keys = classified_keys(calls, _)
   let fields = keys(Field)
-  let sorted = fn(entries: List(#(String, String, Capability)), keep) {
-    list.filter_map(entries, fn(entry) {
-      case keep(entry.0) {
-        True -> Ok(entry.0 <> "." <> entry.1)
-        False -> Error(Nil)
-      }
-    })
-    |> list.unique
-    |> list.sort(string.compare)
-  }
-  assert fields == sorted(capability.fields, fn(_) { True })
+  assert fields == classified_names(capability.fields, fn(_) { True })
   assert list.append(keys(Listed), keys(BoundListed))
     |> list.unique
     |> list.sort(string.compare)
-    == sorted(
+    == classified_names(
       list.append(capability.functions, capability.session_functions),
       fn(module) { module != "albedo_sdk/command" },
     )
@@ -1892,7 +1873,7 @@ pub fn every_host_call_is_classified_test() -> Nil {
   assert list.length(ops) == list.length(operations())
   // Every `command` entry in the tables names a declared operation.
   assert list.all(
-    sorted(capability.session_functions, fn(module) {
+    classified_names(capability.session_functions, fn(module) {
       module == "albedo_sdk/command"
     }),
     list.contains(ops, _),
@@ -1918,6 +1899,31 @@ pub fn every_host_call_is_classified_test() -> Nil {
     assert list.sort(changed, string.compare) == gated
   })
   assert store.close(world.ledger) == Ok(Nil)
+}
+
+fn classified_keys(calls: List(Call), kind: Kind) -> List(String) {
+  list.filter_map(calls, fn(call) {
+    case call.kind == kind {
+      True -> Ok(call.key)
+      False -> Error(Nil)
+    }
+  })
+  |> list.unique
+  |> list.sort(string.compare)
+}
+
+fn classified_names(
+  entries: List(#(String, String, Capability)),
+  keep: fn(String) -> Bool,
+) -> List(String) {
+  list.filter_map(entries, fn(entry) {
+    case keep(entry.0) {
+      True -> Ok(entry.0 <> "." <> entry.1)
+      False -> Error(Nil)
+    }
+  })
+  |> list.unique
+  |> list.sort(string.compare)
 }
 
 /// The constructors `command.StateOp` declares, read from its source: each
