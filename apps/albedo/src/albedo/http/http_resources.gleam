@@ -800,38 +800,9 @@ fn models_catalogue(
     registry.host(registry) |> result.map_error(refusal.failure),
   )
   use provider <- result.try(catalogue_provider(config.home, parameters))
-  let models = case list.key_find(parameters, "model") {
-    Error(_) -> runtime.listed_models(host, provider.0, provider.1)
-    Ok(id) -> {
-      let info =
-        extension.model_info(
-          runtime.global(host) |> result.unwrap([]),
-          provider.0,
-          id,
-          provider.1,
-        )
-      [
-        runtime.ListedModel(
-          id,
-          info,
-          option.map(info, fn(info) { info.efforts }) |> option.unwrap([]),
-        ),
-      ]
-    }
-  }
   let profile =
     list.key_find(parameters, "provider_profile") |> option.from_result
-  let models =
-    list.map(models, fn(model) {
-      let override =
-        option.then(profile, fn(profile) {
-          runtime.profile_effort_override(host, config.home, profile, model.id)
-        })
-      case override {
-        Some(efforts) -> runtime.ListedModel(..model, efforts: efforts)
-        None -> model
-      }
-    })
+  let models = catalogue_models(host, config, provider, parameters, profile)
   let session = list.key_find(parameters, "session") |> result.unwrap("")
   let initial = list.key_find(parameters, "initial") |> result.unwrap("")
   use _ <- result.try(validate_catalogue_session(
@@ -896,6 +867,45 @@ fn models_catalogue(
       #("next", next),
     ]),
   ))
+}
+
+fn catalogue_models(
+  host: runtime.Runtime,
+  config: Config,
+  provider: #(String, Option(String)),
+  parameters: List(#(String, String)),
+  profile: Option(String),
+) -> List(runtime.ListedModel) {
+  let models = case list.key_find(parameters, "model") {
+    Error(_) -> runtime.listed_models(host, provider.0, provider.1)
+    Ok(id) -> {
+      let info =
+        extension.model_info(
+          runtime.global(host) |> result.unwrap([]),
+          provider.0,
+          id,
+          provider.1,
+        )
+      [
+        runtime.ListedModel(
+          id,
+          info,
+          option.map(info, fn(info) { info.efforts }) |> option.unwrap([]),
+        ),
+      ]
+    }
+  }
+
+  list.map(models, fn(model) {
+    let override =
+      option.then(profile, fn(profile) {
+        runtime.profile_effort_override(host, config.home, profile, model.id)
+      })
+    case override {
+      Some(efforts) -> runtime.ListedModel(..model, efforts: efforts)
+      None -> model
+    }
+  })
 }
 
 fn catalogue_provider(
