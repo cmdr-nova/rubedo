@@ -1167,10 +1167,8 @@ pub fn storage(
       |> result.map_error(refusal.unavailable),
     )
     let base = list.filter(parameters, fn(pair) { pair.0 == "limit" })
-    let session_parameters = case list.key_find(parameters, "sessions_next") {
-      Ok(token) -> [#("next", token), ..base]
-      Error(_) -> base
-    }
+    let session_parameters =
+      storage_page_parameters(parameters, base, "sessions_next")
     // Sessions come ordered by id, so a page resumes after the last id shown:
     // a session written, added or deleted meanwhile cannot void the token.
     use after <- result.try(http_api.page_cursor(
@@ -1192,17 +1190,11 @@ pub fn storage(
       )
     let total =
       list.fold(db.sessions, 0, fn(sum, session) { sum + session.bytes })
-    let file_items =
-      list.map(files.old_kernels, fn(file) { #(file, "kernel", "old_kernel") })
-      |> list.append(
-        list.map(files.old_backups, fn(file) { #(file, "backup", "old_backup") }),
-      )
+    let file_items = storage_file_items(files)
     let file_revision =
       etag.strong_bytes(term_codec.encode_deterministic(file_items))
-    let file_parameters = case list.key_find(parameters, "files_next") {
-      Ok(token) -> [#("next", token), ..base]
-      Error(_) -> base
-    }
+    let file_parameters =
+      storage_page_parameters(parameters, base, "files_next")
     use file_offset <- result.try(http_api.page_offset(
       config.token,
       req,
@@ -1310,4 +1302,24 @@ pub fn storage(
     ))
   }
   http_api.answer(outcome)
+}
+
+fn storage_file_items(
+  files: storage_report.Filesystem,
+) -> List(#(storage_report.FileBytes, String, String)) {
+  list.map(files.old_kernels, fn(file) { #(file, "kernel", "old_kernel") })
+  |> list.append(
+    list.map(files.old_backups, fn(file) { #(file, "backup", "old_backup") }),
+  )
+}
+
+fn storage_page_parameters(
+  parameters: List(#(String, String)),
+  base: List(#(String, String)),
+  key: String,
+) -> List(#(String, String)) {
+  case list.key_find(parameters, key) {
+    Ok(token) -> [#("next", token), ..base]
+    Error(_) -> base
+  }
 }
