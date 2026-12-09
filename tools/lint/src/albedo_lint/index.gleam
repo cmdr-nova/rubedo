@@ -426,28 +426,7 @@ fn outside_reached(
       })
     })
   let from_core =
-    list.flat_map(files, fn(file) {
-      // The registry only calls constructors, so its references are not
-      // code another extension runs.
-      case
-        layout.is_source(file.0)
-        && !layout.is_registry(file.0)
-        && layout.extension_of(file.0) == Error(Nil)
-        && string.contains(file.1, layout.extension_package)
-      {
-        True ->
-          case glance.module(file.1) {
-            Ok(module) ->
-              extension_uses.definition_references(module)
-              |> list.flat_map(fn(definition) { definition.1 })
-              |> list.filter(fn(reference) {
-                dict.has_key(directories, reference.0)
-              })
-            Error(_) -> []
-          }
-        False -> []
-      }
-    })
+    list.flat_map(files, core_extension_references(_, directories))
   let graphs =
     list.map(parsed, fn(file) {
       #(file.path, extension_uses.call_graph(file.module))
@@ -477,6 +456,32 @@ fn outside_reached(
       |> result.unwrap([])
     ])
   })
+}
+
+fn core_extension_references(
+  file: #(String, String),
+  directories: Dict(String, String),
+) -> List(#(String, String)) {
+  // The registry only calls constructors, so its references are not
+  // code another extension runs.
+  case
+    layout.is_source(file.0)
+    && !layout.is_registry(file.0)
+    && layout.extension_of(file.0) == Error(Nil)
+    && string.contains(file.1, layout.extension_package)
+  {
+    True ->
+      case glance.module(file.1) {
+        Ok(module) ->
+          extension_uses.definition_references(module)
+          |> list.flat_map(fn(definition) { definition.1 })
+          |> list.filter(fn(reference) {
+            dict.has_key(directories, reference.0)
+          })
+        Error(_) -> []
+      }
+    False -> []
+  }
 }
 
 fn reach_all(
