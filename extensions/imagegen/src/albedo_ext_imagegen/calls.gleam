@@ -573,7 +573,7 @@ fn gate_call(
 
 /// One bounded live-slot owner. No tombstones or cancellation barriers.
 fn step(state: State(a), message: Gate(a)) -> State(a) {
-  let State(_gate_name, factory, deferred_begins, entries, leases) = state
+  let State(_gate_name, factory, deferred_begins, _, leases) = state
   case message {
     AttachFactory(attached) -> {
       let ready_state =
@@ -589,39 +589,8 @@ fn step(state: State(a), message: Gate(a)) -> State(a) {
           State(..state, deferred_begins: [#(key, reply), ..deferred_begins])
         Some(attached) -> do_begin(state, attached, key, reply)
       }
-    Lookup(key, reply) ->
-      case dict.get(entries, key) {
-        Ok(Entry(call, _, Parked) as entry) -> {
-          process.send(reply, Ok(call))
-          State(
-            ..state,
-            entries: dict.insert(entries, key, Entry(..entry, status: Active)),
-          )
-        }
-        _ -> {
-          process.send(reply, Error(Nil))
-          state
-        }
-      }
-    Cancel(key, reply) ->
-      case dict.get(entries, key) {
-        Ok(entry) -> {
-          process.send(entry.call.cancels, cancelled)
-          process.send(reply, Ok(entry.call))
-          State(
-            ..state,
-            entries: dict.insert(
-              entries,
-              key,
-              Entry(..entry, status: Cancelling),
-            ),
-          )
-        }
-        Error(Nil) -> {
-          process.send(reply, Error(Nil))
-          state
-        }
-      }
+    Lookup(key, reply) -> lookup_parked(state, key, reply)
+    Cancel(key, reply) -> cancel_entry(state, key, reply)
     Reap(key, pid, reply) -> {
       let next = reap_entry(state, key, pid)
       process.send(reply, Nil)
@@ -635,41 +604,95 @@ fn step(state: State(a), message: Gate(a)) -> State(a) {
         leases: dict.insert(leases, lease, Holder(session, monitor)),
       )
     }
-    Release(lease, reply) ->
-      case dict.get(leases, lease) {
-        Ok(holder) -> {
-          process.demonitor_process(holder.monitor)
-          let #(next, stopped) =
-            drain(
-              State(..state, leases: dict.delete(leases, lease)),
-              holder.session,
-            )
-          process.send(reply, stopped)
-          next
-        }
-        Error(Nil) -> {
-          process.send(reply, [])
-          state
-        }
-      }
-    Ended(monitor) -> {
-      let ended =
-        dict.filter(leases, fn(_, holder) { holder.monitor == monitor })
-      case dict.to_list(ended) {
-        [#(lease, holder), ..] ->
-          drain(
-            State(..state, leases: dict.delete(leases, lease)),
-            holder.session,
-          ).0
-        [] ->
-          State(
-            ..state,
-            entries: dict.filter(entries, fn(_, entry) {
-              entry.monitor != monitor
-            }),
-          )
-      }
+    Release(lease, reply) -> release_holder(state, lease, reply)
+    Ended(monitor) -> monitor_ended(state, monitor)
+  }
+}
+
+fn lookup_parked(
+  state: State(a),
+  key: Key,
+  reply: Subject(Result(Call(a), Nil)),
+) -> State(a) {
+  case dict.get(state.entries, key) {
+    Ok(Entry(call, _, Parked) as entry) -> {
+      process.send(reply, Ok(call))
+      State(
+        ..state,
+        entries: dict.insert(state.entries, key, Entry(..entry, status: Active)),
+      )
     }
+    _ -> {
+      process.send(reply, Error(Nil))
+      state
+    }
+  }
+}
+
+fn cancel_entry(
+  state: State(a),
+  key: Key,
+  reply: Subject(Result(Call(a), Nil)),
+) -> State(a) {
+  case dict.get(state.entries, key) {
+    Ok(entry) -> {
+      process.send(entry.call.cancels, cancelled)
+      process.send(reply, Ok(entry.call))
+      State(
+        ..state,
+        entries: dict.insert(
+          state.entries,
+          key,
+          Entry(..entry, status: Cancelling),
+        ),
+      )
+    }
+    Error(Nil) -> {
+      process.send(reply, Error(Nil))
+      state
+    }
+  }
+}
+
+fn release_holder(
+  state: State(a),
+  lease: Pid,
+  reply: Subject(List(Pid)),
+) -> State(a) {
+  case dict.get(state.leases, lease) {
+    Ok(holder) -> {
+      process.demonitor_process(holder.monitor)
+      let #(next, stopped) =
+        drain(
+          State(..state, leases: dict.delete(state.leases, lease)),
+          holder.session,
+        )
+      process.send(reply, stopped)
+      next
+    }
+    Error(Nil) -> {
+      process.send(reply, [])
+      state
+    }
+  }
+}
+
+fn monitor_ended(state: State(a), monitor: Monitor) -> State(a) {
+  let ended =
+    dict.filter(state.leases, fn(_, holder) { holder.monitor == monitor })
+  case dict.to_list(ended) {
+    [#(lease, holder), ..] ->
+      drain(
+        State(..state, leases: dict.delete(state.leases, lease)),
+        holder.session,
+      ).0
+    [] ->
+      State(
+        ..state,
+        entries: dict.filter(state.entries, fn(_, entry) {
+          entry.monitor != monitor
+        }),
+      )
   }
 }
 
