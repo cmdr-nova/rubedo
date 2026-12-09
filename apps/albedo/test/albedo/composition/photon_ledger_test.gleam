@@ -192,77 +192,12 @@ fn step(
   op: Op,
 ) -> Model {
   case op {
-    ReserveKeyed(pair_id, key_name, text_id) -> {
-      let pair = pair_for(pair_id)
-      let key = key_text(key_name)
-      let text = body_text(text_id)
-      let actual = ledger.reserve_send(db, pair, Some(key), text)
-      case dict.get(model.entries, #(pair_id, key)) {
-        Error(Nil) -> {
-          let assert Ok(ledger.SendMessage(send_key, client_id)) = actual
-          assert !set.contains(model.seen_client_ids, client_id)
-          Model(
-            entries: dict.insert(
-              model.entries,
-              #(pair_id, key),
-              Pending(send_key, text),
-            ),
-            seen_send_keys: set.insert(model.seen_send_keys, send_key),
-            seen_client_ids: set.insert(model.seen_client_ids, client_id),
-          )
-        }
-        Ok(Pending(_, prior)) if prior == text -> {
-          let assert Error(_) = actual
-          model
-        }
-        Ok(Pending(_, _)) -> {
-          let assert Error(_) = actual
-          model
-        }
-        Ok(Sent(_, prior, receipt)) if prior == text -> {
-          let assert Ok(ledger.SendAlreadySent(got)) = actual
-          got |> should.equal(receipt)
-          model
-        }
-        Ok(Sent(_, _, _)) -> {
-          let assert Error(_) = actual
-          model
-        }
-      }
-    }
-    ReserveUnkeyed(pair_id, text_id) -> {
-      let pair = pair_for(pair_id)
-      let text = body_text(text_id)
-      let assert Ok(ledger.SendMessage(send_key, client_id)) =
-        ledger.reserve_send(db, pair, None, text)
-      assert !set.contains(model.seen_send_keys, send_key)
-      assert !set.contains(model.seen_client_ids, client_id)
-      Model(
-        ..model,
-        seen_send_keys: set.insert(model.seen_send_keys, send_key),
-        seen_client_ids: set.insert(model.seen_client_ids, client_id),
-      )
-    }
-    RecordSent(pair_id, key_name, receipt_id) -> {
-      let pair = pair_for(pair_id)
-      let key = key_text(key_name)
-      case dict.get(model.entries, #(pair_id, key)) {
-        Ok(Pending(send_key, text)) -> {
-          let receipt = receipt_text(receipt_id)
-          ledger.record_send_sent(db, pair, send_key, receipt)
-          |> should.equal(Ok(receipt))
-          Model(
-            ..model,
-            entries: dict.insert(
-              model.entries,
-              #(pair_id, key),
-              Sent(send_key, text, receipt),
-            ),
-          )
-        }
-        _ -> model
-      }
-    }
+    ReserveKeyed(pair_id, key_name, text_id) ->
+      reserve_keyed_step(db, model, pair_id, key_name, text_id)
+    ReserveUnkeyed(pair_id, text_id) ->
+      reserve_unkeyed_step(db, model, pair_id, text_id)
+    RecordSent(pair_id, key_name, receipt_id) ->
+      record_sent_step(db, model, pair_id, key_name, receipt_id)
     ReleaseRefused(pair_id, key_name) -> {
       let pair = pair_for(pair_id)
       let key = key_text(key_name)
@@ -281,23 +216,8 @@ fn step(
         Error(Nil) -> model
       }
     }
-    OfflineCheck(pair_id, key_name, text_id) -> {
-      let pair = pair_for(pair_id)
-      let key = key_text(key_name)
-      let text = body_text(text_id)
-      let actual =
-        ledger.offline_send_receipt(db, pair, key, text, "disconnected")
-      case dict.get(model.entries, #(pair_id, key)) {
-        Error(Nil) -> actual |> should.equal(Error("disconnected"))
-        Ok(Sent(_, prior, receipt)) if prior == text ->
-          actual |> should.equal(Ok(receipt))
-        Ok(_) -> {
-          let assert Error(reason) = actual
-          assert reason != "disconnected"
-        }
-      }
-      model
-    }
+    OfflineCheck(pair_id, key_name, text_id) ->
+      offline_check_step(db, model, pair_id, key_name, text_id)
     // Deleting the session row is all the host does for photon: every photon
     // table cascades from it, so no row may survive into the re-created one.
     Forget(pair_id) -> {
@@ -317,6 +237,120 @@ fn step(
       Model(..model, entries: kept)
     }
   }
+}
+
+fn reserve_keyed_step(
+  db: storage.Storage,
+  model: Model,
+  pair_id: Int,
+  key_name: KeyName,
+  text_id: Int,
+) -> Model {
+  let pair = pair_for(pair_id)
+  let key = key_text(key_name)
+  let text = body_text(text_id)
+  let actual = ledger.reserve_send(db, pair, Some(key), text)
+  case dict.get(model.entries, #(pair_id, key)) {
+    Error(Nil) -> {
+      let assert Ok(ledger.SendMessage(send_key, client_id)) = actual
+      assert !set.contains(model.seen_client_ids, client_id)
+      Model(
+        entries: dict.insert(
+          model.entries,
+          #(pair_id, key),
+          Pending(send_key, text),
+        ),
+        seen_send_keys: set.insert(model.seen_send_keys, send_key),
+        seen_client_ids: set.insert(model.seen_client_ids, client_id),
+      )
+    }
+    Ok(Pending(_, prior)) if prior == text -> {
+      let assert Error(_) = actual
+      model
+    }
+    Ok(Pending(_, _)) -> {
+      let assert Error(_) = actual
+      model
+    }
+    Ok(Sent(_, prior, receipt)) if prior == text -> {
+      let assert Ok(ledger.SendAlreadySent(got)) = actual
+      got |> should.equal(receipt)
+      model
+    }
+    Ok(Sent(_, _, _)) -> {
+      let assert Error(_) = actual
+      model
+    }
+  }
+}
+
+fn reserve_unkeyed_step(
+  db: storage.Storage,
+  model: Model,
+  pair_id: Int,
+  text_id: Int,
+) -> Model {
+  let pair = pair_for(pair_id)
+  let text = body_text(text_id)
+  let assert Ok(ledger.SendMessage(send_key, client_id)) =
+    ledger.reserve_send(db, pair, None, text)
+  assert !set.contains(model.seen_send_keys, send_key)
+  assert !set.contains(model.seen_client_ids, client_id)
+  Model(
+    ..model,
+    seen_send_keys: set.insert(model.seen_send_keys, send_key),
+    seen_client_ids: set.insert(model.seen_client_ids, client_id),
+  )
+}
+
+fn record_sent_step(
+  db: storage.Storage,
+  model: Model,
+  pair_id: Int,
+  key_name: KeyName,
+  receipt_id: Int,
+) -> Model {
+  let pair = pair_for(pair_id)
+  let key = key_text(key_name)
+  case dict.get(model.entries, #(pair_id, key)) {
+    Ok(Pending(send_key, text)) -> {
+      let receipt = receipt_text(receipt_id)
+      ledger.record_send_sent(db, pair, send_key, receipt)
+      |> should.equal(Ok(receipt))
+      Model(
+        ..model,
+        entries: dict.insert(
+          model.entries,
+          #(pair_id, key),
+          Sent(send_key, text, receipt),
+        ),
+      )
+    }
+    _ -> model
+  }
+}
+
+fn offline_check_step(
+  db: storage.Storage,
+  model: Model,
+  pair_id: Int,
+  key_name: KeyName,
+  text_id: Int,
+) -> Model {
+  let pair = pair_for(pair_id)
+  let key = key_text(key_name)
+  let text = body_text(text_id)
+  let actual = ledger.offline_send_receipt(db, pair, key, text, "disconnected")
+  case dict.get(model.entries, #(pair_id, key)) {
+    Error(Nil) -> actual |> should.equal(Error("disconnected"))
+    Ok(Sent(_, prior, receipt)) if prior == text ->
+      actual |> should.equal(Ok(receipt))
+    Ok(_) -> {
+      let assert Error(reason) = actual
+      assert reason != "disconnected"
+    }
+  }
+  model
 }
 
 /// Repeating `photon.reply` with different text on one incoming message must
