@@ -847,16 +847,23 @@ fn resolve_candidate_choice(
       })
       Ok(config.Choice(group_kind, choice.0, key, choice.1))
     }
-    Error(_) ->
-      saved
-      |> list.find(fn(row) {
-        row.kind == group_kind
-        && row.candidate == choice.0
-        && { !choice.1 || row.enabled }
-      })
-      |> result.map(fn(row) { config.Choice(..row, enabled: choice.1) })
-      |> result.replace_error(refusal.CandidateUnavailable)
+    Error(_) -> resolve_saved_choice(saved, group_kind, choice)
   }
+}
+
+fn resolve_saved_choice(
+  saved: List(config.Choice),
+  group_kind: String,
+  choice: #(String, Bool),
+) -> Result(config.Choice, Refusal) {
+  saved
+  |> list.find(fn(row) {
+    row.kind == group_kind
+    && row.candidate == choice.0
+    && { !choice.1 || row.enabled }
+  })
+  |> result.map(fn(row) { config.Choice(..row, enabled: choice.1) })
+  |> result.replace_error(refusal.CandidateUnavailable)
 }
 
 fn resolve_aliases(
