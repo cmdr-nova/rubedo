@@ -328,25 +328,7 @@ fn deliver(
   follow: Follow,
   connection: mist.WebsocketConnection,
 ) -> mist.Next(State, Wake) {
-  let outcome = case follow {
-    Collection(follow) ->
-      collection.next(follow, False)
-      |> result.map(fn(batch) { #(Collection(follow), batch) })
-    Session(worker, watch_key, cursor, tail) -> {
-      use read <- result.try(stream.read_batch(
-        state.config.token,
-        runtime.ledger(state.host),
-        worker,
-        Some(cursor),
-        tail,
-      ))
-      case read {
-        None -> Ok(#(follow, None))
-        Some(#(page, encoded)) ->
-          Ok(#(Session(worker, watch_key, page.cursor, tail), Some(encoded)))
-      }
-    }
-  }
+  let outcome = next_follow_batch(state, follow)
   case outcome {
     Error(error) -> {
       let sent = case follow {
@@ -376,6 +358,31 @@ fn deliver(
             ),
           )
         }
+      }
+    }
+  }
+}
+
+fn next_follow_batch(
+  state: State,
+  follow: Follow,
+) -> Result(#(Follow, option.Option(String)), sdk_http_api.Failure) {
+  case follow {
+    Collection(follow) ->
+      collection.next(follow, False)
+      |> result.map(fn(batch) { #(Collection(follow), batch) })
+    Session(worker, watch_key, cursor, tail) -> {
+      use read <- result.try(stream.read_batch(
+        state.config.token,
+        runtime.ledger(state.host),
+        worker,
+        Some(cursor),
+        tail,
+      ))
+      case read {
+        None -> Ok(#(follow, None))
+        Some(#(page, encoded)) ->
+          Ok(#(Session(worker, watch_key, page.cursor, tail), Some(encoded)))
       }
     }
   }
