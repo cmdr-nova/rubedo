@@ -128,29 +128,7 @@ fn disk() -> Subject(Disk) {
     ))
     |> actor.on_message(fn(file: File, message) {
       case message {
-        Save(grants, reply) -> {
-          case file.hold {
-            Some(#(entered, release)) -> {
-              process.send(entered, Nil)
-              let _ = process.receive(release, 10_000)
-              Nil
-            }
-            None -> Nil
-          }
-          case file.fail_save {
-            True -> {
-              process.send(reply, Error(iroh_grants.NotSaved))
-              actor.continue(File(..file, hold: None))
-            }
-            False -> {
-              process.send(reply, case file.fail_sync {
-                True -> Error(iroh_grants.NotDurable)
-                False -> Ok(Nil)
-              })
-              actor.continue(File(..file, visible: grants, hold: None))
-            }
-          }
-        }
+        Save(grants, reply) -> save_grants(file, grants, reply)
         Hold(entered, reply) -> {
           let release = process.new_subject()
           process.send(reply, release)
@@ -1262,4 +1240,32 @@ pub fn a_measurement_too_late_for_the_helper_saves_nothing_test() -> Nil {
   assert !enabled(harness)
   assert saved_choice(harness) == None
   assert process.receive(harness.started, 100) == Error(Nil)
+}
+
+fn save_grants(
+  file: File,
+  grants: Grants,
+  reply: Subject(Result(Nil, iroh_grants.SaveError)),
+) -> actor.Next(File, Disk) {
+  case file.hold {
+    Some(#(entered, release)) -> {
+      process.send(entered, Nil)
+      let _ = process.receive(release, 10_000)
+      Nil
+    }
+    None -> Nil
+  }
+  case file.fail_save {
+    True -> {
+      process.send(reply, Error(iroh_grants.NotSaved))
+      actor.continue(File(..file, hold: None))
+    }
+    False -> {
+      process.send(reply, case file.fail_sync {
+        True -> Error(iroh_grants.NotDurable)
+        False -> Ok(Nil)
+      })
+      actor.continue(File(..file, visible: grants, hold: None))
+    }
+  }
 }
