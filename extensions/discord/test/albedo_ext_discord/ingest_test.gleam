@@ -165,6 +165,16 @@ pub fn memory_hooks_capture_distinguishes_peer_states_test() -> Nil {
     })
   stop_starting()
 
+  check_registered_memory(scoped_storage, startup_starting, event)
+  check_absent_memory(scoped_storage, startup_starting, event)
+  assert store.close(db) == Ok(Nil)
+}
+
+fn check_registered_memory(
+  scoped_storage: storage.Storage,
+  startup_starting: extension.Startup,
+  event: memory.Event,
+) -> Nil {
   // Present: Honcho registers -> capture forwards to peer.
   let assert Ok(#(reg_present, stop_present)) =
     peers.start(["discord", "honcho"])
@@ -189,7 +199,13 @@ pub fn memory_hooks_capture_distinguishes_peer_states_test() -> Nil {
       hooks_present.prepare()(conn, event)
     })
   stop_present()
+}
 
+fn check_absent_memory(
+  scoped_storage: storage.Storage,
+  startup_starting: extension.Startup,
+  event: memory.Event,
+) -> Nil {
   // NotInstalled: Honcho is absent -> Ok(False).
   let assert Ok(#(reg_missing, stop_missing)) = peers.start(["discord"])
   let hooks_missing =
@@ -204,5 +220,4 @@ pub fn memory_hooks_capture_distinguishes_peer_states_test() -> Nil {
       hooks_missing.prepare()(conn, event)
     })
   stop_missing()
-  assert store.close(db) == Ok(Nil)
 }
