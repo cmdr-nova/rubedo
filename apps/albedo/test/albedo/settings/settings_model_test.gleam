@@ -232,78 +232,130 @@ fn judged(
   case answer, model.corrupt, model.writable {
     Error(#(status, _, _)), _, _ -> {
       assert after == before as { "a refusal wrote: " <> described }
-      case sent, model.corrupt {
-        Missing, [] -> {
-          assert status == 428 as described
-        }
-        Stale, [] ->
-          case current {
-            Ok(_) -> {
-              assert status == 412 as described
-            }
-            Error(Nil) -> Nil
-          }
-        _, _ -> Nil
-      }
+      check_refusal(described, sent, model, status, current)
     }
     Ok(_), [_, ..], _ ->
       panic as { "accepted with a corrupt document: " <> described }
     Ok(_), [], writable -> {
       assert sent == Fresh as { "accepted without a fresh ETag: " <> described }
       let changed =
-        list.zip(before, after)
-        |> list.filter_map(fn(pair) {
-          case pair.0 == pair.1 {
-            True -> Error(Nil)
-            False -> Ok(pair.0.0)
-          }
-        })
-      let owned_changed =
-        list.any(changed, fn(name) { list.contains(owned(group), name) })
-      list.each(changed, fn(name) {
-        assert list.contains(owned(group), name)
-          || name == "settings-revisions.json"
-          as { name <> " changed by " <> described }
-      })
-      let bumped =
-        revision(home, group)
-        - { dict.get(revisions_before, group) |> result.unwrap(0) }
-      let expected = case owned_changed {
-        True -> 1
-        False -> 0
-      }
-      assert bumped == expected
-        as {
-          "revision moved by " <> int.to_string(bumped) <> ": " <> described
-        }
-      case writable {
-        False -> {
-          assert changed == [] as { "wrote while read-only: " <> described }
-        }
-        True -> Nil
-      }
+        check_changed_files(
+          home,
+          group,
+          before,
+          after,
+          writable,
+          revisions_before,
+          described,
+        )
       survivors(home, described)
       // A published document is the owner's alone.
       list.each(changed, fn(name) {
         assert mode(home <> "/" <> name) == 0o600
           as { name <> " was published readable by others: " <> described }
       })
-      list.each(others_before, fn(other) {
-        assert etag(home, other.0) == other.1
-          as { other.0 <> " ETag moved by " <> described }
-      })
-      list.each(groups, fn(other) {
-        case other == group {
-          True -> Nil
-          False -> {
-            assert dict.get(revisions(home), other)
-              == dict.get(revisions_before, other)
-              as described
-          }
-        }
-      })
+      check_other_groups(
+        home,
+        group,
+        others_before,
+        revisions_before,
+        described,
+      )
     }
   }
+}
+
+fn check_refusal(
+  described: String,
+  sent: Etag,
+  model: Model,
+  status: Int,
+  current: Result(String, Nil),
+) -> Nil {
+  case sent, model.corrupt {
+    Missing, [] -> {
+      assert status == 428 as described
+    }
+    Stale, [] ->
+      case current {
+        Ok(_) -> {
+          assert status == 412 as described
+        }
+        Error(Nil) -> Nil
+      }
+    _, _ -> Nil
+  }
+}
+
+fn check_changed_files(
+  home: String,
+  group: String,
+  before: List(#(String, Result(BitArray, Dynamic))),
+  after: List(#(String, Result(BitArray, Dynamic))),
+  writable: Bool,
+  revisions_before: dict.Dict(String, Int),
+  described: String,
+) -> List(String) {
+  let changed = changed_files(before, after)
+  let owned_changed =
+    list.any(changed, fn(name) { list.contains(owned(group), name) })
+  list.each(changed, fn(name) {
+    assert list.contains(owned(group), name)
+      || name == "settings-revisions.json"
+      as { name <> " changed by " <> described }
+  })
+  let bumped =
+    revision(home, group)
+    - { dict.get(revisions_before, group) |> result.unwrap(0) }
+  let expected = case owned_changed {
+    True -> 1
+    False -> 0
+  }
+  assert bumped == expected
+    as { "revision moved by " <> int.to_string(bumped) <> ": " <> described }
+  case writable {
+    False -> {
+      assert changed == [] as { "wrote while read-only: " <> described }
+    }
+    True -> Nil
+  }
+  changed
+}
+
+fn changed_files(
+  before: List(#(String, Result(BitArray, Dynamic))),
+  after: List(#(String, Result(BitArray, Dynamic))),
+) -> List(String) {
+  list.zip(before, after)
+  |> list.filter_map(fn(pair) {
+    case pair.0 == pair.1 {
+      True -> Error(Nil)
+      False -> Ok(pair.0.0)
+    }
+  })
+}
+
+fn check_other_groups(
+  home: String,
+  group: String,
+  others_before: List(#(String, Result(String, Nil))),
+  revisions_before: dict.Dict(String, Int),
+  described: String,
+) -> Nil {
+  list.each(others_before, fn(other) {
+    assert etag(home, other.0) == other.1
+      as { other.0 <> " ETag moved by " <> described }
+  })
+  list.each(groups, fn(other) {
+    case other == group {
+      True -> Nil
+      False -> {
+        assert dict.get(revisions(home), other)
+          == dict.get(revisions_before, other)
+          as described
+      }
+    }
+  })
 }
 
 /// What no candidate touches survives every accepted patch: profile a's
