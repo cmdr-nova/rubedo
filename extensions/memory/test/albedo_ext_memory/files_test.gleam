@@ -1078,6 +1078,33 @@ pub fn adoption_copies_only_recognized_regular_entries_test() -> Nil {
   let assert Ok(Nil) = albedo_file.ensure_directory(legacy)
   let assert Ok(Nil) = albedo_file.write(at("memory.md"), <<"legacy":utf8>>)
   let day = "journal/2026-01-01.md"
+  create_legacy_entry(entry, at, outside, day)
+  let written = files.save(workspace, "saved")
+  let adopted = file_info.read(files.directory(workspace))
+  case entry {
+    Unrecognized -> {
+      let assert Ok(_) = written
+      let assert Ok(_) = adopted
+      let hashed = files.directory(workspace)
+      assert file_info.read_link(albedo_file.join(hashed, "notes.txt"))
+        == Error(file_info.Missing)
+      assert file_info.read_link(albedo_file.join(hashed, "journal/readme"))
+        == Error(file_info.Missing)
+    }
+    _ -> {
+      let assert Error(_) = written
+      assert adopted == Error(file_info.Missing)
+    }
+  }
+  assert albedo_file.read(at("memory.md")) == Ok(<<"legacy":utf8>>)
+}
+
+fn create_legacy_entry(
+  entry: LegacyEntry,
+  at: fn(String) -> String,
+  outside: String,
+  day: String,
+) -> Nil {
   case entry {
     ReceiptDirectory -> {
       let assert Ok(Nil) = albedo_file.ensure_directory(at("memory.md.imports"))
@@ -1123,24 +1150,6 @@ pub fn adoption_copies_only_recognized_regular_entries_test() -> Nil {
       Nil
     }
   }
-  let written = files.save(workspace, "saved")
-  let adopted = file_info.read(files.directory(workspace))
-  case entry {
-    Unrecognized -> {
-      let assert Ok(_) = written
-      let assert Ok(_) = adopted
-      let hashed = files.directory(workspace)
-      assert file_info.read_link(albedo_file.join(hashed, "notes.txt"))
-        == Error(file_info.Missing)
-      assert file_info.read_link(albedo_file.join(hashed, "journal/readme"))
-        == Error(file_info.Missing)
-    }
-    _ -> {
-      let assert Error(_) = written
-      assert adopted == Error(file_info.Missing)
-    }
-  }
-  assert albedo_file.read(at("memory.md")) == Ok(<<"legacy":utf8>>)
 }
 
 /// An adoption interrupted before its rename leaves a stage behind. The next
