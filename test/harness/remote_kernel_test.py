@@ -16,6 +16,7 @@ from typing import Self
 from kernel_owner_support import MAX_FRAME, ROOT, OwnerChannel
 
 sys.path.insert(0, str(ROOT / "python"))
+import albedo_proc
 from albedo_plugins.remote import _encode_arg
 
 
@@ -81,11 +82,21 @@ def test_malformed_frames_shutdown_and_clean_up_a_child() -> None:
                 )
                 started = channel.wait_for(lambda frame: frame["type"] == "job_start")
                 assert channel.process.stdin is not None
+                sent_at = time.monotonic()
                 channel.process.stdin.write(wire)
                 channel.process.stdin.flush()
-                channel.process.wait(timeout=5)
+                status = channel.process.wait(timeout=5)
                 # Cleanup reaps the child before the kernel kills its own group.
-                assert not Path(f"/proc/{started['pgid']}").exists()
+                with contextlib.suppress(FileNotFoundError, ProcessLookupError):
+                    stat = Path(f"/proc/{started['pgid']}/stat").read_bytes()
+                    assert channel.process.stdout is not None
+                    elapsed = time.monotonic() - sent_at
+                    raise AssertionError(
+                        f"Kernel exited {status} after {elapsed:.3f}s on {wire!r}. "
+                        f"Job {started['pgid']} started at {started['leader']}, "
+                        f"observed start {albedo_proc.start_token(stat)}. "
+                        f"Stat {stat!r}. Output {channel.process.stdout.read()!r}"
+                    )
             finally:
                 channel.close()
 
