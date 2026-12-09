@@ -573,8 +573,33 @@ pub fn read_within_refuses_a_swap_between_check_and_open_test() -> Nil {
   assert albedo_file.write(at(root, race.depth + 1), <<"inside">>) == Ok(Nil)
   assert albedo_file.write(at(mirror, race.depth + 1), <<"outside">>) == Ok(Nil)
 
+  let #(after_walk, before_open, after_open) =
+    race_hooks(race, root, mirror, at)
+  let read =
+    albedo_file.read_within_racing(
+      root,
+      string.join(parts, "/"),
+      100,
+      10_000,
+      after_walk,
+      before_open,
+      after_open,
+    )
+  let expected = case race.swapped {
+    None -> Ok(<<"inside">>)
+    Some(_) -> Error(albedo_file.OutsideRoot)
+  }
+  assert read == expected
+}
+
+fn race_hooks(
+  race: Race,
+  root: String,
+  mirror: String,
+  at: fn(String, Int) -> String,
+) -> #(fn() -> Nil, fn() -> Nil, fn() -> Nil) {
   let #(swap, restore) = case race.swapped {
-    None -> #(fn() { Nil }, fn() { Nil })
+    None -> #(no_swap, no_swap)
     Some(level) -> {
       let victim = at(root, level + 1)
       let moved = victim <> ".moved"
@@ -593,27 +618,17 @@ pub fn read_within_refuses_a_swap_between_check_and_open_test() -> Nil {
   }
   let after_open = case race.restore_after_open {
     True -> restore
-    False -> fn() { Nil }
+    False -> no_swap
   }
   let #(after_walk, before_open) = case race.window {
-    AfterWalk -> #(swap, fn() { Nil })
-    BeforeOpen -> #(fn() { Nil }, swap)
+    AfterWalk -> #(swap, no_swap)
+    BeforeOpen -> #(no_swap, swap)
   }
-  let read =
-    albedo_file.read_within_racing(
-      root,
-      string.join(parts, "/"),
-      100,
-      10_000,
-      after_walk,
-      before_open,
-      after_open,
-    )
-  let expected = case race.swapped {
-    None -> Ok(<<"inside">>)
-    Some(_) -> Error(albedo_file.OutsideRoot)
-  }
-  assert read == expected
+  #(after_walk, before_open, after_open)
+}
+
+fn no_swap() -> Nil {
+  Nil
 }
 
 fn range(from: Int, to: Int) -> List(Int) {
