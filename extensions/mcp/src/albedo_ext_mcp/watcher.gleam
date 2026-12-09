@@ -5,6 +5,7 @@ import albedo_clock
 import albedo_ext_mcp/endpoint
 import albedo_sdk/extension
 import albedo_sdk/worker
+import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/process.{type Subject}
 import gleam/int
@@ -197,17 +198,16 @@ fn folded(events: Subject(Event), turn_ended: Bool) -> Bool {
 }
 
 fn maybe_probe(offline: List(#(String, Dynamic)), policy: State) -> State {
-  case should_probe(policy, offline != [], albedo_clock.monotonic_ms()) {
-    False -> policy
-    True -> {
-      let back =
-        list.filter_map(offline, fn(server) {
-          case endpoint.probe(server.0, server.1) {
-            True -> Ok(server.0)
-            False -> Error(Nil)
-          }
-        })
-      probed(policy, back, albedo_clock.monotonic_ms())
-    }
-  }
+  use <- bool.guard(
+    when: !should_probe(policy, offline != [], albedo_clock.monotonic_ms()),
+    return: policy,
+  )
+  let back =
+    list.filter_map(offline, fn(server) {
+      case endpoint.probe(server.0, server.1) {
+        True -> Ok(server.0)
+        False -> Error(Nil)
+      }
+    })
+  probed(policy, back, albedo_clock.monotonic_ms())
 }

@@ -6,6 +6,7 @@
 import albedo_ext_bedrock/wire
 import albedo_model as types
 import albedo_sdk/extension
+import gleam/bool
 import gleam/option.{Some}
 
 const source =
@@ -46,27 +47,25 @@ pub fn validate(
   request: types.Request,
   enabled: Bool,
 ) -> Result(Nil, types.Error) {
-  case enabled {
-    False -> Ok(Nil)
-    True -> {
-      case capability(base_url, request.model) {
-        extension.FastAvailable(_, _) -> {
-          case request.model, request.max_output_tokens {
-            // AWS documents a total input+output ceiling of 11K, but this
-            // request has no exact provider token count. Never advertise a
-            // request known to exceed it; AWS checks the combined count.
-            "us.meta.llama3-1-405b-instruct-v1:0", Some(tokens)
-              if tokens > 11_000
-            ->
-              Error(types.InvalidRequest(
-                "Bedrock optimized Llama 3.1 405B supports at most 11K total input/output tokens",
-              ))
-            _, _ -> Ok(Nil)
-          }
-        }
-        extension.FastUnavailable(reason) | extension.FastUnknown(reason) ->
-          Error(types.InvalidRequest("fast mode unavailable: " <> reason))
-      }
-    }
+  use <- bool.guard(when: !enabled, return: Ok(Nil))
+  case capability(base_url, request.model) {
+    extension.FastAvailable(_, _) -> validate_optimized_tokens(request)
+    extension.FastUnavailable(reason) | extension.FastUnknown(reason) ->
+      Error(types.InvalidRequest("fast mode unavailable: " <> reason))
+  }
+}
+
+fn validate_optimized_tokens(
+  request: types.Request,
+) -> Result(Nil, types.Error) {
+  case request.model, request.max_output_tokens {
+    // AWS documents a total input+output ceiling of 11K, but this
+    // request has no exact provider token count. Never advertise a
+    // request known to exceed it; AWS checks the combined count.
+    "us.meta.llama3-1-405b-instruct-v1:0", Some(tokens) if tokens > 11_000 ->
+      Error(types.InvalidRequest(
+        "Bedrock optimized Llama 3.1 405B supports at most 11K total input/output tokens",
+      ))
+    _, _ -> Ok(Nil)
   }
 }

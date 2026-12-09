@@ -90,23 +90,19 @@ fn list_models(
   _endpoint: Option(String),
   _keys: KeyEnvironment,
 ) -> extension.Listing {
-  case provider {
-    "codex" -> {
-      let home = settings.home()
-      case account(home, "", "") {
-        Ok(a) ->
-          extension.Remote(
-            a.account_id,
-            fn() {
-              catalog.reload(home, a.token, a.account_id)
-              |> result.map(fn(_) { listed(home) })
-            },
-            listed(home),
-          )
-        Error(_) -> extension.Local(listed(home))
-      }
-    }
-    _ -> extension.Unlisted
+  use <- bool.guard(when: provider != "codex", return: extension.Unlisted)
+  let home = settings.home()
+  case account(home, "", "") {
+    Ok(selected) ->
+      extension.Remote(
+        selected.account_id,
+        fn() {
+          catalog.reload(home, selected.token, selected.account_id)
+          |> result.map(fn(_) { listed(home) })
+        },
+        listed(home),
+      )
+    Error(_) -> extension.Local(listed(home))
   }
 }
 
@@ -132,7 +128,7 @@ fn search(query: web_search.Query) -> Result(web_search.Answer, String) {
 
 fn search_model(home: String, access: Access) -> Result(String, String) {
   use <- option.lazy_unwrap(imagegen_config.search_model() |> option.map(Ok))
-  let _ = catalog.refresh(home, access.token, access.account_id)
+  let _refreshed = catalog.refresh(home, access.token, access.account_id)
   listed(home)
   |> list.first
   |> result.replace_error("ChatGPT lists no models for this account")
@@ -379,13 +375,9 @@ fn profile_pool_with_fast(
       |> result.try(fn(request) { stream(client, request, on_event) })
     },
     reject: fn(client) {
-      case accounts.explicit(home, profile) {
-        True -> {
-          let _ = accounts.revoke(client.stored)
-          Nil
-        }
-        False -> Nil
-      }
+      use <- bool.guard(when: !accounts.explicit(home, profile), return: Nil)
+      let _revoked = accounts.revoke(client.stored)
+      Nil
     },
   )
 }
@@ -396,38 +388,33 @@ fn request_for_mode(
   request: types.Request,
   fast: Bool,
 ) -> Result(types.Request, types.Error) {
-  case fast {
-    True ->
-      case
-        catalog.fast_mode(
-          home,
-          client.connection.api_key,
-          client.account_id,
-          request.model,
-        )
-      {
-        extension.FastAvailable(mode, _) ->
-          Ok(
-            types.Request(
-              ..request,
-              options: types.Options(
-                ..request.options,
-                service_tier: Some(mode),
-              ),
-            ),
-          )
-        extension.FastUnavailable(reason) | extension.FastUnknown(reason) ->
-          Error(types.InvalidRequest(
-            "cannot use fast mode with selected ChatGPT account: " <> reason,
-          ))
-      }
-    False ->
+  use <- bool.lazy_guard(when: !fast, return: fn() {
+    Ok(
+      types.Request(
+        ..request,
+        options: types.Options(..request.options, service_tier: None),
+      ),
+    )
+  })
+  case
+    catalog.fast_mode(
+      home,
+      client.connection.api_key,
+      client.account_id,
+      request.model,
+    )
+  {
+    extension.FastAvailable(mode, _) ->
       Ok(
         types.Request(
           ..request,
-          options: types.Options(..request.options, service_tier: None),
+          options: types.Options(..request.options, service_tier: Some(mode)),
         ),
       )
+    extension.FastUnavailable(reason) | extension.FastUnknown(reason) ->
+      Error(types.InvalidRequest(
+        "cannot use fast mode with selected ChatGPT account: " <> reason,
+      ))
   }
 }
 

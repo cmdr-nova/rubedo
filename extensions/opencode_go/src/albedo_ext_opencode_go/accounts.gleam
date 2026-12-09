@@ -10,6 +10,7 @@ import albedo_sdk/http
 import albedo_sdk/key_environment.{type KeyEnvironment}
 import albedo_sdk/oauth
 import albedo_sdk/rotation
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -502,27 +503,32 @@ fn renew(
             decoder(),
             identity,
             encode_patch,
-            fn(current) {
-              case current.credential {
-                Key(_) -> Error("OpenCode Go credential changed during refresh")
-                OAuth(value) ->
-                  case value.expires > albedo_clock.system_ms() + 60_000 {
-                    True -> Ok(current)
-                    False ->
-                      case value.refresh == previous.refresh {
-                        False ->
-                          Error("OpenCode Go credential changed during refresh")
-                        True ->
-                          refresh(value)
-                          |> result.map(fn(updated) {
-                            Account(..current, credential: OAuth(updated))
-                          })
-                      }
-                  }
-              }
-            },
+            fn(current) { renew_oauth_account(current, previous) },
           )
       }
+  }
+}
+
+fn renew_oauth_account(
+  current: Account,
+  previous: Subscription,
+) -> Result(Account, String) {
+  case current.credential {
+    Key(_) -> Error("OpenCode Go credential changed during refresh")
+    OAuth(value) -> {
+      use <- bool.guard(
+        when: value.expires > albedo_clock.system_ms() + 60_000,
+        return: Ok(current),
+      )
+      use <- bool.guard(
+        when: value.refresh != previous.refresh,
+        return: Error("OpenCode Go credential changed during refresh"),
+      )
+      refresh(value)
+      |> result.map(fn(updated) {
+        Account(..current, credential: OAuth(updated))
+      })
+    }
   }
 }
 

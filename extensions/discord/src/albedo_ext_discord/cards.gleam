@@ -13,6 +13,7 @@ import albedo_questions/types.{
   type AnswerEntry, type Question, type QuestionSet, Answered, Dismissed, Open,
   Withdrawn,
 }
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/int
@@ -128,10 +129,8 @@ pub fn parse(
 // --- state ---
 
 fn question_at(set: QuestionSet, index: Int) -> Result(Question, Nil) {
-  case index >= 0 {
-    True -> list.first(list.drop(set.questions, index))
-    False -> Error(Nil)
-  }
+  use <- bool.guard(when: index < 0, return: Error(Nil))
+  list.first(list.drop(set.questions, index))
 }
 
 fn pick_of(draft: Draft, question: Question) -> Pick {
@@ -153,32 +152,12 @@ pub fn apply(set: QuestionSet, draft: Draft, action: Action) -> Step {
     Choose(index, option) ->
       case question_at(set, index) {
         Error(Nil) -> Redraw(draft)
-        Ok(question) -> {
-          let pick = pick_of(draft, question)
-          let valid = option >= 0 && option < list.length(question.options)
-          let next = case valid, question.multi {
-            False, _ -> pick
-            True, True ->
-              case list.contains(pick.selected, option) {
-                True ->
-                  Pick(
-                    ..pick,
-                    selected: list.filter(pick.selected, fn(i) { i != option }),
-                  )
-                False ->
-                  Pick(
-                    ..pick,
-                    selected: list.sort([option, ..pick.selected], int.compare),
-                  )
-              }
-            True, False ->
-              case pick.selected == [option] && pick.custom == "" {
-                True -> Pick([], "")
-                False -> Pick([option], "")
-              }
-          }
-          Redraw(put(draft, question, next))
-        }
+        Ok(question) ->
+          Redraw(put(
+            draft,
+            question,
+            choose_option(question, pick_of(draft, question), option),
+          ))
       }
     Select(index, options) ->
       case question_at(set, index) {
@@ -230,6 +209,30 @@ pub fn apply(set: QuestionSet, draft: Draft, action: Action) -> Step {
         }
       }
   }
+}
+
+fn choose_option(question: Question, pick: Pick, option: Int) -> Pick {
+  use <- bool.guard(
+    when: option < 0 || option >= list.length(question.options),
+    return: pick,
+  )
+  use <- bool.lazy_guard(when: !question.multi, return: fn() {
+    use <- bool.guard(
+      when: pick.selected == [option] && pick.custom == "",
+      return: Pick([], ""),
+    )
+    Pick([option], "")
+  })
+  use <- bool.lazy_guard(
+    when: list.contains(pick.selected, option),
+    return: fn() {
+      Pick(
+        ..pick,
+        selected: list.filter(pick.selected, fn(item) { item != option }),
+      )
+    },
+  )
+  Pick(..pick, selected: list.sort([option, ..pick.selected], int.compare))
 }
 
 fn clamp(set: QuestionSet, index: Int) -> Int {
@@ -303,10 +306,8 @@ pub fn draft_from_json(text: String) -> Draft {
 // --- wire shapes ---
 
 fn clip(text: String, limit: Int) -> String {
-  case scalars.length(text) > limit {
-    True -> scalars.take(text, limit - 1) <> "…"
-    False -> text
-  }
+  use <- bool.guard(when: scalars.length(text) <= limit, return: text)
+  scalars.take(text, limit - 1) <> "…"
 }
 
 fn heading(set: QuestionSet) -> String {

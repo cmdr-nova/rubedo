@@ -159,7 +159,8 @@ fn handle_event(
           |> dispatch(access, allowed, reply)
           |> actor.continue
         Error(_) -> {
-          let _ = albedo_clock.send_after(state.self, 5000, External(Start))
+          let _timer =
+            albedo_clock.send_after(state.self, 5000, External(Start))
           actor.continue(state)
         }
       }
@@ -234,7 +235,7 @@ fn handle_event(
 fn cancel_retry(state: State, key: Key) -> State {
   case dict.get(state.timers, key) {
     Ok(#(_, timer)) -> {
-      let _ = process.cancel_timer(timer)
+      let _cancelled = process.cancel_timer(timer)
       State(..state, timers: dict.delete(state.timers, key))
     }
     Error(_) -> state
@@ -392,27 +393,39 @@ fn deliver_batch(
           False -> Idle
         }
       })
-    Some(message) -> {
-      case send_one(access, row, message) {
-        Ok(_) -> Ok(More)
-        Error(failure) -> {
-          use next <- result.map(settle_failure(access, row, message, failure))
-          case next, failure {
-            Idle, _ -> report(session, "delivery paused; see /honcho")
-            Later(_), client.Unknown(_)
-              if message.attempted == 1 && row.blocked != unconfirmed
-            -> report(session, "awaiting confirmation from Honcho")
-            Later(ms), _ if row.failures == 0 && row.blocked != unconfirmed ->
-              report(
-                session,
-                "delivery retry in " <> int.to_string(ms) <> " ms",
-              )
-            _, _ -> Nil
-          }
-          next
-        }
-      }
+    Some(message) -> deliver_pending(access, row, message)
+  }
+}
+
+fn deliver_pending(
+  access: ledger.Access,
+  row: sql.BindingRow,
+  message: sql.PendingRow,
+) -> Result(Next, String) {
+  case send_one(access, row, message) {
+    Ok(_) -> Ok(More)
+    Error(failure) -> {
+      use next <- result.map(settle_failure(access, row, message, failure))
+      report_delivery_failure(row, message, next, failure)
+      next
     }
+  }
+}
+
+fn report_delivery_failure(
+  row: sql.BindingRow,
+  message: sql.PendingRow,
+  next: Next,
+  failure: client.Failure,
+) -> Nil {
+  case next, failure {
+    Idle, _ -> report(row.session, "delivery paused; see /honcho")
+    Later(_), client.Unknown(_)
+      if message.attempted == 1 && row.blocked != unconfirmed
+    -> report(row.session, "awaiting confirmation from Honcho")
+    Later(ms), _ if row.failures == 0 && row.blocked != unconfirmed ->
+      report(row.session, "delivery retry in " <> int.to_string(ms) <> " ms")
+    _, _ -> Nil
   }
 }
 

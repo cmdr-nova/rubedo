@@ -7,6 +7,7 @@ import albedo_ext_discord/manager
 import albedo_sdk/credentials
 import albedo_sdk/storage
 import albedo_sdk/transfer.{Table}
+import gleam/bool
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -122,14 +123,9 @@ fn refuse(
   db: storage.Storage,
   arrival: transfer.Arrival,
 ) -> Result(Option(String), String) {
-  case arrival.kind == transfer.Discord {
-    False -> Ok(None)
-    True ->
-      retire(gateway, db, arrival.session)
-      |> result.map(
-        option.map(_, fn(bot) { "A message to discord bot " <> bot }),
-      )
-  }
+  use <- bool.guard(when: arrival.kind != transfer.Discord, return: Ok(None))
+  retire(gateway, db, arrival.session)
+  |> result.map(option.map(_, fn(bot) { "A message to discord bot " <> bot }))
 }
 
 fn retire(

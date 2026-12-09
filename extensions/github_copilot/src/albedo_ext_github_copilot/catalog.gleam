@@ -223,7 +223,7 @@ fn save_endpoints(
   let text =
     json.dict(endpoints, fn(id) { id }, json.array(_, json.string))
     |> json.to_string
-  let _ =
+  let _saved =
     albedo_file.write_private(albedo_file.join(home, endpoints_file(api)), <<
       text:utf8,
     >>)
@@ -302,21 +302,15 @@ fn default_tokens(
   whole: Option(Int),
   prompt_tokens: Option(Int),
 ) -> Option(Int) {
-  case long_context_costs_more(item) {
-    False -> None
-    True -> {
-      let prompt =
-        positive(item, [
-          "billing", "token_prices", "default", "max_prompt_tokens",
-        ])
-        |> option.or(prompt_tokens)
-      use prompt <- option.then(prompt)
-      Some(case whole {
-        Some(whole) -> int.min(prompt, whole)
-        None -> prompt
-      })
-    }
-  }
+  use <- bool.guard(when: !long_context_costs_more(item), return: None)
+  let prompt =
+    positive(item, ["billing", "token_prices", "default", "max_prompt_tokens"])
+    |> option.or(prompt_tokens)
+  use prompt <- option.then(prompt)
+  Some(case whole {
+    Some(whole) -> int.min(prompt, whole)
+    None -> prompt
+  })
 }
 
 /// Whether the card's long-context tier costs more than its default tier,
@@ -421,7 +415,7 @@ fn save_facts(home: String, api: String, facts: Dict(String, Facts)) -> Nil {
       ])
     })
     |> json.to_string
-  let _ =
+  let _saved =
     albedo_file.write_private(albedo_file.join(home, facts_file(api)), <<
       text:utf8,
     >>)

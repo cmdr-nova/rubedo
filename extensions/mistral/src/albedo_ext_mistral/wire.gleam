@@ -17,6 +17,7 @@ import albedo_openai/stream
 import albedo_sdk/network_context
 import albedo_sse as sse
 import gleam/bit_array
+import gleam/bool
 import gleam/crypto
 import gleam/dict
 import gleam/dynamic/decode
@@ -170,36 +171,41 @@ fn replay(
 ) -> Result(List(Input), Error) {
   case types.replay_protocol(item) {
     types.Responses -> Ok([Replay(item)])
-    ChatCompletions -> {
-      use message <- result.try(
-        types.inspect_item(item, replay_decoder())
-        |> result.replace_error(InvalidRequest(
-          "replayed assistant message is not portable to Mistral",
-        )),
-      )
-      let content = replay_content(message, thinking)
-      case content, message.calls {
-        None, [] -> Ok([])
-        _, calls -> {
-          let fields = [
-            #("role", json.string("assistant")),
-            #("content", option.unwrap(content, json.null())),
-          ]
-          let fields = case calls {
-            [] -> fields
-            _ ->
-              list.append(fields, [
-                #("tool_calls", json.array(calls, encode_call)),
-              ])
-          }
-          json.object(fields)
-          |> types.replay_from_json(ChatCompletions, _)
-          |> result.map(fn(item) { [Replay(item)] })
-          |> result.replace_error(InvalidRequest(
-            "replayed assistant message is not portable to Mistral",
-          ))
-        }
+    ChatCompletions -> replay_chat_completions(item, thinking)
+  }
+}
+
+fn replay_chat_completions(
+  item: types.ReplayItem,
+  thinking: Bool,
+) -> Result(List(Input), Error) {
+  use message <- result.try(
+    types.inspect_item(item, replay_decoder())
+    |> result.replace_error(InvalidRequest(
+      "replayed assistant message is not portable to Mistral",
+    )),
+  )
+  let content = replay_content(message, thinking)
+  case content, message.calls {
+    None, [] -> Ok([])
+    _, calls -> {
+      let fields = [
+        #("role", json.string("assistant")),
+        #("content", option.unwrap(content, json.null())),
+      ]
+      let fields = case calls {
+        [] -> fields
+        _ ->
+          list.append(fields, [
+            #("tool_calls", json.array(calls, encode_call)),
+          ])
       }
+      json.object(fields)
+      |> types.replay_from_json(ChatCompletions, _)
+      |> result.map(fn(item) { [Replay(item)] })
+      |> result.replace_error(InvalidRequest(
+        "replayed assistant message is not portable to Mistral",
+      ))
     }
   }
 }
@@ -440,16 +446,15 @@ fn encode_call(call: ReplayCall) -> json.Json {
 }
 
 fn tool_id(id: String) -> String {
-  case
-    string.code_unit_size(id) == 9 && alphanumeric(bit_array.from_string(id))
-  {
-    True -> id
-    False ->
-      crypto.hash(crypto.Sha256, bit_array.from_string(id))
-      |> bit_array.base16_encode
-      |> string.lowercase
-      |> scalars.take(9)
-  }
+  use <- bool.guard(
+    when: string.code_unit_size(id) == 9
+      && alphanumeric(bit_array.from_string(id)),
+    return: id,
+  )
+  crypto.hash(crypto.Sha256, bit_array.from_string(id))
+  |> bit_array.base16_encode
+  |> string.lowercase
+  |> scalars.take(9)
 }
 
 fn alphanumeric(bytes: BitArray) -> Bool {

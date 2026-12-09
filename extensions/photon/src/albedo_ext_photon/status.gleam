@@ -6,7 +6,7 @@ import albedo_sdk/extension
 import albedo_sdk/http_api as api
 import gleam/http
 import gleam/json
-import gleam/option.{None, Some}
+import gleam/option.{type Option, None, Some}
 import gleam/result
 
 pub fn plugin(gateway: manager.Manager) -> extension.Started {
@@ -19,13 +19,7 @@ pub fn plugin(gateway: manager.Manager) -> extension.Started {
           use _ <- result.try(api.parameters(req, []))
           case path, req.method {
             ["status"], http.Get -> {
-              let #(session, ready) = case config.pair() {
-                Some(pair) -> #(
-                  Some(pair.session),
-                  result.is_ok(manager.connected(gateway, pair)),
-                )
-                None -> #(None, False)
-              }
+              let #(session, ready) = current_status(gateway)
               Ok(api.reply(
                 200,
                 json.object([
@@ -51,4 +45,14 @@ pub fn plugin(gateway: manager.Manager) -> extension.Started {
       },
     ),
   )
+}
+
+fn current_status(gateway: manager.Manager) -> #(Option(String), Bool) {
+  case config.pair() {
+    Some(pair) -> #(
+      Some(pair.session),
+      result.is_ok(manager.connected(gateway, pair)),
+    )
+    None -> #(None, False)
+  }
 }

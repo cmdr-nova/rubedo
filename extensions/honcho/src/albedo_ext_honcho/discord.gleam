@@ -310,40 +310,47 @@ pub fn step(
       )
       More
     }
-    Some(job) -> {
-      let delay = job.next_attempt - albedo_clock.system_ms()
-      use <- bool.guard(delay > 0, Ok(Later(delay)))
-      let loaded = config.discord()
-      let attempt = {
-        use permitted <- result.try(
-          ledger.with_default(access, fn(conn, enabled) {
-            use <- storage.transaction(conn)
-            authorized(allowed, access, conn, enabled, job, loaded)
-          })
-          |> result.map_error(client.Retry),
-        )
-        case permitted, loaded {
-          True, Ok(dest) -> deliver(allowed, access, job, dest, reply)
-          False, _ ->
-            storage.writing(access.storage, sql.finish(_, job.id))
-            |> result.map_error(client.Retry)
-          True, Error(reason) -> Error(client.Retry(reason))
-        }
-      }
-      case attempt {
-        Ok(_) -> Ok(More)
-        Error(_) -> {
-          let delay = int.min(300, 5 * { 1 + int.min(job.failures, 59) }) * 1000
-          use _ <- result.map(
-            storage.writing(access.storage, sql.retry(
-              _,
-              albedo_clock.system_ms() + delay,
-              job.id,
-            )),
-          )
-          More
-        }
-      }
+    Some(job) -> step_job(allowed, access, reply, job)
+  }
+}
+
+fn step_job(
+  allowed: Allowed,
+  access: ledger.Access,
+  reply: Reply,
+  job: sql.PendingRow,
+) -> Result(Step, String) {
+  let delay = job.next_attempt - albedo_clock.system_ms()
+  use <- bool.guard(delay > 0, Ok(Later(delay)))
+  let loaded = config.discord()
+  let attempt = {
+    use permitted <- result.try(
+      ledger.with_default(access, fn(conn, enabled) {
+        use <- storage.transaction(conn)
+        authorized(allowed, access, conn, enabled, job, loaded)
+      })
+      |> result.map_error(client.Retry),
+    )
+    case permitted, loaded {
+      True, Ok(dest) -> deliver(allowed, access, job, dest, reply)
+      False, _ ->
+        storage.writing(access.storage, sql.finish(_, job.id))
+        |> result.map_error(client.Retry)
+      True, Error(reason) -> Error(client.Retry(reason))
+    }
+  }
+  case attempt {
+    Ok(_) -> Ok(More)
+    Error(_) -> {
+      let delay = int.min(300, 5 * { 1 + int.min(job.failures, 59) }) * 1000
+      use _ <- result.map(
+        storage.writing(access.storage, sql.retry(
+          _,
+          albedo_clock.system_ms() + delay,
+          job.id,
+        )),
+      )
+      More
     }
   }
 }

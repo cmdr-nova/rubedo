@@ -6,6 +6,7 @@ import albedo_clock
 import albedo_ext_browser/registry
 import albedo_sdk/location
 import albedo_sdk/rpc
+import gleam/bool
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/int
@@ -96,15 +97,15 @@ fn dispatch(
 }
 
 fn check(id: String, endpoint: String) -> Result(Nil, Error) {
-  case safe_identifier(id) {
-    False -> Error(Invalid("a browser id is 1 to 64 letters, digits, - or _"))
-    True ->
-      case loopback_endpoint(endpoint) {
-        True -> Ok(Nil)
-        False ->
-          Error(Invalid("a browser endpoint is a ws:// url on this machine"))
-      }
-  }
+  use <- bool.guard(
+    when: !safe_identifier(id),
+    return: Error(Invalid("a browser id is 1 to 64 letters, digits, - or _")),
+  )
+  use <- bool.guard(
+    when: !loopback_endpoint(endpoint),
+    return: Error(Invalid("a browser endpoint is a ws:// url on this machine")),
+  )
+  Ok(Nil)
 }
 
 fn id_decoder() -> decode.Decoder(String) {

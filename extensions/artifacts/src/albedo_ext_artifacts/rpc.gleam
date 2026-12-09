@@ -9,6 +9,7 @@ import albedo_sdk/host
 import albedo_sdk/rpc
 import albedo_sdk/web_gateway
 import gleam/bit_array
+import gleam/bool
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/json
@@ -62,10 +63,8 @@ fn id_field(next: fn(String) -> decode.Decoder(a)) -> decode.Decoder(a) {
 }
 
 fn known(id: String) -> Result(String, ledger.Error) {
-  case ledger.valid_id(id) {
-    True -> Ok(id)
-    False -> Error(ledger.NotFound)
-  }
+  use <- bool.guard(when: ledger.valid_id(id), return: Ok(id))
+  Error(ledger.NotFound)
 }
 
 fn dispatch(
@@ -289,10 +288,11 @@ fn guard_limit(
   limit: Int,
   next: fn() -> Result(json.Json, ledger.Error),
 ) -> Result(json.Json, ledger.Error) {
-  case limit < 1 || limit > 200 {
-    True -> Error(ledger.Invalid("1 <= limit <= 200 required"))
-    False -> next()
-  }
+  use <- bool.guard(
+    when: limit < 1 || limit > 200,
+    return: Error(ledger.Invalid("1 <= limit <= 200 required")),
+  )
+  next()
 }
 
 fn versioned() -> decode.Decoder(#(String, Option(Int))) {

@@ -16,6 +16,7 @@ import albedo_sdk/network_context
 import albedo_sdk/supervisor_owner
 import albedo_sdk/worker
 import gleam/bit_array
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/erlang/process.{type Monitor, type Pid, type Subject}
 import gleam/list
@@ -191,7 +192,7 @@ pub fn start(owner: Pid) -> Result(Started(a), Nil) {
     False -> start_supervised(owner, register)
     True -> {
       let started = process.new_subject()
-      let _ =
+      let _pid =
         network_context.spawn_unlinked(fn() {
           process.send(started, start_supervised(owner, register))
         })
@@ -457,13 +458,13 @@ pub fn begin(
   session: String,
   call: String,
 ) -> Result(Nil, String) {
-  case valid_id(call) {
-    False -> Error("invalid image generation call_id")
-    True ->
-      case gate_call(admission.gate_name, Begin(#(session, call), _)) {
-        Ok(True) -> Ok(Nil)
-        _ -> Error("image generation admission unavailable or full")
-      }
+  use <- bool.guard(
+    when: !valid_id(call),
+    return: Error("invalid image generation call_id"),
+  )
+  case gate_call(admission.gate_name, Begin(#(session, call), _)) {
+    Ok(True) -> Ok(Nil)
+    _ -> Error("image generation admission unavailable or full")
   }
 }
 
@@ -508,7 +509,8 @@ pub fn run(
       }
     Error(Nil) -> {
       process.demonitor_process(monitor)
-      let _ = cancel_key(call.gate_name, call.key, timeout_ms + caller_grace_ms)
+      let _cancelled =
+        cancel_key(call.gate_name, call.key, timeout_ms + caller_grace_ms)
       uncertain("deadline exceeded")
     }
   }
@@ -548,7 +550,7 @@ fn cancel_key(
         |> process.selector_receive(wait_ms)
       case stopped {
         Ok(Nil) -> {
-          let _ = gate_call(gate_name, Reap(key, call.pid, _))
+          let _reaped = gate_call(gate_name, Reap(key, call.pid, _))
           Ok(Nil)
         }
         Error(Nil) -> {
@@ -621,17 +623,7 @@ fn step(state: State(a), message: Gate(a)) -> State(a) {
         }
       }
     Reap(key, pid, reply) -> {
-      let next = case dict.get(entries, key) {
-        Ok(entry) if entry.call.pid == pid ->
-          case process.is_alive(pid) {
-            False -> {
-              process.demonitor_process(entry.monitor)
-              State(..state, entries: dict.delete(entries, key))
-            }
-            True -> state
-          }
-        _ -> state
-      }
+      let next = reap_entry(state, key, pid)
       process.send(reply, Nil)
       next
     }
@@ -678,6 +670,20 @@ fn step(state: State(a), message: Gate(a)) -> State(a) {
           )
       }
     }
+  }
+}
+
+fn reap_entry(state: State(a), key: Key, pid: Pid) -> State(a) {
+  case dict.get(state.entries, key) {
+    Ok(entry) if entry.call.pid == pid ->
+      case process.is_alive(pid) {
+        False -> {
+          process.demonitor_process(entry.monitor)
+          State(..state, entries: dict.delete(state.entries, key))
+        }
+        True -> state
+      }
+    _ -> state
   }
 }
 
@@ -728,27 +734,31 @@ fn held(leases: Dict(Pid, Holder), session: String) -> Bool {
 /// Once no lease holds `session`, stop its calls as if the admission had
 /// ended, and answer every coordinator still holding one of its slots.
 fn drain(state: State(a), session: String) -> #(State(a), List(Pid)) {
-  case held(state.leases, session) {
-    True -> #(state, [])
-    False -> {
-      let entries =
-        dict.map_values(state.entries, fn(key, entry) {
-          case key.0 == session, entry.status {
-            False, _ | True, Cancelling -> entry
-            True, _ -> {
-              process.send(entry.call.cancels, owner_ended)
-              Entry(..entry, status: Cancelling)
-            }
-          }
-        })
-      let stopped =
-        dict.fold(entries, [], fn(pids, key, entry) {
-          case key.0 == session {
-            True -> [entry.call.pid, ..pids]
-            False -> pids
-          }
-        })
-      #(State(..state, entries:), stopped)
+  use <- bool.guard(when: held(state.leases, session), return: #(state, []))
+  let entries =
+    dict.map_values(state.entries, fn(key, entry) {
+      cancel_session_entry(session, key, entry)
+    })
+  let stopped =
+    dict.fold(entries, [], fn(pids, key, entry) {
+      case key.0 == session {
+        True -> [entry.call.pid, ..pids]
+        False -> pids
+      }
+    })
+  #(State(..state, entries:), stopped)
+}
+
+fn cancel_session_entry(
+  session: String,
+  key: Key,
+  entry: Entry(a),
+) -> Entry(a) {
+  case key.0 == session, entry.status {
+    False, _ | True, Cancelling -> entry
+    True, _ -> {
+      process.send(entry.call.cancels, owner_ended)
+      Entry(..entry, status: Cancelling)
     }
   }
 }
@@ -778,7 +788,7 @@ fn start_coordinator(arg: #(Key, Pid)) -> actor.StartResult(CoordData(a)) {
     let cancels = process.new_subject()
     let ready_timer = process.new_subject()
     let coord_pid = process.self()
-    let _ =
+    let _timer_pid =
       network_context.spawn(fn() {
         let stop_timer = process.new_subject()
         let coord_down = process.monitor(coord_pid)
@@ -793,7 +803,10 @@ fn start_coordinator(arg: #(Key, Pid)) -> actor.StartResult(CoordData(a)) {
           Error(Nil) -> process.send(self, ParkedTimeout)
         }
       })
-    let assert Ok(cancel_timer) = process.receive(ready_timer, gate_ms)
+    use cancel_timer <- result.try(
+      process.receive(ready_timer, gate_ms)
+      |> result.replace_error("coordinator timer failed to start"),
+    )
     let selector =
       process.new_selector()
       |> process.select(self)

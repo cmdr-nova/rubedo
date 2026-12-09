@@ -16,6 +16,7 @@ import albedo_sdk/input
 import albedo_sdk/kernel as sdk_kernel
 import albedo_sdk/network_context
 import albedo_sdk/storage
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -193,29 +194,25 @@ fn tick(state: State) -> actor.Next(State, Message) {
       wake_pair,
     )
   let state = sweep(state, now)
-  let _ = albedo_clock.send_after(state.self, tick_ms, Tick)
+  let _timer = albedo_clock.send_after(state.self, tick_ms, Tick)
   actor.continue(State(..state, leases: leases.sweep(state.leases)))
 }
 
 fn sweep(state: State, now: Int) -> State {
-  case now >= state.sweep_at {
-    False -> state
-    True -> {
-      let storage = state.host.storage
-      events_ledger.sessions(storage)
-      |> result.unwrap([])
-      |> list.each(fn(session) {
-        case state.seams.standing(session) {
-          Ended -> {
-            let _ = events_ledger.end_session(storage, session)
-            Nil
-          }
-          Polling | Suspended -> Nil
-        }
-      })
-      State(..state, sweep_at: now + albedo_clock.delay_ms(sweep_ms))
+  use <- bool.guard(when: now < state.sweep_at, return: state)
+  let storage = state.host.storage
+  events_ledger.sessions(storage)
+  |> result.unwrap([])
+  |> list.each(fn(session) {
+    case state.seams.standing(session) {
+      Ended -> {
+        let _ended = events_ledger.end_session(storage, session)
+        Nil
+      }
+      Polling | Suspended -> Nil
     }
-  }
+  })
+  State(..state, sweep_at: now + albedo_clock.delay_ms(sweep_ms))
 }
 
 /// Wake the due pair's worker, or start one if its session is polled.
@@ -245,7 +242,7 @@ fn wake_pair(state: State, pair: Pair) -> State {
             ),
           )
         Ended -> {
-          let _ = events_ledger.end_session(state.host.storage, session)
+          let _ended = events_ledger.end_session(state.host.storage, session)
           state
         }
       }
@@ -259,7 +256,7 @@ fn spawn_worker(state: State, pair: Pair) -> Result(Worker, Nil) {
     network_context.spawn(fn() {
       let wake = process.new_subject()
       process.send(started, wake)
-      let _ =
+      let _completed =
         albedo_protect.attempt(fn() {
           loop(Context(host, seams, manager, pair, wake), None)
         })
@@ -285,7 +282,7 @@ fn loop(context: Context, held: Option(Connected)) -> Nil {
 }
 
 fn rest(context: Context, held: Option(Connected)) -> Nil {
-  let _ = process.receive(context.wake, albedo_clock.delay_ms(idle_ms))
+  let _woke = process.receive(context.wake, albedo_clock.delay_ms(idle_ms))
   drain(context.wake)
   loop(context, held)
 }
@@ -558,7 +555,7 @@ fn dispatch(
   case context.seams.post(sub.session, "mcp_event_batch", payload) {
     Ok(Nil) -> Nil
     Error(reason) -> {
-      let _ =
+      let _retried =
         events_ledger.retry(
           host.storage,
           sub,
@@ -575,7 +572,7 @@ fn fail(
   failure: client.Failure,
 ) -> Nil {
   list.each(subscriptions, fn(sub) {
-    let _ = events_ledger.fail(host.storage, host.inbox, sub, failure)
+    let _recorded = events_ledger.fail(host.storage, host.inbox, sub, failure)
     Nil
   })
 }

@@ -29,6 +29,7 @@ import albedo_sdk/session_prompts
 import albedo_sdk/sessions as session_facts
 import albedo_sdk/storage
 import albedo_sdk/worktree.{type Worktrees}
+import gleam/bool
 import gleam/dict
 import gleam/dynamic
 import gleam/dynamic/decode
@@ -197,93 +198,126 @@ fn answered(
 ) -> hook.Verdict {
   let hook.Context(session:, storage: db, ..) = context
   case event {
-    hook.Calling(call) if call.name == "mail.submit" -> {
-      let decoder = {
-        use to <- decode.field("to", decode.string)
-        use blocker <- decode.optional_field("blocker", False, decode.bool)
-        decode.success(#(to, blocker))
-      }
-      case
-        decode.run(
-          json.parse(call.arguments, decode.dynamic)
-            |> result.unwrap(dynamic.nil()),
-          decoder,
-        )
-      {
-        Ok(#(to, False)) ->
-          case family.resolve(db, session, to), family.get(db, session) {
-            Ok(address), Ok(Some(member)) if address.session == member.parent ->
-              case verify_child(db, session) {
-                Ok(Nil) -> hook.proceed
-                Error(detail) ->
-                  hook.Verdict(
-                    ..hook.proceed,
-                    block: Some(
-                      detail
-                      <> "\n\nYou cannot submit task completion while the verifier is failing. Fix the failure, ask a question with await mail.request(\"parent\", <question>), or report a blocker with await mail.submit(\"parent\", <blocker>, blocker=True).",
-                    ),
-                  )
-              }
-            _, _ -> hook.proceed
-          }
-        _ -> hook.proceed
-      }
-    }
+    hook.Calling(call) if call.name == "mail.submit" ->
+      check_submit_verifier(db, session, call)
     hook.Stopping(held:, quieted:, awaiting:, ..) ->
-      case letters.owed_requesters(db, session) {
-        Ok([_, ..] as requesters) -> {
-          let member = family.get(db, session)
-          let parent = case member {
-            Ok(Some(member)) -> Some(member.parent)
-            _ -> None
-          }
-          case requesters, member {
-            [only], Ok(Some(member)) if member.parent == only ->
-              case awaiting {
-                True -> hook.proceed
-                False ->
-                  case verify_child(db, session) {
-                    Error(detail) ->
-                      hook.Verdict(
-                        ..hook.proceed,
-                        block: Some(
-                          detail
-                          <> "\n\nFix the failure so the verifier exits 0, then send your result with await mail.submit(\"parent\", result).\nIf you need help from your parent, ask with await mail.request(\"parent\", <question>), or report a blocker with await mail.submit(\"parent\", <blocker>, blocker=True).",
-                        ),
-                      )
-                    Ok(Nil) if held < reminders ->
-                      hook.Verdict(
-                        ..hook.proceed,
-                        block: Some(child_reminder(held)),
-                      )
-                    Ok(Nil) -> hook.proceed
-                  }
-              }
-            _, _ if awaiting || quieted || held > 0 -> hook.proceed
-            _, _ -> {
-              let uncrossed =
-                list.filter(requesters, fn(requester) {
-                  Some(requester) == parent
-                  || letters.crossed(db, session, requester) != Ok(True)
-                })
-              case uncrossed {
-                [] -> hook.proceed
-                _ ->
-                  hook.Verdict(
-                    ..hook.proceed,
-                    block: Some(
-                      "You owe a reply to "
-                      <> string.join(uncrossed, ", ")
-                      <> ". Send it with await mail.submit(\"<id>\", result) before you finish.",
-                    ),
-                  )
-              }
-            }
-          }
-        }
-        _ -> hook.proceed
+      check_stopping(letters, db, session, held, quieted, awaiting)
+    _ -> hook.proceed
+  }
+}
+
+fn check_submit_verifier(
+  db: storage.Storage,
+  session: String,
+  call: hook.Call,
+) -> hook.Verdict {
+  let decoder = {
+    use to <- decode.field("to", decode.string)
+    use blocker <- decode.optional_field("blocker", False, decode.bool)
+    decode.success(#(to, blocker))
+  }
+  case
+    decode.run(
+      json.parse(call.arguments, decode.dynamic)
+        |> result.unwrap(dynamic.nil()),
+      decoder,
+    )
+  {
+    Ok(#(to, False)) ->
+      case family.resolve(db, session, to), family.get(db, session) {
+        Ok(address), Ok(Some(member)) if address.session == member.parent ->
+          verify_submit_verdict(db, session)
+        _, _ -> hook.proceed
       }
     _ -> hook.proceed
+  }
+}
+
+fn verify_submit_verdict(db: storage.Storage, session: String) -> hook.Verdict {
+  case verify_child(db, session) {
+    Ok(Nil) -> hook.proceed
+    Error(detail) ->
+      hook.Verdict(
+        ..hook.proceed,
+        block: Some(
+          detail
+          <> "\n\nYou cannot submit task completion while the verifier is failing. Fix the failure, ask a question with await mail.request(\"parent\", <question>), or report a blocker with await mail.submit(\"parent\", <blocker>, blocker=True).",
+        ),
+      )
+  }
+}
+
+fn check_stopping(
+  letters: mail.Letters,
+  db: storage.Storage,
+  session: String,
+  held: Int,
+  quieted: Bool,
+  awaiting: Bool,
+) -> hook.Verdict {
+  case letters.owed_requesters(db, session) {
+    Ok([_, ..] as requesters) -> {
+      let member = family.get(db, session)
+      let parent = case member {
+        Ok(Some(member)) -> Some(member.parent)
+        _ -> None
+      }
+      case requesters, member {
+        [only], Ok(Some(member)) if member.parent == only ->
+          check_parent_stop(db, session, held, awaiting)
+        _, _ if awaiting || quieted || held > 0 -> hook.proceed
+        _, _ -> check_peer_stop(letters, db, session, parent, requesters)
+      }
+    }
+    _ -> hook.proceed
+  }
+}
+
+fn check_parent_stop(
+  db: storage.Storage,
+  session: String,
+  held: Int,
+  awaiting: Bool,
+) -> hook.Verdict {
+  use <- bool.guard(when: awaiting, return: hook.proceed)
+  case verify_child(db, session) {
+    Error(detail) ->
+      hook.Verdict(
+        ..hook.proceed,
+        block: Some(
+          detail
+          <> "\n\nFix the failure so the verifier exits 0, then send your result with await mail.submit(\"parent\", result).\nIf you need help from your parent, ask with await mail.request(\"parent\", <question>), or report a blocker with await mail.submit(\"parent\", <blocker>, blocker=True).",
+        ),
+      )
+    Ok(Nil) if held < reminders ->
+      hook.Verdict(..hook.proceed, block: Some(child_reminder(held)))
+    Ok(Nil) -> hook.proceed
+  }
+}
+
+fn check_peer_stop(
+  letters: mail.Letters,
+  db: storage.Storage,
+  session: String,
+  parent: Option(String),
+  requesters: List(String),
+) -> hook.Verdict {
+  let uncrossed =
+    list.filter(requesters, fn(requester) {
+      Some(requester) == parent
+      || letters.crossed(db, session, requester) != Ok(True)
+    })
+  case uncrossed {
+    [] -> hook.proceed
+    _ ->
+      hook.Verdict(
+        ..hook.proceed,
+        block: Some(
+          "You owe a reply to "
+          <> string.join(uncrossed, ", ")
+          <> ". Send it with await mail.submit(\"<id>\", result) before you finish.",
+        ),
+      )
   }
 }
 
@@ -536,18 +570,62 @@ fn with_worktree(
       Ok(value)
     }
     Error(error) -> {
-      case request, wt {
-        AutoWorktree, Some(w) ->
-          case session_at(db, w.workspace) {
-            True -> Nil
-            False -> {
-              let _ = worktrees.remove(db, base, w.id, True)
-              Nil
-            }
-          }
-        _, _ -> Nil
-      }
+      cleanup_auto_worktree(db, worktrees, base, request, wt)
       Error(error)
+    }
+  }
+}
+
+fn cleanup_auto_worktree(
+  db: storage.Storage,
+  worktrees: Worktrees,
+  base: String,
+  request: WorktreeRequest,
+  wt: Option(worktree.Worktree),
+) -> Nil {
+  case request, wt {
+    AutoWorktree, Some(worktree) -> {
+      use <- bool.guard(when: session_at(db, worktree.workspace), return: Nil)
+      let _removed = worktrees.remove(db, base, worktree.id, True)
+      Nil
+    }
+    _, _ -> Nil
+  }
+}
+
+fn siblings_json(
+  db: storage.Storage,
+  worktrees: Worktrees,
+  control: agents.Control,
+  session: String,
+) -> Result(json.Json, String) {
+  case family.get(db, session) {
+    Ok(Some(me)) -> {
+      use members <- result.try(family.children(db, me.parent))
+      members
+      |> list.filter(fn(member) { member.session != session })
+      |> members_json(db, worktrees, control, _)
+    }
+    _ -> Ok(json.array([], json.string))
+  }
+}
+
+fn resolve_resource_owners(
+  db: storage.Storage,
+  kernels: kernel.Resources,
+  session: String,
+  to: String,
+) -> Result(List(resources.Owner), String) {
+  case to {
+    "" -> resources.all(db, kernels)
+    "self" -> resources.one(db, kernels, session) |> result.map(list.wrap)
+    _ -> {
+      let id =
+        family.resolve(db, session, to)
+        |> result.map(fn(address) { address.session })
+        |> result.unwrap(to)
+      use owner <- result.try(resources.one(db, kernels, id))
+      Ok([owner])
     }
   }
 }
@@ -765,15 +843,7 @@ fn dispatch(
     }
     "agents.siblings" -> {
       use _ <- result.try(validate_args(args, []))
-      case family.get(db, session) {
-        Ok(Some(me)) -> {
-          use members <- result.try(family.children(db, me.parent))
-          members
-          |> list.filter(fn(member) { member.session != session })
-          |> members_json(db, worktrees, control, _)
-        }
-        _ -> Ok(json.array([], json.string))
-      }
+      siblings_json(db, worktrees, control, session)
     }
     "agents.switch" -> {
       use _ <- result.try(validate_args(args, ["id", "model"]))
@@ -892,18 +962,7 @@ fn dispatch(
         )
         |> result.unwrap("")
         |> string.trim
-      use owners <- result.try(case to {
-        "" -> resources.all(db, kernels)
-        "self" -> resources.one(db, kernels, session) |> result.map(list.wrap)
-        _ -> {
-          let id =
-            family.resolve(db, session, to)
-            |> result.map(fn(address) { address.session })
-            |> result.unwrap(to)
-          use owner <- result.try(resources.one(db, kernels, id))
-          Ok([owner])
-        }
-      })
+      use owners <- result.try(resolve_resource_owners(db, kernels, session, to))
       Ok(json.array(owners, resources.to_json))
     }
     "agents.delete" ->

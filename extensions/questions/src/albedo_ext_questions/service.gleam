@@ -128,7 +128,8 @@ pub fn dispatch(
 
 fn notify(daemon: extension.Daemon, session_id: String) -> Nil {
   let url = ledger.session_url(session_id)
-  let _ = daemon.session_state(session_id).state(command.ExtensionChanged(url))
+  let _notified =
+    daemon.session_state(session_id).state(command.ExtensionChanged(url))
   daemon.invalidate([url], [session_id], False)
 }
 

@@ -7,6 +7,7 @@ import albedo_sdk/credentials
 import albedo_sdk/storage
 import albedo_sdk/transfer.{Table}
 import albedo_sdk/webhook_address as webhook_intake
+import gleam/bool
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -142,12 +143,7 @@ fn refuse(
   db: storage.Storage,
   arrival: transfer.Arrival,
 ) -> Result(Option(String), String) {
-  case arrival.kind == transfer.Webhook {
-    False -> Ok(None)
-    True ->
-      hooks.refuse_delivery(db, arrival.id)
-      |> result.map(
-        option.map(_, fn(name) { "A delivery to webhook " <> name }),
-      )
-  }
+  use <- bool.guard(when: arrival.kind != transfer.Webhook, return: Ok(None))
+  hooks.refuse_delivery(db, arrival.id)
+  |> result.map(option.map(_, fn(name) { "A delivery to webhook " <> name }))
 }

@@ -3,10 +3,11 @@
 import albedo_ext_links/generated/sql/ledger_sql
 import albedo_ext_links/generated/sql/legacy_sql
 import albedo_sdk/worktree.{type Origins}
-import gleam/dict
+import gleam/bool
+import gleam/dict.{type Dict}
 import gleam/int
 import gleam/list
-import gleam/option.{None, Some}
+import gleam/option.{type Option, None, Some}
 import gleam/order
 import gleam/result
 import gleam/string
@@ -50,51 +51,64 @@ fn reconcile_installed(
     |> list.sort(fn(left, right) {
       int.compare(list.length(left.0), list.length(right.0))
     })
-  let claims =
-    list.fold(partitions, dict.new(), fn(claims, partition) {
-      case partition.0 {
-        [_] | [] -> claims
-        members ->
-          list.fold(members, claims, fn(claims, member) {
-            dict.upsert(claims, member, fn(count) {
-              case count {
-                None -> 1
-                Some(count) -> count + 1
-              }
-            })
-          })
-      }
-    })
+  let claims = count_claims(partitions)
   use _ <- result.try(legacy_sql.clear_conflicts(db: db))
   list.try_fold(partitions, 0, fn(count, partition) {
-    let #(members, equivalent) = partition
-    let rows = list.flat_map(equivalent, fn(group) { group.1 })
-    let aliases = list.filter(rows, fn(entry) { entry.0.workspace != entry.1 })
-    case aliases {
-      [] -> Ok(count)
-      _ -> {
-        let conflicts =
-          list.length(members) > 1
-          && list.any(members, fn(member) {
-            dict.get(claims, member) |> result.unwrap(0) > 1
-          })
-        case conflicts {
-          True ->
-            list.try_each(aliases, fn(entry) {
-              legacy_sql.record_conflict(
-                db: db,
-                workspace: Some(entry.0.workspace),
-                origin: entry.1,
-              )
-            })
-            |> result.map(fn(_) { count })
-          False ->
-            rewrite(db, members, rows)
-            |> result.map(fn(_) { count + list.length(aliases) })
-        }
-      }
+    reconcile_partition(db, claims, count, partition)
+  })
+}
+
+fn count_claims(
+  partitions: List(
+    #(
+      List(String),
+      List(#(List(String), List(#(legacy_sql.MembershipsRow, String)))),
+    ),
+  ),
+) -> Dict(String, Int) {
+  list.fold(partitions, dict.new(), fn(claims, partition) {
+    case partition.0 {
+      [_] | [] -> claims
+      members ->
+        list.fold(members, claims, fn(claims, member) {
+          dict.upsert(claims, member, fn(count) { option.unwrap(count, 0) + 1 })
+        })
     }
   })
+}
+
+fn reconcile_partition(
+  db: sqlight.Connection,
+  claims: Dict(String, Int),
+  count: Int,
+  partition: #(
+    List(String),
+    List(#(List(String), List(#(legacy_sql.MembershipsRow, String)))),
+  ),
+) -> Result(Int, String) {
+  let #(members, equivalent) = partition
+  let rows = list.flat_map(equivalent, fn(group) { group.1 })
+  let aliases = list.filter(rows, fn(entry) { entry.0.workspace != entry.1 })
+  use <- bool.guard(when: list.is_empty(aliases), return: Ok(count))
+  let conflicts =
+    list.length(members) > 1
+    && list.any(members, fn(member) {
+      dict.get(claims, member) |> result.unwrap(0) > 1
+    })
+  case conflicts {
+    True ->
+      list.try_each(aliases, fn(entry) {
+        legacy_sql.record_conflict(
+          db: db,
+          workspace: Some(entry.0.workspace),
+          origin: entry.1,
+        )
+      })
+      |> result.replace(count)
+    False ->
+      rewrite(db, members, rows)
+      |> result.replace(count + list.length(aliases))
+  }
 }
 
 fn rewrite(
@@ -115,17 +129,7 @@ fn rewrite(
         })
       let dates =
         list.fold(rows, dict.new(), fn(dates, entry) {
-          let linked_at = entry.0.linked_at
-          dict.upsert(dates, entry.1, fn(previous) {
-            case previous {
-              Some(earlier) ->
-                case string.compare(earlier, linked_at) {
-                  order.Lt -> earlier
-                  _ -> linked_at
-                }
-              None -> linked_at
-            }
-          })
+          dict.upsert(dates, entry.1, earliest_date(_, entry.0.linked_at))
         })
       list.try_each(dict.to_list(dates), fn(entry) {
         // A preexisting singleton may already own this key. Keep the outer
@@ -145,5 +149,16 @@ fn rewrite(
       })
     }
     _, _ -> Ok(Nil)
+  }
+}
+
+fn earliest_date(previous: Option(String), linked_at: String) -> String {
+  case previous {
+    Some(earlier) ->
+      case string.compare(earlier, linked_at) {
+        order.Lt -> earlier
+        _ -> linked_at
+      }
+    None -> linked_at
   }
 }

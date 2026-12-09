@@ -8,6 +8,7 @@ import albedo_file
 import albedo_http/buffered
 import albedo_process/once
 import gleam/bit_array
+import gleam/bool
 import gleam/crypto
 
 import albedo_model as types
@@ -100,7 +101,7 @@ fn read_cache(home: String) -> Result(BitArray, Nil) {
         json.parse_bits(bytes, cache_decoder()) |> result.replace_error(Nil),
       )
       use text <- result.try(bit_array.to_string(bytes))
-      let _ =
+      let _migrated =
         albedo_file.write_private(albedo_file.join(home, "codex-models.json"), <<
           text:utf8,
         >>)
@@ -111,10 +112,12 @@ fn read_cache(home: String) -> Result(BitArray, Nil) {
 
 fn legacy_path(bytes: BitArray) -> String {
   case bytes {
-    <<byte, rest:bytes>> -> {
-      let assert Ok(codepoint) = string.utf_codepoint(byte)
-      string.from_utf_codepoints([codepoint]) <> legacy_path(rest)
-    }
+    <<byte, rest:bytes>> ->
+      case string.utf_codepoint(byte) {
+        Ok(codepoint) ->
+          string.from_utf_codepoints([codepoint]) <> legacy_path(rest)
+        Error(Nil) -> legacy_path(rest)
+      }
     _ -> ""
   }
 }
@@ -141,10 +144,10 @@ pub fn reload(
 /// Brings one account's list up to date without waiting.
 pub fn refresh_later(home: String, access: String, account: String) -> Nil {
   let now = albedo_clock.system_ms()
-  let _ =
+  let _started =
     once.new("codex/model_refresh")
     |> once.start(account, fn() {
-      let _ =
+      let _refreshed =
         network_context.routed(network.Extension("codex"), fn() {
           refresh_at(home, access, account, max_age_ms, now, fetch)
         })
@@ -229,53 +232,56 @@ fn account_fast_mode(
   account: String,
   model: String,
 ) -> extension.FastMode {
-  case cache(home) {
-    Error(_) -> extension.FastUnknown("Codex model metadata is unavailable")
-    Ok(Cache(_, accounts)) ->
-      case dict.get(accounts, account) {
-        Error(_) ->
-          extension.FastUnknown(
-            "this ChatGPT account has no verified model metadata",
-          )
-        Ok(models) ->
-          case list.find(models, fn(candidate) { candidate.slug == model }) {
-            Error(_) ->
-              extension.FastUnknown(
-                "model is not listed in this ChatGPT account's current catalog",
-              )
-            Ok(model) ->
-              case model.service_tiers {
-                None ->
-                  extension.FastUnknown(
-                    "this ChatGPT account's model catalog predates service-tier metadata",
-                  )
-                Some(tiers) ->
-                  case
-                    list.find(tiers, fn(tier) {
-                      string.lowercase(tier.1) == "fast"
-                    })
-                  {
-                    Ok(tier) ->
-                      case safe_tier_id(tier.0) {
-                        True ->
-                          extension.FastAvailable(
-                            mode: tier.0,
-                            source: "fresh Codex model catalog for selected ChatGPT account",
-                          )
-                        False ->
-                          extension.FastUnknown(
-                            "the ChatGPT catalog returned an unsafe service-tier identifier",
-                          )
-                      }
-                    Error(_) ->
-                      extension.FastUnavailable(
-                        "this model's current ChatGPT account catalog does not advertise a fast service tier",
-                      )
-                  }
-              }
-          }
-      }
+  case resolve_account_fast_mode(home, account, model) {
+    Ok(mode) | Error(mode) -> mode
   }
+}
+
+fn resolve_account_fast_mode(
+  home: String,
+  account: String,
+  model: String,
+) -> Result(extension.FastMode, extension.FastMode) {
+  use Cache(_, accounts) <- result.try(
+    cache(home)
+    |> result.replace_error(extension.FastUnknown(
+      "Codex model metadata is unavailable",
+    )),
+  )
+  use models <- result.try(
+    dict.get(accounts, account)
+    |> result.replace_error(extension.FastUnknown(
+      "this ChatGPT account has no verified model metadata",
+    )),
+  )
+  use found <- result.try(
+    list.find(models, fn(candidate) { candidate.slug == model })
+    |> result.replace_error(extension.FastUnknown(
+      "model is not listed in this ChatGPT account's current catalog",
+    )),
+  )
+  use tiers <- result.try(option.to_result(
+    found.service_tiers,
+    extension.FastUnknown(
+      "this ChatGPT account's model catalog predates service-tier metadata",
+    ),
+  ))
+  use tier <- result.try(
+    list.find(tiers, fn(tier) { string.lowercase(tier.1) == "fast" })
+    |> result.replace_error(extension.FastUnavailable(
+      "this model's current ChatGPT account catalog does not advertise a fast service tier",
+    )),
+  )
+  use <- bool.guard(
+    when: !safe_tier_id(tier.0),
+    return: Ok(extension.FastUnknown(
+      "the ChatGPT catalog returned an unsafe service-tier identifier",
+    )),
+  )
+  Ok(extension.FastAvailable(
+    mode: tier.0,
+    source: "fresh Codex model catalog for selected ChatGPT account",
+  ))
 }
 
 /// Scripted transport seam for account/bearer capability regressions.
@@ -685,7 +691,7 @@ fn refresh_with(
           |> save(home, _)
         }
         Error(reason) -> {
-          let _ = save(home, updated)
+          let _saved = save(home, updated)
           Error(reason)
         }
       }
@@ -732,46 +738,44 @@ fn check_version(
   let version = value(cached, "clientVersion", decode.string, "")
   let checked = value(cached, "versionCheckedAt", decode.int, 0)
   let encoded = encode_fields(cached)
-  case
-    version != "" && now - checked < int.min(max_age_ms, version_max_age_ms)
-  {
-    True -> #(version, encoded)
-    False -> {
-      let fetched = case get(version_url, [#("accept", "application/json")]) {
-        Ok(Response(200, _, body)) ->
-          json.parse_bits(body, {
-            use version <- decode.field("version", decode.string)
-            decode.success(version)
-          })
-          |> result.replace_error(Nil)
-        _ -> Error(Nil)
-      }
-      case fetched {
-        Ok(new_version) ->
-          case valid_version(new_version) {
-            True -> #(
-              new_version,
-              encoded
-                |> dict.insert("clientVersion", json.string(new_version))
-                |> dict.insert("versionCheckedAt", json.int(now)),
-            )
-            False -> #(
-              case version {
-                "" -> fallback_version
-                _ -> version
-              },
-              encoded,
-            )
-          }
-        Error(_) -> #(
-          case version {
-            "" -> fallback_version
-            _ -> version
-          },
-          encoded,
-        )
-      }
+  use <- bool.guard(
+    when: version != ""
+      && now - checked < int.min(max_age_ms, version_max_age_ms),
+    return: #(version, encoded),
+  )
+  case fetch_client_version(get) {
+    Ok(new_version) -> #(
+      new_version,
+      encoded
+        |> dict.insert("clientVersion", json.string(new_version))
+        |> dict.insert("versionCheckedAt", json.int(now)),
+    )
+    Error(Nil) -> #(
+      case version {
+        "" -> fallback_version
+        _ -> version
+      },
+      encoded,
+    )
+  }
+}
+
+fn fetch_client_version(
+  get: fn(String, List(#(String, String))) -> Result(Response, Nil),
+) -> Result(String, Nil) {
+  case get(version_url, [#("accept", "application/json")]) {
+    Ok(Response(200, _, body)) -> {
+      use version <- result.try(
+        json.parse_bits(body, {
+          use version <- decode.field("version", decode.string)
+          decode.success(version)
+        })
+        |> result.replace_error(Nil),
+      )
+      use <- bool.guard(when: !valid_version(version), return: Error(Nil))
+      Ok(version)
     }
+    _ -> Error(Nil)
   }
 }
 
@@ -820,86 +824,78 @@ fn fetch_models(
 
 /// Accept valid identities while treating optional upstream facts independently.
 pub fn normalize(rows: List(Dynamic)) -> List(Model) {
-  list.filter_map(rows, fn(raw) {
-    use fields <- result.try(
-      decode.run(raw, decode.dict(decode.string, decode.dynamic))
-      |> result.replace_error(Nil),
-    )
-    let slug = value(fields, "slug", decode.string, "")
-    case slug {
-      "" -> Error(Nil)
-      _ -> {
-        let name = value(fields, "display_name", decode.string, slug)
-        let input =
-          value(fields, "input_modalities", decode.list(decode.dynamic), [])
-          |> list.filter_map(fn(raw) { decode.run(raw, decode.string) })
-        let efforts =
-          value(
-            fields,
-            "supported_reasoning_levels",
-            decode.list(decode.dynamic),
-            [],
-          )
-          |> list.filter_map(fn(raw) {
-            decode.run(raw, {
-              use effort <- decode.field("effort", decode.string)
-              decode.success(effort)
-            })
-          })
-        let service_tiers = case dict.get(fields, "service_tiers") {
-          Error(_) -> None
-          Ok(raw_tiers) ->
-            decode.run(raw_tiers, decode.list(service_tier_decoder()))
-            |> option.from_result
-        }
-        let cyber_programs = case
-          dict.get(fields, "available_access_programs")
-        {
-          Error(_) -> None
-          Ok(raw) ->
-            decode.run(raw, {
-              use cyber <- decode.field("cyber", decode.list(decode.string))
-              decode.success(cyber)
-            })
-            |> option.from_result
-        }
-        Ok(Model(
-          slug,
-          case name {
-            "" -> slug
-            _ -> name
-          },
-          positive(value(fields, "context_window", decode.int, 0)),
-          positive(value(fields, "max_context_window", decode.int, 0)),
-          input,
-          usable_efforts(efforts),
-          validated_default(
-            value(
-              fields,
-              "default_reasoning_level",
-              decode.optional(decode.string),
-              None,
-            ),
-            usable_efforts(efforts),
-          ),
-          service_tiers,
-          cyber_programs,
-          case dict.get(fields, "visibility") {
-            Error(_) -> True
-            Ok(raw) -> decode.run(raw, decode.string) == Ok("list")
-          },
-          value(fields, "priority", decode.int, 1_000_000),
-        ))
-      }
-    }
-  })
+  list.filter_map(rows, normalize_row)
+}
+
+fn normalize_row(raw: Dynamic) -> Result(Model, Nil) {
+  use fields <- result.try(
+    decode.run(raw, decode.dict(decode.string, decode.dynamic))
+    |> result.replace_error(Nil),
+  )
+  let slug = value(fields, "slug", decode.string, "")
+  use <- bool.guard(when: slug == "", return: Error(Nil))
+  let name = value(fields, "display_name", decode.string, slug)
+  let input =
+    value(fields, "input_modalities", decode.list(decode.dynamic), [])
+    |> list.filter_map(fn(item) { decode.run(item, decode.string) })
+  let efforts =
+    value(fields, "supported_reasoning_levels", decode.list(decode.dynamic), [])
+    |> list.filter_map(fn(item) {
+      decode.run(item, {
+        use effort <- decode.field("effort", decode.string)
+        decode.success(effort)
+      })
+    })
+  let service_tiers =
+    dict.get(fields, "service_tiers")
+    |> result.try(fn(raw_tiers) {
+      decode.run(raw_tiers, decode.list(service_tier_decoder()))
+      |> result.replace_error(Nil)
+    })
+    |> option.from_result
+  let cyber_programs =
+    dict.get(fields, "available_access_programs")
+    |> result.try(fn(raw_programs) {
+      decode.run(raw_programs, {
+        use cyber <- decode.field("cyber", decode.list(decode.string))
+        decode.success(cyber)
+      })
+      |> result.replace_error(Nil)
+    })
+    |> option.from_result
+  Ok(Model(
+    slug,
+    case name {
+      "" -> slug
+      _ -> name
+    },
+    positive(value(fields, "context_window", decode.int, 0)),
+    positive(value(fields, "max_context_window", decode.int, 0)),
+    input,
+    usable_efforts(efforts),
+    validated_default(
+      value(
+        fields,
+        "default_reasoning_level",
+        decode.optional(decode.string),
+        None,
+      ),
+      usable_efforts(efforts),
+    ),
+    service_tiers,
+    cyber_programs,
+    case dict.get(fields, "visibility") {
+      Error(_) -> True
+      Ok(raw_visibility) ->
+        decode.run(raw_visibility, decode.string) == Ok("list")
+    },
+    value(fields, "priority", decode.int, 1_000_000),
+  ))
 }
 
 fn positive(value: Int) -> Option(Int) {
-  case value > 0 {
-    True -> Some(value)
-    False -> None
-  }
+  use <- bool.guard(when: value <= 0, return: None)
+  Some(value)
 }
 
 fn encode_model(model: Model) -> json.Json {

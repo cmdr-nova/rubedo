@@ -587,10 +587,8 @@ fn when(
   condition: Bool,
   field: #(String, Json),
 ) -> List(#(String, Json)) {
-  case condition {
-    True -> [field, ..fields]
-    False -> fields
-  }
+  use <- bool.guard(when: !condition, return: fields)
+  [field, ..fields]
 }
 
 fn optional(

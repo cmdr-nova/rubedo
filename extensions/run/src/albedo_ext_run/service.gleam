@@ -9,6 +9,7 @@ import albedo_sdk/extension
 import albedo_sdk/http_api as api
 import albedo_sdk/input
 import albedo_sdk/kernel
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/http.{Get, Post}
 import gleam/http/request
@@ -129,7 +130,7 @@ pub fn dispatch(
         daemon.session_state(id).state(command.KernelStopJob(job))
         |> result.map_error(failure),
       )
-      let _ =
+      let _notified =
         daemon.inbox.post(
           daemon.storage,
           input.note(
@@ -229,28 +230,18 @@ fn quiet_cell_sources(
 /// Minute-granularity elapsed label for a running job (`<1 min`, `26 min`,
 /// `1 h 12 min`), or `""` when its start time is unknown.
 pub fn format_running(started_at: Int, now_ms: Int) -> String {
-  case started_at > 0 {
-    False -> ""
-    True -> {
-      let elapsed_ms = int.max(0, now_ms - started_at)
-      let minutes = elapsed_ms / 60_000
-      case minutes < 1 {
-        True -> "<1 min"
-        False ->
-          case minutes < 60 {
-            True -> int.to_string(minutes) <> " min"
-            False -> {
-              let hours = minutes / 60
-              let rest = minutes % 60
-              case rest {
-                0 -> int.to_string(hours) <> " h"
-                _ ->
-                  int.to_string(hours) <> " h " <> int.to_string(rest) <> " min"
-              }
-            }
-          }
-      }
-    }
+  use <- bool.guard(when: started_at <= 0, return: "")
+  let elapsed_ms = int.max(0, now_ms - started_at)
+  let minutes = elapsed_ms / 60_000
+  use <- bool.guard(when: minutes < 1, return: "<1 min")
+  use <- bool.lazy_guard(when: minutes < 60, return: fn() {
+    int.to_string(minutes) <> " min"
+  })
+  let hours = minutes / 60
+  let rest = minutes % 60
+  case rest {
+    0 -> int.to_string(hours) <> " h"
+    _ -> int.to_string(hours) <> " h " <> int.to_string(rest) <> " min"
   }
 }
 
@@ -331,37 +322,7 @@ fn row_detail(
     s -> "running " <> s
   }
   let head = running <> " · " <> job.kind <> pid
-  let children = case job.kind {
-    "cell" -> {
-      let kids = list.filter(all_jobs, fn(c) { c.parent_id == Some(job.id) })
-      case kids {
-        [] -> ""
-        _ -> {
-          let lines =
-            list.take(kids, 3)
-            |> list.map(fn(child) {
-              let child_title = case child.command {
-                "" -> "job " <> child.id
-                cmd -> cmd
-              }
-              let child_elapsed = case
-                format_running(child.started_at, now_ms)
-              {
-                "" -> "running"
-                s -> "running " <> s
-              }
-              "↳ " <> child_title <> " · " <> child_elapsed
-            })
-          let extra = case list.length(kids) > 3 {
-            True -> ["… +" <> int.to_string(list.length(kids) - 3) <> " more"]
-            False -> []
-          }
-          "\n" <> string.join(list.append(lines, extra), "\n")
-        }
-      }
-    }
-    _ -> ""
-  }
+  let children = cell_children_detail(job, all_jobs, now_ms)
   let quiet = case dict.get(quiet_cells, job.id) {
     Ok(maybe_source) -> {
       let waiting = "\n\n(・ω・)ﾉ waiting for output…"
@@ -377,6 +338,39 @@ fn row_detail(
     Error(_) -> ""
   }
   head <> children <> quiet
+}
+
+fn cell_children_detail(
+  job: kernel.Job,
+  all_jobs: List(kernel.Job),
+  now_ms: Int,
+) -> String {
+  use <- bool.guard(when: job.kind != "cell", return: "")
+  let kids =
+    list.filter(all_jobs, fn(child) { child.parent_id == Some(job.id) })
+  case kids {
+    [] -> ""
+    _ -> {
+      let lines =
+        list.take(kids, 3)
+        |> list.map(fn(child) {
+          let child_title = case child.command {
+            "" -> "job " <> child.id
+            cmd -> cmd
+          }
+          let child_elapsed = case format_running(child.started_at, now_ms) {
+            "" -> "running"
+            elapsed -> "running " <> elapsed
+          }
+          "↳ " <> child_title <> " · " <> child_elapsed
+        })
+      let extra = case list.length(kids) > 3 {
+        True -> ["… +" <> int.to_string(list.length(kids) - 3) <> " more"]
+        False -> []
+      }
+      "\n" <> string.join(list.append(lines, extra), "\n")
+    }
+  }
 }
 
 fn order_jobs(jobs: List(kernel.Job)) -> List(kernel.Job) {

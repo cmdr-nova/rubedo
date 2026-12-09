@@ -125,39 +125,8 @@ fn change(
       use o <- result.try(ledger.opening(access, session))
       ledger.bind(access, session, o, True)
     }
-    "clone" | "cancel-clone" | "backfill" | "retry" | "resend" -> {
-      use d <- result.try(config.owner_config())
-      use conn, enabled <- ledger.with_default(access)
-      use <- storage.transaction(conn)
-      use row <- result.try(ledger.current_in(access, enabled, conn, session, d))
-      case action {
-        "cancel-clone" -> forks.cancel(conn, session)
-        "clone" ->
-          forks.request(conn, row, ledger.current_in(
-            access,
-            enabled,
-            conn,
-            _,
-            d,
-          ))
-        "backfill" -> sql.backfill(conn, session)
-        "retry" -> sql.unblock(conn, session)
-        _ ->
-          case row.blocked {
-            "" -> Ok(Nil)
-            _ -> {
-              use pending <- result.try(
-                sql.pending(conn, session) |> albedo_sqlite.optional_first,
-              )
-              use _ <- result.try(case pending {
-                Some(p) -> sql.attempt(conn, 0, session, p.source_key)
-                None -> Ok(Nil)
-              })
-              sql.unblock(conn, session)
-            }
-          }
-      }
-    }
+    "clone" | "cancel-clone" | "backfill" | "retry" | "resend" ->
+      apply_session_action(access, session, action)
     _ ->
       Error(
         "Expected status, bind, clone, cancel-clone, backfill, retry, or resend",
@@ -165,6 +134,35 @@ fn change(
   })
   worker.send(manager, worker.Wake(session))
   Ok(Nil)
+}
+
+fn apply_session_action(
+  access: ledger.Access,
+  session: String,
+  action: String,
+) -> Result(Nil, String) {
+  use dest <- result.try(config.owner_config())
+  use conn, enabled <- ledger.with_default(access)
+  use <- storage.transaction(conn)
+  use row <- result.try(ledger.current_in(access, enabled, conn, session, dest))
+  case action {
+    "cancel-clone" -> forks.cancel(conn, session)
+    "clone" ->
+      forks.request(conn, row, ledger.current_in(access, enabled, conn, _, dest))
+    "backfill" -> sql.backfill(conn, session)
+    "retry" -> sql.unblock(conn, session)
+    _ -> {
+      use <- bool.guard(when: row.blocked == "", return: Ok(Nil))
+      use pending <- result.try(
+        sql.pending(conn, session) |> albedo_sqlite.optional_first,
+      )
+      use _ <- result.try(case pending {
+        Some(entry) -> sql.attempt(conn, 0, session, entry.source_key)
+        None -> Ok(Nil)
+      })
+      sql.unblock(conn, session)
+    }
+  }
 }
 
 type Snapshot {

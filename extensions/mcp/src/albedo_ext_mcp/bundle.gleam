@@ -421,25 +421,23 @@ pub fn resolve_definition_name(
   definitions: Definitions,
   name: String,
 ) -> Result(String, #(String, String)) {
-  case definitions.encoded {
-    Error(_) -> Error(unknown_operation_error)
-    Ok(_) -> {
-      let matches = case string.split(name, "/") {
-        [server, tool] ->
-          list.filter(definitions.operations, fn(operation) {
-            operation.advertised == name
-            || { operation.server == server && operation.raw == tool }
-          })
-        _ ->
-          list.filter(definitions.operations, fn(operation) {
-            operation.advertised == name
-          })
-      }
-      case matches {
-        [operation] -> Ok(operation.advertised)
-        _ -> Error(unknown_operation_error)
-      }
-    }
+  use _ <- result.try(
+    definitions.encoded |> result.replace_error(unknown_operation_error),
+  )
+  let matches = case string.split(name, "/") {
+    [server, tool] ->
+      list.filter(definitions.operations, fn(operation) {
+        operation.advertised == name
+        || { operation.server == server && operation.raw == tool }
+      })
+    _ ->
+      list.filter(definitions.operations, fn(operation) {
+        operation.advertised == name
+      })
+  }
+  case matches {
+    [operation] -> Ok(operation.advertised)
+    _ -> Error(unknown_operation_error)
   }
 }
 
@@ -612,12 +610,12 @@ fn timed_dispatch(
     Ok(Error(Nil)) -> Error(lost)
     Error(Nil) -> {
       process.kill(worker)
-      let _ =
+      let _down =
         process.new_selector()
         |> process.select_specific_monitor(monitor, fn(_) { Nil })
         |> process.selector_receive(albedo_clock.delay_ms(100))
       process.demonitor_process(monitor)
-      let _ = process.receive(results, 0)
+      let _stale_result = process.receive(results, 0)
       endpoint.close(server)
       Error(client.Timeout)
     }

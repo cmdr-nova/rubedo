@@ -8,6 +8,7 @@ import albedo_file/info
 import albedo_sdk/settings
 import albedo_sdk/settings_store
 import gleam/bit_array
+import gleam/bool
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json
@@ -198,10 +199,11 @@ fn decode_pairing(bytes: BitArray) -> Option(Pairing) {
 }
 
 fn validated(pair: Pair) -> Option(Pair) {
-  case pair.session != "" && pair.server != "" && pair.recipient != "" {
-    True -> Some(pair)
-    False -> None
-  }
+  use <- bool.guard(
+    when: pair.session == "" || pair.server == "" || pair.recipient == "",
+    return: None,
+  )
+  Some(pair)
 }
 
 // The same international number the helper's `readPairing` accepts.

@@ -123,14 +123,11 @@ type State {
 /// Milliseconds to pause before restarting after `failures` consecutive helper
 /// exits or open failures, doubling from 1 s up to 60 s.
 pub fn backoff_ms(failures: Int) -> Int {
-  case failures <= 0 {
-    True -> 0
-    False ->
-      int.min(
-        backoff_limit_ms,
-        1000 * int.bitwise_shift_left(1, int.min(failures - 1, 6)),
-      )
-  }
+  use <- bool.guard(when: failures <= 0, return: 0)
+  int.min(
+    backoff_limit_ms,
+    1000 * int.bitwise_shift_left(1, int.min(failures - 1, 6)),
+  )
 }
 
 pub fn start(
@@ -233,7 +230,7 @@ pub fn connected(
 
 @internal
 pub fn reconcile(manager: Manager) -> Nil {
-  let _ =
+  let _reconciled =
     actor_call.try_call(process.named_subject(manager.name), 5000, Reconcile)
   Nil
 }
@@ -250,7 +247,8 @@ pub fn snapshot(manager: Manager) -> Option(Snapshot) {
 
 @internal
 pub fn stop(manager: Manager) -> Nil {
-  let _ = actor_call.try_call(process.named_subject(manager.name), 5000, Stop)
+  let _stopped =
+    actor_call.try_call(process.named_subject(manager.name), 5000, Stop)
   Nil
 }
 
@@ -329,7 +327,7 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
       actor.continue(state)
     }
     Stop(reply) -> {
-      let _ = disconnect(state)
+      let _disconnected = disconnect(state)
       process.send(reply, Nil)
       actor.stop()
     }
@@ -548,39 +546,43 @@ fn handle_line(
       )
       |> show_typing
       |> drain(pair, helper)
-    Ok("event") -> {
-      // `photon setup` can pair another session or line at any moment, while
-      // this helper still reads the old chat. The reread here publishes a new
-      // pairing it finds, which stops this helper. The ledger then records
-      // the event only while the helper's generation is still published,
-      // checked inside the recording transaction. A refused event is not
-      // acknowledged, the helper goes, and the next helper replays the event
-      // only when it belongs to the current pairing.
-      let current = refresh_config(state)
-      case
-        current.pair == Some(pair)
-        && option.is_some(current.helper)
-        && current.published == Some(current.helper_pairing)
-      {
-        False -> current
-        True ->
-          case accept(current, pair, line) {
-            Ok(Some(sequence)) -> {
-              helper_port.notify(helper, [
-                #("op", json.string("ack")),
-                #("sequence", json.int(sequence)),
-              ])
-              current
-            }
-            // Another generation is published: publish this pairing again
-            // before the next helper starts.
-            Ok(None) ->
-              State(..disconnect(current), published: None) |> refresh_config
-            Error(_) -> disconnect(current) |> record_failure
-          }
-      }
-    }
+    Ok("event") -> handle_event_line(state, pair, helper, line)
     _ -> disconnect(state) |> record_failure
+  }
+}
+
+fn handle_event_line(
+  state: State,
+  pair: Pair,
+  helper: helper_port.Helper,
+  line: String,
+) -> State {
+  // `photon setup` can pair another session or line at any moment, while
+  // this helper still reads the old chat. The reread here publishes a new
+  // pairing it finds, which stops this helper. The ledger then records
+  // the event only while the helper's generation is still published,
+  // checked inside the recording transaction. A refused event is not
+  // acknowledged, the helper goes, and the next helper replays the event
+  // only when it belongs to the current pairing.
+  let current = refresh_config(state)
+  use <- bool.guard(
+    when: current.pair != Some(pair)
+      || option.is_none(current.helper)
+      || current.published != Some(current.helper_pairing),
+    return: current,
+  )
+  case accept(current, pair, line) {
+    Ok(Some(sequence)) -> {
+      helper_port.notify(helper, [
+        #("op", json.string("ack")),
+        #("sequence", json.int(sequence)),
+      ])
+      current
+    }
+    // Another generation is published: publish this pairing again
+    // before the next helper starts.
+    Ok(None) -> State(..disconnect(current), published: None) |> refresh_config
+    Error(_) -> disconnect(current) |> record_failure
   }
 }
 
@@ -605,28 +607,47 @@ fn drain(state: State, pair: Pair, helper: helper_port.Helper) -> State {
   // A helper started under an older pairing sends nothing.
   use <- bool.guard(state.published != Some(state.helper_pairing), state)
   case ledger.claim_queued(state.host.storage, pair, state.helper_pairing) {
-    Ok(Some(#(guid, text))) -> {
-      let db = state.host.storage
-      let thread = state.threaded_answers
-      let send_reply = state.deps.send_reply
-      let pid =
-        network_context.spawn_unlinked(fn() {
-          case
-            albedo_protect.attempt(fn() {
-              send_reply(db, pair, helper, guid, text, thread)
-            })
-          {
-            Ok(Ok(_)) -> Nil
-            Ok(Error(reason)) ->
-              log.warning("photon: automatic reply: " <> reason)
-            Error(crash) ->
-              log.error("photon: automatic reply crashed: " <> crash)
-          }
-        })
-      let monitor = process.monitor(pid)
-      State(..state, sender: Some(Sender(pair, pid, monitor)))
-    }
+    Ok(Some(#(guid, text))) ->
+      spawn_reply_sender(state, pair, helper, guid, text)
     _ -> state
+  }
+}
+
+fn spawn_reply_sender(
+  state: State,
+  pair: Pair,
+  helper: helper_port.Helper,
+  guid: String,
+  text: String,
+) -> State {
+  let db = state.host.storage
+  let thread = state.threaded_answers
+  let send_reply = state.deps.send_reply
+  let pid =
+    network_context.spawn_unlinked(fn() {
+      run_reply_sender(send_reply, db, pair, helper, guid, text, thread)
+    })
+  let monitor = process.monitor(pid)
+  State(..state, sender: Some(Sender(pair, pid, monitor)))
+}
+
+fn run_reply_sender(
+  send_reply: SendReply,
+  db: storage.Storage,
+  pair: Pair,
+  helper: helper_port.Helper,
+  guid: String,
+  text: String,
+  thread: Bool,
+) -> Nil {
+  case
+    albedo_protect.attempt(fn() {
+      send_reply(db, pair, helper, guid, text, thread)
+    })
+  {
+    Ok(Ok(_)) -> Nil
+    Ok(Error(reason)) -> log.warning("photon: automatic reply: " <> reason)
+    Error(crash) -> log.error("photon: automatic reply crashed: " <> crash)
   }
 }
 

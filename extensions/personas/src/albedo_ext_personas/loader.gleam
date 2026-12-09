@@ -6,6 +6,7 @@ import albedo_sdk/location
 import albedo_sdk/personas as persona_catalog
 import albedo_sdk/prompts
 import albedo_sdk/rpc
+import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/json
@@ -78,16 +79,16 @@ fn workspace(
 }
 
 fn valid_workspace(value: String) -> Result(Nil, #(String, String)) {
-  case string.code_unit_size(value) <= 4096 {
-    False -> Error(#("invalid", "workspace exceeds 4096 UTF-8 bytes"))
-    True ->
-      case value {
-        "" -> Ok(Nil)
-        _ ->
-          location.parse(value)
-          |> result.map(fn(_) { Nil })
-          |> result.map_error(fn(reason) { #("invalid", reason) })
-      }
+  use <- bool.guard(
+    when: string.code_unit_size(value) > 4096,
+    return: Error(#("invalid", "workspace exceeds 4096 UTF-8 bytes")),
+  )
+  case value {
+    "" -> Ok(Nil)
+    _ ->
+      location.parse(value)
+      |> result.map(fn(_) { Nil })
+      |> result.map_error(fn(reason) { #("invalid", reason) })
   }
 }
 

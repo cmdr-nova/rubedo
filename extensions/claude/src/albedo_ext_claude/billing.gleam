@@ -6,9 +6,11 @@ import albedo_bytes/digest
 import albedo_bytes/scalars
 import albedo_openai/attestation
 import gleam/bit_array
+import gleam/bool
 import gleam/int
 import gleam/json.{type Json}
 import gleam/list
+import gleam/result
 import gleam/string
 
 const version_salt = "59cf53e54c78"
@@ -91,10 +93,9 @@ pub fn hash_streamed(chunks: List(BitArray)) -> String {
 /// The JSON string body of `text`, without its quotes.
 fn escaped(text: String) -> String {
   let encoded = <<json.to_string(json.string(text)):utf8>>
-  let assert Ok(inner) =
-    bit_array.slice(encoded, 1, bit_array.byte_size(encoded) - 2)
-  let assert Ok(inner) = bit_array.to_string(inner)
-  inner
+  bit_array.slice(encoded, 1, bit_array.byte_size(encoded) - 2)
+  |> result.try(bit_array.to_string)
+  |> result.unwrap("")
 }
 
 /// UTF-16 code units, as Claude Code's JavaScript indexes a string.
@@ -135,33 +136,51 @@ fn init() -> State {
 fn update(state: State, data: BitArray) -> State {
   let size = bit_array.byte_size(data)
   let need = 32 - bit_array.byte_size(state.buffer)
-  case size >= need {
-    False ->
-      State(
-        ..state,
-        buffer: bit_array.append(state.buffer, data),
-        total: state.total + size,
-      )
-    True -> {
-      let assert Ok(fill) = bit_array.slice(data, 0, need)
-      let assert Ok(rest) = bit_array.slice(data, need, size - need)
-      let assert <<
-        a:little-size(64),
-        b:little-size(64),
-        c:little-size(64),
-        d:little-size(64),
-      >> = bit_array.append(state.buffer, fill)
-      let #(v1, v2, v3, v4, tail) =
-        lanes(
-          rest,
-          round(state.v1, a),
-          round(state.v2, b),
-          round(state.v3, c),
-          round(state.v4, d),
-        )
-      State(v1, v2, v3, v4, tail, state.total + size)
-    }
+  use <- bool.lazy_guard(when: size < need, return: fn() {
+    State(
+      ..state,
+      buffer: bit_array.append(state.buffer, data),
+      total: state.total + size,
+    )
+  })
+  case
+    bit_array.slice(data, 0, need),
+    bit_array.slice(data, need, size - need)
+  {
+    Ok(fill), Ok(rest) ->
+      case bit_array.append(state.buffer, fill) {
+        <<
+          lane1:little-size(64),
+          lane2:little-size(64),
+          lane3:little-size(64),
+          lane4:little-size(64),
+        >> -> {
+          let #(v1, v2, v3, v4, tail) =
+            lanes(
+              rest,
+              round(state.v1, lane1),
+              round(state.v2, lane2),
+              round(state.v3, lane3),
+              round(state.v4, lane4),
+            )
+          State(v1, v2, v3, v4, tail, state.total + size)
+        }
+        _ -> fallback_update(state, data, size)
+      }
+    _, _ -> fallback_update(state, data, size)
   }
+}
+
+fn fallback_update(state: State, data: BitArray, size: Int) -> State {
+  let #(v1, v2, v3, v4, tail) =
+    lanes(
+      bit_array.append(state.buffer, data),
+      state.v1,
+      state.v2,
+      state.v3,
+      state.v4,
+    )
+  State(v1, v2, v3, v4, tail, state.total + size)
 }
 
 fn lanes(

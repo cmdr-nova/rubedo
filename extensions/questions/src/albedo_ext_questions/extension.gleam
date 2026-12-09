@@ -65,7 +65,7 @@ fn questions_command() -> command.Command(command.Invocation) {
     page: False,
     skill_activation: None,
     run: fn(ctx: command.Invocation, _caller, _arguments) {
-      let _ =
+      let _notified =
         ctx.state(command.ExtensionChanged(ledger.session_url(ctx.session)))
       Ok(
         command.Data(

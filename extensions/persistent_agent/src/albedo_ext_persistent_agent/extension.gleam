@@ -470,56 +470,69 @@ fn fold_rows(
 ) -> Result(Bool, String) {
   case list.last(foldable) {
     Error(_) -> Ok(False)
-    Ok(last) -> {
-      use pending <- result.try(graph.pending(context.storage, context.session))
-      let chain = chained(pending, covered, foldable, last.source.seq)
-      let chain_end =
-        list.last(chain)
-        |> result.map(fn(memory) { memory.last_seq })
-        |> result.unwrap(covered)
-      let rest = list.filter(foldable, fn(row) { row.source.seq > chain_end })
-      case rest {
-        [] -> publish(context, chain, [])
-        [first, ..] ->
-          case chain != [] && waits(config, context, rest) {
-            True -> publish(context, chain, [])
-            False -> {
-              let stale =
-                list.filter(pending, fn(memory) {
-                  memory.first_seq <= last.source.seq
-                  && !list.contains(chain, memory)
-                })
-              use _ <- result.try(publish(context, chain, stale))
-              use frontier <- result.try(graph.frontier(
-                context.storage,
-                context.session,
-              ))
-              use memory <- result.try(remember(
-                context,
-                frontier,
-                rest,
-                kept_from,
-              ))
-              graph.save_leaves_as(
-                context.storage,
-                context.session,
-                [
-                  graph.Leaf(
-                    first.source.seq,
-                    last.source.seq,
-                    memory.text,
-                    memory.cut_off,
-                    memory.written_by,
-                  ),
-                ],
-                graph.memory_voice,
-              )
-              |> result.replace(True)
-            }
-          }
-      }
+    Ok(last) ->
+      fold_to_last(config, context, covered, foldable, kept_from, last)
+  }
+}
+
+fn fold_to_last(
+  config: Config,
+  context: compaction.Context,
+  covered: Int,
+  foldable: List(transcript.SourcedEntry),
+  kept_from: Result(transcript.SourcedEntry, Nil),
+  last: transcript.SourcedEntry,
+) -> Result(Bool, String) {
+  use pending <- result.try(graph.pending(context.storage, context.session))
+  let chain = chained(pending, covered, foldable, last.source.seq)
+  let chain_end =
+    list.last(chain)
+    |> result.map(fn(memory) { memory.last_seq })
+    |> result.unwrap(covered)
+  let rest = list.filter(foldable, fn(row) { row.source.seq > chain_end })
+  case rest {
+    [] -> publish(context, chain, [])
+    [first, ..] -> {
+      use <- bool.lazy_guard(
+        when: chain != [] && waits(config, context, rest),
+        return: fn() { publish(context, chain, []) },
+      )
+      remember_unfolded(context, pending, chain, rest, first, last, kept_from)
     }
   }
+}
+
+fn remember_unfolded(
+  context: compaction.Context,
+  pending: List(graph.Pending),
+  chain: List(graph.Pending),
+  rest: List(transcript.SourcedEntry),
+  first: transcript.SourcedEntry,
+  last: transcript.SourcedEntry,
+  kept_from: Result(transcript.SourcedEntry, Nil),
+) -> Result(Bool, String) {
+  let stale =
+    list.filter(pending, fn(memory) {
+      memory.first_seq <= last.source.seq && !list.contains(chain, memory)
+    })
+  use _ <- result.try(publish(context, chain, stale))
+  use frontier <- result.try(graph.frontier(context.storage, context.session))
+  use memory <- result.try(remember(context, frontier, rest, kept_from))
+  graph.save_leaves_as(
+    context.storage,
+    context.session,
+    [
+      graph.Leaf(
+        first.source.seq,
+        last.source.seq,
+        memory.text,
+        memory.cut_off,
+        memory.written_by,
+      ),
+    ],
+    graph.memory_voice,
+  )
+  |> result.replace(True)
 }
 
 /// Whether rows past the chain may stay verbatim until their own memory.
@@ -739,34 +752,7 @@ fn consolidating(
   use #(written, refused, errors) <- result.try(
     list.zip(batches, merges)
     |> list.try_fold(#(written, [], []), fn(outcome, pair) {
-      let #(written, refused, errors) = outcome
-      case pair {
-        #(batch, Ok(merged)) -> {
-          use kept <- result.try(lcm.shorter(measure, merged, batch))
-          case kept {
-            True ->
-              graph.save_parent_as(
-                context.storage,
-                context.session,
-                batch,
-                merged.text,
-                merged.cut_off,
-                merged.written_by,
-                graph.memory_voice,
-              )
-              |> result.map(fn(id) { #([id, ..written], refused, errors) })
-            False ->
-              failures.record(
-                context.storage,
-                context.session,
-                node_ids(batch),
-                albedo_clock.system_ms(),
-              )
-              |> result.replace(#(written, [batch, ..refused], errors))
-          }
-        }
-        #(_, Error(reason)) -> Ok(#(written, refused, [reason, ..errors]))
-      }
+      apply_merge_outcome(context, measure, outcome, pair)
     }),
   )
   // Every merge that finished is kept even when another failed; the fold
@@ -791,6 +777,42 @@ fn consolidating(
         written,
       )
     }
+  }
+}
+
+fn apply_merge_outcome(
+  context: compaction.Context,
+  measure: lcm.Measure,
+  outcome: #(List(Int), List(List(graph.Node)), List(String)),
+  pair: #(List(graph.Node), Result(compaction.Summary, String)),
+) -> Result(#(List(Int), List(List(graph.Node)), List(String)), String) {
+  let #(written, refused, errors) = outcome
+  case pair {
+    #(batch, Ok(merged)) -> {
+      use kept <- result.try(lcm.shorter(measure, merged, batch))
+      case kept {
+        True ->
+          graph.save_parent_as(
+            context.storage,
+            context.session,
+            batch,
+            merged.text,
+            merged.cut_off,
+            merged.written_by,
+            graph.memory_voice,
+          )
+          |> result.map(fn(id) { #([id, ..written], refused, errors) })
+        False ->
+          failures.record(
+            context.storage,
+            context.session,
+            node_ids(batch),
+            albedo_clock.system_ms(),
+          )
+          |> result.replace(#(written, [batch, ..refused], errors))
+      }
+    }
+    #(_, Error(reason)) -> Ok(#(written, refused, [reason, ..errors]))
   }
 }
 
@@ -1026,85 +1048,93 @@ fn form(
   use last <- result.try(requests.last_turn(former.storage, former.session))
   case carried_through(last, call) {
     None -> Ok(Nil)
-    Some(end) -> {
-      use covered <- result.try(graph.last_seq(former.storage, former.session))
-      // A request that still carries another strategy's archive shows no
-      // row a memory could start from; the first fold seeds the graph past
-      // that archive, and memories form after it.
-      use <- bool.guard(covered == 0 && carries_archive(call), Ok(Nil))
-      use pending <- result.try(graph.pending(former.storage, former.session))
-      let after =
-        list.fold(pending, covered, fn(highest, memory) {
-          int.max(highest, memory.last_seq)
-        })
-      use <- bool.guard(end <= after, Ok(Nil))
-      use snapshot <- result.try(conversation.snapshot(
+    Some(end) -> form_through(former, handle, call, config, end)
+  }
+}
+
+fn form_through(
+  former: Former,
+  handle: extension.Session,
+  call: extension.SentCall,
+  config: Config,
+  end: Int,
+) -> Result(Nil, String) {
+  use covered <- result.try(graph.last_seq(former.storage, former.session))
+  // A request that still carries another strategy's archive shows no
+  // row a memory could start from; the first fold seeds the graph past
+  // that archive, and memories form after it.
+  use <- bool.guard(covered == 0 && carries_archive(call), Ok(Nil))
+  use pending <- result.try(graph.pending(former.storage, former.session))
+  let after =
+    list.fold(pending, covered, fn(highest, memory) {
+      int.max(highest, memory.last_seq)
+    })
+  use <- bool.guard(end <= after, Ok(Nil))
+  use snapshot <- result.try(conversation.snapshot(
+    former.storage,
+    former.session,
+  ))
+  // Rows committed while the call was out, such as a message that
+  // arrived during its reply, were not in its request: they belong to
+  // the next memory.
+  use rows <- result.try(
+    conversation.fold_sources(
+      former.storage,
+      snapshot,
+      after + 1,
+      end,
+      [],
+      fn(rows, item) {
+        case sent_before(item, call.started_ms) {
+          True -> transcript.Continue([item, ..rows])
+          False -> transcript.Stop(rows)
+        }
+      },
+    )
+    |> result.map(list.reverse),
+  )
+  // The former has no ledger pricing of these rows: it sizes them with
+  // the estimate the call's route has learned from its reported usage.
+  let tokens =
+    size.estimate(
+      size.Route(call.endpoint, call.request.model, size.by_bytes),
+      list.map(rows, fn(row) { row.entry.input }),
+    )
+    |> size.tokens
+  use request <- result.try(case rows, tokens >= config.chunk_tokens {
+    [first, ..], True -> {
+      use policy <- result.map(compaction_policy(former))
+      forming(
+        call.request,
+        lcm.landmark(first),
+        recent_memories(list.map(pending, fn(memory) { memory.summary })),
+        policy,
+      )
+      |> option.map(fn(request) { #(first.source.seq, request) })
+    }
+    _, _ -> Ok(None)
+  })
+  case request {
+    Some(#(from, request)) -> {
+      use answer <- result.try(handle.call(request, call.prefix))
+      use memory <- result.try(answer.text)
+      let through =
+        list.last(rows)
+        |> result.map(fn(row) { row.source.seq })
+        |> result.unwrap(end)
+      graph.save_pending(
         former.storage,
         former.session,
-      ))
-      // Rows committed while the call was out, such as a message that
-      // arrived during its reply, were not in its request: they belong to
-      // the next memory.
-      use rows <- result.try(
-        conversation.fold_sources(
-          former.storage,
-          snapshot,
-          after + 1,
-          end,
-          [],
-          fn(rows, item) {
-            case sent_before(item, call.started_ms) {
-              True -> transcript.Continue([item, ..rows])
-              False -> transcript.Stop(rows)
-            }
-          },
-        )
-        |> result.map(list.reverse),
+        // Other sessions write rows between this one's, so `after + 1`
+        // may be a row of another session.
+        from,
+        through,
+        memory.text,
+        memory.cut_off,
+        memory.written_by,
       )
-      // The former has no ledger pricing of these rows: it sizes them with
-      // the estimate the call's route has learned from its reported usage.
-      let tokens =
-        size.estimate(
-          size.Route(call.endpoint, call.request.model, size.by_bytes),
-          list.map(rows, fn(row) { row.entry.input }),
-        )
-        |> size.tokens
-      use request <- result.try(case rows, tokens >= config.chunk_tokens {
-        [first, ..], True -> {
-          use policy <- result.map(compaction_policy(former))
-          forming(
-            call.request,
-            lcm.landmark(first),
-            recent_memories(list.map(pending, fn(memory) { memory.summary })),
-            policy,
-          )
-          |> option.map(fn(request) { #(first.source.seq, request) })
-        }
-        _, _ -> Ok(None)
-      })
-      case request {
-        Some(#(from, request)) -> {
-          use answer <- result.try(handle.call(request, call.prefix))
-          use memory <- result.try(answer.text)
-          let through =
-            list.last(rows)
-            |> result.map(fn(row) { row.source.seq })
-            |> result.unwrap(end)
-          graph.save_pending(
-            former.storage,
-            former.session,
-            // Other sessions write rows between this one's, so `after + 1`
-            // may be a row of another session.
-            from,
-            through,
-            memory.text,
-            memory.cut_off,
-            memory.written_by,
-          )
-        }
-        None -> Ok(Nil)
-      }
     }
+    None -> Ok(Nil)
   }
 }
 

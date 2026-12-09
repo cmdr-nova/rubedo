@@ -511,7 +511,7 @@ pub fn save_facts(
 ) -> Nil {
   let path = albedo_file.join(home, facts_file(endpoint))
   let text = facts_json(modalities, efforts) |> json.to_string
-  let _ = albedo_file.write_private(path, <<text:utf8>>)
+  let _saved = albedo_file.write_private(path, <<text:utf8>>)
   Nil
 }
 

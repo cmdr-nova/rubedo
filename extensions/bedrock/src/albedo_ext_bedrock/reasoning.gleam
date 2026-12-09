@@ -287,38 +287,49 @@ fn model_identity(model: String) -> Option(String) {
   case string.split(model, ":") {
     ["arn", partition, "bedrock", region, account, resource, ..version]
       if partition == "aws" || partition == "aws-cn" || partition == "aws-us-gov"
-    -> {
-      let resource = string.join([resource, ..version], ":")
-      case valid_region(region), string.split(resource, "/") {
-        True, ["foundation-model", id] if account == "" -> {
-          case base_capability(id) {
-            Some(_) -> Some(id)
-            None -> None
-          }
-        }
-        True, ["inference-profile", id] -> {
-          case valid_account(account), string.split_once(id, ".") {
-            True, Ok(#(scope, _))
-              if scope == "us"
-              || scope == "eu"
-              || scope == "au"
-              || scope == "jp"
-              || scope == "in"
-              || scope == "global"
-              || scope == "us-gov"
-            -> Some(id)
-            _, _ -> None
-          }
-        }
-        _, _ -> None
-      }
-    }
-    _ -> {
+    ->
+      arn_model_identity(
+        region,
+        account,
+        string.join([resource, ..version], ":"),
+      )
+    _ ->
       case string.starts_with(model, "arn:") {
         True -> None
         False -> Some(model)
       }
-    }
+  }
+}
+
+fn arn_model_identity(
+  region: String,
+  account: String,
+  resource: String,
+) -> Option(String) {
+  use <- bool.guard(when: !valid_region(region), return: None)
+  case string.split(resource, "/") {
+    ["foundation-model", id] if account == "" ->
+      case base_capability(id) {
+        Some(_) -> Some(id)
+        None -> None
+      }
+    ["inference-profile", id] -> inference_profile_identity(account, id)
+    _ -> None
+  }
+}
+
+fn inference_profile_identity(account: String, id: String) -> Option(String) {
+  case valid_account(account), string.split_once(id, ".") {
+    True, Ok(#(scope, _))
+      if scope == "us"
+      || scope == "eu"
+      || scope == "au"
+      || scope == "jp"
+      || scope == "in"
+      || scope == "global"
+      || scope == "us-gov"
+    -> Some(id)
+    _, _ -> None
   }
 }
 

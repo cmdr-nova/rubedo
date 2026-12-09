@@ -72,7 +72,7 @@ pub fn handle(
 }
 
 pub fn routes(daemon: extension.Daemon) -> List(api.Route(extension.Daemon)) {
-  let _ = daemon
+  let _daemon = daemon
   [
     api.Route(
       Get,
@@ -509,10 +509,8 @@ fn require_text_or_json_content_type(
 }
 
 fn identifier(id: String) -> Result(String, api.Failure) {
-  case ledger.valid_id(id) {
-    True -> Ok(id)
-    False -> Error(not_found())
-  }
+  use <- bool.guard(when: ledger.valid_id(id), return: Ok(id))
+  Error(not_found())
 }
 
 // `{id}.{key}` and a version number or `latest`; anything wrong is the same

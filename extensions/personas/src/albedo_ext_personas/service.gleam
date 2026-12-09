@@ -49,7 +49,7 @@ fn scope(query: List(#(String, String))) -> Result(String, api.Failure) {
 }
 
 pub fn routes(daemon: extension.Daemon) -> List(api.Route(extension.Daemon)) {
-  let _ = daemon
+  let _daemon = daemon
   [
     api.Route(
       Post,

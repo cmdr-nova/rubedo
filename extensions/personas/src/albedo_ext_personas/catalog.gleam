@@ -3,6 +3,7 @@
 import albedo_ext_personas/parser
 import albedo_sdk/http_api as api
 import albedo_sdk/personas as ledger
+import gleam/bool
 import gleam/json
 import gleam/result
 import gleam/string
@@ -25,8 +26,9 @@ pub fn validate(definition: ledger.Definition) -> Result(Nil, String) {
 }
 
 pub fn budget(body: json.Json) -> Result(Nil, String) {
-  case api.encoded_size(body) <= api.response_limit - 128 {
-    True -> Ok(Nil)
-    False -> Error("persona resource exceeds encoded response budget")
-  }
+  use <- bool.guard(
+    when: api.encoded_size(body) <= api.response_limit - 128,
+    return: Ok(Nil),
+  )
+  Error("persona resource exceeds encoded response budget")
 }

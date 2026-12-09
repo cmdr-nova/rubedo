@@ -415,16 +415,7 @@ fn raise_cap() -> Command(Invocation) {
         ModelCall ->
           Error("Ask the user to run /raise-cap to change the context cap.")
         UserCall -> {
-          use model <- result.try(case dict.get(args, "model") {
-            Ok(model) -> Ok(model)
-            Error(_) -> {
-              use value <- result.try(typed_state(ctx, ModelGet))
-              case value {
-                command.SelectedModel(selection) -> Ok(selection.model)
-                _ -> Error("could not read this session's model")
-              }
-            }
-          })
+          use model <- result.try(resolve_raise_cap_model(ctx, args))
           let raised = list.contains(ctx.selection.raised_caps(), model)
           use raise <- result.try(case dict.get(args, "state") {
             Ok("on") -> Ok(True)
@@ -453,6 +444,22 @@ fn raise_cap() -> Command(Invocation) {
       }
     },
   )
+}
+
+fn resolve_raise_cap_model(
+  ctx: Invocation,
+  args: dict.Dict(String, String),
+) -> Result(String, String) {
+  case dict.get(args, "model") {
+    Ok(model) -> Ok(model)
+    Error(_) -> {
+      use value <- result.try(typed_state(ctx, ModelGet))
+      case value {
+        command.SelectedModel(selection) -> Ok(selection.model)
+        _ -> Error("could not read this session's model")
+      }
+    }
+  }
 }
 
 fn context_inspect() -> Command(Invocation) {

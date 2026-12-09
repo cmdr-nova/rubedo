@@ -167,39 +167,42 @@ fn complete_block(value: Dynamic) -> Result(Block, types.Error) {
           |> dict.delete("input"),
       ))
     }
-    [#("reasoningContent", reasoning)] -> {
-      use fields <- result.try(object(reasoning))
-      use <- bool.guard(
-        dict.has_key(fields, "reasoningText")
-          && dict.has_key(fields, "redactedContent"),
-        Error(invalid("mixed reasoningContent union")),
-      )
-      use _ <- result.try(validate_redacted(fields))
-      use #(text, signature) <- result.try(
-        case dict.get(fields, "reasoningText") {
-          Error(_) -> Ok(#([], []))
-          Ok(value) -> {
-            use text <- result.try(read(
-              value,
-              decode.field("text", decode.string, decode.success),
-            ))
-            use fields <- result.try(object(value))
-            use signature <- result.map(case dict.get(fields, "signature") {
-              Error(_) -> Ok([])
-              Ok(value) ->
-                read(value, decode.string) |> result.map(fn(s) { [s] })
-            })
-            #([text], signature)
-          }
-        },
-      )
-      // Preserve the complete original reasoning object, including any
-      // unknown fields inside reasoningText, in the unknown_fields projection.
-      Ok(Reasoning(text, signature, fields))
-    }
+    [#("reasoningContent", reasoning)] -> parse_reasoning_content(reasoning)
     [_] -> Ok(Opaque(value))
     _ -> Error(invalid("invalid response content union"))
   }
+}
+
+fn parse_reasoning_content(reasoning: Dynamic) -> Result(Block, types.Error) {
+  use fields <- result.try(object(reasoning))
+  use <- bool.guard(
+    dict.has_key(fields, "reasoningText")
+      && dict.has_key(fields, "redactedContent"),
+    Error(invalid("mixed reasoningContent union")),
+  )
+  use _ <- result.try(validate_redacted(fields))
+  use #(text, signature) <- result.try(case dict.get(fields, "reasoningText") {
+    Error(_) -> Ok(#([], []))
+    Ok(value) -> parse_reasoning_text(value)
+  })
+  // Preserve the complete original reasoning object, including any
+  // unknown fields inside reasoningText, in the unknown_fields projection.
+  Ok(Reasoning(text, signature, fields))
+}
+
+fn parse_reasoning_text(
+  value: Dynamic,
+) -> Result(#(List(String), List(String)), types.Error) {
+  use text <- result.try(read(
+    value,
+    decode.field("text", decode.string, decode.success),
+  ))
+  use fields <- result.try(object(value))
+  use signature <- result.map(case dict.get(fields, "signature") {
+    Error(_) -> Ok([])
+    Ok(value) -> read(value, decode.string) |> result.map(fn(sig) { [sig] })
+  })
+  #([text], signature)
 }
 
 // An absent type or Claude's exact client marker denotes a client tool.
@@ -207,22 +210,26 @@ fn complete_block(value: Dynamic) -> Result(Block, types.Error) {
 fn client_tool(fields: Dict(String, Dynamic)) -> Result(Nil, types.Error) {
   case dict.get(fields, "type") {
     Error(_) -> Ok(Nil)
-    Ok(value) -> {
-      case decode.run(value, decode.string) {
-        Ok("tool_use") -> Ok(Nil)
-        rejected -> {
-          // Fixed labels only: never expose arbitrary provider values here.
-          let detail = case rejected {
-            Ok("server_tool_use") -> "server_tool_use"
-            Ok(_) -> "unknown string (redacted)"
-            Error(_) -> "malformed value (redacted)"
-          }
-          Error(types.Unsupported(
-            "Converse toolUse.type is not supported: " <> detail,
-          ))
-        }
-      }
-    }
+    Ok(value) -> check_tool_type(value)
+  }
+}
+
+fn check_tool_type(value: Dynamic) -> Result(Nil, types.Error) {
+  // Fixed labels only: never expose arbitrary provider values here.
+  case decode.run(value, decode.string) {
+    Ok("tool_use") -> Ok(Nil)
+    Ok("server_tool_use") ->
+      Error(types.Unsupported(
+        "Converse toolUse.type is not supported: server_tool_use",
+      ))
+    Ok(_) ->
+      Error(types.Unsupported(
+        "Converse toolUse.type is not supported: unknown string (redacted)",
+      ))
+    Error(_) ->
+      Error(types.Unsupported(
+        "Converse toolUse.type is not supported: malformed value (redacted)",
+      ))
   }
 }
 
@@ -358,53 +365,59 @@ fn event(
         !state.started,
         Error(invalid("event before messageStart")),
       )
-      case kind {
-        "contentBlockStart" | "contentBlockDelta" | "contentBlockStop" -> {
-          use <- bool.guard(
-            state.finish != None,
-            Error(invalid("content after messageStop")),
-          )
-          use index <- result.try(read(
-            payload,
-            decode.field("contentBlockIndex", decode.int, decode.success),
-          ))
-          use <- bool.guard(
-            index < 0,
-            Error(invalid("negative content block index")),
-          )
-          block_event(state, kind, index, payload)
-        }
-        "messageStop" -> {
-          use reason <- result.try(read(
-            payload,
-            decode.field("stopReason", decode.string, decode.success),
-          ))
-          use <- bool.guard(
-            state.finish != None
-              || list.any(dict.values(state.blocks), fn(b) { !b.closed }),
-            Error(invalid("duplicate messageStop or open blocks")),
-          )
-          Ok(#(State(..state, finish: Some(finish_reason(reason))), []))
-        }
-        "metadata" -> {
-          use <- bool.guard(
-            state.finish == None || state.usage != None,
-            Error(invalid("metadata before messageStop or duplicate metadata")),
-          )
-          use #(usage, total) <- result.try(read(payload, usage_decoder()))
-          use <- bool.guard(
-            usage.input_tokens < 0
-              || usage.output_tokens < 0
-              || option.unwrap(total, 0) < 0,
-            Error(invalid("negative usage")),
-          )
-          Ok(
-            #(State(..state, usage: Some(usage)), [types.Metered(usage, total)]),
-          )
-        }
-        _ -> Error(types.Unsupported("unknown Converse event " <> kind))
-      }
+      started_event(state, kind, payload)
     }
+  }
+}
+
+fn started_event(
+  state: State,
+  kind: String,
+  payload: Dynamic,
+) -> Result(#(State, List(types.Event)), types.Error) {
+  case kind {
+    "contentBlockStart" | "contentBlockDelta" | "contentBlockStop" -> {
+      use <- bool.guard(
+        state.finish != None,
+        Error(invalid("content after messageStop")),
+      )
+      use index <- result.try(read(
+        payload,
+        decode.field("contentBlockIndex", decode.int, decode.success),
+      ))
+      use <- bool.guard(
+        index < 0,
+        Error(invalid("negative content block index")),
+      )
+      block_event(state, kind, index, payload)
+    }
+    "messageStop" -> {
+      use reason <- result.try(read(
+        payload,
+        decode.field("stopReason", decode.string, decode.success),
+      ))
+      use <- bool.guard(
+        state.finish != None
+          || list.any(dict.values(state.blocks), fn(builder) { !builder.closed }),
+        Error(invalid("duplicate messageStop or open blocks")),
+      )
+      Ok(#(State(..state, finish: Some(finish_reason(reason))), []))
+    }
+    "metadata" -> {
+      use <- bool.guard(
+        state.finish == None || state.usage != None,
+        Error(invalid("metadata before messageStop or duplicate metadata")),
+      )
+      use #(usage, total) <- result.try(read(payload, usage_decoder()))
+      use <- bool.guard(
+        usage.input_tokens < 0
+          || usage.output_tokens < 0
+          || option.unwrap(total, 0) < 0,
+        Error(invalid("negative usage")),
+      )
+      Ok(#(State(..state, usage: Some(usage)), [types.Metered(usage, total)]))
+    }
+    _ -> Error(types.Unsupported("unknown Converse event " <> kind))
   }
 }
 

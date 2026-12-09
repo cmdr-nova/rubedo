@@ -3,6 +3,7 @@
 
 import albedo_ext_artifacts/ledger
 import gleam/bit_array
+import gleam/bool
 import gleam/int
 import gleam/json
 import gleam/list
@@ -144,10 +145,13 @@ pub fn inject(
         Error(_) -> 0
       }
   }
-  let assert Ok(before) = bit_array.slice(html, 0, at)
-  let assert Ok(after) =
+  case
+    bit_array.slice(html, 0, at),
     bit_array.slice(html, at, bit_array.byte_size(html) - at)
-  bit_array.concat([before, <<script:utf8>>, after])
+  {
+    Ok(before), Ok(after) -> bit_array.concat([before, <<script:utf8>>, after])
+    _, _ -> bit_array.concat([<<script:utf8>>, html])
+  }
 }
 
 // Byte offsets after `<head ...>`, found byte by byte in ASCII, so a page in
@@ -188,8 +192,11 @@ fn close(html: BitArray, at: Int, quote: Int) -> Result(Int, Nil) {
 
 fn doctype_end(html: BitArray) -> Result(Int, Nil) {
   let skipped = skip_space(html, 0)
-  let assert Ok(rest) =
-    bit_array.slice(html, skipped, bit_array.byte_size(html) - skipped)
+  use rest <- result.try(bit_array.slice(
+    html,
+    skipped,
+    bit_array.byte_size(html) - skipped,
+  ))
   case rest {
     <<60, 33, d, o, c, t, y, p, e, tail:bytes>> ->
       case
@@ -220,8 +227,6 @@ fn skip_space(html: BitArray, at: Int) -> Int {
 }
 
 fn lower(byte: Int) -> Int {
-  case byte >= 65 && byte <= 90 {
-    True -> byte + 32
-    False -> byte
-  }
+  use <- bool.guard(when: byte >= 65 && byte <= 90, return: byte + 32)
+  byte
 }

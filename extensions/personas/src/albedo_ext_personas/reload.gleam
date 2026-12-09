@@ -7,6 +7,7 @@ import albedo_ext_personas/parser
 import albedo_sdk/http_api as api
 import albedo_sdk/personas
 import albedo_sdk/storage as store
+import gleam/bool
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -69,76 +70,88 @@ pub fn run(
         ]),
       )
     })
-  case budget > api.response_limit - 128 {
-    True ->
-      Error(personas.Invalid(
-        "persona reload report exceeds encoded response budget",
-      ))
-    False -> {
-      use outcome <- result.try(
-        list.try_fold(files, Outcome([], [], [], []), fn(outcome, file) {
-          case file {
-            parser.DirectoryError(path, message) ->
-              Ok(add_error(outcome, path, message))
-            parser.File(scope, path) -> {
-              let observed = case parser.file_id(path) {
-                Ok(id) ->
-                  store.snapshot(db, fn(connection) {
-                    observe(connection, scope, id)
-                  })
-                Error(message) -> Error(message)
-              }
-              let parsed = {
-                use definition <- result.try(parser.load(home, scope, path))
-                use _ <- result.try(catalog.validate(definition))
-                Ok(definition)
-              }
-              case parsed {
-                Error(message) -> Ok(add_error(outcome, path, message))
-                Ok(definition) -> {
-                  use applied <- result.try(
-                    store.query(db, fn(connection) {
-                      apply(connection, definition, observed)
-                    })
-                    |> result.map_error(personas.Storage),
-                  )
-                  case applied {
-                    Imported(item) ->
-                      Ok(
-                        Outcome(..outcome, imported: [item, ..outcome.imported]),
-                      )
-                    Unchanged ->
-                      Ok(
-                        Outcome(..outcome, unchanged: [
-                          definition.id,
-                          ..outcome.unchanged
-                        ]),
-                      )
-                    Diverged ->
-                      Ok(
-                        Outcome(..outcome, conflicts: [
-                          Conflict(
-                            definition.id,
-                            definition.workspace,
-                            "catalog changed since file import; resolve with an explicit conditional import",
-                          ),
-                          ..outcome.conflicts
-                        ]),
-                      )
-                  }
-                }
-              }
-            }
-          }
-        }),
+  use <- bool.guard(
+    when: budget > api.response_limit - 128,
+    return: Error(personas.Invalid(
+      "persona reload report exceeds encoded response budget",
+    )),
+  )
+  use outcome <- result.try(
+    list.try_fold(files, Outcome([], [], [], []), fn(outcome, file) {
+      reload_file(db, home, outcome, file)
+    }),
+  )
+  Ok(Outcome(
+    list.reverse(outcome.imported),
+    list.reverse(outcome.unchanged),
+    list.reverse(outcome.conflicts),
+    list.reverse(outcome.errors),
+  ))
+}
+
+fn reload_file(
+  db: store.Storage,
+  home: String,
+  outcome: Outcome,
+  file: parser.Candidate,
+) -> Result(Outcome, personas.Error) {
+  case file {
+    parser.DirectoryError(path, message) ->
+      Ok(add_error(outcome, path, message))
+    parser.File(scope, path) ->
+      reload_scanned_file(db, home, outcome, scope, path)
+  }
+}
+
+fn reload_scanned_file(
+  db: store.Storage,
+  home: String,
+  outcome: Outcome,
+  scope: String,
+  path: String,
+) -> Result(Outcome, personas.Error) {
+  let observed = case parser.file_id(path) {
+    Ok(id) ->
+      store.snapshot(db, fn(connection) { observe(connection, scope, id) })
+    Error(message) -> Error(message)
+  }
+  let parsed = {
+    use definition <- result.try(parser.load(home, scope, path))
+    use _ <- result.try(catalog.validate(definition))
+    Ok(definition)
+  }
+  case parsed {
+    Error(message) -> Ok(add_error(outcome, path, message))
+    Ok(definition) -> {
+      use applied <- result.try(
+        store.query(db, fn(connection) {
+          apply(connection, definition, observed)
+        })
+        |> result.map_error(personas.Storage),
       )
-      Ok(Outcome(
-        list.reverse(outcome.imported),
-        list.reverse(outcome.unchanged),
-        list.reverse(outcome.conflicts),
-        list.reverse(outcome.errors),
-      ))
+      Ok(record_applied(outcome, definition, applied))
     }
+  }
+}
+
+fn record_applied(
+  outcome: Outcome,
+  definition: personas.Definition,
+  applied: Applied,
+) -> Outcome {
+  case applied {
+    Imported(item) -> Outcome(..outcome, imported: [item, ..outcome.imported])
+    Unchanged ->
+      Outcome(..outcome, unchanged: [definition.id, ..outcome.unchanged])
+    Diverged ->
+      Outcome(..outcome, conflicts: [
+        Conflict(
+          definition.id,
+          definition.workspace,
+          "catalog changed since file import; resolve with an explicit conditional import",
+        ),
+        ..outcome.conflicts
+      ])
   }
 }
 
@@ -184,23 +197,28 @@ fn apply_current(
       |> result.map(fn(saved) { Imported(personas.metadata(saved)) })
     Error(error) -> Error(personas.error_message(error))
     Ok(current) if current.archived -> Ok(Unchanged)
-    Ok(current) -> {
-      case observation.baseline {
-        Some(#(revision, source))
-          if revision == current.revision && source == definition.source
-        -> {
-          case
-            personas.Definition(..definition, revision: current.revision)
-            == current
-          {
-            True -> Ok(Unchanged)
-            False ->
-              ledger.import_file(db, definition)
-              |> result.map(fn(saved) { Imported(personas.metadata(saved)) })
-          }
-        }
-        Some(_) | None -> Ok(Diverged)
-      }
+    Ok(current) -> apply_existing(db, definition, current, observation.baseline)
+  }
+}
+
+fn apply_existing(
+  db: sqlight.Connection,
+  definition: personas.Definition,
+  current: personas.Definition,
+  baseline: Option(#(Int, String)),
+) -> Result(Applied, String) {
+  case baseline {
+    Some(#(revision, source))
+      if revision == current.revision && source == definition.source
+    -> {
+      use <- bool.guard(
+        when: personas.Definition(..definition, revision: current.revision)
+          == current,
+        return: Ok(Unchanged),
+      )
+      ledger.import_file(db, definition)
+      |> result.map(fn(saved) { Imported(personas.metadata(saved)) })
     }
+    Some(_) | None -> Ok(Diverged)
   }
 }

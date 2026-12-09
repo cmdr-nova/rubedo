@@ -19,9 +19,8 @@ import mist
 
 pub fn routes(
   gateway: manager.Manager,
-  daemon: extension.Daemon,
+  _daemon: extension.Daemon,
 ) -> List(api.Route(extension.Daemon)) {
-  let _ = daemon
   [
     api.Route(
       method: Get,

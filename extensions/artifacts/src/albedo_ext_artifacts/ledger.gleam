@@ -129,8 +129,8 @@ fn new_id() -> String {
   crypto.strong_random_bytes(12)
   |> bytes_list
   |> list.map(fn(byte) {
-    let assert Ok(letter) = bit_array.slice(<<alphabet:utf8>>, byte % 36, 1)
-    letter
+    bit_array.slice(<<alphabet:utf8>>, byte % 36, 1)
+    |> result.unwrap(<<"a":utf8>>)
   })
   |> bit_array.concat
   |> bit_array.to_string

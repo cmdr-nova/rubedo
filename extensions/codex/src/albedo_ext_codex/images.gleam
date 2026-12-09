@@ -6,6 +6,7 @@ import albedo_env
 import albedo_http
 import albedo_sdk/network_context
 import gleam/bit_array
+import gleam/bool
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
@@ -31,15 +32,12 @@ pub fn post(
   call_id: String,
   body: String,
 ) -> Result(#(Int, String, String), String) {
-  case string.code_unit_size(body) <= max_request {
-    False -> Error("image generation request exceeds body limit")
-    True ->
-      case destination(url, token, account) {
-        Ok(destination) ->
-          request(destination, token, account, session, call_id, body)
-        Error(reason) -> Error(reason)
-      }
-  }
+  use <- bool.guard(
+    when: string.code_unit_size(body) > max_request,
+    return: Error("image generation request exceeds body limit"),
+  )
+  use target <- result.try(destination(url, token, account))
+  request(target, token, account, session, call_id, body)
 }
 
 /// Validates again at the credential-bearing boundary, independently of
@@ -84,10 +82,8 @@ fn fixture_destination(
 }
 
 fn trim_slashes(text: String) -> String {
-  case string.ends_with(text, "/") {
-    True -> trim_slashes(string.remove_suffix(text, "/"))
-    False -> text
-  }
+  use <- bool.guard(when: !string.ends_with(text, "/"), return: text)
+  trim_slashes(string.remove_suffix(text, "/"))
 }
 
 fn request(

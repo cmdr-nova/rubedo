@@ -61,47 +61,53 @@ fn decode_value(value: Dynamic) -> Value {
 
 fn collect(value: Value, path: List(String)) -> Result(List(Header), Nil) {
   case value {
-    Object(fields) -> {
+    Object(fields) ->
       case dict.get(fields, "properties") {
-        Ok(Object(properties)) -> {
-          properties
-          |> dict.to_list
-          |> list.sort(fn(left, right) { string.compare(left.0, right.0) })
-          |> list.try_map(fn(property) {
-            let path = list.append(path, [property.0])
-            use own <- result.try(annotation(property.1, path))
-            use nested <- result.try(collect(property.1, path))
-            Ok(list.append(own, nested))
-          })
-          |> result.map(list.flatten)
-        }
+        Ok(Object(properties)) -> collect_properties(properties, path)
         _ -> Ok([])
       }
-    }
     _ -> Ok([])
   }
 }
 
+fn collect_properties(
+  properties: Dict(String, Value),
+  path: List(String),
+) -> Result(List(Header), Nil) {
+  properties
+  |> dict.to_list
+  |> list.sort(fn(left, right) { string.compare(left.0, right.0) })
+  |> list.try_map(fn(property) {
+    let path = list.append(path, [property.0])
+    use own <- result.try(annotation(property.1, path))
+    use nested <- result.try(collect(property.1, path))
+    Ok(list.append(own, nested))
+  })
+  |> result.map(list.flatten)
+}
+
 fn annotation(value: Value, path: List(String)) -> Result(List(Header), Nil) {
   case value {
-    Object(fields) -> {
-      case dict.get(fields, "x-mcp-header") {
-        Error(_) -> Ok([])
-        Ok(Text(name)) -> {
-          case dict.get(fields, "type") {
-            Ok(Text("string")) | Ok(Text("integer")) | Ok(Text("boolean")) -> {
-              case albedo_http.is_field_name(name) {
-                True -> Ok([#(path, name)])
-                False -> Error(Nil)
-              }
-            }
-            _ -> Error(Nil)
-          }
-        }
-        _ -> Error(Nil)
-      }
-    }
+    Object(fields) -> annotation_fields(fields, path)
     _ -> Ok([])
+  }
+}
+
+fn annotation_fields(
+  fields: Dict(String, Value),
+  path: List(String),
+) -> Result(List(Header), Nil) {
+  case dict.get(fields, "x-mcp-header") {
+    Error(_) -> Ok([])
+    Ok(Text(name)) ->
+      case dict.get(fields, "type"), albedo_http.is_field_name(name) {
+        Ok(Text("string")), True
+        | Ok(Text("integer")), True
+        | Ok(Text("boolean")), True
+        -> Ok([#(path, name)])
+        _, _ -> Error(Nil)
+      }
+    _ -> Error(Nil)
   }
 }
 

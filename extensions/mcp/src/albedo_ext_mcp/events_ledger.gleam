@@ -406,20 +406,19 @@ fn gap(batch: events_wire.Batch) -> Bool {
 }
 
 fn flag(value: Bool) -> Int {
-  case value {
-    True -> 1
-    False -> 0
-  }
+  use <- bool.guard(when: value, return: 1)
+  0
 }
 
 fn names_match(
   events: List(events_wire.Occurrence),
   name: String,
 ) -> Result(Nil, String) {
-  case list.all(events, fn(event) { event.name == name }) {
-    True -> Ok(Nil)
-    False -> Error("MCP poll returned an occurrence for another event type")
-  }
+  use <- bool.guard(
+    when: list.all(events, fn(event) { event.name == name }),
+    return: Ok(Nil),
+  )
+  Error("MCP poll returned an occurrence for another event type")
 }
 
 fn encoded_ids(values: List(String)) -> String {
@@ -912,30 +911,40 @@ pub fn filter_lost(
         Paused, _ -> Ok(stored)
         // The filter was cleared while this batch was out: nothing is lost.
         Active, False -> Ok(stored)
-        Active, True -> {
-          let failures = int.min(row.failures + 1, 1_000_000)
-          let reason = scalars.take(reason, 500)
-          let detail = Some("event filter lost: " <> reason)
-          let now = albedo_clock.system_ms()
-          use _ <- result.try(
-            inbox.post_in(connection, filter_lost_notice(stored, reason, now))
-            |> result.map_error(input.refused_text),
-          )
-          events_sql.pause(
-            db: connection,
-            failures: failures,
-            next_at: now + retry_ms(failures),
-            detail: detail,
-            id: id,
-            session: session,
-          )
-          |> albedo_sqlite.first(missing: "MCP subscription was removed")
-          |> result.replace(Nil)
-          |> result.try(fn(_) { reread(connection, id, session) })
-        }
+        Active, True ->
+          pause_for_lost_filter(connection, inbox, row, stored, reason)
       }
     })
   })
+}
+
+fn pause_for_lost_filter(
+  connection: sqlight.Connection,
+  inbox: input.Inbox,
+  row: events_sql.SubscriptionRow,
+  stored: Subscription,
+  reason: String,
+) -> Result(Subscription, String) {
+  let failures = int.min(row.failures + 1, 1_000_000)
+  let reason = scalars.take(reason, 500)
+  let detail = Some("event filter lost: " <> reason)
+  let now = albedo_clock.system_ms()
+  use _ <- result.try(
+    inbox.post_in(connection, filter_lost_notice(stored, reason, now))
+    |> result.map_error(input.refused_text),
+  )
+  use _ <- result.try(
+    events_sql.pause(
+      db: connection,
+      failures: failures,
+      next_at: now + retry_ms(failures),
+      detail: detail,
+      id: stored.id,
+      session: stored.session,
+    )
+    |> albedo_sqlite.first(missing: "MCP subscription was removed"),
+  )
+  reread(connection, stored.id, stored.session)
 }
 
 fn terminal(failure: client.Failure) -> Bool {

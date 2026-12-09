@@ -357,7 +357,7 @@ fn save_catalogue(
   fingerprint: String,
   catalogue: BitArray,
 ) -> Nil {
-  let _ =
+  let _saved =
     storage.writing(scope, extension_sql.save_catalogue(
       db: _,
       server: Some(server),

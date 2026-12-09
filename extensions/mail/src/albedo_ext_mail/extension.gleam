@@ -104,19 +104,19 @@ fn handle(
         use blocker <- decode.optional_field("blocker", False, decode.bool)
         decode.success(#(to, body, blocker))
       }
-      case rpc.args(args, ["to", "body", "blocker"], decoder, Nil) {
-        Ok(#(to, body, blocker)) -> {
-          let body = case blocker {
-            True -> "[blocker] " <> body
-            False -> body
-          }
-          send(to, body, mail_value.Message)
-          |> result.map(mail_value.receipt_json)
-          |> result.map_error(fn(m) { #("invalid", m) })
-        }
-        Error(_) ->
-          Error(#("invalid", "mail.submit(to, body) takes two strings"))
+      use #(to, body, blocker) <- result.try(
+        rpc.args(args, ["to", "body", "blocker"], decoder, #(
+          "invalid",
+          "mail.submit(to, body) takes two strings",
+        )),
+      )
+      let body = case blocker {
+        True -> "[blocker] " <> body
+        False -> body
       }
+      send(to, body, mail_value.Message)
+      |> result.map(mail_value.receipt_json)
+      |> result.map_error(fn(m) { #("invalid", m) })
     }
     _ -> Error(#("unknown_method", "Unknown mail method: " <> method))
   }

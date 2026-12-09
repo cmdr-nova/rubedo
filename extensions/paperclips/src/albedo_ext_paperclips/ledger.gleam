@@ -9,6 +9,7 @@ import albedo_ext_paperclips/generated/sql/ledger_sql
 import albedo_sdk/sessions as session_facts
 import albedo_sdk/storage
 import albedo_sqlite
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/int
 import gleam/json
@@ -160,10 +161,11 @@ pub fn to_json(vent: Vent) -> json.Json {
 }
 
 fn within(limit: Int) -> Result(Nil, Error) {
-  case limit < 1 || limit > 200 {
-    True -> Error(Invalid("1 <= limit <= 200 required"))
-    False -> Ok(Nil)
-  }
+  use <- bool.guard(
+    when: limit < 1 || limit > 200,
+    return: Error(Invalid("1 <= limit <= 200 required")),
+  )
+  Ok(Nil)
 }
 
 fn has_nul(text: String) -> Bool {
@@ -175,22 +177,21 @@ fn validate(
   message: String,
   suggestion: String,
 ) -> Result(Nil, Error) {
-  case list.any([title, message, suggestion], has_nul) {
-    True -> Error(Invalid("vent text cannot contain NUL bytes"))
-    False ->
-      case string.trim(message) == "" {
-        True -> Error(Invalid("a vent needs a message"))
-        False ->
-          case
-            string.code_unit_size(title) > 4096
-            || string.code_unit_size(suggestion) > 16_384
-            || string.code_unit_size(message) > 32_768
-          {
-            True -> Error(Invalid("vent text is too long"))
-            False -> Ok(Nil)
-          }
-      }
-  }
+  use <- bool.guard(
+    when: list.any([title, message, suggestion], has_nul),
+    return: Error(Invalid("vent text cannot contain NUL bytes")),
+  )
+  use <- bool.guard(
+    when: string.trim(message) == "",
+    return: Error(Invalid("a vent needs a message")),
+  )
+  use <- bool.guard(
+    when: string.code_unit_size(title) > 4096
+      || string.code_unit_size(suggestion) > 16_384
+      || string.code_unit_size(message) > 32_768,
+    return: Error(Invalid("vent text is too long")),
+  )
+  Ok(Nil)
 }
 
 /// Files one vent. `cwd` and `session` record where it came from; the

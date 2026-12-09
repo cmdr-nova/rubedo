@@ -510,7 +510,7 @@ fn initialise(setup: extension.Setup) -> Result(Nil, String) {
   storage.query(setup.storage, fn(db) {
     use _ <- result.try(extension_sql.initialise_schema(db: db))
     // A failed prune only costs disk space, never a turn.
-    let _ =
+    let _pruned =
       extension_sql.prune_frames(
         db: db,
         cutoff: albedo_clock.system_ms() - frame_retention_ms,
@@ -1097,13 +1097,13 @@ fn frames(
       )
     })
   // A failed cache write only costs a re-render next request.
-  let _ = case fresh {
+  let _cached = case fresh {
     [] -> Nil
     _ ->
       storage.query(scope, fn(db) {
         list.each(fresh, fn(cached) {
           let #(row, data) = cached
-          let _ =
+          let _inserted =
             extension_sql.frames(
               db: db,
               key: Some(row.key),

@@ -5,6 +5,7 @@ import albedo_clock
 import albedo_ext_schedule/ledger as schedule
 import albedo_sdk/storage
 import albedo_sdk/transfer.{RowId, Shift, Table}
+import gleam/bool
 import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
@@ -100,20 +101,14 @@ fn refuse(
   db: storage.Storage,
   arrival: transfer.Arrival,
 ) -> Result(option.Option(String), String) {
-  case arrival.kind == transfer.schedule {
-    False -> Ok(None)
-    True -> {
-      use id <- result.try(job_id(arrival.id))
-      case schedule.get(db, arrival.session, id) {
-        Error(_) -> Ok(None)
-        Ok(job) -> {
-          use deleted <- result.try(schedule.delete(db, job.session, id))
-          case deleted {
-            True -> Ok(Some("Scheduled " <> job.kind <> " #" <> arrival.id))
-            False -> Ok(None)
-          }
-        }
-      }
+  use <- bool.guard(when: arrival.kind != transfer.schedule, return: Ok(None))
+  use id <- result.try(job_id(arrival.id))
+  case schedule.get(db, arrival.session, id) {
+    Error(_) -> Ok(None)
+    Ok(job) -> {
+      use deleted <- result.try(schedule.delete(db, job.session, id))
+      use <- bool.guard(when: !deleted, return: Ok(None))
+      Ok(Some("Scheduled " <> job.kind <> " #" <> arrival.id))
     }
   }
 }

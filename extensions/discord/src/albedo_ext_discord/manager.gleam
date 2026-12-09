@@ -215,7 +215,8 @@ fn subject(manager: Manager) -> Subject(Message) {
 
 /// Rereads the bots now, after a change the caller made.
 pub fn reconcile(manager: Manager) -> Nil {
-  let _ = actor_call.try_call(subject(manager), request_timeout, Reconcile)
+  let _reconciled =
+    actor_call.try_call(subject(manager), request_timeout, Reconcile)
   Nil
 }
 
@@ -326,34 +327,10 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
       actor.continue(state)
     }
     MemoryReply(session, bot, channel, msg, reply) -> {
-      let permitted = case
-        dict.get(state.bots, bot),
-        state.deliverable(session)
-      {
-        Ok(Live(
-          bot: Some(helper),
-          token: token,
-          status: Status(state: "online", ..),
-          ..,
-        )),
-          True
-        -> {
-          use current <- result.try(memory.reply_token(
-            state.db,
-            state.home,
-            session,
-            bot,
-            channel,
-            msg,
-          ))
-          case current == token {
-            True -> Ok(helper)
-            False -> Error("Discord bot credentials changed")
-          }
-        }
-        _, _ -> Error("Discord bot is unavailable")
-      }
-      process.send(reply, permitted)
+      process.send(
+        reply,
+        permit_memory_reply(state, session, bot, channel, msg),
+      )
       actor.continue(state)
     }
     Snapshot(reply) -> {
@@ -389,6 +366,40 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
   }
 }
 
+fn permit_memory_reply(
+  state: State,
+  session: String,
+  bot: String,
+  channel: String,
+  msg: String,
+) -> Result(port.Bot, String) {
+  case dict.get(state.bots, bot), state.deliverable(session) {
+    Ok(Live(
+      bot: Some(helper),
+      token: token,
+      status: Status(state: "online", ..),
+      ..,
+    )),
+      True
+    -> {
+      use current <- result.try(memory.reply_token(
+        state.db,
+        state.home,
+        session,
+        bot,
+        channel,
+        msg,
+      ))
+      use <- bool.guard(
+        when: current != token,
+        return: Error("Discord bot credentials changed"),
+      )
+      Ok(helper)
+    }
+    _, _ -> Error("Discord bot is unavailable")
+  }
+}
+
 fn put(state: State, bot: String, live: Live) -> State {
   case dict.get(state.bots, bot) {
     Ok(old) if old.status == live.status -> Nil
@@ -421,21 +432,20 @@ fn reconciled(state: State) -> State {
     Error(_) -> state
     Ok(rows) -> {
       let wanted = list.map(rows, fn(row) { row.id })
-      let state =
-        dict.fold(state.bots, state, fn(state, bot, live) {
-          case list.contains(wanted, bot) {
-            True -> state
-            False -> {
-              let _ = stop(live)
-              changed(state.invalidate, bot)
-              State(..state, bots: dict.delete(state.bots, bot))
-            }
-          }
-        })
+      let state = stop_removed_bots(state, wanted)
       let route = network.resolve(network.Discord)
       list.fold(rows, state, fn(state, row) { reconcile_bot(state, route, row) })
     }
   }
+}
+
+fn stop_removed_bots(state: State, wanted: List(String)) -> State {
+  dict.fold(state.bots, state, fn(acc, bot, live) {
+    use <- bool.guard(when: list.contains(wanted, bot), return: acc)
+    let _stopped = stop(live)
+    changed(acc.invalidate, bot)
+    State(..acc, bots: dict.delete(acc.bots, bot))
+  })
 }
 
 /// A bot whose token could not be read keeps the one it runs with, so its
@@ -478,7 +488,7 @@ fn reconcile_with(
   let live = case dict.get(state.bots, row.id) {
     Ok(live) if live.token == token && live.route == route -> live
     Ok(live) -> {
-      let _ = stop(live)
+      let _stopped = stop(live)
       fresh(token, route)
     }
     Error(_) -> fresh(token, route)
@@ -586,7 +596,7 @@ fn launch(state: State, bot: String, live: Live, route: route.Route) -> State {
     )
   {
     Ok(helper) -> {
-      let _ = process.monitor(port.pid(helper))
+      let _monitor = process.monitor(port.pid(helper))
       put(
         state,
         bot,
@@ -869,7 +879,7 @@ fn sweep_cards(state: State) -> Nil {
 fn online(db: storage.Storage, bot: String, live: Live, status: Status) -> Nil {
   case status.user {
     Some(user) -> {
-      let _ =
+      let _recorded =
         ledger.record_identity(
           db,
           bot,
@@ -908,6 +918,6 @@ fn catch_up(helper: port.Bot, cursors: List(#(String, String))) -> Nil {
       }),
     ),
   ]
-  let _ = port.call(helper, request, catch_up_timeout)
+  let _caught_up = port.call(helper, request, catch_up_timeout)
   Nil
 }

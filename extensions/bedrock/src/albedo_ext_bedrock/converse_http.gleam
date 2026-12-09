@@ -9,6 +9,7 @@ import albedo_model_stream/http
 import albedo_openai
 import albedo_sdk/network_context
 import aws_event_stream as eventstream
+import gleam/bool
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json
@@ -64,15 +65,16 @@ fn wire() -> http.Wire(eventstream.Decoder, eventstream.Message) {
 }
 
 fn validate(exchange: albedo_openai.Exchange) -> Result(Nil, types.Error) {
-  case exchange.timeout_ms <= 0 || exchange.max_event_bytes < 16 {
-    True ->
-      Error(types.InvalidRequest("timeouts and frame limits must be positive"))
-    False ->
-      case exchange.first_event_timeout_ms {
-        Some(budget) if budget <= 0 ->
-          Error(types.InvalidRequest("first event timeout must be positive"))
-        _ -> Ok(Nil)
-      }
+  use <- bool.guard(
+    when: exchange.timeout_ms <= 0 || exchange.max_event_bytes < 16,
+    return: Error(types.InvalidRequest(
+      "timeouts and frame limits must be positive",
+    )),
+  )
+  case exchange.first_event_timeout_ms {
+    Some(budget) if budget <= 0 ->
+      Error(types.InvalidRequest("first event timeout must be positive"))
+    _ -> Ok(Nil)
   }
 }
 

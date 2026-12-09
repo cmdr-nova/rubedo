@@ -31,6 +31,6 @@ pub fn extension() -> extension.Extension {
 
 fn initialise(_storage: storage.Storage) -> Result(Nil, String) {
   // Settings can wait on the home lock, so refresh outside the initializer ack.
-  let _ = network_context.spawn_unlinked(catalogue.refresh)
+  let _refresh_pid = network_context.spawn_unlinked(catalogue.refresh)
   Ok(Nil)
 }

@@ -255,7 +255,7 @@ fn answer_set(
     normalized,
     "",
   ))
-  let _ =
+  let _notified =
     context.session_state.state(
       command.ExtensionChanged(ledger.session_url(context.session)),
     )
@@ -304,7 +304,7 @@ fn dismiss_set(
     reason,
     "",
   ))
-  let _ =
+  let _notified =
     context.session_state.state(
       command.ExtensionChanged(ledger.session_url(context.session)),
     )
@@ -337,7 +337,7 @@ fn withdraw_set(
     string.trim(id),
     reason,
   ))
-  let _ =
+  let _notified =
     context.session_state.state(
       command.ExtensionChanged(ledger.session_url(context.session)),
     )
@@ -359,11 +359,11 @@ fn wait_set(
     context.session,
     string.trim(id),
   ))
-  let _ =
+  let _notified =
     context.session_state.state(
       command.ExtensionChanged(ledger.session_url(context.session)),
     )
-  let _ = context.session_state.state(command.QuietTurn)
+  let _quieted = context.session_state.state(command.QuietTurn)
   types.set_to_json(promoted)
 }
 

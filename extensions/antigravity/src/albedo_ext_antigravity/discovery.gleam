@@ -13,6 +13,7 @@ import albedo_sdk/http
 import albedo_sdk/network
 import albedo_sdk/network_context
 import gleam/bit_array
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -34,21 +35,13 @@ const manifest_url =
 /// Starts a background reload when the cached catalog is missing or stale.
 /// One reload runs at a time; a refresh while one runs does nothing.
 pub fn refresh(home: String) -> Nil {
-  case stale(home, catalog_max_age_ms) {
-    False -> Nil
-    True -> {
-      let _ =
-        once.start(
-          once.new("albedo_ext_antigravity/discovery"),
-          "refresh",
-          fn() {
-            let _ = reload(home)
-            Nil
-          },
-        )
+  use <- bool.guard(when: !stale(home, catalog_max_age_ms), return: Nil)
+  let _started =
+    once.start(once.new("albedo_ext_antigravity/discovery"), "refresh", fn() {
+      let _reloaded = reload(home)
       Nil
-    }
-  }
+    })
+  Nil
 }
 
 /// Fetches the offered models with the first usable account and replaces
@@ -79,7 +72,7 @@ fn manifest_version() -> String {
       http.get(manifest_url, headers, buffered.Timeouts(5000, 5000))
       |> result.replace_error(Nil),
     )
-    use <- guard(status == 200)
+    use <- bool.guard(when: status != 200, return: Error(Nil))
     use body <- result.try(bit_array.to_string(body))
     use re <- result.try(
       regexp.compile(
@@ -94,13 +87,6 @@ fn manifest_version() -> String {
     }
   }
   result.unwrap(version, identity.default_version)
-}
-
-fn guard(condition: Bool, next: fn() -> Result(a, Nil)) -> Result(a, Nil) {
-  case condition {
-    True -> next()
-    False -> Error(Nil)
-  }
 }
 
 fn fetch_models(token: String, version: String) -> Result(String, String) {

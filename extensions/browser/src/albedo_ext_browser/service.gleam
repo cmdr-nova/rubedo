@@ -17,6 +17,7 @@ import albedo_sdk/extension
 import albedo_sdk/helper
 import albedo_sdk/http_api as api
 import gleam/bit_array
+import gleam/bool
 import gleam/dynamic/decode
 import gleam/erlang/port.{type Port}
 import gleam/erlang/process.{type Subject}
@@ -174,7 +175,7 @@ fn init(
 ) -> #(State, Option(process.Selector(Event))) {
   let startup = process.new_subject()
   let subject = process.new_subject()
-  let _ = albedo_clock.send_after(subject, tick_ms, Tick)
+  let _timer = albedo_clock.send_after(subject, tick_ms, Tick)
   process.send(startup, Open)
   #(
     State(
@@ -258,12 +259,12 @@ fn handle_message(
       // A helper that ends without reporting the browser gone (a fault, or a
       // status from an older helper) leaves the registration for the next
       // viewer to try again.
-      let _ = send_closed(connection, exit_detail(status))
+      let _sent = send_closed(connection, exit_detail(status))
       mist.stop()
     }
     mist.Custom(Ignored) -> mist.continue(state)
     mist.Custom(Tick) -> {
-      let _ = albedo_clock.send_after(state.subject, tick_ms, Tick)
+      let _timer = albedo_clock.send_after(state.subject, tick_ms, Tick)
       case
         send_json(connection, json.object([#("type", json.string("pong"))]))
       {
@@ -271,22 +272,7 @@ fn handle_message(
         Error(Nil) -> mist.stop()
       }
     }
-    mist.Text(text) -> {
-      case client_command(text) {
-        Ok(Nil) -> {
-          case state.port {
-            Some(port) ->
-              albedo_ports.command(port, bit_array.from_string(text))
-            None -> Nil
-          }
-          mist.continue(state)
-        }
-        Error(detail) -> {
-          let _ = send_error(connection, detail)
-          mist.continue(state)
-        }
-      }
-    }
+    mist.Text(text) -> handle_client_text(state, text, connection)
     // The view takes no binary client frames; a frame from a newer client
     // than this daemon is ignored rather than misread as a command.
     mist.Binary(_) -> mist.continue(state)
@@ -302,6 +288,26 @@ fn handle_message(
 
 fn exit_detail(status: Int) -> String {
   "the browser view ended: " <> albedo_ports.describe_exit(status)
+}
+
+fn handle_client_text(
+  state: State,
+  text: String,
+  connection: mist.WebsocketConnection,
+) -> mist.Next(State, Event) {
+  case client_command(text) {
+    Ok(Nil) -> {
+      case state.port {
+        Some(port) -> albedo_ports.command(port, bit_array.from_string(text))
+        None -> Nil
+      }
+      mist.continue(state)
+    }
+    Error(detail) -> {
+      let _sent = send_error(connection, detail)
+      mist.continue(state)
+    }
+  }
 }
 
 fn open(
@@ -320,8 +326,8 @@ fn open(
     Error(detail) -> {
       // The helper could not start: a daemon fault, not a sign the browser
       // ended, so the registration stays.
-      let _ = send_error(connection, detail)
-      let _ = send_closed(connection, detail)
+      let _sent_error = send_error(connection, detail)
+      let _sent_closed = send_closed(connection, detail)
       mist.stop()
     }
   }
@@ -360,7 +366,7 @@ fn forward(
       }
       let detail =
         bit_array.to_string(detail) |> result.unwrap("the browser closed")
-      let _ = send_closed(connection, detail)
+      let _sent = send_closed(connection, detail)
       mist.stop()
     }
     _ -> {
@@ -389,17 +395,17 @@ fn kind_decoder() -> decode.Decoder(String) {
 }
 
 fn client_command(text: String) -> Result(Nil, String) {
-  case string.code_unit_size(text) <= command_limit {
-    False -> Error("a browser command is at most 64 KiB")
-    True ->
-      case json.parse(text, kind_decoder()) {
-        Ok(kind) ->
-          case list.contains(client_commands, kind) {
-            True -> Ok(Nil)
-            False -> Error("unsupported browser command: " <> take(kind, 32))
-          }
-        Error(_) -> Error("a browser command is a JSON object with a type")
+  use <- bool.guard(
+    when: string.code_unit_size(text) > command_limit,
+    return: Error("a browser command is at most 64 KiB"),
+  )
+  case json.parse(text, kind_decoder()) {
+    Ok(kind) ->
+      case list.contains(client_commands, kind) {
+        True -> Ok(Nil)
+        False -> Error("unsupported browser command: " <> take(kind, 32))
       }
+    Error(_) -> Error("a browser command is a JSON object with a type")
   }
 }
 

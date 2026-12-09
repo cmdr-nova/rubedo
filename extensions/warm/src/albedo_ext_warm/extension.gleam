@@ -90,7 +90,7 @@ pub fn env(inbox: Subject(Message)) -> Env {
     after: fn(delay, message) {
       // `plan` already scaled `ttl_ms` and `interval_ms` once via `delay_ms`
       // against unscaled `system_ms()`; avoid scaling `delay` a second time.
-      let _ = process.send_after(inbox, delay, message)
+      let _timer = process.send_after(inbox, delay, message)
       Nil
     },
     plan: plan_for,
@@ -214,37 +214,41 @@ fn due(
 fn ping(env: Env, warmer: Warmer) -> Warmer {
   case due(env, warmer) {
     None -> warmer
-    Some(#(handle, call, plan)) -> {
-      let started = env.now()
-      let request =
-        types.Request(
-          ..call.request,
-          max_output_tokens: Some(ping_budget(call.protocol, call.request.model)),
-          options: types.Options(..call.request.options, patient: False),
-        )
-      let outcome = handle.call(request, call.prefix)
-      let warmer = Warmer(..warmer, pings: warmer.pings + 1)
-      case outcome {
-        Ok(compaction.Answer(usage:, ..)) -> {
-          let finished = env.now()
-          // The ping is now the latest send of the prefix, so a turn that
-          // ends without a call of its own waits an interval from it.
-          let sent =
-            extension.SentCall(
-              ..call,
-              started_ms: started,
-              finished_ms: finished,
-            )
-          let warmer = Warmer(..warmer, sent: Some(#(handle, sent)))
-          case cache_lost(call, usage), warmer.pings < plan.cap {
-            False, True -> schedule(env, warmer, plan, started, finished)
-            _, _ -> Nil
-          }
-          warmer
-        }
-        Error(_) -> warmer
+    Some(#(handle, call, plan)) -> ping_due(env, warmer, handle, call, plan)
+  }
+}
+
+fn ping_due(
+  env: Env,
+  warmer: Warmer,
+  handle: extension.Session,
+  call: extension.SentCall,
+  plan: Plan,
+) -> Warmer {
+  let started = env.now()
+  let request =
+    types.Request(
+      ..call.request,
+      max_output_tokens: Some(ping_budget(call.protocol, call.request.model)),
+      options: types.Options(..call.request.options, patient: False),
+    )
+  let outcome = handle.call(request, call.prefix)
+  let warmer = Warmer(..warmer, pings: warmer.pings + 1)
+  case outcome {
+    Ok(compaction.Answer(usage:, ..)) -> {
+      let finished = env.now()
+      // The ping is now the latest send of the prefix, so a turn that
+      // ends without a call of its own waits an interval from it.
+      let sent =
+        extension.SentCall(..call, started_ms: started, finished_ms: finished)
+      let warmer = Warmer(..warmer, sent: Some(#(handle, sent)))
+      case cache_lost(call, usage), warmer.pings < plan.cap {
+        False, True -> schedule(env, warmer, plan, started, finished)
+        _, _ -> Nil
       }
+      warmer
     }
+    Error(_) -> warmer
   }
 }
 

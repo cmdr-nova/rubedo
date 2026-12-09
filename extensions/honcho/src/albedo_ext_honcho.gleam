@@ -15,6 +15,7 @@ import albedo_sdk/host
 import albedo_sdk/peers
 import albedo_sdk/rpc
 import albedo_sdk/storage
+import gleam/bool
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/json
@@ -144,21 +145,23 @@ pub fn recall_note(representation: String) -> String {
   let header =
     "^([ \\t]*(?:[0-9]+\\. )?\\[([0-9]{4}-[0-9]{2}-[0-9]{2}) ([0-9]{2}:[0-9]{2}):[0-9]{2}\\] [^\\r\\n]+)"
   let pattern = header <> " \\(stated on \\2 at \\3\\)([.!?]?[ \\t]*\\r?)$"
-  let assert Ok(re) = regexp.from_string(pattern)
-  representation
-  |> string.split("\n")
-  |> list.map(fn(line) {
-    case string.contains(line, " (stated on ") {
-      False -> line
-      True ->
-        case regexp.scan(re, line) {
-          [regexp.Match(submatches: [Some(observation), _, _, ending], ..)] ->
-            observation <> option.unwrap(ending, "")
-          _ -> line
-        }
-    }
-  })
-  |> string.join("\n")
+  case regexp.from_string(pattern) {
+    Error(_) -> representation
+    Ok(compiled) ->
+      representation
+      |> string.split("\n")
+      |> list.map(strip_statement_time(compiled, _))
+      |> string.join("\n")
+  }
+}
+
+fn strip_statement_time(compiled: regexp.Regexp, line: String) -> String {
+  use <- bool.guard(when: !string.contains(line, " (stated on "), return: line)
+  case regexp.scan(compiled, line) {
+    [regexp.Match(submatches: [Some(observation), _, _, ending], ..)] ->
+      observation <> option.unwrap(ending, "")
+    _ -> line
+  }
 }
 
 fn ask(
@@ -186,33 +189,50 @@ fn ask(
       ))
       case string.trim(query) {
         "" -> Error("expected a nonempty question")
-        question -> {
-          delivery.owner_query(access, context.session, fn(dest, remote, check) {
-            // A session without a delivered turn has no remote session yet.
-            case client.chat(dest, remote, question, check) {
-              Error(client.Absent(_) as missing) -> {
-                use binding <- result.try(
-                  ledger.current(access, context.session)
-                  |> result.map_error(client.Refused),
-                )
-                case binding.last_delivery {
-                  0 -> {
-                    use _ <- result.try(client.ensure(dest, remote, check))
-                    client.chat(dest, remote, question, check)
-                  }
-                  _ -> Error(missing)
-                }
-              }
-              answer -> answer
-            }
-          })
-          |> result.map(json.string)
-        }
+        question -> ask_question(access, context.session, question)
       }
     }
     _ -> Error("unknown Honcho operation")
   }
   result.map_error(answer, fn(reason) { #("honcho", reason) })
+}
+
+fn ask_question(
+  access: ledger.Access,
+  session: String,
+  question: String,
+) -> Result(json.Json, String) {
+  delivery.owner_query(access, session, fn(dest, remote, check) {
+    chat_or_ensure(access, session, dest, remote, question, check)
+  })
+  |> result.map(json.string)
+}
+
+fn chat_or_ensure(
+  access: ledger.Access,
+  session: String,
+  dest: config.Destination,
+  remote: String,
+  question: String,
+  check: fn() -> Result(Nil, String),
+) -> Result(String, client.Failure) {
+  // A session without a delivered turn has no remote session yet.
+  case client.chat(dest, remote, question, check) {
+    Error(client.Absent(_) as missing) -> {
+      use binding <- result.try(
+        ledger.current(access, session)
+        |> result.map_error(client.Refused),
+      )
+      case binding.last_delivery {
+        0 -> {
+          use _ <- result.try(client.ensure(dest, remote, check))
+          client.chat(dest, remote, question, check)
+        }
+        _ -> Error(missing)
+      }
+    }
+    answer -> answer
+  }
 }
 
 pub const instructions =

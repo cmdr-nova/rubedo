@@ -22,6 +22,7 @@ import albedo_sdk/rpc
 import albedo_sdk/settings
 import albedo_sdk/storage
 import gleam/bit_array
+import gleam/bool
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/json
@@ -143,7 +144,7 @@ pub fn ask_owner(
           Ok(question_types.set_to_json(set))
         }
         Error(refused) -> {
-          let _ =
+          let _withdrawn =
             questions.withdraw(
               context.storage,
               context.inbox,
@@ -590,10 +591,8 @@ fn fetch_media_pages(
 }
 
 fn require_nonnegative(offset: Int) -> Result(Nil, Error) {
-  case offset >= 0 {
-    True -> Ok(Nil)
-    False -> Error(Refused("invalid", "offset must be nonnegative"))
-  }
+  use <- bool.guard(when: offset >= 0, return: Ok(Nil))
+  Error(Refused("invalid", "offset must be nonnegative"))
 }
 
 fn fetch_chunk(
@@ -650,11 +649,8 @@ fn fetch_chunk(
 }
 
 fn media_size(size: Int, max: Int) -> Result(Nil, Error) {
-  case size <= max {
-    True -> Ok(Nil)
-    False ->
-      Error(Refused("invalid", "that discord file is bigger than 20 MiB"))
-  }
+  use <- bool.guard(when: size <= max, return: Ok(Nil))
+  Error(Refused("invalid", "that discord file is bigger than 20 MiB"))
 }
 
 fn media_fields(
@@ -744,41 +740,52 @@ fn history(
         None,
       ))
       use rows <- result.map(
-        list.try_map(messages, fn(message) {
-          case
-            ingest.recall_question(
-              message.content,
-              option.or(bot.user_id, bot.application_id),
-            ),
-            message.reply_to,
-            message.author.bot
-          {
-            Some(_), _, _ -> Ok(None)
-            None, Some(source), True -> {
-              use hidden <- result.try(memory_sql.private_reply(
-                db: connection,
-                channel: message.channel_id,
-                source: source,
-                author: message.author.id,
-              ))
-              case hidden {
-                [] ->
-                  history_row(connection, bot.id, channel.ref, message)
-                  |> result.map(Some)
-                _ -> Ok(None)
-              }
-            }
-            _, _, _ ->
-              history_row(connection, bot.id, channel.ref, message)
-              |> result.map(Some)
-          }
-        }),
+        list.try_map(messages, visible_history_row(
+          connection,
+          bot,
+          channel.ref,
+          _,
+        )),
       )
       option.values(rows)
     })
   })
   |> stored_text
   |> result.map(json.preprocessed_array)
+}
+
+fn visible_history_row(
+  connection: sqlight.Connection,
+  bot: ledger.Bot,
+  channel_ref: Int,
+  message: ingest.Message,
+) -> Result(Option(json.Json), String) {
+  case
+    ingest.recall_question(
+      message.content,
+      option.or(bot.user_id, bot.application_id),
+    ),
+    message.reply_to,
+    message.author.bot
+  {
+    Some(_), _, _ -> Ok(None)
+    None, Some(source), True -> {
+      use hidden <- result.try(memory_sql.private_reply(
+        db: connection,
+        channel: message.channel_id,
+        source: source,
+        author: message.author.id,
+      ))
+      case hidden {
+        [] ->
+          history_row(connection, bot.id, channel_ref, message)
+          |> result.map(Some)
+        _ -> Ok(None)
+      }
+    }
+    _, _, _ ->
+      history_row(connection, bot.id, channel_ref, message) |> result.map(Some)
+  }
 }
 
 fn history_row(

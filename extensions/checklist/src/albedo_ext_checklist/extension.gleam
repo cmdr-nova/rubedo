@@ -84,7 +84,7 @@ fn route(
       ))
       case method {
         "checklist.add" | "checklist.check" -> {
-          let _ =
+          let _notified =
             context.session_state.state(
               command.ExtensionChanged(plan_url(context.session)),
             )

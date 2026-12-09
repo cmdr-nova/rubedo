@@ -146,10 +146,11 @@ fn require_active(
   conn: sqlight.Connection,
   pair: Pair,
 ) -> Result(Nil, String) {
-  case selection.deliverable_in(db, conn, pair.session, "photon") {
-    True -> Ok(Nil)
-    False -> Error("the paired session is not active on this daemon")
-  }
+  use <- bool.guard(
+    when: !selection.deliverable_in(db, conn, pair.session, "photon"),
+    return: Error("the paired session is not active on this daemon"),
+  )
+  Ok(Nil)
 }
 
 /// The note an event's text starts with when an image did not decode.
@@ -434,17 +435,13 @@ pub fn claim_queued(
 
 @internal
 pub fn bounded_body(body: String) -> String {
-  case string.code_unit_size(body) <= input.max_body_bytes {
-    True -> body
-    False -> {
-      let suffix = "\n[iMessage text truncated]"
-      scalars.take_bytes(
-        body,
-        input.max_body_bytes - string.code_unit_size(suffix),
-      )
-      <> suffix
-    }
-  }
+  use <- bool.guard(
+    when: string.code_unit_size(body) <= input.max_body_bytes,
+    return: body,
+  )
+  let suffix = "\n[iMessage text truncated]"
+  scalars.take_bytes(body, input.max_body_bytes - string.code_unit_size(suffix))
+  <> suffix
 }
 
 pub type Reply {

@@ -24,6 +24,7 @@ import albedo_process/actor_call
 import albedo_sdk/network
 import albedo_sdk/network_context
 import gleam/bit_array
+import gleam/bool
 import gleam/bytes_tree.{type BytesTree}
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -38,12 +39,16 @@ import gleam/result
 import gleam/string
 import gleam/string_tree.{type StringTree}
 
+const newest_modern_version = "2026-07-28"
+
 /// Revisions without a handshake, newest first: each request carries its
 /// version and the client's capabilities in `_meta`.
-const modern_versions = ["2026-07-28"]
+const modern_versions = [newest_modern_version]
+
+const offered_legacy_version = "2025-11-25"
 
 /// Revisions opened with `initialize`, newest first; the first is offered.
-const legacy = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
+const legacy = [offered_legacy_version, "2025-06-18", "2025-03-26", "2024-11-05"]
 
 /// How long a stdio server may leave the `server/discover` probe unanswered
 /// before `initialize` follows it. The probe stays open, so a slow 2026-07-28
@@ -341,12 +346,12 @@ fn stop(
   started: Subject(Result(#(Subject(Message), Dynamic, Bool), StartError)),
 ) -> Nil {
   process.kill(pid)
-  let _ =
+  let _down =
     process.new_selector()
     |> process.select_specific_monitor(monitor, fn(_) { Nil })
     |> process.selector_receive(1000)
   process.demonitor_process(monitor)
-  let _ = process.receive(started, 0)
+  let _stale_started = process.receive(started, 0)
   Nil
 }
 
@@ -381,15 +386,12 @@ pub fn modern(client: Client) -> Bool {
 /// did not advertise one. A server that speaks an older revision advertises
 /// no extensions, even if a stray `extensions` field is present.
 pub fn extension(client: Client, identifier: String) -> Option(Dynamic) {
-  case client.modern {
-    False -> None
-    True ->
-      decode.run(
-        client.opened,
-        decode.at(["capabilities", "extensions", identifier], decode.dynamic),
-      )
-      |> option.from_result
-  }
+  use <- bool.guard(when: !client.modern, return: None)
+  decode.run(
+    client.opened,
+    decode.at(["capabilities", "extensions", identifier], decode.dynamic),
+  )
+  |> option.from_result
 }
 
 /// Whether the server declared the Claude Code channel capability
@@ -574,51 +576,50 @@ fn run(
   owners: List(Pid),
 ) -> Nil {
   let owner_monitors = list.map(owners, process.monitor)
-  case list.all(owners, process.is_alive) {
-    False ->
+  use <- bool.lazy_guard(
+    when: !list.all(owners, process.is_alive),
+    return: fn() {
       process.send(started, Error(Unreachable("the MCP client owner exited")))
-    True -> {
-      let subject = process.new_subject()
-      let link = case transport {
-        Stdio(executable, arguments, environment) ->
-          open(executable, arguments, environment) |> result.map(Pipe)
-        Socket(path) ->
-          unix_socket.connect(path, line_bytes, startup_ms) |> result.map(Wire)
-        Http(url, headers, auth) ->
-          Ok(Web(url, headers, auth, None, dict.new()))
-      }
-      case link {
-        Error(reason) -> process.send(started, Error(Unreachable(reason)))
-        Ok(link) -> {
-          let state =
-            State(
-              subject:,
-              link:,
-              frames: Frames(bytes_tree.new(), 0),
-              startup_ms:,
-              next_id: 0,
-              pending: dict.new(),
-              opening: Some(Opening(started, None, Unsent, None)),
-              era: None,
-              capabilities: dynamic.properties([]),
-              changed: None,
-              events_changed: None,
-              channel: None,
-              channel_backlog: [],
-              listener: Silent,
-              last_event: "",
-              owner_monitors: owner_monitors,
-              anonymous_workers: [],
-            )
-          case probe(state) {
-            Ok(state) -> loop(state)
-            Error(_) ->
-              process.send(
-                started,
-                Error(Unreachable("the MCP server could not be reached")),
-              )
-          }
-        }
+    },
+  )
+  let subject = process.new_subject()
+  let link = case transport {
+    Stdio(executable, arguments, environment) ->
+      open(executable, arguments, environment) |> result.map(Pipe)
+    Socket(path) ->
+      unix_socket.connect(path, line_bytes, startup_ms) |> result.map(Wire)
+    Http(url, headers, auth) -> Ok(Web(url, headers, auth, None, dict.new()))
+  }
+  case link {
+    Error(reason) -> process.send(started, Error(Unreachable(reason)))
+    Ok(link) -> {
+      let state =
+        State(
+          subject:,
+          link:,
+          frames: Frames(bytes_tree.new(), 0),
+          startup_ms:,
+          next_id: 0,
+          pending: dict.new(),
+          opening: Some(Opening(started, None, Unsent, None)),
+          era: None,
+          capabilities: dynamic.properties([]),
+          changed: None,
+          events_changed: None,
+          channel: None,
+          channel_backlog: [],
+          listener: Silent,
+          last_event: "",
+          owner_monitors: owner_monitors,
+          anonymous_workers: [],
+        )
+      case probe(state) {
+        Ok(state) -> loop(state)
+        Error(_) ->
+          process.send(
+            started,
+            Error(Unreachable("the MCP server could not be reached")),
+          )
       }
     }
   }
@@ -628,7 +629,6 @@ fn run(
 /// that stays silent gets `initialize` after `probe_ms`; over HTTP every
 /// server answers, so the probe waits for it.
 fn probe(state: State) -> Result(State, String) {
-  let assert [newest, ..] = modern_versions
   let wait = case state.link {
     Pipe(_) | Wire(_) -> int.min(probe_ms, state.startup_ms)
     Web(..) -> state.startup_ms
@@ -642,7 +642,7 @@ fn probe(state: State) -> Result(State, String) {
     [],
     [],
     wait,
-    Some(Modern(newest)),
+    Some(Modern(newest_modern_version)),
   ))
   update_opening(state, fn(opening) { Opening(..opening, probe: Some(id)) })
 }
@@ -989,22 +989,28 @@ fn authorized(
         http.Challenged(status, _) -> Ok(http.Refused(status))
         outcome -> Ok(outcome)
       }
-    Some(auth) -> {
-      use token <- result.try(auth.token(None))
-      case post(bearer(headers, token)), token {
-        http.Challenged(401, _), Some(refused) -> {
-          use fresh <- result.try(auth.token(Some(refused)))
-          case post(bearer(headers, fresh)) {
-            http.Challenged(status, challenge) ->
-              Error(auth.challenged(status, challenge))
-            outcome -> Ok(outcome)
-          }
-        }
-        http.Challenged(status, challenge), _ ->
+    Some(auth) -> authorized_with(auth, headers, post)
+  }
+}
+
+fn authorized_with(
+  auth: Auth,
+  headers: List(#(String, String)),
+  post: fn(List(#(String, String))) -> http.Outcome,
+) -> Result(http.Outcome, String) {
+  use token <- result.try(auth.token(None))
+  case post(bearer(headers, token)), token {
+    http.Challenged(401, _), Some(refused) -> {
+      use fresh <- result.try(auth.token(Some(refused)))
+      case post(bearer(headers, fresh)) {
+        http.Challenged(status, challenge) ->
           Error(auth.challenged(status, challenge))
-        outcome, _ -> Ok(outcome)
+        outcome -> Ok(outcome)
       }
     }
+    http.Challenged(status, challenge), _ ->
+      Error(auth.challenged(status, challenge))
+    outcome, _ -> Ok(outcome)
   }
 }
 
@@ -1110,9 +1116,9 @@ fn line(
 ) -> Result(State, String) {
   let Frames(partial, size) = state.frames
   let size = size + bit_array.byte_size(bytes)
-  use <- guard(
-    size > http.max_message_bytes,
-    "the MCP server sent a line too long",
+  use <- bool.guard(
+    when: size > http.max_message_bytes,
+    return: Error("the MCP server sent a line too long"),
   )
   let partial = bytes_tree.append(partial, bytes)
   case complete {
@@ -1129,17 +1135,6 @@ fn line(
         Error(Nil) -> Ok(state)
       }
     }
-  }
-}
-
-fn guard(
-  when: Bool,
-  reason: String,
-  next: fn() -> Result(a, String),
-) -> Result(a, String) {
-  case when {
-    True -> Error(reason)
-    False -> next()
   }
 }
 
@@ -1248,8 +1243,9 @@ fn opened(
         update_opening(state, fn(opening) { Opening(..opening, probe: None) })
       discovered(state, outcome)
     }
-    Some(Opening(handshake: Sent(handshake), ..)) if handshake == id ->
-      initialized(state, outcome)
+    Some(Opening(handshake: Sent(handshake), ..) as opening)
+      if handshake == id
+    -> initialized(state, opening, outcome)
     _ -> Ok(state)
   }
 }
@@ -1327,10 +1323,9 @@ fn handshake(state: State) -> Result(State, String) {
   case state.opening {
     Some(Opening(handshake: Declined(reason), ..)) -> Error(reason)
     Some(Opening(handshake: Unsent, ..)) -> {
-      let assert [offered, ..] = legacy
       let params =
         json.object([
-          #("protocolVersion", json.string(offered)),
+          #("protocolVersion", json.string(offered_legacy_version)),
           #("capabilities", json.object([])),
           #(
             "clientInfo",
@@ -1362,9 +1357,9 @@ fn handshake(state: State) -> Result(State, String) {
 
 fn initialized(
   state: State,
+  opening: Opening,
   outcome: Result(Dynamic, Rejection),
 ) -> Result(State, String) {
-  let assert Some(opening) = state.opening
   let decoder = {
     use version <- decode.field("protocolVersion", decode.string)
     decode.success(version)
@@ -1393,29 +1388,37 @@ fn initialized(
         }),
       )
     Error(reason), None -> Error(reason)
-    Ok(#(version, opened)), probe -> {
-      let state = case probe {
-        Some(probe) -> forget(state, probe)
-        None -> state
-      }
+    Ok(#(version, opened)), probe ->
+      finish_initialize(state, version, opened, probe)
+  }
+}
+
+fn finish_initialize(
+  state: State,
+  version: String,
+  opened: Dynamic,
+  probe: Option(Int),
+) -> Result(State, String) {
+  let state = case probe {
+    Some(probe) -> forget(state, probe)
+    None -> state
+  }
+  let state =
+    update_opening(state, fn(opening) {
+      Opening(..opening, probe: None, handshake: Unsent)
+    })
+  case state.link {
+    Web(..) -> {
       let state =
-        update_opening(state, fn(opening) {
-          Opening(..opening, probe: None, handshake: Unsent)
+        State(..state, era: Some(Legacy(version)))
+        |> update_opening(fn(opening) {
+          Opening(..opening, announcing: Some(opened))
         })
-      case state.link {
-        Web(..) -> {
-          let state =
-            State(..state, era: Some(Legacy(version)))
-            |> update_opening(fn(opening) {
-              Opening(..opening, announcing: Some(opened))
-            })
-          notify(state, "notifications/initialized", json.object([]))
-        }
-        Pipe(_) | Wire(_) -> {
-          use state <- result.try(ready(state, Legacy(version), opened))
-          notify(state, "notifications/initialized", json.object([]))
-        }
-      }
+      notify(state, "notifications/initialized", json.object([]))
+    }
+    Pipe(_) | Wire(_) -> {
+      use state <- result.try(ready(state, Legacy(version), opened))
+      notify(state, "notifications/initialized", json.object([]))
     }
   }
 }
@@ -1423,7 +1426,10 @@ fn initialized(
 /// Reports the client started, drops the opening request still waiting, and
 /// opens the server's own stream.
 fn ready(state: State, era: Era, opened: Dynamic) -> Result(State, String) {
-  let assert Some(opening) = state.opening
+  use opening <- result.try(option.to_result(
+    state.opening,
+    "the MCP client is not opening",
+  ))
   let modern = case era {
     Modern(_) -> True
     Legacy(_) -> False
@@ -1516,29 +1522,33 @@ fn subscription(
 /// stream of a 2025-11-25 session (basic/transports, "Listening for Messages
 /// from the Server") or a modern server's `subscriptions/listen`.
 fn listen(state: State, failures: Int) -> State {
-  let assert Web(url, base, auth, session, _) = state.link
-  let #(how, headers, state) = case state.era {
-    Some(Modern(_)) -> {
-      let id = state.next_id
-      let state = State(..state, next_id: id + 1)
-      let #(frame, headers) = subscription(state, id)
-      #(http.Subscribe(frame, id), headers, state)
+  case state.link {
+    Pipe(_) | Wire(_) -> state
+    Web(url, base, auth, session, _) -> {
+      let #(how, headers, state) = case state.era {
+        Some(Modern(_)) -> {
+          let id = state.next_id
+          let state = State(..state, next_id: id + 1)
+          let #(frame, headers) = subscription(state, id)
+          #(http.Subscribe(frame, id), headers, state)
+        }
+        _ -> #(http.Get(state.last_event), [], state)
+      }
+      let headers = post_headers(base, session, state.era, headers)
+      let in_session = session != None
+      let owner = state.subject
+      let sink = sink(owner)
+      let worker =
+        spawn_routed(fn() {
+          let headers = bearer(headers, current_token(auth))
+          process.send(
+            owner,
+            Listened(http.listen(url, headers, how, in_session, sink)),
+          )
+        })
+      State(..state, listener: Listening(worker, failures))
     }
-    _ -> #(http.Get(state.last_event), [], state)
   }
-  let headers = post_headers(base, session, state.era, headers)
-  let in_session = session != None
-  let owner = state.subject
-  let sink = sink(owner)
-  let worker =
-    spawn_routed(fn() {
-      let headers = bearer(headers, current_token(auth))
-      process.send(
-        owner,
-        Listened(http.listen(url, headers, how, in_session, sink)),
-      )
-    })
-  State(..state, listener: Listening(worker, failures))
 }
 
 /// A linked worker on the client's route.
@@ -1612,20 +1622,23 @@ fn posted(
 
 /// Reports the client ready once the server took `notifications/initialized`.
 fn announced(state: State, outcome: http.Outcome) -> Result(State, String) {
-  case state.opening, outcome {
-    Some(Opening(announcing: Some(opened), ..)), http.Finished -> {
-      let assert Some(Legacy(version)) = state.era
-      ready(state, Legacy(version), opened)
-    }
-    Some(Opening(announcing: Some(_), ..)), http.TimedOut ->
+  case state.opening, state.era, outcome {
+    Some(Opening(announcing: Some(opened), ..)),
+      Some(Legacy(version)),
+      http.Finished
+    -> ready(state, Legacy(version), opened)
+    Some(Opening(announcing: Some(_), ..)), _, http.Finished ->
+      Error("the MCP client lost its legacy protocol version")
+    Some(Opening(announcing: Some(_), ..)), _, http.TimedOut ->
       Error("the MCP server timed out")
-    Some(Opening(announcing: Some(_), ..)), http.Failed(reason) -> Error(reason)
-    Some(Opening(announcing: Some(_), ..)), http.Refused(status) ->
+    Some(Opening(announcing: Some(_), ..)), _, http.Failed(reason) ->
+      Error(reason)
+    Some(Opening(announcing: Some(_), ..)), _, http.Refused(status) ->
       Error(
         "the MCP server refused notifications/initialized with HTTP "
         <> int.to_string(status),
       )
-    _, _ -> Ok(state)
+    _, _, _ -> Ok(state)
   }
 }
 
@@ -1676,7 +1689,7 @@ fn shut(state: State, failure: StartError) -> Nil {
     Pipe(port), _ -> close_port(port)
     Wire(socket), _ -> unix_socket.close(socket)
     Web(url, headers, auth, Some(session), _), era -> {
-      let _ =
+      let _deleted =
         buffered.send(
           network_context.connection_options(),
           "DELETE",

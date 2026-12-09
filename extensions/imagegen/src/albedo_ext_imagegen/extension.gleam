@@ -290,57 +290,7 @@ fn resolve_reference(
 ) -> Result(imagegen.Image, String) {
   use #(mime, data) <- result.try(case ref {
     Inline(mime, data) -> Ok(#(mime, data))
-    Transcript(ref) -> {
-      use <- bool.guard(
-        string.code_unit_size(ref) > 50,
-        Error("invalid transcript reference"),
-      )
-      use #(seq, index) <- result.try(case string.split(ref, ":") {
-        ["transcript", seq, index] -> {
-          use seq <- result.try(
-            int.parse(seq)
-            |> result.replace_error("invalid transcript reference"),
-          )
-          use index <- result.try(
-            int.parse(index)
-            |> result.replace_error("invalid transcript reference"),
-          )
-          case
-            seq > 0
-            && seq <= 9_223_372_036_854_775_807
-            && index >= 0
-            && index <= 9_223_372_036_854_775_807
-          {
-            True -> Ok(#(seq, index))
-            False -> Error("invalid transcript reference")
-          }
-        }
-        _ ->
-          Error(
-            "references must be inline image data or explicit transcript references",
-          )
-      })
-      use page <- result.try(rows(context, seq - 1, 1))
-      use row <- result.try(
-        list.first(page)
-        |> result.replace_error("transcript image not found in this session"),
-      )
-      use <- bool.guard(
-        row.source.seq != seq,
-        Error("transcript image not found in this session"),
-      )
-      use selected <- result.try(
-        list.drop(row_images(row), index)
-        |> list.first
-        |> result.replace_error("transcript image index not found"),
-      )
-      let #(mime, _, _, _) = types.image_meta(selected)
-      use bytes <- result.try(
-        images.bytes(context.storage, selected)
-        |> result.replace_error("transcript image payload unavailable"),
-      )
-      Ok(#(mime, digest.base64(bytes)))
-    }
+    Transcript(ref) -> resolve_transcript_reference(context, ref)
   })
   use validated <- result.try(image.from_base64(data))
   let #(actual, _, _, _) = types.image_meta(validated)
@@ -349,6 +299,64 @@ fn resolve_reference(
     Error("reference MIME type does not match image bytes"),
   )
   Ok(imagegen.Image(mime, data))
+}
+
+fn resolve_transcript_reference(
+  context: host.Context,
+  ref: String,
+) -> Result(#(String, String), String) {
+  use <- bool.guard(
+    string.code_unit_size(ref) > 50,
+    Error("invalid transcript reference"),
+  )
+  use #(seq, index) <- result.try(parse_transcript_ref(ref))
+  use page <- result.try(rows(context, seq - 1, 1))
+  use row <- result.try(
+    list.first(page)
+    |> result.replace_error("transcript image not found in this session"),
+  )
+  use <- bool.guard(
+    row.source.seq != seq,
+    Error("transcript image not found in this session"),
+  )
+  use selected <- result.try(
+    list.drop(row_images(row), index)
+    |> list.first
+    |> result.replace_error("transcript image index not found"),
+  )
+  let #(mime, _, _, _) = types.image_meta(selected)
+  use bytes <- result.try(
+    images.bytes(context.storage, selected)
+    |> result.replace_error("transcript image payload unavailable"),
+  )
+  Ok(#(mime, digest.base64(bytes)))
+}
+
+fn parse_transcript_ref(ref: String) -> Result(#(Int, Int), String) {
+  case string.split(ref, ":") {
+    ["transcript", seq, index] -> {
+      use seq <- result.try(
+        int.parse(seq)
+        |> result.replace_error("invalid transcript reference"),
+      )
+      use index <- result.try(
+        int.parse(index)
+        |> result.replace_error("invalid transcript reference"),
+      )
+      use <- bool.guard(
+        when: seq <= 0
+          || seq > 9_223_372_036_854_775_807
+          || index < 0
+          || index > 9_223_372_036_854_775_807,
+        return: Error("invalid transcript reference"),
+      )
+      Ok(#(seq, index))
+    }
+    _ ->
+      Error(
+        "references must be inline image data or explicit transcript references",
+      )
+  }
 }
 
 fn generate(

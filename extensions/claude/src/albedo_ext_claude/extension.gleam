@@ -312,7 +312,7 @@ type Connection {
 fn expire(connection: Connection) -> Nil {
   case connection.stored {
     Some(stored) -> {
-      let _ = credentials.expire(stored)
+      let _expired = credentials.expire(stored)
       Nil
     }
     None -> Nil

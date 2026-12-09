@@ -14,6 +14,7 @@ import albedo_sdk/image
 import albedo_sdk/message_content as events
 import albedo_sdk/transcript
 import gleam/bit_array
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/int
@@ -574,30 +575,41 @@ fn input(message: Message) -> Result(Read, String) {
       Ok(portable([types.User("<system>\n" <> text(parts) <> "\n</system>")]))
     "tool" ->
       Ok(portable([types.ToolOutput(original(call_id), text(parts), [])]))
-    "assistant" ->
-      case calls {
-        [] ->
-          case thinking {
-            "" -> Ok(portable([types.Assistant(text(parts))]))
-            _ ->
-              assistant(text(parts), thinking, [])
-              |> result.map(fn(item) { portable([item]) })
-          }
-        calls -> {
-          use item <- result.map(assistant(
-            text(parts),
-            thinking,
-            list.map(calls, fn(call) {
-              types.ToolCall(..call, id: original(call.id))
-            }),
-          ))
-          case list.find_map(calls, fn(call) { carrier(call.id) }) {
-            Ok(carrier) -> Carried(carrier, entries([item]))
-            Error(Nil) -> portable([item])
-          }
-        }
-      }
+    "assistant" -> assistant_input(parts, calls, thinking)
     other -> Error("unsupported message role " <> other)
+  }
+}
+
+fn assistant_input(
+  parts: List(Part),
+  calls: List(types.ToolCall),
+  thinking: String,
+) -> Result(Read, String) {
+  let entries = fn(inputs) {
+    list.map(inputs, transcript.Entry(_, None, None, None, None, None, False))
+  }
+  let portable = fn(inputs) { Portable(entries(inputs)) }
+  case calls {
+    [] ->
+      case thinking {
+        "" -> Ok(portable([types.Assistant(text(parts))]))
+        _ ->
+          assistant(text(parts), thinking, [])
+          |> result.map(fn(item) { portable([item]) })
+      }
+    calls -> {
+      use item <- result.map(assistant(
+        text(parts),
+        thinking,
+        list.map(calls, fn(call) {
+          types.ToolCall(..call, id: original(call.id))
+        }),
+      ))
+      case list.find_map(calls, fn(call) { carrier(call.id) }) {
+        Ok(carrier) -> Carried(carrier, entries([item]))
+        Error(Nil) -> portable([item])
+      }
+    }
   }
 }
 
@@ -1247,10 +1259,8 @@ fn when(
   condition: Bool,
   field: #(String, Json),
 ) -> List(#(String, Json)) {
-  case condition {
-    True -> list.append(fields, [field])
-    False -> fields
-  }
+  use <- bool.guard(when: !condition, return: fields)
+  list.append(fields, [field])
 }
 
 pub fn id(seed: Int) -> String {

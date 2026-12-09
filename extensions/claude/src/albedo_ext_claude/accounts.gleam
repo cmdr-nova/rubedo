@@ -167,7 +167,7 @@ fn record_subscription(
       }
     })
   use <- bool.guard(fields == [], Nil)
-  let _ =
+  let _recorded =
     credentials.renew(
       stored,
       decoder(),
@@ -212,25 +212,26 @@ fn first(
 ) -> Result(credentials.Stored(Account), String) {
   case values {
     [] -> Error(signed_out)
-    [stored, ..rest] -> {
-      let value = credentials.value(stored)
-      case value.access != "" && value.refresh != "" {
-        False -> first(rest, session)
-        True ->
-          case renew(stored) {
-            Error(_) -> first(rest, session)
-            Ok(ready) -> {
-              credentials.remember(
-                "claude",
-                session,
-                identity(credentials.value(ready)),
-              )
-              Ok(ready)
-            }
-          }
+    [stored, ..rest] ->
+      case try_ready(stored, session) {
+        Ok(ready) -> Ok(ready)
+        Error(_) -> first(rest, session)
       }
-    }
   }
+}
+
+fn try_ready(
+  stored: credentials.Stored(Account),
+  session: String,
+) -> Result(credentials.Stored(Account), String) {
+  let value = credentials.value(stored)
+  use <- bool.guard(
+    when: value.access == "" || value.refresh == "",
+    return: Error(signed_out),
+  )
+  use ready <- result.map(renew(stored))
+  credentials.remember("claude", session, identity(credentials.value(ready)))
+  ready
 }
 
 pub fn renew(
@@ -238,7 +239,7 @@ pub fn renew(
 ) -> Result(credentials.Stored(Account), String) {
   case refresh_stored(stored) {
     Error(reason) if reason == refused -> {
-      let _ = credentials.refuse(stored)
+      let _refused = credentials.refuse(stored)
       Error(reason)
     }
     other -> other
@@ -248,48 +249,46 @@ pub fn renew(
 fn refresh_stored(
   stored: credentials.Stored(Account),
 ) -> Result(credentials.Stored(Account), String) {
-  use _ <- result.try(valid_expiry(credentials.value(stored)))
-  case
-    option.unwrap(credentials.value(stored).expires, 0)
-    > albedo_clock.system_ms() + 60_000
-  {
-    True -> Ok(stored)
-    False ->
-      credentials.renew(stored, decoder(), identity, encode, fn(current) {
-        use _ <- result.try(valid_expiry(current))
-        case
-          option.unwrap(current.expires, 0) > albedo_clock.system_ms() + 60_000
-        {
-          True -> Ok(current)
-          False ->
-            case current.refresh {
-              "" -> Error("stored Claude credential has no refresh token")
-              refresh -> {
-                use _ <- result.try(
-                  case refresh == credentials.value(stored).refresh {
-                    True -> Ok(Nil)
-                    False -> Error("Claude credential changed during refresh")
-                  },
-                )
-                use updated <- result.map(post(
-                  [
-                    #("grant_type", json.string("refresh_token")),
-                    #("client_id", json.string(client_id)),
-                    #("refresh_token", json.string(refresh)),
-                  ],
-                  "refresh",
-                ))
-                Account(
-                  ..updated,
-                  account_id: Some(identity(current)),
-                  email: current.email,
-                  account_uuid: current.account_uuid,
-                )
-              }
-            }
-        }
-      })
-  }
+  let initial = credentials.value(stored)
+  use _ <- result.try(valid_expiry(initial))
+  use <- bool.guard(when: is_fresh(initial), return: Ok(stored))
+  credentials.renew(stored, decoder(), identity, encode, fn(current) {
+    refresh_current(current, initial.refresh)
+  })
+}
+
+fn is_fresh(account: Account) -> Bool {
+  option.unwrap(account.expires, 0) > albedo_clock.system_ms() + 60_000
+}
+
+fn refresh_current(
+  current: Account,
+  expected_refresh: String,
+) -> Result(Account, String) {
+  use _ <- result.try(valid_expiry(current))
+  use <- bool.guard(when: is_fresh(current), return: Ok(current))
+  use <- bool.guard(
+    when: current.refresh == "",
+    return: Error("stored Claude credential has no refresh token"),
+  )
+  use <- bool.guard(
+    when: current.refresh != expected_refresh,
+    return: Error("Claude credential changed during refresh"),
+  )
+  use updated <- result.map(post(
+    [
+      #("grant_type", json.string("refresh_token")),
+      #("client_id", json.string(client_id)),
+      #("refresh_token", json.string(current.refresh)),
+    ],
+    "refresh",
+  ))
+  Account(
+    ..updated,
+    account_id: Some(identity(current)),
+    email: current.email,
+    account_uuid: current.account_uuid,
+  )
 }
 
 fn valid_expiry(account: Account) -> Result(Nil, String) {
@@ -365,7 +364,7 @@ const default_limit_ms = 60_000
 
 /// Record a limit on the saved account `stored` until `until`.
 pub fn limit(stored: credentials.Stored(Account), until: Int) -> Nil {
-  let _ = credentials.mark(stored, until, None)
+  let _marked = credentials.mark(stored, until, None)
   Nil
 }
 

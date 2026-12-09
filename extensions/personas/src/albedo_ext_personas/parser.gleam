@@ -4,6 +4,7 @@ import albedo_sdk/compaction_prompt
 import albedo_sdk/personas as ledger
 import albedo_sdk/yaml
 import gleam/bit_array
+import gleam/bool
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -310,10 +311,8 @@ fn compose(
 }
 
 fn check(ok: Bool, message: String) -> Result(Nil, String) {
-  case ok {
-    True -> Ok(Nil)
-    False -> Error(message)
-  }
+  use <- bool.guard(when: ok, return: Ok(Nil))
+  Error(message)
 }
 
 fn list_directory(dir: String) -> Result(List(String), String) {

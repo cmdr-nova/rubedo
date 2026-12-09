@@ -5,6 +5,7 @@ import albedo_sdk/command.{
 import albedo_sdk/page
 import albedo_sdk/storage
 import albedo_sdk/webhook_address as webhook_intake
+import gleam/bool
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -177,20 +178,14 @@ fn with_secret(action: String) -> Bool {
 }
 
 fn secret_args(action: String, details: String) -> #(String, Option(String)) {
-  case with_secret(action) {
-    True -> {
-      let #(item, supplied) = page.split(details)
-      #(item, Some(supplied))
-    }
-    False -> #(details, None)
-  }
+  use <- bool.guard(when: !with_secret(action), return: #(details, None))
+  let #(item, supplied) = page.split(details)
+  #(item, Some(supplied))
 }
 
 fn if_on(enabled: Bool) -> String {
-  case enabled {
-    True -> "on"
-    False -> "off"
-  }
+  use <- bool.guard(when: enabled, return: "on")
+  "off"
 }
 
 fn done(message: String) -> command.Outcome {

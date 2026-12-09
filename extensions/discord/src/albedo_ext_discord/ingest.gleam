@@ -192,59 +192,82 @@ pub fn ingest_reaction(
 ) -> Result(Bool, String) {
   storage.query(db, fn(connection) {
     storage.transaction(connection, fn() {
-      use recipient <- result.try(recipient(connection, bot))
-      case recipient {
+      use found <- result.try(recipient(connection, bot))
+      case found {
         None -> Ok(False)
-        Some(ingest_sql.RecipientRow(session, owner, stored_self, _, _)) -> {
-          use <- bool.guard(
-            !sdk_selection.deliverable_in(db, connection, session, "discord"),
-            Ok(False),
-          )
-          let self_id = option.or(self_id, stored_self)
-          use <- bool.guard(self_id == Some(reaction.author.id), Ok(False))
-          use delivery <- result.try(reaction_delivery(
+        Some(row) ->
+          ingest_reaction_for_recipient(
             db,
             connection,
+            inbox,
             bot,
             self_id,
-            owner,
+            row,
             reaction,
-          ))
-          case delivery {
-            None -> Ok(False)
-            Some(delivery) -> {
-              use channel <- result.try(refs.channel(
-                connection,
-                bot,
-                reaction.channel_id,
-                reaction.channel_name,
-                reaction.guild_name,
-              ))
-              use target <- result.try(refs.message(
-                connection,
-                bot,
-                reaction.channel_id,
-                reaction.message_id,
-                reaction.message_author_id,
-                None,
-                None,
-              ))
-              store_event_letter(
-                db,
-                connection,
-                inbox,
-                reaction_letter_id(bot, reaction.id),
-                session,
-                delivery,
-                reaction_body(reaction, self_id, channel.ref, target),
-                None,
-              )
-            }
-          }
-        }
+          )
       }
     })
   })
+}
+
+fn ingest_reaction_for_recipient(
+  db: storage.Storage,
+  connection: sqlight.Connection,
+  inbox: input.Inbox,
+  bot: String,
+  self_id: Option(String),
+  row: ingest_sql.RecipientRow,
+  reaction: Reaction,
+) -> Result(Bool, String) {
+  let ingest_sql.RecipientRow(session, owner, stored_self, _, _) = row
+  use <- bool.guard(
+    when: !sdk_selection.deliverable_in(db, connection, session, "discord"),
+    return: Ok(False),
+  )
+  let self_id = option.or(self_id, stored_self)
+  use <- bool.guard(
+    when: self_id == Some(reaction.author.id),
+    return: Ok(False),
+  )
+  use delivery <- result.try(reaction_delivery(
+    db,
+    connection,
+    bot,
+    self_id,
+    owner,
+    reaction,
+  ))
+  case delivery {
+    None -> Ok(False)
+    Some(delivery) -> {
+      use channel <- result.try(refs.channel(
+        connection,
+        bot,
+        reaction.channel_id,
+        reaction.channel_name,
+        reaction.guild_name,
+      ))
+      use target <- result.try(refs.message(
+        connection,
+        bot,
+        reaction.channel_id,
+        reaction.message_id,
+        reaction.message_author_id,
+        None,
+        None,
+      ))
+      store_event_letter(
+        db,
+        connection,
+        inbox,
+        reaction_letter_id(bot, reaction.id),
+        session,
+        delivery,
+        reaction_body(reaction, self_id, channel.ref, target),
+        None,
+      )
+    }
+  }
 }
 
 fn reaction_delivery(
@@ -257,47 +280,48 @@ fn reaction_delivery(
 ) -> Result(Option(mail_value.Delivery), String) {
   case reaction.guild_id {
     None -> {
-      use allowed <- result.try(ledger.whitelisted(
+      use allowed <- result.map(ledger.whitelisted(
         connection,
         bot,
         owner,
         reaction.author.id,
       ))
-      case allowed {
-        True -> Ok(Some(mail_value.Steer))
-        False -> Ok(None)
-      }
+      use <- bool.guard(when: !allowed, return: None)
+      Some(mail_value.Steer)
     }
-    Some(_) -> {
-      use config <- result.try(ledger.channel_config(
+    Some(_) -> guild_reaction_delivery(db, connection, bot, self_id, reaction)
+  }
+}
+
+fn guild_reaction_delivery(
+  db: storage.Storage,
+  connection: sqlight.Connection,
+  bot: String,
+  self_id: Option(String),
+  reaction: Reaction,
+) -> Result(Option(mail_value.Delivery), String) {
+  use config <- result.try(ledger.channel_config(
+    connection,
+    bot,
+    reaction.channel_id,
+    reaction.parent_id,
+  ))
+  case config {
+    None -> Ok(None)
+    Some(config) -> {
+      use allowed <- result.map(reaction_allowed(
+        db,
         connection,
         bot,
-        reaction.channel_id,
-        reaction.parent_id,
+        self_id,
+        config.mentions_only,
+        reaction,
       ))
-      case config {
-        None -> Ok(None)
-        Some(config) -> {
-          use allowed <- result.try(reaction_allowed(
-            db,
-            connection,
-            bot,
-            self_id,
-            config.mentions_only,
-            reaction,
-          ))
-          case allowed {
-            False -> Ok(None)
-            True -> {
-              let delivery = case config.delivery {
-                "tool" -> mail_value.Steer
-                _ -> mail_value.AfterTurn
-              }
-              Ok(Some(delivery))
-            }
-          }
-        }
-      }
+      use <- bool.guard(when: !allowed, return: None)
+      Some(case config.delivery {
+        "tool" -> mail_value.Steer
+        _ -> mail_value.AfterTurn
+      })
     }
   }
 }
@@ -310,25 +334,14 @@ fn reaction_allowed(
   mentions_only: Bool,
   reaction: Reaction,
 ) -> Result(Bool, String) {
-  case mentions_only {
-    False -> Ok(True)
-    True -> {
-      let authored_by_bot = case reaction.message_author_id, self_id {
-        Some(author), Some(bot_id) -> author == bot_id
-        _, _ -> False
-      }
-      case authored_by_bot {
-        True -> Ok(True)
-        False ->
-          mail.statuses_in(db, connection, [
-            letter_id(bot, reaction.message_id),
-          ])
-          |> result.map(
-            list.any(_, fn(letter) { option.is_some(letter.delivered_at) }),
-          )
-      }
-    }
+  use <- bool.guard(when: !mentions_only, return: Ok(True))
+  let authored_by_bot = case reaction.message_author_id, self_id {
+    Some(author), Some(bot_id) -> author == bot_id
+    _, _ -> False
   }
+  use <- bool.guard(when: authored_by_bot, return: Ok(True))
+  mail.statuses_in(db, connection, [letter_id(bot, reaction.message_id)])
+  |> result.map(list.any(_, fn(letter) { option.is_some(letter.delivered_at) }))
 }
 
 /// Applies the ingest rules to one message in one store transaction and
@@ -405,69 +418,26 @@ pub fn with_memory_at(
       use found <- result.try(recipient(connection, bot))
       case found {
         None -> Ok(credentials.Answer(#(ignored, "")))
-        Some(ingest_sql.RecipientRow(
-          session,
-          owner,
-          stored_self,
-          stored_token,
-          stored_marker,
-        )) -> {
-          use <- bool.guard(
-            !sdk_selection.deliverable_in(db, connection, session, "discord"),
-            Ok(credentials.Answer(#(ignored, ""))),
+        Some(row) ->
+          ingest_for_recipient(
+            db,
+            connection,
+            inbox,
+            bot,
+            self_id,
+            message,
+            debounce_ms,
+            capture,
+            token,
+            tokens,
+            row,
           )
-          // A token that cannot be read matches no message.
-          let expected =
-            ledger.resolve_token(tokens, bot, stored_token, stored_marker)
-            |> result.unwrap("")
-          use <- bool.guard(
-            option.is_some(token)
-              && { expected == "" || token != Some(expected) },
-            case ledger.token_misses(tokens, bot, stored_token, stored_marker) {
-              True -> Ok(credentials.Reread(#(ignored, "")))
-              False -> Ok(credentials.Answer(#(ignored, "")))
-            },
-          )
-          let self_id = option.or(self_id, stored_self)
-          let own = Some(message.author.id) == self_id
-          let question = recall_question(message.content, self_id)
-          use posted <- result.map(case message.is_dm {
-            True ->
-              direct(
-                db,
-                connection,
-                inbox,
-                bot,
-                session,
-                owner,
-                own,
-                message,
-                debounce_ms,
-                capture,
-                question,
-              )
-            False ->
-              guild(
-                db,
-                connection,
-                inbox,
-                bot,
-                session,
-                own,
-                message,
-                debounce_ms,
-                capture,
-                question,
-              )
-          })
-          credentials.Answer(#(posted, session))
-        }
       }
     })
   })
   case posted.captured, memory {
     True, Some(hooks) -> {
-      let _ =
+      let _woken =
         albedo_protect.guarded(fn() {
           hooks.wake(session)
           Ok(Nil)
@@ -477,6 +447,78 @@ pub fn with_memory_at(
     _, _ -> Nil
   }
   posted.letter
+}
+
+fn ingest_for_recipient(
+  db: storage.Storage,
+  connection: sqlight.Connection,
+  inbox: input.Inbox,
+  bot: String,
+  self_id: Option(String),
+  message: Message,
+  debounce_ms: Int,
+  capture: Option(memory.Capture),
+  token: Option(String),
+  tokens: ledger.Tokens,
+  row: ingest_sql.RecipientRow,
+) -> Result(credentials.Read(#(Accepted, String)), String) {
+  let ingest_sql.RecipientRow(
+    session,
+    owner,
+    stored_self,
+    stored_token,
+    stored_marker,
+  ) = row
+  use <- bool.guard(
+    when: !sdk_selection.deliverable_in(db, connection, session, "discord"),
+    return: Ok(credentials.Answer(#(ignored, ""))),
+  )
+  // A token that cannot be read matches no message.
+  let expected =
+    ledger.resolve_token(tokens, bot, stored_token, stored_marker)
+    |> result.unwrap("")
+  use <- bool.lazy_guard(
+    when: option.is_some(token) && { expected == "" || token != Some(expected) },
+    return: fn() {
+      case ledger.token_misses(tokens, bot, stored_token, stored_marker) {
+        True -> Ok(credentials.Reread(#(ignored, "")))
+        False -> Ok(credentials.Answer(#(ignored, "")))
+      }
+    },
+  )
+  let self_id = option.or(self_id, stored_self)
+  let own = Some(message.author.id) == self_id
+  let question = recall_question(message.content, self_id)
+  use posted <- result.map(case message.is_dm {
+    True ->
+      direct(
+        db,
+        connection,
+        inbox,
+        bot,
+        session,
+        owner,
+        own,
+        message,
+        debounce_ms,
+        capture,
+        question,
+      )
+    False ->
+      guild(
+        db,
+        connection,
+        inbox,
+        bot,
+        session,
+        own,
+        message,
+        debounce_ms,
+        capture,
+        question,
+      )
+  })
+  credentials.Answer(#(posted, session))
 }
 
 pub fn typing(
@@ -614,27 +656,26 @@ fn guild(
         channel: message.channel_id,
         message: message.id,
       ))
-      case own || { config.mentions_only && !message.mentions_me } {
-        True -> Ok(ignored)
-        False -> {
-          let delivery = case config.delivery {
-            "tool" -> mail_value.Steer
-            _ -> mail_value.AfterTurn
-          }
-          approved(
-            question,
-            capture,
-            db,
-            connection,
-            inbox,
-            bot,
-            session,
-            delivery,
-            message,
-            debounce_ms,
-          )
-        }
+      use <- bool.guard(
+        when: own || { config.mentions_only && !message.mentions_me },
+        return: Ok(ignored),
+      )
+      let delivery = case config.delivery {
+        "tool" -> mail_value.Steer
+        _ -> mail_value.AfterTurn
       }
+      approved(
+        question,
+        capture,
+        db,
+        connection,
+        inbox,
+        bot,
+        session,
+        delivery,
+        message,
+        debounce_ms,
+      )
     }
   }
 }
@@ -734,10 +775,8 @@ fn record_route(
 }
 
 fn flag(enabled: Bool) -> Int {
-  case enabled {
-    True -> 1
-    False -> 0
-  }
+  use <- bool.guard(when: enabled, return: 1)
+  0
 }
 
 pub fn recall_question(

@@ -1,5 +1,6 @@
 import albedo_ext_discord/refs
 import gleam/bit_array
+import gleam/bool
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -31,19 +32,16 @@ pub fn encode(
   kind: MessageMedia,
   id: String,
 ) -> Option(String) {
-  case refs.snowflake(id) {
-    False -> None
-    True ->
-      Some(
-        encode_parts([
-          location.bot,
-          int.to_string(location.channel),
-          int.to_string(location.message),
-          kind_name(kind),
-          id,
-        ]),
-      )
-  }
+  use <- bool.guard(when: !refs.snowflake(id), return: None)
+  Some(
+    encode_parts([
+      location.bot,
+      int.to_string(location.channel),
+      int.to_string(location.message),
+      kind_name(kind),
+      id,
+    ]),
+  )
 }
 
 pub fn kind_name(kind: MessageMedia) -> String {

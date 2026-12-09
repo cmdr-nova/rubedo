@@ -14,6 +14,7 @@ import albedo_sdk/http
 import albedo_sdk/oauth
 import albedo_sdk/rotation
 import gleam/bit_array
+import gleam/bool
 import gleam/crypto
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -67,45 +68,43 @@ pub fn device_start_at(
     use expires <- decode.optional_field("expires_at", "", lenient_text())
     decode.success(#(process, sign_in, poll, expires))
   }
-  case json.parse_bits(response, started) {
-    Error(_) -> Error("Mistral sign-in returned an incomplete response.")
-    Ok(#(process, sign_in, poll_url, expires)) -> {
-      case under(sign_in, console) && under(poll_url, api) {
-        False -> Error("Mistral sign-in returned an unexpected URL.")
-        True -> {
-          let deadline =
-            expiry_deadline(
-              expires,
-              albedo_clock.system_ms(),
-              albedo_clock.monotonic_ms(),
-            )
-          Ok(
-            #(
-              sign_in,
-              "Sign in with your Mistral account and return here.",
-              fn(progress) {
-                use token <- result.try(poll(poll_url, deadline, progress, 0))
-                use response <- result.try(post(
-                  api <> "/vibe/sign-in/" <> process <> "/exchange",
-                  json.object([
-                    #("code_verifier", json.string(verifier)),
-                    #("exchange_token", json.string(token)),
-                  ]),
-                  "Mistral sign-in exchange",
-                ))
-                json.parse_bits(response, {
-                  use key <- decode.field("api_key", nonempty_text())
-                  decode.success(key)
-                })
-                |> result.map(credential)
-                |> result.replace_error("Mistral sign-in returned no API key.")
-              },
-            ),
-          )
-        }
-      }
-    }
-  }
+  use #(process, sign_in, poll_url, expires) <- result.try(
+    json.parse_bits(response, started)
+    |> result.replace_error("Mistral sign-in returned an incomplete response."),
+  )
+  use <- bool.guard(
+    when: !under(sign_in, console) || !under(poll_url, api),
+    return: Error("Mistral sign-in returned an unexpected URL."),
+  )
+  let deadline =
+    expiry_deadline(
+      expires,
+      albedo_clock.system_ms(),
+      albedo_clock.monotonic_ms(),
+    )
+  Ok(
+    #(
+      sign_in,
+      "Sign in with your Mistral account and return here.",
+      fn(progress) {
+        use token <- result.try(poll(poll_url, deadline, progress, 0))
+        use response <- result.try(post(
+          api <> "/vibe/sign-in/" <> process <> "/exchange",
+          json.object([
+            #("code_verifier", json.string(verifier)),
+            #("exchange_token", json.string(token)),
+          ]),
+          "Mistral sign-in exchange",
+        ))
+        json.parse_bits(response, {
+          use key <- decode.field("api_key", nonempty_text())
+          decode.success(key)
+        })
+        |> result.map(credential)
+        |> result.replace_error("Mistral sign-in returned no API key.")
+      },
+    ),
+  )
 }
 
 const timeouts = buffered.Timeouts(request_ms: 30_000, connect_ms: 10_000)
@@ -156,31 +155,28 @@ fn poll(
   progress: fn(String) -> Nil,
   failures: Int,
 ) -> Result(String, String) {
-  case albedo_clock.monotonic_ms() >= deadline {
-    True -> Error("Mistral sign-in expired.")
-    False -> {
-      progress("Waiting for sign-in in your browser…")
-      oauth.wait_for_input(3000)
-      case http.get(url, headers, timeouts) {
-        Ok(#(410, _)) -> Error("Mistral sign-in expired.")
-        Ok(#(200, bytes)) -> {
-          case json.parse_bits(bytes, status_decoder()) {
-            Ok(#("pending", _)) -> poll(url, deadline, progress, 0)
-            Ok(#("completed", token)) if token != "" -> Ok(token)
-            Ok(#("expired", _)) -> Error("Mistral sign-in expired.")
-            Ok(#("denied", _)) -> Error("Mistral sign-in was denied.")
-            Ok(#("error", "")) -> Error("Mistral sign-in failed.")
-            Ok(#("error", message)) ->
-              Error("Mistral sign-in failed: " <> message)
-            _ -> Error("Mistral sign-in returned an unknown state.")
-          }
-        }
-        _ if failures < 2 -> poll(url, deadline, progress, failures + 1)
-        Ok(#(status, bytes)) ->
-          Error(http.failure("Mistral sign-in status", status, bytes))
-        Error(_) -> Error(unreachable(url))
+  use <- bool.guard(
+    when: albedo_clock.monotonic_ms() >= deadline,
+    return: Error("Mistral sign-in expired."),
+  )
+  progress("Waiting for sign-in in your browser…")
+  oauth.wait_for_input(3000)
+  case http.get(url, headers, timeouts) {
+    Ok(#(410, _)) -> Error("Mistral sign-in expired.")
+    Ok(#(200, bytes)) ->
+      case json.parse_bits(bytes, status_decoder()) {
+        Ok(#("pending", _)) -> poll(url, deadline, progress, 0)
+        Ok(#("completed", token)) if token != "" -> Ok(token)
+        Ok(#("expired", _)) -> Error("Mistral sign-in expired.")
+        Ok(#("denied", _)) -> Error("Mistral sign-in was denied.")
+        Ok(#("error", "")) -> Error("Mistral sign-in failed.")
+        Ok(#("error", message)) -> Error("Mistral sign-in failed: " <> message)
+        _ -> Error("Mistral sign-in returned an unknown state.")
       }
-    }
+    _ if failures < 2 -> poll(url, deadline, progress, failures + 1)
+    Ok(#(status, bytes)) ->
+      Error(http.failure("Mistral sign-in status", status, bytes))
+    Error(_) -> Error(unreachable(url))
   }
 }
 

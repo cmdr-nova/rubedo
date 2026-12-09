@@ -195,7 +195,7 @@ fn save_apis(
   let text =
     json.object(list.map(apis, fn(entry) { #(entry.0, json.string(entry.1)) }))
     |> json.to_string
-  let _ =
+  let _saved =
     albedo_file.write_private(albedo_file.join(home, routes_file(endpoint)), <<
       text:utf8,
     >>)

@@ -291,22 +291,29 @@ fn handle_message(state: State, message: Message) -> State {
           }
         None -> state
       }
-    Refreshed(attempt, found) -> {
-      let current = connector.refresh_attempt(policy)
-      case connector.refresh_finished(policy, attempt), current {
-        #(_, connector.Obsolete), _ -> state
-        #(next, completion), connector.Refreshing(_, #(_, monitor), _) -> {
-          process.demonitor_process(monitor)
-          let updated = refreshed(State(..state, policy: next), found)
-          case completion {
-            connector.Repeat -> refresh(updated)
-            _ -> updated
-          }
-        }
-        // A finished refresh was current, so it was Refreshing.
-        _, connector.Idle -> state
+    Refreshed(attempt, found) -> handle_refreshed(state, attempt, found)
+  }
+}
+
+fn handle_refreshed(
+  state: State,
+  attempt: Reference,
+  found: Option(Catalogue),
+) -> State {
+  let policy = state.policy
+  let current = connector.refresh_attempt(policy)
+  case connector.refresh_finished(policy, attempt), current {
+    #(_, connector.Obsolete), _ -> state
+    #(next, completion), connector.Refreshing(_, #(_, monitor), _) -> {
+      process.demonitor_process(monitor)
+      let updated = refreshed(State(..state, policy: next), found)
+      case completion {
+        connector.Repeat -> refresh(updated)
+        _ -> updated
       }
     }
+    // A finished refresh was current, so it was Refreshing.
+    _, connector.Idle -> state
   }
 }
 

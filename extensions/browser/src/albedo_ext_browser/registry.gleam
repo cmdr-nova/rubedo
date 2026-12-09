@@ -66,7 +66,7 @@ type State {
 /// registry's, which answers nothing and logs the message as unexpected.
 pub fn start() -> Result(Registry, Nil) {
   let ready = process.new_subject()
-  let _ =
+  let _pid =
     network_context.spawn_unlinked(fn() {
       let subject = process.new_subject()
       process.send(ready, Ok(subject))

@@ -122,32 +122,44 @@ pub fn prepare(
     sql.fork(db, row.session) |> albedo_sqlite.optional_first,
   )
   case fork {
-    Some(f) if f.state == "requested" ->
-      case parent(f, current) {
-        Error(reason) -> Ok(Block(reason))
-        Ok(p) if p.revision != f.parent_revision ->
-          Ok(Block("The parent history changed after this fork"))
-        Ok(p) -> {
-          use pending <- result.try(
-            sql.parent_pending(db, p.session, f.cutoff)
-            |> albedo_sqlite.first("Missing parent delivery state"),
-          )
-          case
-            p.clone_requested == 1
-            || p.cursor < f.cutoff
-            || pending == 1
-            || { p.backfill_cursor >= 0 && p.backfill_cursor < p.start_seq }
-          {
-            True -> Ok(Wait)
-            False -> {
-              use _ <- result.try(sql.queue_clone(db, row.session))
-              use _ <- result.map(sql.finish_clone(db, row.session))
-              Ready
-            }
-          }
-        }
-      }
+    Some(fork) if fork.state == "requested" ->
+      prepare_requested(db, row, fork, current)
     _ -> Ok(Ready)
+  }
+}
+
+fn prepare_requested(
+  db: sqlight.Connection,
+  row: sql.BindingRow,
+  fork: sql.ForkRow,
+  current: Parent,
+) -> Result(Step, String) {
+  case parent(fork, current) {
+    Error(reason) -> Ok(Block(reason))
+    Ok(source) if source.revision != fork.parent_revision ->
+      Ok(Block("The parent history changed after this fork"))
+    Ok(source) -> {
+      use pending <- result.try(
+        sql.parent_pending(db, source.session, fork.cutoff)
+        |> albedo_sqlite.first("Missing parent delivery state"),
+      )
+      use <- bool.guard(
+        when: parent_busy(source, fork.cutoff, pending),
+        return: Ok(Wait),
+      )
+      use _ <- result.try(sql.queue_clone(db, row.session))
+      use _ <- result.map(sql.finish_clone(db, row.session))
+      Ready
+    }
+  }
+}
+
+fn parent_busy(source: sql.BindingRow, cutoff: Int, pending: Int) -> Bool {
+  source.clone_requested == 1
+  || source.cursor < cutoff
+  || pending == 1
+  || {
+    source.backfill_cursor >= 0 && source.backfill_cursor < source.start_seq
   }
 }
 

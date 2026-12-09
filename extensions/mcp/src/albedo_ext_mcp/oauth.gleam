@@ -25,6 +25,7 @@ import albedo_sdk/http
 import albedo_sdk/oauth
 import albedo_sdk/settings
 import gleam/bit_array
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -186,45 +187,8 @@ fn refresh(
   rejected: Option(String),
 ) -> Result(Option(String), String) {
   case text(saved, "refresh") {
-    Some(refresh_token) -> {
-      let resource =
-        dict.get(saved, "resourceParameter")
-        |> result.unwrap(dynamic.string(url))
-      use resource <- result.try(
-        decode.run(resource, decode.string)
-        |> result.replace_error("MCP OAuth resourceParameter must be a string"),
-      )
-      let form = [
-        #("grant_type", "refresh_token"),
-        #("refresh_token", refresh_token),
-        #("resource", resource),
-      ]
-      case token_request(saved, form) {
-        Tokens(tokens) -> {
-          let next = with_tokens(saved, tokens, field(saved, "scope"))
-          use _ <- result.try(update(home, name, url, fn(_) { next }))
-          Ok(text(next, "access"))
-        }
-        Refused(_) -> {
-          let reason = "the saved sign-in expired; sign in again"
-          use _ <- result.try(
-            update(home, name, url, fn(current) {
-              needs_sign_in(current, reason)
-            }),
-          )
-          Error(reason)
-        }
-        Unasked(reason) ->
-          // The authorization server could not be asked: a token that has
-          // not been refused yet is still worth sending.
-          case rejected, text(saved, "access") {
-            None, Some(token) -> Ok(Some(token))
-            _, _ -> Error("could not refresh the sign-in: " <> reason)
-          }
-        // No refresh can succeed, so the expired token is not sent.
-        MetadataInvalid(reason) -> Error(reason)
-      }
-    }
+    Some(refresh_token) ->
+      refresh_with_token(home, name, url, saved, rejected, refresh_token)
     None -> {
       let reason = "the sign-in expired; sign in again"
       use _ <- result.try(
@@ -232,6 +196,51 @@ fn refresh(
       )
       Error(reason)
     }
+  }
+}
+
+fn refresh_with_token(
+  home: String,
+  name: String,
+  url: String,
+  saved: Object,
+  rejected: Option(String),
+  refresh_token: String,
+) -> Result(Option(String), String) {
+  let resource =
+    dict.get(saved, "resourceParameter")
+    |> result.unwrap(dynamic.string(url))
+  use resource <- result.try(
+    decode.run(resource, decode.string)
+    |> result.replace_error("MCP OAuth resourceParameter must be a string"),
+  )
+  let form = [
+    #("grant_type", "refresh_token"),
+    #("refresh_token", refresh_token),
+    #("resource", resource),
+  ]
+  case token_request(saved, form) {
+    Tokens(tokens) -> {
+      let next = with_tokens(saved, tokens, field(saved, "scope"))
+      use _ <- result.try(update(home, name, url, fn(_) { next }))
+      Ok(text(next, "access"))
+    }
+    Refused(_) -> {
+      let reason = "the saved sign-in expired; sign in again"
+      use _ <- result.try(
+        update(home, name, url, fn(current) { needs_sign_in(current, reason) }),
+      )
+      Error(reason)
+    }
+    Unasked(reason) ->
+      // The authorization server could not be asked: a token that has
+      // not been refused yet is still worth sending.
+      case rejected, text(saved, "access") {
+        None, Some(token) -> Ok(Some(token))
+        _, _ -> Error("could not refresh the sign-in: " <> reason)
+      }
+    // No refresh can succeed, so the expired token is not sent.
+    MetadataInvalid(reason) -> Error(reason)
   }
 }
 
@@ -695,17 +704,16 @@ fn first_document(
 /// basic/authorization, "Communication Security"). A server the user reaches
 /// over plain http on a network they trust may name plain http ones too.
 fn allowed_endpoint(url: String, endpoint: String) -> Result(Nil, Failure) {
-  case url_allowed(endpoint) {
-    True ->
-      case
-        string.starts_with(endpoint, "https://")
-        || string.starts_with(url, "http://")
-      {
-        True -> Ok(Nil)
-        False -> Error(Failed("the authorization server must use https"))
-      }
-    False -> Error(Failed("the authorization server named an invalid URL"))
-  }
+  use <- bool.guard(
+    when: !url_allowed(endpoint),
+    return: Error(Failed("the authorization server named an invalid URL")),
+  )
+  use <- bool.guard(
+    when: string.starts_with(endpoint, "https://")
+      || string.starts_with(url, "http://"),
+    return: Ok(Nil),
+  )
+  Error(Failed("the authorization server must use https"))
 }
 
 /// Whether `url` is an http or https URL with a host, and with neither user
@@ -929,46 +937,7 @@ fn register(
   {
     Ok(#(status, Some(answer))) if status == 200 || status == 201 ->
       case decode.run(answer, object_decoder()) {
-        Ok(answer) ->
-          case text(answer, "client_id") {
-            Some(id) -> {
-              let secret = case text(answer, "client_secret") {
-                Some(secret) -> dynamic.string(secret)
-                None -> term.json_null()
-              }
-              let method = case text(answer, "token_endpoint_auth_method") {
-                Some(method) -> method
-                None ->
-                  case secret == term.json_null() {
-                    True -> "none"
-                    False -> "client_secret_basic"
-                  }
-              }
-              let registration =
-                dict.from_list([
-                  #("issuer", dynamic.string(plan.issuer)),
-                  #("redirectUri", dynamic.string(redirect)),
-                  #("clientId", dynamic.string(id)),
-                  #("clientSecret", secret),
-                  #("authMethod", dynamic.string(method)),
-                ])
-              use _ <- result.try(
-                update(plan.home, plan.name, plan.url, fn(current) {
-                  dict.insert(current, "registration", to_dynamic(registration))
-                })
-                |> result.map_error(Failed),
-              )
-              Ok(Registered(id, secret, dynamic.string(method)))
-            }
-            None ->
-              Error(
-                Failed(described(
-                  "client registration",
-                  status,
-                  Some(to_dynamic(answer)),
-                )),
-              )
-          }
+        Ok(answer) -> save_registration(plan, redirect, answer, status)
         Error(_) ->
           Error(Failed(described("client registration", status, Some(answer))))
       }
@@ -976,6 +945,47 @@ fn register(
       Error(Failed(described("client registration", status, answer)))
     Error(reason) -> Error(Failed(reason))
   }
+}
+
+fn save_registration(
+  plan: Plan,
+  redirect: String,
+  answer: Object,
+  status: Int,
+) -> Result(Registered, Failure) {
+  use id <- result.try(
+    text(answer, "client_id")
+    |> option.to_result(
+      Failed(described("client registration", status, Some(to_dynamic(answer)))),
+    ),
+  )
+  let secret = case text(answer, "client_secret") {
+    Some(secret) -> dynamic.string(secret)
+    None -> term.json_null()
+  }
+  let method = case text(answer, "token_endpoint_auth_method") {
+    Some(method) -> method
+    None ->
+      case secret == term.json_null() {
+        True -> "none"
+        False -> "client_secret_basic"
+      }
+  }
+  let registration =
+    dict.from_list([
+      #("issuer", dynamic.string(plan.issuer)),
+      #("redirectUri", dynamic.string(redirect)),
+      #("clientId", dynamic.string(id)),
+      #("clientSecret", secret),
+      #("authMethod", dynamic.string(method)),
+    ])
+  use _ <- result.try(
+    update(plan.home, plan.name, plan.url, fn(current) {
+      dict.insert(current, "registration", to_dynamic(registration))
+    })
+    |> result.map_error(Failed),
+  )
+  Ok(Registered(id, secret, dynamic.string(method)))
 }
 
 /// Trades the authorization code for tokens and returns the credential the
@@ -1189,24 +1199,7 @@ fn token_request(client: Object, form: List(#(String, String))) -> TokenAnswer {
           bit_array.from_string(oauth.form_query(form)),
         )
       case fetch_json("post", endpoint, headers, Some(body)) {
-        Ok(#(200, Some(answer))) ->
-          case decode.run(answer, object_decoder()) {
-            Ok(tokens) ->
-              case text(tokens, "access_token") {
-                Some(_) ->
-                  case sendable(tokens) {
-                    True -> Tokens(tokens)
-                    False ->
-                      Refused(
-                        "the authorization server issued a token albedo cannot send",
-                      )
-                  }
-                None ->
-                  Unasked(described("the token request", 200, Some(answer)))
-              }
-            Error(_) ->
-              Unasked(described("the token request", 200, Some(answer)))
-          }
+        Ok(#(200, Some(answer))) -> decode_token_response(answer)
         Ok(#(status, answer)) if status >= 400 && status < 500 ->
           Refused(described("the token request", status, answer))
         Ok(#(status, answer)) ->
@@ -1215,6 +1208,19 @@ fn token_request(client: Object, form: List(#(String, String))) -> TokenAnswer {
       }
     }
     Error(Nil) -> MetadataInvalid("MCP OAuth client metadata is invalid")
+  }
+}
+
+fn decode_token_response(answer: Dynamic) -> TokenAnswer {
+  case decode.run(answer, object_decoder()) {
+    Error(_) -> Unasked(described("the token request", 200, Some(answer)))
+    Ok(tokens) ->
+      case text(tokens, "access_token"), sendable(tokens) {
+        None, _ -> Unasked(described("the token request", 200, Some(answer)))
+        Some(_), True -> Tokens(tokens)
+        Some(_), False ->
+          Refused("the authorization server issued a token albedo cannot send")
+      }
   }
 }
 

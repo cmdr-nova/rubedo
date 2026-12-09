@@ -14,6 +14,7 @@ import albedo_questions/ledger as questions
 import albedo_questions/types.{type QuestionSet, Open}
 import albedo_sdk/input
 import albedo_sdk/storage
+import gleam/bool
 import gleam/dynamic/decode
 import gleam/json.{type Json}
 import gleam/list
@@ -79,7 +80,7 @@ pub fn record(
 }
 
 fn close(db: storage.Storage, set: String) -> Nil {
-  let _ = storage.query(db, sql.close_card(db: _, set_id: set))
+  let _closed = storage.query(db, sql.close_card(db: _, set_id: set))
   Nil
 }
 
@@ -98,26 +99,44 @@ pub fn respond(
     Ok(#(set_id, action)) ->
       case storage.reading(db, sql.card(db: _, set_id: set_id)) {
         Ok([card]) if card.bot == bot ->
-          case card.owner_id == interaction.user {
-            False ->
-              quiet(cards.refuse("Only this bot's owner can answer its cards."))
-            True ->
-              case questions.get(db, set_id) {
-                Error(_) -> {
-                  close(db, set_id)
-                  gone
-                }
-                Ok(set) ->
-                  case set.status {
-                    Open -> step(db, inbox, set, card, action)
-                    _ -> {
-                      close(db, set_id)
-                      quiet(cards.update(cards.settled(set)))
-                    }
-                  }
-              }
-          }
+          respond_to_card(
+            db,
+            inbox,
+            set_id,
+            card,
+            interaction.user,
+            action,
+            gone,
+          )
         _ -> gone
+      }
+  }
+}
+
+fn respond_to_card(
+  db: storage.Storage,
+  inbox: input.Inbox,
+  set_id: String,
+  card: sql.CardRow,
+  user: String,
+  action: cards.Action,
+  gone: Response,
+) -> Response {
+  use <- bool.lazy_guard(when: card.owner_id != user, return: fn() {
+    quiet(cards.refuse("Only this bot's owner can answer its cards."))
+  })
+  case questions.get(db, set_id) {
+    Error(_) -> {
+      close(db, set_id)
+      gone
+    }
+    Ok(set) ->
+      case set.status {
+        Open -> step(db, inbox, set, card, action)
+        _ -> {
+          close(db, set_id)
+          quiet(cards.update(cards.settled(set)))
+        }
       }
   }
 }

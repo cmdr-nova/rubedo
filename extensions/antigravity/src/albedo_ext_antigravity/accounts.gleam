@@ -14,6 +14,7 @@ import albedo_sdk/google_oauth
 import albedo_sdk/oauth
 import albedo_sdk/settings_store
 import albedo_sdk/usage_feed
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -313,53 +314,66 @@ fn heal_locked(
 ) -> Nil {
   case credential_store.accounts(path) {
     Error(_) -> Nil
-    Ok(data) -> {
-      let stored = dict.get(data, store)
-      let values = case stored {
-        Error(_) -> []
-        Ok(stored) ->
-          decode.run(stored, decode.list(decode.dynamic))
-          |> result.unwrap([stored])
+    Ok(data) ->
+      case dict.get(data, store) {
+        Error(_) -> Nil
+        Ok(stored) -> heal_stored_entries(path, data, stored, account, readings)
       }
-      let now = albedo_clock.system_ms()
-      let result =
-        list.try_fold(values, #(False, []), fn(acc, value) {
-          let #(changed, updated) = acc
-          case credential_store.object(value) {
-            Ok(object) ->
-              case heal_target(value, object, account) {
-                True -> {
-                  use healed <- result.map(reconciled(
-                    object,
-                    value,
-                    readings,
-                    now,
-                  ))
-                  #(changed || healed != object, [
-                    credential_store.to_dynamic(healed),
-                    ..updated
-                  ])
-                }
-                False -> Ok(#(changed, [value, ..updated]))
-              }
-            Error(_) -> Ok(#(changed, [value, ..updated]))
-          }
-        })
-      case result, stored {
-        Ok(#(True, updated)), Ok(stored) -> {
-          let updated = list.reverse(updated)
-          let kept = case decode.run(stored, decode.list(decode.dynamic)) {
-            Ok(_) -> credential_store.to_dynamic(updated)
-            Error(_) ->
-              list.first(updated) |> result.unwrap(credential_store.null())
-          }
-          let _ =
-            credential_store.put_accounts(path, dict.insert(data, store, kept))
-          Nil
-        }
-        _, _ -> Nil
+  }
+}
+
+fn heal_stored_entries(
+  path: String,
+  data: credential_store.Object,
+  stored: Dynamic,
+  account: String,
+  readings: List(#(String, Option(Float), Option(Int))),
+) -> Nil {
+  let values =
+    decode.run(stored, decode.list(decode.dynamic))
+    |> result.unwrap([stored])
+  let now = albedo_clock.system_ms()
+  case
+    list.try_fold(values, #(False, []), fn(acc, value) {
+      heal_entry(acc, value, account, readings, now)
+    })
+  {
+    Ok(#(True, updated)) -> {
+      let updated = list.reverse(updated)
+      let kept = case decode.run(stored, decode.list(decode.dynamic)) {
+        Ok(_) -> credential_store.to_dynamic(updated)
+        Error(_) ->
+          list.first(updated) |> result.unwrap(credential_store.null())
       }
+      let _saved =
+        credential_store.put_accounts(path, dict.insert(data, store, kept))
+      Nil
     }
+    _ -> Nil
+  }
+}
+
+fn heal_entry(
+  acc: #(Bool, List(Dynamic)),
+  value: Dynamic,
+  account: String,
+  readings: List(#(String, Option(Float), Option(Int))),
+  now: Int,
+) -> Result(#(Bool, List(Dynamic)), Nil) {
+  let #(changed, updated) = acc
+  case credential_store.object(value) {
+    Ok(object) -> {
+      use <- bool.guard(
+        when: !heal_target(value, object, account),
+        return: Ok(#(changed, [value, ..updated])),
+      )
+      use healed <- result.map(reconciled(object, value, readings, now))
+      #(changed || healed != object, [
+        credential_store.to_dynamic(healed),
+        ..updated
+      ])
+    }
+    Error(_) -> Ok(#(changed, [value, ..updated]))
   }
 }
 
@@ -402,7 +416,7 @@ fn reconciled(
 }
 
 pub fn expire(account: credentials.Stored(Account)) -> Nil {
-  let _ = credentials.expire(account)
+  let _expired = credentials.expire(account)
   Nil
 }
 
@@ -777,41 +791,43 @@ fn first_reset(values: List(Option(Int))) -> Option(Int) {
 fn duration_ms(value: Option(String)) -> Result(Option(Int), Nil) {
   case value {
     None -> Ok(None)
-    Some(text) -> {
-      use re <- result.try(
-        regexp.from_string("([0-9]+(?:\\.[0-9]+)?)(ms|h|m|s)")
-        |> result.replace_error(Nil),
-      )
-      case regexp.scan(re, text) {
-        [] -> Ok(None)
-        parts -> {
-          use parts <- result.map(
-            list.try_map(parts, fn(part) {
-              case part.submatches {
-                [Some(number), Some(unit)] -> {
-                  use number <- result.map(duration_number(number))
-                  let scale = case unit {
-                    "h" -> 3_600_000
-                    "m" -> 60_000
-                    "s" -> 1000
-                    _ -> 1
-                  }
-                  case number {
-                    Whole(value) -> Whole(value * scale)
-                    Fraction(value) -> Fraction(value *. int.to_float(scale))
-                  }
-                }
-                _ -> Error(Nil)
-              }
-            }),
-          )
-          Some(case list.fold(parts, Whole(0), add_duration) {
-            Whole(total) -> total
-            Fraction(total) -> float.round(total)
-          })
-        }
+    Some(text) -> parse_duration_ms(text)
+  }
+}
+
+fn parse_duration_ms(text: String) -> Result(Option(Int), Nil) {
+  use pattern <- result.try(
+    regexp.from_string("([0-9]+(?:\\.[0-9]+)?)(ms|h|m|s)")
+    |> result.replace_error(Nil),
+  )
+  case regexp.scan(pattern, text) {
+    [] -> Ok(None)
+    parts -> {
+      use parts <- result.map(list.try_map(parts, parse_duration_part))
+      Some(case list.fold(parts, Whole(0), add_duration) {
+        Whole(total) -> total
+        Fraction(total) -> float.round(total)
+      })
+    }
+  }
+}
+
+fn parse_duration_part(part: regexp.Match) -> Result(DurationNumber, Nil) {
+  case part.submatches {
+    [Some(number), Some(unit)] -> {
+      use number <- result.map(duration_number(number))
+      let scale = case unit {
+        "h" -> 3_600_000
+        "m" -> 60_000
+        "s" -> 1000
+        _ -> 1
+      }
+      case number {
+        Whole(value) -> Whole(value * scale)
+        Fraction(value) -> Fraction(value *. int.to_float(scale))
       }
     }
+    _ -> Error(Nil)
   }
 }
 

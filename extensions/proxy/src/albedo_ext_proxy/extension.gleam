@@ -101,30 +101,37 @@ fn dispatch(
         Ok(value) -> respond(200, value)
         Error(message) -> respond(404, chat.error(message))
       }
-    Post, ["v1", "chat", "completions"] ->
-      case
-        http_api.json_body(req)
-        |> result.try(fn(raw) {
-          decode.run(raw, chat.request_decoder())
-          |> result.map_error(fn(errors) {
-            let fields =
-              list.map(errors, fn(error) { string.join(error.path, ".") })
-            http_api.invalid(
-              "invalid request fields: " <> string.join(fields, ", "),
-            )
-          })
-        })
-      {
-        Error(failure) -> respond(failure.status, chat.error(failure.detail))
-        Ok(fields) ->
-          case chat.from_fields(fields) {
-            Error(message) -> respond(400, chat.error(message))
-            Ok(completion) -> complete(daemon, live, completion)
-          }
-      }
+    Post, ["v1", "chat", "completions"] -> handle_completions(daemon, req, live)
     _, ["v1", "models", ..] | _, ["v1", "chat", "completions"] ->
       respond(405, chat.error("method not allowed"))
     _, _ -> respond(404, chat.error("no such proxy route"))
+  }
+}
+
+fn handle_completions(
+  daemon: extension.Daemon,
+  req: request.Request(BitArray),
+  live: request.Request(mist.Connection),
+) -> response.Response(mist.ResponseData) {
+  let decoded =
+    http_api.json_body(req)
+    |> result.try(fn(raw) {
+      decode.run(raw, chat.request_decoder())
+      |> result.map_error(fn(errors) {
+        let fields =
+          list.map(errors, fn(error) { string.join(error.path, ".") })
+        http_api.invalid(
+          "invalid request fields: " <> string.join(fields, ", "),
+        )
+      })
+    })
+  case decoded {
+    Error(failure) -> respond(failure.status, chat.error(failure.detail))
+    Ok(fields) ->
+      case chat.from_fields(fields) {
+        Error(message) -> respond(400, chat.error(message))
+        Ok(completion) -> complete(daemon, live, completion)
+      }
   }
 }
 
@@ -447,7 +454,7 @@ fn emit(
 
 /// Ends the stream with `[DONE]`.
 fn done(connection: mist.SSEConnection) -> actor.Next(state, message) {
-  let _ =
+  let _sent =
     mist.send_event(connection, mist.event(string_tree.from_string("[DONE]")))
   actor.stop()
 }
@@ -468,7 +475,11 @@ fn respond(status: Int, value: Json) -> response.Response(mist.ResponseData) {
 /// `proxy-` and the first 12 bytes of the seed's SHA-256 as lowercase hex.
 /// providers may key small metadata on this id, not history
 pub fn conversation(seed: String) -> String {
-  let assert <<head:bytes-size(12), _:bytes>> = digest.sha256(<<seed:utf8>>)
+  let hashed = digest.sha256(<<seed:utf8>>)
+  let head = case hashed {
+    <<prefix:bytes-size(12), _:bytes>> -> prefix
+    _ -> hashed
+  }
   "proxy-" <> digest.hex(head)
 }
 

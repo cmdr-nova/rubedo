@@ -13,6 +13,7 @@ import albedo_sdk/credentials
 import albedo_sdk/http
 import albedo_sdk/settings_store
 import gleam/bit_array
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -219,49 +220,61 @@ pub fn account_access(
   let stored = credentials.value(account)
   case stored.grant {
     None -> Ok(stored.access)
-    Some(grant) ->
-      case fresh(stored.access, grant, now_seconds()) {
-        True -> Ok(stored.access)
-        False -> {
-          let refused = process.new_subject()
-          let renewed =
-            credentials.renew(
-              account,
-              decoder(),
-              fn(_) { "honcho" },
-              patch,
-              fn(current) {
-                case current.grant {
-                  None -> Ok(current)
-                  Some(current_grant) ->
-                    case fresh(current.access, current_grant, now_seconds()) {
-                      // Another refresh landed while this one waited.
-                      True -> Ok(current)
-                      False ->
-                        case
-                          exchange_outcome(endpoint, current, current_grant)
-                        {
-                          Renewed(next) | Unexpired(next) -> Ok(next)
-                          RefusedFailure -> {
-                            process.send(refused, Nil)
-                            Error(refused_message)
-                          }
-                          TransientFailure(reason) -> Error(reason)
-                        }
-                    }
-                }
-              },
-            )
-          case renewed, process.receive(refused, 0) {
-            Ok(updated), _ -> Ok(credentials.value(updated).access)
-            Error(reason), Ok(Nil) -> {
-              let _ = credentials.refuse(account)
-              Error(reason)
-            }
-            Error(reason), Error(Nil) -> Error(reason)
-          }
+    Some(grant) -> {
+      use <- bool.guard(
+        when: fresh(stored.access, grant, now_seconds()),
+        return: Ok(stored.access),
+      )
+      renew_account_access(account, endpoint)
+    }
+  }
+}
+
+fn renew_account_access(
+  account: credentials.Stored(Stored),
+  endpoint: String,
+) -> Result(String, String) {
+  let refused = process.new_subject()
+  let renewed =
+    credentials.renew(
+      account,
+      decoder(),
+      fn(_) { "honcho" },
+      patch,
+      fn(current) { refresh_stored(endpoint, current, refused) },
+    )
+  case renewed, process.receive(refused, 0) {
+    Ok(updated), _ -> Ok(credentials.value(updated).access)
+    Error(reason), Ok(Nil) -> {
+      let _refused = credentials.refuse(account)
+      Error(reason)
+    }
+    Error(reason), Error(Nil) -> Error(reason)
+  }
+}
+
+fn refresh_stored(
+  endpoint: String,
+  current: Stored,
+  refused: process.Subject(Nil),
+) -> Result(Stored, String) {
+  case current.grant {
+    None -> Ok(current)
+    Some(current_grant) -> {
+      // Another refresh landed while this one waited.
+      use <- bool.guard(
+        when: fresh(current.access, current_grant, now_seconds()),
+        return: Ok(current),
+      )
+      case exchange_outcome(endpoint, current, current_grant) {
+        Renewed(next) | Unexpired(next) -> Ok(next)
+        RefusedFailure -> {
+          process.send(refused, Nil)
+          Error(refused_message)
         }
+        TransientFailure(reason) -> Error(reason)
       }
+    }
   }
 }
 
@@ -294,10 +307,11 @@ fn transient(
   grant: Grant,
   reason: String,
 ) -> Result(String, String) {
-  case stored.access != "" && grant.expires_at > now_seconds() {
-    True -> Ok(stored.access)
-    False -> Error("Could not refresh the Honcho sign-in: " <> reason)
-  }
+  use <- bool.guard(
+    when: stored.access != "" && grant.expires_at > now_seconds(),
+    return: Ok(stored.access),
+  )
+  Error("Could not refresh the Honcho sign-in: " <> reason)
 }
 
 /// The credential after a successful token response, keeping the saved

@@ -203,55 +203,54 @@ pub fn ensure(
   remote_session: String,
   check: fn() -> Result(Nil, String),
 ) -> Result(Nil, Failure) {
-  case config.valid_id(remote_session) {
-    False -> Error(Refused("Invalid Honcho session ID"))
-    True -> {
-      use _ <- result.try(identity(
-        dest,
-        "",
-        id_body(dest.workspace),
-        dest.workspace,
-        check,
-      ))
-      let peers = workspace(dest) <> "/peers"
-      use _ <- result.try(identity(
-        dest,
-        peers,
-        id_body(dest.human),
-        dest.human,
-        check,
-      ))
-      use _ <- result.try(identity(
-        dest,
-        peers,
-        id_body(dest.assistant),
-        dest.assistant,
-        check,
-      ))
-      // Queued and backfilled messages keep their original timestamps.
-      let membership = fn(observe) {
-        json.object([
-          #("observe_me", json.bool(observe)),
-          #("joined_at", json.string("1970-01-01T00:00:00Z")),
-        ])
-      }
-      let members =
-        json.object([
-          #(dest.human, membership(True)),
-          #(dest.assistant, membership(False)),
-        ])
-      identity(
-        dest,
-        workspace(dest) <> "/sessions",
-        json.object([
-          #("id", json.string(remote_session)),
-          #("peers", members),
-        ]),
-        remote_session,
-        check,
-      )
-    }
+  use <- bool.guard(
+    when: !config.valid_id(remote_session),
+    return: Error(Refused("Invalid Honcho session ID")),
+  )
+  use _ <- result.try(identity(
+    dest,
+    "",
+    id_body(dest.workspace),
+    dest.workspace,
+    check,
+  ))
+  let peers = workspace(dest) <> "/peers"
+  use _ <- result.try(identity(
+    dest,
+    peers,
+    id_body(dest.human),
+    dest.human,
+    check,
+  ))
+  use _ <- result.try(identity(
+    dest,
+    peers,
+    id_body(dest.assistant),
+    dest.assistant,
+    check,
+  ))
+  // Queued and backfilled messages keep their original timestamps.
+  let membership = fn(observe) {
+    json.object([
+      #("observe_me", json.bool(observe)),
+      #("joined_at", json.string("1970-01-01T00:00:00Z")),
+    ])
   }
+  let members =
+    json.object([
+      #(dest.human, membership(True)),
+      #(dest.assistant, membership(False)),
+    ])
+  identity(
+    dest,
+    workspace(dest) <> "/sessions",
+    json.object([
+      #("id", json.string(remote_session)),
+      #("peers", members),
+    ]),
+    remote_session,
+    check,
+  )
 }
 
 pub fn representation(

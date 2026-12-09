@@ -13,6 +13,7 @@ import albedo_sdk/http
 import albedo_sdk/key_environment.{type KeyEnvironment}
 import albedo_sdk/oauth
 import albedo_sdk/rotation
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -369,12 +370,11 @@ fn device_credential(
 }
 
 fn entitlement_error(user: Dict(String, Dynamic)) -> String {
-  case field(user, "can_signup_for_limited", decode.bool, False) {
-    True ->
-      "This GitHub account is not signed up for GitHub Copilot. Sign up for Copilot Free at https://github.com/features/copilot/plans and connect again."
-    False ->
-      "This GitHub account has no GitHub Copilot access; it needs an active Copilot subscription or a seat from an organization."
-  }
+  use <- bool.guard(
+    when: field(user, "can_signup_for_limited", decode.bool, False),
+    return: "This GitHub account is not signed up for GitHub Copilot. Sign up for Copilot Free at https://github.com/features/copilot/plans and connect again.",
+  )
+  "This GitHub account has no GitHub Copilot access; it needs an active Copilot subscription or a seat from an organization."
 }
 
 /// The stored credential for a GitHub token and its entitlement record,
@@ -507,41 +507,7 @@ fn mint(github: String) -> Result(Session, String) {
     buffered.Timeouts(10_000, 5000),
   ))
   case status {
-    200 -> {
-      use #(token, endpoint, relative, absolute) <- result.try(
-        json.parse_bits(body, {
-          use token <- decode.field("token", decode.string)
-          use endpoint <- decode.optional_field("endpoints", default_endpoint, {
-            use api <- decode.optional_field(
-              "api",
-              default_endpoint,
-              decode.string,
-            )
-            decode.success(api)
-          })
-          use relative <- decode.optional_field("refresh_in", 0, number())
-          use absolute <- decode.optional_field("expires_at", 0, number())
-          decode.success(#(token, endpoint, relative, absolute))
-        })
-        |> result.replace_error(
-          "GitHub returned an incomplete Copilot token response.",
-        ),
-      )
-      case token {
-        "" -> Error("GitHub returned an incomplete Copilot token response.")
-        _ -> {
-          let expires =
-            session_until(albedo_clock.system_ms(), relative, absolute)
-          let value =
-            Session(token, case model_catalog.root(endpoint) {
-              "" -> default_endpoint
-              endpoint -> endpoint
-            })
-          memo.put_until(sessions(), fingerprint(github), value, until: expires)
-          Ok(value)
-        }
-      }
-    }
+    200 -> decode_minted_session(github, body)
     401 -> Error("GitHub rejected this token; run /login to sign in again")
     403 | 404 -> {
       let value = Session(github, default_endpoint)
@@ -555,6 +521,39 @@ fn mint(github: String) -> Result(Session, String) {
     }
     _ -> Error(http.failure("GitHub Copilot token exchange", status, body))
   }
+}
+
+fn decode_minted_session(
+  github: String,
+  body: BitArray,
+) -> Result(Session, String) {
+  use #(token, endpoint, relative, absolute) <- result.try(
+    json.parse_bits(body, {
+      use token <- decode.field("token", decode.string)
+      use endpoint <- decode.optional_field("endpoints", default_endpoint, {
+        use api <- decode.optional_field("api", default_endpoint, decode.string)
+        decode.success(api)
+      })
+      use relative <- decode.optional_field("refresh_in", 0, number())
+      use absolute <- decode.optional_field("expires_at", 0, number())
+      decode.success(#(token, endpoint, relative, absolute))
+    })
+    |> result.replace_error(
+      "GitHub returned an incomplete Copilot token response.",
+    ),
+  )
+  use <- bool.guard(
+    when: token == "",
+    return: Error("GitHub returned an incomplete Copilot token response."),
+  )
+  let expires = session_until(albedo_clock.system_ms(), relative, absolute)
+  let value =
+    Session(token, case model_catalog.root(endpoint) {
+      "" -> default_endpoint
+      endpoint -> endpoint
+    })
+  memo.put_until(sessions(), fingerprint(github), value, until: expires)
+  Ok(value)
 }
 
 fn number() -> decode.Decoder(Int) {

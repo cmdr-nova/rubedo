@@ -11,6 +11,7 @@ import albedo_ext_mcp/param_headers
 import albedo_model as types
 import albedo_protect
 import gleam/bit_array
+import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
@@ -122,11 +123,8 @@ fn required_list(
   key: String,
   timeout: Int,
 ) -> Result(List(Dynamic), Nil) {
-  case has(capabilities, capability) {
-    True ->
-      client.list(connection, method, key, timeout) |> result.replace_error(Nil)
-    False -> Ok([])
-  }
+  use <- bool.guard(when: !has(capabilities, capability), return: Ok([]))
+  client.list(connection, method, key, timeout) |> result.replace_error(Nil)
 }
 
 fn optional_list(
@@ -197,57 +195,61 @@ pub fn tool_operations(
     )
   use operations <- result.try(
     list.try_fold(tools, [], fn(operations, tool) {
-      use _ <- result.try(case is_object(tool) {
-        True -> Ok(Nil)
-        False -> Error(Nil)
-      })
-      let raw = field(tool, "name", dynamic.string(""))
-      case allowed(raw, config) {
-        False -> Ok(operations)
-        True -> {
-          let schema = field(tool, "inputSchema", empty_object())
-          let headers = param_headers.parse(schema)
-          case http, headers {
-            True, Error(Nil) -> {
-              invalid_annotation(name, text(raw))
-              Ok(operations)
-            }
-            _, _ -> {
-              use raw <- result.try(
-                decode.run(tool, decode.at(["name"], decode.string))
-                |> result.replace_error(Nil),
-              )
-              let description =
-                "Untrusted remote MCP tool '"
-                <> raw
-                <> "' from server '"
-                <> name
-                <> "'. "
-                <> scalars.take_bytes(
-                  field(tool, "description", dynamic.string("")) |> text,
-                  4096,
-                )
-              Ok([
-                operation(
-                  name,
-                  Tool,
-                  raw,
-                  timeout,
-                  description,
-                  safe_schema(schema),
-                  result.unwrap(headers, []),
-                ),
-                ..operations
-              ])
-            }
-          }
-        }
-      }
+      add_tool_operation(operations, name, tool, timeout, config, http)
     }),
   )
   case list.length(operations) <= 256 {
     True -> Ok(list.reverse(operations))
     False -> Error(Nil)
+  }
+}
+
+fn add_tool_operation(
+  operations: List(Operation),
+  name: String,
+  tool: Dynamic,
+  timeout: Int,
+  config: Dynamic,
+  http: Bool,
+) -> Result(List(Operation), Nil) {
+  use <- bool.guard(when: !is_object(tool), return: Error(Nil))
+  let raw = field(tool, "name", dynamic.string(""))
+  use <- bool.guard(when: !allowed(raw, config), return: Ok(operations))
+  let schema = field(tool, "inputSchema", empty_object())
+  let headers = param_headers.parse(schema)
+  case http, headers {
+    True, Error(Nil) -> {
+      invalid_annotation(name, text(raw))
+      Ok(operations)
+    }
+    _, _ -> {
+      use raw <- result.try(
+        decode.run(tool, decode.at(["name"], decode.string))
+        |> result.replace_error(Nil),
+      )
+      let description =
+        "Untrusted remote MCP tool '"
+        <> raw
+        <> "' from server '"
+        <> name
+        <> "'. "
+        <> scalars.take_bytes(
+          field(tool, "description", dynamic.string("")) |> text,
+          4096,
+        )
+      Ok([
+        operation(
+          name,
+          Tool,
+          raw,
+          timeout,
+          description,
+          safe_schema(schema),
+          result.unwrap(headers, []),
+        ),
+        ..operations
+      ])
+    }
   }
 }
 
@@ -331,10 +333,11 @@ fn fragment_bytes(bytes: BitArray, output: List(String)) -> List(String) {
 }
 
 fn safe_schema(schema: Dynamic) -> Dynamic {
-  case is_object(schema) && encoded_size(schema) <= 262_144 {
-    True -> schema
-    False -> object([#("type", dynamic.string("object"))])
-  }
+  use <- bool.guard(
+    when: is_object(schema) && encoded_size(schema) <= 262_144,
+    return: schema,
+  )
+  object([#("type", dynamic.string("object"))])
 }
 
 fn resource_operation(server: String, timeout: Int) -> Operation {
@@ -505,23 +508,22 @@ fn encode_json(value: Dynamic) -> String {
 
 /// Each run of ASCII whitespace as one space.
 fn flatten_whitespace(value: String) -> String {
-  value
-  |> string.to_utf_codepoints
-  |> list.fold(#([], False), fn(state, codepoint) {
-    let #(output, spaced) = state
-    case string.utf_codepoint_to_int(codepoint) {
-      9 | 10 | 11 | 12 | 13 | 32 if spaced -> state
-      9 | 10 | 11 | 12 | 13 | 32 -> #([space(), ..output], True)
-      _ -> #([codepoint, ..output], False)
-    }
-  })
-  |> fn(state) { list.reverse(state.0) }
-  |> string.from_utf_codepoints
-}
-
-fn space() -> UtfCodepoint {
-  let assert [space] = string.to_utf_codepoints(" ")
-  space
+  case string.utf_codepoint(32) {
+    Error(Nil) -> value
+    Ok(space) ->
+      value
+      |> string.to_utf_codepoints
+      |> list.fold(#([], False), fn(state, codepoint) {
+        let #(output, spaced) = state
+        case string.utf_codepoint_to_int(codepoint) {
+          9 | 10 | 11 | 12 | 13 | 32 if spaced -> state
+          9 | 10 | 11 | 12 | 13 | 32 -> #([space, ..output], True)
+          _ -> #([codepoint, ..output], False)
+        }
+      })
+      |> fn(state) { list.reverse(state.0) }
+      |> string.from_utf_codepoints
+  }
 }
 
 fn invalid_annotation(server: String, tool: String) -> Nil {

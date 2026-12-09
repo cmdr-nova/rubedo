@@ -16,6 +16,7 @@ import albedo_env/log
 import albedo_ext_mcp/client
 import albedo_ext_mcp/param_headers
 import albedo_model
+import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/int
@@ -88,26 +89,25 @@ pub type Batch {
 /// cannot be asked for events. A modern server is required: the extension
 /// relies on per-request capabilities, which older revisions do not have.
 pub fn support(connection: client.Client) -> Result(Dynamic, client.Failure) {
-  case client.modern(connection) {
-    False ->
-      Error(client.Invalid(
-        "the MCP server speaks a revision without extension negotiation",
-      ))
-    True ->
-      case client.extension(connection, identifier) {
-        Some(settings) ->
-          case is_object(settings) {
-            True -> Ok(settings)
-            False ->
-              Error(client.Invalid(
-                "the MCP server's Events extension settings are not an object",
-              ))
-          }
-        None ->
+  use <- bool.guard(
+    when: !client.modern(connection),
+    return: Error(client.Invalid(
+      "the MCP server speaks a revision without extension negotiation",
+    )),
+  )
+  case client.extension(connection, identifier) {
+    Some(settings) ->
+      case is_object(settings) {
+        True -> Ok(settings)
+        False ->
           Error(client.Invalid(
-            "the MCP server does not advertise the Events extension",
+            "the MCP server's Events extension settings are not an object",
           ))
       }
+    None ->
+      Error(client.Invalid(
+        "the MCP server does not advertise the Events extension",
+      ))
   }
 }
 
@@ -205,10 +205,11 @@ fn pages(
 fn unique(
   descriptors: List(Descriptor),
 ) -> Result(List(Descriptor), client.Failure) {
-  case unique_names(descriptors, set.new()) {
-    True -> Ok(descriptors)
-    False -> Error(client.Invalid("events/list listed an event type twice"))
-  }
+  use <- bool.guard(
+    when: unique_names(descriptors, set.new()),
+    return: Ok(descriptors),
+  )
+  Error(client.Invalid("events/list listed an event type twice"))
 }
 
 fn unique_names(descriptors: List(Descriptor), seen: Set(String)) -> Bool {
@@ -563,11 +564,11 @@ fn cursor_value(
   what: String,
   cursor: String,
 ) -> Result(Option(String), client.Failure) {
-  case cursor != "" && string.code_unit_size(cursor) <= max_cursor_bytes {
-    True -> Ok(Some(cursor))
-    False ->
-      Error(client.Invalid("the MCP server answered with an unusable " <> what))
-  }
+  use <- bool.guard(
+    when: cursor != "" && string.code_unit_size(cursor) <= max_cursor_bytes,
+    return: Ok(Some(cursor)),
+  )
+  Error(client.Invalid("the MCP server answered with an unusable " <> what))
 }
 
 /// Each page's descriptors, keeping the ones the server listed and dropping

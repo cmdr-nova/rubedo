@@ -3,6 +3,7 @@ import albedo_sdk/links
 import albedo_sdk/storage
 import albedo_sdk/worktree.{type Origins}
 import albedo_sqlite
+import gleam/bool
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -84,10 +85,11 @@ pub fn reattribute_workspace(
 }
 
 fn valid_cwd(cwd: String) -> Result(Nil, Error) {
-  case cwd == legacy_cwd || cwd == "" {
-    True -> Error(Invalid("reserved or empty cwd"))
-    False -> Ok(Nil)
-  }
+  use <- bool.guard(
+    when: cwd == legacy_cwd || cwd == "",
+    return: Error(Invalid("reserved or empty cwd")),
+  )
+  Ok(Nil)
 }
 
 pub fn status_name(status: Status) -> String {
@@ -296,20 +298,17 @@ fn validate(
   session: Option(a),
   run: Option(b),
 ) -> Result(Nil, Error) {
-  case
-    string.trim(title) == ""
-    || string.code_unit_size(title) > 4096
-    || string.code_unit_size(notes) > 32_768
-  {
-    True ->
-      Error(Invalid(
-        "title must be nonempty and <= 4096 bytes; notes <= 32768 bytes",
-      ))
-    False ->
-      case session, run {
-        None, Some(_) -> Error(Invalid("a run requires a session"))
-        _, _ -> Ok(Nil)
-      }
+  use <- bool.guard(
+    when: string.trim(title) == ""
+      || string.code_unit_size(title) > 4096
+      || string.code_unit_size(notes) > 32_768,
+    return: Error(Invalid(
+      "title must be nonempty and <= 4096 bytes; notes <= 32768 bytes",
+    )),
+  )
+  case session, run {
+    None, Some(_) -> Error(Invalid("a run requires a session"))
+    _, _ -> Ok(Nil)
   }
 }
 

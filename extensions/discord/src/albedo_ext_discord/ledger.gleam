@@ -28,6 +28,7 @@ import albedo_sdk/sessions
 import albedo_sdk/settings
 import albedo_sdk/storage
 import gleam/bit_array
+import gleam/bool
 import gleam/dict
 import gleam/json
 import gleam/list
@@ -711,7 +712,7 @@ pub fn delete_at(
   )
   // The bot keeps its token until its row is gone. A failure to remove the
   // token here leaves it for `sweep_tokens`.
-  let _ =
+  let _forgotten =
     credentials.forget(
       home,
       creds_section,
@@ -928,12 +929,9 @@ pub fn whitelisted(
   owner_id: String,
   user_id: String,
 ) -> Result(Bool, String) {
-  case user_id == owner_id {
-    True -> Ok(True)
-    False ->
-      ledger_sql.whitelisted(db: connection, bot: bot, user_id: user_id)
-      |> result.map(fn(rows) { rows != [] })
-  }
+  use <- bool.guard(when: user_id == owner_id, return: Ok(True))
+  ledger_sql.whitelisted(db: connection, bot: bot, user_id: user_id)
+  |> result.map(fn(rows) { rows != [] })
 }
 
 pub fn may_dm(
@@ -1005,10 +1003,11 @@ pub fn visible(
 }
 
 fn validate_name(name: String) -> Result(Nil, Error) {
-  case string.trim(name) != "" && scalars.length(name) <= 64 {
-    True -> Ok(Nil)
-    False -> Error(Invalid("name must be 1–64 characters"))
-  }
+  use <- bool.guard(
+    when: string.trim(name) != "" && scalars.length(name) <= 64,
+    return: Ok(Nil),
+  )
+  Error(Invalid("name must be 1–64 characters"))
 }
 
 fn validate_token(token: String) -> Result(Nil, Error) {

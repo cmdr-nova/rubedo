@@ -129,7 +129,7 @@ pub fn seams(
     pairs: fn() { channels_ledger.pairs(scope) },
     standing:,
     end_session: fn(session) {
-      let _ = channels_ledger.end_session(scope, session)
+      let _removed = channels_ledger.end_session(scope, session)
       Nil
     },
     open:,
@@ -145,7 +145,8 @@ pub fn seams(
       )
     },
     report: fn(pair, status, detail) {
-      let _ = channels_ledger.report(scope, pair.0, pair.1, status, detail)
+      let _reported =
+        channels_ledger.report(scope, pair.0, pair.1, status, detail)
       Nil
     },
   )
@@ -312,7 +313,7 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
           process.is_alive(worker.pid)
         })
       let state = reconcile(State(..state, workers:))
-      let _ = albedo_clock.send_after(state.self, tick_ms, Tick)
+      let _timer = albedo_clock.send_after(state.self, tick_ms, Tick)
       actor.continue(State(..state, leases: leases.sweep(state.leases)))
     }
   }
@@ -444,7 +445,7 @@ fn spawn_worker(
       let wake = process.new_subject()
       process.send(started, wake)
       let context = Context(seams, manager, pair, wake, process.new_subject())
-      let _ =
+      let _completed =
         albedo_protect.attempt(fn() {
           step(context, server, debounce_ms, Waiting(0, now()))
         })

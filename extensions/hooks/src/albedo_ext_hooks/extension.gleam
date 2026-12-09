@@ -9,6 +9,7 @@ import albedo_sdk/helper
 import albedo_sdk/hook
 import albedo_sdk/settings
 import gleam/bit_array
+import gleam/bool
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/int
@@ -210,25 +211,28 @@ pub fn configured(config: String, event: String) -> Bool {
 fn config_state(config: String, event: String) -> ConfigState {
   case albedo_file.read_prefix(config, max_config_bytes + 1) {
     Error(_) -> Absent
-    Ok(bytes) ->
-      case bit_array.byte_size(bytes) > max_config_bytes {
-        True -> Oversized
-        False -> {
-          let hooks =
-            decode.at(["hooks"], decode.dict(decode.string, decode.dynamic))
-          case json.parse_bits(bytes, hooks) {
-            Error(_) -> Configured
-            Ok(hooks) ->
-              case dict.get(hooks, event) {
-                Ok(commands) ->
-                  case decode.run(commands, decode.list(decode.dynamic)) {
-                    Ok([_, ..]) -> Configured
-                    _ -> Unconfigured
-                  }
-                Error(_) -> Unconfigured
-              }
-          }
-        }
+    Ok(bytes) -> parse_config_state(bytes, event)
+  }
+}
+
+fn parse_config_state(bytes: BitArray, event: String) -> ConfigState {
+  use <- bool.guard(
+    when: bit_array.byte_size(bytes) > max_config_bytes,
+    return: Oversized,
+  )
+  let hooks = decode.at(["hooks"], decode.dict(decode.string, decode.dynamic))
+  case json.parse_bits(bytes, hooks) {
+    Error(_) -> Configured
+    Ok(hooks) ->
+      case
+        dict.get(hooks, event)
+        |> result.try(fn(commands) {
+          decode.run(commands, decode.list(decode.dynamic))
+          |> result.replace_error(Nil)
+        })
+      {
+        Ok([_, ..]) -> Configured
+        _ -> Unconfigured
       }
   }
 }

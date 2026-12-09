@@ -15,6 +15,7 @@ import albedo_protect
 import albedo_sdk/http
 import albedo_sdk/network_context
 import gleam/bit_array
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -73,37 +74,40 @@ pub fn ensure(
         _ -> []
       }
     })
-  case images == [] || quarantined(home, account) || auth.1 == "" {
-    True -> Nil
-    False -> {
-      let _ =
-        albedo_protect.attempt(fn() {
-          let Snapshot(cached) = snapshot(home, account)
-          let missing =
-            images
-            |> list.fold(dict.new(), fn(images, image) {
-              dict.insert(images, types.image_identity(image), image)
-            })
-            |> dict.to_list
-            |> list.filter(fn(item) { !dict.has_key(cached, item.0) })
-          case missing {
-            [] -> Nil
-            _ -> {
-              let _ =
-                albedo_file.with_lock(
-                  albedo_file.join(home, "claude-files.upload"),
-                  albedo_file.Within(50),
-                  fn() {
-                    ensure_admitted(home, auth, account, endpoint, missing)
-                  },
-                )
-              Nil
-            }
-          }
-        })
-      Nil
-    }
-  }
+  use <- bool.guard(
+    when: images == [] || quarantined(home, account) || auth.1 == "",
+    return: Nil,
+  )
+  let _attempted =
+    albedo_protect.attempt(fn() {
+      ensure_missing(home, auth, account, endpoint, images)
+    })
+  Nil
+}
+
+fn ensure_missing(
+  home: String,
+  auth: #(String, String),
+  account: String,
+  endpoint: String,
+  images: List(types.Image),
+) -> Nil {
+  let Snapshot(cached) = snapshot(home, account)
+  let missing =
+    images
+    |> list.fold(dict.new(), fn(seen, image) {
+      dict.insert(seen, types.image_identity(image), image)
+    })
+    |> dict.to_list
+    |> list.filter(fn(item) { !dict.has_key(cached, item.0) })
+  use <- bool.guard(when: missing == [], return: Nil)
+  let _locked =
+    albedo_file.with_lock(
+      albedo_file.join(home, "claude-files.upload"),
+      albedo_file.Within(50),
+      fn() { ensure_admitted(home, auth, account, endpoint, missing) },
+    )
+  Nil
 }
 
 fn ensure_admitted(
@@ -135,34 +139,32 @@ fn ensure_admitted(
       Ok(#(item.0, entry))
     })
     |> list.filter_map(fn(value) { value })
-  case uploaded {
-    [] -> Ok(Nil)
-    _ -> {
-      use saved <- result.try(
-        albedo_file.with_lock(
-          albedo_file.join(home, cache_name),
-          albedo_file.Forever,
-          fn() {
-            case generation(home, account) == ticket {
-              False -> Ok(Nil)
-              True -> {
-                use cache <- result.try(load(home))
-                use entries <- result.try(account_entries(cache, account))
-                let entries =
-                  dict.filter(entries, fn(_, entry) { !expired(entry) })
-                let entries =
-                  list.fold(uploaded, entries, fn(entries, item) {
-                    dict.insert(entries, item.0, item.1)
-                  })
-                save_account(home, cache, account, entries)
-              }
-            }
-          },
-        ),
-      )
-      saved
-    }
-  }
+  use <- bool.guard(when: uploaded == [], return: Ok(Nil))
+  use saved <- result.try(
+    albedo_file.with_lock(
+      albedo_file.join(home, cache_name),
+      albedo_file.Forever,
+      fn() { merge_uploaded(home, account, ticket, uploaded) },
+    ),
+  )
+  saved
+}
+
+fn merge_uploaded(
+  home: String,
+  account: String,
+  ticket: Generation,
+  uploaded: List(#(String, Entry)),
+) -> Result(Nil, Nil) {
+  use <- bool.guard(when: generation(home, account) != ticket, return: Ok(Nil))
+  use cache <- result.try(load(home))
+  use entries <- result.try(account_entries(cache, account))
+  let entries = dict.filter(entries, fn(_, entry) { !expired(entry) })
+  let entries =
+    list.fold(uploaded, entries, fn(acc, item) {
+      dict.insert(acc, item.0, item.1)
+    })
+  save_account(home, cache, account, entries)
 }
 
 /// Capture fresh handles once per encoding. Invalid or quarantined caches
@@ -199,25 +201,24 @@ pub fn source(
 /// Quarantine this caller and fence in-flight uploads before purging handles.
 /// Advancing the generation even on a failed purge prevents stale publication.
 pub fn reject(home: String, account: String, body: String) -> Nil {
-  case string.contains(body, "file_id") || string.contains(body, "file_0") {
-    False -> Nil
-    True -> {
-      quarantine(home, account)
-      let _ =
-        albedo_protect.attempt(fn() {
-          albedo_file.with_lock(
-            albedo_file.join(home, cache_name),
-            albedo_file.Forever,
-            fn() {
-              let _ = invalidate(home, account)
-              use cache <- result.try(load(home))
-              save_account(home, cache, account, dict.new())
-            },
-          )
-        })
-      Nil
-    }
-  }
+  use <- bool.guard(
+    when: !string.contains(body, "file_id") && !string.contains(body, "file_0"),
+    return: Nil,
+  )
+  quarantine(home, account)
+  let _purged =
+    albedo_protect.attempt(fn() {
+      albedo_file.with_lock(
+        albedo_file.join(home, cache_name),
+        albedo_file.Forever,
+        fn() {
+          let _generation = invalidate(home, account)
+          use cache <- result.try(load(home))
+          save_account(home, cache, account, dict.new())
+        },
+      )
+    })
+  Nil
 }
 
 /// Called under the cache file mutex. A fresh generation fences old upload

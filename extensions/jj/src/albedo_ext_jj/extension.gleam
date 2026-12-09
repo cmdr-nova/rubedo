@@ -366,56 +366,76 @@ fn remove(
           // none for a workspace made before them), this directory cannot be
           // told from a newer workspace that took the name after jj forgot
           // this one, and forgetting the name would forget that one.
-          use root <- result.try(case entry.path {
-            Some(root) ->
-              case worktree.same_dir(root, path) {
-                True -> Ok(root)
-                False ->
-                  Error(worktree.Elsewhere(
-                    "jj workspace '"
-                    <> name
-                    <> "' is at "
-                    <> root
-                    <> ", not "
-                    <> path,
-                  ))
-              }
-            None ->
-              Error(worktree.Elsewhere(
-                "jj does not record where workspace '"
-                <> name
-                <> "' is, so "
-                <> path
-                <> " cannot be confirmed as it; run `jj workspace forget "
-                <> name
-                <> "` first if it is",
-              ))
-          })
-          use _ <- result.try(case force {
-            True -> Ok(Nil)
-            False ->
-              guard_changes(run, repo, name, path)
-              |> result.map_error(worktree.Unclean)
-          })
+          use root <- result.try(recorded_root(name, path, entry.path))
+          use _ <- result.try(guard_unforced(run, repo, name, path, force))
           // The checks above read the directory over time; it must still be
           // the one they started on, and still this workspace.
-          use _ <- result.try(case worktree.dir_identity(path) {
-            Ok(Some(now)) if now == checked ->
-              confirm_identity(repo, name, path)
-              |> result.map_error(worktree.Elsewhere)
-            _ ->
-              Error(worktree.Elsewhere(
-                path
-                <> " changed while jj workspace '"
-                <> name
-                <> "' was checked",
-              ))
-          })
+          use _ <- result.try(confirm_unchanged(
+            repo,
+            name,
+            path,
+            worktree.dir_identity(path) == Ok(Some(checked)),
+          ))
           forget(run, repo, name, Some(root), force)
         }
       }
     }
   }
+}
+
+fn recorded_root(
+  name: String,
+  path: String,
+  recorded_path: Option(String),
+) -> Result(String, worktree.RemoveError) {
+  case recorded_path {
+    Some(root) ->
+      case worktree.same_dir(root, path) {
+        True -> Ok(root)
+        False ->
+          Error(worktree.Elsewhere(
+            "jj workspace '" <> name <> "' is at " <> root <> ", not " <> path,
+          ))
+      }
+    None ->
+      Error(worktree.Elsewhere(
+        "jj does not record where workspace '"
+        <> name
+        <> "' is, so "
+        <> path
+        <> " cannot be confirmed as it; run `jj workspace forget "
+        <> name
+        <> "` first if it is",
+      ))
+  }
+}
+
+fn guard_unforced(
+  run: Runner,
+  repo: worktree.Repo,
+  name: String,
+  path: String,
+  force: Bool,
+) -> Result(Nil, worktree.RemoveError) {
+  use <- bool.guard(when: force, return: Ok(Nil))
+  guard_changes(run, repo, name, path)
+  |> result.map_error(worktree.Unclean)
+}
+
+fn confirm_unchanged(
+  repo: worktree.Repo,
+  name: String,
+  path: String,
+  unchanged: Bool,
+) -> Result(Nil, worktree.RemoveError) {
+  use <- bool.guard(
+    when: !unchanged,
+    return: Error(worktree.Elsewhere(
+      path <> " changed while jj workspace '" <> name <> "' was checked",
+    )),
+  )
+  confirm_identity(repo, name, path)
+  |> result.map_error(worktree.Elsewhere)
 }
 
 /// Forget `name` only while jj still lists it at `root`, the root the
@@ -528,17 +548,7 @@ pub fn workspace_field(
             <<_:bytes-size(8), rest:bytes>> -> workspace_field(rest, found)
             _ -> Error(Nil)
           }
-        2 -> {
-          use #(size, rest) <- result.try(varint(rest, 0, 1))
-          case rest {
-            <<value:bytes-size(size), rest:bytes>> ->
-              workspace_field(rest, case key / 8 {
-                3 -> bit_array.to_string(value)
-                _ -> found
-              })
-            _ -> Error(Nil)
-          }
-        }
+        2 -> workspace_bytes_field(key, rest, found)
         5 ->
           case rest {
             <<_:bytes-size(4), rest:bytes>> -> workspace_field(rest, found)
@@ -547,6 +557,22 @@ pub fn workspace_field(
         _ -> Error(Nil)
       }
     }
+  }
+}
+
+fn workspace_bytes_field(
+  key: Int,
+  rest: BitArray,
+  found: Result(String, Nil),
+) -> Result(String, Nil) {
+  use #(size, rest) <- result.try(varint(rest, 0, 1))
+  case rest {
+    <<value:bytes-size(size), rest:bytes>> ->
+      workspace_field(rest, case key / 8 {
+        3 -> bit_array.to_string(value)
+        _ -> found
+      })
+    _ -> Error(Nil)
   }
 }
 

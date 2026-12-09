@@ -383,25 +383,11 @@ fn tools(request: types.Request) -> Result(Option(Json), types.Error) {
     _, [] -> Error(types.InvalidRequest("Converse tool choice requires tools"))
     choice, tools -> {
       use specs <- result.try(list.try_map(tools, tool_block))
-      use selection <- result.try(case choice {
-        None -> Ok([])
-        Some(types.AutoTool) ->
-          Ok([#("toolChoice", json.object([#("auto", json.object([]))]))])
-        Some(types.AnyTool) ->
-          forced_choice(request.model, "any", json.object([]))
-        Some(types.NamedTool(name)) -> {
-          use <- bool.guard(
-            !list.any(tools, fn(t) { t.name == name }),
-            Error(types.InvalidRequest("unknown named Converse tool")),
-          )
-          forced_choice(
-            request.model,
-            "tool",
-            json.object([#("name", json.string(name))]),
-          )
-        }
-        Some(types.NoTool) -> Ok([])
-      })
+      use selection <- result.try(tool_choice_fields(
+        request.model,
+        choice,
+        tools,
+      ))
       Ok(
         Some(
           json.object([#("tools", json.preprocessed_array(specs)), ..selection]),
@@ -411,21 +397,39 @@ fn tools(request: types.Request) -> Result(Option(Json), types.Error) {
   }
 }
 
+fn tool_choice_fields(
+  model: String,
+  choice: Option(types.ToolChoice),
+  tools: List(types.Tool),
+) -> Result(List(#(String, Json)), types.Error) {
+  case choice {
+    None | Some(types.NoTool) -> Ok([])
+    Some(types.AutoTool) ->
+      Ok([#("toolChoice", json.object([#("auto", json.object([]))]))])
+    Some(types.AnyTool) -> forced_choice(model, "any", json.object([]))
+    Some(types.NamedTool(name)) -> {
+      use <- bool.guard(
+        !list.any(tools, fn(tool) { tool.name == name }),
+        Error(types.InvalidRequest("unknown named Converse tool")),
+      )
+      forced_choice(model, "tool", json.object([#("name", json.string(name))]))
+    }
+  }
+}
+
 fn forced_choice(
   model: String,
   kind: String,
   value: Json,
 ) -> Result(List(#(String, Json)), types.Error) {
-  case
-    string.contains(model, "anthropic.claude")
-    || string.contains(model, "amazon.nova")
-  {
-    True -> Ok([#("toolChoice", json.object([#(kind, value)]))])
-    False ->
-      Error(types.Unsupported(
-        "forced Converse tool choice is supported here only for Claude and Nova",
-      ))
-  }
+  use <- bool.guard(
+    when: !string.contains(model, "anthropic.claude")
+      && !string.contains(model, "amazon.nova"),
+    return: Error(types.Unsupported(
+      "forced Converse tool choice is supported here only for Claude and Nova",
+    )),
+  )
+  Ok([#("toolChoice", json.object([#(kind, value)]))])
 }
 
 // As in the Claude/Messages adapter, strict is a provider-specific hint,
@@ -500,63 +504,75 @@ fn add(
         ]),
       )
     types.Replay(item) -> {
-      use <- bool.guard(
-        types.replay_protocol(item) != types.ChatCompletions,
-        Error(types.InvalidRequest("cannot replay output across protocols")),
-      )
-      use message <- result.try(
-        types.inspect_item(item, replay.message_decoder(detail_decoder(model)))
-        |> result.replace_error(types.InvalidRequest(
-          "invalid Converse assistant replay",
-        )),
-      )
-      use blocks <- result.try(case message.details {
-        [] -> {
-          use calls <- result.map(list.try_map(message.calls, tool_use_block))
-          list.append(
-            case message.text {
-              "" -> []
-              text -> [text_block(text)]
-            },
-            calls,
-          )
-        }
-        [blocks] -> Ok(list.map(blocks, types.encode_value))
-        _ ->
-          Error(types.InvalidRequest("multiple Converse replay block envelopes"))
-      })
+      use blocks <- result.try(replay_blocks(item, model))
       Ok(push(acc, "assistant", blocks))
     }
+  }
+}
+
+fn replay_blocks(
+  item: types.ReplayItem,
+  model: String,
+) -> Result(List(Json), types.Error) {
+  use <- bool.guard(
+    types.replay_protocol(item) != types.ChatCompletions,
+    Error(types.InvalidRequest("cannot replay output across protocols")),
+  )
+  use message <- result.try(
+    types.inspect_item(item, replay.message_decoder(detail_decoder(model)))
+    |> result.replace_error(types.InvalidRequest(
+      "invalid Converse assistant replay",
+    )),
+  )
+  case message.details {
+    [] -> {
+      use calls <- result.map(list.try_map(message.calls, tool_use_block))
+      list.append(
+        case message.text {
+          "" -> []
+          text -> [text_block(text)]
+        },
+        calls,
+      )
+    }
+    [blocks] -> Ok(list.map(blocks, types.encode_value))
+    _ -> Error(types.InvalidRequest("multiple Converse replay block envelopes"))
   }
 }
 
 fn detail_decoder(model: String) -> decode.Decoder(Option(List(Dynamic))) {
   use kind <- decode.optional_field("type", "", decode.string)
   case kind {
-    "bedrock_converse" -> {
-      use origin <- decode.optional_field("model", "", decode.string)
-      use blocks <- decode.field("blocks", decode.list(decode.dynamic))
-      // A turn with no blocks replays as no message at all.
-      case list.all(blocks, valid_replay_block) {
-        False ->
-          decode.failure(None, "Converse replay blocks must be content unions")
-        True ->
-          case origin == model && origin != "" {
-            True -> decode.success(Some(blocks))
-            False ->
-              case list.all(blocks, portable_block) {
-                True -> decode.success(None)
-                False ->
-                  decode.failure(
-                    None,
-                    "Converse opaque replay requires the exact nonempty origin model id",
-                  )
-              }
-          }
-      }
-    }
+    "bedrock_converse" -> converse_detail_decoder(model)
     _ -> decode.success(None)
   }
+}
+
+fn converse_detail_decoder(
+  model: String,
+) -> decode.Decoder(Option(List(Dynamic))) {
+  use origin <- decode.optional_field("model", "", decode.string)
+  use blocks <- decode.field("blocks", decode.list(decode.dynamic))
+  // A turn with no blocks replays as no message at all.
+  use <- bool.guard(
+    when: !list.all(blocks, valid_replay_block),
+    return: decode.failure(
+      None,
+      "Converse replay blocks must be content unions",
+    ),
+  )
+  use <- bool.guard(
+    when: origin == model && origin != "",
+    return: decode.success(Some(blocks)),
+  )
+  use <- bool.guard(
+    when: list.all(blocks, portable_block),
+    return: decode.success(None),
+  )
+  decode.failure(
+    None,
+    "Converse opaque replay requires the exact nonempty origin model id",
+  )
 }
 
 fn valid_replay_block(block: Dynamic) -> Bool {

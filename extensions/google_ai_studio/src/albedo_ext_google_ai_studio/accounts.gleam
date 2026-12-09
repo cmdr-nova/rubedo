@@ -98,10 +98,11 @@ pub fn endpoint(
 /// Shared discovery is endpoint-scoped, not provider-scoped. Blank and
 /// custom URLs must not advertise Google's keys to other providers.
 pub fn environment_names(endpoint: String) -> List(String) {
-  case catalog.root(string.trim(endpoint)) == default_endpoint {
-    True -> environment_variables
-    False -> []
-  }
+  use <- bool.guard(
+    when: catalog.root(string.trim(endpoint)) != default_endpoint,
+    return: [],
+  )
+  environment_variables
 }
 
 pub fn base_url(value: String) -> String {

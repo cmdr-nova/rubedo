@@ -16,6 +16,7 @@ import albedo_ports/subprocess
 import albedo_sdk/priv
 import albedo_sdk/settings
 import gleam/bit_array
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -243,22 +244,24 @@ fn validate_secret(field: String, value: Dynamic) -> Result(Nil, Nil) {
       text(id) |> result.replace(Nil)
     }
     "headers" | "env" if null -> Ok(Nil)
-    "headers" | "env" -> {
-      use changes <- result.try(object(value))
-      dict.to_list(changes)
-      |> list.try_each(fn(entry) {
-        let #(target, change) = entry
-        use <- check(valid_target(field, target))
-        case change == term.json_null(), text(change) {
-          True, _ -> Ok(Nil)
-          False, Ok(literal) ->
-            check(field != "headers" || !has_newline(literal), fn() { Ok(Nil) })
-          False, Error(Nil) -> Error(Nil)
-        }
-      })
-    }
+    "headers" | "env" -> validate_secret_entries(field, value)
     _ -> Error(Nil)
   }
+}
+
+fn validate_secret_entries(field: String, value: Dynamic) -> Result(Nil, Nil) {
+  use changes <- result.try(object(value))
+  dict.to_list(changes)
+  |> list.try_each(fn(entry) {
+    let #(target, change) = entry
+    use <- check(valid_target(field, target))
+    case change == term.json_null(), text(change) {
+      True, _ -> Ok(Nil)
+      False, Ok(literal) ->
+        check(field != "headers" || !has_newline(literal), fn() { Ok(Nil) })
+      False, Error(Nil) -> Error(Nil)
+    }
+  })
 }
 
 /// A server entry names exactly one transport, so the references of another
@@ -481,10 +484,8 @@ fn all_bytes(bytes: BitArray, valid: fn(Int) -> Bool) -> Bool {
 }
 
 fn check(condition: Bool, next: fn() -> Result(a, Nil)) -> Result(a, Nil) {
-  case condition {
-    True -> next()
-    False -> Error(Nil)
-  }
+  use <- bool.guard(when: !condition, return: Error(Nil))
+  next()
 }
 
 fn object(value: Dynamic) -> Result(Dict(String, Dynamic), Nil) {

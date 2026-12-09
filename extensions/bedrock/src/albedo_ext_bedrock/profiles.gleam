@@ -68,25 +68,33 @@ pub fn resolve(
   case arn(model), saved(home, model) {
     Ok(Arn(resource: "application-inference-profile", partition:, region:, ..)),
       Error(Nil)
-    -> {
-      case memo.get(failures(), model) {
-        Ok(Nil) -> Nil
-        Error(Nil) ->
-          case
-            auth()
-            |> result.replace_error(Nil)
-            |> result.try(ask(model, partition, region, _, now))
-          {
-            Ok(id) -> {
-              memo.remove(failures(), model)
-              save(home, model, id)
-            }
-            Error(Nil) ->
-              memo.put_for(failures(), model, Nil, for: retry_after_ms)
-          }
-      }
-    }
+    -> resolve_profile(home, model, partition, region, auth, now)
     _, _ -> Nil
+  }
+}
+
+fn resolve_profile(
+  home: String,
+  model: String,
+  partition: String,
+  region: String,
+  auth: fn() -> Result(wire.Auth, String),
+  now: Int,
+) -> Nil {
+  case memo.get(failures(), model) {
+    Ok(Nil) -> Nil
+    Error(Nil) ->
+      case
+        auth()
+        |> result.replace_error(Nil)
+        |> result.try(ask(model, partition, region, _, now))
+      {
+        Ok(id) -> {
+          memo.remove(failures(), model)
+          save(home, model, id)
+        }
+        Error(Nil) -> memo.put_for(failures(), model, Nil, for: retry_after_ms)
+      }
   }
 }
 
@@ -184,7 +192,7 @@ pub fn save(home: String, arn: String, model: String) -> Nil {
         |> dict.to_list
         |> json.object
         |> json.to_string
-      let _ =
+      let _written =
         albedo_file.write_private(
           albedo_file.join(home, "bedrock-inference-profiles.json"),
           <<entries:utf8>>,

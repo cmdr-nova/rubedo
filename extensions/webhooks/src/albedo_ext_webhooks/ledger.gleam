@@ -999,14 +999,13 @@ fn validate_ascii(
   allowed: String,
   error: String,
 ) -> Result(Nil, Error) {
-  case
-    string.code_unit_size(text) > 0
-    && string.code_unit_size(text) <= 64
-    && ascii_charset(text, allowed)
-  {
-    True -> Ok(Nil)
-    False -> Error(Invalid(error))
-  }
+  use <- bool.guard(
+    when: string.code_unit_size(text) > 0
+      && string.code_unit_size(text) <= 64
+      && ascii_charset(text, allowed),
+    return: Ok(Nil),
+  )
+  Error(Invalid(error))
 }
 
 fn validate_header(header: String) -> Result(Nil, Error) {
@@ -1018,17 +1017,13 @@ fn validate_header(header: String) -> Result(Nil, Error) {
 }
 
 fn validate_prefix(prefix: String) -> Result(Nil, Error) {
-  case
-    string.code_unit_size(prefix) <= 32
-    && !string.contains(prefix, "\r")
-    && !string.contains(prefix, "\n")
-  {
-    True -> Ok(Nil)
-    False ->
-      Error(Invalid(
-        "signature prefix must be at most 32 bytes with no newlines",
-      ))
-  }
+  use <- bool.guard(
+    when: string.code_unit_size(prefix) <= 32
+      && !string.contains(prefix, "\r")
+      && !string.contains(prefix, "\n"),
+    return: Ok(Nil),
+  )
+  Error(Invalid("signature prefix must be at most 32 bytes with no newlines"))
 }
 
 pub fn set_enabled(
@@ -1091,7 +1086,7 @@ pub fn delete_at(
   // The row is gone, so its key can no longer verify anything. The delete
   // does not read creds.json, so an unreadable file cannot stop it, and a
   // failure to remove the key here leaves it for `sweep_secrets`.
-  let _ =
+  let _forgotten =
     credentials.forget(
       home,
       creds_section,
@@ -1238,68 +1233,83 @@ pub fn accept_at(
           |> result.map_error(Storage),
         )
         use <- answer
-        case verify(body, signature, secret, row.signature_prefix), moved {
-          False, _ -> Error(Unauthorized)
-          // Refused for good: the first refusal marks the hook noted, so only
-          // it tells the session.
-          True, Some(#(url, noted)) -> {
-            use _ <- result.try(
-              ledger_sql.mark_move_noted(db: connection, id: id)
-              |> result.map_error(Storage),
-            )
-            let url = case url {
-              "" -> None
-              url -> Some(url)
-            }
-            Error(Gone(session, name, url, !noted))
-          }
-          True, None ->
-            case selection.deliverable_in(db, connection, session, "webhooks") {
-              False -> Error(NotFound)
-              True ->
-                case event_key {
-                  Some(key) -> {
-                    use earlier <- result.try(
-                      transfer.occurred_in(
-                        db,
-                        connection,
-                        transfer.Webhook,
-                        id,
-                        key,
-                      )
-                      |> result.map_error(Storage),
-                    )
-                    case earlier {
-                      // The daemon this session moved from took it after its export.
-                      Some(occurrence) ->
-                        Ok(option.unwrap(occurrence.detail, key))
-                      None ->
-                        enqueue_new(
-                          connection,
-                          inbox,
-                          id,
-                          name,
-                          session,
-                          body,
-                          event_key,
-                        )
-                    }
-                  }
-                  None ->
-                    enqueue_new(
-                      connection,
-                      inbox,
-                      id,
-                      name,
-                      session,
-                      body,
-                      event_key,
-                    )
-                }
-            }
-        }
+        accept_verified(
+          db,
+          connection,
+          inbox,
+          id,
+          name,
+          session,
+          body,
+          event_key,
+          verify(body, signature, secret, row.signature_prefix),
+          moved,
+        )
       })
     }
+  }
+}
+
+fn accept_verified(
+  db: storage.Storage,
+  connection: sqlight.Connection,
+  inbox: input.Inbox,
+  id: String,
+  name: String,
+  session: String,
+  body: BitArray,
+  event_key: Option(String),
+  verified: Bool,
+  moved: Option(#(String, Bool)),
+) -> Result(String, Error) {
+  case verified, moved {
+    False, _ -> Error(Unauthorized)
+    // Refused for good: the first refusal marks the hook noted, so only
+    // it tells the session.
+    True, Some(#(url, noted)) -> {
+      use _ <- result.try(
+        ledger_sql.mark_move_noted(db: connection, id: id)
+        |> result.map_error(Storage),
+      )
+      let url = case url {
+        "" -> None
+        url -> Some(url)
+      }
+      Error(Gone(session, name, url, !noted))
+    }
+    True, None ->
+      deliver_active(db, connection, inbox, id, name, session, body, event_key)
+  }
+}
+
+fn deliver_active(
+  db: storage.Storage,
+  connection: sqlight.Connection,
+  inbox: input.Inbox,
+  id: String,
+  name: String,
+  session: String,
+  body: BitArray,
+  event_key: Option(String),
+) -> Result(String, Error) {
+  use <- bool.guard(
+    when: !selection.deliverable_in(db, connection, session, "webhooks"),
+    return: Error(NotFound),
+  )
+  case event_key {
+    Some(key) -> {
+      use earlier <- result.try(
+        transfer.occurred_in(db, connection, transfer.Webhook, id, key)
+        |> result.map_error(Storage),
+      )
+      case earlier {
+        // The daemon this session moved from took it after its export.
+        Some(occurrence) -> Ok(option.unwrap(occurrence.detail, key))
+        None ->
+          enqueue_new(connection, inbox, id, name, session, body, event_key)
+      }
+    }
+    None -> enqueue_new(connection, inbox, id, name, session, body, event_key)
   }
 }
 

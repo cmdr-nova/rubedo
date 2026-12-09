@@ -134,7 +134,8 @@ pub fn post(
       case read {
         Answered -> Finished
         Stopped(outcome) -> outcome
-        Ended(progress) if resumable -> resume(exchange, id, progress, 0)
+        Ended(progress) if resumable ->
+          resume(exchange, deadline, id, progress, 0)
         Ended(_) -> Failed(ended_early)
       }
     }
@@ -145,42 +146,41 @@ const ended_early = "the MCP event stream ended before its response"
 
 fn resume(
   exchange: Exchange,
+  deadline: Int,
   id: Option(Int),
   progress: Progress,
   misses: Int,
 ) -> Outcome {
-  let assert Some(deadline) = exchange.deadline
   let wait = option.unwrap(progress.retry, resume_ms) |> int.min(max_retry_ms)
   let scaled_wait = albedo_clock.delay_ms(wait)
   let remaining = deadline - albedo_clock.monotonic_ms() - scaled_wait
-  case progress.last_event, misses >= max_resumes || remaining <= 0 {
-    "", _ | _, True -> Failed(ended_early)
-    last_event, False -> {
-      albedo_clock.sleep(wait)
-      let left = deadline - albedo_clock.monotonic_ms()
-      use <- bool.guard(left <= 0, Failed(ended_early))
-      let headers = stream_headers(exchange.headers, last_event)
-      case
-        albedo_http.open_method(
-          network_context.connection_options(),
-          "GET",
-          exchange.url,
-          headers,
-          string_tree.new(),
-          left,
-        )
-      {
-        Error(error) -> Failed(describe(error))
-        Ok(connection) -> {
-          let read = resumed(exchange, connection, id, progress)
-          albedo_http.close(connection)
-          case read {
-            Answered -> Finished
-            Stopped(outcome) -> outcome
-            Ended(next) if next.events > 0 -> resume(exchange, id, next, 0)
-            Ended(next) -> resume(exchange, id, next, misses + 1)
-          }
-        }
+  use <- bool.guard(
+    when: progress.last_event == "" || misses >= max_resumes || remaining <= 0,
+    return: Failed(ended_early),
+  )
+  albedo_clock.sleep(wait)
+  let left = deadline - albedo_clock.monotonic_ms()
+  use <- bool.guard(when: left <= 0, return: Failed(ended_early))
+  let headers = stream_headers(exchange.headers, progress.last_event)
+  case
+    albedo_http.open_method(
+      network_context.connection_options(),
+      "GET",
+      exchange.url,
+      headers,
+      string_tree.new(),
+      left,
+    )
+  {
+    Error(error) -> Failed(describe(error))
+    Ok(connection) -> {
+      let read = resumed(exchange, connection, id, progress)
+      albedo_http.close(connection)
+      case read {
+        Answered -> Finished
+        Stopped(outcome) -> outcome
+        Ended(next) if next.events > 0 -> resume(exchange, deadline, id, next, 0)
+        Ended(next) -> resume(exchange, deadline, id, next, misses + 1)
       }
     }
   }
@@ -376,7 +376,7 @@ fn refused(
   case final {
     True -> Nil
     False -> {
-      let _ = body(exchange, connection)
+      let _drained = body(exchange, connection)
       Nil
     }
   }
@@ -444,20 +444,26 @@ fn collect(
     albedo_http.Data(bytes, final) -> {
       let size = size + bit_array.byte_size(bytes)
       let collected = bytes_tree.append(collected, bytes)
-      case size > max_message_bytes, final {
-        True, _ -> Error(Failed("the MCP response is too large"))
-        False, False -> collect(exchange, connection, collected, size)
-        False, True ->
-          case bit_array.to_string(bytes_tree.to_bit_array(collected)) {
-            Ok("") -> Ok(Nil)
-            Ok(text) -> {
-              let _ = deliver(exchange.sink, text, None)
-              Ok(Nil)
-            }
-            Error(Nil) -> Error(Failed("the MCP response is not UTF-8"))
-          }
+      use <- bool.guard(
+        when: size > max_message_bytes,
+        return: Error(Failed("the MCP response is too large")),
+      )
+      case final {
+        False -> collect(exchange, connection, collected, size)
+        True -> finish_body(exchange.sink, collected)
       }
     }
+  }
+}
+
+fn finish_body(sink: Sink, collected: BytesTree) -> Result(Nil, Outcome) {
+  case bit_array.to_string(bytes_tree.to_bit_array(collected)) {
+    Ok("") -> Ok(Nil)
+    Ok(text) -> {
+      let _answered = deliver(sink, text, None)
+      Ok(Nil)
+    }
+    Error(Nil) -> Error(Failed("the MCP response is not UTF-8"))
   }
 }
 
@@ -480,33 +486,44 @@ fn events(
     }
     Ok(albedo_http.Headers(..)) ->
       Stopped(Failed("the MCP server sent headers twice"))
-    Ok(albedo_http.Data(bytes, final)) -> {
-      let fed = case sse.feed(parser, bytes) {
-        Error(_) -> Error(Nil)
-        Ok(#(parser, frames)) if final ->
-          sse.finish(parser)
-          |> result.map(fn(more) { #(parser, list.append(frames, more)) })
-          |> result.replace_error(Nil)
-        Ok(fed) -> Ok(fed)
-      }
-      case fed {
-        Error(Nil) -> Stopped(Failed("the MCP event stream is malformed"))
-        Ok(#(parser, frames)) -> {
-          let count = count + list.length(frames)
-          let answered =
-            list.any(frames, fn(frame) {
-              case frame.name, frame.data {
-                "", "" | "message", "" -> False
-                "", data | "message", data -> deliver(exchange.sink, data, id)
-                _, _ -> False
-              }
-            })
-          case answered, final {
-            True, _ -> Answered
-            False, True -> Ended(progress(parser, count))
-            False, False -> events(exchange, connection, id, parser, count)
+    Ok(albedo_http.Data(bytes, final)) ->
+      feed_events(exchange, connection, id, parser, count, bytes, final)
+  }
+}
+
+fn feed_events(
+  exchange: Exchange,
+  connection: albedo_http.Connection,
+  id: Option(Int),
+  parser: sse.Parser,
+  count: Int,
+  bytes: BitArray,
+  final: Bool,
+) -> Read {
+  let fed = case sse.feed(parser, bytes) {
+    Error(_) -> Error(Nil)
+    Ok(#(parser, frames)) if final ->
+      sse.finish(parser)
+      |> result.map(fn(more) { #(parser, list.append(frames, more)) })
+      |> result.replace_error(Nil)
+    Ok(fed) -> Ok(fed)
+  }
+  case fed {
+    Error(Nil) -> Stopped(Failed("the MCP event stream is malformed"))
+    Ok(#(parser, frames)) -> {
+      let count = count + list.length(frames)
+      let answered =
+        list.any(frames, fn(frame) {
+          case frame.name, frame.data {
+            "", "" | "message", "" -> False
+            "", data | "message", data -> deliver(exchange.sink, data, id)
+            _, _ -> False
           }
-        }
+        })
+      case answered, final {
+        True, _ -> Answered
+        False, True -> Ended(progress(parser, count))
+        False, False -> events(exchange, connection, id, parser, count)
       }
     }
   }

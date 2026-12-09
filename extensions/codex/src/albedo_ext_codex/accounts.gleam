@@ -260,7 +260,7 @@ pub fn renew(
 ) -> Result(credentials.Stored(Account), String) {
   case refresh_stored(stored) {
     Error(reason) if reason == refused -> {
-      let _ = credentials.refuse(stored)
+      let _refused = credentials.refuse(stored)
       Error(reason)
     }
     other -> other
@@ -274,49 +274,46 @@ const refused = "ChatGPT sign-in was refused; run /login to sign in again"
 fn refresh_stored(
   stored: credentials.Stored(Account),
 ) -> Result(credentials.Stored(Account), String) {
-  case
-    option.unwrap(credentials.value(stored).expires, 0)
-    > albedo_clock.system_ms() + 60_000
-  {
-    True -> Ok(stored)
-    False -> {
-      let renewed =
-        credentials.renew(stored, decoder(), identity, encode, fn(current) {
-          case
-            valid(current),
-            option.unwrap(current.expires, 0)
-            > albedo_clock.system_ms() + 60_000
-          {
-            False, _ -> Error("stored Codex credential is invalid")
-            True, True -> Ok(current)
-            True, False ->
-              case current.refresh == credentials.value(stored).refresh {
-                True -> refresh(current)
-                False -> Error("Codex credential changed during refresh")
-              }
-          }
-        })
-      case renewed {
-        Error("credential store is busy") -> {
-          use current <- result.try(credentials.reread(
-            stored,
-            decoder(),
-            identity,
-          ))
-          let value = credentials.value(current)
-          case
-            valid(value)
-            && option.unwrap(value.expires, 0)
-            > albedo_clock.system_ms() + 60_000
-          {
-            True -> Ok(current)
-            False -> renewed
-          }
-        }
-        _ -> renewed
-      }
-    }
+  let initial = credentials.value(stored)
+  use <- bool.guard(when: is_fresh(initial), return: Ok(stored))
+  let renewed =
+    credentials.renew(stored, decoder(), identity, encode, fn(current) {
+      refresh_current(current, initial.refresh)
+    })
+  case renewed {
+    Error("credential store is busy") -> reread_if_fresh(stored, renewed)
+    _ -> renewed
   }
+}
+
+fn is_fresh(account: Account) -> Bool {
+  option.unwrap(account.expires, 0) > albedo_clock.system_ms() + 60_000
+}
+
+fn refresh_current(
+  current: Account,
+  expected_refresh: String,
+) -> Result(Account, String) {
+  use <- bool.guard(
+    when: !valid(current),
+    return: Error("stored Codex credential is invalid"),
+  )
+  use <- bool.guard(when: is_fresh(current), return: Ok(current))
+  use <- bool.guard(
+    when: current.refresh != expected_refresh,
+    return: Error("Codex credential changed during refresh"),
+  )
+  refresh(current)
+}
+
+fn reread_if_fresh(
+  stored: credentials.Stored(Account),
+  fallback: Result(credentials.Stored(Account), String),
+) -> Result(credentials.Stored(Account), String) {
+  use current <- result.try(credentials.reread(stored, decoder(), identity))
+  let value = credentials.value(current)
+  use <- bool.guard(when: valid(value) && is_fresh(value), return: Ok(current))
+  fallback
 }
 
 pub const client_id = "app_EMoamEEZ73f0CkXaXp7hrann"
@@ -402,45 +399,7 @@ pub fn exchange(
       #("redirect_uri", redirect),
     ])
   {
-    Ok(#(200, body)) -> {
-      // Code exchange accepts numeric expiry, unlike refresh's integer expiry.
-      let decoder = {
-        use access <- decode.field("access_token", decode.string)
-        use refresh <- decode.field("refresh_token", decode.string)
-        use seconds <- decode.field(
-          "expires_in",
-          decode.one_of(decode.float, [decode.map(decode.int, int.to_float)]),
-        )
-        use token <- decode.optional_field(
-          "id_token",
-          "",
-          credentials.lenient_text(),
-        )
-        decode.success(#(access, refresh, seconds, token))
-      }
-      case json.parse_bits(body, decoder) {
-        Ok(#(access, refresh, seconds, token))
-          if access != "" && refresh != "" && seconds >. 0.0
-        -> {
-          let #(id, user, email, _) = claims(access)
-          let #(fallback_id, fallback_user, fallback_email, _) = claims(token)
-          let value =
-            Account(
-              access,
-              refresh,
-              Some(albedo_clock.system_ms() + float.round(seconds *. 1000.0)),
-              first([id, fallback_id]),
-              first([user, fallback_user]),
-              first([email, fallback_email]),
-            )
-          case value.account_id {
-            "" -> Error("codex token has no ChatGPT account id")
-            _ -> Ok(value)
-          }
-        }
-        _ -> Error("codex token exchange response is incomplete")
-      }
-    }
+    Ok(#(200, body)) -> parse_exchange(body)
     Ok(#(status, body)) -> {
       let detail =
         bit_array.to_string(body)
@@ -458,6 +417,47 @@ pub fn exchange(
       )
     }
     Error(_) -> Error("codex token exchange failed")
+  }
+}
+
+fn parse_exchange(body: BitArray) -> Result(Account, String) {
+  // Code exchange accepts numeric expiry, unlike refresh's integer expiry.
+  let decoder = {
+    use access <- decode.field("access_token", decode.string)
+    use refresh <- decode.field("refresh_token", decode.string)
+    use seconds <- decode.field(
+      "expires_in",
+      decode.one_of(decode.float, [decode.map(decode.int, int.to_float)]),
+    )
+    use token <- decode.optional_field(
+      "id_token",
+      "",
+      credentials.lenient_text(),
+    )
+    decode.success(#(access, refresh, seconds, token))
+  }
+  case json.parse_bits(body, decoder) {
+    Ok(#(access, refresh, seconds, token))
+      if access != "" && refresh != "" && seconds >. 0.0
+    -> {
+      let #(id, user, email, _) = claims(access)
+      let #(fallback_id, fallback_user, fallback_email, _) = claims(token)
+      let value =
+        Account(
+          access,
+          refresh,
+          Some(albedo_clock.system_ms() + float.round(seconds *. 1000.0)),
+          first([id, fallback_id]),
+          first([user, fallback_user]),
+          first([email, fallback_email]),
+        )
+      use <- bool.guard(
+        when: value.account_id == "",
+        return: Error("codex token has no ChatGPT account id"),
+      )
+      Ok(value)
+    }
+    _ -> Error("codex token exchange response is incomplete")
   }
 }
 

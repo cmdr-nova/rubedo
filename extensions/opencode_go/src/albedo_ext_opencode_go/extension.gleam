@@ -166,7 +166,7 @@ pub fn pool(
       |> wire.stream_on(route, connection.client, _, on_event)
     },
     reject: fn(connection) {
-      let _ = credentials.expire(connection.account)
+      let _expired = credentials.expire(connection.account)
       Nil
     },
   )

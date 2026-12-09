@@ -4,6 +4,7 @@ import albedo_sdk/client_api
 import albedo_sdk/extension
 import albedo_sdk/http_api as api
 import albedo_sdk/page
+import gleam/bool
 import gleam/dynamic/decode
 import gleam/http.{Delete, Get, Patch, Post}
 import gleam/http/request
@@ -638,17 +639,18 @@ fn glance(items: List(work.Item), workspace: String) -> client_api.Glance {
 }
 
 fn identities(ids: List(Option(String))) -> Result(Nil, api.Failure) {
-  case
+  let all_valid =
     list.all(ids, fn(id) {
       case id {
         None -> True
         Some(id) -> id != "" && list.length(string.to_utf_codepoints(id)) <= 512
       }
     })
-  {
-    True -> Ok(Nil)
-    False -> Error(api.invalid("invalid session or run identity"))
-  }
+  use <- bool.guard(
+    when: !all_valid,
+    return: Error(api.invalid("invalid session or run identity")),
+  )
+  Ok(Nil)
 }
 
 /// Native composition uses this typed bounded read without executing a command.

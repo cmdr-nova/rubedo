@@ -29,9 +29,9 @@ pub fn client_secret() -> String {
 }
 
 fn decoded(text: String) -> String {
-  let assert Ok(bytes) = bit_array.base64_decode(text)
-  let assert Ok(text) = bit_array.to_string(bytes)
-  text
+  bit_array.base64_decode(text)
+  |> result.try(bit_array.to_string)
+  |> result.unwrap("")
 }
 
 /// The backend gates newer models on this client version. The os and arch

@@ -164,42 +164,7 @@ fn resolve(
       base_url,
       types.ChatCompletions,
       fn(request, on_event) {
-        case config.api {
-          "converse" -> {
-            converse_wire.stream_for_mode(
-              fn() {
-                authenticate(config) |> result.map_error(types.InvalidRequest)
-              },
-              base_url,
-              albedo_clock.system_seconds(),
-              request,
-              context.fast,
-              on_event,
-            )
-          }
-          _ -> {
-            use <- bool.guard(
-              context.fast,
-              Error(types.InvalidRequest(
-                "fast mode is not implemented for Bedrock Messages",
-              )),
-            )
-            use auth <- result.try(
-              authenticate(config) |> result.map_error(types.InvalidRequest),
-            )
-            wire.stream(
-              auth,
-              base_url,
-              albedo_clock.system_seconds(),
-              // Converse requests take `reasoning`'s verified levels instead.
-              extension.within_listed_efforts(
-                request,
-                lookup(request.model, Some(base_url)),
-              ),
-              on_event,
-            )
-          }
-        }
+        stream_request(config, base_url, context.fast, request, on_event)
       },
       explain,
       fn() { None },
@@ -245,6 +210,48 @@ pub fn validate_api(api: String) -> Result(Nil, String) {
   }
 }
 
+fn stream_request(
+  config: Config,
+  base_url: String,
+  fast: Bool,
+  request: types.Request,
+  on_event: fn(types.Event) -> types.Control,
+) -> Result(types.Turn, types.Error) {
+  case config.api {
+    "converse" ->
+      converse_wire.stream_for_mode(
+        fn() { authenticate(config) |> result.map_error(types.InvalidRequest) },
+        base_url,
+        albedo_clock.system_seconds(),
+        request,
+        fast,
+        on_event,
+      )
+    _ -> {
+      use <- bool.guard(
+        fast,
+        Error(types.InvalidRequest(
+          "fast mode is not implemented for Bedrock Messages",
+        )),
+      )
+      use auth <- result.try(
+        authenticate(config) |> result.map_error(types.InvalidRequest),
+      )
+      wire.stream(
+        auth,
+        base_url,
+        albedo_clock.system_seconds(),
+        // Converse requests take `reasoning`'s verified levels instead.
+        extension.within_listed_efforts(
+          request,
+          lookup(request.model, Some(base_url)),
+        ),
+        on_event,
+      )
+    }
+  }
+}
+
 fn explain(error: types.Error) -> Option(String) {
   case error {
     types.InvalidRequest(message) -> Some(message)
@@ -272,34 +279,31 @@ pub fn effective_base_url(
 
 fn authenticate(config: Config) -> Result(wire.Auth, String) {
   case string.trim(config.api_key) {
-    "" ->
-      case albedo_env.get("AWS_BEARER_TOKEN_BEDROCK") {
-        "" -> {
-          let access = albedo_env.get("AWS_ACCESS_KEY_ID")
-          let secret = albedo_env.get("AWS_SECRET_ACCESS_KEY")
-          case access == "" || secret == "" {
-            False ->
-              Ok(
-                wire.SigV4(aws_sigv4.Credentials(
-                  access,
-                  secret,
-                  session_token(),
-                )),
-              )
-            True ->
-              aws_profile.resolve()
-              |> result.map(wire.SigV4)
-              |> result.map_error(fn(reason) {
-                "Bedrock credentials missing; set apiKey, AWS_BEARER_TOKEN_BEDROCK, AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY, or an AWS_PROFILE the daemon can resolve ("
-                <> reason
-                <> ")"
-              })
-          }
-        }
-        bearer -> Ok(wire.Bearer(bearer))
-      }
+    "" -> authenticate_from_env()
     key -> Ok(wire.Bearer(key))
   }
+}
+
+fn authenticate_from_env() -> Result(wire.Auth, String) {
+  case albedo_env.get("AWS_BEARER_TOKEN_BEDROCK") {
+    "" -> authenticate_sigv4()
+    bearer -> Ok(wire.Bearer(bearer))
+  }
+}
+
+fn authenticate_sigv4() -> Result(wire.Auth, String) {
+  let access = albedo_env.get("AWS_ACCESS_KEY_ID")
+  let secret = albedo_env.get("AWS_SECRET_ACCESS_KEY")
+  use <- bool.lazy_guard(when: access != "" && secret != "", return: fn() {
+    Ok(wire.SigV4(aws_sigv4.Credentials(access, secret, session_token())))
+  })
+  aws_profile.resolve()
+  |> result.map(wire.SigV4)
+  |> result.map_error(fn(reason) {
+    "Bedrock credentials missing; set apiKey, AWS_BEARER_TOKEN_BEDROCK, AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY, or an AWS_PROFILE the daemon can resolve ("
+    <> reason
+    <> ")"
+  })
 }
 
 fn session_token() -> Option(String) {

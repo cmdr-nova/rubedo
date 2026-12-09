@@ -28,6 +28,7 @@ import albedo_sdk/rotation
 import albedo_sdk/settings
 import albedo_sdk/storage
 import albedo_sdk/web_search
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -660,10 +661,11 @@ fn account(credential: Dynamic) -> oauth.Account {
 /// "suspended by Google" for a suspended account; else its account-wide
 /// `limitedUntil` and each meter still limited, by meter name.
 fn limit_detail(credential: Dynamic, now: Int) -> String {
-  case is_suspended(credential) {
-    True -> "suspended by Google"
-    False -> meter_detail(credential, now)
-  }
+  use <- bool.guard(
+    when: is_suspended(credential),
+    return: "suspended by Google",
+  )
+  meter_detail(credential, now)
 }
 
 /// Whether Google suspended the account: a nonempty `suspended` record.
