@@ -56,27 +56,12 @@ pub fn dispatch(
       use change <- result.try(
         api.body(req, ["change"], {
           use change <- decode.field("change", decode.string)
-          case change {
-            "up" -> decode.success(order.Up)
-            "down" -> decode.success(order.Down)
-            "toggle" -> decode.success(order.Toggle)
-            _ -> decode.failure(order.Toggle, "change")
-          }
+          change_decoder(change)
         }),
       )
       use changed <- result.try(
         order.apply(providers, name, change)
-        |> result.map_error(fn(refusal) {
-          case refusal {
-            order.Unknown ->
-              api.Failure(
-                404,
-                "not_found",
-                "no web search provider is called " <> name,
-              )
-            order.Unsaved(reason) -> api.Failure(503, "settings_failed", reason)
-          }
-        }),
+        |> result.map_error(change_failure(_, name)),
       )
       daemon.invalidate([collection], [], True)
       let changed =
@@ -95,6 +80,23 @@ pub fn dispatch(
       ))
     _, _ ->
       Error(api.Failure(404, "not_found", "web search resource not found"))
+  }
+}
+
+fn change_failure(refusal: order.Refusal, name: String) -> api.Failure {
+  case refusal {
+    order.Unknown ->
+      api.Failure(404, "not_found", "no web search provider is called " <> name)
+    order.Unsaved(reason) -> api.Failure(503, "settings_failed", reason)
+  }
+}
+
+fn change_decoder(change: String) -> decode.Decoder(order.Change) {
+  case change {
+    "up" -> decode.success(order.Up)
+    "down" -> decode.success(order.Down)
+    "toggle" -> decode.success(order.Toggle)
+    _ -> decode.failure(order.Toggle, "change")
   }
 }
 
