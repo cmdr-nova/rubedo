@@ -179,154 +179,13 @@ fn open(path: String) -> Open {
 fn step(opened: Open, path: String, model: Model, op: Op) -> #(Open, Model) {
   let handle = opened.handle
   case op {
-    Create(topic, title, message, session) -> {
-      let result =
-        ledger.create(handle, "/work", topic, title, message, "", session)
-      case string.trim(message) {
-        "" -> {
-          outcome(result) |> should.equal(Refused)
-          #(opened, model)
-        }
-        _ -> {
-          let assert Ok(vent) = result
-          vent.id |> should.equal(model.next)
-          // A titleless vent is shown under the start of its message.
-          let shown = presentation.title(vent)
-          case string.trim(title) {
-            "" -> {
-              { string.length(shown) <= 64 } |> should.be_true
-              string.starts_with(
-                string.replace(message, "\n", " "),
-                string.replace(shown, "…", ""),
-              )
-              |> should.be_true
-            }
-            trimmed -> shown |> should.equal(trimmed)
-          }
-          let vent =
-            Kept(
-              string.trim(title),
-              topic,
-              message,
-              "",
-              ledger.Open,
-              session,
-              "",
-              None,
-              1,
-            )
-          #(
-            opened,
-            Model(
-              dict.insert(model.vents, model.next, vent),
-              model.next + 1,
-              list.append(model.seen, [model.next]),
-            ),
-          )
-        }
-      }
-    }
-    ModelResolve(pick, note) -> {
-      let id = target(model, pick)
-      let result = ledger.resolve(handle, id, note, "fixer")
-      case string.trim(note), dict.get(model.vents, id) {
-        "", _ -> {
-          outcome(result) |> should.equal(Refused)
-          #(opened, model)
-        }
-        _, Error(Nil) -> {
-          outcome(result) |> should.equal(Missing)
-          #(opened, model)
-        }
-        _, Ok(vent) ->
-          case vent.status {
-            ledger.Open | ledger.Acknowledged -> {
-              outcome(result) |> should.equal(Done)
-              let vent =
-                Kept(
-                  ..vent,
-                  status: ledger.Resolved,
-                  resolution: string.trim(note),
-                  resolved_by: Some("fixer"),
-                  revision: vent.revision + 1,
-                )
-              #(
-                opened,
-                Model(..model, vents: dict.insert(model.vents, id, vent)),
-              )
-            }
-            _ -> {
-              // The user's own decision stands.
-              outcome(result) |> should.equal(Refused)
-              #(opened, model)
-            }
-          }
-      }
-    }
-    Triage(pick, status, reply, stale) -> {
-      let id = target(model, pick)
-      case dict.get(model.vents, id) {
-        Error(Nil) -> {
-          outcome(ledger.get(handle, id)) |> should.equal(Missing)
-          #(opened, model)
-        }
-        Ok(vent) -> {
-          let assert Ok(current) = ledger.get(handle, id)
-          let revision = case stale {
-            True -> current.revision - 1
-            False -> current.revision
-          }
-          let result =
-            ledger.patch(
-              handle,
-              ledger.Vent(..current, status:, reply:, revision:),
-            )
-          case stale {
-            True -> {
-              outcome(result) |> should.equal(Stale)
-              #(opened, model)
-            }
-            False -> {
-              outcome(result) |> should.equal(Done)
-              let vent =
-                Kept(..vent, status:, reply:, revision: vent.revision + 1)
-              #(
-                opened,
-                Model(..model, vents: dict.insert(model.vents, id, vent)),
-              )
-            }
-          }
-        }
-      }
-    }
-    Delete(pick, stale) -> {
-      let id = target(model, pick)
-      case dict.get(model.vents, id) {
-        Error(Nil) -> {
-          outcome(ledger.delete_observed(handle, id, 1))
-          |> should.equal(Missing)
-          #(opened, model)
-        }
-        Ok(vent) -> {
-          let revision = case stale {
-            True -> vent.revision + 1
-            False -> vent.revision
-          }
-          case stale {
-            True -> {
-              outcome(ledger.delete_observed(handle, id, revision))
-              |> should.equal(Stale)
-              #(opened, model)
-            }
-            False -> {
-              outcome(ledger.delete_observed(handle, id, revision))
-              |> should.equal(Done)
-              #(opened, Model(..model, vents: dict.delete(model.vents, id)))
-            }
-          }
-        }
-      }
-    }
+    Create(topic, title, message, session) ->
+      create_step(opened, model, handle, topic, title, message, session)
+    ModelResolve(pick, note) ->
+      model_resolve_step(opened, model, handle, pick, note)
+    Triage(pick, status, reply, stale) ->
+      triage_step(opened, model, handle, pick, status, reply, stale)
+    Delete(pick, stale) -> delete_step(opened, model, handle, pick, stale)
     List(limit) -> {
       let result = ledger.list(handle, limit)
       case limit >= 1 && limit <= 200 {
@@ -346,6 +205,176 @@ fn step(opened: Open, path: String, model: Model, op: Op) -> #(Open, Model) {
     Reopen -> {
       assert store.close(opened.db) == Ok(Nil)
       #(open(path), model)
+    }
+  }
+}
+
+fn create_step(
+  opened: Open,
+  model: Model,
+  handle: storage.Storage,
+  topic: Topic,
+  title: String,
+  message: String,
+  session: Option(String),
+) -> #(Open, Model) {
+  let result =
+    ledger.create(handle, "/work", topic, title, message, "", session)
+  case string.trim(message) {
+    "" -> {
+      outcome(result) |> should.equal(Refused)
+      #(opened, model)
+    }
+    _ -> {
+      let assert Ok(vent) = result
+      vent.id |> should.equal(model.next)
+      // A titleless vent is shown under the start of its message.
+      let shown = presentation.title(vent)
+      case string.trim(title) {
+        "" -> {
+          { string.length(shown) <= 64 } |> should.be_true
+          string.starts_with(
+            string.replace(message, "\n", " "),
+            string.replace(shown, "…", ""),
+          )
+          |> should.be_true
+        }
+        trimmed -> shown |> should.equal(trimmed)
+      }
+      let vent =
+        Kept(
+          string.trim(title),
+          topic,
+          message,
+          "",
+          ledger.Open,
+          session,
+          "",
+          None,
+          1,
+        )
+      #(
+        opened,
+        Model(
+          dict.insert(model.vents, model.next, vent),
+          model.next + 1,
+          list.append(model.seen, [model.next]),
+        ),
+      )
+    }
+  }
+}
+
+fn model_resolve_step(
+  opened: Open,
+  model: Model,
+  handle: storage.Storage,
+  pick: Int,
+  note: String,
+) -> #(Open, Model) {
+  let id = target(model, pick)
+  let result = ledger.resolve(handle, id, note, "fixer")
+  case string.trim(note), dict.get(model.vents, id) {
+    "", _ -> {
+      outcome(result) |> should.equal(Refused)
+      #(opened, model)
+    }
+    _, Error(Nil) -> {
+      outcome(result) |> should.equal(Missing)
+      #(opened, model)
+    }
+    _, Ok(vent) ->
+      case vent.status {
+        ledger.Open | ledger.Acknowledged -> {
+          outcome(result) |> should.equal(Done)
+          let vent =
+            Kept(
+              ..vent,
+              status: ledger.Resolved,
+              resolution: string.trim(note),
+              resolved_by: Some("fixer"),
+              revision: vent.revision + 1,
+            )
+          #(opened, Model(..model, vents: dict.insert(model.vents, id, vent)))
+        }
+        _ -> {
+          // The user's own decision stands.
+          outcome(result) |> should.equal(Refused)
+          #(opened, model)
+        }
+      }
+  }
+}
+
+fn triage_step(
+  opened: Open,
+  model: Model,
+  handle: storage.Storage,
+  pick: Int,
+  status: Status,
+  reply: String,
+  stale: Bool,
+) -> #(Open, Model) {
+  let id = target(model, pick)
+  case dict.get(model.vents, id) {
+    Error(Nil) -> {
+      outcome(ledger.get(handle, id)) |> should.equal(Missing)
+      #(opened, model)
+    }
+    Ok(vent) -> {
+      let assert Ok(current) = ledger.get(handle, id)
+      let revision = case stale {
+        True -> current.revision - 1
+        False -> current.revision
+      }
+      let result =
+        ledger.patch(handle, ledger.Vent(..current, status:, reply:, revision:))
+      case stale {
+        True -> {
+          outcome(result) |> should.equal(Stale)
+          #(opened, model)
+        }
+        False -> {
+          outcome(result) |> should.equal(Done)
+          let vent = Kept(..vent, status:, reply:, revision: vent.revision + 1)
+          #(opened, Model(..model, vents: dict.insert(model.vents, id, vent)))
+        }
+      }
+    }
+  }
+}
+
+fn delete_step(
+  opened: Open,
+  model: Model,
+  handle: storage.Storage,
+  pick: Int,
+  stale: Bool,
+) -> #(Open, Model) {
+  let id = target(model, pick)
+  case dict.get(model.vents, id) {
+    Error(Nil) -> {
+      outcome(ledger.delete_observed(handle, id, 1))
+      |> should.equal(Missing)
+      #(opened, model)
+    }
+    Ok(vent) -> {
+      let revision = case stale {
+        True -> vent.revision + 1
+        False -> vent.revision
+      }
+      case stale {
+        True -> {
+          outcome(ledger.delete_observed(handle, id, revision))
+          |> should.equal(Stale)
+          #(opened, model)
+        }
+        False -> {
+          outcome(ledger.delete_observed(handle, id, revision))
+          |> should.equal(Done)
+          #(opened, Model(..model, vents: dict.delete(model.vents, id)))
+        }
+      }
     }
   }
 }
