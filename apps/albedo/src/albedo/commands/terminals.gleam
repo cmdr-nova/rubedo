@@ -709,14 +709,7 @@ fn handle(event: WorkerEvent, state: Worker) -> Nil {
         False -> worker_loop(Worker(..state, idle_timer: None))
       }
     Command(Restart(caller)) -> {
-      cancel_idle(state)
-      shutdown_port(state.port)
-      dict.each(state.watchers, fn(pid, watcher) {
-        case pid == caller {
-          True -> Nil
-          False -> notify_watcher(watcher.notify, TerminalClosed)
-        }
-      })
+      restart_worker(state, caller)
     }
     Command(Stop) -> {
       cancel_idle(state)
@@ -725,6 +718,17 @@ fn handle(event: WorkerEvent, state: Worker) -> Nil {
     }
     PortData(_) | Other -> worker_loop(state)
   }
+}
+
+fn restart_worker(state: Worker, caller: Pid) -> Nil {
+  cancel_idle(state)
+  shutdown_port(state.port)
+  dict.each(state.watchers, fn(pid, watcher) {
+    case pid == caller {
+      True -> Nil
+      False -> notify_watcher(watcher.notify, TerminalClosed)
+    }
+  })
 }
 
 fn handle_attach(
