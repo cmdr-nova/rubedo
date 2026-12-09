@@ -121,21 +121,7 @@ pub fn the_worktree_filter_follows_the_checkouts_rule_test_() -> albedo_property
       list.sort(ids, string.compare)
     }
     let expected = fn(worktree, pinned) {
-      sessions
-      |> list.filter(fn(session) {
-        let managed_path = case string.split_once(session.1, base <> "/") {
-          Ok(#("", path)) -> list.length(string.split(path, "/")) >= 2
-          _ -> False
-        }
-        let in_worktree =
-          managed_path || list.any(checkouts, inside(session.1, _))
-        option.map(worktree, fn(wanted) { in_worktree == wanted })
-        |> option.unwrap(True)
-        && option.map(pinned, fn(wanted) { session.2 == wanted })
-        |> option.unwrap(True)
-      })
-      |> list.map(fn(session) { session.0 })
-      |> list.sort(string.compare)
+      expected_sessions(sessions, base, checkouts, worktree, pinned)
     }
     let choices = [None, Some(True), Some(False)]
     list.each(choices, fn(worktree) {
@@ -146,6 +132,29 @@ pub fn the_worktree_filter_follows_the_checkouts_rule_test_() -> albedo_property
   }
   assert store.close(ledger) == Ok(Nil)
   result
+}
+
+fn expected_sessions(
+  sessions: List(#(String, String, Bool)),
+  base: String,
+  checkouts: List(#(String, String)),
+  worktree: option.Option(Bool),
+  pinned: option.Option(Bool),
+) -> List(String) {
+  sessions
+  |> list.filter(fn(session) {
+    let managed_path = case string.split_once(session.1, base <> "/") {
+      Ok(#("", path)) -> list.length(string.split(path, "/")) >= 2
+      _ -> False
+    }
+    let in_worktree = managed_path || list.any(checkouts, inside(session.1, _))
+    option.map(worktree, fn(wanted) { in_worktree == wanted })
+    |> option.unwrap(True)
+    && option.map(pinned, fn(wanted) { session.2 == wanted })
+    |> option.unwrap(True)
+  })
+  |> list.map(fn(session) { session.0 })
+  |> list.sort(string.compare)
 }
 
 pub fn the_empty_filter_uses_transcript_count_test() -> Nil {
