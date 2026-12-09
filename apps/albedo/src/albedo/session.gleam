@@ -1998,55 +1998,13 @@ fn handle(
   }
   case message {
     StartShell(id, command, reply) -> start_shell(state, id, command, reply)
-    StopShell(id, reply) -> {
-      case state.shell_worker {
-        Some(#(running, worker)) if running == id -> shell_commands.stop(worker)
-        _ -> Nil
-      }
-      answer(
-        state,
-        reply,
-        shell_commands.read(runtime.ledger(state.host), state.info.id, id),
-      )
-    }
+    StopShell(id, reply) -> handle_stop_shell(state, id, reply)
     ShellEnded(id, status, code, error, reply) ->
       handle_shell_ended(state, id, status, code, error, reply)
-    ShellChanged(command, reply) -> {
-      let worker = case state.shell_worker {
-        Some(#(id, _))
-          if id == command.id && command.status != shell_commands.Running
-        -> None
-        other -> other
-      }
-      let state =
-        session_state.State(..state, shell_worker: worker, shell_commands: [
-          command,
-          ..list.filter(state.shell_commands, fn(c) { c.id != command.id })
-        ])
-        |> session_state.emit(view.ShellCommand(command))
-        |> queue_shell(command)
-        |> flush_attached
-      answer(state, reply, Nil)
-    }
+    ShellChanged(command, reply) -> handle_shell_changed(state, command, reply)
     FlushAttached -> actor.continue(flush_attached(state))
     ReadCapture(reply) -> answer(state, reply, capture_state(state))
-    CaptureIn(db, reply) ->
-      actor.continue(answer_captures(
-        session_state.State(..state, captures: [
-          fn(state) {
-            let captured = capture_in(state, db)
-            // The capture lane's reader owns db; finalize the statements
-            // this actor left on it before the loan ends, so the reader's
-            // close is complete.
-            case db {
-              Some(db) -> albedo_sqlite.release(db)
-              None -> Nil
-            }
-            process.send(reply, captured)
-          },
-          ..state.captures
-        ]),
-      ))
+    CaptureIn(db, reply) -> handle_capture_in(state, db, reply)
     ReadSummary(reply) -> answer(state, reply, summary_state(state))
     ReadStatus(reply) -> answer(state, reply, status_state(state))
     KernelJobs ->
@@ -2074,89 +2032,27 @@ fn handle(
         session_state.State(..session_naming.cancel(state), moved: Some(detail))
         |> clear_event_hold,
       )
-    ShakeMedia(selectors, reply) -> {
-      let was_halted = session_state.halted_for_safety(state)
-      let #(state, shaken) = session_shake.shake(state, selectors)
-      let state = wake_if_unhalted(state, was_halted)
-      answer(state, reply, shaken)
-    }
-    SwitchModel(caller, provider, model, reply) -> {
-      let was_halted = session_state.halted_for_safety(state)
-      let #(state, changed) =
-        session_switch.queue(state, caller, provider, model)
-      let state = wake_if_unhalted(state, was_halted)
-      answer(state, reply, changed)
-    }
+    ShakeMedia(selectors, reply) -> handle_shake_media(state, selectors, reply)
+    SwitchModel(caller, provider, model, reply) ->
+      handle_switch_model(state, caller, provider, model, reply)
     RequestBoundary(id, reply) -> handle_request_boundary(state, id, reply)
     ChangeConfiguration(expected, patch, attachment, reply) ->
       handle_change_configuration(state, expected, patch, attachment, reply)
     Resume -> actor.continue(begin_workspace_probe(state, ResumeStart))
-    Rewarm ->
-      case busy(state) || queue_starts(state) {
-        True -> actor.continue(state)
-        False ->
-          // Rewarming rebuilds the last request, which needs only the
-          // composition a turn would start from.
-          case turn_or_park(state, Rewarm) {
-            Error(state) -> actor.continue(state)
-            Ok(state) -> actor.continue(restore_last_call(state))
-          }
-      }
+    Rewarm -> handle_rewarm(state)
     ChatNameChanged ->
       actor.continue(session_state.invalidate(
         state,
         view.StaleSettings,
         "/settings/ui",
       ))
-    RenameProfiles(renames) -> {
-      let previous = state.info.provider
-      let state = session_history.rename_profiles(state, renames)
-      case state.info.provider == previous {
-        True -> actor.continue(state)
-        False -> {
-          let base = "/sessions/" <> state.info.id
-          bus.invalidate(["/sessions", base], [state.info.id], False)
-          actor.continue(
-            state |> session_state.invalidate(view.StaleSession, base),
-          )
-        }
-      }
-    }
-    KernelOpened(token, result) ->
-      case token == state.boot_token {
-        True ->
-          actor.continue(kernel_opened(
-            session_state.State(..state, boot_ticket: None),
-            result,
-          ))
-        False -> actor.continue(state)
-      }
+    RenameProfiles(renames) -> handle_rename_profiles(state, renames)
+    KernelOpened(token, result) -> handle_kernel_opened(state, token, result)
     PreparedOpened(token, result) ->
-      case token == state.boot_token {
-        True ->
-          actor.continue(prepared_opened(
-            session_state.State(..state, boot_ticket: None),
-            result,
-          ))
-        False -> actor.continue(state)
-      }
+      handle_prepared_opened(state, token, result)
     AcquireKernel(id, reply) -> acquire_kernel(state, id, reply)
     EnsureKernel(reply) -> ensure_kernel(state, reply)
-    RestKernel(id, token) ->
-      case token == state.rest_token && turn.live(state.activity, id) {
-        // A tool call or the next request armed a newer timer.
-        False -> actor.continue(state)
-        True ->
-          case restable(state, id, token), state.kernel {
-            True, Some(kernel) ->
-              actor.continue(release_kernel(state, kernel, None, True, False))
-            // Work still running or a transition: look again.
-            _, _ -> {
-              rest_later(state.self, id, token)
-              actor.continue(state)
-            }
-          }
-      }
+    RestKernel(id, token) -> handle_rest_kernel(state, id, token)
     IdleKernel(token) ->
       case
         token == state.rest_token,
@@ -2178,16 +2074,7 @@ fn handle(
       actor.continue(start_queued(
         session_state.State(..state, start_pending: False),
       ))
-    EventHoldLapsed(until) ->
-      case state.event_hold {
-        Some(#(current, _)) if current == until ->
-          actor.continue(
-            session_state.State(..state, event_hold: None)
-            |> start_queued
-            |> session_state.announce,
-          )
-        _ -> actor.continue(state)
-      }
+    EventHoldLapsed(until) -> handle_event_hold_lapsed(state, until)
     AdmitOperation(operation, submission, observed_answer, committed, reply) ->
       admit_operation(
         state,
@@ -2198,207 +2085,46 @@ fn handle(
         reply,
       )
     AdmitACP(operation, submission, digest, committed, reply) ->
-      case acp_attachments.holds(state.info.id, digest), editor_ready(state) {
-        False, _ -> answer(state, reply, Decided(Error(refusal.AttachmentLost)))
-        True, Error(reason) -> answer(state, reply, Decided(Error(reason)))
-        True, Ok(_) ->
-          admit_operation(state, operation, submission, None, committed, reply)
-      }
+      handle_admit_acp(state, operation, submission, digest, committed, reply)
     AdmissionCommitted(submission, result, committed) ->
       admission_committed(state, submission, result, committed)
     PublishACPOverlay(digest, generation, candidate, reply) ->
       handle_publish_acp_overlay(state, digest, generation, candidate, reply)
-    Abort(id) ->
-      case turn.owner(state.activity, id) {
-        Some(run) if run.cancelled -> {
-          // The Cancel-time interrupt may have landed on an idle kernel,
-          // before the turn reached a tool; a stalled actor can delay this
-          // Abort past a tool gate, so interrupt whatever runs now too.
-          interrupt_kernel(state)
-          kill(run.pid)
-          finish_run(state, run, Error(loop.RunFailed("cancelled")))
-        }
-        _ -> actor.continue(state)
-      }
-    DropQueued(ids, reply) -> {
-      let #(state, dropped) = drop_queued_in(state, ids)
-      answer(state, reply, dropped)
-    }
-    ArrangeQueue(ids, reply) -> {
-      let #(state, arranged) = arrange_queue_in(state, ids)
-      answer(state, reply, arranged)
-    }
-    HoldInput(id, reply) -> {
-      let #(state, held) = hold_input_in(state, id)
-      answer(state, reply, held)
-    }
-    HoldLapsed(id, deadline) ->
-      case dict.get(state.held, id) {
-        Ok(held) if held == deadline ->
-          actor.continue(release_input_in(state, id))
-        _ -> actor.continue(state)
-      }
+    Abort(id) -> handle_abort(state, id)
+    DropQueued(ids, reply) -> transition(reply, drop_queued_in(state, ids))
+    ArrangeQueue(ids, reply) -> transition(reply, arrange_queue_in(state, ids))
+    HoldInput(id, reply) -> transition(reply, hold_input_in(state, id))
+    HoldLapsed(id, deadline) -> handle_hold_lapsed(state, id, deadline)
     ReleaseInput(id, reply) -> answer(release_input_in(state, id), reply, Nil)
-    QuietTurn(reply) ->
-      answer(state, reply, case turn.quiet(state.activity) {
-        True -> Ok(Nil)
-        False -> Error("no turn is running")
-      })
-    EditInput(submission, reply) -> {
-      let #(state, edited) = edit_input_in(state, submission)
-      answer(state, reply, edited)
-    }
-    ReadCommands(reply) -> {
-      let host = state.host
-      let id = state.info.id
-      let cwd = state.info.cwd
-      runtime.peek_commands_async(host, id, cwd, process.send(reply, _))
-      actor.continue(state)
-    }
+    QuietTurn(reply) -> handle_quiet_turn(state, reply)
+    EditInput(submission, reply) ->
+      transition(reply, edit_input_in(state, submission))
+    ReadCommands(reply) -> handle_read_commands(state, reply)
     ReadSelection(reply) -> answer(state, reply, model_selection(state.info))
-    CancelInput(id, digest, reply) -> {
-      case
-        acp_session.authorize_cancellation(
-          runtime.ledger(state.host),
-          state.info.id,
-          digest,
-        )
-      {
-        Ok(_) -> actor.continue(cancel_input_in(state, id, reply))
-        Error(reason) -> answer(state, reply, Error(reason))
-      }
-    }
+    CancelInput(id, digest, reply) ->
+      handle_cancel_input(state, id, digest, reply)
     InterruptCaptured(run_id, through_order, reply) ->
       handle_interrupt_captured(state, run_id, through_order, reply)
-    Interrupt(reply) -> {
-      let state = session_naming.cancel_initial(state)
-      case operations.cancel(runtime.ledger(state.host), state.info.id) {
-        Error(error) ->
-          answer(session_state.emit(state, view.error(error)), reply, False)
-        Ok(cancelled) -> interrupt_waiting(state, cancelled, reply)
-      }
-    }
-    ChangeWorkspace(request, reply) -> {
-      let state = stirred(state)
-      let recorded = case
-        busy(state) || uses_kernel_transition(state) || state.booting != None
-      {
-        True ->
-          Error(
-            session_workspace.Native(refusal.Busy(
-              "session must be idle to change workspace",
-            )),
-          )
-        False -> {
-          use destination <- result.try(
-            locations.workspace(request.destination)
-            |> result.map_error(session_workspace.Destination),
-          )
-          session_workspace.record(
-            runtime.ledger(state.host),
-            session_workspace.Request(
-              ..request,
-              session: state.info.id,
-              destination: location.to_string(destination),
-            ),
-          )
-          |> result.map_error(session_workspace.Native)
-        }
-      }
-      let state = case recorded {
-        Ok(_) -> workspace_changed(state)
-        Error(_) -> state
-      }
-      answer(state, reply, recorded)
-    }
+    Interrupt(reply) -> handle_interrupt(state, reply)
+    ChangeWorkspace(request, reply) ->
+      handle_change_workspace(state, request, reply)
     ApplyWorkspace(reply) -> handle_apply_workspace(state, reply)
-    ChangeModel(model, provider_name, effort, reply) -> {
-      let was_halted = session_state.halted_for_safety(state)
-      let #(state, outcome) =
-        session_configure.change(
-          stirred(state),
-          session_configure.SelectModel(model, provider_name, effort),
-        )
-      let state = wake_if_unhalted(state, was_halted)
-      answer(
-        state,
-        reply,
-        result.map(outcome, fn(_) { model_selection(state.info) })
-          |> result.map_error(refusal.explain),
-      )
-    }
+    ChangeModel(model, provider_name, effort, reply) ->
+      handle_change_model(state, model, provider_name, effort, reply)
 
     UpgradeKernel(reply) -> begin_upgrade(state, reply)
     UpgradeCompletion(outcome, reply) -> upgraded_kernel(state, outcome, reply)
     RestartKernel(by, reply) -> begin_restart(state, by, reply)
     KernelRestarted(stopped, report, reply) ->
       answer(state, reply, result.replace(stopped, report))
-    ReadFast(reply) -> {
-      let value = {
-        use body <- result.try(session_provider.read_fast(state))
-        use configuration <- result.map(
-          store.snapshot(
-            runtime.ledger(state.host),
-            session_configuration.read_in(_, state.info.id),
-          ),
-        )
-        #(body, configuration)
-      }
-      answer(state, reply, value)
-    }
+    ReadFast(reply) -> handle_read_fast(state, reply)
     ReadEffort(reply) ->
       answer(state, reply, session_provider.read_effort(state))
-    ChangeEffort(level, reply) -> {
-      let #(state, changed) =
-        session_configure.change(
-          stirred(state),
-          session_configure.SelectEffort(level),
-        )
-      answer(
-        state,
-        reply,
-        changed
-          |> result.map_error(refusal.explain)
-          |> result.try(fn(saved) {
-            use effort <- result.map(option.to_result(
-              saved.effort,
-              "reasoning effort was not saved",
-            ))
-            json.object([
-              #("effort", json.string(effort)),
-              #("message", json.string("reasoning effort set to " <> effort)),
-            ])
-          }),
-      )
-    }
+    ChangeEffort(level, reply) -> handle_change_effort(state, level, reply)
     ReadCompactAt(reply) ->
       answer(state, reply, session_provider.read_compact_at(state))
-    ChangeCompactAt(tokens, reply) -> {
-      let #(state, changed) =
-        session_configure.change(
-          stirred(state),
-          session_configure.SelectContextWindow(tokens),
-        )
-      answer(
-        state,
-        reply,
-        result.map(changed, fn(saved) {
-          let message = case saved.context_window {
-            Some(window) ->
-              "context window for this session set to "
-              <> int.to_string(window)
-              <> " tokens"
-            None ->
-              "restored the model's default context window for this session"
-          }
-          json.object([
-            #("context_window", json.nullable(saved.context_window, json.int)),
-            #("message", json.string(message)),
-          ])
-        })
-          |> result.map_error(refusal.explain),
-      )
-    }
+    ChangeCompactAt(tokens, reply) ->
+      handle_change_compact_at(state, tokens, reply)
 
     ExtensionChanged(url, reply) ->
       answer(
@@ -2411,45 +2137,14 @@ fn handle(
     SideQuestionFinished(id, outcome) -> finish_side(state, id, outcome)
     CancelSideQuestion(id, reply) ->
       handle_cancel_side_question(state, id, reply)
-    DismissSideQuestion(id, dismissed, reply) -> {
-      case side_question.dismiss(state.side_question, id, dismissed) {
-        Error(reason) -> answer(state, reply, Error(reason))
-        Ok(exchange) ->
-          answer(publish_side(state, exchange), reply, Ok(exchange))
-      }
-    }
-    ClaimSideContinuation(id, target, reply) -> {
-      case side_question.claim(state.side_question, id, target) {
-        Error(reason) -> answer(state, reply, Error(reason))
-        Ok(#(exchange, promotion)) -> {
-          let _saved =
-            session_side_question.save(
-              runtime.ledger(state.host),
-              state.info.id,
-              exchange,
-            )
-          answer(
-            session_state.State(..state, side_question: Some(exchange)),
-            reply,
-            Ok(promotion),
-          )
-        }
-      }
-    }
-    SettleSideContinuation(id, target, created) -> {
-      case state.side_question {
-        Some(exchange) if exchange.id == id ->
-          actor.continue(publish_side(
-            state,
-            side_question.settle(exchange, target, created),
-          ))
-        _ -> actor.continue(state)
-      }
-    }
-    GenerateTitle(reply) -> {
-      let #(state, started) = session_naming.regenerate(state, TitleFinished)
-      answer(state, reply, started)
-    }
+    DismissSideQuestion(id, dismissed, reply) ->
+      handle_dismiss_side_question(state, id, dismissed, reply)
+    ClaimSideContinuation(id, target, reply) ->
+      handle_claim_side_continuation(state, id, target, reply)
+    SettleSideContinuation(id, target, created) ->
+      handle_settle_side_continuation(state, id, target, created)
+    GenerateTitle(reply) ->
+      transition(reply, session_naming.regenerate(state, TitleFinished))
     TitleFinished(revision, outcome) ->
       actor.continue(session_naming.finish(
         state,
@@ -2457,30 +2152,13 @@ fn handle(
         outcome,
         synced_spend,
       ))
-    ChangeName(name, reply) -> {
-      let #(state, changed) = session_naming.select(state, name)
-      answer(state, reply, changed)
-    }
-    SuggestName(name, reply) -> {
-      let #(state, suggested) = session_naming.suggest(state, name)
-      answer(state, reply, suggested)
-    }
+    ChangeName(name, reply) ->
+      transition(reply, session_naming.select(state, name))
+    SuggestName(name, reply) ->
+      transition(reply, session_naming.suggest(state, name))
 
-    ReloadData(reply) ->
-      case replacing_kernel(state) {
-        True -> actor.continue(park(state, ReloadData(reply)))
-        False ->
-          transition(
-            reply,
-            session_extensions.reload(state, "session data reloaded"),
-          )
-      }
-    RefreshRequested(reason) ->
-      case replacing_kernel(state) {
-        True -> actor.continue(park(state, RefreshRequested(reason)))
-        False ->
-          actor.continue(session_extensions.refresh_requested(state, reason))
-      }
+    ReloadData(reply) -> handle_reload_data(state, reply)
+    RefreshRequested(reason) -> handle_refresh_requested(state, reason)
     PersistCompaction(id, response) -> {
       persist_compaction(state, id, response)
       actor.continue(state)
@@ -2488,83 +2166,15 @@ fn handle(
     AdmitCompaction(id, strategy, reply) ->
       handle_admit_compaction(state, id, strategy, reply)
     Compact(strategy, action_id, reply) ->
-      case state.closing || busy(state) {
-        True -> {
-          finish_compaction(
-            state,
-            action_id,
-            reply,
-            Error(refusal.Busy("session must be idle to compact")),
-          )
-          actor.continue(state)
-        }
-        False ->
-          // Compaction needs the composition, not a kernel.
-          case turn_or_park(state, Compact(strategy, action_id, reply)) {
-            Error(state) -> actor.continue(state)
-            Ok(state) -> compact(state, strategy, action_id, reply)
-          }
-      }
-    StopJob(id, reply) ->
-      case state.kernel {
-        Some(kernel) ->
-          answer(
-            state,
-            reply,
-            runtime.stop_job(kernel, id)
-              |> result.map_error(fn(error) {
-                case error {
-                  python.JobNotFound -> command.JobNotFound
-                  python.StopFailed(detail) -> command.Other(detail)
-                }
-              }),
-          )
-        // A kernel is released only with no live job, so none runs now.
-        None -> answer(state, reply, Error(command.JobNotFound))
-      }
-    Watch(owner, key, notify) -> {
-      let watchers = case
-        list.any(state.watchers, fn(watcher) {
-          watcher.owner == owner && watcher.key == key
-        })
-      {
-        True -> state.watchers
-        False -> {
-          let monitor = process.monitor(owner)
-          [
-            session_state.Watcher(owner, key, monitor, notify, False),
-            ..state.watchers
-          ]
-        }
-      }
-      actor.continue(session_state.watch_glances(
-        session_state.State(..state, watchers: watchers),
-      ))
-    }
+      handle_compact(state, strategy, action_id, reply)
+    StopJob(id, reply) -> handle_stop_job(state, id, reply)
+    Watch(owner, key, notify) -> handle_watch(state, owner, key, notify)
     Unwatch(owner, key) -> handle_unwatch(state, owner, key)
     Consumed(owner, key, cursor, wake_consumed) ->
       handle_consumed(state, owner, key, cursor, wake_consumed)
-    Read(after, reply) -> {
-      let cursor = Cursor(state.generation, state.sequence)
-      let replay = case after {
-        Some(after) if after.generation == state.generation ->
-          event_buffer.since(state.events, after.sequence, state.sequence)
-        _ -> Error(Nil)
-      }
-      let page = case replay {
-        Ok(events) -> Ok(#(cursor, events, None))
-        Error(_) ->
-          capture_state(state)
-          |> result.map(fn(observe) { #(cursor, [], Some(observe)) })
-      }
-      answer(state, reply, page)
-    }
+    Read(after, reply) -> handle_read(state, after, reply)
 
-    CatalogLoaded -> {
-      let url = "/sessions/" <> state.info.id <> "/catalog"
-      bus.invalidate([url], [state.info.id], False)
-      actor.continue(session_state.invalidate(state, view.StaleCatalog, url))
-    }
+    CatalogLoaded -> handle_catalog_loaded(state)
     AgentProgress(text) ->
       actor.continue(session_state.emit(
         state,
@@ -2619,20 +2229,8 @@ fn handle(
         ),
       )
     CheckpointKernel(token) -> handle_checkpoint_kernel(state, token)
-    Checkpointed -> {
-      let parked = option.unwrap(state.checkpointing, [])
-      list.each(parked, process.send(state.self, _))
-      actor.continue(session_state.State(..state, checkpointing: None))
-    }
-    ApplyPendingSwitch -> {
-      case turn.running(state.activity) != None || state.booting != None {
-        True -> actor.continue(state)
-        False -> {
-          let #(state, _) = session_switch.apply_pending(state)
-          actor.continue(state)
-        }
-      }
-    }
+    Checkpointed -> handle_checkpointed(state)
+    ApplyPendingSwitch -> handle_apply_pending_switch(state)
     ResumeTitle ->
       actor.continue(session_naming.resume_initial(state, TitleFinished))
     Commit(
@@ -2644,27 +2242,7 @@ fn handle(
       conversation.Follow(None, None, None, _, []),
       answer,
       ack,
-    ) -> {
-      // The worker's move to the model after its tools' results saves
-      // nothing new: a restart resumes a turn left at Tool or Model alike,
-      // so the stage reaches the store with the response's own commit.
-      process.send(ack, Nil)
-      case turn.owner(state.activity, id) {
-        Some(_) -> {
-          process.send(answer, Ok(#(usage.now(), None)))
-          actor.continue(
-            session_state.State(
-              ..state,
-              activity: turn.committed(state.activity, id, stage),
-            ),
-          )
-        }
-        _ -> {
-          process.send(answer, Error("stale run"))
-          actor.continue(state)
-        }
-      }
-    }
+    ) -> commit_empty_step(state, id, stage, answer, ack)
     Commit(id, inputs, stage, thought_ms, tool, follow, answer, ack) ->
       handle_commit(
         state,
@@ -2679,11 +2257,7 @@ fn handle(
       )
     Salvage(id, reason, answer, ack) ->
       handle_salvage(state, id, reason, answer, ack)
-    Landed(continue) -> {
-      let state =
-        continue(session_state.State(..state, writing: state.writing - 1))
-      actor.continue(answer_captures(state))
-    }
+    Landed(continue) -> handle_landed(state, continue)
     // The running turn takes what steers it from the inbox at each step; what
     // waits for the turn to end stays there and starts the next one.
     DrainSteering(id, answer, ack) ->
@@ -2692,199 +2266,29 @@ fn handle(
     ReportPin(id, head, reply) -> handle_report_pin(state, id, head, reply)
     ReportShellDelivery(id, texts, reply) ->
       handle_report_shell_delivery(state, id, texts, reply)
-    ReportSent(id, call, reply) -> {
-      process.send(reply, Nil)
-      case turn.live(state.activity, id) {
-        True -> observe(state, extension.CallSent(call))
-        False -> Nil
-      }
-      actor.continue(state)
-    }
-    ReportCompacting(id, update, reply) -> {
-      process.send(reply, Nil)
-      actor.continue(
-        session_state.State(
-          ..state,
-          activity: turn.progress(state.activity, id, update, usage.now()),
-        )
-        |> session_state.announce,
-      )
-    }
+    ReportSent(id, call, reply) -> handle_report_sent(state, id, call, reply)
+    ReportCompacting(id, update, reply) ->
+      handle_report_compacting(state, id, update, reply)
     CallInBackground(request, prefix, reply) ->
       actor.continue(start_background(state, request, prefix, reply))
     BackgroundFinished(id, started, outcome) ->
-      case turn.owner(state.activity, id) {
-        Some(turn.Run(work: turn.Background(reply), ..) as run) -> {
-          // The call is a row now. Read what it added before the client is told.
-          let state = synced_spend(state)
-          let state = case run.cancelled, outcome {
-            False, Ok(_) -> rewarmed(state, started)
-            _, _ -> state
-          }
-          background_finish(state, run, reply, outcome)
-        }
-        _ -> actor.continue(state)
-      }
+      handle_background_finished(state, id, started, outcome)
     RecordContext(id, snapshot, compacted, reply) ->
-      answer(
-        case turn.live(state.activity, id) {
-          True -> {
-            let was = turn.running(state.activity)
-            let activity = turn.clear_compaction(state.activity, id)
-            let state =
-              session_state.State(..state, context: snapshot, activity:)
-            let state = case was == turn.running(activity) {
-              True -> state
-              False -> session_state.announce(state)
-            }
-            case compacted {
-              True -> elide_compacted_images(state)
-              False -> state
-            }
-            |> session_state.invalidate(
-              view.StaleContext,
-              "/sessions/" <> state.info.id <> "/context",
-            )
-          }
-          False -> state
-        },
-        reply,
-        Nil,
-      )
-    ReadContext(reply) -> {
-      let #(state, snapshot) = context_read(state)
-      answer(state, reply, snapshot)
-    }
-    Finished(id, outcome) ->
-      case turn.owner(state.activity, id) {
-        Some(run) -> finish_run(state, run, outcome)
-        _ -> actor.continue(state)
-      }
-    Down(process.ProcessDown(_, pid, _)) -> {
-      let state =
-        session_state.State(
-          ..state,
-          watchers: list.filter(state.watchers, fn(watcher) {
-            watcher.owner != pid
-          }),
-        )
-        |> session_state.watch_glances
-      case turn.running(state.activity) {
-        Some(run) if run.pid == pid ->
-          case run.work {
-            turn.Background(reply) ->
-              background_finish(
-                state,
-                run,
-                reply,
-                Error("background call worker stopped"),
-              )
-            turn.Summary(_, _, reply) ->
-              summary_finish(
-                state,
-                run,
-                reply,
-                Error("the summary worker stopped"),
-              )
-            _ ->
-              finish_run(
-                state,
-                run,
-                Error(loop.RunFailed(
-                  "worker stopped; execution may have had effects",
-                )),
-              )
-          }
-        _ -> actor.continue(state)
-      }
-    }
+      handle_record_context(state, id, snapshot, compacted, reply)
+    ReadContext(reply) -> transition(reply, context_read(state))
+    Finished(id, outcome) -> handle_finished(state, id, outcome)
+    Down(process.ProcessDown(_, pid, _)) -> session_process_down(state, pid)
     Down(_) -> actor.continue(state)
-    Idle(reply) -> {
-      let #(kernel, jobs) = case state.kernel {
-        Some(kernel) -> #(
-          option.from_result(runtime.kernel_pid(kernel)),
-          runtime.job_count(kernel),
-        )
-        None -> #(None, 0)
-      }
-      // Live background jobs keep their kernel: releasing it would kill work
-      // the session still owes a wake for, so the reaper counts them.
-      answer(
-        state,
-        reply,
-        Report(
-          uses_kernel(state),
-          kernel,
-          state.history != None,
-          albedo_clock.monotonic_ms() - state.last_touch,
-          jobs,
-        ),
-      )
-    }
+    Idle(reply) -> handle_idle(state, reply)
     // Expiry decides on reports taken earlier in its sweep; deciding again
     // here, where boots start, keeps the file for one begun since.
-    ExpireState(reply) ->
-      case state.kernel, uses_kernel(state) {
-        None, False -> {
-          discard_state(state.home, state.info.id)
-          answer(state, reply, True)
-        }
-        _, _ -> answer(state, reply, False)
-      }
+    ExpireState(reply) -> handle_expire_state(state, reply)
     Release(reply, automatic, budget) ->
       begin_release(state, Some(reply), automatic, budget)
     ReleaseResting -> begin_release(state, None, True, False)
-    Released(kernel, saved, reply, automatic, budget) -> {
-      let parked = option.unwrap(state.releasing, [])
-      case session_namespace.may_release(saved, automatic:) {
-        False -> {
-          list.each(parked, process.send(state.self, _))
-          release_answer(
-            session_state.State(..state, releasing: None),
-            reply,
-            False,
-          )
-        }
-        True -> {
-          session_namespace.log_release(state.info.id, kernel, automatic)
-          kernel_stop_line(state, kernel, budget)
-          session_namespace.forget(kernel)
-          // Reset and any subsequent Open are sent by this actor, in that order.
-          runtime.reset_session_async(state.host, state.info.id)
-          process.send(state.self, Collect)
-          list.each(parked, process.send(state.self, _))
-          release_answer(
-            session_state.State(
-              ..state,
-              kernel: None,
-              released: Some(kernel),
-              releasing: None,
-              context: session_state.unprepared(),
-            )
-              |> session_namespace.noted(session_namespace.released_text(
-                saved,
-                "nothing was attached",
-              )),
-            reply,
-            True,
-          )
-        }
-      }
-    }
-    EvictHistory(reply) ->
-      case turn.running(state.activity) {
-        Some(_) -> answer(state, reply, False)
-        None -> {
-          let evicted = state.history != None
-          process.send(state.self, Collect)
-          answer(
-            session_state.State(..state, history: None)
-              |> forget_recomputed_context,
-            reply,
-            evicted,
-          )
-        }
-      }
+    Released(kernel, saved, reply, automatic, budget) ->
+      handle_released(state, kernel, saved, reply, automatic, budget)
+    EvictHistory(reply) -> handle_evict_history(state, reply)
     Collect -> {
       collect()
       actor.continue(state)
@@ -2893,124 +2297,1015 @@ fn handle(
       quiet(state.self, CollectQuiet)
       actor.continue(state)
     }
-    ClaimDeletion(request, token, deadline, reply) -> {
-      let claimed = case
-        !request.subtree && { busy(state) || state.booting != None }
-      {
-        True -> Error(refusal.Busy("session must be idle to delete"))
-        False ->
-          family.claim_deletion(
-            runtime.ledger(state.host),
-            request,
-            token,
-            deadline,
-          )
-      }
-      answer(state, reply, claimed)
-    }
-    CloseAgent(reply) -> {
-      use <- bool.lazy_guard(
-        state.closing || state.pending_agent_close != None,
-        fn() {
-          answer(
-            state,
-            reply,
-            Error("agent is closed; cleanup is still pending"),
-          )
-        },
-      )
-      let cancelled =
-        operations.cancel(runtime.ledger(state.host), state.info.id)
-      use <- bool.lazy_guard(result.is_error(cancelled), fn() {
-        answer(state, reply, Error("could not cancel agent inputs"))
-      })
-      let #(state, _) = stop_waiting(state, result.unwrap(cancelled, []))
-      use <- bool.lazy_guard(
-        turn.running(state.activity) != None || state.finishing,
-        fn() {
-          actor.continue(
-            session_state.State(
-              ..state,
-              pending_agent_close: Some(CloseAgent(reply)),
-            ),
-          )
-        },
-      )
-      case replacing_kernel(state) || state.booting != None {
-        True -> actor.continue(park(state, CloseAgent(reply)))
-        False -> close_agent_now(state, reply)
-      }
-    }
-    CloseForDeletion(reply) -> {
-      let state = withdraw_boot(state)
-      let state = session_naming.cancel(state)
-      cancel_side_worker(state)
-      stop_shell_worker(state)
-      let state =
-        session_state.State(
-          ..state,
-          booting: None,
-          activity: cancel_turn(state),
-        )
-      case turn.running(state.activity) {
-        Some(run) -> {
-          interrupt_kernel(state)
-          kill(run.pid)
-        }
-        None -> Nil
-      }
-      // The runtime's delete stops the kernel and writes its line; the
-      // session only reports the outcome.
-      let #(host, id, self) = #(state.host, state.info.id, state.self)
-      let _deleter =
-        process.spawn_unlinked(fn() {
-          process.send(self, Deleted(runtime.delete_session(host, id), reply))
-        })
-      actor.continue(session_state.State(..state, closing: True))
-    }
-    Deleted(outcome, reply) -> {
-      case outcome {
-        Error(error) ->
-          answer(
-            session_state.State(..state, closing: False),
-            reply,
-            Error(error),
-          )
-        Ok(_) -> {
-          active_output_store.revoke(state.home, state.info.id)
-          cleanup_registrations(state.info.id)
-          account_pools.forget_session(state.info.id)
-          wake_watchers(state)
-          process.send(reply, Ok(Nil))
-          actor.stop()
-        }
-      }
-    }
-    Close(reply) -> {
-      let _cancelled = option.map(state.draft_timer, process.cancel_timer)
-      let state = session_naming.cancel(state)
-      cancel_side_worker(state)
-      stop_shell_worker(state)
-      case turn.running(state.activity) {
-        Some(run) -> {
-          let state = session_state.flush_output(state)
-          let _flushed = active_output.flush_text(state.active_output)
-          interrupt_kernel(state)
-          kill(run.pid)
-          stop_line(state, restart_log.User)
-          forget(state)
-        }
-        None -> close_idle(state)
-      }
-      wake_watchers(state)
-      process.send(reply, Nil)
-      actor.stop()
-    }
+    ClaimDeletion(request, token, deadline, reply) ->
+      handle_claim_deletion(state, request, token, deadline, reply)
+    CloseAgent(reply) -> handle_close_agent(state, reply)
+    CloseForDeletion(reply) -> handle_close_for_deletion(state, reply)
+    Deleted(outcome, reply) -> handle_deleted(state, outcome, reply)
+    Close(reply) -> handle_close(state, reply)
     Unload(_) | StartSummary(..) | RewindHistory(..) ->
       check_children(state, message)
     ChildrenObserved(work, children_busy) ->
       finish_idle_work(state, work, children_busy)
   }
+}
+
+fn handle_stop_shell(
+  state: State,
+  id: String,
+  reply: Subject(Result(shell_commands.Command, Refusal)),
+) -> actor.Next(State, Message) {
+  case state.shell_worker {
+    Some(#(running, worker)) if running == id -> shell_commands.stop(worker)
+    _ -> Nil
+  }
+  answer(
+    state,
+    reply,
+    shell_commands.read(runtime.ledger(state.host), state.info.id, id),
+  )
+}
+
+fn handle_shell_changed(
+  state: State,
+  command: shell_commands.Command,
+  reply: Subject(Nil),
+) -> actor.Next(State, Message) {
+  let worker = case state.shell_worker {
+    Some(#(id, _))
+      if id == command.id && command.status != shell_commands.Running
+    -> None
+    other -> other
+  }
+  let state =
+    session_state.State(..state, shell_worker: worker, shell_commands: [
+      command,
+      ..list.filter(state.shell_commands, fn(c) { c.id != command.id })
+    ])
+    |> session_state.emit(view.ShellCommand(command))
+    |> queue_shell(command)
+    |> flush_attached
+  answer(state, reply, Nil)
+}
+
+fn handle_capture_in(
+  state: State,
+  db: Option(sqlight.Connection),
+  reply: Subject(Result(Unobserved, Refusal)),
+) -> actor.Next(State, Message) {
+  actor.continue(answer_captures(
+    session_state.State(..state, captures: [
+      fn(state) {
+        let captured = capture_in(state, db)
+        // The capture lane's reader owns db; finalize the statements
+        // this actor left on it before the loan ends, so the reader's
+        // close is complete.
+        case db {
+          Some(db) -> albedo_sqlite.release(db)
+          None -> Nil
+        }
+        process.send(reply, captured)
+      },
+      ..state.captures
+    ]),
+  ))
+}
+
+fn handle_shake_media(
+  state: State,
+  selectors: List(String),
+  reply: Subject(Result(json.Json, String)),
+) -> actor.Next(State, Message) {
+  let was_halted = session_state.halted_for_safety(state)
+  let #(state, shaken) = session_shake.shake(state, selectors)
+  let state = wake_if_unhalted(state, was_halted)
+  answer(state, reply, shaken)
+}
+
+fn handle_switch_model(
+  state: State,
+  caller: String,
+  provider: String,
+  model: String,
+  reply: Subject(Result(Bool, String)),
+) -> actor.Next(State, Message) {
+  let was_halted = session_state.halted_for_safety(state)
+  let #(state, changed) = session_switch.queue(state, caller, provider, model)
+  let state = wake_if_unhalted(state, was_halted)
+  answer(state, reply, changed)
+}
+
+fn handle_rewarm(state: State) -> actor.Next(State, Message) {
+  case busy(state) || queue_starts(state) {
+    True -> actor.continue(state)
+    False ->
+      // Rewarming rebuilds the last request, which needs only the
+      // composition a turn would start from.
+      case turn_or_park(state, Rewarm) {
+        Error(state) -> actor.continue(state)
+        Ok(state) -> actor.continue(restore_last_call(state))
+      }
+  }
+}
+
+fn handle_rename_profiles(
+  state: State,
+  renames: List(#(String, String)),
+) -> actor.Next(State, Message) {
+  let previous = state.info.provider
+  let state = session_history.rename_profiles(state, renames)
+  case state.info.provider == previous {
+    True -> actor.continue(state)
+    False -> {
+      let base = "/sessions/" <> state.info.id
+      bus.invalidate(["/sessions", base], [state.info.id], False)
+      actor.continue(state |> session_state.invalidate(view.StaleSession, base))
+    }
+  }
+}
+
+fn handle_kernel_opened(
+  state: State,
+  token: Int,
+  result: Result(runtime.Session, python.Error),
+) -> actor.Next(State, Message) {
+  case token == state.boot_token {
+    True ->
+      actor.continue(kernel_opened(
+        session_state.State(..state, boot_ticket: None),
+        result,
+      ))
+    False -> actor.continue(state)
+  }
+}
+
+fn handle_prepared_opened(
+  state: State,
+  token: Int,
+  result: Result(runtime.Prepared, python.Error),
+) -> actor.Next(State, Message) {
+  case token == state.boot_token {
+    True ->
+      actor.continue(prepared_opened(
+        session_state.State(..state, boot_ticket: None),
+        result,
+      ))
+    False -> actor.continue(state)
+  }
+}
+
+fn handle_rest_kernel(
+  state: State,
+  id: String,
+  token: Int,
+) -> actor.Next(State, Message) {
+  case token == state.rest_token && turn.live(state.activity, id) {
+    // A tool call or the next request armed a newer timer.
+    False -> actor.continue(state)
+    True ->
+      case restable(state, id, token), state.kernel {
+        True, Some(kernel) ->
+          actor.continue(release_kernel(state, kernel, None, True, False))
+        // Work still running or a transition: look again.
+        _, _ -> {
+          rest_later(state.self, id, token)
+          actor.continue(state)
+        }
+      }
+  }
+}
+
+fn handle_event_hold_lapsed(
+  state: State,
+  until: Int,
+) -> actor.Next(State, Message) {
+  case state.event_hold {
+    Some(#(current, _)) if current == until ->
+      actor.continue(
+        session_state.State(..state, event_hold: None)
+        |> start_queued
+        |> session_state.announce,
+      )
+    _ -> actor.continue(state)
+  }
+}
+
+fn handle_admit_acp(
+  state: State,
+  operation: operations.Request,
+  submission: Submission,
+  digest: acp.Digest,
+  committed: Subject(Result(operations.Receipt, Refusal)),
+  reply: Subject(Admission),
+) -> actor.Next(State, Message) {
+  case acp_attachments.holds(state.info.id, digest), editor_ready(state) {
+    False, _ -> answer(state, reply, Decided(Error(refusal.AttachmentLost)))
+    True, Error(reason) -> answer(state, reply, Decided(Error(reason)))
+    True, Ok(_) ->
+      admit_operation(state, operation, submission, None, committed, reply)
+  }
+}
+
+fn handle_abort(state: State, id: String) -> actor.Next(State, Message) {
+  case turn.owner(state.activity, id) {
+    Some(run) if run.cancelled -> {
+      // The Cancel-time interrupt may have landed on an idle kernel,
+      // before the turn reached a tool; a stalled actor can delay this
+      // Abort past a tool gate, so interrupt whatever runs now too.
+      interrupt_kernel(state)
+      kill(run.pid)
+      finish_run(state, run, Error(loop.RunFailed("cancelled")))
+    }
+    _ -> actor.continue(state)
+  }
+}
+
+fn handle_hold_lapsed(
+  state: State,
+  id: String,
+  deadline: Int,
+) -> actor.Next(State, Message) {
+  case dict.get(state.held, id) {
+    Ok(held) if held == deadline -> actor.continue(release_input_in(state, id))
+    _ -> actor.continue(state)
+  }
+}
+
+fn handle_quiet_turn(
+  state: State,
+  reply: Subject(Result(Nil, String)),
+) -> actor.Next(State, Message) {
+  answer(state, reply, case turn.quiet(state.activity) {
+    True -> Ok(Nil)
+    False -> Error("no turn is running")
+  })
+}
+
+fn handle_read_commands(
+  state: State,
+  reply: Subject(
+    Result(#(List(command.Command(command.Context)), command.Context), String),
+  ),
+) -> actor.Next(State, Message) {
+  let host = state.host
+  let id = state.info.id
+  let cwd = state.info.cwd
+  runtime.peek_commands_async(host, id, cwd, process.send(reply, _))
+  actor.continue(state)
+}
+
+fn handle_cancel_input(
+  state: State,
+  id: String,
+  digest: Option(acp.Digest),
+  reply: Subject(Result(InputCancellation, Refusal)),
+) -> actor.Next(State, Message) {
+  case
+    acp_session.authorize_cancellation(
+      runtime.ledger(state.host),
+      state.info.id,
+      digest,
+    )
+  {
+    Ok(_) -> actor.continue(cancel_input_in(state, id, reply))
+    Error(reason) -> answer(state, reply, Error(reason))
+  }
+}
+
+fn handle_interrupt(
+  state: State,
+  reply: Subject(Bool),
+) -> actor.Next(State, Message) {
+  let state = session_naming.cancel_initial(state)
+  case operations.cancel(runtime.ledger(state.host), state.info.id) {
+    Error(error) ->
+      answer(session_state.emit(state, view.error(error)), reply, False)
+    Ok(cancelled) -> interrupt_waiting(state, cancelled, reply)
+  }
+}
+
+fn handle_change_workspace(
+  state: State,
+  request: session_workspace.Request,
+  reply: Subject(
+    Result(session_workspace.Recorded, session_workspace.ChangeFailure),
+  ),
+) -> actor.Next(State, Message) {
+  let state = stirred(state)
+  let recorded = case
+    busy(state) || uses_kernel_transition(state) || state.booting != None
+  {
+    True ->
+      Error(
+        session_workspace.Native(refusal.Busy(
+          "session must be idle to change workspace",
+        )),
+      )
+    False -> {
+      use destination <- result.try(
+        locations.workspace(request.destination)
+        |> result.map_error(session_workspace.Destination),
+      )
+      session_workspace.record(
+        runtime.ledger(state.host),
+        session_workspace.Request(
+          ..request,
+          session: state.info.id,
+          destination: location.to_string(destination),
+        ),
+      )
+      |> result.map_error(session_workspace.Native)
+    }
+  }
+  let state = case recorded {
+    Ok(_) -> workspace_changed(state)
+    Error(_) -> state
+  }
+  answer(state, reply, recorded)
+}
+
+fn handle_change_model(
+  state: State,
+  model: String,
+  provider_name: Option(String),
+  effort: Option(String),
+  reply: Subject(Result(ModelSelection, String)),
+) -> actor.Next(State, Message) {
+  let was_halted = session_state.halted_for_safety(state)
+  let #(state, outcome) =
+    session_configure.change(
+      stirred(state),
+      session_configure.SelectModel(model, provider_name, effort),
+    )
+  let state = wake_if_unhalted(state, was_halted)
+  answer(
+    state,
+    reply,
+    result.map(outcome, fn(_) { model_selection(state.info) })
+      |> result.map_error(refusal.explain),
+  )
+}
+
+fn handle_read_fast(
+  state: State,
+  reply: Subject(
+    Result(#(json.Json, session_configuration.Configuration), String),
+  ),
+) -> actor.Next(State, Message) {
+  let value = {
+    use body <- result.try(session_provider.read_fast(state))
+    use configuration <- result.map(
+      store.snapshot(runtime.ledger(state.host), session_configuration.read_in(
+        _,
+        state.info.id,
+      )),
+    )
+    #(body, configuration)
+  }
+  answer(state, reply, value)
+}
+
+fn handle_change_effort(
+  state: State,
+  level: String,
+  reply: Subject(Result(json.Json, String)),
+) -> actor.Next(State, Message) {
+  let #(state, changed) =
+    session_configure.change(
+      stirred(state),
+      session_configure.SelectEffort(level),
+    )
+  answer(
+    state,
+    reply,
+    changed
+      |> result.map_error(refusal.explain)
+      |> result.try(fn(saved) {
+        use effort <- result.map(option.to_result(
+          saved.effort,
+          "reasoning effort was not saved",
+        ))
+        json.object([
+          #("effort", json.string(effort)),
+          #("message", json.string("reasoning effort set to " <> effort)),
+        ])
+      }),
+  )
+}
+
+fn handle_change_compact_at(
+  state: State,
+  tokens: Option(Int),
+  reply: Subject(Result(json.Json, String)),
+) -> actor.Next(State, Message) {
+  let #(state, changed) =
+    session_configure.change(
+      stirred(state),
+      session_configure.SelectContextWindow(tokens),
+    )
+  answer(
+    state,
+    reply,
+    result.map(changed, fn(saved) {
+      let message = case saved.context_window {
+        Some(window) ->
+          "context window for this session set to "
+          <> int.to_string(window)
+          <> " tokens"
+        None -> "restored the model's default context window for this session"
+      }
+      json.object([
+        #("context_window", json.nullable(saved.context_window, json.int)),
+        #("message", json.string(message)),
+      ])
+    })
+      |> result.map_error(refusal.explain),
+  )
+}
+
+fn handle_dismiss_side_question(
+  state: State,
+  id: String,
+  dismissed: Bool,
+  reply: Subject(Result(side_question.Exchange, side_question.Refusal)),
+) -> actor.Next(State, Message) {
+  case side_question.dismiss(state.side_question, id, dismissed) {
+    Error(reason) -> answer(state, reply, Error(reason))
+    Ok(exchange) -> answer(publish_side(state, exchange), reply, Ok(exchange))
+  }
+}
+
+fn handle_claim_side_continuation(
+  state: State,
+  id: String,
+  target: String,
+  reply: Subject(Result(side_question.Promotion, side_question.Refusal)),
+) -> actor.Next(State, Message) {
+  case side_question.claim(state.side_question, id, target) {
+    Error(reason) -> answer(state, reply, Error(reason))
+    Ok(#(exchange, promotion)) -> {
+      let _saved =
+        session_side_question.save(
+          runtime.ledger(state.host),
+          state.info.id,
+          exchange,
+        )
+      answer(
+        session_state.State(..state, side_question: Some(exchange)),
+        reply,
+        Ok(promotion),
+      )
+    }
+  }
+}
+
+fn handle_settle_side_continuation(
+  state: State,
+  id: String,
+  target: String,
+  created: Bool,
+) -> actor.Next(State, Message) {
+  case state.side_question {
+    Some(exchange) if exchange.id == id ->
+      actor.continue(publish_side(
+        state,
+        side_question.settle(exchange, target, created),
+      ))
+    _ -> actor.continue(state)
+  }
+}
+
+fn handle_reload_data(
+  state: State,
+  reply: Subject(Result(session_extensions.Reloaded, String)),
+) -> actor.Next(State, Message) {
+  case replacing_kernel(state) {
+    True -> actor.continue(park(state, ReloadData(reply)))
+    False ->
+      transition(
+        reply,
+        session_extensions.reload(state, "session data reloaded"),
+      )
+  }
+}
+
+fn handle_refresh_requested(
+  state: State,
+  reason: String,
+) -> actor.Next(State, Message) {
+  case replacing_kernel(state) {
+    True -> actor.continue(park(state, RefreshRequested(reason)))
+    False -> actor.continue(session_extensions.refresh_requested(state, reason))
+  }
+}
+
+fn handle_compact(
+  state: State,
+  strategy: Option(String),
+  action_id: Option(String),
+  reply: Subject(Result(turn.CompactionReport, Refusal)),
+) -> actor.Next(State, Message) {
+  case state.closing || busy(state) {
+    True -> {
+      finish_compaction(
+        state,
+        action_id,
+        reply,
+        Error(refusal.Busy("session must be idle to compact")),
+      )
+      actor.continue(state)
+    }
+    False ->
+      // Compaction needs the composition, not a kernel.
+      case turn_or_park(state, Compact(strategy, action_id, reply)) {
+        Error(state) -> actor.continue(state)
+        Ok(state) -> compact(state, strategy, action_id, reply)
+      }
+  }
+}
+
+fn handle_stop_job(
+  state: State,
+  id: String,
+  reply: Subject(Result(Nil, command.StateError)),
+) -> actor.Next(State, Message) {
+  case state.kernel {
+    Some(kernel) ->
+      answer(
+        state,
+        reply,
+        runtime.stop_job(kernel, id)
+          |> result.map_error(fn(error) {
+            case error {
+              python.JobNotFound -> command.JobNotFound
+              python.StopFailed(detail) -> command.Other(detail)
+            }
+          }),
+      )
+    // A kernel is released only with no live job, so none runs now.
+    None -> answer(state, reply, Error(command.JobNotFound))
+  }
+}
+
+fn handle_watch(
+  state: State,
+  owner: process.Pid,
+  key: String,
+  notify: fn() -> Nil,
+) -> actor.Next(State, Message) {
+  let watchers = case
+    list.any(state.watchers, fn(watcher) {
+      watcher.owner == owner && watcher.key == key
+    })
+  {
+    True -> state.watchers
+    False -> {
+      let monitor = process.monitor(owner)
+      [
+        session_state.Watcher(owner, key, monitor, notify, False),
+        ..state.watchers
+      ]
+    }
+  }
+  actor.continue(session_state.watch_glances(
+    session_state.State(..state, watchers: watchers),
+  ))
+}
+
+fn handle_read(
+  state: State,
+  after: Option(Cursor),
+  reply: Subject(
+    Result(#(Cursor, List(json.Json), Option(Unobserved)), Refusal),
+  ),
+) -> actor.Next(State, Message) {
+  let cursor = Cursor(state.generation, state.sequence)
+  let replay = case after {
+    Some(after) if after.generation == state.generation ->
+      event_buffer.since(state.events, after.sequence, state.sequence)
+    _ -> Error(Nil)
+  }
+  let page = case replay {
+    Ok(events) -> Ok(#(cursor, events, None))
+    Error(_) ->
+      capture_state(state)
+      |> result.map(fn(observe) { #(cursor, [], Some(observe)) })
+  }
+  answer(state, reply, page)
+}
+
+fn handle_catalog_loaded(state: State) -> actor.Next(State, Message) {
+  let url = "/sessions/" <> state.info.id <> "/catalog"
+  bus.invalidate([url], [state.info.id], False)
+  actor.continue(session_state.invalidate(state, view.StaleCatalog, url))
+}
+
+fn handle_checkpointed(state: State) -> actor.Next(State, Message) {
+  let parked = option.unwrap(state.checkpointing, [])
+  list.each(parked, process.send(state.self, _))
+  actor.continue(session_state.State(..state, checkpointing: None))
+}
+
+fn handle_apply_pending_switch(state: State) -> actor.Next(State, Message) {
+  case turn.running(state.activity) != None || state.booting != None {
+    True -> actor.continue(state)
+    False -> {
+      let #(state, _) = session_switch.apply_pending(state)
+      actor.continue(state)
+    }
+  }
+}
+
+fn commit_empty_step(
+  state: State,
+  id: String,
+  stage: conversation.Stage,
+  answer: Subject(Result(#(Int, Option(Int)), String)),
+  ack: Subject(Nil),
+) -> actor.Next(State, Message) {
+  // The worker's move to the model after its tools' results saves
+  // nothing new: a restart resumes a turn left at Tool or Model alike,
+  // so the stage reaches the store with the response's own commit.
+  process.send(ack, Nil)
+  case turn.owner(state.activity, id) {
+    Some(_) -> {
+      process.send(answer, Ok(#(usage.now(), None)))
+      actor.continue(
+        session_state.State(
+          ..state,
+          activity: turn.committed(state.activity, id, stage),
+        ),
+      )
+    }
+    _ -> {
+      process.send(answer, Error("stale run"))
+      actor.continue(state)
+    }
+  }
+}
+
+fn handle_landed(
+  state: State,
+  continue: fn(State) -> State,
+) -> actor.Next(State, Message) {
+  let state = continue(session_state.State(..state, writing: state.writing - 1))
+  actor.continue(answer_captures(state))
+}
+
+fn handle_report_sent(
+  state: State,
+  id: String,
+  call: extension.SentCall,
+  reply: Subject(Nil),
+) -> actor.Next(State, Message) {
+  process.send(reply, Nil)
+  case turn.live(state.activity, id) {
+    True -> observe(state, extension.CallSent(call))
+    False -> Nil
+  }
+  actor.continue(state)
+}
+
+fn handle_report_compacting(
+  state: State,
+  id: String,
+  update: compaction.ProgressUpdate,
+  reply: Subject(Nil),
+) -> actor.Next(State, Message) {
+  process.send(reply, Nil)
+  actor.continue(
+    session_state.State(
+      ..state,
+      activity: turn.progress(state.activity, id, update, usage.now()),
+    )
+    |> session_state.announce,
+  )
+}
+
+fn handle_background_finished(
+  state: State,
+  id: String,
+  started: Int,
+  outcome: Result(compaction.Answer, String),
+) -> actor.Next(State, Message) {
+  case turn.owner(state.activity, id) {
+    Some(turn.Run(work: turn.Background(reply), ..) as run) -> {
+      // The call is a row now. Read what it added before the client is told.
+      let state = synced_spend(state)
+      let state = case run.cancelled, outcome {
+        False, Ok(_) -> rewarmed(state, started)
+        _, _ -> state
+      }
+      background_finish(state, run, reply, outcome)
+    }
+    _ -> actor.continue(state)
+  }
+}
+
+fn handle_record_context(
+  state: State,
+  id: String,
+  snapshot: context_snapshot.Snapshot,
+  compacted: Bool,
+  reply: Subject(Nil),
+) -> actor.Next(State, Message) {
+  answer(
+    case turn.live(state.activity, id) {
+      True -> {
+        let was = turn.running(state.activity)
+        let activity = turn.clear_compaction(state.activity, id)
+        let state = session_state.State(..state, context: snapshot, activity:)
+        let state = case was == turn.running(activity) {
+          True -> state
+          False -> session_state.announce(state)
+        }
+        case compacted {
+          True -> elide_compacted_images(state)
+          False -> state
+        }
+        |> session_state.invalidate(
+          view.StaleContext,
+          "/sessions/" <> state.info.id <> "/context",
+        )
+      }
+      False -> state
+    },
+    reply,
+    Nil,
+  )
+}
+
+fn handle_finished(
+  state: State,
+  id: String,
+  outcome: Result(Option(String), loop.Failure),
+) -> actor.Next(State, Message) {
+  case turn.owner(state.activity, id) {
+    Some(run) -> finish_run(state, run, outcome)
+    _ -> actor.continue(state)
+  }
+}
+
+fn session_process_down(
+  state: State,
+  pid: process.Pid,
+) -> actor.Next(State, Message) {
+  let state =
+    session_state.State(
+      ..state,
+      watchers: list.filter(state.watchers, fn(watcher) { watcher.owner != pid }),
+    )
+    |> session_state.watch_glances
+  case turn.running(state.activity) {
+    Some(run) if run.pid == pid ->
+      case run.work {
+        turn.Background(reply) ->
+          background_finish(
+            state,
+            run,
+            reply,
+            Error("background call worker stopped"),
+          )
+        turn.Summary(_, _, reply) ->
+          summary_finish(state, run, reply, Error("the summary worker stopped"))
+        _ ->
+          finish_run(
+            state,
+            run,
+            Error(loop.RunFailed(
+              "worker stopped; execution may have had effects",
+            )),
+          )
+      }
+    _ -> actor.continue(state)
+  }
+}
+
+fn handle_idle(
+  state: State,
+  reply: Subject(Report),
+) -> actor.Next(State, Message) {
+  let #(kernel, jobs) = case state.kernel {
+    Some(kernel) -> #(
+      option.from_result(runtime.kernel_pid(kernel)),
+      runtime.job_count(kernel),
+    )
+    None -> #(None, 0)
+  }
+  // Live background jobs keep their kernel: releasing it would kill work
+  // the session still owes a wake for, so the reaper counts them.
+  answer(
+    state,
+    reply,
+    Report(
+      uses_kernel(state),
+      kernel,
+      state.history != None,
+      albedo_clock.monotonic_ms() - state.last_touch,
+      jobs,
+    ),
+  )
+}
+
+fn handle_expire_state(
+  state: State,
+  reply: Subject(Bool),
+) -> actor.Next(State, Message) {
+  case state.kernel, uses_kernel(state) {
+    None, False -> {
+      discard_state(state.home, state.info.id)
+      answer(state, reply, True)
+    }
+    _, _ -> answer(state, reply, False)
+  }
+}
+
+fn handle_released(
+  state: State,
+  kernel: runtime.Session,
+  saved: Result(python.Saved, String),
+  reply: Option(Subject(Bool)),
+  automatic: Bool,
+  budget: Bool,
+) -> actor.Next(State, Message) {
+  let parked = option.unwrap(state.releasing, [])
+  case session_namespace.may_release(saved, automatic:) {
+    False -> {
+      list.each(parked, process.send(state.self, _))
+      release_answer(
+        session_state.State(..state, releasing: None),
+        reply,
+        False,
+      )
+    }
+    True -> {
+      session_namespace.log_release(state.info.id, kernel, automatic)
+      kernel_stop_line(state, kernel, budget)
+      session_namespace.forget(kernel)
+      // Reset and any subsequent Open are sent by this actor, in that order.
+      runtime.reset_session_async(state.host, state.info.id)
+      process.send(state.self, Collect)
+      list.each(parked, process.send(state.self, _))
+      release_answer(
+        session_state.State(
+          ..state,
+          kernel: None,
+          released: Some(kernel),
+          releasing: None,
+          context: session_state.unprepared(),
+        )
+          |> session_namespace.noted(session_namespace.released_text(
+            saved,
+            "nothing was attached",
+          )),
+        reply,
+        True,
+      )
+    }
+  }
+}
+
+fn handle_evict_history(
+  state: State,
+  reply: Subject(Bool),
+) -> actor.Next(State, Message) {
+  case turn.running(state.activity) {
+    Some(_) -> answer(state, reply, False)
+    None -> {
+      let evicted = state.history != None
+      process.send(state.self, Collect)
+      answer(
+        session_state.State(..state, history: None)
+          |> forget_recomputed_context,
+        reply,
+        evicted,
+      )
+    }
+  }
+}
+
+fn handle_claim_deletion(
+  state: State,
+  request: family.DeletionRequest,
+  token: String,
+  deadline: Int,
+  reply: Subject(Result(family.DeletionClaim, Refusal)),
+) -> actor.Next(State, Message) {
+  let claimed = case
+    !request.subtree && { busy(state) || state.booting != None }
+  {
+    True -> Error(refusal.Busy("session must be idle to delete"))
+    False ->
+      family.claim_deletion(
+        runtime.ledger(state.host),
+        request,
+        token,
+        deadline,
+      )
+  }
+  answer(state, reply, claimed)
+}
+
+fn handle_close_agent(
+  state: State,
+  reply: Subject(Result(Nil, String)),
+) -> actor.Next(State, Message) {
+  use <- bool.lazy_guard(
+    state.closing || state.pending_agent_close != None,
+    fn() {
+      answer(state, reply, Error("agent is closed; cleanup is still pending"))
+    },
+  )
+  let cancelled = operations.cancel(runtime.ledger(state.host), state.info.id)
+  use <- bool.lazy_guard(result.is_error(cancelled), fn() {
+    answer(state, reply, Error("could not cancel agent inputs"))
+  })
+  let #(state, _) = stop_waiting(state, result.unwrap(cancelled, []))
+  use <- bool.lazy_guard(
+    turn.running(state.activity) != None || state.finishing,
+    fn() {
+      actor.continue(
+        session_state.State(
+          ..state,
+          pending_agent_close: Some(CloseAgent(reply)),
+        ),
+      )
+    },
+  )
+  case replacing_kernel(state) || state.booting != None {
+    True -> actor.continue(park(state, CloseAgent(reply)))
+    False -> close_agent_now(state, reply)
+  }
+}
+
+fn handle_close_for_deletion(
+  state: State,
+  reply: Subject(Result(Nil, String)),
+) -> actor.Next(State, Message) {
+  let state = withdraw_boot(state)
+  let state = session_naming.cancel(state)
+  cancel_side_worker(state)
+  stop_shell_worker(state)
+  let state =
+    session_state.State(..state, booting: None, activity: cancel_turn(state))
+  case turn.running(state.activity) {
+    Some(run) -> {
+      interrupt_kernel(state)
+      kill(run.pid)
+    }
+    None -> Nil
+  }
+  // The runtime's delete stops the kernel and writes its line; the
+  // session only reports the outcome.
+  let #(host, id, self) = #(state.host, state.info.id, state.self)
+  let _deleter =
+    process.spawn_unlinked(fn() {
+      process.send(self, Deleted(runtime.delete_session(host, id), reply))
+    })
+  actor.continue(session_state.State(..state, closing: True))
+}
+
+fn handle_deleted(
+  state: State,
+  outcome: Result(Nil, String),
+  reply: Subject(Result(Nil, String)),
+) -> actor.Next(State, Message) {
+  case outcome {
+    Error(error) ->
+      answer(session_state.State(..state, closing: False), reply, Error(error))
+    Ok(_) -> {
+      active_output_store.revoke(state.home, state.info.id)
+      cleanup_registrations(state.info.id)
+      account_pools.forget_session(state.info.id)
+      wake_watchers(state)
+      process.send(reply, Ok(Nil))
+      actor.stop()
+    }
+  }
+}
+
+fn handle_close(
+  state: State,
+  reply: Subject(Nil),
+) -> actor.Next(State, Message) {
+  let _cancelled = option.map(state.draft_timer, process.cancel_timer)
+  let state = session_naming.cancel(state)
+  cancel_side_worker(state)
+  stop_shell_worker(state)
+  case turn.running(state.activity) {
+    Some(run) -> {
+      let state = session_state.flush_output(state)
+      let _flushed = active_output.flush_text(state.active_output)
+      interrupt_kernel(state)
+      kill(run.pid)
+      stop_line(state, restart_log.User)
+      forget(state)
+    }
+    None -> close_idle(state)
+  }
+  wake_watchers(state)
+  process.send(reply, Nil)
+  actor.stop()
 }
 
 pub fn start_shell_command(
