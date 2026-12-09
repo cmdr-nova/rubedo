@@ -137,32 +137,13 @@ pub fn owned_resources_follow_retained_compositions_test_() -> albedo_property.T
       let #(model, resources) = state
       let #(next, composes) = step(model, op)
       let resources = case op {
-        Prepare(s) -> {
-          let assert Ok(_) =
-            runtime.prepare_session(host, session_id(s), workspace)
-          case composes {
-            True -> {
-              let assert Ok(resource) = process.receive(notes, 10_000)
-              dict.insert(resources, s, resource)
-            }
-            False -> resources
-          }
-        }
+        Prepare(s) ->
+          prepare_resource(host, workspace, notes, resources, s, composes)
         Reset(s) -> {
           runtime.reset_session(host, session_id(s))
           resources
         }
-        Forget(s) -> {
-          runtime.forget_session(host, session_id(s))
-          case dict.get(resources, s) {
-            Ok(resource) -> {
-              assert await_down(resource)
-                as { "forget left a resource after " <> string.inspect(ops) }
-              dict.delete(resources, s)
-            }
-            Error(Nil) -> resources
-          }
-        }
+        Forget(s) -> forget_resource(host, resources, s, ops)
       }
       // No op composes a resource the model did not expect.
       assert process.receive(notes, 0) == Error(Nil)
@@ -178,4 +159,39 @@ pub fn owned_resources_follow_retained_compositions_test_() -> albedo_property.T
     assert await_down(resource)
   })
   scratch.cleanup(workspace)
+}
+
+fn prepare_resource(
+  host: runtime.Runtime,
+  workspace: String,
+  notes: Subject(Pid),
+  resources: Dict(Int, Pid),
+  s: Int,
+  composes: Bool,
+) -> Dict(Int, Pid) {
+  let assert Ok(_) = runtime.prepare_session(host, session_id(s), workspace)
+  case composes {
+    True -> {
+      let assert Ok(resource) = process.receive(notes, 10_000)
+      dict.insert(resources, s, resource)
+    }
+    False -> resources
+  }
+}
+
+fn forget_resource(
+  host: runtime.Runtime,
+  resources: Dict(Int, Pid),
+  s: Int,
+  ops: List(Op),
+) -> Dict(Int, Pid) {
+  runtime.forget_session(host, session_id(s))
+  case dict.get(resources, s) {
+    Ok(resource) -> {
+      assert await_down(resource)
+        as { "forget left a resource after " <> string.inspect(ops) }
+      dict.delete(resources, s)
+    }
+    Error(Nil) -> resources
+  }
 }
