@@ -106,12 +106,7 @@ pub fn instructions_follow_location_then_name_order_test_() -> albedo_property.T
     True -> Ok(workspace)
     False -> Error("on another host")
   }
-  let overrides =
-    layout.entries
-    |> list.filter(fn(entry) { !entry.enabled })
-    |> list.map(fn(entry) { #(#("instructions", key(entry)), False) })
-    |> dict.from_list
-  let preferences = capabilities.scoped(empty_config(), overrides)
+  let preferences = instruction_preferences(layout)
   let answer =
     instruction_files.load_with(project, home, fn() { Ok(preferences) })
   let candidates =
@@ -127,57 +122,82 @@ pub fn instructions_follow_location_then_name_order_test_() -> albedo_property.T
     Error(Nil), Error(message) -> panic as { "refused: " <> message }
     Error(Nil), Ok(#(text, warnings)) -> {
       let loaded = list.filter(candidates, fn(entry) { entry.content == Text })
-      let expected_warnings =
-        list.filter(candidates, fn(entry) { entry.content == Oversized })
-        |> list.map(fn(entry) {
-          display(entry) <> " exceeds 1 MiB and was not loaded"
-        })
-      let skipped = case layout.project {
-        True -> []
-        False -> ["project instruction files skipped: on another host"]
-      }
-      assert warnings == list.append(skipped, expected_warnings)
-      // Each loaded file appears once, under its own heading, in order.
-      let positions =
-        list.map(loaded, fn(entry) {
-          assert count(text, marker(entry)) == 1
-          let assert Ok(#(before, _)) = string.split_once(text, marker(entry))
-          assert string.ends_with(before, "### " <> display(entry) <> "\n\n")
-          string.length(before)
-        })
-      assert positions == list.sort(positions, int.compare)
-      // No other file's text is loaded.
-      list.each(layout.entries, fn(entry) {
-        case list.contains(loaded, entry) {
-          True -> Nil
-          False -> {
-            assert count(text, marker(entry)) == 0
-          }
-        }
-      })
-      // Project files come before the global heading, global ones after it,
-      // and albedo's own instructions after every user file.
-      let assert Ok(#(project_part, global_part)) =
-        string.split_once(text, "## Global user preferences")
-      list.each(loaded, fn(entry) {
-        case entry.location < 3 {
-          True -> {
-            assert string.contains(project_part, marker(entry))
-          }
-          False -> {
-            assert string.contains(global_part, marker(entry))
-          }
-        }
-      })
-      assert string.contains(project_part, "## Project-level conventions")
-        == list.any(loaded, fn(entry) { entry.location < 3 })
-      let assert Ok(#(_, builtin)) =
-        string.split_once(global_part, "### albedo/python-cells.md")
-      list.each(loaded, fn(entry) {
-        assert !string.contains(builtin, marker(entry))
-      })
+      check_warnings(layout, candidates, warnings)
+      check_file_order(layout, loaded, text)
+      check_heading_scope(loaded, text)
     }
   }
+}
+
+fn instruction_preferences(layout: Layout) -> capabilities.Preferences {
+  let overrides =
+    layout.entries
+    |> list.filter(fn(entry) { !entry.enabled })
+    |> list.map(fn(entry) { #(#("instructions", key(entry)), False) })
+    |> dict.from_list
+  capabilities.scoped(empty_config(), overrides)
+}
+
+fn check_warnings(
+  layout: Layout,
+  candidates: List(Entry),
+  warnings: List(String),
+) -> Nil {
+  let expected_warnings =
+    list.filter(candidates, fn(entry) { entry.content == Oversized })
+    |> list.map(fn(entry) {
+      display(entry) <> " exceeds 1 MiB and was not loaded"
+    })
+  let skipped = case layout.project {
+    True -> []
+    False -> ["project instruction files skipped: on another host"]
+  }
+  assert warnings == list.append(skipped, expected_warnings)
+}
+
+fn check_file_order(layout: Layout, loaded: List(Entry), text: String) -> Nil {
+  // Each loaded file appears once, under its own heading, in order.
+  let positions =
+    list.map(loaded, fn(entry) {
+      assert count(text, marker(entry)) == 1
+      let assert Ok(#(before, _)) = string.split_once(text, marker(entry))
+      assert string.ends_with(before, "### " <> display(entry) <> "\n\n")
+      string.length(before)
+    })
+  assert positions == list.sort(positions, int.compare)
+  // No other file's text is loaded.
+  list.each(layout.entries, fn(entry) {
+    case list.contains(loaded, entry) {
+      True -> Nil
+      False -> {
+        assert count(text, marker(entry)) == 0
+      }
+    }
+  })
+}
+
+fn check_heading_scope(loaded: List(Entry), text: String) -> Nil {
+  // Project files come before the global heading, global ones after it,
+  // and albedo's own instructions after every user file.
+  let assert Ok(#(project_part, global_part)) =
+    string.split_once(text, "## Global user preferences")
+  list.each(loaded, fn(entry) {
+    case entry.location < 3 {
+      True -> {
+        assert string.contains(project_part, marker(entry))
+      }
+      False -> {
+        assert string.contains(global_part, marker(entry))
+      }
+    }
+  })
+  assert string.contains(project_part, "## Project-level conventions")
+    == list.any(loaded, fn(entry) { entry.location < 3 })
+  let assert Ok(#(_, builtin)) =
+    string.split_once(global_part, "### albedo/python-cells.md")
+  list.each(loaded, fn(entry) {
+    assert !string.contains(builtin, marker(entry))
+  })
 }
 
 pub fn system_takes_the_first_match_and_append_takes_every_match_test_() -> albedo_property.Timed {
