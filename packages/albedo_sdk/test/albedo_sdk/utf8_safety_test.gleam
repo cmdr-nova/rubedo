@@ -290,31 +290,7 @@ pub fn content_slice_starts_and_ends_on_boundaries_property_test() -> Nil {
   use #(text, offset, limit) <- albedo_property.run(300, case_gen)
   case text {
     Scalars(scalars) -> {
-      let joined = string.concat(scalars)
-      let size = string.code_unit_size(joined)
-      let boundaries =
-        list.scan(scalars, 0, fn(at, scalar) {
-          at + string.code_unit_size(scalar)
-        })
-        |> list.prepend(0)
-      let expected = case list.contains(boundaries, offset) {
-        False -> Error("invalid content offset")
-        True -> {
-          let reach = int.min(size, offset + limit)
-          let end =
-            list.fold(boundaries, offset, fn(best, at) {
-              case at <= reach && at > best {
-                True -> at
-                False -> best
-              }
-            })
-          let assert Ok(slice) =
-            bit_array.slice(<<joined:utf8>>, offset, end - offset)
-          let assert Ok(slice) = bit_array.to_string(slice)
-          Ok(#(slice, end, end == size))
-        }
-      }
-      assert http_api.content_slice(joined, offset, limit) == expected
+      assert_scalar_slice(scalars, offset, limit)
     }
     Raw(bytes) ->
       case http_api.content_slice(unchecked_text(bytes), offset, limit) {
@@ -330,6 +306,32 @@ pub fn content_slice_starts_and_ends_on_boundaries_property_test() -> Nil {
         }
       }
   }
+}
+
+fn assert_scalar_slice(scalars: List(String), offset: Int, limit: Int) -> Nil {
+  let joined = string.concat(scalars)
+  let size = string.code_unit_size(joined)
+  let boundaries =
+    list.scan(scalars, 0, fn(at, scalar) { at + string.code_unit_size(scalar) })
+    |> list.prepend(0)
+  let expected = case list.contains(boundaries, offset) {
+    False -> Error("invalid content offset")
+    True -> {
+      let reach = int.min(size, offset + limit)
+      let end =
+        list.fold(boundaries, offset, fn(best, at) {
+          case at <= reach && at > best {
+            True -> at
+            False -> best
+          }
+        })
+      let assert Ok(slice) =
+        bit_array.slice(<<joined:utf8>>, offset, end - offset)
+      let assert Ok(slice) = bit_array.to_string(slice)
+      Ok(#(slice, end, end == size))
+    }
+  }
+  assert http_api.content_slice(joined, offset, limit) == expected
 }
 
 /// A UTF-8 quota body reaches the core unchanged; any other body becomes a
