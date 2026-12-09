@@ -37,7 +37,7 @@ pub fn run(
   |> result.map_error(fn(error) { error.message })
 }
 
-pub fn run_native(
+fn run_native(
   sql: String,
   on connection: sqlight.Connection,
   with arguments: List(sqlight.Value),

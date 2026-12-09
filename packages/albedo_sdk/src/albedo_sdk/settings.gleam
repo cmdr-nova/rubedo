@@ -24,13 +24,13 @@ import gleam/result
 import gleam/string
 
 /// The longest text setting, in bytes.
-pub const text_limit = 4096
+const text_limit = 4096
 
 /// The most entries a map setting holds.
-pub const map_entries = 64
+const map_entries = 64
 
 /// The longest name in a map setting, in bytes.
-pub const map_key_limit = 64
+const map_key_limit = 64
 
 /// One setting as a person sees it: the key it is saved under in its
 /// section, a label, what it does, and what it accepts.
@@ -72,7 +72,7 @@ pub type Limit {
 }
 
 /// What a `Capped` setting is saved as when it has no cap.
-pub const no_limit = -1
+const no_limit = -1
 
 /// A declared setting, typed: the decoder its owner reads it with and the
 /// field it declares come from one value, so they cannot disagree.
@@ -473,7 +473,7 @@ pub fn parse(section: Section(a), value: Dynamic) -> Result(a, String) {
 
 /// Whether the saved value of `field`, if any, is one it accepts. Null
 /// counts as unset.
-pub fn check_field(
+fn check_field(
   section: String,
   field: Field,
   values: Dict(String, Dynamic),
@@ -576,7 +576,7 @@ pub fn limit_value(limit: Limit) -> Int {
 }
 
 /// What `kind` accepts, as the end of a sentence.
-pub fn rule(kind: Kind) -> String {
+fn rule(kind: Kind) -> String {
   case kind {
     Info(_) -> "read-only"
     Whole(_, minimum, maximum) ->

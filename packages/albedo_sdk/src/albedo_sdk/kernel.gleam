@@ -63,7 +63,7 @@ pub type JobState {
   Exited
 }
 
-pub fn state_name(state: JobState) -> String {
+fn state_name(state: JobState) -> String {
   case state {
     Running -> "running"
     Exited -> "exited"

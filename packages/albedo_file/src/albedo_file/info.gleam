@@ -58,14 +58,6 @@ pub fn read_link(path: String) -> Result(Info, Error) {
   answer(read_link_info(path, [Time(Posix)]))
 }
 
-/// What an open file is, through its descriptor rather than a name. `handle`
-/// is the raw device `file:open` returned, which only `albedo_file` holds;
-/// `file:read_file_info` reads such a device with `fstat`.
-@internal
-pub fn read_handle(handle: handle) -> Result(Info, Error) {
-  answer(read_handle_info(handle, [Time(Posix)]))
-}
-
 /// The names in a directory, unsorted. Entries whose bytes are not valid UTF-8
 /// are skipped so one unencodable entry does not hide the rest.
 pub fn list(directory: String) -> Result(List(String), Error) {
@@ -179,12 +171,6 @@ fn read_file_info(
 @external(erlang, "file", "read_link_info")
 fn read_link_info(
   path: String,
-  options: List(InfoOption),
-) -> Result(FileInfo, Atom)
-
-@external(erlang, "file", "read_file_info")
-fn read_handle_info(
-  handle: handle,
   options: List(InfoOption),
 ) -> Result(FileInfo, Atom)
 

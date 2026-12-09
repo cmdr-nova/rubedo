@@ -99,7 +99,7 @@ pub fn form_body(names: List(String)) -> List(#(String, Binding)) {
 }
 
 /// Encode a literal or a session, row, or form JSON-pointer binding for clients.
-pub fn binding(binding: Binding) -> json.Json {
+fn binding(binding: Binding) -> json.Json {
   case binding {
     Literal(value) ->
       json.object([#("source", json.string("literal")), #("value", value)])
@@ -212,7 +212,7 @@ fn page_row(row: PageRow) -> json.Json {
 }
 
 /// Encode a glance summary, bounding rows to OpenAPI's 12-item ceiling.
-pub fn glance(value: Glance) -> json.Json {
+fn glance(value: Glance) -> json.Json {
   json.object([
     #("extension", json.string(value.extension)),
     #("title", json.string(value.title)),

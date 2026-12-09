@@ -5,12 +5,10 @@
 //// commit that depends on it.
 
 import albedo_bytes/term
-import albedo_sdk/credential_store
 import albedo_sdk/settings_store
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
-import gleam/erlang/atom
 import gleam/result
 
 /// The JSON object saved as `file` under `home`, or an empty object when the
@@ -54,10 +52,4 @@ pub fn commit_group(
       settings_store.Refused -> "invalid settings"
     }
   })
-}
-
-/// The `mcp` section of `creds.json`: each server's saved secrets. An absent
-/// file has none.
-pub fn mcp_secrets(home: String) -> Result(Dict(String, Dynamic), Dynamic) {
-  credential_store.mcp(home) |> result.map_error(atom.to_dynamic)
 }

@@ -126,7 +126,7 @@ pub fn device(flow: fn() -> DeviceFlow) -> Callback {
 /// Asks for a device code. On success returns the verification url, the
 /// instructions, and the function that polls until approval, reporting
 /// progress through its argument.
-pub fn device_start(
+fn device_start(
   flow: DeviceFlow,
 ) -> Result(
   #(

@@ -149,18 +149,6 @@ fn kind_decoder() -> decode.Decoder(Kind) {
   }
 }
 
-/// What people read for a row of `kind` whose model text is `text`; a
-/// notice shows nothing.
-pub fn shown(kind: Kind, text: String) -> Option(String) {
-  case kind {
-    Said(shown) -> Some(option.unwrap(shown, text))
-    Note(_, body) -> Some(body)
-    Letter -> Some(text)
-    Activation(line, _) -> Some(line)
-    Notice -> None
-  }
-}
-
 /// Compaction boundaries include daemon notes, mail, and image fit notes.
 pub fn row_class(input: types.Input) -> String {
   case input {

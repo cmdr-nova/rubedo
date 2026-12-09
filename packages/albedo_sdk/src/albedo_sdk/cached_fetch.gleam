@@ -118,7 +118,7 @@ pub fn commit(
 
 /// Whether `url` uses https, or plain http on loopback, which keeps tests
 /// local. A url that does not parse is an error.
-pub fn safe_url(url: String) -> Result(Bool, Nil) {
+fn safe_url(url: String) -> Result(Bool, Nil) {
   let parsed = parse_uri(url)
   let fields = {
     use scheme <- decode.optional_field(

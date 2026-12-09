@@ -19,7 +19,7 @@ pub type Entry {
   )
 }
 
-pub fn table() -> model_facts.Table(Entry) {
+fn table() -> model_facts.Table(Entry) {
   model_facts.section("media", entry_decoder())
 }
 
@@ -48,7 +48,7 @@ pub fn fidelity(
   }
 }
 
-pub fn entry_decoder() -> decode.Decoder(Entry) {
+fn entry_decoder() -> decode.Decoder(Entry) {
   use id <- decode.field("id", decode.string)
   use layer <- decode.field("layer", decode.string)
   use match <- decode.optional_field(

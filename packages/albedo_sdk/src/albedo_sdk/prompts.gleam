@@ -125,7 +125,7 @@ pub fn encode(value: PromptSet) -> json.Json {
   ])
 }
 
-pub fn encode_source(source: Source) -> json.Json {
+fn encode_source(source: Source) -> json.Json {
   json.object([
     #("name", json.string(source.name)),
     #("path", json.string(source.path)),
@@ -182,7 +182,7 @@ fn object_decoder() -> decode.Decoder(PromptSet) {
   })
 }
 
-pub fn source_decoder() -> decode.Decoder(Source) {
+fn source_decoder() -> decode.Decoder(Source) {
   api.object(["name", "path", "workspace", "id", "revision"], {
     use name <- decode.field("name", decode.string)
     use path <- decode.field("path", decode.string)

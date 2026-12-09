@@ -1,4 +1,4 @@
-//// Messages for the VM's logger, at warning, error, or debug level. Wraps
+//// Messages for the VM's logger, at warning or error level. Wraps
 //// `albedo_env/log` so extensions and SDK modules share one logging path
 //// without depending on `albedo_env` directly. The message is logged as given,
 //// never as a format string. Never include secrets or tokens.
@@ -13,9 +13,4 @@ pub fn warning(message: String) -> Nil {
 /// Logs `message` at error level.
 pub fn error(message: String) -> Nil {
   log.error(message)
-}
-
-/// Logs `message` at debug level.
-pub fn debug(message: String) -> Nil {
-  log.debug(message)
 }

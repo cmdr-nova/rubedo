@@ -1182,7 +1182,3 @@ pub fn render_summary_input(input: types.Input) -> String {
 pub fn media_notes(images: List(types.Image)) -> String {
   transcript.media_notes(images)
 }
-
-pub const summary_text_graphemes = 64_000
-
-pub const summary_output_graphemes = 16_000

@@ -13,7 +13,7 @@ import gleam/dynamic.{type Dynamic}
 import gleam/option.{None}
 import gleam/result
 
-pub const subagent_refusal =
+const subagent_refusal =
   "subagents cannot ask the user directly; pass to=\"parent\" (or another agent's name or session id) so your parent can answer or decide whether to ask the user"
 
 /// Stores an open set `session` asks the person. Only a top-level session

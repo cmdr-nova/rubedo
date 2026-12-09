@@ -224,10 +224,6 @@ fn detail_text(details: List(DetailDelta)) -> String {
   |> string.concat
 }
 
-pub fn empty_delta() -> Delta {
-  Delta(dict.new(), [])
-}
-
 /// Whether `delta` carries no reasoning: no details and only empty text.
 pub fn is_empty(delta: Delta) -> Bool {
   delta.details == []

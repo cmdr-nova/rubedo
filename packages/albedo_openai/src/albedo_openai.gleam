@@ -92,7 +92,7 @@ pub fn stream(
 
 /// Standard request encoding with a custom stream reducer. Providers with
 /// their own request fields use `stream_encoded` instead.
-pub fn stream_with(
+fn stream_with(
   client: Client,
   request: Request,
   transport: http.Transport,
@@ -103,7 +103,7 @@ pub fn stream_with(
 }
 
 /// The adapter supplies its request encoder; transport and stream reduction stay shared.
-pub fn stream_encoded(
+fn stream_encoded(
   client: Client,
   request: Request,
   transport: http.Transport,

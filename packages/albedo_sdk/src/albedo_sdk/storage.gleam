@@ -248,14 +248,6 @@ pub fn declares_table(storage: Storage, table: String) -> Bool {
   }
 }
 
-/// Whether this storage handle belongs to the host rather than an extension.
-pub fn is_host(storage: Storage) -> Bool {
-  case storage.uses {
-    Host -> True
-    Declared(_, _) -> False
-  }
-}
-
 /// Refuse extension handles when an operation is reserved for the host.
 pub fn require_host(
   storage: Storage,

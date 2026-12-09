@@ -257,17 +257,6 @@ pub fn needs_sign_in(value: Object) -> Bool {
   }
 }
 
-/// A profile's explicit public account identity confines a transport to that
-/// account. No matching credential is an error rather than a silent
-/// fallback. Without a binding, the selected value wins, else the first.
-pub fn bound_values(
-  home: String,
-  profile: String,
-  values: List(Object),
-) -> Result(List(Object), String) {
-  binding(home, profile, values) |> result.map(fn(bound) { bound.0 })
-}
-
 /// `bound_values` with the profile's rotation. A `First` rotation binds only
 /// the list's first account.
 pub fn binding(
@@ -402,12 +391,6 @@ pub fn values(accounts: Object, store: String) -> List(Object) {
         Error(_) -> object(saved) |> result.map(list.wrap) |> result.unwrap([])
       }
   }
-}
-
-/// The saved OAuth accounts under `store`.
-pub fn oauth(accounts: Object, store: String) -> List(Object) {
-  values(accounts, store)
-  |> list.filter(fn(value) { text(value, "type") == Ok("oauth") })
 }
 
 /// Replace the objects saved under `store`. None removes the key, one is

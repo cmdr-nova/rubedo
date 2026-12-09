@@ -565,7 +565,7 @@ fn find(
 
 /// Resolve one wire call: declared arguments or raw invocation text, never
 /// both. This is the single precedence rule behind both entry paths.
-pub fn call(
+fn call(
   commands: List(Command(Context)),
   context: Context,
   caller: Caller,
@@ -702,7 +702,7 @@ fn method_for(
 
 /// Encode command metadata for clients and the kernel binding.
 /// This does not invoke command handlers.
-pub fn catalog_json(commands: List(Command(context))) -> json.Json {
+fn catalog_json(commands: List(Command(context))) -> json.Json {
   let methods = method_names(commands)
   json.array(commands, fn(command) {
     command_json(command, method_for(methods, command))

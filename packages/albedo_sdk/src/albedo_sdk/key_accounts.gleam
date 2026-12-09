@@ -234,7 +234,7 @@ pub fn stored(profile: Profile) -> Result(List(Account), String) {
 /// of the saved keys, and an account not rate limited wins over a limited
 /// one. The chosen account is remembered for the session, like `select`.
 /// `None` when there are no candidates.
-pub fn choose_unbound(
+fn choose_unbound(
   saved: List(Account),
   environment: List(Account),
   session: String,
@@ -283,7 +283,7 @@ pub fn environment_keys(
 }
 
 /// Whether this snapshot carries the user's saved selection flag.
-pub fn selected(account: Account) -> Bool {
+fn selected(account: Account) -> Bool {
   selected_native(account.native)
 }
 
@@ -294,7 +294,7 @@ pub fn limited(account: Account) -> Bool {
 }
 
 /// Records provider-owned selection for the session, like select.
-pub fn remember(account: Account, session: String) -> Nil {
+fn remember(account: Account, session: String) -> Nil {
   remember_native(account.profile.store, session, account.identity)
 }
 
@@ -311,7 +311,7 @@ pub fn key(account: Account) -> String {
 }
 
 /// The display label captured with this account for request attribution.
-pub fn label(account: Account) -> String {
+fn label(account: Account) -> String {
   account.label
 }
 

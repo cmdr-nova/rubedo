@@ -12,29 +12,29 @@ import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 
-pub const max_questions = 8
+const max_questions = 8
 
-pub const max_options = 6
+const max_options = 6
 
-pub const max_title = 160
+const max_title = 160
 
-pub const max_id = 48
+const max_id = 48
 
-pub const max_label = 24
+const max_label = 24
 
-pub const max_question_text = 1000
+const max_question_text = 1000
 
-pub const max_option_label = 120
+const max_option_label = 120
 
-pub const max_option_description = 400
+const max_option_description = 400
 
-pub const max_placeholder = 200
+const max_placeholder = 200
 
 pub const max_custom_answer = 4000
 
-pub const max_reason = 500
+const max_reason = 500
 
-pub const max_via = 32
+const max_via = 32
 
 pub type OptionItem {
   OptionItem(label: String, description: String)
@@ -597,7 +597,7 @@ fn normalize_object_answer(
 /// - skipped -> null
 /// - multi -> array of strings (selected labels + custom if present)
 /// - single / free-text -> string (selected label or custom)
-pub fn answer_value_json(q: Question, entry: AnswerEntry) -> Json {
+fn answer_value_json(q: Question, entry: AnswerEntry) -> Json {
   case entry.skipped {
     True -> json.null()
     False ->
@@ -638,7 +638,7 @@ pub fn questions_to_json(questions: List(Question)) -> Json {
   json.array(questions, question_to_json)
 }
 
-pub fn question_to_json(q: Question) -> Json {
+fn question_to_json(q: Question) -> Json {
   json.object([
     #("id", json.string(q.id)),
     #("label", json.string(q.label)),

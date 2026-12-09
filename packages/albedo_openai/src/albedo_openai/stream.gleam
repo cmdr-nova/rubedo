@@ -37,7 +37,7 @@ pub fn new(protocol: types.Protocol) -> State {
   new_with(protocol, cost.none)
 }
 
-pub fn new_with(protocol: types.Protocol, reader: cost.Reader) -> State {
+fn new_with(protocol: types.Protocol, reader: cost.Reader) -> State {
   case protocol {
     types.Responses -> Responses(responses.new(reader))
     types.ChatCompletions -> ChatCompletions(chat.new(reader))

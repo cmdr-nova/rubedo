@@ -80,7 +80,7 @@ pub fn install(resources: Resources) -> Nil {
 }
 
 /// The installed resources, or `Error(Nil)` before an install.
-pub fn installed() -> Result(Resources, Nil) {
+fn installed() -> Result(Resources, Nil) {
   pinned.get(pins(), key)
 }
 

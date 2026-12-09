@@ -459,7 +459,7 @@ pub fn canonicalize(path: String) -> Result(String, info.Error) {
 
 /// Resolve `path` relative to `root`, verifying that every component and
 /// symbolic link remains inside the canonical `root` and names a regular file.
-pub fn resolve_within(
+fn resolve_within(
   root: String,
   path: String,
 ) -> Result(String, ContainedError) {

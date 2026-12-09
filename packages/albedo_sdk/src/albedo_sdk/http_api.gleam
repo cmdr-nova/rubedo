@@ -11,7 +11,6 @@ import albedo_clock
 import albedo_json
 import albedo_sdk/hosts
 import albedo_web/accept
-import albedo_web/etag
 import gleam/bit_array
 import gleam/bool
 import gleam/bytes_tree
@@ -269,13 +268,6 @@ pub fn revision_etag_key(
   "\"" <> namespace <> "-" <> id <> "-" <> int.to_string(revision) <> "\""
 }
 
-/// The strong validator for a representation: its quoted SHA-256, so any
-/// change to `value` is a new ETag. Pass the representation without its own
-/// `etag` field.
-pub fn content_etag(value: json.Json) -> String {
-  etag.strong(json.to_string(value))
-}
-
 /// Encode a JSON reply with an `etag` header.
 pub fn reply_with_etag(
   status: Int,
@@ -356,7 +348,7 @@ pub type PageStateError {
 }
 
 /// The spelling of `error` where it is shown as a reason.
-pub fn page_state_code(error: PageStateError) -> String {
+fn page_state_code(error: PageStateError) -> String {
   case error {
     ContinuationExpired -> "continuation_expired"
     ContinuationInvalid -> "invalid_continuation"

@@ -1347,7 +1347,7 @@ pub fn hook_context(
 }
 
 /// Whether `extension` declares `wanted` in its `uses`.
-pub fn declares(extension: Extension, wanted: Capability) -> Bool {
+fn declares(extension: Extension, wanted: Capability) -> Bool {
   list.contains(extension.uses, wanted)
 }
 

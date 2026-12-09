@@ -88,20 +88,6 @@ pub fn parse_line(line: BitArray) -> Line {
   }
 }
 
-/// `data`, an image in base64, scaled so neither edge passes `edge`, as its
-/// MIME type, canonical base64, width, height, and decoded size.
-pub fn fit(
-  data: String,
-  edge: Int,
-) -> Result(#(String, String, Int, Int, Int), String) {
-  use bytes <- result.try(
-    bit_array.base64_decode(data)
-    |> result.replace_error("the image could not be fitted"),
-  )
-  use #(kind, image, width, height, size) <- result.map(fit_bytes(bytes, edge))
-  #(kind, bit_array.base64_encode(image, True), width, height, size)
-}
-
 /// `bytes`, an image payload, scaled so neither edge passes `edge`, as its
 /// MIME type, decoded bytes, width, height, and byte size.
 pub fn fit_bytes(

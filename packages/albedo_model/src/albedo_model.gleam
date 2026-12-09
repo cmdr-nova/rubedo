@@ -187,7 +187,7 @@ pub const anthropic_images =
   )
 
 /// has to match what `albedo_image/clip` reads from its containers.
-pub const clip_types = [
+const clip_types = [
   "audio/wav", "audio/mpeg", "audio/aac", "audio/flac", "audio/ogg", "audio/mp4",
   "video/mp4", "video/webm",
 ]

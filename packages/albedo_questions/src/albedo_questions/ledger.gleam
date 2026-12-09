@@ -60,7 +60,7 @@ fn by_id(caller: storage.Storage) -> Result(storage.Storage, Error) {
 
 pub const max_open_per_session = 32
 
-pub const max_page = 100
+const max_page = 100
 
 pub type Error {
   Invalid(String)
@@ -530,7 +530,7 @@ fn settle_in(
 
 // --- Message formatting for model and transcript display ---
 
-pub fn format_answers_for_model(set: QuestionSet) -> String {
+fn format_answers_for_model(set: QuestionSet) -> String {
   let title_attr = case set.title {
     "" -> ""
     t -> " title=\"" <> escape_attr(t) <> "\""
@@ -572,7 +572,7 @@ pub fn format_answers_for_model(set: QuestionSet) -> String {
   <> "\n</answers>"
 }
 
-pub fn format_answers_display(set: QuestionSet) -> String {
+fn format_answers_display(set: QuestionSet) -> String {
   let header =
     case set.title {
       "" -> "answered questions"
@@ -592,7 +592,7 @@ pub fn format_answers_display(set: QuestionSet) -> String {
   header <> "\n" <> string.join(lines, "\n")
 }
 
-pub fn format_dismissed_for_model(set: QuestionSet) -> String {
+fn format_dismissed_for_model(set: QuestionSet) -> String {
   let title_attr = case set.title {
     "" -> ""
     t -> " title=\"" <> escape_attr(t) <> "\""
@@ -622,7 +622,7 @@ pub fn format_dismissed_for_model(set: QuestionSet) -> String {
   <> "\n</answers>"
 }
 
-pub fn format_dismissed_display(set: QuestionSet) -> String {
+fn format_dismissed_display(set: QuestionSet) -> String {
   let base =
     case set.title {
       "" -> "dismissed questions"
@@ -635,7 +635,7 @@ pub fn format_dismissed_display(set: QuestionSet) -> String {
   }
 }
 
-pub fn format_request_for_agent(set: QuestionSet) -> String {
+fn format_request_for_agent(set: QuestionSet) -> String {
   let title_attr = case set.title {
     "" -> ""
     t -> " title=\"" <> escape_attr(t) <> "\""
@@ -694,7 +694,7 @@ fn format_request_question(question: Question) -> String {
   }
 }
 
-pub fn format_request_display(set: QuestionSet) -> String {
+fn format_request_display(set: QuestionSet) -> String {
   let heading = case set.title {
     "" -> int.to_string(list.length(set.questions)) <> " structured questions"
     t -> t

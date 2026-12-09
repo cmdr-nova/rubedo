@@ -181,7 +181,7 @@ fn journal(home: String) -> journal.Journal(StoreError) {
 /// Finish a committed group left by an interrupted publication, then remove
 /// its record. A home without a record has nothing to do. Errors name the
 /// failed step only.
-pub fn recover(home: String) -> Result(Nil, String) {
+fn recover(home: String) -> Result(Nil, String) {
   journal.recover(journal(home)) |> result.map_error(recovery_reason)
 }
 
@@ -468,12 +468,6 @@ pub fn commit_group(home: String, documents: Dict(String, Dynamic)) -> Nil {
     Error(Unavailable(reason)) -> throw(Settings(reason))
     Error(Refused) -> erlang_error(InvalidSettingsReplacement)
   }
-}
-
-/// Raise the error of a failed result as a settings failure.
-pub fn check(result: Result(a, String)) -> Nil {
-  let _checked = value(result)
-  Nil
 }
 
 /// The JSON `null` value as the native JSON codec reads and writes it.

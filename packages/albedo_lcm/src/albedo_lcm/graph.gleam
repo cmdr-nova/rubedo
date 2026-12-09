@@ -247,12 +247,6 @@ fn flag(value: Bool) -> Int {
   0
 }
 
-pub fn storage_available(caller: storage.Storage) -> Result(Bool, String) {
-  use ledger <- result.try(owned(caller, None))
-  storage.reading(ledger, graph_sql.installed_count)
-  |> result.map(fn(rows) { rows == [1] })
-}
-
 pub fn last_seq(
   caller: storage.Storage,
   session: String,

@@ -170,20 +170,7 @@ pub fn mcp_secrets(home: String) -> Result(Dict(String, Dynamic), Dynamic) {
 /// each named for the extension that owns it. Every other section, `accounts`
 /// above all, belongs to the host's credential store. Add a section here when
 /// an extension takes ownership of one.
-pub const extension_sections = ["discord", "honcho", "mcp", "webhooks"]
-
-/// A service-owned object section of `creds.json` under `home`. A missing file
-/// or section reads as empty; a value there that is not an object is an error.
-pub fn section(
-  home: String,
-  name: String,
-) -> Result(Dict(String, Dynamic), String) {
-  use <- bool.guard(
-    name == "",
-    Error("credential section name cannot be empty"),
-  )
-  read_section(home, name) |> result.map(fn(read) { read.1 })
-}
+const extension_sections = ["discord", "honcho", "mcp", "webhooks"]
 
 /// Atomically read, change, and save one extension-owned section of
 /// `creds.json` (`extension_sections`) under `home`'s settings lock. Unchanged
@@ -395,7 +382,7 @@ pub type Read(a) {
 }
 
 /// How many times `consistently` reads rows and staged secrets again.
-pub const rereads = 2
+const rereads = 2
 
 /// Reads `section`'s staged secrets, outside any writer since the file is
 /// read under the settings lock, and runs `attempt` with them. `attempt`

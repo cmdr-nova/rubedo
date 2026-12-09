@@ -51,7 +51,7 @@ pub fn apply_replacements(
 }
 
 /// The hash `sdk/image_codec` stores `image`'s payload under.
-pub fn source(image: types.Image) -> String {
+fn source(image: types.Image) -> String {
   case types.image_data(image) {
     types.StoredData(hash, _, _) -> hash
     types.InlineData(data) -> hash(data)

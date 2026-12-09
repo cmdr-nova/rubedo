@@ -43,19 +43,6 @@ pub fn entries_for_model(
   |> entries_for_model_chronological(provider, protocol, repair)
 }
 
-/// Project chronological transcript entries, returning newest-first inputs.
-/// Use `for_model` for newest-first source entries. Unfinished output contributes
-/// only visible text; unsupported cross-provider replay returns an error.
-pub fn for_model_chronological(
-  entries: List(transcript.Entry),
-  provider: String,
-  protocol: types.Protocol,
-  repair: fn(types.ReplayItem) -> types.ReplayItem,
-) -> Result(List(types.Input), String) {
-  entries_for_model_chronological(entries, provider, protocol, repair)
-  |> result.map(list.map(_, fn(entry) { entry.input }))
-}
-
 /// Project chronological transcript entries while preserving source timestamps.
 pub fn entries_for_model_chronological(
   entries: List(transcript.Entry),

@@ -14,7 +14,7 @@
 import albedo_bytes/scalars
 import albedo_bytes/term
 import albedo_json/fields
-import albedo_model.{type Input, type ReplayItem} as types
+import albedo_model.{type ReplayItem}
 import albedo_model/replay
 import gleam/bool
 import gleam/dict
@@ -26,7 +26,7 @@ import gleam/string
 
 /// The kernel's cell tool, `albedo/kernel/tool.name`, whose calls
 /// the repair reads.
-pub const tool = "python"
+const tool = "python"
 
 const elided_note =
   "# [cell source elided: contained degenerate token/newline corruption; rely on the tool result]"
@@ -34,14 +34,6 @@ const elided_note =
 /// `item` with the source of each degenerate python call elided.
 pub fn replay_item(item: ReplayItem) -> ReplayItem {
   replay.rewrite_tool_input(item, tool, repair)
-}
-
-/// `input` with `replay_item` applied when it is a replay item.
-pub fn input(input: Input) -> Input {
-  case input {
-    types.Replay(item) -> types.Replay(replay_item(item))
-    other -> other
-  }
 }
 
 /// A python call's decoded input with degenerate `code` elided, or

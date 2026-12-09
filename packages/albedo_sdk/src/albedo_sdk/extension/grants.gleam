@@ -65,7 +65,7 @@ pub fn default_in(
   |> result.map(fn(enabled) { enabled == 1 })
 }
 
-pub fn reconcile(
+fn reconcile(
   db: sqlight.Connection,
   enabled: fn(String) -> Bool,
 ) -> Result(Nil, String) {
@@ -130,7 +130,7 @@ pub fn observe(
   }
 }
 
-pub fn set_default(
+fn set_default(
   db: sqlight.Connection,
   name: String,
   enabled: Bool,

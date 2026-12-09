@@ -18,7 +18,7 @@ import gleam/otp/supervision
 import gleam/result
 
 /// How often the worker sweeps after its first sweep.
-pub const interval_ms = 60_000
+const interval_ms = 60_000
 
 /// Starts a supervised worker that runs `sweep` now and every `interval_ms`.
 /// The store behind `db` owns it, so it stops before the store closes. A

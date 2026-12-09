@@ -27,15 +27,6 @@ pub fn kind_name(kind: CapabilityKind) -> String {
   }
 }
 
-pub fn parse_kind(name: String) -> Result(CapabilityKind, Nil) {
-  case name {
-    "skills" -> Ok(Skills)
-    "instructions" -> Ok(Instructions)
-    "mcp" -> Ok(Mcp)
-    _ -> Error(Nil)
-  }
-}
-
 pub opaque type Preferences {
   Unscoped
   Scoped(config: Dynamic, overrides: Dict(#(String, String), Bool))

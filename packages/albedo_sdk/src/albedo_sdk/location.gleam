@@ -157,7 +157,7 @@ pub fn to_string(location: Location) -> String {
 /// from the user ssh would pick for it anyway, which `configured_user`
 /// answers for a host (`Error(Nil)` when it cannot tell, and then the user
 /// stays).
-pub fn label(
+fn label(
   location: Location,
   configured_user: fn(String) -> Result(String, Nil),
 ) -> Option(String) {

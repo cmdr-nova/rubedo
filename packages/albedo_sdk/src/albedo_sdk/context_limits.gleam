@@ -23,7 +23,7 @@ pub type Entry {
   )
 }
 
-pub fn table() -> model_facts.Table(Entry) {
+fn table() -> model_facts.Table(Entry) {
   model_facts.section("context", entry_decoder())
 }
 
