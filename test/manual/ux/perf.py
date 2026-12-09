@@ -522,6 +522,58 @@ async def allocators(
     }
 
 
+_MAIN_THREAD_EVENTS = frozenset(
+    {
+        "FireAnimationFrame",
+        "ProxyMain::BeginMainFrame",
+        "Layout",
+        "UpdateLayoutTree",
+        "Paint",
+    }
+)
+
+
+def _pick_renderer_pid(
+    busy_ms: collections.Counter[tuple[int, int]], proc_names: dict[int, str]
+) -> int:
+    rend_totals: collections.Counter[int] = collections.Counter()
+    for (pid, _tid), ms in busy_ms.items():
+        if proc_names.get(pid, "").startswith("Renderer"):
+            rend_totals[pid] += ms
+    if rend_totals:
+        return rend_totals.most_common(1)[0][0]
+    # An idle renderer can log no RunTask events at all.
+    renderer_pids = [
+        pid for pid, name in proc_names.items() if name.startswith("Renderer")
+    ]
+    return renderer_pids[0] if renderer_pids else -1
+
+
+def _count_trace_frames(
+    events: list[dict[str, Any]],
+    rp: int,
+    proc_names: dict[int, str],
+    thread_names: dict[tuple[int, int], str],
+) -> collections.Counter[str]:
+    counts: collections.Counter[str] = collections.Counter()
+    for e in events:
+        if e.get("ph") != "X":
+            continue
+        name = e.get("name", "")
+        if (
+            e.get("pid") == rp
+            and thread_names.get((rp, e.get("tid", -1))) == "CrRendererMain"
+        ):
+            if name in _MAIN_THREAD_EVENTS:
+                counts[name] += 1
+        elif (
+            proc_names.get(e.get("pid", -1), "").startswith("GPU")
+            and name == "Display::DrawAndSwap"
+        ):
+            counts["Display::DrawAndSwap"] += 1
+    return counts
+
+
 def summarize_trace_events(
     events: list[dict[str, Any]], elapsed: float
 ) -> dict[str, float]:
@@ -541,19 +593,7 @@ def summarize_trace_events(
         if e.get("ph") == "X" and e.get("name") in top_tasks:
             busy_ms[e["pid"], e["tid"]] += e.get("tdur", e.get("dur", 0)) / 1e3
 
-    rend_totals: collections.Counter[int] = collections.Counter()
-    for (pid, _tid), ms in busy_ms.items():
-        if proc_names.get(pid, "").startswith("Renderer"):
-            rend_totals[pid] += ms
-    if not rend_totals:
-        # An idle renderer can log no RunTask events at all.
-        renderer_pids = [
-            pid for pid, name in proc_names.items() if name.startswith("Renderer")
-        ]
-        rp = renderer_pids[0] if renderer_pids else -1
-    else:
-        rp = rend_totals.most_common(1)[0][0]
-
+    rp = _pick_renderer_pid(busy_ms, proc_names)
     span = max(elapsed, 0.001)
 
     def thread_rate(pred: Callable[[int, str], bool]) -> float:
@@ -567,28 +607,7 @@ def summarize_trace_events(
             2,
         )
 
-    counts: collections.Counter[str] = collections.Counter()
-    for e in events:
-        if e.get("ph") != "X":
-            continue
-        name = e.get("name", "")
-        if (
-            e.get("pid") == rp
-            and thread_names.get((rp, e.get("tid", -1))) == "CrRendererMain"
-        ):
-            if name in (
-                "FireAnimationFrame",
-                "ProxyMain::BeginMainFrame",
-                "Layout",
-                "UpdateLayoutTree",
-                "Paint",
-            ):
-                counts[name] += 1
-        elif (
-            proc_names.get(e.get("pid", -1), "").startswith("GPU")
-            and name == "Display::DrawAndSwap"
-        ):
-            counts["Display::DrawAndSwap"] += 1
+    counts = _count_trace_frames(events, rp, proc_names, thread_names)
 
     return {
         "span": round(span, 2),
@@ -749,6 +768,40 @@ def format_stat(values: Sequence[float | int], *, precision: int = 2) -> str:
     )
 
 
+def _is_number(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _infer_metric_keys(rows: Sequence[Mapping[str, Any]], group_key: str) -> list[str]:
+    seen: list[str] = []
+    for row in rows:
+        for k, v in row.items():
+            if k not in (group_key, "rep") and _is_number(v) and k not in seen:
+                seen.append(k)
+    return seen
+
+
+def _summarize_variant(
+    items: Sequence[Mapping[str, Any]], metrics_keys: Sequence[str]
+) -> dict[str, dict[str, Any]]:
+    summary: dict[str, dict[str, Any]] = {}
+    for key in metrics_keys:
+        vals = [r[key] for r in items if key in r and _is_number(r[key])]
+        if not vals:
+            continue
+        ordered = sorted(vals)
+        med = statistics.median(ordered)
+        summary[key] = {
+            "n": len(ordered),
+            "median": med,
+            "min": ordered[0],
+            "max": ordered[-1],
+            "spread": round(ordered[-1] - ordered[0], 4),
+            "text": format_stat(ordered),
+        }
+    return summary
+
+
 def summarize(
     rows: Sequence[Mapping[str, Any]],
     metrics_keys: Sequence[str] | None = None,
@@ -758,43 +811,10 @@ def summarize(
     grouped: dict[str, list[Mapping[str, Any]]] = collections.defaultdict(list)
     for row in rows:
         grouped[str(row.get(group_key, "default"))].append(row)
-    if metrics_keys is None:
-        seen: list[str] = []
-        for row in rows:
-            for k, v in row.items():
-                if (
-                    k not in (group_key, "rep")
-                    and isinstance(v, (int, float))
-                    and not isinstance(v, bool)
-                    and k not in seen
-                ):
-                    seen.append(k)
-        metrics_keys = seen
-
-    out: dict[str, dict[str, dict[str, Any]]] = {}
-    for variant, items in grouped.items():
-        out[variant] = {}
-        for key in metrics_keys:
-            vals = [
-                r[key]
-                for r in items
-                if key in r
-                and isinstance(r[key], (int, float))
-                and not isinstance(r[key], bool)
-            ]
-            if not vals:
-                continue
-            ordered = sorted(vals)
-            med = statistics.median(ordered)
-            out[variant][key] = {
-                "n": len(ordered),
-                "median": med,
-                "min": ordered[0],
-                "max": ordered[-1],
-                "spread": round(ordered[-1] - ordered[0], 4),
-                "text": format_stat(ordered),
-            }
-    return out
+    keys = _infer_metric_keys(rows, group_key) if metrics_keys is None else metrics_keys
+    return {
+        variant: _summarize_variant(items, keys) for variant, items in grouped.items()
+    }
 
 
 async def interleave(
@@ -821,6 +841,31 @@ async def interleave(
     return rows, summarize(rows)
 
 
+def _evaluate_scenario_budget(
+    scenario_name: str,
+    measured: Mapping[str, Any],
+    rules: Mapping[str, tuple[str, float]],
+) -> list[str]:
+    failures: list[str] = []
+    anims = measured.get("animations") or []
+    hint = f" (running infinite animations: {', '.join(anims)})" if anims else ""
+    for key, (direction, limit) in rules.items():
+        value = measured.get(key)
+        if value is None:
+            failures.append(f"{scenario_name}.{key}: missing metric")
+            continue
+        if direction == "max" and value > limit:
+            extra = hint if key.endswith("_per_s") else ""
+            failures.append(
+                f"{scenario_name}.{key} grew to {value} (budget <= {limit}){extra}"
+            )
+        elif direction == "min" and value < limit:
+            failures.append(
+                f"{scenario_name}.{key} fell to {value} (budget >= {limit})"
+            )
+    return failures
+
+
 def evaluate_budgets(
     scenarios: Mapping[str, Mapping[str, Any]],
     budgets: Mapping[str, Mapping[str, tuple[str, float]]] = DEFAULT_BUDGETS,
@@ -830,23 +875,9 @@ def evaluate_budgets(
         if scenario_name not in scenarios:
             failures.append(f"{scenario_name}: scenario missing from measurement")
             continue
-        measured = scenarios[scenario_name]
-        anims = measured.get("animations") or []
-        hint = f" (running infinite animations: {', '.join(anims)})" if anims else ""
-        for key, (direction, limit) in rules.items():
-            value = measured.get(key)
-            if value is None:
-                failures.append(f"{scenario_name}.{key}: missing metric")
-                continue
-            if direction == "max" and value > limit:
-                extra = hint if key.endswith("_per_s") else ""
-                failures.append(
-                    f"{scenario_name}.{key} grew to {value} (budget <= {limit}){extra}"
-                )
-            elif direction == "min" and value < limit:
-                failures.append(
-                    f"{scenario_name}.{key} fell to {value} (budget >= {limit})"
-                )
+        failures.extend(
+            _evaluate_scenario_budget(scenario_name, scenarios[scenario_name], rules)
+        )
     return failures
 
 

@@ -98,6 +98,29 @@ class Honcho:
             return 503, {}
         return 201, posted
 
+    def _create_session(self, body: dict[str, Any]) -> tuple[int, Any]:
+        if not body["peers"] or not set(body["peers"]) <= self._peers:
+            return 422, {}
+        self._joined[body["id"]] = {
+            peer: datetime.fromisoformat(membership["joined_at"])
+            if membership.get("joined_at")
+            else datetime.now(UTC)
+            for peer, membership in body["peers"].items()
+        }
+        self._rows.setdefault(body["id"], [])
+        return 200, {"id": body["id"]}
+
+    def _list_messages(
+        self, rows: list[dict[str, Any]], body: dict[str, Any]
+    ) -> tuple[int, Any]:
+        metadata = body["filters"]["metadata"]
+        items = [
+            row
+            for row in rows
+            if all(row["metadata"].get(k) == v for k, v in metadata.items())
+        ]
+        return 200, {"items": items[:2], "total": len(items)}
+
     def _route(self, path: str, body: dict[str, Any]) -> tuple[int, Any]:
         workspace = "/v3/workspaces/fixture"
         if path == "/v3/workspaces" and body["id"] == "fixture":
@@ -106,16 +129,7 @@ class Honcho:
             self._peers.add(body["id"])
             return 200, {"id": body["id"]}
         if path == f"{workspace}/sessions":
-            if not body["peers"] or not set(body["peers"]) <= self._peers:
-                return 422, {}
-            self._joined[body["id"]] = {
-                peer: datetime.fromisoformat(membership["joined_at"])
-                if membership.get("joined_at")
-                else datetime.now(UTC)
-                for peer, membership in body["peers"].items()
-            }
-            self._rows.setdefault(body["id"], [])
-            return 200, {"id": body["id"]}
+            return self._create_session(body)
         if path == f"{workspace}/peers/person/representation" and body["search_query"]:
             return 200, {"representation": self._representation}
         chat = re.fullmatch(rf"{workspace}/peers/([a-zA-Z0-9_-]+)/chat", path)
@@ -129,11 +143,5 @@ class Honcho:
             return 404, {}
         rows = self._rows[match[1]]
         if match[2]:
-            metadata = body["filters"]["metadata"]
-            items = [
-                row
-                for row in rows
-                if all(row["metadata"].get(k) == v for k, v in metadata.items())
-            ]
-            return 200, {"items": items[:2], "total": len(items)}
+            return self._list_messages(rows, body)
         return self._post_messages(match[1], rows, body)

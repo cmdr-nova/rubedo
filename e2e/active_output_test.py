@@ -102,63 +102,17 @@ class PausedOutput:
         self.app, self.prefix, self.thinking = app, "".join(chunks), thinking
         self.suffix = "FINAL_SUFFIX"
         self.release, self.ready, self.observed = (threading.Event() for _ in range(3))
-        self.events, self.errors, self.initial = [], [], None
-        self.first_text_at = self.prefix_at = None
+        self.events: list[dict[str, Any]] = []
+        self.errors: list[Exception] = []
+        self.initial: dict[str, Any] | None = None
+        self.first_text_at: float | None = None
+        self.prefix_at: float | None = None
 
-        def response() -> Iterator[dict[str, Any]]:
-            if thinking:
-                yield delta(thinking, True)
-            for chunk in chunks:
-                yield delta(chunk)
-            if not self.release.wait(60):
-                raise AssertionError("paused provider was not released")
-            yield delta(self.suffix)
-            yield {
-                "id": "fixture",
-                "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
-            }
-
-        provider.script = lambda _: Reply("text", events=response())
+        provider.script = lambda _: Reply("text", events=self._response(chunks))
         self.session = session or app.session()
         self.input_id = operation_id()
 
-        def observe() -> None:
-            text_chars = 0
-            try:
-                with app.api(
-                    f"/sessions/{self.session}/events",
-                    headers={"Accept": "text/event-stream"},
-                ) as stream:
-                    for line in stream:
-                        if not line.startswith(b"data: "):
-                            continue
-                        batch = json.loads(line[6:])
-                        if self.initial is None:
-                            self.initial = batch
-                            self.ready.set()
-                        for event in batch["events"]:
-                            self.events.append(event)
-                            if event["type"] == "text" and not self.observed.is_set():
-                                now = time.perf_counter()
-                                self.first_text_at = self.first_text_at or now
-                                part = event["data"]["text"]
-                                if not self.prefix.startswith(part, text_chars):
-                                    raise AssertionError(
-                                        "streamed prefix differs at offset "
-                                        f"{text_chars}"
-                                    )
-                                text_chars += len(part)
-                                if text_chars == len(self.prefix):
-                                    self.prefix_at = now
-                                    self.observed.set()
-                            if event["type"] == "turn_completed":
-                                return
-            except Exception as error:  # noqa: BLE001
-                self.errors.append(error)
-                self.ready.set()
-                self.observed.set()
-
-        self.thread = threading.Thread(target=observe, daemon=True)
+        self.thread = threading.Thread(target=self._observe, daemon=True)
         self.thread.start()
         assert self.ready.wait(10), "subscriber did not attach"
         app.api(
@@ -168,6 +122,64 @@ class PausedOutput:
         ).close()
         assert self.observed.wait(20), "actor did not emit complete prefix"
         self.raise_errors()
+
+    def _response(self, chunks: list[str]) -> Iterator[dict[str, Any]]:
+        if self.thinking:
+            yield delta(self.thinking, True)
+        for chunk in chunks:
+            yield delta(chunk)
+        if not self.release.wait(60):
+            raise AssertionError("paused provider was not released")
+        yield delta(self.suffix)
+        yield {
+            "id": "fixture",
+            "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+        }
+
+    def _record_text_prefix(self, part: str, text_chars: int) -> int:
+        now = time.perf_counter()
+        self.first_text_at = self.first_text_at or now
+        if not self.prefix.startswith(part, text_chars):
+            raise AssertionError(f"streamed prefix differs at offset {text_chars}")
+        text_chars += len(part)
+        if text_chars == len(self.prefix):
+            self.prefix_at = now
+            self.observed.set()
+        return text_chars
+
+    def _consume_batch(
+        self, batch: dict[str, Any], text_chars: int
+    ) -> tuple[int, bool]:
+        if self.initial is None:
+            self.initial = batch
+            self.ready.set()
+        for event in batch["events"]:
+            self.events.append(event)
+            if event["type"] == "text" and not self.observed.is_set():
+                text_chars = self._record_text_prefix(event["data"]["text"], text_chars)
+            if event["type"] == "turn_completed":
+                return text_chars, True
+        return text_chars, False
+
+    def _observe(self) -> None:
+        text_chars = 0
+        try:
+            with self.app.api(
+                f"/sessions/{self.session}/events",
+                headers={"Accept": "text/event-stream"},
+            ) as stream:
+                for line in stream:
+                    if not line.startswith(b"data: "):
+                        continue
+                    text_chars, done = self._consume_batch(
+                        json.loads(line[6:]), text_chars
+                    )
+                    if done:
+                        return
+        except Exception as error:  # noqa: BLE001
+            self.errors.append(error)
+            self.ready.set()
+            self.observed.set()
 
     def raise_errors(self) -> None:
         """Raise what the subscriber failed with, as it failed."""

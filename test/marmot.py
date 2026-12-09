@@ -207,7 +207,7 @@ def prepare_scripts(database: Path, sources: dict[Path, str]) -> None:
                     prepare_statement(validation, statement, source)
 
 
-def prepare_statement(db: sqlite3.Connection, statement: str, source: Path) -> None:
+def _parse_statement_header(statement: str, source: Path) -> tuple[str, str | None]:
     dependency = None
     while True:
         statement = statement.lstrip()
@@ -226,6 +226,36 @@ def prepare_statement(db: sqlite3.Connection, statement: str, source: Path) -> N
             statement = statement.partition("*/")[2]
         else:
             break
+    return statement, dependency
+
+
+def _is_ignored_explain_error(message: str, dependency: str | None) -> bool:
+    return message == dependency or (
+        message.startswith(("table ", "index ", "trigger ", "view "))
+        and message.endswith(" already exists")
+    )
+
+
+def _should_stage_statement(actions: set[int]) -> bool:
+    # Stage structural changes for later statements in this script. A
+    # CREATE TABLE AS SELECT also has SQLITE_SELECT and needs real data.
+    creates_table = (
+        sqlite3.SQLITE_CREATE_TABLE in actions
+        or sqlite3.SQLITE_CREATE_TEMP_TABLE in actions
+    )
+    drops_table = (
+        sqlite3.SQLITE_DROP_TABLE in actions
+        or sqlite3.SQLITE_DROP_TEMP_TABLE in actions
+    )
+    return (
+        (creates_table and sqlite3.SQLITE_SELECT not in actions)
+        or drops_table
+        or sqlite3.SQLITE_ALTER_TABLE in actions
+    )
+
+
+def prepare_statement(db: sqlite3.Connection, statement: str, source: Path) -> None:
+    statement, dependency = _parse_statement_header(statement, source)
     if statement in ("", ";"):
         return
 
@@ -239,32 +269,13 @@ def prepare_statement(db: sqlite3.Connection, statement: str, source: Path) -> N
     try:
         db.execute("EXPLAIN " + statement).close()
     except sqlite3.Error as error:
-        message = str(error)
-        if message == dependency or (
-            message.startswith(("table ", "index ", "trigger ", "view "))
-            and message.endswith(" already exists")
-        ):
+        if _is_ignored_explain_error(str(error), dependency):
             return
         raise ValueError(f"{source.relative_to(ROOT)}: {error}") from error
     finally:
         db.set_authorizer(None)
 
-    # Stage structural changes for later statements in this script. A
-    # CREATE TABLE AS SELECT also has SQLITE_SELECT and needs real data.
-    creates_table = (
-        sqlite3.SQLITE_CREATE_TABLE in actions
-        or sqlite3.SQLITE_CREATE_TEMP_TABLE in actions
-    )
-    drops_table = (
-        sqlite3.SQLITE_DROP_TABLE in actions
-        or sqlite3.SQLITE_DROP_TEMP_TABLE in actions
-    )
-    alters_table = sqlite3.SQLITE_ALTER_TABLE in actions
-    if (
-        (creates_table and sqlite3.SQLITE_SELECT not in actions)
-        or drops_table
-        or alters_table
-    ):
+    if _should_stage_statement(actions):
         try:
             db.execute(statement).close()
         except sqlite3.Error as error:

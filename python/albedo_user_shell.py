@@ -117,6 +117,18 @@ class Sanitizer:
         self.state = "string_esc" if text[pos] == "\x1b" else "text"
         return pos
 
+    def _step_non_text(self, text: str, at: int) -> int | None:
+        if self.state == "esc":
+            self._step_escape(text[at])
+            return at + 1
+        if self.state == "esc_intermediate":
+            return at if self._step_esc_intermediate(text[at]) else at + 1
+        if self.state in ("csi", "string"):
+            pos = self._step_delimited(text, at)
+            return None if pos is None else pos + 1
+        self.state = "text" if text[at] == "\\" else "string"
+        return at + 1
+
     def feed(self, data: bytes, *, final: bool = False) -> str:
         text = self.decoder.decode(data, final)
         kept: list[str] = []
@@ -125,19 +137,10 @@ class Sanitizer:
             if self.state == "text":
                 at = self._step_text(text, at, kept)
                 continue
-            if self.state == "esc":
-                self._step_escape(text[at])
-            elif self.state == "esc_intermediate":
-                if self._step_esc_intermediate(text[at]):
-                    continue
-            elif self.state in ("csi", "string"):
-                pos = self._step_delimited(text, at)
-                if pos is None:
-                    break
-                at = pos
-            else:
-                self.state = "text" if text[at] == "\\" else "string"
-            at += 1
+            next_at = self._step_non_text(text, at)
+            if next_at is None:
+                break
+            at = next_at
         return "".join(kept)
 
 

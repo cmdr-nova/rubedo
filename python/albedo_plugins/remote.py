@@ -237,6 +237,41 @@ def _settings() -> dict[str, str]:
     }
 
 
+def _resolve_host(
+    host: str | None,
+) -> tuple[str, dict[str, str] | None]:
+    if host is not None:
+        return host, None
+    env_host = os.environ.get("ALBEDO_SSH") or None
+    if env_host is not None:
+        return env_host, None
+    settings = _settings()
+    settings_host = settings.get("host")
+    if settings_host is None:
+        raise RemoteError(
+            "no remote target: pass host=, call remote.configure(), "
+            'set $ALBEDO_SSH, or add a "remote" section to extensions.json'
+        )
+    return settings_host, settings
+
+
+def _apply_settings_defaults(
+    target: dict[str, str | None],
+    settings: dict[str, str] | None,
+    *,
+    fill_cwd: bool,
+    python: str | None,
+) -> str | None:
+    if not fill_cwd and python is not None:
+        return python
+    resolved_settings = _settings() if settings is None else settings
+    if fill_cwd:
+        target["remote_cwd"] = resolved_settings.get("remoteCwd")
+    if python is None:
+        return resolved_settings.get("python")
+    return python
+
+
 def resolve(
     host: str | None = None, remote_cwd: str | None = None, python: str | None = None
 ) -> dict[str, str | None]:
@@ -246,28 +281,14 @@ def resolve(
     if use_configured_target:
         target = dict(configured)
     else:
-        if host is None:
-            host = os.environ.get("ALBEDO_SSH") or None
-        if host is None:
-            settings = _settings()
-            host = settings.get("host")
-        if host is None:
-            raise RemoteError(
-                "no remote target: pass host=, call remote.configure(), "
-                'set $ALBEDO_SSH, or add a "remote" section to extensions.json'
-            )
-        target = parse_target(host)
+        resolved_host, settings = _resolve_host(host)
+        target = parse_target(resolved_host)
     if remote_cwd is not None:
         target["remote_cwd"] = remote_cwd
     use_settings_cwd = not use_configured_target and target["remote_cwd"] is None
-    if use_settings_cwd or python is None:
-        if settings is None:
-            settings = _settings()
-        if use_settings_cwd:
-            target["remote_cwd"] = settings.get("remoteCwd")
-        if python is None:
-            python = settings.get("python")
-    target["python"] = python
+    target["python"] = _apply_settings_defaults(
+        target, settings, fill_cwd=use_settings_cwd, python=python
+    )
     return target
 
 

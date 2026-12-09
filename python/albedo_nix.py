@@ -311,6 +311,46 @@ def _resolve_subcommand(
     return current, names
 
 
+def _consume_non_flag(
+    word: str,
+    index: int,
+    *,
+    node: FlagTable,
+    path: list[str],
+    named: list[int],
+    positional: list[int],
+) -> FlagTable:
+    if not node["commands"]:
+        positional.append(index)
+        return node
+    if positional:
+        raise Unreadable(word)  # a command nix spells some other way
+    node, names = _resolve_subcommand(word, node, path)
+    path.extend(names)
+    named.append(index)
+    return node
+
+
+def _consume_flag(
+    words: list[str],
+    index: int,
+    name: str,
+    *,
+    node: FlagTable,
+    table: FlagTable,
+    path: list[str],
+    flags: dict[str, list[int]],
+) -> tuple[int, list[str] | None]:
+    if name == "command" and path in (["develop"], ["shell"], ["env", "shell"]):
+        flags.setdefault(name, []).append(index)
+        return len(words), words[index + 1 :]
+    arity = node["flags"].get(name, table["flags"].get(name))
+    if arity is None:
+        raise Unreadable(words[index])
+    flags.setdefault(name, []).append(index)
+    return index + 1 + arity, None
+
+
 def read(words: list[str], table: FlagTable) -> Command:
     """The command `words` (nix's arguments) spell, or Unreadable."""
     node, path, named = table, [], []
@@ -324,26 +364,17 @@ def read(words: list[str], table: FlagTable) -> Command:
             break
         name = _flag_name(word, node, table)
         if name is None:
-            if node["commands"]:
-                if positional:
-                    raise Unreadable(word)  # a command nix spells some other way
-                node, names = _resolve_subcommand(word, node, path)
-                path.extend(names)
-                named.append(index)
-            else:
-                positional.append(index)
+            node = _consume_non_flag(
+                word, index, node=node, path=path, named=named, positional=positional
+            )
             index += 1
             continue
-        if name == "command" and path in (["develop"], ["shell"], ["env", "shell"]):
-            program = words[index + 1 :]
-            flags.setdefault(name, []).append(index)
-            index = len(words)
+        index, matched_program = _consume_flag(
+            words, index, name, node=node, table=table, path=path, flags=flags
+        )
+        if matched_program is not None:
+            program = matched_program
             break
-        arity = node["flags"].get(name, table["flags"].get(name))
-        if arity is None:
-            raise Unreadable(word)
-        flags.setdefault(name, []).append(index)
-        index += 1 + arity
     return Command(words, path, named, positional, flags, node["args"], program, index)
 
 

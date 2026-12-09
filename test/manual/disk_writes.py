@@ -78,6 +78,59 @@ def size(value: float) -> str:
     return f"{value:.0f} B"
 
 
+def _sample_writes(
+    libproc: ctypes.CDLL, daemon: int, minutes: float, interval: float
+) -> tuple[dict[int, int], dict[int, int], dict[int, str]]:
+    start: dict[int, int] = {}
+    last: dict[int, int] = {}
+    names: dict[int, str] = {}
+    deadline = time.monotonic() + minutes * 60
+    first = True
+    while True:
+        for pid, command in tree(daemon).items():
+            value = written(libproc, pid)
+            if value is None:
+                continue
+            # A process first seen mid-run started after the window opened.
+            start.setdefault(pid, value if first else 0)
+            last[pid] = value
+            names[pid] = command
+        first = False
+        if time.monotonic() >= deadline:
+            return start, last, names
+        time.sleep(min(interval, max(0, deadline - time.monotonic())))
+
+
+def _print_report(
+    daemon: int,
+    minutes: float,
+    home: Path,
+    start: dict[int, int],
+    last: dict[int, int],
+    names: dict[int, str],
+    before: dict[str, tuple[int, int]],
+    after: dict[str, tuple[int, int]],
+) -> None:
+    by_process = sorted(((last[pid] - start[pid], pid) for pid in last), reverse=True)
+    total = sum(delta for delta, _ in by_process)
+    print(
+        f"{size(total)} written in {minutes:g} min "
+        f"({size(total * 60 / minutes)} per hour) by daemon {daemon}"
+    )
+    for delta, pid in by_process:
+        if delta:
+            print(f"  {size(delta):>9}  {pid:>7}  {Path(names[pid]).name}")
+    changed = sorted(
+        path for path in after if before.get(path, (None, None))[1] != after[path][1]
+    )
+    print(f"{len(changed)} files under {home} changed:")
+    for path in changed:
+        grown = after[path][0] - before.get(path, (0, 0))[0]
+        print(f"  {path} ({'+' if grown >= 0 else '-'}{size(abs(grown))})")
+    for path in sorted(before.keys() - after.keys()):
+        print(f"  {path} (removed)")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--minutes", type=float, default=10)
@@ -91,45 +144,13 @@ def main() -> None:
     if sys.platform != "darwin":
         parser.error("macOS only; Linux reads /proc/<pid>/io (perf)")
     libproc = ctypes.CDLL("/usr/lib/libproc.dylib")
-    daemon = json.loads((args.home / "daemon.json").read_text())["pid"]
+    daemon = json.loads((args.home / "daemon.json").read_text(encoding="utf-8"))["pid"]
     if written(libproc, daemon) is None:
         parser.error(f"daemon {daemon} from {args.home / 'daemon.json'} is not running")
-    start, last, names = {}, {}, {}
     before = files(args.home)
-    deadline = time.monotonic() + args.minutes * 60
-    first = True
-    while True:
-        for pid, command in tree(daemon).items():
-            value = written(libproc, pid)
-            if value is None:
-                continue
-            # A process first seen mid-run started after the window opened.
-            start.setdefault(pid, value if first else 0)
-            last[pid] = value
-            names[pid] = command
-        first = False
-        if time.monotonic() >= deadline:
-            break
-        time.sleep(min(args.interval, max(0, deadline - time.monotonic())))
+    start, last, names = _sample_writes(libproc, daemon, args.minutes, args.interval)
     after = files(args.home)
-    by_process = sorted(((last[pid] - start[pid], pid) for pid in last), reverse=True)
-    total = sum(delta for delta, _ in by_process)
-    print(
-        f"{size(total)} written in {args.minutes:g} min "
-        f"({size(total * 60 / args.minutes)} per hour) by daemon {daemon}"
-    )
-    for delta, pid in by_process:
-        if delta:
-            print(f"  {size(delta):>9}  {pid:>7}  {Path(names[pid]).name}")
-    changed = sorted(
-        path for path in after if before.get(path, (None, None))[1] != after[path][1]
-    )
-    print(f"{len(changed)} files under {args.home} changed:")
-    for path in changed:
-        grown = after[path][0] - before.get(path, (0, 0))[0]
-        print(f"  {path} ({'+' if grown >= 0 else '-'}{size(abs(grown))})")
-    for path in sorted(before.keys() - after.keys()):
-        print(f"  {path} (removed)")
+    _print_report(daemon, args.minutes, args.home, start, last, names, before, after)
 
 
 if __name__ == "__main__":

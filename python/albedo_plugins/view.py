@@ -22,6 +22,95 @@ ROWS = 80  # display rows per image: legible after providers scale a page down
 IMAGES = 4  # the kernel's per-cell image limit
 
 
+def _make_code_resume(
+    path: str | os.PathLike[str], end_line: int | None, columns: int
+) -> Callable[[int, int], str]:
+    def resume(line: int, row: int) -> str:
+        end = f", {end_line}" if end_line is not None else ""
+        width = f", columns={columns}" if columns != 79 else ""
+        offset = f", start_row={row}" if row != 1 else ""
+        return f"view_code({os.fspath(path)!r}, {line}{end}{width}{offset})"
+
+    return resume
+
+
+def _make_diff_resume(
+    path: str | os.PathLike[str], *, staged: bool, columns: int
+) -> Callable[[int, int], str]:
+    def resume(line: int, row: int) -> str:
+        index = ", staged=True" if staged else ""
+        width = f", columns={columns}" if columns != 80 else ""
+        offset = f", start_row={row}" if row != 1 else ""
+        return f"view_diff({os.fspath(path)!r}, {line}{index}{width}{offset})"
+
+    return resume
+
+
+async def _run_view_code(
+    attach: Callable[[bytes], str] | None,
+    require_images: Callable[[], None] | None,
+    path: str | os.PathLike[str],
+    *,
+    start_line: int,
+    end_line: int | None,
+    columns: int,
+    start_row: int,
+) -> Text:
+    renderer, target = _renderer(attach, require_images), _existing(path)
+    assert attach is not None
+    if target.is_dir():
+        raise IsADirectoryError(f"{path} is a directory; view_code shows one file")
+    return await _render(
+        renderer,
+        attach,
+        target,
+        os.fspath(path),
+        start_line=start_line,
+        end_line=end_line,
+        columns=columns,
+        options=[],
+        resume=_make_code_resume(path, end_line, columns),
+        start_row=start_row,
+    )
+
+
+async def _run_view_diff(
+    attach: Callable[[bytes], str] | None,
+    require_images: Callable[[], None] | None,
+    path: str | os.PathLike[str],
+    *,
+    start_line: int,
+    staged: bool,
+    columns: int,
+    start_row: int,
+) -> Text:
+    renderer, target = _renderer(attach, require_images), _existing(path)
+    assert attach is not None
+    with tempfile.TemporaryDirectory(prefix="albedo-diff-") as scratch:
+        diff = Path(scratch) / "changes.diff"
+        tool, command = _diff_command(target, diff, staged=staged)
+        status, output, _ = await _run(command)
+        if status != 0:
+            detail = output.strip()[-400:] or f"exit {status}"
+            raise RuntimeError(f"{tool} diff failed: {detail}")
+        if diff.stat().st_size == 0:
+            kind = "staged" if staged else "uncommitted"
+            return Text(f"no {kind} changes under {os.fspath(path)}")
+        label = f"diff of {os.fspath(path)}" + (" (staged)" if staged else "")
+        return await _render(
+            renderer,
+            attach,
+            diff,
+            label,
+            start_line=start_line,
+            end_line=None,
+            columns=columns,
+            options=["--language", "diff", "--no-line-numbers"],
+            resume=_make_diff_resume(path, staged=staged, columns=columns),
+            start_row=start_row,
+        )
+
+
 def setup(api: PythonApi) -> dict[str, object]:
     # getattr: a kernel can load this plugin beside an older albedo_api.
     attach = api.attach_media
@@ -43,34 +132,19 @@ def setup(api: PythonApi) -> dict[str, object]:
         call that continues. `start_row` is the 1-based display row within
         `start_line`. Await it: `await view_code(path, 40, 120)`."""
         _check_range(start_line, end_line, columns, start_row)
-
-        def resume(line: int, row: int) -> str:
-            end = f", {end_line}" if end_line is not None else ""
-            width = f", columns={columns}" if columns != 79 else ""
-            offset = f", start_row={row}" if row != 1 else ""
-            return f"view_code({os.fspath(path)!r}, {line}{end}{width}{offset})"
-
-        async def run() -> Text:
-            renderer, target = _renderer(attach, require_images), _existing(path)
-            assert attach is not None
-            if target.is_dir():
-                raise IsADirectoryError(
-                    f"{path} is a directory; view_code shows one file"
-                )
-            return await _render(
-                renderer,
+        return Search(
+            "view_code",
+            lambda: _run_view_code(
                 attach,
-                target,
-                os.fspath(path),
+                require_images,
+                path,
                 start_line=start_line,
                 end_line=end_line,
                 columns=columns,
-                options=[],
-                resume=resume,
                 start_row=start_row,
-            )
-
-        return Search("view_code", run, "images")
+            ),
+            "images",
+        )
 
     def view_diff(
         path: str | os.PathLike[str] = ".",
@@ -88,41 +162,19 @@ def setup(api: PythonApi) -> dict[str, object]:
         a call stopped. `start_row` is the 1-based display row within
         `start_line`. Await it: `await view_diff()`."""
         _check_range(start_line, None, columns, start_row)
-
-        def resume(line: int, row: int) -> str:
-            index = ", staged=True" if staged else ""
-            width = f", columns={columns}" if columns != 80 else ""
-            offset = f", start_row={row}" if row != 1 else ""
-            return f"view_diff({os.fspath(path)!r}, {line}{index}{width}{offset})"
-
-        async def run() -> Text:
-            renderer, target = _renderer(attach, require_images), _existing(path)
-            assert attach is not None
-            with tempfile.TemporaryDirectory(prefix="albedo-diff-") as scratch:
-                diff = Path(scratch) / "changes.diff"
-                tool, command = _diff_command(target, diff, staged=staged)
-                status, output, _ = await _run(command)
-                if status != 0:
-                    detail = output.strip()[-400:] or f"exit {status}"
-                    raise RuntimeError(f"{tool} diff failed: {detail}")
-                if diff.stat().st_size == 0:
-                    kind = "staged" if staged else "uncommitted"
-                    return Text(f"no {kind} changes under {os.fspath(path)}")
-                label = f"diff of {os.fspath(path)}" + (" (staged)" if staged else "")
-                return await _render(
-                    renderer,
-                    attach,
-                    diff,
-                    label,
-                    start_line=start_line,
-                    end_line=None,
-                    columns=columns,
-                    options=["--language", "diff", "--no-line-numbers"],
-                    resume=resume,
-                    start_row=start_row,
-                )
-
-        return Search("view_diff", run, "images")
+        return Search(
+            "view_diff",
+            lambda: _run_view_diff(
+                attach,
+                require_images,
+                path,
+                start_line=start_line,
+                staged=staged,
+                columns=columns,
+                start_row=start_row,
+            ),
+            "images",
+        )
 
     return {"view_code": view_code, "view_diff": view_diff}
 
@@ -266,15 +318,12 @@ async def _render(
         return _attach_pages(attach, label, output, resume, (start_line, start_row))
 
 
-def _attach_pages(
-    attach: Callable[[bytes], str],
-    label: str,
+def _parse_render_report(
     report: str,
-    resume: Callable[[int, int], str],
-    start: tuple[int, int],
-) -> Text:
-    """Attach each page the renderer wrote, in order, and say what was shown."""
-    language, shown, rest = "plain", [], None
+) -> tuple[str, list[tuple[str, int, int, str]], tuple[int, int] | None]:
+    language = "plain"
+    shown: list[tuple[str, int, int, str]] = []
+    rest: tuple[int, int] | None = None
     for line in report.splitlines():
         kind, _, fields = line.partition(" ")
         if kind == "language":
@@ -285,6 +334,18 @@ def _attach_pages(
         elif kind == "remaining":
             first, _, *row = fields.split()
             rest = (int(first), int(row[0]) if row else 1)
+    return language, shown, rest
+
+
+def _attach_pages(
+    attach: Callable[[bytes], str],
+    label: str,
+    report: str,
+    resume: Callable[[int, int], str],
+    start: tuple[int, int],
+) -> Text:
+    """Attach each page the renderer wrote, in order, and say what was shown."""
+    language, shown, rest = _parse_render_report(report)
     notes = [f"{label} ({language})"]
     for number, (file, first, last, size) in enumerate(shown, 1):
         try:

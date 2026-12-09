@@ -125,6 +125,19 @@ def filter_bounded() -> _Bounded | None:
     return _STATE.bounded
 
 
+def _decode_source_operations(source: str, raw: object) -> list[Operation]:
+    if isinstance(raw, list):
+        operations: list[Operation] = []
+        for item in raw:
+            if not isinstance(item, dict):
+                raise TypeError(f"malformed {source}.list entry")
+            operations.append(item)
+        return operations
+    if raw == {}:
+        return []
+    raise TypeError(f"expected list from {source}.list, got {type(raw).__name__}")
+
+
 async def _list_operations(host: Host, error_type: type[Exception]) -> list[Operation]:
     operations: list[Operation] = []
     for source in SOURCES:
@@ -134,15 +147,7 @@ async def _list_operations(host: Host, error_type: type[Exception]) -> list[Oper
             if getattr(error, "code", None) != "unavailable":
                 raise
             continue
-        if isinstance(raw, list):
-            for item in raw:
-                if not isinstance(item, dict):
-                    raise TypeError(f"malformed {source}.list entry")
-                operations.append(item)
-        elif raw != {}:
-            raise TypeError(
-                f"expected list from {source}.list, got {type(raw).__name__}"
-            )
+        operations.extend(_decode_source_operations(source, raw))
     return operations
 
 

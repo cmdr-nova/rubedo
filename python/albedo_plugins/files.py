@@ -261,24 +261,25 @@ def _validate_read_args(
         )
 
 
-def _scan_read(
-    source: BufferedReader, window: _ReadWindow, end_line: int | None
-) -> int:
-    chunk = source.read(READ_CHUNK_BYTES)
-    at_eof = len(chunk) < READ_CHUNK_BYTES or not source.peek(1)
-    text = chunk.decode("utf-8", errors="replace") if at_eof else ""
-    # Native splitting is cheap for a bounded ASCII file. Unicode uses spans
-    # instead, so dense replacement characters never build a list of substrings.
-    if at_eof and text.isascii():
-        lines = text.splitlines()
-        total = len(lines)
-        last = total if window.last_line is None else min(total, window.last_line)
-        window.lines = lines[window.start_line - 1 : last]
-        return total
+def _scan_ascii_lines(text: str, window: _ReadWindow) -> int:
+    lines = text.splitlines()
+    total = len(lines)
+    last = total if window.last_line is None else min(total, window.last_line)
+    window.lines = lines[window.start_line - 1 : last]
+    return total
 
+
+def _scan_stream(
+    source: BufferedReader,
+    window: _ReadWindow,
+    end_line: int | None,
+    *,
+    first_chunk: bytes,
+    first_text: str,
+    at_eof: bool,
+) -> int:
     decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
-    if not at_eof:
-        text = decoder.decode(chunk)
+    text = first_text if at_eof else decoder.decode(first_chunk)
     skip_lf = False
     while True:
         if skip_lf and text.startswith("\n"):
@@ -294,6 +295,80 @@ def _scan_read(
         chunk = source.read(READ_CHUNK_BYTES)
         at_eof = not chunk
         text = decoder.decode(chunk, final=at_eof)
+
+
+def _scan_read(
+    source: BufferedReader, window: _ReadWindow, end_line: int | None
+) -> int:
+    chunk = source.read(READ_CHUNK_BYTES)
+    at_eof = len(chunk) < READ_CHUNK_BYTES or not source.peek(1)
+    text = chunk.decode("utf-8", errors="replace") if at_eof else ""
+    # Native splitting is cheap for a bounded ASCII file. Unicode uses spans
+    # instead, so dense replacement characters never build a list of substrings.
+    if at_eof and text.isascii():
+        return _scan_ascii_lines(text, window)
+    return _scan_stream(
+        source,
+        window,
+        end_line,
+        first_chunk=chunk,
+        first_text=text,
+        at_eof=at_eof,
+    )
+
+
+def _format_numbered_rows(
+    window: _ReadWindow, *, start_line: int, max_chars: int
+) -> tuple[list[str], int | None, int]:
+    body: list[str] = []
+    used = 0
+    number = window.stopped_line
+    row_chars = window.stopped_row_chars
+    for current, text in enumerate(window.lines, start_line):
+        row = f"{current:>6} | {text}"
+        if used + len(row) + 1 > max_chars:
+            number, row_chars = current, len(row)
+            break
+        used += len(row) + 1
+        body.append(row)
+    return body, number, row_chars
+
+
+def _read_truncation_note(
+    *,
+    body_empty: bool,
+    number: int | None,
+    row_chars: int,
+    last: int,
+    requested: int,
+    limit: int | None,
+    max_chars: int,
+) -> str | None:
+    if number is not None:
+        if body_empty:
+            retry = (
+                (
+                    f"read it alone with start_line={number}, "
+                    f"end_line={number}, max_chars={row_chars + 1}"
+                )
+                if row_chars + 1 <= 200_000
+                else "it exceeds the 200000-character maximum"
+            )
+            return (
+                f"[line {number} is {row_chars} characters with its number, over "
+                f"max_chars={max_chars}; {retry}]"
+            )
+        return (
+            f"[stopped at max_chars={max_chars} characters; "
+            f"lines {number}-{last} not shown; "
+            f"read again with start_line={number}, or raise max_chars]"
+        )
+    if last < requested:
+        return (
+            f"[limit={limit} lines reached; {requested - last} more through line "
+            f"{requested}; read again with start_line={last + 1}]"
+        )
+    return None
 
 
 class Files:
@@ -372,42 +447,20 @@ class Files:
             return Text(f"[{path} has {total} lines; nothing at line {start_line}]")
         requested = total if end_line is None else min(end_line, total)
         last = requested if last is None else min(last, requested)
-        body: list[str] = []
-        used = 0
-        number = window.stopped_line
-        row_chars = window.stopped_row_chars
-        for current, text in enumerate(window.lines, start_line):
-            row = f"{current:>6} | {text}"
-            if used + len(row) + 1 > max_chars:
-                number, row_chars = current, len(row)
-                break
-            used += len(row) + 1
-            body.append(row)
-        if number is not None:
-            if not body:
-                retry = (
-                    (
-                        f"read it alone with start_line={number}, "
-                        f"end_line={number}, max_chars={row_chars + 1}"
-                    )
-                    if row_chars + 1 <= 200_000
-                    else "it exceeds the 200000-character maximum"
-                )
-                body.append(
-                    f"[line {number} is {row_chars} characters with its number, over "
-                    f"max_chars={max_chars}; {retry}]"
-                )
-            else:
-                body.append(
-                    f"[stopped at max_chars={max_chars} characters; "
-                    f"lines {number}-{last} not shown; "
-                    f"read again with start_line={number}, or raise max_chars]"
-                )
-        elif last < requested:
-            body.append(
-                f"[limit={limit} lines reached; {requested - last} more through line "
-                f"{requested}; read again with start_line={last + 1}]"
-            )
+        body, number, row_chars = _format_numbered_rows(
+            window, start_line=start_line, max_chars=max_chars
+        )
+        note = _read_truncation_note(
+            body_empty=not body,
+            number=number,
+            row_chars=row_chars,
+            last=last,
+            requested=requested,
+            limit=limit,
+            max_chars=max_chars,
+        )
+        if note is not None:
+            body.append(note)
         result = "\n".join(body)
         # Release numbered rows before Text copies the joined Unicode buffer.
         body.clear()
@@ -663,37 +716,15 @@ class Files:
         """Replace one exact, unique string, or apply a list of (old, new)
         pairs in order: all of them or, when one misses, none. A miss reports
         what is actually there."""
-        if isinstance(old_str, str):
-            if new_str is None:
-                raise ValueError("new_str is required with one old_str")
-            edits = [(old_str, new_str)]
-        else:
-            if new_str is not None or line_hint is not None:
-                raise ValueError(
-                    "a list of (old, new) pairs takes no new_str or line_hint"
-                )
-            edits = _pairs(old_str)
-        if line_hint is not None and (
-            isinstance(line_hint, bool) or not isinstance(line_hint, int)
-        ):
-            raise ValueError(
-                f"line_hint must be a line number, not {type(line_hint).__name__}"
-            )
+        edits = _parse_edit_args(old_str, new_str, line_hint)
         target = Path(path).expanduser()
         if not target.exists():
             raise FileNotFoundError(_missing(target, path))
         target = target.resolve()
         snapshot = _snapshot(target)
-        content = snapshot[0].decode("utf-8")
-        for number, (old, new) in enumerate(edits, 1):
-            try:
-                content = _replace_one(content, old, new, line_hint, path)
-            except ValueError as error:
-                if len(edits) == 1:
-                    raise
-                raise ValueError(
-                    f"edit {number} of {len(edits)} failed, so none were made: {error}"
-                ) from None
+        content = _apply_edits(
+            snapshot[0].decode("utf-8"), edits, line_hint=line_hint, path=path
+        )
         _replace(target, snapshot, content.encode("utf-8"))
         return Text(
             f"Edited {target}"
@@ -709,6 +740,47 @@ class Files:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
         return Text(f"Wrote {target.resolve()} ({len(content.encode())} bytes)")
+
+
+def _parse_edit_args(
+    old_str: str | Sequence[tuple[str, str]],
+    new_str: str | None,
+    line_hint: int | None,
+) -> list[tuple[str, str]]:
+    if isinstance(old_str, str):
+        if new_str is None:
+            raise ValueError("new_str is required with one old_str")
+        edits = [(old_str, new_str)]
+    else:
+        if new_str is not None or line_hint is not None:
+            raise ValueError("a list of (old, new) pairs takes no new_str or line_hint")
+        edits = _pairs(old_str)
+    if line_hint is not None and (
+        isinstance(line_hint, bool) or not isinstance(line_hint, int)
+    ):
+        raise ValueError(
+            f"line_hint must be a line number, not {type(line_hint).__name__}"
+        )
+    return edits
+
+
+def _apply_edits(
+    content: str,
+    edits: list[tuple[str, str]],
+    *,
+    line_hint: int | None,
+    path: str | os.PathLike[str],
+) -> str:
+    for number, (old, new) in enumerate(edits, 1):
+        try:
+            content = _replace_one(content, old, new, line_hint, path)
+        except ValueError as error:
+            if len(edits) == 1:
+                raise
+            raise ValueError(
+                f"edit {number} of {len(edits)} failed, so none were made: {error}"
+            ) from None
+    return content
 
 
 def _pairs(edits: object) -> list[tuple[str, str]]:
@@ -849,6 +921,39 @@ def _fallback_find(
     )
 
 
+def _collect_file_matches(
+    file: Path,
+    lines: list[str],
+    matcher: re.Pattern[str],
+    *,
+    context: int,
+    remaining: int,
+    results: list[Match],
+) -> tuple[int, bool]:
+    hits = [number for number, line in enumerate(lines, 1) if matcher.search(line)]
+    hit = set(hits)
+    shown = 0
+    added = 0
+    for number in hits:
+        if added >= remaining:
+            return added, True
+        for around in range(
+            max(number - context, shown + 1),
+            min(number + context, len(lines)) + 1,
+        ):
+            results.append(
+                Match(
+                    str(file),
+                    around,
+                    lines[around - 1][: LINE_WIDTH * 4],
+                    context=around not in hit,
+                )
+            )
+            shown = around
+        added += 1
+    return added, False
+
+
 def _fallback_scan(
     pattern: str,
     targets: list[Path],
@@ -864,7 +969,8 @@ def _fallback_scan(
     flags = 0 if case_sensitive else re.IGNORECASE
     matcher = re.compile(re.escape(pattern) if literal else pattern, flags)
     globs = _globs(glob)
-    results, matched, searched = [], 0, 0
+    results: list[Match] = []
+    matched, searched = 0, 0
     for target in targets:
         for file in _walk(target, hidden=hidden, ignored=ignored):
             if not _globbed(file, globs) or _secret(file):
@@ -874,28 +980,17 @@ def _fallback_scan(
             except OSError:
                 continue
             searched += 1
-            hits = [
-                number for number, line in enumerate(lines, 1) if matcher.search(line)
-            ]
-            hit = set(hits)
-            shown = 0
-            for number in hits:
-                if matched >= max_results:
-                    return Rows(results, truncated=True), searched
-                for around in range(
-                    max(number - context, shown + 1),
-                    min(number + context, len(lines)) + 1,
-                ):
-                    results.append(
-                        Match(
-                            str(file),
-                            around,
-                            lines[around - 1][: LINE_WIDTH * 4],
-                            context=around not in hit,
-                        )
-                    )
-                    shown = around
-                matched += 1
+            added, truncated = _collect_file_matches(
+                file,
+                lines,
+                matcher,
+                context=context,
+                remaining=max_results - matched,
+                results=results,
+            )
+            matched += added
+            if truncated:
+                return Rows(results, truncated=True), searched
     return Rows(results), searched
 
 
@@ -910,10 +1005,7 @@ def _globs(glob: str | Sequence[str] | None) -> list[str]:
     return [glob] if isinstance(glob, str) else list(glob or [])
 
 
-def _globbed(file: Path, globs: list[str]) -> bool:
-    """True when there is no glob, or one matches the path or the file name."""
-    if not globs:
-        return True
+def _glob_candidates(file: Path) -> list[Path]:
     candidates = [file]
     if file.is_absolute():
         try:
@@ -922,22 +1014,31 @@ def _globbed(file: Path, globs: list[str]) -> bool:
             cwd = None
         if cwd is not None and file.is_relative_to(cwd):
             candidates.append(file.relative_to(cwd))
-    for value in globs:
-        pattern = value.removeprefix("./")
-        if "/" not in pattern:
-            if PurePosixPath(file.name).full_match(pattern):
-                return True
-            continue
-        for candidate in candidates:
-            posix = candidate.as_posix().removeprefix("./")
-            subject = (
-                f"/{posix}"
-                if pattern.startswith("/") and not candidate.is_absolute()
-                else posix
-            )
-            if PurePosixPath(subject).full_match(pattern):
-                return True
+    return candidates
+
+
+def _matches_glob_pattern(file: Path, candidates: list[Path], value: str) -> bool:
+    pattern = value.removeprefix("./")
+    if "/" not in pattern:
+        return PurePosixPath(file.name).full_match(pattern)
+    for candidate in candidates:
+        posix = candidate.as_posix().removeprefix("./")
+        subject = (
+            f"/{posix}"
+            if pattern.startswith("/") and not candidate.is_absolute()
+            else posix
+        )
+        if PurePosixPath(subject).full_match(pattern):
+            return True
     return False
+
+
+def _globbed(file: Path, globs: list[str]) -> bool:
+    """True when there is no glob, or one matches the path or the file name."""
+    if not globs:
+        return True
+    candidates = _glob_candidates(file)
+    return any(_matches_glob_pattern(file, candidates, value) for value in globs)
 
 
 def _name_matcher(pattern: str | None) -> Callable[[str], bool]:

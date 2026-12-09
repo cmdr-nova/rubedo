@@ -363,6 +363,45 @@ def normalized_requirements(
     return found
 
 
+def _check_root_entry_alignment(
+    workspace: Workspace,
+    closure: Closure,
+    name: str,
+    entry: dict[str, Any],
+    theirs: dict[str, Any] | None,
+    where: str,
+    hint: str,
+    errors: list[str],
+) -> None:
+    if entry.get("source") == "local":
+        if (
+            theirs is not None
+            and theirs.get("source") == "local"
+            and (workspace.root.dir / theirs["path"]).resolve()
+            != closure.paths.get(name)
+        ):
+            errors.append(
+                f"{where}: takes {name} from"
+                f" {rel(closure.paths[name])}, albedo from {theirs['path']}"
+            )
+        return
+    if theirs is None:
+        if name in closure.production:
+            errors.append(
+                f"{where}/manifest.toml: locks {name} {entry['version']},"
+                f" which albedo does not ship; {hint}"
+            )
+        return
+    if (theirs["version"], theirs.get("outer_checksum")) != (
+        entry["version"],
+        entry.get("outer_checksum"),
+    ):
+        errors.append(
+            f"{where}/manifest.toml: locks {name} {entry['version']},"
+            f" albedo locks {theirs['version']}; {hint}"
+        )
+
+
 def _check_root_alignment(
     workspace: Workspace,
     closure: Closure,
@@ -376,34 +415,28 @@ def _check_root_alignment(
         entry = locked.get(name)
         if entry is None:
             continue
-        theirs = root.get(name)
-        if entry.get("source") == "local":
-            if (
-                theirs is not None
-                and theirs.get("source") == "local"
-                and (workspace.root.dir / theirs["path"]).resolve()
-                != closure.paths.get(name)
-            ):
-                errors.append(
-                    f"{where}: takes {name} from"
-                    f" {rel(closure.paths[name])}, albedo from {theirs['path']}"
-                )
+        _check_root_entry_alignment(
+            workspace, closure, name, entry, root.get(name), where, hint, errors
+        )
+
+
+def _check_hex_constraints(
+    closure: Closure,
+    locked: dict[str, dict[str, Any]],
+    where: str,
+    hint: str,
+    errors: list[str],
+) -> None:
+    for name, constraints in sorted(closure.constraints.items()):
+        entry = locked.get(name)
+        if entry is None or entry.get("source") != "hex":
             continue
-        if theirs is None:
-            if name in closure.production:
+        for declarer, requirement in constraints:
+            if not satisfies(entry["version"], requirement):
                 errors.append(
                     f"{where}/manifest.toml: locks {name} {entry['version']},"
-                    f" which albedo does not ship; {hint}"
+                    f" but {declarer} requires {requirement}; {hint}"
                 )
-            continue
-        if (theirs["version"], theirs.get("outer_checksum")) != (
-            entry["version"],
-            entry.get("outer_checksum"),
-        ):
-            errors.append(
-                f"{where}/manifest.toml: locks {name} {entry['version']},"
-                f" albedo locks {theirs['version']}; {hint}"
-            )
 
 
 def check_package(
@@ -437,49 +470,39 @@ def check_package(
         errors.append(
             f"{where}/manifest.toml: locks {name}, which nothing requires; {hint}"
         )
-    for name, constraints in sorted(closure.constraints.items()):
-        entry = locked.get(name)
-        if entry is None or entry.get("source") != "hex":
-            continue
-        for declarer, requirement in constraints:
-            if not satisfies(entry["version"], requirement):
-                errors.append(
-                    f"{where}/manifest.toml: locks {name} {entry['version']},"
-                    f" but {declarer} requires {requirement}; {hint}"
-                )
+    _check_hex_constraints(closure, locked, where, hint, errors)
     _check_root_alignment(workspace, closure, locked, where, hint, errors)
     return closure if len(errors) == before else None
 
 
-def check_direction(workspace: Workspace, errors: list[str]) -> None:
-    workspace_dirs = {p.dir: p for p in workspace.packages.values()}
-    for package in workspace.packages.values():
-        where = f"{rel(package.dir)}/gleam.toml"
-        for table in ("dependencies", "dev-dependencies", "dev_dependencies"):
-            for requirement in package.requirements(table):
-                name = requirement.name
-                if (
-                    name == workspace.root.name
-                    or requirement.path == workspace.root.dir
-                ):
-                    errors.append(f"{where}: depends on albedo, which no package may")
-                    continue
-                if name.startswith(EXTENSION_PREFIX):
-                    errors.append(
-                        f"{where}: depends on the extension package {name};"
-                        " only albedo may"
-                    )
-                    continue
-                if requirement.path is None:
-                    continue
-                if (
-                    requirement.path not in workspace_dirs
-                    and not requirement.path.is_relative_to(VENDOR)
-                ):
-                    errors.append(
-                        f"{where}: {name} is a path dependency outside"
-                        " packages/, extensions/, and vendor/"
-                    )
+def _check_requirement_direction(
+    workspace: Workspace,
+    where: str,
+    requirement: Requirement,
+    workspace_dirs: dict[Path, Project],
+    errors: list[str],
+) -> None:
+    name = requirement.name
+    if name == workspace.root.name or requirement.path == workspace.root.dir:
+        errors.append(f"{where}: depends on albedo, which no package may")
+        return
+    if name.startswith(EXTENSION_PREFIX):
+        errors.append(
+            f"{where}: depends on the extension package {name}; only albedo may"
+        )
+        return
+    if (
+        requirement.path is not None
+        and requirement.path not in workspace_dirs
+        and not requirement.path.is_relative_to(VENDOR)
+    ):
+        errors.append(
+            f"{where}: {name} is a path dependency outside"
+            " packages/, extensions/, and vendor/"
+        )
+
+
+def _check_extension_registration(workspace: Workspace, errors: list[str]) -> None:
     root_paths = {r.name: r.path for r in workspace.root.requirements("dependencies")}
     registry = REGISTRY.read_text() if REGISTRY.exists() else ""
     for name, package in workspace.packages.items():
@@ -494,6 +517,18 @@ def check_direction(workspace: Workspace, errors: list[str]) -> None:
             errors.append(
                 f"{rel(REGISTRY)}: does not import the extension package {name}"
             )
+
+
+def check_direction(workspace: Workspace, errors: list[str]) -> None:
+    workspace_dirs = {p.dir: p for p in workspace.packages.values()}
+    for package in workspace.packages.values():
+        where = f"{rel(package.dir)}/gleam.toml"
+        for table in ("dependencies", "dev-dependencies", "dev_dependencies"):
+            for requirement in package.requirements(table):
+                _check_requirement_direction(
+                    workspace, where, requirement, workspace_dirs, errors
+                )
+    _check_extension_registration(workspace, errors)
 
 
 def dependency_order(workspace: Workspace, errors: list[str]) -> list[str]:
@@ -781,24 +816,24 @@ class Builder:
             return False, "".join(log)
         return True, "".join(log)
 
-    def stage(self, plan: Plan, wanted: dict[str, str]) -> None:
-        """Seeds dependency artefacts whose keys match; never the package itself."""
-        build = plan.project.dir / "build"
-        erlang = build / "dev" / "erlang"
-        seeds_file = erlang / SEEDS
+    def _load_seeds(self, build: Path, seeds_file: Path) -> dict[str, Any]:
         try:
-            seeds = json.loads(seeds_file.read_text())
+            seeds = json.loads(seeds_file.read_text(encoding="utf-8"))
         except OSError, ValueError:
             seeds = {}
         if seeds.get("toolchain") != self.toolchain:
             shutil.rmtree(build / "dev", ignore_errors=True)
-            seeds = {}
-        installed: dict[str, str] = seeds.get("deps", {})
-        erlang.mkdir(parents=True, exist_ok=True)
-        compiler = self.cache / "fingerprint"
-        if not (erlang / "fingerprint").exists() and compiler.exists():
-            shutil.copy2(compiler, erlang / "fingerprint")
-        changed = seeds.get("self") is None
+            return {}
+        return seeds
+
+    def _stage_wanted(
+        self,
+        plan: Plan,
+        erlang: Path,
+        wanted: dict[str, str],
+        installed: dict[str, str],
+    ) -> tuple[dict[str, str], bool]:
+        changed = False
         current: dict[str, str] = {}
         for name, key in wanted.items():
             destination = erlang / app_dir(plan.keys.locked[name])
@@ -812,18 +847,9 @@ class Builder:
                 copy_tree(cached, destination)
                 os.utime(cached)
                 current[name] = key
-        apps = {app_dir(plan.keys.locked[name]) for name in wanted} | {plan.name}
-        for stale in erlang.iterdir():
-            if stale.is_dir() and stale.name not in apps:
-                changed = True
-                shutil.rmtree(stale)
-        if changed:
-            shutil.rmtree(erlang / plan.name, ignore_errors=True)
-        # Only what is known to match is recorded before the build; whatever
-        # it compiles is recorded once it succeeds.
-        seeds_file.write_text(
-            json.dumps({"toolchain": self.toolchain, "deps": current})
-        )
+        return current, changed
+
+    def _touch_path_fingerprints(self, build: Path, plan: Plan) -> None:
         # Gleam resolves versions again, over the Hex API, for a path
         # dependency whose gleam.toml is newer than this file. The static
         # checks have already compared the manifest with every gleam.toml.
@@ -837,6 +863,33 @@ class Builder:
                 or fingerprint.stat().st_mtime < config.stat().st_mtime
             ):
                 fingerprint.write_text("")
+
+    def stage(self, plan: Plan, wanted: dict[str, str]) -> None:
+        """Seeds dependency artefacts whose keys match; never the package itself."""
+        build = plan.project.dir / "build"
+        erlang = build / "dev" / "erlang"
+        seeds_file = erlang / SEEDS
+        seeds = self._load_seeds(build, seeds_file)
+        installed: dict[str, str] = seeds.get("deps", {})
+        erlang.mkdir(parents=True, exist_ok=True)
+        compiler = self.cache / "fingerprint"
+        if not (erlang / "fingerprint").exists() and compiler.exists():
+            shutil.copy2(compiler, erlang / "fingerprint")
+        current, deps_changed = self._stage_wanted(plan, erlang, wanted, installed)
+        changed = seeds.get("self") is None or deps_changed
+        apps = {app_dir(plan.keys.locked[name]) for name in wanted} | {plan.name}
+        for stale in erlang.iterdir():
+            if stale.is_dir() and stale.name not in apps:
+                changed = True
+                shutil.rmtree(stale)
+        if changed:
+            shutil.rmtree(erlang / plan.name, ignore_errors=True)
+        # Only what is known to match is recorded before the build; whatever
+        # it compiles is recorded once it succeeds.
+        seeds_file.write_text(
+            json.dumps({"toolchain": self.toolchain, "deps": current})
+        )
+        self._touch_path_fingerprints(build, plan)
 
     def record(self, plan: Plan, wanted: dict[str, str]) -> None:
         erlang = plan.project.dir / "build" / "dev" / "erlang"
@@ -924,14 +977,12 @@ def copy_tree(source: Path, destination: Path) -> None:
     )
 
 
-def build_all(
-    mode: str,
+def _make_plans(
+    toolchain: str,
     workspace: Workspace,
     order: list[str],
     closures: dict[str, Closure],
-    selected: set[str],
-) -> bool:
-    builder = Builder(mode, toolchain_key())
+) -> dict[str, Plan]:
     plans: dict[str, Plan] = {}
     for name in order:
         project = workspace.packages[name]
@@ -940,9 +991,72 @@ def build_all(
             name,
             project,
             closure,
-            Keys(builder.toolchain, project, closure),
+            Keys(toolchain, project, closure),
             {d for d in closure.paths if d in workspace.packages},
         )
+    return plans
+
+
+def _schedule_ready(
+    builder: Builder,
+    pool: ThreadPoolExecutor,
+    plans: dict[str, Plan],
+    todo: list[str],
+    running: dict[Future[tuple[bool, str]], tuple[str, float]],
+    finished: dict[str, bool],
+    jobs: int,
+) -> bool:
+    ok = True
+    active_names = {n for n, _ in running.values()}
+    for name in list(todo):
+        # A dependency still in this run builds first, so its artefact
+        # is cached for this one.
+        waiting = [
+            d for d in plans[name].workspace_deps if d in todo or d in active_names
+        ]
+        failed = [d for d in plans[name].workspace_deps if finished.get(d) is False]
+        if failed:
+            todo.remove(name)
+            finished[name] = False
+            ok = False
+            print(
+                f"FAILED  {name}: not built, since {', '.join(sorted(failed))} failed"
+            )
+        elif not waiting and len(running) < jobs:
+            todo.remove(name)
+            running[pool.submit(builder.run, plans[name])] = (name, time.monotonic())
+            active_names.add(name)
+    return ok
+
+
+def _collect_finished(
+    running: dict[Future[tuple[bool, str]], tuple[str, float]],
+    finished: dict[str, bool],
+) -> bool:
+    ok = True
+    done, _ = wait(running, return_when=FIRST_COMPLETED)
+    for future in done:
+        name, started = running.pop(future)
+        success, log = future.result()
+        finished[name] = success
+        seconds = time.monotonic() - started
+        if success:
+            print(f"ok      {name} ({seconds:.1f}s)")
+        else:
+            ok = False
+            print(f"FAILED  {name} ({seconds:.1f}s)\n{log}")
+    return ok
+
+
+def build_all(
+    mode: str,
+    workspace: Workspace,
+    order: list[str],
+    closures: dict[str, Closure],
+    selected: set[str],
+) -> bool:
+    builder = Builder(mode, toolchain_key())
+    plans = _make_plans(builder.toolchain, workspace, order, closures)
     todo = [
         name
         for name in order
@@ -958,44 +1072,10 @@ def build_all(
     ok = True
     with ThreadPoolExecutor(max_workers=jobs) as pool:
         while todo or running:
-            for name in list(todo):
-                # A dependency still in this run builds first, so its artefact
-                # is cached for this one.
-                waiting = [
-                    d
-                    for d in plans[name].workspace_deps
-                    if d in todo or d in {n for n, _ in running.values()}
-                ]
-                failed = [
-                    d for d in plans[name].workspace_deps if finished.get(d) is False
-                ]
-                if failed:
-                    todo.remove(name)
-                    finished[name] = False
-                    ok = False
-                    print(
-                        f"FAILED  {name}: not built, since"
-                        f" {', '.join(sorted(failed))} failed"
-                    )
-                elif not waiting and len(running) < jobs:
-                    todo.remove(name)
-                    running[pool.submit(builder.run, plans[name])] = (
-                        name,
-                        time.monotonic(),
-                    )
-            if not running:
-                continue
-            done, _ = wait(running, return_when=FIRST_COMPLETED)
-            for future in done:
-                name, started = running.pop(future)
-                success, log = future.result()
-                finished[name] = success
-                seconds = time.monotonic() - started
-                if success:
-                    print(f"ok      {name} ({seconds:.1f}s)")
-                else:
-                    ok = False
-                    print(f"FAILED  {name} ({seconds:.1f}s)\n{log}")
+            if not _schedule_ready(builder, pool, plans, todo, running, finished, jobs):
+                ok = False
+            if running and not _collect_finished(running, finished):
+                ok = False
     builder.collect()
     return ok
 

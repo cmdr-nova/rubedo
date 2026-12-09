@@ -19,7 +19,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-hygiene=(format docs-links python-type-lint python-dead-code uv-lock gomod2nix-lock gleam-lint go-lint go-deadcode)
+hygiene=(format docs-links python-type-lint python-dead-code python-complexity uv-lock gomod2nix-lock gleam-lint go-lint go-deadcode)
 compliance=(python-types python-layers property-wrappers marmot packages api-generated web-generated)
 
 # One function per check, named check_<name with - as _>. `--list` prints the body.
@@ -35,6 +35,9 @@ check_python_type_lint() {
 }
 check_python_dead_code() {
   python3 test/dead_code.py
+}
+check_python_complexity() {
+  complexipy --plain
 }
 check_uv_lock() {
   uv lock --check --offline --no-python-downloads --project python

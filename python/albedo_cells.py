@@ -459,13 +459,9 @@ def watch() -> None:
             die()
 
 
-def _check_memory_sample(
-    unblocked: set[int], *, stopping: bool, told: float
-) -> tuple[bool, float] | None:
-    used = albedo_memory.footprint()
-    if used is None:
-        return None
-    now = time.monotonic()
+def _interrupt_over_threshold_cells(
+    used: int, now: float, unblocked: set[int], *, stopping: bool, told: float
+) -> tuple[bool, float]:
     for id, (start, began) in list(CELL_STARTS.items()):
         if now - began < albedo_memory.INTERVAL:
             continue
@@ -479,6 +475,19 @@ def _check_memory_sample(
                 ENDED_WAITS[:] = 0, 0
             stopping = True
             receive({"type": "interrupt", "id": id, "reason": "memory"})
+    return stopping, told
+
+
+def _check_memory_sample(
+    unblocked: set[int], *, stopping: bool, told: float
+) -> tuple[bool, float] | None:
+    used = albedo_memory.footprint()
+    if used is None:
+        return None
+    now = time.monotonic()
+    stopping, told = _interrupt_over_threshold_cells(
+        used, now, unblocked, stopping=stopping, told=told
+    )
     if stopping:
         over = used > albedo_memory.LIMIT
         stopping = over and stop_cell_threads() > 0
@@ -1060,6 +1069,34 @@ def signal_if_active(capture: Capture) -> None:
         os.kill(os.getpid(), signal.SIGINT)
 
 
+def _finish_namespace_write(frame: FrameType) -> None:
+    ns = frame.f_locals.get("self")
+    key = frame.f_locals.get("key")
+    if (
+        isinstance(ns, Namespace)
+        and isinstance(key, str)
+        and key not in ns.protected
+        and "value" in frame.f_locals
+    ):
+        dict.__setitem__(ns, key, frame.f_locals["value"])  # noqa: PLC2801  # bypasses Namespace.__setitem__
+
+
+def _defer_namespace_interrupt(frame: FrameType | None, capture: Capture) -> bool:
+    cur = frame
+    while cur is not None:
+        if cur.f_code is Namespace.__delitem__.__code__ and cur.f_back:
+            # DELETE_NAME turns exceptions here into NameError. Deliver
+            # SIGINT outside the delete. A Python trace hook can stall
+            # on 3.11 while a blocked worker has a pending exception.
+            albedo_alarms.deadlines.after(0.001, lambda: signal_if_active(capture))
+            return True
+        if cur.f_code is Namespace.__setitem__.__code__:
+            _finish_namespace_write(cur)
+            return False
+        cur = cur.f_back
+    return False
+
+
 def interrupt(_signal: int, _frame: FrameType | None) -> None:
     with contextlib.suppress(RuntimeError):  # no running loop: not a bounded task
         if asyncio.current_task() in EXPIRED_TASKS:
@@ -1072,37 +1109,19 @@ def interrupt(_signal: int, _frame: FrameType | None) -> None:
     # Only while its code runs: a SIGINT that lands after evaluate returns
     # would escape execute_cell's cleanup and end the kernel.
     if (
-        capture is not None
-        and capture is STATE.interrupt_capture
-        and capture.id in ACTIVE_CAPTURES
+        capture is None
+        or capture is not STATE.interrupt_capture
+        or capture.id not in ACTIVE_CAPTURES
     ):
-        task = asyncio.current_task()
-        # The queued cancellation already reached this cell. A delayed SIGINT
-        # must not interrupt its cleanup, including the still-running job note.
-        if task is not None and not task.cancelling():
-            cur = _frame
-            while cur is not None:
-                if cur.f_code is Namespace.__delitem__.__code__ and cur.f_back:
-                    # DELETE_NAME turns exceptions here into NameError. Deliver
-                    # SIGINT outside the delete. A Python trace hook can stall
-                    # on 3.11 while a blocked worker has a pending exception.
-                    albedo_alarms.deadlines.after(
-                        0.001, lambda: signal_if_active(capture)
-                    )
-                    return
-                if cur.f_code is Namespace.__setitem__.__code__:
-                    ns = cur.f_locals.get("self")
-                    key = cur.f_locals.get("key")
-                    if (
-                        isinstance(ns, Namespace)
-                        and isinstance(key, str)
-                        and key not in ns.protected
-                        and "value" in cur.f_locals
-                    ):
-                        dict.__setitem__(ns, key, cur.f_locals["value"])  # noqa: PLC2801  # bypasses Namespace.__setitem__
-                    break
-                cur = cur.f_back
-            raise KeyboardInterrupt
+        return
+    task = asyncio.current_task()
+    # The queued cancellation already reached this cell. A delayed SIGINT
+    # must not interrupt its cleanup, including the still-running job note.
+    if task is None or task.cancelling():
+        return
+    if _defer_namespace_interrupt(_frame, capture):
+        return
+    raise KeyboardInterrupt
 
 
 async def bounded[T](call: Callable[[], Awaitable[T]], timeout: float) -> T:  # noqa: ASYNC109
@@ -1722,6 +1741,39 @@ def _drop_definition(name: str) -> None:
         del DEFINITIONS[key]
 
 
+def _decorator_source_span(
+    statement: ast.stmt, lines: list[str], previous_end: int
+) -> ast.stmt:
+    if (
+        not isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+        or not statement.decorator_list
+    ):
+        return statement
+    # A decorator expression may start after its @ on another line.
+    # The preceding statement bounds the scan away from string contents.
+    for index in range(previous_end, statement.lineno - 1):
+        if lines[index].lstrip(" \t\f").startswith("@"):
+            source_span = ast.copy_location(ast.Pass(), statement)
+            source_span.lineno = index + 1
+            source_span.col_offset = 0
+            return source_span
+    return statement
+
+
+def _statement_bound_names(statement: ast.stmt) -> tuple[set[str], bool]:
+    if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        return {statement.name}, True
+    if isinstance(statement, ast.Import):
+        return {
+            alias.asname or alias.name.split(".")[0] for alias in statement.names
+        }, True
+    if isinstance(statement, ast.ImportFrom):
+        return {
+            alias.asname or alias.name for alias in statement.names if alias.name != "*"
+        }, True
+    return _bound_names(statement), False
+
+
 def _definition_changes(
     source: str, tree: ast.Module
 ) -> list[tuple[ast.stmt, set[str], str | None, bool]]:
@@ -1730,45 +1782,9 @@ def _definition_changes(
     lines = re.split(r"\r\n|\r|\n", source)
     previous_end = 0
     for statement in tree.body:
-        source_span = statement
-        if (
-            isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
-            and statement.decorator_list
-        ):
-            # A decorator expression may start after its @ on another line.
-            # The preceding statement bounds the scan away from string contents.
-            for index in range(previous_end, statement.lineno - 1):
-                if lines[index].lstrip(" \t\f").startswith("@"):
-                    source_span = ast.copy_location(ast.Pass(), statement)
-                    source_span.lineno = index + 1
-                    source_span.col_offset = 0
-                    break
+        source_span = _decorator_source_span(statement, lines, previous_end)
         previous_end = statement.end_lineno or statement.lineno
-        names: set[str] = set()
-        definition = isinstance(
-            statement,
-            (
-                ast.FunctionDef,
-                ast.AsyncFunctionDef,
-                ast.ClassDef,
-                ast.Import,
-                ast.ImportFrom,
-            ),
-        )
-        if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            names.add(statement.name)
-        elif isinstance(statement, ast.Import):
-            names.update(
-                alias.asname or alias.name.split(".")[0] for alias in statement.names
-            )
-        elif isinstance(statement, ast.ImportFrom):
-            names.update(
-                alias.asname or alias.name
-                for alias in statement.names
-                if alias.name != "*"
-            )
-        else:
-            names = _bound_names(statement)
+        names, definition = _statement_bound_names(statement)
         if names:
             changes.append(
                 (
@@ -1779,6 +1795,40 @@ def _definition_changes(
                 )
             )
     return changes
+
+
+def _is_plain_dotted_import(statement: ast.stmt, name: str, *, is_import: bool) -> bool:
+    return (
+        is_import
+        and isinstance(statement, ast.Import)
+        and any(
+            alias.name.startswith(name + ".") and alias.asname is None
+            for alias in statement.names
+        )
+    )
+
+
+def _has_dotted_import(statement: ast.stmt, *, is_import: bool) -> bool:
+    return (
+        is_import
+        and isinstance(statement, ast.Import)
+        and any("." in alias.name and alias.asname is None for alias in statement.names)
+    )
+
+
+def _record_captured_definition(
+    statement: ast.stmt, names: set[str], segment: str, *, is_import: bool
+) -> None:
+    key = next(iter(names), "definition")
+    if _has_dotted_import(statement, is_import=is_import):
+        while key in DEFINITIONS:
+            key += "#2"
+    elif key in DEFINITIONS:
+        _drop_definition(key)
+    # One source segment is replayed once; its imports bind every listed name.
+    if segment not in DEFINITIONS.values():
+        DEFINITIONS[key] = segment
+        _index_definition(key)
 
 
 def capture_definitions(
@@ -1792,35 +1842,10 @@ def capture_definitions(
             continue
         for name in names:
             # Plain dotted imports share their root binding and must accumulate.
-            plain_dotted = (
-                is_import
-                and any(
-                    alias.name.startswith(name + ".") and alias.asname is None
-                    for alias in statement.names
-                )
-                if isinstance(statement, ast.Import)
-                else False
-            )
-            if not plain_dotted:
+            if not _is_plain_dotted_import(statement, name, is_import=is_import):
                 _drop_definition(name)
         if segment is not None:
-            key = next(iter(names), "definition")
-            if (
-                is_import
-                and isinstance(statement, ast.Import)
-                and any(
-                    "." in alias.name and alias.asname is None
-                    for alias in statement.names
-                )
-            ):
-                while key in DEFINITIONS:
-                    key += "#2"
-            elif key in DEFINITIONS:
-                _drop_definition(key)
-            # One source segment is replayed once; its imports bind every listed name.
-            if segment not in DEFINITIONS.values():
-                DEFINITIONS[key] = segment
-                _index_definition(key)
+            _record_captured_definition(statement, names, segment, is_import=is_import)
 
 
 async def _run_compiled_cell(
@@ -1920,6 +1945,45 @@ def _forward_saved_cell_output(outer: Capture, capture: Capture, cell_id: str) -
             outer.write(f"[image from cell {cell_id} dropped: {dropped}]\n")
 
 
+def _parse_replacements(
+    replacements: Iterable[Sequence[object]],
+) -> list[tuple[str, str]]:
+    pairs: list[tuple[str, str]] = []
+    for raw_pair in replacements:
+        pair = tuple(raw_pair)
+        if len(pair) != 2 or not (
+            isinstance(pair[0], str) and isinstance(pair[1], str)
+        ):
+            raise ValueError("replacements must be (old, new) string pairs")
+        pairs.append((pair[0], pair[1]))
+    return pairs
+
+
+async def _check_cell_draft(id: str, pairs: list[tuple[str, str]]) -> str | None:
+    source = await host("cells.draft", {"id": id, "replacements": pairs})
+    if not isinstance(source, str):
+        raise TypeError("expected source string from cells.draft")
+    try:
+        _ = compile_cell(source, "<albedo:" + id + ":check>")
+    except (SyntaxError, ValueError) as error:
+        return "".join(traceback.format_exception_only(type(error), error)).strip()
+    return None
+
+
+def _nested_cell_capture(cell_id: str, outer: Capture | None) -> Capture:
+    capture = Capture(
+        cell_id,
+        text_only=outer is not None and outer.text_only,
+        media=() if outer is None else outer.media,
+        max_fps=None if outer is None else outer.max_fps,
+        clip_room=None if outer is None else outer.room_left(),
+        max_clip_bytes=MAX_CLIP_BYTES if outer is None else outer.max_clip_bytes,
+    )
+    remember(capture)
+    capture.trace.snapshots = outer is not None and outer.trace.snapshots
+    return capture
+
+
 class Cells:
     """Immutable saved source. Repairs never automatically repeat side effects."""
 
@@ -2013,21 +2077,9 @@ class Cells:
         if rerunning the whole cell is safe and authorized. A cell that failed to
         compile does not need the replay override.
         """
-        pairs = [tuple(pair) for pair in replacements]
-        for pair in pairs:
-            if len(pair) != 2 or not all(isinstance(s, str) for s in pair):
-                raise ValueError("replacements must be (old, new) string pairs")
+        pairs = _parse_replacements(replacements)
         if check:
-            source = await host("cells.draft", {"id": id, "replacements": pairs})
-            if not isinstance(source, str):
-                raise TypeError("expected source string from cells.draft")
-            try:
-                _ = compile_cell(source, "<albedo:" + id + ":check>")
-            except (SyntaxError, ValueError) as error:
-                return "".join(
-                    traceback.format_exception_only(type(error), error)
-                ).strip()
-            return None
+            return await _check_cell_draft(id, pairs)
         cell_id, cell_source = _saved_cell_fields(
             await host(
                 "cells.prepare",
@@ -2037,16 +2089,7 @@ class Cells:
         )
         self.last_id = cell_id
         outer = CELL.get()
-        capture = Capture(
-            cell_id,
-            text_only=outer is not None and outer.text_only,
-            media=() if outer is None else outer.media,
-            max_fps=None if outer is None else outer.max_fps,
-            clip_room=None if outer is None else outer.room_left(),
-            max_clip_bytes=MAX_CLIP_BYTES if outer is None else outer.max_clip_bytes,
-        )
-        remember(capture)
-        capture.trace.snapshots = outer is not None and outer.trace.snapshots
+        capture = _nested_cell_capture(cell_id, outer)
         token = CELL.set(capture)
         outer_sink = swap_sink(capture)
         began = LOOP.time()
@@ -2420,33 +2463,42 @@ def _invoke_reply(
     return {"type": "invoked", "id": call_id, "ok": True, "value": wire}
 
 
+def _resolve_owner_ref(ref: str) -> object:
+    obj = LIVE.get(ref)
+    if obj is None:
+        raise LookupError(f"live reference {ref!r} is gone")
+    return obj
+
+
+async def _resolve_owner_pending(pending: str) -> object:
+    future = PENDING_OBJECTS.get(pending)
+    if future is None:
+        raise LookupError(f"pending call {pending!r} is gone")
+    ok, resolved = await future
+    if not ok:
+        _raise_failed(resolved)
+    return resolved
+
+
+async def _resolve_owner_encoded_dict(pairs: list[object]) -> dict[object, object]:
+    # A dict whose keys JSON cannot hold, or shaped like a marker.
+    entries: list[tuple[object, object]] = []
+    for pair in pairs:
+        if not isinstance(pair, list) or len(pair) != 2:
+            raise ValueError("invalid owner dict argument")
+        entries.append((pair[0], pair[1]))
+    return {await _owner_args(key): await _owner_args(item) for key, item in entries}
+
+
 async def _owner_dict_arg(value: dict[object, object]) -> object:
-    if set(value) == {"__ref__"} and isinstance(value.get("__ref__"), str):
-        obj = LIVE.get(value["__ref__"])
-        if obj is None:
-            raise LookupError(f"live reference {value['__ref__']!r} is gone")
-        return obj
-    if set(value) == {"pending"} and isinstance(value.get("pending"), str):
-        pending = value["pending"]
-        future = PENDING_OBJECTS.get(pending)
-        if future is None:
-            raise LookupError(f"pending call {pending!r} is gone")
-        ok, resolved = await future
-        if not ok:
-            _raise_failed(resolved)
-        return resolved
+    if set(value) == {"__ref__"} and isinstance(ref := value.get("__ref__"), str):
+        return _resolve_owner_ref(ref)
+    if set(value) == {"pending"} and isinstance(pending := value.get("pending"), str):
+        return await _resolve_owner_pending(pending)
     if set(value) == {"__bytes__"} and isinstance(value.get("__bytes__"), str):
         return decode(value)
-    if set(value) == {"__dict__"} and isinstance(value["__dict__"], list):
-        # A dict whose keys JSON cannot hold, or shaped like a marker.
-        entries: list[tuple[object, object]] = []
-        for pair in value["__dict__"]:
-            if not isinstance(pair, list) or len(pair) != 2:
-                raise ValueError("invalid owner dict argument")
-            entries.append((pair[0], pair[1]))
-        return {
-            await _owner_args(key): await _owner_args(item) for key, item in entries
-        }
+    if set(value) == {"__dict__"} and isinstance(pairs := value["__dict__"], list):
+        return await _resolve_owner_encoded_dict(pairs)
     return {key: await _owner_args(item) for key, item in value.items()}
 
 
@@ -2886,10 +2938,39 @@ def view_background_cells(msg: dict[str, object]) -> dict[str, object] | None:
     }
 
 
+def _load_sidecar_jobs(sidecar: str, seen: set[str]) -> list[dict[str, object]]:
+    with contextlib.suppress(OSError, ValueError):
+        with pathlib.Path(sidecar).open(encoding="utf-8") as f:
+            raw = json.load(f)
+        if isinstance(raw, dict) and isinstance(raw.get("jobs"), list):
+            return [
+                normalize_job_record(dict(i))
+                for i in raw["jobs"]
+                if isinstance(i, dict) and str(i.get("id")) not in seen
+            ]
+    return []
+
+
+def _write_sidecar_jobs(sidecar: str, jobs: list[dict[str, object]]) -> None:
+    jobs.sort(key=lambda r: _int_field(r, "started_at"), reverse=True)
+    sidecar_dir = pathlib.Path(sidecar).parent
+    sidecar_dir.mkdir(exist_ok=True, parents=True)
+    fd, tmp = tempfile.mkstemp(dir=sidecar_dir, prefix=".jobs.")
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump({"jobs": jobs[:100]}, f)
+        pathlib.Path(tmp).replace(sidecar)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            pathlib.Path(tmp).unlink()
+        raise
+
+
 def save_backgrounded_jobs(path: str) -> list[dict[str, object]]:
     with BACKGROUNDED_LOCK:
         entries = [dict(e) for e in BACKGROUNDED.values() if e["state"] != "running"]
-    saved, jobs = [], []
+    saved: list[dict[str, object]] = []
+    jobs: list[dict[str, object]] = []
     for e in entries:
         if p := _capture_of(e).persist():
             rec, tail = cell_job_record(e), p.get("tail")
@@ -2906,29 +2987,10 @@ def save_backgrounded_jobs(path: str) -> list[dict[str, object]]:
                     else None,
                 }
             )
-    sidecar, seen = path + ".jobs.json", {str(r["id"]) for r in jobs}
-    with contextlib.suppress(OSError, ValueError):
-        with pathlib.Path(sidecar).open(encoding="utf-8") as f:
-            raw = json.load(f)
-        if isinstance(raw, dict) and isinstance(raw.get("jobs"), list):
-            jobs += [
-                normalize_job_record(dict(i))
-                for i in raw["jobs"]
-                if isinstance(i, dict) and str(i.get("id")) not in seen
-            ]
+    sidecar = path + ".jobs.json"
+    jobs += _load_sidecar_jobs(sidecar, {str(r["id"]) for r in jobs})
     if jobs:
-        jobs.sort(key=lambda r: _int_field(r, "started_at"), reverse=True)
-        sidecar_dir = pathlib.Path(sidecar).parent
-        sidecar_dir.mkdir(exist_ok=True, parents=True)
-        fd, tmp = tempfile.mkstemp(dir=sidecar_dir, prefix=".jobs.")
-        try:
-            with os.fdopen(fd, "w") as f:
-                json.dump({"jobs": jobs[:100]}, f)
-            pathlib.Path(tmp).replace(sidecar)
-        except BaseException:
-            with contextlib.suppress(OSError):
-                pathlib.Path(tmp).unlink()
-            raise
+        _write_sidecar_jobs(sidecar, jobs)
     return saved
 
 
@@ -2936,6 +2998,25 @@ def _dict_items(value: object) -> list[dict[str, object]]:
     if not isinstance(value, list):
         return []
     return [item for item in value if isinstance(item, dict)]
+
+
+async def _call_job_view(
+    handler: Callable[
+        [dict[str, object]],
+        dict[str, object] | None | Awaitable[dict[str, object] | None],
+    ],
+    message: dict[str, object],
+) -> tuple[dict[str, object] | None, dict[str, object] | None]:
+    try:
+        raw = handler(message)
+        res = await raw if inspect.isawaitable(raw) else raw
+    except ValueError as error:
+        return None, {"ok": False, "code": "invalid", "error": str(error)}
+    except LookupError as error:
+        return None, {"ok": False, "code": "lost", "error": str(error)}
+    except Exception as error:  # noqa: BLE001
+        return None, {"ok": False, "code": "failed", "error": str(error).lower()}
+    return res, None
 
 
 async def serve_job_view(message: dict[str, object]) -> None:
@@ -2949,17 +3030,9 @@ async def serve_job_view(message: dict[str, object]) -> None:
         else {"ok": False, "code": "not_found", "error": "job not found"}
     )
     for handler in (view_background_cells, *reversed(JOB_VIEWS)):
-        try:
-            raw = handler(message)
-            res = await raw if inspect.isawaitable(raw) else raw
-        except ValueError as error:
-            answer = {"ok": False, "code": "invalid", "error": str(error)}
-            break
-        except LookupError as error:
-            answer = {"ok": False, "code": "lost", "error": str(error)}
-            break
-        except Exception as error:  # noqa: BLE001
-            answer = {"ok": False, "code": "failed", "error": str(error).lower()}
+        res, error_answer = await _call_job_view(handler, message)
+        if error_answer is not None:
+            answer = error_answer
             break
         if res is None:
             continue
@@ -3065,50 +3138,61 @@ def unjournaled(result: dict[str, object]) -> str:
     return "" if result.get("journaled", True) else ", result not journaled"
 
 
+def _format_cell_announcement(batch: dict[str, dict[str, object]]) -> tuple[str, str]:
+    display = "\n".join(
+        (
+            f"cell finished (status={result['status']}"
+            f"{unjournaled(result)}, ran {result['duration']}s): "
+            f"{result['summary']}"
+        )
+        for result in batch.values()
+    )
+    listed = "; ".join(
+        (
+            f"{id}: status={result['status']}{unjournaled(result)}, "
+            f"ran {result['duration']}s"
+        )
+        for id, result in batch.items()
+    )
+    text = (
+        "<system-note>background python cells finished: "
+        + listed
+        + ". output.read(id) reads the output and await cells.info(id) reads "
+        f"the status; {albedo_notices.IDLE}</system-note>"
+    )
+    return display, text
+
+
+async def _deliver_cell_announcement(
+    batch: dict[str, dict[str, object]], display: str, text: str
+) -> str | None:
+    posted = albedo_notices.key()
+    while True:
+        try:
+            await host(
+                "cells.completed",
+                {"key": posted, "display": display, "text": text},
+            )
+        except Exception as error:  # noqa: BLE001
+            # The daemon may have stored it before the call broke off; the
+            # same key stores it once.
+            if getattr(error, "code", "") == "unknown":
+                await asyncio.sleep(2)
+                continue
+            for id in batch:
+                capture = ARCHIVES.get(id)
+                if capture is not None:
+                    capture.write(f"\n[completion notice not delivered: {error}]\n")
+            return None
+        else:
+            return posted
+
+
 async def announce_cells() -> None:
     while BACKGROUND_RESULTS:
         batch = dict(BACKGROUND_RESULTS)
-        display = "\n".join(
-            (
-                f"cell finished (status={result['status']}"
-                f"{unjournaled(result)}, ran {result['duration']}s): "
-                f"{result['summary']}"
-            )
-            for result in batch.values()
-        )
-        listed = "; ".join(
-            (
-                f"{id}: status={result['status']}{unjournaled(result)}, "
-                f"ran {result['duration']}s"
-            )
-            for id, result in batch.items()
-        )
-        text = (
-            "<system-note>background python cells finished: "
-            + listed
-            + ". output.read(id) reads the output and await cells.info(id) reads "
-            f"the status; {albedo_notices.IDLE}</system-note>"
-        )
-        posted: str | None = albedo_notices.key()
-        while True:
-            try:
-                await host(
-                    "cells.completed",
-                    {"key": posted, "display": display, "text": text},
-                )
-                break
-            except Exception as error:  # noqa: BLE001
-                # The daemon may have stored it before the call broke off; the
-                # same key stores it once.
-                if getattr(error, "code", "") == "unknown":
-                    await asyncio.sleep(2)
-                    continue
-                for id in batch:
-                    capture = ARCHIVES.get(id)
-                    if capture is not None:
-                        capture.write(f"\n[completion notice not delivered: {error}]\n")
-                posted = None
-                break
+        display, text = _format_cell_announcement(batch)
+        posted = await _deliver_cell_announcement(batch, display, text)
         # A cell read while the notice was being stored left these already.
         unread = [id for id in batch if id in BACKGROUND_RESULTS]
         for id in batch:
@@ -3532,13 +3616,7 @@ def failed_outcome(capture: Capture, error: BaseException) -> dict[str, object]:
     }
 
 
-def retain_cell_result(id: str, done: dict[str, object]) -> None:
-    FINISHED[id] = done
-    _ = CLAIMS.pop(id, None)
-    while len(FINISHED) > FINISHED_LIMIT:
-        old, _ = FINISHED.popitem(last=False)
-        BACKGROUND_RESULTS.pop(old, None)
-        READ_CELLS.discard(old)
+def _trim_finished_images() -> None:
     budget = FINISHED_IMAGE_BYTES
     for result in reversed(FINISHED.values()):
         raw_images = result.get("images")
@@ -3550,15 +3628,11 @@ def retain_cell_result(id: str, done: dict[str, object]) -> None:
                 f"{result['output']}\n"
                 f"[{len(images)} image(s) not kept for a replayed result]"
             )
-    EXECUTING.discard(id)
-    CELL_TASKS.pop(id, None)
-    CELL_CAPTURES.pop(id, None)
-    CELL_STARTS.pop(id, None)
-    capture = ARCHIVES.get(id)
-    if capture is not None:
-        capture.finish()
-        capture.clear_images()
-        remember(capture)
+
+
+def _mark_backgrounded_exited(
+    id: str, done: dict[str, object], capture: Capture | None
+) -> None:
     with BACKGROUNDED_LOCK:
         if (entry := BACKGROUNDED.get(id)) and entry["state"] == "running":
             status = done.get("status")
@@ -3570,6 +3644,26 @@ def retain_cell_result(id: str, done: dict[str, object]) -> None:
                 if status == "ok"
                 else (None if status == "interrupted" else 1),
             )
+
+
+def retain_cell_result(id: str, done: dict[str, object]) -> None:
+    FINISHED[id] = done
+    _ = CLAIMS.pop(id, None)
+    while len(FINISHED) > FINISHED_LIMIT:
+        old, _ = FINISHED.popitem(last=False)
+        BACKGROUND_RESULTS.pop(old, None)
+        READ_CELLS.discard(old)
+    _trim_finished_images()
+    EXECUTING.discard(id)
+    CELL_TASKS.pop(id, None)
+    CELL_CAPTURES.pop(id, None)
+    CELL_STARTS.pop(id, None)
+    capture = ARCHIVES.get(id)
+    if capture is not None:
+        capture.finish()
+        capture.clear_images()
+        remember(capture)
+    _mark_backgrounded_exited(id, done, capture)
     publish_work()
 
 
@@ -3642,86 +3736,98 @@ def cell_timers(
     )
 
 
+def _cell_limit_reply(cell_id: str) -> dict[str, object]:
+    return {
+        "type": "done",
+        "id": cell_id,
+        "status": "error",
+        "duration": 0,
+        "output": (
+            "16 cells are still running; cancel an unused cell with "
+            "await cells.cancel(id), or end your turn and wait for "
+            "completion."
+        ),
+        "value": "",
+        "truncated": False,
+        "images": [],
+    }
+
+
+async def _finish_foreground_cell(
+    capture: Capture, task: asyncio.Task[dict[str, object]]
+) -> None:
+    done = cell_outcome(task, capture)
+    if capture.id in HELD_PAST_CAP:
+        # The owner ends this kernel before the caller hears the result.
+        kept = await save_for_restart()
+        capture.write(held_note(RESTARTING.format(kept=kept)))
+        reread_output(done, capture)
+        done["restart"] = True
+    retain_cell_result(capture.id, done)
+    READ_CELLS.discard(capture.id)
+    send(done)
+
+
+async def _serve_execute(message: albedo_api.Execute) -> None:
+    capture = Capture(
+        message["id"],
+        text_only=message.get("text_only", False),
+        media=tuple(message.get("media", [])),
+        max_fps=message.get("max_fps"),
+        clip_room=message.get("clip_room"),
+        max_clip_bytes=message.get("max_clip_bytes", MAX_CLIP_BYTES),
+    )
+    capture.trace.snapshots = message.get("snapshots", False)
+    capture.interruption = ""
+    remember(capture)
+    interrupted = INTERRUPTS.pop(capture.id, None)
+    if len(CELL_TASKS) >= LIMITS["cell"]:
+        done = _cell_limit_reply(capture.id)
+        retain_cell_result(capture.id, done)
+        send(done)
+        return
+    arm_holder: list[Callable[[], None] | None] = [None]
+
+    def arm_cell(
+        holder: list[Callable[[], None] | None] = arm_holder,
+    ) -> None:
+        if holder[0] is not None:
+            holder[0]()
+
+    task = LOOP.create_task(execute_cell(message, capture, arm_cell))
+    CELL_TASKS[capture.id] = task
+    CELL_CAPTURES[capture.id] = capture
+    CELL_STARTS[capture.id] = (albedo_memory.footprint() or 0, time.monotonic())
+    publish_work()
+    if interrupted is not None:
+        capture.interruption = interrupted
+    (
+        detached,
+        settled,
+        response_lock,
+        released,
+        background_timer,
+        arm_holder[0],
+    ) = cell_timers(capture, message["code"], task, message.get("timeout_ms", 300_000))
+    _ = await asyncio.wait({task, released}, return_when=asyncio.FIRST_COMPLETED)
+    with response_lock:
+        settled.set()
+        background_timer.cancel()
+        is_background = detached.is_set()
+    if is_background:
+        watch_output(capture.id, lambda id=capture.id: cell_read(id))
+        _spawn_task(finish_background(message, task))
+    else:
+        await _finish_foreground_cell(capture, task)
+
+
 async def serve() -> None:
     while True:
         message = await QUEUE.get()
         if message["type"] != "execute":
             send(state_reply(message))
             continue
-        capture = Capture(
-            message["id"],
-            text_only=message.get("text_only", False),
-            media=tuple(message.get("media", [])),
-            max_fps=message.get("max_fps"),
-            clip_room=message.get("clip_room"),
-            max_clip_bytes=message.get("max_clip_bytes", MAX_CLIP_BYTES),
-        )
-        capture.trace.snapshots = message.get("snapshots", False)
-        capture.interruption = ""
-        remember(capture)
-        interrupted = INTERRUPTS.pop(capture.id, None)
-        if len(CELL_TASKS) >= LIMITS["cell"]:
-            done: dict[str, object] = {
-                "type": "done",
-                "id": capture.id,
-                "status": "error",
-                "duration": 0,
-                "output": (
-                    "16 cells are still running; cancel an unused cell with "
-                    "await cells.cancel(id), or end your turn and wait for "
-                    "completion."
-                ),
-                "value": "",
-                "truncated": False,
-                "images": [],
-            }
-            retain_cell_result(capture.id, done)
-            send(done)
-            continue
-        arm_holder: list[Callable[[], None] | None] = [None]
-
-        def arm_cell(
-            holder: list[Callable[[], None] | None] = arm_holder,
-        ) -> None:
-            if holder[0] is not None:
-                holder[0]()
-
-        task = LOOP.create_task(execute_cell(message, capture, arm_cell))
-        CELL_TASKS[capture.id] = task
-        CELL_CAPTURES[capture.id] = capture
-        CELL_STARTS[capture.id] = (albedo_memory.footprint() or 0, time.monotonic())
-        publish_work()
-        if interrupted is not None:
-            capture.interruption = interrupted
-        (
-            detached,
-            settled,
-            response_lock,
-            released,
-            background_timer,
-            arm_holder[0],
-        ) = cell_timers(
-            capture, message["code"], task, message.get("timeout_ms", 300_000)
-        )
-        _ = await asyncio.wait({task, released}, return_when=asyncio.FIRST_COMPLETED)
-        with response_lock:
-            settled.set()
-            background_timer.cancel()
-            is_background = detached.is_set()
-        if is_background:
-            watch_output(capture.id, lambda id=capture.id: cell_read(id))
-            _spawn_task(finish_background(message, task))
-        else:
-            done = cell_outcome(task, capture)
-            if capture.id in HELD_PAST_CAP:
-                # The owner ends this kernel before the caller hears the result.
-                kept = await save_for_restart()
-                capture.write(held_note(RESTARTING.format(kept=kept)))
-                reread_output(done, capture)
-                done["restart"] = True
-            retain_cell_result(capture.id, done)
-            READ_CELLS.discard(capture.id)
-            send(done)
+        await _serve_execute(message)
 
 
 def background_reply(

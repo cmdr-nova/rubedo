@@ -817,6 +817,26 @@ def _read_lines(path: str) -> list[str]:
         return []
 
 
+def _is_plain_known_host(token: str) -> bool:
+    return bool(
+        token
+        and token[0].isalnum()
+        and not any(c in token for c in "*?!:/")
+        and not re.fullmatch(r"\d+(?:\.\d+){3}", token)
+    )
+
+
+def _known_host_tokens(line: str) -> list[str]:
+    stripped = line.strip()
+    if not stripped or stripped.startswith(("#", "@")):
+        return []
+    return [
+        token
+        for token in stripped.split(None, 1)[0].split(",")
+        if _is_plain_known_host(token)
+    ]
+
+
 def known_hosts(ssh_dir: str | None = None) -> list[str]:
     """Plain hostnames in ~/.ssh/known_hosts(2), skipping hashed entries,
     markers, wildcards and raw IP addresses."""
@@ -824,19 +844,35 @@ def known_hosts(ssh_dir: str | None = None) -> list[str]:
     names: list[str] = []
     for filename in ("known_hosts", "known_hosts2"):
         for line in _read_lines(str(base_dir / filename)):
-            stripped = line.strip()
-            if not stripped or stripped.startswith(("#", "@")):
-                continue
-            for token in stripped.split(None, 1)[0].split(","):
-                if (
-                    not token
-                    or not token[0].isalnum()
-                    or any(c in token for c in "*?!:/")
-                    or re.fullmatch(r"\d+(?:\.\d+){3}", token)
-                ):
-                    continue
-                names.append(token)
+            names.extend(_known_host_tokens(line))
     return list(dict.fromkeys(names))
+
+
+def _expand_include_paths(pattern: str) -> list[str]:
+    expanded = Path(pattern).expanduser()
+    if not expanded.is_absolute():
+        expanded = Path("~/.ssh").expanduser() / expanded
+    expanded = Path(os.path.normpath(expanded))
+    anchor = expanded.anchor
+    rel = str(expanded)[len(anchor) :]
+    matches = Path(anchor).glob(rel) if rel else [expanded]
+    return sorted(str(p) for p in matches)
+
+
+def _config_line_hosts(line: str, seen: set[str]) -> list[str]:
+    words = shlex.split(line, comments=True) if line.strip() else []
+    if len(words) < 2:
+        return []
+    keyword = words[0].lower()
+    if keyword == "host":
+        return [w for w in words[1:] if not any(c in w for c in "*?!")]
+    if keyword == "include":
+        names: list[str] = []
+        for pattern in words[1:]:
+            for included in _expand_include_paths(pattern):
+                names += config_hosts(included, seen)
+        return names
+    return []
 
 
 def config_hosts(path: str | None = None, seen: set[str] | None = None) -> list[str]:
@@ -848,26 +884,9 @@ def config_hosts(path: str | None = None, seen: set[str] | None = None) -> list[
     if path in seen:
         return []
     seen.add(path)
-    lines = _read_lines(path)
     names: list[str] = []
-    for line in lines:
-        words = shlex.split(line, comments=True) if line.strip() else []
-        if len(words) < 2:
-            continue
-        keyword = words[0].lower()
-        if keyword == "host":
-            names += [w for w in words[1:] if not any(c in w for c in "*?!")]
-        elif keyword == "include":
-            for pattern in words[1:]:
-                expanded = Path(pattern).expanduser()
-                if not expanded.is_absolute():
-                    expanded = Path("~/.ssh").expanduser() / expanded
-                expanded = Path(os.path.normpath(expanded))
-                anchor = expanded.anchor
-                rel = str(expanded)[len(anchor) :]
-                matches = Path(anchor).glob(rel) if rel else [expanded]
-                for included in sorted(str(p) for p in matches):
-                    names += config_hosts(included, seen)
+    for line in _read_lines(path):
+        names.extend(_config_line_hosts(line, seen))
     if top:
         names += known_hosts(str(Path(path).parent))
     return list(dict.fromkeys(names))

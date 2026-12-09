@@ -82,66 +82,63 @@ class _Recording(spaces._Schema):
         return super().add_file(raw)
 
 
-async def main(address: str) -> None:
-    endpoint = spaces.Endpoint(
-        spaces.normalize_url(address), os.environ["CUA_ENV_TOKEN"]
-    )
-    endpoint.schema = recording = _Recording(spaces.BOOTSTRAP)
-    blobs = recording.blobs
-    for method in USED:
-        await endpoint.method(method)
+def _walk_message(
+    scope: str,
+    message: dict[str, Any],
+    messages: dict[str, dict[str, Any]],
+    enums: dict[str, dict[str, int]],
+) -> None:
+    name = f"{scope}.{message['name']}"
+    oneofs = [o["name"] for o in message.get("oneof_decl", [])]
+    fields = []
+    for f in message.get("field", []):
+        optional = bool(f.get("proto3_optional"))
+        oneof = "" if optional or "oneof_index" not in f else oneofs[f["oneof_index"]]
+        fields.append(
+            [
+                f["name"],
+                f["number"],
+                f["type"],
+                f.get("label") == 3,
+                f.get("type_name", ""),
+                f.get("json_name", ""),
+                oneof,
+                optional,
+            ]
+        )
+    map_entry = bool(message.get("options", {}).get("map_entry"))
+    messages[name] = {"fields": fields, "map_entry": map_entry}
+    for nested in message.get("nested_type", []):
+        _walk_message(name, nested, messages, enums)
+    for enum in message.get("enum_type", []):
+        enums[f"{name}.{enum['name']}"] = {
+            v["name"]: v.get("number", 0) for v in enum.get("value", [])
+        }
+
+
+def _collect_descriptors(
+    blobs: list[bytes],
+) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, int]]]:
     describe = _descriptor_schema()
     messages: dict[str, dict[str, Any]] = {}
     enums: dict[str, dict[str, int]] = {}
-
-    def walk(scope: str, message: dict[str, Any]) -> None:
-        name = f"{scope}.{message['name']}"
-        oneofs = [o["name"] for o in message.get("oneof_decl", [])]
-        fields = []
-        for f in message.get("field", []):
-            optional = bool(f.get("proto3_optional"))
-            oneof = (
-                "" if optional or "oneof_index" not in f else oneofs[f["oneof_index"]]
-            )
-            fields.append(
-                [
-                    f["name"],
-                    f["number"],
-                    f["type"],
-                    f.get("label") == 3,
-                    f.get("type_name", ""),
-                    f.get("json_name", ""),
-                    oneof,
-                    optional,
-                ]
-            )
-        map_entry = bool(message.get("options", {}).get("map_entry"))
-        messages[name] = {"fields": fields, "map_entry": map_entry}
-        for nested in message.get("nested_type", []):
-            walk(name, nested)
-        for enum in message.get("enum_type", []):
-            enums[f"{name}.{enum['name']}"] = {
-                v["name"]: v.get("number", 0) for v in enum.get("value", [])
-            }
-
     for raw in blobs:
         file = describe.decode(G + "FileDescriptorProto", raw)
         package = file.field("package", str, "")
         scope = f".{package}" if package else ""
         for message in file.repeated("message_type", spaces._Decoded):
-            walk(scope, message)
+            _walk_message(scope, message, messages, enums)
         for enum in file.repeated("enum_type", spaces._Decoded):
             enums[f"{scope}.{enum['name']}"] = {
                 v.required("name", str): v.field("number", int, 0)
                 for v in enum.repeated("value", spaces._Decoded)
             }
-    methods = {
-        m: [
-            endpoint.schema.methods[f"cua.env.v1.{m}"].input,
-            endpoint.schema.methods[f"cua.env.v1.{m}"].output,
-        ]
-        for m in USED
-    }
+    return messages, enums
+
+
+def _reachable_messages(
+    messages: dict[str, dict[str, Any]], methods: dict[str, list[str]]
+) -> dict[str, dict[str, Any]]:
     kept: dict[str, dict[str, Any]] = {}
     todo = [t for pair in methods.values() for t in pair]
     while todo:
@@ -149,6 +146,25 @@ async def main(address: str) -> None:
         if name not in kept:
             kept[name] = messages[name]
             todo += [f[4] for f in messages[name]["fields"] if f[2] == spaces.MESSAGE]
+    return kept
+
+
+async def main(address: str) -> None:
+    endpoint = spaces.Endpoint(
+        spaces.normalize_url(address), os.environ["CUA_ENV_TOKEN"]
+    )
+    endpoint.schema = recording = _Recording(spaces.BOOTSTRAP)
+    for method in USED:
+        await endpoint.method(method)
+    messages, enums = _collect_descriptors(recording.blobs)
+    methods = {
+        m: [
+            endpoint.schema.methods[f"cua.env.v1.{m}"].input,
+            endpoint.schema.methods[f"cua.env.v1.{m}"].output,
+        ]
+        for m in USED
+    }
+    kept = _reachable_messages(messages, methods)
     used_enums = {
         f[4] for m in kept.values() for f in m["fields"] if f[2] == spaces.ENUM
     }
@@ -161,7 +177,7 @@ async def main(address: str) -> None:
     ]
     records += [{"enum": n, "values": enums[n]} for n in sorted(used_enums)]
     records += [{"message": n, **kept[n]} for n in sorted(kept)]
-    OUT.write_text("".join(json.dumps(r) + "\n" for r in records))
+    OUT.write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
     print(f"{OUT}: {len(kept)} messages, {len(used_enums)} enums")
 
 

@@ -54,29 +54,63 @@ def process_bytes(pid: int) -> int:
     raise RuntimeError(f"no PSS for pid {pid}")
 
 
+def _ps_rows() -> list[tuple[int, int, str]]:
+    lines = subprocess.check_output(
+        ["ps", "-axo", "pid=,ppid=,command="],  # noqa: S607
+        text=True,
+    ).splitlines()
+    return [
+        (int(pid), int(ppid), command)
+        for pid, ppid, command in (line.strip().split(None, 2) for line in lines)
+    ]
+
+
+def _descendants(daemon: int, rows: list[tuple[int, int, str]]) -> set[int]:
+    children: dict[int, list[int]] = {}
+    for pid, ppid, _ in rows:
+        children.setdefault(ppid, []).append(pid)
+    found, frontier = set(), [daemon]
+    while frontier:
+        for child in children.get(frontier.pop(), []):
+            if child not in found:
+                found.add(child)
+                frontier.append(child)
+    return found
+
+
+def _classify_process(
+    pid: int,
+    ppid: int,
+    command: str,
+    role: str | None,
+    zygotes: set[int],
+    descendants: set[int],
+    *,
+    others: bool,
+) -> str | None:
+    if pid in zygotes or role == "zygote":
+        return "zygote"
+    if ppid in zygotes:
+        return "forked"
+    if role == "spare" or "albedo_spare.py" in command:
+        return "spare"
+    if role == "kernel" or "albedo_kernel.py" in command:
+        return "kernel"
+    if role == "bridge" or "albedo_bridge.py" in command:
+        return "bridge"
+    if others and pid in descendants:
+        return "other:" + Path(command.split()[0]).name
+    return None
+
+
 def processes(app: Albedo, others: bool = False) -> list[dict[str, Any]]:
     """The daemon and its Python processes: kernels, spares, bridges, the
     zygote, and the children it forked (they keep the zygote's command line;
     PSS apportions the pages they share with it). With others, the daemon's
     remaining descendants too (helpers, jobs), as other:<program>."""
-    rows = [
-        line.strip().split(None, 2)
-        for line in subprocess.check_output(
-            ["ps", "-axo", "pid=,ppid=,command="],  # noqa: S607
-            text=True,
-        ).splitlines()
-    ]
-    rows = [(int(pid), int(ppid), command) for pid, ppid, command in rows]
+    rows = _ps_rows()
     daemon = app.connection["pid"]
-    children: dict[int, list[int]] = {}
-    for pid, ppid, _ in rows:
-        children.setdefault(ppid, []).append(pid)
-    descendants, frontier = set(), [daemon]
-    while frontier:
-        for child in children.get(frontier.pop(), []):
-            if child not in descendants:
-                descendants.add(child)
-                frontier.append(child)
+    descendants = _descendants(daemon, rows)
     commands = {pid: command for pid, _, command in rows}
     zygotes = {
         pid
@@ -98,21 +132,11 @@ def processes(app: Albedo, others: bool = False) -> list[dict[str, Any]]:
         )
         if not ours:
             continue
-        if pid in zygotes or role == "zygote":
-            kind = "zygote"
-        elif ppid in zygotes:
-            kind = "forked"
-        elif role == "spare" or "albedo_spare.py" in command:
-            kind = "spare"
-        elif role == "kernel" or "albedo_kernel.py" in command:
-            kind = "kernel"
-        elif role == "bridge" or "albedo_bridge.py" in command:
-            kind = "bridge"
-        elif others and pid in descendants:
-            kind = "other:" + Path(command.split()[0]).name
-        else:
-            continue
-        result.append({"pid": pid, "kind": kind})
+        kind = _classify_process(
+            pid, ppid, command, role, zygotes, descendants, others=others
+        )
+        if kind is not None:
+            result.append({"pid": pid, "kind": kind})
     return result
 
 

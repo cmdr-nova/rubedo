@@ -137,6 +137,27 @@ def cell_code(tag: str, index: int, recipient: str | None, slow: bool) -> str:
     return "\n".join(lines)
 
 
+def _next_turn_reply(content: str, called: str) -> Reply | None:
+    for tag, cells, recipient, slow in TURN.findall(content):
+        for index in range(int(cells)):
+            if f"# cell {tag}-{index};" not in called:
+                mail = recipient if index == 0 and recipient != "-" else None
+                return python(cell_code(tag, index, mail, slow == "1"))
+    return None
+
+
+def _next_verify_reply(content: str, called: str) -> Reply | None:
+    for tag in VERIFY.findall(content):
+        if f"# cell verify-{tag};" not in called:
+            return python(
+                f"# cell verify-{tag};\n"
+                "print(json.dumps({'kernel_pid': os.getpid(), "
+                "'cells': await cells.list(limit=50)}))"
+            )
+        return text(f"verified {tag}")
+    return None
+
+
 def reply(request: dict[str, Any]) -> Reply:
     """Run each cell the conversation's turns ask for, once, in order: a
     cell is asked for again only if no assistant entry ever called it."""
@@ -144,19 +165,11 @@ def reply(request: dict[str, Any]) -> Reply:
     called = "".join(json.dumps(m) for m in messages if m.get("role") == "assistant")
     asked = [json.dumps(m.get("content")) for m in messages if m.get("role") == "user"]
     for content in asked:
-        for tag, cells, recipient, slow in TURN.findall(content):
-            for index in range(int(cells)):
-                if f"# cell {tag}-{index};" not in called:
-                    mail = recipient if index == 0 and recipient != "-" else None
-                    return python(cell_code(tag, index, mail, slow == "1"))
-        for tag in VERIFY.findall(content):
-            if f"# cell verify-{tag};" not in called:
-                return python(
-                    f"# cell verify-{tag};\n"
-                    "print(json.dumps({'kernel_pid': os.getpid(), "
-                    "'cells': await cells.list(limit=50)}))"
-                )
-            return text(f"verified {tag}")
+        next_reply = _next_turn_reply(content, called) or _next_verify_reply(
+            content, called
+        )
+        if next_reply is not None:
+            return next_reply
     return text("turn finished")
 
 
@@ -415,6 +428,37 @@ class Crashes:
         assert sorted(calls) == sorted(set(calls)), "a call repeats"
         assert sorted(calls) == sorted(results), "calls and results differ"
 
+    def _check_cell_effects(
+        self,
+        tag: str,
+        cells: int,
+        finished: set[str],
+        unknown: set[str],
+        model: Model,
+    ) -> None:
+        workspace = self.app.workspace
+        for cell in range(cells):
+            cell_name = f"{tag}-{cell}"
+            ran = workspace / f"ran-{cell_name}"
+            lines = ran.read_text().split() if ran.exists() else []
+            runs = lines.count("ran")
+            assert runs <= 1, f"cell {cell_name} ran {runs} times"
+            # A result that reports the cell finished is that one run's.
+            if cell_name in finished:
+                assert lines == ["ran", "done", "end"], cell_name
+            # The kernel outlives the daemon, so a cell that ended while
+            # it was down can answer its call; a stand-in is documented
+            # only when it misses the claim deadline (robot-docs/kernel.md).
+            if cell_name in unknown and cell_name in model.ended:
+                self.stand_ins += 1
+
+    def _check_mail_effect(self, tag: str, letters: list[str]) -> None:
+        copies = sum(f"letter {tag}" in letter for letter in letters)
+        if (self.app.workspace / f"sent-{tag}").exists():
+            assert copies == 1, f"acknowledged letter {tag}"
+        else:
+            assert copies <= 1, f"letter {tag}"
+
     def effects(
         self,
         case: Case,
@@ -422,7 +466,6 @@ class Crashes:
         history: dict[str, list[dict[str, Any]]],
         model: Model,
     ) -> None:
-        workspace = self.app.workspace
         reported = [pair for entries in history.values() for pair in results(entries)]
         finished = {cell for cell, result in reported if result.get("status") == "ok"}
         unknown = {
@@ -436,25 +479,9 @@ class Crashes:
         ]
         for index, turn in enumerate(case.turns):
             tag = f"{name}t{index}"
-            for cell in range(turn.cells):
-                ran = workspace / f"ran-{tag}-{cell}"
-                lines = ran.read_text().split() if ran.exists() else []
-                runs = lines.count("ran")
-                assert runs <= 1, f"cell {tag}-{cell} ran {runs} times"
-                # A result that reports the cell finished is that one run's.
-                if f"{tag}-{cell}" in finished:
-                    assert lines == ["ran", "done", "end"], f"{tag}-{cell}"
-                # The kernel outlives the daemon, so a cell that ended while
-                # it was down can answer its call; a stand-in is documented
-                # only when it misses the claim deadline (robot-docs/kernel.md).
-                if f"{tag}-{cell}" in unknown and f"{tag}-{cell}" in model.ended:
-                    self.stand_ins += 1
+            self._check_cell_effects(tag, turn.cells, finished, unknown, model)
             if turn.mail:
-                copies = sum(f"letter {tag}" in letter for letter in letters)
-                if (workspace / f"sent-{tag}").exists():
-                    assert copies == 1, f"acknowledged letter {tag}"
-                else:
-                    assert copies <= 1, f"letter {tag}"
+                self._check_mail_effect(tag, letters)
 
     def verify(self, name: str, main: str, before: set[int], peer: bool) -> None:
         """The session takes a new prompt that runs a cell; once its kernel

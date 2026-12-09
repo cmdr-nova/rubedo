@@ -498,6 +498,49 @@ def _record_scenario_summary(
         result["gated"] = derived(raw)
 
 
+def _run_scenario_batch(
+    name: str,
+    args: argparse.Namespace,
+    raw: dict[str, list[dict[str, Any]]],
+    result: dict[str, Any],
+    *,
+    jobs: int,
+    record: bool,
+    scanner: SecretScanner,
+) -> None:
+    # Retained-cell growth needs one continuously held kernel. Five
+    # daemons competing for the CI VM can make its model wait long
+    # enough to release and replace that kernel between checkpoints;
+    # one alone still can. A release the daemon logged reruns it.
+    scenario_jobs = 1 if name == "kernel" else jobs
+    print(
+        f"{args.mode} {name} x{args.runs} ({scenario_jobs} at a time)",
+        flush=True,
+    )
+    started = time.monotonic()
+    try:
+        with ThreadPoolExecutor(max_workers=scenario_jobs) as pool:
+            raw[name] = list(
+                pool.map(
+                    lambda index, n=name: _run_repetition(
+                        n, index, args.url, args.recordings_dir
+                    ),
+                    range(args.runs),
+                )
+            )
+        print(f"  {name}: {time.monotonic() - started:.1f} s", flush=True)
+        _record_scenario_summary(result, raw, name, record=record)
+    except Exception as error:
+        if record:
+            raise
+        raw.pop(name, None)
+        result["scenarios"].pop(name, None)
+        reason = f"{type(error).__name__}: {error}"
+        scanner.check(reason, label="scenario failure")
+        result["errors"][name] = reason
+        print(f"{name}: measurement incomplete ({reason})", flush=True)
+
+
 def main() -> int:
     args = _parse_args()
     record = args.mode == "record"
@@ -516,37 +559,15 @@ def main() -> int:
     result = _initial_result(args.mode, names, record=record)
     try:
         for name in names:
-            # Retained-cell growth needs one continuously held kernel. Five
-            # daemons competing for the CI VM can make its model wait long
-            # enough to release and replace that kernel between checkpoints;
-            # one alone still can. A release the daemon logged reruns it.
-            scenario_jobs = 1 if name == "kernel" else jobs
-            print(
-                f"{args.mode} {name} x{args.runs} ({scenario_jobs} at a time)",
-                flush=True,
+            _run_scenario_batch(
+                name,
+                args,
+                raw,
+                result,
+                jobs=jobs,
+                record=record,
+                scanner=scanner,
             )
-            started = time.monotonic()
-            try:
-                with ThreadPoolExecutor(max_workers=scenario_jobs) as pool:
-                    raw[name] = list(
-                        pool.map(
-                            lambda index, n=name: _run_repetition(
-                                n, index, args.url, args.recordings_dir
-                            ),
-                            range(args.runs),
-                        )
-                    )
-                print(f"  {name}: {time.monotonic() - started:.1f} s", flush=True)
-                _record_scenario_summary(result, raw, name, record=record)
-            except Exception as error:
-                if record:
-                    raise
-                raw.pop(name, None)
-                result["scenarios"].pop(name, None)
-                reason = f"{type(error).__name__}: {error}"
-                scanner.check(reason, label="scenario failure")
-                result["errors"][name] = reason
-                print(f"{name}: measurement incomplete ({reason})", flush=True)
             result["pending"].remove(name)
             if not record:
                 compare(result, baseline)

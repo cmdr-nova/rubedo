@@ -85,6 +85,16 @@ def is_continuation(byte: int) -> bool:
     return byte & 0xC0 == 0x80
 
 
+def _utf8_lead_size(byte: int) -> int:
+    if byte >= 0xF0:
+        return 4
+    if byte >= 0xE0:
+        return 3
+    if byte >= 0xC0:
+        return 2
+    return 1
+
+
 def inside_a_character(data: bytes, at: int) -> bool:
     """Whether offset `at` falls strictly inside a valid UTF-8 character of
     `data`, where a page must not start or end. Stray bytes are characters of
@@ -94,16 +104,11 @@ def inside_a_character(data: bytes, at: int) -> bool:
         if lead < 0:
             return False
         byte = data[lead]
-        if not is_continuation(byte):
-            size = (
-                4 if byte >= 0xF0 else 3 if byte >= 0xE0 else 2 if byte >= 0xC0 else 1
-            )
-            rest = data[lead + 1 : lead + size]
-            return (
-                size > back
-                and len(rest) == size - 1
-                and all(map(is_continuation, rest))
-            )
+        if is_continuation(byte):
+            continue
+        size = _utf8_lead_size(byte)
+        rest = data[lead + 1 : lead + size]
+        return size > back and len(rest) == size - 1 and all(map(is_continuation, rest))
     return False
 
 
@@ -134,6 +139,39 @@ def test_a_huge_ascii_print_is_not_encoded_whole() -> None:
         tracemalloc.stop()
     assert capture.seen == len(text)
     assert peak < 4 * RETAIN
+
+
+def _assert_window_page(
+    whole: bytes,
+    offset: int | None,
+    start: int,
+    stop: int,
+    limit: int,
+    *,
+    finished: bool,
+    begin: int,
+    end: int,
+    text: str,
+) -> None:
+    seen = len(whole)
+    page = whole[begin:end]
+    assert end - begin <= limit
+    assert text == page.decode("utf-8", errors="replace")
+    if offset is None:
+        # The end of the output starts on a character, skipping
+        # at most the rest of one the page's start cut.
+        assert begin - start <= 3
+        assert not inside_a_character(whole, begin)
+    else:
+        assert begin == min(offset, seen)
+    if finished and stop == seen:
+        # Nothing more is coming: the page reaches the end.
+        assert end == seen
+    else:
+        # A page never ends inside a character, and holds back at
+        # most the start of one.
+        assert not inside_a_character(whole, end)
+    assert end >= stop - 3, (begin, end, stop)
 
 
 @settings(max_examples=hypothesis_profiles.cases(120))
@@ -186,24 +224,17 @@ def test_pages_from_any_offset_follow_the_stream_or_are_refused(
                 assert lost, (offset, limit, seen, kept)
                 return
             assert not lost, (offset, limit, seen, kept)
-            page = whole[begin:end]
-            assert end - begin <= limit
-            assert text == page.decode("utf-8", errors="replace")
-            if offset is None:
-                # The end of the output starts on a character, skipping
-                # at most the rest of one the page's start cut.
-                assert begin - start <= 3
-                assert not inside_a_character(whole, begin)
-            else:
-                assert begin == min(offset, seen)
-            if finished and stop == seen:
-                # Nothing more is coming: the page reaches the end.
-                assert end == seen
-            else:
-                # A page never ends inside a character, and holds back at
-                # most the start of one.
-                assert not inside_a_character(whole, end)
-            assert end >= stop - 3, (begin, end, stop)
+            _assert_window_page(
+                whole,
+                offset,
+                start,
+                stop,
+                limit,
+                finished=finished,
+                begin=begin,
+                end=end,
+                text=text,
+            )
             if end == begin or offset is None:
                 return
             offset = end

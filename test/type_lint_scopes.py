@@ -264,21 +264,29 @@ class Scopes(ast.NodeVisitor):
         self.all_scopes.append(scope)
         return scope
 
+    def _find_write_owner(self, scope: _Scope, name: str) -> _Scope | None:
+        owner = self.root if name in scope.bindings.globals else scope.parent
+        while owner is not None and name not in owner.bindings.names:
+            owner = owner.parent
+        if owner is None or owner is scope:
+            return None
+        return owner
+
+    def _invalidate_owner_binding(self, owner: _Scope, name: str) -> None:
+        for imported_name, value, node in owner.bindings.imports:
+            if imported_name == name and value in CHECKED_IMPORTS:
+                self.ambiguous.append(node)
+        owner.bindings.names[name] = None
+
     def invalidate_nonlocal_writes(self) -> None:
         for scope in self.all_scopes:
             writes = scope.bindings.names.keys() & (
                 scope.bindings.globals | scope.bindings.nonlocals
             )
             for name in writes:
-                owner = self.root if name in scope.bindings.globals else scope.parent
-                while owner is not None and name not in owner.bindings.names:
-                    owner = owner.parent
-                if owner is None or owner is scope:
-                    continue
-                for imported_name, value, node in owner.bindings.imports:
-                    if imported_name == name and value in CHECKED_IMPORTS:
-                        self.ambiguous.append(node)
-                owner.bindings.names[name] = None
+                owner = self._find_write_owner(scope, name)
+                if owner is not None:
+                    self._invalidate_owner_binding(owner, name)
 
     @override
     def visit_Name(self, node: ast.Name) -> None:

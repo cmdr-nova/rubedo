@@ -43,33 +43,42 @@ def process_argv(pid: int) -> list[bytes]:
         return []
 
 
-def uses_snapshot(argv: Sequence[bytes], roots: tuple[bytes, ...]) -> bool:
-    def from_snapshot(path: bytes) -> bool:
-        return path.startswith(b"/") and os.path.normpath(path).startswith(roots)
+def _from_snapshot(path: bytes, roots: tuple[bytes, ...]) -> bool:
+    return path.startswith(b"/") and os.path.normpath(path).startswith(roots)
 
+
+def _beam_uses_snapshot(arguments: list[bytes], roots: tuple[bytes, ...]) -> bool:
+    # The snapshot launcher supplies the package ebin directories to -pa.
+    for index, argument in enumerate(arguments[:-1]):
+        if argument == b"-extra":
+            return False
+        if argument == b"-pa" and _from_snapshot(arguments[index + 1], roots):
+            return True
+    return False
+
+
+def _python_uses_snapshot(arguments: list[bytes], roots: tuple[bytes, ...]) -> bool:
+    # Named Python interpreters use an albedo-<role> symlink. The script
+    # immediately follows -u, or is the first argument.
+    if arguments and arguments[0] == b"-u":
+        arguments = arguments[1:]
+    return bool(arguments and _from_snapshot(arguments[0], roots))
+
+
+def uses_snapshot(argv: Sequence[bytes], roots: tuple[bytes, ...]) -> bool:
     if not argv:
         return False
     command, *arguments = argv
-    if from_snapshot(command):
+    if _from_snapshot(command, roots):
         return True
 
     executable = command.rsplit(b"/", 1)[-1]
     if executable == b"beam.smp":
-        # The snapshot launcher supplies the package ebin directories to -pa.
-        for index, argument in enumerate(arguments[:-1]):
-            if argument == b"-extra":
-                break
-            if argument == b"-pa" and from_snapshot(arguments[index + 1]):
-                return True
-        return False
+        return _beam_uses_snapshot(arguments, roots)
     if executable in (b"sh", b"bash", b"dash", b"zsh"):
-        return bool(arguments and from_snapshot(arguments[0]))
+        return bool(arguments and _from_snapshot(arguments[0], roots))
     if executable.lower().startswith(b"python") or executable.startswith(b"albedo-"):
-        # Named Python interpreters use an albedo-<role> symlink. The script
-        # immediately follows -u, or is the first argument.
-        if arguments and arguments[0] == b"-u":
-            arguments = arguments[1:]
-        return bool(arguments and from_snapshot(arguments[0]))
+        return _python_uses_snapshot(arguments, roots)
     return False
 
 

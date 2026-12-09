@@ -381,6 +381,35 @@ def _darwin_starts() -> dict[int, str]:
     }
 
 
+def _darwin_socket_endpoint(
+    pid: int, fd: int, sinfo: ctypes.Array[ctypes.c_char]
+) -> tuple[int, int] | None:
+    if (
+        LIBC.proc_pidfdinfo(pid, fd, PROC_PIDFDSOCKETINFO, sinfo, SOCKET_FDINFO_SIZE)
+        != SOCKET_FDINFO_SIZE
+    ):
+        return None
+    family = struct.unpack_from("=i", sinfo.raw, 184)[0]
+    kind = struct.unpack_from("=i", sinfo.raw, 256)[0]
+    if family != AF_UNIX or kind != SOCKINFO_UN:
+        return None
+    pcb = struct.unpack_from("=Q", sinfo.raw, 168)[0]
+    conn = struct.unpack_from("=Q", sinfo.raw, 272)[0]
+    return (pcb, conn) if pcb and conn else None
+
+
+def _darwin_pipe_endpoint(
+    pid: int, fd: int, pinfo: ctypes.Array[ctypes.c_char]
+) -> tuple[int, int] | None:
+    if (
+        LIBC.proc_pidfdinfo(pid, fd, PROC_PIDFDPIPEINFO, pinfo, PIPE_FDINFO_SIZE)
+        != PIPE_FDINFO_SIZE
+    ):
+        return None
+    handle, peer = struct.unpack_from("=QQ", pinfo.raw, 160)
+    return (handle, peer) if handle and peer else None
+
+
 def _darwin_peer_endpoints(pid: int) -> tuple[set[int], set[int]]:
     """Connected AF_UNIX socket and pipe (local, peer) kernel handles for `pid`."""
     locals_set: set[int] = set()
@@ -396,30 +425,30 @@ def _darwin_peer_endpoints(pid: int) -> tuple[set[int], set[int]]:
     pinfo = ctypes.create_string_buffer(PIPE_FDINFO_SIZE)
     for at in range(0, got - PROC_FDINFO_SIZE + 1, PROC_FDINFO_SIZE):
         fd, fdtype = struct.unpack_from("=iI", buf.raw, at)
+        pair: tuple[int, int] | None = None
         if fdtype == PROX_FDTYPE_SOCKET:
-            if (
-                LIBC.proc_pidfdinfo(
-                    pid, fd, PROC_PIDFDSOCKETINFO, sinfo, SOCKET_FDINFO_SIZE
-                )
-                == SOCKET_FDINFO_SIZE
-            ):
-                family = struct.unpack_from("=i", sinfo.raw, 184)[0]
-                kind = struct.unpack_from("=i", sinfo.raw, 256)[0]
-                if family == AF_UNIX and kind == SOCKINFO_UN:
-                    pcb = struct.unpack_from("=Q", sinfo.raw, 168)[0]
-                    conn = struct.unpack_from("=Q", sinfo.raw, 272)[0]
-                    if pcb and conn:
-                        locals_set.add(pcb)
-                        peers_set.add(conn)
-        elif fdtype == PROX_FDTYPE_PIPE and (
-            LIBC.proc_pidfdinfo(pid, fd, PROC_PIDFDPIPEINFO, pinfo, PIPE_FDINFO_SIZE)
-            == PIPE_FDINFO_SIZE
-        ):
-            handle, peer = struct.unpack_from("=QQ", pinfo.raw, 160)
-            if handle and peer:
-                locals_set.add(handle)
-                peers_set.add(peer)
+            pair = _darwin_socket_endpoint(pid, fd, sinfo)
+        elif fdtype == PROX_FDTYPE_PIPE:
+            pair = _darwin_pipe_endpoint(pid, fd, pinfo)
+        if pair is not None:
+            locals_set.add(pair[0])
+            peers_set.add(pair[1])
     return locals_set, peers_set
+
+
+def _parse_unix_diag_attrs(
+    data: bytes, offset: int, nl_len: int, peers: dict[int, int]
+) -> None:
+    ino = struct.unpack_from("=I", data, offset + 20)[0]
+    attr = offset + 32
+    end_attr = offset + nl_len
+    while attr + 4 <= end_attr:
+        alen, atype = struct.unpack_from("=HH", data, attr)
+        if alen < 4 or attr + alen > end_attr:
+            break
+        if atype == 2 and alen >= 8:  # UNIX_DIAG_PEER
+            peers[ino] = struct.unpack_from("=I", data, attr + 4)[0]
+        attr += (alen + 3) & ~3
 
 
 def _parse_linux_unix_peers(data: bytes, peers: dict[int, int]) -> bool | None:
@@ -434,16 +463,7 @@ def _parse_linux_unix_peers(data: bytes, peers: dict[int, int]) -> bool | None:
         if nl_type == 3:  # NLMSG_DONE
             return True
         if nl_type == 20 and nl_len >= 32:
-            ino = struct.unpack_from("=I", data, offset + 20)[0]
-            attr = offset + 32
-            end_attr = offset + nl_len
-            while attr + 4 <= end_attr:
-                alen, atype = struct.unpack_from("=HH", data, attr)
-                if alen < 4 or attr + alen > end_attr:
-                    break
-                if atype == 2 and alen >= 8:  # UNIX_DIAG_PEER
-                    peers[ino] = struct.unpack_from("=I", data, attr + 4)[0]
-                attr += (alen + 3) & ~3
+            _parse_unix_diag_attrs(data, offset, nl_len, peers)
         offset += (nl_len + 3) & ~3
     return False
 
@@ -575,6 +595,27 @@ def _connected_to_movers(unkept: Sequence[int], movers: Sequence[int]) -> set[in
     return _linux_connected_to_movers(unkept, movers)
 
 
+def _started_since(pid: int, begun: float, starts: dict[int, str]) -> bool:
+    started = starts.get(pid) or leader_token(pid)
+    return started is not None and float(started) >= begun
+
+
+def _adopted_by_parent(
+    members: dict[int, int],
+    groups: dict[int, int],
+    *,
+    group_pgid: int,
+    begun: float,
+    starts: dict[int, str],
+) -> set[int]:
+    return {
+        pid
+        for pid, ppid in members.items()
+        if groups.get(ppid, group_pgid) != group_pgid
+        and _started_since(ppid, begun, starts)
+    }
+
+
 def adopted(group: Group) -> set[int]:
     """Members of the group that a process which moved out of it still
     parents or holds an IPC peer to, with their descendants in it.
@@ -600,17 +641,9 @@ def adopted(group: Group) -> set[int]:
         return set()
     begun = float(group.leader)
     starts = _darwin_starts() if sys.platform == "darwin" else {}
-
-    def started_at(pid: int) -> str | None:
-        return starts.get(pid) or leader_token(pid)
-
-    kept = set()
-    for pid, ppid in members.items():
-        if groups.get(ppid, group.pgid) == group.pgid:
-            continue
-        started = started_at(ppid)
-        if started is not None and float(started) >= begun:
-            kept.add(pid)
+    kept = _adopted_by_parent(
+        members, groups, group_pgid=group.pgid, begun=begun, starts=starts
+    )
     unkept = [pid for pid in members if pid not in kept]
     if unkept:
         movers = [
@@ -619,8 +652,7 @@ def adopted(group: Group) -> set[int]:
             if pid > 1
             and pgid != group.pgid
             and not zombie
-            and (started := started_at(pid)) is not None
-            and float(started) >= begun
+            and _started_since(pid, begun, starts)
         ]
         kept |= _connected_to_movers(unkept, movers)
     while descendants := {

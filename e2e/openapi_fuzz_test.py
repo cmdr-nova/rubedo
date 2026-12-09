@@ -219,6 +219,131 @@ def checked(checks: list[str], label: str) -> Generator[None]:
         checks.append(f"{label}: {failure!r}")
 
 
+def _check_seeded_reads(
+    schema: Any,
+    app: Albedo,
+    http_session: requests.Session,
+    auth_headers: dict[str, str],
+    session_id: str,
+    checks: list[str],
+) -> None:
+    for seeded in SEEDED_READ_REQUESTS:
+        operation = schema[seeded.path][seeded.method]
+        path_params = {"session_id": session_id} if seeded.needs_session else {}
+        query: dict[str, Any] = {}
+        if seeded.query_session:
+            query["session_id"] = session_id
+        if seeded.query_workspace:
+            query["workspace"] = str(app.workspace)
+        if seeded.query_profile and app.profile is not None:
+            query["provider_profile"] = app.profile
+        headers = {**auth_headers, **(seeded.headers or {})}
+        case = operation.Case(
+            path_parameters=path_params,
+            query=query or None,
+        )
+        with checked(checks, f"{seeded.method} {seeded.path}"):
+            response = case.call_and_validate(
+                base_url=app.base,
+                session=http_session,
+                headers=headers,
+                excluded_checks=EXCLUDED_CHECKS,
+            )
+            assert response.status_code == seeded.expected_status, (
+                f"{seeded.method} {seeded.path}: {response.content[:200]!r}"
+            )
+
+
+def _check_named_regressions(
+    schema: Any,
+    app: Albedo,
+    http_session: requests.Session,
+    auth_headers: dict[str, str],
+    checks: list[str],
+) -> None:
+    regressions: list[tuple[str, str, str, dict[str, Any], int]] = [
+        (
+            "import_family_unknown_session",
+            "/transfers/{transfer_id}/import/family",
+            "POST",
+            {
+                "path_parameters": {"transfer_id": operation_id()},
+                "body": {
+                    "origin": "peer-origin",
+                    "host": "peer-host",
+                    "stubs": [
+                        {
+                            "session_id": operation_id(),
+                            "member": operation_id(),
+                            "relation": "parent",
+                            "name": "missing",
+                        }
+                    ],
+                },
+            },
+            400,
+        ),
+        (
+            "terminal_non_websocket_problem400",
+            "/terminals/{terminal_id}",
+            "GET",
+            {"path_parameters": {"terminal_id": "fuzz-term"}},
+            400,
+        ),
+        (
+            "paperclips_nul_message_400",
+            "/extensions/paperclips/items",
+            "POST",
+            {"body": {"message": "\u0000"}},
+            400,
+        ),
+        (
+            "paperclips_huge_id_400",
+            "/extensions/paperclips/items/{item_id}",
+            "DELETE",
+            {"path_parameters": {"item_id": "999999999999999999999999999999"}},
+            400,
+        ),
+        (
+            "schedule_huge_id_400",
+            "/extensions/schedule/jobs/{job_id}",
+            "PATCH",
+            {
+                "path_parameters": {"job_id": "999999999999999999999999999999"},
+                "body": {"prompt": "ping"},
+            },
+            400,
+        ),
+        (
+            "work_huge_id_400",
+            "/extensions/work/items/{item_id}",
+            "GET",
+            {
+                "path_parameters": {"item_id": "999999999999999999999999999999"},
+                "query": {"workspace": str(app.workspace)},
+            },
+            400,
+        ),
+        (
+            "models_unknown_provider_profile_409",
+            "/models",
+            "GET",
+            {"query": {"provider_profile": "unknown-profile"}},
+            409,
+        ),
+    ]
+    for label, path, method, case_kwargs, expected_status in regressions:
+        with checked(checks, label):
+            case = schema[path][method].Case(**case_kwargs)
+            response = case.call_and_validate(
+                base_url=app.base,
+                session=http_session,
+                headers=auth_headers,
+                excluded_checks=EXCLUDED_CHECKS,
+            )
+            assert response.status_code == expected_status
+
+
 def test_daemon_operations_conform_to_openapi() -> None:
     schema = _load_schema()
     with (
@@ -231,131 +356,10 @@ def test_daemon_operations_conform_to_openapi() -> None:
         session_id = app.session(name="contract-fuzz")
 
         # 1. Validate 200 JSON and SSE responses on real seeded resources.
-        for seeded in SEEDED_READ_REQUESTS:
-            operation = schema[seeded.path][seeded.method]
-            path_params = {"session_id": session_id} if seeded.needs_session else {}
-            query: dict[str, Any] = {}
-            if seeded.query_session:
-                query["session_id"] = session_id
-            if seeded.query_workspace:
-                query["workspace"] = str(app.workspace)
-            if seeded.query_profile and app.profile is not None:
-                query["provider_profile"] = app.profile
-            headers = {**auth_headers, **(seeded.headers or {})}
-            case = operation.Case(
-                path_parameters=path_params,
-                query=query or None,
-            )
-            with checked(checks, f"{seeded.method} {seeded.path}"):
-                response = case.call_and_validate(
-                    base_url=app.base,
-                    session=http_session,
-                    headers=headers,
-                    excluded_checks=EXCLUDED_CHECKS,
-                )
-                assert response.status_code == seeded.expected_status, (
-                    f"{seeded.method} {seeded.path}: {response.content[:200]!r}"
-                )
+        _check_seeded_reads(schema, app, http_session, auth_headers, session_id, checks)
 
         # 2. Named regressions for bugs discovered by contract fuzzing.
-        with checked(checks, "import_family_unknown_session"):
-            op = schema["/transfers/{transfer_id}/import/family"]["POST"]
-            case = op.Case(
-                path_parameters={"transfer_id": operation_id()},
-                body={
-                    "origin": "peer-origin",
-                    "host": "peer-host",
-                    "stubs": [
-                        {
-                            "session_id": operation_id(),
-                            "member": operation_id(),
-                            "relation": "parent",
-                            "name": "missing",
-                        }
-                    ],
-                },
-            )
-            response = case.call_and_validate(
-                base_url=app.base,
-                session=http_session,
-                headers=auth_headers,
-                excluded_checks=EXCLUDED_CHECKS,
-            )
-            assert response.status_code == 400
-
-        with checked(checks, "terminal_non_websocket_problem400"):
-            op = schema["/terminals/{terminal_id}"]["GET"]
-            case = op.Case(path_parameters={"terminal_id": "fuzz-term"})
-            response = case.call_and_validate(
-                base_url=app.base,
-                session=http_session,
-                headers=auth_headers,
-                excluded_checks=EXCLUDED_CHECKS,
-            )
-            assert response.status_code == 400
-
-        with checked(checks, "paperclips_nul_message_400"):
-            op = schema["/extensions/paperclips/items"]["POST"]
-            case = op.Case(body={"message": "\u0000"})
-            response = case.call_and_validate(
-                base_url=app.base,
-                session=http_session,
-                headers=auth_headers,
-                excluded_checks=EXCLUDED_CHECKS,
-            )
-            assert response.status_code == 400
-
-        with checked(checks, "paperclips_huge_id_400"):
-            op = schema["/extensions/paperclips/items/{item_id}"]["DELETE"]
-            case = op.Case(
-                path_parameters={"item_id": "999999999999999999999999999999"}
-            )
-            response = case.call_and_validate(
-                base_url=app.base,
-                session=http_session,
-                headers=auth_headers,
-                excluded_checks=EXCLUDED_CHECKS,
-            )
-            assert response.status_code == 400
-
-        with checked(checks, "schedule_huge_id_400"):
-            op = schema["/extensions/schedule/jobs/{job_id}"]["PATCH"]
-            case = op.Case(
-                path_parameters={"job_id": "999999999999999999999999999999"},
-                body={"prompt": "ping"},
-            )
-            response = case.call_and_validate(
-                base_url=app.base,
-                session=http_session,
-                headers=auth_headers,
-                excluded_checks=EXCLUDED_CHECKS,
-            )
-            assert response.status_code == 400
-
-        with checked(checks, "work_huge_id_400"):
-            op = schema["/extensions/work/items/{item_id}"]["GET"]
-            case = op.Case(
-                path_parameters={"item_id": "999999999999999999999999999999"},
-                query={"workspace": str(app.workspace)},
-            )
-            response = case.call_and_validate(
-                base_url=app.base,
-                session=http_session,
-                headers=auth_headers,
-                excluded_checks=EXCLUDED_CHECKS,
-            )
-            assert response.status_code == 400
-
-        with checked(checks, "models_unknown_provider_profile_409"):
-            op = schema["/models"]["GET"]
-            case = op.Case(query={"provider_profile": "unknown-profile"})
-            response = case.call_and_validate(
-                base_url=app.base,
-                session=http_session,
-                headers=auth_headers,
-                excluded_checks=EXCLUDED_CHECKS,
-            )
-            assert response.status_code == 409
+        _check_named_regressions(schema, app, http_session, auth_headers, checks)
 
         # 3. Verify unauthenticated requests return schema-valid 401 on
         # DaemonBearer routes.

@@ -286,6 +286,21 @@ paths = ["python", "test/vulture_whitelist.py"]
 exclude = ["python/.venv"]
 ignore_decorators = ["@override", "@field_validator"]
 
+[tool.complexipy]
+paths = [
+  "python",
+  "test",
+  "e2e",
+  "extensions",
+  "perf",
+  "packages/albedo_file/priv/contained_read.py",
+  "scripts/api-reference.py",
+  "cli/test/e2e/login_service_stub.py",
+]
+exclude = ["python/.venv", "extensions/*/build"]
+max-complexity-allowed = 15
+failed = true
+
 [tool.importlinter]
 root_packages = ["albedo_plugins"]
 include_external_packages = true

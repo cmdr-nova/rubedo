@@ -65,37 +65,48 @@ def fresh() -> Style:
     }
 
 
+_ATTR_ON = {1: "bold", 2: "faint", 4: "under", 7: "reverse"}
+_RESET_KEYS: dict[int, dict[str, str | bool | None]] = {
+    22: {"bold": False, "faint": False},
+    24: {"under": False},
+    27: {"reverse": False},
+    39: {"fg": None},
+    49: {"bg": None},
+}
+
+
+def _apply_extended_color(style: Style, key: str, params: list[int], index: int) -> int:
+    if params[index + 1] == 2:
+        r, g, b = params[index + 2 : index + 5]
+        style[key] = f"#{r:02x}{g:02x}{b:02x}"
+        return 4
+    if params[index + 1] == 5:
+        style[key] = xterm(params[index + 2])
+        return 2
+    return 0
+
+
+def _apply_basic_param(style: Style, p: int) -> None:
+    if p == 0:
+        style.update(fresh())
+    elif p in _ATTR_ON:
+        style[_ATTR_ON[p]] = True
+    elif p in _RESET_KEYS:
+        style.update(_RESET_KEYS[p])
+    elif 30 <= p <= 37 or 90 <= p <= 97:
+        style["fg"] = BASIC[p]
+    elif 40 <= p <= 47 or 100 <= p <= 107:
+        style["bg"] = BASIC[p - 10]
+
+
 def apply(style: Style, params: list[int]) -> None:
     i = 0
     while i < len(params):
         p = params[i]
-        if p == 0:
-            style.update(fresh())
-        elif p in (1, 2, 4, 7):
-            style[{1: "bold", 2: "faint", 4: "under", 7: "reverse"}[p]] = True
-        elif p == 22:
-            style.update(bold=False, faint=False)
-        elif p == 24:
-            style["under"] = False
-        elif p == 27:
-            style["reverse"] = False
-        elif p == 39:
-            style["fg"] = None
-        elif p == 49:
-            style["bg"] = None
-        elif p in (38, 48):
-            key = "fg" if p == 38 else "bg"
-            if params[i + 1] == 2:
-                r, g, b = params[i + 2 : i + 5]
-                style[key] = f"#{r:02x}{g:02x}{b:02x}"
-                i += 4
-            elif params[i + 1] == 5:
-                style[key] = xterm(params[i + 2])
-                i += 2
-        elif 30 <= p <= 37 or 90 <= p <= 97:
-            style["fg"] = BASIC[p]
-        elif 40 <= p <= 47 or 100 <= p <= 107:
-            style["bg"] = BASIC[p - 10]
+        if p in (38, 48):
+            i += _apply_extended_color(style, "fg" if p == 38 else "bg", params, i)
+        else:
+            _apply_basic_param(style, p)
         i += 1
 
 
@@ -110,16 +121,10 @@ def is_text(char: str) -> bool:
     return kind in "LN" or (char.isascii() and kind in "PS")
 
 
-def to_svg(
-    text: str,
-    cw: int = 9,
-    ch: int = 19,
-    pad: int = 18,
-    size: int = 15,
-    blockout: bool = False,
-) -> str:
+def _parse_ansi_cells(
+    lines: list[str],
+) -> tuple[list[tuple[int, int, str, Style, int]], int]:
     cells: list[tuple[int, int, str, Style, int]] = []
-    lines = text.rstrip("\n").split("\n")
     columns = 0
     for y, line in enumerate(lines):
         style, x = fresh(), 0
@@ -129,14 +134,66 @@ def to_svg(
                 cells.append((x, y, match.group(2), dict(style), w))
                 x += w
             elif match.group(1) is not None:
-                apply(
-                    style,
-                    [
-                        int(p) if p else 0
-                        for p in re.split(r"[;:]", match.group(1) or "0")
-                    ],
-                )
+                params = [
+                    int(p) if p else 0 for p in re.split(r"[;:]", match.group(1) or "0")
+                ]
+                apply(style, params)
         columns = max(columns, x)
+    return cells, columns
+
+
+def _render_cell_svg(
+    x: int,
+    y: int,
+    char: str,
+    style: Style,
+    w: int,
+    *,
+    cw: int,
+    ch: int,
+    pad: int,
+    blockout: bool,
+) -> list[str]:
+    parts: list[str] = []
+    fg, bg = style["fg"] or FG, style["bg"]
+    if style["reverse"]:
+        fg, bg = bg or BG, fg
+    if bg:
+        parts.append(
+            f'<rect x="{pad + x * cw}" y="{pad + y * ch}" '
+            f'width="{cw * w + 0.5}" height="{ch + 0.5}" fill="{bg}"/>'
+        )
+    if char == " ":
+        return parts
+    faint = ' opacity="0.6"' if style["faint"] else ""
+    if blockout and is_text(char):
+        top, bottom = (0.42, 0.70) if style["bold"] else (0.45, 0.68)
+        parts.append(
+            f'<rect x="{pad + x * cw}" y="{pad + y * ch + ch * top:.1f}" '
+            f'width="{cw * w + 0.3}" height="{ch * (bottom - top):.1f}" '
+            f'fill="{fg}"{faint}/>'
+        )
+        return parts
+    extra = (' font-weight="bold"' if style["bold"] else "") + faint
+    extra += ' text-decoration="underline"' if style["under"] else ""
+    parts.append(
+        f'<text x="{pad + x * cw + cw * w / 2}" '
+        f'y="{pad + y * ch + ch * 0.75}" '
+        f'text-anchor="middle" fill="{fg}"{extra}>{html.escape(char)}</text>'
+    )
+    return parts
+
+
+def to_svg(
+    text: str,
+    cw: int = 9,
+    ch: int = 19,
+    pad: int = 18,
+    size: int = 15,
+    blockout: bool = False,
+) -> str:
+    lines = text.rstrip("\n").split("\n")
+    cells, columns = _parse_ansi_cells(lines)
     out = [
         (
             f'<svg xmlns="http://www.w3.org/2000/svg" '
@@ -146,31 +203,10 @@ def to_svg(
         f'<g font-family="Menlo" font-size="{size}" xml:space="preserve">',
     ]
     for x, y, char, style, w in cells:
-        fg, bg = style["fg"] or FG, style["bg"]
-        if style["reverse"]:
-            fg, bg = bg or BG, fg
-        if bg:
-            out.append(
-                f'<rect x="{pad + x * cw}" y="{pad + y * ch}" '
-                f'width="{cw * w + 0.5}" height="{ch + 0.5}" fill="{bg}"/>'
+        out.extend(
+            _render_cell_svg(
+                x, y, char, style, w, cw=cw, ch=ch, pad=pad, blockout=blockout
             )
-        if char == " ":
-            continue
-        faint = ' opacity="0.6"' if style["faint"] else ""
-        if blockout and is_text(char):
-            top, bottom = (0.42, 0.70) if style["bold"] else (0.45, 0.68)
-            out.append(
-                f'<rect x="{pad + x * cw}" y="{pad + y * ch + ch * top:.1f}" '
-                f'width="{cw * w + 0.3}" height="{ch * (bottom - top):.1f}" '
-                f'fill="{fg}"{faint}/>'
-            )
-            continue
-        extra = (' font-weight="bold"' if style["bold"] else "") + faint
-        extra += ' text-decoration="underline"' if style["under"] else ""
-        out.append(
-            f'<text x="{pad + x * cw + cw * w / 2}" '
-            f'y="{pad + y * ch + ch * 0.75}" '
-            f'text-anchor="middle" fill="{fg}"{extra}>{html.escape(char)}</text>'
         )
     out.append("</g></svg>")
     return "\n".join(out)

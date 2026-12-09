@@ -45,6 +45,20 @@ def read_int(raw: bytes, pos: int) -> tuple[int, int]:
     raise ValueError("invalid protobuf integer")
 
 
+def _read_field_value(raw: bytes, pos: int, kind: int) -> tuple[int | bytes, int]:
+    if kind == 0:
+        return read_int(raw, pos)
+    if kind == 2:
+        size, pos = read_int(raw, pos)
+    elif kind in (1, 5):
+        size = 8 if kind == 1 else 4
+    else:
+        raise ValueError("invalid wire type")
+    if pos + size > len(raw):
+        raise ValueError("truncated protobuf field")
+    return raw[pos : pos + size], pos + size
+
+
 class Message:
     def __init__(self, raw: bytes = b"") -> None:
         self.fields: dict[int, list[int | bytes]] = {}
@@ -54,20 +68,7 @@ class Message:
             tag, kind = divmod(key, 8)
             if not tag:
                 raise ValueError("invalid field")
-            value: int | bytes
-            if kind == 0:
-                value, pos = read_int(raw, pos)
-            else:
-                if kind == 2:
-                    size, pos = read_int(raw, pos)
-                elif kind in (1, 5):
-                    size = 8 if kind == 1 else 4
-                else:
-                    raise ValueError("invalid wire type")
-                if pos + size > len(raw):
-                    raise ValueError("truncated protobuf field")
-                value = raw[pos : pos + size]
-                pos += size
+            value, pos = _read_field_value(raw, pos, kind)
             self.fields.setdefault(tag, []).append(value)
 
     def number(self, tag: int, default: int = 0) -> int:

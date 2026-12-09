@@ -338,6 +338,165 @@ def test_calls_use_the_driver_session_that_close_ends() -> None:
         ]
 
 
+def _exercise_configuration(api: Any, driver_bin: Path, workspace: Path) -> None:
+    # Missing explicit binary fails closed without falling back
+    try:
+        api.configure(executable=str(workspace / "bin" / "missing-driver"))
+    except CuaError as error:
+        assert error.code == "executable_not_found", error.to_dict()
+    else:
+        raise AssertionError("missing explicit binary should raise CuaError")
+
+    os.environ["ALBEDO_CUA_DRIVER"] = str(driver_bin)
+    os.environ["ALBEDO_CUA_SOCKET"] = "/tmp/env-api.sock"
+    env_cfg = api.configure()
+    assert env_cfg.executable == str(driver_bin.resolve()), env_cfg
+    assert env_cfg.socket == "/tmp/env-api.sock", env_cfg
+    del os.environ["ALBEDO_CUA_DRIVER"]
+    del os.environ["ALBEDO_CUA_SOCKET"]
+
+    cfg = api.configure(executable=str(driver_bin), socket="/tmp/fake-api.sock")
+    assert cfg.executable == str(driver_bin.resolve()), cfg
+    assert cfg.socket == "/tmp/fake-api.sock", cfg
+
+
+async def _exercise_window_actions(api: Any) -> Any:
+    tools = await api.tools()
+    assert [t.name for t in tools] == ["list_apps", "get_window_state"], tools
+
+    apps = await api.apps()
+    assert len(apps) == 1
+    assert apps[0].pid == 4242, apps
+
+    launched = await api.launch("com.apple.calculator")
+    assert launched.pid == 4242, launched
+    assert launched.window_id == 101, launched
+    assert launched.bundle_id == "com.apple.calculator", launched
+
+    wins = await api.windows(launched)
+    assert len(wins) == 1
+    assert wins[0].window_id == 101, wins
+
+    win = await api.window("Calculator")
+    assert win.pid == 4242, win
+    assert win.window_id == 101, win
+
+    snap = await win.observe()
+    rendered = snap.render()
+    assert rendered == api.render(snap), rendered
+    assert "Snapshot s0000002a" in rendered, rendered
+    assert '[s0000002a:1] button "Seven"' in rendered, rendered
+
+    found_btns = snap.find(role="button")
+    assert len(found_btns) == 1, found_btns
+    assert found_btns[0].element_token == "s0000002a:1", found_btns
+
+    btn = snap.one(role="button", label="Seven")
+    assert btn.element_token == "s0000002a:1", btn
+
+    clicked = await win.click(btn)
+    assert clicked.args.element_token == "s0000002a:1", clicked
+    assert clicked.args.delivery_mode == "background", clicked
+    assert clicked.args.target == {
+        "kind": "window",
+        "pid": 4242,
+        "window_id": 101,
+    }, clicked
+
+    dclicked = await win.double_click(btn)
+    assert dclicked.tool == "double_click", dclicked
+    assert dclicked.args.element_token == "s0000002a:1", dclicked
+
+    rclicked = await win.right_click(10, 20)
+    assert rclicked.tool == "right_click", rclicked
+    assert rclicked.args.window_id == 101, rclicked
+
+    typed = await win.type_text(btn, "42")
+    assert typed.args.text == "42", typed
+    assert typed.args.element_token == "s0000002a:1", typed
+
+    val_set = await win.set_value(btn, "84")
+    assert val_set.args.value == "84", val_set
+    assert val_set.args.pid == 4242, val_set
+    assert val_set.args.element_token == "s0000002a:1", val_set
+
+    keyed = await win.press_key("Return", modifiers=["shift"])
+    assert keyed.args.key == "Return", keyed
+    assert keyed.args.modifiers == ["shift"], keyed
+
+    chord = await win.hotkey("cmd", "s")
+    assert chord.args["keys"] == ["cmd", "s"], chord
+
+    menu_res = await win.menu("View", "Scientific")
+    assert menu_res.args.path == ["View", "Scientific"], menu_res
+
+    frame_res = await win.frame(0, 0, 400, 500)
+    assert frame_res.args.width == 400, frame_res
+    assert frame_res.args.height == 500, frame_res
+
+    zoomed = await win.zoom(0, 0, 8, 4)
+    assert zoomed.tool == "zoom", zoomed
+    assert zoomed.args.window_id == 101, zoomed
+    assert zoomed.args.x2 == 8, zoomed
+
+    focused = await win.focus()
+    assert focused.tool == "bring_to_front", focused
+    assert focused.args.pid == 4242, focused
+    assert focused.args.window_id == 101, focused
+    return win
+
+
+async def _exercise_system_and_errors(api: Any, win: Any, workspace: Path) -> None:
+    cb_r = await api.clipboard()
+    assert cb_r.tool == "clipboard_read", cb_r
+    assert cb_r.args.include_text is True, cb_r
+    cb_w = await api.clipboard("hello clipboard")
+    assert cb_w.tool == "clipboard_write", cb_w
+    assert cb_w.args.text == "hello clipboard", cb_w
+
+    perms = await api.permissions()
+    assert perms.tool == "check_permissions", perms
+    assert perms.args.prompt is False, perms
+    hlth = await api.health(include=["accessibility"])
+    assert hlth.tool == "health_report", hlth
+    assert hlth.args.include == ["accessibility"], hlth
+
+    rec_dir = str(workspace / "rec")
+    rec_start = await api.start_recording(rec_dir, record_video=True)
+    assert rec_start.tool == "start_recording", rec_start
+    assert rec_start.args.output_dir == rec_dir, rec_start
+    assert rec_start.args.record_video is True, rec_start
+    rec_st = await api.recording_state()
+    assert rec_st.tool == "get_recording_state", rec_st
+    rec_stop = await api.stop_recording()
+    assert rec_stop.tool == "stop_recording", rec_stop
+
+    verified = await win.verify(
+        {
+            "element": {
+                "selector": {"label_contains": "Display"},
+                "value_equals": "42",
+            }
+        },
+    )
+    assert verified.status == "satisfied", verified
+
+    killed = await win.kill()
+    assert killed.tool == "kill_app", killed
+    assert killed.args.pid == 4242, killed
+
+    # A structured refusal keeps its code and escalation details.
+    try:
+        await win.click(999, 999)
+    except CuaError as error:
+        assert error.code == "background_unavailable", error.to_dict()
+        assert (
+            cast("Any", error.details)["escalation"]["recommended"] == "foreground"
+        ), error.to_dict()
+    else:
+        raise AssertionError("expected background_unavailable CuaError")
+
+
 def test_helpers_send_their_tool_arguments_and_attach_screenshots() -> None:
     with Plugin() as plugin:
         driver_bin = plugin.driver
@@ -347,187 +506,9 @@ def test_helpers_send_their_tool_arguments_and_attach_screenshots() -> None:
             # Results are records the binding builds at runtime.
             api: Any = cua
             try:
-                # Missing explicit binary fails closed without falling back
-                try:
-                    api.configure(executable=str(workspace / "bin" / "missing-driver"))
-                except CuaError as error:
-                    assert error.code == "executable_not_found", error.to_dict()
-                else:
-                    raise AssertionError(
-                        "missing explicit binary should raise CuaError"
-                    )
-
-                os.environ["ALBEDO_CUA_DRIVER"] = str(driver_bin)
-                os.environ["ALBEDO_CUA_SOCKET"] = "/tmp/env-api.sock"
-                env_cfg = api.configure()
-                assert env_cfg.executable == str(driver_bin.resolve()), env_cfg
-                assert env_cfg.socket == "/tmp/env-api.sock", env_cfg
-                del os.environ["ALBEDO_CUA_DRIVER"]
-                del os.environ["ALBEDO_CUA_SOCKET"]
-
-                cfg = api.configure(
-                    executable=str(driver_bin), socket="/tmp/fake-api.sock"
-                )
-                assert cfg.executable == str(driver_bin.resolve()), cfg
-                assert cfg.socket == "/tmp/fake-api.sock", cfg
-
-                tools = await api.tools()
-                assert [t.name for t in tools] == ["list_apps", "get_window_state"], (
-                    tools
-                )
-
-                apps = await api.apps()
-                assert len(apps) == 1 and apps[0].pid == 4242, apps
-
-                launched = await api.launch("com.apple.calculator")
-                assert (
-                    launched.pid == 4242
-                    and launched.window_id == 101
-                    and launched.bundle_id == "com.apple.calculator"
-                ), launched
-
-                wins = await api.windows(launched)
-                assert len(wins) == 1 and wins[0].window_id == 101, wins
-
-                win = await api.window("Calculator")
-                assert win.pid == 4242 and win.window_id == 101, win
-
-                snap = await win.observe()
-                rendered = snap.render()
-                assert rendered == api.render(snap), rendered
-                assert (
-                    "Snapshot s0000002a" in rendered
-                    and '[s0000002a:1] button "Seven"' in rendered
-                ), rendered
-
-                found_btns = snap.find(role="button")
-                assert (
-                    len(found_btns) == 1
-                    and found_btns[0].element_token == "s0000002a:1"
-                ), found_btns
-
-                btn = snap.one(role="button", label="Seven")
-                assert btn.element_token == "s0000002a:1", btn
-
-                clicked = await win.click(btn)
-                assert clicked.args.element_token == "s0000002a:1", clicked
-                assert clicked.args.delivery_mode == "background", clicked
-                assert clicked.args.target == {
-                    "kind": "window",
-                    "pid": 4242,
-                    "window_id": 101,
-                }, clicked
-
-                dclicked = await win.double_click(btn)
-                assert (
-                    dclicked.tool == "double_click"
-                    and dclicked.args.element_token == "s0000002a:1"
-                ), dclicked
-
-                rclicked = await win.right_click(10, 20)
-                assert (
-                    rclicked.tool == "right_click" and rclicked.args.window_id == 101
-                ), rclicked
-
-                typed = await win.type_text(btn, "42")
-                assert (
-                    typed.args.text == "42"
-                    and typed.args.element_token == "s0000002a:1"
-                ), typed
-
-                val_set = await win.set_value(btn, "84")
-                assert (
-                    val_set.args.value == "84"
-                    and val_set.args.pid == 4242
-                    and val_set.args.element_token == "s0000002a:1"
-                ), val_set
-
-                keyed = await win.press_key("Return", modifiers=["shift"])
-                assert keyed.args.key == "Return" and keyed.args.modifiers == [
-                    "shift"
-                ], keyed
-
-                chord = await win.hotkey("cmd", "s")
-                assert chord.args["keys"] == ["cmd", "s"], chord
-
-                menu_res = await win.menu("View", "Scientific")
-                assert menu_res.args.path == ["View", "Scientific"], menu_res
-
-                frame_res = await win.frame(0, 0, 400, 500)
-                assert frame_res.args.width == 400 and frame_res.args.height == 500, (
-                    frame_res
-                )
-
-                zoomed = await win.zoom(0, 0, 8, 4)
-                assert (
-                    zoomed.tool == "zoom"
-                    and zoomed.args.window_id == 101
-                    and zoomed.args.x2 == 8
-                ), zoomed
-
-                focused = await win.focus()
-                assert (
-                    focused.tool == "bring_to_front"
-                    and focused.args.pid == 4242
-                    and focused.args.window_id == 101
-                ), focused
-
-                cb_r = await api.clipboard()
-                assert (
-                    cb_r.tool == "clipboard_read" and cb_r.args.include_text is True
-                ), cb_r
-                cb_w = await api.clipboard("hello clipboard")
-                assert (
-                    cb_w.tool == "clipboard_write"
-                    and cb_w.args.text == "hello clipboard"
-                ), cb_w
-
-                perms = await api.permissions()
-                assert (
-                    perms.tool == "check_permissions" and perms.args.prompt is False
-                ), perms
-                hlth = await api.health(include=["accessibility"])
-                assert hlth.tool == "health_report" and hlth.args.include == [
-                    "accessibility"
-                ], hlth
-
-                rec_dir = str(workspace / "rec")
-                rec_start = await api.start_recording(rec_dir, record_video=True)
-                assert (
-                    rec_start.tool == "start_recording"
-                    and rec_start.args.output_dir == rec_dir
-                    and rec_start.args.record_video is True
-                ), rec_start
-                rec_st = await api.recording_state()
-                assert rec_st.tool == "get_recording_state", rec_st
-                rec_stop = await api.stop_recording()
-                assert rec_stop.tool == "stop_recording", rec_stop
-
-                verified = await win.verify(
-                    {
-                        "element": {
-                            "selector": {"label_contains": "Display"},
-                            "value_equals": "42",
-                        }
-                    },
-                )
-                assert verified.status == "satisfied", verified
-
-                killed = await win.kill()
-                assert killed.tool == "kill_app" and killed.args.pid == 4242, killed
-
-                # A structured refusal keeps its code and escalation details.
-                try:
-                    await win.click(999, 999)
-                except CuaError as error:
-                    assert error.code == "background_unavailable", error.to_dict()
-                    assert (
-                        cast("Any", error.details)["escalation"]["recommended"]
-                        == "foreground"
-                    ), error.to_dict()
-                else:
-                    raise AssertionError("expected background_unavailable CuaError")
-
+                _exercise_configuration(api, driver_bin, workspace)
+                win = await _exercise_window_actions(api)
+                await _exercise_system_and_errors(api, win, workspace)
             finally:
                 await api.close()
 

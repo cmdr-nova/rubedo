@@ -8,6 +8,7 @@ ALBEDO_DISCORD_TOKEN and the REST base in ALBEDO_DISCORD_API. Logs go to stderr.
 
 import asyncio
 import base64
+import http.client
 import json
 import mimetypes
 import os
@@ -99,6 +100,24 @@ def _str_list(value: object) -> list[str] | None:
     return [item for item in value if isinstance(item, str)]
 
 
+def _modal_text(components: list[object]) -> str:
+    # A modal's fields come wrapped: a Label holds one `component`, and
+    # the older Action Row a `components` list.
+    stack = list(components)
+    while stack:
+        item = stack.pop()
+        if not isinstance(item, dict):
+            continue
+        val = item.get("value")
+        if isinstance(val, str):
+            return val
+        comp = item.get("component")
+        if isinstance(comp, dict):
+            stack.append(comp)
+        stack.extend(_list(item.get("components")))
+    return ""
+
+
 def interaction_view(data: dict[str, object]) -> dict[str, object] | None:
     """A component click or modal submit as the daemon reads it; None for the
     other kinds, which this bot registers nothing for."""
@@ -107,23 +126,7 @@ def interaction_view(data: dict[str, object]) -> dict[str, object] | None:
         return None
     payload = _dict(data.get("data"))
     user = _dict(data.get("user") or _dict(data.get("member")).get("user"))
-    text = ""
-    if kind == 5:
-        # A modal's fields come wrapped: a Label holds one `component`, and
-        # the older Action Row a `components` list.
-        stack = list(_list(payload.get("components")))
-        while stack:
-            item = stack.pop()
-            if not isinstance(item, dict):
-                continue
-            val = item.get("value")
-            if isinstance(val, str):
-                text = val
-                break
-            comp = item.get("component")
-            if isinstance(comp, dict):
-                stack.append(comp)
-            stack.extend(_list(item.get("components")))
+    text = _modal_text(_list(payload.get("components"))) if kind == 5 else ""
     return {
         "id": str(data["id"]),
         "token": str(data["token"]),
@@ -314,6 +317,26 @@ def media_url(url: str, api: str) -> urllib.parse.SplitResult:
     raise ValueError("that download points outside discord's media hosts")
 
 
+def _read_media_response(response: http.client.HTTPResponse, url: str) -> bytes | str:
+    if response.status in (301, 302, 303, 307, 308):
+        location = response.getheader("Location")
+        if not location:
+            raise ValueError("discord redirected the download without a destination")
+        return urllib.parse.urljoin(url, location)
+    if response.status != 200:
+        raise RestError(response.status, "discord didn't serve the media")
+    header = response.getheader("Content-Length")
+    length = int(header) if header is not None else None
+    if length is not None and length > MAX_MEDIA_BYTES:
+        raise ValueError("that discord file is bigger than 20 MiB")
+    data = response.read(MAX_MEDIA_BYTES + 1)
+    if len(data) > MAX_MEDIA_BYTES:
+        raise ValueError("that discord file is bigger than 20 MiB")
+    if length is not None and len(data) != length:
+        raise ValueError("the discord download ended before the whole file arrived")
+    return data
+
+
 def download_media(url: str, api: str, proxy: albedo_proxy.Route | None) -> bytes:
     for _ in range(6):
         target = media_url(url, api)
@@ -327,28 +350,10 @@ def download_media(url: str, api: str, proxy: albedo_proxy.Route | None) -> byte
         try:
             connection.request("GET", path)
             with connection.getresponse() as response:
-                if response.status in (301, 302, 303, 307, 308):
-                    location = response.getheader("Location")
-                    if not location:
-                        raise ValueError(
-                            "discord redirected the download without a destination"
-                        )
-                    url = urllib.parse.urljoin(url, location)
-                    continue
-                if response.status != 200:
-                    raise RestError(response.status, "discord didn't serve the media")
-                header = response.getheader("Content-Length")
-                length = int(header) if header is not None else None
-                if length is not None and length > MAX_MEDIA_BYTES:
-                    raise ValueError("that discord file is bigger than 20 MiB")
-                data = response.read(MAX_MEDIA_BYTES + 1)
-                if len(data) > MAX_MEDIA_BYTES:
-                    raise ValueError("that discord file is bigger than 20 MiB")
-                if length is not None and len(data) != length:
-                    raise ValueError(
-                        "the discord download ended before the whole file arrived"
-                    )
-                return data
+                result = _read_media_response(response, url)
+                if isinstance(result, bytes):
+                    return result
+                url = result
         finally:
             connection.close()
     raise ValueError("discord redirected the download too many times")
@@ -399,6 +404,20 @@ class Rest:
             parsed = {"message": raw.decode("utf-8", errors="replace")[:200]}
         return status, parsed, dict(headers.items())
 
+    @staticmethod
+    def _retry_delay(parsed: object, headers: dict[str, str]) -> float:
+        wait = 1.0
+        if isinstance(parsed, dict) and "retry_after" in parsed:
+            wait = float(parsed["retry_after"])
+        elif "Retry-After" in headers:
+            wait = float(headers["Retry-After"])
+        return min(max(wait, 0.0), 60.0)
+
+    @staticmethod
+    def _error_message(parsed: object) -> str:
+        message = parsed.get("message") if isinstance(parsed, dict) else None
+        return message if isinstance(message, str) and message else "request failed"
+
     async def call(
         self,
         method: str,
@@ -411,21 +430,10 @@ class Rest:
                 self._once, method, path, body, files
             )
             if status == 429:
-                wait = 1.0
-                if isinstance(parsed, dict) and "retry_after" in parsed:
-                    wait = float(parsed["retry_after"])
-                elif "Retry-After" in headers:
-                    wait = float(headers["Retry-After"])
-                await asyncio.sleep(min(max(wait, 0.0), 60.0))
+                await asyncio.sleep(self._retry_delay(parsed, headers))
                 continue
             if status >= 400:
-                message = parsed.get("message") if isinstance(parsed, dict) else None
-                raise RestError(
-                    status,
-                    message
-                    if isinstance(message, str) and message
-                    else "request failed",
-                )
+                raise RestError(status, self._error_message(parsed))
             return parsed
         raise RestError(429, "rate limited")
 
@@ -619,24 +627,27 @@ class Bot:
             self.seq = None
         return detail
 
+    async def _run_gateway_attempt(self) -> tuple[bool, str | None]:
+        try:
+            return await self._run_gateway_once(), None
+        except ConnectionClosed as closed:
+            return False, self._handle_gateway_close(closed)
+        except RestError as error:
+            if error.status == 401:
+                self.die(AUTH_FAILED)
+            return False, str(error)
+        except (OSError, TimeoutError, ValueError, KeyError) as error:
+            return False, f"{type(error).__name__}: {error}"
+
     async def run_gateway(self) -> None:
         backoff = BACKOFF_MIN
         first = True
         while not self.fatal:
             self.status("connecting" if first else "reconnecting", None)
             first = False
-            detail = None
-            try:
-                if await self._run_gateway_once():
-                    backoff = BACKOFF_MIN
-            except ConnectionClosed as closed:
-                detail = self._handle_gateway_close(closed)
-            except RestError as error:
-                detail = str(error)
-                if error.status == 401:
-                    self.die(AUTH_FAILED)
-            except (OSError, TimeoutError, ValueError, KeyError) as error:
-                detail = f"{type(error).__name__}: {error}"
+            reached, detail = await self._run_gateway_attempt()
+            if reached:
+                backoff = BACKOFF_MIN
             if self.fatal:
                 return
             if detail:
@@ -747,6 +758,18 @@ class Bot:
             return False
         return True
 
+    def _dispatch_role_cache(self, name: str, data: dict[str, object]) -> bool:
+        if name in ("GUILD_ROLE_CREATE", "GUILD_ROLE_UPDATE"):
+            role = data.get("role")
+            if data.get("guild_id") and isinstance(role, dict):
+                self.cache.put_role(str(data["guild_id"]), role)
+            return True
+        if name == "GUILD_ROLE_DELETE":
+            if data.get("guild_id") and data.get("role_id"):
+                self.cache.drop_role(str(data["guild_id"]), str(data["role_id"]))
+            return True
+        return False
+
     def _dispatch_cache(self, name: str, data: dict[str, object]) -> bool:
         cache = self.cache
         if name == "GUILD_CREATE":
@@ -757,13 +780,8 @@ class Bot:
         elif name == "GUILD_DELETE":
             if not data.get("unavailable"):
                 cache.guild_delete(str(data["id"]))
-        elif name in ("GUILD_ROLE_CREATE", "GUILD_ROLE_UPDATE"):
-            role = data.get("role")
-            if data.get("guild_id") and isinstance(role, dict):
-                cache.put_role(str(data["guild_id"]), role)
-        elif name == "GUILD_ROLE_DELETE":
-            if data.get("guild_id") and data.get("role_id"):
-                cache.drop_role(str(data["guild_id"]), str(data["role_id"]))
+        elif self._dispatch_role_cache(name, data):
+            return True
         else:
             return self._dispatch_channel_cache(name, data)
         return True
@@ -910,6 +928,32 @@ class Bot:
 
     # -- messages -------------------------------------------------------
 
+    @staticmethod
+    def _normalize_attachments(raw: dict[str, object]) -> list[dict[str, object]]:
+        return [
+            {
+                "id": str(a["id"]) if a.get("id") is not None else None,
+                "filename": a.get("filename"),
+                "url": a.get("url"),
+                "content_type": a.get("content_type"),
+                "size": a.get("size"),
+            }
+            for a in _list(raw.get("attachments"))
+            if isinstance(a, dict)
+        ]
+
+    @staticmethod
+    def _normalize_stickers(raw: dict[str, object]) -> list[dict[str, object]]:
+        return [
+            {
+                "id": str(item["id"]),
+                "name": item.get("name") or "",
+                "format_type": item.get("format_type") or 0,
+            }
+            for item in _list(raw.get("sticker_items"))
+            if isinstance(item, dict)
+        ]
+
     def normalize(self, raw: dict[str, object]) -> dict[str, object]:
         channel_id = str(raw["channel_id"])
         cached = self.cache.channels.get(channel_id)
@@ -952,26 +996,8 @@ class Bot:
             "mentions": mentions,
             "mentions_me": me is not None and any(m["id"] == me for m in mentions),
             "reply_to": str(reply_to) if reply_to else None,
-            "attachments": [
-                {
-                    "id": str(a["id"]) if a.get("id") is not None else None,
-                    "filename": a.get("filename"),
-                    "url": a.get("url"),
-                    "content_type": a.get("content_type"),
-                    "size": a.get("size"),
-                }
-                for a in _list(raw.get("attachments"))
-                if isinstance(a, dict)
-            ],
-            "sticker_items": [
-                {
-                    "id": str(item["id"]),
-                    "name": item.get("name") or "",
-                    "format_type": item.get("format_type") or 0,
-                }
-                for item in _list(raw.get("sticker_items"))
-                if isinstance(item, dict)
-            ],
+            "attachments": self._normalize_attachments(raw),
+            "sticker_items": self._normalize_stickers(raw),
         }
 
     def format_mentions(

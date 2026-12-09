@@ -75,7 +75,7 @@ def delete_session(app: harness.Albedo, session: str) -> None:
     app.api(resource, method="DELETE", headers={"If-Match": revision}).close()
 
 
-def main() -> None:
+def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", required=True)
     parser.add_argument("--candidate", required=True)
@@ -90,173 +90,219 @@ def main() -> None:
     args = parser.parse_args()
     if args.samples < 1 or args.trials < 1:
         parser.error("samples and trials must be positive")
-    outputs: list[PausedOutput] = []
-    daemons, apps, samplers = {}, {}, {}
-    reports = []
-    try:
-        for label in ("baseline", "candidate"):
-            os.environ["ALBEDO_TEST_DAEMON"] = str(Path(getattr(args, label)).resolve())
-            harness.snapshot_daemon()
-            daemon = harness.Daemon("exclusive")
-            daemons[label] = daemon
-            apps[label] = harness.Albedo(
-                harness.Provider(lambda _: harness.Reply("text", value="unused")),
-                prepare=lambda app: app.daemon.env.update(ALBEDO_INSPECT="1"),
-                daemon=daemon,
-            )
-            apps[label].__enter__()
-            sampler = MemorySampler(daemon._pid)
-            samplers[label] = sampler
-            sampler.thread.start()
+    return args
 
+
+def _start_builds(
+    args: argparse.Namespace,
+) -> tuple[dict[str, harness.Albedo], dict[str, MemorySampler]]:
+    apps: dict[str, harness.Albedo] = {}
+    samplers: dict[str, MemorySampler] = {}
+    for label in ("baseline", "candidate"):
+        os.environ["ALBEDO_TEST_DAEMON"] = str(Path(getattr(args, label)).resolve())
+        harness.snapshot_daemon()
+        daemon = harness.Daemon("exclusive")
+        apps[label] = harness.Albedo(
+            harness.Provider(lambda _: harness.Reply("text", value="unused")),
+            prepare=lambda app: app.daemon.env.update(ALBEDO_INSPECT="1"),
+            daemon=daemon,
+        )
+        apps[label].__enter__()
+        sampler = MemorySampler(daemon._pid)
+        samplers[label] = sampler
+        sampler.thread.start()
+    return apps, samplers
+
+
+def _spill_bytes(app: harness.Albedo) -> int:
+    return sum(
+        path.stat().st_size for path in (app.home / "active-output").glob("*.data")
+    )
+
+
+def _sample_attachments(
+    apps: dict[str, harness.Albedo],
+    paused: dict[str, PausedOutput],
+    other_sessions: dict[str, str],
+    builds: dict[str, dict[str, Any]],
+    samples: int,
+) -> None:
+    for index in range(samples):
+        order = (
+            ("baseline", "candidate") if index % 2 == 0 else ("candidate", "baseline")
+        )
+        for label in order:
+            capture_ms, hydrated_ms, restored = capture(apps[label], paused[label])
+            measurements = builds[label]
+            measurements["capture_ms"].append(capture_ms)
+            measurements["hydrated_ms"].append(hydrated_ms)
+            measurements["restored"].append(restored)
+            started = time.perf_counter()
+            with apps[label].api(
+                f"/sessions/{other_sessions[label]}?tail=0"
+            ) as response:
+                json.load(response)
+            measurements["unrelated_session_ms"].append(
+                (time.perf_counter() - started) * 1000
+            )
+
+
+def _measure_throughput(
+    apps: dict[str, harness.Albedo],
+    builds: dict[str, dict[str, Any]],
+    chunks: list[str],
+    thinking: str,
+    trials: int,
+    outputs: list[PausedOutput],
+) -> None:
+    for trial in range(trials):
+        order = (
+            ("baseline", "candidate") if trial % 2 == 0 else ("candidate", "baseline")
+        )
+        for label in order:
+            app = apps[label]
+            output = PausedOutput(app, app.provider, chunks, thinking)
+            outputs.append(output)
+            assert output.prefix_at is not None and output.first_text_at is not None
+            builds[label]["responsive_delivery_ms"].append(
+                (output.prefix_at - output.first_text_at) * 1000
+            )
+            output.finish()
+            delete_session(app, output.session)
+    for measurements in builds.values():
+        measurements["responsive_delivery"] = summary(
+            measurements.pop("responsive_delivery_ms")
+        )
+
+
+def _run_case(
+    name: str,
+    chunks: list[str],
+    thinking: str,
+    apps: dict[str, harness.Albedo],
+    probes: dict[str, ActiveOutputProbe],
+    other_sessions: dict[str, str],
+    args: argparse.Namespace,
+    outputs: list[PausedOutput],
+) -> dict[str, Any]:
+    builds: dict[str, dict[str, Any]] = {}
+    paused: dict[str, PausedOutput] = {}
+    for label, app in apps.items():
+        paused[label] = PausedOutput(app, app.provider, chunks, thinking)
+        outputs.append(paused[label])
+        capture(app, paused[label])
+        builds[label] = {
+            "capture_ms": [],
+            "hydrated_ms": [],
+            "restored": [],
+            "unrelated_session_ms": [],
+            "responsive_delivery_ms": [],
+            "actor_after_prefix": probes[label].call("stats", paused[label].session),
+        }
+    _sample_attachments(apps, paused, other_sessions, builds, args.samples)
+    for label, measurements in builds.items():
+        measurements["capture"] = summary(measurements.pop("capture_ms"))
+        measurements["hydrated"] = summary(measurements.pop("hydrated_ms"))
+        measurements["unrelated_session"] = summary(
+            measurements.pop("unrelated_session_ms")
+        )
+        measurements["all_attachments_restored"] = all(measurements.pop("restored"))
+        measurements["spill_bytes_before_commit"] = _spill_bytes(apps[label])
+        paused[label].finish()
+        measurements["spill_bytes_after_commit"] = _spill_bytes(apps[label])
+        delete_session(apps[label], paused[label].session)
+        measurements["spill_bytes_after_delete"] = _spill_bytes(apps[label])
+    _measure_throughput(apps, builds, chunks, thinking, args.trials, outputs)
+    print(
+        json.dumps(
+            {
+                "case": name,
+                "builds": {
+                    label: {
+                        "capture_median_ms": values["capture"]["median_ms"],
+                        "hydrated_median_ms": values["hydrated"]["median_ms"],
+                        "delivery_median_ms": values["responsive_delivery"][
+                            "median_ms"
+                        ],
+                        "restored": values["all_attachments_restored"],
+                        "spill_after_delete": values["spill_bytes_after_delete"],
+                    }
+                    for label, values in builds.items()
+                },
+            }
+        ),
+        flush=True,
+    )
+    return {
+        "name": name,
+        "chunks": len(chunks),
+        "text_bytes": len("".join(chunks).encode()),
+        "thinking_bytes": len(thinking.encode()),
+        "builds": builds,
+    }
+
+
+def _write_report(
+    args: argparse.Namespace,
+    apps: dict[str, harness.Albedo],
+    samplers: dict[str, MemorySampler],
+    reports: list[dict[str, Any]],
+) -> None:
+    args.output.write_text(
+        json.dumps(
+            {
+                "launchers": {label: getattr(args, label) for label in apps},
+                "method": {
+                    "platform": platform.platform(),
+                    "python": platform.python_version(),
+                    "vm_flags": harness.TEST_VM_FLAGS,
+                    "attach_samples": args.samples,
+                    "throughput_trials": args.trials,
+                    "rss_sample_ms": 5,
+                    "actor_memory": (
+                        "after GC, outside timed HTTP and throughput trials"
+                    ),
+                    "hydrated_latency": (
+                        "HTTP snapshot plus all active reference pages; "
+                        "baseline has no prefix"
+                    ),
+                },
+                "rss_peak_kib": {
+                    label: sampler.peak_kib for label, sampler in samplers.items()
+                },
+                "cases": reports,
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+
+def main() -> None:
+    args = _parse_args()
+    outputs: list[PausedOutput] = []
+    apps: dict[str, harness.Albedo] = {}
+    samplers: dict[str, MemorySampler] = {}
+    cases = [
+        ("small", ["x" * 256] * 64, ""),
+        ("text-and-thinking", ["x" * 256] * 64, "r" * 16384),
+        ("raw-boundary", ["x" * 256] * 256, ""),
+        ("escaped-boundary", ['"\\\n' * 128] * 100, ""),
+        ("unicode", ["α🙂" * 64] * 256, "β" * 8192),
+        ("one-MiB", ["x" * 256] * 4096, ""),
+    ]
+    try:
+        apps, samplers = _start_builds(args)
         probes = {label: ActiveOutputProbe(app) for label, app in apps.items()}
         other_sessions = {label: app.session() for label, app in apps.items()}
-        cases = [
-            ("small", ["x" * 256] * 64, ""),
-            ("text-and-thinking", ["x" * 256] * 64, "r" * 16384),
-            ("raw-boundary", ["x" * 256] * 256, ""),
-            ("escaped-boundary", ['"\\\n' * 128] * 100, ""),
-            ("unicode", ["α🙂" * 64] * 256, "β" * 8192),
-            ("one-MiB", ["x" * 256] * 4096, ""),
+        reports = [
+            _run_case(
+                name, chunks, thinking, apps, probes, other_sessions, args, outputs
+            )
+            for name, chunks, thinking in cases
         ]
-        for name, chunks, thinking in cases:
-            case = {
-                "name": name,
-                "chunks": len(chunks),
-                "text_bytes": len("".join(chunks).encode()),
-                "thinking_bytes": len(thinking.encode()),
-                "builds": {},
-            }
-            paused = {}
-            for label, app in apps.items():
-                paused[label] = PausedOutput(app, app.provider, chunks, thinking)
-                outputs.append(paused[label])
-                capture(app, paused[label])
-                case["builds"][label] = {
-                    "capture_ms": [],
-                    "hydrated_ms": [],
-                    "restored": [],
-                    "unrelated_session_ms": [],
-                    "responsive_delivery_ms": [],
-                    "actor_after_prefix": probes[label].call(
-                        "stats", paused[label].session
-                    ),
-                }
-            for index in range(args.samples):
-                for label in (
-                    ("baseline", "candidate")
-                    if index % 2 == 0
-                    else ("candidate", "baseline")
-                ):
-                    capture_ms, hydrated_ms, restored = capture(
-                        apps[label], paused[label]
-                    )
-                    measurements = case["builds"][label]
-                    measurements["capture_ms"].append(capture_ms)
-                    measurements["hydrated_ms"].append(hydrated_ms)
-                    measurements["restored"].append(restored)
-                    started = time.perf_counter()
-                    with apps[label].api(
-                        f"/sessions/{other_sessions[label]}?tail=0"
-                    ) as response:
-                        json.load(response)
-                    measurements["unrelated_session_ms"].append(
-                        (time.perf_counter() - started) * 1000
-                    )
-            for label, measurements in case["builds"].items():
-                measurements["capture"] = summary(measurements.pop("capture_ms"))
-                measurements["hydrated"] = summary(measurements.pop("hydrated_ms"))
-                measurements["unrelated_session"] = summary(
-                    measurements.pop("unrelated_session_ms")
-                )
-                measurements["all_attachments_restored"] = all(
-                    measurements.pop("restored")
-                )
-                spill = apps[label].home / "active-output"
-                measurements["spill_bytes_before_commit"] = sum(
-                    path.stat().st_size for path in spill.glob("*.data")
-                )
-                paused[label].finish()
-                measurements["spill_bytes_after_commit"] = sum(
-                    path.stat().st_size for path in spill.glob("*.data")
-                )
-                delete_session(apps[label], paused[label].session)
-                measurements["spill_bytes_after_delete"] = sum(
-                    path.stat().st_size for path in spill.glob("*.data")
-                )
-            for trial in range(args.trials):
-                for label in (
-                    ("baseline", "candidate")
-                    if trial % 2 == 0
-                    else ("candidate", "baseline")
-                ):
-                    app = apps[label]
-                    output = PausedOutput(app, app.provider, chunks, thinking)
-                    outputs.append(output)
-                    assert (
-                        output.prefix_at is not None
-                        and output.first_text_at is not None
-                    )
-                    case["builds"][label]["responsive_delivery_ms"].append(
-                        (output.prefix_at - output.first_text_at) * 1000
-                    )
-                    output.finish()
-                    delete_session(app, output.session)
-            for measurements in case["builds"].values():
-                measurements["responsive_delivery"] = summary(
-                    measurements.pop("responsive_delivery_ms")
-                )
-            reports.append(case)
-            print(
-                json.dumps(
-                    {
-                        "case": name,
-                        "builds": {
-                            label: {
-                                "capture_median_ms": values["capture"]["median_ms"],
-                                "hydrated_median_ms": values["hydrated"]["median_ms"],
-                                "delivery_median_ms": values["responsive_delivery"][
-                                    "median_ms"
-                                ],
-                                "restored": values["all_attachments_restored"],
-                                "spill_after_delete": values[
-                                    "spill_bytes_after_delete"
-                                ],
-                            }
-                            for label, values in case["builds"].items()
-                        },
-                    }
-                ),
-                flush=True,
-            )
-        args.output.write_text(
-            json.dumps(
-                {
-                    "launchers": {label: getattr(args, label) for label in apps},
-                    "method": {
-                        "platform": platform.platform(),
-                        "python": platform.python_version(),
-                        "vm_flags": harness.TEST_VM_FLAGS,
-                        "attach_samples": args.samples,
-                        "throughput_trials": args.trials,
-                        "rss_sample_ms": 5,
-                        "actor_memory": (
-                            "after GC, outside timed HTTP and throughput trials"
-                        ),
-                        "hydrated_latency": (
-                            "HTTP snapshot plus all active reference pages; "
-                            "baseline has no prefix"
-                        ),
-                    },
-                    "rss_peak_kib": {
-                        label: sampler.peak_kib for label, sampler in samplers.items()
-                    },
-                    "cases": reports,
-                },
-                indent=2,
-            )
-            + "\n"
-        )
+        _write_report(args, apps, samplers, reports)
     finally:
         for output in outputs:
             output.release.set()
@@ -265,7 +311,7 @@ def main() -> None:
             sampler.thread.join()
         for app in apps.values():
             app.provider.release()
-            app.__exit__()
+            app.__exit__(None, None, None)
         harness.shutdown()
 
 

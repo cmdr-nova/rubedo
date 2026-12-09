@@ -1,5 +1,6 @@
 {inputs, ...}: {
   perSystem = {
+    config,
     lib,
     pkgs,
     ...
@@ -110,6 +111,12 @@
       python-dead-code = pkgs.runCommand "albedo-python-dead-code" {} ''
         cd ${pythonSrc}
         ${photonTestEnv}/bin/python3 test/dead_code.py
+        touch "$out"
+      '';
+      python-complexity = pkgs.runCommand "albedo-python-complexity" {} ''
+        export HOME=$(mktemp -d)
+        cd ${pythonSrc}
+        ${config.packages.complexipy}/bin/complexipy --plain
         touch "$out"
       '';
     };

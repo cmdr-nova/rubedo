@@ -79,6 +79,7 @@ _: {
           (beamPackages.rebar3WithPlugins {plugins = [beamPackages.pc];})
           config.packages.albedo-lint
           config.packages.chrome-headless-shell
+          config.packages.complexipy
           config.packages.tg
           (pkgs.callPackage ./packages/wasm-bindgen-cli.nix {})
         ]

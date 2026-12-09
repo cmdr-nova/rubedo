@@ -70,6 +70,73 @@ def _metric_verdict(
     return "pass", None
 
 
+def _resolve_baseline_metric(
+    metric: dict[str, Any], old: dict[str, Any] | None
+) -> dict[str, Any] | None:
+    metric.pop("baseline_skipped", None)
+    if old is None:
+        return None
+    old_measurement = old.get("measurement", "legacy")
+    new_measurement = metric.get("measurement", "legacy")
+    if old_measurement != new_measurement:
+        metric["baseline_skipped"] = (
+            f"measurement changed from {old_measurement} to {new_measurement}"
+        )
+        return None
+    return old
+
+
+def _compare_metric(
+    name: str,
+    metric: dict[str, Any],
+    *,
+    rule: dict[str, Any],
+    old: dict[str, Any] | None,
+    commit: str,
+    is_blocking: bool,
+    advisory_drift: bool,
+) -> bool:
+    old = _resolve_baseline_metric(metric, old)
+    previous = old["value"] if old else None
+    for field in ("accept", "base_commit", "regression_limit"):
+        metric.pop(field, None)
+    metric.update(baseline=previous, budget=rule["ceiling"], verdict="pass")
+    metric["comparison"] = rule.get("comparison", "regression")
+    if metric["comparison"] not in ("absolute", "regression"):
+        raise ValueError(
+            f"unknown comparison policy for {name}: {metric['comparison']}"
+        )
+    if old and "commit" in old:
+        metric["base_commit"] = old["commit"]
+    tolerance = None
+    if (
+        metric["comparison"] == "regression"
+        and old is not None
+        and previous is not None
+    ):
+        tolerance = _regression_tolerance(rule, old, previous)
+        metric["regression_limit"] = previous + tolerance
+    verdict, accept = _metric_verdict(
+        name,
+        metric["value"],
+        ceiling=rule["ceiling"],
+        previous=previous,
+        tolerance=tolerance,
+        commit=commit,
+        advisory_drift=advisory_drift,
+    )
+    metric["verdict"] = verdict
+    if accept is not None:
+        metric["accept"] = accept
+    metric["advisory"] = not is_blocking or (
+        metric["verdict"] == "regressed" and advisory_drift
+    )
+    return not metric["advisory"] and metric["verdict"] in (
+        "regressed",
+        "over_budget",
+    )
+
+
 def compare(
     result: dict[str, Any],
     baseline: dict[str, Any] | None = None,
@@ -81,55 +148,14 @@ def compare(
     advisory_drift = bool(limits.get("advisory_drift", False))
     failed = False
     for name, metric in result["gated"].items():
-        rule = limits["metrics"][name]
-        value = metric["value"]
-        old = old_metrics.get(name)
-        metric.pop("baseline_skipped", None)
-        if old is not None and old.get("measurement", "legacy") != metric.get(
-            "measurement", "legacy"
-        ):
-            metric["baseline_skipped"] = (
-                f"measurement changed from {old.get('measurement', 'legacy')}"
-                f" to {metric.get('measurement', 'legacy')}"
-            )
-            old = None
-        previous = old["value"] if old else None
-        for field in ("accept", "base_commit", "regression_limit"):
-            metric.pop(field, None)
-        metric.update(baseline=previous, budget=rule["ceiling"], verdict="pass")
-        metric["comparison"] = rule.get("comparison", "regression")
-        if metric["comparison"] not in ("absolute", "regression"):
-            raise ValueError(
-                f"unknown comparison policy for {name}: {metric['comparison']}"
-            )
-        if old and "commit" in old:
-            metric["base_commit"] = old["commit"]
-        tolerance = None
-        if (
-            metric["comparison"] == "regression"
-            and old is not None
-            and previous is not None
-        ):
-            tolerance = _regression_tolerance(rule, old, previous)
-            metric["regression_limit"] = previous + tolerance
-        verdict, accept = _metric_verdict(
+        failed |= _compare_metric(
             name,
-            value,
-            ceiling=rule["ceiling"],
-            previous=previous,
-            tolerance=tolerance,
+            metric,
+            rule=limits["metrics"][name],
+            old=old_metrics.get(name),
             commit=result["commit"],
+            is_blocking=name in blocking,
             advisory_drift=advisory_drift,
-        )
-        metric["verdict"] = verdict
-        if accept is not None:
-            metric["accept"] = accept
-        metric["advisory"] = name not in blocking or (
-            metric["verdict"] == "regressed" and advisory_drift
-        )
-        failed |= not metric["advisory"] and metric["verdict"] in (
-            "regressed",
-            "over_budget",
         )
     result["base_commit"] = baseline["commit"] if baseline else None
     result["verdict"] = "fail" if failed else "pass"

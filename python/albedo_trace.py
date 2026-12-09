@@ -182,6 +182,27 @@ class Trace:
             "skill": {"scope": scope[:64], "source": source[:1000]},
         }
 
+    def _diff_change(
+        self, path: str, old_text: str | None, after: str
+    ) -> dict[str, object]:
+        lines = list(
+            difflib.unified_diff(
+                (old_text or "").splitlines(keepends=True),
+                after.splitlines(keepends=True),
+                fromfile=path,
+                tofile=path,
+            )
+        )
+        diff = "".join(lines)
+        self.truncated |= len(diff) > DETAIL_LIMIT
+        return {
+            "path": path[:1000],
+            "kind": "diff",
+            "diff": diff[:DETAIL_LIMIT],
+            "added": sum(line.startswith("+") for line in lines[2:]),
+            "removed": sum(line.startswith("-") for line in lines[2:]),
+        }
+
     def finish(self) -> dict[str, object]:
         if self.sealed:
             raise RuntimeError("trace is already sealed")
@@ -207,34 +228,12 @@ class Trace:
                     )
                     continue
                 old_text = before if isinstance(before, str) else None
-                after = after if isinstance(after, str) else ""
-                lines = list(
-                    difflib.unified_diff(
-                        (old_text or "").splitlines(keepends=True),
-                        after.splitlines(keepends=True),
-                        fromfile=path,
-                        tofile=path,
-                    )
-                )
-                diff = "".join(lines)
-                self.truncated |= len(diff) > DETAIL_LIMIT
-                change: dict[str, object] = {
-                    "path": path[:1000],
-                    "kind": "diff",
-                    "diff": diff[:DETAIL_LIMIT],
-                    "added": sum(line.startswith("+") for line in lines[2:]),
-                    "removed": sum(line.startswith("-") for line in lines[2:]),
-                }
+                new_text = after if isinstance(after, str) else ""
+                change = self._diff_change(path, old_text, new_text)
                 if self.snapshots and not budget_spent:
-                    size = len((old_text or "").encode("utf-8")) + len(
-                        after.encode("utf-8")
+                    snapshot_bytes, budget_spent = _attach_snapshot(
+                        change, old_text, new_text, snapshot_bytes
                     )
-                    if snapshot_bytes + size <= SNAPSHOT_BUDGET:
-                        change["old_text"] = old_text
-                        change["new_text"] = after
-                        snapshot_bytes += size
-                    else:
-                        budget_spent = True
                 changes.append(change)
             return {
                 "activities": [
@@ -380,19 +379,36 @@ def _fs_path(value: object, label: str) -> str:
     return os.fsdecode(value)
 
 
+def _attach_snapshot(
+    change: dict[str, object],
+    old_text: str | None,
+    new_text: str,
+    snapshot_bytes: int,
+) -> tuple[int, bool]:
+    size = len((old_text or "").encode("utf-8")) + len(new_text.encode("utf-8"))
+    if snapshot_bytes + size <= SNAPSHOT_BUDGET:
+        change["old_text"] = old_text
+        change["new_text"] = new_text
+        return snapshot_bytes + size, False
+    return snapshot_bytes, True
+
+
+def _audit_open(capture: TracedCapture, raw_path: str | bytes, flags: object) -> None:
+    path = os.path.normpath(Path(os.fsdecode(raw_path)).absolute())
+    if path == "/proc" or path.startswith("/proc/"):
+        # Process supervision is harness bookkeeping, not user exploration.
+        return
+    if not isinstance(flags, int):
+        raise TypeError("invalid open flags")
+    if flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND):
+        capture.trace.writing(path)
+    else:
+        capture.trace.activity("read", path)
+
+
 def _audit_event(capture: TracedCapture, event: str, args: tuple[object, ...]) -> None:
     if event == "open" and isinstance(args[0], (str, bytes)):
-        path = os.path.normpath(Path(os.fsdecode(args[0])).absolute())
-        if path == "/proc" or path.startswith("/proc/"):
-            # Process supervision is harness bookkeeping, not user exploration.
-            return
-        flags = args[2]
-        if not isinstance(flags, int):
-            raise TypeError("invalid open flags")
-        if flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND):
-            capture.trace.writing(path)
-        else:
-            capture.trace.activity("read", path)
+        _audit_open(capture, args[0], args[2])
     elif event in ("os.rename", "os.replace") and len(args) >= 2:
         source = os.path.normpath(Path(_fs_path(args[0], "rename")).absolute())
         destination = os.path.normpath(Path(_fs_path(args[1], "rename")).absolute())

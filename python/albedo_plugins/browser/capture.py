@@ -102,6 +102,35 @@ async def _fetch_frame_ax(
         return None
 
 
+def _apply_ax_value(
+    row: Node,
+    ax: AXNode,
+    attrs: dict[str, str],
+    *,
+    row_id: str,
+    max_text: int,
+    warnings: list[JSON],
+) -> None:
+    if "value" not in ax:
+        return
+    value = ax["value"].get("value")
+    row["value"] = "[redacted]" if attrs.get("type") == "password" else value
+    if isinstance(row["value"], str) and len(row["value"]) > max_text:
+        row["value"] = row["value"][:max_text]
+        warnings.append({"kind": "value_truncated", "node": row_id})
+
+
+def _apply_ax_metadata(row: Node, ax: AXNode, attrs: dict[str, str]) -> None:
+    props = ax_properties(ax)
+    for key in _AX_PROP_KEYS:
+        if key in props:
+            row[key] = props[key]
+    if attrs:
+        row["attributes"] = dict(attrs)
+        if "href" in attrs:
+            row["href"] = attrs["href"]
+
+
 def _build_ax_row(
     ax: AXNode,
     *,
@@ -135,24 +164,66 @@ def _build_ax_row(
     if len(name) > limits.max_text:
         row["name_truncated"] = True
         warnings.append({"kind": "text_truncated", "node": row_id})
-    props = ax_properties(ax)
-    for key in _AX_PROP_KEYS:
-        if key in props:
-            row[key] = props[key]
-    if attrs:
-        row["attributes"] = dict(attrs)
-        if "href" in attrs:
-            row["href"] = attrs["href"]
-    if "value" in ax:
-        value = ax["value"].get("value")
-        row["value"] = "[redacted]" if attrs.get("type") == "password" else value
-        if isinstance(row["value"], str) and len(row["value"]) > limits.max_text:
-            row["value"] = row["value"][: limits.max_text]
-            warnings.append({"kind": "value_truncated", "node": row_id})
-    reference: Reference | None = None
-    if ref_id and isinstance(backend, int):
-        reference = Reference("", frame_id, 0, backend, role, name, dict(attrs))
+    _apply_ax_metadata(row, ax, attrs)
+    _apply_ax_value(
+        row,
+        ax,
+        attrs,
+        row_id=row_id,
+        max_text=limits.max_text,
+        warnings=warnings,
+    )
+    reference = (
+        Reference("", frame_id, 0, backend, role, name, dict(attrs))
+        if ref_id and isinstance(backend, int)
+        else None
+    )
     return row, reference
+
+
+def _append_frame_nodes(
+    frame_id: str,
+    sid: str,
+    generation: int,
+    raw: list[AXNode],
+    attributes: dict[int, dict[str, str]],
+    *,
+    limits: CaptureLimits,
+    captured: CapturedFrames,
+) -> None:
+    raw_ids = {n["nodeId"] for n in raw}
+    if any(c not in raw_ids for n in raw for c in n.get("childIds", [])):
+        captured.warnings.append(
+            {"kind": "depth_or_tree_omission", "frame_id": frame_id}
+        )
+    ids: dict[str, str] = {}
+    for ax, parent, depth in walk_ax(raw):
+        if len(captured.rows) >= limits.max_nodes:
+            captured.warnings.append({"kind": "node_limit", "frame_id": frame_id})
+            break
+        row_id = f"{limits.snapshot_id}:{len(captured.rows) + 1}"
+        ids[ax["nodeId"]] = row_id
+        row, template = _build_ax_row(
+            ax,
+            frame_id=frame_id,
+            row_id=row_id,
+            parent_row_id=ids.get(parent) if parent is not None else None,
+            depth=depth,
+            attributes=attributes,
+            limits=limits,
+            warnings=captured.warnings,
+        )
+        if template is not None:
+            captured.references[row_id] = Reference(
+                sid,
+                template.frame_id,
+                generation,
+                template.backend_id,
+                template.role,
+                template.name,
+                template.attributes,
+            )
+        captured.rows.append(row)
 
 
 async def capture_frames(
@@ -160,57 +231,33 @@ async def capture_frames(
     sessions: dict[str, FrameSession],
     limits: CaptureLimits,
 ) -> CapturedFrames:
-    warnings: list[JSON] = []
+    captured = CapturedFrames(rows=[], references={}, warnings=[])
     dom_by_session: dict[str, dict[int, dict[str, str]]] = {}
-    refs: dict[str, Reference] = {}
-    rows: list[Node] = []
     for frame in frames:
-        if len(rows) >= limits.max_nodes:
-            warnings.append(
+        if len(captured.rows) >= limits.max_nodes:
+            captured.warnings.append(
                 {"kind": "frame_omitted_by_node_limit", "frame_id": frame["id"]}
             )
             continue
         sid = frame["session_id"]
         state = sessions[sid]
         generation = state.generation
-        raw = await _fetch_frame_ax(frame, state, dom_by_session, limits, warnings)
+        raw = await _fetch_frame_ax(
+            frame, state, dom_by_session, limits, captured.warnings
+        )
         if raw is None:
             continue
-        attributes = dom_by_session[sid]
-        nodes = walk_ax(raw)
-        raw_ids = {n["nodeId"] for n in raw}
-        if any(c not in raw_ids for n in raw for c in n.get("childIds", [])):
-            warnings.append({"kind": "depth_or_tree_omission", "frame_id": frame["id"]})
-        ids: dict[str, str] = {}
-        for ax, parent, depth in nodes:
-            if len(rows) >= limits.max_nodes:
-                warnings.append({"kind": "node_limit", "frame_id": frame["id"]})
-                break
-            row_id = f"{limits.snapshot_id}:{len(rows) + 1}"
-            ids[ax["nodeId"]] = row_id
-            row, template = _build_ax_row(
-                ax,
-                frame_id=frame["id"],
-                row_id=row_id,
-                parent_row_id=ids.get(parent),
-                depth=depth,
-                attributes=attributes,
-                limits=limits,
-                warnings=warnings,
-            )
-            if template is not None:
-                refs[row_id] = Reference(
-                    sid,
-                    template.frame_id,
-                    generation,
-                    template.backend_id,
-                    template.role,
-                    template.name,
-                    template.attributes,
-                )
-            rows.append(row)
+        _append_frame_nodes(
+            frame["id"],
+            sid,
+            generation,
+            raw,
+            dom_by_session[sid],
+            limits=limits,
+            captured=captured,
+        )
         if state.generation != generation:
-            warnings.append(
+            captured.warnings.append(
                 {"kind": "document_changed_during_capture", "frame_id": frame["id"]}
             )
-    return CapturedFrames(rows, refs, warnings)
+    return captured

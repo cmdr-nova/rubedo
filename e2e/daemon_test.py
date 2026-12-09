@@ -161,29 +161,41 @@ def expected(steps: tuple[Step, ...]) -> list[Outcome]:
     return outcomes
 
 
+def _response_mismatch(
+    index: int, outcome: Outcome, response: Response, *, is_last: bool
+) -> str | None:
+    match outcome:
+        case Answer(status=status, close=close):
+            if response.status != status:
+                return f"response {index} is {response.status}, not {status}"
+            if close and not response.close:
+                return f"response {index} keeps a connection the client closed"
+        case Refuse(status=status):
+            if response != Response(status, True):
+                return f"response {index} is {response}, not a {status} refusal"
+        case Drop():
+            if response != Response(400, True):
+                return f"response {index} is {response}, not a 400 refusal"
+    if response.close and not is_last:
+        return f"response {index} said close, and more responses followed"
+    return None
+
+
 def mismatch(outcomes: list[Outcome], responses: list[Response]) -> str | None:
     """How `responses` break the rule for `outcomes`, or None."""
     if len(responses) > len(outcomes):
         return "more responses than requests: bytes were read as a request"
+    last_index = len(responses) - 1
     for index, (outcome, response) in enumerate(zip(outcomes, responses, strict=False)):
-        match outcome:
-            case Answer(status=status, close=close):
-                if response.status != status:
-                    return f"response {index} is {response.status}, not {status}"
-                if close and not response.close:
-                    return f"response {index} keeps a connection the client closed"
-            case Refuse(status=status):
-                if response != Response(status, True):
-                    return f"response {index} is {response}, not a {status} refusal"
-            case Drop():
-                if response != Response(400, True):
-                    return f"response {index} is {response}, not a 400 refusal"
-        if response.close and index < len(responses) - 1:
-            return f"response {index} said close, and more responses followed"
+        problem = _response_mismatch(
+            index, outcome, response, is_last=index == last_index
+        )
+        if problem is not None:
+            return problem
     if len(responses) < len(outcomes):
-        if responses and responses[-1].close:
-            return None
-        if isinstance(outcomes[len(responses)], Drop):
+        if (responses and responses[-1].close) or isinstance(
+            outcomes[len(responses)], Drop
+        ):
             return None
         return f"closed without answering request {len(responses)}"
     return None
@@ -207,38 +219,41 @@ class Reader:
         self.closed = not chunk
         self.data += chunk
 
+    def _read_head(self) -> bytes | None:
+        while b"\r\n\r\n" not in self.data and not self.closed:
+            self.fill()
+        if b"\r\n\r\n" not in self.data:
+            if self.data:
+                raise AssertionError(f"truncated response {self.data[:200]!r}")
+            return None
+        head, self.data = self.data.split(b"\r\n\r\n", 1)
+        return head
+
+    def _consume_body(self, length: int) -> None:
+        while len(self.data) < length and not self.closed:
+            self.fill()
+        if len(self.data) < length:
+            raise AssertionError("response body cut short")
+        self.data = self.data[length:]
+
     def next(self) -> Response | None:
         """The next final response, or None once the daemon has closed."""
         while True:
-            while b"\r\n\r\n" not in self.data and not self.closed:
-                self.fill()
-            if b"\r\n\r\n" not in self.data:
-                if self.data:
-                    raise AssertionError(f"truncated response {self.data[:200]!r}")
+            head = self._read_head()
+            if head is None:
                 return None
-            head, self.data = self.data.split(b"\r\n\r\n", 1)
             lines = head.split(b"\r\n")
             status = int(lines[0].split(b" ")[1])
             fields = {
                 name.strip().lower(): value.strip().lower()
                 for name, _, value in (line.partition(b":") for line in lines[1:])
             }
-            length = int(fields.get(b"content-length", b"0"))
-            while len(self.data) < length and not self.closed:
-                self.fill()
-            if len(self.data) < length:
-                raise AssertionError("response body cut short")
-            self.data = self.data[length:]
+            self._consume_body(int(fields.get(b"content-length", b"0")))
             if status >= 200:
                 return Response(status, b"close" in fields.get(b"connection", b""))
 
 
-def converse(app: Albedo, exchange: Exchange) -> list[Response] | None:
-    """Write the exchange and read its responses; None when it aborts.
-
-    After a step it waits for, the client reads that step's response before
-    writing on; other steps follow at once, pipelined."""
-    address = urllib.parse.urlsplit(app.base)
+def _exchange_wire_plan(exchange: Exchange) -> tuple[bytes, set[int], list[int]]:
     wires = []
     for step in exchange.steps:
         wire = step.wire
@@ -254,6 +269,38 @@ def converse(app: Albedo, exchange: Exchange) -> list[Response] | None:
     }
     cuts = {cut % (len(wire) + 1) for cut in exchange.cuts}
     bounds = sorted({0, *cuts, *waits, len(wire)})
+    return wire, waits, bounds
+
+
+def _send_exchange_chunks(
+    connection: socket.socket,
+    reader: Reader,
+    wire: bytes,
+    bounds: list[int],
+    waits: set[int],
+    responses: list[Response],
+) -> None:
+    for start, end in pairwise(bounds):
+        connection.sendall(wire[start:end])
+        if end not in waits:
+            # Long enough for mist to read most pieces on their own.
+            time.sleep(0.002)
+            continue
+        response = reader.next()
+        if response is None:
+            return
+        responses.append(response)
+        if response.close:
+            return
+
+
+def converse(app: Albedo, exchange: Exchange) -> list[Response] | None:
+    """Write the exchange and read its responses; None when it aborts.
+
+    After a step it waits for, the client reads that step's response before
+    writing on; other steps follow at once, pipelined."""
+    address = urllib.parse.urlsplit(app.base)
+    wire, waits, bounds = _exchange_wire_plan(exchange)
     responses: list[Response] = []
     with socket.create_connection(
         (address.hostname, address.port), timeout=DEADLINE
@@ -261,18 +308,7 @@ def converse(app: Albedo, exchange: Exchange) -> list[Response] | None:
         connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         reader = Reader(connection)
         try:
-            for start, end in pairwise(bounds):
-                connection.sendall(wire[start:end])
-                if end in waits:
-                    response = reader.next()
-                    if response is None:
-                        break
-                    responses.append(response)
-                    if response.close:
-                        break
-                else:
-                    # Long enough for mist to read most pieces on their own.
-                    time.sleep(0.002)
+            _send_exchange_chunks(connection, reader, wire, bounds, waits, responses)
             if exchange.abort:
                 return None
             connection.shutdown(socket.SHUT_WR)
@@ -597,6 +633,46 @@ def served(app: Albedo) -> int:
         connection.close()
 
 
+def _restart_load_script(request: dict[str, Any]) -> Reply:
+    called = any(message.get("role") == "tool" for message in request["messages"])
+    return text("done") if called else python("x = 1")
+
+
+def _hammer_daemon(
+    base: str,
+    token: str,
+    paths: list[tuple[str, str, Any]],
+    stop: threading.Event,
+) -> None:
+    # One kept-alive connection per worker, reopened only when the
+    # daemon drops it: a fresh socket per request exhausts the host's
+    # ephemeral ports within seconds, which fails every other
+    # connection on the machine, live sessions included.
+    address = urllib.parse.urlsplit(base)
+    assert address.hostname is not None
+    headers = {
+        "Authorization": "Bearer " + token,
+        "Content-Type": "application/json",
+    }
+    connection: http.client.HTTPConnection | None = None
+    while not stop.is_set():
+        for method, path, body in paths:
+            try:
+                connection = connection or http.client.HTTPConnection(
+                    address.hostname, address.port, timeout=20
+                )
+                payload = None if body is None else json.dumps(body)
+                connection.request(method, path, payload, headers)
+                connection.getresponse().read()
+            except http.client.HTTPException, OSError:
+                if connection:
+                    connection.close()
+                connection = None
+                stop.wait(0.01)
+    if connection:
+        connection.close()
+
+
 def test_restarts_under_load_leave_no_crash_loop() -> None:
     # Shutdown closes each session and then the store before the VM halts,
     # and work keeps running meanwhile. Each of these once crashed into a
@@ -612,13 +688,9 @@ def test_restarts_under_load_leave_no_crash_loop() -> None:
     # three seconds so a timer tick lands in the close, and a second
     # shutdown must not start a second drain. A second restart runs with
     # the catalog still held.
-    def script(request: dict[str, Any]) -> Reply:
-        called = any(message.get("role") == "tool" for message in request["messages"])
-        return text("done") if called else python("x = 1")
-
     catalog = held_catalog()
     with (
-        Provider(script) as provider,
+        Provider(_restart_load_script) as provider,
         contextlib.ExitStack() as cleanup,
         Albedo(provider, prepare=lambda app: app.env.update(ALBEDO_INSPECT="1")) as app,
     ):
@@ -640,7 +712,7 @@ def test_restarts_under_load_leave_no_crash_loop() -> None:
         assert probe.call_json("hold_json") == {"held": True}
 
         stop = threading.Event()
-        paths = [
+        paths: list[tuple[str, str, Any]] = [
             ("GET", "/sessions", None),
             ("GET", "/providers/fixture/models", None),
         ]
@@ -652,37 +724,11 @@ def test_restarts_under_load_leave_no_crash_loop() -> None:
                 ("GET", f"/sessions/{session}/configuration", None),
             ]
 
-        # One kept-alive connection per worker, reopened only when the
-        # daemon drops it: a fresh socket per request exhausts the host's
-        # ephemeral ports within seconds, which fails every other
-        # connection on the machine, live sessions included.
-        def hammer(base: str, token: str) -> None:
-            address = urllib.parse.urlsplit(base)
-            assert address.hostname is not None
-            headers = {
-                "Authorization": "Bearer " + token,
-                "Content-Type": "application/json",
-            }
-            connection = None
-            while not stop.is_set():
-                for method, path, body in paths:
-                    try:
-                        connection = connection or http.client.HTTPConnection(
-                            address.hostname, address.port, timeout=20
-                        )
-                        payload = None if body is None else json.dumps(body)
-                        connection.request(method, path, payload, headers)
-                        connection.getresponse().read()
-                    except http.client.HTTPException, OSError:
-                        if connection:
-                            connection.close()
-                        connection = None
-                        stop.wait(0.01)
-            if connection:
-                connection.close()
-
         workers = [
-            threading.Thread(target=hammer, args=(app.base, app.connection["token"]))
+            threading.Thread(
+                target=_hammer_daemon,
+                args=(app.base, app.connection["token"], paths, stop),
+            )
             for _ in range(6)
         ]
         for worker in workers:

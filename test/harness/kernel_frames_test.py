@@ -40,19 +40,26 @@ def type_fields(tree: ast.AST) -> list[ast.expr]:
     return fields
 
 
+def _class_type_strings(node: ast.ClassDef) -> set[str] | None:
+    for field in node.body:
+        if (
+            isinstance(field, ast.AnnAssign)
+            and isinstance(field.target, ast.Name)
+            and field.target.id == "type"
+        ):
+            return strings(field.annotation)
+    return None
+
+
 def typed_frames() -> tuple[set[str], set[str]]:
     tree = ast.parse((PYTHON / "albedo_protocol.py").read_text())
     frames: dict[str, set[str]] = {}
     aliases: dict[str, ast.AST] = {}
     for node in tree.body:
         if isinstance(node, ast.ClassDef):
-            for field in node.body:
-                if (
-                    isinstance(field, ast.AnnAssign)
-                    and isinstance(field.target, ast.Name)
-                    and field.target.id == "type"
-                ):
-                    frames[node.name] = strings(field.annotation)
+            found = _class_type_strings(node)
+            if found is not None:
+                frames[node.name] = found
         elif isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
             name = node.targets[0].id
             aliases[name] = node.value

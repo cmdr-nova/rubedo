@@ -328,26 +328,33 @@ NAMED = {
 COMMANDS = {("a", META): "selectAll"}
 
 
+def _apply_shift(k: str, mods: int) -> tuple[str, int]:
+    if k in UNSHIFTED:
+        return k, mods | SHIFT
+    if mods & SHIFT and k in SHIFTED:
+        return SHIFTED[k], mods
+    if mods & SHIFT and len(k) == 1:
+        return k.upper(), mods
+    return k, mods
+
+
+def _key_code_and_vk(k: str, base: str) -> tuple[str, int]:
+    if k in NAMED:
+        return k, NAMED[k]
+    if base.isdigit():
+        return f"Digit{base}", ord(base)
+    if base.isalpha() and len(base) == 1:
+        return f"Key{base.upper()}", ord(base.upper())
+    if base in PUNCTUATION:
+        return PUNCTUATION[base]
+    raise ValueError(f"no key code for {k!r}")
+
+
 def key_event(k: str, mods: int = 0, text: str | None = None) -> dict[str, Any]:
     """The CDP keyDown for k with modifiers, as a US keyboard sends it: a
     shifted symbol carries Shift and its own text, so key('1', SHIFT) is '!'."""
-    if k in UNSHIFTED:
-        mods |= SHIFT
-    elif mods & SHIFT and k in SHIFTED:
-        k = SHIFTED[k]
-    elif mods & SHIFT and len(k) == 1:
-        k = k.upper()
-    base = UNSHIFTED.get(k, k)
-    if k in NAMED:
-        code, vk = k, NAMED[k]
-    elif base.isdigit():
-        code, vk = f"Digit{base}", ord(base)
-    elif base.isalpha() and len(base) == 1:
-        code, vk = f"Key{base.upper()}", ord(base.upper())
-    elif base in PUNCTUATION:
-        code, vk = PUNCTUATION[base]
-    else:
-        raise ValueError(f"no key code for {k!r}")
+    k, mods = _apply_shift(k, mods)
+    code, vk = _key_code_and_vk(k, UNSHIFTED.get(k, k))
     if text is None and not mods & (ALT | CTRL | META):
         text = "\r" if k == "Enter" else k if len(k) == 1 else None
     event: dict[str, Any] = {
@@ -939,22 +946,19 @@ class Review:
             await cleanup
             raise
 
-    async def _stop(self) -> list[str]:
-        failures: list[Exception] = []
-        if self.browser is not None:
+    async def _stop_cli_services(self, failures: list[Exception]) -> None:
+        stop_cli = self.cli or CLI
+        if not (self._web_started and await asyncio.to_thread(Path(stop_cli).is_file)):
+            return
+        for command in ("web", "daemon"):
             try:
-                await self.browser.close()
+                await tools.run(
+                    stop_cli, command, "--stop", env=self.env, timeout=60
+                ).text(check=True)
             except Exception as error:  # noqa: BLE001
                 failures.append(error)
-        stop_cli = self.cli or CLI
-        if self._web_started and await asyncio.to_thread(Path(stop_cli).is_file):
-            for command in ("web", "daemon"):
-                try:
-                    await tools.run(
-                        stop_cli, command, "--stop", env=self.env, timeout=60
-                    ).text(check=True)
-                except Exception as error:  # noqa: BLE001
-                    failures.append(error)
+
+    async def _stop_jobs(self, failures: list[Exception]) -> None:
         for job in self.jobs:
             try:
                 ending = await job.stop()
@@ -962,15 +966,29 @@ class Review:
                     failures.append(RuntimeError(ending.report()))
             except Exception as error:  # noqa: BLE001
                 failures.append(error)
-        remaining: list[str] = []
+
+    async def _reap_home(self, failures: list[Exception]) -> list[str]:
         try:
             remaining = await reap(self.home)
-            if remaining:
-                failures.append(
-                    RuntimeError(f"home-matching processes remain: {remaining}")
-                )
         except Exception as error:  # noqa: BLE001
             failures.append(error)
+            return []
+        if remaining:
+            failures.append(
+                RuntimeError(f"home-matching processes remain: {remaining}")
+            )
+        return remaining
+
+    async def _stop(self) -> list[str]:
+        failures: list[Exception] = []
+        if self.browser is not None:
+            try:
+                await self.browser.close()
+            except Exception as error:  # noqa: BLE001
+                failures.append(error)
+        await self._stop_cli_services(failures)
+        await self._stop_jobs(failures)
+        remaining = await self._reap_home(failures)
         if failures:
             raise ExceptionGroup(f"review cleanup incomplete: {self.run}", failures)
         (self.run / ".active").unlink(missing_ok=True)

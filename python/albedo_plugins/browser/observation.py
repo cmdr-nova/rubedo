@@ -126,6 +126,26 @@ def ax_properties(node: AXNode) -> dict[str, object]:
     }
 
 
+def _keep_ax_node(node: AXNode) -> bool:
+    role = node.get("role", {}).get("value", "")
+    name = node.get("name", {}).get("value", "")
+    if node.get("ignored") or role == "InlineTextBox":
+        return False
+    return not (role in {"none", "generic", "LabelText"} and not name)
+
+
+def _push_ax_children(
+    stack: list[tuple[AXNode, str | None, int]],
+    by_id: dict[str, AXNode],
+    node: AXNode,
+    parent_id: str | None,
+    depth: int,
+) -> None:
+    for child in reversed(node.get("childIds", [])):
+        if child in by_id:
+            stack.append((by_id[child], parent_id, depth))
+
+
 def walk_ax(
     nodes: list[AXNode],
 ) -> list[tuple[AXNode, str | None, int]]:
@@ -135,25 +155,50 @@ def walk_ax(
     stack: list[tuple[AXNode, str | None, int]] = [
         (node, None, 0) for node in reversed(roots)
     ]
-    seen = set()
-    result = []
+    seen: set[str] = set()
+    result: list[tuple[AXNode, str | None, int]] = []
     while stack:
         node, parent, depth = stack.pop()
         key = node["nodeId"]
         if key in seen:
             continue
         seen.add(key)
-        role = node.get("role", {}).get("value", "")
-        name = node.get("name", {}).get("value", "")
-        keep = not node.get("ignored") and role != "InlineTextBox"
-        if role in ("none", "generic", "LabelText") and not name:
-            keep = False
+        keep = _keep_ax_node(node)
         if keep:
             result.append((node, parent, depth))
-        for child in reversed(node.get("childIds", [])):
-            if child in by_id:
-                stack.append((by_id[child], key if keep else parent, depth + int(keep)))
+        _push_ax_children(
+            stack, by_id, node, key if keep else parent, depth + int(keep)
+        )
     return result
+
+
+def _matches_name(node_name: str, expected: str, *, exact: bool) -> bool:
+    return node_name == expected if exact else expected in node_name
+
+
+def _matches_text(node: Node, text: str) -> bool:
+    return text in node["name"] or text in str(node.get("value", ""))
+
+
+def _matches_node(
+    node: Node,
+    *,
+    role: str | None,
+    name: str | None,
+    text: str | None,
+    frame_id: str | None,
+    exact: bool,
+    fields: dict[str, object],
+) -> bool:
+    if role is not None and node["role"] != role:
+        return False
+    if frame_id is not None and node["frame_id"] != frame_id:
+        return False
+    if name is not None and not _matches_name(node["name"], name, exact=exact):
+        return False
+    if text is not None and not _matches_text(node, text):
+        return False
+    return all(node.get(k) == v for k, v in fields.items())
 
 
 def find(
@@ -167,26 +212,19 @@ def find(
     **fields: object,
 ) -> list[Node]:
     """Pure selection. Exact names are case-sensitive; text is a substring filter."""
-    result = []
-    for node in observation["nodes"]:
-        if role is not None and node["role"] != role:
-            continue
-        if frame_id is not None and node["frame_id"] != frame_id:
-            continue
-        if name is not None and not (
-            node["name"] == name if exact else name in node["name"]
-        ):
-            continue
-        if (
-            text is not None
-            and text not in node["name"]
-            and text not in str(node.get("value", ""))
-        ):
-            continue
-        if any(node.get(k) != v for k, v in fields.items()):
-            continue
-        result.append(node)
-    return result
+    return [
+        node
+        for node in observation["nodes"]
+        if _matches_node(
+            node,
+            role=role,
+            name=name,
+            text=text,
+            frame_id=frame_id,
+            exact=exact,
+            fields=fields,
+        )
+    ]
 
 
 def one(observation: Observation, **query: Unpack[NodeQuery]) -> Node:

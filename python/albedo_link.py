@@ -263,23 +263,32 @@ class JobBook:
         self.awaited_external = 0
         self.external_jobs: list[object] = []
 
+    def _observe_job_start(self, job_id: str, frame: dict[str, object]) -> None:
+        pgid = frame.get("pgid")
+        if isinstance(pgid, int) and not isinstance(pgid, bool) and pgid > 1:
+            self.started[job_id] = frame
+
+    def _observe_job_done(self, job_id: str, frame: dict[str, object]) -> None:
+        cleanup = frame.get("cleanup")
+        if isinstance(cleanup, dict) and cleanup.get("gone") is True:
+            self.started.pop(job_id, None)
+
+    def _observe_external_jobs(self, frame: dict[str, object]) -> None:
+        live = count_of(frame.get("live"))
+        awaited = count_of(frame.get("awaited", 0))
+        items = frame.get("items")
+        if live is not None and awaited is not None:
+            self.external, self.awaited_external = live, awaited
+            self.external_jobs = items if isinstance(items, list) else []
+
     def observe(self, frame: dict[str, object]) -> None:
         kind, id = frame.get("type"), frame.get("id")
         if kind == "job_start" and isinstance(id, str):
-            pgid = frame.get("pgid")
-            if isinstance(pgid, int) and not isinstance(pgid, bool) and pgid > 1:
-                self.started[id] = frame
+            self._observe_job_start(id, frame)
         elif kind == "job" and isinstance(id, str):
-            cleanup = frame.get("cleanup")
-            if isinstance(cleanup, dict) and cleanup.get("gone") is True:
-                self.started.pop(id, None)
+            self._observe_job_done(id, frame)
         elif kind == "jobs":
-            live = count_of(frame.get("live"))
-            awaited = count_of(frame.get("awaited", 0))
-            items = frame.get("items")
-            if live is not None and awaited is not None:
-                self.external, self.awaited_external = live, awaited
-                self.external_jobs = items if isinstance(items, list) else []
+            self._observe_external_jobs(frame)
 
     def live(self) -> int:
         return len(self.started) + self.external

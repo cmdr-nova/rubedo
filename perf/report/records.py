@@ -71,6 +71,25 @@ def accepted(path: str | Path = ACCEPTED) -> dict[str, Any]:
     return tomllib.loads(Path(path).read_text(encoding="utf-8"))
 
 
+def _evaluate_baseline_metric(
+    metric: Mapping[str, Any],
+    *,
+    newer_verdict: str | None,
+    accepted_entry: Mapping[str, Any] | None,
+) -> tuple[str | None, bool]:
+    verdict = metric.get("verdict")
+    previous = metric.get("baseline")
+    if verdict == "pass" and previous is not None and metric["value"] < previous:
+        verdict = "improved"
+    usable = bool(
+        verdict == "pass"
+        or (verdict == "regressed" and metric.get("advisory"))
+        or (verdict == "improved" and newer_verdict == "improved")
+        or (accepted_entry and accepted_entry["value"] == metric["value"])
+    )
+    return verdict, usable
+
+
 def baseline(
     records: Iterable[Mapping[str, Any]], accepted: Mapping[str, Any]
 ) -> dict[str, Any] | None:
@@ -90,19 +109,8 @@ def baseline(
         wanted = wanted or set(metrics)
         for name, metric in metrics.items():
             entry = accepted.get(name, {}).get(record["commit"])
-            verdict = metric.get("verdict")
-            previous = metric.get("baseline")
-            if (
-                verdict == "pass"
-                and previous is not None
-                and metric["value"] < previous
-            ):
-                verdict = "improved"
-            usable = (
-                verdict == "pass"
-                or (verdict == "regressed" and metric.get("advisory"))
-                or (verdict == "improved" and newer.get(name) == "improved")
-                or (entry and entry["value"] == metric["value"])
+            verdict, usable = _evaluate_baseline_metric(
+                metric, newer_verdict=newer.get(name), accepted_entry=entry
             )
             newer[name] = verdict
             if name in gated or not usable:

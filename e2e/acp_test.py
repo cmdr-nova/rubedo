@@ -396,14 +396,8 @@ class AcpTurns(AcpSessionCase):
         ]
         return response, new, finals
 
-    def mixed_turns_stream_in_order_and_load_replays_them(self) -> None:
-        (self.workspace / "notes.txt").write_text("disk text\n")
-        (self.workspace / "binary").write_bytes(bytes([0, 255]))
-        linked = self.workspace / "with space" / "a+b 100%20.txt"
-        linked.parent.mkdir()
-        linked.write_text("notes")
-        link_uri = "file://" + quote(str(linked), safe="/+")
-        hits = []
+    def _start_remote_fixture_server(self) -> tuple[str, list[str]]:
+        hits: list[str] = []
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self) -> None:
@@ -420,7 +414,114 @@ class AcpTurns(AcpSessionCase):
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.cleanup.callback(server.server_close)
         self.cleanup.callback(server.shutdown)
-        remote_uri = f"http://127.0.0.1:{server.server_port}/fetch-me"
+        return f"http://127.0.0.1:{server.server_port}/fetch-me", hits
+
+    def _run_tool_output_turns(
+        self, client: AcpClient, session: str, live: list[dict[str, Any]]
+    ) -> None:
+        # Turns 3 to 5: a tool-only turn whose output is truncated, a write to a
+        # binary file (no diff), and a failed tool whose result is a reference.
+        programs = [
+            "print(" + repr("x" * (300 * 1024)) + ")",
+            "files.write('binary', 'text')",
+            "raise ValueError('tool-failure' + 'x' * (300 * 1024))",
+        ]
+        for code in programs:
+            self.scripted(python(code), text(""))
+            _, updates, finals = self.turn(client, session, text_block("run"))
+            assert len(finals) == 1, updates
+            live += finals
+            for update in updates:
+                assert len(json.dumps(update, separators=(",", ":")).encode()) <= (
+                    256 * 1024
+                )
+        truncated, binary, failed = live[-3:]
+        assert "[albedo: tool output truncated to fit 256 KiB]" in json.dumps(truncated)
+        assert not any(part["type"] == "diff" for part in binary["content"])
+        assert any(
+            Path(location["path"]).name == "binary" for location in binary["locations"]
+        )
+        assert failed["status"] == "failed"
+        assert "tool-failure" in json.dumps(failed)
+        failure = next(
+            row
+            for row in self.app.history(session)["items"]
+            if row["kind"] == "tool_result" and row["tool"]["status"] == "failed"
+        )
+        assert any(
+            part["kind"] == "reference" and part["reference"]["field"] == "result"
+            for part in failure["content"]
+        ), failure
+
+    def _verify_model_selection_and_skills(
+        self, loader: AcpClient, session: str, marker: str
+    ) -> None:
+        # The editor's model choice is the session's alone and survives
+        # reattachment; an unknown choice is refused.
+        selection = {
+            "sessionId": session,
+            "configId": "model",
+            "value": "second/other-model",
+        }
+        self.expect_error(
+            loader.request(
+                "session/set_config_option", {**selection, "value": "missing/model"}
+            ),
+            -32602,
+        )
+        changed = self.result(loader.request("session/set_config_option", selection))
+        assert changed["configOptions"][0]["currentValue"] == selection["value"]
+        self.scripted(text("switched"))
+        self.turn(loader, session, text_block("use the selected model"))
+        assert self.provider.requests[-1]["model"] == "other-model"
+        assert self.snapshot(session)["provider_profile"] == "second"
+        untouched = self.new_session(loader)
+        assert self.snapshot(untouched)["model"] == "fixture-model"
+        for method in ("session/resume", "session/load"):
+            reattached = self.result(
+                loader.request(
+                    method,
+                    {
+                        "sessionId": session,
+                        "cwd": str(self.workspace),
+                        "mcpServers": [],
+                    },
+                )
+            )
+            assert reattached["configOptions"][0]["currentValue"] == selection["value"]
+
+        # A workspace skill is a slash command and a $mention; only the exact
+        # command or an unquoted mention activates it.
+        loader.wait_for(
+            lambda: any(
+                command["name"] == "skill:compact"
+                for update in loader.updates(session)
+                for command in update.get("availableCommands", [])
+            ),
+            timeout=15,
+            message="the session skill",
+        )
+        for message, active in [
+            ("/skill:compact\ncheck the prefix", True),
+            ("/skill:compact-other", False),
+            ("use $compact", True),
+            ("use `$compact`", False),
+        ]:
+            before = len(self.provider.requests)
+            self.turn(loader, session, text_block(message))
+            submitted = latest_user(self.provider.requests[before]["request"])
+            assert (marker in submitted) == active, message
+            if active and message.startswith("/"):
+                assert "check the prefix" in submitted
+
+    def mixed_turns_stream_in_order_and_load_replays_them(self) -> None:
+        (self.workspace / "notes.txt").write_text("disk text\n")
+        (self.workspace / "binary").write_bytes(bytes([0, 255]))
+        linked = self.workspace / "with space" / "a+b 100%20.txt"
+        linked.parent.mkdir()
+        linked.write_text("notes")
+        link_uri = "file://" + quote(str(linked), safe="/+")
+        remote_uri, hits = self._start_remote_fixture_server()
 
         marker = "ACP_SKILL_INSTRUCTIONS"
         skill = self.workspace / ".agents" / "skills" / "compact" / "SKILL.md"
@@ -565,39 +666,7 @@ class AcpTurns(AcpSessionCase):
         assert (created, None, "one\n") in diffs
         assert (created, "one\n", "two\n") in diffs
 
-        # Turns 3 to 5: a tool-only turn whose output is truncated, a write to a
-        # binary file (no diff), and a failed tool whose result is a reference.
-        programs = [
-            "print(" + repr("x" * (300 * 1024)) + ")",
-            "files.write('binary', 'text')",
-            "raise ValueError('tool-failure' + 'x' * (300 * 1024))",
-        ]
-        for code in programs:
-            self.scripted(python(code), text(""))
-            _, updates, finals = self.turn(client, session, text_block("run"))
-            assert len(finals) == 1, updates
-            live += finals
-            for update in updates:
-                assert len(json.dumps(update, separators=(",", ":")).encode()) <= (
-                    256 * 1024
-                )
-        truncated, binary, failed = live[-3:]
-        assert "[albedo: tool output truncated to fit 256 KiB]" in json.dumps(truncated)
-        assert not any(part["type"] == "diff" for part in binary["content"])
-        assert any(
-            Path(location["path"]).name == "binary" for location in binary["locations"]
-        )
-        assert failed["status"] == "failed"
-        assert "tool-failure" in json.dumps(failed)
-        failure = next(
-            row
-            for row in self.app.history(session)["items"]
-            if row["kind"] == "tool_result" and row["tool"]["status"] == "failed"
-        )
-        assert any(
-            part["kind"] == "reference" and part["reference"]["field"] == "result"
-            for part in failure["content"]
-        ), failure
+        self._run_tool_output_turns(client, session, live)
 
         # Live comes from actor events and replay from durable history: they
         # must agree. User blocks replay their URIs, never their payloads.
@@ -664,64 +733,7 @@ class AcpTurns(AcpSessionCase):
         assert chunk_text(loader.updates(session), "agent_message_chunk") == (
             replayed_text + "after-load" * 2
         )
-
-        # The editor's model choice is the session's alone and survives
-        # reattachment; an unknown choice is refused.
-        selection = {
-            "sessionId": session,
-            "configId": "model",
-            "value": "second/other-model",
-        }
-        self.expect_error(
-            loader.request(
-                "session/set_config_option", {**selection, "value": "missing/model"}
-            ),
-            -32602,
-        )
-        changed = self.result(loader.request("session/set_config_option", selection))
-        assert changed["configOptions"][0]["currentValue"] == selection["value"]
-        self.scripted(text("switched"))
-        self.turn(loader, session, text_block("use the selected model"))
-        assert self.provider.requests[-1]["model"] == "other-model"
-        assert self.snapshot(session)["provider_profile"] == "second"
-        untouched = self.new_session(loader)
-        assert self.snapshot(untouched)["model"] == "fixture-model"
-        for method in ("session/resume", "session/load"):
-            reattached = self.result(
-                loader.request(
-                    method,
-                    {
-                        "sessionId": session,
-                        "cwd": str(self.workspace),
-                        "mcpServers": [],
-                    },
-                )
-            )
-            assert reattached["configOptions"][0]["currentValue"] == selection["value"]
-
-        # A workspace skill is a slash command and a $mention; only the exact
-        # command or an unquoted mention activates it.
-        loader.wait_for(
-            lambda: any(
-                command["name"] == "skill:compact"
-                for update in loader.updates(session)
-                for command in update.get("availableCommands", [])
-            ),
-            timeout=15,
-            message="the session skill",
-        )
-        for message, active in [
-            ("/skill:compact\ncheck the prefix", True),
-            ("/skill:compact-other", False),
-            ("use $compact", True),
-            ("use `$compact`", False),
-        ]:
-            before = len(self.provider.requests)
-            self.turn(loader, session, text_block(message))
-            submitted = latest_user(self.provider.requests[before]["request"])
-            assert (marker in submitted) == active, message
-            if active and message.startswith("/"):
-                assert "check the prefix" in submitted
+        self._verify_model_selection_and_skills(loader, session, marker)
 
 
 class AcpMcp(AcpSessionCase):

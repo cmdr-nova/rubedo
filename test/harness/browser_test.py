@@ -493,6 +493,55 @@ EXPLICIT += ("CHROME_PATH",)
 # to its real location; otherwise Chromium or Chrome on PATH.
 
 
+def _write_fake_executable(path: Path) -> Path:
+    path.write_text("#!/bin/sh\nexit 23\n", encoding="utf-8")
+    path.chmod(0o755)
+    return path
+
+
+def _setup_fake_browsers(
+    root: Path, *, path_shell: bool, home_shell: bool, chromium: bool
+) -> tuple[Path, Path, Path, dict[str, Path]]:
+    on_path, real, home = root / "bin", root / "real", root / "home"
+    for folder in (on_path, real, home / "browsers"):
+        folder.mkdir(parents=True)
+    chosen = {name: _write_fake_executable(real / name) for name in EXPLICIT}
+    if path_shell:
+        (on_path / "chrome-headless-shell").symlink_to(
+            _write_fake_executable(real / "path-shell")
+        )
+    if home_shell:
+        (home / "browsers/chrome-headless-shell").symlink_to(
+            _write_fake_executable(real / "home-shell")
+        )
+    if chromium:
+        _write_fake_executable(on_path / "chromium")
+    return on_path, real, home, chosen
+
+
+def _expected_browser_executable(
+    winner: str | None,
+    chosen: dict[str, Path],
+    real: Path,
+    on_path: Path,
+    *,
+    missing: bool,
+    headless: bool,
+    path_shell: bool,
+    home_shell: bool,
+    chromium: bool,
+) -> Path | None:
+    if winner is not None:
+        return None if missing else chosen[winner]
+    if headless and path_shell:
+        return real / "path-shell"
+    if headless and home_shell:
+        return real / "home-shell"
+    if chromium:
+        return on_path / "chromium"
+    return None
+
+
 @settings(max_examples=hypothesis_profiles.cases(100))
 @given(
     headless=st.booleans(),
@@ -512,26 +561,9 @@ def test_spawn_launches_the_documented_executable(
 ) -> None:
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory).resolve()
-        on_path, real, home = root / "bin", root / "real", root / "home"
-        for folder in (on_path, real, home / "browsers"):
-            folder.mkdir(parents=True)
-
-        def executable(path: Path) -> Path:
-            path.write_text("#!/bin/sh\nexit 23\n", encoding="utf-8")
-            path.chmod(0o755)
-            return path
-
-        chosen = {name: executable(real / name) for name in EXPLICIT}
-        if path_shell:
-            (on_path / "chrome-headless-shell").symlink_to(
-                executable(real / "path-shell")
-            )
-        if home_shell:
-            (home / "browsers/chrome-headless-shell").symlink_to(
-                executable(real / "home-shell")
-            )
-        if chromium:
-            executable(on_path / "chromium")
+        on_path, real, home, chosen = _setup_fake_browsers(
+            root, path_shell=path_shell, home_shell=home_shell, chromium=chromium
+        )
         # The winning explicit choice may name a file that is not there.
         winner = min(explicit, key=EXPLICIT.index, default=None)
         requested = {name: str(chosen[name]) for name in explicit}
@@ -539,17 +571,17 @@ def test_spawn_launches_the_documented_executable(
             requested[winner] = str(root / "gone")
         env = {name: requested.get(name, "") for name in EXPLICIT[1:]}
         env |= {"PATH": str(on_path), "ALBEDO_HOME": str(home)}
-
-        if winner is not None:
-            expected: Path | None = None if missing else chosen[winner]
-        elif headless and path_shell:
-            expected = real / "path-shell"
-        elif headless and home_shell:
-            expected = real / "home-shell"
-        elif chromium:
-            expected = on_path / "chromium"
-        else:
-            expected = None
+        expected = _expected_browser_executable(
+            winner,
+            chosen,
+            real,
+            on_path,
+            missing=missing,
+            headless=headless,
+            path_shell=path_shell,
+            home_shell=home_shell,
+            chromium=chromium,
+        )
         with mock.patch.dict(os.environ, env):
             try:
                 found = _executable(requested.get("argument"), headless=headless)

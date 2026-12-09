@@ -723,6 +723,23 @@ class Job(JobOutput):
             raise JobFailed(self, output)
         return Text(output)
 
+    @staticmethod
+    def _matches_wait_pattern(line: str, pattern: str | re.Pattern[str]) -> bool:
+        if isinstance(pattern, re.Pattern):
+            return pattern.search(line) is not None
+        return str(pattern) in line
+
+    @classmethod
+    def _find_matching_line(
+        cls, lines: list[str], carry: str, pattern: str | re.Pattern[str]
+    ) -> Text | None:
+        # The line still being written counts too: a prompt has no newline.
+        for line in (*lines, carry):
+            shown = plain(line)
+            if cls._matches_wait_pattern(shown, pattern):
+                return Text(shown)
+        return None
+
     async def wait_for(
         self,
         pattern: str | re.Pattern[str],
@@ -733,12 +750,6 @@ class Job(JobOutput):
         TimeoutError after `timeout` seconds, and JobFailed when the job ends
         without it. Neither stops the job."""
         check_timeout(timeout)
-
-        def matches(line: str) -> bool:
-            if isinstance(pattern, re.Pattern):
-                return pattern.search(line) is not None
-            return str(pattern) in line
-
         deadline = loop.time() + timeout
         scanned, carry = 0, ""
         while True:
@@ -752,11 +763,9 @@ class Job(JobOutput):
                 scanned, carry = self.capture.seen - len(self.capture.tail()), ""
                 continue
             *lines, carry = (carry + chunk).split("\n")
-            # The line still being written counts too: a prompt has no newline.
-            for line in (*lines, carry):
-                shown = plain(line)
-                if matches(shown):
-                    return Text(shown)
+            matched = self._find_matching_line(lines, carry, pattern)
+            if matched is not None:
+                return matched
             if scanned < self.capture.seen:
                 continue
             if finished:
@@ -1181,6 +1190,48 @@ def owe(job: Job) -> None:
         _STATE.announcer = loop.create_task(_announce())
 
 
+def _prune_reported_owed() -> None:
+    reported = [
+        job
+        for job in owed.values()
+        if not job._unreported  # noqa: SLF001  # internal Job notice state
+    ]
+    for job in reported:
+        del owed[job.id]
+
+
+async def _deliver_notice_batch(
+    batch: list[Job], key: str
+) -> tuple[Host | None, str | None]:
+    while True:
+        notify = host
+        if notify is None:
+            return None, None
+        try:
+            await notify(
+                "jobs.completed",
+                {
+                    "key": key,
+                    **notice(
+                        [
+                            job._facts()  # noqa: SLF001  # internal Job notice
+                            for job in batch
+                        ]
+                    ),
+                },
+            )
+        except Exception as error:  # noqa: BLE001  # notice delivery boundary
+            # The daemon may have stored it before the call broke off; the
+            # same key stores it once.
+            if getattr(error, "code", "") in ("not_found", "unknown"):
+                await asyncio.sleep(NOTICE_RETRY)
+                continue
+            for job in batch:
+                job.capture.write(f"\n[completion notice not delivered: {error}]\n")
+            return notify, None
+        return notify, key
+
+
 async def _announce() -> None:
     """Post a notice for every owed result to the session's inbox.
 
@@ -1191,44 +1242,13 @@ async def _announce() -> None:
     wake before any turn can start.
     """
     while True:
-        for job in [
-            job
-            for job in owed.values()
-            if not job._unreported  # noqa: SLF001  # internal Job notice state
-        ]:
-            del owed[job.id]
+        _prune_reported_owed()
         if not owed or host is None:
             return
         batch = list(owed.values())
-        posted: str | None = albedo_notices.key()
-        while True:
-            notify = host
-            if notify is None:
-                return
-            try:
-                await notify(
-                    "jobs.completed",
-                    {
-                        "key": posted,
-                        **notice(
-                            [
-                                job._facts()  # noqa: SLF001  # internal Job notice
-                                for job in batch
-                            ]
-                        ),
-                    },
-                )
-                break
-            except Exception as error:  # noqa: BLE001  # notice delivery boundary
-                # The daemon may have stored it before the call broke off; the
-                # same key stores it once.
-                if getattr(error, "code", "") in ("not_found", "unknown"):
-                    await asyncio.sleep(NOTICE_RETRY)
-                    continue
-                for job in batch:
-                    job.capture.write(f"\n[completion notice not delivered: {error}]\n")
-                posted = None
-                break
+        notify, posted = await _deliver_notice_batch(batch, albedo_notices.key())
+        if notify is None:
+            return
         for job in batch:
             owed.pop(job.id, None)
         notices.watch(

@@ -525,6 +525,50 @@ def _macos_needs_direct(socket: str | None) -> bool:
     return True
 
 
+def _expand_optional_path(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    stripped = raw.strip()
+    if not stripped:
+        return None
+    return str(Path(stripped).expanduser()) if stripped.startswith("~") else stripped
+
+
+def _find_explicit_executable(expanded: str) -> str:
+    found = shutil.which(expanded)
+    if not found and Path(expanded).is_file() and os.access(expanded, os.X_OK):
+        found = str(Path(expanded).resolve())
+    if found:
+        return found
+    raise CuaError(
+        f"cua-driver executable was not found or is not executable: {expanded}",
+        code="executable_not_found",
+        executable=expanded,
+        recovery=(
+            'Pass cua.configure(executable="/path/to/cua-driver"), set '
+            "$ALBEDO_CUA_DRIVER, or install cua-driver onto PATH."
+        ),
+    )
+
+
+def _find_default_executable() -> str:
+    found = shutil.which("cua-driver")
+    if found:
+        return found
+    for path in _candidate_paths():
+        if path.is_file() and os.access(path, os.X_OK):
+            return str(path)
+    raise CuaError(
+        "cua-driver was not found on PATH or in standard install locations.",
+        code="executable_not_found",
+        recovery=(
+            'Install cua-driver, set $ALBEDO_CUA_DRIVER or the "cua" section '
+            "of extensions.json, or call "
+            'cua.configure(executable="/path/to/cua-driver").'
+        ),
+    )
+
+
 def _resolve_config(
     executable: str | os.PathLike[str] | None = None,
     socket: str | os.PathLike[str] | None = None,
@@ -545,47 +589,14 @@ def _resolve_config(
         or os.environ.get("ALBEDO_CUA_SOCKET")
         or settings.get("socket")
     )
-    resolved_socket = (
-        str(Path(raw_socket.strip()).expanduser())
-        if raw_socket and raw_socket.strip().startswith("~")
-        else (raw_socket.strip() if raw_socket and raw_socket.strip() else None)
+    resolved_socket = _expand_optional_path(raw_socket)
+    expanded_exec = _expand_optional_path(raw_exec)
+    resolved_exec = (
+        _find_explicit_executable(expanded_exec)
+        if expanded_exec is not None
+        else _find_default_executable()
     )
-    if raw_exec and raw_exec.strip():
-        raw_stripped = raw_exec.strip()
-        expanded = (
-            str(Path(raw_stripped).expanduser())
-            if raw_stripped.startswith("~")
-            else raw_stripped
-        )
-        found = shutil.which(expanded)
-        if not found and Path(expanded).is_file() and os.access(expanded, os.X_OK):
-            found = str(Path(expanded).resolve())
-        if found:
-            return found, resolved_socket
-        raise CuaError(
-            f"cua-driver executable was not found or is not executable: {expanded}",
-            code="executable_not_found",
-            executable=expanded,
-            recovery=(
-                'Pass cua.configure(executable="/path/to/cua-driver"), set '
-                "$ALBEDO_CUA_DRIVER, or install cua-driver onto PATH."
-            ),
-        )
-    found = shutil.which("cua-driver")
-    if found:
-        return found, resolved_socket
-    for path in _candidate_paths():
-        if path.is_file() and os.access(path, os.X_OK):
-            return str(path), resolved_socket
-    raise CuaError(
-        "cua-driver was not found on PATH or in standard install locations.",
-        code="executable_not_found",
-        recovery=(
-            'Install cua-driver, set $ALBEDO_CUA_DRIVER or the "cua" section '
-            "of extensions.json, or call "
-            'cua.configure(executable="/path/to/cua-driver").'
-        ),
-    )
+    return resolved_exec, resolved_socket
 
 
 def _target_spec_str(target: str, window_id: int | None) -> dict[str, object]:
@@ -743,33 +754,43 @@ def _default_delivery(
     return "foreground" if target_spec.get("kind") == "desktop" else "background"
 
 
+def _nonempty_str(mapping: Mapping[str, object], key: str) -> str | None:
+    value = mapping.get(key)
+    return value if isinstance(value, str) and value else None
+
+
+def _extract_content_texts(result: Mapping[str, object], *, strip: bool) -> list[str]:
+    content = result.get("content")
+    if not isinstance(content, list):
+        return []
+    texts: list[str] = []
+    for item in content:
+        if not isinstance(item, dict) or item.get("type") != "text":
+            continue
+        text = item.get("text")
+        if not isinstance(text, str):
+            continue
+        value = text.strip() if strip else text
+        if value:
+            texts.append(value)
+    return texts
+
+
 def _extract_error(tool: str, result: Mapping[str, object]) -> CuaError:
     structured = result.get("structuredContent")
     details: dict[str, object] = (
         dict(structured) if isinstance(structured, dict) else {}
     )
     refusal = details.get("refusal")
-    code = "tool_error"
-    message = ""
-    if isinstance(refusal, dict):
-        ref_code = refusal.get("code")
-        if isinstance(ref_code, str) and ref_code:
-            code = ref_code
-        ref_message = refusal.get("message")
-        if isinstance(ref_message, str) and ref_message:
-            message = ref_message
-    detail_code = details.get("code")
-    if code == "tool_error" and isinstance(detail_code, str) and detail_code:
-        code = detail_code
-    texts: list[str] = []
-    content = result.get("content")
-    if isinstance(content, list):
-        for item in content:
-            if isinstance(item, dict) and item.get("type") == "text":
-                text = item.get("text")
-                if isinstance(text, str) and text.strip():
-                    texts.append(text.strip())
+    refusal_map: Mapping[str, object] = refusal if isinstance(refusal, dict) else {}
+    code = (
+        _nonempty_str(refusal_map, "code")
+        or _nonempty_str(details, "code")
+        or "tool_error"
+    )
+    message = _nonempty_str(refusal_map, "message") or ""
     if not message:
+        texts = _extract_content_texts(result, strip=True)
         message = "\n".join(texts) if texts else f"cua-driver {tool} failed"
     details.pop("code", None)
     details.pop("message", None)
@@ -939,6 +960,28 @@ class _DriverClient:
             await self._stop_process()
             raise
 
+    @staticmethod
+    def _parse_rpc_response(text: str, request_id: int) -> dict[str, object] | None:
+        try:
+            message = json.loads(text)
+        except json.JSONDecodeError as error:
+            raise CuaError(
+                f"cua-driver returned invalid JSON: {text[:200]}",
+                code="protocol_error",
+            ) from error
+        if not isinstance(message, dict) or message.get("id") != request_id:
+            return None
+        if "error" in message and message["error"] is not None:
+            err = message["error"]
+            msg = err.get("message", str(err)) if isinstance(err, dict) else str(err)
+            raise CuaError(
+                str(msg),
+                code="rpc_error",
+                rpc_code=err.get("code") if isinstance(err, dict) else None,
+            )
+        result = message.get("result")
+        return result if isinstance(result, dict) else {"value": result}
+
     async def _write_and_read_rpc(
         self, request_id: int, line: bytes, limit: float
     ) -> dict[str, object]:
@@ -963,27 +1006,9 @@ class _DriverClient:
             text = raw_line.decode("utf-8", errors="replace").strip()
             if not text:
                 continue
-            try:
-                message = json.loads(text)
-            except json.JSONDecodeError as error:
-                raise CuaError(
-                    f"cua-driver returned invalid JSON: {text[:200]}",
-                    code="protocol_error",
-                ) from error
-            if not isinstance(message, dict) or message.get("id") != request_id:
-                continue
-            if "error" in message and message["error"] is not None:
-                err = message["error"]
-                msg = (
-                    err.get("message", str(err)) if isinstance(err, dict) else str(err)
-                )
-                raise CuaError(
-                    str(msg),
-                    code="rpc_error",
-                    rpc_code=err.get("code") if isinstance(err, dict) else None,
-                )
-            result = message.get("result")
-            return result if isinstance(result, dict) else {"value": result}
+            response = self._parse_rpc_response(text, request_id)
+            if response is not None:
+                return response
 
     async def _rpc(
         self,
@@ -1027,6 +1052,24 @@ class _DriverClient:
             await self._ensure_started(timeout)
             return await self._rpc(method, params, timeout=timeout)
 
+    @staticmethod
+    def _envelope_to_record(envelope: Mapping[str, object]) -> Record:
+        structured = envelope.get("structuredContent")
+        if isinstance(structured, dict):
+            payload = dict(structured)
+            payload.pop("screenshot_png_b64", None)
+            return _as_record(payload)
+        text = "\n".join(_extract_content_texts(envelope, strip=False))
+        if not text:
+            return Record({})
+        try:
+            parsed = json.loads(text)
+        except json.JSONDecodeError:
+            return Record({"text": text})
+        if isinstance(parsed, dict):
+            return _as_record(parsed)
+        return Record({"text": text, "value": _record(parsed)})
+
     async def call_tool(
         self,
         tool: str,
@@ -1060,36 +1103,7 @@ class _DriverClient:
         )
         if envelope.get("isError") is True:
             raise _extract_error(tool, envelope)
-        structured = envelope.get("structuredContent")
-        if isinstance(structured, dict):
-            payload = dict(structured)
-            payload.pop("screenshot_png_b64", None)
-            record = _as_record(payload)
-        else:
-            content = envelope.get("content")
-            texts = [
-                item_text
-                for item in (content if isinstance(content, list) else [])
-                if isinstance(item, dict)
-                and item.get("type") == "text"
-                and isinstance(item_text := item.get("text"), str)
-                and item_text
-            ]
-            text = "\n".join(texts)
-            if text:
-                try:
-                    parsed = json.loads(text)
-                except json.JSONDecodeError:
-                    record = Record({"text": text})
-                else:
-                    record = (
-                        _as_record(parsed)
-                        if isinstance(parsed, dict)
-                        else Record({"text": text, "value": _record(parsed)})
-                    )
-            else:
-                record = Record({})
-        return envelope, record
+        return envelope, self._envelope_to_record(envelope)
 
     async def _stop_process(self) -> None:
         process, self._process = self._process, None
@@ -1433,6 +1447,23 @@ class Cua:
             return False
         return _text_matches(win_title, title, exact=exact)
 
+    @staticmethod
+    def _resolve_direct_window(
+        target: object, window_id: int | None
+    ) -> tuple[Window | None, int | None]:
+        try:
+            p, w = _window_ids(target, window_id)
+            base = dict(target) if isinstance(target, dict) else {}
+            base["pid"] = p
+            base["window_id"] = w
+            return _as_window(base), None
+        except ValueError, TypeError:
+            if isinstance(target, dict) and isinstance(target.get("pid"), int):
+                return None, int(target["pid"])
+            if isinstance(target, int) and not isinstance(target, bool):
+                return None, int(target)
+            raise
+
     async def window(
         self,
         target: object = None,
@@ -1454,19 +1485,9 @@ class Cua:
             and app is None
             and pid is None
         ):
-            try:
-                p, w = _window_ids(target, window_id)
-                base = dict(target) if isinstance(target, dict) else {}
-                base["pid"] = p
-                base["window_id"] = w
-                return _as_window(base)
-            except ValueError, TypeError:
-                if isinstance(target, dict) and isinstance(target.get("pid"), int):
-                    pid = int(target["pid"])
-                elif isinstance(target, int) and not isinstance(target, bool):
-                    pid = int(target)
-                else:
-                    raise
+            direct, pid = self._resolve_direct_window(target, window_id)
+            if direct is not None:
+                return direct
         query_app = (
             app if app is not None else (target if isinstance(target, str) else None)
         )

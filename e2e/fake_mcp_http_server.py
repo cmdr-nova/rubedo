@@ -440,15 +440,15 @@ class Handler(BaseHTTPRequestHandler):
         self.event(progress, f"{stream}-2")
         self.wfile.flush()
 
-    def modern(self, message: dict[str, Any]) -> None:
-        method, id = message.get("method"), message.get("id")
-        params = message.get("params") or {}
+    def _validate_modern_envelope(
+        self, id: Any, method: Any, params: dict[str, Any]
+    ) -> bool:
         meta = params.get("_meta") or {}
         if (
             self.headers.get("mcp-protocol-version") != MODERN
             or meta.get("io.modelcontextprotocol/protocolVersion") != MODERN
         ):
-            return self.json(
+            self.json(
                 id,
                 error={
                     "code": -32022,
@@ -457,18 +457,59 @@ class Handler(BaseHTTPRequestHandler):
                 },
                 status=400,
             )
+            return False
         if "io.modelcontextprotocol/clientCapabilities" not in meta:
-            return self.json(
+            self.json(
                 id, error={"code": -32602, "message": "no capabilities"}, status=400
             )
+            return False
         name = params.get("name") or params.get("uri")
         if self.headers.get("mcp-method") != method or (
             method in ("tools/call", "resources/read", "prompts/get")
             and self.headers.get("mcp-name") != name
         ):
-            return self.json(
+            self.json(
                 id, error={"code": -32020, "message": "Header mismatch"}, status=400
             )
+            return False
+        return True
+
+    def _modern_resources_read(self, id: Any, uri: str) -> None:
+        resources = self.mcp_server.resources or {}
+        if uri not in resources:
+            return self.json(
+                id, error={"code": -32002, "message": "resource not found"}
+            )
+        return self.json(id, {"contents": [{"uri": uri, "text": resources[uri]}]})
+
+    def _modern_subscriptions_listen(self, id: Any, params: dict[str, Any]) -> None:
+        self.start_events()
+        asked = params.get("notifications") or {}
+        acknowledged = {"toolsListChanged": True}
+        # Only a server that declared events listChanged may echo it.
+        if (
+            self.mcp_server.events
+            and asked.get("eventsListChanged")
+            and self.mcp_server.event_list_changed
+        ):
+            acknowledged["eventsListChanged"] = True
+        self.event(
+            {
+                "jsonrpc": "2.0",
+                "method": "notifications/subscriptions/acknowledged",
+                "params": {
+                    "_meta": {"io.modelcontextprotocol/subscriptionId": id},
+                    "notifications": acknowledged,
+                },
+            }
+        )
+        return self.stream(prefix="sub", tag=id)
+
+    def modern(self, message: dict[str, Any]) -> None:
+        method, id = message.get("method"), message.get("id")
+        params = message.get("params") or {}
+        if not self._validate_modern_envelope(id, method, params):
+            return None
         if method == "server/discover":
             return self.json(
                 id,
@@ -490,20 +531,15 @@ class Handler(BaseHTTPRequestHandler):
             key = "resources" if method == "resources/list" else "resourceTemplates"
             return self.json(id, {"resultType": "complete", key: []})
         if method == "resources/read":
-            uri = message["params"]["uri"]
-            resources = self.mcp_server.resources or {}
-            if uri not in resources:
-                return self.json(
-                    id, error={"code": -32002, "message": "resource not found"}
-                )
-            return self.json(id, {"contents": [{"uri": uri, "text": resources[uri]}]})
+            return self._modern_resources_read(id, message["params"]["uri"])
         if method == "tools/list":
             page = self.page(message)
             page.update(resultType="complete", ttlMs=0, cacheScope="private")
             return self.json(id, page)
         if method == "tools/call":
-            text = params["arguments"].get("message")
-            if self.headers.get("mcp-param-message") != text:
+            if self.headers.get("mcp-param-message") != params["arguments"].get(
+                "message"
+            ):
                 return self.json(
                     id,
                     error={"code": -32020, "message": "Mcp-Param-Message"},
@@ -511,27 +547,7 @@ class Handler(BaseHTTPRequestHandler):
                 )
             return self.json(id, {"resultType": "complete", **echoed(params)})
         if method == "subscriptions/listen":
-            self.start_events()
-            asked = params.get("notifications") or {}
-            acknowledged = {"toolsListChanged": True}
-            # Only a server that declared events listChanged may echo it.
-            if (
-                self.mcp_server.events
-                and asked.get("eventsListChanged")
-                and self.mcp_server.event_list_changed
-            ):
-                acknowledged["eventsListChanged"] = True
-            self.event(
-                {
-                    "jsonrpc": "2.0",
-                    "method": "notifications/subscriptions/acknowledged",
-                    "params": {
-                        "_meta": {"io.modelcontextprotocol/subscriptionId": id},
-                        "notifications": acknowledged,
-                    },
-                }
-            )
-            return self.stream(prefix="sub", tag=id)
+            return self._modern_subscriptions_listen(id, params)
         return self.json(
             id, error={"code": -32601, "message": "Method not found"}, status=404
         )
@@ -586,52 +602,53 @@ class Handler(BaseHTTPRequestHandler):
             id, error={"code": -32601, "message": "Method not found"}, status=200
         )
 
-    def event_poll(self, id: Any, params: dict[str, Any]) -> None:
-        """One self-contained poll: no per-client state, and only this
-        subscription's occurrences. The cursor is a position in the global
-        history, so two subscriptions to different names may each see their
-        own occurrences from the same position."""
+    def _validate_event_poll(self, id: Any, name: Any, params: dict[str, Any]) -> bool:
         server = self.mcp_server
-        name = params.get("name")
         arguments = params.get("arguments") or {}
-        if server.events_poll_delay:
-            time.sleep(server.events_poll_delay)
         if name not in [event["name"] for event in server.event_types]:
-            return self.json(
-                id, error={"code": -32023, "message": "no such event type"}
-            )
+            self.json(id, error={"code": -32023, "message": "no such event type"})
+            return False
         if self.headers.get("mcp-name") != name:
-            return self.json(
+            self.json(
                 id,
                 error={"code": -32020, "message": "Header mismatch: Mcp-Name"},
                 status=400,
             )
+            return False
         # An annotated argument is mirrored into its header, as for a tool.
         region = arguments.get("region")
         if region is not None and self.headers.get("mcp-param-region") != region:
-            return self.json(
+            self.json(
                 id,
                 error={"code": -32020, "message": "Header mismatch: Mcp-Param-Region"},
                 status=400,
             )
+            return False
         max_events = params.get("maxEvents")
         if max_events is not None and not 0 < max_events <= 50:
-            return self.json(
-                id, error={"code": -32602, "message": "maxEvents must be 1..50"}
-            )
+            self.json(id, error={"code": -32602, "message": "maxEvents must be 1..50"})
+            return False
         if server.event_error is not None:
             error, server.event_error = server.event_error, None
-            return self.json(id, error=error)
-        with server.answered:
-            log = list(server.event_log)
-            floor = server.event_floor
-        limit = max_events if max_events is not None else 50
-        cursor = params.get("cursor")
-        max_age = params.get("maxAgeMs")
+            self.json(id, error=error)
+            return False
+        return True
+
+    @staticmethod
+    def _select_poll_events(
+        log: list[dict[str, Any]],
+        floor: int,
+        name: Any,
+        cursor: str | None,
+        max_age: Any,
+        limit: int,
+    ) -> tuple[list[dict[str, Any]], int, bool, bool]:
         # `maxAgeMs` is ignored for a null cursor, which already starts now.
-        age_floor = None
-        if cursor is not None and isinstance(max_age, int):
-            age_floor = now_ms() - max_age
+        age_floor = (
+            now_ms() - max_age
+            if cursor is not None and isinstance(max_age, int)
+            else None
+        )
         truncated = False
         if cursor is None:
             position = len(log)
@@ -640,7 +657,7 @@ class Handler(BaseHTTPRequestHandler):
             if position < floor:
                 position = floor
                 truncated = True
-        selected = []
+        selected: list[dict[str, Any]] = []
         while position < len(log) and len(selected) < limit:
             item = log[position]
             position += 1
@@ -651,14 +668,10 @@ class Handler(BaseHTTPRequestHandler):
             if item.get("name") == name:
                 selected.append(dict(item))
         has_more = any(item.get("name") == name for item in log[position:])
-        body: dict[str, Any] = {
-            "resultType": server.event_result_type,
-            "events": selected,
-            "cursor": f"cursor-{position}",
-            "truncated": truncated,
-            "hasMore": has_more,
-            "nextPollMs": server.events_next_poll_ms,
-        }
+        return selected, position, truncated, has_more
+
+    def _apply_poll_faults(self, name: Any, body: dict[str, Any]) -> None:
+        server = self.mcp_server
         if server.event_mismatch:
             # One occurrence of another event type: a malformed poll answer.
             server.event_mismatch = False
@@ -681,6 +694,35 @@ class Handler(BaseHTTPRequestHandler):
                     "data": {"pad": "x" * pad},
                 }
             ]
+
+    def event_poll(self, id: Any, params: dict[str, Any]) -> None:
+        """One self-contained poll: no per-client state, and only this
+        subscription's occurrences. The cursor is a position in the global
+        history, so two subscriptions to different names may each see their
+        own occurrences from the same position."""
+        server = self.mcp_server
+        name = params.get("name")
+        if server.events_poll_delay:
+            time.sleep(server.events_poll_delay)
+        if not self._validate_event_poll(id, name, params):
+            return None
+        with server.answered:
+            log = list(server.event_log)
+            floor = server.event_floor
+        max_events = params.get("maxEvents")
+        limit = max_events if max_events is not None else 50
+        selected, position, truncated, has_more = self._select_poll_events(
+            log, floor, name, params.get("cursor"), params.get("maxAgeMs"), limit
+        )
+        body: dict[str, Any] = {
+            "resultType": server.event_result_type,
+            "events": selected,
+            "cursor": f"cursor-{position}",
+            "truncated": truncated,
+            "hasMore": has_more,
+            "nextPollMs": server.events_next_poll_ms,
+        }
+        self._apply_poll_faults(name, body)
         return self.json(id, body)
 
     def accepted(self) -> None:

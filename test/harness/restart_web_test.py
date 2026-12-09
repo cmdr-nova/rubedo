@@ -14,6 +14,7 @@ import os
 import socket
 import subprocess
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
 HOOK = Path(__file__).resolve().parents[2] / "release" / "packages" / "restart-web.sh"
@@ -156,22 +157,61 @@ echo "user$2"
 """
 
 
+def _write_fake_tools(tools: Path) -> None:
+    tools.mkdir()
+    for name, script in (
+        ("systemctl", SYSTEMCTL),
+        ("busctl", BUSCTL),
+        ("runuser", RUNUSER),
+        ("id", ID),
+    ):
+        path = tools / name
+        path.write_text(script, encoding="utf-8")
+        path.chmod(0o755)
+
+
+def _populate_manager(
+    runtime: Path,
+    units: list[Unit],
+    *,
+    bus: bool,
+    listen: Callable[[Path], None],
+) -> None:
+    listen(runtime / "systemd" / "private")
+    if bus:
+        listen(runtime / "bus")
+    (runtime / "units").write_text(
+        "".join(f"{unit} {state}\n" for unit, state, _ in units), encoding="utf-8"
+    )
+    for subdir in ("exec", "shown"):
+        (runtime / subdir).mkdir()
+    for unit, _, commands in units:
+        (runtime / "shown" / unit).write_text(shown(commands) + "\n", encoding="utf-8")
+        if commands is None:
+            continue
+        (runtime / "exec" / object_name(unit)).write_text(
+            json.dumps(
+                {
+                    "type": "a(sasbttttuii)",
+                    "data": [
+                        [path, argv, False, 0, 0, 0, 0, 0, 0, 0]
+                        for path, argv in commands
+                    ],
+                },
+                separators=(",", ":"),
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
+
 def test_only_active_units_of_this_package_restart() -> None:
     with tempfile.TemporaryDirectory(prefix="restart-web-") as directory:
         root = Path(directory)
         tools = root / "bin"
-        tools.mkdir()
-        for name, script in (
-            ("systemctl", SYSTEMCTL),
-            ("busctl", BUSCTL),
-            ("runuser", RUNUSER),
-            ("id", ID),
-        ):
-            path = tools / name
-            path.write_text(script)
-            path.chmod(0o755)
+        _write_fake_tools(tools)
         runtimes = root / "run"
-        sockets = []
+        sockets: list[socket.socket] = []
 
         def listen(path: Path) -> None:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -183,32 +223,7 @@ def test_only_active_units_of_this_package_restart() -> None:
         (runtimes / FAILING / "fail").touch()
         for managers, bus in ((UNITS, True), (PRIVATE_ONLY, False)):
             for uid, units in managers.items():
-                runtime = runtimes / uid
-                listen(runtime / "systemd" / "private")
-                if bus:
-                    listen(runtime / "bus")
-                (runtime / "units").write_text(
-                    "".join(f"{unit} {state}\n" for unit, state, _ in units)
-                )
-                for subdir in ("exec", "shown"):
-                    (runtime / subdir).mkdir()
-                for unit, _, commands in units:
-                    (runtime / "shown" / unit).write_text(shown(commands) + "\n")
-                    if commands is None:
-                        continue
-                    (runtime / "exec" / object_name(unit)).write_text(
-                        json.dumps(
-                            {
-                                "type": "a(sasbttttuii)",
-                                "data": [
-                                    [path, argv, False, 0, 0, 0, 0, 0, 0, 0]
-                                    for path, argv in commands
-                                ],
-                            },
-                            separators=(",", ":"),
-                        )
-                        + "\n"
-                    )
+                _populate_manager(runtimes / uid, units, bus=bus, listen=listen)
         # A runtime directory without a manager is skipped.
         (runtimes / "1003").mkdir()
         restarts = root / "restarts"
@@ -230,7 +245,9 @@ def test_only_active_units_of_this_package_restart() -> None:
                 listener.close()
         assert result.returncode == 0, result.stderr
         restarted = (
-            sorted(restarts.read_text().splitlines()) if restarts.exists() else []
+            sorted(restarts.read_text(encoding="utf-8").splitlines())
+            if restarts.exists()
+            else []
         )
         assert restarted == [
             "1000 systems.albedo.web-native.service",

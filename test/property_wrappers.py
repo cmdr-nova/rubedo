@@ -74,35 +74,53 @@ RUST = [
 ]
 
 
+def _python_rules_and_violations(
+    path: str, text: str
+) -> tuple[list[tuple[re.Pattern[str], str]], list[str]]:
+    hypothesis = re.search(r"^\s*(from|import) hypothesis\b", text, re.MULTILINE)
+    schemathesis = re.search(r"^\s*(from|import) schemathesis\b", text, re.MULTILINE)
+    rules = PYTHON + HYPOTHESIS if (hypothesis or schemathesis) else PYTHON
+    direct: list[str] = []
+    if ((hypothesis and "@given(" in text) or schemathesis) and not (
+        re.search(r"^\s*import hypothesis_profiles\b", text, re.MULTILINE)
+    ):
+        direct.append(
+            f"{path}:1: import hypothesis_profiles to run a property ({DOCS})"
+        )
+    return rules, direct
+
+
+def _rust_proptest_violations(path: str, text: str) -> list[str]:
+    return [
+        f"{path}:{line(text, match.start())}: start proptest! with "
+        f"#![proptest_config(crate::property::config(n))] ({DOCS})"
+        for match in re.finditer(r"proptest!\s*\{\s*(?P<head>[^\n]*)", text)
+        if "crate::property::config(" not in match.group("head")
+    ]
+
+
+def _rules_for_path(
+    path: str, text: str
+) -> tuple[list[tuple[re.Pattern[str], str]], list[str]]:
+    if path.endswith(".gleam"):
+        return GLEAM, []
+    if path.endswith("_test.go"):
+        return GO, []
+    if path.endswith((".mjs", ".js", ".ts")) and path.startswith("web/"):
+        return JS, []
+    if path.endswith(".py"):
+        return _python_rules_and_violations(path, text)
+    if path.endswith(".rs"):
+        return RUST, _rust_proptest_violations(path, text)
+    return [], []
+
+
 def violations(path: str, text: str) -> Iterator[str]:
     """Each rule `text`, the contents of `path`, breaks, as `path:line: why`."""
     if path in WRAPPERS or "/build/" in f"/{path}" or "node_modules/" in path:
         return
-    rules: list[tuple[re.Pattern[str], str]] = []
-    if path.endswith(".gleam"):
-        rules = GLEAM
-    elif path.endswith("_test.go"):
-        rules = GO
-    elif path.endswith((".mjs", ".js", ".ts")) and path.startswith("web/"):
-        rules = JS
-    elif path.endswith(".py"):
-        hypothesis = re.search(r"^\s*(from|import) hypothesis\b", text, re.MULTILINE)
-        schemathesis = re.search(
-            r"^\s*(from|import) schemathesis\b", text, re.MULTILINE
-        )
-        rules = PYTHON + HYPOTHESIS if (hypothesis or schemathesis) else PYTHON
-        if ((hypothesis and "@given(" in text) or schemathesis) and not (
-            re.search(r"^\s*import hypothesis_profiles\b", text, re.MULTILINE)
-        ):
-            yield f"{path}:1: import hypothesis_profiles to run a property ({DOCS})"
-    elif path.endswith(".rs"):
-        rules = RUST
-        for match in re.finditer(r"proptest!\s*\{\s*(?P<head>[^\n]*)", text):
-            if "crate::property::config(" not in match.group("head"):
-                yield (
-                    f"{path}:{line(text, match.start())}: start proptest! with "
-                    f"#![proptest_config(crate::property::config(n))] ({DOCS})"
-                )
+    rules, direct = _rules_for_path(path, text)
+    yield from direct
     for pattern, message in rules:
         for match in pattern.finditer(text):
             yield f"{path}:{line(text, match.start())}: {message} ({DOCS})"

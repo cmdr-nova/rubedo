@@ -197,6 +197,20 @@ def _attribute_owner(
     return excluded
 
 
+def _propagate_descendants(
+    owner_of: dict[int, tuple[str, str | None]],
+    children: dict[int, list[Row]],
+    excluded: set[int],
+) -> None:
+    queue = list(owner_of)
+    while queue:
+        pid = queue.pop()
+        for child in children.get(pid, []):
+            if child.pid not in owner_of and child.pid not in excluded:
+                owner_of[child.pid] = owner_of[pid]
+                queue.append(child.pid)
+
+
 def attribute(
     owners: Sequence[Mapping[str, object]],
     rows: list[Row],
@@ -232,13 +246,7 @@ def attribute(
         )
     for pid in excluded:
         owner_of.pop(pid, None)
-    queue = list(owner_of)
-    while queue:
-        pid = queue.pop()
-        for child in children.get(pid, []):
-            if child.pid not in owner_of and child.pid not in excluded:
-                owner_of[child.pid] = owner_of[pid]
-                queue.append(child.pid)
+    _propagate_descendants(owner_of, children, excluded)
     found: dict[str, list[dict[str, object]]] = {}
     for row in rows:
         if row.pid in owner_of:

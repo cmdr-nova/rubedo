@@ -338,6 +338,28 @@ def until(
     pytest.fail("event socket did not deliver the expected reply")
 
 
+def _record_multiplex_reply(
+    reply: dict[str, Any],
+    sessions: dict[str, str],
+    observed: dict[str, list[str]],
+    completed: set[str],
+    listed: set[str],
+) -> bool:
+    key = reply["key"]
+    if key in sessions:
+        batch = reply["batch"]
+        observed[key].extend(user_texts(batch))
+        if any(e["type"] == "turn_completed" for e in batch["events"]):
+            completed.add(key)
+    elif key == "roots":
+        for event in reply["batch"]["events"]:
+            if event["type"] == "activity":
+                listed.add(event["data"]["session_id"])
+            elif event["type"] == "invalidate":
+                listed.update(event["data"]["session_ids"])
+    return len(completed) == 2 and listed.issuperset(sessions.values())
+
+
 def test_multiplexes_sessions_and_list_and_ends_only_the_deleted_subscription() -> None:
     with (
         Provider(lambda _: text("socket answer")) as provider,
@@ -362,26 +384,16 @@ def test_multiplexes_sessions_and_list_and_ends_only_the_deleted_subscription() 
 
         for key, session in sessions.items():
             app.prompt(session, f"question for {key}").close()
-        observed = {key: [] for key in sessions}
-        completed = set()
-        listed = set()
+        observed: dict[str, list[str]] = {key: [] for key in sessions}
+        completed: set[str] = set()
+        listed: set[str] = set()
 
-        def both_completed(reply: dict[str, Any]) -> bool:
-            key = reply["key"]
-            if key in sessions:
-                batch = reply["batch"]
-                observed[key].extend(user_texts(batch))
-                if any(e["type"] == "turn_completed" for e in batch["events"]):
-                    completed.add(key)
-            elif key == "roots":
-                for event in reply["batch"]["events"]:
-                    if event["type"] == "activity":
-                        listed.add(event["data"]["session_id"])
-                    elif event["type"] == "invalidate":
-                        listed.update(event["data"]["session_ids"])
-            return len(completed) == 2 and listed.issuperset(sessions.values())
-
-        until(connection, both_completed)
+        until(
+            connection,
+            lambda reply: _record_multiplex_reply(
+                reply, sessions, observed, completed, listed
+            ),
+        )
         assert observed == {key: [f"question for {key}"] for key in sessions}
         for session in sessions.values():
             app.idle(session)

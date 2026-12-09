@@ -56,41 +56,63 @@ def memory_stat(group: Path) -> dict[str, int]:
     return out
 
 
+_EXACT_KINDS = {
+    "erl_child_setup": "beam:aux",
+    "epmd": "beam:aux",
+    "inet_gethost": "beam:aux",
+    "heart": "beam:aux",
+    "go": "go:build",
+    "compile": "go:build",
+    "link": "go:build",
+    "asm": "go:build",
+    "vet": "go:build",
+    "cgo": "go:build",
+    "gopls": "go:build",
+    "cargo": "rust:build",
+    "rustc": "rust:build",
+    "cc": "rust:build",
+    "ld": "rust:build",
+    "cc1": "rust:build",
+    "collect2": "rust:build",
+    "gleam": "gleam:cli",
+    "node": "node",
+    "npm": "node",
+    "MainThread": "node",
+    "albedo": "cli",
+}
+
+
+def _beam_kind(pid: str, argv: list[str]) -> str:
+    joined = " ".join(argv)
+    if "albedo_test" in joined or "gleam@@main" in joined:
+        return "beam:gleam-test"
+    try:
+        environ = Path(f"/proc/{pid}/environ").read_bytes()
+    except OSError:
+        environ = b""
+    return "beam:test-daemon" if DAEMON_MARK.encode() in environ else "beam:other"
+
+
+def _python_kind(argv: list[str]) -> str:
+    script = next((Path(a).name for a in argv[1:] if a.endswith(".py")), "?")
+    return ("kernel:" if script.startswith("albedo_") else "py:") + script
+
+
 def kind(pid: str, comm: str, argv: list[str]) -> str:
     if comm.startswith("albedo-") and comm != "albedo-render":
         return "kernel:" + comm[len("albedo-") :]
-    joined = " ".join(argv)
     if comm == "beam.smp":
-        if "albedo_test" in joined or "gleam@@main" in joined:
-            return "beam:gleam-test"
-        try:
-            environ = Path(f"/proc/{pid}/environ").read_bytes()
-        except OSError:
-            environ = b""
-        if DAEMON_MARK.encode() in environ:
-            return "beam:test-daemon"
-        return "beam:other"
-    if comm in ("erl_child_setup", "epmd", "inet_gethost", "heart"):
-        return "beam:aux"
-    if comm in ("go", "compile", "link", "asm", "vet", "cgo", "gopls"):
-        return "go:build"
+        return _beam_kind(pid, argv)
+    if matched := _EXACT_KINDS.get(comm):
+        return matched
     if comm.endswith(".test"):
         return "go:test-binary"
-    if comm in ("cargo", "rustc", "cc", "ld", "cc1", "collect2") or comm.startswith(
-        "ld."
-    ):
+    if comm.startswith("ld."):
         return "rust:build"
-    if comm == "gleam":
-        return "gleam:cli"
-    if comm in ("node", "npm", "MainThread") or comm.startswith("node"):
+    if comm.startswith("node"):
         return "node"
-    if comm == "albedo":
-        return "cli"
     if comm.startswith("python"):
-        script = next((Path(a).name for a in argv[1:] if a.endswith(".py")), "?")
-        if script.startswith("albedo_"):
-            return "kernel:" + script
-        return "py:" + script
+        return _python_kind(argv)
     return "other:" + comm
 
 
@@ -101,6 +123,43 @@ def home(pid: str) -> str:
         return ""
     found = next((v for v in environ if v.startswith(DAEMON_MARK.encode())), b"")
     return found[len(DAEMON_MARK) :].decode(errors="replace")
+
+
+def _read_pss(proc: Path) -> int:
+    for line in (proc / "smaps_rollup").read_text(encoding="utf-8").splitlines():
+        if line.startswith("Pss:"):
+            return int(line.split()[1]) * 1024
+    return 0
+
+
+def _read_proc_metrics(
+    proc: Path, own: str, *, with_pss: bool
+) -> tuple[str, list[str], int, int] | None:
+    try:
+        if (proc / "cgroup").read_text(encoding="utf-8") != own:
+            return None
+        comm = (proc / "comm").read_text(encoding="utf-8").strip()
+        argv = (proc / "cmdline").read_bytes().decode(errors="replace").split("\0")
+        rss = int((proc / "statm").read_text(encoding="utf-8").split()[1]) * 4096
+        pss = _read_pss(proc) if with_pss else 0
+    except OSError, ValueError, IndexError:
+        return None
+    return (comm, argv, rss, pss) if rss else None
+
+
+def _read_proc_detail(
+    proc: Path, pid: str, name: str, rss: int, argv: list[str]
+) -> list[int | str] | None:
+    try:
+        stat = (proc / "stat").read_text(encoding="utf-8")
+    except OSError:
+        return None
+    ppid = int(stat.rsplit(")", 1)[1].split()[1])
+    try:
+        cwd = str((proc / "cwd").readlink())
+    except OSError:
+        cwd = ""
+    return [int(pid), ppid, name, home(pid), rss, cwd, " ".join(argv)[:300]]
 
 
 def processes(
@@ -117,38 +176,16 @@ def processes(
         pid = proc.name
         if not pid.isdigit() or pid == me:
             continue
-        try:
-            if (proc / "cgroup").read_text(encoding="utf-8") != own:
-                continue
-            comm = (proc / "comm").read_text(encoding="utf-8").strip()
-            argv = (proc / "cmdline").read_bytes().decode(errors="replace").split("\0")
-            rss = int((proc / "statm").read_text(encoding="utf-8").split()[1]) * 4096
-            pss = 0
-            if with_pss:
-                for line in (
-                    (proc / "smaps_rollup").read_text(encoding="utf-8").splitlines()
-                ):
-                    if line.startswith("Pss:"):
-                        pss = int(line.split()[1]) * 1024
-                        break
-        except OSError, ValueError, IndexError:
+        metrics = _read_proc_metrics(proc, own, with_pss=with_pss)
+        if metrics is None:
             continue
-        if rss == 0:
-            continue
+        comm, argv, rss, pss = metrics
         name = kind(pid, comm, argv)
         if name.startswith("kernel:") or name == "beam:test-daemon":
-            try:
-                stat = (proc / "stat").read_text(encoding="utf-8")
-            except OSError:
+            row = _read_proc_detail(proc, pid, name, rss, argv)
+            if row is None:
                 continue
-            ppid = int(stat.rsplit(")", 1)[1].split()[1])
-            try:
-                cwd = str((proc / "cwd").readlink())
-            except OSError:
-                cwd = ""
-            detail.append(
-                [int(pid), ppid, name, home(pid), rss, cwd, " ".join(argv)[:300]]
-            )
+            detail.append(row)
         entry = totals.setdefault(name, {"n": 0, "rss": 0, "pss": 0})
         entry["n"] += 1
         entry["rss"] += rss

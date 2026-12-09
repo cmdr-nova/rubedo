@@ -105,6 +105,47 @@ def durations() -> dict[str, float]:
     return result
 
 
+_INFRA_FILES = frozenset(
+    {"e2e/harness.py", "e2e/fake_provider.py", "e2e/scenario_files.py"}
+)
+
+
+def _add_extension_candidates(
+    path: str, candidates: dict[str, str], must_keep: set[str]
+) -> None:
+    # An extension's own scenarios cover every change inside it.
+    parts = Path(path).parts
+    if len(parts) <= 2 or parts[0] != "extensions":
+        return
+    for scenario in scenario_files.extension_files(parts[1]):
+        candidates[scenario.name] = f"{path} is inside extension {parts[1]}"
+        must_keep.add(scenario.name)
+
+
+def _add_area_candidates(
+    path: str,
+    rules: dict[str, list[str]],
+    candidates: dict[str, str],
+    must_keep: set[str],
+) -> None:
+    for pattern, files in rules.items():
+        if fnmatch.fnmatch(path, pattern):
+            for name in files:
+                candidates[name] = f"{path} matches {pattern}"
+                must_keep.add(name)
+            return
+
+
+def _add_token_candidates(path: str, candidates: dict[str, str]) -> None:
+    path_tokens = tokens(path)
+    for test in scenario_files.files():
+        shared = path_tokens & tokens(test.stem)
+        if shared:
+            candidates.setdefault(
+                test.name, f"token match {', '.join(sorted(shared))} from {path}"
+            )
+
+
 def _collect_candidates(
     paths: Collection[str],
     rules: dict[str, list[str]],
@@ -113,7 +154,7 @@ def _collect_candidates(
     candidates: dict[str, str] = {}
     must_keep: set[str] = set()
     for path in paths:
-        if path in {"e2e/harness.py", "e2e/fake_provider.py", "e2e/scenario_files.py"}:
+        if path in _INFRA_FILES:
             for name in SMOKE:
                 reasons[name] = f"E2E infrastructure change {path}"
             continue
@@ -123,25 +164,9 @@ def _collect_candidates(
                 candidates[name] = f"changed {path}"
                 must_keep.add(name)
             continue
-        # An extension's own scenarios cover every change inside it.
-        parts = Path(path).parts
-        if len(parts) > 2 and parts[0] == "extensions":
-            for scenario in scenario_files.extension_files(parts[1]):
-                candidates[scenario.name] = f"{path} is inside extension {parts[1]}"
-                must_keep.add(scenario.name)
-        for pattern, files in rules.items():
-            if fnmatch.fnmatch(path, pattern):
-                for name in files:
-                    candidates[name] = f"{path} matches {pattern}"
-                    must_keep.add(name)
-                break
-        path_tokens = tokens(path)
-        for test in scenario_files.files():
-            shared = path_tokens & tokens(test.stem)
-            if shared:
-                candidates.setdefault(
-                    test.name, f"token match {', '.join(sorted(shared))} from {path}"
-                )
+        _add_extension_candidates(path, candidates, must_keep)
+        _add_area_candidates(path, rules, candidates, must_keep)
+        _add_token_candidates(path, candidates)
     return candidates, must_keep
 
 

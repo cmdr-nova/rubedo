@@ -35,6 +35,28 @@ def b64url(text: str) -> str:
     return base64.urlsafe_b64encode(text.encode()).decode().rstrip("=")
 
 
+def _parse_uploaded_file(head: str, idx: int, content: bytes) -> tuple[str, str, bytes]:
+    fn_m = re.search(r'filename="([^"]+)"', head)
+    ct_m = re.search(r"Content-Type:\s*([^\r\n]+)", head, re.I)
+    return (
+        fn_m.group(1) if fn_m else f"file-{idx}",
+        ct_m.group(1).strip() if ct_m else "application/octet-stream",
+        content,
+    )
+
+
+def _split_multipart_part(part: bytes) -> tuple[str, str, bytes] | None:
+    if part.startswith(b"--") or b"\r\n\r\n" not in part:
+        return None
+    raw_head, rest = part.split(b"\r\n\r\n", 1)
+    content = rest[:-2] if rest.endswith(b"\r\n") else rest
+    head = raw_head.decode("latin1")
+    name_m = re.search(r'name="([^"]+)"', head)
+    if not name_m:
+        return None
+    return name_m.group(1), head, content
+
+
 def parse_multipart(
     content_type: str, body: bytes
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
@@ -44,38 +66,26 @@ def parse_multipart(
     payload: dict[str, Any] = {}
     uploaded: dict[int, tuple[str, str, bytes]] = {}
     for part in body.split(b"--" + boundary)[1:]:
-        if part.startswith(b"--") or b"\r\n\r\n" not in part:
+        parsed = _split_multipart_part(part)
+        if parsed is None:
             continue
-        raw_head, rest = part.split(b"\r\n\r\n", 1)
-        content = rest[:-2] if rest.endswith(b"\r\n") else rest
-        head = raw_head.decode("latin1")
-        name_m = re.search(r'name="([^"]+)"', head)
-        if not name_m:
-            continue
-        field = name_m.group(1)
+        field, head, content = parsed
         if field == "payload_json":
             payload = json.loads(content)
         elif field.startswith("files[") and field.endswith("]"):
             idx = int(field[6:-1])
-            fn_m = re.search(r'filename="([^"]+)"', head)
-            ct_m = re.search(r"Content-Type:\s*([^\r\n]+)", head, re.I)
-            uploaded[idx] = (
-                fn_m.group(1) if fn_m else f"file-{idx}",
-                ct_m.group(1).strip() if ct_m else "application/octet-stream",
-                content,
-            )
-    attachments: list[dict[str, Any]] = []
-    for index, (filename, mime, raw) in sorted(uploaded.items()):
-        attachments.append(
-            {
-                "id": str(index),
-                "filename": filename,
-                "url": f"http://127.0.0.1/attachments/{filename}",
-                "content_type": mime,
-                "size": len(raw),
-                "data": raw.decode("utf-8", errors="replace"),
-            }
-        )
+            uploaded[idx] = _parse_uploaded_file(head, idx, content)
+    attachments = [
+        {
+            "id": str(index),
+            "filename": filename,
+            "url": f"http://127.0.0.1/attachments/{filename}",
+            "content_type": mime,
+            "size": len(raw),
+            "data": raw.decode("utf-8", errors="replace"),
+        }
+        for index, (filename, mime, raw) in sorted(uploaded.items())
+    ]
     return payload, attachments
 
 
@@ -783,40 +793,106 @@ class FakeDiscord:
         )
 
     @staticmethod
+    def _walk_components(node: Any) -> list[dict[str, Any]]:
+        if isinstance(node, list):
+            return [
+                found for item in node for found in FakeDiscord._walk_components(item)
+            ]
+        if not isinstance(node, dict):
+            return []
+        return [
+            node,
+            *FakeDiscord._walk_components(node.get("components")),
+            *FakeDiscord._walk_components(node.get("accessory")),
+        ]
+
+    @staticmethod
+    def _refuse_component_flags(
+        data: dict[str, Any], nodes: list[dict[str, Any]]
+    ) -> str | None:
+        if int(data.get("flags") or 0) & (1 << 15) == 0:
+            if any(node.get("type", 0) >= 9 for node in nodes):
+                return "layout components need the IS_COMPONENTS_V2 flag"
+        elif data.get("content") or data.get("embeds"):
+            return "content and embeds do not work with IS_COMPONENTS_V2"
+        return None
+
+    @staticmethod
+    def _refuse_component_node(node: dict[str, Any]) -> str | None:
+        if node.get("type") == 1 and len(node.get("components") or []) > 5:
+            return "an action row holds at most five components"
+        if node.get("type") == 2 and len(node.get("label") or "") > 80:
+            return "a button label is at most 80 characters"
+        return None
+
+    @staticmethod
     def _refuse_components(data: dict[str, Any]) -> str | None:
         """Why Discord would refuse a message's components, from the limits its
         component reference states; None for a message it would take."""
         components = data.get("components")
         if components is None:
             return None
-
-        def walk(node: Any) -> list[dict[str, Any]]:
-            if isinstance(node, list):
-                return [found for item in node for found in walk(item)]
-            if not isinstance(node, dict):
-                return []
-            return [node, *walk(node.get("components")), *walk(node.get("accessory"))]
-
-        nodes = walk(components)
-        if int(data.get("flags") or 0) & (1 << 15) == 0:
-            if any(node.get("type", 0) >= 9 for node in nodes):
-                return "layout components need the IS_COMPONENTS_V2 flag"
-        elif data.get("content") or data.get("embeds"):
-            return "content and embeds do not work with IS_COMPONENTS_V2"
+        nodes = FakeDiscord._walk_components(components)
+        flag_refusal = FakeDiscord._refuse_component_flags(data, nodes)
+        if flag_refusal is not None:
+            return flag_refusal
         if len(nodes) > 40:
             return "a message holds at most 40 components"
         ids = [node["custom_id"] for node in nodes if "custom_id" in node]
         if len(set(ids)) != len(ids) or any(not 1 <= len(i) <= 100 for i in ids):
             return "custom_id must be unique and 1-100 characters"
         for node in nodes:
-            if node.get("type") == 1 and len(node.get("components") or []) > 5:
-                return "an action row holds at most five components"
-            if node.get("type") == 2 and len(node.get("label") or "") > 80:
-                return "a button label is at most 80 characters"
+            node_refusal = FakeDiscord._refuse_component_node(node)
+            if node_refusal is not None:
+                return node_refusal
         text = sum(len(node.get("content") or "") for node in nodes)
         if text > 4000:
             return "text displays hold at most 4000 characters together"
         return None
+
+    def _interaction_callback(
+        self, interaction_id: str, token: str, data: dict[str, Any]
+    ) -> tuple[int, Any]:
+        if (
+            interaction_id not in self._interactions
+            or token != f"token-{interaction_id}"
+        ):
+            return 404, {"message": "Unknown interaction", "code": 10062}
+        if interaction_id in self._answered:
+            return 400, {
+                "message": "Interaction has already been acknowledged.",
+                "code": 40060,
+            }
+        # A modal's components follow other rules than a message's.
+        refusal = (
+            self._refuse_components(data.get("data") or {})
+            if data.get("type") in (4, 7)
+            else None
+        )
+        if refusal:
+            return 400, {"message": refusal, "code": 50035}
+        self._answered.add(interaction_id)
+        self.callbacks.append({"id": interaction_id, **data})
+        if data.get("type") == 7:
+            channel_id, message_id = self._interactions[interaction_id]
+            self._find(channel_id, message_id).update(data.get("data") or {})
+        return 204, None
+
+    def _webhook_original_edit(
+        self, token: str, data: dict[str, Any]
+    ) -> tuple[int, Any]:
+        interaction_id = token.removeprefix("token-")
+        if interaction_id not in self._answered:
+            return 404, {"message": "Unknown Webhook", "code": 10015}
+        refusal = self._refuse_components(data)
+        if refusal:
+            return 400, {"message": refusal, "code": 50035}
+        channel_id, message_id = self._interactions[interaction_id]
+        self._find(channel_id, message_id).update(data)
+        self.edits.append(
+            {"channel_id": channel_id, "id": message_id, "via": "webhook", **data}
+        )
+        return 200, self._find(channel_id, message_id)
 
     def _interaction_route(
         self, method: str, parts: list[str], data: dict[str, Any]
@@ -827,50 +903,30 @@ class FakeDiscord:
             and parts[3] == "callback"
             and method == "POST"
         ):
-            interaction_id = parts[1]
-            if (
-                interaction_id not in self._interactions
-                or parts[2] != f"token-{interaction_id}"
-            ):
-                return 404, {"message": "Unknown interaction", "code": 10062}
-            if interaction_id in self._answered:
-                return 400, {
-                    "message": "Interaction has already been acknowledged.",
-                    "code": 40060,
-                }
-            # A modal's components follow other rules than a message's.
-            refusal = (
-                self._refuse_components(data.get("data") or {})
-                if data.get("type") in (4, 7)
-                else None
-            )
-            if refusal:
-                return 400, {"message": refusal, "code": 50035}
-            self._answered.add(interaction_id)
-            self.callbacks.append({"id": interaction_id, **data})
-            if data.get("type") == 7:
-                channel_id, message_id = self._interactions[interaction_id]
-                self._find(channel_id, message_id).update(data.get("data") or {})
-            return 204, None
+            return self._interaction_callback(parts[1], parts[2], data)
         if (
             len(parts) == 5
             and parts[0] == "webhooks"
             and parts[3:] == ["messages", "@original"]
             and method == "PATCH"
         ):
-            interaction_id = parts[2].removeprefix("token-")
-            if interaction_id not in self._answered:
-                return 404, {"message": "Unknown Webhook", "code": 10015}
-            refusal = self._refuse_components(data)
-            if refusal:
-                return 400, {"message": refusal, "code": 50035}
-            channel_id, message_id = self._interactions[interaction_id]
-            self._find(channel_id, message_id).update(data)
-            self.edits.append(
-                {"channel_id": channel_id, "id": message_id, "via": "webhook", **data}
-            )
-            return 200, self._find(channel_id, message_id)
+            return self._webhook_original_edit(parts[2], data)
         return 404, {"message": "404: Not Found", "code": 0}
+
+    @staticmethod
+    def _decode_rest_body(headers: dict[str, str], body: bytes) -> dict[str, Any]:
+        content_type = headers.get("content-type", "")
+        if content_type.startswith("multipart/form-data"):
+            data, uploaded = parse_multipart(content_type, body)
+            data["_uploaded"] = uploaded
+            return data
+        return json.loads(body) if body else {}
+
+    def _user_route(self, user_id: str) -> tuple[int, Any]:
+        user = self.bot if user_id == "@me" else self.users.get(user_id)
+        return (
+            (200, user) if user else (404, {"message": "Unknown User", "code": 10013})
+        )
 
     def _rest(
         self, method: str, target: str, headers: dict[str, str], body: bytes
@@ -880,38 +936,23 @@ class FakeDiscord:
         path = re.sub(r"^/api/v\d+", "", url.path)
         self.requests.append((method, path))
         authorization = headers.get("authorization", "")
-        if not authorization.startswith("Bot ") or (
-            authorization.removeprefix("Bot ") != self.token
-        ):
+        if authorization != f"Bot {self.token}":
             return 401, {"message": "401: Unauthorized", "code": 0}
         if self._throttle > 0:
             self._throttle -= 1
             return 429, {"message": "rate limited", "retry_after": self._throttle_after}
-        content_type = headers.get("content-type", "")
-        if content_type.startswith("multipart/form-data"):
-            data, uploaded = parse_multipart(content_type, body)
-            data["_uploaded"] = uploaded
-        else:
-            data = json.loads(body) if body else {}
+        data = self._decode_rest_body(headers, body)
         parts = [urllib.parse.unquote(p) for p in path.strip("/").split("/")]
         if parts == ["gateway", "bot"] and method == "GET":
             return 200, {"url": self.gateway_url, "shards": 1}
         if parts == ["users", "@me", "channels"] and method == "POST":
             return 200, self._open_dm(str(data["recipient_id"]))
         if len(parts) == 2 and parts[0] == "users" and method == "GET":
-            user = self.users.get(parts[1])
-            if parts[1] == "@me":
-                user = self.bot
-            return (
-                (200, user)
-                if user
-                else (404, {"message": "Unknown User", "code": 10013})
-            )
+            return self._user_route(parts[1])
         if parts[0] in ("interactions", "webhooks"):
             return self._interaction_route(method, parts, data)
         if len(parts) >= 2 and parts[0] == "channels":
-            channel_id = parts[1]
-            if channel_id not in self.channels:
+            if parts[1] not in self.channels:
                 return 404, {"message": "Unknown Channel", "code": 10003}
             return self._channel_route(method, parts, query, data)
         return 404, {"message": "404: Not Found", "code": 0}
@@ -928,44 +969,62 @@ class FakeDiscord:
             self.messages[channel_id] = []
         return self.channels[self.dm_channels[user_id]]
 
+    def _post_channel_message(
+        self, channel_id: str, data: dict[str, Any]
+    ) -> tuple[int, Any]:
+        reference = data.get("message_reference") or {}
+        uploaded = data.get("_uploaded") or []
+        refusal = self._refuse_components(data)
+        if refusal:
+            return 400, {"message": refusal, "code": 50035}
+        card = {key: data[key] for key in ("flags", "components") if key in data}
+        sent_id = self._add_message(
+            channel_id,
+            data.get("content", ""),
+            self.bot,
+            None,
+            None,
+            reference.get("message_id"),
+            uploaded,
+            None,
+            card or None,
+        )
+        message = self._find(channel_id, sent_id)
+        self.sent.append(
+            {
+                "channel_id": channel_id,
+                "id": sent_id,
+                "content": data.get("content", ""),
+                "message_reference": data.get("message_reference"),
+                "allowed_mentions": data.get("allowed_mentions"),
+                "attachments": uploaded,
+                **card,
+            }
+        )
+        return 200, message
+
+    def _patch_channel_message(
+        self, channel_id: str, message_id: str, data: dict[str, Any]
+    ) -> tuple[int, Any]:
+        try:
+            message = self._find(channel_id, message_id)
+        except StopIteration:
+            return 404, {"message": "Unknown Message", "code": 10008}
+        refusal = self._refuse_components(data)
+        if refusal:
+            return 400, {"message": refusal, "code": 50035}
+        message.update(data)
+        self.edits.append({"channel_id": channel_id, "id": message_id, **data})
+        return 200, message
+
     def _channel_route(
         self, method: str, parts: list[str], query: dict[str, str], data: dict[str, Any]
     ) -> tuple[int, Any]:
         channel_id = parts[1]
-        channel = self.channels[channel_id]
         if len(parts) == 2 and method == "GET":
-            return 200, channel
+            return 200, self.channels[channel_id]
         if parts[2:] == ["messages"] and method == "POST":
-            reference = data.get("message_reference") or {}
-            uploaded = data.get("_uploaded") or []
-            refusal = self._refuse_components(data)
-            if refusal:
-                return 400, {"message": refusal, "code": 50035}
-            card = {key: data[key] for key in ("flags", "components") if key in data}
-            sent_id = self._add_message(
-                channel_id,
-                data.get("content", ""),
-                self.bot,
-                None,
-                None,
-                reference.get("message_id"),
-                uploaded,
-                None,
-                card or None,
-            )
-            message = self._find(channel_id, sent_id)
-            self.sent.append(
-                {
-                    "channel_id": channel_id,
-                    "id": sent_id,
-                    "content": data.get("content", ""),
-                    "message_reference": data.get("message_reference"),
-                    "allowed_mentions": data.get("allowed_mentions"),
-                    "attachments": uploaded,
-                    **card,
-                }
-            )
-            return 200, message
+            return self._post_channel_message(channel_id, data)
         if parts[2:] == ["messages"] and method == "GET":
             return 200, self._history(channel_id, query)
         if len(parts) == 4 and parts[2] == "messages" and method == "GET":
@@ -974,16 +1033,7 @@ class FakeDiscord:
             except StopIteration:
                 return 404, {"message": "Unknown Message", "code": 10008}
         if len(parts) == 4 and parts[2] == "messages" and method == "PATCH":
-            try:
-                message = self._find(channel_id, parts[3])
-            except StopIteration:
-                return 404, {"message": "Unknown Message", "code": 10008}
-            refusal = self._refuse_components(data)
-            if refusal:
-                return 400, {"message": refusal, "code": 50035}
-            message.update(data)
-            self.edits.append({"channel_id": channel_id, "id": parts[3], **data})
-            return 200, message
+            return self._patch_channel_message(channel_id, parts[3], data)
         if len(parts) == 7 and parts[2] == "messages" and parts[4] == "reactions":
             self.reactions.append(
                 {"channel_id": channel_id, "message_id": parts[3], "emoji": parts[5]}

@@ -304,22 +304,14 @@ class _Schema:
 
     # decoding
 
-    def decode(self, type_name: str, data: bytes) -> _Decoded:
-        """The message as a dict of the fields present on the wire, maps as dicts."""
-        message = self.message(type_name)
-        out = _Decoded()
-        for number, wire, value in _wire_fields(data):
-            spec = message.fields.get(number)
-            if spec is None:
-                continue
-            if spec.repeated and wire == 2 and spec.type not in _DELIMITED:
-                items = self._unpack(spec, value if isinstance(value, bytes) else b"")
-            else:
-                items = [self._value(spec, wire, value)]
-            if spec.repeated:
-                _expect(out.setdefault(spec.name, []), list).extend(items)
-            else:
-                out[spec.name] = items[-1]
+    def _decode_wire_items(
+        self, spec: _Field, wire: int, value: int | bytes
+    ) -> list[object]:
+        if spec.repeated and wire == 2 and spec.type not in _DELIMITED:
+            return self._unpack(spec, value if isinstance(value, bytes) else b"")
+        return [self._value(spec, wire, value)]
+
+    def _materialize_maps(self, message: _Message, out: _Decoded) -> None:
         for spec in message.fields.values():
             if spec.name in out and self._is_map(spec):
                 entry = self.message(spec.type_name).fields
@@ -329,6 +321,21 @@ class _Schema:
                     )
                     for item in out.repeated(spec.name, _Decoded)
                 }
+
+    def decode(self, type_name: str, data: bytes) -> _Decoded:
+        """The message as a dict of the fields present on the wire, maps as dicts."""
+        message = self.message(type_name)
+        out = _Decoded()
+        for number, wire, value in _wire_fields(data):
+            spec = message.fields.get(number)
+            if spec is None:
+                continue
+            items = self._decode_wire_items(spec, wire, value)
+            if spec.repeated:
+                _expect(out.setdefault(spec.name, []), list).extend(items)
+            else:
+                out[spec.name] = items[-1]
+        self._materialize_maps(message, out)
         return out
 
     def _is_map(self, spec: _Field) -> bool:
@@ -381,6 +388,35 @@ class _Schema:
 
     # encoding
 
+    def _prepare_field_items(
+        self, key: str, spec: _Field, item: object
+    ) -> list[object]:
+        if self._is_map(spec):
+            if not isinstance(item, Mapping):
+                raise _error(f"{key} takes a mapping", code="invalid_request")
+            return [{"key": k, "value": v} for k, v in item.items()]
+        if spec.repeated:
+            if isinstance(item, (str, bytes, Mapping)) or not isinstance(
+                item, Iterable
+            ):
+                raise _error(f"{key} takes a list", code="invalid_request")
+            return list(item)
+        return [item]
+
+    def _encode_field_items(
+        self, type_name: str, spec: _Field, items: list[object]
+    ) -> bytearray:
+        encoded = bytearray()
+        for one in items:
+            try:
+                encoded += self._encode_field(spec, one)
+            except (TypeError, ValueError, OverflowError, struct.error) as error:
+                raise _error(
+                    f"{type_name.lstrip('.')}.{spec.name}: {error}",
+                    code="invalid_request",
+                ) from error
+        return encoded
+
     def encode(self, type_name: str, value: Mapping[str, object]) -> bytes:
         """Serialize a dict keyed by proto (or JSON) field names; None values
         are skipped."""
@@ -396,26 +432,8 @@ class _Schema:
                     + ", ".join(f.name for f in message.fields.values()),
                     code="invalid_request",
                 )
-            if self._is_map(spec):
-                if not isinstance(item, Mapping):
-                    raise _error(f"{key} takes a mapping", code="invalid_request")
-                items: list[object] = [{"key": k, "value": v} for k, v in item.items()]
-            elif spec.repeated:
-                if isinstance(item, (str, bytes, Mapping)) or not isinstance(
-                    item, Iterable
-                ):
-                    raise _error(f"{key} takes a list", code="invalid_request")
-                items = list(item)
-            else:
-                items = [item]
-            for one in items:
-                try:
-                    out += self._encode_field(spec, one)
-                except (TypeError, ValueError, OverflowError, struct.error) as error:
-                    raise _error(
-                        f"{type_name.lstrip('.')}.{spec.name}: {error}",
-                        code="invalid_request",
-                    ) from error
+            items = self._prepare_field_items(key, spec, item)
+            out += self._encode_field_items(type_name, spec, items)
         return bytes(out)
 
     def _encode_delimited(self, spec: _Field, value: object) -> bytes:

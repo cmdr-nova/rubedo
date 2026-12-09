@@ -978,6 +978,26 @@ class Page:
                 ) from exc
         return copy.deepcopy(receipt)
 
+    @staticmethod
+    def _match_semantic_state(
+        snapshot: Observation,
+        *,
+        state: str,
+        query: NodeQuery,
+    ) -> tuple[bool, Node | None]:
+        matches = find(snapshot, **query)
+        if state == "absent":
+            return (not matches and bool(snapshot["coverage"]["complete"]), None)
+        if state == "present" and matches:
+            if len(matches) != 1:
+                raise SelectionError(
+                    "State query is ambiguous.",
+                    count=len(matches),
+                    query=query,
+                )
+            return True, matches[0]
+        return False, None
+
     async def _poll_semantic(
         self,
         *,
@@ -995,19 +1015,12 @@ class Page:
                     raise
                 await asyncio.sleep(interval)
                 continue
-            matches = find(snapshot, **query)
             last_coverage[:] = [snapshot["coverage"]]
-            if state == "absent" and not matches:
-                if last_coverage[0]["complete"]:
-                    return None
-            elif state == "present" and matches:
-                if len(matches) != 1:
-                    raise SelectionError(
-                        "State query is ambiguous.",
-                        count=len(matches),
-                        query=query,
-                    )
-                return matches[0]
+            matched, node = self._match_semantic_state(
+                snapshot, state=state, query=query
+            )
+            if matched:
+                return node
             await asyncio.sleep(interval)
 
     async def wait_for(

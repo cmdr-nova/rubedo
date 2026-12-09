@@ -171,6 +171,27 @@ def _validate(value: PromptSet) -> None:
     _validate_encoded_size(value)
 
 
+def _merge_compaction(
+    policy: CompactionPolicy | None, incoming: CompactionPolicy | None
+) -> CompactionPolicy | None:
+    if incoming is None:
+        return policy
+    if policy is not None:
+        raise ValueError("compose accepts at most one compaction policy")
+    return incoming
+
+
+def _append_system(pieces: list[str], system: str | None, system_bytes: int) -> int:
+    if not system:
+        return system_bytes
+    separator_bytes = 2 if pieces else 0
+    system_bytes += len(system.encode("utf-8")) + separator_bytes
+    if system_bytes > 1_048_576:
+        raise ValueError("system prompt is at most 1 MiB UTF-8")
+    pieces.append(system)
+    return system_bytes
+
+
 def compose(*values: PromptLike) -> PromptSet:
     """Combine prompt strings/sets; merged source provenance is descriptive
     and derived."""
@@ -184,16 +205,8 @@ def compose(*values: PromptLike) -> PromptSet:
         if len(sources) + len(item.sources) > 32:
             raise ValueError("prompts have at most 32 sources")
         sources.extend(item.sources)
-        if item.compaction is not None:
-            if policy is not None:
-                raise ValueError("compose accepts at most one compaction policy")
-            policy = item.compaction
-        if item.system:
-            separator_bytes = 2 if pieces else 0
-            system_bytes += len(item.system.encode("utf-8")) + separator_bytes
-            if system_bytes > 1_048_576:
-                raise ValueError("system prompt is at most 1 MiB UTF-8")
-            pieces.append(item.system)
+        policy = _merge_compaction(policy, item.compaction)
+        system_bytes = _append_system(pieces, item.system, system_bytes)
 
     derived = tuple(PromptSource(s.name, s.path, s.workspace) for s in sources)
     return PromptSet(

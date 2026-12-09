@@ -486,6 +486,47 @@ def _validate_interrupt(message: dict[str, object], kind: str) -> None:
         raise ValueError("interrupt.reason: expected deadline, cancelled or memory")
 
 
+def _validate_invoke_target(target: object) -> None:
+    # A target names exactly one live handle or one pending call; the
+    # dictionary shape alone cannot say that.
+    if not _is_str_dict(target):
+        raise ValueError("invoke.target: invalid field type")
+    if set(target) not in ({"handle"}, {"pending"}):
+        raise ValueError("invoke.target: expected exactly one handle or pending")
+
+
+def _is_list(value: object) -> TypeIs[list[object]]:
+    return isinstance(value, list)
+
+
+def _validate_invoke_chain(message: dict[str, object]) -> None:
+    # Each chained call names the call or earlier chained call it
+    # follows, so the receiver can make them in order with no wait.
+    chain = message["then"]
+    if not _is_list(chain):
+        raise ValueError("invoke.then: invalid field type")
+    known: set[object] = {message["id"]}
+    for entry in chain:
+        if not _is_str_key_dict(entry):
+            raise ValueError("invoke.then: invalid field type")
+        _fields(
+            entry,
+            "invoke.then",
+            {"id": "str", "name": "str", "target": "str_dict"},
+            {"args": "list", "kwargs": "dict"},
+        )
+        entry_target = entry["target"]
+        if (
+            not _is_str_dict(entry_target)
+            or set(entry_target) != {"pending"}
+            or entry_target["pending"] not in known
+        ):
+            raise ValueError(
+                "invoke.then.target: expected a pending id this frame carries"
+            )
+        known.add(entry["id"])
+
+
 def _validate_invoke(message: dict[str, object], kind: str) -> None:
     _fields(
         message,
@@ -494,39 +535,9 @@ def _validate_invoke(message: dict[str, object], kind: str) -> None:
         {"name": "str", "args": "list", "kwargs": "dict", "await": "bool"},
     )
     if "target" in message:
-        # A target names exactly one live handle or one pending call; the
-        # dictionary shape alone cannot say that.
-        target = message["target"]
-        if not _is_str_dict(target):
-            raise ValueError("invoke.target: invalid field type")
-        if set(target) not in ({"handle"}, {"pending"}):
-            raise ValueError("invoke.target: expected exactly one handle or pending")
+        _validate_invoke_target(message["target"])
     if "then" in message:
-        # Each chained call names the call or earlier chained call it
-        # follows, so the receiver can make them in order with no wait.
-        chain = message["then"]
-        if not isinstance(chain, list):
-            raise ValueError("invoke.then: invalid field type")
-        known: set[object] = {message["id"]}
-        for entry in chain:
-            if not _is_str_key_dict(entry):
-                raise ValueError("invoke.then: invalid field type")
-            _fields(
-                entry,
-                "invoke.then",
-                {"id": "str", "name": "str", "target": "str_dict"},
-                {"args": "list", "kwargs": "dict"},
-            )
-            entry_target = entry["target"]
-            if (
-                not _is_str_dict(entry_target)
-                or set(entry_target) != {"pending"}
-                or entry_target["pending"] not in known
-            ):
-                raise ValueError(
-                    "invoke.then.target: expected a pending id this frame carries"
-                )
-            known.add(entry["id"])
+        _validate_invoke_chain(message)
 
 
 def _validate_hook_scope_in(message: dict[str, object], kind: str) -> None:

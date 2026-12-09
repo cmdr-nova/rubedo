@@ -65,28 +65,31 @@ class SecretScanner:
                     fragments.append(tool.get("function", {}).get("arguments", ""))
         return fragments
 
-    def check(self, content: Any, *, label: str = "output") -> None:
-        def walk(value: Any) -> None:
-            if isinstance(value, dict):
-                if "body" in value and "status" in value:
-                    body = base64.b64decode(value["body"]).decode()
-                    walk(body)
-                for item in value.values():
-                    walk(item)
-            elif isinstance(value, list):
-                for item in value:
-                    walk(item)
-            elif isinstance(value, bytes):
-                walk(value.decode("utf-8", errors="replace"))
-            elif isinstance(value, str):
-                self._check_text(value, label)
-                # Credentials may span SSE deltas. Scan reconstructed model text
-                # and tool arguments as well as each original response byte.
-                fragments = self._sse_fragments(value)
-                if fragments:
-                    self._check_text("".join(fragments), label)
+    def _check_string(self, value: str, label: str) -> None:
+        self._check_text(value, label)
+        # Credentials may span SSE deltas. Scan reconstructed model text
+        # and tool arguments as well as each original response byte.
+        fragments = self._sse_fragments(value)
+        if fragments:
+            self._check_text("".join(fragments), label)
 
-        walk(content)
+    def _walk(self, value: Any, label: str) -> None:
+        if isinstance(value, dict):
+            if "body" in value and "status" in value:
+                body = base64.b64decode(value["body"]).decode()
+                self._walk(body, label)
+            for item in value.values():
+                self._walk(item, label)
+        elif isinstance(value, list):
+            for item in value:
+                self._walk(item, label)
+        elif isinstance(value, bytes):
+            self._walk(value.decode("utf-8", errors="replace"), label)
+        elif isinstance(value, str):
+            self._check_string(value, label)
+
+    def check(self, content: Any, *, label: str = "output") -> None:
+        self._walk(content, label)
 
     def write_json(self, path: str | Path, data: Any) -> None:
         path = Path(path)

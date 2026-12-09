@@ -6,7 +6,7 @@ import json
 import os
 from pathlib import Path
 from typing import Never, SupportsIndex, Unpack, override
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import SplitResult, urlsplit, urlunsplit
 lazy import urllib.request  # One GET at connect time; not worth every kernel's boot.
 
 from albedo_plugins.browser import hooks
@@ -350,6 +350,49 @@ class Browser:
         )
 
 
+async def _discover_ws_url(
+    parsed: SplitResult,
+    *,
+    timeout: float,  # noqa: ASYNC109
+    headers: dict[str, str] | None,
+) -> str:
+    path = parsed.path.rstrip("/")
+    if not path.endswith("/json/version"):
+        path += "/json/version"
+    discovery = urlunsplit((parsed.scheme, parsed.netloc, path, parsed.query, ""))
+
+    def _get_discovery() -> str:
+        req = urllib.request.Request(  # noqa: S310  # http(s) CDP discovery URL validated above
+            discovery, headers=headers or {}
+        )
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(req, timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            return str(data["webSocketDebuggerUrl"])
+
+    try:
+        ws_url = await asyncio.to_thread(_get_discovery)
+    except Exception as exc:
+        raise ConnectionLost(
+            (
+                "CDP discovery failed. Start Chrome with a dedicated "
+                "debugging profile, or supply a browser WebSocket URL."
+            ),
+            cause=type(exc).__name__,
+        ) from exc
+    # Never forward caller-supplied credentials to an arbitrary discovery hostname.
+    discovered = urlsplit(ws_url)
+    if headers and (
+        discovered.hostname != parsed.hostname
+        or (parsed.scheme == "https" and discovered.scheme != "wss")
+    ):
+        raise ConnectionLost(
+            "Discovery returned a different host; use its explicit "
+            "WebSocket URL with appropriate credentials."
+        )
+    return ws_url
+
+
 async def connect(
     endpoint: str | None = None,
     *,
@@ -371,42 +414,11 @@ async def connect(
     parsed = urlsplit(endpoint)
     if parsed.scheme not in {"http", "https", "ws", "wss"} or not parsed.hostname:
         raise ValueError("Expected an http(s) or ws(s) CDP endpoint")
-    ws_url = endpoint
-    if parsed.scheme in {"http", "https"}:
-        path = parsed.path.rstrip("/")
-        if not path.endswith("/json/version"):
-            path += "/json/version"
-        discovery = urlunsplit((parsed.scheme, parsed.netloc, path, parsed.query, ""))
-
-        def _get_discovery() -> str:
-            req = urllib.request.Request(  # noqa: S310  # http(s) CDP discovery URL validated above
-                discovery, headers=headers or {}
-            )
-            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-            with opener.open(req, timeout=timeout) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-                return str(data["webSocketDebuggerUrl"])
-
-        try:
-            ws_url = await asyncio.to_thread(_get_discovery)
-        except Exception as exc:
-            raise ConnectionLost(
-                (
-                    "CDP discovery failed. Start Chrome with a dedicated "
-                    "debugging profile, or supply a browser WebSocket URL."
-                ),
-                cause=type(exc).__name__,
-            ) from exc
-        # Never forward caller-supplied credentials to an arbitrary discovery hostname.
-        discovered = urlsplit(ws_url)
-        if headers and (
-            discovered.hostname != parsed.hostname
-            or (parsed.scheme == "https" and discovered.scheme != "wss")
-        ):
-            raise ConnectionLost(
-                "Discovery returned a different host; use its explicit "
-                "WebSocket URL with appropriate credentials."
-            )
+    ws_url = (
+        await _discover_ws_url(parsed, timeout=timeout, headers=headers)
+        if parsed.scheme in {"http", "https"}
+        else endpoint
+    )
     if "/devtools/page/" in ws_url:
         raise ValueError(
             "Use the browser endpoint from /json/version, not a page WebSocket URL"

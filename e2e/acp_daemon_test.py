@@ -94,34 +94,60 @@ class AcpClient:
             return input_id, json.load(response)
 
 
+_MUTATION_METHODS = frozenset({"put", "post", "patch", "delete"})
+
+
+def _openapi_path_blocks(lines: list[str]) -> list[tuple[str, list[str]]]:
+    blocks: list[tuple[str, list[str]]] = []
+    current_path: str | None = None
+    current_lines: list[str] = []
+    for line in lines:
+        if line.startswith("  /"):
+            current_path = line.strip().rstrip(":")
+            current_lines = []
+            blocks.append((current_path, current_lines))
+        elif line and not line.startswith(" "):
+            current_path = None
+        elif current_path is not None:
+            current_lines.append(line)
+    return blocks
+
+
+def _parse_path_mutations(
+    path: str, lines: list[str]
+) -> list[tuple[str, str, str, bool]]:
+    operations: list[tuple[str, str, str, bool]] = []
+    method: str | None = None
+    operation: str = ""
+    for line in lines:
+        stripped = line.strip().rstrip(":")
+        if line.startswith("    ") and len(line) > 4 and line[4] != " ":
+            method = stripped.upper() if stripped in _MUTATION_METHODS else None
+            operation = ""
+        elif method is None:
+            continue
+        elif stripped.startswith("operationId"):
+            operation = line.split(":", 1)[1].strip()
+        elif stripped.startswith("x-albedo-acp-other-clients"):
+            refused_flag = line.split(":", 1)[1].strip() == "refused"
+            operations.append((operation, method, path, refused_flag))
+            method = None
+    return operations
+
+
 def session_mutations() -> list[tuple[str, str, str, Any]]:
     """Every change under one session that docs/openapi.yaml lists, as
     (operation id, method, path template, whether other clients are refused
     on an ACP session). The declaration is x-albedo-acp-other-clients, which
     cli/tools/apigen requires of each such operation. Read by indentation, so
     the test needs no YAML parser."""
-    operations, path, method, operation = [], None, None, None
-    for line in (ROOT / "docs/openapi.yaml").read_text().splitlines():
-        stripped = line.strip().rstrip(":")
-        if line.startswith("  /"):
-            path, method = stripped, None
-        elif line and not line.startswith(" "):
-            path = None
-        elif path and line.startswith("    ") and line[4] != " ":
-            method = (
-                stripped.upper()
-                if stripped in ("put", "post", "patch", "delete")
-                else None
-            )
-            operation = None
-        elif path and method and stripped.startswith("operationId"):
-            operation = line.split(":", 1)[1].strip()
-        elif path and method and stripped.startswith("x-albedo-acp-other-clients"):
-            refused = line.split(":", 1)[1].strip() == "refused"
-            if path.startswith("/sessions/{session_id}"):
-                operations.append((operation, method, path, refused))
-            method = None
-    return operations
+    lines = (ROOT / "docs/openapi.yaml").read_text().splitlines()
+    return [
+        entry
+        for path, block_lines in _openapi_path_blocks(lines)
+        if path.startswith("/sessions/{session_id}")
+        for entry in _parse_path_mutations(path, block_lines)
+    ]
 
 
 # A body that passes validation, so the request reaches the ownership check.

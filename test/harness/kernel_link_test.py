@@ -66,6 +66,38 @@ outbox_operations = st.lists(
 # covers; a frame the encoder refuses changes nothing.
 
 
+def _model_over_bound(
+    model: list[tuple[int, object, int]], frames: int, size: int
+) -> bool:
+    return len(model) > frames or sum(entry[2] for entry in model) > size
+
+
+def _apply_model_add(
+    model: list[tuple[int, object, int]],
+    seq: int,
+    frame: dict[str, Any],
+    payload: bytes | None,
+    frames: int,
+    size: int,
+) -> tuple[list[tuple[int, object, int]], int]:
+    field = albedo_link.COALESCE.get(frame["type"], False)
+    key = None
+    if field is not False:
+        key = (frame["type"], frame.get(field) if field else None)
+        model = [entry for entry in model if entry[1] != key]
+    cost = len(json.dumps(frame, separators=(",", ":"))) + len(payload or b"")
+    model.append((seq, key, cost))
+    while _model_over_bound(model, frames, size) and any(
+        entry[1] is not None for entry in model
+    ):
+        model.remove(next(e for e in model if e[1] is not None))
+    dropped = 0
+    while _model_over_bound(model, frames, size) and len(model) > 1:
+        model.pop(0)
+        dropped += 1
+    return model, dropped
+
+
 @settings(max_examples=hypothesis_profiles.cases(200))
 @given(st.integers(1, 5), st.integers(20, 400), outbox_operations)
 def test_the_outbox_keeps_what_the_model_keeps(
@@ -84,23 +116,10 @@ def test_the_outbox_keeps_what_the_model_keeps(
         else:
             payload = b"p" * extra if frame["type"] == "blob" else None
             seq += 1
-            field = albedo_link.COALESCE.get(frame["type"], False)
-            key = None
-            if field is not False:
-                key = (frame["type"], frame.get(field) if field else None)
-                model = [entry for entry in model if entry[1] != key]
-            cost = len(json.dumps(frame, separators=(",", ":"))) + len(payload or b"")
-            model.append((seq, key, cost))
-
-            def over(current: list[tuple[int, object, int]] = model) -> bool:
-                total = sum(entry[2] for entry in current)
-                return len(current) > frames or total > size
-
-            while over() and any(entry[1] is not None for entry in model):
-                model.remove(next(e for e in model if e[1] is not None))
-            while over() and len(model) > 1:
-                model.pop(0)
-                dropped += 1
+            model, added_drops = _apply_model_add(
+                model, seq, frame, payload, frames, size
+            )
+            dropped += added_drops
             assert outbox.add(frame, payload)[0] == seq
         assert [entry[0] for entry in outbox.pending()] == [
             entry[0] for entry in model

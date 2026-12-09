@@ -177,22 +177,22 @@ def _timestamp(text: str) -> dict[str, int]:
     }
 
 
+def _to_json_scalar(field: list[Any], item: Any) -> Any:
+    kind = field[TYPE]
+    if kind == spaces.MESSAGE:
+        if field[TYPE_NAME] == DURATION:
+            return f"{item.get('seconds', 0)}.{item.get('nanos', 0):09d}s"
+        if field[TYPE_NAME] == TIMESTAMP:
+            return _rfc3339(item)
+        return to_json(field[TYPE_NAME], item)
+    if kind == spaces.BYTES:
+        return base64.b64encode(item).decode()
+    return str(item) if kind in LONG else item
+
+
 def to_json(type_name: str, value: dict[str, Any]) -> dict[str, Any]:
     """Return `value` in proto3 JSON, what the SDK's call_json takes."""
     fields = {f[NAME]: f for f in _fields(type_name)}
-
-    def one(field: list[Any], item: Any) -> Any:
-        kind = field[TYPE]
-        if kind == spaces.MESSAGE:
-            if field[TYPE_NAME] == DURATION:
-                return f"{item.get('seconds', 0)}.{item.get('nanos', 0):09d}s"
-            if field[TYPE_NAME] == TIMESTAMP:
-                return _rfc3339(item)
-            return to_json(field[TYPE_NAME], item)
-        if kind == spaces.BYTES:
-            return base64.b64encode(item).decode()
-        return str(item) if kind in LONG else item
-
     out = {}
     for name, item in value.items():
         field = fields[name]
@@ -200,14 +200,35 @@ def to_json(type_name: str, value: dict[str, Any]) -> dict[str, Any]:
         if entry.get("map_entry"):
             key, val = entry["fields"]
             out[_json_name(field)] = {
-                json.dumps(k) if key[TYPE] == spaces.BOOL else str(k): one(val, v)
+                json.dumps(k) if key[TYPE] == spaces.BOOL else str(k): _to_json_scalar(
+                    val, v
+                )
                 for k, v in item.items()
             }
         elif field[REPEATED]:
-            out[_json_name(field)] = [one(field, x) for x in item]
+            out[_json_name(field)] = [_to_json_scalar(field, x) for x in item]
         else:
-            out[_json_name(field)] = one(field, item)
+            out[_json_name(field)] = _to_json_scalar(field, item)
     return out
+
+
+def _from_json_scalar(field: list[Any], item: Any) -> Any:
+    kind = field[TYPE]
+    if kind == spaces.MESSAGE:
+        if field[TYPE_NAME] == DURATION:
+            seconds, _, nanos = item.rstrip("s").partition(".")
+            return {
+                "seconds": int(seconds),
+                "nanos": int((nanos + "000000000")[:9]),
+            }
+        if field[TYPE_NAME] == TIMESTAMP:
+            return _timestamp(item)
+        return from_json(field[TYPE_NAME], item)
+    if kind == spaces.BYTES:
+        return base64.b64decode(item)
+    if kind in (spaces.FLOAT, spaces.DOUBLE):
+        return float(item)
+    return int(item) if kind in RANGES else item
 
 
 def from_json(type_name: str, value: dict[str, Any]) -> dict[str, Any]:
@@ -215,25 +236,6 @@ def from_json(type_name: str, value: dict[str, Any]) -> dict[str, Any]:
     fields = {_json_name(f): f for f in _fields(type_name)} | {
         f[NAME]: f for f in _fields(type_name)
     }
-
-    def one(field: list[Any], item: Any) -> Any:
-        kind = field[TYPE]
-        if kind == spaces.MESSAGE:
-            if field[TYPE_NAME] == DURATION:
-                seconds, _, nanos = item.rstrip("s").partition(".")
-                return {
-                    "seconds": int(seconds),
-                    "nanos": int((nanos + "000000000")[:9]),
-                }
-            if field[TYPE_NAME] == TIMESTAMP:
-                return _timestamp(item)
-            return from_json(field[TYPE_NAME], item)
-        if kind == spaces.BYTES:
-            return base64.b64decode(item)
-        if kind in (spaces.FLOAT, spaces.DOUBLE):
-            return float(item)
-        return int(item) if kind in RANGES else item
-
     out = {}
     for key, item in value.items():
         field = fields[key]
@@ -241,14 +243,37 @@ def from_json(type_name: str, value: dict[str, Any]) -> dict[str, Any]:
         if entry.get("map_entry"):
             kf, vf = entry["fields"]
             out[field[NAME]] = {
-                one(kf, json.loads(k) if kf[TYPE] == spaces.BOOL else k): one(vf, v)
+                _from_json_scalar(
+                    kf, json.loads(k) if kf[TYPE] == spaces.BOOL else k
+                ): _from_json_scalar(vf, v)
                 for k, v in item.items()
             }
         elif field[REPEATED]:
-            out[field[NAME]] = [one(field, x) for x in item]
+            out[field[NAME]] = [_from_json_scalar(field, x) for x in item]
         else:
-            out[field[NAME]] = one(field, item)
+            out[field[NAME]] = _from_json_scalar(field, item)
     return out
+
+
+def _normalize_scalar(field: list[Any], item: Any) -> Any:
+    if field[TYPE] == spaces.MESSAGE:
+        return normal(field[TYPE_NAME], item)
+    if field[TYPE] == spaces.FLOAT:
+        return struct.unpack("<f", struct.pack("<f", item))[0]
+    if field[TYPE] == spaces.ENUM and isinstance(item, int):
+        return next(
+            (n for n, v in FIXTURE["enums"][field[TYPE_NAME]].items() if v == item),
+            item,
+        )
+    return item
+
+
+def _is_implicit_default(field: list[Any], entry: dict[str, Any], item: Any) -> bool:
+    if field[TYPE] == spaces.ENUM and not field[REPEATED]:
+        return FIXTURE["enums"][field[TYPE_NAME]].get(item) == 0
+    if item in ({}, [], 0, "", b"", False) and field[TYPE] != spaces.MESSAGE:
+        return True
+    return item in ([], {}) and bool(field[REPEATED] or entry.get("map_entry"))
 
 
 def normal(type_name: str, value: dict[str, Any]) -> dict[str, Any]:
@@ -259,30 +284,17 @@ def normal(type_name: str, value: dict[str, Any]) -> dict[str, Any]:
             continue
         item = value[field[NAME]]
         entry = FIXTURE["messages"].get(field[TYPE_NAME], {})
-
-        def one(f: list[Any], x: Any) -> Any:
-            if f[TYPE] == spaces.MESSAGE:
-                return normal(f[TYPE_NAME], x)
-            if f[TYPE] == spaces.FLOAT:
-                return struct.unpack("<f", struct.pack("<f", x))[0]
-            if f[TYPE] == spaces.ENUM and isinstance(x, int):
-                return next(
-                    (n for n, v in FIXTURE["enums"][f[TYPE_NAME]].items() if v == x), x
-                )
-            return x
-
         if entry.get("map_entry"):
-            item = {k: one(entry["fields"][1], v) for k, v in item.items()}
+            item = {
+                k: _normalize_scalar(entry["fields"][1], v) for k, v in item.items()
+            }
         elif field[REPEATED]:
-            item = [one(field, x) for x in item]
+            item = [_normalize_scalar(field, x) for x in item]
         else:
-            item = one(field, item)
-        default = (
-            item in ({}, [], 0, "", b"", False) and field[TYPE] != spaces.MESSAGE
-        ) or (item in ([], {}) and (field[REPEATED] or entry.get("map_entry")))
-        if field[TYPE] == spaces.ENUM and not field[REPEATED]:
-            default = FIXTURE["enums"][field[TYPE_NAME]].get(item) == 0
-        if default and not (field[ONEOF] or field[OPTIONAL]):
+            item = _normalize_scalar(field, item)
+        if _is_implicit_default(field, entry, item) and not (
+            field[ONEOF] or field[OPTIONAL]
+        ):
             continue
         out[field[NAME]] = item
     return out

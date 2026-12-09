@@ -630,17 +630,21 @@ def _jpeg_frame_size(frame: bytes, end: int) -> tuple[str, int, int, int] | None
     return ("image/jpeg", width, height, end) if width > 0 and height > 0 else None
 
 
-def jpeg_size(data: bytes, at: int) -> tuple[str, int, int, int] | None:
-    while True:
-        at = data.find(b"\xff", at)
-        if at < 0:
-            break
+def _next_jpeg_marker(data: bytes, at: int) -> tuple[int, int] | None:
+    at = data.find(b"\xff", at)
+    if at < 0:
+        return None
+    at += 1
+    while at < len(data) and data[at] == 0xFF:
         at += 1
-        while at < len(data) and data[at] == 0xFF:
-            at += 1
-        if at >= len(data):
-            break
-        marker = data[at]
+    if at >= len(data):
+        return None
+    return data[at], at
+
+
+def jpeg_size(data: bytes, at: int) -> tuple[str, int, int, int] | None:
+    while (found := _next_jpeg_marker(data, at)) is not None:
+        marker, at = found
         if marker in (0xD8, 0x01) or 0xD0 <= marker <= 0xD7:
             at += 1
             continue
@@ -658,27 +662,35 @@ def jpeg_size(data: bytes, at: int) -> tuple[str, int, int, int] | None:
     return None
 
 
+def _webp_chunk_size(
+    kind: bytes, size: int, body: bytes
+) -> tuple[bool, tuple[str, int, int] | None]:
+    if kind == b"VP8X" and size == 10 and len(body) >= 10:
+        width = int.from_bytes(body[4:7], "little") + 1
+        height = int.from_bytes(body[7:10], "little") + 1
+        return True, ("image/webp", width, height)
+    if kind == b"VP8L" and size >= 5 and len(body) >= 5 and body[0] == 0x2F:
+        bits = struct.unpack("<I", body[1:5])[0]
+        return True, ("image/webp", (bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1)
+    if (
+        kind == b"VP8 "
+        and size >= 10
+        and len(body) >= 10
+        and body[3:6] == b"\x9d\x01\x2a"
+    ):
+        width, height = struct.unpack("<HH", body[6:10])
+        width, height = width & 0x3FFF, height & 0x3FFF
+        return True, (("image/webp", width, height) if width and height else None)
+    return False, None
+
+
 def webp_size(data: bytes, at: int) -> tuple[str, int, int] | None:
     while at + 8 <= len(data):
         kind = data[at : at + 4]
         size = struct.unpack("<I", data[at + 4 : at + 8])[0]
-        body = data[at + 8 :]
-        if kind == b"VP8X" and size == 10 and len(body) >= 10:
-            width = int.from_bytes(body[4:7], "little") + 1
-            height = int.from_bytes(body[7:10], "little") + 1
-            return ("image/webp", width, height)
-        if kind == b"VP8L" and size >= 5 and len(body) >= 5 and body[0] == 0x2F:
-            bits = struct.unpack("<I", body[1:5])[0]
-            return ("image/webp", (bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1)
-        if (
-            kind == b"VP8 "
-            and size >= 10
-            and len(body) >= 10
-            and body[3:6] == b"\x9d\x01\x2a"
-        ):
-            width, height = struct.unpack("<HH", body[6:10])
-            width, height = width & 0x3FFF, height & 0x3FFF
-            return ("image/webp", width, height) if width and height else None
+        matched, result = _webp_chunk_size(kind, size, data[at + 8 :])
+        if matched:
+            return result
         at += 8 + size + size % 2
         if at > len(data):
             return None
@@ -784,24 +796,32 @@ def _mp4_type(brand: bytes) -> str | None:
     return None if brand == b"qt  " else "video/mp4"
 
 
+def _mp4_box(data: bytes, at: int) -> tuple[int, bytes] | None:
+    if at + 8 > len(data):
+        return None
+    size, kind = struct.unpack(">I4s", data[at : at + 8])
+    if size == 1:
+        if at + 16 > len(data):
+            return None
+        size = struct.unpack(">Q", data[at + 8 : at + 16])[0]
+        if size < 16:
+            return None
+    elif size not in (0,) and size < 8:
+        return None
+    return size, kind
+
+
 def _mp4(data: bytes) -> str | None:
     mime = _mp4_type(data[8:12]) if len(data) >= 12 else None
     at, movie = 0, False
     while mime is not None and at < len(data):
-        if at + 8 > len(data):
+        box = _mp4_box(data, at)
+        if box is None:
             return None
-        size, kind = struct.unpack(">I4s", data[at : at + 8])
+        size, kind = box
         movie = movie or kind == b"moov"
         if size == 0:
             return mime if movie else None
-        if size == 1:
-            if at + 16 > len(data):
-                return None
-            size = struct.unpack(">Q", data[at + 8 : at + 16])[0]
-            if size < 16:
-                return None
-        elif size < 8:
-            return None
         at += size
     return mime if mime is not None and at == len(data) and movie else None
 

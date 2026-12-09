@@ -340,39 +340,39 @@ def _is_direct_incoming(
     )
 
 
-async def incoming(
-    client: Client, event: Message, chat: str, recipient: str
-) -> Incoming | None:
-    change = event.nested(10)
-    msg = change.nested(10).nested(1)
-    if not _is_direct_incoming(change, msg, chat, recipient):
+async def _fetch_stored_content(
+    client: Client, msg: Message, chat: str, recipient: str
+) -> Message | None:
+    try:
+        stored = (
+            await client.unary("MessageService/GetMessage", field(2, msg.text(1)))
+        ).nested(1)
+    except Exception:  # noqa: BLE001 -- retain the original caption.
         return None
-    content = msg.nested(2)
-    notes: list[str] = []
-    if "\ufffc" in content.text(1) and 2 not in content.fields:
-        try:
-            stored = (
-                await client.unary("MessageService/GetMessage", field(2, msg.text(1)))
-            ).nested(1)
-            if (
-                stored.text(1) == msg.text(1)
-                and not stored.number(21)
-                and stored.nested(20).text(1).lower() == recipient.lower()
-                and chat.lower().encode()
-                in [
-                    v.lower() for v in stored.fields.get(92, []) if isinstance(v, bytes)
-                ]
-            ):
-                content = stored.nested(2)
-        except Exception:  # noqa: BLE001, S110 -- retain the original caption.
-            pass
-        if 2 not in content.fields:
-            notes.append("[An attachment was unavailable.]")
-    items = [Message(v) for v in content.fields.get(2, []) if isinstance(v, bytes)]
+    chat_targets = [
+        v.lower() for v in stored.fields.get(92, []) if isinstance(v, bytes)
+    ]
+    if (
+        stored.text(1) == msg.text(1)
+        and not stored.number(21)
+        and stored.nested(20).text(1).lower() == recipient.lower()
+        and chat.lower().encode() in chat_targets
+    ):
+        return stored.nested(2)
+    return None
+
+
+async def _collect_attachments(
+    client: Client, content: Message
+) -> tuple[list[str], list[str]]:
+    raw_items = [Message(v) for v in content.fields.get(2, []) if isinstance(v, bytes)]
     items = [
-        v for v in items if v.text(1) and not any(v.number(tag) for tag in (7, 9, 10))
+        v
+        for v in raw_items
+        if v.text(1) and not any(v.number(tag) for tag in (7, 9, 10))
     ]
     images: list[str] = []
+    notes: list[str] = []
     remaining = 10 << 20
     for item in items[:8]:
         data, note = await photo(client, item, remaining)
@@ -383,6 +383,26 @@ async def incoming(
             remaining -= len(data)
     if len(items) > 8:
         notes.append("[Additional attachments omitted.]")
+    return images, notes
+
+
+async def incoming(
+    client: Client, event: Message, chat: str, recipient: str
+) -> Incoming | None:
+    change = event.nested(10)
+    msg = change.nested(10).nested(1)
+    if not _is_direct_incoming(change, msg, chat, recipient):
+        return None
+    content = msg.nested(2)
+    notes: list[str] = []
+    if "\ufffc" in content.text(1) and 2 not in content.fields:
+        stored_content = await _fetch_stored_content(client, msg, chat, recipient)
+        if stored_content is not None:
+            content = stored_content
+        if 2 not in content.fields:
+            notes.append("[An attachment was unavailable.]")
+    images, attachment_notes = await _collect_attachments(client, content)
+    notes.extend(attachment_notes)
     caption = content.text(1).replace("\ufffc", "")
     if not caption.strip() and not notes and not images:
         return None

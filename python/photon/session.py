@@ -5,13 +5,13 @@ import io
 import json
 import os
 import sys
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
 from contextlib import aclosing
 from pathlib import Path
 
 from photon.content import Incoming, dump, event_frame, format_message, incoming
 from photon.spectrum import connect
-from photon.wire import Client, RpcError, field
+from photon.wire import Client, Message, RpcError, field
 
 TAPBACKS = {"❤": 0, "❤️": 0, "👍": 1, "👎": 2, "😂": 3, "‼": 4, "‼️": 4, "❓": 5}
 EMOJI = frozenset(Path(__file__).with_name("rgi-emoji.txt").read_text().splitlines())
@@ -21,32 +21,40 @@ def sequence(value: object) -> bool:
     return type(value) is int and 0 <= value < 2**53
 
 
+def _build_react_payload(chat: str, c: Mapping[str, object]) -> bytes | None:
+    emoji = c["emoji"]
+    if not isinstance(emoji, str) or (emoji not in TAPBACKS and emoji not in EMOJI):
+        return None
+    guid = str(c["guid"])
+    kind = TAPBACKS.get(emoji, 6)
+    reaction = field(1, kind) + (field(2, emoji) if kind == 6 else b"")
+    return (
+        field(1, field(1, chat) + field(2, guid))
+        + field(2, reaction)
+        + field(3, 1)
+        + field(100, "albedo-photon-tapback-" + guid)
+    )
+
+
+def _build_text_payload(chat: str, c: Mapping[str, object]) -> bytes:
+    text, spans = format_message(str(c["text"]))
+    payload = (
+        field(1, chat) + field(2, text) + spans + field(100, str(c["idempotencyKey"]))
+    )
+    if c["op"] == "reply" and c.get("thread") is True:
+        payload += field(3, field(1, str(c["guid"])))
+    return payload
+
+
 async def send(client: Client, chat: str, c: Mapping[str, object]) -> dict[str, object]:
     op = c["op"]
     if op == "react":
-        emoji = c["emoji"]
-        if not isinstance(emoji, str) or (emoji not in TAPBACKS and emoji not in EMOJI):
+        payload = _build_react_payload(chat, c)
+        if payload is None:
             return {"ok": False, "error": "Tapback needs a single emoji"}
-        guid = str(c["guid"])
-        kind = TAPBACKS.get(emoji, 6)
-        reaction = field(1, kind) + (field(2, emoji) if kind == 6 else b"")
-        payload = (
-            field(1, field(1, chat) + field(2, guid))
-            + field(2, reaction)
-            + field(3, 1)
-            + field(100, "albedo-photon-tapback-" + guid)
-        )
         method = "SetReaction"
     else:
-        text, spans = format_message(str(c["text"]))
-        payload = (
-            field(1, chat)
-            + field(2, text)
-            + spans
-            + field(100, str(c["idempotencyKey"]))
-        )
-        if op == "reply" and c.get("thread") is True:
-            payload += field(3, field(1, str(c["guid"])))
+        payload = _build_text_payload(chat, c)
         method = "SendTextMessage"
     try:
         result = await client.unary("MessageService/" + method, payload)
@@ -61,6 +69,14 @@ async def send(client: Client, chat: str, c: Mapping[str, object]) -> dict[str, 
     else:
         return {"ok": True, "result": guid}
     return {"ok": False, "error": "Photon delivery is uncertain; check Messages"}
+
+
+async def _next_replay_event(events: AsyncIterator[Message]) -> Message:
+    async with asyncio.timeout(15):
+        event = await anext(events)
+        while 99 in event.fields:
+            event = await anext(events)
+    return event
 
 
 class Session:
@@ -79,38 +95,42 @@ class Session:
         await asyncio.wait_for(self.ack.wait(), 300)
         self.waiting = None
 
+    async def _finish_catch_up(
+        self, event: Message, cursor: int | None, previous: int | None
+    ) -> int:
+        head = event.nested(20).number(1)
+        if not sequence(head) or head < (previous or 0):
+            raise ValueError("invalid replay head")
+        if cursor is None or previous != head:
+            await self.publish(head, None)
+        return head
+
+    async def _catch_up_once(self, recipient: str, cursor: int | None) -> int:
+        previous = cursor
+        request = b"" if cursor is None else field(1, cursor)
+        async with aclosing(
+            self.client.stream("EventService/CatchUpEvents", request)
+        ) as events:
+            while True:
+                event = await _next_replay_event(events)
+                if 20 in event.fields:
+                    return await self._finish_catch_up(event, cursor, previous)
+                seq = event.number(1, -1)
+                if not sequence(seq) or (previous is not None and seq <= previous):
+                    raise ValueError("invalid replay order")
+                previous = seq
+                if cursor is not None:
+                    await self.publish(
+                        seq,
+                        await incoming(self.client, event, self.chat, recipient),
+                    )
+
     async def replay(
         self, recipient: str, cursor: int | None, assigned: str | None
     ) -> None:
         ready = False
         while True:
-            previous = cursor
-            request = b"" if cursor is None else field(1, cursor)
-            async with aclosing(
-                self.client.stream("EventService/CatchUpEvents", request)
-            ) as events:
-                while True:
-                    async with asyncio.timeout(15):
-                        event = await anext(events)
-                        while 99 in event.fields:
-                            event = await anext(events)
-                    if 20 in event.fields:
-                        head = event.nested(20).number(1)
-                        if not sequence(head) or head < (previous or 0):
-                            raise ValueError("invalid replay head")
-                        if cursor is None or previous != head:
-                            await self.publish(head, None)
-                        cursor = head
-                        break
-                    seq = event.number(1, -1)
-                    if not sequence(seq) or (previous is not None and seq <= previous):
-                        raise ValueError("invalid replay order")
-                    previous = seq
-                    if cursor is not None:
-                        await self.publish(
-                            seq,
-                            await incoming(self.client, event, self.chat, recipient),
-                        )
+            cursor = await self._catch_up_once(recipient, cursor)
             if not ready:
                 print(dump({"type": "ready", "line": assigned}), flush=True)
                 ready = True
@@ -128,6 +148,29 @@ class Session:
             except Exception:  # noqa: BLE001 -- actions are best effort.
                 print("Photon chat action failed:", name, file=sys.stderr)
 
+    async def _handle_send(self, c: Mapping[str, object]) -> None:
+        op = c["op"]
+        if op in ("react", "reply") and not c.get("guid"):
+            raise ValueError("missing message target")
+        if op != "react":
+            text = c["text"]
+            if (
+                not c.get("idempotencyKey")
+                or not isinstance(text, str)
+                or not text.strip()
+            ):
+                raise ValueError("invalid send")
+        print(
+            dump(
+                {
+                    "type": "reply",
+                    "id": c["id"],
+                    **await send(self.client, self.chat, c),
+                }
+            ),
+            flush=True,
+        )
+
     async def commands(self, reader: asyncio.StreamReader) -> None:
         while line := await reader.readline():
             c = json.loads(line)
@@ -137,22 +180,7 @@ class Session:
             elif op == "action" and c["action"] in ("read", "typing"):
                 self.actions.put_nowait(c)
             elif op in ("send", "reply", "react") and sequence(c["id"]):
-                if op in ("react", "reply") and not c.get("guid"):
-                    raise ValueError("missing message target")
-                if op != "react" and (
-                    not c.get("idempotencyKey") or not c["text"].strip()
-                ):
-                    raise ValueError("invalid send")
-                print(
-                    dump(
-                        {
-                            "type": "reply",
-                            "id": c["id"],
-                            **await send(self.client, self.chat, c),
-                        }
-                    ),
-                    flush=True,
-                )
+                await self._handle_send(c)
             else:
                 raise ValueError("invalid daemon command")
 

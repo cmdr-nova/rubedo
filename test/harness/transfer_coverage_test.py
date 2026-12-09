@@ -102,19 +102,25 @@ class _Declarations:
             if token == "const"
         }
         # Passes until nothing new resolves: a const may name a later one.
+        self._resolve_consts(starts)
+
+    def _try_resolve_const(self, name: str, start: int) -> None:
+        self.at = start + 2 if self.tokens[start] == ":" else start
+        if name in self.consts or self.tokens[self.at] != "=":
+            return
+        self.at += 1
+        try:
+            self.consts[name] = self._string()
+        except AssertionError:
+            return
+
+    def _resolve_consts(self, starts: dict[str, int]) -> None:
         while True:
             resolved = len(self.consts)
             for name, start in starts.items():
-                self.at = start + 2 if self.tokens[start] == ":" else start
-                if name in self.consts or self.tokens[self.at] != "=":
-                    continue
-                self.at += 1
-                try:
-                    self.consts[name] = self._string()
-                except AssertionError:
-                    continue
+                self._try_resolve_const(name, start)
             if len(self.consts) == resolved:
-                break
+                return
 
     def _fail(self, wanted: str) -> AssertionError:
         found = " ".join(self.tokens[self.at : self.at + 6])
@@ -189,6 +195,21 @@ class _Declarations:
             yield token, entry
 
 
+def _check_non_transfer_file(path: Path) -> None:
+    tokens = _tokens(path.read_text(encoding="utf-8"))
+    built = any(
+        tokens[index : index + 3] == ["transfer", ".", name]
+        and tokens[index + 3 : index + 4] == ["("]
+        for index in range(len(tokens))
+        for name in ("Table", "Excluded")
+    )
+    if built or _imported(tokens):
+        raise AssertionError(
+            f"{path.relative_to(ROOT)} declares transfer tables "
+            "outside a transfer.gleam"
+        )
+
+
 def declarations() -> tuple[
     dict[str, list[tuple[int, str, str]]],
     dict[str, list[tuple[str, str]]],
@@ -199,18 +220,7 @@ def declarations() -> tuple[
         if path == _TYPES:
             continue
         if path.name != "transfer.gleam":
-            tokens = _tokens(path.read_text())
-            built = any(
-                tokens[index : index + 3] == ["transfer", ".", name]
-                and tokens[index + 3 : index + 4] == ["("]
-                for index in range(len(tokens))
-                for name in ("Table", "Excluded")
-            )
-            if built or _imported(tokens):
-                raise AssertionError(
-                    f"{path.relative_to(ROOT)} declares transfer tables "
-                    "outside a transfer.gleam"
-                )
+            _check_non_transfer_file(path)
             continue
         reader = _Declarations(path)
         for kind, entry in reader.calls():

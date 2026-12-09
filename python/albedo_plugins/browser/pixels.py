@@ -49,23 +49,38 @@ def _paeth(a: int, b: int, c: int) -> int:
     return b if pb <= pc else c
 
 
+def _unfilter_sub(row: bytearray, _prior: bytearray, step: int) -> None:
+    for i in range(step, len(row)):
+        row[i] = (row[i] + row[i - step]) & 255
+
+
+def _unfilter_up(row: bytearray, prior: bytearray, _step: int) -> None:
+    for i in range(len(row)):
+        row[i] = (row[i] + prior[i]) & 255
+
+
+def _unfilter_average(row: bytearray, prior: bytearray, step: int) -> None:
+    for i in range(len(row)):
+        left = row[i - step] if i >= step else 0
+        row[i] = (row[i] + ((left + prior[i]) >> 1)) & 255
+
+
+def _unfilter_paeth(row: bytearray, prior: bytearray, step: int) -> None:
+    for i in range(len(row)):
+        a = row[i - step] if i >= step else 0
+        c = prior[i - step] if i >= step else 0
+        row[i] = (row[i] + _paeth(a, prior[i], c)) & 255
+
+
 def _unfilter_row(method: int, row: bytearray, prior: bytearray, step: int) -> None:
-    stride = len(row)
     if method == 1:
-        for i in range(step, stride):
-            row[i] = (row[i] + row[i - step]) & 255
+        _unfilter_sub(row, prior, step)
     elif method == 2:
-        for i in range(stride):
-            row[i] = (row[i] + prior[i]) & 255
+        _unfilter_up(row, prior, step)
     elif method == 3:
-        for i in range(stride):
-            left = row[i - step] if i >= step else 0
-            row[i] = (row[i] + ((left + prior[i]) >> 1)) & 255
+        _unfilter_average(row, prior, step)
     elif method == 4:
-        for i in range(stride):
-            a = row[i - step] if i >= step else 0
-            c = prior[i - step] if i >= step else 0
-            row[i] = (row[i] + _paeth(a, prior[i], c)) & 255
+        _unfilter_paeth(row, prior, step)
 
 
 def decode(png: bytes) -> tuple[int, int, int, bytes]:

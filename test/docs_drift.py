@@ -157,25 +157,92 @@ def default_extensions() -> set[str]:
     return set(re.findall(r'"([a-z0-9-]+)"', lists[-1]))
 
 
+def _check_page_links(page: Path, generated_api_ref: Path, problems: list[str]) -> None:
+    label = str(page.relative_to(ROOT))
+    for target, anchor in re.findall(r"\]\(([^)#\s]*)(?:#([^)\s]*))?\)", prose(page)):
+        if re.match(r"[a-z]+:", target):
+            continue
+        file = (page.parent / target).resolve() if target else page.resolve()
+        if file == generated_api_ref:
+            continue
+        if not file.exists():
+            problems.append(f"{label}: link to {target}, which does not exist")
+        elif anchor and file.suffix == ".md" and anchor not in anchors(file):
+            problems.append(
+                f"{label}: link to {target or page.name}#{anchor}, "
+                "which has no such heading"
+            )
+
+
 def check_links(problems: list[str]) -> None:
     generated_api_ref = (DOCS / "api-reference.html").resolve()
     for page in markdown_files():
-        label = str(page.relative_to(ROOT))
-        for target, anchor in re.findall(
-            r"\]\(([^)#\s]*)(?:#([^)\s]*))?\)", prose(page)
-        ):
-            if re.match(r"[a-z]+:", target):
-                continue
-            file = (page.parent / target).resolve() if target else page.resolve()
-            if file == generated_api_ref:
-                continue
-            if not file.exists():
-                problems.append(f"{label}: link to {target}, which does not exist")
-            elif anchor and file.suffix == ".md" and anchor not in anchors(file):
-                problems.append(
-                    f"{label}: link to {target or page.name}#{anchor}, "
-                    "which has no such heading"
-                )
+        _check_page_links(page, generated_api_ref, problems)
+
+
+def _check_guide_commands(
+    label: str, text: str, commands: str, problems: list[str]
+) -> None:
+    for command in sorted(
+        set(re.findall(r"`(/[a-z][a-z-]*)(?=[`\s])", text)) - PLACEHOLDERS
+    ):
+        if f'"{command}"' not in commands and f'"{command[1:]}"' not in commands:
+            problems.append(
+                f"{label}: {command} is not a command the daemon or a client declares"
+            )
+
+
+def _check_guide_flags(label: str, text: str, flags: str, problems: list[str]) -> None:
+    # Inline command examples and shell command lines can share a paragraph
+    # with options for other programs or CSS custom properties.
+    invocations = re.findall(
+        r"(?:^|`|&&|\|\||[;|])[ \t]*(?:bin/)?albedo[ \t]+([^`\n#;&|]*)",
+        text,
+        re.MULTILINE,
+    )
+    for arguments in invocations:
+        for flag in set(re.findall(r"--[a-z][a-z0-9-]*", arguments)):
+            if flag != "--help" and f'"{flag[2:]}"' not in flags:
+                problems.append(f"{label}: {flag} is not a flag the CLI defines")
+
+
+def _check_sentence_extension_defaults(
+    label: str, sentence: str, defaults: set[str], problems: list[str]
+) -> None:
+    if re.search(r"off by default|[Ee]nable `[a-z-]+` in `/extensions`", sentence):
+        named = set(
+            re.findall(
+                r"[Ee]nable `([a-z-]+)` in `/extensions`"
+                r"|`([a-z-]+)` extension is off",
+                sentence,
+            )
+        )
+        for name in {n for pair in named for n in pair if n} & defaults:
+            problems.append(f"{label}: says to enable {name}, which is on by default")
+    for stated in re.findall(
+        r"((?:`[a-z0-9-]+`(?:,? and |, )?)+)(?: extensions?)? "
+        r"\(?(?:is |are )?enabled by default",
+        sentence,
+    ):
+        for name in set(re.findall(r"`([a-z0-9-]+)`", stated)) - defaults:
+            problems.append(
+                f"{label}: says {name} is enabled by default, and it is not"
+            )
+
+
+def _check_guide_repo_paths(
+    label: str, text: str, repo_dirs: str, problems: list[str]
+) -> None:
+    paths = set(re.findall(rf"`((?:{repo_dirs})[\w./-]+)`", text)) | set(
+        re.findall(
+            rf"^((?:{repo_dirs})[\w./-]+)",
+            text,
+            flags=re.M,
+        )
+    )
+    for path in paths:
+        if not (ROOT / path).exists():
+            problems.append(f"{label}: names {path}, which does not exist")
 
 
 def check_guides(problems: list[str]) -> None:
@@ -186,58 +253,11 @@ def check_guides(problems: list[str]) -> None:
     for page in guide_pages():
         label = str(page.relative_to(ROOT))
         text = page.read_text()
-        for command in sorted(
-            set(re.findall(r"`(/[a-z][a-z-]*)(?=[`\s])", text)) - PLACEHOLDERS
-        ):
-            if f'"{command}"' not in commands and f'"{command[1:]}"' not in commands:
-                problems.append(
-                    f"{label}: {command} is not a command the daemon or a client "
-                    "declares"
-                )
-        # Inline command examples and shell command lines can share a paragraph
-        # with options for other programs or CSS custom properties.
-        invocations = re.findall(
-            r"(?:^|`|&&|\|\||[;|])[ \t]*(?:bin/)?albedo[ \t]+([^`\n#;&|]*)",
-            text,
-            re.MULTILINE,
-        )
-        for arguments in invocations:
-            for flag in set(re.findall(r"--[a-z][a-z0-9-]*", arguments)):
-                if flag != "--help" and f'"{flag[2:]}"' not in flags:
-                    problems.append(f"{label}: {flag} is not a flag the CLI defines")
+        _check_guide_commands(label, text, commands, problems)
+        _check_guide_flags(label, text, flags, problems)
         for sentence in re.split(r"(?<=[.:])\s+", re.sub(r"\s+", " ", prose(page))):
-            if re.search(
-                r"off by default|[Ee]nable `[a-z-]+` in `/extensions`", sentence
-            ):
-                named = set(
-                    re.findall(
-                        r"[Ee]nable `([a-z-]+)` in `/extensions`"
-                        r"|`([a-z-]+)` extension is off",
-                        sentence,
-                    )
-                )
-                for name in {n for pair in named for n in pair if n} & defaults:
-                    problems.append(
-                        f"{label}: says to enable {name}, which is on by default"
-                    )
-            for stated in re.findall(
-                r"((?:`[a-z0-9-]+`(?:,? and |, )?)+)(?: extensions?)? "
-                r"\(?(?:is |are )?enabled by default",
-                sentence,
-            ):
-                for name in set(re.findall(r"`([a-z0-9-]+)`", stated)) - defaults:
-                    problems.append(
-                        f"{label}: says {name} is enabled by default, and it is not"
-                    )
-        for path in set(re.findall(rf"`((?:{repo_dirs})[\w./-]+)`", text)) | set(
-            re.findall(
-                rf"^((?:{repo_dirs})[\w./-]+)",
-                text,
-                flags=re.M,
-            )
-        ):
-            if not (ROOT / path).exists():
-                problems.append(f"{label}: names {path}, which does not exist")
+            _check_sentence_extension_defaults(label, sentence, defaults, problems)
+        _check_guide_repo_paths(label, text, repo_dirs, problems)
 
 
 def main() -> int:

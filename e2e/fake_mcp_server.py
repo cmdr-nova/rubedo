@@ -155,10 +155,25 @@ def _handle_tools_call(message: dict[str, Any]) -> tuple[Any, Any]:
     return {"content": [{"type": "text", "text": json.dumps(payload)}]}, None
 
 
-def _dispatch_request(message: dict[str, Any]) -> tuple[Any, Any] | None:
-    method = message.get("method")
-    meta = (message.get("params") or {}).get("_meta") or {}
-    if MODE == "modern" and method == "server/discover":
+def _handle_resources_read(message: dict[str, Any]) -> tuple[Any, Any]:
+    uri = message["params"]["uri"]
+    resources = json.loads(control("resources") or "{}")
+    if uri in resources:
+        return {"contents": [{"uri": uri, "text": resources[uri]}]}, None
+    return None, {"code": -32002, "message": "resource not found"}
+
+
+def _handle_tools_list() -> tuple[Any, Any]:
+    if "tools" not in capabilities():
+        return None, {"code": -32601, "message": "method not found"}
+    tools = control("tools")
+    return {"tools": json.loads(tools) if tools else TOOLS}, None
+
+
+def _handle_modern_preamble(
+    method: Any, meta: dict[str, Any]
+) -> tuple[Any, Any] | None:
+    if method == "server/discover":
         return (
             {
                 "resultType": "complete",
@@ -167,11 +182,21 @@ def _dispatch_request(message: dict[str, Any]) -> tuple[Any, Any] | None:
             },
             None,
         )
-    if MODE == "modern" and (
+    if (
         meta.get("io.modelcontextprotocol/protocolVersion") != MODERN
         or "io.modelcontextprotocol/clientCapabilities" not in meta
     ):
         return None, {"code": -32602, "message": f"this server speaks {MODERN}"}
+    return None
+
+
+def _dispatch_request(message: dict[str, Any]) -> tuple[Any, Any] | None:
+    method = message.get("method")
+    meta = (message.get("params") or {}).get("_meta") or {}
+    if MODE == "modern":
+        modern_outcome = _handle_modern_preamble(method, meta)
+        if modern_outcome is not None:
+            return modern_outcome
     if MODE == "silent" and method not in ("initialize", "tools/list", "tools/call"):
         return None
     if method == "initialize":
@@ -180,16 +205,9 @@ def _dispatch_request(message: dict[str, Any]) -> tuple[Any, Any] | None:
         key = "resources" if method == "resources/list" else "resourceTemplates"
         return {key: []}, None
     if method == "resources/read":
-        uri = message["params"]["uri"]
-        resources = json.loads(control("resources") or "{}")
-        if uri in resources:
-            return {"contents": [{"uri": uri, "text": resources[uri]}]}, None
-        return None, {"code": -32002, "message": "resource not found"}
+        return _handle_resources_read(message)
     if method == "tools/list":
-        if "tools" not in capabilities():
-            return None, {"code": -32601, "message": "method not found"}
-        tools = control("tools")
-        return {"tools": json.loads(tools) if tools else TOOLS}, None
+        return _handle_tools_list()
     if method == "tools/call":
         return _handle_tools_call(message)
     if method == "ping":

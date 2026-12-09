@@ -193,19 +193,21 @@ def check_timeout(timeout: float) -> None:
         )
 
 
-def excerpt(
-    text: str, chars: int, lines: int | None, *, end: bool, clipped: bool = False
+def _excerpt_chars(
+    text: str, chars: int, *, end: bool, clipped: bool, recovery: str
 ) -> Text:
-    """A requested preview, never silently reduced to the retained window."""
-    recovery = "use job.read() for complete text or job.save(path) for exact bytes"
-    if lines is None:
-        if not 0 <= chars <= OUTPUT_PREVIEW:
-            raise ValueError(f"0 <= n <= {OUTPUT_PREVIEW} for previews; {recovery}")
-        if clipped and chars > len(text):
-            raise ValueError(
-                f"the retained preview cannot supply {chars} characters; {recovery}"
-            )
-        return Text((text[-chars:] if end else text[:chars]) if chars else "")
+    if not 0 <= chars <= OUTPUT_PREVIEW:
+        raise ValueError(f"0 <= n <= {OUTPUT_PREVIEW} for previews; {recovery}")
+    if clipped and chars > len(text):
+        raise ValueError(
+            f"the retained preview cannot supply {chars} characters; {recovery}"
+        )
+    return Text((text[-chars:] if end else text[:chars]) if chars else "")
+
+
+def _excerpt_lines(
+    text: str, lines: int, *, end: bool, clipped: bool, recovery: str
+) -> Text:
     if lines < 0:
         raise ValueError("lines must be nonnegative")
     kept = text.splitlines(keepends=True)
@@ -220,6 +222,16 @@ def excerpt(
             f"the retained preview cannot supply {lines} lines; {recovery}"
         )
     return Text("".join(kept[-lines:] if end else kept[:lines]) if lines else "")
+
+
+def excerpt(
+    text: str, chars: int, lines: int | None, *, end: bool, clipped: bool = False
+) -> Text:
+    """A requested preview, never silently reduced to the retained window."""
+    recovery = "use job.read() for complete text or job.save(path) for exact bytes"
+    if lines is None:
+        return _excerpt_chars(text, chars, end=end, clipped=clipped, recovery=recovery)
+    return _excerpt_lines(text, lines, end=end, clipped=clipped, recovery=recovery)
 
 
 class AttachMedia(Protocol):

@@ -183,6 +183,22 @@ class _Response(http.client.HTTPResponse):
 
     connection: _Connection | None = None
 
+    def _drain_for_reuse(self, connection: _Connection) -> None:
+        streaming = (self.getheader("content-type", "") or "").startswith(
+            "text/event-stream"
+        )
+        if streaming:
+            connection.reusable = False
+        if self.isclosed():
+            return
+        if streaming or self.length is None or self.length > 1 << 20:
+            connection.reusable = False
+            return
+        try:
+            self.read()
+        except OSError, http.client.HTTPException:
+            connection.reusable = False
+
     @override
     def close(self) -> None:
         if self.headers is None:
@@ -191,19 +207,8 @@ class _Response(http.client.HTTPResponse):
             super().close()
             return
         connection = self.connection
-        streaming = (self.getheader("content-type", "") or "").startswith(
-            "text/event-stream"
-        )
-        if connection is not None and streaming:
-            connection.reusable = False
-        if connection is not None and not self.isclosed():
-            if streaming or self.length is None or self.length > 1 << 20:
-                connection.reusable = False
-            else:
-                try:
-                    self.read()
-                except OSError, http.client.HTTPException:
-                    connection.reusable = False
+        if connection is not None:
+            self._drain_for_reuse(connection)
         super().close()
         if connection is not None:
             connection.used_at = time.monotonic()
@@ -598,20 +603,32 @@ def latest_user(request: dict[str, Any]) -> Any:
     )
 
 
+def _iter_strings(value: Any) -> Iterator[str]:
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, (dict, list)):
+        for item in value.values() if isinstance(value, dict) else value:
+            yield from _iter_strings(item)
+
+
+def _parse_mcp_context_servers(body: str) -> dict[str, list[str]]:
+    servers: dict[str, list[str]] = {}
+    for line in body.split("\n"):
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(entry, dict) and "server" in entry and "operations" in entry:
+            servers[entry["server"]] = entry["operations"]
+    return servers
+
+
 def mcp_operations(request: dict[str, Any]) -> list[str]:
     """The `server/operation` names a request's MCP context lists, read the
     way the model reads it: an extension's latest `<extension-context>` block
     stands (a capability note supersedes the pinned one) unless a note says
     its context was removed. Every MCP server, configured or an editor's, is
     reached from Python, never as a model tool."""
-
-    def strings(value: Any) -> Iterator[str]:
-        if isinstance(value, str):
-            yield value
-        elif isinstance(value, (dict, list)):
-            for item in value.values() if isinstance(value, dict) else value:
-                yield from strings(item)
-
     found = re.compile(
         r'<extension-context name="([^"]+)">(.*?)</extension-context>'
         r"|Context removed: ([^.\s]+)\.",
@@ -619,25 +636,13 @@ def mcp_operations(request: dict[str, Any]) -> list[str]:
     )
     blocks: dict[str, dict[str, list[str]]] = {}
     texts = [system_prompt(request)]
-    texts += strings(request.get("input", request.get("messages", [])))
+    texts += _iter_strings(request.get("input", request.get("messages", [])))
     for value in texts:
         for match in found.finditer(value):
             if match.group(3):
                 blocks.pop(match.group(3), None)
                 continue
-            servers: dict[str, list[str]] = {}
-            for line in match.group(2).split("\n"):
-                try:
-                    entry = json.loads(line)
-                except ValueError:
-                    continue
-                if (
-                    isinstance(entry, dict)
-                    and "server" in entry
-                    and "operations" in entry
-                ):
-                    servers[entry["server"]] = entry["operations"]
-            blocks[match.group(1)] = servers
+            blocks[match.group(1)] = _parse_mcp_context_servers(match.group(2))
     return sorted(
         f"{server}/{name}"
         for servers in blocks.values()

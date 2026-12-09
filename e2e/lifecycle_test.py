@@ -52,27 +52,31 @@ class TerminalCommand:
         os.close(slave)
         self.output = b""
 
+    def _read_prompt_chunk(self) -> None:
+        try:
+            chunk = os.read(self.master, 65536)
+        except OSError as error:
+            raise AssertionError(
+                "CLI exited before restart prompt: "
+                + self.output.decode(errors="replace")
+            ) from error
+        self.output += chunk
+        if b"\x1b[6n" in chunk:
+            os.write(self.master, b"\x1b[1;1R")
+        if b"\x1b[c" in chunk:
+            os.write(self.master, b"\x1b[?1;2c")
+
     def prompt(self, timeout: float = 10) -> None:
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             readable, _, _ = select.select(
                 [self.master], [], [], max(0, deadline - time.monotonic())
             )
-            if readable:
-                try:
-                    chunk = os.read(self.master, 65536)
-                except OSError as error:
-                    raise AssertionError(
-                        "CLI exited before restart prompt: "
-                        + self.output.decode(errors="replace")
-                    ) from error
-                self.output += chunk
-                if b"\x1b[6n" in chunk:
-                    os.write(self.master, b"\x1b[1;1R")
-                if b"\x1b[c" in chunk:
-                    os.write(self.master, b"\x1b[?1;2c")
-                if b"[y/N]" in self.output or b"[Y/n]" in self.output:
-                    return
+            if not readable:
+                continue
+            self._read_prompt_chunk()
+            if b"[y/N]" in self.output or b"[Y/n]" in self.output:
+                return
         raise AssertionError(
             "CLI did not offer a restart: " + self.output.decode(errors="replace")
         )

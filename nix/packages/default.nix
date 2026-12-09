@@ -6,6 +6,7 @@
     ...
   }: let
     chrome-headless-shell = pkgs.callPackage ./chrome-headless-shell.nix {};
+    complexipy = pkgs.callPackage ./complexipy.nix {};
     render = pkgs.callPackage ./render.nix {};
     irohWeb = pkgs.callPackage ./iroh.nix {browser = true;};
     usageCore = pkgs.callPackage ./usage-core.nix {src = inputs.usage-core;};
@@ -100,7 +101,7 @@
   in {
     packages =
       {
-        inherit chrome-headless-shell render usageCore albedo tg daemon;
+        inherit chrome-headless-shell complexipy render usageCore albedo tg daemon;
         albedo-client = tui;
         albedo-server = mkServer daemon tui;
         albedo-web = web;

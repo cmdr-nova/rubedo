@@ -283,6 +283,24 @@ class RestoreError(RuntimeError):
     """A saved name could not be loaded at its first use."""
 
 
+def _inspect_code_references(code: types.CodeType) -> tuple[set[str], bool]:
+    names: set[str] = set()
+    reflect = False
+    todo = [code]
+    while todo:
+        current = todo.pop()
+        for instruction in dis.get_instructions(current):
+            if instruction.opname.startswith(
+                ("LOAD_", "DELETE_")
+            ) and instruction.opname not in {"LOAD_CONST", "LOAD_SMALL_INT"}:
+                name = instruction.argval
+                if isinstance(name, str):
+                    names.add(name)
+        reflect |= bool(set(current.co_names) & {"globals", "locals", "vars", "dir"})
+        todo.extend(c for c in current.co_consts if isinstance(c, types.CodeType))
+    return names, reflect
+
+
 class LazyNamespace(dict[str, object]):
     """A namespace whose missing names can still live in a snapshot."""
 
@@ -449,25 +467,7 @@ class LazyNamespace(dict[str, object]):
             return
         prepared = self._prepared.get(code)
         if prepared is None:
-            names: set[str] = set()
-            reflect = False
-            todo = [code]
-            while todo:
-                current = todo.pop()
-                for instruction in dis.get_instructions(current):
-                    if instruction.opname.startswith(
-                        ("LOAD_", "DELETE_")
-                    ) and instruction.opname not in {"LOAD_CONST", "LOAD_SMALL_INT"}:
-                        name = instruction.argval
-                        if isinstance(name, str):
-                            names.add(name)
-                reflect |= bool(
-                    set(current.co_names) & {"globals", "locals", "vars", "dir"}
-                )
-                todo.extend(
-                    c for c in current.co_consts if isinstance(c, types.CodeType)
-                )
-            prepared = names, reflect
+            prepared = _inspect_code_references(code)
             self._prepared[code] = prepared
         names, reflect = prepared
         self.prepare_global_code(code)
@@ -488,6 +488,19 @@ class LazyNamespace(dict[str, object]):
             if isinstance(constant, types.CodeType):
                 self.prepare_global_code(constant)
 
+    def _prepare_class_member(self, member: object) -> None:
+        target = (
+            member.__func__
+            if isinstance(member, (staticmethod, classmethod))
+            else member
+        )
+        if isinstance(target, types.FunctionType):
+            self.prepare_global_code(target.__code__)
+        elif isinstance(target, property):
+            for method in (target.fget, target.fset, target.fdel):
+                if isinstance(method, types.FunctionType):
+                    self.prepare_global_code(method.__code__)
+
     def prepare_globals(self, value: object) -> None:
         if not self.pending:
             return
@@ -495,17 +508,7 @@ class LazyNamespace(dict[str, object]):
             self.prepare_global_code(value.__code__)
         elif isinstance(value, type):
             for member in vars(value).values():
-                target = (
-                    member.__func__
-                    if isinstance(member, (staticmethod, classmethod))
-                    else member
-                )
-                if isinstance(target, types.FunctionType):
-                    self.prepare_global_code(target.__code__)
-                elif isinstance(target, property):
-                    for method in (target.fget, target.fset, target.fdel):
-                        if method is not None:
-                            self.prepare_global_code(method.__code__)
+                self._prepare_class_member(member)
 
     def reconcile(self) -> None:
         # CPython STORE_GLOBAL writes directly into the dict, bypassing __setitem__.
@@ -568,6 +571,49 @@ def _dump_namespace_value(
             namespace.saving.active = False
 
 
+def _serialise_namespace_entry(
+    name: str,
+    value: object,
+    *,
+    namespace: dict[str, object],
+    definitions: dict[str, str],
+    serialiser: _Serialiser,
+    shared: dict[int, str],
+    kind: str,
+    payload: dict[str, bytes | _Slice],
+    modules: dict[str, str],
+    skipped: list[dict[str, str]],
+    largest: list[tuple[str, int]],
+    total: int,
+) -> int:
+    if isinstance(value, types.ModuleType):
+        # A module cannot be pickled; its import name is enough to bind it again.
+        modules[name] = value.__name__
+        return total
+    replayed = name in definitions and isinstance(value, (types.FunctionType, type))
+    if replayed and kind == "pickle":
+        return total
+    try:
+        blob = _dump_namespace_value(namespace, serialiser, value, shared)
+    except BaseException as error:  # noqa: BLE001
+        reason = (
+            f"over the {STATE_MAX_VALUE}-byte per-variable cap"
+            if isinstance(error, TooLarge)
+            else f"{type(error).__name__}: {error}"[:200]
+        )
+        if not replayed:
+            skipped.append({"name": name, "reason": reason})
+        return total
+    if total + len(blob) > STATE_MAX:
+        skipped.append({"name": name, "reason": "saved state is full"})
+        return total
+    payload[name] = blob
+    total += len(blob)
+    if len(blob) >= 64 * 1024:
+        largest.append((name, len(blob)))
+    return total
+
+
 def _serialise_namespace_values(
     namespace: dict[str, object],
     definitions: dict[str, str],
@@ -594,31 +640,20 @@ def _serialise_namespace_values(
         value = dict.get(namespace, name, injected)
         if value is injected:
             continue
-        if isinstance(value, types.ModuleType):
-            # A module cannot be pickled; its import name is enough to bind it again.
-            modules[name] = value.__name__
-            continue
-        replayed = name in definitions and isinstance(value, (types.FunctionType, type))
-        if replayed and kind == "pickle":
-            continue
-        try:
-            blob = _dump_namespace_value(namespace, serialiser, value, shared)
-        except BaseException as error:  # noqa: BLE001
-            reason = (
-                f"over the {STATE_MAX_VALUE}-byte per-variable cap"
-                if isinstance(error, TooLarge)
-                else f"{type(error).__name__}: {error}"[:200]
-            )
-            if not replayed:
-                skipped.append({"name": name, "reason": reason})
-            continue
-        if total + len(blob) > STATE_MAX:
-            skipped.append({"name": name, "reason": "saved state is full"})
-        else:
-            payload[name] = blob
-            total += len(blob)
-            if len(blob) >= 64 * 1024:
-                largest.append((name, len(blob)))
+        total = _serialise_namespace_entry(
+            name,
+            value,
+            namespace=namespace,
+            definitions=definitions,
+            serialiser=serialiser,
+            shared=shared,
+            kind=kind,
+            payload=payload,
+            modules=modules,
+            skipped=skipped,
+            largest=largest,
+            total=total,
+        )
     return total
 
 
@@ -914,6 +949,45 @@ def _decode_saved_value(
     return _load_portable(io.BytesIO(blob))
 
 
+def _load_eager_entry(
+    name: str,
+    blob: bytes,
+    *,
+    namespace: dict[str, object],
+    serialiser: _Serialiser,
+    restored: list[str],
+    failed: list[dict[str, str]],
+    values: dict[str, object],
+    missing: list[tuple[str, bytes]],
+    deferred: list[tuple[str, bytes]],
+    incompatible: dict[str, str],
+    compatible: bool,
+    writer: str | None,
+) -> bool:
+    try:
+        namespace[name] = _decode_saved_value(
+            serialiser, blob, namespace, compatible=compatible
+        )
+    except MissingName:
+        missing.append((name, blob))
+        return False
+    except IncompatibleValue as error:
+        incompatible[name] = f"snapshot writer {writer or 'unknown'}: {error}"[:200]
+    except AttributeError as error:
+        if compatible:
+            deferred.append((name, blob))
+        else:
+            failed.append({"name": name, "reason": str(error)[:200]})
+    except BaseException as error:  # noqa: BLE001
+        failed.append(
+            {"name": name, "reason": f"{type(error).__name__}: {error}"[:200]}
+        )
+    else:
+        restored.append(name)
+        values[name] = namespace[name]
+    return True
+
+
 def _load_eager_values(
     saved: dict[str, object],
     namespace: dict[str, object],
@@ -931,38 +1005,52 @@ def _load_eager_values(
     waiting = _saved_name_entries(saved)
     while waiting:
         # A value naming another saved value loads after it.
-        progress, missing = False, []
+        progress = False
+        missing: list[tuple[str, bytes]] = []
         for name, blob in waiting:
-            try:
-                namespace[name] = _decode_saved_value(
-                    serialiser, blob, namespace, compatible=compatible
-                )
-            except MissingName:
-                missing.append((name, blob))
-                continue
-            except IncompatibleValue as error:
-                incompatible[name] = f"snapshot writer {writer or 'unknown'}: {error}"[
-                    :200
-                ]
-            except AttributeError as error:
-                if compatible:
-                    deferred.append((name, blob))
-                else:
-                    failed.append({"name": name, "reason": str(error)[:200]})
-            except BaseException as error:  # noqa: BLE001
-                failed.append(
-                    {"name": name, "reason": f"{type(error).__name__}: {error}"[:200]}
-                )
-            else:
-                restored.append(name)
-                values[name] = namespace[name]
-            progress = True
+            progress |= _load_eager_entry(
+                name,
+                blob,
+                namespace=namespace,
+                serialiser=serialiser,
+                restored=restored,
+                failed=failed,
+                values=values,
+                missing=missing,
+                deferred=deferred,
+                incompatible=incompatible,
+                compatible=compatible,
+                writer=writer,
+            )
         waiting = missing
         if not progress:
             # What they name never loaded; replayed definitions may supply it.
             deferred.extend(missing)
             break
     return values, deferred, incompatible
+
+
+def _saved_definitions(saved: dict[str, object]) -> list[tuple[str, str]]:
+    raw_defs = saved.get("definitions", [])
+    if not isinstance(raw_defs, list):
+        return []
+    found: list[tuple[str, str]] = []
+    for item in raw_defs:
+        if not isinstance(item, dict):
+            continue
+        name, source = item.get("name"), item.get("source")
+        if isinstance(name, str) and isinstance(source, str):
+            found.append((name, source))
+    return found
+
+
+def _record_definition(definitions: dict[str, str], name: str, source: str) -> None:
+    if source in definitions.values():
+        return
+    key = name
+    while key in definitions:
+        key += "#2"
+    definitions[key] = source
 
 
 def _replay_definitions(
@@ -973,15 +1061,7 @@ def _replay_definitions(
     failed: list[dict[str, str]],
 ) -> list[str]:
     defs: list[str] = []
-    raw_defs = saved.get("definitions", [])
-    if not isinstance(raw_defs, list):
-        return defs
-    for item in raw_defs:
-        if not isinstance(item, dict):
-            continue
-        name, source = item.get("name"), item.get("source")
-        if not isinstance(name, str) or not isinstance(source, str):
-            continue
+    for name, source in _saved_definitions(saved):
         try:
             exec(  # noqa: S102  # replays trusted kernel definition source
                 compile(source, "<albedo:state>", "exec"), namespace
@@ -991,11 +1071,7 @@ def _replay_definitions(
                 {"name": name, "reason": f"{type(error).__name__}: {error}"[:200]}
             )
         else:
-            if source not in definitions.values():
-                key = name
-                while key in definitions:
-                    key += "#2"
-                definitions[key] = source
+            _record_definition(definitions, name, source)
             if name not in restored:
                 restored.append(name)
             defs.append(name)
@@ -1231,23 +1307,12 @@ def _restore_lazy(
     available = set(namespace.pending)
     failed: list[dict[str, str]] = []
     defs: list[str] = []
-    raw_defs = saved.get("definitions", [])
-    items = raw_defs if isinstance(raw_defs, list) else []
-    for item in items:
-        if not isinstance(item, dict):
-            continue
-        name, source = item.get("name"), item.get("source")
-        if not isinstance(name, str) or not isinstance(source, str):
-            continue
+    for name, source in _saved_definitions(saved):
         reason = _replay_lazy_definition(namespace, name, source)
         if reason is not None:
             failed.append({"name": name, "reason": reason})
             continue
-        if source not in definitions.values():
-            key = name
-            while key in definitions:
-                key += "#2"
-            definitions[key] = source
+        _record_definition(definitions, name, source)
         available.add(name)
         defs.append(name)
     namespace.reconcile()

@@ -69,6 +69,52 @@ def _platform_chrome_candidates() -> list[Path]:
     return candidates
 
 
+def _resolve_explicit_executable(explicit: str | os.PathLike[str]) -> str:
+    raw = os.fspath(explicit)
+    candidate = str(Path(raw).expanduser()) if raw.startswith("~") else raw
+    found = shutil.which(candidate)
+    if found:
+        return found
+    raise LaunchError(
+        "Chrome executable was not found or is not executable.",
+        reason="executable_not_found",
+        executable=candidate,
+        recovery=(
+            'Pass executable="/path/to/chrome" or install Chrome/Chromium '
+            "in the kernel environment."
+        ),
+    )
+
+
+def _find_headless_shell() -> str | None:
+    home = paths.home()
+    # Full Chrome's headless launches still leave macOS recent-app Dock tiles.
+    for candidate in (
+        "chrome-headless-shell",
+        str(home / "browsers/chrome-headless-shell"),
+    ):
+        if found := shutil.which(candidate):
+            # The shell locates ICU and other resources beside its executable.
+            return str(Path(found).resolve())
+    return None
+
+
+def _find_installed_chrome() -> str | None:
+    for name in (
+        "chromium",
+        "chromium-browser",
+        "google-chrome",
+        "google-chrome-stable",
+        "chrome",
+    ):
+        if found := shutil.which(name):
+            return found
+    for path in _platform_chrome_candidates():
+        if path.is_file() and os.access(path, os.X_OK):
+            return str(path)
+    return None
+
+
 def _executable(requested: str | os.PathLike[str] | None, *, headless: bool) -> str:
     explicit = (
         requested
@@ -77,43 +123,11 @@ def _executable(requested: str | os.PathLike[str] | None, *, headless: bool) -> 
         or os.environ.get("CHROME_PATH")
     )
     if explicit:
-        raw = os.fspath(explicit)
-        candidate = str(Path(raw).expanduser()) if raw.startswith("~") else raw
-        found = shutil.which(candidate)
-        if found:
-            return found
-        raise LaunchError(
-            "Chrome executable was not found or is not executable.",
-            reason="executable_not_found",
-            executable=candidate,
-            recovery=(
-                'Pass executable="/path/to/chrome" or install Chrome/Chromium '
-                "in the kernel environment."
-            ),
-        )
-    if headless:
-        home = paths.home()
-        # Full Chrome's headless launches still leave macOS recent-app Dock tiles.
-        for candidate in (
-            "chrome-headless-shell",
-            str(home / "browsers/chrome-headless-shell"),
-        ):
-            if found := shutil.which(candidate):
-                # The shell locates ICU and other resources beside its executable.
-                return str(Path(found).resolve())
-    for name in (
-        "chromium",
-        "chromium-browser",
-        "google-chrome",
-        "google-chrome-stable",
-        "chrome",
-    ):
-        found = shutil.which(name)
-        if found:
-            return found
-    for path in _platform_chrome_candidates():
-        if path.is_file() and os.access(path, os.X_OK):
-            return str(path)
+        return _resolve_explicit_executable(explicit)
+    if headless and (shell := _find_headless_shell()):
+        return shell
+    if installed := _find_installed_chrome():
+        return installed
     raise LaunchError(
         "Chrome/Chromium was not found. spawn() does not download a browser.",
         reason="executable_not_found",

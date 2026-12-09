@@ -167,6 +167,34 @@ def run_line(config: bytes, event: str, subject: str, cwd: str) -> bytes:
         Path(file.name).unlink()
 
 
+def _merge_hook_expected(expected: dict[str, Any], hook: Hook, event: str) -> None:
+    for key, value in hook.expected(event).items():
+        if isinstance(value, list):
+            expected[key] += value
+        elif expected[key] is None:
+            expected[key] = value
+
+
+def _expected_merged_verdict(
+    groups: list[tuple[str, list[Hook]]], event: str, subject: str
+) -> dict[str, Any]:
+    expected: dict[str, Any] = {
+        "block": None,
+        "halt": None,
+        "arguments": None,
+        "context": [],
+        "notes": [],
+    }
+    for matcher, hooks in groups:
+        if matcher not in ("", "*") and not re.search(matcher, subject):
+            continue
+        for hook in hooks:
+            _merge_hook_expected(expected, hook, event)
+    if expected["block"] is not None and event in ("PostToolUse", "Stop"):
+        expected["block"] = f"[{event} hook] {expected['block']}"
+    return expected
+
+
 @settings(max_examples=hypothesis_profiles.cases(40))
 @given(groups, st.sampled_from(EVENTS), st.sampled_from(["python", "Bash"]))
 def test_matching_hooks_merge_in_order_and_fail_open(
@@ -190,24 +218,7 @@ def test_matching_hooks_merge_in_order_and_fail_open(
             ]
         }
     }
-    expected: dict[str, Any] = {
-        "block": None,
-        "halt": None,
-        "arguments": None,
-        "context": [],
-        "notes": [],
-    }
-    for matcher, hooks in groups:
-        if matcher not in ("", "*") and not re.search(matcher, subject):
-            continue
-        for hook in hooks:
-            for key, value in hook.expected(event).items():
-                if isinstance(value, list):
-                    expected[key] += value
-                elif expected[key] is None:
-                    expected[key] = value
-    if expected["block"] is not None and event in ("PostToolUse", "Stop"):
-        expected["block"] = f"[{event} hook] {expected['block']}"
+    expected = _expected_merged_verdict(groups, event, subject)
     with tempfile.TemporaryDirectory() as cwd:
         assert run(config, event, subject, cwd) == expected
 

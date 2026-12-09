@@ -63,31 +63,34 @@ def readable(content: bytes | None) -> bool:
     return True
 
 
-@settings(max_examples=hypothesis_profiles.cases(60))
-@given(st.lists(st.builds(File, CONTENT, CONTENT), min_size=2, max_size=5))
-def test_snapshots_follow_write_order_within_the_budget(files: list[File]) -> None:
-    with tempfile.TemporaryDirectory() as root:
-        root_path = Path(root)
-        # A checkout, so writes under the temporary directory are edits.
-        (root_path / ".git").mkdir()
-        trace = albedo_trace.Trace(snapshots=True)
-        paths = []
-        for index, file in enumerate(files):
-            path_obj = root_path / f"f{index}"
-            path = str(path_obj)
-            paths.append(path)
-            if file.before is not None:
-                path_obj.write_bytes(file.before)
-            trace.writing(path)
-            if file.after is None:
-                if path_obj.exists():
-                    path_obj.unlink()
-            else:
-                path_obj.write_bytes(file.after)
-        changes = trace.finish()["changes"]
-        assert isinstance(changes, list)
+type ChangeRecord = tuple[str, str, tuple[str | None, str] | None]
 
-    expected = []
+
+def _apply_file_writes(
+    root_path: Path, files: list[File]
+) -> tuple[list[str], list[dict[str, object]]]:
+    # A checkout, so writes under the temporary directory are edits.
+    (root_path / ".git").mkdir()
+    trace = albedo_trace.Trace(snapshots=True)
+    paths: list[str] = []
+    for index, file in enumerate(files):
+        path_obj = root_path / f"f{index}"
+        path = str(path_obj)
+        paths.append(path)
+        if file.before is not None:
+            path_obj.write_bytes(file.before)
+        trace.writing(path)
+        if file.after is None:
+            path_obj.unlink(missing_ok=True)
+        else:
+            path_obj.write_bytes(file.after)
+    changes = trace.finish()["changes"]
+    assert isinstance(changes, list)
+    return paths, changes
+
+
+def _expected_changes(paths: list[str], files: list[File]) -> list[ChangeRecord]:
+    expected: list[ChangeRecord] = []
     spent = False
     used = 0
     for path, file in zip(paths, files, strict=True):
@@ -99,23 +102,40 @@ def test_snapshots_follow_write_order_within_the_budget(files: list[File]) -> No
         old = None if file.before is None else file.before.decode()
         new = "" if file.after is None else file.after.decode()
         size = len((old or "").encode()) + len(new.encode())
-        snapshot = None
+        snapshot: tuple[str | None, str] | None = None
         if not spent and used + size <= BUDGET:
             snapshot = (old, new)
             used += size
         else:
             spent = True
         expected.append((path, "diff", snapshot))
+    return expected
 
-    actual = []
+
+def _actual_changes(changes: list[dict[str, object]]) -> list[ChangeRecord]:
+    actual: list[ChangeRecord] = []
     for change in changes:
-        if change["kind"] == "unavailable":
+        path = str(change["path"])
+        kind = str(change["kind"])
+        if kind == "unavailable":
             assert change["reason"]
-            actual.append((change["path"], "unavailable", None))
+            actual.append((path, "unavailable", None))
             continue
         assert ("old_text" in change) == ("new_text" in change)
-        snapshot = (
-            (change["old_text"], change["new_text"]) if "new_text" in change else None
-        )
-        actual.append((change["path"], change["kind"], snapshot))
-    assert actual == expected
+        snapshot: tuple[str | None, str] | None = None
+        if "new_text" in change:
+            old_text = change["old_text"]
+            new_text = change["new_text"]
+            assert old_text is None or isinstance(old_text, str)
+            assert isinstance(new_text, str)
+            snapshot = (old_text, new_text)
+        actual.append((path, kind, snapshot))
+    return actual
+
+
+@settings(max_examples=hypothesis_profiles.cases(60))
+@given(st.lists(st.builds(File, CONTENT, CONTENT), min_size=2, max_size=5))
+def test_snapshots_follow_write_order_within_the_budget(files: list[File]) -> None:
+    with tempfile.TemporaryDirectory() as root:
+        paths, changes = _apply_file_writes(Path(root), files)
+    assert _actual_changes(changes) == _expected_changes(paths, files)
