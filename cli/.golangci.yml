@@ -18,6 +18,7 @@ linters:
     - fatcontext
     - forbidigo
     - forcetypeassert
+    - gocognit
     - gocritic
     - gocyclo
     - gomoddirectives
@@ -189,6 +190,8 @@ linters:
       forbid:
         - pattern: '^any$'
           msg: 'avoid untyped any outside documented JSON payload boundaries'
+    gocognit:
+      min-complexity: 20
     gocritic:
       enabled-checks:
         - boolExprSimplify
@@ -205,7 +208,7 @@ linters:
         - unnecessaryDefer
         - yodaStyleExpr
     gocyclo:
-      min-complexity: 25
+      min-complexity: 15
     gomoddirectives:
       replace-local: true
       replace-allow-list:
@@ -258,6 +261,7 @@ linters:
         linters:
           - forbidigo
           - forcetypeassert
+          - gocognit
           - gocyclo
       - path-except: '(^|/)internal/(tui|cli)/'
         linters:
