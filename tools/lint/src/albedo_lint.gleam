@@ -55,6 +55,7 @@ import glinter
 import glinter/config
 import glinter/ignore
 import glinter/rule
+import glinter/rules/function_complexity
 import glinter/source
 import simplifile
 
@@ -128,7 +129,32 @@ pub fn main() -> Nil {
         }
         None -> extra_rules
       }
-      glinter.run(extra_rules:)
+      glinter.run(extra_rules: complexity_rules(cfg, extra_rules))
+    }
+  }
+}
+
+// Glinter 2.19.2 enables its built-in check from config but emits its
+// default Off severity. Keep its visitor and supply the profile's severity.
+fn complexity_rules(
+  cfg: config.Config,
+  rules: List(rule.Rule),
+) -> List(rule.Rule) {
+  let name = "albedo_function_complexity"
+  case config.resolve_severity(cfg, name, fn() { Error(Nil) }) {
+    Error(Nil) -> rules
+    Ok(severity) -> {
+      let builtin = function_complexity.rule()
+      [
+        rule.module_rule_from_fn(
+          name: name,
+          default_severity: severity,
+          run: fn(module, source) {
+            rule.run_on_module(builtin, module, source)
+          },
+        ),
+        ..rules
+      ]
     }
   }
 }

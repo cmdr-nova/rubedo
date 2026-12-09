@@ -23,6 +23,13 @@ describes. [test/quick.sh](../test/quick.sh) runs it as part of the commit gate.
 
 ## Profiles
 
+The default and all-rules profiles enforce a limit of 10 branching nodes per
+function, including test functions. The
+[lint runner](../tools/lint/src/albedo_lint.gleam) registers Glinter's function
+complexity check as `albedo_function_complexity` so findings carry the
+configured severity. Glinter 2.19.2 reports the built-in rule's default severity
+of `off` even when configured as an error.
+
 Run `nix develop -c test/gleam-lint.sh` for the default profile. `--review` and
 `--all` select the corresponding files in [test/manual](../test/manual), using a
 temporary project linked to the checkout. Those profiles are for inspection, not
