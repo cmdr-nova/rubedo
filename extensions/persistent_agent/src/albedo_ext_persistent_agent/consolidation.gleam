@@ -124,33 +124,42 @@ pub fn plan(
         True, [] -> take(skip)
         _, _ -> take(older)
       })
-      let merged = list.fold(chosen, 0, fn(total, entry) { total + entry.1 })
-      let halves =
-        list.fold(chosen, 0, fn(total, entry) { total + target(entry.1, cap) })
-      let taken = list.flat_map(chosen, fn(entry) { ids(entry.0) })
-      use resting <- result.try(
-        list.filter(memories, fn(memory) {
-          older([memory]) || list.contains(taken, memory.id)
-        })
-        |> count,
-      )
-      let room = budget - held + merged + { held - resting } / 2
-      Ok(
-        list.map(chosen, fn(entry) {
-          let #(batch, size) = entry
-          case halves > room {
-            False -> Merge(batch, length(size, target(size, cap)))
-            True ->
-              Merge(
-                batch,
-                length(size, fitted(size, cap, room * size / merged)),
-              )
-          }
-        }),
-      )
+      size_merges(chosen, memories, older, count, budget, held, cap)
     }
     False -> Ok([])
   }
+}
+
+fn size_merges(
+  chosen: List(#(List(Memory), Int)),
+  memories: List(Memory),
+  older: fn(List(Memory)) -> Bool,
+  count: fn(List(Memory)) -> Result(Int, e),
+  budget: Int,
+  held: Int,
+  cap: Int,
+) -> Result(List(Merge), e) {
+  let merged = list.fold(chosen, 0, fn(total, entry) { total + entry.1 })
+  let halves =
+    list.fold(chosen, 0, fn(total, entry) { total + target(entry.1, cap) })
+  let taken = list.flat_map(chosen, fn(entry) { ids(entry.0) })
+  use resting <- result.try(
+    list.filter(memories, fn(memory) {
+      older([memory]) || list.contains(taken, memory.id)
+    })
+    |> count,
+  )
+  let room = budget - held + merged + { held - resting } / 2
+  Ok(
+    list.map(chosen, fn(entry) {
+      let #(batch, size) = entry
+      case halves > room {
+        False -> Merge(batch, length(size, target(size, cap)))
+        True ->
+          Merge(batch, length(size, fitted(size, cap, room * size / merged)))
+      }
+    }),
+  )
 }
 
 /// The tokens of `total` a budget may act on: what providers measured, and
