@@ -1451,13 +1451,7 @@ fn protocol_server(
         "quota_since",
       ]),
     )
-    use _ <- result.try(case list.key_find(parameters, "include") {
-      Error(_) if parameters == [] -> Ok(Nil)
-      Ok("quota_history") -> Ok(Nil)
-      Ok("extensions") if parameters == [#("include", "extensions")] -> Ok(Nil)
-      _ ->
-        Error(sdk_http_api.invalid("pagination requires include=quota_history"))
-    })
+    use _ <- result.try(validate_server_include(parameters))
     use host <- result.try(
       registry.host(registry)
       |> result.replace_error(refusal.failure(refusal.DaemonShuttingDown)),
@@ -1494,82 +1488,7 @@ fn protocol_server(
         }
       })
     let quota = json.array(list.take(readings, 200), http_wire.quota)
-    let fields = [
-      #("instance_id", json.string(instance_id)),
-      #("pid", json.int(lifecycle.os_pid())),
-      #("protocol", json.int(4)),
-      #("api_digest", json.string(api_digest.digest)),
-      #("state", json.string("ready")),
-      #(
-        "capabilities",
-        json.object(
-          list.map(
-            [
-              "side_questions",
-              "durable_inputs",
-              "session_replay",
-              "collection_invalidation",
-              "tool_progress",
-              "storage_report",
-              "usage_summary",
-              "context",
-              "catalog",
-              "settings",
-              "workspace_browsing",
-              "file_reading",
-              "checkout_changes",
-              "host_probes",
-              "provider_auth",
-              "history_rewind",
-              "zstd_requests",
-              "acp_attachment",
-            ],
-            fn(name) {
-              #(
-                name,
-                json.int(case name {
-                  "side_questions" | "session_replay" -> 2
-                  "acp_attachment" -> 3
-                  _ -> 1
-                }),
-              )
-            },
-          ),
-        ),
-      ),
-      #("build", case albedo_env.get("ALBEDO_BUILD") {
-        "" -> json.null()
-        build -> json.string(build)
-      }),
-      #("digest", case build_identity.build_digest() {
-        "" -> json.null()
-        digest -> json.string(digest)
-      }),
-      #(
-        "extensions",
-        json.array(service_names, fn(name) {
-          json.object([
-            #("name", json.string(name)),
-            #("version", json.int(1)),
-          ])
-        }),
-      ),
-      #("quota", quota),
-      #(
-        "notices",
-        json.array(
-          server_notices(instance_id)
-            |> list.filter(fn(notice) { !list.contains(dismissed, notice.0) }),
-          fn(notice) {
-            json.object([
-              #("id", json.string(notice.0)),
-              #("kind", json.string(notice.1)),
-              #("message", json.string(notice.2)),
-            ])
-          },
-        ),
-      ),
-    ]
+    let fields = server_fields(instance_id, service_names, quota, dismissed)
     let fields = case list.key_find(parameters, "include") {
       Ok("extensions") ->
         Ok(
@@ -1616,6 +1535,102 @@ fn protocol_server(
     Ok(sdk_http_api.reply(200, json.object(fields)))
   }
   http_api.answer(outcome)
+}
+
+fn server_fields(
+  instance_id: String,
+  service_names: List(String),
+  quota: json.Json,
+  dismissed: List(String),
+) -> List(#(String, json.Json)) {
+  [
+    #("instance_id", json.string(instance_id)),
+    #("pid", json.int(lifecycle.os_pid())),
+    #("protocol", json.int(4)),
+    #("api_digest", json.string(api_digest.digest)),
+    #("state", json.string("ready")),
+    #(
+      "capabilities",
+      json.object(
+        list.map(
+          [
+            "side_questions",
+            "durable_inputs",
+            "session_replay",
+            "collection_invalidation",
+            "tool_progress",
+            "storage_report",
+            "usage_summary",
+            "context",
+            "catalog",
+            "settings",
+            "workspace_browsing",
+            "file_reading",
+            "checkout_changes",
+            "host_probes",
+            "provider_auth",
+            "history_rewind",
+            "zstd_requests",
+            "acp_attachment",
+          ],
+          fn(name) {
+            #(
+              name,
+              json.int(case name {
+                "side_questions" | "session_replay" -> 2
+                "acp_attachment" -> 3
+                _ -> 1
+              }),
+            )
+          },
+        ),
+      ),
+    ),
+    #("build", case albedo_env.get("ALBEDO_BUILD") {
+      "" -> json.null()
+      build -> json.string(build)
+    }),
+    #("digest", case build_identity.build_digest() {
+      "" -> json.null()
+      digest -> json.string(digest)
+    }),
+    #(
+      "extensions",
+      json.array(service_names, fn(name) {
+        json.object([
+          #("name", json.string(name)),
+          #("version", json.int(1)),
+        ])
+      }),
+    ),
+    #("quota", quota),
+    #(
+      "notices",
+      json.array(
+        server_notices(instance_id)
+          |> list.filter(fn(notice) { !list.contains(dismissed, notice.0) }),
+        fn(notice) {
+          json.object([
+            #("id", json.string(notice.0)),
+            #("kind", json.string(notice.1)),
+            #("message", json.string(notice.2)),
+          ])
+        },
+      ),
+    ),
+  ]
+}
+
+fn validate_server_include(
+  parameters: List(#(String, String)),
+) -> Result(Nil, sdk_http_api.Failure) {
+  case list.key_find(parameters, "include") {
+    Error(_) if parameters == [] -> Ok(Nil)
+    Ok("quota_history") -> Ok(Nil)
+    Ok("extensions") if parameters == [#("include", "extensions")] -> Ok(Nil)
+    _ ->
+      Error(sdk_http_api.invalid("pagination requires include=quota_history"))
+  }
 }
 
 fn protocol_shutdown(
