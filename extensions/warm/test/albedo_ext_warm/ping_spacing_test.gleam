@@ -28,14 +28,7 @@ pub fn a_turn_without_a_call_waits_an_interval_from_the_last_ping_test() -> Nil 
   put(clock, 1, 1_000_000)
   let timers = process.new_subject()
   let pings = process.new_subject()
-  let env =
-    warm.Env(
-      now: fn() { get(clock, 1) },
-      after: fn(delay, message) {
-        process.send(timers, #(get(clock, 1) + delay, message))
-      },
-      plan: fn(_) { Some(warm.Plan(10_000, 9000, 3, False)) },
-    )
+  let env = timer_env(clock, timers)
   let usage = types.Usage(4000, 10, Some(2000), None, None, None, None)
   let handle =
     extension.Session(
@@ -102,6 +95,19 @@ pub fn a_turn_without_a_call_waits_an_interval_from_the_last_ping_test() -> Nil 
   put(clock, 1, 1_018_000)
   let _ = fire(warmer)
   assert drain(pings, []) == [1_018_000]
+}
+
+fn timer_env(
+  clock: Cells,
+  timers: process.Subject(#(Int, warm.Message)),
+) -> warm.Env {
+  warm.Env(
+    now: fn() { get(clock, 1) },
+    after: fn(delay, message) {
+      process.send(timers, #(get(clock, 1) + delay, message))
+    },
+    plan: fn(_) { Some(warm.Plan(10_000, 9000, 3, False)) },
+  )
 }
 
 fn drain(subject: process.Subject(a), acc: List(a)) -> List(a) {
