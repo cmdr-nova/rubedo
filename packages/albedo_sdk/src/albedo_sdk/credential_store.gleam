@@ -287,21 +287,7 @@ fn bind(
   profile: String,
   values: List(Object),
 ) -> Result(#(List(Object), Rotation), String) {
-  use saved <- result.try(case dict.get(config, "providers") {
-    Ok(profiles) ->
-      case object(profiles) {
-        Ok(profiles) ->
-          case dict.get(profiles, profile) {
-            Ok(found) ->
-              object(found)
-              |> result.replace_error("provider configuration is invalid")
-            Error(_) -> Ok(dict.new())
-          }
-        Error(_) -> Error("provider configuration is invalid")
-      }
-    Error(_) if profile == "default" -> Ok(config)
-    Error(_) -> Ok(dict.new())
-  })
+  use saved <- result.try(profile_config(config, profile))
   let null = null()
   let id_of = fn(value: Object) { field(value, "_albedo_account_id") }
   let account_id = field(saved, "accountId")
@@ -333,6 +319,24 @@ fn bind(
         _ -> Error("Profile's selected account is invalid")
       }
     _, _, _ -> Error("Profile's selected account is invalid")
+  }
+}
+
+fn profile_config(config: Object, profile: String) -> Result(Object, String) {
+  case dict.get(config, "providers") {
+    Ok(profiles) ->
+      case object(profiles) {
+        Ok(profiles) ->
+          case dict.get(profiles, profile) {
+            Ok(found) ->
+              object(found)
+              |> result.replace_error("provider configuration is invalid")
+            Error(_) -> Ok(dict.new())
+          }
+        Error(_) -> Error("provider configuration is invalid")
+      }
+    Error(_) if profile == "default" -> Ok(config)
+    Error(_) -> Ok(dict.new())
   }
 }
 
