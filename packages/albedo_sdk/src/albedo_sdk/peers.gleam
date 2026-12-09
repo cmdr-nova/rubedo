@@ -253,27 +253,7 @@ fn register_peer(
 fn handle(state: State, message: Message) -> actor.Next(State, Message) {
   case message {
     Register(caller:, scoped:, key:, value:, reply:) ->
-      case
-        scoped && caller == key.publisher && list.contains(state.active, caller)
-      {
-        True -> {
-          let entry = Entry(caller, value)
-          process.send(reply, Ok(Nil))
-          actor.continue(case state.settled {
-            False ->
-              State(..state, staged: dict.insert(state.staged, key.id, entry))
-            True ->
-              State(..state, entries: dict.insert(state.entries, key.id, entry))
-          })
-        }
-        False -> {
-          process.send(
-            reply,
-            Error(register_refusal(caller, scoped, key, state.active)),
-          )
-          actor.continue(state)
-        }
-      }
+      handle_register(state, caller, scoped, key, value, reply)
     LookupStatus(caller:, scoped:, key:, reply:) -> {
       let status = lookup_peer_status(state, caller, scoped, key)
       process.send(reply, status)
@@ -303,6 +283,37 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
     Stop(reply:) -> {
       process.send(reply, Nil)
       actor.stop()
+    }
+  }
+}
+
+fn handle_register(
+  state: State,
+  caller: String,
+  scoped: Bool,
+  key: KeySpec,
+  value: Dynamic,
+  reply: Subject(Result(Nil, String)),
+) -> actor.Next(State, Message) {
+  case
+    scoped && caller == key.publisher && list.contains(state.active, caller)
+  {
+    True -> {
+      let entry = Entry(caller, value)
+      process.send(reply, Ok(Nil))
+      actor.continue(case state.settled {
+        False ->
+          State(..state, staged: dict.insert(state.staged, key.id, entry))
+        True ->
+          State(..state, entries: dict.insert(state.entries, key.id, entry))
+      })
+    }
+    False -> {
+      process.send(
+        reply,
+        Error(register_refusal(caller, scoped, key, state.active)),
+      )
+      actor.continue(state)
     }
   }
 }
