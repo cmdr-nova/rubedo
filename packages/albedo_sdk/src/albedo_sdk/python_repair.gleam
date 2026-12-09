@@ -16,6 +16,7 @@ import albedo_bytes/term
 import albedo_json/fields
 import albedo_model.{type ReplayItem}
 import albedo_model/replay
+import gleam/bit_array
 import gleam/bool
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
@@ -56,9 +57,13 @@ fn corrupted_prefixes(lines: List(String), count: Int) -> Int {
   case lines {
     _ if count >= 2 -> count
     [line, ..rest] ->
-      case has_corrupted_prefix(trim(line, Trailing, "\r")) {
-        True -> corrupted_prefixes(rest, count + 1)
-        False -> corrupted_prefixes(rest, count)
+      case line {
+        "n" <> _ | "u" <> _ | "g" <> _ ->
+          case has_corrupted_prefix(trim(line, Trailing, "\r")) {
+            True -> corrupted_prefixes(rest, count + 1)
+            False -> corrupted_prefixes(rest, count)
+          }
+        _ -> corrupted_prefixes(rest, count)
       }
     [] -> count
   }
@@ -93,11 +98,11 @@ fn strip_gpui(rest: String) -> String {
 fn has_repeated_lines(lines: List(String)) -> Bool {
   let kept =
     list.filter_map(lines, fn(line) {
-      let trimmed = trim(line, Both, " \t\r")
+      let trimmed = trim_line(line)
       case
         string.code_unit_size(trimmed) > 20 && !string.starts_with(trimmed, "#")
       {
-        True -> Ok(normalize_counters(trimmed))
+        True -> Ok(trimmed)
         False -> Error(Nil)
       }
     })
@@ -106,17 +111,52 @@ fn has_repeated_lines(lines: List(String)) -> Bool {
 
 fn has_repeated_run(lines: List(String)) -> Bool {
   case lines {
-    [a, b, c, d, ..] if a == b && b == c && c == d -> True
-    [_, ..rest] -> has_repeated_run(rest)
+    [a, ..rest] ->
+      case rest {
+        [b, c, d, ..] -> same(a, b) && same(b, c) && same(c, d)
+        _ -> False
+      }
+      || has_repeated_run(rest)
     [] -> False
   }
 }
 
 fn has_repeated_pairs(lines: List(String)) -> Bool {
   case lines {
-    [a, b, c, d, e, f, ..] if a == c && c == e && b == d && d == f -> True
-    [_, ..rest] -> has_repeated_pairs(rest)
+    [a, ..rest] ->
+      case rest {
+        [b, c, d, e, f, ..] ->
+          same(a, c) && same(c, e) && same(b, d) && same(d, f)
+        _ -> False
+      }
+      || has_repeated_pairs(rest)
     [] -> False
+  }
+}
+
+// Whether two lines are the same once their counters are dropped. Dropping
+// them removes only digits and A-F, so lines that differ in anything else
+// differ without paying for the regex: projecting a long history checks
+// every cell it ever ran.
+fn same(a: String, b: String) -> Bool {
+  a == b
+  || same_skeleton(bit_array.from_string(a), bit_array.from_string(b))
+  && normalize_counters(a) == normalize_counters(b)
+}
+
+fn same_skeleton(a: BitArray, b: BitArray) -> Bool {
+  case skip_counter_bytes(a), skip_counter_bytes(b) {
+    <<x, a_rest:bytes>>, <<y, b_rest:bytes>> ->
+      x == y && same_skeleton(a_rest, b_rest)
+    a_rest, b_rest -> a_rest == b_rest
+  }
+}
+
+fn skip_counter_bytes(bytes: BitArray) -> BitArray {
+  case bytes {
+    <<x, rest:bytes>> if x >= 0x30 && x <= 0x39 || x >= 0x41 && x <= 0x46 ->
+      skip_counter_bytes(rest)
+    _ -> bytes
   }
 }
 
@@ -125,6 +165,42 @@ fn has_repeated_pairs(lines: List(String)) -> Bool {
 fn normalize_counters(line: String) -> String {
   re_replace(line, "\\b([A-Za-z_]+)[0-9A-F]\\b", "\\1", [Global])
   |> iolist_to_string
+}
+
+// `trim(line, Both, " \t\r")`. A line split on "\n" holds no CR LF, so in
+// ASCII every byte is its own grapheme cluster and the bytes say where the
+// trim stops without OTP walking every cluster; other lines take OTP's trim.
+fn trim_line(line: String) -> String {
+  case ascii_kept(bit_array.from_string(line), 0, -1, 0) {
+    Ok(#(-1, _)) -> ""
+    Ok(#(start, end)) -> binary_part(line, start, end - start)
+    Error(Nil) -> trim(line, Both, " \t\r")
+  }
+}
+
+// The span from the first byte the trim keeps to the end of the last, or an
+// error at the first byte outside ASCII.
+fn ascii_kept(
+  bytes: BitArray,
+  at: Int,
+  start: Int,
+  end: Int,
+) -> Result(#(Int, Int), Nil) {
+  case bytes {
+    <<>> -> Ok(#(start, end))
+    <<byte, rest:bytes>> if byte == 0x20 || byte == 0x09 || byte == 0x0D ->
+      ascii_kept(rest, at + 1, start, end)
+    <<byte, rest:bytes>> if byte < 0x80 ->
+      ascii_kept(rest, at + 1, first(start, at), at + 1)
+    _ -> Error(Nil)
+  }
+}
+
+fn first(start: Int, at: Int) -> Int {
+  case start {
+    -1 -> at
+    _ -> start
+  }
 }
 
 fn elided_code(code: String) -> String {
@@ -159,6 +235,9 @@ fn first_comment_line(lines: List(String)) -> String {
 fn has_bytes(text: String, part: String) -> Bool {
   binary_match(text, part) != atom.to_dynamic(atom.create("nomatch"))
 }
+
+@external(erlang, "binary", "part")
+fn binary_part(text: String, start: Int, length: Int) -> String
 
 @external(erlang, "binary", "match")
 fn binary_match(subject: String, pattern: String) -> Dynamic

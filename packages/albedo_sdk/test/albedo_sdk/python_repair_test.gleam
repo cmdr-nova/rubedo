@@ -8,6 +8,7 @@
 import albedo_json
 import albedo_json/fields
 import albedo_model as types
+import albedo_property
 import albedo_sdk/python_repair
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -15,6 +16,7 @@ import gleam/json
 import gleam/list
 import gleam/string
 import gleeunit/should
+import qcheck
 
 /// Cell source with two newline-escape lines, which the repair elides.
 const degenerate = "# fix the tests\nnn  x = 1\nnn  y = 2\n"
@@ -186,3 +188,151 @@ pub fn a_converse_message_rewrites_only_its_python_call_and_block_test() -> Nil 
     |> should.equal(fields.string(original, field))
   })
 }
+
+/// Lines drawn from a small pool repeat often, with and without counters,
+/// across ASCII and non-ASCII edges the trim treats as grapheme clusters.
+fn source() -> qcheck.Generator(String) {
+  let pick = fn(first: String, rest: List(String)) {
+    qcheck.from_generators(qcheck.return(first), list.map(rest, qcheck.return))
+  }
+  let indent = pick("", ["    ", "\t", " \u{0301}", "\r", " \r\n "])
+  let body =
+    pick("value1 = compute(alpha, beta)", [
+      "value2 = compute(alpha, beta)",
+      "valueA = compute(alpha, beta)",
+      "value1 = compute(alpha, gamma)",
+      "result = values[0] + offset_count",
+      "# a comment long enough to be kept",
+      "résumé = résumé_count + 1",
+      "nn  x = 1",
+      "u32 }",
+      "short = 1",
+      "counter_value = 42",
+    ])
+  let trailing = pick("", [" ", "\r", "\t ", "\u{0301}", " \u{0301}"])
+  let line = qcheck.map3(indent, body, trailing, fn(a, b, c) { a <> b <> c })
+  let block =
+    qcheck.map3(
+      qcheck.list_from(line) |> qcheck.map(list.take(_, 2)),
+      qcheck.bounded_int(1, 4),
+      line,
+      fn(lines, times, single) {
+        list.repeat([single, ..lines], times) |> list.flatten
+      },
+    )
+  qcheck.list_from(block)
+  |> qcheck.map(fn(blocks) { list.flatten(blocks) |> string.join("\n") })
+}
+
+pub fn python_source_matches_the_reference_property_test() -> Nil {
+  albedo_property.run(400, source(), fn(code: String) -> Nil {
+    assert python_repair.python_source(code) == reference_source(code)
+  })
+}
+
+// The verdict as first written, for sources without NUL: OTP's grapheme trim
+// and the counter regex on every line.
+fn reference_source(code: String) -> Bool {
+  let lines = string.split(code, "\n")
+  reference_prefixes(lines, 0) >= 2 || reference_repeated(lines)
+}
+
+fn reference_prefixes(lines: List(String), count: Int) -> Int {
+  case lines {
+    _ if count >= 2 -> count
+    [line, ..rest] -> {
+      let line = otp_trim(line, Trailing, codepoints("\r"))
+      let corrupted = case line {
+        "n" <> rest -> corrupted_rest(otp_trim(rest, Leading, codepoints("n")))
+        "u00004e" <> rest | "u32" <> rest | "u33" <> rest | "u4e" <> rest ->
+          corrupted_rest(rest)
+        "gpui" <> rest -> corrupted_rest(strip_gpui(rest))
+        _ -> False
+      }
+      case corrupted {
+        True -> reference_prefixes(rest, count + 1)
+        False -> reference_prefixes(rest, count)
+      }
+    }
+    [] -> count
+  }
+}
+
+fn corrupted_rest(rest: String) -> Bool {
+  case rest {
+    "  " <> rest -> otp_trim(rest, Leading, codepoints(" ")) != ""
+    _ -> otp_trim(rest, Trailing, codepoints(" \t")) == "}"
+  }
+}
+
+fn strip_gpui(rest: String) -> String {
+  case rest {
+    "gpui" <> rest -> strip_gpui(rest)
+    "gpu" <> rest -> rest
+    _ -> rest
+  }
+}
+
+fn reference_repeated(lines: List(String)) -> Bool {
+  let kept =
+    list.filter_map(lines, fn(line) {
+      let trimmed = otp_trim(line, Both, codepoints(" \t\r"))
+      case string.code_unit_size(trimmed) > 20 && !string.starts_with(trimmed, "#") {
+        True ->
+          Ok(
+            re_replace(trimmed, "\\b([A-Za-z_]+)[0-9A-F]\\b", "\\1", [Global])
+            |> iolist_to_string,
+          )
+        False -> Error(Nil)
+      }
+    })
+  run_of_four(kept) || run_of_pairs(kept)
+}
+
+fn run_of_four(lines: List(String)) -> Bool {
+  case lines {
+    [a, b, c, d, ..] if a == b && b == c && c == d -> True
+    [_, ..rest] -> run_of_four(rest)
+    [] -> False
+  }
+}
+
+fn run_of_pairs(lines: List(String)) -> Bool {
+  case lines {
+    [a, b, c, d, e, f, ..] if a == c && c == e && b == d && d == f -> True
+    [_, ..rest] -> run_of_pairs(rest)
+    [] -> False
+  }
+}
+
+fn codepoints(text: String) -> List(UtfCodepoint) {
+  string.to_utf_codepoints(text)
+}
+
+type Direction {
+  Leading
+  Trailing
+  Both
+}
+
+type ReOption {
+  Global
+}
+
+@external(erlang, "string", "trim")
+fn otp_trim(
+  text: String,
+  direction: Direction,
+  characters: List(UtfCodepoint),
+) -> String
+
+@external(erlang, "re", "replace")
+fn re_replace(
+  text: String,
+  pattern: String,
+  replacement: String,
+  options: List(ReOption),
+) -> Dynamic
+
+@external(erlang, "erlang", "iolist_to_binary")
+fn iolist_to_string(data: Dynamic) -> String
