@@ -335,17 +335,7 @@ fn start_manager_process(started: Subject(Result(Nil, String))) -> Nil {
 }
 
 fn manager_loop(state: Manager) -> Nil {
-  let event =
-    process.new_selector()
-    |> process.select_map(manager(), Request)
-    |> process.select_monitors(fn(down) {
-      case down {
-        process.ProcessDown(pid:, ..) -> WorkerDown(pid)
-        process.PortDown(..) -> Ignored
-      }
-    })
-    |> process.select_other(fn(_) { Ignored })
-    |> process.selector_receive_forever
+  let event = receive_manager_event()
   case event {
     Request(Lookup(id, reply)) -> {
       process.send(
@@ -355,40 +345,7 @@ fn manager_loop(state: Manager) -> Nil {
       manager_loop(state)
     }
     Request(Ensure(id, cwd, shell, cols, rows, restart, caller, reply)) ->
-      case dict.get(state.by_id, id) {
-        Ok(entry) if !restart -> {
-          process.send(reply, Ok(entry.control))
-          manager_loop(state)
-        }
-        Ok(old) -> {
-          process.demonitor_process(old.monitor)
-          stop_worker_sync(old, Restart(caller))
-          spawn_into_manager(
-            Manager(
-              by_id: dict.delete(state.by_id, id),
-              by_pid: dict.delete(state.by_pid, old.pid),
-            ),
-            id,
-            cwd,
-            shell,
-            cols,
-            rows,
-            reply,
-          )
-        }
-        Error(Nil) ->
-          case dict.size(state.by_id) >= max_terminals {
-            True -> {
-              process.send(
-                reply,
-                Error("terminal limit reached (at most 32 open terminals)"),
-              )
-              manager_loop(state)
-            }
-            False ->
-              spawn_into_manager(state, id, cwd, shell, cols, rows, reply)
-          }
-      }
+      ensure_terminal(state, id, cwd, shell, cols, rows, restart, caller, reply)
     Request(Close(id, reply)) -> {
       let state = case dict.get(state.by_id, id) {
         Ok(entry) -> {
@@ -423,6 +380,65 @@ fn manager_loop(state: Manager) -> Nil {
       }
     Ignored -> manager_loop(state)
   }
+}
+
+fn ensure_terminal(
+  state: Manager,
+  id: String,
+  cwd: String,
+  shell: String,
+  cols: Int,
+  rows: Int,
+  restart: Bool,
+  caller: Pid,
+  reply: Subject(Result(Subject(Control), String)),
+) -> Nil {
+  case dict.get(state.by_id, id) {
+    Ok(entry) if !restart -> {
+      process.send(reply, Ok(entry.control))
+      manager_loop(state)
+    }
+    Ok(old) -> {
+      process.demonitor_process(old.monitor)
+      stop_worker_sync(old, Restart(caller))
+      spawn_into_manager(
+        Manager(
+          by_id: dict.delete(state.by_id, id),
+          by_pid: dict.delete(state.by_pid, old.pid),
+        ),
+        id,
+        cwd,
+        shell,
+        cols,
+        rows,
+        reply,
+      )
+    }
+    Error(Nil) ->
+      case dict.size(state.by_id) >= max_terminals {
+        True -> {
+          process.send(
+            reply,
+            Error("terminal limit reached (at most 32 open terminals)"),
+          )
+          manager_loop(state)
+        }
+        False -> spawn_into_manager(state, id, cwd, shell, cols, rows, reply)
+      }
+  }
+}
+
+fn receive_manager_event() -> ManagerEvent {
+  process.new_selector()
+  |> process.select_map(manager(), Request)
+  |> process.select_monitors(fn(down) {
+    case down {
+      process.ProcessDown(pid:, ..) -> WorkerDown(pid)
+      process.PortDown(..) -> Ignored
+    }
+  })
+  |> process.select_other(fn(_) { Ignored })
+  |> process.selector_receive_forever
 }
 
 fn spawn_into_manager(
