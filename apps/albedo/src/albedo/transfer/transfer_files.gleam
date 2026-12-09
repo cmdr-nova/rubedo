@@ -185,16 +185,16 @@ pub fn digest(path: String) -> Result(String, String) {
     Ok(input) -> {
       let hashed = hash(input, crypto.new_hasher(crypto.Sha256))
       let _closed = close(input)
-      result.replace_error(hashed, "transfer file not readable")
+      result.map_error(hashed, reason_text(path, _))
     }
   }
 }
 
-fn hash(input: Device, hasher: crypto.Hasher) -> Result(String, Nil) {
+fn hash(input: Device, hasher: crypto.Hasher) -> Result(String, Dynamic) {
   case read(input) {
     Eof -> Ok(digest.hex(crypto.digest(hasher)))
     Bytes(data) -> hash(input, crypto.hash_chunk(hasher, data))
-    Failed(_) -> Error(Nil)
+    Failed(reason) -> Error(reason)
   }
 }
 

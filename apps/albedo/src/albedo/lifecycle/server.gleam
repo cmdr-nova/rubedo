@@ -196,13 +196,12 @@ fn start(
   boot_code.load_applications(["mist", "glisten", "gleam_http", "gleam_otp"])
   // A restarted listener comes back on the port it was built with, so port 0
   // would bring it back somewhere daemon.json does not say: pick a concrete port.
+  use daemon_port <- result.try(resolve_port(port))
+  use intake_target <- result.try(resolve_port(webhook_port))
   use port <- result.try(
     bind_listener(
       "daemon listener on 127.0.0.1:",
-      case port {
-        0 -> lifecycle.free_port()
-        _ -> port
-      },
+      daemon_port,
       case port {
         0 -> bind_attempts
         _ -> 1
@@ -214,10 +213,7 @@ fn start(
   use intake_port <- result.try(
     bind_listener(
       "webhook intake on 127.0.0.1:",
-      case webhook_port {
-        0 -> lifecycle.free_port()
-        _ -> webhook_port
-      },
+      intake_target,
       bind_attempts,
       listener.Bounded(intake_restarts, fn() { stop_intake(config.home) }),
       intake_route(config, registry, boundary, _),
@@ -271,6 +267,13 @@ fn default_webhook_port(home: String) -> Int {
 
 /// A restarted intake that fails this many starts in a row stops for good.
 const intake_restarts = 5
+
+fn resolve_port(port: Int) -> Result(Int, String) {
+  case port {
+    0 -> lifecycle.free_port()
+    _ -> Ok(port)
+  }
+}
 
 /// Starts a listener on `port`, walking upward past ports in use (up to
 /// `attempts_left`, never past 65535); any other failure ends the walk.

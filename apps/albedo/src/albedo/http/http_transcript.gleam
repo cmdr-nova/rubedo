@@ -411,6 +411,10 @@ pub fn content(
       Ok(token) -> {
         use state <- result.try(
           sdk_http_api.page_state(secret, req.path <> revision, token)
+          |> result.lazy_or(fn() {
+            let legacy = etag.strong(json.to_string(json.string(entry_id)))
+            sdk_http_api.page_state(secret, req.path <> legacy, token)
+          })
           |> result.replace_error(sdk_http_api.invalid(
             "content continuation does not belong to this entry",
           )),

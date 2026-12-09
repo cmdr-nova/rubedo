@@ -95,14 +95,27 @@ fn refuse(message: String, status: Int) -> Nil {
 }
 
 /// A loopback port nothing listens on, which the OS just picked.
-pub fn free_port() -> Int {
+pub fn free_port() -> Result(Int, String) {
   case listen(0, [Ip(Loopback), Reuseaddr(True)]) {
     Ok(socket) -> {
-      let port = socket_port(socket) |> result.unwrap(0)
+      let port =
+        socket_port(socket)
+        |> result.map_error(fn(reason) {
+          "free loopback port lookup failed: "
+          <> charlist.to_string(format_inet_error(reason))
+        })
       let _closed = close_socket(socket)
-      port
+      case port {
+        Ok(n) if n > 0 -> Ok(n)
+        Ok(_) -> Error("free loopback port lookup returned 0")
+        Error(reason) -> Error(reason)
+      }
     }
-    Error(_) -> 0
+    Error(reason) ->
+      Error(
+        "free loopback port bind failed: "
+        <> charlist.to_string(format_inet_error(reason)),
+      )
   }
 }
 

@@ -150,7 +150,9 @@ pub type Refusal {
   FileNotFound(detail: String)
   FileTooLarge(detail: String)
   FileNotText(location: String)
-  /// A transfer or move refusal carrying its wire code and detail.
+  /// A move refusal carrying its wire code and detail.
+  MoveTransfer(code: String, detail: String)
+  /// A transfer refusal carrying its wire code and detail.
   Transfer(code: String, detail: String)
   ProfileUnavailable(detail: String)
   StorageFailed(detail: String)
@@ -764,6 +766,8 @@ pub fn failure(refusal: Refusal) -> sdk_http_api.Failure {
         "file_not_text",
         location <> " is not UTF-8 text",
       )
+    MoveTransfer(code, detail) ->
+      sdk_http_api.Failure(move_transfer_status(code), code, detail)
     Transfer(code, detail) ->
       sdk_http_api.Failure(transfer_status(code), code, detail)
     ProfileUnavailable(detail) ->
@@ -924,12 +928,23 @@ pub fn failure(refusal: Refusal) -> sdk_http_api.Failure {
   }
 }
 
+fn move_transfer_status(code: String) -> Int {
+  case code {
+    "transfer_not_found" | "session_not_found" -> 404
+    "transfer_conflict"
+    | "move_in_progress"
+    | "session_moved"
+    | "transfer_state" -> 409
+    "invalid_request" -> 400
+    "profile_unavailable" -> 422
+    _ -> 500
+  }
+}
+
 fn transfer_status(code: String) -> Int {
   case code {
     "transfer_not_found" | "session_not_found" | "segment_not_found" -> 404
     "transfer_conflict"
-    | "move_in_progress"
-    | "session_moved"
     | "session_busy"
     | "session_exists"
     | "transfer_state"
@@ -937,8 +952,7 @@ fn transfer_status(code: String) -> Int {
     | "segment_conflict"
     | "segment_invalid"
     | "transfer_collision" -> 409
-    "profile_unavailable"
-    | "transfer_version"
+    "transfer_version"
     | "transfer_unsupported"
     | "transfer_extension_unavailable"
     | "transfer_protocol" -> 422

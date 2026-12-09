@@ -373,18 +373,16 @@ fn started_event(
 ) -> Result(#(State, List(types.Event)), types.Error) {
   case kind {
     "contentBlockStart" | "contentBlockDelta" | "contentBlockStop" -> {
-      use <- bool.guard(
-        state.finish != None,
-        Error(invalid("content after messageStop")),
-      )
+      use <- bool.lazy_guard(when: state.finish != None, return: fn() {
+        Error(invalid("content after messageStop"))
+      })
       use index <- result.try(read(
         payload,
         decode.field("contentBlockIndex", decode.int, decode.success),
       ))
-      use <- bool.guard(
-        index < 0,
-        Error(invalid("negative content block index")),
-      )
+      use <- bool.lazy_guard(when: index < 0, return: fn() {
+        Error(invalid("negative content block index"))
+      })
       block_event(state, kind, index, payload)
     }
     "messageStop" -> {

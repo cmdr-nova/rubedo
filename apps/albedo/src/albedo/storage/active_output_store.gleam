@@ -406,11 +406,8 @@ fn recover_maintenance(home: String, now: Int) -> Nil {
     cleanup(home, now)
     case is_dir(directory(home)) {
       True ->
-        case disk_bytes(home) {
-          Ok(total) -> {
-            let _saved = save(usage_path(home), total)
-            pinned.put(recovered_pin(), home, True)
-          }
+        case result.try(disk_bytes(home), save(usage_path(home), _)) {
+          Ok(Nil) -> pinned.put(recovered_pin(), home, True)
           Error(_) -> Nil
         }
       False -> pinned.put(recovered_pin(), home, True)
@@ -653,20 +650,24 @@ fn removable(home: String, name: String, now: Int) -> Bool {
 fn meta_removable(home: String, id: String, now: Int) -> Bool {
   case metadata(home, id) {
     Error(_) -> True
-    Ok(meta) ->
+    Ok(meta) -> {
+      let alive =
+        map_get(atom("instance"), meta, atom.to_dynamic(atom("none")))
+        == instance()
+        && owner_alive(map_get(
+          atom("owner"),
+          meta,
+          atom.to_dynamic(atom("none")),
+        ))
+      let keep_recoverable =
+        meta_bool(atom("recoverable"), meta, False)
+        && spill_fresh(data_path(home, id), meta, now)
+      use <- bool.guard(when: alive || keep_recoverable, return: False)
       case meta_expires(meta) {
-        Error(_) -> True
-        Ok(expires) -> {
-          let alive =
-            map_get(atom("instance"), meta, atom.to_dynamic(atom("none")))
-            == instance()
-            && owner_alive(map_get_strict(atom("owner"), meta))
-          let keep_recoverable =
-            meta_bool(atom("recoverable"), meta, False)
-            && spill_fresh(data_path(home, id), meta, now)
-          !alive && !keep_recoverable && expires <= now
-        }
+        Ok(expires) -> expires <= now
+        Error(_) -> False
       }
+    }
   }
 }
 

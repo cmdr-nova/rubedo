@@ -13,10 +13,14 @@
 import albedo/observation/active_output
 import albedo/storage/active_output_store.{SegmentOrigin, Text}
 import albedo/support/scratch
+import albedo_bytes/term_codec
+import albedo_file
 import albedo_property
 import albedo_protect
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
+import gleam/dynamic/decode
+import gleam/erlang/atom.{type Atom}
 import gleam/erlang/charlist.{type Charlist}
 import gleam/int
 import gleam/list
@@ -33,8 +37,14 @@ fn delete(path: String) -> Dynamic
 @external(erlang, "file", "make_dir")
 fn make_dir(path: String) -> Dynamic
 
+@external(erlang, "file", "del_dir")
+fn del_dir(path: String) -> Dynamic
+
 @external(erlang, "file", "list_dir")
 fn list_dir(path: String) -> Result(List(Charlist), Dynamic)
+
+@external(erlang, "maps", "put")
+fn map_put(key: Atom, value: a, map: Dynamic) -> Dynamic
 
 @external(erlang, "os", "system_time")
 fn system_time(unit: Millisecond) -> Int
@@ -223,4 +233,85 @@ pub fn an_offset_inside_a_character_is_refused_test() -> Nil {
       assert read == Error(active_output_store.InsideCharacter)
     }
   }
+}
+
+fn rewrite_meta(
+  home: String,
+  id: String,
+  update: fn(Dynamic) -> Dynamic,
+) -> Nil {
+  let path = home <> "/active-output/" <> id <> ".meta"
+  let assert Ok(bytes) = albedo_file.read(path)
+  let assert Ok(meta) = term_codec.decode_safe(bytes)
+  let assert Ok(Nil) = albedo_file.write(path, term_codec.encode(update(meta)))
+  Nil
+}
+
+pub fn malformed_expiry_preserves_live_and_recoverable_spills_test() -> Nil {
+  let home = scratch.directory("active-output-malformed-expiry-")
+  use <- albedo_protect.finally(after: fn() { scratch.cleanup(home) })
+  let now = system_time(Millisecond)
+  let assert Ok(live_id) =
+    active_output_store.create(
+      home,
+      "session",
+      SegmentOrigin("run", "live", Text, 0, 0, False),
+    )
+  let assert Ok(Nil) = active_output_store.append(home, live_id, 0, "live data")
+  rewrite_meta(home, live_id, map_put(atom.create("expires"), "bad", _))
+
+  let assert Ok(recoverable_id) =
+    active_output_store.create(
+      home,
+      "session",
+      SegmentOrigin("run", "rec", Text, 1, 0, True),
+    )
+  let assert Ok(Nil) =
+    active_output_store.append(home, recoverable_id, 0, "recoverable data")
+  rewrite_meta(home, recoverable_id, fn(meta) {
+    meta
+    |> map_put(atom.create("instance"), <<"other-vm">>, _)
+    |> map_put(atom.create("expires"), "bad", _)
+  })
+
+  let assert Ok(unheld_id) =
+    active_output_store.create(
+      home,
+      "session",
+      SegmentOrigin("run", "unheld", Text, 2, 0, False),
+    )
+  let assert Ok(Nil) =
+    active_output_store.append(home, unheld_id, 0, "unheld data")
+  rewrite_meta(home, unheld_id, fn(meta) {
+    meta
+    |> map_put(atom.create("instance"), <<"other-vm">>, _)
+    |> map_put(atom.create("expires"), "bad", _)
+  })
+
+  active_output_store.maintenance_at(home, now)
+  active_output_store.maintenance_at(home, now + 2 * lease)
+  let remaining = files(home, ".data")
+  assert list.contains(remaining, live_id <> ".data")
+  assert list.contains(remaining, recoverable_id <> ".data")
+  assert list.contains(remaining, unheld_id <> ".data")
+}
+
+pub fn failed_usage_save_retries_recovery_on_next_maintenance_test() -> Nil {
+  let home = scratch.directory("active-output-recover-retry-")
+  use <- albedo_protect.finally(after: fn() { scratch.cleanup(home) })
+  let now = system_time(Millisecond)
+  let _id = spill(home, "session", "recount me")
+  let usage = home <> "/active-output/usage.etf"
+  let _ = delete(usage)
+  let _ = make_dir(usage)
+  // First maintenance sweep cannot save usage.etf because a directory blocks it.
+  active_output_store.maintenance_at(home, now)
+  let _ = del_dir(usage)
+  assert albedo_file.read(usage) == Error(Nil)
+  // Because recovery did not mark itself done on save failure, the next sweep
+  // recounts and writes usage.etf.
+  active_output_store.maintenance_at(home, now)
+  let assert Ok(bytes) = albedo_file.read(usage)
+  let assert Ok(term) = term_codec.decode_safe(bytes)
+  assert decode.run(term, decode.int) == Ok(10)
 }

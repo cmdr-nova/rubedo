@@ -368,23 +368,22 @@ provider contracts:
   maintains the registry of declared extension settings and validates their
   values. See [extension settings](#extension-settings).
 - [`sdk/credentials`](../packages/albedo_sdk/src/albedo_sdk/credentials.gleam)
-  handles credential recovery, persistence, notifications, `mcp_secrets`,
-  `section` reads of a named service section in `creds.json` (a missing file or
-  section reads as empty), and `update_section` updates to an extension-owned
-  section. Only the sections in `credentials.extension_sections` (`discord`,
-  `honcho`, `mcp`, `webhooks`) are writable this way, and an empty result
-  removes the section. `accounts` and every other section belong to the host's
-  credential store; `promote_section` is the one path that moves an extension's
-  legacy section into `accounts.<section>`, in a single write. The `change`
-  callback may update other sections under the reentrant settings lock, and the
-  document is reread before merging so those writes survive. A nested update to
-  a section whose update is already running fails before its callback runs, so
-  the outer update's result is what persists. Homes match by the settings lock's
-  absolute path, and an outer update whose section changed underneath it fails
-  rather than overwrite that change. `promote_section` rereads the document
-  after its `account` callback and refuses to promote a legacy section that
-  callback changed. `replace`, `forget`, `sweep`, `staged`, `resolve`,
-  `is_reference`, `unusable`, and `SecretColumn` implement
+  handles credential recovery, persistence, notifications, `mcp_secrets`, and
+  `update_section` updates to an extension-owned section. Only the sections in
+  `credentials.extension_sections` (`discord`, `honcho`, `mcp`, `webhooks`) are
+  writable this way, and an empty result removes the section. `accounts` and
+  every other section belong to the host's credential store; `promote_section`
+  is the one path that moves an extension's legacy section into
+  `accounts.<section>`, in a single write. The `change` callback may update
+  other sections under the reentrant settings lock, and the document is reread
+  before merging so those writes survive. A nested update to a section whose
+  update is already running fails before its callback runs, so the outer
+  update's result is what persists. Homes match by the settings lock's absolute
+  path, and an outer update whose section changed underneath it fails rather
+  than overwrite that change. `promote_section` rereads the document after its
+  `account` callback and refuses to promote a legacy section that callback
+  changed. `replace`, `forget`, `sweep`, `staged`, `resolve`, `is_reference`,
+  `unusable`, and `SecretColumn` implement
   [staged extension secrets](auth.md#staged-extension-secrets), and
   [`sdk/credential_sweeper`](../packages/albedo_sdk/src/albedo_sdk/credential_sweeper.gleam)
   runs an extension's sweep at startup and every `interval_ms` under its store.

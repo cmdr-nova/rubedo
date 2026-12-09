@@ -9,10 +9,14 @@
 //// target store in one VM. End to end, a test could only pick a few such
 //// schedules by hand through two daemons.
 
+import albedo/transfer/transfer_files
 import albedo/transfer/transfer_pair.{type Daemon}
 import albedo/transfer/transfers.{type Status, Ready, Refusal, Staging}
 import albedo/workspace/disk
+import albedo_file
 import albedo_property
+import albedo_protect
+import albedo_sdk/transfer
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -425,3 +429,121 @@ fn modes(root: String) -> Bool {
 
 @external(erlang, "file", "read_file_info")
 fn read_file_info(path: String) -> Result(Dynamic, Dynamic)
+
+pub fn file_segment_storage_error_keeps_part_while_digest_mismatch_drops_it_test() -> Nil {
+  let source = transfer_pair.start()
+  use <- albedo_protect.finally(after: fn() { transfer_pair.stop(source) })
+  let target = transfer_pair.start()
+  use <- albedo_protect.finally(after: fn() { transfer_pair.stop(target) })
+
+  let payload = <<"hello file transfer">>
+  let blob_adapter =
+    transfer.Adapter(..transfer.declare("blob", [], []), files: fn(_) {
+      Ok([transfer.Contents("payload.bin", payload)])
+    })
+  let source_adapters =
+    list.append(transfer_pair.adapters(source), [blob_adapter])
+  let target_adapters =
+    list.append(transfer_pair.adapters(target), [blob_adapter])
+
+  // Digesting a directory fails at open/read rather than computing a digest.
+  let assert Error(_) = transfer_files.digest(target.home)
+
+  // Case 1: unreadable staged .part fails as storage and is NOT deleted.
+  let id = transfer_pair.transfer_id()
+  let session = "moved-" <> id
+  transfer_pair.session(source, session, "/source", ["one"])
+  let assert Ok(manifest) =
+    transfers.export(source.ledger, source.home, source_adapters, id, session)
+  let truth = transfer_pair.exported_segments(source, id, manifest)
+  let assert Ok(_) =
+    transfers.stage(
+      target.ledger,
+      target.home,
+      target_adapters,
+      [],
+      id,
+      transfers.encode_manifest(manifest),
+      "/destination",
+    )
+  let assert [file_index] =
+    list.index_map(manifest.entries, fn(entry, idx) { #(idx, entry.kind) })
+    |> list.filter_map(fn(pair) {
+      case pair.1 {
+        transfers.File -> Ok(pair.0)
+        transfers.Rows -> Error(Nil)
+      }
+    })
+  let _ =
+    list.index_map(truth, fn(bytes, index) {
+      let assert Ok(_) =
+        transfers.receive(target.ledger, target.home, id, index, 0, bytes)
+      Nil
+    })
+  let part =
+    target.home
+    <> "/transfers/"
+    <> id
+    <> "/import/"
+    <> int.to_string(file_index)
+    <> ".part"
+  let assert Ok(Nil) = albedo_file.change_mode(part, 0o000)
+  use <- albedo_protect.finally(after: fn() {
+    let _ = albedo_file.change_mode(part, 0o600)
+    Nil
+  })
+  // When the process is non-root, chmod 000 makes digest fail with eacces.
+  case transfer_files.digest(part) {
+    Error(_) -> {
+      let assert Error(Refusal(code: "storage", ..)) =
+        transfers.ready(target.ledger, target.home, id)
+      assert transfer_files.is_regular(part)
+      let assert Ok(Nil) = albedo_file.change_mode(part, 0o600)
+      let assert Ok(status) = transfers.ready(target.ledger, target.home, id)
+      assert status.state == Ready
+    }
+    Ok(_) -> {
+      let assert Ok(Nil) = albedo_file.change_mode(part, 0o600)
+      Nil
+    }
+  }
+
+  // Case 2: digest mismatch on a readable file segment returns segment_invalid
+  // and deletes .part so it can be sent again.
+  let id2 = transfer_pair.transfer_id()
+  let session2 = "moved-" <> id2
+  transfer_pair.session(source, session2, "/source", ["two"])
+  let assert Ok(manifest2) =
+    transfers.export(source.ledger, source.home, source_adapters, id2, session2)
+  let truth2 = transfer_pair.exported_segments(source, id2, manifest2)
+  let assert Ok(_) =
+    transfers.stage(
+      target.ledger,
+      target.home,
+      target_adapters,
+      [],
+      id2,
+      transfers.encode_manifest(manifest2),
+      "/destination",
+    )
+  let _ =
+    list.index_map(truth2, fn(bytes, index) {
+      let sent = case index == file_index {
+        True -> chunk(bytes, 0, bit_array.byte_size(bytes), True)
+        False -> bytes
+      }
+      let assert Ok(_) =
+        transfers.receive(target.ledger, target.home, id2, index, 0, sent)
+      Nil
+    })
+  let part2 =
+    target.home
+    <> "/transfers/"
+    <> id2
+    <> "/import/"
+    <> int.to_string(file_index)
+    <> ".part"
+  let assert Error(Refusal(code: "segment_invalid", ..)) =
+    transfers.ready(target.ledger, target.home, id2)
+  assert !transfer_files.is_regular(part2)
+}

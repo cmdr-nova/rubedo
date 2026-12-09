@@ -26,7 +26,7 @@ import gleam/result
 import mist
 
 fn failure(error: transfers.Refusal) -> sdk_http_api.Failure {
-  refusal.failure(refusal.Transfer(error.code, error.detail))
+  refusal.failure(refusal.MoveTransfer(error.code, error.detail))
 }
 
 fn host(

@@ -298,6 +298,12 @@
   "move_checklist_test.py",
   "move_versions_test.py",
 ]
+"apps/albedo/src/albedo/history/projection.gleam" = [
+  "daemon_test.py",
+  "integration_test.py",
+  "lifecycle_test.py",
+  "openapi_fuzz_test.py",
+]
 "apps/albedo/src/albedo/history/*" = [
   "daemon_test.py",
   "integration_test.py",

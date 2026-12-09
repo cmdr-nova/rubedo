@@ -874,6 +874,11 @@ pub fn ready(
   }
 }
 
+type VerifyFailure {
+  InvalidSegment(String)
+  StorageFailure(String)
+}
+
 fn settle(
   home: String,
   id: String,
@@ -909,23 +914,24 @@ fn settle(
     )),
   )
   let checked = case entry.kind {
-    Rows -> codec.verify(part, segment)
+    Rows -> codec.verify(part, segment) |> result.map_error(InvalidSegment)
     File ->
       case transfer_files.digest(part) {
         Ok(found) if found == segment.digest -> Ok(Nil)
-        Ok(_) -> Error("digest mismatch")
-        Error(reason) -> Error(reason)
+        Ok(_) -> Error(InvalidSegment("digest mismatch"))
+        Error(reason) -> Error(StorageFailure(reason))
       }
   }
   case checked {
     Ok(_) -> transfer_files.rename(part, final) |> native
-    Error(reason) -> {
+    Error(InvalidSegment(reason)) -> {
       let _removed = transfer_files.remove_tree(part)
       Error(Refusal(
         "segment_invalid",
         "segment " <> named <> ": " <> reason <> "; send it again",
       ))
     }
+    Error(StorageFailure(reason)) -> Error(Refusal("storage", reason))
   }
 }
 
