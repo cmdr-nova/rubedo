@@ -8,6 +8,7 @@
 //// Erlang pids, and `albedo_bytes.utf8` / `albedo_bytes.utf8_lossy` for UTF-8
 //// text.
 
+import albedo_lint/edge_scan
 import albedo_lint/index.{type Index}
 import albedo_lint/layout
 import glance
@@ -298,43 +299,19 @@ pub fn stale_entries(
   let inspected =
     index.sources(index)
     |> list.filter_map(inspect_source(_, needed_modules))
+  let scan = edge_scan.collect(inspected, [], list.append)
   let parse_errors =
-    list.filter_map(inspected, fn(item) {
-      case item {
-        #(_, Error(path)) -> Ok(ParseError(path))
-        _ -> Error(Nil)
-      }
-    })
-  let failed_modules =
-    list.filter_map(inspected, fn(item) {
-      case item {
-        #(module_name, Error(_)) -> Ok(module_name)
-        _ -> Error(Nil)
-      }
-    })
-  let found_by_module =
-    list.fold(inspected, dict.new(), fn(acc, item) {
-      case item {
-        #(module_name, Ok(found)) -> {
-          let existing = dict.get(acc, module_name) |> result.unwrap([])
-          dict.insert(acc, module_name, list.append(existing, found))
-        }
-        _ -> acc
-      }
-    })
+    list.map(scan.failures, fn(failure) { ParseError(failure.1) })
+  let failed_modules = list.map(scan.failures, fn(failure) { failure.0 })
   let stale =
     list.filter_map(entries, fn(entry) {
-      case list.contains(failed_modules, entry.module) {
+      let found = dict.get(scan.found, entry.module) |> result.unwrap([])
+      case
+        list.contains(failed_modules, entry.module)
+        || list.contains(found, #(entry.function, entry.signature))
+      {
         True -> Error(Nil)
-        False ->
-          case dict.get(found_by_module, entry.module) {
-            Ok(found) ->
-              case list.contains(found, #(entry.function, entry.signature)) {
-                True -> Error(Nil)
-                False -> Ok(StaleEntry(entry))
-              }
-            Error(Nil) -> Ok(StaleEntry(entry))
-          }
+        False -> Ok(StaleEntry(entry))
       }
     })
   list.append(parse_errors, stale)
