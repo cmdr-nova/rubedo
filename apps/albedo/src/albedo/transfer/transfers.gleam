@@ -1316,25 +1316,14 @@ fn prepare(
     |> list.flat_map(fn(adapter) { adapter.shifts })
     |> list.map(fn(shift) { shift.sequence })
     |> list.unique
-  use surveyed <- result.try(
-    store.snapshot(ledger, fn(db) {
-      use highest <- result.try(
-        found.manifest.entries
-        |> list.index_map(fn(entry, index) { #(index, entry) })
-        |> list.try_map(fn(indexed) {
-          survey(db, home, adapters, id, found, indexed.0, indexed.1)
-        }),
-      )
-      use tables <- result.try(
-        list.try_map(sequences, fn(sequence) {
-          transfers_sql.prepare(db: db, name: sequence_table(sequence))
-          |> result.map(fn(sql) { #(sequence, sql) })
-          |> native
-        }),
-      )
-      Ok(#(list.flatten(highest), tables))
-    }),
-  )
+  use surveyed <- result.try(survey_sequences(
+    ledger,
+    home,
+    adapters,
+    id,
+    found,
+    sequences,
+  ))
   let #(highest, tables) = surveyed
   let reserved =
     list.map(tables, fn(table) {
@@ -1345,23 +1334,7 @@ fn prepare(
         |> list.fold(0, fn(top, seen) { int.max(top, seen.1) })
       #(sequence, sql, top)
     })
-  use _ <- result.try(
-    list.try_each(reserved, fn(item) {
-      case item {
-        #(sequence, [sql], top) if top > 0 ->
-          case string.contains(string.uppercase(sql), "AUTOINCREMENT") {
-            True -> Ok(Nil)
-            False ->
-              Error(Refusal(
-                "transfer_unsupported",
-                sequence_table(sequence)
-                  <> " numbers rows without AUTOINCREMENT, so imported numbers cannot be reserved",
-              ))
-          }
-        _ -> Ok(Nil)
-      }
-    }),
-  )
+  use _ <- result.try(list.try_each(reserved, validate_reservation))
   transact(ledger, id, Importing, fn(db, current) {
     case current.activation.offsets {
       Some(_) -> Ok(#(Importing, current.activation))
@@ -1377,6 +1350,54 @@ fn prepare(
     }
   })
   |> result.replace(Nil)
+}
+
+fn survey_sequences(
+  ledger: store.Store,
+  home: String,
+  adapters: List(Adapter),
+  id: String,
+  found: Imported,
+  sequences: List(transfer.Sequence),
+) -> Result(
+  #(List(#(transfer.Sequence, Int)), List(#(transfer.Sequence, List(String)))),
+  Refusal,
+) {
+  store.snapshot(ledger, fn(db) {
+    use highest <- result.try(
+      found.manifest.entries
+      |> list.index_map(fn(entry, index) { #(index, entry) })
+      |> list.try_map(fn(indexed) {
+        survey(db, home, adapters, id, found, indexed.0, indexed.1)
+      }),
+    )
+    use tables <- result.try(
+      list.try_map(sequences, fn(sequence) {
+        transfers_sql.prepare(db: db, name: sequence_table(sequence))
+        |> result.map(fn(sql) { #(sequence, sql) })
+        |> native
+      }),
+    )
+    Ok(#(list.flatten(highest), tables))
+  })
+}
+
+fn validate_reservation(
+  item: #(transfer.Sequence, List(String), Int),
+) -> Result(Nil, Refusal) {
+  case item {
+    #(sequence, [sql], top) if top > 0 ->
+      case string.contains(string.uppercase(sql), "AUTOINCREMENT") {
+        True -> Ok(Nil)
+        False ->
+          Error(Refusal(
+            "transfer_unsupported",
+            sequence_table(sequence)
+              <> " numbers rows without AUTOINCREMENT, so imported numbers cannot be reserved",
+          ))
+      }
+    _ -> Ok(Nil)
+  }
 }
 
 fn reserve_sequence(
