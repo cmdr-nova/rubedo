@@ -308,26 +308,7 @@ fn valid_expiry(account: Account) -> Result(Nil, String) {
 /// statuses the overall `anthropic-ratelimit-unified-reset` is used. Then
 /// `retry-after` (seconds), and else a minute.
 pub fn limit_until(headers: List(#(String, String)), now_ms: Int) -> Int {
-  let header = fn(name) {
-    list.find_map(headers, fn(header) {
-      case string.lowercase(header.0) == name {
-        True -> Ok(string.trim(header.1))
-        False -> Error(Nil)
-      }
-    })
-  }
-  let epoch = fn(name) {
-    header(name)
-    |> result.try(int.parse)
-    |> result.map(fn(seconds) { seconds * 1000 })
-    |> result.try(fn(at) {
-      case at > now_ms {
-        True -> Ok(at)
-        False -> Error(Nil)
-      }
-    })
-  }
-  let rejected = fn(name) { header(name) == Ok("rejected") }
+  let rejected = fn(name) { limit_header(headers, name) == Ok("rejected") }
   let unified = case rejected("anthropic-ratelimit-unified-status") {
     False -> []
     True -> {
@@ -339,12 +320,19 @@ pub fn limit_until(headers: List(#(String, String)), now_ms: Int) -> Int {
         |> list.filter_map(fn(window) {
           case window.1 {
             True ->
-              epoch("anthropic-ratelimit-unified-" <> window.0 <> "-reset")
+              future_reset(
+                headers,
+                now_ms,
+                "anthropic-ratelimit-unified-" <> window.0 <> "-reset",
+              )
             False -> Error(Nil)
           }
         })
       case windows {
-        [] -> result.values([epoch("anthropic-ratelimit-unified-reset")])
+        [] ->
+          result.values([
+            future_reset(headers, now_ms, "anthropic-ratelimit-unified-reset"),
+          ])
         _ -> windows
       }
     }
@@ -352,11 +340,39 @@ pub fn limit_until(headers: List(#(String, String)), now_ms: Int) -> Int {
   case list.reduce(unified, int.max) {
     Ok(until) -> until
     Error(Nil) ->
-      case header("retry-after") |> result.try(int.parse) {
+      case limit_header(headers, "retry-after") |> result.try(int.parse) {
         Ok(seconds) if seconds > 0 -> now_ms + seconds * 1000
         _ -> now_ms + default_limit_ms
       }
   }
+}
+
+fn limit_header(
+  headers: List(#(String, String)),
+  name: String,
+) -> Result(String, Nil) {
+  list.find_map(headers, fn(header) {
+    case string.lowercase(header.0) == name {
+      True -> Ok(string.trim(header.1))
+      False -> Error(Nil)
+    }
+  })
+}
+
+fn future_reset(
+  headers: List(#(String, String)),
+  now_ms: Int,
+  name: String,
+) -> Result(Int, Nil) {
+  limit_header(headers, name)
+  |> result.try(int.parse)
+  |> result.map(fn(seconds) { seconds * 1000 })
+  |> result.try(fn(at) {
+    case at > now_ms {
+      True -> Ok(at)
+      False -> Error(Nil)
+    }
+  })
 }
 
 /// How long a 429 without a usable reset keeps a Claude account aside.
