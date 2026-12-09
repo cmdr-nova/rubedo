@@ -2713,19 +2713,7 @@ pub fn reload_catalogs(
       #(entry.0, reload)
     })
   // Profiles sharing a list refetch it once.
-  let lists =
-    list.filter_map(profiles, fn(profile) {
-      remote_listing(installed, profile.0, profile.1, keys)
-    })
-    |> list.map(fn(remote) { #(#(remote.0, remote.1), remote.2) })
-    |> dict.from_list
-    |> dict.to_list
-    |> list.map(fn(entry) {
-      let #(#(owner, key), fetch) = entry
-      #(owner, fn() {
-        model_lists.refetch(owner, key, fetch) |> result.replace(Nil)
-      })
-    })
+  let lists = remote_reloads(installed, profiles, keys)
   let reloads =
     list.index_map(list.append(files, lists), fn(item, i) { #(i, item) })
   let answers = process.new_subject()
@@ -2759,6 +2747,25 @@ pub fn reload_catalogs(
       _, #(_, failed) ->
         Ok(#(entry.0, Error(string.join(list.reverse(failed), "; "))))
     }
+  })
+}
+
+fn remote_reloads(
+  installed: List(Extension),
+  profiles: List(#(String, Option(String))),
+  keys: KeyEnvironment,
+) -> List(#(String, fn() -> Result(Nil, String))) {
+  list.filter_map(profiles, fn(profile) {
+    remote_listing(installed, profile.0, profile.1, keys)
+  })
+  |> list.map(fn(remote) { #(#(remote.0, remote.1), remote.2) })
+  |> dict.from_list
+  |> dict.to_list
+  |> list.map(fn(entry) {
+    let #(#(owner, key), fetch) = entry
+    #(owner, fn() {
+      model_lists.refetch(owner, key, fetch) |> result.replace(Nil)
+    })
   })
 }
 
