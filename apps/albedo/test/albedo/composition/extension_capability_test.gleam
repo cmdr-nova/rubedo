@@ -556,30 +556,32 @@ fn daemon(world: World) -> extension.Daemon {
     "/tmp",
     inbox.extension_inbox(),
     fn(_, _, _) { Error("host upstream") },
-    fn(_, _) { ["model"] },
+    fixture_models,
     fn(_) { fn(_, _) { [coerce(1)] } },
     fn() { [coerce(1)] },
     fn() { Ok([]) },
     fn(_, _, _) { process.send(world.heard, "invalidate") },
     fn(_, _) { process.send(world.heard, "tell_refused") },
     fn(_, _) { "host" },
-    fn(session) {
-      command.Context(
-        fn(_) { Ok(command.JsonState(json.null())) },
-        session,
-        fn() { Error(Nil) },
-      )
-    },
-    fn(_) { Ok(session_control.RunningState(True)) },
+    answering_state,
+    answering_control,
     fn() { Ok(1) },
-    sdk_kernel.Jobs(list: fn(_, _) { Ok([]) }, read: fn(_, _, _, _, _) {
-      Error(sdk_kernel.Unavailable("host"))
-    }),
+    answering_jobs(),
     hosts_answering(),
     worktree.origins(),
     fn(_) { dict.from_list([#(own, ["linked"])]) },
     storage.host(world.ledger),
   )
+}
+
+fn answering_jobs() -> sdk_kernel.Jobs {
+  sdk_kernel.Jobs(list: fn(_, _) { Ok([]) }, read: fn(_, _, _, _, _) {
+    Error(sdk_kernel.Unavailable("host"))
+  })
+}
+
+fn fixture_models(_: String, _: Option(String)) -> List(String) {
+  ["model"]
 }
 
 fn preparation(world: World) -> extension.Preparation {
