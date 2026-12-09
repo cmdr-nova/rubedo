@@ -102,24 +102,28 @@ pub fn select(
   )
 }
 
+fn validate_suggested_name(raw: String) -> Result(String, String) {
+  case config.clean_name(raw) {
+    None -> Error("a name needs some words")
+    Some(n) ->
+      case scalars.length(n) > longest {
+        True ->
+          Error(
+            "keep the name under "
+            <> int.to_string(longest)
+            <> " characters: it is a title, not a summary",
+          )
+        False -> Ok(n)
+      }
+  }
+}
+
 pub fn suggest(
   state: State(m),
   raw: String,
 ) -> #(State(m), Result(json.Json, String)) {
   let saved = {
-    use name <- result.try(case config.clean_name(raw) {
-      None -> Error("a name needs some words")
-      Some(n) ->
-        case scalars.length(n) > longest {
-          True ->
-            Error(
-              "keep the name under "
-              <> int.to_string(longest)
-              <> " characters: it is a title, not a summary",
-            )
-          False -> Ok(n)
-        }
-    })
+    use name <- result.try(validate_suggested_name(raw))
     store.query(runtime.ledger(state.host), fn(db) {
       store.transaction(db, fn() {
         use current <- result.try(config.read_in(db, state.info.id))
