@@ -1114,27 +1114,13 @@ fn form_through(
     )
     |> result.map(list.reverse),
   )
-  // The former has no ledger pricing of these rows: it sizes them with
-  // the estimate the call's route has learned from its reported usage.
-  let tokens =
-    size.estimate(
-      size.Route(call.endpoint, call.request.model, size.by_bytes),
-      list.map(rows, fn(row) { row.entry.input }),
-    )
-    |> size.tokens
-  use request <- result.try(case rows, tokens >= config.chunk_tokens {
-    [first, ..], True -> {
-      use policy <- result.map(compaction_policy(former))
-      forming(
-        call.request,
-        lcm.landmark(first),
-        recent_memories(list.map(pending, fn(memory) { memory.summary })),
-        policy,
-      )
-      |> option.map(fn(request) { #(first.source.seq, request) })
-    }
-    _, _ -> Ok(None)
-  })
+  use request <- result.try(formation_request(
+    former,
+    call,
+    config,
+    rows,
+    pending,
+  ))
   case request {
     Some(#(from, request)) -> {
       use answer <- result.try(handle.call(request, call.prefix))
@@ -1156,6 +1142,36 @@ fn form_through(
       )
     }
     None -> Ok(Nil)
+  }
+}
+
+fn formation_request(
+  former: Former,
+  call: extension.SentCall,
+  config: Config,
+  rows: List(transcript.SourcedEntry),
+  pending: List(graph.Pending),
+) -> Result(Option(#(Int, types.Request)), String) {
+  // The former has no ledger pricing of these rows: it sizes them with
+  // the estimate the call's route has learned from its reported usage.
+  let tokens =
+    size.estimate(
+      size.Route(call.endpoint, call.request.model, size.by_bytes),
+      list.map(rows, fn(row) { row.entry.input }),
+    )
+    |> size.tokens
+  case rows, tokens >= config.chunk_tokens {
+    [first, ..], True -> {
+      use policy <- result.map(compaction_policy(former))
+      forming(
+        call.request,
+        lcm.landmark(first),
+        recent_memories(list.map(pending, fn(memory) { memory.summary })),
+        policy,
+      )
+      |> option.map(fn(request) { #(first.source.seq, request) })
+    }
+    _, _ -> Ok(None)
   }
 }
 
