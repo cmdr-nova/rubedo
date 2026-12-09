@@ -590,169 +590,236 @@ fn request(
 fn handle(state: State, message: Message) -> actor.Next(State, Message) {
   let state = case message {
     Invite(caller, started, name, reply) ->
-      case admitted(state, caller) |> result.try(fn(_) { settled(state) }) {
-        Ok(state) -> {
-          let deadline = started + invitation_ms(state.effects.timing)
-          request_invitation(state, caller, deadline, name, reply)
-        }
-        Error(reason) -> {
-          process.send(reply, Error(reason))
-          state
-        }
-      }
+      handle_invite(state, caller, started, name, reply)
     Measured(probe, measured) -> measured_relays(state, probe, measured)
     // A local disable is how the computer stops pairing now, so it does
     // not wait for an earlier save to become durable. It still answers with
     // the durability failure while one remains.
-    Disable(Local, reply) -> {
-      let state = result.unwrap(settled(state), state)
-      let #(state, outcome) = disable(state, Local)
-      process.send(reply, acknowledged(state, outcome))
-      state
-    }
+    Disable(Local, reply) -> disable_locally(state, reply)
     Disable(caller, reply) -> {
       use state <- managed(state, caller, reply)
       disable(state, caller)
     }
-    ListBrowsers(caller, reply) -> {
-      process.send(
-        reply,
-        admitted(state, caller)
-          |> result.try(fn(_) { grants(state) })
-          |> result.map(fn(grants) {
-            let browsers =
-              dict.values(grants.browsers)
-              |> list.sort(fn(left, right) { string.compare(left.id, right.id) })
-            Listing(
-              grants.enabled,
-              browsers,
-              addresses(grants),
-              pairing.measures(grants, albedo_env.get("ALBEDO_IROH_RELAY")),
-            )
-          }),
-      )
-      state
-    }
-    Configure(caller, observed, web_url, relay, reply) -> {
-      use state <- managed(state, caller, reply)
-      case plan(state, observed, web_url, relay) {
-        Ok(decision) -> configure(state, caller, decision)
-        Error(reason) -> #(state, Error(reason))
-      }
-    }
+    ListBrowsers(caller, reply) -> list_browsers(state, caller, reply)
+    Configure(caller, observed, web_url, relay, reply) ->
+      configure_addresses(state, caller, observed, web_url, relay, reply)
     PrepareMove(caller, observed, relay, reply) ->
-      case admitted(state, caller) |> result.try(fn(_) { settled(state) }) {
-        Ok(state) -> begin_move(state, caller, observed, relay, reply)
-        Error(reason) -> {
-          process.send(reply, Error(reason))
-          state
-        }
-      }
+      handle_prepare_move(state, caller, observed, relay, reply)
     ConfirmMove(caller, token, reply) -> {
       use state <- managed(state, caller, reply)
       confirm_move(state, caller, token)
     }
-    MoveExpired(id) ->
-      case state.moving {
-        Some(move) if move.id == id ->
-          abandon_move(state, refusal.IrohRelayUnreachable)
-        _ -> state
-      }
+    MoveExpired(id) -> move_expired(state, id)
     Rename(caller, id, name, reply) -> {
       use state <- managed(state, caller, reply)
       rename(state, id, name)
     }
-    Connected(token, id, reply) -> {
-      let outcome = authorized_browser(state, token, id)
-      process.send(reply, result.replace(outcome, Nil))
-      case outcome {
-        Ok(grants) -> record_connection(state, grants, id)
-        Error(_) -> state
-      }
-    }
+    Connected(token, id, reply) -> browser_connected(state, token, id, reply)
     FlushConnections -> flush_connections(state)
     Revoke(caller, id, reply) -> {
       use state <- managed(state, caller, reply)
       revoke(state, id)
     }
     Ready(token, endpoint, reply) ->
-      case authenticate(state, token) {
-        Ok(companion) -> {
-          process.send(reply, Ok(Nil))
-          let state =
-            State(
-              ..state,
-              companion: Some(Companion(..companion, endpoint: Some(endpoint))),
-              retry_ms: initial_retry_ms,
-            )
-          complete_invitation(state, endpoint)
-        }
-        Error(reason) -> {
-          process.send(reply, Error(reason))
-          state
-        }
-      }
-    Redeem(token, code, id, name, reply) -> {
-      let #(state, outcome) = case settled(state) {
-        Ok(state) -> redeem(state, token, code, id, name)
-        Error(reason) -> #(state, Error(reason))
-      }
-      process.send(reply, acknowledged(state, outcome))
-      state
-    }
+      companion_ready(state, token, endpoint, reply)
+    Redeem(token, code, id, name, reply) ->
+      handle_redeem(state, token, code, id, name, reply)
     Authorize(token, id, reply) -> {
       process.send(reply, authorize(state, token, id))
       state
     }
     Delivered(token, stream, reply) ->
-      case delivered(state, token, stream) {
-        True -> {
-          let state = finish_retiring(state)
-          process.send(reply, Ok(Nil))
-          state
-        }
-        False -> {
-          process.send(reply, Error(refusal.IrohAuthenticationRequired))
-          state
-        }
-      }
-    RetireExpired(id) ->
-      case state.retiring {
-        Some(retiring) if retiring.id == id -> finish_retiring(state)
-        _ -> state
-      }
-    Boot ->
-      case state.grants, state.companion, state.retry {
-        Ok(Grants(enabled: True, ..)), None, None ->
-          start_companion(state, state.effects.find())
-        _, _, _ -> state
-      }
-    Retry(id) ->
-      case state.retry {
-        Some(active) if active == id ->
-          start_companion(state, state.effects.find())
-        _ -> state
-      }
-    InvitationExpired(id) ->
-      case state.waiting {
-        Some(waiting) if waiting.id == id ->
-          cancel_waiting(state, companion_not_ready())
-        _ -> state
-      }
-    Starting(port) ->
-      case state.companion {
-        Some(Companion(port: active, endpoint: None, ..)) if active == port -> {
-          albedo_ports.close(port)
-          reconnect(state)
-        }
-        _ -> state
-      }
-    PortEvent(port, albedo_ports.LineData(line, True)) ->
+      acknowledge_delivery(state, token, stream, reply)
+    RetireExpired(id) -> retirement_expired(state, id)
+    Boot -> boot_enabled(state)
+    Retry(id) -> retry_companion(state, id)
+    InvitationExpired(id) -> invitation_expired(state, id)
+    Starting(port) -> startup_expired(state, port)
+    PortEvent(port, event) -> companion_event(state, port, event)
+  }
+  let state = publish(state)
+  actor.continue(state) |> actor.with_selector(selector(state))
+}
+
+fn handle_invite(
+  state: State,
+  caller: Caller,
+  started: Int,
+  name: Option(String),
+  reply: Subject(Result(Invitation, Refusal)),
+) -> State {
+  case admitted(state, caller) |> result.try(fn(_) { settled(state) }) {
+    Ok(state) -> {
+      let deadline = started + invitation_ms(state.effects.timing)
+      request_invitation(state, caller, deadline, name, reply)
+    }
+    Error(reason) -> {
+      process.send(reply, Error(reason))
+      state
+    }
+  }
+}
+
+fn disable_locally(
+  state: State,
+  reply: Subject(Result(Nil, Refusal)),
+) -> State {
+  let state = result.unwrap(settled(state), state)
+  let #(state, outcome) = disable(state, Local)
+  process.send(reply, acknowledged(state, outcome))
+  state
+}
+
+fn list_browsers(
+  state: State,
+  caller: Caller,
+  reply: Subject(Result(Listing, Refusal)),
+) -> State {
+  process.send(
+    reply,
+    admitted(state, caller)
+      |> result.try(fn(_) { grants(state) })
+      |> result.map(fn(grants) {
+        let browsers =
+          dict.values(grants.browsers)
+          |> list.sort(fn(left, right) { string.compare(left.id, right.id) })
+        Listing(
+          grants.enabled,
+          browsers,
+          addresses(grants),
+          pairing.measures(grants, albedo_env.get("ALBEDO_IROH_RELAY")),
+        )
+      }),
+  )
+  state
+}
+
+fn configure_addresses(
+  state: State,
+  caller: Caller,
+  observed: String,
+  web_url: Change,
+  relay: Change,
+  reply: Subject(Result(Addresses, Refusal)),
+) -> State {
+  use state <- managed(state, caller, reply)
+  case plan(state, observed, web_url, relay) {
+    Ok(decision) -> configure(state, caller, decision)
+    Error(reason) -> #(state, Error(reason))
+  }
+}
+
+fn handle_prepare_move(
+  state: State,
+  caller: Caller,
+  observed: String,
+  relay: Change,
+  reply: Subject(Result(Moving, Refusal)),
+) -> State {
+  case admitted(state, caller) |> result.try(fn(_) { settled(state) }) {
+    Ok(state) -> begin_move(state, caller, observed, relay, reply)
+    Error(reason) -> {
+      process.send(reply, Error(reason))
+      state
+    }
+  }
+}
+
+fn browser_connected(
+  state: State,
+  token: String,
+  id: String,
+  reply: Subject(Result(Nil, Refusal)),
+) -> State {
+  let outcome = authorized_browser(state, token, id)
+  process.send(reply, result.replace(outcome, Nil))
+  case outcome {
+    Ok(grants) -> record_connection(state, grants, id)
+    Error(_) -> state
+  }
+}
+
+fn companion_ready(
+  state: State,
+  token: String,
+  endpoint: Endpoint,
+  reply: Subject(Result(Nil, Refusal)),
+) -> State {
+  case authenticate(state, token) {
+    Ok(companion) -> {
+      process.send(reply, Ok(Nil))
+      let state =
+        State(
+          ..state,
+          companion: Some(Companion(..companion, endpoint: Some(endpoint))),
+          retry_ms: initial_retry_ms,
+        )
+      complete_invitation(state, endpoint)
+    }
+    Error(reason) -> {
+      process.send(reply, Error(reason))
+      state
+    }
+  }
+}
+
+fn handle_redeem(
+  state: State,
+  token: String,
+  code: String,
+  id: String,
+  name: String,
+  reply: Subject(Result(Nil, Refusal)),
+) -> State {
+  let #(state, outcome) = case settled(state) {
+    Ok(state) -> redeem(state, token, code, id, name)
+    Error(reason) -> #(state, Error(reason))
+  }
+  process.send(reply, acknowledged(state, outcome))
+  state
+}
+
+fn acknowledge_delivery(
+  state: State,
+  token: String,
+  stream: String,
+  reply: Subject(Result(Nil, Refusal)),
+) -> State {
+  case delivered(state, token, stream) {
+    True -> {
+      let state = finish_retiring(state)
+      process.send(reply, Ok(Nil))
+      state
+    }
+    False -> {
+      process.send(reply, Error(refusal.IrohAuthenticationRequired))
+      state
+    }
+  }
+}
+
+fn startup_expired(state: State, port: Port) -> State {
+  case state.companion {
+    Some(Companion(port: active, endpoint: None, ..)) if active == port -> {
+      albedo_ports.close(port)
+      reconnect(state)
+    }
+    _ -> state
+  }
+}
+
+fn companion_event(
+  state: State,
+  port: Port,
+  event: albedo_ports.Event,
+) -> State {
+  case event {
+    albedo_ports.LineData(line, True) ->
       case state.companion {
         Some(companion) if companion.port == port -> reported(state, line)
         _ -> state
       }
-    PortEvent(port, albedo_ports.Exited(_)) ->
+    albedo_ports.Exited(_) ->
       case state.companion, state.retiring {
         Some(companion), _ if companion.port == port ->
           reconnect(abandon_move(state, refusal.IrohRelayUnreachable))
@@ -760,10 +827,46 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
           finish_retiring(state)
         _, _ -> state
       }
-    PortEvent(_, _) -> state
+    _ -> state
   }
-  let state = publish(state)
-  actor.continue(state) |> actor.with_selector(selector(state))
+}
+
+fn move_expired(state: State, id: Reference) -> State {
+  case state.moving {
+    Some(move) if move.id == id ->
+      abandon_move(state, refusal.IrohRelayUnreachable)
+    _ -> state
+  }
+}
+
+fn retirement_expired(state: State, id: Reference) -> State {
+  case state.retiring {
+    Some(retiring) if retiring.id == id -> finish_retiring(state)
+    _ -> state
+  }
+}
+
+fn boot_enabled(state: State) -> State {
+  case state.grants, state.companion, state.retry {
+    Ok(Grants(enabled: True, ..)), None, None ->
+      start_companion(state, state.effects.find())
+    _, _, _ -> state
+  }
+}
+
+fn retry_companion(state: State, id: Reference) -> State {
+  case state.retry {
+    Some(active) if active == id -> start_companion(state, state.effects.find())
+    _ -> state
+  }
+}
+
+fn invitation_expired(state: State, id: Reference) -> State {
+  case state.waiting {
+    Some(waiting) if waiting.id == id ->
+      cancel_waiting(state, companion_not_ready())
+    _ -> state
+  }
 }
 
 /// Applies a management operation for `caller` and sends its outcome, or
