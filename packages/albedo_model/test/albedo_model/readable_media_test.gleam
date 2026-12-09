@@ -119,6 +119,14 @@ pub fn a_request_carries_only_the_media_its_model_reads_test() -> Nil {
   assert { text == original } == { list.length(kept) == list.length(images) }
   // Filtering what was already filtered changes nothing.
   assert types.readable_input(limits, filtered) == filtered
+  assert_clip_refusals(limits, mimes, images)
+}
+
+fn assert_clip_refusals(
+  limits: types.ImageLimits,
+  mimes: List(String),
+  images: List(types.Image),
+) -> Nil {
   // A clip the model cannot read is refused where it arrives.
   list.zip(mimes, images)
   |> list.each(fn(pair) {
@@ -126,7 +134,7 @@ pub fn a_request_carries_only_the_media_its_model_reads_test() -> Nil {
       True -> Nil
       False -> {
         assert { types.media_refusal(limits, pair.1) == None }
-          == list.contains(reads, pair.0)
+          == list.contains(limits.media, pair.0)
       }
     }
   })
