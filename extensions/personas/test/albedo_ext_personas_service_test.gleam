@@ -746,44 +746,70 @@ fn test_daemon(
     |> storage.declare(extension.uses)
   sdk_extension.Daemon(
     home,
-    input.Inbox(
-      initialise: fn(_) { Ok(Nil) },
-      post: fn(_, _) { Ok(False) },
-      post_in: fn(_, _) { Ok(False) },
-      post_image_event_in: fn(_, _) { Ok(False) },
-      defer_events_in: fn(_, _, _, _) { Ok(Nil) },
-      withdraw: fn(_, _, _) { Ok(False) },
-      waiting: fn(_, _, _) { Ok([]) },
-    ),
-    fn(_, _, _) { Error("unused") },
+    test_inbox(),
+    unused_upstream,
     fn(_, _) { [] },
-    fn(_) { fn(_, _) { [] } },
+    no_efforts,
     fn() { [] },
     fn() { Ok([]) },
     fn(_, _, _) { Nil },
     fn(_, _) { Nil },
     fn(_, _) { "" },
-    fn(s) {
-      command.Context(fn(_) { Ok(command.JsonState(json.null())) }, s, fn() {
-        Error(Nil)
-      })
-    },
+    test_context,
     fn(_) { Error("unused") },
     fn() { Error(Nil) },
-    kernel.Jobs(list: fn(_, _) { Ok([]) }, read: fn(_, _, _, _, _) {
-      Error(kernel.Unavailable("unused"))
-    }),
-    hosts.Hosts(
-      observe: fn(t, _) {
-        hosts.Observation(t, "unknown", None, None, None, None)
-      },
-      exists: fn(_, _) { Error(hosts.Warming) },
-      workspace: fn(_) { Error(location.Invalid("/missing")) },
-    ),
+    test_jobs(),
+    test_hosts(),
     worktree.no_origins(),
     fn(_) { dict.new() },
     scoped,
   )
+}
+
+fn test_inbox() -> input.Inbox {
+  input.Inbox(
+    initialise: fn(_) { Ok(Nil) },
+    post: fn(_, _) { Ok(False) },
+    post_in: fn(_, _) { Ok(False) },
+    post_image_event_in: fn(_, _) { Ok(False) },
+    defer_events_in: fn(_, _, _, _) { Ok(Nil) },
+    withdraw: fn(_, _, _) { Ok(False) },
+    waiting: fn(_, _, _) { Ok([]) },
+  )
+}
+
+fn test_context(s: String) -> command.Context {
+  command.Context(fn(_) { Ok(command.JsonState(json.null())) }, s, fn() {
+    Error(Nil)
+  })
+}
+
+fn test_jobs() -> kernel.Jobs {
+  kernel.Jobs(list: fn(_, _) { Ok([]) }, read: fn(_, _, _, _, _) {
+    Error(kernel.Unavailable("unused"))
+  })
+}
+
+fn test_hosts() -> hosts.Hosts {
+  hosts.Hosts(
+    observe: fn(t, _) {
+      hosts.Observation(t, "unknown", None, None, None, None)
+    },
+    exists: fn(_, _) { Error(hosts.Warming) },
+    workspace: fn(_) { Error(location.Invalid("/missing")) },
+  )
+}
+
+fn unused_upstream(
+  _: String,
+  _: String,
+  _: String,
+) -> Result(sdk_extension.Upstream, String) {
+  Error("unused")
+}
+
+fn no_efforts(_: a) -> fn(String, String) -> List(b) {
+  fn(_, _) { [] }
 }
 
 fn dummy_tables() -> core_tables.Tables {
