@@ -86,134 +86,168 @@ fn apply(
   op: Op,
   step: Int,
 ) -> Dict(Int, Entry) {
-  let origins = worktree.origins()
   case op {
-    Create(w, parent, session) -> {
-      let workspace = at(workspaces, w)
-      let owner = option.map(session, at(sessions, _))
-      let result =
-        work.create_assigned(
-          scope,
-          origins,
-          workspace,
-          "item " <> int.to_string(step),
-          "",
-          parent,
-          owner,
-          None,
-        )
-      case parent {
-        Some(p) ->
-          case visible(model, workspace, p) {
-            False -> {
-              // A parent from another workspace, or none, is refused.
-              assert result == Error(work.NotFound)
-              model
-            }
-            True -> created(model, result, workspace, parent, owner, step)
-          }
-        None -> created(model, result, workspace, None, owner, step)
-      }
-    }
-    Edit(w, id, stale) -> {
-      let workspace = at(workspaces, w)
-      case dict.get(model, id), visible(model, workspace, id) {
-        Ok(entry), True -> {
-          let assert Ok(current) = work.get(scope, origins, workspace, id)
-          let revision = case stale {
-            True -> current.revision - 1
-            False -> current.revision
-          }
-          let title = "edit " <> int.to_string(step)
-          let result =
-            work.update(
-              scope,
-              origins,
-              workspace,
-              work.Item(..current, title:, revision:),
-            )
-          case stale {
-            True -> {
-              assert result == Error(work.Conflict)
-              model
-            }
-            False -> {
-              let assert Ok(_) = result
-              dict.insert(
-                model,
-                id,
-                Entry(..entry, revision: entry.revision + 1, title:),
-              )
-            }
-          }
-        }
-        _, _ -> {
-          // Unknown here: reading it fails, and nothing changes.
-          assert work.get(scope, origins, workspace, id) == Error(work.NotFound)
-          model
-        }
-      }
-    }
-    Delete(w, id, stale) -> {
-      let workspace = at(workspaces, w)
-      let revision = case dict.get(model, id) {
-        Ok(entry) if stale -> entry.revision - 1
-        Ok(entry) -> entry.revision
-        Error(Nil) -> 1
-      }
-      let result = work.delete(scope, origins, workspace, id, revision)
-      let has_children =
-        dict.values(model) |> list.any(fn(entry) { entry.parent == Some(id) })
-      case visible(model, workspace, id), has_children, stale {
-        False, _, _ -> {
-          assert result == Error(work.NotFound)
-          model
-        }
-        True, True, _ -> {
-          let assert Error(work.Invalid(_)) = result
-          model
-        }
-        True, False, True -> {
-          assert result == Error(work.Conflict)
-          model
-        }
-        True, False, False -> {
-          let assert Ok(_) = result
-          dict.delete(model, id)
-        }
-      }
-    }
+    Create(w, parent, session) ->
+      create_step(scope, model, step, w, parent, session)
+    Edit(w, id, stale) -> edit_step(scope, model, step, w, id, stale)
+    Delete(w, id, stale) -> delete_step(scope, model, w, id, stale)
     Get(w, id) -> {
       let workspace = at(workspaces, w)
-      case work.get(scope, origins, workspace, id) {
+      case work.get(scope, worktree.origins(), workspace, id) {
         Ok(_) -> must(visible(model, workspace, id))
         Error(work.NotFound) -> must(!visible(model, workspace, id))
         Error(_) -> panic as "get failed"
       }
       model
     }
-    ForgetSession(s) -> {
-      let session = at(sessions, s)
-      let assert Ok(Nil) = store.query(ledger, work.forget_session(_, session))
-      // The session's own items go; items of others keep living, freed of
-      // a parent that went.
-      let gone =
-        dict.filter(model, fn(_, entry) { entry.session == Some(session) })
-        |> dict.keys
-      model
-      |> dict.drop(gone)
-      |> dict.map_values(fn(_, entry) {
-        case entry.parent {
-          Some(parent) ->
-            case list.contains(gone, parent) {
-              True -> Entry(..entry, parent: None, revision: entry.revision + 1)
-              False -> entry
-            }
-          None -> entry
+    ForgetSession(s) -> forget_session_step(ledger, model, s)
+  }
+}
+
+fn create_step(
+  scope: storage.Storage,
+  model: Dict(Int, Entry),
+  step: Int,
+  w: Int,
+  parent: Option(Int),
+  session: Option(Int),
+) -> Dict(Int, Entry) {
+  let workspace = at(workspaces, w)
+  let owner = option.map(session, at(sessions, _))
+  let result =
+    work.create_assigned(
+      scope,
+      worktree.origins(),
+      workspace,
+      "item " <> int.to_string(step),
+      "",
+      parent,
+      owner,
+      None,
+    )
+  case parent {
+    Some(p) ->
+      case visible(model, workspace, p) {
+        False -> {
+          // A parent from another workspace, or none, is refused.
+          assert result == Error(work.NotFound)
+          model
         }
-      })
+        True -> created(model, result, workspace, parent, owner, step)
+      }
+    None -> created(model, result, workspace, None, owner, step)
+  }
+}
+
+fn edit_step(
+  scope: storage.Storage,
+  model: Dict(Int, Entry),
+  step: Int,
+  w: Int,
+  id: Int,
+  stale: Bool,
+) -> Dict(Int, Entry) {
+  let workspace = at(workspaces, w)
+  case dict.get(model, id), visible(model, workspace, id) {
+    Ok(entry), True -> {
+      let assert Ok(current) =
+        work.get(scope, worktree.origins(), workspace, id)
+      let revision = case stale {
+        True -> current.revision - 1
+        False -> current.revision
+      }
+      let title = "edit " <> int.to_string(step)
+      let result =
+        work.update(
+          scope,
+          worktree.origins(),
+          workspace,
+          work.Item(..current, title:, revision:),
+        )
+      case stale {
+        True -> {
+          assert result == Error(work.Conflict)
+          model
+        }
+        False -> {
+          let assert Ok(_) = result
+          dict.insert(
+            model,
+            id,
+            Entry(..entry, revision: entry.revision + 1, title:),
+          )
+        }
+      }
+    }
+    _, _ -> {
+      // Unknown here: reading it fails, and nothing changes.
+      assert work.get(scope, worktree.origins(), workspace, id)
+        == Error(work.NotFound)
+      model
     }
   }
+}
+
+fn delete_step(
+  scope: storage.Storage,
+  model: Dict(Int, Entry),
+  w: Int,
+  id: Int,
+  stale: Bool,
+) -> Dict(Int, Entry) {
+  let workspace = at(workspaces, w)
+  let revision = case dict.get(model, id) {
+    Ok(entry) if stale -> entry.revision - 1
+    Ok(entry) -> entry.revision
+    Error(Nil) -> 1
+  }
+  let result = work.delete(scope, worktree.origins(), workspace, id, revision)
+  let has_children =
+    dict.values(model) |> list.any(fn(entry) { entry.parent == Some(id) })
+  case visible(model, workspace, id), has_children, stale {
+    False, _, _ -> {
+      assert result == Error(work.NotFound)
+      model
+    }
+    True, True, _ -> {
+      let assert Error(work.Invalid(_)) = result
+      model
+    }
+    True, False, True -> {
+      assert result == Error(work.Conflict)
+      model
+    }
+    True, False, False -> {
+      let assert Ok(_) = result
+      dict.delete(model, id)
+    }
+  }
+}
+
+fn forget_session_step(
+  ledger: store.Store,
+  model: Dict(Int, Entry),
+  s: Int,
+) -> Dict(Int, Entry) {
+  let session = at(sessions, s)
+  let assert Ok(Nil) = store.query(ledger, work.forget_session(_, session))
+  // The session's own items go; items of others keep living, freed of
+  // a parent that went.
+  let gone =
+    dict.filter(model, fn(_, entry) { entry.session == Some(session) })
+    |> dict.keys
+  model
+  |> dict.drop(gone)
+  |> dict.map_values(fn(_, entry) {
+    case entry.parent {
+      Some(parent) ->
+        case list.contains(gone, parent) {
+          True -> Entry(..entry, parent: None, revision: entry.revision + 1)
+          False -> entry
+        }
+      None -> entry
+    }
+  })
 }
 
 fn created(
