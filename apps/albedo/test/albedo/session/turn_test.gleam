@@ -122,8 +122,11 @@ pub fn only_the_request_or_the_restart_can_win_test() -> Nil {
   turn.claim_request(request, fn() { True }) |> should.be_true
   turn.restart_request(visible)
   turn.take_request_restart(visible.stop) |> should.be_false
+  // output sealed only that request: the turn's next one restarts again.
   turn.begin_request(visible.stop)
-  turn.request_restartable(visible) |> should.be_false
+  turn.request_restartable(visible) |> should.be_true
+  turn.restart_request(visible)
+  turn.take_request_restart(visible.stop) |> should.be_true
   process.demonitor_process(visible.monitor)
 }
 

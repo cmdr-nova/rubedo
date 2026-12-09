@@ -271,16 +271,23 @@ fn advance_request(latch: Latch, from: Int, to: Int) -> Bool {
 }
 
 /// provider start must see inbox changes that arrived during preparation.
+/// Output seals only the request that showed it, so the turn's next request
+/// can restart again.
 pub fn begin_request(latch: Latch) -> Request {
   let state = atomic.get(latch.cells, request_gate)
-  case state < max_restarts && !raised(latch) {
+  let restarts = restarts(state)
+  case
+    { state < max_restarts || state >= sealed_request }
+    && restarts < max_restarts
+    && !raised(latch)
+  {
     True -> {
-      let _advanced = advance_request(latch, state, active_request + state)
+      let _advanced = advance_request(latch, state, active_request + restarts)
       Nil
     }
     False -> Nil
   }
-  Request(latch, restarts(state))
+  Request(latch, restarts)
 }
 
 pub fn request_restartable(run: Run) -> Bool {
