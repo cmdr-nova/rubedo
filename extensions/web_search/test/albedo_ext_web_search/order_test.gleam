@@ -72,12 +72,6 @@ fn check(
   change: Change,
   installed: List(String),
 ) -> Nil {
-  let listed = fn(ranked: List(order.Ranked)) {
-    list.map(ranked, fn(entry) { entry.provider.name })
-  }
-  let on = fn(ranked: List(order.Ranked)) {
-    list.filter(ranked, fn(entry) { entry.on }) |> listed
-  }
   assert list.sort(listed(after), string.compare)
     == list.sort(list.unique(installed), string.compare)
     as "a provider is listed twice or lost"
@@ -104,6 +98,14 @@ fn check(
       assert listed(after) == swapped(before_names, target, 0)
     }
   }
+}
+
+fn listed(ranked: List(order.Ranked)) -> List(String) {
+  list.map(ranked, fn(entry) { entry.provider.name })
+}
+
+fn on(ranked: List(order.Ranked)) -> List(String) {
+  list.filter(ranked, fn(entry) { entry.on }) |> listed
 }
 
 /// `names` with `target` traded with its neighbour above (-1) or below (0);
