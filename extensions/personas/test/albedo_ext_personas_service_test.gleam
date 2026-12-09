@@ -153,68 +153,8 @@ fn step(
       }
       dict.insert(model, id, Entry(..entry(model, id), file:))
     }
-    Import(id, pre) -> {
-      let current = entry(model, id)
-      let etag = observed_etag(fixture, id)
-      let body =
-        json.object([
-          #("workspace", json.string(fixture.workspace)),
-          #("path", json.string(source(fixture, id))),
-        ])
-      let resp = send(fixture, http.Post, ["import"], header(etag, pre), body)
-      case current.file {
-        Valid(n) ->
-          case admits(current.head, etag, pre) {
-            True -> {
-              assert resp.status == 200
-              let saved = saved(current.head, FromFile(n))
-              dict.insert(
-                model,
-                id,
-                Entry(
-                  ..current,
-                  head: Some(saved),
-                  baseline: Some(saved.revision),
-                ),
-              )
-            }
-            False -> {
-              assert resp.status == 412
-              model
-            }
-          }
-        Absent | Broken -> {
-          assert resp.status == 400
-          model
-        }
-      }
-    }
-    Edit(id, n, pre) -> {
-      let current = entry(model, id)
-      let etag = observed_etag(fixture, id)
-      let resp =
-        send(
-          fixture,
-          http.Put,
-          ["items", id],
-          header(etag, pre),
-          edit_body(fixture, "Edit body " <> int.to_string(n) <> "."),
-        )
-      case admits(current.head, etag, pre) {
-        True -> {
-          assert resp.status == 200
-          dict.insert(
-            model,
-            id,
-            Entry(..current, head: Some(saved(current.head, FromEdit(n)))),
-          )
-        }
-        False -> {
-          assert resp.status == 412
-          model
-        }
-      }
-    }
+    Import(id, pre) -> step_import(fixture, model, id, pre)
+    Edit(id, n, pre) -> step_edit(fixture, model, id, n, pre)
     EditInvalid(id) -> {
       let resp =
         send(
@@ -227,39 +167,7 @@ fn step(
       assert resp.status == 400
       model
     }
-    Archive(id, stale) -> {
-      let current = entry(model, id)
-      let validator = case stale, observed_etag(fixture, id) {
-        False, Some(etag) -> etag
-        _, _ -> "\"stale\""
-      }
-      let resp =
-        send_query(
-          fixture,
-          http.Delete,
-          ["items", id],
-          [#("if-match", validator)],
-          None,
-        )
-      case current.head {
-        Some(Head(archived: False, ..) as head) if !stale -> {
-          assert resp.status == 204
-          dict.insert(
-            model,
-            id,
-            Entry(..current, head: Some(Head(..head, archived: True))),
-          )
-        }
-        Some(Head(archived: False, ..)) -> {
-          assert resp.status == 412
-          model
-        }
-        _ -> {
-          assert resp.status == 404
-          model
-        }
-      }
-    }
+    Archive(id, stale) -> step_archive(fixture, model, id, stale)
     Preview(id, n) -> {
       let text = "Edit body " <> int.to_string(n) <> "."
       let resp =
@@ -274,32 +182,147 @@ fn step(
       assert field(resp, "instructions", decode.string) == text
       model
     }
-    Reload -> {
-      let resp =
-        send(
-          fixture,
-          http.Post,
-          ["reload"],
-          [],
-          json.object([#("workspace", json.string(fixture.workspace))]),
-        )
-      assert resp.status == 200
-      let #(model, expected) = reload_model(fixture, model)
-      let names = fn(key, inner) {
-        field(resp, key, decode.list(inner)) |> list.sort(string.compare)
+    Reload -> step_reload(fixture, model)
+  }
+}
+
+fn step_import(
+  fixture: Fixture,
+  model: dict.Dict(String, Entry),
+  id: String,
+  pre: Pre,
+) -> dict.Dict(String, Entry) {
+  let current = entry(model, id)
+  let etag = observed_etag(fixture, id)
+  let body =
+    json.object([
+      #("workspace", json.string(fixture.workspace)),
+      #("path", json.string(source(fixture, id))),
+    ])
+  let resp = send(fixture, http.Post, ["import"], header(etag, pre), body)
+  case current.file {
+    Valid(n) ->
+      case admits(current.head, etag, pre) {
+        True -> {
+          assert resp.status == 200
+          let saved = saved(current.head, FromFile(n))
+          dict.insert(
+            model,
+            id,
+            Entry(..current, head: Some(saved), baseline: Some(saved.revision)),
+          )
+        }
+        False -> {
+          assert resp.status == 412
+          model
+        }
       }
-      let id_field = decode.at(["id"], decode.string)
-      let path_field = decode.at(["path"], decode.string)
-      assert #(
-          names("imported", id_field),
-          names("unchanged", decode.string),
-          names("conflicts", id_field),
-          names("errors", path_field),
-        )
-        == expected
+    Absent | Broken -> {
+      assert resp.status == 400
       model
     }
   }
+}
+
+fn step_edit(
+  fixture: Fixture,
+  model: dict.Dict(String, Entry),
+  id: String,
+  n: Int,
+  pre: Pre,
+) -> dict.Dict(String, Entry) {
+  let current = entry(model, id)
+  let etag = observed_etag(fixture, id)
+  let resp =
+    send(
+      fixture,
+      http.Put,
+      ["items", id],
+      header(etag, pre),
+      edit_body(fixture, "Edit body " <> int.to_string(n) <> "."),
+    )
+  case admits(current.head, etag, pre) {
+    True -> {
+      assert resp.status == 200
+      dict.insert(
+        model,
+        id,
+        Entry(..current, head: Some(saved(current.head, FromEdit(n)))),
+      )
+    }
+    False -> {
+      assert resp.status == 412
+      model
+    }
+  }
+}
+
+fn step_archive(
+  fixture: Fixture,
+  model: dict.Dict(String, Entry),
+  id: String,
+  stale: Bool,
+) -> dict.Dict(String, Entry) {
+  let current = entry(model, id)
+  let validator = case stale, observed_etag(fixture, id) {
+    False, Some(etag) -> etag
+    _, _ -> "\"stale\""
+  }
+  let resp =
+    send_query(
+      fixture,
+      http.Delete,
+      ["items", id],
+      [#("if-match", validator)],
+      None,
+    )
+  case current.head {
+    Some(Head(archived: False, ..) as head) if !stale -> {
+      assert resp.status == 204
+      dict.insert(
+        model,
+        id,
+        Entry(..current, head: Some(Head(..head, archived: True))),
+      )
+    }
+    Some(Head(archived: False, ..)) -> {
+      assert resp.status == 412
+      model
+    }
+    _ -> {
+      assert resp.status == 404
+      model
+    }
+  }
+}
+
+fn step_reload(
+  fixture: Fixture,
+  model: dict.Dict(String, Entry),
+) -> dict.Dict(String, Entry) {
+  let resp =
+    send(
+      fixture,
+      http.Post,
+      ["reload"],
+      [],
+      json.object([#("workspace", json.string(fixture.workspace))]),
+    )
+  assert resp.status == 200
+  let #(model, expected) = reload_model(fixture, model)
+  let names = fn(key, inner) {
+    field(resp, key, decode.list(inner)) |> list.sort(string.compare)
+  }
+  let id_field = decode.at(["id"], decode.string)
+  let path_field = decode.at(["path"], decode.string)
+  assert #(
+      names("imported", id_field),
+      names("unchanged", decode.string),
+      names("conflicts", id_field),
+      names("errors", path_field),
+    )
+    == expected
+  model
 }
 
 /// Apply a reload to the model, returning the sorted ids it imports, leaves
