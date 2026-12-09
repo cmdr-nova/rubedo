@@ -115,6 +115,7 @@ import albedo_process/actor_call
 import albedo_process/pinned
 import albedo_protect
 import gleam/bit_array
+import gleam/bool
 import gleam/dict
 import gleam/erlang/atom
 import gleam/erlang/charlist
@@ -471,7 +472,7 @@ pub fn supervise(
       ingress:,
     )
   let daemon = process.self()
-  let _ =
+  let _supervisor =
     process.spawn_unlinked(fn() {
       process.trap_exits(True)
       let daemon_down = process.monitor(daemon)
@@ -890,7 +891,7 @@ fn drop_retiring(state: State) -> State {
   case state.retiring {
     None -> state
     Some(retiring) -> {
-      let _ = process.cancel_timer(retiring.timer)
+      let _cancelled = process.cancel_timer(retiring.timer)
       albedo_ports.close(retiring.companion.port)
       State(..state, retiring: None)
     }
@@ -912,7 +913,8 @@ fn finish_retiring(state: State) -> State {
 
 fn reconnect(state: State) -> State {
   let retry = reference.new()
-  let _ = albedo_clock.send_after(state.subject, state.retry_ms, Retry(retry))
+  let _timer =
+    albedo_clock.send_after(state.subject, state.retry_ms, Retry(retry))
   State(
     ..state,
     companion: None,
@@ -951,7 +953,7 @@ fn launch_companion(state: State, binary: Result(String, Nil)) -> State {
   case result.try(binary, state.effects.spawn(_, relay)) {
     Ok(#(port, token)) -> {
       let companion = Companion(port, token, None)
-      let _ =
+      let _timer =
         process.send_after(
           state.subject,
           state.effects.timing.online_ms,
@@ -1055,13 +1057,10 @@ fn not_saved() -> Refusal {
 /// Retries the directory sync of an earlier save before an operation, so no
 /// later answer acknowledges a change a crash could still undo.
 fn settled(state: State) -> Result(State, Refusal) {
-  case state.unsynced {
-    False -> Ok(state)
-    True ->
-      case state.effects.sync() {
-        Ok(Nil) -> Ok(State(..state, unsynced: False))
-        Error(Nil) -> Error(not_saved())
-      }
+  use <- bool.guard(when: !state.unsynced, return: Ok(state))
+  case state.effects.sync() {
+    Ok(Nil) -> Ok(State(..state, unsynced: False))
+    Error(Nil) -> Error(not_saved())
   }
 }
 
@@ -1138,34 +1137,38 @@ fn configure(
       // nothing, so the move and its helper endpoint stay as they were.
       case save(state, next.grants) {
         #(_, Error(reason)) -> #(state, Error(reason))
-        #(state, Ok(Nil)) -> {
-          let state = cancel_move(state)
-          case restart {
-            False -> #(state, Ok(addresses))
-            True -> {
-              let state =
-                cancel_waiting(
-                  state,
-                  refusal.Unavailable(
-                    "the pairing relay changed. Create the invitation again",
-                  ),
-                )
-              let state =
-                State(
-                  ..state,
-                  invite: next.invitation,
-                  retry: None,
-                  retry_ms: initial_retry_ms,
-                )
-              // Only a local caller restarts the companion: a paired app's
-              // relay change is staged instead.
-              let state = stop_companion(state, Local)
-              #(start_companion(state, state.effects.find()), Ok(addresses))
-            }
-          }
-        }
+        #(state, Ok(Nil)) ->
+          apply_saved_configuration(state, next, addresses, restart)
       }
   }
+}
+
+fn apply_saved_configuration(
+  state: State,
+  next: pairing.State,
+  addresses: Addresses,
+  restart: Bool,
+) -> #(State, Result(Addresses, Refusal)) {
+  let state = cancel_move(state)
+  use <- bool.guard(when: !restart, return: #(state, Ok(addresses)))
+  let state =
+    cancel_waiting(
+      state,
+      refusal.Unavailable(
+        "the pairing relay changed. Create the invitation again",
+      ),
+    )
+  let state =
+    State(
+      ..state,
+      invite: next.invitation,
+      retry: None,
+      retry_ms: initial_retry_ms,
+    )
+  // Only a local caller restarts the companion: a paired app's
+  // relay change is staged instead.
+  let state = stop_companion(state, Local)
+  #(start_companion(state, state.effects.find()), Ok(addresses))
 }
 
 fn enable(
@@ -1311,7 +1314,7 @@ fn measured_relays(
   case state.measuring == Some(probe), state.waiting {
     False, _ -> state
     True, Some(waiting) if waiting.probe == Some(probe) -> {
-      let _ = process.cancel_timer(waiting.timer)
+      let _cancelled = process.cancel_timer(waiting.timer)
       let state = State(..state, measuring: None, waiting: None)
       case
         admitted(state, waiting.caller) |> result.try(fn(_) { settled(state) })
@@ -1352,31 +1355,27 @@ fn turn_on(
     Ok(Grants(enabled: False, ..)) -> state.effects.timing.online_ms
     _ -> 1
   }
-  case remaining < needed {
-    True -> {
-      process.send(reply, Error(companion_not_ready()))
+  use <- bool.lazy_guard(when: remaining < needed, return: fn() {
+    process.send(reply, Error(companion_not_ready()))
+    state
+  })
+  let #(state, outcome) = enable(state, measured)
+  case acknowledged(state, outcome) {
+    Error(reason) -> {
+      process.send(reply, Error(reason))
       state
     }
-    False -> {
-      let #(state, outcome) = enable(state, measured)
-      case acknowledged(state, outcome) {
-        Error(reason) -> {
-          process.send(reply, Error(reason))
-          state
-        }
-        Ok(Nil) -> {
-          // Someone is waiting now, so do not sit out the rest of a backoff.
-          let state = case state.companion, state.retry {
-            None, Some(_) ->
-              start_companion(
-                State(..state, retry: None, retry_ms: initial_retry_ms),
-                state.effects.find(),
-              )
-            _, _ -> state
-          }
-          await_endpoint(state, caller, deadline, name, reply)
-        }
+    Ok(Nil) -> {
+      // Someone is waiting now, so do not sit out the rest of a backoff.
+      let state = case state.companion, state.retry {
+        None, Some(_) ->
+          start_companion(
+            State(..state, retry: None, retry_ms: initial_retry_ms),
+            state.effects.find(),
+          )
+        _, _ -> state
       }
+      await_endpoint(state, caller, deadline, name, reply)
     }
   }
 }
@@ -1440,7 +1439,7 @@ fn cancel_waiting(state: State, reason: Refusal) -> State {
   case state.waiting {
     None -> state
     Some(waiting) -> {
-      let _ = process.cancel_timer(waiting.timer)
+      let _cancelled = process.cancel_timer(waiting.timer)
       process.send(waiting.reply, Error(reason))
       State(..state, waiting: None)
     }
@@ -1460,7 +1459,7 @@ fn complete_invitation(state: State, endpoint: Endpoint) -> State {
         False, _ -> cancel_waiting(state, companion_not_ready())
         True, Error(reason) -> cancel_waiting(state, reason)
         True, Ok(Nil) -> {
-          let _ = process.cancel_timer(waiting.timer)
+          let _cancelled = process.cancel_timer(waiting.timer)
           issue(
             State(..state, waiting: None),
             endpoint,
@@ -1560,14 +1559,10 @@ fn record_connection(state: State, grants: Grants, id: String) -> State {
 }
 
 fn schedule_flush(state: State) -> State {
-  case state.flush_scheduled {
-    True -> state
-    False -> {
-      let _ =
-        process.send_after(state.subject, connection_flush_ms, FlushConnections)
-      State(..state, flush_scheduled: True)
-    }
-  }
+  use <- bool.guard(when: state.flush_scheduled, return: state)
+  let _timer =
+    process.send_after(state.subject, connection_flush_ms, FlushConnections)
+  State(..state, flush_scheduled: True)
 }
 
 fn flush_connections(state: State) -> State {
@@ -1707,7 +1702,7 @@ fn reported(state: State, line: BitArray) -> State {
     Some(move), Ok(#(kind, tag)) ->
       case tag == int.to_string(move.tag), kind, move.phase {
         True, "online", Coming(reply) -> {
-          let _ = process.cancel_timer(move.timer)
+          let _cancelled = process.cancel_timer(move.timer)
           let id = reference.new()
           let confirm_ms = state.effects.move_ms.1
           let timer =
@@ -1789,7 +1784,7 @@ fn commit_move(
       case save(state, next.grants) {
         #(_, Error(reason)) -> #(abandon_move(state, reason), Error(reason))
         #(state, Ok(Nil)) -> {
-          let _ = process.cancel_timer(move.timer)
+          let _cancelled = process.cancel_timer(move.timer)
           let state =
             cancel_waiting(
               state,
@@ -1829,7 +1824,7 @@ fn abandon_move(state: State, reason: Refusal) -> State {
   case state.moving {
     None -> state
     Some(move) -> {
-      let _ = process.cancel_timer(move.timer)
+      let _cancelled = process.cancel_timer(move.timer)
       case state.companion {
         Some(companion) ->
           state.effects.command(

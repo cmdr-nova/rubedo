@@ -269,10 +269,11 @@ pub fn mark_started(
 
 /// Cell source never exceeds 1 MiB, saved or rewritten.
 fn within_limit(source: String) -> Result(Nil, String) {
-  case string.code_unit_size(source) <= 1_048_576 {
-    True -> Ok(Nil)
-    False -> Error("cell source exceeds 1 MiB")
-  }
+  use <- bool.guard(
+    when: string.code_unit_size(source) > 1_048_576,
+    return: Error("cell source exceeds 1 MiB"),
+  )
+  Ok(Nil)
 }
 
 fn rewritten(
@@ -407,26 +408,18 @@ pub fn traces_in(
   db: sqlight.Connection,
   ids: List(String),
 ) -> Result(List(#(String, Json)), String) {
-  case ids {
-    [] -> Ok([])
-    _ -> {
-      use tables <- result.try(journal_sql.traces_in(db: db))
-      case tables {
-        [] -> Ok([])
-        _ -> {
-          use rows <- result.try(journal_sql.selected_traces(
-            db:,
-            ids: json.to_string(json.array(ids, json.string)),
-          ))
-          list.try_map(rows, fn(row) {
-            cell_codec.unpack_trace(row.payload)
-            |> result.map(fn(value) { #(row.id, types.encode_value(value)) })
-            |> result.replace_error("invalid saved cell trace")
-          })
-        }
-      }
-    }
-  }
+  use <- bool.guard(when: ids == [], return: Ok([]))
+  use tables <- result.try(journal_sql.traces_in(db: db))
+  use <- bool.guard(when: tables == [], return: Ok([]))
+  use rows <- result.try(journal_sql.selected_traces(
+    db:,
+    ids: json.to_string(json.array(ids, json.string)),
+  ))
+  list.try_map(rows, fn(row) {
+    cell_codec.unpack_trace(row.payload)
+    |> result.map(fn(value) { #(row.id, types.encode_value(value)) })
+    |> result.replace_error("invalid saved cell trace")
+  })
 }
 
 /// The host handle over `ledger`'s store, for the image work this module does

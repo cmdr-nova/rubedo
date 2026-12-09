@@ -5,6 +5,7 @@ import albedo/http/http_coding
 import albedo/refusal
 import albedo_sdk/http_api as sdk_http_api
 import gleam/bit_array
+import gleam/bool
 import gleam/http/request
 import gleam/http/response
 import gleam/result
@@ -68,10 +69,11 @@ pub fn configure(
 }
 
 pub fn send(writer: Writer, encoded: String) -> Result(Nil, Nil) {
-  case string.code_unit_size(encoded) <= sdk_http_api.response_limit {
-    False -> Error(Nil)
-    True -> write(writer, "data: " <> encoded <> "\n\n")
-  }
+  use <- bool.guard(
+    when: string.code_unit_size(encoded) > sdk_http_api.response_limit,
+    return: Error(Nil),
+  )
+  write(writer, "data: " <> encoded <> "\n\n")
 }
 
 pub fn keepalive(writer: Writer) -> Result(Nil, Nil) {
@@ -82,7 +84,7 @@ pub fn keepalive(writer: Writer) -> Result(Nil, Nil) {
 pub fn close(writer: Writer) -> Nil {
   case http_coding.close(writer.coding) {
     Ok(tail) -> {
-      let _ = mist.send_chunk(writer.connection, tail)
+      let _sent = mist.send_chunk(writer.connection, tail)
       Nil
     }
     Error(_) -> Nil

@@ -142,31 +142,38 @@ pub fn tree_digest(app_dir: String) -> String {
 pub fn applications_digest(output: String) -> String {
   case file_info.list_strict(output) {
     Error(_) -> ""
-    Ok(names) -> {
-      let roots =
+    Ok(names) ->
+      case
         list.try_fold(names, [], fn(roots, name) {
-          let app = albedo_file.join(output, name)
-          case file_info.read(albedo_file.join(app, "ebin")) {
-            Ok(file_info.Info(kind: file_info.Directory, ..)) ->
-              Ok([
-                #(albedo_file.join(app, "ebin"), name <> "/ebin"),
-                #(albedo_file.join(app, "priv"), name <> "/priv"),
-                ..roots
-              ])
-            Ok(_) -> Ok(roots)
-            Error(file_info.Missing) -> Ok(roots)
-            Error(file_info.Unreadable(reason)) ->
-              case reason == atom.create("enotdir") {
-                True -> Ok(roots)
-                False -> Error(Nil)
-              }
-          }
+          add_application_roots(output, roots, name)
         })
-      case roots {
+      {
         Ok([]) | Error(Nil) -> ""
         Ok(roots) -> digest_roots(roots)
       }
-    }
+  }
+}
+
+fn add_application_roots(
+  output: String,
+  roots: List(#(String, String)),
+  name: String,
+) -> Result(List(#(String, String)), Nil) {
+  let app = albedo_file.join(output, name)
+  case file_info.read(albedo_file.join(app, "ebin")) {
+    Ok(file_info.Info(kind: file_info.Directory, ..)) ->
+      Ok([
+        #(albedo_file.join(app, "ebin"), name <> "/ebin"),
+        #(albedo_file.join(app, "priv"), name <> "/priv"),
+        ..roots
+      ])
+    Ok(_) -> Ok(roots)
+    Error(file_info.Missing) -> Ok(roots)
+    Error(file_info.Unreadable(reason)) ->
+      case reason == atom.create("enotdir") {
+        True -> Ok(roots)
+        False -> Error(Nil)
+      }
   }
 }
 

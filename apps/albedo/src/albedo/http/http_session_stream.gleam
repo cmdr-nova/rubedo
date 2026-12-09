@@ -146,7 +146,7 @@ pub fn attach(
     fn(subject) {
       watch(worker, "", fn() { process.send(subject, StreamWake) })
       process.send(subject, StreamWake)
-      let _ = albedo_clock.send_after(subject, 5000, StreamTick)
+      let _timer = albedo_clock.send_after(subject, 5000, StreamTick)
       State(
         secret,
         ledger,
@@ -190,7 +190,7 @@ fn stream_failure(
   cursor: session.Cursor,
   failure: sdk_http_api.Failure,
 ) -> mist.ChunkNext(a) {
-  let _ = http_stream.send(writer, failure_batch(cursor, failure))
+  let _sent = http_stream.send(writer, failure_batch(cursor, failure))
   http_stream.close(writer)
   mist.ChunkStop
 }
@@ -242,17 +242,24 @@ fn next_batch(state: State, message: StreamMessage) -> mist.ChunkNext(State) {
         Error(_) -> mist.ChunkStop
         Ok(_) -> {
           acknowledge(state.worker, "", page.cursor, message == StreamWake)
-          case message {
-            StreamTick -> {
-              let _ = albedo_clock.send_after(state.subject, 5000, StreamTick)
-              Nil
-            }
-            StreamWake -> Nil
-          }
+          schedule_next_tick(state.subject, message)
           mist.ChunkContinue(State(..state, cursor: page.cursor))
         }
       }
     }
+  }
+}
+
+fn schedule_next_tick(
+  subject: Subject(StreamMessage),
+  message: StreamMessage,
+) -> Nil {
+  case message {
+    StreamTick -> {
+      let _timer = albedo_clock.send_after(subject, 5000, StreamTick)
+      Nil
+    }
+    StreamWake -> Nil
   }
 }
 

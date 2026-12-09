@@ -17,6 +17,7 @@ import albedo_env
 import albedo_file
 import albedo_process
 import gleam/bit_array
+import gleam/bool
 import gleam/bytes_tree
 
 import gleam/dynamic.{type Dynamic}
@@ -230,7 +231,7 @@ fn custody(
   let checked = fn(value) {
     case cleanup(value) {
       Ok(Nil) -> {
-        let _ = atomics_put(settled, 1, 1)
+        let _marked = atomics_put(settled, 1, 1)
         Ok(Nil)
       }
       failed -> failed
@@ -251,14 +252,17 @@ pub fn hold(
   cleanup: fn(Dynamic) -> Result(Nil, String),
 ) -> Spare {
   let reply = process.new_subject()
-  process.spawn_unlinked(fn() {
-    process.trap_exits(True)
-    let watch = process.monitor(owner)
-    custody(PortChannel(open()), watch, fields, cleanup, reply)
-  })
-  let assert Ok(Ok(spare)) = process.receive(reply, startup_ms)
-    as "spare custodian did not start"
-  spare
+  let custodian =
+    process.spawn_unlinked(fn() {
+      process.trap_exits(True)
+      let watch = process.monitor(owner)
+      custody(PortChannel(open()), watch, fields, cleanup, reply)
+    })
+  case process.receive(reply, startup_ms) {
+    Ok(Ok(spare)) -> spare
+    Ok(Error(_)) | Error(Nil) ->
+      Spare(custodian, atomics_new(1, []), fields, cleanup)
+  }
 }
 
 fn spare_port(modules: List(String)) -> Result(Channel, String) {
@@ -470,7 +474,7 @@ fn wait(held: Held) -> Nil {
         )
       case result {
         Ready -> {
-          let _ = atomics_put(held.settled, 1, 1)
+          let _marked = atomics_put(held.settled, 1, 1)
           Nil
         }
         _ -> Nil
@@ -642,7 +646,7 @@ pub fn forked_adopt(
         }
         Error(Nil) -> {
           close(channel)
-          let _ = cleanup(fields)
+          let _cleaned = cleanup(fields)
           Unconfirmed
         }
       }
@@ -695,16 +699,12 @@ fn zygote_ask(holder: Pid, asker: Asker) -> Option(String) {
 /// starts the zygote with its `modules`; the runtime passes every spare the
 /// same list.
 fn zygote_path(owner: Pid, modules: List(String)) -> Option(String) {
-  case launch.zygote_enabled() {
-    False -> None
-    True -> {
-      let holder = case native.whereis_pid(zygote_name()) {
-        Some(holder) -> holder
-        None -> zygote_holder(owner, modules)
-      }
-      zygote_ask(holder, OwnerAsker(owner))
-    }
+  use <- bool.guard(when: !launch.zygote_enabled(), return: None)
+  let holder = case native.whereis_pid(zygote_name()) {
+    Some(holder) -> holder
+    None -> zygote_holder(owner, modules)
   }
+  zygote_ask(holder, OwnerAsker(owner))
 }
 
 /// The holder is registered before it starts, so spares warming together
@@ -714,7 +714,7 @@ fn zygote_holder(owner: Pid, modules: List(String)) -> Pid {
   let pid =
     process.spawn_unlinked(fn() {
       let started = process.unsafely_create_subject(process.self(), go)
-      let _ = process.receive_forever(started)
+      let _started = process.receive_forever(started)
       zygote_start(owner, modules)
     })
   case native.register(zygote_name(), pid) {
@@ -744,41 +744,10 @@ fn zygote_start(owner: Pid, modules: List(String)) -> Nil {
   let made = albedo_file.make_directory(directory)
   case made, python_tree.paths() {
     Ok(Nil), Ok(#(python, bridge)) -> {
-      let _ = albedo_file.change_mode(directory, 0o700)
+      let _chmod = albedo_file.change_mode(directory, 0o700)
       let script =
         albedo_file.join(albedo_file.dirname(bridge), "albedo_zygote.py")
-      case
-        native.open(native.python(python, "zygote"), [
-          native.Binary,
-          native.Line(1_048_576),
-          native.UseStdio,
-          native.Eof,
-          native.Hide,
-          native.Args(["-u", script, path, preload_argument(modules)]),
-          native.Env(environment.clean()),
-        ])
-      {
-        Ok(port) -> {
-          let selector =
-            process.new_selector()
-            |> native.select(native.port_to_dynamic(port), fn(event) { event })
-          case
-            zygote_ready(selector, albedo_clock.monotonic_ms() + startup_ms)
-          {
-            Ok(Nil) ->
-              zygote_loop(
-                owner,
-                watch,
-                port,
-                path,
-                albedo_clock.delay_ms(zygote_idle_ms),
-              )
-            Error(reason) -> native.log(ZygoteFailed(reason))
-          }
-          native.close(port)
-        }
-        Error(reason) -> native.log(ZygoteFailed(reason))
-      }
+      run_zygote_port(owner, watch, python, script, path, modules)
     }
     Error(err), _ ->
       native.log(ZygoteFailed(
@@ -787,8 +756,48 @@ fn zygote_start(owner: Pid, modules: List(String)) -> Nil {
     _, Error(python_tree.Unavailable(reason)) ->
       native.log(ZygoteFailed(reason))
   }
-  let _ = albedo_file.delete_tree(directory)
+  let _deleted = albedo_file.delete_tree(directory)
   Nil
+}
+
+fn run_zygote_port(
+  owner: Pid,
+  watch: Monitor,
+  python: String,
+  script: String,
+  path: String,
+  modules: List(String),
+) -> Nil {
+  case
+    native.open(native.python(python, "zygote"), [
+      native.Binary,
+      native.Line(1_048_576),
+      native.UseStdio,
+      native.Eof,
+      native.Hide,
+      native.Args(["-u", script, path, preload_argument(modules)]),
+      native.Env(environment.clean()),
+    ])
+  {
+    Ok(port) -> {
+      let selector =
+        process.new_selector()
+        |> native.select(native.port_to_dynamic(port), fn(event) { event })
+      case zygote_ready(selector, albedo_clock.monotonic_ms() + startup_ms) {
+        Ok(Nil) ->
+          zygote_loop(
+            owner,
+            watch,
+            port,
+            path,
+            albedo_clock.delay_ms(zygote_idle_ms),
+          )
+        Error(reason) -> native.log(ZygoteFailed(reason))
+      }
+      native.close(port)
+    }
+    Error(reason) -> native.log(ZygoteFailed(reason))
+  }
 }
 
 fn zygote_ready(

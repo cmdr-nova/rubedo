@@ -48,33 +48,38 @@ fn key(name: String) -> Key {
 pub fn prepare(home: String) -> Nil {
   let original = get_path()
   let cache = join(characters_to_list(home), charlist.from_string("code-cache"))
-  let _ = del_dir_r(cache)
+  let _deleted = del_dir_r(cache)
   case albedo_env.lookup("ALBEDO_PRELOAD") {
     Some("0") | Some("1") -> Nil
-    _ -> {
-      let paths = application_paths()
-      let pins = pin_store(paths)
-      let _ = put(key("store_pins"), pins)
-      let pinned = list.map(pins, fn(pin) { pin.0 })
-      let mutable =
-        list.filter(paths, fn(path) {
-          case store_root(path.1) {
-            Ok(root) -> !list.contains(pinned, root)
-            Error(Nil) -> True
-          }
-        })
-      // The worker drops its file lists before readiness.
-      case in_worker(fn() { snapshot(cache, mutable) }) {
-        Ok(Nil) -> {
-          let _ = put_term(key("cache"), cache)
-          Nil
-        }
-        Error(reason) -> {
-          let assert True = set_path(original) as "code path not restored"
-          let _ = del_dir_r(cache)
-          io.println("code snapshot: " <> reason <> "; falling back to preload")
-        }
+    _ -> prepare_snapshot(original, cache)
+  }
+}
+
+fn prepare_snapshot(original: List(Charlist), cache: Charlist) -> Nil {
+  let paths = application_paths()
+  let pins = pin_store(paths)
+  let _stored = put(key("store_pins"), pins)
+  let pinned = list.map(pins, fn(pin) { pin.0 })
+  let mutable =
+    list.filter(paths, fn(path) {
+      case store_root(path.1) {
+        Ok(root) -> !list.contains(pinned, root)
+        Error(Nil) -> True
       }
+    })
+  // The worker drops its file lists before readiness.
+  case in_worker(fn() { snapshot(cache, mutable) }) {
+    Ok(Nil) -> {
+      let _cached = put_term(key("cache"), cache)
+      Nil
+    }
+    Error(reason) -> {
+      case set_path(original) {
+        True -> Nil
+        False -> io.println("code snapshot: code path not restored")
+      }
+      let _deleted = del_dir_r(cache)
+      io.println("code snapshot: " <> reason <> "; falling back to preload")
     }
   }
 }
@@ -83,7 +88,7 @@ pub fn prepare(home: String) -> Nil {
 pub fn cleanup() -> Nil {
   case cache() {
     Ok(cache) -> {
-      let _ = del_dir_r(cache)
+      let _deleted = del_dir_r(cache)
       Nil
     }
     Error(Nil) -> Nil
@@ -105,12 +110,12 @@ pub fn start() -> Nil {
   let preloaded = key("preloaded")
   case albedo_env.lookup("ALBEDO_PRELOAD"), cache() {
     Some("0"), _ -> {
-      let _ = put_term(preloaded, Ok(0))
+      let _stored = put_term(preloaded, Ok(0))
       Nil
     }
     _, Ok(_) -> {
-      let _ = put_term(preloaded, Ok(0))
-      let _ = spawn_opt(warm, [Priority(Low)])
+      let _stored = put_term(preloaded, Ok(0))
+      let _spawned = spawn_opt(warm, [Priority(Low)])
       Nil
     }
     _, Error(Nil) -> {
@@ -123,7 +128,7 @@ pub fn start() -> Nil {
           Ok(_) -> Nil
           Error(detail) -> io.println("code preload: " <> detail)
         }
-        let _ = put_term(preloaded, outcome)
+        let _stored = put_term(preloaded, outcome)
         Nil
       })
       Nil
@@ -146,7 +151,7 @@ fn warm() -> Nil {
         |> string.split("\n")
         |> list.filter(fn(name) { name != "" })
         |> list.map(atom.create)
-      let _ = put_term(key("warmed"), warm_batches(modules, []))
+      let _stored = put_term(key("warmed"), warm_batches(modules, []))
       Nil
     }
     Error(_) -> Nil
@@ -219,7 +224,7 @@ pub fn preload() -> Result(Int, String) {
 /// Load every module of these applications now. A module that will not load
 /// still fails only when it is called, as it would lazily.
 pub fn load_applications(names: List(String)) -> Nil {
-  let _ =
+  let _failed =
     names
     |> list.flat_map(fn(name) { app_modules(atom.create(name)) })
     |> ensure_loaded
@@ -304,7 +309,7 @@ fn snapshot(
   case clone_paths(cache, paths) {
     Ok(cloned) -> publish_paths(cloned)
     Error(Nil) -> {
-      let _ = del_dir_r(cache)
+      let _deleted = del_dir_r(cache)
       copy_paths(cache, paths)
     }
   }
@@ -344,15 +349,18 @@ fn clone_paths(
           )
         })
         |> dict.from_list
-      dict.each(targets, fn(_, target) {
-        let assert Ok(Nil) = ensure_parent(target) as "clone target"
-        Nil
-      })
-      let arguments =
-        list.flat_map(roots, fn(root) {
-          let assert Ok(target) = dict.get(targets, root)
+      use _ <- result.try(
+        list.try_each(dict.values(targets), fn(target) {
+          ensure_parent(target) |> result.replace_error(Nil)
+        }),
+      )
+      use pairs <- result.try(
+        list.try_map(roots, fn(root) {
+          use target <- result.map(dict.get(targets, root))
           [charlist.to_string(root), charlist.to_string(target)]
-        })
+        }),
+      )
+      let arguments = list.flatten(pairs)
       let port =
         albedo_ports.open(python, [
           albedo_ports.Binary,
@@ -364,11 +372,10 @@ fn clone_paths(
         ])
       case albedo_ports.collect(port, 60_000) {
         Ok(#(0, _)) ->
-          Ok(
-            list.map(paths, fn(path) {
-              #(path.0, cloned_path(path.1, cache, targets))
-            }),
-          )
+          list.try_map(paths, fn(path) {
+            use cloned <- result.map(cloned_path(path.1, cache, targets))
+            #(path.0, cloned)
+          })
         _ -> Error(Nil)
       }
     }
@@ -388,9 +395,9 @@ fn cloned_path(
   ebin: Charlist,
   cache: Charlist,
   targets: dict.Dict(Charlist, Charlist),
-) -> Charlist {
+) -> Result(Charlist, Nil) {
   let root = clone_root(ebin, cache)
-  let assert Ok(target) = dict.get(targets, root)
+  use target <- result.map(dict.get(targets, root))
   let relative = list.drop(split(ebin), list.length(split(root)))
   join_all([target, ..relative])
 }
@@ -416,8 +423,10 @@ fn publish_paths(paths: List(#(Atom, Charlist))) -> Result(Nil, String) {
     list.map(get_path(), fn(path) {
       dict.get(replacements, path) |> result.unwrap(path)
     })
-  let assert True = set_path(published) as "code path not published"
-  Ok(Nil)
+  case set_path(published) {
+    True -> Ok(Nil)
+    False -> Error("code path not published")
+  }
 }
 
 /// Publish paths only after the complete snapshot exists. A failed copy
@@ -432,8 +441,7 @@ fn copy_paths(
       let reply = process.new_subject()
       let worker =
         process.spawn_unlinked(fn() {
-          snapshot_app(path.0, path.1, cache)
-          process.send(reply, Nil)
+          process.send(reply, snapshot_app(path.0, path.1, cache))
         })
       #(reply, process.monitor(worker))
     })
@@ -441,13 +449,15 @@ fn copy_paths(
       let #(reply, monitor) = worker
       let outcome =
         process.new_selector()
-        |> process.select_map(reply, fn(_) { Ok(Nil) })
-        |> process.select_specific_monitor(monitor, fn(down) { Error(down) })
+        |> process.select(reply)
+        |> process.select_specific_monitor(monitor, fn(down) {
+          Error(albedo_process.describe_down(down))
+        })
         |> process.selector_receive_forever
       process.demonitor_process(monitor)
       case outcome {
         Ok(Nil) -> Error(Nil)
-        Error(down) -> Ok(string.inspect(down))
+        Error(reason) -> Ok(reason)
       }
     })
   case failures {
@@ -480,39 +490,42 @@ fn app_ebin(cache: Charlist, app: Atom) -> Charlist {
   ])
 }
 
-fn snapshot_app(app: Atom, ebin: Charlist, cache: Charlist) -> Nil {
+fn snapshot_app(
+  app: Atom,
+  ebin: Charlist,
+  cache: Charlist,
+) -> Result(Nil, String) {
   let destination = app_ebin(cache, app)
-  let assert Ok(Nil) =
+  use _ <- result.try(
     ensure_parent(join(destination, charlist.from_string(".keep")))
-    as "snapshot directory not made"
-  let installed = lists_prefix(root_dir(), ebin)
-  list.append(
-    wildcard(join(ebin, charlist.from_string("*.beam"))),
-    wildcard(join(ebin, charlist.from_string("*.app"))),
+    |> result.replace_error("snapshot directory not made"),
   )
-  |> list.each(fn(source) {
-    let target = join(destination, basename_only(source))
-    case installed && result.is_ok(make_link(source, target)) {
-      True -> Nil
-      False -> {
-        let assert Ok(_) = copy_raw(#(source, [Raw]), #(target, [Raw]))
-          as "beam not copied"
-        Nil
+  let installed = lists_prefix(root_dir(), ebin)
+  use _ <- result.try(
+    list.append(
+      wildcard(join(ebin, charlist.from_string("*.beam"))),
+      wildcard(join(ebin, charlist.from_string("*.app"))),
+    )
+    |> list.try_each(fn(source) {
+      let target = join(destination, basename_only(source))
+      case installed && result.is_ok(make_link(source, target)) {
+        True -> Ok(Nil)
+        False ->
+          copy_raw(#(source, [Raw]), #(target, [Raw]))
+          |> result.replace(Nil)
+          |> result.replace_error("beam not copied")
       }
-    }
-  })
+    }),
+  )
   let priv = join(dirname(ebin), charlist.from_string("priv"))
   case is_dir(priv) {
-    True -> {
-      let assert Ok(Nil) =
-        make_symlink(
-          priv,
-          join(dirname(destination), charlist.from_string("priv")),
-        )
-        as "priv not linked"
-      Nil
-    }
-    False -> Nil
+    True ->
+      make_symlink(
+        priv,
+        join(dirname(destination), charlist.from_string("priv")),
+      )
+      |> result.replace_error("priv not linked")
+    False -> Ok(Nil)
   }
 }
 
@@ -596,7 +609,7 @@ fn app_modules(app: Atom) -> List(Atom) {
 }
 
 fn app_key(app: Atom, name: String) -> List(Atom) {
-  let _ = load_application(app)
+  let _loaded = load_application(app)
   get_key(app, atom.create(name))
   |> decode.run(decode.at([1], decode.list(atom.decoder())))
   |> result.unwrap([])

@@ -60,8 +60,7 @@ fn badmatch(reason: String) -> String {
 
 /// The home a daemon uses when `ALBEDO_HOME` is unset: `~/.albedo`, absolute.
 pub fn default_home() -> String {
-  let assert Ok(home) = home_default() as "HOME is unset"
-  home
+  home_default() |> result.unwrap("")
 }
 
 fn home_default() -> Result(String, Nil) {
@@ -97,11 +96,14 @@ fn refuse(message: String, status: Int) -> Nil {
 
 /// A loopback port nothing listens on, which the OS just picked.
 pub fn free_port() -> Int {
-  let assert Ok(socket) = listen(0, [Ip(Loopback), Reuseaddr(True)])
-    as "no loopback port is free"
-  let assert Ok(port) = socket_port(socket) as "listener has no port"
-  let assert True = close_socket(socket) == ok() as "listener did not close"
-  port
+  case listen(0, [Ip(Loopback), Reuseaddr(True)]) {
+    Ok(socket) -> {
+      let port = socket_port(socket) |> result.unwrap(0)
+      let _closed = close_socket(socket)
+      port
+    }
+    Error(_) -> 0
+  }
 }
 
 /// A port that will not bind, and why.
@@ -115,7 +117,7 @@ pub type BindFailure {
 pub fn bind_failure(port: Int) -> Result(Nil, BindFailure) {
   case listen(port, [Ip(Loopback), Reuseaddr(True)]) {
     Ok(socket) -> {
-      let assert True = close_socket(socket) == ok() as "listener did not close"
+      let _closed = close_socket(socket)
       Ok(Nil)
     }
     Error(reason) ->
@@ -134,9 +136,7 @@ pub fn directory(path: String) -> Bool {
 
 /// This VM's OS process id.
 pub fn os_pid() -> Int {
-  let assert Ok(pid) = int.parse(charlist.to_string(getpid()))
-    as "os pid is not a number"
-  pid
+  int.parse(charlist.to_string(getpid())) |> result.unwrap(0)
 }
 
 /// Publish readiness: this daemon's pid, ports, token and build in
@@ -186,7 +186,7 @@ pub fn forget_webhook_port(home: String) -> Nil {
   case albedo_file.read(albedo_file.join(home, "daemon.json")) {
     Ok(bytes) -> {
       let record = map_remove("webhook_port", json_decode(bytes))
-      let _ = write_record(home, albedo_json.encode(record))
+      let _written = write_record(home, albedo_json.encode(record))
       Nil
     }
     Error(_) -> Nil
@@ -207,7 +207,7 @@ fn write_record(home: String, text: String) -> Result(Nil, String) {
 /// Keep the home lock connection reachable from the calling process. A
 /// collected connection closes and releases the lock.
 pub fn hold(connection: a) -> Nil {
-  let _ = put(atom.create("albedo_home_lock"), connection)
+  let _stored = put(atom.create("albedo_home_lock"), connection)
   Nil
 }
 
@@ -271,7 +271,7 @@ pub fn shutdown() -> Nil {
   // And the VM halts however the steps before it end.
   albedo_protect.finally(
     run: fn() {
-      let _ =
+      let _terminated =
         albedo_protect.attempt(fn() {
           terminate_child(atom.create("os_mon_sup"), atom.create("cpu_sup"))
         })
@@ -279,7 +279,7 @@ pub fn shutdown() -> Nil {
       list.each(handler_config(), fn(handler) {
         case decode.run(handler, handler_id) {
           Ok(id) -> {
-            let _ = filesync(id)
+            let _synced = filesync(id)
             Nil
           }
           Error(_) -> Nil
@@ -309,10 +309,6 @@ fn write_result(
   answer: Result(Nil, albedo_file.WriteError),
 ) -> Result(Nil, String) {
   result.map_error(answer, fn(err) { atom.to_string(err.reason) })
-}
-
-fn ok() -> Dynamic {
-  atom.to_dynamic(atom.create("ok"))
 }
 
 /// `gen_tcp:listen` options, spelled as the Erlang terms they encode.

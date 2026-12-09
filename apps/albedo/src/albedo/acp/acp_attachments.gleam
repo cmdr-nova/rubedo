@@ -287,47 +287,8 @@ pub fn save_catalogue(
 fn handle(state: State, message: Message) -> actor.Next(State, Message) {
   let now = state.now()
   case message {
-    Attach(ledger, session, digest, reply) -> {
-      case store.query(ledger, family.open_in(_, session)) {
-        Error(reason) ->
-          reply_with(state, reply, Error(SessionUnavailable(reason)))
-        Ok(_) -> {
-          let now = state.now()
-          let entry = entry(state, session)
-          case entry.attachment {
-            Some(held) if held.deadline > now ->
-              case acp.same(held.digest, digest) {
-                False -> reply_with(state, reply, Error(AttachmentHeld))
-                True -> {
-                  let attachment = extend(held, now)
-                  reply_with(
-                    put(
-                      state,
-                      session,
-                      Entry(..entry, attachment: Some(attachment)),
-                    ),
-                    reply,
-                    Ok(#(lease(), held.generation)),
-                  )
-                }
-              }
-            _ -> {
-              let generation = unique_generation()
-              let attachment = extend(Attachment(digest, generation, 0), now)
-              reply_with(
-                put(
-                  state,
-                  session,
-                  Entry(..entry, attachment: Some(attachment)),
-                ),
-                reply,
-                Ok(#(lease(), generation)),
-              )
-            }
-          }
-        }
-      }
-    }
+    Attach(ledger, session, digest, reply) ->
+      handle_attach(state, ledger, session, digest, reply)
     Renew(session, digest, reply) -> {
       let entry = entry(state, session)
       case live(entry, digest, now) {
@@ -375,38 +336,17 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
       }
       reply_with(state, reply, #(view, entry.overlay))
     }
-    Publish(session, digest, generation, servers, catalogues, reply) -> {
-      let entry = entry(state, session)
-      case live(entry, digest, now) {
-        Some(held) if held.generation == generation -> {
-          let revision = unique_generation()
-          let overlay =
-            Overlay(
-              revision,
-              servers,
-              dict.from_list(
-                list.map(catalogues, fn(item) {
-                  let #(server, fingerprint, catalogue) = item
-                  #(#(server, fingerprint), catalogue)
-                }),
-              ),
-            )
-          reply_with(
-            put(
-              state,
-              session,
-              Entry(..entry, readiness: ReloadPending, overlay: case servers {
-                [] -> None
-                _ -> Some(overlay)
-              }),
-            ),
-            reply,
-            Ok(overlay),
-          )
-        }
-        _ -> reply_with(state, reply, Error(Nil))
-      }
-    }
+    Publish(session, digest, generation, servers, catalogues, reply) ->
+      handle_publish(
+        state,
+        session,
+        digest,
+        generation,
+        servers,
+        catalogues,
+        now,
+        reply,
+      )
     Reloaded(session) ->
       case dict.get(state.entries, session) {
         Ok(entry) ->
@@ -417,38 +357,140 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
       actor.continue(
         State(..state, entries: dict.delete(state.entries, session)),
       )
-    SaveCatalogue(session, revision, server, fingerprint, catalogue) -> {
-      let entry = entry(state, session)
-      case entry.overlay {
-        Some(overlay) if overlay.revision == revision -> {
-          let key = #(server, fingerprint)
-          // Runtime refreshes may replace an accepted catalogue, never add a
-          // configuration that was not part of this overlay's validation.
-          case dict.has_key(overlay.catalogues, key) {
-            False -> actor.continue(state)
-            True ->
-              actor.continue(put(
-                state,
-                session,
-                Entry(
-                  ..entry,
-                  overlay: Some(
-                    Overlay(
-                      ..overlay,
-                      catalogues: dict.insert(
-                        overlay.catalogues,
-                        key,
-                        catalogue,
-                      ),
-                    ),
-                  ),
-                ),
-              ))
-          }
+    SaveCatalogue(session, revision, server, fingerprint, catalogue) ->
+      handle_save_catalogue(
+        state,
+        session,
+        revision,
+        server,
+        fingerprint,
+        catalogue,
+      )
+  }
+}
+
+fn handle_attach(
+  state: State,
+  ledger: store.Store,
+  session: String,
+  digest: acp.Digest,
+  reply: Subject(Result(#(Lease, Int), AttachError)),
+) -> actor.Next(State, Message) {
+  case store.query(ledger, family.open_in(_, session)) {
+    Error(reason) -> reply_with(state, reply, Error(SessionUnavailable(reason)))
+    Ok(_) -> attach_open_session(state, session, digest, reply)
+  }
+}
+
+fn attach_open_session(
+  state: State,
+  session: String,
+  digest: acp.Digest,
+  reply: Subject(Result(#(Lease, Int), AttachError)),
+) -> actor.Next(State, Message) {
+  let now = state.now()
+  let entry = entry(state, session)
+  case entry.attachment {
+    Some(held) if held.deadline > now ->
+      case acp.same(held.digest, digest) {
+        False -> reply_with(state, reply, Error(AttachmentHeld))
+        True -> {
+          let attachment = extend(held, now)
+          reply_with(
+            put(state, session, Entry(..entry, attachment: Some(attachment))),
+            reply,
+            Ok(#(lease(), held.generation)),
+          )
         }
-        _ -> actor.continue(state)
+      }
+    _ -> {
+      let generation = unique_generation()
+      let attachment = extend(Attachment(digest, generation, 0), now)
+      reply_with(
+        put(state, session, Entry(..entry, attachment: Some(attachment))),
+        reply,
+        Ok(#(lease(), generation)),
+      )
+    }
+  }
+}
+
+fn handle_publish(
+  state: State,
+  session: String,
+  digest: acp.Digest,
+  generation: Int,
+  servers: List(editor_mcp.McpServer),
+  catalogues: Catalogues,
+  now: Int,
+  reply: Subject(Result(Overlay, Nil)),
+) -> actor.Next(State, Message) {
+  let entry = entry(state, session)
+  case live(entry, digest, now) {
+    Some(held) if held.generation == generation -> {
+      let revision = unique_generation()
+      let overlay =
+        Overlay(
+          revision,
+          servers,
+          dict.from_list(
+            list.map(catalogues, fn(item) {
+              let #(server, fingerprint, catalogue) = item
+              #(#(server, fingerprint), catalogue)
+            }),
+          ),
+        )
+      let next_overlay = case servers {
+        [] -> None
+        _ -> Some(overlay)
+      }
+      reply_with(
+        put(
+          state,
+          session,
+          Entry(..entry, readiness: ReloadPending, overlay: next_overlay),
+        ),
+        reply,
+        Ok(overlay),
+      )
+    }
+    _ -> reply_with(state, reply, Error(Nil))
+  }
+}
+
+fn handle_save_catalogue(
+  state: State,
+  session: String,
+  revision: Int,
+  server: String,
+  fingerprint: String,
+  catalogue: BitArray,
+) -> actor.Next(State, Message) {
+  let entry = entry(state, session)
+  case entry.overlay {
+    Some(overlay) if overlay.revision == revision -> {
+      let key = #(server, fingerprint)
+      // Runtime refreshes may replace an accepted catalogue, never add a
+      // configuration that was not part of this overlay's validation.
+      case dict.has_key(overlay.catalogues, key) {
+        False -> actor.continue(state)
+        True ->
+          actor.continue(put(
+            state,
+            session,
+            Entry(
+              ..entry,
+              overlay: Some(
+                Overlay(
+                  ..overlay,
+                  catalogues: dict.insert(overlay.catalogues, key, catalogue),
+                ),
+              ),
+            ),
+          ))
       }
     }
+    _ -> actor.continue(state)
   }
 }
 

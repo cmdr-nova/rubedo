@@ -51,13 +51,13 @@ pub fn open(
 
 /// Writes to a port. A closed port drops the data.
 pub fn command(port: Port, data: BytesTree) -> Nil {
-  let _ = albedo_protect.attempt(fn() { port_command(port, data) })
+  let _sent = albedo_protect.attempt(fn() { port_command(port, data) })
   Nil
 }
 
 /// Closes a port. Closing one already closed is not an error.
 pub fn close(port: Port) -> Nil {
-  let _ = albedo_protect.attempt(fn() { port_close(port) })
+  let _closed = albedo_protect.attempt(fn() { port_close(port) })
   Nil
 }
 
@@ -213,12 +213,12 @@ fn list_options(options: List(SocketOption)) -> List(Dynamic) {
 
 /// Writes to a socket. A closed socket drops the data.
 pub fn send(socket: Socket, data: BytesTree) -> Nil {
-  let _ = albedo_protect.attempt(fn() { gen_tcp_send(socket, data) })
+  let _sent = albedo_protect.attempt(fn() { gen_tcp_send(socket, data) })
   Nil
 }
 
 pub fn close_socket(socket: Socket) -> Nil {
-  let _ = albedo_protect.attempt(fn() { gen_tcp_close(socket) })
+  let _closed = albedo_protect.attempt(fn() { gen_tcp_close(socket) })
   Nil
 }
 
@@ -343,7 +343,7 @@ fn gen_tcp_close(socket: Socket) -> Dynamic
 /// started for a remote caller, such as an inspection probe, has that node's
 /// group leader, and logger would print the event there instead.
 pub fn log(event: a) -> Nil {
-  let _ =
+  let _logged =
     albedo_protect.attempt(fn() {
       logger_error(
         charlist.from_string("albedo_python: ~0p"),

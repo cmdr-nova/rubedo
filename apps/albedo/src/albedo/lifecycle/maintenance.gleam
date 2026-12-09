@@ -247,7 +247,7 @@ fn release_idle(
       && report.idle_ms >= sweep.detached_ms
     {
       True -> {
-        let _ =
+        let _evicted =
           actor_call.try_call(
             entry.1,
             waiting: 5000,
@@ -310,7 +310,7 @@ fn unload_quiet(
       && sweep.now_seconds * 1000 - last >= sweep.unload_ms
     {
       True -> {
-        let _ =
+        let _unloaded =
           actor_call.try_call(worker, waiting: 40_000, sending: session.Unload)
         Nil
       }
@@ -374,7 +374,7 @@ fn release_unowned(
       }
     })
   // Still over the budget: the kept ones go too, the longest unattended first.
-  let _ =
+  let _remaining_over =
     list.reverse(kept)
     |> list.fold(over, fn(over, entry) {
       let #(id, kernel) = entry
@@ -407,54 +407,60 @@ fn expire(
 ) -> Nil {
   case conversation.list(sweep.ledger) {
     Error(_) -> Nil
-    Ok(infos) -> {
-      // Missing replies do not establish that a captured owner is idle. Keep
-      // its state files until a later sweep can obtain a real observation.
-      let active = fn(id) {
-        case list.find(reports, fn(entry) { entry.0 == id }) {
-          Ok(entry) -> entry.2.kernel != None || entry.2.running
-          Error(_) -> list.any(sweep.workers, fn(entry) { entry.0 == id })
-        }
-      }
-      let protected =
-        infos
-        |> list.filter(fn(info) { active(info.id) })
-        |> list.map(fn(info) { info.id })
-      let candidates =
-        list.map(infos, fn(info) {
-          state_expiry.Candidate(
-            info.id,
-            info.last_assistant_at,
-            active(info.id),
-            info.stage != session_info.Idle,
-          )
-        })
-      // A loaded session deletes its own state, in the actor where its boots
-      // start: a turn begun since these reports keeps what its kernel restores.
-      let unloaded =
-        state_expiry.expired(
-          candidates,
-          sweep.now_seconds,
-          sweep.state_expiry_seconds,
-        )
-        |> list.filter(fn(id) {
-          case session.live(id) {
-            Some(owner) -> {
-              let _ = session.expire_state(owner)
-              False
-            }
-            None -> True
-          }
-        })
-      reclaim(
-        sweep.home,
-        sweep.now_seconds,
-        unloaded,
-        protected,
-        list.map(infos, fn(info) { info.id }),
-      )
+    Ok(infos) -> expire_listed(reports, sweep, infos)
+  }
+}
+
+fn expire_listed(
+  reports: List(#(String, session.Session, session.Report)),
+  sweep: Sweep,
+  infos: List(session_info.Info),
+) -> Nil {
+  // Missing replies do not establish that a captured owner is idle. Keep
+  // its state files until a later sweep can obtain a real observation.
+  let active = fn(id) {
+    case list.find(reports, fn(entry) { entry.0 == id }) {
+      Ok(entry) -> entry.2.kernel != None || entry.2.running
+      Error(_) -> list.any(sweep.workers, fn(entry) { entry.0 == id })
     }
   }
+  let protected =
+    infos
+    |> list.filter(fn(info) { active(info.id) })
+    |> list.map(fn(info) { info.id })
+  let candidates =
+    list.map(infos, fn(info) {
+      state_expiry.Candidate(
+        info.id,
+        info.last_assistant_at,
+        active(info.id),
+        info.stage != session_info.Idle,
+      )
+    })
+  // A loaded session deletes its own state, in the actor where its boots
+  // start: a turn begun since these reports keeps what its kernel restores.
+  let unloaded =
+    state_expiry.expired(
+      candidates,
+      sweep.now_seconds,
+      sweep.state_expiry_seconds,
+    )
+    |> list.filter(fn(id) {
+      case session.live(id) {
+        Some(owner) -> {
+          let _expired = session.expire_state(owner)
+          False
+        }
+        None -> True
+      }
+    })
+  reclaim(
+    sweep.home,
+    sweep.now_seconds,
+    unloaded,
+    protected,
+    list.map(infos, fn(info) { info.id }),
+  )
 }
 
 /// Delete the kernel state files `reclaim_files` selects at `now`, in system
@@ -499,48 +505,70 @@ fn reclaim_files(
     }
   }
   list.fold(disk.list(folder), #(0, 0), fn(total, name) {
-    let path = disk.join(folder, name)
-    case filename_extension(name) {
-      ".state" -> {
-        let id = filename_rootname(name, ".state")
-        case disk.regular_file(path) {
-          Ok(file) ->
-            case due(id, file.modified_seconds) && disk.delete(path) {
-              True -> {
-                state_file.discard_sidecars(path)
-                #(total.0 + 1, total.1 + file.size)
-              }
-              False -> total
-            }
-          Error(Nil) -> total
-        }
-      }
-      ".originals" -> {
-        // A live kernel swap can archive an original before its first
-        // ordinary checkpoint, leaving the session with just the archive.
-        let primary = filename_rootname(path, ".originals")
-        case
-          string.ends_with(name, ".state.originals"),
-          disk.link_info(primary),
-          disk.link_info(path)
-        {
-          True,
-            Error("enoent"),
-            Ok(disk.LinkInfo(disk.Directory, _, modified, _, _))
-          -> {
-            let id = filename_rootname(name, ".state.originals")
-            case due(id, modified) {
-              True -> state_file.discard_sidecars(primary)
-              False -> Nil
-            }
-          }
-          _, _, _ -> Nil
-        }
-        total
-      }
-      _ -> total
-    }
+    reclaim_entry(folder, name, due, total)
   })
+}
+
+fn reclaim_entry(
+  folder: String,
+  name: String,
+  due: fn(String, Int) -> Bool,
+  total: #(Int, Int),
+) -> #(Int, Int) {
+  let path = disk.join(folder, name)
+  case filename_extension(name) {
+    ".state" -> reclaim_state_file(name, path, due, total)
+    ".originals" -> {
+      reclaim_originals_dir(name, path, due)
+      total
+    }
+    _ -> total
+  }
+}
+
+fn reclaim_state_file(
+  name: String,
+  path: String,
+  due: fn(String, Int) -> Bool,
+  total: #(Int, Int),
+) -> #(Int, Int) {
+  let id = filename_rootname(name, ".state")
+  case disk.regular_file(path) {
+    Ok(file) ->
+      case due(id, file.modified_seconds) && disk.delete(path) {
+        True -> {
+          state_file.discard_sidecars(path)
+          #(total.0 + 1, total.1 + file.size)
+        }
+        False -> total
+      }
+    Error(Nil) -> total
+  }
+}
+
+fn reclaim_originals_dir(
+  name: String,
+  path: String,
+  due: fn(String, Int) -> Bool,
+) -> Nil {
+  // A live kernel swap can archive an original before its first
+  // ordinary checkpoint, leaving the session with just the archive.
+  let primary = filename_rootname(path, ".originals")
+  case
+    string.ends_with(name, ".state.originals"),
+    disk.link_info(primary),
+    disk.link_info(path)
+  {
+    True, Error("enoent"), Ok(disk.LinkInfo(disk.Directory, _, modified, _, _))
+    -> {
+      let id = filename_rootname(name, ".state.originals")
+      case due(id, modified) {
+        True -> state_file.discard_sidecars(primary)
+        False -> Nil
+      }
+    }
+    _, _, _ -> Nil
+  }
 }
 
 fn filename_extension(name: String) -> String {

@@ -465,13 +465,10 @@ fn endpoint_id(value: String) -> Bool {
 }
 
 fn validate_id(id: String) -> Result(Nil, http_api.Failure) {
-  case endpoint_id(id) {
-    True -> Ok(Nil)
-    False ->
-      Error(http_api.invalid(
-        "invalid browser ID; use the full ID from albedo pair list",
-      ))
-  }
+  use <- bool.guard(when: endpoint_id(id), return: Ok(Nil))
+  Error(http_api.invalid(
+    "invalid browser ID; use the full ID from albedo pair list",
+  ))
 }
 
 /// The addresses in effect, tagged for the next change's `If-Match`.

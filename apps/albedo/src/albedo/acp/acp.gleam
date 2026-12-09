@@ -147,13 +147,7 @@ fn create_key(path: String) -> Result(BitArray, String) {
   let key = crypto.strong_random_bytes(32)
   let temporary = path <> ".tmp." <> int.to_string(unique_integer([Positive]))
   let written = case open_file(temporary, [Write, Raw, Binary, Exclusive]) {
-    Ok(device) -> {
-      let assert Ok(Nil) = albedo_file.change_mode(temporary, 0o600)
-      let written = write_file(device, key)
-      let _ = sync_file(device)
-      let assert True = close_file(device) == file_ok()
-      written == file_ok()
-    }
+    Ok(device) -> write_key_file(temporary, device, key)
     Error(_) -> False
   }
   let outcome = case written {
@@ -170,6 +164,21 @@ fn create_key(path: String) -> Result(BitArray, String) {
   }
   albedo_file.delete(temporary)
   outcome
+}
+
+fn write_key_file(temporary: String, device: Device, key: BitArray) -> Bool {
+  case albedo_file.change_mode(temporary, 0o600) {
+    Error(_) -> {
+      let _closed = close_file(device)
+      False
+    }
+    Ok(Nil) -> {
+      let wrote = write_file(device, key) == file_ok()
+      let _synced = sync_file(device)
+      let closed = close_file(device) == file_ok()
+      wrote && closed
+    }
+  }
 }
 
 fn existing_key(path: String) -> Result(BitArray, String) {

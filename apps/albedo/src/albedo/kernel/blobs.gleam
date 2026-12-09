@@ -95,31 +95,38 @@ pub fn resolve(
     Some(#(path, ends)) ->
       case decode.run(received.body, decode.at(path, outcome)) {
         Error(_) -> #(received, blobs)
-        Ok(#(id, images)) -> {
-          let #(#(blobs, _), placed) =
-            list.map_fold(images, #(blobs, set.new()), fn(held, image) {
-              place(held, id, image, read_media)
-            })
-          let blobs = case ends {
-            True -> forget(blobs, id)
-            False -> blobs
-          }
-          case placed == images {
-            True -> #(received, blobs)
-            False -> {
-              let body =
-                update(received.body, path, fn(outcome) {
-                  maps_put(
-                    dynamic.string("images"),
-                    dynamic.list(placed),
-                    outcome,
-                  )
-                })
-              #(Frame(..received, body:), blobs)
-            }
-          }
-        }
+        Ok(#(id, images)) ->
+          resolve_outcome(blobs, received, path, ends, id, images, read_media)
       }
+  }
+}
+
+fn resolve_outcome(
+  blobs: Blobs,
+  received: Frame,
+  path: List(String),
+  ends: Bool,
+  id: String,
+  images: List(Dynamic),
+  read_media: fn(String, String) -> Result(BitArray, String),
+) -> #(Frame, Blobs) {
+  let #(#(blobs, _), placed) =
+    list.map_fold(images, #(blobs, set.new()), fn(held, image) {
+      place(held, id, image, read_media)
+    })
+  let blobs = case ends {
+    True -> forget(blobs, id)
+    False -> blobs
+  }
+  case placed == images {
+    True -> #(received, blobs)
+    False -> {
+      let body =
+        update(received.body, path, fn(outcome) {
+          maps_put(dynamic.string("images"), dynamic.list(placed), outcome)
+        })
+      #(Frame(..received, body:), blobs)
+    }
   }
 }
 

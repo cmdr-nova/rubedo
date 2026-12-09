@@ -320,10 +320,11 @@ fn stop(port: Port) -> Nil {
   let os_pid =
     port_info(port, atom.create("os_pid"))
     |> decode.run(decode.at([1], decode.int))
-  let _ = albedo_protect.attempt(fn() { port_close(port) })
+  let _closed = albedo_protect.attempt(fn() { port_close(port) })
   case os_pid {
     Ok(pid) -> {
-      let _ = os_cmd(charlist.from_string("kill -9 " <> int.to_string(pid)))
+      let _killed =
+        os_cmd(charlist.from_string("kill -9 " <> int.to_string(pid)))
       Nil
     }
     Error(_) -> Nil

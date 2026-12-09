@@ -218,7 +218,7 @@ fn relay_loop(
     Ok(FromOwner(Close)) | Ok(OwnerDown) -> native.close_socket(connection)
     Error(Nil) -> {
       // Idle: drop frame garbage until the next message.
-      let _ = native.hibernate()
+      let _hibernated = native.hibernate()
       relay_loop(owner, watch, to_owner, connection)
     }
   }

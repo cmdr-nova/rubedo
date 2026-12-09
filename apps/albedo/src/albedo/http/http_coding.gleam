@@ -101,10 +101,8 @@ fn finish(context: Context) -> BytesTree
 /// Starts a stream's coding. A zstd context works only in the process that
 /// created it, so the stream process itself must call this.
 pub fn start(coded: Bool) -> Stream {
-  case coded {
-    True -> Zstd(context())
-    False -> Identity
-  }
+  use <- bool.guard(when: !coded, return: Identity)
+  Zstd(context())
 }
 
 /// One chunk, flushed so the client can decode it without waiting.

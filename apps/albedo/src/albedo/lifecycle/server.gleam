@@ -484,25 +484,47 @@ fn route_trusted(
 ) -> response.Response(mist.ResponseData) {
   case path {
     ["extensions", name, ..rest] ->
-      case registry.host(registry) {
-        Error(_) -> ingress_refusal(refusal.DaemonShuttingDown)
-        Ok(host) ->
-          case
-            runtime.global(host)
-            |> result.replace_error(Nil)
-            |> result.try(extension.service(_, name))
-          {
-            Ok(service) -> {
-              let admission = service.admission(rest, req.method)
-              admitted(bearer_valid, admission, req, fn(read) {
-                service.handle(daemon(config, registry, host), rest, read, req)
-              })
-            }
-            Error(_) ->
-              routed(config, registry, instance_id, req, path, bearer_valid)
-          }
-      }
+      route_extension_service(
+        config,
+        registry,
+        instance_id,
+        req,
+        path,
+        name,
+        rest,
+        bearer_valid,
+      )
     _ -> routed(config, registry, instance_id, req, path, bearer_valid)
+  }
+}
+
+fn route_extension_service(
+  config: Config,
+  registry: Subject(Message),
+  instance_id: String,
+  req: request.Request(mist.Connection),
+  path: List(String),
+  name: String,
+  rest: List(String),
+  bearer_valid: Bool,
+) -> response.Response(mist.ResponseData) {
+  case registry.host(registry) {
+    Error(_) -> ingress_refusal(refusal.DaemonShuttingDown)
+    Ok(host) ->
+      case
+        runtime.global(host)
+        |> result.replace_error(Nil)
+        |> result.try(extension.service(_, name))
+      {
+        Ok(service) -> {
+          let admission = service.admission(rest, req.method)
+          admitted(bearer_valid, admission, req, fn(read) {
+            service.handle(daemon(config, registry, host), rest, read, req)
+          })
+        }
+        Error(_) ->
+          routed(config, registry, instance_id, req, path, bearer_valid)
+      }
   }
 }
 
@@ -607,80 +629,83 @@ fn admitted(
         relay_error(failure.status, failure.code, failure.detail)
     }
   }
-  case admission.authorization == extension.DaemonToken && !bearer_valid {
-    True ->
+  use <- bool.lazy_guard(
+    when: admission.authorization == extension.DaemonToken && !bearer_valid,
+    return: fn() {
       refuse(refusal.failure(refusal.AuthenticationRequired))
       |> response.set_header("www-authenticate", "Bearer")
-    False -> {
-      let encodings =
-        list.filter(req.headers, fn(header) {
-          string.lowercase(header.0) == "content-encoding"
-        })
-      // Ok(True) when the body arrives zstd-compressed.
-      let compressed = case admission, encodings {
-        extension.RelayAdmission(..), _ | _, [] -> Ok(False)
-        _, [#(_, encoding)] ->
-          case string.lowercase(string.trim(encoding)) {
-            "identity" -> Ok(False)
-            "zstd" -> Ok(True)
-            _ -> Error(Nil)
-          }
-        _, _ -> Error(Nil)
+    },
+  )
+  let encodings =
+    list.filter(req.headers, fn(header) {
+      string.lowercase(header.0) == "content-encoding"
+    })
+  // Ok(True) when the body arrives zstd-compressed.
+  let compressed = case admission, encodings {
+    extension.RelayAdmission(..), _ | _, [] -> Ok(False)
+    _, [#(_, encoding)] ->
+      case string.lowercase(string.trim(encoding)) {
+        "identity" -> Ok(False)
+        "zstd" -> Ok(True)
+        _ -> Error(Nil)
       }
-      case compressed {
-        Error(_) -> refuse(refusal.failure(refusal.UnsupportedEncoding))
-        Ok(compressed) ->
-          case parse_body_length(req.headers, admission.body_limit) {
-            Error(reason) -> refuse(body_length_failure(reason))
-            Ok(length) -> {
-              let read = case length {
-                // Mist reads the header itself and takes an unparsable value
-                // as zero, so it gets the length without its whitespace.
-                Some(length) ->
-                  req
-                  |> request.set_header("content-length", int.to_string(length))
-                  |> http_api.read_fixed(length)
-                None -> {
-                  use _ <- result.try(mist.stream(req))
-                  http_api.read_chunked(req.body, admission.body_limit)
-                }
-              }
-              case read {
-                Ok(http_api.Body(bytes: body, pipelined:)) -> {
-                  let answer = {
-                    let size = bit_array.byte_size(body)
-                    case length, compressed {
-                      Some(length), _ if size != length ->
-                        refuse(sdk_http_api.invalid("invalid request body"))
-                      _, False -> next(request.set_body(req, body))
-                      _, True ->
-                        case
-                          http_coding.decompress(body, admission.body_limit)
-                        {
-                          Ok(body) -> next(request.set_body(req, body))
-                          Error(_) ->
-                            refuse(sdk_http_api.invalid(
-                              "request body does not decode within its limit",
-                            ))
-                        }
-                    }
-                  }
-                  // The pipelined requests are gone with the bytes read past
-                  // this one, so the client must resend them on a new connection.
-                  case pipelined {
-                    True -> response.set_header(answer, "connection", "close")
-                    False -> answer
-                  }
-                }
-                Error(mist.MalformedBody) ->
-                  refuse(sdk_http_api.invalid("invalid request body"))
-                Error(mist.ExcessBody) ->
-                  refuse(refusal.failure(refusal.RequestBodyTooLarge))
-              }
-            }
+    _, _ -> Error(Nil)
+  }
+  case compressed, parse_body_length(req.headers, admission.body_limit) {
+    Error(_), _ -> refuse(refusal.failure(refusal.UnsupportedEncoding))
+    Ok(_), Error(reason) -> refuse(body_length_failure(reason))
+    Ok(compressed), Ok(length) ->
+      admitted_body(admission, req, compressed, length, refuse, next)
+  }
+}
+
+fn admitted_body(
+  admission: extension.Admission,
+  req: request.Request(mist.Connection),
+  compressed: Bool,
+  length: Option(Int),
+  refuse: fn(sdk_http_api.Failure) -> response.Response(mist.ResponseData),
+  next: fn(request.Request(BitArray)) -> response.Response(mist.ResponseData),
+) -> response.Response(mist.ResponseData) {
+  let read = case length {
+    // Mist reads the header itself and takes an unparsable value
+    // as zero, so it gets the length without its whitespace.
+    Some(length) ->
+      req
+      |> request.set_header("content-length", int.to_string(length))
+      |> http_api.read_fixed(length)
+    None -> {
+      use _ <- result.try(mist.stream(req))
+      http_api.read_chunked(req.body, admission.body_limit)
+    }
+  }
+  case read {
+    Ok(http_api.Body(bytes: body, pipelined:)) -> {
+      let size = bit_array.byte_size(body)
+      let answer = case length, compressed {
+        Some(length), _ if size != length ->
+          refuse(sdk_http_api.invalid("invalid request body"))
+        _, False -> next(request.set_body(req, body))
+        _, True ->
+          case http_coding.decompress(body, admission.body_limit) {
+            Ok(body) -> next(request.set_body(req, body))
+            Error(_) ->
+              refuse(sdk_http_api.invalid(
+                "request body does not decode within its limit",
+              ))
           }
+      }
+      // The pipelined requests are gone with the bytes read past
+      // this one, so the client must resend them on a new connection.
+      case pipelined {
+        True -> response.set_header(answer, "connection", "close")
+        False -> answer
       }
     }
+    Error(mist.MalformedBody) ->
+      refuse(sdk_http_api.invalid("invalid request body"))
+    Error(mist.ExcessBody) ->
+      refuse(refusal.failure(refusal.RequestBodyTooLarge))
   }
 }
 
@@ -1182,7 +1207,7 @@ pub fn main() -> Nil {
     }
   }
   // Capture the shipment identity before code paths move into the home cache.
-  let _ = startup.measure("build digest", build_identity.build_digest)
+  let _digest = startup.measure("build digest", build_identity.build_digest)
   startup.measure("preserve code", fn() { boot_code.prepare(home) })
   let installed = startup.measure("extension declarations", extensions.defaults)
   // Before anything opens storage: a home a newer build upgraded past what
@@ -1261,7 +1286,7 @@ pub fn claim_home(home: String) -> Result(Nil, sqlight.Error) {
   {
     Ok(_) -> Ok(lifecycle.hold(connection))
     Error(error) -> {
-      let _ = albedo_sqlite.close(connection)
+      let _closed = albedo_sqlite.close(connection)
       Error(error)
     }
   }
@@ -1601,7 +1626,7 @@ fn protocol_shutdown(
         False -> Error(refusal.failure(refusal.InstanceChanged))
       },
     )
-    let _ =
+    let _scheduled =
       albedo_clock.send_after(registry, 100, Shutdown(supplied.2, supplied.1))
     Ok(sdk_http_api.reply(
       202,

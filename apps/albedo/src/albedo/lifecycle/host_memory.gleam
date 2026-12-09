@@ -6,6 +6,7 @@ import albedo_file
 import albedo_ports
 import albedo_process/pinned
 import gleam/bit_array
+import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}
@@ -96,7 +97,7 @@ fn cells() -> Cells {
     Ok(cells) -> cells
     Error(Nil) -> {
       let cells = new_atomics(3, [])
-      let _ = atomics_put(cells, average_cell, 30 * 1024)
+      let _stored = atomics_put(cells, average_cell, 30 * 1024)
       pinned.put(pressure_pin(), "kernel_pressure", cells)
       cells
     }
@@ -119,7 +120,7 @@ pub fn live_kernel_pressure(live: Int) -> Bool {
 }
 
 pub fn set_kernel_pressure(pressed: Bool) -> Nil {
-  let _ =
+  let _stored =
     atomics_put(cells(), pressed_cell, case pressed {
       True -> 1
       False -> 0
@@ -128,19 +129,15 @@ pub fn set_kernel_pressure(pressed: Bool) -> Nil {
 }
 
 pub fn set_kernel_budget(kilobytes: Int) -> Nil {
-  let _ = atomics_put(cells(), budget_cell, kilobytes)
+  let _stored = atomics_put(cells(), budget_cell, kilobytes)
   Nil
 }
 
 /// Record the average kernel footprint. A non-positive average is ignored.
 pub fn set_kernel_average(kilobytes: Int) -> Nil {
-  case kilobytes > 0 {
-    True -> {
-      let _ = atomics_put(cells(), average_cell, kilobytes)
-      Nil
-    }
-    False -> Nil
-  }
+  use <- bool.guard(when: kilobytes <= 0, return: Nil)
+  let _stored = atomics_put(cells(), average_cell, kilobytes)
+  Nil
 }
 
 // ---- processes ------------------------------------------------------------------
@@ -159,7 +156,7 @@ pub fn collect_idle() -> Nil {
   list.each(processes(), fn(pid) {
     case decode.run(process_info(pid, items), idle_heap()) {
       Ok(words) if words * word > 1_048_576 -> {
-        let _ = garbage_collect(pid)
+        let _collected = garbage_collect(pid)
         Nil
       }
       _ -> Nil

@@ -18,6 +18,7 @@ import albedo_ports
 import albedo_process/actor_call
 import albedo_protect
 import gleam/bit_array
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -229,10 +230,8 @@ pub fn detach(id: String, caller: Pid) -> Nil {
 }
 
 pub fn input(id: String, bytes: BitArray) -> Nil {
-  case bit_array.byte_size(bytes) > 0 {
-    True -> tell(id, Input(bytes))
-    False -> Nil
-  }
+  use <- bool.guard(when: bit_array.byte_size(bytes) <= 0, return: Nil)
+  tell(id, Input(bytes))
 }
 
 pub fn resize(id: String, cols: Int, rows: Int) -> Nil {
@@ -240,17 +239,15 @@ pub fn resize(id: String, cols: Int, rows: Int) -> Nil {
 }
 
 pub fn signal(id: String, signal: Int) -> Nil {
-  case signal > 0 && signal < 64 {
-    True -> tell(id, Signal(signal))
-    False -> Nil
-  }
+  use <- bool.guard(when: signal <= 0 || signal >= 64, return: Nil)
+  tell(id, Signal(signal))
 }
 
 pub fn close(id: String) -> Nil {
   case process.named(name()) {
     Error(Nil) -> Nil
     Ok(_) -> {
-      let _ =
+      let _closed =
         actor_call.try_call(manager(), 5000, fn(reply) { Close(id, reply) })
       Nil
     }
@@ -261,7 +258,7 @@ pub fn stop_all() -> Nil {
   case process.named(name()) {
     Error(Nil) -> Nil
     Ok(_) -> {
-      let _ = actor_call.try_call(manager(), 5000, StopAll)
+      let _stopped = actor_call.try_call(manager(), 5000, StopAll)
       Nil
     }
   }
@@ -302,24 +299,7 @@ fn ensure_manager() -> Result(Subject(ManagerMessage), String) {
     Ok(_) -> Ok(manager())
     Error(Nil) -> {
       let started = process.new_subject()
-      let pid =
-        process.spawn_unlinked(fn() {
-          case process.register(process.self(), name()) {
-            Ok(Nil) -> {
-              process.send(started, Ok(Nil))
-              manager_loop(Manager(dict.new(), dict.new()))
-            }
-            Error(Nil) ->
-              case process.named(name()) {
-                Ok(_) -> process.send(started, Ok(Nil))
-                Error(Nil) ->
-                  process.send(
-                    started,
-                    Error("could not start terminal manager"),
-                  )
-              }
-          }
-        })
+      let pid = process.spawn_unlinked(fn() { start_manager_process(started) })
       let monitor = process.monitor(pid)
       let outcome =
         process.new_selector()
@@ -335,6 +315,21 @@ fn ensure_manager() -> Result(Subject(ManagerMessage), String) {
         Error(Nil) -> Error("terminal manager timed out")
       }
     }
+  }
+}
+
+fn start_manager_process(started: Subject(Result(Nil, String))) -> Nil {
+  case process.register(process.self(), name()) {
+    Ok(Nil) -> {
+      process.send(started, Ok(Nil))
+      manager_loop(Manager(dict.new(), dict.new()))
+    }
+    Error(Nil) ->
+      case process.named(name()) {
+        Ok(_) -> process.send(started, Ok(Nil))
+        Error(Nil) ->
+          process.send(started, Error("could not start terminal manager"))
+      }
   }
 }
 
@@ -538,50 +533,45 @@ fn open_pty_port(
   cols: Int,
   rows: Int,
 ) -> Result(#(Port, String, String), String) {
-  case python_tree.local_paths() {
-    Error(python_tree.Unavailable(detail)) -> Error(detail)
-    Ok(#(python, kernel_script)) -> {
-      let script = join(dirname(kernel_script), "albedo_pty.py")
-      let executable = process_name(python, charlist.from_string("pty"))
-      let opened =
-        albedo_protect.attempt(fn() {
-          albedo_ports.open(executable, [
-            albedo_ports.Binary,
-            albedo_ports.Packet(4),
-            albedo_ports.UseStdio,
-            albedo_ports.ExitStatus,
-            albedo_ports.Hide,
-            albedo_ports.Args(["-u", script]),
-            albedo_ports.Env(environment.clean()),
-          ])
-        })
-      case opened {
-        Error(crash) -> Error("could not spawn terminal: " <> crash)
-        Ok(port) -> {
-          let spec =
-            [
-              #("cwd", json.string(cwd)),
-              #("cols", json.int(cols)),
-              #("rows", json.int(rows)),
-              #("credit", json.int(output_window)),
-            ]
-            |> list.append(case shell {
-              "" -> []
-              _ -> [#("shell", json.string(shell))]
-            })
-          albedo_ports.command(
-            port,
-            bit_array.from_string(json.to_string(json.object(spec))),
-          )
-          await_ready(
-            port,
-            cwd,
-            albedo_clock.monotonic_ms() + startup_timeout_ms,
-          )
-        }
-      }
-    }
-  }
+  use #(python, kernel_script) <- result.try(
+    python_tree.local_paths()
+    |> result.map_error(fn(err) {
+      let python_tree.Unavailable(detail) = err
+      detail
+    }),
+  )
+  let script = join(dirname(kernel_script), "albedo_pty.py")
+  let executable = process_name(python, charlist.from_string("pty"))
+  use port <- result.try(
+    albedo_protect.attempt(fn() {
+      albedo_ports.open(executable, [
+        albedo_ports.Binary,
+        albedo_ports.Packet(4),
+        albedo_ports.UseStdio,
+        albedo_ports.ExitStatus,
+        albedo_ports.Hide,
+        albedo_ports.Args(["-u", script]),
+        albedo_ports.Env(environment.clean()),
+      ])
+    })
+    |> result.map_error(fn(crash) { "could not spawn terminal: " <> crash }),
+  )
+  let spec =
+    [
+      #("cwd", json.string(cwd)),
+      #("cols", json.int(cols)),
+      #("rows", json.int(rows)),
+      #("credit", json.int(output_window)),
+    ]
+    |> list.append(case shell {
+      "" -> []
+      _ -> [#("shell", json.string(shell))]
+    })
+  albedo_ports.command(
+    port,
+    bit_array.from_string(json.to_string(json.object(spec))),
+  )
+  await_ready(port, cwd, albedo_clock.monotonic_ms() + startup_timeout_ms)
 }
 
 fn await_ready(
@@ -665,39 +655,8 @@ fn port_event(message: Dynamic) -> WorkerEvent {
 
 fn handle(event: WorkerEvent, state: Worker) -> Nil {
   case event {
-    Command(Attach(caller, notify, cols, rows, reply)) -> {
-      let history = state.history
-      let state = cancel_idle(state)
-      case dict.get(state.watchers, caller) {
-        Ok(old) -> process.demonitor_process(old.monitor)
-        Error(Nil) -> Nil
-      }
-      let watchers =
-        dict.insert(
-          state.watchers,
-          caller,
-          Watcher(process.monitor(caller), notify, None),
-        )
-      let state =
-        maybe_resize(
-          Worker(..state, watchers:),
-          clamp_cols(cols),
-          clamp_rows(rows),
-        )
-      case state.attached {
-        True -> process.send(reply, Ok(ready(state)))
-        False -> {
-          // The first viewer gets the shell's early output live, after its
-          // ready frame, so the terminal answers what it asked.
-          process.send(reply, Ok(ready(Worker(..state, history: <<>>))))
-          case history {
-            <<>> -> Nil
-            _ -> notify_watcher(notify, TerminalOutput(history))
-          }
-        }
-      }
-      worker_loop(Worker(..state, attached: True))
-    }
+    Command(Attach(caller, notify, cols, rows, reply)) ->
+      handle_attach(state, caller, notify, cols, rows, reply)
     Command(Detach(caller)) | WatcherDown(caller) ->
       worker_loop(remove_watcher(caller, state))
     Command(Input(bytes)) -> {
@@ -751,6 +710,43 @@ fn handle(event: WorkerEvent, state: Worker) -> Nil {
   }
 }
 
+fn handle_attach(
+  state: Worker,
+  caller: Pid,
+  notify: fn(Event) -> Nil,
+  cols: Int,
+  rows: Int,
+  reply: Subject(Result(Ready, String)),
+) -> Nil {
+  let history = state.history
+  let state = cancel_idle(state)
+  case dict.get(state.watchers, caller) {
+    Ok(old) -> process.demonitor_process(old.monitor)
+    Error(Nil) -> Nil
+  }
+  let watchers =
+    dict.insert(
+      state.watchers,
+      caller,
+      Watcher(process.monitor(caller), notify, None),
+    )
+  let state =
+    maybe_resize(Worker(..state, watchers:), clamp_cols(cols), clamp_rows(rows))
+  case state.attached {
+    True -> process.send(reply, Ok(ready(state)))
+    False -> {
+      // The first viewer gets the shell's early output live, after its
+      // ready frame, so the terminal answers what it asked.
+      process.send(reply, Ok(ready(Worker(..state, history: <<>>))))
+      case history {
+        <<>> -> Nil
+        _ -> notify_watcher(notify, TerminalOutput(history))
+      }
+    }
+  }
+  worker_loop(Worker(..state, attached: True))
+}
+
 fn exited(state: Worker, code: Int) -> Worker {
   let flushed = flush_output(state, True)
   broadcast(flushed.watchers, TerminalExited(code))
@@ -769,13 +765,12 @@ fn send_running(state: Worker, data: BitArray) -> Nil {
 }
 
 fn maybe_resize(state: Worker, cols: Int, rows: Int) -> Worker {
-  case cols == state.cols && rows == state.rows {
-    True -> state
-    False -> {
-      send_running(state, <<frame_resize, cols:16, rows:16>>)
-      Worker(..state, cols:, rows:)
-    }
-  }
+  use <- bool.guard(
+    when: cols == state.cols && rows == state.rows,
+    return: state,
+  )
+  send_running(state, <<frame_resize, cols:16, rows:16>>)
+  Worker(..state, cols:, rows:)
 }
 
 fn ready(state: Worker) -> Ready {
@@ -814,7 +809,7 @@ fn cancel_idle(state: Worker) -> Worker {
     None -> state
     Some(timer) -> {
       process.cancel_timer(timer)
-      let _ = process.receive(state.idle, 0)
+      let _drained = process.receive(state.idle, 0)
       Worker(..state, idle_timer: None)
     }
   }
@@ -839,13 +834,9 @@ fn append_history(history: BitArray, chunk: BitArray) -> BitArray {
 
 fn keep_tail(bytes: BitArray, limit: Int) -> BitArray {
   let size = bit_array.byte_size(bytes)
-  case size > limit {
-    True -> {
-      let assert Ok(tail) = bit_array.slice(bytes, size - limit, limit)
-      tail
-    }
-    False -> bytes
-  }
+  use <- bool.guard(when: size <= limit, return: bytes)
+  bit_array.slice(bytes, size - limit, limit)
+  |> result.unwrap(bytes)
 }
 
 fn broadcast(watchers: Dict(Pid, Watcher), event: Event) -> Nil {
@@ -853,7 +844,7 @@ fn broadcast(watchers: Dict(Pid, Watcher), event: Event) -> Nil {
 }
 
 fn notify_watcher(notify: fn(Event) -> Nil, event: Event) -> Nil {
-  let _ = albedo_protect.attempt(fn() { notify(event) })
+  let _notified = albedo_protect.attempt(fn() { notify(event) })
   Nil
 }
 

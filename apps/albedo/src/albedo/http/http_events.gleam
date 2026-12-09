@@ -9,6 +9,7 @@ import albedo/session
 import albedo/session/registry.{type Config, type Message}
 import albedo_clock
 import albedo_sdk/http_api as sdk_http_api
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/erlang/process.{type Subject}
 import gleam/http/request
@@ -62,7 +63,7 @@ pub fn attach(
         handle,
         fn(_) {
           let subject = process.new_subject()
-          let _ = albedo_clock.send_after(subject, 15_000, Tick)
+          let _timer = albedo_clock.send_after(subject, 15_000, Tick)
           #(
             State(config, registry, host, subject, dict.new(), 0),
             Some(
@@ -99,10 +100,11 @@ fn send(
   connection: mist.WebsocketConnection,
   frame: String,
 ) -> Result(Nil, Nil) {
-  case string.code_unit_size(frame) <= sdk_http_api.response_limit {
-    False -> Error(Nil)
-    True -> mist.send_text_frame(connection, frame) |> result.replace_error(Nil)
-  }
+  use <- bool.guard(
+    when: string.code_unit_size(frame) > sdk_http_api.response_limit,
+    return: Error(Nil),
+  )
+  mist.send_text_frame(connection, frame) |> result.replace_error(Nil)
 }
 
 fn batch(
@@ -170,7 +172,7 @@ fn handle(
           subscribe(state, key, target, parameters, connection)
       }
     mist.Custom(Tick) -> {
-      let _ = albedo_clock.send_after(state.subject, 15_000, Tick)
+      let _timer = albedo_clock.send_after(state.subject, 15_000, Tick)
       pong(state, connection)
     }
     mist.Custom(Wake(key, incarnation)) ->

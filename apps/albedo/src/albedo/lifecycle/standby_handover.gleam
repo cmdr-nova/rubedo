@@ -64,8 +64,10 @@ fn serve(base: String) -> Nil {
       socket: join(base, key <> "-" <> pid <> ".sock"),
       log: join(base, key <> "-" <> pid <> ".log"),
     )
-  let assert Ok(log) = open_log(paths.log, [Append, Raw, Binary])
-    as "standby log not opened"
+  let log = case open_log(paths.log, [Append, Raw, Binary]) {
+    Ok(log) -> log
+    Error(_) -> leave(paths)
+  }
   relay(log)
   let started = albedo_env.all()
   let launched = launch_environment(paths)
@@ -80,15 +82,19 @@ fn serve(base: String) -> Nil {
   }
   // Advertised before loading, so a CLI arriving meanwhile starts no other;
   // it finds no socket yet and boots cold.
-  let assert Ok(Nil) =
-    standby.write_record(paths.record, paths.socket, digest, pid)
-    as "standby record not written"
+  case standby.write_record(paths.record, paths.socket, digest, pid) {
+    Ok(Nil) -> Nil
+    Error(Nil) -> leave(paths)
+  }
   standby.load_code()
   list.each(processes(), garbage_collect)
-  let listener = listen(paths.socket)
+  let listener = case listen(paths.socket) {
+    Ok(listener) -> listener
+    Error(Nil) -> leave(paths)
+  }
   case socket_accept(listener, standby.idle_ms()) {
     Ok(connection) -> {
-      let _ = socket_close(listener)
+      let _closed = socket_close(listener)
       forget(paths)
       handover(connection, digest, started, launched, watcher, log, paths)
     }
@@ -101,38 +107,43 @@ fn serve(base: String) -> Nil {
 fn launch_environment(paths: Paths) -> Dynamic {
   case albedo_env.lookup("ALBEDO_STANDBY_ENV") {
     None -> leave(paths)
-    Some(encoded) -> {
-      let assert Ok(launched) = json.parse(encoded, decode.dynamic)
-        as "launch environment is not JSON"
-      launched
-    }
+    Some(encoded) ->
+      case json.parse(encoded, decode.dynamic) {
+        Ok(launched) -> launched
+        Error(_) -> leave(paths)
+      }
   }
 }
 
-fn listen(path: String) -> Socket {
-  let _ = delete_file(path)
-  let assert Ok(socket) = socket_open(Local, Stream, Default)
-    as "standby socket not opened"
+fn listen(path: String) -> Result(Socket, Nil) {
+  let _deleted = delete_file(path)
+  use socket <- result.try(
+    socket_open(Local, Stream, Default) |> result.replace_error(Nil),
+  )
   let address =
     dict.from_list([
       #(atom.create("family"), term.to_dynamic(Local)),
       #(atom.create("path"), term.to_dynamic(path)),
     ])
-  let assert True = socket_bind(socket, address) == ok()
-    as "standby socket not bound"
-  let assert True = socket_listen(socket, 4) == ok()
-    as "standby socket not listening"
-  socket
+  case
+    socket_bind(socket, address) == ok() && socket_listen(socket, 4) == ok()
+  {
+    True -> Ok(socket)
+    False -> {
+      let _closed = socket_close(socket)
+      Error(Nil)
+    }
+  }
 }
 
 /// The socket and the record go once a CLI connects, so no second CLI can
 /// take this standby; the record stays when a newer standby replaced it.
 fn forget(paths: Paths) -> Nil {
-  let _ = delete_file(paths.socket)
+  let _deleted_socket = delete_file(paths.socket)
   let own = int.parse(charlist.to_string(getpid()))
   case standby.record_pid(paths.record) == own {
     True -> {
-      let _ = delete_file(paths.record)
+      let _deleted_record = delete_file(paths.record)
       Nil
     }
     False -> Nil
@@ -141,7 +152,7 @@ fn forget(paths: Paths) -> Nil {
 
 fn leave(paths: Paths) -> a {
   forget(paths)
-  let _ = delete_file(paths.log)
+  let _deleted_log = delete_file(paths.log)
   halt(0)
 }
 
@@ -162,18 +173,30 @@ fn handover(
       case standby.environment(request, digest, started, launched) {
         Ok(#(environment, cwd)) -> {
           stop_watching(watcher)
-          let assert True = socket_send(connection, <<"ok\n">>) == ok()
-            as "handover answer not sent"
-          case socket_recv(connection, 3, handover_ms) {
-            Ok(<<"go\n">>) ->
-              start(connection, environment, cwd, fd, log, paths)
-            _ -> leave(paths)
-          }
+          confirm_handover(connection, environment, cwd, fd, log, paths)
         }
         Error(why) -> {
-          let _ = socket_send(connection, <<"refuse ", why:utf8, "\n">>)
+          let _sent = socket_send(connection, <<"refuse ", why:utf8, "\n">>)
           leave(paths)
         }
+      }
+  }
+}
+
+fn confirm_handover(
+  connection: Socket,
+  environment: List(#(String, String)),
+  cwd: String,
+  fd: Int,
+  log: Dynamic,
+  paths: Paths,
+) -> Nil {
+  case socket_send(connection, <<"ok\n">>) == ok() {
+    False -> leave(paths)
+    True ->
+      case socket_recv(connection, 3, handover_ms) {
+        Ok(<<"go\n">>) -> start(connection, environment, cwd, fd, log, paths)
+        _ -> leave(paths)
       }
   }
 }
@@ -246,23 +269,24 @@ fn start(
     }
   })
   list.each(environment, fn(entry) { albedo_env.set(entry.0, entry.1) })
-  let _ = set_cwd(cwd)
+  let _cwd = set_cwd(cwd)
   let sink = open_descriptor(Fd(fd, fd), [Out, Binary])
   relay_to(sink)
-  let _ = close_file(log)
-  let _ = delete_file(paths.log)
+  let _closed_log = close_file(log)
+  let _deleted_log = delete_file(paths.log)
   let holder = process.spawn_unlinked(fn() { hold(connection) })
-  let assert True =
-    socket_setopt(connection, #(Otp, ControllingProcess), holder) == ok()
-    as "handover connection not handed to its holder"
+  case socket_setopt(connection, #(Otp, ControllingProcess), holder) == ok() {
+    True -> Nil
+    False -> leave(paths)
+  }
   pinned.put(handover_connection(), "connection", connection)
 }
 
 /// The CLI closes its end once the daemon is ready.
 fn hold(connection: Socket) -> Nil {
-  let _ = socket_recv_forever(connection, 0, Infinity)
+  let _received = socket_recv_forever(connection, 0, Infinity)
   pinned.erase(handover_connection(), "connection")
-  let _ = socket_close(connection)
+  let _closed = socket_close(connection)
   Nil
 }
 
@@ -272,7 +296,7 @@ pub fn exiting(status: Int) -> Nil {
   case pinned.get(handover_connection(), "connection") {
     Ok(connection) -> {
       let message = "exit " <> int.to_string(status) <> "\n"
-      let _ = socket_send(connection, bit_array.from_string(message))
+      let _sent = socket_send(connection, bit_array.from_string(message))
       Nil
     }
     Error(Nil) -> Nil
@@ -302,9 +326,10 @@ fn watch_parent(paths: Paths, parent: option.Option(String)) -> Watcher {
           process.send(started, stop)
           watch(paths, pid, stop)
         })
-      let assert Ok(stop) = process.receive(started, handover_ms)
-        as "parent watcher did not start"
-      Watching(watcher, stop)
+      case process.receive(started, handover_ms) {
+        Ok(stop) -> Watching(watcher, stop)
+        Error(Nil) -> leave(paths)
+      }
     }
     _ -> Unwatched
   }
@@ -348,7 +373,7 @@ fn watch_loop(
     Some(StopWatching(reply)) -> {
       case albedo_ports.os_pid(port) {
         Ok(shell) -> {
-          let _ =
+          let _killed =
             albedo_ports.open("/bin/sh", [
               albedo_ports.Args(["-c", "kill " <> int.to_string(shell)]),
               albedo_ports.Hide,
@@ -370,7 +395,7 @@ fn stop_watching(watcher: Watcher) -> Nil {
       let monitor = process.monitor(pid)
       let reply = process.new_subject()
       process.send(stop, reply)
-      let _ =
+      let _stopped =
         process.new_selector()
         |> process.select(reply)
         |> process.select_specific_monitor(monitor, fn(_) { Nil })
@@ -412,19 +437,22 @@ fn relay_name() -> process.Name(RelayMessage) {
 fn relay(log: Dynamic) -> Nil {
   let ready = process.new_subject()
   process.spawn_unlinked(fn() {
-    let assert Ok(Nil) = process.register(process.self(), relay_name())
-      as "standby relay name taken"
-    let input = open_descriptor(Fd(3, 3), [In, Binary, Eof])
-    process.send(ready, Nil)
-    let events =
-      process.new_selector()
-      |> process.select_record(tag: input, fields: 1, mapping: relay_input)
-      |> process.select_map(process.named_subject(relay_name()), Relay)
-    relay_loop(events, FileSink(log), <<>>, dict.new())
+    case process.register(process.self(), relay_name()) {
+      Error(Nil) -> process.send(ready, Error(Nil))
+      Ok(Nil) -> {
+        let input = open_descriptor(Fd(3, 3), [In, Binary, Eof])
+        process.send(ready, Ok(Nil))
+        let events =
+          process.new_selector()
+          |> process.select_record(tag: input, fields: 1, mapping: relay_input)
+          |> process.select_map(process.named_subject(relay_name()), Relay)
+        relay_loop(events, FileSink(log), <<>>, dict.new())
+      }
+    }
   })
   case process.receive(ready, 5000) {
-    Ok(Nil) -> Nil
-    Error(Nil) -> halt(0)
+    Ok(Ok(Nil)) -> Nil
+    _ -> halt(0)
   }
 }
 
@@ -450,14 +478,14 @@ fn relay_to(sink: Port) -> Nil {
       let monitor = process.monitor(relay)
       let reply = process.new_subject()
       process.send(process.named_subject(relay_name()), SetSink(sink, reply))
-      let _ =
+      let _switched =
         process.new_selector()
         |> process.select(reply)
         |> process.select_specific_monitor(monitor, fn(_) { Nil })
         |> process.selector_receive(5000)
       process.demonitor_process(monitor)
-      let _ = port_connect(sink, relay)
-      let _ = unlink(sink)
+      let _connected = port_connect(sink, relay)
+      let _unlinked = unlink(sink)
       Nil
     }
   }
@@ -516,11 +544,11 @@ fn deliver(
 fn write(sink: Sink, bytes: BitArray) -> Nil {
   case sink {
     FileSink(log) -> {
-      let _ = write_file(log, bytes)
+      let _written = write_file(log, bytes)
       Nil
     }
     PortSink(port) -> {
-      let _ = port_command(port, bytes)
+      let _sent = port_command(port, bytes)
       Nil
     }
   }
@@ -540,7 +568,7 @@ pub fn flush() -> Nil {
       let reply = process.new_subject()
       process.send(process.named_subject(relay_name()), WaitFlush(token, reply))
       put_chars(StandardError, <<standby.mark():bits, token:bits, 0>>)
-      let _ = process.receive(reply, 1000)
+      let _flushed = process.receive(reply, 1000)
       Nil
     }
   }

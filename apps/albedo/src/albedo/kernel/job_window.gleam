@@ -4,6 +4,7 @@
 
 import albedo_file
 import gleam/bit_array
+import gleam/bool
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -90,19 +91,20 @@ fn slice(data: BitArray, at: Int, size: Int) -> Result(BitArray, Nil) {
 }
 
 fn drop(data: BitArray, count: Int) -> BitArray {
-  let assert Ok(rest) =
-    bit_array.slice(data, count, bit_array.byte_size(data) - count)
-  rest
+  bit_array.slice(data, count, bit_array.byte_size(data) - count)
+  |> result.unwrap(<<>>)
 }
 
 fn take(data: BitArray, count: Int) -> BitArray {
-  let assert Ok(head) = bit_array.slice(data, 0, count)
-  head
+  bit_array.slice(data, 0, count)
+  |> result.unwrap(data)
 }
 
 fn byte_at(data: BitArray, at: Int) -> Int {
-  let assert Ok(<<byte>>) = bit_array.slice(data, at, 1)
-  byte
+  case bit_array.slice(data, at, 1) {
+    Ok(<<byte>>) -> byte
+    _ -> 0
+  }
 }
 
 fn is_continuation(byte: Int) -> Bool {
@@ -112,12 +114,12 @@ fn is_continuation(byte: Int) -> Bool {
 /// Leading continuation bytes, at most three, that a page starting mid
 /// character skips.
 fn continuations(data: BitArray, skip: Int) -> Int {
-  case skip < 3 && skip < bit_array.byte_size(data) {
-    True ->
-      case is_continuation(byte_at(data, skip)) {
-        True -> continuations(data, skip + 1)
-        False -> skip
-      }
+  use <- bool.guard(
+    when: skip >= 3 || skip >= bit_array.byte_size(data),
+    return: skip,
+  )
+  case is_continuation(byte_at(data, skip)) {
+    True -> continuations(data, skip + 1)
     False -> skip
   }
 }
@@ -126,38 +128,30 @@ fn continuations(data: BitArray, skip: Int) -> Int {
 /// (`albedo_output.whole_characters`).
 fn whole_characters(data: BitArray, back: Int) -> Int {
   let size = bit_array.byte_size(data)
-  case back <= 4 && back <= size {
-    False -> size
-    True -> {
-      let byte = byte_at(data, size - back)
-      case is_continuation(byte) {
-        True -> whole_characters(data, back + 1)
-        False -> {
-          let width = case byte {
-            _ if byte >= 0xF0 -> 4
-            _ if byte >= 0xE0 -> 3
-            _ if byte >= 0xC0 -> 2
-            _ -> 1
-          }
-          case back >= width {
-            True -> size
-            False -> size - back
-          }
-        }
-      }
-    }
+  use <- bool.guard(when: back > 4 || back > size, return: size)
+  let byte = byte_at(data, size - back)
+  use <- bool.lazy_guard(when: is_continuation(byte), return: fn() {
+    whole_characters(data, back + 1)
+  })
+  let width = case byte {
+    _ if byte >= 0xF0 -> 4
+    _ if byte >= 0xE0 -> 3
+    _ if byte >= 0xC0 -> 2
+    _ -> 1
   }
+  use <- bool.guard(when: back >= width, return: size)
+  size - back
 }
 
 /// UTF-8 with each maximal invalid subpart replaced by U+FFFD, as Python's
 /// `bytes.decode("utf-8", errors="replace")` does.
 fn decode(data: BitArray, done: List(BitArray)) -> String {
   case data {
-    <<>> -> {
-      let assert Ok(text) =
-        list.reverse(done) |> bit_array.concat |> bit_array.to_string
-      text
-    }
+    <<>> ->
+      list.reverse(done)
+      |> bit_array.concat
+      |> bit_array.to_string
+      |> result.unwrap("")
     <<character:utf8_codepoint, rest:bytes>> ->
       decode(rest, [<<character:utf8_codepoint>>, ..done])
     <<lead, rest:bytes>> ->

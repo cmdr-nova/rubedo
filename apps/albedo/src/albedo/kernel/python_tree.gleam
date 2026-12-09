@@ -27,6 +27,7 @@ import albedo_ports/subprocess
 import albedo_sdk/priv
 import albedo_sdk/settings
 import gleam/bit_array
+import gleam/bool
 import gleam/crypto
 import gleam/erlang/atom
 import gleam/erlang/process
@@ -264,19 +265,15 @@ pub fn primary(bridge: String) -> Bool {
 /// bundle its port owner hashed. That tree boots, so it is saved, off the
 /// boot path.
 pub fn keep(bridge: String, bundle: String) -> Nil {
-  case primary(bridge) {
-    True -> {
-      process.spawn_unlinked(fn() {
-        case save_in(good_root(), dirname(bridge), bundle) {
-          Ok(Nil) -> Nil
-          Error(reason) ->
-            log.warning("albedo_python: kernel tree save failed: " <> reason)
-        }
-      })
-      Nil
+  use <- bool.guard(when: !primary(bridge), return: Nil)
+  process.spawn_unlinked(fn() {
+    case save_in(good_root(), dirname(bridge), bundle) {
+      Ok(Nil) -> Nil
+      Error(reason) ->
+        log.warning("albedo_python: kernel tree save failed: " <> reason)
     }
-    False -> Nil
-  }
+  })
+  Nil
 }
 
 /// `albedo_bundle.digest()` of the tree at `root`: SHA-256 over each Python source or root lock
@@ -385,38 +382,30 @@ fn store(
   bundle: String,
 ) -> Result(Nil, Saved) {
   let target = join(root, bundle)
-  case is_dir(target) {
-    True -> {
-      let _ = revision.set_modified(target, albedo_clock.system_seconds())
-      Ok(Nil)
-    }
-    False -> {
-      let copy = join(root, ".copy-" <> unique())
-      use _ <- result.try(written(
-        albedo_file.make_parent(join(copy, "x")),
-        "make " <> copy,
-      ))
-      use _ <- result.try(copy_tree(directory, copy))
-      // An edit while copying makes another tree than the one that booted.
-      case digest(copy) == Some(bundle) {
-        True -> {
-          case albedo_file.move(copy, target) {
-            Ok(Nil) -> Nil
-            // Another boot saved it first.
-            Error(_) -> {
-              let _ = albedo_file.delete_tree(copy)
-              Nil
-            }
-          }
-          Ok(Nil)
-        }
-        False -> {
-          let _ = albedo_file.delete_tree(copy)
-          Error(Changed)
-        }
-      }
+  use <- bool.lazy_guard(when: is_dir(target), return: fn() {
+    let _touched = revision.set_modified(target, albedo_clock.system_seconds())
+    Ok(Nil)
+  })
+  let copy = join(root, ".copy-" <> unique())
+  use _ <- result.try(written(
+    albedo_file.make_parent(join(copy, "x")),
+    "make " <> copy,
+  ))
+  use _ <- result.try(copy_tree(directory, copy))
+  // An edit while copying makes another tree than the one that booted.
+  use <- bool.lazy_guard(when: digest(copy) != Some(bundle), return: fn() {
+    let _deleted = albedo_file.delete_tree(copy)
+    Error(Changed)
+  })
+  case albedo_file.move(copy, target) {
+    Ok(Nil) -> Nil
+    // Another boot saved it first.
+    Error(_) -> {
+      let _deleted = albedo_file.delete_tree(copy)
+      Nil
     }
   }
+  Ok(Nil)
 }
 
 fn copy_tree(from: String, to: String) -> Result(Nil, Saved) {
@@ -494,7 +483,7 @@ fn prune_unclaimed(root: String, keep: String) -> Result(Nil, Saved) {
   })
   |> list.drop(good_kept)
   |> list.each(fn(old) {
-    let _ = albedo_file.delete_tree(join(root, old.1))
+    let _deleted = albedo_file.delete_tree(join(root, old.1))
     Nil
   })
   Ok(Nil)

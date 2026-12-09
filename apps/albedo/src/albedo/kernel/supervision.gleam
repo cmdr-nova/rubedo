@@ -19,6 +19,7 @@ import albedo_file
 import albedo_file/info as file_info
 import albedo_ports
 import gleam/bit_array
+import gleam/bool
 import gleam/bytes_tree
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -378,7 +379,7 @@ pub fn remove_run_dir(remote: Option(Remote), run_dir: String) -> Nil {
     Some(Remote(commands, _)) -> {
       let #(executable, args, environment) =
         ssh_command(commands, commands.remove)
-      let _ =
+      let _removed =
         run_helper(
           executable,
           args,
@@ -389,7 +390,7 @@ pub fn remove_run_dir(remote: Option(Remote), run_dir: String) -> Nil {
       Nil
     }
     None -> {
-      let _ = albedo_file.delete_tree(run_dir)
+      let _deleted = albedo_file.delete_tree(run_dir)
       // Callers have confirmed the kernel and its jobs gone, so nothing runs
       // from the saved python tree it may have claimed.
       python_tree.release(run_dir)
@@ -433,46 +434,45 @@ fn collect(
   buffer: Result(BitArray, Nil),
   deadline: Int,
 ) -> Result(List(Dynamic), String) {
-  case albedo_clock.monotonic_ms() >= deadline {
-    True -> {
+  use <- bool.lazy_guard(
+    when: albedo_clock.monotonic_ms() >= deadline,
+    return: fn() {
       native.close(port)
       Error("termination helper timed out")
-    }
-    False -> {
-      let selector =
-        process.new_selector()
-        |> native.select(native.port_to_dynamic(port), fn(event) { event })
-      case process.selector_receive(selector, 50), buffer {
-        Ok(native.Data(data)), Ok(kept) ->
-          case bit_array.byte_size(kept) + bit_array.byte_size(data) {
-            size if size <= helper_output_bytes ->
-              collect(port, Ok(bit_array.append(kept, data)), deadline)
-            _ -> collect(port, Error(Nil), deadline)
-          }
-        Ok(native.Data(_)), Error(Nil) -> collect(port, buffer, deadline)
-        Ok(native.Exited(0)), Ok(kept) -> decode_verdict(kept)
-        Ok(native.Exited(0)), Error(Nil) ->
-          Error("termination helper output exceeded")
-        Ok(native.Exited(status)), _ -> {
-          let output = case buffer {
-            Ok(kept) -> to_dynamic(kept)
-            Error(Nil) -> atom.to_dynamic(atom.create("overflow"))
-          }
-          Error(
-            native.term_text(
-              to_dynamic(#(atom.create("helper_exit"), status, output)),
-            ),
-          )
-        }
-        Ok(_), _ -> collect(port, buffer, deadline)
-        // A port that closed without an exit status: its program is gone.
-        Error(Nil), _ ->
-          case native.is_open(port) {
-            True -> collect(port, buffer, deadline)
-            False -> Error("termination helper port exited")
-          }
+    },
+  )
+  let selector =
+    process.new_selector()
+    |> native.select(native.port_to_dynamic(port), fn(event) { event })
+  case process.selector_receive(selector, 50), buffer {
+    Ok(native.Data(data)), Ok(kept) ->
+      case bit_array.byte_size(kept) + bit_array.byte_size(data) {
+        size if size <= helper_output_bytes ->
+          collect(port, Ok(bit_array.append(kept, data)), deadline)
+        _ -> collect(port, Error(Nil), deadline)
       }
+    Ok(native.Data(_)), Error(Nil) -> collect(port, buffer, deadline)
+    Ok(native.Exited(0)), Ok(kept) -> decode_verdict(kept)
+    Ok(native.Exited(0)), Error(Nil) ->
+      Error("termination helper output exceeded")
+    Ok(native.Exited(status)), _ -> {
+      let output = case buffer {
+        Ok(kept) -> to_dynamic(kept)
+        Error(Nil) -> atom.to_dynamic(atom.create("overflow"))
+      }
+      Error(
+        native.term_text(
+          to_dynamic(#(atom.create("helper_exit"), status, output)),
+        ),
+      )
     }
+    Ok(_), _ -> collect(port, buffer, deadline)
+    // A port that closed without an exit status: its program is gone.
+    Error(Nil), _ ->
+      case native.is_open(port) {
+        True -> collect(port, buffer, deadline)
+        False -> Error("termination helper port exited")
+      }
   }
 }
 

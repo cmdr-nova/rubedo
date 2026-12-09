@@ -334,59 +334,53 @@ pub fn admit(
       case prior {
         Some(prior) if prior.command == command -> Ok(#(prior, False))
         Some(_) -> Error(refusal.ShellCommandConflict)
-        None -> {
-          use _ <- result.try(operations.validate_id(id, usage.now()))
-          use _ <- result.try(
-            case
-              command != ""
-              && string.code_unit_size(command) <= 16_384
-              && !string.contains(command, "\u{0000}")
-            {
-              True -> Ok(Nil)
-              False -> Error(refusal.InvalidShellCommand)
-            },
-          )
-          use _ <- result.try(available(db))
-          use pending <- result.try(refusal.storage(pending_in(db, session)))
-          // Reserve JSON-escaped command bytes and worst-case 4 KiB preview
-          // plus metadata for every future outcome, not only today's preview.
-          let reserved =
-            list.fold(
-              pending,
-              string.code_unit_size(json.to_string(json.string(command)))
-                + 12_288,
-              fn(total, c) {
-                total
-                + string.code_unit_size(json.to_string(json.string(c.command)))
-                + 12_288
-              },
-            )
-          use _ <- result.try(
-            case
-              list.any(pending, fn(c) { c.status == Running })
-              || list.length(pending) >= 32
-              || reserved > 524_288
-            {
-              True -> Error(refusal.ShellCommandBusy)
-              False -> Ok(Nil)
-            },
-          )
-          use _ <- result.try(
-            shell_commands_sql.admit(
-              db: db,
-              session: session,
-              id: id,
-              command: command,
-            )
-            |> refusal.storage,
-          )
-          read_in(db, session, id)
-          |> result.map(fn(c) { #(c, True) })
-          |> refusal.storage
-        }
+        None -> admit_new_in(db, session, id, command, available)
       }
     })
   })
+}
+
+fn admit_new_in(
+  db: sqlight.Connection,
+  session: String,
+  id: String,
+  command: String,
+  available: fn(sqlight.Connection) -> Result(Nil, Refusal),
+) -> Result(#(Command, Bool), Refusal) {
+  use _ <- result.try(operations.validate_id(id, usage.now()))
+  use <- bool.guard(
+    when: command == ""
+      || string.code_unit_size(command) > 16_384
+      || string.contains(command, "\u{0000}"),
+    return: Error(refusal.InvalidShellCommand),
+  )
+  use _ <- result.try(available(db))
+  use pending <- result.try(refusal.storage(pending_in(db, session)))
+  // Reserve JSON-escaped command bytes and worst-case 4 KiB preview
+  // plus metadata for every future outcome, not only today's preview.
+  let reserved =
+    list.fold(
+      pending,
+      string.code_unit_size(json.to_string(json.string(command))) + 12_288,
+      fn(total, item) {
+        total
+        + string.code_unit_size(json.to_string(json.string(item.command)))
+        + 12_288
+      },
+    )
+  use <- bool.guard(
+    when: list.any(pending, fn(item) { item.status == Running })
+      || list.length(pending) >= 32
+      || reserved > 524_288,
+    return: Error(refusal.ShellCommandBusy),
+  )
+  use _ <- result.try(
+    shell_commands_sql.admit(db: db, session: session, id: id, command: command)
+    |> refusal.storage,
+  )
+  read_in(db, session, id)
+  |> result.map(fn(item) { #(item, True) })
+  |> refusal.storage
 }
 
 /// Strings reaching storage have already passed the helper's incremental sanitizer.
@@ -399,44 +393,54 @@ pub fn append(
 ) -> Result(Command, String) {
   store.query(ledger, fn(db) {
     store.transaction(db, fn() {
-      use c <- result.try(read_in(db, session, id))
-      case c.status {
-        Running -> {
-          let text = prefix(text, int.max(0, output_limit - c.output_bytes))
-          let preview = case c.output_bytes == string.code_unit_size(c.output) {
-            True ->
-              c.output
-              <> prefix(
-                text,
-                int.max(0, preview_limit - string.code_unit_size(c.output)),
-              )
-            False -> c.output
-          }
-          use _ <- result.try(case capture_root(db) {
-            Some(root) ->
-              write_at(capture_path(root, session, id), c.output_bytes, <<
-                text:utf8,
-              >>)
-            None ->
-              insert_chunks(db, session, id, c.output_bytes, <<text:utf8>>)
-          })
-          use _ <- result.try(shell_commands_sql.append(
-            db: db,
-            output: preview,
-            output_bytes: c.output_bytes + string.code_unit_size(text),
-            truncated: case truncated || c.truncated {
-              True -> 1
-              False -> 0
-            },
-            session: session,
-            id: id,
-          ))
-          read_in(db, session, id)
-        }
-        _ -> Ok(c)
+      use current <- result.try(read_in(db, session, id))
+      case current.status {
+        Running -> append_running_in(db, session, id, current, text, truncated)
+        _ -> Ok(current)
       }
     })
   })
+}
+
+fn append_running_in(
+  db: sqlight.Connection,
+  session: String,
+  id: String,
+  current: Command,
+  text: String,
+  truncated: Bool,
+) -> Result(Command, String) {
+  let text = prefix(text, int.max(0, output_limit - current.output_bytes))
+  let preview = case
+    current.output_bytes == string.code_unit_size(current.output)
+  {
+    True ->
+      current.output
+      <> prefix(
+        text,
+        int.max(0, preview_limit - string.code_unit_size(current.output)),
+      )
+    False -> current.output
+  }
+  use _ <- result.try(case capture_root(db) {
+    Some(root) ->
+      write_at(capture_path(root, session, id), current.output_bytes, <<
+        text:utf8,
+      >>)
+    None -> insert_chunks(db, session, id, current.output_bytes, <<text:utf8>>)
+  })
+  use _ <- result.try(shell_commands_sql.append(
+    db: db,
+    output: preview,
+    output_bytes: current.output_bytes + string.code_unit_size(text),
+    truncated: case truncated || current.truncated {
+      True -> 1
+      False -> 0
+    },
+    session: session,
+    id: id,
+  ))
+  read_in(db, session, id)
 }
 
 /// Captures of a database without a file (tests' in-memory stores) stay in
@@ -583,23 +587,33 @@ pub fn prefix(text: String, bytes: Int) -> String {
   case size <= bytes, bytes <= 0 {
     True, _ -> text
     _, True -> ""
-    False, False -> {
-      let assert Ok(cut) = bit_array.slice(<<text:utf8>>, 0, bytes)
-      utf8_prefix(cut)
-    }
+    False, False ->
+      case bit_array.slice(<<text:utf8>>, 0, bytes) {
+        Ok(cut) -> utf8_prefix(cut)
+        Error(Nil) -> text
+      }
   }
 }
 
 /// The longest prefix of `bytes` that is UTF-8, copied. A cut through a
 /// sequence at the end is dropped.
 fn utf8_prefix(bytes: BitArray) -> String {
-  let from = int.max(0, bit_array.byte_size(bytes) - 3)
-  let assert Ok(tail) =
-    bit_array.slice(bytes, from, bit_array.byte_size(bytes) - from)
-  let assert Ok(kept) =
-    bit_array.slice(bytes, 0, from + shell_capture.complete_length(tail))
-  let assert Ok(text) = bit_array.to_string(copy(kept))
-  text
+  let total = bit_array.byte_size(bytes)
+  let from = int.max(0, total - 3)
+  case bit_array.slice(bytes, from, total - from) {
+    Ok(tail) ->
+      case
+        bit_array.slice(bytes, 0, from + shell_capture.complete_length(tail))
+      {
+        Ok(kept) ->
+          case bit_array.to_string(copy(kept)) {
+            Ok(text) -> text
+            Error(Nil) -> albedo_bytes.utf8_lossy(copy(kept))
+          }
+        Error(Nil) -> ""
+      }
+    Error(Nil) -> ""
+  }
 }
 
 /// The output page from byte `offset`, at most `limit` bytes. An offset past
@@ -610,7 +624,10 @@ fn slice(text: BitArray, offset: Int, limit: Int) -> Result(String, Refusal) {
     offset < 0 || offset > size,
     Error(refusal.InvalidShellOutputRange),
   )
-  let assert Ok(rest) = bit_array.slice(text, offset, size - offset)
+  use rest <- result.try(
+    bit_array.slice(text, offset, size - offset)
+    |> result.replace_error(refusal.InvalidShellOutputRange),
+  )
   case rest {
     <<byte, _:bytes>> if byte >= 0x80 && byte < 0xC0 ->
       Error(refusal.InvalidShellOutputRange)
@@ -621,7 +638,10 @@ fn slice(text: BitArray, offset: Int, limit: Int) -> Result(String, Refusal) {
           |> result.replace_error(refusal.InvalidShellOutputRange)
         _, True -> Ok("")
         False, False -> {
-          let assert Ok(cut) = bit_array.slice(rest, 0, limit)
+          use cut <- result.try(
+            bit_array.slice(rest, 0, limit)
+            |> result.replace_error(refusal.InvalidShellOutputRange),
+          )
           Ok(utf8_prefix(cut))
         }
       }
@@ -814,35 +834,7 @@ pub fn start(
     let monitor = process.monitor(owner)
     let ran =
       albedo_protect.rescue(fn() {
-        case python_tree.local_paths() {
-          Error(python_tree.Unavailable(why)) ->
-            failed("shell helper error: " <> why)
-          Ok(#(python, kernel)) -> {
-            let script =
-              filename_join(filename_dirname(kernel), "albedo_user_shell.py")
-            let port =
-              albedo_ports.open(python, [
-                albedo_ports.Binary,
-                albedo_ports.Packet(4),
-                albedo_ports.UseStdio,
-                albedo_ports.ExitStatus,
-                albedo_ports.Hide,
-                albedo_ports.Args(["-u", script]),
-                albedo_ports.Env(environment.clean()),
-              ])
-            json.object([
-              #("cwd", json.string(cwd)),
-              #("command", json.string(command)),
-            ])
-            |> json.to_string
-            |> bit_array.from_string
-            |> albedo_ports.command(port, _)
-            let worker = Worker(port:, monitor:, receive:, failed:)
-            albedo_protect.finally(fn() { serve(worker, False) }, fn() {
-              albedo_ports.close(port)
-            })
-          }
-        }
+        run_shell_helper(cwd, command, monitor, receive, failed)
       })
     case ran {
       Ok(Nil) -> Nil
@@ -855,6 +847,43 @@ pub fn start(
         )
     }
   })
+}
+
+fn run_shell_helper(
+  cwd: String,
+  command: String,
+  monitor: process.Monitor,
+  receive: fn(String) -> Result(Nil, String),
+  failed: fn(String) -> Nil,
+) -> Nil {
+  case python_tree.local_paths() {
+    Error(python_tree.Unavailable(why)) -> failed("shell helper error: " <> why)
+    Ok(#(python, kernel)) -> {
+      let script =
+        filename_join(filename_dirname(kernel), "albedo_user_shell.py")
+      let port =
+        albedo_ports.open(python, [
+          albedo_ports.Binary,
+          albedo_ports.Packet(4),
+          albedo_ports.UseStdio,
+          albedo_ports.ExitStatus,
+          albedo_ports.Hide,
+          albedo_ports.Args(["-u", script]),
+          albedo_ports.Env(environment.clean()),
+        ])
+      json.object([
+        #("cwd", json.string(cwd)),
+        #("command", json.string(command)),
+      ])
+      |> json.to_string
+      |> bit_array.from_string
+      |> albedo_ports.command(port, _)
+      let worker = Worker(port:, monitor:, receive:, failed:)
+      albedo_protect.finally(fn() { serve(worker, False) }, fn() {
+        albedo_ports.close(port)
+      })
+    }
+  }
 }
 
 /// Asks the worker to stop its command. The helper ends its process group
@@ -916,43 +945,7 @@ fn worker_events(worker: Worker) -> process.Selector(WorkerEvent) {
 /// backpressure all the way to the child.
 fn serve(worker: Worker, ended: Bool) -> Nil {
   case process.selector_receive_forever(worker_events(worker)) {
-    Frame(data) -> {
-      let #(text, stored) = case albedo_bytes.utf8(data) {
-        Ok(text) -> {
-          let stored = case
-            albedo_protect.rescue(fn() { worker.receive(text) })
-          {
-            Ok(stored) -> stored
-            Error(crash) ->
-              Error(
-                "shell capture "
-                <> atom.to_string(crash.class)
-                <> ": "
-                <> albedo_protect.describe(crash.reason),
-              )
-          }
-          #(text, stored)
-        }
-        Error(Nil) -> #("", Error("shell capture frame is not valid UTF-8"))
-      }
-      case stored {
-        Ok(Nil) -> {
-          let ended = case decode_frame(text) {
-            Ok(Ended(..)) -> True
-            _ -> ended
-          }
-          albedo_ports.command(worker.port, <<"ack">>)
-          serve(worker, ended)
-        }
-        Error(reason) -> {
-          // Preserve the worker handle until group cleanup finishes. Do not
-          // persist more frames after any capture failure.
-          albedo_ports.command(worker.port, <<"stop">>)
-          albedo_ports.command(worker.port, <<"ack">>)
-          drain(worker, reason)
-        }
-      }
-    }
+    Frame(data) -> handle_frame(worker, data, ended)
     StopAsked -> {
       albedo_ports.command(worker.port, <<"stop">>)
       serve(worker, ended)
@@ -970,6 +963,49 @@ fn serve(worker: Worker, ended: Bool) -> Nil {
     PortExited(reason) ->
       worker.failed("shell helper port: " <> albedo_protect.describe(reason))
     Ignored -> serve(worker, ended)
+  }
+}
+
+fn handle_frame(worker: Worker, data: BitArray, ended: Bool) -> Nil {
+  let #(text, stored) = decode_and_store_frame(worker, data)
+  case stored {
+    Ok(Nil) -> {
+      let ended = case decode_frame(text) {
+        Ok(Ended(..)) -> True
+        _ -> ended
+      }
+      albedo_ports.command(worker.port, <<"ack">>)
+      serve(worker, ended)
+    }
+    Error(reason) -> {
+      // Preserve the worker handle until group cleanup finishes. Do not
+      // persist more frames after any capture failure.
+      albedo_ports.command(worker.port, <<"stop">>)
+      albedo_ports.command(worker.port, <<"ack">>)
+      drain(worker, reason)
+    }
+  }
+}
+
+fn decode_and_store_frame(
+  worker: Worker,
+  data: BitArray,
+) -> #(String, Result(Nil, String)) {
+  case albedo_bytes.utf8(data) {
+    Error(Nil) -> #("", Error("shell capture frame is not valid UTF-8"))
+    Ok(text) -> {
+      let stored = case albedo_protect.rescue(fn() { worker.receive(text) }) {
+        Ok(stored) -> stored
+        Error(crash) ->
+          Error(
+            "shell capture "
+            <> atom.to_string(crash.class)
+            <> ": "
+            <> albedo_protect.describe(crash.reason),
+          )
+      }
+      #(text, stored)
+    }
   }
 }
 

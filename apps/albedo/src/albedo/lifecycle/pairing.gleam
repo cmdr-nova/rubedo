@@ -176,21 +176,14 @@ pub fn redeem(
     Some(peer) if peer == signer -> Ok(AlreadyGranted)
     Some(_) -> Error(refusal.IrohInvitationUsed)
     None -> {
-      let browser = case dict.get(grants.browsers, signer) {
-        Ok(browser) ->
-          Browser(
-            ..browser,
-            last_connected_at: int.max(now_s, browser.last_connected_at),
-          )
-        Error(_) -> {
-          let label = case pending.name, offered_name {
-            Some(label), _ -> label
-            None, "Browser" -> "Browser " <> scalars.slice(signer, 0, 8)
-            None, label -> label
-          }
-          Browser(signer, label, now_s, now_s)
-        }
-      }
+      let browser =
+        redeemed_browser(
+          grants.browsers,
+          signer,
+          pending.name,
+          offered_name,
+          now_s,
+        )
       Ok(
         Granted(State(
           grants: Grants(
@@ -200,6 +193,30 @@ pub fn redeem(
           invitation: Some(Pending(..pending, redeemed_by: Some(signer))),
         )),
       )
+    }
+  }
+}
+
+fn redeemed_browser(
+  browsers: dict.Dict(String, Browser),
+  signer: String,
+  pending_name: Option(String),
+  offered_name: String,
+  now_s: Int,
+) -> Browser {
+  case dict.get(browsers, signer) {
+    Ok(browser) ->
+      Browser(
+        ..browser,
+        last_connected_at: int.max(now_s, browser.last_connected_at),
+      )
+    Error(_) -> {
+      let label = case pending_name, offered_name {
+        Some(label), _ -> label
+        None, "Browser" -> "Browser " <> scalars.slice(signer, 0, 8)
+        None, label -> label
+      }
+      Browser(signer, label, now_s, now_s)
     }
   }
 }
@@ -238,17 +255,13 @@ pub fn record_connection(
 /// The grants to save after revoking `signer`, which is never admitted again,
 /// or `None` when it is not paired.
 pub fn revoke(grants: Grants, signer: String) -> Option(Grants) {
-  case dict.has_key(grants.browsers, signer) {
-    False -> None
-    True ->
-      Some(
-        Grants(
-          ..grants,
-          browsers: dict.delete(grants.browsers, signer),
-          revoked: [signer, ..grants.revoked],
-        ),
-      )
-  }
+  use <- bool.guard(when: !dict.has_key(grants.browsers, signer), return: None)
+  Some(
+    Grants(..grants, browsers: dict.delete(grants.browsers, signer), revoked: [
+      signer,
+      ..grants.revoked
+    ]),
+  )
 }
 
 /// The grants to save after renaming a paired app: `Error` when `signer` is
@@ -330,10 +343,8 @@ pub fn choice(measured: Option(String)) -> String {
 /// Pausing keeps every grant and drops the open invitation. `None` when
 /// pairing is already off.
 pub fn disable(state: State) -> Option(State) {
-  case state.grants.enabled {
-    False -> None
-    True -> Some(State(Grants(..state.grants, enabled: False), None))
-  }
+  use <- bool.guard(when: !state.grants.enabled, return: None)
+  Some(State(Grants(..state.grants, enabled: False), None))
 }
 
 /// The addresses in effect for `grants`. `environment_relay` is the value of

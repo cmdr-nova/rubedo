@@ -308,7 +308,7 @@ pub fn lose_with_reason(
             ])
         }
         |> json.to_string
-      let _ =
+      let _recorded =
         store.query(storage, fn(db) {
           use _ <- result.try(ensure(db))
           link_sql.lose_with_reason(

@@ -25,7 +25,7 @@ pub fn write_at(
     use _ <- result.try(write_result(albedo_file.change_mode(path, 0o600)))
     checked(pwrite(device, offset, bytes))
   }
-  let _ = close(device)
+  let _closed = close(device)
   written
 }
 
@@ -39,7 +39,7 @@ pub fn read_at(
     Error(reason) -> Error(missing_or(reason))
     Ok(device) -> {
       let answer = pread(device, offset, length)
-      let _ = close(device)
+      let _closed = close(device)
       case answer == atom_value("eof") {
         True -> Ok(<<>>)
         False ->
@@ -76,30 +76,26 @@ pub fn complete_length(bytes: BitArray) -> Int {
 }
 
 fn complete_from(bytes: BitArray, length: Int, at: Int) -> Int {
-  case at < 0 {
-    True -> length
-    False -> {
-      let byte = binary_at(bytes, at)
-      let width = case byte {
-        _ if byte < 0x80 -> 1
-        _ ->
-          case
-            int.bitwise_and(byte, 0xE0) == 0xC0,
-            int.bitwise_and(byte, 0xF0) == 0xE0,
-            int.bitwise_and(byte, 0xF8) == 0xF0
-          {
-            True, _, _ -> 2
-            _, True, _ -> 3
-            _, _, True -> 4
-            _, _, _ -> 0
-          }
+  use <- bool.guard(when: at < 0, return: length)
+  let byte = binary_at(bytes, at)
+  let width = case byte {
+    _ if byte < 0x80 -> 1
+    _ ->
+      case
+        int.bitwise_and(byte, 0xE0) == 0xC0,
+        int.bitwise_and(byte, 0xF0) == 0xE0,
+        int.bitwise_and(byte, 0xF8) == 0xF0
+      {
+        True, _, _ -> 2
+        _, True, _ -> 3
+        _, _, True -> 4
+        _, _, _ -> 0
       }
-      case width {
-        0 -> complete_from(bytes, length, at - 1)
-        _ if at + width > length -> at
-        _ -> length
-      }
-    }
+  }
+  case width {
+    0 -> complete_from(bytes, length, at - 1)
+    _ if at + width > length -> at
+    _ -> length
   }
 }
 
@@ -110,7 +106,7 @@ pub fn truncate(path: String, size: Int) -> Result(Nil, String) {
     use _ <- result.try(checked(erlang_truncate(device)))
     checked(sync_device(device))
   }
-  let _ = close(device)
+  let _closed = close(device)
   truncated
 }
 
@@ -118,18 +114,14 @@ pub fn truncate(path: String, size: Int) -> Result(Nil, String) {
 /// both its contents and its name survive a power loss. A missing file has
 /// nothing to flush.
 pub fn sync(path: String) -> Result(Nil, String) {
-  case albedo_file.is_regular(path) {
-    False -> Ok(Nil)
-    True -> {
-      use device <- result.try(open(path, [Read, Raw]))
-      let synced = checked(sync_device(device))
-      let _ = close(device)
-      use _ <- result.try(synced)
-      let directory = albedo_file.dirname(path)
-      use _ <- result.try(sync_directory(directory))
-      sync_directory(albedo_file.dirname(directory))
-    }
-  }
+  use <- bool.guard(when: !albedo_file.is_regular(path), return: Ok(Nil))
+  use device <- result.try(open(path, [Read, Raw]))
+  let synced = checked(sync_device(device))
+  let _closed = close(device)
+  use _ <- result.try(synced)
+  let directory = albedo_file.dirname(path)
+  use _ <- result.try(sync_directory(directory))
+  sync_directory(albedo_file.dirname(directory))
 }
 
 /// A second name for an immutable capture. The new name is made durable.
@@ -199,10 +191,8 @@ fn open(path: String, modes: List(Mode)) -> Result(Device, String) {
 
 /// `ok`, or the reason of `{error, Reason}`.
 fn checked(answer: Dynamic) -> Result(Nil, String) {
-  case answer == atom_value("ok") {
-    True -> Ok(Nil)
-    False -> Error(error_reason(answer))
-  }
+  use <- bool.guard(when: answer == atom_value("ok"), return: Ok(Nil))
+  Error(error_reason(answer))
 }
 
 fn error_reason(answer: Dynamic) -> String {
@@ -213,10 +203,8 @@ fn error_reason(answer: Dynamic) -> String {
 }
 
 fn missing_or(reason: Dynamic) -> String {
-  case reason == atom_value("enoent") {
-    True -> "missing"
-    False -> reason_text(reason)
-  }
+  use <- bool.guard(when: reason == atom_value("enoent"), return: "missing")
+  reason_text(reason)
 }
 
 fn reason_text(reason: Dynamic) -> String {

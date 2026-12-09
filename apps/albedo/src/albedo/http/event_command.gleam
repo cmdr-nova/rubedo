@@ -3,6 +3,7 @@
 
 import albedo_sdk/http_api as sdk_http_api
 import gleam/bit_array
+import gleam/bool
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json
@@ -45,23 +46,23 @@ fn parameter(name: String) -> decode.Decoder(Option(#(String, String))) {
 
 /// The command `text` names, or the refusal to send back for it.
 pub fn parse(text: String) -> Result(Command, sdk_http_api.Failure) {
-  case string.code_unit_size(text) <= command_limit {
-    True ->
-      sdk_http_api.decode_json(
-        bit_array.from_string(text),
-        [
-          "type",
-          "key",
-          "session_id",
-          "scope",
-          "tail",
-          "after_generation",
-          "after_seq",
-        ],
-        command(),
-      )
-    False -> Error(sdk_http_api.invalid("event command exceeds 4096 bytes"))
-  }
+  use <- bool.guard(
+    when: string.code_unit_size(text) > command_limit,
+    return: Error(sdk_http_api.invalid("event command exceeds 4096 bytes")),
+  )
+  sdk_http_api.decode_json(
+    bit_array.from_string(text),
+    [
+      "type",
+      "key",
+      "session_id",
+      "scope",
+      "tail",
+      "after_generation",
+      "after_seq",
+    ],
+    command(),
+  )
 }
 
 fn command() -> decode.Decoder(Command) {

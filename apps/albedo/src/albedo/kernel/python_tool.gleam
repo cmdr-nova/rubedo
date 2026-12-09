@@ -155,16 +155,7 @@ fn invoke(
             },
             True,
           )
-          |> result.map_error(fn(error) {
-            case error {
-              python.Invalid(message) ->
-                case string.code_unit_size(code) <= 1_048_576 {
-                  True -> python.Invalid(message <> rerun_note)
-                  False -> python.Invalid(message)
-                }
-              other -> other
-            }
-          })
+          |> result.map_error(annotate_invalid_cell(code, rerun_note, _))
         Error(bad) ->
           Error(python.Invalid(
             "timeout_ms "
@@ -376,6 +367,21 @@ fn reason(error: python.Error, busy: Bool) -> String {
   }
 }
 
+fn annotate_invalid_cell(
+  code: String,
+  rerun_note: String,
+  error: python.Error,
+) -> python.Error {
+  case error {
+    python.Invalid(message) ->
+      case string.code_unit_size(code) <= 1_048_576 {
+        True -> python.Invalid(message <> rerun_note)
+        False -> python.Invalid(message)
+      }
+    other -> other
+  }
+}
+
 /// A claimed result, journaled as the kernel's own report would be. That
 /// report may land first, which leaves the journal as it is.
 fn claimed(
@@ -383,7 +389,7 @@ fn claimed(
   id: String,
   outcome: python.Outcome,
 ) -> Result(python.Outcome, python.Error) {
-  let _ = journal.settle(context.storage, id, Ok(outcome), [], None)
+  let _settled = journal.settle(context.storage, id, Ok(outcome), [], None)
   Ok(outcome)
 }
 

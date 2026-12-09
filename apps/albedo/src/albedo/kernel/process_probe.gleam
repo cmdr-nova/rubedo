@@ -6,6 +6,7 @@ import albedo/kernel/recovery
 import albedo_file
 import albedo_protect
 import gleam/bit_array
+import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
@@ -39,22 +40,7 @@ pub type Sample {
 /// A local process's state and cumulative CPU time.
 pub fn sample(pid: Int) -> Sample {
   case read(pid) {
-    Stat(stat) ->
-      case fields(stat) {
-        [state, ..rest] -> {
-          case list.drop(rest, 10) {
-            [user, system, ..] -> {
-              let cpu = case int.parse(user), int.parse(system) {
-                Ok(user), Ok(system) -> Some({ user + system } * tick_ms)
-                _, _ -> None
-              }
-              stated(state, cpu)
-            }
-            _ -> Unsampled
-          }
-        }
-        [] -> Unsampled
-      }
+    Stat(stat) -> sample_stat(stat)
     Absent -> Vanished
     NoProc ->
       case ps(["-o", "state=,time=", "-p", int.to_string(pid)]) {
@@ -67,6 +53,24 @@ pub fn sample(pid: Int) -> Sample {
         Unanswered -> Unsampled
       }
     Unreadable -> Unsampled
+  }
+}
+
+fn sample_stat(stat: String) -> Sample {
+  case fields(stat) {
+    [state, ..rest] ->
+      case list.drop(rest, 10) {
+        [user, system, ..] -> stated(state, stat_cpu_ms(user, system))
+        _ -> Unsampled
+      }
+    [] -> Unsampled
+  }
+}
+
+fn stat_cpu_ms(user: String, system: String) -> Option(Int) {
+  case int.parse(user), int.parse(system) {
+    Ok(user), Ok(system) -> Some({ user + system } * tick_ms)
+    _, _ -> None
   }
 }
 
@@ -169,10 +173,8 @@ fn words(text: String) -> List(String) {
 }
 
 fn stated(state: String, cpu: Option(Int)) -> Sample {
-  case halted(first_byte(state)) {
-    True -> Halted(cpu)
-    False -> Live(cpu)
-  }
+  use <- bool.guard(when: halted(first_byte(state)), return: Halted(cpu))
+  Live(cpu)
 }
 
 fn halted(letter: String) -> Bool {
@@ -226,7 +228,7 @@ fn ps_answer(port: Port, output: BitArray) -> Listing {
     Ok(Exited(_)) -> Unlisted
     Ok(Other) -> ps_answer(port, output)
     Error(Nil) -> {
-      let _ = albedo_protect.attempt(fn() { port_close(port) })
+      let _closed = albedo_protect.attempt(fn() { port_close(port) })
       Unanswered
     }
   }

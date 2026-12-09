@@ -8,6 +8,7 @@ import albedo/kernel/cell_status
 import albedo_bytes/term_codec
 import albedo_model as types
 import albedo_sdk/image_codec
+import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
@@ -164,7 +165,7 @@ pub fn unpack_trace(bytes: BitArray) -> Result(Dynamic, Nil) {
 /// images name `image_codec`'s constructors, whose atoms a safe decode needs,
 /// and this module names the rest.
 fn versioned(bytes: BitArray) -> Result(#(Dynamic, Dynamic), Nil) {
-  let _ = image_codec.preload()
+  let _preloaded = image_codec.preload()
   use decoded <- result.try(term_codec.decode_safe(bytes))
   use fields <- result.try(term_codec.tuple(decoded))
   case fields {
@@ -245,20 +246,22 @@ fn unpack_error(body: Dynamic) -> Result(python.Error, Nil) {
   case is_atom(body, "busy"), is_atom(body, "lost") {
     True, _ -> Ok(python.Busy)
     _, True -> Ok(python.Lost)
-    _, _ -> {
-      use fields <- result.try(term_codec.tuple(body))
-      case fields {
-        [tag, text] -> {
-          use text <- result.try(run(text, decode.string))
-          case is_atom(tag, "invalid"), is_atom(tag, "unavailable") {
-            True, _ -> Ok(python.Invalid(text))
-            _, True -> Ok(python.Unavailable(text))
-            _, _ -> Error(Nil)
-          }
-        }
-        _ -> Error(Nil)
+    _, _ -> unpack_tagged_error(body)
+  }
+}
+
+fn unpack_tagged_error(body: Dynamic) -> Result(python.Error, Nil) {
+  use fields <- result.try(term_codec.tuple(body))
+  case fields {
+    [tag, text] -> {
+      use text <- result.try(run(text, decode.string))
+      case is_atom(tag, "invalid"), is_atom(tag, "unavailable") {
+        True, _ -> Ok(python.Invalid(text))
+        _, True -> Ok(python.Unavailable(text))
+        _, _ -> Error(Nil)
       }
     }
+    _ -> Error(Nil)
   }
 }
 
@@ -275,18 +278,14 @@ fn status_decoder() -> decode.Decoder(cell_status.CellStatus) {
 
 /// `none` or `{some, Seconds}` with float seconds.
 fn unpack_duration(value: Dynamic) -> Result(Option(Float), Nil) {
-  case is_atom(value, "none") {
-    True -> Ok(None)
-    False -> {
-      use fields <- result.try(term_codec.tuple(value))
-      case fields {
-        [tag, seconds] -> {
-          use <- guard(is_atom(tag, "some"))
-          run(seconds, decode.float) |> result.map(Some)
-        }
-        _ -> Error(Nil)
-      }
+  use <- bool.guard(when: is_atom(value, "none"), return: Ok(None))
+  use fields <- result.try(term_codec.tuple(value))
+  case fields {
+    [tag, seconds] -> {
+      use <- guard(is_atom(tag, "some"))
+      run(seconds, decode.float) |> result.map(Some)
     }
+    _ -> Error(Nil)
   }
 }
 
@@ -295,10 +294,8 @@ fn run(value: Dynamic, decoder: decode.Decoder(a)) -> Result(a, Nil) {
 }
 
 fn guard(condition: Bool, then: fn() -> Result(a, Nil)) -> Result(a, Nil) {
-  case condition {
-    True -> then()
-    False -> Error(Nil)
-  }
+  use <- bool.guard(when: !condition, return: Error(Nil))
+  then()
 }
 
 fn is_atom(value: Dynamic, name: String) -> Bool {

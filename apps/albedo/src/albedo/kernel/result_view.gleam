@@ -60,19 +60,27 @@ pub fn request_entries(
           }
           #(
             [types.ToolOutput(id, view.text, images), ..inputs],
-            dict.upsert(kept, key, fn(views) {
-              let views = option.unwrap(views, [])
-              case list.contains(views, view) {
-                True -> views
-                False -> [view, ..views]
-              }
-            }),
+            insert_view(kept, key, view),
           )
         }
         input -> #([transcript.stamp(input, at), ..inputs], kept)
       }
     })
   #(list.reverse(inputs), Rendered(kept))
+}
+
+fn insert_view(
+  kept: Dict(#(String, Option(Int), Int), List(View)),
+  key: #(String, Option(Int), Int),
+  view: View,
+) -> Dict(#(String, Option(Int), Int), List(View)) {
+  dict.upsert(kept, key, fn(views) {
+    let views = option.unwrap(views, [])
+    case list.contains(views, view) {
+      True -> views
+      False -> [view, ..views]
+    }
+  })
 }
 
 /// `input` as the request carries it with its UTC timestamp (`at` in python

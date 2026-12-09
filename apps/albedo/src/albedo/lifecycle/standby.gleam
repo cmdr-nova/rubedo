@@ -14,6 +14,7 @@ import albedo_file/info as file_info
 import albedo_ports
 import albedo_sdk/priv
 import gleam/bit_array
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -98,7 +99,7 @@ pub fn write_record(
   digest: String,
   pid: String,
 ) -> Result(Nil, Nil) {
-  let assert Ok(os_pid) = int.parse(pid) as "os pid is not a number"
+  use os_pid <- result.try(int.parse(pid))
   let body =
     json.object([
       #("pid", json.int(os_pid)),
@@ -107,8 +108,10 @@ pub fn write_record(
     ])
     |> json.to_string
   let temporary = record <> "." <> pid
-  let assert Ok(Nil) = albedo_file.write(temporary, bit_array.from_string(body))
-    as "record not written"
+  use _ <- result.try(
+    albedo_file.write(temporary, bit_array.from_string(body))
+    |> result.replace_error(Nil),
+  )
   albedo_file.move(temporary, record) |> result.replace_error(Nil)
 }
 
@@ -133,7 +136,7 @@ fn load_batches(modules: List(Atom)) -> Nil {
     [] -> Nil
     _ -> {
       let #(batch, rest) = list.split(modules, 8)
-      let _ = ensure_modules_loaded(batch)
+      let _loaded = ensure_modules_loaded(batch)
       load_batches(rest)
     }
   }
@@ -195,9 +198,10 @@ pub fn environment(
         False, _ -> Error("inspection needs the VM's -home")
         True, True -> {
           let current = dict.from_list(started)
-          let assert Ok(launched) =
+          use launched <- result.try(
             decode.run(launched, decode.dict(decode.string, decode.string))
-            as "launch environment is not a string map"
+            |> result.replace_error("launch environment is not a string map"),
+          )
           merge(request.env, current, launched)
           |> result.map(fn(environment) { #(environment, request.cwd) })
         }
@@ -214,19 +218,17 @@ pub fn environment(
 /// The VM fixed its `-home` argument at start, and distribution reads the
 /// cookie file there. Inspection must find it under the daemon's own HOME.
 fn inspect_home(given: Dict(String, String)) -> Bool {
-  case dict.has_key(given, "ALBEDO_INSPECT") {
-    False -> True
-    True -> {
-      let home = dict.get(given, "HOME") |> result.unwrap("")
-      let expected = #(atom.create("ok"), [[charlist.from_string(home)]])
-      init_argument(atom.create("home")) == term.to_dynamic(expected)
-    }
-  }
+  use <- bool.guard(when: !dict.has_key(given, "ALBEDO_INSPECT"), return: True)
+  let home = dict.get(given, "HOME") |> result.unwrap("")
+  let expected = #(atom.create("ok"), [[charlist.from_string(home)]])
+  init_argument(atom.create("home")) == term.to_dynamic(expected)
 }
 
 fn max_fds() -> Dynamic {
-  let assert [first, ..] = check_io(atom.create("check_io"))
-  proplist_value(atom.create("max_fds"), first)
+  case check_io(atom.create("check_io")) {
+    [first, ..] -> proplist_value(atom.create("max_fds"), first)
+    [] -> atom.to_dynamic(atom.create("undefined"))
+  }
 }
 
 /// The environment a cold launch would have given the daemon, sorted by
@@ -331,39 +333,43 @@ pub fn split_marks(data: BitArray) -> #(List(Piece), BitArray) {
 
 fn split_loop(data: BitArray, pieces: List(Piece)) -> #(List(Piece), BitArray) {
   let mark = mark()
+  let mark_size = bit_array.byte_size(mark)
   let size = bit_array.byte_size(data)
-  let whole = bit_array.byte_size(mark) + token_bytes + 1
+  let whole = mark_size + token_bytes + 1
   case decode.run(binary_match(data, mark), decode.at([0], decode.int)) {
-    Ok(at) if size - at >= whole -> {
-      let assert Ok(before) = bit_array.slice(data, 0, at)
-      let assert Ok(after) =
-        bit_array.slice(
-          data,
-          at + bit_array.byte_size(mark),
-          size - at - bit_array.byte_size(mark),
-        )
-      case after {
-        <<token:bytes-size(token_bytes), 0, rest:bytes>> ->
-          split_loop(rest, [Mark(token), Output(before), ..pieces])
+    Ok(at) if size - at >= whole ->
+      case data {
+        <<
+          before:bytes-size(at),
+          _:bytes-size(mark_size),
+          token:bytes-size(token_bytes),
+          0,
+          rest:bytes,
+        >> -> split_loop(rest, [Mark(token), Output(before), ..pieces])
         // Output that only looks like a mark's start is output. Searching
         // resumes one byte on, so a real mark inside it is still found.
-        _ -> {
-          let assert Ok(rest) = bit_array.slice(data, at + 1, size - at - 1)
-          let assert Ok(start) = bit_array.slice(data, 0, at + 1)
-          split_loop(rest, [Output(start), ..pieces])
-        }
+        <<start:bytes-size(at), byte, rest:bytes>> ->
+          split_loop(rest, [Output(<<start:bits, byte>>), ..pieces])
+        _ -> #(list.reverse([Output(data), ..pieces]), <<>>)
       }
-    }
-    Ok(at) -> {
-      let assert Ok(before) = bit_array.slice(data, 0, at)
-      let assert Ok(held) = bit_array.slice(data, at, size - at)
-      #(list.reverse([Output(before), ..pieces]), held)
-    }
+    Ok(at) ->
+      case data {
+        <<before:bytes-size(at), held:bytes>> -> #(
+          list.reverse([Output(before), ..pieces]),
+          held,
+        )
+        _ -> #(list.reverse([Output(data), ..pieces]), <<>>)
+      }
     Error(_) -> {
       let held = partial_mark(data, mark)
-      let assert Ok(before) = bit_array.slice(data, 0, size - held)
-      let assert Ok(rest) = bit_array.slice(data, size - held, held)
-      #(list.reverse([Output(before), ..pieces]), rest)
+      let keep = size - held
+      case data {
+        <<before:bytes-size(keep), rest:bytes>> -> #(
+          list.reverse([Output(before), ..pieces]),
+          rest,
+        )
+        _ -> #(list.reverse([Output(data), ..pieces]), <<>>)
+      }
     }
   }
 }
@@ -380,16 +386,13 @@ fn longest_prefix(
   size: Int,
   length: Int,
 ) -> Int {
-  case length > 0 {
-    False -> 0
-    True ->
-      case
-        bit_array.slice(data, size - length, length)
-        == bit_array.slice(mark, 0, length)
-      {
-        True -> length
-        False -> longest_prefix(data, mark, size, length - 1)
-      }
+  use <- bool.guard(when: length <= 0, return: 0)
+  case
+    bit_array.slice(data, size - length, length)
+    == bit_array.slice(mark, 0, length)
+  {
+    True -> length
+    False -> longest_prefix(data, mark, size, length - 1)
   }
 }
 

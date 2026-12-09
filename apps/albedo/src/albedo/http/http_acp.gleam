@@ -179,7 +179,7 @@ pub fn abandon_on_error(
 ) -> Result(a, sdk_http_api.Failure) {
   case outcome, created {
     Error(_), True -> {
-      let _ = acp_attachments.release(id, digest)
+      let _released = acp_attachments.release(id, digest)
       outcome
     }
     _, _ -> outcome

@@ -336,13 +336,11 @@ fn bit_array_split_once(
   bytes: BitArray,
   separator: BitArray,
 ) -> Result(#(BitArray, BitArray), Nil) {
-  case binary_match(bytes, separator) {
-    Ok(#(at, length)) -> {
-      let assert <<before:bytes-size(at), _:bytes-size(length), after:bytes>> =
-        bytes
+  use #(at, length) <- result.try(binary_match(bytes, separator))
+  case bytes {
+    <<before:bytes-size(at), _:bytes-size(length), after:bytes>> ->
       Ok(#(before, after))
-    }
-    Error(Nil) -> Error(Nil)
+    _ -> Error(Nil)
   }
 }
 
@@ -725,18 +723,27 @@ fn env_name() -> decode.Decoder(String) {
   }
 }
 
+fn optional_text(
+  key: String,
+  maximum: Int,
+  next: fn(Option(String)) -> decode.Decoder(a),
+) -> decode.Decoder(a) {
+  decode.optional_field(
+    key,
+    None,
+    decode.optional(sdk_http_api.bounded_string(maximum, False)),
+    next,
+  )
+}
+
+fn optional_dynamic(
+  key: String,
+  next: fn(Option(Dynamic)) -> decode.Decoder(a),
+) -> decode.Decoder(a) {
+  decode.optional_field(key, None, decode.map(decode.dynamic, Some), next)
+}
+
 fn acp_blocks() -> decode.Decoder(List(acp.Block)) {
-  let optional_text = fn(key, maximum, next) {
-    decode.optional_field(
-      key,
-      None,
-      decode.optional(sdk_http_api.bounded_string(maximum, False)),
-      next,
-    )
-  }
-  let optional_dynamic = fn(key, next) {
-    decode.optional_field(key, None, decode.map(decode.dynamic, Some), next)
-  }
   use blocks <- decode.then(
     decode.list({
       use kind <- decode.field("type", decode.string)
@@ -785,58 +792,7 @@ fn acp_blocks() -> decode.Decoder(List(acp.Block)) {
             use meta <- optional_dynamic("meta")
             decode.success(acp.EmbeddedResource(resource, annotations, meta))
           })
-        "resource_link" ->
-          sdk_http_api.object(
-            [
-              "type", "uri", "name", "title", "description", "mime_type", "size",
-              "annotations", "meta",
-            ],
-            {
-              use uri <- decode.field(
-                "uri",
-                sdk_http_api.bounded_string(8192, True),
-              )
-              use name <- decode.field(
-                "name",
-                sdk_http_api.bounded_string(4096, False),
-              )
-              use title <- optional_text("title", 4096)
-              use description <- optional_text("description", 16_384)
-              use mime_type <- optional_text("mime_type", 256)
-              use size <- decode.optional_field(
-                "size",
-                None,
-                decode.optional({
-                  use size <- decode.then(decode.int)
-                  case size >= 0 {
-                    True -> decode.success(size)
-                    False -> decode.failure(0, "nonnegative resource size")
-                  }
-                }),
-              )
-              let path_decoder =
-                decode.then(decode.success(acp.file_path(uri)), fn(path) {
-                  case path {
-                    Ok(path) -> decode.success(path)
-                    Error(_) -> decode.failure(None, "valid resource URI")
-                  }
-                })
-              use path <- decode.then(path_decoder)
-              use annotations <- optional_dynamic("annotations")
-              use meta <- optional_dynamic("meta")
-              decode.success(acp.ResourceLink(
-                uri,
-                name,
-                title,
-                description,
-                mime_type,
-                size,
-                path,
-                annotations,
-                meta,
-              ))
-            },
-          )
+        "resource_link" -> acp_resource_link()
         _ -> decode.failure(acp.TextBlock("", None, None), "ACP prompt block")
       }
     }),
@@ -856,6 +812,54 @@ fn acp_blocks() -> decode.Decoder(List(acp.Block)) {
     True, False -> decode.failure(blocks, "at most 10 ACP prompt images")
     True, True -> decode.success(blocks)
   }
+}
+
+fn acp_resource_link() -> decode.Decoder(acp.Block) {
+  sdk_http_api.object(
+    [
+      "type", "uri", "name", "title", "description", "mime_type", "size",
+      "annotations", "meta",
+    ],
+    {
+      use uri <- decode.field("uri", sdk_http_api.bounded_string(8192, True))
+      use name <- decode.field("name", sdk_http_api.bounded_string(4096, False))
+      use title <- optional_text("title", 4096)
+      use description <- optional_text("description", 16_384)
+      use mime_type <- optional_text("mime_type", 256)
+      use size <- decode.optional_field(
+        "size",
+        None,
+        decode.optional({
+          use size <- decode.then(decode.int)
+          case size >= 0 {
+            True -> decode.success(size)
+            False -> decode.failure(0, "nonnegative resource size")
+          }
+        }),
+      )
+      let path_decoder =
+        decode.then(decode.success(acp.file_path(uri)), fn(path) {
+          case path {
+            Ok(path) -> decode.success(path)
+            Error(_) -> decode.failure(None, "valid resource URI")
+          }
+        })
+      use path <- decode.then(path_decoder)
+      use annotations <- optional_dynamic("annotations")
+      use meta <- optional_dynamic("meta")
+      decode.success(acp.ResourceLink(
+        uri,
+        name,
+        title,
+        description,
+        mime_type,
+        size,
+        path,
+        annotations,
+        meta,
+      ))
+    },
+  )
 }
 
 fn acp_resource() -> decode.Decoder(acp.Resource) {

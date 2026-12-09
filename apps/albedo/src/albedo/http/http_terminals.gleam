@@ -9,6 +9,7 @@ import albedo_sdk/history
 import albedo_sdk/http_api as sdk_http_api
 import albedo_sdk/storage
 import gleam/bit_array
+import gleam/bool
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/http/request
@@ -151,7 +152,7 @@ pub fn attach(
         fn(_) {
           let startup = process.new_subject()
           let subject = process.new_subject()
-          let _ = albedo_clock.send_after(subject, 15_000, Tick)
+          let _timer = albedo_clock.send_after(subject, 15_000, Tick)
           process.send(startup, Open(cols, rows, restart))
           #(
             State(id, cwd, shell, subject, process.self()),
@@ -271,15 +272,15 @@ fn command_decoder() -> decode.Decoder(Command) {
 }
 
 fn parse_command(text: String) -> Result(Command, sdk_http_api.Failure) {
-  case string.code_unit_size(text) <= command_limit {
-    True ->
-      sdk_http_api.decode_json(
-        bit_array.from_string(text),
-        ["type", "data", "cols", "rows", "signal"],
-        command_decoder(),
-      )
-    False -> Error(sdk_http_api.invalid("terminal command exceeds 64 KiB"))
-  }
+  use <- bool.guard(
+    when: string.code_unit_size(text) > command_limit,
+    return: Error(sdk_http_api.invalid("terminal command exceeds 64 KiB")),
+  )
+  sdk_http_api.decode_json(
+    bit_array.from_string(text),
+    ["type", "data", "cols", "rows", "signal"],
+    command_decoder(),
+  )
 }
 
 fn handle(
@@ -310,7 +311,7 @@ fn handle(
             Error(_) -> mist.stop()
           }
         Error(detail) -> {
-          let _ =
+          let _sent =
             send_json(
               connection,
               json.object([
@@ -341,12 +342,12 @@ fn handle(
         Error(_) -> mist.stop()
       }
     mist.Custom(Terminal(terminals.TerminalClosed)) -> {
-      let _ =
+      let _sent =
         send_json(connection, json.object([#("type", json.string("closed"))]))
       mist.stop()
     }
     mist.Custom(Tick) -> {
-      let _ = albedo_clock.send_after(state.subject, 15_000, Tick)
+      let _timer = albedo_clock.send_after(state.subject, 15_000, Tick)
       case
         send_json(connection, json.object([#("type", json.string("pong"))]))
       {
@@ -358,72 +359,84 @@ fn handle(
       terminals.input(state.id, bytes)
       mist.continue(state)
     }
-    mist.Text(text) ->
-      case parse_command(text) {
-        Ok(Ping) ->
-          case
-            send_json(connection, json.object([#("type", json.string("pong"))]))
-          {
-            Ok(_) -> mist.continue(state)
-            Error(_) -> mist.stop()
-          }
-        Ok(Input(data)) -> {
-          terminals.input(state.id, bit_array.from_string(data))
-          mist.continue(state)
-        }
-        Ok(Resize(cols, rows)) -> {
-          terminals.resize(state.id, cols, rows)
-          mist.continue(state)
-        }
-        Ok(Signal(sig)) -> {
-          terminals.signal(state.id, sig)
-          mist.continue(state)
-        }
-        Ok(Restart(cols, rows)) -> {
-          let outcome =
-            terminals.attach(
-              state.id,
-              state.cwd,
-              state.shell,
-              cols,
-              rows,
-              True,
-              fn(event) { process.send(state.subject, Terminal(event)) },
-            )
-          case outcome {
-            Ok(ready) ->
-              case send_ready(connection, ready) {
-                Ok(_) ->
-                  mist.continue(
-                    State(..state, cwd: ready.cwd, shell: ready.shell),
-                  )
-                Error(_) -> mist.stop()
-              }
-            Error(detail) -> {
-              let _ =
-                send_json(
-                  connection,
-                  json.object([
-                    #("type", json.string("error")),
-                    #("detail", json.string(detail)),
-                  ]),
-                )
-              mist.continue(state)
-            }
-          }
-        }
-        Error(failure) -> {
-          let _ =
-            send_json(
-              connection,
-              json.object([
-                #("type", json.string("error")),
-                #("detail", json.string(failure.detail)),
-              ]),
-            )
-          mist.continue(state)
-        }
-      }
+    mist.Text(text) -> handle_text(state, text, connection)
     mist.Closed | mist.Shutdown -> mist.stop()
+  }
+}
+
+fn handle_text(
+  state: State,
+  text: String,
+  connection: mist.WebsocketConnection,
+) -> mist.Next(State, Event) {
+  case parse_command(text) {
+    Ok(Ping) ->
+      case
+        send_json(connection, json.object([#("type", json.string("pong"))]))
+      {
+        Ok(_) -> mist.continue(state)
+        Error(_) -> mist.stop()
+      }
+    Ok(Input(data)) -> {
+      terminals.input(state.id, bit_array.from_string(data))
+      mist.continue(state)
+    }
+    Ok(Resize(cols, rows)) -> {
+      terminals.resize(state.id, cols, rows)
+      mist.continue(state)
+    }
+    Ok(Signal(sig)) -> {
+      terminals.signal(state.id, sig)
+      mist.continue(state)
+    }
+    Ok(Restart(cols, rows)) -> handle_restart(state, cols, rows, connection)
+    Error(failure) -> {
+      let _sent =
+        send_json(
+          connection,
+          json.object([
+            #("type", json.string("error")),
+            #("detail", json.string(failure.detail)),
+          ]),
+        )
+      mist.continue(state)
+    }
+  }
+}
+
+fn handle_restart(
+  state: State,
+  cols: Int,
+  rows: Int,
+  connection: mist.WebsocketConnection,
+) -> mist.Next(State, Event) {
+  let outcome =
+    terminals.attach(
+      state.id,
+      state.cwd,
+      state.shell,
+      cols,
+      rows,
+      True,
+      fn(event) { process.send(state.subject, Terminal(event)) },
+    )
+  case outcome {
+    Ok(ready) ->
+      case send_ready(connection, ready) {
+        Ok(_) ->
+          mist.continue(State(..state, cwd: ready.cwd, shell: ready.shell))
+        Error(_) -> mist.stop()
+      }
+    Error(detail) -> {
+      let _sent =
+        send_json(
+          connection,
+          json.object([
+            #("type", json.string("error")),
+            #("detail", json.string(detail)),
+          ]),
+        )
+      mist.continue(state)
+    }
   }
 }

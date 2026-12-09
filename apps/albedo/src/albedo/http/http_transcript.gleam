@@ -648,50 +648,69 @@ fn content_walk(
             kept,
             used,
           )
-        [part, ..] -> {
-          use #(field, text) <- result.try(stored_text(ledger, id, part))
-          use #(piece, next_offset, complete) <- result.try(
-            text
-            |> result.try(sdk_http_api.content_slice(_, cursor.offset, 262_144))
-            |> result.replace_error(
-              refusal.failure(refusal.ContentUnavailable(
-                "entry content is unavailable",
-              )),
-            ),
+        [part, ..] ->
+          content_walk_part(
+            ledger,
+            id,
+            entries,
+            entry_id,
+            part,
+            cursor,
+            kept,
+            used,
           )
-          let encoded =
-            json.object([
-              #("entry_id", json.string(entry_id)),
-              #("field", json.string(field)),
-              #("offset_bytes", json.int(cursor.offset)),
-              #("encoding", json.string("utf8")),
-              #("text", json.string(piece)),
-              #("complete", json.bool(complete)),
-            ])
-          let size = sdk_http_api.encoded_size(encoded)
-          case used > 0 && used + size > content_batch_bytes {
-            True ->
-              Ok(#(
-                list.reverse(kept),
-                Some(ContentCursor(cursor.entry, cursor.part, cursor.offset)),
-              ))
-            False -> {
-              let following = case complete {
-                True -> ContentCursor(cursor.entry, cursor.part + 1, 0)
-                False -> ContentCursor(cursor.entry, cursor.part, next_offset)
-              }
-              content_walk(
-                ledger,
-                id,
-                entries,
-                following,
-                [encoded, ..kept],
-                used + size,
-              )
-            }
-          }
-        }
       }
+  }
+}
+
+fn content_walk_part(
+  ledger: store.Store,
+  id: String,
+  entries: List(#(String, List(history_projection.Part))),
+  entry_id: String,
+  part: history_projection.Part,
+  cursor: ContentCursor,
+  kept: List(json.Json),
+  used: Int,
+) -> Result(#(List(json.Json), Option(ContentCursor)), sdk_http_api.Failure) {
+  use #(field, text) <- result.try(stored_text(ledger, id, part))
+  use #(piece, next_offset, complete) <- result.try(
+    text
+    |> result.try(sdk_http_api.content_slice(_, cursor.offset, 262_144))
+    |> result.replace_error(
+      refusal.failure(refusal.ContentUnavailable("entry content is unavailable")),
+    ),
+  )
+  let encoded =
+    json.object([
+      #("entry_id", json.string(entry_id)),
+      #("field", json.string(field)),
+      #("offset_bytes", json.int(cursor.offset)),
+      #("encoding", json.string("utf8")),
+      #("text", json.string(piece)),
+      #("complete", json.bool(complete)),
+    ])
+  let size = sdk_http_api.encoded_size(encoded)
+  case used > 0 && used + size > content_batch_bytes {
+    True ->
+      Ok(#(
+        list.reverse(kept),
+        Some(ContentCursor(cursor.entry, cursor.part, cursor.offset)),
+      ))
+    False -> {
+      let following = case complete {
+        True -> ContentCursor(cursor.entry, cursor.part + 1, 0)
+        False -> ContentCursor(cursor.entry, cursor.part, next_offset)
+      }
+      content_walk(
+        ledger,
+        id,
+        entries,
+        following,
+        [encoded, ..kept],
+        used + size,
+      )
+    }
   }
 }
 
@@ -747,41 +766,47 @@ fn fitted_image(
 ) -> #(String, BitArray) {
   let #(mime, width, height, _) = types.image_meta(image)
   case requested_edge {
-    Some(edge) ->
-      case int.max(width, height) > edge {
-        False -> #(mime, bytes)
-        True ->
-          case types.image_data(image) {
-            types.StoredData(hash:, ..) ->
-              case stored_images.thumbnail(ledger, hash, edge) {
-                Ok(Some(cached)) -> cached
-                Ok(None) | Error(_) ->
-                  case renderer.fit_webp_bytes(bytes, edge) {
-                    Ok(#(fitted_mime, fitted_bytes, _, _, _)) -> {
-                      let _ =
-                        stored_images.save_thumbnail(
-                          ledger,
-                          hash,
-                          edge,
-                          fitted_mime,
-                          fitted_bytes,
-                        )
-                      #(fitted_mime, fitted_bytes)
-                    }
-                    Error(_) -> #(mime, bytes)
-                  }
-              }
-            types.InlineData(_) ->
-              case renderer.fit_webp_bytes(bytes, edge) {
-                Ok(#(fitted_mime, fitted_bytes, _, _, _)) -> #(
+    Some(edge) if width > edge || height > edge ->
+      fit_image_to_edge(ledger, image, mime, bytes, edge)
+    _ -> #(mime, bytes)
+  }
+}
+
+fn fit_image_to_edge(
+  ledger: store.Store,
+  image: types.Image,
+  mime: String,
+  bytes: BitArray,
+  edge: Int,
+) -> #(String, BitArray) {
+  case types.image_data(image) {
+    types.StoredData(hash:, ..) ->
+      case stored_images.thumbnail(ledger, hash, edge) {
+        Ok(Some(cached)) -> cached
+        Ok(None) | Error(_) ->
+          case renderer.fit_webp_bytes(bytes, edge) {
+            Ok(#(fitted_mime, fitted_bytes, _, _, _)) -> {
+              let _saved =
+                stored_images.save_thumbnail(
+                  ledger,
+                  hash,
+                  edge,
                   fitted_mime,
                   fitted_bytes,
                 )
-                Error(_) -> #(mime, bytes)
-              }
+              #(fitted_mime, fitted_bytes)
+            }
+            Error(_) -> #(mime, bytes)
           }
       }
-    None -> #(mime, bytes)
+    types.InlineData(_) ->
+      case renderer.fit_webp_bytes(bytes, edge) {
+        Ok(#(fitted_mime, fitted_bytes, _, _, _)) -> #(
+          fitted_mime,
+          fitted_bytes,
+        )
+        Error(_) -> #(mime, bytes)
+      }
   }
 }
 

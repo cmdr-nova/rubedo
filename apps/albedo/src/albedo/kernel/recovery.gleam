@@ -3,6 +3,7 @@
 //// monotonic milliseconds.
 
 import albedo/kernel/cell_status
+import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/int
@@ -72,10 +73,8 @@ pub fn backoff(place: Place, attempts: Int) -> Int {
 }
 
 fn power_of_two(exponent: Int) -> Int {
-  case exponent <= 0 {
-    True -> 1
-    False -> 2 * power_of_two(exponent - 1)
-  }
+  use <- bool.guard(when: exponent <= 0, return: 1)
+  2 * power_of_two(exponent - 1)
 }
 
 pub fn no_hello(reachability: Reachability) -> Hello {
@@ -122,10 +121,8 @@ pub fn accepts_timer(timer: ReattachTimer(identity), fired: identity) -> Bool {
 /// `claims_by`, the deadline the last `open_claims` set. A turn's opening
 /// waits on the claims for the calls a crash cut off, so they share it.
 pub fn claim_wait(claims_by: Int, now: Int) -> Result(Int, Nil) {
-  case claims_by > now {
-    True -> Ok(claims_by - now)
-    False -> Error(Nil)
-  }
+  use <- bool.guard(when: claims_by <= now, return: Error(Nil))
+  Ok(claims_by - now)
 }
 
 /// The cell id and done frame a cell claim's answer carries, when the cell

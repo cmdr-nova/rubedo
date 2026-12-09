@@ -10,6 +10,7 @@ import albedo_sdk/images
 import albedo_sdk/storage as handle
 import albedo_sdk/store
 import albedo_sqlite/generated/sql/backup_sql
+import gleam/bool
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
@@ -57,58 +58,7 @@ fn migrate_image_pages(
         [] ->
           cell_images_sql.record_applied(db:)
           |> result.replace(#(0, None))
-        _ -> {
-          use _ <- result.try(
-            case
-              moved == 0
-              && list.any(rows, fn(row) {
-                cell_codec.has_inline_image(row.payload)
-              })
-            {
-              True -> backup_before_migration(db, backup)
-              False -> Ok(Nil)
-            },
-          )
-          use count <- result.try(
-            store.transaction(db, fn() {
-              list.try_fold(rows, 0, fn(count, row) {
-                case cell_codec.has_inline_image(row.payload) {
-                  False -> Ok(count)
-                  True -> {
-                    use decoded <- result.try(
-                      cell_codec.unpack(row.payload, fn(_) { Error(Nil) })
-                      |> result.replace_error("invalid legacy cell image"),
-                    )
-                    case decoded {
-                      Ok(outcome) -> {
-                        use stored <- result.try(images.store_images(
-                          handle.host(storage),
-                          db,
-                          outcome.images,
-                        ))
-                        use _ <- result.try(
-                          cell_images_sql.rewrite_image_payload(
-                            db:,
-                            payload: Some(
-                              cell_codec.pack(Ok(
-                                python.Outcome(..outcome, images: stored),
-                              )),
-                            ),
-                            row_id: row.row_id,
-                          ),
-                        )
-                        Ok(count + 1)
-                      }
-                      Error(_) -> Error("invalid legacy cell result")
-                    }
-                  }
-                }
-              })
-            }),
-          )
-          let assert Ok(last) = list.last(rows)
-          Ok(#(count, Some(last.row_id)))
-        }
+        _ -> migrate_page_rows(storage, db, backup, moved, rows)
       }
     })
   case page {
@@ -116,6 +66,69 @@ fn migrate_image_pages(
     Ok(#(count, Some(last))) ->
       migrate_image_pages(storage, backup, last, moved + count)
     Ok(#(_, None)) -> Ok(moved)
+  }
+}
+
+fn migrate_page_rows(
+  storage: store.Store,
+  db: sqlight.Connection,
+  backup: String,
+  moved: Int,
+  rows: List(cell_images_sql.LegacyImagePageRow),
+) -> Result(#(Int, option.Option(Int)), String) {
+  use _ <- result.try(
+    case
+      moved == 0
+      && list.any(rows, fn(row) { cell_codec.has_inline_image(row.payload) })
+    {
+      True -> backup_before_migration(db, backup)
+      False -> Ok(Nil)
+    },
+  )
+  use count <- result.try(
+    store.transaction(db, fn() {
+      list.try_fold(rows, 0, fn(count, row) {
+        migrate_image_row(storage, db, count, row)
+      })
+    }),
+  )
+  use last <- result.try(
+    list.last(rows) |> result.replace_error("empty legacy image page"),
+  )
+  Ok(#(count, Some(last.row_id)))
+}
+
+fn migrate_image_row(
+  storage: store.Store,
+  db: sqlight.Connection,
+  count: Int,
+  row: cell_images_sql.LegacyImagePageRow,
+) -> Result(Int, String) {
+  use <- bool.guard(
+    when: !cell_codec.has_inline_image(row.payload),
+    return: Ok(count),
+  )
+  use decoded <- result.try(
+    cell_codec.unpack(row.payload, fn(_) { Error(Nil) })
+    |> result.replace_error("invalid legacy cell image"),
+  )
+  case decoded {
+    Ok(outcome) -> {
+      use stored <- result.try(images.store_images(
+        handle.host(storage),
+        db,
+        outcome.images,
+      ))
+      use _ <- result.try(cell_images_sql.rewrite_image_payload(
+        db:,
+        payload: Some(
+          cell_codec.pack(Ok(python.Outcome(..outcome, images: stored))),
+        ),
+        row_id: row.row_id,
+      ))
+      Ok(count + 1)
+    }
+    Error(_) -> Error("invalid legacy cell result")
   }
 }
 

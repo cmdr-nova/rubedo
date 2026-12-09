@@ -8,6 +8,7 @@ import albedo_sdk/editor_mcp
 import albedo_sdk/history
 import albedo_sdk/storage
 import albedo_sdk/store
+import gleam/bool
 import gleam/json
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -137,18 +138,14 @@ pub fn resolve_overlay(
   id: String,
   enabled: Bool,
 ) -> Result(Option(acp_attachments.Overlay), Refusal) {
-  case enabled {
-    False -> Ok(None)
-    True -> {
-      case marker {
-        None -> Ok(None)
-        Some(identities) ->
-          case acp_attachments.read(id).1 {
-            None if identities != "[]" -> Error(refusal.OverlayReattachRequired)
-            overlay -> Ok(overlay)
-          }
+  use <- bool.guard(when: !enabled, return: Ok(None))
+  case marker {
+    None -> Ok(None)
+    Some(identities) ->
+      case acp_attachments.read(id).1 {
+        None if identities != "[]" -> Error(refusal.OverlayReattachRequired)
+        overlay -> Ok(overlay)
       }
-    }
   }
 }
 
