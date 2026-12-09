@@ -17,6 +17,7 @@ import albedo/kernel/driver
 import albedo/kernel/kernel_link_fixture
 import albedo/kernel/link
 import albedo/runtime
+import albedo/runtime/admission
 import albedo/runtime/kernels
 import albedo/runtime/state as runtime_state
 import albedo/session/session_fixture
@@ -97,6 +98,9 @@ fn held(host: runtime.Runtime) -> List(#(String, Pid)) {
   |> list.map(fn(entry) { #(entry.0, { entry.1 }.kernel) })
 }
 
+type Waiter =
+  #(admission.Ticket, Subject(Result(runtime.Session, python.Error)))
+
 type Outcome {
   Ready
   Failed
@@ -133,32 +137,8 @@ fn scenario(waiters: Int, cancelled: List(Int), outcome: Outcome) -> Nil {
         ))
       #(ticket, answer)
     })
-  // Every waiter joins one boot, and none is answered before it starts.
-  let opening =
-    list.fold(
-      answers,
-      process.new_selector() |> process.select_map(openings, Ok),
-      fn(selector, waiter) { process.select_map(selector, waiter.1, Error) },
-    )
-    |> process.selector_receive_forever
-  let assert Ok(opening) = opening as "a waiter was answered before the boot"
-  list.index_map(answers, fn(waiter, index) {
-    case list.contains(cancelled, index) {
-      True -> runtime.cancel_request_ticket(waiter.0)
-      False -> Nil
-    }
-  })
   let described = string.inspect(#(waiters, cancelled, outcome))
-  // A cancelled waiter is answered at once, before the boot finishes.
-  list.index_map(answers, fn(waiter, index) {
-    case list.contains(cancelled, index) {
-      True -> {
-        let assert Error(_) = process.receive_forever(waiter.1) as described
-        Nil
-      }
-      False -> Nil
-    }
-  })
+  let opening = cancel_before_release(answers, openings, cancelled, described)
   process.send(opening.release, case outcome {
     Ready -> Ok(Nil)
     Failed -> Error("boot failed on purpose")
@@ -170,41 +150,12 @@ fn scenario(waiters: Int, cancelled: List(Int), outcome: Outcome) -> Nil {
     }
     Failed -> []
   }
-  let kernels =
-    list.index_map(answers, fn(waiter, index) {
-      case list.contains(cancelled, index) {
-        True -> []
-        False ->
-          case process.receive_forever(waiter.1), outcome {
-            Ok(session), Ready -> [session.kernel]
-            Error(_), Failed -> []
-            other, _ -> panic as string.inspect(#(described, other))
-          }
-      }
-    })
-    |> list.flatten
-    |> list.unique
+  let kernels = collect_kernels(answers, cancelled, outcome, described)
   // Each waiter had exactly one answer.
   list.each(answers, fn(waiter) {
     assert process.receive(waiter.1, 0) == Error(Nil) as described
   })
-  case outcome, kept {
-    Ready, True -> {
-      let assert [kernel] = kernels as described
-      assert process.is_alive(kernel) as described
-      assert held(host) == [#("booting", kernel)] as described
-    }
-    Ready, False -> {
-      // Nobody waits any more: the booted kernel is ended, never loaded.
-      list.each(launched, fn(kernel) {
-        assert await_down(kernel) as described
-      })
-      assert held(host) == [] as described
-    }
-    Failed, _ -> {
-      assert held(host) == [] as described
-    }
-  }
+  check_held_kernels(host, outcome, kept, kernels, launched, described)
   runtime.stop(host)
   // Whatever booted is ended by now, and no cell ever reached it.
   list.each(launched, fn(kernel) {
@@ -230,4 +181,86 @@ pub fn every_waiter_on_a_boot_gets_one_answer_and_an_unwanted_kernel_ends_test_(
     scenario(2, [1], outcome)
     scenario(2, [0, 1], outcome)
   })
+}
+
+fn cancel_before_release(
+  answers: List(Waiter),
+  openings: Subject(Opening),
+  cancelled: List(Int),
+  described: String,
+) -> Opening {
+  let opening =
+    list.fold(
+      answers,
+      process.new_selector() |> process.select_map(openings, Ok),
+      fn(selector, waiter) { process.select_map(selector, waiter.1, Error) },
+    )
+    |> process.selector_receive_forever
+  let assert Ok(opening) = opening as "a waiter was answered before the boot"
+  list.index_map(answers, fn(waiter, index) {
+    case list.contains(cancelled, index) {
+      True -> runtime.cancel_request_ticket(waiter.0)
+      False -> Nil
+    }
+  })
+  // A cancelled waiter is answered at once, before the boot finishes.
+  list.index_map(answers, fn(waiter, index) {
+    case list.contains(cancelled, index) {
+      True -> {
+        let assert Error(_) = process.receive_forever(waiter.1) as described
+        Nil
+      }
+      False -> Nil
+    }
+  })
+
+  opening
+}
+
+fn collect_kernels(
+  answers: List(Waiter),
+  cancelled: List(Int),
+  outcome: Outcome,
+  described: String,
+) -> List(Pid) {
+  list.index_map(answers, fn(waiter, index) {
+    case list.contains(cancelled, index) {
+      True -> []
+      False ->
+        case process.receive_forever(waiter.1), outcome {
+          Ok(session), Ready -> [session.kernel]
+          Error(_), Failed -> []
+          other, _ -> panic as string.inspect(#(described, other))
+        }
+    }
+  })
+  |> list.flatten
+  |> list.unique
+}
+
+fn check_held_kernels(
+  host: runtime.Runtime,
+  outcome: Outcome,
+  kept: Bool,
+  kernels: List(Pid),
+  launched: List(Pid),
+  described: String,
+) -> Nil {
+  case outcome, kept {
+    Ready, True -> {
+      let assert [kernel] = kernels as described
+      assert process.is_alive(kernel) as described
+      assert held(host) == [#("booting", kernel)] as described
+    }
+    Ready, False -> {
+      // Nobody waits any more: the booted kernel is ended, never loaded.
+      list.each(launched, fn(kernel) {
+        assert await_down(kernel) as described
+      })
+      assert held(host) == [] as described
+    }
+    Failed, _ -> {
+      assert held(host) == [] as described
+    }
+  }
 }
