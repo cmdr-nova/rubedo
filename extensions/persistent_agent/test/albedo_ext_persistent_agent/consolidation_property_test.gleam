@@ -186,20 +186,7 @@ pub fn plans_follow_the_documented_rules_test() -> Nil {
   }
   assert list.length(merges) <= case_.width
   assert list.unique(taken) == taken
-  list.each(batches, fn(batch) {
-    assert consecutive(frontier, batch)
-    let same_level = list.unique(list.map(batch, fn(m) { m.level }))
-    case list.length(batch) {
-      4 -> {
-        assert case_.sizes == Groups
-        assert list.length(same_level) == 1
-      }
-      2 -> Nil
-      _ -> panic as "a batch is neither a run of four nor a pair"
-    }
-    assert !list.contains(case_.failed, ids(batch))
-    assert !list.any(ids(batch), list.contains(case_.written, _))
-  })
+  list.each(batches, fn(batch) { check_batch(case_, frontier, batch) })
   // The newest group merges only when it is all there is and nothing was
   // written this compaction.
   let newest = newest_group(frontier)
@@ -215,6 +202,25 @@ pub fn plans_follow_the_documented_rules_test() -> Nil {
     [] -> Nil
     [_, ..] -> check(run(case_, True) == Error(Nil))
   }
+}
+
+fn check_batch(
+  case_: Case,
+  frontier: List(consolidation.Memory),
+  batch: List(consolidation.Memory),
+) -> Nil {
+  assert consecutive(frontier, batch)
+  let same_level = list.unique(list.map(batch, fn(m) { m.level }))
+  case list.length(batch) {
+    4 -> {
+      assert case_.sizes == Groups
+      assert list.length(same_level) == 1
+    }
+    2 -> Nil
+    _ -> panic as "a batch is neither a run of four nor a pair"
+  }
+  assert !list.contains(case_.failed, ids(batch))
+  assert !list.any(ids(batch), list.contains(case_.written, _))
 }
 
 fn check(holds: Bool) -> Nil {
