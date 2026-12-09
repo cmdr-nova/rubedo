@@ -38,27 +38,29 @@ fn daemon(harness: h.Harness) -> extension.Daemon {
     harness.home,
     inbox.extension_inbox(),
     fn(_, _, _) { Error("no upstream") },
-    fn(_, _) { [] },
-    fn(_) { fn(_, _) { [] } },
+    empty_list,
+    fn(_) { empty_list },
     fn() { [] },
     fn() { Ok([]) },
     fn(_, _, _) { Nil },
     fn(_, _) { Nil },
     fn(_, _) { "" },
-    fn(session) {
-      command.Context(
-        fn(_) { panic as "no session state is read" },
-        session,
-        fn() { Error(Nil) },
-      )
-    },
+    command_context,
     fn(_) { Ok(session_control.RunningState(True)) },
-    fn() { Error(Nil) },
+    unavailable,
     jobs.capability(harness.home),
     locations.capability(),
     worktree.origins(),
     fn(_) { dict.new() },
     extension.unscoped(runtime.ledger(harness.host)),
+  )
+}
+
+fn command_context(session: String) -> command.Context {
+  command.Context(
+    fn(_) { panic as "no session state is read" },
+    session,
+    unavailable,
   )
 }
 
@@ -118,4 +120,12 @@ pub fn an_added_item_reaches_the_next_turn_as_one_note_test() -> Nil {
   assert string.contains(before, "write the release notes")
   assert !string.contains(sent, "notify nobody")
   h.stop(harness)
+}
+
+fn empty_list(_: a, _: b) -> List(c) {
+  []
+}
+
+fn unavailable() -> Result(a, Nil) {
+  Error(Nil)
 }
