@@ -82,111 +82,13 @@ fn run_case(hold_by_hook: Bool, empty_after_reset: Bool) -> #(Int, Int) {
   process.send(step_ref, 0)
   let steer_pending = process.new_subject()
   process.send(steer_pending, !hold_by_hook)
-  let hook_ext =
-    extension.Extension(
-      "quiet-reset-fixture",
-      "raises quiet on c1 and optionally holds via Stopping",
-      [],
-      [
-        extension.HookPlugin(fn(_, event) {
-          case event {
-            hook.Calling(call) if call.id == "c1" -> {
-              let _ = turn.quiet(activity)
-              hook.Verdict(..hook.proceed, block: Some("quieted"))
-            }
-            hook.Stopping(held: 0, ..) if hold_by_hook ->
-              hook.Verdict(..hook.proceed, block: Some("keep going"))
-            _ -> hook.proceed
-          }
-        }),
-      ],
-      extension.no_initialise,
-      tables: [],
-      uses: [],
-    )
+  let hook_ext = quiet_hook(activity, hold_by_hook)
   let assert Ok(host) = runtime.start_with_extensions(":memory:", [hook_ext])
   session_fixture.initialise(host)
   session_fixture.create(host, "s", "/tmp")
   let assert Ok(prepared) = runtime.prepare_session(host, "s", "/tmp")
-  let upstream =
-    extension.Upstream(
-      endpoint: "fixture",
-      protocol: types.Responses,
-      stream: fn(_, _) {
-        let assert Ok(n) = process.receive(step_ref, 100)
-        process.send(step_ref, n + 1)
-        process.send(calls, n)
-        Ok(case n, empty_after_reset {
-          0, _ -> tool_turn("c1")
-          1, True -> text_turn("")
-          1, False -> tool_turn("c2")
-          _, _ -> text_turn("done " <> int.to_string(n))
-        })
-      },
-      explain: fn(_) { None },
-      account: fn() { None },
-      cache_marks: fn(_) { [] },
-      images: types.any_images,
-      output: extension.NoCeiling,
-      resolved_effort: None,
-      model_info: None,
-      count: None,
-    )
-  let state =
-    loop.Loop(
-      "model",
-      None,
-      host,
-      prepared,
-      fn() { Error("unused") },
-      loop.Unpinned,
-      upstream,
-      fn(event) {
-        case event {
-          view.Retry(reason: "model ended its turn without a reply", ..) ->
-            process.send(nudges, Nil)
-          _ -> Nil
-        }
-        True
-      },
-      "gen-1",
-      fn(_, _, _, _, _) { True },
-      fn(_, _, _, _, _) { True },
-      fn(_) { Nil },
-      fn(_) { Nil },
-      fn(_, _, _, _, _) { Ok(#(1, Some(1))) },
-      fn(_, _, _, _, _, _) { Nil },
-      fn() {
-        let assert Ok(send_steer) = process.receive(steer_pending, 100)
-        process.send(steer_pending, False)
-        case send_steer {
-          True -> Ok(#(2, [types.User("steering")]))
-          False -> Ok(#(2, []))
-        }
-      },
-      fn(_) { Nil },
-      fn(_) { Nil },
-      "s",
-      "provider",
-      "run-1",
-      None,
-      fn(_) { Nil },
-      False,
-      0,
-      fn(_) { Ok(#(1, [])) },
-      0,
-      0,
-      fn() { Ok(loop.Unchanged) },
-      fn() { turn.quieted(stop) },
-      fn() { turn.quieted(stop) },
-      fn() { turn.unquiet(stop) },
-      repetition.new(),
-      True,
-      False,
-      None,
-      Some("start"),
-      result_view.fresh(),
-    )
+  let upstream = scripted_upstream(step_ref, calls, empty_after_reset)
+  let state = quiet_loop(host, prepared, upstream, nudges, steer_pending, stop)
   let initial = [
     transcript.Entry(types.User("start"), Some(1), None, None, None, None, True),
   ]
@@ -213,4 +115,139 @@ pub fn steering_resets_quiet_and_empty_reply_permission_test() -> Nil {
 pub fn stopping_hook_resets_quiet_and_empty_reply_permission_test() -> Nil {
   run_case(True, False) |> should.equal(#(3, 0))
   run_case(True, True) |> should.equal(#(3, 1))
+}
+
+fn quiet_hook(
+  activity: turn.Activity,
+  hold_by_hook: Bool,
+) -> extension.Extension {
+  extension.Extension(
+    "quiet-reset-fixture",
+    "raises quiet on c1 and optionally holds via Stopping",
+    [],
+    [
+      extension.HookPlugin(fn(_, event) {
+        case event {
+          hook.Calling(call) if call.id == "c1" -> {
+            let _ = turn.quiet(activity)
+            hook.Verdict(..hook.proceed, block: Some("quieted"))
+          }
+          hook.Stopping(held: 0, ..) if hold_by_hook ->
+            hook.Verdict(..hook.proceed, block: Some("keep going"))
+          _ -> hook.proceed
+        }
+      }),
+    ],
+    extension.no_initialise,
+    tables: [],
+    uses: [],
+  )
+}
+
+fn scripted_upstream(
+  step_ref: process.Subject(Int),
+  calls: process.Subject(Int),
+  empty_after_reset: Bool,
+) -> extension.Upstream {
+  extension.Upstream(
+    endpoint: "fixture",
+    protocol: types.Responses,
+    stream: fn(_, _) {
+      let assert Ok(n) = process.receive(step_ref, 100)
+      process.send(step_ref, n + 1)
+      process.send(calls, n)
+      Ok(case n, empty_after_reset {
+        0, _ -> tool_turn("c1")
+        1, True -> text_turn("")
+        1, False -> tool_turn("c2")
+        _, _ -> text_turn("done " <> int.to_string(n))
+      })
+    },
+    explain: fn(_) { None },
+    account: fn() { None },
+    cache_marks: fn(_) { [] },
+    images: types.any_images,
+    output: extension.NoCeiling,
+    resolved_effort: None,
+    model_info: None,
+    count: None,
+  )
+}
+
+fn drain_steering(
+  steer_pending: process.Subject(Bool),
+) -> Result(#(Int, List(types.Input)), String) {
+  let assert Ok(send_steer) = process.receive(steer_pending, 100)
+  process.send(steer_pending, False)
+  case send_steer {
+    True -> Ok(#(2, [types.User("steering")]))
+    False -> Ok(#(2, []))
+  }
+}
+
+fn publish_retry(nudges: process.Subject(Nil), event: view.Event) -> Bool {
+  case event {
+    view.Retry(reason: "model ended its turn without a reply", ..) ->
+      process.send(nudges, Nil)
+    _ -> Nil
+  }
+  True
+}
+
+fn quiet_loop(
+  host: runtime.Runtime,
+  prepared: runtime.Prepared,
+  upstream: extension.Upstream,
+  nudges: process.Subject(Nil),
+  steer_pending: process.Subject(Bool),
+  stop: turn.Latch,
+) -> loop.Loop {
+  loop.Loop(
+    "model",
+    None,
+    host,
+    prepared,
+    fn() { Error("unused") },
+    loop.Unpinned,
+    upstream,
+    publish_retry(nudges, _),
+    "gen-1",
+    accept_progress,
+    accept_progress,
+    ignore_report,
+    ignore_report,
+    fn(_, _, _, _, _) { Ok(#(1, Some(1))) },
+    fn(_, _, _, _, _, _) { Nil },
+    fn() { drain_steering(steer_pending) },
+    ignore_report,
+    ignore_report,
+    "s",
+    "provider",
+    "run-1",
+    None,
+    ignore_report,
+    False,
+    0,
+    fn(_) { Ok(#(1, [])) },
+    0,
+    0,
+    fn() { Ok(loop.Unchanged) },
+    fn() { turn.quieted(stop) },
+    fn() { turn.quieted(stop) },
+    fn() { turn.unquiet(stop) },
+    repetition.new(),
+    True,
+    False,
+    None,
+    Some("start"),
+    result_view.fresh(),
+  )
+}
+
+fn accept_progress(_: Int, _: Int, _: Int, _: String, _: String) -> Bool {
+  True
+}
+
+fn ignore_report(_: a) -> Nil {
+  Nil
 }
