@@ -66,6 +66,13 @@ pub fn a_converse_reply_arrives_whole_at_any_chunking_test_() -> albedo_property
 
 // ---- cancelled or broken responses ---------------------------------------------
 
+type FaultScenario =
+  #(
+    List(peer.Action),
+    fn(types.Event) -> types.Control,
+    fn(Result(types.Turn, types.Error)) -> Nil,
+  )
+
 type Fault {
   /// The caller stops at its nth callback.
   Cancel(Int)
@@ -143,54 +150,9 @@ pub fn a_cancelled_or_broken_converse_response_yields_no_turn_test_() -> albedo_
   let count = list.length(frames)
   let all = [types.Responded(200), ..converse_events.expected_events(reply)]
   let prefix = fn(n: Int) { list.take(frames, n % { count + 1 }) }
-  // An empty chunk would end the chunked body, so send none instead.
-  let send = fn(parts: List(BitArray)) {
-    case bit_array.concat(parts) {
-      <<>> -> []
-      bytes -> [Send(bytes)]
-    }
-  }
   let #(actions, on_event, check) = case fault {
-    Cancel(n) -> {
-      let n = n % list.length(all)
-      #(
-        [Headers, ..list.append(send(frames), [Finish])],
-        fn(event) {
-          peer.record(event)
-          case recorded() > n {
-            True -> types.Stop
-            False -> types.Continue
-          }
-        },
-        fn(result) {
-          assert result == Error(types.Cancelled)
-          assert peer.events() == list.take(all, n + 1)
-        },
-      )
-    }
-    Exception(n, row) -> {
-      let assert Ok(#(kind, header, name, payload, reason, status)) =
-        list.drop(exceptions, row % list.length(exceptions)) |> list.first
-      let failure =
-        peer.frame([#(":message-type", kind), #(header, name)], <<payload:utf8>>)
-      #(
-        [
-          Headers,
-          ..list.append(send(list.append(prefix(n), [failure])), [Finish])
-        ],
-        keep,
-        fn(result) {
-          let assert Error(types.Refused(actual, actual_status, detail)) =
-            result
-          assert refusal_name(actual) == reason
-          assert actual_status == status
-          assert string.contains(detail, name)
-          // What came before the failure was still delivered, in order.
-          let seen = peer.events()
-          assert list.take(all, list.length(seen)) == seen
-        },
-      )
-    }
+    Cancel(n) -> cancel_after(n, all, frames)
+    Exception(n, row) -> exception_after(n, row, all, prefix)
     Corrupt(n) -> {
       let n = n % count
       let frames =
@@ -200,54 +162,32 @@ pub fn a_cancelled_or_broken_converse_response_yields_no_turn_test_() -> albedo_
             False -> frame
           }
         })
-      #([Headers, ..list.append(send(frames), [Finish])], keep, invalid(
+      #([Headers, ..list.append(send_frames(frames), [Finish])], keep, invalid(
         _,
         "CRC mismatch",
       ))
     }
-    Malformed(n, variant) -> {
-      let n = n % count
-      let assert Ok(bad) =
-        list.drop(
-          [
-            peer.frame([#(":message-type", "event")], <<"{}">>),
-            peer.frame([#(":message-type", "unknown")], <<"{}">>),
-            peer.frame([#(":message-type", "event"), #(":event-type", "text")], <<
-              255,
-            >>),
-            peer.frame([#(":message-type", "event"), #(":event-type", "text")], <<
-              "not JSON",
-            >>),
-          ],
-          variant % 4,
-        )
-        |> list.first
-      let frames =
-        list.index_map(frames, fn(frame, index) {
-          case index == n {
-            True -> bad
-            False -> frame
-          }
-        })
-      #([Headers, ..list.append(send(frames), [Finish])], keep, invalid(_, ""))
-    }
+    Malformed(n, variant) -> malformed_frame(n, variant, count, frames)
     Trailing -> #(
       [
         Headers,
-        ..list.append(send(list.append(frames, [<<0, 0, 1>>])), [Finish])
+        ..list.append(send_frames(list.append(frames, [<<0, 0, 1>>])), [Finish])
       ],
       keep,
       invalid(_, "inside a frame"),
     )
     Truncate(n) -> #(
-      [Headers, ..list.append(send(list.take(frames, n % count)), [Finish])],
+      [
+        Headers,
+        ..list.append(send_frames(list.take(frames, n % count)), [Finish])
+      ],
       keep,
       fn(result) {
         assert result == Error(types.UnexpectedEnd)
       },
     )
     Drop(n) -> #(
-      [Headers, ..list.append(send(prefix(n)), [Disconnect])],
+      [Headers, ..list.append(send_frames(prefix(n)), [Disconnect])],
       keep,
       fn(result) {
         let assert Error(types.ConnectionError(_)) = result
@@ -261,6 +201,99 @@ pub fn a_cancelled_or_broken_converse_response_yields_no_turn_test_() -> albedo_
   peer.stop(fixture)
   check(result)
   assert closed as "a failed response's connection stayed open"
+}
+
+/// An empty chunk would end the chunked body.
+fn send_frames(parts: List(BitArray)) -> List(peer.Action) {
+  case bit_array.concat(parts) {
+    <<>> -> []
+    bytes -> [Send(bytes)]
+  }
+}
+
+fn cancel_after(
+  n: Int,
+  all: List(types.Event),
+  frames: List(BitArray),
+) -> FaultScenario {
+  let n = n % list.length(all)
+  #(
+    [Headers, ..list.append(send_frames(frames), [Finish])],
+    fn(event) {
+      peer.record(event)
+      case recorded() > n {
+        True -> types.Stop
+        False -> types.Continue
+      }
+    },
+    fn(result) {
+      assert result == Error(types.Cancelled)
+      assert peer.events() == list.take(all, n + 1)
+    },
+  )
+}
+
+fn exception_after(
+  n: Int,
+  row: Int,
+  all: List(types.Event),
+  prefix: fn(Int) -> List(BitArray),
+) -> FaultScenario {
+  let assert Ok(#(kind, header, name, payload, reason, status)) =
+    list.drop(exceptions, row % list.length(exceptions)) |> list.first
+  let failure =
+    peer.frame([#(":message-type", kind), #(header, name)], <<payload:utf8>>)
+  #(
+    [
+      Headers,
+      ..list.append(send_frames(list.append(prefix(n), [failure])), [Finish])
+    ],
+    keep,
+    fn(result) {
+      let assert Error(types.Refused(actual, actual_status, detail)) = result
+      assert refusal_name(actual) == reason
+      assert actual_status == status
+      assert string.contains(detail, name)
+      // What came before the failure was still delivered, in order.
+      let seen = peer.events()
+      assert list.take(all, list.length(seen)) == seen
+    },
+  )
+}
+
+fn malformed_frame(
+  n: Int,
+  variant: Int,
+  count: Int,
+  frames: List(BitArray),
+) -> FaultScenario {
+  let n = n % count
+  let assert Ok(bad) =
+    list.drop(
+      [
+        peer.frame([#(":message-type", "event")], <<"{}">>),
+        peer.frame([#(":message-type", "unknown")], <<"{}">>),
+        peer.frame([#(":message-type", "event"), #(":event-type", "text")], <<
+          255,
+        >>),
+        peer.frame([#(":message-type", "event"), #(":event-type", "text")], <<
+          "not JSON",
+        >>),
+      ],
+      variant % 4,
+    )
+    |> list.first
+  let frames =
+    list.index_map(frames, fn(frame, index) {
+      case index == n {
+        True -> bad
+        False -> frame
+      }
+    })
+  #([Headers, ..list.append(send_frames(frames), [Finish])], keep, invalid(
+    _,
+    "",
+  ))
 }
 
 fn fault() -> qcheck.Generator(Fault) {
