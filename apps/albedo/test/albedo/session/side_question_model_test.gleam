@@ -181,28 +181,7 @@ fn step(model: Model, op: Op) -> #(Model, Outcome) {
       Accepted,
     )
     Claim(id, target), Some(current) if current.id == id ->
-      case current.status {
-        Answered(answer, NotContinued) -> #(
-          Model(
-            ..model,
-            exchange: Some(
-              Exchange(..current, status: Answered(answer, Continuing(target))),
-            ),
-          ),
-          Accepted,
-        )
-        Answered(_, Continuing(prior)) if prior == target -> #(model, Accepted)
-        Answered(_, Continued(prior)) if prior == target -> #(model, Accepted)
-        Answered(_, Continuing(_)) -> #(
-          model,
-          Refused(side.ContinuingElsewhere),
-        )
-        Answered(_, Continued(prior)) -> #(
-          model,
-          Refused(side.ContinuedElsewhere(int.to_string(prior))),
-        )
-        _ -> #(model, Refused(side.Unanswered))
-      }
+      claim_exchange(model, current, target)
     Settle(id, target, created), Some(current) if current.id == id ->
       case current.status {
         Answered(answer, Continuing(prior)) if prior == target -> {
@@ -231,22 +210,50 @@ fn step(model: Model, op: Op) -> #(Model, Outcome) {
       Model(..model, prepared: True, turns: model.turns + 1),
       Accepted,
     )
-    Restart, _ -> {
-      let exchange =
-        option.map(model.exchange, fn(current) {
-          let status = case current.status {
-            Running -> Failed(True)
-            // A continuation survives only while its target session exists.
-            Answered(answer, Continuing(0)) | Answered(answer, Continued(0)) ->
-              Answered(answer, Continued(0))
-            Answered(answer, _) -> Answered(answer, NotContinued)
-            other -> other
-          }
-          Exchange(..current, status:)
-        })
-      #(Model(..model, exchange:), Accepted)
-    }
+    Restart, _ -> restart_exchange(model)
   }
+}
+
+fn claim_exchange(
+  model: Model,
+  current: Exchange,
+  target: Int,
+) -> #(Model, Outcome) {
+  case current.status {
+    Answered(answer, NotContinued) -> #(
+      Model(
+        ..model,
+        exchange: Some(
+          Exchange(..current, status: Answered(answer, Continuing(target))),
+        ),
+      ),
+      Accepted,
+    )
+    Answered(_, Continuing(prior)) if prior == target -> #(model, Accepted)
+    Answered(_, Continued(prior)) if prior == target -> #(model, Accepted)
+    Answered(_, Continuing(_)) -> #(model, Refused(side.ContinuingElsewhere))
+    Answered(_, Continued(prior)) -> #(
+      model,
+      Refused(side.ContinuedElsewhere(int.to_string(prior))),
+    )
+    _ -> #(model, Refused(side.Unanswered))
+  }
+}
+
+fn restart_exchange(model: Model) -> #(Model, Outcome) {
+  let exchange =
+    option.map(model.exchange, fn(current) {
+      let status = case current.status {
+        Running -> Failed(True)
+        // A continuation survives only while its target session exists.
+        Answered(answer, Continuing(0)) | Answered(answer, Continued(0)) ->
+          Answered(answer, Continued(0))
+        Answered(answer, _) -> Answered(answer, NotContinued)
+        other -> other
+      }
+      Exchange(..current, status:)
+    })
+  #(Model(..model, exchange:), Accepted)
 }
 
 fn reply_for(reply: Reply, ask: Int, reached: process.Subject(Nil)) -> h.Reply {
