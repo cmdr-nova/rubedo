@@ -77,8 +77,53 @@ fn drain_events(
 }
 
 pub fn store_after_commit_sequence_property_test() -> Nil {
+  let step_choices = after_commit_steps()
+
+  let sequence_gen = albedo_property.sequence(step_choices, 1, 12)
+
+  albedo_property.run(30, sequence_gen, fn(steps: List(Step)) -> Nil {
+    let db_store = start_memory_store()
+    albedo_protect.finally(
+      fn() -> Nil {
+        let events = process.new_subject()
+        let final_model =
+          list.fold(
+            steps,
+            Model(rows: [], events: []),
+            fn(model: Model, step: Step) -> Model {
+              run_step(db_store, events, model, step)
+            },
+          )
+
+        // The writer sends a run's post-commit notifications after its reply,
+        // so answer one more query first: the writer handles messages in
+        // order, so every earlier notification is in the mailbox by then.
+        let actual_rows =
+          store.query(db_store, fn(db: sqlight.Connection) -> List(String) {
+            let assert Ok(rows) =
+              albedo_sqlite.rows(
+                "SELECT val FROM items ORDER BY id ASC",
+                on: db,
+                with: [],
+                expecting: decode.at([0], decode.string),
+              )
+            rows
+          })
+        assert actual_rows == list.reverse(final_model.rows)
+
+        let actual_events = drain_events(events, [])
+        assert actual_events == list.reverse(final_model.events)
+      },
+      fn() -> Nil {
+        assert store.close(db_store) == Ok(Nil)
+      },
+    )
+  })
+}
+
+fn after_commit_steps() -> List(#(Int, qcheck.Generator(Step))) {
   let id_gen = qcheck.bounded_int(1, 1000)
-  let step_choices = [
+  [
     #(
       3,
       qcheck.map2(id_gen, qcheck.bool(), fn(n: Int, cb: Bool) -> Step {
@@ -122,47 +167,6 @@ pub fn store_after_commit_sequence_property_test() -> Nil {
       }),
     ),
   ]
-
-  let sequence_gen = albedo_property.sequence(step_choices, 1, 12)
-
-  albedo_property.run(30, sequence_gen, fn(steps: List(Step)) -> Nil {
-    let db_store = start_memory_store()
-    albedo_protect.finally(
-      fn() -> Nil {
-        let events = process.new_subject()
-        let final_model =
-          list.fold(
-            steps,
-            Model(rows: [], events: []),
-            fn(model: Model, step: Step) -> Model {
-              run_step(db_store, events, model, step)
-            },
-          )
-
-        // The writer sends a run's post-commit notifications after its reply,
-        // so answer one more query first: the writer handles messages in
-        // order, so every earlier notification is in the mailbox by then.
-        let actual_rows =
-          store.query(db_store, fn(db: sqlight.Connection) -> List(String) {
-            let assert Ok(rows) =
-              albedo_sqlite.rows(
-                "SELECT val FROM items ORDER BY id ASC",
-                on: db,
-                with: [],
-                expecting: decode.at([0], decode.string),
-              )
-            rows
-          })
-        assert actual_rows == list.reverse(final_model.rows)
-
-        let actual_events = drain_events(events, [])
-        assert actual_events == list.reverse(final_model.events)
-      },
-      fn() -> Nil {
-        assert store.close(db_store) == Ok(Nil)
-      },
-    )
-  })
 }
 
 fn run_step(
