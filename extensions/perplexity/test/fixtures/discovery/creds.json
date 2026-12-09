@@ -1,0 +1,18 @@
+{
+  "accounts": {
+    "perplexity": [
+      { "type": "oauth", "apiKey": "wrong-kind" },
+      {
+        "type": "key",
+        "endpoint": "https://a.invalid",
+        "apiKey": "endpoint-a"
+      },
+      {
+        "type": "key",
+        "endpoint": "https://b.invalid/",
+        "apiKey": "endpoint-b"
+      },
+      { "type": "key", "apiKey": "any-endpoint" }
+    ]
+  }
+}

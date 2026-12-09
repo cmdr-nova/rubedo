@@ -96,19 +96,7 @@ pub fn discovery_key(home: String, endpoint: String) -> Result(String, String) {
       profile.key != "" && { endpoint == "" || base_url(own) == endpoint }
     })
     |> list.map(fn(profile) { profile.key })
-  let saved =
-    credentials.keys(home, "perplexity")
-    |> list.filter(fn(key) {
-      key.kind == "key"
-      && {
-        endpoint == ""
-        || case key.endpoint {
-          None | Some("") -> True
-          Some(own) -> catalog.root(own) == catalog.root(endpoint)
-        }
-      }
-    })
-    |> list.map(fn(key) { key.value })
+  let saved = saved_keys(home, endpoint)
   list.flatten([
     inline,
     saved,
@@ -118,6 +106,21 @@ pub fn discovery_key(home: String, endpoint: String) -> Result(String, String) {
   |> result.replace_error(
     "Perplexity needs an API key: add one in /login, or set PERPLEXITY_API_KEY",
   )
+}
+
+fn saved_keys(home: String, endpoint: String) -> List(String) {
+  credentials.keys(home, "perplexity")
+  |> list.filter(fn(key) {
+    key.kind == "key"
+    && {
+      endpoint == ""
+      || case key.endpoint {
+        None | Some("") -> True
+        Some(own) -> catalog.root(own) == catalog.root(endpoint)
+      }
+    }
+  })
+  |> list.map(fn(key) { key.value })
 }
 
 pub fn serves(home: String, endpoint: String) -> Bool {
