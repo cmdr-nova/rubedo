@@ -238,15 +238,7 @@ pub fn a_pairing_published_while_an_event_waits_refuses_it_test() -> Nil {
     albedo_protect.finally(run: _, after: fn() { albedo_file.delete(acks) })
   let helpers = process.new_subject()
   let gw = manager.new()
-  let deps =
-    manager.Deps(
-      tick_ms: 60_000,
-      read_config: fn() { Some(loaded_a) },
-      is_permitted: fn(p) { selection.deliverable(db, p.session, "photon") },
-      read_threaded: fn() { False },
-      open_helper: recording_stub_helper(helpers, acks),
-      send_reply: fn(_, _, _, _, _, _) { Ok("sent-ok") },
-    )
+  let deps = recording_deps(db, helpers, loaded_a, acks)
   let assert Ok(_) = manager.start_with(gw, startup, deps)
   use <- albedo_protect.finally(run: _, after: fn() { manager.stop(gw) })
   let helper = await_subject(helpers)
@@ -280,6 +272,22 @@ pub fn a_pairing_published_while_an_event_waits_refuses_it_test() -> Nil {
   assert process.receive(posted, 100) == Error(Nil)
   assert ledger.cursor(db, pair_a) == Ok(None)
   assert read_acks(acks) == []
+}
+
+fn recording_deps(
+  db: storage.Storage,
+  helpers: Subject(helper_port.Helper),
+  loaded_a: config.Loaded,
+  acks: String,
+) -> manager.Deps {
+  manager.Deps(
+    tick_ms: 60_000,
+    read_config: fn() { Some(loaded_a) },
+    is_permitted: fn(p) { selection.deliverable(db, p.session, "photon") },
+    read_threaded: fn() { False },
+    open_helper: recording_stub_helper(helpers, acks),
+    send_reply: fn(_, _, _, _, _, _) { Ok("sent-ok") },
+  )
 }
 
 /// The other order: an event whose transaction has checked its generation
