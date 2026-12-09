@@ -176,24 +176,7 @@ fn start_manager(
   use _ <- result.try(peers.register(
     host.peers,
     peers.discord_gateway(),
-    peers.DiscordGateway(
-      attachment: fn(session) {
-        storage.writing(db, memory.attachment(_, session))
-      },
-      // A memory peer calls this inside its own writer transaction, so it
-      // reads the published default there and never takes the settings lock.
-      allowed: fn(session, bot, channel, author, message) {
-        storage.writing(db, fn(conn) {
-          case sdk_selection.deliverable_in(db, conn, session, "discord") {
-            True -> memory.allowed(conn, session, bot, channel, author, message)
-            False -> Ok(False)
-          }
-        })
-      },
-      reply: fn(session, bot, channel, message, answer) {
-        manager.memory_reply(gateway, session, bot, channel, message, answer)
-      },
-    ),
+    gateway_peer(db, gateway),
   ))
   let hooks = memory_hooks(host)
   use _ <- result.try(
@@ -233,6 +216,30 @@ fn start_manager(
     }),
   )
   plugins(gateway)
+}
+
+fn gateway_peer(
+  db: storage.Storage,
+  gateway: manager.Manager,
+) -> peers.DiscordGateway {
+  peers.DiscordGateway(
+    attachment: fn(session) {
+      storage.writing(db, memory.attachment(_, session))
+    },
+    // A memory peer calls this inside its own writer transaction, so it
+    // reads the published default there and never takes the settings lock.
+    allowed: fn(session, bot, channel, author, message) {
+      storage.writing(db, fn(conn) {
+        case sdk_selection.deliverable_in(db, conn, session, "discord") {
+          True -> memory.allowed(conn, session, bot, channel, author, message)
+          False -> Ok(False)
+        }
+      })
+    },
+    reply: fn(session, bot, channel, message, answer) {
+      manager.memory_reply(gateway, session, bot, channel, message, answer)
+    },
+  )
 }
 
 /// The memory peer as `prepare` found it.
