@@ -16,6 +16,32 @@ import gleam/list
 import gleam/result
 import glinter/rule
 
+fn check_external_attribute(
+  index: Index,
+  attribute: glance.Attribute,
+  span: glance.Span,
+) -> Result(rule.RuleError, Nil) {
+  case attribute {
+    glance.Attribute(
+      "external",
+      [glance.Variable(_, "erlang"), glance.String(_, native), _],
+    ) ->
+      case index.native_owner(index, native) {
+        Ok(owner) ->
+          Ok(rule.error(
+            message: native
+              <> " is an Erlang module owned by the "
+              <> owner
+              <> " extension, bound from core",
+            details: "Reach extension behavior through a plugin contract in the active composition, or move the native into a core module.",
+            location: span,
+          ))
+        Error(_) -> Error(Nil)
+      }
+    _ -> Error(Nil)
+  }
+}
+
 pub fn rule(index: Index) -> rule.Rule {
   rule.module_rule_from_fn(
     name: "albedo_core_extension_import",
@@ -29,25 +55,7 @@ pub fn rule(index: Index) -> rule.Rule {
           rule.new(name: "albedo_core_extension_import")
           |> rule.with_simple_function_visitor(visitor: fn(definition, span) {
             list.filter_map(definition.attributes, fn(attribute) {
-              case attribute {
-                glance.Attribute(
-                  "external",
-                  [glance.Variable(_, "erlang"), glance.String(_, native), _],
-                ) ->
-                  case index.native_owner(index, native) {
-                    Ok(owner) ->
-                      Ok(rule.error(
-                        message: native
-                          <> " is an Erlang module owned by the "
-                          <> owner
-                          <> " extension, bound from core",
-                        details: "Reach extension behavior through a plugin contract in the active composition, or move the native into a core module.",
-                        location: span,
-                      ))
-                    Error(_) -> Error(Nil)
-                  }
-                _ -> Error(Nil)
-              }
+              check_external_attribute(index, attribute, span)
             })
           })
           |> rule.with_simple_import_visitor(visitor: fn(definition) {

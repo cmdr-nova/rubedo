@@ -77,7 +77,7 @@ const host_only_modules = [
 /// a raw connection, which no capability check covers. Extensions use the
 /// handle-taking APIs instead (`capability.session_functions`,
 /// `capability.functions`).
-pub const host_readers = [
+const host_readers = [
   #("albedo_sdk/images", "read_in"),
   #("albedo_sdk/images", "store_images"),
   #("albedo_sdk/images", "insert"),
@@ -112,16 +112,6 @@ fn is_ok(value: Result(a, b)) -> Bool {
     Ok(_) -> True
     Error(_) -> False
   }
-}
-
-/// Where the module imports `sdk/store`.
-pub fn raw_imports(module: glance.Module) -> List(glance.Span) {
-  list.filter_map(module.imports, fn(definition) {
-    case definition.definition.module == store {
-      True -> Ok(definition.definition.location)
-      False -> Error(Nil)
-    }
-  })
 }
 
 fn blocked_imports(module: glance.Module) -> List(rule.RuleError) {

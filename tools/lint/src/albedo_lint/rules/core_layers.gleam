@@ -260,7 +260,7 @@ type ImportVerdict {
 
 /// The top-level subsystem of a core module path (`albedo` -> `"albedo"`,
 /// `albedo/session/turn` -> `"session"`, `albedo/refusal` -> `"refusal"`).
-pub fn subsystem_of(module_name: String) -> Result(String, Nil) {
+fn subsystem_of(module_name: String) -> Result(String, Nil) {
   case module_name {
     "albedo" -> Ok("albedo")
     _ ->
@@ -273,7 +273,7 @@ pub fn subsystem_of(module_name: String) -> Result(String, Nil) {
 
 /// The architectural tier (0..7) of a core subsystem under
 /// `apps/albedo/src/albedo`.
-pub fn tier_of(subsystem: String) -> Result(Int, Nil) {
+fn tier_of(subsystem: String) -> Result(Int, Nil) {
   case subsystem {
     "generated" -> Ok(0)
     "refusal" | "network" | "accounts" -> Ok(1)

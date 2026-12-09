@@ -15,11 +15,11 @@ pub const workspaces = ["apps", "packages", "extensions"]
 
 /// The module that installs every extension. It is the only core module that
 /// may import an extension's top module, and it calls their constructors.
-pub const registry = "albedo/composition/extensions"
+const registry = "albedo/composition/extensions"
 
 /// The SDK package's top module. Its other modules sit under it, as
 /// `albedo_sdk/<name>`.
-pub const sdk = "albedo_sdk"
+const sdk = "albedo_sdk"
 
 /// The name prefix of an extension package, `albedo_ext_<directory>`, and of
 /// its modules once they take the package's name.
@@ -29,7 +29,7 @@ pub const extension_package = "albedo_ext_"
 /// "Layers"). Each is a workspace package whose modules sit under its name,
 /// such as `albedo_lcm/graph`. A library is not an extension: it builds no
 /// extension, declares no capability, and any extension may import it.
-pub const libraries = [
+const libraries = [
   "albedo_lcm",
   "albedo_models_dev",
   "albedo_opencode",
@@ -42,7 +42,7 @@ pub const libraries = [
 /// declares the library's `tables` in its constructor. The table rules read
 /// the library's SQL and `tables` as that directory's. A library missing
 /// here may name no table.
-pub const library_tables = [
+const library_tables = [
   #("albedo_lcm", "lcm"),
   #("albedo_questions", "questions"),
   #("albedo_rolling", "rolling"),
@@ -53,10 +53,23 @@ pub const library_tables = [
 /// named the same way, `src/a/c.erl` as `a/c`. A test, or a file outside
 /// every project's `src/`, defines none.
 pub fn module_of(path: String) -> Result(String, Nil) {
+  module_within(path, workspaces)
+}
+
+/// The module path any first-party source file defines, including tooling
+/// packages under `tools/*/src/`.
+pub fn any_source_module_of(path: String) -> Result(String, Nil) {
+  module_within(path, ["tools", ..workspaces])
+}
+
+fn module_within(
+  path: String,
+  allowed_workspaces: List(String),
+) -> Result(String, Nil) {
   use within <- result.try(case string.split(path, "/") {
     ["src", ..rest] -> Ok(rest)
     [workspace, _, "src", ..rest] ->
-      case list.contains(workspaces, workspace) {
+      case list.contains(allowed_workspaces, workspace) {
         True -> Ok(rest)
         False -> Error(Nil)
       }

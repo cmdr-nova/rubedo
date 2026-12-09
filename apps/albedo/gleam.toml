@@ -193,6 +193,9 @@ albedo_sqlite_close = "error"
 albedo_resolve_within = "error"
 albedo_http_options = "error"
 albedo_refusal_owner = "error"
+# Temporary "off" until the existing dead exports across core, packages, and
+# extensions are cleaned up; then flip to "error".
+albedo_unused_exports = "off"
 
 [tools.glinter.ignore]
 # EUnit discovers test generators by the required _test_ suffix.
@@ -228,6 +231,7 @@ albedo_refusal_owner = "error"
   "albedo_resolve_within",
   "albedo_http_options",
   "albedo_refusal_owner",
+  "albedo_unused_exports",
 ]
 "packages/*/test/**/*.gleam" = [
   "avoid_panic",
@@ -259,6 +263,7 @@ albedo_refusal_owner = "error"
   "albedo_resolve_within",
   "albedo_http_options",
   "albedo_refusal_owner",
+  "albedo_unused_exports",
 ]
 "extensions/*/test/**/*.gleam" = [
   "avoid_panic",
@@ -290,6 +295,7 @@ albedo_refusal_owner = "error"
   "albedo_resolve_within",
   "albedo_http_options",
   "albedo_refusal_owner",
+  "albedo_unused_exports",
 ]
 "tools/*/test/**/*.gleam" = [
   "avoid_panic",
@@ -321,4 +327,5 @@ albedo_refusal_owner = "error"
   "albedo_resolve_within",
   "albedo_http_options",
   "albedo_refusal_owner",
+  "albedo_unused_exports",
 ]

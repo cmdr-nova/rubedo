@@ -177,16 +177,24 @@ pub fn stale_edges(
         False -> {
           let found =
             dict.get(found_by_module, module_name) |> result.unwrap([])
-          list.filter_map(pairs, fn(pair) {
-            case list.contains(found, pair) {
-              True -> Error(Nil)
-              False -> Ok(StaleEdge(module_name, pair.0, pair.1))
-            }
-          })
+          missing_pairs(module_name, pairs, found)
         }
       }
     })
   list.append(parse_errors, stale)
+}
+
+fn missing_pairs(
+  module_name: String,
+  pairs: List(#(String, String)),
+  found: List(#(String, String)),
+) -> List(EdgeProblem) {
+  list.filter_map(pairs, fn(pair) {
+    case list.contains(found, pair) {
+      True -> Error(Nil)
+      False -> Ok(StaleEdge(module_name, pair.0, pair.1))
+    }
+  })
 }
 
 pub fn describe_stale(problem: EdgeProblem) -> String {

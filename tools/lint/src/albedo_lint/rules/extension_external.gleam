@@ -16,24 +16,7 @@ pub fn rule(index: Index) -> rule.Rule {
           rule.new(name: "albedo_extension_external")
           |> rule.with_simple_function_visitor(visitor: fn(definition, span) {
             list.filter_map(definition.attributes, fn(attribute) {
-              case attribute {
-                glance.Attribute(
-                  "external",
-                  [glance.Variable(_, "erlang"), glance.String(_, native), _],
-                ) -> {
-                  case index.native_owner(index, native) == Ok(extension) {
-                    True -> Error(Nil)
-                    False ->
-                      Ok(rule.error(
-                        message: native
-                          <> " is not an Erlang module owned by this extension",
-                        details: "Use a Gleam SDK helper or a workspace package such as albedo_clock instead of binding shared or OTP natives; keep extension-specific natives in the owning extension directory.",
-                        location: span,
-                      ))
-                  }
-                }
-                _ -> Error(Nil)
-              }
+              check_external_attribute(index, extension, attribute, span)
             })
           })
         rule.visit_module(module:, schema: checked, source:).0
@@ -41,4 +24,29 @@ pub fn rule(index: Index) -> rule.Rule {
       |> list.unique
     },
   )
+}
+
+fn check_external_attribute(
+  index: Index,
+  extension: String,
+  attribute: glance.Attribute,
+  span: glance.Span,
+) -> Result(rule.RuleError, Nil) {
+  case attribute {
+    glance.Attribute(
+      "external",
+      [glance.Variable(_, "erlang"), glance.String(_, native), _],
+    ) ->
+      case index.native_owner(index, native) == Ok(extension) {
+        True -> Error(Nil)
+        False ->
+          Ok(rule.error(
+            message: native
+              <> " is not an Erlang module owned by this extension",
+            details: "Use a Gleam SDK helper or a workspace package such as albedo_clock instead of binding shared or OTP natives; keep extension-specific natives in the owning extension directory.",
+            location: span,
+          ))
+      }
+    _ -> Error(Nil)
+  }
 }

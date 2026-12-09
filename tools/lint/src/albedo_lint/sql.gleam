@@ -213,17 +213,46 @@ fn lex(text: String, found: List(Token)) -> List(Token) {
         Ok(#(character, rest)) ->
           case is_space(character), is_word(character) {
             True, _ -> lex(rest, found)
-            False, True -> {
-              let #(word, rest) = word(rest, character)
-              case string.contains(digits, character) {
-                // A number, such as `1` or `1e5`, is not a name.
-                True -> lex(rest, [Other, ..found])
-                False -> lex(rest, [Word(string.lowercase(word)), ..found])
-              }
-            }
+            False, True -> lex_word(character, rest, found)
             False, False -> lex(rest, [Other, ..found])
           }
       }
+  }
+}
+
+fn lex_word(
+  character: String,
+  rest: String,
+  found: List(Token),
+) -> List(Token) {
+  let #(word, rest) = word(rest, character)
+  case string.contains(digits, character) {
+    // A number, such as `1` or `1e5`, is not a name.
+    True -> lex(rest, [Other, ..found])
+    False -> lex(rest, [Word(string.lowercase(word)), ..found])
+  }
+}
+
+fn ddl_on_target(rest: List(Token)) -> List(Named) {
+  let after_name = case past_exists(rest) {
+    [_, Punct("."), _, ..body] -> body
+    [_, ..body] -> body
+    [] -> []
+  }
+  case list.drop_while(after_name, fn(token) { token != Word("on") }) {
+    [Word("on"), ..target] -> one(target) |> used(Write)
+    _ -> []
+  }
+}
+
+fn definition_body(defined: String, body: List(Token)) -> List(String) {
+  case past_materialized(body) {
+    [Punct("("), ..inner] ->
+      case closed(inner, 1) {
+        [Punct(","), ..more] -> [defined, ..definitions(more)]
+        _ -> [defined]
+      }
+    _ -> []
   }
 }
 
@@ -337,17 +366,8 @@ fn ddl_targets(statement: List(Token)) -> List(Named) {
         _ -> header
       }
       case header {
-        [Word(kind), ..rest] if kind == "index" || kind == "trigger" -> {
-          let after_name = case past_exists(rest) {
-            [_, Punct("."), _, ..body] -> body
-            [_, ..body] -> body
-            [] -> []
-          }
-          case list.drop_while(after_name, fn(token) { token != Word("on") }) {
-            [Word("on"), ..target] -> one(target) |> used(Write)
-            _ -> []
-          }
-        }
+        [Word(kind), ..rest] if kind == "index" || kind == "trigger" ->
+          ddl_on_target(rest)
         _ -> []
       }
     }
@@ -503,15 +523,7 @@ fn definitions(all: List(Token)) -> List(String) {
             _ -> rest
           }
           case rest {
-            [Word("as"), ..body] ->
-              case past_materialized(body) {
-                [Punct("("), ..body] ->
-                  case closed(body, 1) {
-                    [Punct(","), ..more] -> [defined, ..definitions(more)]
-                    _ -> [defined]
-                  }
-                _ -> []
-              }
+            [Word("as"), ..body] -> definition_body(defined, body)
             _ -> []
           }
         }

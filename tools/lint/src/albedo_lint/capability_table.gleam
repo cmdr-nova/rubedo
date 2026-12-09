@@ -206,15 +206,7 @@ pub fn load(files: List(#(String, String))) -> Result(Table, String) {
       let #(holders, held) = holders_of(modules, session_functions)
       let table =
         Table(
-          names: list.flat_map(capability.module.custom_types, fn(definition) {
-            case definition.definition.name {
-              "Capability" ->
-                list.map(definition.definition.variants, fn(variant) {
-                  variant.name
-                })
-              _ -> []
-            }
-          }),
+          names: capability_variant_names(capability.module),
           fields:,
           functions: triples(capability.module, "functions"),
           session_functions:,
@@ -252,18 +244,7 @@ fn triples(
     case definition.definition {
       glance.Constant(name:, value: glance.List(_, elements, _), ..)
         if name == constant
-      ->
-        list.filter_map(elements, fn(element) {
-          case element {
-            glance.Tuple(
-              _,
-              [glance.String(_, first), glance.String(_, second), capability],
-            ) ->
-              constructor(capability)
-              |> result.map(fn(capability) { #(first, second, capability) })
-            _ -> Error(Nil)
-          }
-        })
+      -> list.filter_map(elements, triple_element)
       _ -> []
     }
   })
@@ -287,50 +268,98 @@ fn contexts_of(
   parse: fn(String) -> Result(Sdk, Nil),
 ) -> #(List(#(String, String, String)), List(Sdk)) {
   let named = list.map(fields, fn(field) { field.0 }) |> list.unique
-  list.fold(named, #([], modules), fn(state, message) {
-    let #(found, modules) = state
-    case string.split_once(message, ".") {
-      Ok(#(alias, name)) -> {
-        let candidates =
-          list.append(
-            list.filter_map(modules, fn(module) {
-              case list.last(string.split(module.path, "/")) == Ok(alias) {
-                True -> Ok(module.path)
-                False -> Error(Nil)
-              }
-            }),
-            list.filter_map(modules, fn(module) {
-              dict.get(module.names.modules, alias)
-            }),
-          )
-          |> list.unique
-        let defining =
-          list.find_map(candidates, fn(path) {
-            let module = case list.find(modules, fn(m) { m.path == path }) {
-              Ok(module) -> Ok(module)
-              Error(Nil) -> parse(path)
-            }
-            use module <- result.try(module)
-            case defines(module.module, name) {
-              True -> Ok(module)
-              False -> Error(Nil)
-            }
-          })
-        case defining {
-          Ok(module) -> #(
-            [#(module.path, name, message), ..found],
-            case list.any(modules, fn(m) { m.path == module.path }) {
-              True -> modules
-              False -> list.append(modules, [module])
-            },
-          )
-          Error(Nil) -> state
-        }
+  let #(found, updated_modules) =
+    list.fold(named, #([], modules), fn(state, message) {
+      resolve_context_entry(state, message, parse)
+    })
+  #(list.reverse(found), updated_modules)
+}
+
+fn resolve_context_entry(
+  state: #(List(#(String, String, String)), List(Sdk)),
+  message: String,
+  parse: fn(String) -> Result(Sdk, Nil),
+) -> #(List(#(String, String, String)), List(Sdk)) {
+  let #(found, modules) = state
+  case string.split_once(message, ".") {
+    Error(Nil) -> state
+    Ok(#(alias, name)) -> {
+      let candidates = context_candidates(modules, alias)
+      case find_defining_module(candidates, modules, name, parse) {
+        Ok(module) -> #(
+          [#(module.path, name, message), ..found],
+          append_module_if_missing(modules, module),
+        )
+        Error(Nil) -> state
       }
-      Error(Nil) -> state
+    }
+  }
+}
+
+fn context_candidates(modules: List(Sdk), alias: String) -> List(String) {
+  list.append(
+    list.filter_map(modules, fn(module) {
+      case list.last(string.split(module.path, "/")) == Ok(alias) {
+        True -> Ok(module.path)
+        False -> Error(Nil)
+      }
+    }),
+    list.filter_map(modules, fn(module) {
+      dict.get(module.names.modules, alias)
+    }),
+  )
+  |> list.unique
+}
+
+fn find_defining_module(
+  candidates: List(String),
+  modules: List(Sdk),
+  name: String,
+  parse: fn(String) -> Result(Sdk, Nil),
+) -> Result(Sdk, Nil) {
+  list.find_map(candidates, fn(path) {
+    let module = case list.find(modules, fn(mod) { mod.path == path }) {
+      Ok(module) -> Ok(module)
+      Error(Nil) -> parse(path)
+    }
+    use module <- result.try(module)
+    case defines(module.module, name) {
+      True -> Ok(module)
+      False -> Error(Nil)
     }
   })
-  |> fn(state) { #(list.reverse(state.0), state.1) }
+}
+
+fn append_module_if_missing(modules: List(Sdk), module: Sdk) -> List(Sdk) {
+  use <- bool.guard(
+    list.any(modules, fn(mod) { mod.path == module.path }),
+    modules,
+  )
+  list.append(modules, [module])
+}
+
+fn capability_variant_names(module: glance.Module) -> List(String) {
+  list.flat_map(module.custom_types, fn(definition) {
+    case definition.definition.name {
+      "Capability" ->
+        list.map(definition.definition.variants, fn(variant) { variant.name })
+      _ -> []
+    }
+  })
+}
+
+fn triple_element(
+  element: glance.Expression,
+) -> Result(#(String, String, String), Nil) {
+  case element {
+    glance.Tuple(
+      _,
+      [glance.String(_, first), glance.String(_, second), capability],
+    ) ->
+      constructor(capability)
+      |> result.map(fn(capability) { #(first, second, capability) })
+    _ -> Error(Nil)
+  }
 }
 
 /// The project modules outside the SDK that define a type named in a
@@ -338,16 +367,7 @@ fn contexts_of(
 fn referenced(modules: List(Sdk)) -> List(String) {
   list.flat_map(modules, fn(module) {
     list.append(
-      list.flat_map(module.module.custom_types, fn(definition) {
-        let custom = definition.definition
-        case custom.publicity {
-          glance.Public ->
-            list.flat_map(custom.variants, fn(variant) {
-              list.map(variant.fields, fn(field) { field.item })
-            })
-          glance.Private -> []
-        }
-      }),
+      list.flat_map(module.module.custom_types, public_variant_field_types),
       list.flat_map(module.module.functions, fn(definition) {
         case definition.definition.publicity {
           glance.Public ->
@@ -394,15 +414,7 @@ fn handle_holders(
       let custom = definition.definition
       let holds =
         #(module.path, custom.name) == handle
-        || list.any(custom.variants, fn(variant) {
-          list.any(variant.fields, fn(field) {
-            case field.item {
-              glance.NamedType(name:, module: qualifier, ..) ->
-                resolve_type(module, qualifier, name) == handle
-              _ -> False
-            }
-          })
-        })
+        || custom_holds_handle(module, custom)
       let known =
         list.any(contexts, fn(entry) {
           entry.0 == module.path && entry.1 == custom.name
@@ -435,15 +447,7 @@ fn holders_of(
         })
       list.flat_map(module.module.custom_types, fn(definition) {
         let custom = definition.definition
-        let labels =
-          list.flat_map(custom.variants, fn(variant) {
-            list.filter_map(variant.fields, fn(field) {
-              case field {
-                glance.LabelledVariantField(label:, ..) -> Ok(label)
-                glance.UnlabelledVariantField(..) -> Error(Nil)
-              }
-            })
-          })
+        let labels = variant_field_labels(custom)
         let message = alias <> "." <> custom.name
         list.filter_map(entries, fn(entry) {
           case
@@ -475,37 +479,7 @@ fn context_holders(
     list.flat_map(found.modules, fn(module) {
       case module.path == path {
         False -> []
-        True ->
-          list.flat_map(module.module.custom_types, fn(definition) {
-            case definition.definition.name == name {
-              False -> []
-              True ->
-                list.flat_map(definition.definition.variants, fn(variant) {
-                  list.filter_map(variant.fields, fn(field) {
-                    case field {
-                      glance.LabelledVariantField(
-                        label:,
-                        item: glance.NamedType(
-                          name: held,
-                          module: qualifier,
-                          ..,
-                        ),
-                      ) -> {
-                        let #(held_path, held) =
-                          resolve_type(module, qualifier, held)
-                        list.find_map(holders, fn(holder) {
-                          case holder.0 == held_path && holder.1 == held {
-                            True -> Ok(#(message, label, holder.2))
-                            False -> Error(Nil)
-                          }
-                        })
-                      }
-                      _ -> Error(Nil)
-                    }
-                  })
-                })
-            }
-          })
+        True -> context_holders_in_module(module, name, message, holders)
       }
     })
   })
@@ -517,18 +491,7 @@ fn sessionless(found: Found) -> List(String) {
     let #(path, name, message) = entry
     let has_session =
       list.any(found.modules, fn(module) {
-        module.path == path
-        && list.any(module.module.custom_types, fn(definition) {
-          definition.definition.name == name
-          && list.any(definition.definition.variants, fn(variant) {
-            list.any(variant.fields, fn(field) {
-              case field {
-                glance.LabelledVariantField(label: "session", ..) -> True
-                _ -> False
-              }
-            })
-          })
-        })
+        module.path == path && module_type_has_session(module.module, name)
       })
     case has_session {
       True -> Error(Nil)
@@ -572,19 +535,7 @@ fn expand(found: Found, written: Written, depth: Int) -> Written {
   case written.type_, depth {
     glance.NamedType(name:, module: qualifier, ..), _ if depth > 0 -> {
       let #(path, name) = resolve_type(written.module, qualifier, name)
-      let aliased =
-        list.find_map(found.modules, fn(module) {
-          case module.path == path {
-            True ->
-              list.find_map(module.module.type_aliases, fn(definition) {
-                case definition.definition.name == name {
-                  True -> Ok(Written(module, definition.definition.aliased))
-                  False -> Error(Nil)
-                }
-              })
-            False -> Error(Nil)
-          }
-        })
+      let aliased = find_type_alias(found.modules, path, name)
       case aliased {
         Ok(aliased) -> expand(found, aliased, depth - 1)
         Error(Nil) -> written
@@ -715,42 +666,10 @@ fn arguments(
     }
     list.append(
       list.flat_map(module.module.custom_types, fn(definition) {
-        let custom = definition.definition
-        case custom.publicity, custom.opaque_ {
-          glance.Public, False ->
-            list.flat_map(custom.variants, fn(variant) {
-              list.index_map(variant.fields, fn(field, position) {
-                case field {
-                  glance.LabelledVariantField(item:, label:) ->
-                    entry(variant.name, position, label, item)
-                  glance.UnlabelledVariantField(item:) ->
-                    entry(variant.name, position, "", item)
-                }
-              })
-              |> result.values
-            })
-          _, _ -> []
-        }
+        public_constructor_arguments(definition.definition, entry)
       }),
       list.flat_map(module.module.functions, fn(definition) {
-        let function = definition.definition
-        case function.publicity {
-          glance.Public ->
-            list.index_map(function.parameters, fn(parameter, position) {
-              case parameter.type_ {
-                Some(type_) ->
-                  entry(
-                    function.name,
-                    position,
-                    option.unwrap(parameter.label, ""),
-                    type_,
-                  )
-                None -> Error(Nil)
-              }
-            })
-            |> result.values
-          glance.Private -> []
-        }
+        public_function_arguments(definition.definition, entry)
       }),
     )
   })
@@ -769,16 +688,10 @@ fn instances(found: Found) -> List(Instance) {
   list.flat_map(found.modules, fn(module) {
     let types =
       list.append(
-        list.flat_map(module.module.custom_types, fn(definition) {
-          let custom = definition.definition
-          case custom.publicity, custom.opaque_ {
-            glance.Public, False ->
-              list.flat_map(custom.variants, fn(variant) {
-                list.map(variant.fields, fn(field) { field.item })
-              })
-            _, _ -> []
-          }
-        }),
+        list.flat_map(
+          module.module.custom_types,
+          public_non_opaque_variant_types,
+        ),
         list.flat_map(module.module.functions, fn(definition) {
           let function = definition.definition
           case function.publicity {
@@ -810,26 +723,7 @@ fn instances_in(found: Found, written: Written, depth: Int) -> List(Instance) {
       let own =
         list.filter_map(found.modules, fn(defining) {
           use <- bool.guard(defining.path != path, Error(Nil))
-          list.find_map(defining.module.custom_types, fn(definition) {
-            let custom = definition.definition
-            case
-              custom.name == name
-              && custom.parameters != []
-              && list.length(custom.parameters) == list.length(parameters)
-            {
-              True ->
-                Ok(Instance(
-                  defining,
-                  custom,
-                  list.zip(
-                    custom.parameters,
-                    list.map(parameters, Written(module, _)),
-                  )
-                    |> dict.from_list,
-                ))
-              False -> Error(Nil)
-            }
-          })
+          instantiate_generic(defining, module, name, parameters)
         })
       list.append(own, list.flat_map(parameters, deeper))
     }
@@ -851,22 +745,7 @@ fn instantiated(
     case instance.custom.publicity, instance.custom.opaque_ {
       glance.Public, False ->
         list.flat_map(instance.custom.variants, fn(variant) {
-          list.index_map(variant.fields, fn(field, position) {
-            let label = case field {
-              glance.LabelledVariantField(label:, ..) -> label
-              glance.UnlabelledVariantField(..) -> ""
-            }
-            classify(
-              found,
-              Written(instance.module, field.item),
-              instance.bindings,
-            )
-            |> option.map(fn(context) {
-              #(instance.module.path, variant.name, position, label, context)
-            })
-            |> option.to_result(Nil)
-          })
-          |> result.values
+          instantiated_variant_fields(found, instance, variant, classify)
         })
       _, _ -> []
     }
@@ -939,4 +818,216 @@ fn mentions(
       }
     glance.HoleType(..) -> False
   }
+}
+
+fn public_variant_field_types(
+  definition: glance.Definition(glance.CustomType),
+) -> List(glance.Type) {
+  let custom = definition.definition
+  case custom.publicity {
+    glance.Public ->
+      list.flat_map(custom.variants, fn(variant) {
+        list.map(variant.fields, fn(field) { field.item })
+      })
+    glance.Private -> []
+  }
+}
+
+fn custom_holds_handle(module: Sdk, custom: glance.CustomType) -> Bool {
+  list.any(custom.variants, fn(variant) {
+    list.any(variant.fields, fn(field) {
+      case field.item {
+        glance.NamedType(name:, module: qualifier, ..) ->
+          resolve_type(module, qualifier, name) == handle
+        _ -> False
+      }
+    })
+  })
+}
+
+fn variant_field_labels(custom: glance.CustomType) -> List(String) {
+  list.flat_map(custom.variants, fn(variant) {
+    list.filter_map(variant.fields, fn(field) {
+      case field {
+        glance.LabelledVariantField(label:, ..) -> Ok(label)
+        glance.UnlabelledVariantField(..) -> Error(Nil)
+      }
+    })
+  })
+}
+
+fn context_holders_in_module(
+  module: Sdk,
+  name: String,
+  message: String,
+  holders: List(#(String, String, String)),
+) -> List(#(String, String, String)) {
+  list.flat_map(module.module.custom_types, fn(definition) {
+    case definition.definition.name == name {
+      False -> []
+      True ->
+        list.flat_map(definition.definition.variants, fn(variant) {
+          list.filter_map(variant.fields, fn(field) {
+            held_field_entry(module, message, holders, field)
+          })
+        })
+    }
+  })
+}
+
+fn held_field_entry(
+  module: Sdk,
+  message: String,
+  holders: List(#(String, String, String)),
+  field: glance.VariantField,
+) -> Result(#(String, String, String), Nil) {
+  case field {
+    glance.LabelledVariantField(
+      label:,
+      item: glance.NamedType(name: held, module: qualifier, ..),
+    ) -> {
+      let #(held_path, held) = resolve_type(module, qualifier, held)
+      list.find_map(holders, fn(holder) {
+        case holder.0 == held_path && holder.1 == held {
+          True -> Ok(#(message, label, holder.2))
+          False -> Error(Nil)
+        }
+      })
+    }
+    _ -> Error(Nil)
+  }
+}
+
+fn module_type_has_session(module: glance.Module, name: String) -> Bool {
+  list.any(module.custom_types, fn(definition) {
+    definition.definition.name == name
+    && list.any(definition.definition.variants, fn(variant) {
+      list.any(variant.fields, fn(field) {
+        case field {
+          glance.LabelledVariantField(label: "session", ..) -> True
+          _ -> False
+        }
+      })
+    })
+  })
+}
+
+fn find_type_alias(
+  modules: List(Sdk),
+  path: String,
+  name: String,
+) -> Result(Written, Nil) {
+  list.find_map(modules, fn(module) {
+    use <- bool.guard(module.path != path, Error(Nil))
+    list.find_map(module.module.type_aliases, fn(definition) {
+      case definition.definition.name == name {
+        True -> Ok(Written(module, definition.definition.aliased))
+        False -> Error(Nil)
+      }
+    })
+  })
+}
+
+fn public_constructor_arguments(
+  custom: glance.CustomType,
+  entry: fn(String, Int, String, glance.Type) ->
+    Result(#(String, String, Int, String, String), Nil),
+) -> List(#(String, String, Int, String, String)) {
+  case custom.publicity, custom.opaque_ {
+    glance.Public, False ->
+      list.flat_map(custom.variants, fn(variant) {
+        list.index_map(variant.fields, fn(field, position) {
+          case field {
+            glance.LabelledVariantField(item:, label:) ->
+              entry(variant.name, position, label, item)
+            glance.UnlabelledVariantField(item:) ->
+              entry(variant.name, position, "", item)
+          }
+        })
+        |> result.values
+      })
+    _, _ -> []
+  }
+}
+
+fn public_function_arguments(
+  function: glance.Function,
+  entry: fn(String, Int, String, glance.Type) ->
+    Result(#(String, String, Int, String, String), Nil),
+) -> List(#(String, String, Int, String, String)) {
+  case function.publicity {
+    glance.Public ->
+      list.index_map(function.parameters, fn(parameter, position) {
+        case parameter.type_ {
+          Some(type_) ->
+            entry(
+              function.name,
+              position,
+              option.unwrap(parameter.label, ""),
+              type_,
+            )
+          None -> Error(Nil)
+        }
+      })
+      |> result.values
+    glance.Private -> []
+  }
+}
+
+fn public_non_opaque_variant_types(
+  definition: glance.Definition(glance.CustomType),
+) -> List(glance.Type) {
+  let custom = definition.definition
+  case custom.publicity, custom.opaque_ {
+    glance.Public, False ->
+      list.flat_map(custom.variants, fn(variant) {
+        list.map(variant.fields, fn(field) { field.item })
+      })
+    _, _ -> []
+  }
+}
+
+fn instantiate_generic(
+  defining: Sdk,
+  module: Sdk,
+  name: String,
+  parameters: List(glance.Type),
+) -> Result(Instance, Nil) {
+  list.find_map(defining.module.custom_types, fn(definition) {
+    let custom = definition.definition
+    case
+      custom.name == name
+      && custom.parameters != []
+      && list.length(custom.parameters) == list.length(parameters)
+    {
+      True ->
+        Ok(Instance(
+          defining,
+          custom,
+          list.zip(custom.parameters, list.map(parameters, Written(module, _)))
+            |> dict.from_list,
+        ))
+      False -> Error(Nil)
+    }
+  })
+}
+
+fn instantiated_variant_fields(
+  found: Found,
+  instance: Instance,
+  variant: glance.Variant,
+  classify: fn(Found, Written, Bindings) -> Option(String),
+) -> List(#(String, String, Int, String, String)) {
+  list.index_map(variant.fields, fn(field, position) {
+    let label = case field {
+      glance.LabelledVariantField(label:, ..) -> label
+      glance.UnlabelledVariantField(..) -> ""
+    }
+    classify(found, Written(instance.module, field.item), instance.bindings)
+    |> option.map(fn(context) {
+      #(instance.module.path, variant.name, position, label, context)
+    })
+    |> option.to_result(Nil)
+  })
+  |> result.values
 }

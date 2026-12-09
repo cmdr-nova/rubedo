@@ -34,11 +34,16 @@ import albedo_lint/rules/text_scalars
 import albedo_lint/rules/token_estimates
 import albedo_lint/rules/unchecked_cast
 import albedo_lint/rules/unicode_owner
+import albedo_lint/rules/unused_exports
 import argv
 import gleam/io
 import gleam/list
+import gleam/option.{type Option, None, Some}
+import gleam/string
 import glinter
 import glinter/rule
+import simplifile
+import tom
 
 pub fn main() -> Nil {
   let arguments = argv.load().arguments
@@ -50,20 +55,10 @@ pub fn main() -> Nil {
     True, _ -> erlang_registrations_main(root)
     _, True -> check_allowlists_main(root)
     False, False -> {
-      use index <- index.scoped(root)
-      case table_ownership.sql_source_errors(index) {
-        [] -> Nil
-        findings -> {
-          list.each(findings, fn(finding) {
-            let #(path, error) = finding
-            io.println_error(
-              path <> ": albedo_table_ownership: " <> rule.error_message(error),
-            )
-          })
-          halt(1)
-        }
-      }
-      glinter.run(extra_rules: [
+      let unused_exports_severity = configured_unused_exports_severity(root)
+      use index <- scoped_for_run(root, unused_exports_severity)
+      check_sql_sources(index)
+      let extra_rules = [
         text_scalars.rule(index),
         text_decisions.rule(index),
         token_estimates.rule(index),
@@ -91,13 +86,74 @@ pub fn main() -> Nil {
         resolve_within.rule(index),
         http_options.rule(index),
         refusal_owner.rule(index),
-      ])
+      ]
+      let extra_rules = case unused_exports_severity {
+        Some(severity) ->
+          list.append(extra_rules, [
+            unused_exports.rule_with_severity(index, severity),
+          ])
+        None -> extra_rules
+      }
+      glinter.run(extra_rules:)
+    }
+  }
+}
+
+fn scoped_for_run(
+  root: String,
+  unused_exports_severity: Option(rule.Severity),
+  body: fn(index.Index) -> a,
+) -> a {
+  case unused_exports_severity {
+    Some(_) -> index.scoped(root, body)
+    None -> index.scoped_for_allowlists(root, body)
+  }
+}
+
+fn configured_unused_exports_severity(root: String) -> Option(rule.Severity) {
+  let prefix = case string.ends_with(root, "/") {
+    True -> root
+    False -> root <> "/"
+  }
+  case simplifile.read(prefix <> "gleam.toml") {
+    Error(_) -> None
+    Ok(text) ->
+      case tom.parse(text) {
+        Error(_) -> None
+        Ok(document) ->
+          case
+            tom.get_string(document, [
+              "tools",
+              "glinter",
+              "rules",
+              "albedo_unused_exports",
+            ])
+          {
+            Ok("error") -> Some(rule.Error)
+            Ok("warning") -> Some(rule.Warning)
+            _ -> None
+          }
+      }
+  }
+}
+
+fn check_sql_sources(indexed: index.Index) -> Nil {
+  case table_ownership.sql_source_errors(indexed) {
+    [] -> Nil
+    findings -> {
+      list.each(findings, fn(finding) {
+        let #(path, error) = finding
+        io.println_error(
+          path <> ": albedo_table_ownership: " <> rule.error_message(error),
+        )
+      })
+      halt(1)
     }
   }
 }
 
 fn check_allowlists_main(root: String) -> Nil {
-  use index <- index.scoped(root)
+  use index <- index.scoped_for_allowlists(root)
   let messages =
     list.flatten([
       process_registration.stale_entries(root, registrations.entries())

@@ -272,27 +272,43 @@ pub fn updated_uses(module: glance.Module) -> List(glance.Span) {
   let names = capability_table.names(module)
   list.flat_map(module.functions, fn(definition) {
     expressions.in_body(definition.definition.body)
-    |> list.filter_map(fn(expression) {
-      case expression {
-        glance.RecordUpdate(
-          location:,
-          module: qualifier,
-          constructor:,
-          fields:,
-          ..,
-        ) ->
-          case
-            capability_table.lookup(names, qualifier, constructor)
-            == Ok(#(sdk, "Extension"))
-            && list.any(fields, fn(field) { field.label == "uses" })
-          {
-            True -> Ok(location)
-            False -> Error(Nil)
-          }
-        _ -> Error(Nil)
-      }
-    })
+    |> list.filter_map(updated_uses_location(names, _))
   })
+}
+
+fn updated_uses_location(
+  names: Names,
+  expression: glance.Expression,
+) -> Result(glance.Span, Nil) {
+  case expression {
+    glance.RecordUpdate(location:, module: qualifier, constructor:, fields:, ..) ->
+      case
+        capability_table.lookup(names, qualifier, constructor)
+        == Ok(#(sdk, "Extension"))
+        && list.any(fields, fn(field) { field.label == "uses" })
+      {
+        True -> Ok(location)
+        False -> Error(Nil)
+      }
+    _ -> Error(Nil)
+  }
+}
+
+fn capability_element(
+  names: Names,
+  element: glance.Expression,
+) -> Result(#(String, glance.Span), Nil) {
+  let reference = case element {
+    glance.Variable(location, local) -> Ok(#(None, local, location))
+    glance.FieldAccess(location, glance.Variable(_, alias), local) ->
+      Ok(#(Some(alias), local, location))
+    _ -> Error(Nil)
+  }
+  use #(qualifier, local, location) <- result.try(reference)
+  case capability_table.lookup(names, qualifier, local) {
+    Ok(#(module, found)) if module == capability -> Ok(#(found, location))
+    _ -> Error(Nil)
+  }
 }
 
 fn is_sdk(names: Names, callee: glance.Expression, name: String) -> Bool {
@@ -315,21 +331,7 @@ pub fn capability_constants(
   list.filter_map(module.constants, fn(definition) {
     case definition.definition {
       glance.Constant(name:, value: glance.List(_, elements, None), ..) -> {
-        let found =
-          list.try_map(elements, fn(element) {
-            let reference = case element {
-              glance.Variable(location, local) -> Ok(#(None, local, location))
-              glance.FieldAccess(location, glance.Variable(_, alias), local) ->
-                Ok(#(Some(alias), local, location))
-              _ -> Error(Nil)
-            }
-            use #(qualifier, local, location) <- result.try(reference)
-            case capability_table.lookup(names, qualifier, local) {
-              Ok(#(module, found)) if module == capability ->
-                Ok(#(found, location))
-              _ -> Error(Nil)
-            }
-          })
+        let found = list.try_map(elements, capability_element(names, _))
         result.map(found, fn(elements) { #(name, elements) })
       }
       _ -> Error(Nil)

@@ -126,7 +126,7 @@ const transfer_files = "apps/albedo/src/albedo/transfer/transfer_files.gleam"
 const workspace_ssh = "apps/albedo/src/albedo/workspace/ssh.gleam"
 
 /// Reviewed uses that hand out no daemon or extension behavior.
-pub const reviewed = [
+const reviewed = [
   Allowed(
     "packages/albedo_sqlite/src/albedo_sqlite/marmot_script.gleam",
     "persistent_term:get",

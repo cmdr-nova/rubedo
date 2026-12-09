@@ -22,7 +22,7 @@ const name = "albedo_package_external"
 /// Hex packages' Erlang modules a workspace package may bind, when its
 /// `gleam.toml` names the Hex package (its `[dev-dependencies]` count for its
 /// tests): the module, the Hex package, and why a binding is needed.
-pub const hex_natives = [
+const hex_natives = [
   #(
     "gleam_stdlib",
     "gleam_stdlib",
@@ -66,18 +66,7 @@ pub fn rule(index: Index) -> rule.Rule {
           rule.new(name:)
           |> rule.with_simple_function_visitor(visitor: fn(definition, span) {
             list.filter_map(definition.attributes, fn(attribute) {
-              case attribute {
-                glance.Attribute(
-                  "external",
-                  [glance.Variable(_, "erlang"), glance.String(_, native), _],
-                ) ->
-                  case refusal(index, package, testing, native) {
-                    Ok(Nil) -> Error(Nil)
-                    Error(#(message, details)) ->
-                      Ok(rule.error(message:, details:, location: span))
-                  }
-                _ -> Error(Nil)
-              }
+              check_external_attribute(index, package, testing, attribute, span)
             })
           })
         rule.visit_module(module:, schema: checked, source:).0
@@ -85,6 +74,27 @@ pub fn rule(index: Index) -> rule.Rule {
       |> list.unique
     },
   )
+}
+
+fn check_external_attribute(
+  index: Index,
+  package: Package,
+  testing: Bool,
+  attribute: glance.Attribute,
+  span: glance.Span,
+) -> Result(rule.RuleError, Nil) {
+  case attribute {
+    glance.Attribute(
+      "external",
+      [glance.Variable(_, "erlang"), glance.String(_, native), _],
+    ) ->
+      case refusal(index, package, testing, native) {
+        Ok(Nil) -> Error(Nil)
+        Error(#(message, details)) ->
+          Ok(rule.error(message:, details:, location: span))
+      }
+    _ -> Error(Nil)
+  }
 }
 
 /// `Ok(Nil)` when the package may bind `native`, or the finding's message and

@@ -55,10 +55,10 @@ external terms, and native UTF-8 conversion,
 [refusal ownership](#refusal-ownership-rule),
 [package bindings](#package-bindings),
 [extension spawns](#extension-spawn-rule),
-[extension storage](#extension-storage-rules), and
-[extension capabilities](#extension-capability-rule). Their configured
-severities and built-in rules are in `gleam.toml`. See
-[test execution](testing.md) for the full gate.
+[extension storage](#extension-storage-rules),
+[extension capabilities](#extension-capability-rule), and
+[unused exports](#unused-exports-rule). Their configured severities and built-in
+rules are in `gleam.toml`. See [test execution](testing.md) for the full gate.
 
 ## Code in workspace packages
 
@@ -384,6 +384,40 @@ The rule tests in
 [api_lockins_test.gleam](../tools/lint/test/albedo_lint/api_lockins_test.gleam)
 verify direct calls, pipes, value references, aliases, unqualified imports,
 owner exemptions, and twin-file behavior.
+
+## Unused exports rule
+
+[`albedo_unused_exports`](../tools/lint/src/albedo_lint/rules/unused_exports.gleam)
+is an index-backed dead-export check that replaces glinter's slower built-in
+`unused_exports` across the monorepo. It checks `pub fn` and `pub const`
+declarations in every first-party source module (`layout.any_source_module_of`
+over `index.paths_of`, covering `apps/*/src/`, `packages/*/src/`,
+`extensions/*/src/`, and `tools/*/src/`). It intentionally does not flag
+`pub type` declarations, because callers frequently rely on Gleam's type
+inference without naming an exported opaque or return type in syntax.
+
+- The [lint index](../tools/lint/src/albedo_lint/index.gleam) precomputes the
+  cross-module reference set once in parallel through
+  [`export_refs.gleam`](../tools/lint/src/albedo_lint/export_refs.gleam) and
+  stores it in `persistent_term`, so the rule closure captures only the opaque
+  `Index` handle.
+- References come from every `.gleam` source and test file across `apps/`,
+  `packages/`, `extensions/`, and `tools/` (unqualified value imports, qualified
+  member accesses via `expressions.in_module` under any alias,
+  `@external(erlang, ...)` bindings, and
+  `#(atom.create(mod), atom.create(fn), _)` MFA tuples), every `.erl` file in
+  those trees (remote `mod:fn` calls and literal `apply`/MFA tuples with `@`
+  mapped back to `/`), and `apps/*/shipment.nix` `-eval` calls.
+- Exemptions cover `pub fn main`, Marmot-generated modules under `*/generated/`,
+  extension and shared-library `pub const tables` lists (read from source by
+  `albedo_table_ownership`), and `albedo_sdk/capability` metadata constants
+  (`fields`, `functions`, `session_functions`, read from source by
+  `albedo_lint/capability_table`). Top-level test directories are excluded both
+  by `layout.any_source_module_of` and by the `[tools.glinter.ignore]` test
+  blocks, while twin files in `test/` never hide a finding in `src/`.
+- See
+  [unused_exports_test.gleam](../tools/lint/test/albedo_lint/unused_exports_test.gleam)
+  for the rule tests.
 
 ## Refusal ownership rule
 

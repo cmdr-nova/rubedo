@@ -267,6 +267,29 @@ pub fn rule_with(index: Index, entries: List(Allowed)) -> rule.Rule {
   )
 }
 
+fn inspect_source(
+  file: #(String, String),
+  needed_modules: List(String),
+) -> Result(#(String, Result(List(#(String, String)), String)), Nil) {
+  let #(path, source) = file
+  use module_name <- result.try(layout.module_of(path))
+  case list.contains(needed_modules, module_name) {
+    False -> Error(Nil)
+    True ->
+      case glance.module(source) {
+        Ok(parsed) ->
+          Ok(#(
+            module_name,
+            Ok(
+              identity_externals(parsed)
+              |> list.map(fn(item) { #(item.0, item.1) }),
+            ),
+          ))
+        Error(_) -> Ok(#(module_name, Error(path)))
+      }
+  }
+}
+
 /// Allow-list entries whose module is missing from `index` or no longer
 /// declares a matching `@external(erlang, "gleam_stdlib", "identity")` binding
 /// with the reviewed signature, plus parse errors on allow-listed files.
@@ -280,28 +303,7 @@ pub fn stale_entries(
     |> list.unique
   let inspected =
     index.sources(index)
-    |> list.filter_map(fn(file) {
-      let #(path, source) = file
-      case layout.module_of(path) {
-        Ok(module_name) ->
-          case list.contains(needed_modules, module_name) {
-            True ->
-              case glance.module(source) {
-                Ok(parsed) ->
-                  Ok(#(
-                    module_name,
-                    Ok(
-                      identity_externals(parsed)
-                      |> list.map(fn(item) { #(item.0, item.1) }),
-                    ),
-                  ))
-                Error(_) -> Ok(#(module_name, Error(path)))
-              }
-            False -> Error(Nil)
-          }
-        Error(Nil) -> Error(Nil)
-      }
-    })
+    |> list.filter_map(inspect_source(_, needed_modules))
   let parse_errors =
     list.filter_map(inspected, fn(item) {
       case item {

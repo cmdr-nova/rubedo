@@ -72,6 +72,29 @@ pub fn rule(index: Index) -> rule.Rule {
   )
 }
 
+fn unqualified_unscaled(
+  imported: glance.Import,
+  prohibited: List(String),
+) -> List(rule.RuleError) {
+  case imported.module == owner, imported.module == process_module {
+    True, _ ->
+      list.filter_map(imported.unqualified_values, fn(value) {
+        case value.name == "os_system_ms" {
+          True -> Ok(os_clock_error(imported.location))
+          False -> Error(Nil)
+        }
+      })
+    False, True ->
+      list.filter_map(imported.unqualified_values, fn(value) {
+        case list.contains(prohibited, value.name) {
+          True -> Ok(process_error(value.name, imported.location))
+          False -> Error(Nil)
+        }
+      })
+    False, False -> []
+  }
+}
+
 fn unscaled_calls(
   module: glance.Module,
   prohibited: List(String),
@@ -80,27 +103,7 @@ fn unscaled_calls(
   let clock_qualifiers = import_qualifiers(module, owner, owner)
   let unqualified =
     list.flat_map(module.imports, fn(definition) {
-      let imported = definition.definition
-      case imported.module == owner {
-        True ->
-          list.filter_map(imported.unqualified_values, fn(value) {
-            case value.name == "os_system_ms" {
-              True -> Ok(os_clock_error(imported.location))
-              False -> Error(Nil)
-            }
-          })
-        False ->
-          case imported.module == process_module {
-            True ->
-              list.filter_map(imported.unqualified_values, fn(value) {
-                case list.contains(prohibited, value.name) {
-                  True -> Ok(process_error(value.name, imported.location))
-                  False -> Error(Nil)
-                }
-              })
-            False -> []
-          }
-      }
+      unqualified_unscaled(definition.definition, prohibited)
     })
   // Every `qualifier.member` naming an import counts, even when a local shares
   // the qualifier: Gleam falls back to the module when the local's type has no

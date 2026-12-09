@@ -10,6 +10,7 @@ import albedo_lint/expressions
 import albedo_lint/index.{type Index, SqlRead, SqlWrite}
 import albedo_lint/layout
 import glance
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -166,22 +167,116 @@ fn walk_statements(
     [] -> acc
     [glance.Use(location, patterns, function), ..rest] -> {
       let acc = walk_expression(function, ctx, acc)
-      let acc = case use_store_op(ctx.imports, function) {
-        Ok(#(op, extra_callbacks)) -> {
-          let acc =
-            list.fold(extra_callbacks, acc, fn(acc, cb) {
-              check_lock_order_expressions(expressions.within(cb), ctx, acc)
-            })
-          check_body_callback(op, location, patterns, rest, ctx, acc)
-        }
-        Error(Nil) -> acc
-      }
+      let acc = walk_use_store_op(location, patterns, function, rest, ctx, acc)
       walk_statements(rest, ctx, acc)
     }
     [statement, ..rest] -> {
       let acc = walk_statement(statement, ctx, acc)
       walk_statements(rest, ctx, acc)
     }
+  }
+}
+
+fn walk_use_store_op(
+  location: glance.Span,
+  patterns: List(glance.UsePattern),
+  function: glance.Expression,
+  rest: List(glance.Statement),
+  ctx: Context,
+  acc: List(rule.RuleError),
+) -> List(rule.RuleError) {
+  case use_store_op(ctx.imports, function) {
+    Ok(#(op, extra_callbacks)) -> {
+      let acc =
+        list.fold(extra_callbacks, acc, fn(acc, cb) {
+          check_lock_order_expressions(expressions.within(cb), ctx, acc)
+        })
+      check_body_callback(op, location, patterns, rest, ctx, acc)
+    }
+    Error(Nil) -> acc
+  }
+}
+
+fn walk_piped_right(
+  left: glance.Expression,
+  right: glance.Expression,
+  ctx: Context,
+  acc: List(rule.RuleError),
+) -> List(rule.RuleError) {
+  case right {
+    glance.Call(call_loc, callee, arguments) ->
+      case store_op(ctx.imports, callee) {
+        Ok(op) -> {
+          let acc = check_piped_call(op, call_loc, arguments, ctx, acc)
+          walk_fields(arguments, ctx, acc)
+        }
+        Error(Nil) -> walk_expression(right, ctx, acc)
+      }
+    glance.FnCapture(cap_loc, label, callee, before, after) ->
+      case store_op(ctx.imports, callee) {
+        Ok(op) -> {
+          let acc =
+            check_piped_capture(
+              op,
+              cap_loc,
+              label,
+              left,
+              before,
+              after,
+              ctx,
+              acc,
+            )
+          let acc = walk_fields(before, ctx, acc)
+          walk_fields(after, ctx, acc)
+        }
+        Error(Nil) -> walk_expression(right, ctx, acc)
+      }
+    _ -> walk_expression(right, ctx, acc)
+  }
+}
+
+fn delivered_callbacks(
+  before: List(glance.Field(glance.Expression)),
+  after: List(glance.Field(glance.Expression)),
+) -> List(glance.Expression) {
+  list.filter_map(list.append(before, after), fn(field) {
+    case field {
+      glance.LabelledField("delivered", _, item) -> Ok(item)
+      glance.UnlabelledField(item) ->
+        case after {
+          [glance.UnlabelledField(after_item)] if after_item == item -> Ok(item)
+          _ -> Error(Nil)
+        }
+      _ -> Error(Nil)
+    }
+  })
+}
+
+fn check_pure_read_capture(
+  op_name: String,
+  span: glance.Span,
+  callee: glance.Expression,
+  before: List(glance.Field(glance.Expression)),
+  after: List(glance.Field(glance.Expression)),
+  ctx: Context,
+  acc: List(rule.RuleError),
+) -> List(rule.RuleError) {
+  case resolve_reference(ctx.imports, callee) {
+    Ok(#(mod, member)) ->
+      case index.sql_kind(ctx.index, mod, member) {
+        Ok(SqlRead) -> {
+          let arg_exprs = list.flat_map(list.append(before, after), field_exprs)
+          case all_pure_calls(arg_exprs, #(mod, member), ctx) {
+            True -> [
+              pure_read_on_writer_error(op_name, mod, member, span),
+              ..acc
+            ]
+            False -> acc
+          }
+        }
+        _ -> acc
+      }
+    Error(Nil) -> acc
   }
 }
 
@@ -240,36 +335,7 @@ fn walk_expression(
   case expression {
     glance.BinaryOperator(_, glance.Pipe, left, right) -> {
       let acc = walk_expression(left, ctx, acc)
-      case right {
-        glance.Call(call_loc, callee, arguments) ->
-          case store_op(ctx.imports, callee) {
-            Ok(op) -> {
-              let acc = check_piped_call(op, call_loc, arguments, ctx, acc)
-              walk_fields(arguments, ctx, acc)
-            }
-            Error(Nil) -> walk_expression(right, ctx, acc)
-          }
-        glance.FnCapture(cap_loc, label, callee, before, after) ->
-          case store_op(ctx.imports, callee) {
-            Ok(op) -> {
-              let acc =
-                check_piped_capture(
-                  op,
-                  cap_loc,
-                  label,
-                  left,
-                  before,
-                  after,
-                  ctx,
-                  acc,
-                )
-              let acc = walk_fields(before, ctx, acc)
-              walk_fields(after, ctx, acc)
-            }
-            Error(Nil) -> walk_expression(right, ctx, acc)
-          }
-        _ -> walk_expression(right, ctx, acc)
-      }
+      walk_piped_right(left, right, ctx, acc)
     }
     glance.Call(call_loc, callee, arguments) -> {
       let acc = case store_op(ctx.imports, callee) {
@@ -362,19 +428,7 @@ fn use_store_op(
     glance.FnCapture(_, _, callee, before, after) -> {
       use op <- result.map(store_op(imports, callee))
       let extras = case op {
-        WriterThen ->
-          list.filter_map(list.append(before, after), fn(field) {
-            case field {
-              glance.LabelledField("delivered", _, item) -> Ok(item)
-              glance.UnlabelledField(item) ->
-                case after {
-                  [glance.UnlabelledField(after_item)] if after_item == item ->
-                    Ok(item)
-                  _ -> Error(Nil)
-                }
-              _ -> Error(Nil)
-            }
-          })
+        WriterThen -> delivered_callbacks(before, after)
         _ -> []
       }
       #(op, extras)
@@ -633,24 +687,7 @@ fn check_pure_read_expr(
 ) -> List(rule.RuleError) {
   case callback {
     glance.FnCapture(span, _, callee, before, after) ->
-      case resolve_reference(ctx.imports, callee) {
-        Ok(#(mod, member)) ->
-          case index.sql_kind(ctx.index, mod, member) {
-            Ok(SqlRead) -> {
-              let arg_exprs =
-                list.flat_map(list.append(before, after), field_exprs)
-              case all_pure_calls(arg_exprs, #(mod, member), ctx) {
-                True -> [
-                  pure_read_on_writer_error(op_name, mod, member, span),
-                  ..acc
-                ]
-                False -> acc
-              }
-            }
-            _ -> acc
-          }
-        Error(Nil) -> acc
-      }
+      check_pure_read_capture(op_name, span, callee, before, after, ctx, acc)
     _ ->
       case resolve_reference(ctx.imports, callback) {
         Ok(#(mod, member)) ->
@@ -736,16 +773,12 @@ fn is_pure_callee(
   allowed_sql: #(String, String),
   ctx: Context,
 ) -> Bool {
-  case is_constructor(callee) {
-    True -> True
-    False ->
-      case resolve_reference(ctx.imports, callee) {
-        Ok(target) if target == allowed_sql -> True
-        Ok(#("albedo_sqlite", helper)) ->
-          list.contains(pure_sqlite_helpers, helper)
-        Ok(#(mod, _)) -> list.contains(pure_transform_modules, mod)
-        Error(Nil) -> False
-      }
+  use <- bool.guard(is_constructor(callee), True)
+  case resolve_reference(ctx.imports, callee) {
+    Ok(target) if target == allowed_sql -> True
+    Ok(#("albedo_sqlite", helper)) -> list.contains(pure_sqlite_helpers, helper)
+    Ok(#(mod, _)) -> list.contains(pure_transform_modules, mod)
+    Error(Nil) -> False
   }
 }
 

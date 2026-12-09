@@ -22,7 +22,7 @@ const matchers = ["contains", "starts_with", "ends_with"]
 
 /// Modules that read text from outside albedo, once, into types, by module
 /// path. Each entry names the wire value it decodes.
-pub const edges = [
+const edges = [
   // Provider wires: each decodes its own error bodies and stream events.
   #("albedo_openai/chat", "OpenAI-compatible chat finish reasons"),
   #("albedo_anthropic/refusal", "Anthropic refusal bodies"),

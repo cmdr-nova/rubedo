@@ -19,6 +19,7 @@ albedo_process_registration = "error"
 albedo_extension_raw_store = "error"
 albedo_extension_spawn = "error"
 albedo_extension_capability = "error"
+albedo_unused_exports = "warning"
 
 missing_type_annotation = "error"
 missing_labels = "error"
@@ -86,6 +87,7 @@ ffi_usage = "off"
   "albedo_resolve_within",
   "albedo_http_options",
   "albedo_refusal_owner",
+  "albedo_unused_exports",
 ]
 "packages/*/test/**/*.gleam" = [
   "trailing_underscore",
@@ -117,6 +119,7 @@ ffi_usage = "off"
   "albedo_resolve_within",
   "albedo_http_options",
   "albedo_refusal_owner",
+  "albedo_unused_exports",
 ]
 "extensions/*/test/**/*.gleam" = [
   "trailing_underscore",
@@ -148,6 +151,7 @@ ffi_usage = "off"
   "albedo_resolve_within",
   "albedo_http_options",
   "albedo_refusal_owner",
+  "albedo_unused_exports",
 ]
 "tools/*/test/**/*.gleam" = [
   "assert_ok_pattern",
@@ -179,4 +183,5 @@ ffi_usage = "off"
   "albedo_resolve_within",
   "albedo_http_options",
   "albedo_refusal_owner",
+  "albedo_unused_exports",
 ]

@@ -26,6 +26,7 @@ import albedo_lint/rules/text_decisions
 import albedo_lint/rules/text_scalars
 import albedo_lint/rules/token_estimates
 import albedo_lint/rules/unicode_owner
+import albedo_lint/rules/unused_exports
 import argv
 import glance
 import gleam/bit_array
@@ -936,6 +937,7 @@ fn all_project_rules(indexed: index.Index) -> List(rule.Rule) {
     resolve_within.rule(indexed),
     http_options.rule(indexed),
     refusal_owner.rule(indexed),
+    unused_exports.rule(indexed),
   ]
 }
 

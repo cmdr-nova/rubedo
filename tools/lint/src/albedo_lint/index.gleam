@@ -12,10 +12,12 @@
 
 import albedo_lint/capabilities
 import albedo_lint/capability_table
+import albedo_lint/export_refs
 import albedo_lint/extension_uses.{type Constructor, type Owner}
 import albedo_lint/layout
 import albedo_lint/sql
 import glance
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/list
 import gleam/result
@@ -79,6 +81,9 @@ type Facts {
     /// contexts the host passes (`albedo_lint/capabilities`), with the
     /// extensions each read runs under (`albedo_lint/extension_uses`).
     used: Dict(String, List(#(Owner, String))),
+    /// Cross-module `#(module_path, name)` export references across all Gleam
+    /// and Erlang sources in the project, for `albedo_unused_exports`.
+    referenced_exports: Set(#(String, String)),
   )
 }
 
@@ -101,13 +106,23 @@ pub type Package {
 /// in one VM (fixture tests) do not accumulate. The handle must not outlive
 /// `body`.
 pub fn scoped(root: String, body: fn(Index) -> a) -> a {
-  let index = build(root)
+  scoped_with(root, True, body)
+}
+
+/// Like `scoped`, but skips building the cross-module export reference table
+/// (used by `--check-allowlists`, which does not run `albedo_unused_exports`).
+pub fn scoped_for_allowlists(root: String, body: fn(Index) -> a) -> a {
+  scoped_with(root, False, body)
+}
+
+fn scoped_with(root: String, collect_exports: Bool, body: fn(Index) -> a) -> a {
+  let index = build(root, collect_exports)
   let result = body(index)
-  persistent_term_erase(index.key)
+  let _erased = persistent_term_erase(index.key)
   result
 }
 
-fn build(root: String) -> Index {
+fn build(root: String, collect_exports: Bool) -> Index {
   let prefix = case string.ends_with(root, "/") {
     True -> root
     False -> root <> "/"
@@ -117,6 +132,7 @@ fn build(root: String) -> Index {
       gleam_files(prefix <> "src"),
       gleam_files(prefix <> "test"),
       package_files(prefix),
+      tool_files(prefix),
     ])
     |> read_sources(prefix)
   let sql_sources =
@@ -159,32 +175,38 @@ fn build(root: String) -> Index {
       }
     })
     |> list.unique
+  let referenced_exports = case collect_exports {
+    True -> collect_referenced_exports(prefix, files, parsed)
+    False -> set.new()
+  }
   let key = #("albedo_lint/index", unique_integer())
-  persistent_term_put(
-    key,
-    Facts(
-      paths: list.fold(files, dict.new(), fn(paths, file) {
-        dict.insert(paths, file.1, [
-          file.0,
-          ..result.unwrap(dict.get(paths, file.1), [])
-        ])
-      }),
-      table_owners: owned_tables(schemas),
-      sql_sources:,
-      sql_kinds: classify_sql_sources(sql_sources),
-      core_tables: core_tables(schemas),
-      native_owners: owned_natives(prefix),
-      declared: table_declarations(files),
-      extensions: constructors(parsed),
-      external:,
-      outside:,
-      moved:,
-      capabilities: table,
-      packages: packages(prefix),
-      otp: otp_modules(),
-      used: capability_reads(parsed, external, outside, moved, table),
-    ),
-  )
+  let _stored =
+    persistent_term_put(
+      key,
+      Facts(
+        paths: list.fold(files, dict.new(), fn(paths, file) {
+          dict.insert(paths, file.1, [
+            file.0,
+            ..result.unwrap(dict.get(paths, file.1), [])
+          ])
+        }),
+        table_owners: owned_tables(schemas),
+        sql_sources:,
+        sql_kinds: classify_sql_sources(sql_sources),
+        core_tables: core_tables(schemas),
+        native_owners: owned_natives(prefix),
+        declared: table_declarations(files),
+        extensions: constructors(parsed),
+        external:,
+        outside:,
+        moved:,
+        capabilities: table,
+        packages: packages(prefix),
+        otp: otp_modules(),
+        used: capability_reads(parsed, external, outside, moved, table),
+        referenced_exports:,
+      ),
+    )
   Index(key)
 }
 
@@ -325,15 +347,10 @@ fn external_references(
           && !layout.is_extension_top(other.path)
         {
           True ->
-            dict.get(references, other.path)
-            |> result.unwrap([])
-            |> list.flat_map(fn(definition) { definition.1 })
-            |> list.filter_map(fn(reference) {
-              case reference.0 == target.path {
-                True -> Ok(reference.1)
-                False -> Error(Nil)
-              }
-            })
+            target_references_from(
+              dict.get(references, other.path) |> result.unwrap([]),
+              target.path,
+            )
           False -> []
         }
       })
@@ -528,12 +545,7 @@ fn table_declarations(
       string.contains(file.1, "const " <> constant)
     {
       Ok(extension), True -> {
-        let tables = case glance.module(file.1) {
-          Ok(module) ->
-            declared_list(module, constant)
-            |> list.map(fn(element) { element.0 })
-          Error(_) -> []
-        }
+        let tables = parse_declared_tables(file.1, constant)
         dict.insert(
           declared,
           extension,
@@ -577,14 +589,6 @@ fn declared_by_dict(
   extension: String,
 ) -> List(String) {
   dict.get(declared, extension) |> result.unwrap([])
-}
-
-/// The path of the file a module's source was read from, or an empty one.
-pub fn path_of(index: Index, source: String) -> String {
-  case dict.get(facts(index).paths, source) {
-    Ok(paths) -> list.first(paths) |> result.unwrap("")
-    Error(_) -> ""
-  }
 }
 
 /// Every path whose file has this source text.
@@ -634,24 +638,20 @@ fn classify_sql_sources(
 }
 
 fn generated_sql_target(path: String) -> Result(#(String, String), Nil) {
-  case string.ends_with(path, ".sql") {
-    False -> Error(Nil)
-    True -> {
-      use module_path <- result.try(layout.module_of(path))
-      case string.split(module_path, "/") |> list.reverse {
-        [function, "sql", ..reversed_prefix] ->
-          case list.reverse(reversed_prefix) {
-            [top] -> Ok(#(top <> "/generated/sql/" <> top <> "_sql", function))
-            [top, ..mid] ->
-              Ok(#(
-                top <> "/generated/sql/" <> string.join(mid, "/") <> "_sql",
-                function,
-              ))
-            [] -> Error(Nil)
-          }
-        _ -> Error(Nil)
+  use <- bool.guard(!string.ends_with(path, ".sql"), Error(Nil))
+  use module_path <- result.try(layout.module_of(path))
+  case string.split(module_path, "/") |> list.reverse {
+    [function, "sql", ..reversed_prefix] ->
+      case list.reverse(reversed_prefix) {
+        [top] -> Ok(#(top <> "/generated/sql/" <> top <> "_sql", function))
+        [top, ..mid] ->
+          Ok(#(
+            top <> "/generated/sql/" <> string.join(mid, "/") <> "_sql",
+            function,
+          ))
+        [] -> Error(Nil)
       }
-    }
+    _ -> Error(Nil)
   }
 }
 
@@ -661,47 +661,51 @@ fn classify_sql(source: String) -> Result(SqlKind, Nil) {
     |> list.any(fn(line) {
       string.starts_with(string.trim(line), "-- albedo: fragment")
     })
-  case is_fragment {
-    True -> Error(Nil)
-    False -> {
-      let tokens = sql.tokens(source)
-      let has_write =
-        list.any(tokens, fn(token) {
-          case token {
-            sql.Word(word) -> list.contains(sql_write_keywords, word)
-            _ -> False
-          }
-        })
-      let has_mutating_pragma =
-        list.any(tokens, fn(token) {
-          case token {
-            sql.Other -> True
-            sql.Word("wal_checkpoint") | sql.Word("begin") -> True
-            _ -> False
-          }
-        })
-      case tokens {
-        [sql.Word(first), ..] ->
-          case list.contains(sql_write_keywords, first) {
-            True -> Ok(SqlWrite)
-            False ->
-              case first {
-                "select" | "with" ->
-                  case has_write {
-                    True -> Ok(SqlWrite)
-                    False -> Ok(SqlRead)
-                  }
-                "pragma" ->
-                  case has_write || has_mutating_pragma {
-                    True -> Ok(SqlWrite)
-                    False -> Ok(SqlRead)
-                  }
-                _ -> Error(Nil)
-              }
-          }
-        _ -> Error(Nil)
+  use <- bool.guard(is_fragment, Error(Nil))
+  let tokens = sql.tokens(source)
+  let has_write =
+    list.any(tokens, fn(token) {
+      case token {
+        sql.Word(word) -> list.contains(sql_write_keywords, word)
+        _ -> False
       }
-    }
+    })
+  let has_mutating_pragma =
+    list.any(tokens, fn(token) {
+      case token {
+        sql.Other -> True
+        sql.Word("wal_checkpoint") | sql.Word("begin") -> True
+        _ -> False
+      }
+    })
+  classify_sql_tokens(tokens, has_write, has_mutating_pragma)
+}
+
+fn classify_sql_tokens(
+  tokens: List(sql.Token),
+  has_write: Bool,
+  has_mutating_pragma: Bool,
+) -> Result(SqlKind, Nil) {
+  case tokens {
+    [sql.Word(first), ..] ->
+      case list.contains(sql_write_keywords, first) {
+        True -> Ok(SqlWrite)
+        False ->
+          case first {
+            "select" | "with" ->
+              case has_write {
+                True -> Ok(SqlWrite)
+                False -> Ok(SqlRead)
+              }
+            "pragma" ->
+              case has_write || has_mutating_pragma {
+                True -> Ok(SqlWrite)
+                False -> Ok(SqlRead)
+              }
+            _ -> Error(Nil)
+          }
+      }
+    _ -> Error(Nil)
   }
 }
 
@@ -719,25 +723,50 @@ fn expand_sql_includes(
       |> string.join("/")
     let expanded =
       string.split(source, "\n")
-      |> list.map(fn(line) {
-        let directive = string.trim(line)
-        case string.split_once(directive, "-- albedo: include ") {
-          Ok(#("", name)) -> {
-            case
-              string.ends_with(name, ".sql.inc") && !string.contains(name, "/")
-            {
-              True ->
-                dict.get(by_path, directory <> "/" <> name)
-                |> result.unwrap(line)
-              False -> line
-            }
-          }
-          _ -> line
-        }
-      })
+      |> list.map(expand_sql_line(_, directory, by_path))
       |> string.join("\n")
     #(path, expanded)
   })
+}
+
+fn expand_sql_line(
+  line: String,
+  directory: String,
+  by_path: Dict(String, String),
+) -> String {
+  let directive = string.trim(line)
+  case string.split_once(directive, "-- albedo: include ") {
+    Ok(#("", name)) ->
+      case string.ends_with(name, ".sql.inc") && !string.contains(name, "/") {
+        True ->
+          dict.get(by_path, directory <> "/" <> name) |> result.unwrap(line)
+        False -> line
+      }
+    _ -> line
+  }
+}
+
+fn target_references_from(
+  definitions: List(#(String, List(#(String, String)))),
+  target_path: String,
+) -> List(String) {
+  definitions
+  |> list.flat_map(fn(definition) { definition.1 })
+  |> list.filter_map(fn(reference) {
+    case reference.0 == target_path {
+      True -> Ok(reference.1)
+      False -> Error(Nil)
+    }
+  })
+}
+
+fn parse_declared_tables(source: String, constant: String) -> List(String) {
+  case glance.module(source) {
+    Ok(module) ->
+      declared_list(module, constant)
+      |> list.map(fn(element) { element.0 })
+    Error(_) -> []
+  }
 }
 
 fn read_sources(
@@ -892,15 +921,6 @@ fn identifier_text(text: String) -> String {
   |> string.concat
 }
 
-/// The identifier a string starts with.
-pub fn identifier(text: String) -> String {
-  string.to_graphemes(text)
-  |> list.take_while(fn(character) {
-    string.contains("abcdefghijklmnopqrstuvwxyz0123456789_", character)
-  })
-  |> string.concat
-}
-
 /// Every Erlang source under albedo's `src/` and each workspace package's
 /// `src/`, by its path under the project.
 fn erlang_sources(prefix: String) -> List(String) {
@@ -1022,3 +1042,128 @@ pub fn extensions_of(index: Index, source: String) -> List(String) {
   |> list.filter_map(layout.extension_of)
   |> list.unique
 }
+
+/// Whether another module or Erlang file references `name` from `module`.
+pub fn is_export_referenced(
+  index: Index,
+  module: String,
+  name: String,
+) -> Bool {
+  set.contains(facts(index).referenced_exports, #(module, name))
+}
+
+fn tool_packages(prefix: String) -> List(String) {
+  case simplifile.read_directory(prefix <> "tools") {
+    Ok(names) ->
+      names
+      |> list.sort(string.compare)
+      |> list.map(fn(name) { "tools/" <> name })
+      |> list.filter(fn(package) {
+        simplifile.is_file(prefix <> package <> "/gleam.toml") == Ok(True)
+      })
+    Error(_) -> []
+  }
+}
+
+fn tool_files(prefix: String) -> List(String) {
+  tool_packages(prefix)
+  |> list.flat_map(fn(package) {
+    list.append(
+      gleam_files(prefix <> package <> "/src"),
+      gleam_files(prefix <> package <> "/test"),
+    )
+  })
+}
+
+fn all_erlang_sources(prefix: String) -> List(String) {
+  let package_dirs =
+    list.append(workspace_packages(prefix), tool_packages(prefix))
+    |> list.flat_map(fn(package) { [package <> "/src", package <> "/test"] })
+  ["src", "test", ..package_dirs]
+  |> list.flat_map(fn(directory) {
+    case simplifile.get_files(prefix <> directory) {
+      Ok(files) -> list.filter(files, string.ends_with(_, ".erl"))
+      Error(_) -> []
+    }
+  })
+  |> list.filter_map(simplifile.read)
+}
+
+fn collect_referenced_exports(
+  prefix: String,
+  files: List(#(String, String)),
+  parsed_extensions: List(Parsed),
+) -> Set(#(String, String)) {
+  let extension_paths =
+    list.map(parsed_extensions, fn(file) { file.path })
+    |> set.from_list
+  let from_extensions =
+    list.fold(parsed_extensions, set.new(), fn(acc, file) {
+      export_refs.collect_gleam_module(file.module, acc)
+    })
+  let remaining_sources =
+    files
+    |> list.filter_map(fn(file) {
+      let #(path, source) = file
+      let already_parsed = case layout.module_of(path) {
+        Ok(module_path) -> set.contains(extension_paths, module_path)
+        Error(Nil) -> False
+      }
+      case already_parsed {
+        True -> Error(Nil)
+        False -> Ok(source)
+      }
+    })
+    |> set.from_list
+    |> set.to_list
+  let from_gleam =
+    set.union(from_extensions, collect_gleam_parallel(remaining_sources))
+  let from_erlang =
+    all_erlang_sources(prefix)
+    |> list.fold(from_gleam, fn(acc, source) {
+      export_refs.collect_erlang_source(source, acc)
+    })
+  shipment_scripts(prefix)
+  |> list.fold(from_erlang, fn(acc, source) {
+    export_refs.collect_erl_eval_refs(source, acc)
+  })
+}
+
+fn shipment_scripts(prefix: String) -> List(String) {
+  case simplifile.read_directory(prefix <> "apps") {
+    Ok(names) ->
+      list.filter_map(names, fn(name) {
+        simplifile.read(prefix <> "apps/" <> name <> "/shipment.nix")
+      })
+    Error(_) -> []
+  }
+}
+
+fn collect_gleam_parallel(sources: List(String)) -> Set(#(String, String)) {
+  case list.sized_chunk(sources, 12) {
+    [] -> set.new()
+    [single] -> export_refs.collect_gleam_sources(single)
+    chunks ->
+      rpc_pmap(
+        #(
+          binary_to_atom("albedo_lint@export_refs"),
+          binary_to_atom("collect_gleam_sources"),
+        ),
+        [],
+        chunks,
+      )
+      |> list.fold(set.new(), set.union)
+  }
+}
+
+type ErlangAtom
+
+@external(erlang, "erlang", "binary_to_atom")
+fn binary_to_atom(name: String) -> ErlangAtom
+
+@external(erlang, "rpc", "pmap")
+fn rpc_pmap(
+  mfa: #(ErlangAtom, ErlangAtom),
+  extra_args: List(a),
+  items: List(List(String)),
+) -> List(Set(#(String, String)))

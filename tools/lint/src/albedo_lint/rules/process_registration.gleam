@@ -11,6 +11,7 @@ import albedo_lint/expressions
 import albedo_lint/index.{type Index}
 import albedo_lint/registrations
 import glance
+import gleam/bool
 import gleam/dict
 import gleam/list
 import gleam/option.{None, Some}
@@ -70,6 +71,19 @@ type PathInspection {
   ParseFailed
 }
 
+fn inspect_path(prefix: String, path: String) -> PathInspection {
+  use <- bool.guard(!registrations.in_scope(path), MissingFile)
+  case simplifile.read(prefix <> path) {
+    Ok(source) ->
+      case glance.module(source) {
+        Ok(module) -> Targets(uses(module) |> list.map(fn(used) { used.0 }))
+        Error(_) -> ParseFailed
+      }
+    Error(simplifile.Enoent) -> MissingFile
+    Error(reason) -> ReadFailed(reason)
+  }
+}
+
 /// Gleam allow-list entries under `root` whose file is missing, out of scope,
 /// unreadable, unparseable, or no longer contains a matching binding or call.
 pub fn stale_entries(
@@ -88,23 +102,7 @@ pub fn stale_entries(
     |> list.unique
   let inspected =
     unique_paths
-    |> list.map(fn(path) {
-      let outcome = case registrations.in_scope(path) {
-        False -> MissingFile
-        True ->
-          case simplifile.read(prefix <> path) {
-            Ok(source) ->
-              case glance.module(source) {
-                Ok(module) ->
-                  Targets(uses(module) |> list.map(fn(used) { used.0 }))
-                Error(_) -> ParseFailed
-              }
-            Error(simplifile.Enoent) -> MissingFile
-            Error(reason) -> ReadFailed(reason)
-          }
-      }
-      #(path, outcome)
-    })
+    |> list.map(fn(path) { #(path, inspect_path(prefix, path)) })
   let by_path = dict.from_list(inspected)
   let file_errors =
     list.filter_map(inspected, fn(item) {

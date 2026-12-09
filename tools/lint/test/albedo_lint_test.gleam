@@ -18,6 +18,7 @@ import albedo_lint/store_discipline_test
 import albedo_lint/text_decisions_test
 import albedo_lint/token_estimates_test
 import albedo_lint/unchecked_cast_test
+import albedo_lint/unused_exports_test
 
 import argv
 import gleam/int
@@ -48,6 +49,7 @@ pub fn main() -> Nil {
   extension_spawn_test.run(root <> "/extension_spawn_test")
   refusal_owner_test.run(root <> "/refusal_owner_test")
   core_layers_test.run(root <> "/core_layers_test")
+  unused_exports_test.run(root <> "/unused_exports_test")
   let assert Ok(_) = simplifile.delete(root)
   Nil
 }

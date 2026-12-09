@@ -36,6 +36,7 @@
 
 import albedo_lint/capability_table.{type Table}
 import glance
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -148,7 +149,7 @@ fn returns_routes(
 
 /// The capabilities a context's field carries, none when it is not gated. A
 /// field listed more than once needs every capability listed for it.
-pub fn capabilities_of(
+fn capabilities_of(
   table: Table,
   context: String,
   field: String,
@@ -388,25 +389,34 @@ pub fn bound(pattern: glance.Pattern) -> List(String) {
   }
 }
 
+fn variant_argument_reads(
+  table: Table,
+  context: String,
+  arguments: List(glance.Field(glance.Pattern)),
+  location: glance.Span,
+) -> List(Read) {
+  list.flat_map(arguments, fn(argument) {
+    let label = case argument {
+      glance.LabelledField(label:, ..) -> Ok(label)
+      glance.ShorthandField(label:, ..) -> Ok(label)
+      glance.UnlabelledField(_) -> Error(Nil)
+    }
+    case label {
+      Ok(label) ->
+        capabilities_of(table, context, label)
+        |> list.map(Read(_, label, context, location, False))
+      Error(Nil) -> []
+    }
+  })
+}
+
 /// The capability fields a record pattern of a context binds.
 fn pattern_reads(scope: Scope, pattern: glance.Pattern) -> List(Read) {
   case pattern {
     glance.PatternVariant(location:, module:, constructor:, arguments:, ..) -> {
       let own = case context_named(scope, module, constructor) {
         Some(context) ->
-          list.flat_map(arguments, fn(argument) {
-            let label = case argument {
-              glance.LabelledField(label:, ..) -> Ok(label)
-              glance.ShorthandField(label:, ..) -> Ok(label)
-              glance.UnlabelledField(_) -> Error(Nil)
-            }
-            case label {
-              Ok(label) ->
-                capabilities_of(scope.table, context, label)
-                |> list.map(Read(_, label, context, location, False))
-              Error(Nil) -> []
-            }
-          })
+          variant_argument_reads(scope.table, context, arguments, location)
         None -> []
       }
       list.append(
@@ -587,22 +597,36 @@ fn granting(
   case resolve(scope, qualifier, name) {
     Ok(#(path, name)) -> {
       let module = string.split(path, "/") |> list.last |> result.unwrap(path)
-      let found = fn(table, optional) {
-        list.filter_map(table, fn(entry: #(String, String, String)) {
-          case entry.0 == path && entry.1 == name {
-            True ->
-              Ok(Read(entry.2, name, "sdk/" <> module, location, optional))
-            False -> Error(Nil)
-          }
-        })
-      }
       list.append(
-        found(scope.table.functions, False),
-        found(scope.table.session_functions, True),
+        granting_in(scope.table.functions, path, name, module, location, False),
+        granting_in(
+          scope.table.session_functions,
+          path,
+          name,
+          module,
+          location,
+          True,
+        ),
       )
     }
     Error(Nil) -> []
   }
+}
+
+fn granting_in(
+  table: List(#(String, String, String)),
+  path: String,
+  name: String,
+  module: String,
+  location: glance.Span,
+  optional: Bool,
+) -> List(Read) {
+  list.filter_map(table, fn(entry: #(String, String, String)) {
+    case entry.0 == path && entry.1 == name {
+      True -> Ok(Read(entry.2, name, "sdk/" <> module, location, optional))
+      False -> Error(Nil)
+    }
+  })
 }
 
 /// `reads` of a call of `function` with `arguments`, where a session read
@@ -646,16 +670,13 @@ fn required_when(
   when: Bool,
   which: fn(Read) -> Bool,
 ) -> List(Read) {
-  case when {
-    True ->
-      list.map(reads, fn(read) {
-        case read.optional && which(read) {
-          True -> Read(..read, optional: False)
-          False -> read
-        }
-      })
-    False -> reads
-  }
+  use <- bool.guard(!when, reads)
+  list.map(reads, fn(read) {
+    case read.optional && which(read) {
+      True -> Read(..read, optional: False)
+      False -> read
+    }
+  })
 }
 
 /// The context an SDK argument entry of `entries` gives the argument at

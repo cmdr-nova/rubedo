@@ -22,6 +22,7 @@ import albedo_lint/index.{type Index}
 import albedo_lint/layout
 import albedo_lint/sql
 import glance
+import gleam/bool
 import gleam/dict
 import gleam/list
 import gleam/option
@@ -133,13 +134,7 @@ fn raw_execution(
               |> list.last
               |> result.unwrap(item.module)
           }
-          let direct =
-            list.filter_map(item.unqualified_values, fn(value) {
-              case list.contains(operations, value.name) {
-                True -> Ok(option.unwrap(value.alias, value.name))
-                False -> Error(Nil)
-              }
-            })
+          let direct = matching_unqualified(item.unqualified_values, operations)
           #(
             dict.insert(names.0, alias, operations),
             list.append(names.1, direct),
@@ -395,7 +390,7 @@ fn exempt(table: String) -> Bool {
 }
 
 /// The tables named by a module's embedded SQL statements.
-pub fn references(module: glance.Module, source: String) -> List(Reference) {
+fn references(module: glance.Module, source: String) -> List(Reference) {
   embedded(module, source, fn(text) { sql.statement_uses(text) != [] })
   |> list.flat_map(fn(item) {
     sql.statement_uses(rule.error_details(item))
@@ -406,6 +401,44 @@ pub fn references(module: glance.Module, source: String) -> List(Reference) {
   |> list.unique
 }
 
+fn matching_unqualified(
+  values: List(glance.UnqualifiedImport),
+  operations: List(String),
+) -> List(String) {
+  list.filter_map(values, fn(value) {
+    case list.contains(operations, value.name) {
+      True -> Ok(option.unwrap(value.alias, value.name))
+      False -> Error(Nil)
+    }
+  })
+}
+
+fn embedded_error(
+  expression: glance.Expression,
+  span: glance.Span,
+  constants: dict.Dict(String, String),
+  matches: fn(String) -> Bool,
+) -> List(rule.RuleError) {
+  case expression {
+    glance.String(_, _) | glance.BinaryOperator(_, glance.Concatenate, _, _) ->
+      case chain(expression, constants) {
+        Ok(text) ->
+          case matches(text) {
+            True -> [
+              rule.error(
+                message: "Move embedded SQL to its owner-local Marmot source.",
+                details: text,
+                location: span,
+              ),
+            ]
+            False -> []
+          }
+        Error(_) -> []
+      }
+    _ -> []
+  }
+}
+
 fn embedded(
   module: glance.Module,
   source: String,
@@ -413,27 +446,7 @@ fn embedded(
 ) -> List(rule.RuleError) {
   let constants = string_constants(module)
   let visitor = fn(expression, span) {
-    case expression {
-      glance.String(_, _)
-      | glance.BinaryOperator(_, glance.Concatenate, _, _) -> {
-        case chain(expression, constants) {
-          Ok(text) -> {
-            case matches(text) {
-              True -> [
-                rule.error(
-                  message: "Move embedded SQL to its owner-local Marmot source.",
-                  details: text,
-                  location: span,
-                ),
-              ]
-              False -> []
-            }
-          }
-          Error(_) -> []
-        }
-      }
-      _ -> []
-    }
+    embedded_error(expression, span, constants, matches)
   }
   let schema =
     rule.new(name: "albedo_table_references")
@@ -529,10 +542,8 @@ fn resolve_constants(
 /// The text a Gleam string literal stands for: glance keeps its escapes, and
 /// SQL quotes identifiers with `\"`.
 fn unescape(text: String) -> String {
-  case string.contains(text, "\\") {
-    False -> text
-    True -> unescaped(text, "")
-  }
+  use <- bool.guard(!string.contains(text, "\\"), text)
+  unescaped(text, "")
 }
 
 fn unescaped(text: String, kept: String) -> String {

@@ -41,6 +41,7 @@ unnecessary_variable = "error"
 discarded_result = "error"
 division_by_zero = "error"
 unused_exports = "error"
+albedo_unused_exports = "error"
 ffi_usage = "off"
 
 [tools.glinter.ignore]
@@ -72,6 +73,7 @@ ffi_usage = "off"
   "albedo_resolve_within",
   "albedo_http_options",
   "albedo_refusal_owner",
+  "albedo_unused_exports",
 ]
 "packages/*/test/**/*.gleam" = [
   "albedo_clock",
@@ -99,6 +101,7 @@ ffi_usage = "off"
   "albedo_resolve_within",
   "albedo_http_options",
   "albedo_refusal_owner",
+  "albedo_unused_exports",
 ]
 "extensions/*/test/**/*.gleam" = [
   "albedo_clock",
@@ -126,6 +129,7 @@ ffi_usage = "off"
   "albedo_resolve_within",
   "albedo_http_options",
   "albedo_refusal_owner",
+  "albedo_unused_exports",
 ]
 "tools/*/test/**/*.gleam" = [
   "albedo_actor_call",
@@ -153,4 +157,5 @@ ffi_usage = "off"
   "albedo_resolve_within",
   "albedo_http_options",
   "albedo_refusal_owner",
+  "albedo_unused_exports",
 ]

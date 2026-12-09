@@ -5,6 +5,7 @@
 
 import glance
 import gleam/bit_array
+import gleam/bool
 import gleam/list
 import gleam/string
 import glinter/rule
@@ -20,7 +21,7 @@ pub fn rule() -> rule.Rule {
 /// Scan `source` for `// nolint...` comments missing a `-- <reason>` suffix.
 /// Tracks string literals across lines so multi-line strings containing
 /// `// nolint` text are not treated as comments.
-pub fn check_source(source: String) -> List(rule.RuleError) {
+fn check_source(source: String) -> List(rule.RuleError) {
   let bytes = <<source:utf8>>
   scan_code(bytes, bytes, 0, [])
   |> list.reverse
@@ -111,10 +112,8 @@ fn missing_reason(comment: String) -> Bool {
 }
 
 fn strip_slashes(text: String) -> String {
-  case string.starts_with(text, "/") {
-    True -> strip_slashes(string.drop_start(text, 1))
-    False -> text
-  }
+  use <- bool.guard(!string.starts_with(text, "/"), text)
+  strip_slashes(string.drop_start(text, 1))
 }
 
 fn after_nolint_keyword(body: String) -> Result(String, Nil) {

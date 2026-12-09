@@ -95,29 +95,7 @@ pub fn stale_edges(
   let needed_modules = list.map(edge_list, fn(edge) { edge.0 }) |> list.unique
   let inspected =
     index.sources(index)
-    |> list.filter_map(fn(file) {
-      let #(path, source) = file
-      case layout.module_of(path) {
-        Ok(module_name) ->
-          case list.contains(needed_modules, module_name) {
-            True ->
-              case glance.module(source) {
-                Ok(parsed) ->
-                  Ok(#(
-                    module_name,
-                    Ok(
-                      io_uses(parsed)
-                      |> list.map(fn(found) { found.0 })
-                      |> list.unique,
-                    ),
-                  ))
-                Error(_) -> Ok(#(module_name, Error(path)))
-              }
-            False -> Error(Nil)
-          }
-        Error(Nil) -> Error(Nil)
-      }
-    })
+    |> list.filter_map(inspect_source(_, needed_modules))
   let parse_errors =
     list.filter_map(inspected, fn(item) {
       case item {
@@ -150,16 +128,48 @@ pub fn stale_edges(
         False -> {
           let found =
             dict.get(found_by_module, module_name) |> result.unwrap([])
-          list.filter_map(functions, fn(function) {
-            case list.contains(found, function) {
-              True -> Error(Nil)
-              False -> Ok(StaleEdge(module_name, function))
-            }
-          })
+          missing_functions(module_name, functions, found)
         }
       }
     })
   list.append(parse_errors, stale)
+}
+
+fn inspect_source(
+  file: #(String, String),
+  needed_modules: List(String),
+) -> Result(#(String, Result(List(String), String)), Nil) {
+  let #(path, source) = file
+  use module_name <- result.try(layout.module_of(path))
+  case list.contains(needed_modules, module_name) {
+    False -> Error(Nil)
+    True ->
+      case glance.module(source) {
+        Ok(parsed) ->
+          Ok(#(
+            module_name,
+            Ok(
+              io_uses(parsed)
+              |> list.map(fn(found) { found.0 })
+              |> list.unique,
+            ),
+          ))
+        Error(_) -> Ok(#(module_name, Error(path)))
+      }
+  }
+}
+
+fn missing_functions(
+  module_name: String,
+  functions: List(String),
+  found: List(String),
+) -> List(EdgeProblem) {
+  list.filter_map(functions, fn(function) {
+    case list.contains(found, function) {
+      True -> Error(Nil)
+      False -> Ok(StaleEdge(module_name, function))
+    }
+  })
 }
 
 pub fn describe_stale(problem: EdgeProblem) -> String {
@@ -191,18 +201,24 @@ pub fn rule(index: Index) -> rule.Rule {
         |> list.unique
       case modules {
         [] -> []
-        _ ->
-          io_uses(module)
-          |> list.filter_map(fn(found) {
-            let #(function, location) = found
-            case list.any(modules, fn(path) { !allowed_edge(path, function) }) {
-              True -> Ok(io_error(function, location))
-              False -> Error(Nil)
-            }
-          })
+        _ -> check_module_io(module, modules)
       }
     },
   )
+}
+
+fn check_module_io(
+  module: glance.Module,
+  modules: List(String),
+) -> List(rule.RuleError) {
+  io_uses(module)
+  |> list.filter_map(fn(found) {
+    let #(function, location) = found
+    case list.any(modules, fn(path) { !allowed_edge(path, function) }) {
+      True -> Ok(io_error(function, location))
+      False -> Error(Nil)
+    }
+  })
 }
 
 fn allowed_edge(path: String, function: String) -> Bool {

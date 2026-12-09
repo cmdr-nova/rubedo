@@ -20,7 +20,7 @@
 
 import albedo_lint/capabilities
 import albedo_lint/extension_uses.{
-  type Constructor, Constant, Only, Outside, Shared,
+  type Constructor, type Owner, Constant, Only, Outside, Shared,
 }
 import albedo_lint/index.{type Index}
 import albedo_lint/layout
@@ -270,29 +270,37 @@ fn constants(
               location:,
             ),
           ]
-          True ->
-            list.filter_map(passing, fn(constructor) {
-              let read =
-                list.any(used, fn(entry) {
-                  entry.1 == capability
-                  && { entry.0 == Shared || entry.0 == Only(constructor.id) }
-                })
-              case read {
-                True -> Error(Nil)
-                False ->
-                  Ok(rule.error(
-                    message: "the "
-                      <> constructor.name
-                      <> " extension declares "
-                      <> capability
-                      <> " but never reads it",
-                    details: "Remove it from the constant the extension passes as `uses`, or give the extension its own constant, so the host denies what the extension does not need.",
-                    location:,
-                  ))
-              }
-            })
+          True -> unused_declaration_errors(passing, used, capability, location)
         }
       }),
     )
+  })
+}
+
+fn unused_declaration_errors(
+  passing: List(Constructor),
+  used: List(#(Owner, String)),
+  capability: String,
+  location: glance.Span,
+) -> List(rule.RuleError) {
+  list.filter_map(passing, fn(constructor) {
+    let read =
+      list.any(used, fn(entry) {
+        entry.1 == capability
+        && { entry.0 == Shared || entry.0 == Only(constructor.id) }
+      })
+    case read {
+      True -> Error(Nil)
+      False ->
+        Ok(rule.error(
+          message: "the "
+            <> constructor.name
+            <> " extension declares "
+            <> capability
+            <> " but never reads it",
+          details: "Remove it from the constant the extension passes as `uses`, or give the extension its own constant, so the host denies what the extension does not need.",
+          location:,
+        ))
+    }
   })
 }

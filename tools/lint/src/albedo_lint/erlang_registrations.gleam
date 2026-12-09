@@ -441,6 +441,23 @@ fn drop_heads(
   }
 }
 
+fn add_imported_module(
+  imports: Dict(#(String, Int), List(String)),
+  function: #(String, Int),
+  module: String,
+) -> Dict(#(String, Int), List(String)) {
+  dict.upsert(imports, function, fn(modules) {
+    case modules {
+      Some(modules) ->
+        case list.contains(modules, module) {
+          True -> modules
+          False -> list.append(modules, [module])
+        }
+      None -> [module]
+    }
+  })
+}
+
 fn collect_declarations(
   tokens: List(Token),
   at_form_start: Bool,
@@ -463,16 +480,7 @@ fn collect_declarations(
       let #(functions, remaining) = function_list(rest, [])
       let imports =
         list.fold(functions, declarations.imports, fn(imports, function) {
-          dict.upsert(imports, function, fn(modules) {
-            case modules {
-              Some(modules) ->
-                case list.contains(modules, module) {
-                  True -> modules
-                  False -> list.append(modules, [module])
-                }
-              None -> [module]
-            }
-          })
+          add_imported_module(imports, function, module)
         })
       let branch = branch_at(branches, line)
       let import_branches =
