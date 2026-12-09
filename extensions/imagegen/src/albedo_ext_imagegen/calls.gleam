@@ -812,20 +812,7 @@ fn start_coordinator(arg: #(Key, Pid)) -> actor.StartResult(CoordData(a)) {
     let ready_timer = process.new_subject()
     let coord_pid = process.self()
     let _timer_pid =
-      network_context.spawn(fn() {
-        let stop_timer = process.new_subject()
-        let coord_down = process.monitor(coord_pid)
-        process.send(ready_timer, stop_timer)
-        let outcome =
-          process.new_selector()
-          |> process.select_map(stop_timer, fn(_) { Nil })
-          |> process.select_specific_monitor(coord_down, fn(_) { Nil })
-          |> process.selector_receive(parked_ms)
-        case outcome {
-          Ok(Nil) -> Nil
-          Error(Nil) -> process.send(self, ParkedTimeout)
-        }
-      })
+      network_context.spawn(fn() { parked_timer(coord_pid, ready_timer, self) })
     use cancel_timer <- result.try(
       process.receive(ready_timer, gate_ms)
       |> result.replace_error("coordinator timer failed to start"),
@@ -846,18 +833,32 @@ fn start_coordinator(arg: #(Key, Pid)) -> actor.StartResult(CoordData(a)) {
     let #(gate_monitor, cancels, cancel_timer) = coord
     process.send(cancel_timer, Nil)
     case message {
-      Claimed(run) -> {
-        execute(run, gate_monitor, cancels)
-        process.demonitor_process(gate_monitor)
-        actor.stop()
-      }
-      ParkedStop | ParkedTimeout -> {
-        process.demonitor_process(gate_monitor)
-        actor.stop()
-      }
+      Claimed(run) -> execute(run, gate_monitor, cancels)
+      ParkedStop | ParkedTimeout -> Nil
     }
+    process.demonitor_process(gate_monitor)
+    actor.stop()
   })
   |> actor.start
+}
+
+fn parked_timer(
+  coord_pid: Pid,
+  ready_timer: Subject(Subject(Nil)),
+  self: Subject(Parked(a)),
+) -> Nil {
+  let stop_timer = process.new_subject()
+  let coord_down = process.monitor(coord_pid)
+  process.send(ready_timer, stop_timer)
+  let outcome =
+    process.new_selector()
+    |> process.select_map(stop_timer, fn(_) { Nil })
+    |> process.select_specific_monitor(coord_down, fn(_) { Nil })
+    |> process.selector_receive(parked_ms)
+  case outcome {
+    Ok(Nil) -> Nil
+    Error(Nil) -> process.send(self, ParkedTimeout)
+  }
 }
 
 fn execute(
