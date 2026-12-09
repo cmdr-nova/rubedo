@@ -1386,6 +1386,12 @@ fn refuse(
       answer(Error(python.Unavailable(reason)))
       True
     }
+    _ -> refuse_observation(message, reason)
+  }
+}
+
+fn refuse_observation(message: runtime_state.Message, reason: String) -> Bool {
+  case message {
     runtime_state.ObserveComposition(_, _, reply) -> {
       process.send(reply, Error(session_catalog.Failed(reason)))
       True
