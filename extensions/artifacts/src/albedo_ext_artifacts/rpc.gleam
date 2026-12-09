@@ -33,12 +33,8 @@ pub fn handle(
       |> result.replace_error(#("unavailable", "albedo web is not running"))
     }
     _ ->
-      rpc.serve(
-        method,
-        args,
-        fn(method, args) { dispatch(context, method, args) },
-        describe,
-      )
+      dispatch(context, method, args)
+      |> result.map_error(describe)
   }
 }
 

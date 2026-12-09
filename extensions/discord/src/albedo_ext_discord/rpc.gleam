@@ -45,12 +45,8 @@ pub fn handle(
   method: String,
   args: dynamic.Dynamic,
 ) -> Result(json.Json, #(String, String)) {
-  rpc.serve(
-    method,
-    args,
-    fn(method, args) { dispatch(gateway, db, session, method, args) },
-    describe,
-  )
+  dispatch(gateway, db, session, method, args)
+  |> result.map_error(describe)
 }
 
 fn describe(error: Error) -> #(String, String) {
@@ -84,80 +80,76 @@ pub fn ask_owner(
   context: host.Context,
   args: dynamic.Dynamic,
 ) -> Result(json.Json, #(String, String)) {
-  rpc.serve(
-    "discord.ask",
-    args,
-    fn(_, args) {
-      use bot <- result.try(
-        stored(ledger.for_session(context.storage, context.session)),
+  {
+    use bot <- result.try(
+      stored(ledger.for_session(context.storage, context.session)),
+    )
+    use #(raw, blocking, title) <- result.try(
+      parse(args, ["questions", "blocking", "title"], {
+        use raw <- decode.field("questions", decode.dynamic)
+        use blocking <- decode.optional_field("blocking", True, decode.bool)
+        use title <- decode.optional_field(
+          "title",
+          "",
+          decode.optional(decode.string) |> decode.map(option.unwrap(_, "")),
+        )
+        decode.success(#(raw, blocking, title))
+      }),
+    )
+    use member <- result.try(
+      family.get(context.storage, context.session)
+      |> result.map_error(Refused("storage", _)),
+    )
+    use set <- result.try(
+      asking.create(
+        context.storage,
+        context.inbox,
+        context.session,
+        option.is_some(member),
+        raw,
+        title,
+        blocking,
       )
-      use #(raw, blocking, title) <- result.try(
-        parse(args, ["questions", "blocking", "title"], {
-          use raw <- decode.field("questions", decode.dynamic)
-          use blocking <- decode.optional_field("blocking", True, decode.bool)
-          use title <- decode.optional_field(
-            "title",
-            "",
-            decode.optional(decode.string) |> decode.map(option.unwrap(_, "")),
+      |> result.map_error(Asked),
+    )
+    let shown = {
+      use answer <- result.try(
+        ask(gateway, bot, [
+          #("op", json.string("card")),
+          #("user_id", json.string(bot.owner_id)),
+          #("components", cards.message(set, cards.new())),
+        ]),
+      )
+      use #(message, channel) <- result.try(
+        decode.run(answer, {
+          use message <- decode.field("id", decode.string)
+          use channel <- decode.field("channel_id", decode.string)
+          decode.success(#(message, channel))
+        })
+        |> result.replace_error(Refused("discord", unexpected)),
+      )
+      interactions.record(context.storage, bot.id, set.id, channel, message)
+      |> result.map_error(Refused("storage", _))
+    }
+    case shown {
+      Ok(Nil) -> {
+        asking.announce(context.session_state, set)
+        Ok(question_types.set_to_json(set))
+      }
+      Error(refused) -> {
+        let _withdrawn =
+          questions.withdraw(
+            context.storage,
+            context.inbox,
+            context.session,
+            set.id,
+            "could not be shown in Discord",
           )
-          decode.success(#(raw, blocking, title))
-        }),
-      )
-      use member <- result.try(
-        family.get(context.storage, context.session)
-        |> result.map_error(Refused("storage", _)),
-      )
-      use set <- result.try(
-        asking.create(
-          context.storage,
-          context.inbox,
-          context.session,
-          option.is_some(member),
-          raw,
-          title,
-          blocking,
-        )
-        |> result.map_error(Asked),
-      )
-      let shown = {
-        use answer <- result.try(
-          ask(gateway, bot, [
-            #("op", json.string("card")),
-            #("user_id", json.string(bot.owner_id)),
-            #("components", cards.message(set, cards.new())),
-          ]),
-        )
-        use #(message, channel) <- result.try(
-          decode.run(answer, {
-            use message <- decode.field("id", decode.string)
-            use channel <- decode.field("channel_id", decode.string)
-            decode.success(#(message, channel))
-          })
-          |> result.replace_error(Refused("discord", unexpected)),
-        )
-        interactions.record(context.storage, bot.id, set.id, channel, message)
-        |> result.map_error(Refused("storage", _))
+        Error(refused)
       }
-      case shown {
-        Ok(Nil) -> {
-          asking.announce(context.session_state, set)
-          Ok(question_types.set_to_json(set))
-        }
-        Error(refused) -> {
-          let _withdrawn =
-            questions.withdraw(
-              context.storage,
-              context.inbox,
-              context.session,
-              set.id,
-              "could not be shown in Discord",
-            )
-          Error(refused)
-        }
-      }
-    },
-    describe,
-  )
+    }
+  }
+  |> result.map_error(describe)
 }
 
 fn parse(

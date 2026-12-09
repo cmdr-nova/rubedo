@@ -16,12 +16,8 @@ pub fn handle(
   method: String,
   args: dynamic.Dynamic,
 ) -> Result(json.Json, #(String, String)) {
-  rpc.serve(
-    method,
-    args,
-    fn(method, args) { dispatch(snapshot, loaded, method, args) },
-    fn(message) { #("skills", message) },
-  )
+  dispatch(snapshot, loaded, method, args)
+  |> result.map_error(fn(message) { #("skills", message) })
 }
 
 fn parse(

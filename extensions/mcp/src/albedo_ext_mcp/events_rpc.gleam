@@ -34,15 +34,8 @@ fn handle(
   method: String,
   args: Dynamic,
 ) -> Result(json.Json, #(String, String)) {
-  rpc.serve(
-    method,
-    args,
-    fn(method, args) {
-      route(context, inbox, deliverable, method, args)
-      |> result.map_error(fn(detail) { #("mcp", detail) })
-    },
-    fn(failure) { failure },
-  )
+  route(context, inbox, deliverable, method, args)
+  |> result.map_error(fn(detail) { #("mcp", detail) })
 }
 
 fn route(

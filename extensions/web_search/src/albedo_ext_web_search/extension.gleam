@@ -75,41 +75,34 @@ fn handle(
   method: String,
   args: decode.Dynamic,
 ) -> Result(json.Json, #(String, String)) {
-  rpc.serve(
-    method,
-    args,
-    fn(method, args) {
-      case method {
-        "web_search.search" -> {
-          let decoder = {
-            use text <- decode.field("query", decode.string)
-            use limit <- decode.optional_field("limit", 8, decode.int)
-            decode.success(web_search.Query(text, limit, session, scope))
-          }
-          use query <- result.try(
-            rpc.args(args, ["query", "limit"], decoder, #(
-              "invalid",
-              "web_search takes a query string and an integer limit",
-            )),
-          )
-          use <- bool.guard(
-            string.trim(query.text) == "",
-            Error(#("invalid", "the query is empty")),
-          )
-          use <- bool.guard(
-            query.limit < 1 || query.limit > 50,
-            Error(#("invalid", "limit must be 1..50")),
-          )
-          use preference <- result.try(
-            order.load() |> result.map_error(fn(error) { #("settings", error) }),
-          )
-          search(order.tried(order.ranked(providers, preference)), query, [])
-        }
-        _ -> Error(#("invalid", "unknown host operation"))
+  case method {
+    "web_search.search" -> {
+      let decoder = {
+        use text <- decode.field("query", decode.string)
+        use limit <- decode.optional_field("limit", 8, decode.int)
+        decode.success(web_search.Query(text, limit, session, scope))
       }
-    },
-    fn(failure) { failure },
-  )
+      use query <- result.try(
+        rpc.args(args, ["query", "limit"], decoder, #(
+          "invalid",
+          "web_search takes a query string and an integer limit",
+        )),
+      )
+      use <- bool.guard(
+        string.trim(query.text) == "",
+        Error(#("invalid", "the query is empty")),
+      )
+      use <- bool.guard(
+        query.limit < 1 || query.limit > 50,
+        Error(#("invalid", "limit must be 1..50")),
+      )
+      use preference <- result.try(
+        order.load() |> result.map_error(fn(error) { #("settings", error) }),
+      )
+      search(order.tried(order.ranked(providers, preference)), query, [])
+    }
+    _ -> Error(#("invalid", "unknown host operation"))
+  }
 }
 
 /// The preferred provider's answer, falling back down the list only when a

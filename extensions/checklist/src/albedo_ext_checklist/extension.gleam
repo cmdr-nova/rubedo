@@ -72,30 +72,21 @@ fn route(
   method: String,
   arguments: dynamic.Dynamic,
 ) -> Result(json.Json, #(String, String)) {
-  rpc.serve(
-    method,
-    arguments,
-    fn(method, arguments) {
-      use answer <- result.map(dispatch(
-        context.storage,
-        context.session,
-        method,
-        arguments,
-      ))
-      case method {
-        "checklist.add" | "checklist.check" -> {
-          let _notified =
-            context.session_state.state(
-              command.ExtensionChanged(plan_url(context.session)),
-            )
-          Nil
-        }
-        _ -> Nil
-      }
-      answer
-    },
-    describe,
+  use answer <- result.map(
+    dispatch(context.storage, context.session, method, arguments)
+    |> result.map_error(describe),
   )
+  case method {
+    "checklist.add" | "checklist.check" -> {
+      let _notified =
+        context.session_state.state(
+          command.ExtensionChanged(plan_url(context.session)),
+        )
+      Nil
+    }
+    _ -> Nil
+  }
+  answer
 }
 
 fn plan_url(session: String) -> String {

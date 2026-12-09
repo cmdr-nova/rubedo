@@ -53,76 +53,58 @@ pub fn handle(
   method: String,
   args: dynamic.Dynamic,
 ) -> Result(json.Json, #(String, String)) {
-  rpc.serve(
-    method,
-    args,
-    fn(method, args) {
-      case method {
-        "cells.completed" -> {
-          use posted <- result.try(parse(
-            args,
-            ["key", "display", "text"],
-            notice.posted_decoder(session, "cell"),
-          ))
-          notice.post(inbox, scope, posted)
-        }
-        "cells.withdraw" -> {
-          use keys <- result.try(parse(
-            args,
-            ["keys", "ids"],
-            notice.keys_decoder(),
-          ))
-          notice.withdraw(inbox, scope, session, keys)
-          |> result.replace(json.null())
-        }
-        "cells.waiting" -> {
-          use keys <- result.try(parse(
-            args,
-            ["keys", "ids"],
-            notice.keys_decoder(),
-          ))
-          notice.waiting(inbox, scope, session, keys)
-        }
-        "cells.list" -> {
-          use limit <- result.try(parse(
-            args,
-            ["limit"],
-            decode.optional_field("limit", 20, decode.int, decode.success),
-          ))
-          case limit < 1 || limit > 200 {
-            True -> Error("1 <= limit <= 200 required")
-            False ->
-              journal.recent(scope, session, limit)
-              |> result.map(json.array(_, summary_json))
-          }
-        }
-        // A turn that needs no user-facing output may end cleanly via
-        // `cells.end_turn`; `cells.no_reply` stays accepted for older kernels.
-        "cells.end_turn" | "cells.no_reply" -> {
-          use _ <- result.try(rpc.fields(
-            args,
-            [],
-            "end_turn takes no arguments",
-          ))
-          command.state_json(session_state.state, command.QuietTurn)
-          |> result.map_error(command.state_error_text)
-        }
-        "cells.read"
-        | "cells.trace"
-        | "cells.draft"
-        | "cells.prepare"
-        | "cells.started"
-        | "cells.finish" -> cells(scope, session, method, args)
-        _ -> Error("unknown cells operation")
+  case method {
+    "cells.completed" -> {
+      use posted <- result.try(parse(
+        args,
+        ["key", "display", "text"],
+        notice.posted_decoder(session, "cell"),
+      ))
+      notice.post(inbox, scope, posted)
+    }
+    "cells.withdraw" -> {
+      use keys <- result.try(parse(args, ["keys", "ids"], notice.keys_decoder()))
+      notice.withdraw(inbox, scope, session, keys)
+      |> result.replace(json.null())
+    }
+    "cells.waiting" -> {
+      use keys <- result.try(parse(args, ["keys", "ids"], notice.keys_decoder()))
+      notice.waiting(inbox, scope, session, keys)
+    }
+    "cells.list" -> {
+      use limit <- result.try(parse(
+        args,
+        ["limit"],
+        decode.optional_field("limit", 20, decode.int, decode.success),
+      ))
+      case limit < 1 || limit > 200 {
+        True -> Error("1 <= limit <= 200 required")
+        False ->
+          journal.recent(scope, session, limit)
+          |> result.map(json.array(_, summary_json))
       }
-    },
-    fn(message) {
-      case message {
-        _ if message == journal.already_finished -> #("finished", message)
-        _ -> #("cell", message)
-      }
-    },
-  )
+    }
+    // A turn that needs no user-facing output may end cleanly via
+    // `cells.end_turn`; `cells.no_reply` stays accepted for older kernels.
+    "cells.end_turn" | "cells.no_reply" -> {
+      use _ <- result.try(rpc.fields(args, [], "end_turn takes no arguments"))
+      command.state_json(session_state.state, command.QuietTurn)
+      |> result.map_error(command.state_error_text)
+    }
+    "cells.read"
+    | "cells.trace"
+    | "cells.draft"
+    | "cells.prepare"
+    | "cells.started"
+    | "cells.finish" -> cells(scope, session, method, args)
+    _ -> Error("unknown cells operation")
+  }
+  |> result.map_error(fn(message) {
+    case message {
+      _ if message == journal.already_finished -> #("finished", message)
+      _ -> #("cell", message)
+    }
+  })
 }
 
 /// A cell without its source: what `cells.info` and `cells.list` show.

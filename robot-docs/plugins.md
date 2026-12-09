@@ -130,11 +130,12 @@ workspace and the process working directory can differ from it.
 
 Kernel RPC methods take argument objects. Use
 [`rpc.args`](../packages/albedo_sdk/src/albedo_sdk/rpc.gleam) with the keys the
-method accepts, including optional keys. The kernel receives one error envelope
-with a code and message. Bindings use [`scoped_host`](../python/albedo_api.py)
-to raise an extension-specific `HostError` subtype while preserving both fields.
-Keep configuration reads in host routes that return only the fields the binding
-needs.
+method accepts, including optional keys. Each route dispatches its methods and
+maps domain errors to `#(code, message)` with `result.map_error`. The kernel
+receives one error envelope with a code and message. Bindings use
+[`scoped_host`](../python/albedo_api.py) to raise an extension-specific
+`HostError` subtype while preserving both fields. Keep configuration reads in
+host routes that return only the fields the binding needs.
 
 Routes with the `Intake` capability read the listener port from
 `host.Context.intake_port`. Static commands read the same capability through

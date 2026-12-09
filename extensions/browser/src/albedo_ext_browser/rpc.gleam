@@ -32,12 +32,8 @@ pub fn handle(
   method: String,
   args: dynamic.Dynamic,
 ) -> Result(json.Json, #(String, String)) {
-  rpc.serve(
-    method,
-    args,
-    fn(method, args) { dispatch(registry, workspace, session, method, args) },
-    describe,
-  )
+  dispatch(registry, workspace, session, method, args)
+  |> result.map_error(describe)
 }
 
 fn describe(error: Error) -> #(String, String) {

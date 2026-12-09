@@ -80,12 +80,8 @@ fn handle(
   method: String,
   args: decode.Dynamic,
 ) -> Result(json.Json, #(String, String)) {
-  rpc.serve(
-    method,
-    args,
-    fn(method, args) { dispatch(db, worktrees, session, method, args) },
-    fn(message) { #("worktree", message) },
-  )
+  dispatch(db, worktrees, session, method, args)
+  |> result.map_error(fn(message) { #("worktree", message) })
 }
 
 fn dispatch(

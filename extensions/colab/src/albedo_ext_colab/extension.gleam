@@ -8,7 +8,6 @@ import albedo_sdk/host
 import albedo_sdk/network
 import albedo_sdk/network_context
 import albedo_sdk/oauth
-import albedo_sdk/rpc
 import albedo_sdk/settings
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -55,33 +54,26 @@ const instructions =
 fn route(
   _context: host.Context,
   method: String,
-  args: Dynamic,
+  _args: Dynamic,
 ) -> Result(json.Json, #(String, String)) {
-  rpc.serve(
-    method,
-    args,
-    fn(method, _args) {
-      case method {
-        "colab.route" ->
-          network.resolve(network.Colab)
-          |> result.map(network.encode)
-          |> result.map_error(fn(message) { #("colab", message) })
-        "colab.account" ->
-          network_context.routed(network.Colab, fn() {
-            accounts.signed_in(settings.home())
-          })
-          |> result.map(fn(account) {
-            json.object([
-              #("access", json.string(account.0)),
-              #("email", json.string(account.1)),
-            ])
-          })
-          |> result.map_error(fn(message) { #("colab", message) })
-        _ -> Error(#("colab", "unknown colab operation"))
-      }
-    },
-    fn(failure) { failure },
-  )
+  case method {
+    "colab.route" ->
+      network.resolve(network.Colab)
+      |> result.map(network.encode)
+      |> result.map_error(fn(message) { #("colab", message) })
+    "colab.account" ->
+      network_context.routed(network.Colab, fn() {
+        accounts.signed_in(settings.home())
+      })
+      |> result.map(fn(account) {
+        json.object([
+          #("access", json.string(account.0)),
+          #("email", json.string(account.1)),
+        ])
+      })
+      |> result.map_error(fn(message) { #("colab", message) })
+    _ -> Error(#("colab", "unknown colab operation"))
+  }
 }
 
 fn login() -> oauth.Login {

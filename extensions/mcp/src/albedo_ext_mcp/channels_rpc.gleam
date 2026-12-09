@@ -17,15 +17,8 @@ pub fn handle(
   method: String,
   args: Dynamic,
 ) -> Result(json.Json, #(String, String)) {
-  rpc.serve(
-    method,
-    args,
-    fn(method, args) {
-      route(context, method, args)
-      |> result.map_error(fn(detail) { #("mcp", detail) })
-    },
-    fn(failure) { failure },
-  )
+  route(context, method, args)
+  |> result.map_error(fn(detail) { #("mcp", detail) })
 }
 
 fn route(

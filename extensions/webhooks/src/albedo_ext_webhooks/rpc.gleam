@@ -14,12 +14,8 @@ pub fn handle(
   method: String,
   args: dynamic.Dynamic,
 ) -> Result(json.Json, #(String, String)) {
-  rpc.serve(
-    method,
-    args,
-    fn(method, args) { dispatch(context, method, args) },
-    describe,
-  )
+  dispatch(context, method, args)
+  |> result.map_error(describe)
 }
 
 fn describe(error: hooks.Error) -> #(String, String) {

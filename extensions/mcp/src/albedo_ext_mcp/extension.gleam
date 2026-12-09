@@ -458,47 +458,40 @@ fn route(
   method: String,
   args: Dynamic,
 ) -> Result(json.Json, #(String, String)) {
-  rpc.serve(
-    method,
-    args,
-    fn(method, args) {
-      case string.split_once(method, ".") {
-        Ok(#(_, "list")) -> {
-          use _ <- result.try(
-            rpc.fields(args, [], #("invalid", "list takes no arguments")),
-          )
-          bundle.definitions_json(handle)
-        }
-        Ok(#(_, "call")) -> {
-          let decoder = {
-            use name <- decode.field("name", decode.string)
-            use arguments <- decode.field("arguments", decode.dynamic)
-            decode.success(#(name, arguments))
-          }
-          use #(name, arguments) <- result.try(
-            rpc.args(args, ["name", "arguments"], decoder, #(
-              "invalid",
-              "mcp.call needs name and arguments",
-            )),
-          )
-          use advertised <- result.try(bundle.resolve_name(handle, name))
-          use value <- result.try(
-            bundle.call(
-              handle,
-              advertised,
-              json.to_string(types.encode_value(arguments)),
-            )
-            |> result.map_error(fn(message) { #("mcp", message) }),
-          )
-          json.parse(value, decode.dynamic)
-          |> result.map(types.encode_value)
-          |> result.replace_error(#("mcp", "MCP returned invalid JSON"))
-        }
-        _ -> Error(#("invalid", "unknown MCP host operation"))
+  case string.split_once(method, ".") {
+    Ok(#(_, "list")) -> {
+      use _ <- result.try(
+        rpc.fields(args, [], #("invalid", "list takes no arguments")),
+      )
+      bundle.definitions_json(handle)
+    }
+    Ok(#(_, "call")) -> {
+      let decoder = {
+        use name <- decode.field("name", decode.string)
+        use arguments <- decode.field("arguments", decode.dynamic)
+        decode.success(#(name, arguments))
       }
-    },
-    fn(failure) { failure },
-  )
+      use #(name, arguments) <- result.try(
+        rpc.args(args, ["name", "arguments"], decoder, #(
+          "invalid",
+          "mcp.call needs name and arguments",
+        )),
+      )
+      use advertised <- result.try(bundle.resolve_name(handle, name))
+      use value <- result.try(
+        bundle.call(
+          handle,
+          advertised,
+          json.to_string(types.encode_value(arguments)),
+        )
+        |> result.map_error(fn(message) { #("mcp", message) }),
+      )
+      json.parse(value, decode.dynamic)
+      |> result.map(types.encode_value)
+      |> result.replace_error(#("mcp", "MCP returned invalid JSON"))
+    }
+    _ -> Error(#("invalid", "unknown MCP host operation"))
+  }
 }
 
 fn encode_config(config: Config) -> String {

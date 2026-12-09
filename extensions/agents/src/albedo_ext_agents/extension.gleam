@@ -389,26 +389,20 @@ fn handle(
   method: String,
   args: dynamic.Dynamic,
 ) -> Result(json.Json, #(String, String)) {
-  rpc.serve(
+  dispatch(
+    db,
+    inbox,
+    worktrees,
+    session,
+    progress,
+    ask_moved,
+    correspondents,
+    control,
+    kernels,
     method,
     args,
-    fn(method, args) {
-      dispatch(
-        db,
-        inbox,
-        worktrees,
-        session,
-        progress,
-        ask_moved,
-        correspondents,
-        control,
-        kernels,
-        method,
-        args,
-      )
-    },
-    fn(message) { #("invalid", message) },
   )
+  |> result.map_error(fn(message) { #("invalid", message) })
 }
 
 fn cyber_arg(args: dynamic.Dynamic) -> Result(Option(String), String) {

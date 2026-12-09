@@ -22,7 +22,7 @@ pub fn handle(
   method: String,
   arguments: Dynamic,
 ) -> Result(Json, #(String, String)) {
-  rpc.serve(method, arguments, fn(m, a) { dispatch(context, m, a) }, describe)
+  dispatch(context, method, arguments) |> result.map_error(describe)
 }
 
 fn dispatch(

@@ -50,17 +50,6 @@ pub fn fields(
   http_api.object_fields(value, allowed) |> result.replace_error(invalid)
 }
 
-/// Serves one call: dispatches on its method, mapping errors to their code and message.
-pub fn serve(
-  method: String,
-  args: Dynamic,
-  dispatch: fn(String, Dynamic) -> Result(Json, e),
-  describe: fn(e) -> #(String, String),
-) -> Result(Json, #(String, String)) {
-  dispatch(method, args)
-  |> result.map_error(describe)
-}
-
 /// Serialize a host-call result to the kernel envelope: ok and value on
 /// success, or ok=false with code and message on failure.
 pub fn reply(answer: Result(Json, #(String, String))) -> String {

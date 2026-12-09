@@ -194,9 +194,16 @@ the extension. It has two halves:
    handler with a `host.Context`, the method, and the arguments as a `Dynamic`.
    Return `Ok(json)`, which the Python call returns, or
    `Error(#(code, message))`, which it raises as `api.HostError` with that
-   message and a `code` attribute. Use
-   [`rpc.serve`](../packages/albedo_sdk/src/albedo_sdk/rpc.gleam) to map a
-   domain error to that pair and `rpc.args` to decode arguments.
+   message and a `code` attribute. Decode arguments with
+   [`rpc.args`](../packages/albedo_sdk/src/albedo_sdk/rpc.gleam). If your
+   dispatch function returns a domain error, map it to the pair in the handler,
+   as the
+   [questions route](../extensions/questions/src/albedo_ext_questions/rpc.gleam)
+   does:
+
+   ```gleam
+   dispatch(context, method, arguments) |> result.map_error(describe)
+   ```
 
 The context's `storage` is the extension's handle, bound to the calling session,
 and `session` is that session's ID. Key every row by `context.session`, and

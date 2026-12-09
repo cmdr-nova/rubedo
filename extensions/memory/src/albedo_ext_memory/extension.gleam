@@ -69,71 +69,61 @@ fn handle(
   method: String,
   args: decode.Dynamic,
 ) -> Result(json.Json, #(String, String)) {
-  rpc.serve(
-    method,
-    args,
-    fn(method, args) {
-      let text = fn(field) {
-        rpc.args(
-          args,
-          [field],
-          decode.field(field, decode.string, decode.success),
-          "expected " <> field,
-        )
+  let text = fn(field) {
+    rpc.args(
+      args,
+      [field],
+      decode.field(field, decode.string, decode.success),
+      "expected " <> field,
+    )
+  }
+  case method {
+    "memory.read" -> {
+      use _ <- result.try(rpc.fields(args, [], "memory.read takes no arguments"))
+      read(own) |> result.map(json.string)
+    }
+    "memory.save" -> text("text") |> result.try(save(own, _)) |> path
+    "memory.append" -> text("text") |> result.try(append(own, _)) |> path
+    "memory.journal" -> {
+      let decoder = {
+        use date <- decode.field("date", decode.string)
+        use text <- decode.field("text", decode.string)
+        decode.success(#(date, text))
       }
-      case method {
-        "memory.read" -> {
-          use _ <- result.try(rpc.fields(
-            args,
-            [],
-            "memory.read takes no arguments",
-          ))
-          read(own) |> result.map(json.string)
-        }
-        "memory.save" -> text("text") |> result.try(save(own, _)) |> path
-        "memory.append" -> text("text") |> result.try(append(own, _)) |> path
-        "memory.journal" -> {
-          let decoder = {
-            use date <- decode.field("date", decode.string)
-            use text <- decode.field("text", decode.string)
-            decode.success(#(date, text))
-          }
-          use #(date, entry) <- result.try(rpc.args(
-            args,
-            ["date", "text"],
-            decoder,
-            "expected date and text",
-          ))
-          journal(own, date, entry) |> path
-        }
-        "memory.documents" -> {
-          use _ <- result.try(rpc.fields(
-            args,
-            [],
-            "memory.documents takes no arguments",
-          ))
-          use #(found, truncated) <- result.map(documents(group))
-          json.object([
-            #(
-              "documents",
-              json.array(found, fn(document) {
-                let #(workspace, relative, content) = document
-                json.object([
-                  #("workspace", json.string(workspace)),
-                  #("path", json.string(relative)),
-                  #("text", json.string(content)),
-                ])
-              }),
-            ),
-            #("truncated", json.bool(truncated)),
-            #("own", json.string(own)),
-          ])
-        }
-        _ -> Error("unknown memory operation")
-      }
-    },
-    fn(message) { #("invalid", message) },
-  )
+      use #(date, entry) <- result.try(rpc.args(
+        args,
+        ["date", "text"],
+        decoder,
+        "expected date and text",
+      ))
+      journal(own, date, entry) |> path
+    }
+    "memory.documents" -> {
+      use _ <- result.try(rpc.fields(
+        args,
+        [],
+        "memory.documents takes no arguments",
+      ))
+      use #(found, truncated) <- result.map(documents(group))
+      json.object([
+        #(
+          "documents",
+          json.array(found, fn(document) {
+            let #(workspace, relative, content) = document
+            json.object([
+              #("workspace", json.string(workspace)),
+              #("path", json.string(relative)),
+              #("text", json.string(content)),
+            ])
+          }),
+        ),
+        #("truncated", json.bool(truncated)),
+        #("own", json.string(own)),
+      ])
+    }
+    _ -> Error("unknown memory operation")
+  }
+  |> result.map_error(fn(message) { #("invalid", message) })
 }
 
 fn path(written: Result(String, String)) -> Result(json.Json, String) {
