@@ -645,49 +645,8 @@ fn attempt(mode: Attempt) -> Nil {
   let after = process.new_subject()
   let refreshing = mode == CloseRefresh || mode == OwnerClose
   let control = control_dir()
-  let preparer =
-    start_preparer(runtime, fn(owner) {
-      bundle.prepare_overlay(
-        overlay(["a"], Some(control)),
-        "",
-        case refreshing {
-          True -> never_saved
-          False -> stale_catalogue
-        },
-        held_save(at, after),
-        owner,
-      )
-    })
-  case refreshing {
-    True -> {
-      // The cold save completes in the preparer.
-      release(held(at, "a"))
-      process.receive(after, 5000) |> should.equal(Ok(preparer.pid))
-    }
-    False -> Nil
-  }
-  let assert #(Ok(prepared), _) = prepared(preparer)
-  let closer = bundle.closer(prepared)
-  let link = only_link(closer)
-  let connector = worker.pid(connection.handle(link))
-  mcp_owner_support.on_runtime(runtime, fn() { bundle.adopt(closer) })
-  |> should.equal(Ok(Nil))
-  case refreshing {
-    False -> Nil
-    True -> {
-      // Refresh discovers a changed catalogue and blocks saving it.
-      let assert connection.Available(server) = connection.request(link)
-      write_control(
-        control,
-        "tools",
-        "[{\"name\": \"other\", \"description\": \"Another tool\", \"inputSchema\": {\"type\": \"object\"}}]",
-      )
-      process.send(
-        connection.inbox(link),
-        connection.ListChanged(endpoint.pid(server)),
-      )
-    }
-  }
+  let #(preparer, closer, link, connector) =
+    prepare_attempt(runtime, at, after, refreshing, control)
   // A check dial, or the refresh, is held saving in its worker.
   let saving = held(at, "a")
   let worker = saving.process
@@ -777,6 +736,59 @@ fn attempt(mode: Attempt) -> Nil {
   bundle.close(closer)
   remove_control(control)
   cleanup(preparer, runtime)
+}
+
+fn prepare_attempt(
+  runtime: Runtime,
+  at: Subject(Held),
+  after: Subject(Pid),
+  refreshing: Bool,
+  control: String,
+) -> #(Preparer, bundle.Closer, connection.Link, Pid) {
+  let preparer =
+    start_preparer(runtime, fn(owner) {
+      bundle.prepare_overlay(
+        overlay(["a"], Some(control)),
+        "",
+        case refreshing {
+          True -> never_saved
+          False -> stale_catalogue
+        },
+        held_save(at, after),
+        owner,
+      )
+    })
+  case refreshing {
+    True -> {
+      // The cold save completes in the preparer.
+      release(held(at, "a"))
+      process.receive(after, 5000) |> should.equal(Ok(preparer.pid))
+    }
+    False -> Nil
+  }
+  let assert #(Ok(prepared), _) = prepared(preparer)
+  let closer = bundle.closer(prepared)
+  let link = only_link(closer)
+  let connector = worker.pid(connection.handle(link))
+  mcp_owner_support.on_runtime(runtime, fn() { bundle.adopt(closer) })
+  |> should.equal(Ok(Nil))
+  case refreshing {
+    False -> Nil
+    True -> {
+      // Refresh discovers a changed catalogue and blocks saving it.
+      let assert connection.Available(server) = connection.request(link)
+      write_control(
+        control,
+        "tools",
+        "[{\"name\": \"other\", \"description\": \"Another tool\", \"inputSchema\": {\"type\": \"object\"}}]",
+      )
+      process.send(
+        connection.inbox(link),
+        connection.ListChanged(endpoint.pid(server)),
+      )
+    }
+  }
+  #(preparer, closer, link, connector)
 }
 
 type Transfer {
