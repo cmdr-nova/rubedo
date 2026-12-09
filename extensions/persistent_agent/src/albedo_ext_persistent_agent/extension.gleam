@@ -723,31 +723,7 @@ fn consolidating(
     list.map(plan, fn(merge) {
       list.filter_map(merge.batch, fn(memory) { dict.get(nodes, memory.id) })
     })
-  use spans <- result.try(graph.spans(
-    context.storage,
-    context.session,
-    list.flatten(batches),
-  ))
-  context.compacting(compaction.StageStarted(
-    compaction.Merging,
-    Some(list.length(batches)),
-  ))
-  // Each merge is one unit of this pass, even when it chunks its source.
-  let worker = compaction.Context(..context, compacting: fn(_) { Nil })
-  let merges =
-    list.zip(batches, plan)
-    |> parallel.map_carrying(
-      lcm.summaries_at_once,
-      network_context.carried,
-      fn(entry) {
-        let #(batch, planned) = entry
-        merge(worker, batch, planned.length, spans)
-        |> result.map(fn(merged) {
-          context.compacting(compaction.StepCompleted)
-          merged
-        })
-      },
-    )
+  use merges <- result.try(merge_batches(context, batches, plan))
   let before = list.length(written)
   use #(written, refused, errors) <- result.try(
     list.zip(batches, merges)
@@ -778,6 +754,39 @@ fn consolidating(
       )
     }
   }
+}
+
+fn merge_batches(
+  context: compaction.Context,
+  batches: List(List(graph.Node)),
+  plan: List(consolidation.Merge),
+) -> Result(List(Result(compaction.Summary, String)), String) {
+  use spans <- result.try(graph.spans(
+    context.storage,
+    context.session,
+    list.flatten(batches),
+  ))
+  context.compacting(compaction.StageStarted(
+    compaction.Merging,
+    Some(list.length(batches)),
+  ))
+  // Each merge is one unit of this pass, even when it chunks its source.
+  let worker = compaction.Context(..context, compacting: fn(_) { Nil })
+  Ok(
+    list.zip(batches, plan)
+    |> parallel.map_carrying(
+      lcm.summaries_at_once,
+      network_context.carried,
+      fn(entry) {
+        let #(batch, planned) = entry
+        merge(worker, batch, planned.length, spans)
+        |> result.map(fn(merged) {
+          context.compacting(compaction.StepCompleted)
+          merged
+        })
+      },
+    ),
+  )
 }
 
 fn apply_merge_outcome(
