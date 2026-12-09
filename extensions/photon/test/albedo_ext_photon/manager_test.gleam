@@ -483,25 +483,58 @@ pub fn helper_down_triggers_backoff_and_ready_or_pair_change_resets_it_test() ->
   use <- albedo_protect.finally(run: _, after: fn() { stop_cell(mode_cell) })
   let helpers = process.new_subject()
   let gw = manager.new()
-  let deps =
-    manager.Deps(
-      tick_ms: 60_000,
-      read_config: fn() { read_cell(mode_cell).0 },
-      is_permitted: fn(p) { selection.deliverable(db, p.session, "photon") },
-      read_threaded: fn() { False },
-      open_helper: fn(env, on_line) {
-        let #(_, should_ready, opens) =
-          update_cell(mode_cell, fn(s) { #(s.0, s.1, s.2 + 1) })
-        case opens < 2 {
-          True -> Error("simulated open failure")
-          False -> spawn_stub_helper(helpers, ready: should_ready)(env, on_line)
-        }
-      },
-      send_reply: fn(_, _, _, _, _, _) { Ok("sent-ok") },
-    )
+  let deps = backoff_deps(db, helpers, mode_cell)
   let assert Ok(_) = manager.start_with(gw, startup, deps)
   use <- albedo_protect.finally(run: _, after: fn() { manager.stop(gw) })
 
+  check_backoff(gw, helpers, mode_cell)
+  // Changing pair resets failures to 0 and connects immediately without waiting.
+  let _ =
+    update_cell(mode_cell, fn(s) {
+      #(Some(config.loaded_for_test(pair2, [], "sec")), True, s.2)
+    })
+  manager.reconcile(gw)
+  let helper2 = await_subject(helpers)
+  let helper2_pid = helper_port.pid(helper2)
+  let helper2_mon = process.monitor(helper2_pid)
+  use <-
+    albedo_protect.finally(run: _, after: fn() {
+      process.demonitor_process(helper2_mon)
+    })
+  let _ = await_ready(gw, pair2)
+  let assert Some(snap_ready) = manager.snapshot(gw)
+  assert snap_ready.failures == 0
+
+  check_recovery(gw, helpers, pair2, helper2_pid, helper2_mon)
+}
+
+fn backoff_deps(
+  db: storage.Storage,
+  helpers: Subject(helper_port.Helper),
+  mode_cell: Subject(CellMsg(#(option.Option(config.Loaded), Bool, Int))),
+) -> manager.Deps {
+  manager.Deps(
+    tick_ms: 60_000,
+    read_config: fn() { read_cell(mode_cell).0 },
+    is_permitted: fn(p) { selection.deliverable(db, p.session, "photon") },
+    read_threaded: fn() { False },
+    open_helper: fn(env, on_line) {
+      let #(_, should_ready, opens) =
+        update_cell(mode_cell, fn(s) { #(s.0, s.1, s.2 + 1) })
+      case opens < 2 {
+        True -> Error("simulated open failure")
+        False -> spawn_stub_helper(helpers, ready: should_ready)(env, on_line)
+      }
+    },
+    send_reply: fn(_, _, _, _, _, _) { Ok("sent-ok") },
+  )
+}
+
+fn check_backoff(
+  gw: manager.Manager,
+  helpers: Subject(helper_port.Helper),
+  mode_cell: Subject(CellMsg(#(option.Option(config.Loaded), Bool, Int))),
+) -> Nil {
   manager.reconcile(gw)
   let assert Some(snap1) = manager.snapshot(gw)
   assert snap1.failures == 1
@@ -530,24 +563,15 @@ pub fn helper_down_triggers_backoff_and_ready_or_pair_change_resets_it_test() ->
       None -> False
     }
   })
+}
 
-  // Changing pair resets failures to 0 and connects immediately without waiting.
-  let _ =
-    update_cell(mode_cell, fn(s) {
-      #(Some(config.loaded_for_test(pair2, [], "sec")), True, s.2)
-    })
-  manager.reconcile(gw)
-  let helper2 = await_subject(helpers)
-  let helper2_pid = helper_port.pid(helper2)
-  let helper2_mon = process.monitor(helper2_pid)
-  use <-
-    albedo_protect.finally(run: _, after: fn() {
-      process.demonitor_process(helper2_mon)
-    })
-  let _ = await_ready(gw, pair2)
-  let assert Some(snap_ready) = manager.snapshot(gw)
-  assert snap_ready.failures == 0
-
+fn check_recovery(
+  gw: manager.Manager,
+  helpers: Subject(helper_port.Helper),
+  pair2: Pair,
+  helper2_pid: process.Pid,
+  helper2_mon: process.Monitor,
+) -> Nil {
   // Exiting via child exit resets cleanly on next "ready" too.
   process.kill(helper2_pid)
   await_down(helper2_mon)
