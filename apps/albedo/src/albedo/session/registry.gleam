@@ -237,111 +237,23 @@ fn serve(state: State, message: Message) -> actor.Next(State, a) {
       process.send(reply, Ok(Nil))
       actor.continue(state)
     }
-    Create(cwd, provider, model, reply) -> {
-      let created = {
-        use workspace <- result.try(
-          locations.workspace(cwd)
-          |> result.map_error(fn(failure) { failure.detail }),
-        )
-        use provider <- result.try(
-          case provider {
-            Some(name) -> configuration.named(state.config.home, name)
-            None -> configuration.active(state.config.home)
-          }
-          |> result.map_error(configuration.explain),
-        )
-        let model = case model {
-          "" -> provider.model
-          _ -> model
-        }
-        use effort <- result.try(
-          selected_effort(state, provider.name, model, None)
-          |> result.map_error(refusal.explain),
-        )
-        let info =
-          session_info.Info(
-            ids.random_hex(16),
-            "new session",
-            location.to_string(workspace),
-            provider.name,
-            model,
-            provider.protocol,
-            session_info.Idle,
-            None,
-            effort,
-            False,
-            None,
-            None,
-            None,
-          )
-        case
-          string.trim(info.model) != ""
-          && string.code_unit_size(info.model) <= 512
-          && !string.contains(info.model, "\r")
-          && !string.contains(info.model, "\n")
-        {
-          False -> Error("expected a model")
-          True ->
-            conversation.create(runtime.ledger(state.host), info)
-            |> result.replace(info)
-        }
-      }
-      process.send(reply, created)
-      case created {
-        Ok(info) -> actor.continue(holding(state, info.id, #(info, None)))
-        Error(_) -> actor.continue(state)
-      }
-    }
+    Create(cwd, provider, model, reply) ->
+      handle_create(state, cwd, provider, model, reply)
     AgentOp(op, choice, reply) -> {
       let #(state, answer) = agent_op(state, op, choice)
       process.send(reply, answer)
       actor.continue(state)
     }
-    HoldAgent(info, member, reply) -> {
-      let _announced = option.map(member, bus.spawned)
-      let state = holding(state, info.id, #(info, None))
-      let #(state, _) = activate(state, info.id)
-      process.send(reply, Ok(Nil))
-      actor.continue(state)
-    }
+    HoldAgent(info, member, reply) ->
+      handle_hold_agent(state, info, member, reply)
     Lookup(id, reply) -> {
       let #(state, found) = activate(state, id)
       process.send(reply, found)
       actor.continue(state)
     }
-    Adopt(id) ->
-      case stored_history.get(storage.host(runtime.ledger(state.host)), id) {
-        Ok(info) -> actor.continue(holding(state, id, #(info, None)))
-        Error(_) -> actor.continue(state)
-      }
-    Rewarm(id) -> {
-      let #(state, found) = activate(state, id)
-      case found {
-        Ok(worker) -> session.rewarm(worker)
-        Error(_) -> Nil
-      }
-      // Its parent waits on the same work: the report it ends in.
-      case families.get(storage.host(runtime.ledger(state.host)), id) {
-        Ok(Some(member)) if !member.closed ->
-          process.send(state.self, Rewarm(member.parent))
-        _ -> Nil
-      }
-      actor.continue(state)
-    }
-    Existing(id, reply) -> {
-      process.send(
-        reply,
-        Ok(case dict.get(state.sessions, id) {
-          Ok(#(_, Some(worker))) ->
-            case session.alive(worker) {
-              True -> Some(worker)
-              False -> None
-            }
-          _ -> None
-        }),
-      )
-      actor.continue(state)
-    }
+    Adopt(id) -> handle_adopt(state, id)
+    Rewarm(id) -> handle_rewarm(state, id)
+    Existing(id, reply) -> handle_existing(state, id, reply)
     Host(reply) -> {
       process.send(reply, Ok(state.host))
       actor.continue(state)
@@ -361,60 +273,197 @@ fn serve(state: State, message: Message) -> actor.Next(State, a) {
     WorkerDown(process.ProcessDown(_, pid, _)) ->
       actor.continue(handle_worker_down(state, pid))
     WorkerDown(_) -> actor.continue(state)
-    ChatNameChanged -> {
-      dict.each(state.sessions, fn(_, entry) {
-        case entry.1 {
-          Some(worker) -> session.chat_name_changed(worker)
-          None -> Nil
-        }
-      })
-      actor.continue(state)
-    }
-    RenameProfiles(renames) -> {
-      let sessions =
-        dict.map_values(state.sessions, fn(_, entry) {
-          let #(info, worker) = entry
-          case worker {
-            Some(worker) -> session.rename_profiles(worker, renames)
-            None -> Nil
-          }
-          // A deleted profile's sessions keep naming it, as the store does.
-          let provider = case list.key_find(renames, info.provider) {
-            Ok(to) if to != conversation.retired -> to
-            _ -> info.provider
-          }
-          #(session_info.Info(..info, provider: provider), worker)
-        })
-      actor.continue(State(..state, sessions: sessions))
-    }
+    ChatNameChanged -> handle_chat_name_changed(state)
+    RenameProfiles(renames) -> handle_rename_profiles(state, renames)
     SessionDeleted(id) ->
       actor.continue(State(..state, sessions: dict.delete(state.sessions, id)))
-    ScheduleTick -> {
-      let _timer =
-        albedo_clock.send_after(state.self, state.config.tick_ms, ScheduleTick)
-      case state.scheduling {
-        Some(_) -> actor.continue(state)
-        None -> actor.continue(dispatch(state, True))
+    ScheduleTick -> handle_schedule_tick(state)
+    MailWaiting -> handle_mail_waiting(state)
+    Sweep -> handle_sweep(state)
+    Shutdown(stop_kernels, deadline_ms) ->
+      handle_shutdown(state, stop_kernels, deadline_ms)
+  }
+}
+
+fn handle_create(
+  state: State,
+  cwd: String,
+  provider: Option(String),
+  model: String,
+  reply: Subject(Result(conversation.Info, String)),
+) -> actor.Next(State, a) {
+  let created = {
+    use workspace <- result.try(
+      locations.workspace(cwd)
+      |> result.map_error(fn(failure) { failure.detail }),
+    )
+    use provider <- result.try(
+      case provider {
+        Some(name) -> configuration.named(state.config.home, name)
+        None -> configuration.active(state.config.home)
       }
+      |> result.map_error(configuration.explain),
+    )
+    let model = case model {
+      "" -> provider.model
+      _ -> model
     }
-    MailWaiting ->
-      case state.scheduling {
-        Some(_) -> actor.continue(State(..state, mail_waiting: True))
-        None -> actor.continue(dispatch(state, False))
-      }
-    Sweep -> {
-      let state = start_sweep(state)
-      let _timer =
-        albedo_clock.send_after(state.self, sweep_interval(state.config), Sweep)
-      actor.continue(state)
-    }
-    Shutdown(stop_kernels, deadline_ms) -> {
-      // Off the registry, which stays up refusing until the VM halts, so a
-      // caller queued behind the drain gets an answer, not a dead callee.
-      start_shutdown(state, stop_kernels, deadline_ms)
-      actor.continue(State(..state, stage: Closing))
+    use effort <- result.try(
+      selected_effort(state, provider.name, model, None)
+      |> result.map_error(refusal.explain),
+    )
+    let info =
+      session_info.Info(
+        ids.random_hex(16),
+        "new session",
+        location.to_string(workspace),
+        provider.name,
+        model,
+        provider.protocol,
+        session_info.Idle,
+        None,
+        effort,
+        False,
+        None,
+        None,
+        None,
+      )
+    case
+      string.trim(info.model) != ""
+      && string.code_unit_size(info.model) <= 512
+      && !string.contains(info.model, "\r")
+      && !string.contains(info.model, "\n")
+    {
+      False -> Error("expected a model")
+      True ->
+        conversation.create(runtime.ledger(state.host), info)
+        |> result.replace(info)
     }
   }
+  process.send(reply, created)
+  case created {
+    Ok(info) -> actor.continue(holding(state, info.id, #(info, None)))
+    Error(_) -> actor.continue(state)
+  }
+}
+
+fn handle_hold_agent(
+  state: State,
+  info: conversation.Info,
+  member: Option(identity.Member),
+  reply: Subject(Result(Nil, Refusal)),
+) -> actor.Next(State, a) {
+  let _announced = option.map(member, bus.spawned)
+  let state = holding(state, info.id, #(info, None))
+  let #(state, _) = activate(state, info.id)
+  process.send(reply, Ok(Nil))
+  actor.continue(state)
+}
+
+fn handle_adopt(state: State, id: String) -> actor.Next(State, a) {
+  case stored_history.get(storage.host(runtime.ledger(state.host)), id) {
+    Ok(info) -> actor.continue(holding(state, id, #(info, None)))
+    Error(_) -> actor.continue(state)
+  }
+}
+
+fn handle_rewarm(state: State, id: String) -> actor.Next(State, a) {
+  let #(state, found) = activate(state, id)
+  case found {
+    Ok(worker) -> session.rewarm(worker)
+    Error(_) -> Nil
+  }
+  // Its parent waits on the same work: the report it ends in.
+  case families.get(storage.host(runtime.ledger(state.host)), id) {
+    Ok(Some(member)) if !member.closed ->
+      process.send(state.self, Rewarm(member.parent))
+    _ -> Nil
+  }
+  actor.continue(state)
+}
+
+fn handle_existing(
+  state: State,
+  id: String,
+  reply: Subject(Result(Option(session.Session), Refusal)),
+) -> actor.Next(State, a) {
+  process.send(
+    reply,
+    Ok(case dict.get(state.sessions, id) {
+      Ok(#(_, Some(worker))) ->
+        case session.alive(worker) {
+          True -> Some(worker)
+          False -> None
+        }
+      _ -> None
+    }),
+  )
+  actor.continue(state)
+}
+
+fn handle_chat_name_changed(state: State) -> actor.Next(State, a) {
+  dict.each(state.sessions, fn(_, entry) {
+    case entry.1 {
+      Some(worker) -> session.chat_name_changed(worker)
+      None -> Nil
+    }
+  })
+  actor.continue(state)
+}
+
+fn handle_rename_profiles(
+  state: State,
+  renames: List(#(String, String)),
+) -> actor.Next(State, a) {
+  let sessions =
+    dict.map_values(state.sessions, fn(_, entry) {
+      let #(info, worker) = entry
+      case worker {
+        Some(worker) -> session.rename_profiles(worker, renames)
+        None -> Nil
+      }
+      // A deleted profile's sessions keep naming it, as the store does.
+      let provider = case list.key_find(renames, info.provider) {
+        Ok(to) if to != conversation.retired -> to
+        _ -> info.provider
+      }
+      #(session_info.Info(..info, provider: provider), worker)
+    })
+  actor.continue(State(..state, sessions: sessions))
+}
+
+fn handle_schedule_tick(state: State) -> actor.Next(State, a) {
+  let _timer =
+    albedo_clock.send_after(state.self, state.config.tick_ms, ScheduleTick)
+  case state.scheduling {
+    Some(_) -> actor.continue(state)
+    None -> actor.continue(dispatch(state, True))
+  }
+}
+
+fn handle_mail_waiting(state: State) -> actor.Next(State, a) {
+  case state.scheduling {
+    Some(_) -> actor.continue(State(..state, mail_waiting: True))
+    None -> actor.continue(dispatch(state, False))
+  }
+}
+
+fn handle_sweep(state: State) -> actor.Next(State, a) {
+  let state = start_sweep(state)
+  let _timer =
+    albedo_clock.send_after(state.self, sweep_interval(state.config), Sweep)
+  actor.continue(state)
+}
+
+fn handle_shutdown(
+  state: State,
+  stop_kernels: Bool,
+  deadline_ms: Int,
+) -> actor.Next(State, a) {
+  // Off the registry, which stays up refusing until the VM halts, so a
+  // caller queued behind the drain gets an answer, not a dead callee.
+  start_shutdown(state, stop_kernels, deadline_ms)
+  actor.continue(State(..state, stage: Closing))
 }
 
 fn handle_worker_down(state: State, pid: process.Pid) -> State {
