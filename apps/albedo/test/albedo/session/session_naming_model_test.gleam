@@ -332,26 +332,7 @@ fn run_op(world: World, before: Model, after: Model, op: Op) -> #(World, Bool) {
       #(world, False)
     }
     ModelRename(n) -> #(world, result_refused(suggest(session, model_name(n))))
-    Regenerate(reply) -> {
-      let mark = h.session_summary(world.harness).cursor.sequence
-      let #(world, refused) =
-        with_title(world, before, after, reply, fn(harness) {
-          #(harness, case session.generate_title(harness.session) {
-            Ok(Nil) -> False
-            Error(refusal.TitleGenerationInProgress) -> True
-            Error(other) -> panic as string.inspect(other)
-          })
-        })
-      // An admitted regeneration always starts a worker, even one with no
-      // human text to name, which fails without asking the provider. The model
-      // settles it at once, so wait for the worker to end: its finish
-      // publishes an invalidation, and no turn runs to publish anything else.
-      case refused, after.job {
-        False, None -> await_cursor(world.harness, mark, 10_000)
-        _, _ -> Nil
-      }
-      #(world, refused)
-    }
+    Regenerate(reply) -> regenerate_title(world, before, after, reply)
     Release -> {
       case world.held {
         Some(release) -> process.send(release, Nil)
@@ -401,6 +382,32 @@ fn run_op(world: World, before: Model, after: Model, op: Op) -> #(World, Bool) {
         #(h.restart(harness), False)
       })
   }
+}
+
+fn regenerate_title(
+  world: World,
+  before: Model,
+  after: Model,
+  reply: Title,
+) -> #(World, Bool) {
+  let mark = h.session_summary(world.harness).cursor.sequence
+  let #(world, refused) =
+    with_title(world, before, after, reply, fn(harness) {
+      #(harness, case session.generate_title(harness.session) {
+        Ok(Nil) -> False
+        Error(refusal.TitleGenerationInProgress) -> True
+        Error(other) -> panic as string.inspect(other)
+      })
+    })
+  // An admitted regeneration always starts a worker, even one with no
+  // human text to name, which fails without asking the provider. The model
+  // settles it at once, so wait for the worker to end: its finish
+  // publishes an invalidation, and no turn runs to publish anything else.
+  case refused, after.job {
+    False, None -> await_cursor(world.harness, mark, 10_000)
+    _, _ -> Nil
+  }
+  #(world, refused)
 }
 
 fn await_cursor(harness: h.Harness, mark: Int, left: Int) -> Nil {
