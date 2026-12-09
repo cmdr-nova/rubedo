@@ -666,34 +666,9 @@ pub fn catalog(
         refusal.failure(session_catalog.refuse(failure))
       }),
     )
-    let candidates =
-      result.map(observed.discovery, fn(discovery) { discovery.candidates })
-      |> result.unwrap([])
-      |> list.filter(fn(candidate) {
-        case kind {
-          "" -> True
-          "extensions" -> candidate.kind == capability_catalog.Extension
-          "skills" -> candidate.kind == capability_catalog.Skill
-          "instructions" -> candidate.kind == capability_catalog.Instruction
-          "mcp" -> candidate.kind == capability_catalog.Mcp
-          _ -> False
-        }
-      })
-    let loaded_commands = case kind {
-      "" | "commands" -> http_catalog.commands(observed)
-      _ -> []
-    }
-    let native_commands = case observed.loaded_revision, observed.discovery {
-      None, Ok(discovery) if kind == "" || kind == "commands" ->
-        Some(http_catalog.native_commands(runtime.installed(host), discovery))
-      _, _ -> None
-    }
-    let commands = option.unwrap(native_commands, loaded_commands)
-    let command_revision =
-      option.unwrap(observed.loaded_revision, {
-        result.map(observed.discovery, fn(discovery) { discovery.revision })
-        |> result.unwrap("unloaded")
-      })
+    let candidates = catalog_candidates(observed, kind)
+    let #(commands, native_commands, command_revision) =
+      catalog_commands(observed, host, kind)
     let binding = http_api.page_binding(req, parameters)
     let discovery_revision =
       result.map(observed.discovery, fn(discovery) { discovery.revision })
@@ -705,12 +680,7 @@ pub fn catalog(
       discovery_revision,
       command_revision,
     ))
-    let offset = fn(section) {
-      case cursor.0 == section {
-        True -> cursor.1
-        False -> 0
-      }
-    }
+    let offset = catalog_offset(cursor, _)
     use shown_candidates <- result.try(http_api.bounded_catalog(
       list.drop(candidates, offset("discovery"))
         |> list.take(limit)
@@ -722,68 +692,24 @@ pub fn catalog(
       262_144,
     ))
     let next = fn(section, position, total, revision) {
-      case position < total {
-        False -> json.null()
-        True ->
-          json.string(sdk_http_api.page_token(
-            config.token,
-            binding,
-            json.to_string(
-              json.object([
-                #("section", json.string(section)),
-                #("offset", json.int(position)),
-                #("revision", json.string(revision)),
-              ]),
-            ),
-          ))
-      }
+      catalog_next(config.token, binding, section, position, total, revision)
     }
     Ok(sdk_http_api.reply(
       200,
       json.object(
         list.append(
           [
-            #("discovery", case observed.discovery {
-              Error(_) -> json.null()
-              Ok(discovery) ->
-                json.object([
-                  #("revision", json.string(discovery.revision)),
-                  #("workspace", json.string(discovery.workspace)),
-                  #(
-                    "candidates",
-                    json.array(shown_candidates, fn(value) { value }),
-                  ),
-                  #(
-                    "diagnostics",
-                    json.array(
-                      list.take(discovery.diagnostics, 200),
-                      fn(detail) {
-                        sdk_http_api.reason(
-                          "discovery_diagnostic",
-                          sdk_http_api.scalar_prefix(detail, 256),
-                        )
-                      },
-                    ),
-                  ),
-                  #(
-                    "next",
-                    next(
-                      "discovery",
-                      offset("discovery") + list.length(shown_candidates),
-                      list.length(candidates),
-                      discovery.revision,
-                    ),
-                  ),
-                ])
-            }),
-            #("discovery_failure", case observed.discovery {
-              Ok(_) -> json.null()
-              Error(reason) ->
-                sdk_http_api.reason(
-                  "discovery_unavailable",
-                  session_catalog.failure_text(reason),
-                )
-            }),
+            #(
+              "discovery",
+              catalog_discovery_json(
+                observed,
+                shown_candidates,
+                offset("discovery"),
+                next,
+                list.length(candidates),
+              ),
+            ),
+            #("discovery_failure", catalog_failure_json(observed)),
             #(
               "loaded",
               json.object([
@@ -827,6 +753,126 @@ pub fn catalog(
     ))
   }
   http_api.answer(outcome)
+}
+
+fn catalog_commands(
+  observed: runtime.CatalogObservation,
+  host: runtime.Runtime,
+  kind: String,
+) -> #(List(json.Json), Option(List(json.Json)), String) {
+  let loaded_commands = case kind {
+    "" | "commands" -> http_catalog.commands(observed)
+    _ -> []
+  }
+  let native_commands = case observed.loaded_revision, observed.discovery {
+    None, Ok(discovery) if kind == "" || kind == "commands" ->
+      Some(http_catalog.native_commands(runtime.installed(host), discovery))
+    _, _ -> None
+  }
+  let commands = option.unwrap(native_commands, loaded_commands)
+  let command_revision =
+    option.unwrap(observed.loaded_revision, {
+      result.map(observed.discovery, fn(discovery) { discovery.revision })
+      |> result.unwrap("unloaded")
+    })
+  #(commands, native_commands, command_revision)
+}
+
+fn catalog_offset(cursor: #(String, Int), section: String) -> Int {
+  case cursor {
+    #(name, offset) if name == section -> offset
+    _ -> 0
+  }
+}
+
+fn catalog_candidates(
+  observed: runtime.CatalogObservation,
+  kind: String,
+) -> List(session_catalog.Candidate) {
+  result.map(observed.discovery, fn(discovery) { discovery.candidates })
+  |> result.unwrap([])
+  |> list.filter(fn(candidate) {
+    case kind {
+      "" -> True
+      "extensions" -> candidate.kind == capability_catalog.Extension
+      "skills" -> candidate.kind == capability_catalog.Skill
+      "instructions" -> candidate.kind == capability_catalog.Instruction
+      "mcp" -> candidate.kind == capability_catalog.Mcp
+      _ -> False
+    }
+  })
+}
+
+fn catalog_next(
+  token: String,
+  binding: String,
+  section: String,
+  position: Int,
+  total: Int,
+  revision: String,
+) -> json.Json {
+  case position < total {
+    False -> json.null()
+    True ->
+      json.string(sdk_http_api.page_token(
+        token,
+        binding,
+        json.to_string(
+          json.object([
+            #("section", json.string(section)),
+            #("offset", json.int(position)),
+            #("revision", json.string(revision)),
+          ]),
+        ),
+      ))
+  }
+}
+
+fn catalog_discovery_json(
+  observed: runtime.CatalogObservation,
+  shown_candidates: List(json.Json),
+  offset: Int,
+  next: fn(String, Int, Int, String) -> json.Json,
+  total: Int,
+) -> json.Json {
+  case observed.discovery {
+    Error(_) -> json.null()
+    Ok(discovery) ->
+      json.object([
+        #("revision", json.string(discovery.revision)),
+        #("workspace", json.string(discovery.workspace)),
+        #("candidates", json.array(shown_candidates, fn(value) { value })),
+        #(
+          "diagnostics",
+          json.array(list.take(discovery.diagnostics, 200), fn(detail) {
+            sdk_http_api.reason(
+              "discovery_diagnostic",
+              sdk_http_api.scalar_prefix(detail, 256),
+            )
+          }),
+        ),
+        #(
+          "next",
+          next(
+            "discovery",
+            offset + list.length(shown_candidates),
+            total,
+            discovery.revision,
+          ),
+        ),
+      ])
+  }
+}
+
+fn catalog_failure_json(observed: runtime.CatalogObservation) -> json.Json {
+  case observed.discovery {
+    Ok(_) -> json.null()
+    Error(reason) ->
+      sdk_http_api.reason(
+        "discovery_unavailable",
+        session_catalog.failure_text(reason),
+      )
+  }
 }
 
 /// The message with each available skill it mentions, activated once in
