@@ -465,71 +465,11 @@ fn binary_match(subject: BitArray, pattern: BitArray) -> Dynamic
 
 fn step(home: String, model: Model, op: Op) -> Model {
   case op {
-    Patch(index, candidate, sent) -> {
-      let group = pick(groups, index)
-      let current = etag(home, group)
-      let seen = dict.get(model.seen, group) |> result.unwrap([])
-      let tag = case sent, current {
-        Missing, _ -> ""
-        Stale, Ok(now) ->
-          list.find(seen, fn(old) { old != now }) |> result.unwrap("\"stale\"")
-        Stale, Error(Nil) -> "\"stale\""
-        Fresh, Ok(now) -> now
-        Fresh, Error(Nil) -> "\"unreadable\""
-      }
-      let sent = case sent, current {
-        Fresh, Error(Nil) -> Stale
-        _, _ -> sent
-      }
-      let others =
-        list.filter(groups, fn(other) { other != group })
-        |> list.map(fn(other) { #(other, etag(home, other)) })
-      let before = bytes(home)
-      let revisions_before = revisions(home)
-      let body = pick(candidates(group), candidate)
-      let answer = patch(home, group, tag, body)
-      judged(
-        home,
-        model,
-        group,
-        sent,
-        current,
-        answer,
-        before,
-        revisions_before,
-        others,
-      )
-      let model = case answer, group {
-        Ok(_), "providers" -> Model(..model, z: profile_z(model.z, body))
-        _, _ -> model
-      }
-      keys(home, model, body)
-      remember(home, model, group)
-    }
+    Patch(index, candidate, sent) ->
+      patch_group(home, model, index, candidate, sent)
     // Providers are not raced, so the model knows profile z's key.
-    Race(index, first, second) -> {
-      let group = pick(["ui", "models"], index)
-      case etag(home, group), model.corrupt, model.writable {
-        Ok(now), [], True -> {
-          let start = revision(home, group)
-          let answers = process.new_subject()
-          list.each([first, second], fn(candidate) {
-            process.spawn(fn() {
-              process.send(
-                answers,
-                patch(home, group, now, pick(candidates(group), candidate)),
-              )
-            })
-          })
-          let assert Ok(_) = process.receive(answers, 10_000)
-          let assert Ok(_) = process.receive(answers, 10_000)
-          assert revision(home, group) - start <= 1
-            as "two patches on one ETag both changed the group"
-          remember(home, model, group)
-        }
-        _, _, _ -> model
-      }
-    }
+    Race(index, first, second) ->
+      race_patches(home, model, index, first, second)
     Corrupt(index) -> {
       let name = pick(["config.json", "extensions.json", "picker.json"], index)
       case list.key_find(model.corrupt, name), read_file(home <> "/" <> name) {
@@ -554,6 +494,84 @@ fn step(home: String, model: Model, op: Op) -> Model {
         })
       Model(..model, writable:)
     }
+  }
+}
+
+fn patch_group(
+  home: String,
+  model: Model,
+  index: Int,
+  candidate: Int,
+  sent: Etag,
+) -> Model {
+  let group = pick(groups, index)
+  let current = etag(home, group)
+  let seen = dict.get(model.seen, group) |> result.unwrap([])
+  let tag = case sent, current {
+    Missing, _ -> ""
+    Stale, Ok(now) ->
+      list.find(seen, fn(old) { old != now }) |> result.unwrap("\"stale\"")
+    Stale, Error(Nil) -> "\"stale\""
+    Fresh, Ok(now) -> now
+    Fresh, Error(Nil) -> "\"unreadable\""
+  }
+  let sent = case sent, current {
+    Fresh, Error(Nil) -> Stale
+    _, _ -> sent
+  }
+  let others =
+    list.filter(groups, fn(other) { other != group })
+    |> list.map(fn(other) { #(other, etag(home, other)) })
+  let before = bytes(home)
+  let revisions_before = revisions(home)
+  let body = pick(candidates(group), candidate)
+  let answer = patch(home, group, tag, body)
+  judged(
+    home,
+    model,
+    group,
+    sent,
+    current,
+    answer,
+    before,
+    revisions_before,
+    others,
+  )
+  let model = case answer, group {
+    Ok(_), "providers" -> Model(..model, z: profile_z(model.z, body))
+    _, _ -> model
+  }
+  keys(home, model, body)
+  remember(home, model, group)
+}
+
+fn race_patches(
+  home: String,
+  model: Model,
+  index: Int,
+  first: Int,
+  second: Int,
+) -> Model {
+  let group = pick(["ui", "models"], index)
+  case etag(home, group), model.corrupt, model.writable {
+    Ok(now), [], True -> {
+      let start = revision(home, group)
+      let answers = process.new_subject()
+      list.each([first, second], fn(candidate) {
+        process.spawn(fn() {
+          process.send(
+            answers,
+            patch(home, group, now, pick(candidates(group), candidate)),
+          )
+        })
+      })
+      let assert Ok(_) = process.receive(answers, 10_000)
+      let assert Ok(_) = process.receive(answers, 10_000)
+      assert revision(home, group) - start <= 1
+        as "two patches on one ETag both changed the group"
+      remember(home, model, group)
+    }
+    _, _, _ -> model
   }
 }
 
