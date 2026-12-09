@@ -113,26 +113,13 @@ func scanSSEFrames(ctx context.Context, scanner *bufio.Scanner, consume func([]b
 		}
 		line := scanner.Text()
 		if line == "" {
-			if data.Len() > 0 {
-				payload := strings.TrimSuffix(data.String(), "\n")
-				if !utf8.ValidString(payload) {
-					return streamFailure(StreamProtocol, errors.New("SSE data is not UTF-8"))
-				}
-				if err := consume([]byte(payload)); err != nil {
-					return err
-				}
-				data.Reset()
+			if err := flushSSEFrame(&data, consume); err != nil {
+				return err
 			}
 			continue
 		}
-		if after, ok := strings.CutPrefix(line, "data:"); ok {
-			fragment := after
-			fragment = strings.TrimPrefix(fragment, " ")
-			if data.Len()+len(fragment)+1 > 1048577 {
-				return streamFailure(StreamProtocol, errors.New("SSE frame exceeds the byte limit"))
-			}
-			data.WriteString(fragment)
-			data.WriteByte('\n')
+		if err := appendSSEDataLine(&data, line); err != nil {
+			return err
 		}
 	}
 	if err := scanner.Err(); err != nil {
@@ -144,6 +131,35 @@ func scanSSEFrames(ctx context.Context, scanner *bufio.Scanner, consume func([]b
 	return nil
 }
 
+func flushSSEFrame(data *strings.Builder, consume func([]byte) error) error {
+	if data.Len() == 0 {
+		return nil
+	}
+	payload := strings.TrimSuffix(data.String(), "\n")
+	if !utf8.ValidString(payload) {
+		return streamFailure(StreamProtocol, errors.New("SSE data is not UTF-8"))
+	}
+	if err := consume([]byte(payload)); err != nil {
+		return err
+	}
+	data.Reset()
+	return nil
+}
+
+func appendSSEDataLine(data *strings.Builder, line string) error {
+	after, ok := strings.CutPrefix(line, "data:")
+	if !ok {
+		return nil
+	}
+	fragment := strings.TrimPrefix(after, " ")
+	if data.Len()+len(fragment)+1 > 1048577 {
+		return streamFailure(StreamProtocol, errors.New("SSE frame exceeds the byte limit"))
+	}
+	data.WriteString(fragment)
+	data.WriteByte('\n')
+	return nil
+}
+
 func (c *ChatClient) readStream(ctx context.Context, scanner *bufio.Scanner, onBatchConsumed func(), onEvent func(StreamEvent) error) error {
 	return scanSSEFrames(ctx, scanner, func(payload []byte) error {
 		return c.handleStreamBatch(ctx, payload, onBatchConsumed, onEvent)
@@ -151,41 +167,20 @@ func (c *ChatClient) readStream(ctx context.Context, scanner *bufio.Scanner, onB
 }
 
 func (c *ChatClient) handleStreamBatch(ctx context.Context, payload []byte, onBatchConsumed func(), onEvent func(StreamEvent) error) error {
-	var batch streamBatch
-	if err := decodeRequired(payload, &batch, "generation", "cursor", "events"); err != nil {
-		return streamFailure(StreamProtocol, err)
-	}
-	if !validGeneration(batch.Generation) || batch.Cursor == nil || *batch.Cursor < 0 || batch.Events == nil || len(batch.Events) > 256 {
-		return streamFailure(StreamProtocol, fieldError("stream batch"))
-	}
-	var first sessionEventEnvelope
-	if len(batch.Events) > 0 {
-		if err := json.Unmarshal(batch.Events[0], &first); err != nil {
-			return streamFailure(StreamProtocol, err)
-		}
+	batch, first, err := decodeStreamBatchHeader(payload)
+	if err != nil {
+		return err
 	}
 	if first.Type == "failure" {
 		return decodeFailureBatch(batch, first)
 	}
 	reset := first.Type == "reset"
-	c.mu.Lock()
-	previous, generation := c.afterSeq, c.afterGeneration
-	c.mu.Unlock()
-	sequence := previous
-	var events []wireChatEvent
-	var current []ToolProgress
-	var outputs []protocol.ActiveOutput
-	if reset {
-		var err error
-		sequence, events, current, outputs, err = c.decodeResetSnapshot(ctx, batch)
-		if err != nil {
-			return err
-		}
-	} else if batch.Snapshot != nil || generation == "" || generation != batch.Generation {
-		return streamFailure(StreamProtocol, errors.New("initial or changed generation requires a snapshot reset"))
+	sequence, events, current, outputs, err := c.prepareBatchBase(ctx, batch, reset)
+	if err != nil {
+		return err
 	}
 	restoredEvents := len(events)
-	sequence, events, err := c.decodeBatchEvents(ctx, batch, reset, sequence, events)
+	sequence, events, err = c.decodeBatchEvents(ctx, batch, reset, sequence, events)
 	if err != nil {
 		return err
 	}
@@ -196,17 +191,60 @@ func (c *ChatClient) handleStreamBatch(ctx context.Context, payload []byte, onBa
 	if err != nil {
 		return streamFailure(StreamProtocol, err)
 	}
-	stage, err := stageActiveOutput(ctx, c.conn, outputs)
+	stage, err := c.stageResetActiveOutput(ctx, outputs)
 	if err != nil {
-		if api, ok := errors.AsType[*APIError](err); ok && (api.StatusCode == http.StatusNotFound || api.StatusCode == http.StatusGone) {
-			c.ResetStream()
-			return streamFailure(StreamTransient, err)
-		}
-		return classifyStreamFailure(err)
+		return err
 	}
 	if err := deliverBatchEvents(ctx, stage, events, reset, restoredEvents, onEvent); err != nil {
 		return err
 	}
+	c.commitStreamBatch(batch, active, onBatchConsumed)
+	return nil
+}
+
+func decodeStreamBatchHeader(payload []byte) (streamBatch, sessionEventEnvelope, error) {
+	var batch streamBatch
+	if err := decodeRequired(payload, &batch, "generation", "cursor", "events"); err != nil {
+		return streamBatch{}, sessionEventEnvelope{}, streamFailure(StreamProtocol, err)
+	}
+	if !validGeneration(batch.Generation) || batch.Cursor == nil || *batch.Cursor < 0 || batch.Events == nil || len(batch.Events) > 256 {
+		return streamBatch{}, sessionEventEnvelope{}, streamFailure(StreamProtocol, fieldError("stream batch"))
+	}
+	var first sessionEventEnvelope
+	if len(batch.Events) > 0 {
+		if err := json.Unmarshal(batch.Events[0], &first); err != nil {
+			return streamBatch{}, sessionEventEnvelope{}, streamFailure(StreamProtocol, err)
+		}
+	}
+	return batch, first, nil
+}
+
+func (c *ChatClient) prepareBatchBase(ctx context.Context, batch streamBatch, reset bool) (int64, []wireChatEvent, []ToolProgress, []protocol.ActiveOutput, error) {
+	if reset {
+		return c.decodeResetSnapshot(ctx, batch)
+	}
+	c.mu.Lock()
+	previous, generation := c.afterSeq, c.afterGeneration
+	c.mu.Unlock()
+	if batch.Snapshot != nil || generation == "" || generation != batch.Generation {
+		return 0, nil, nil, nil, streamFailure(StreamProtocol, errors.New("initial or changed generation requires a snapshot reset"))
+	}
+	return previous, nil, nil, nil, nil
+}
+
+func (c *ChatClient) stageResetActiveOutput(ctx context.Context, outputs []protocol.ActiveOutput) (*activeOutputStage, error) {
+	stage, err := stageActiveOutput(ctx, c.conn, outputs)
+	if err == nil {
+		return stage, nil
+	}
+	if api, ok := errors.AsType[*APIError](err); ok && (api.StatusCode == http.StatusNotFound || api.StatusCode == http.StatusGone) {
+		c.ResetStream()
+		return nil, streamFailure(StreamTransient, err)
+	}
+	return nil, classifyStreamFailure(err)
+}
+
+func (c *ChatClient) commitStreamBatch(batch streamBatch, active map[string]struct{}, onBatchConsumed func()) {
 	c.mu.Lock()
 	c.progressCallIDs = active
 	c.afterSeq = *batch.Cursor
@@ -215,7 +253,6 @@ func (c *ChatClient) handleStreamBatch(ctx context.Context, payload []byte, onBa
 	if onBatchConsumed != nil {
 		onBatchConsumed()
 	}
-	return nil
 }
 
 func decodeFailureBatch(batch streamBatch, first sessionEventEnvelope) error {
@@ -242,48 +279,76 @@ func (c *ChatClient) decodeResetSnapshot(ctx context.Context, batch streamBatch)
 	if snapshot.ID != c.agentID || snapshot.wire.Cursor.Generation != batch.Generation {
 		return 0, nil, nil, nil, streamFailure(StreamProtocol, fieldError("snapshot identity"))
 	}
-	var shellSnapshot struct {
-		ShellCommands []ShellCommand `json:"shell_commands"`
-	}
-	if err = json.Unmarshal(batch.Snapshot, &shellSnapshot); err != nil || len(shellSnapshot.ShellCommands) > 32 {
-		return 0, nil, nil, nil, streamFailure(StreamProtocol, fieldError("shell commands snapshot"))
-	}
-	for _, command := range shellSnapshot.ShellCommands {
-		if err = validShellCommand(command); err != nil || command.HistorySeq != nil {
-			return 0, nil, nil, nil, streamFailure(StreamProtocol, fieldError("shell command snapshot"))
-		}
+	shellCommands, err := decodeSnapshotShellCommands(batch.Snapshot)
+	if err != nil {
+		return 0, nil, nil, nil, err
 	}
 	before := int64(0)
 	if len(snapshot.wire.History.Items) > 0 {
 		before = snapshot.wire.History.Items[0].Position
 	}
-	events := []wireChatEvent{{Type: EventReset, Before: before, More: snapshot.wire.History.Older != nil, Snapshot: &snapshot, ShellCommands: shellSnapshot.ShellCommands, SideQuestion: snapshot.SideQuestion}}
-	decoded, err := decodeHistoryEntries(snapshot.wire.History.Items)
+	events := []wireChatEvent{{Type: EventReset, Before: before, More: snapshot.wire.History.Older != nil, Snapshot: &snapshot, ShellCommands: shellCommands, SideQuestion: snapshot.SideQuestion}}
+	historyEvents, err := c.decodeSnapshotHistory(ctx, snapshot.wire.History.Items)
 	if err != nil {
-		return 0, nil, nil, nil, streamFailure(StreamProtocol, err)
+		return 0, nil, nil, nil, err
+	}
+	events = append(events, historyEvents...)
+	events = append(events, wireChatEvent{Type: EventUsage, Usage: usageValue(snapshot.wire.Usage), Replayed: true, EndsIdleHistory: snapshot.Status.Idle})
+	current, progressEvents, err := decodeSnapshotProgress(snapshot.wire.CurrentProgress)
+	if err != nil {
+		return 0, nil, nil, nil, err
+	}
+	events = append(events, progressEvents...)
+	return snapshot.wire.Cursor.Sequence, events, current, snapshot.wire.ActiveOutput, nil
+}
+
+func decodeSnapshotShellCommands(raw json.RawMessage) ([]ShellCommand, error) {
+	var shellSnapshot struct {
+		ShellCommands []ShellCommand `json:"shell_commands"`
+	}
+	if err := json.Unmarshal(raw, &shellSnapshot); err != nil || len(shellSnapshot.ShellCommands) > 32 {
+		return nil, streamFailure(StreamProtocol, fieldError("shell commands snapshot"))
+	}
+	for _, command := range shellSnapshot.ShellCommands {
+		if err := validShellCommand(command); err != nil || command.HistorySeq != nil {
+			return nil, streamFailure(StreamProtocol, fieldError("shell command snapshot"))
+		}
+	}
+	return shellSnapshot.ShellCommands, nil
+}
+
+func (c *ChatClient) decodeSnapshotHistory(ctx context.Context, items []protocol.HistoryEntry) ([]wireChatEvent, error) {
+	decoded, err := decodeHistoryEntries(items)
+	if err != nil {
+		return nil, streamFailure(StreamProtocol, err)
 	}
 	hydrated, err := hydrateHistory(ctx, c.conn, c.agentID, decoded)
 	if err != nil {
-		return 0, nil, nil, nil, streamFailure(StreamTransient, err)
+		return nil, streamFailure(StreamTransient, err)
 	}
 	history, err := historyEvents(hydrated)
 	if err != nil {
-		return 0, nil, nil, nil, streamFailure(StreamProtocol, err)
+		return nil, streamFailure(StreamProtocol, err)
 	}
+	events := make([]wireChatEvent, 0, len(history))
 	for _, event := range history {
 		events = append(events, wireChatEvent{StreamEvent: event})
 	}
-	events = append(events, wireChatEvent{Type: EventUsage, Usage: usageValue(snapshot.wire.Usage), Replayed: true, EndsIdleHistory: snapshot.Status.Idle})
+	return events, nil
+}
+
+func decodeSnapshotProgress(items []protocol.ToolProgress) ([]ToolProgress, []wireChatEvent, error) {
 	var current []ToolProgress
-	for _, progress := range snapshot.wire.CurrentProgress {
+	var events []wireChatEvent
+	for _, progress := range items {
 		parsed, err := validateToolProgress(progress)
 		if err != nil || parsed == nil {
-			return 0, nil, nil, nil, streamFailure(StreamProtocol, fieldError("current progress"))
+			return nil, nil, streamFailure(StreamProtocol, fieldError("current progress"))
 		}
 		current = append(current, *parsed)
 		events = append(events, wireChatEvent{Type: EventToolProgress, Progress: parsed})
 	}
-	return snapshot.wire.Cursor.Sequence, events, current, snapshot.wire.ActiveOutput, nil
+	return current, events, nil
 }
 
 func (c *ChatClient) decodeBatchEvents(ctx context.Context, batch streamBatch, reset bool, sequence int64, events []wireChatEvent) (int64, []wireChatEvent, error) {
@@ -293,36 +358,52 @@ func (c *ChatClient) decodeBatchEvents(ctx context.Context, batch streamBatch, r
 			return 0, nil, streamFailure(StreamProtocol, err)
 		}
 		if reset && index == 0 {
-			decoded, ok, err := decodeChatEvent(raw)
+			reason, err := decodeResetEnvelope(raw)
 			if err != nil {
-				return 0, nil, streamFailure(StreamProtocol, err)
+				return 0, nil, err
 			}
-			if !ok {
-				return 0, nil, streamFailure(StreamProtocol, fieldError("reset event"))
-			}
-			events[0].Reset = decoded.Reset
+			events[0].Reset = reason
 			continue
 		}
 		if envelope.Type == "reset" || envelope.Type == "failure" || envelope.Sequence == nil || *envelope.Sequence != sequence+1 {
 			return 0, nil, streamFailure(StreamProtocol, errors.New("stream events are not contiguous"))
 		}
 		sequence = *envelope.Sequence
-		event, keep, err := decodeChatEnvelope(envelope, len(raw), &eventContentReader{ctx: ctx, conn: c.conn, session: c.agentID})
+		event, keep, err := c.decodeStreamEnvelope(ctx, envelope, len(raw))
 		if err != nil {
-			if api, ok := errors.AsType[*APIError](err); ok && api.Code == "history_publication_failed" {
-				c.ResetStream()
-				return 0, nil, streamFailure(StreamTransient, err)
-			}
-			if _, ok := errors.AsType[*StreamError](err); ok {
-				return 0, nil, err
-			}
-			return 0, nil, streamFailure(StreamProtocol, err)
+			return 0, nil, err
 		}
 		if keep {
 			events = append(events, *event)
 		}
 	}
 	return sequence, events, nil
+}
+
+func decodeResetEnvelope(raw json.RawMessage) (ResetReason, error) {
+	decoded, ok, err := decodeChatEvent(raw)
+	if err != nil {
+		return "", streamFailure(StreamProtocol, err)
+	}
+	if !ok {
+		return "", streamFailure(StreamProtocol, fieldError("reset event"))
+	}
+	return decoded.Reset, nil
+}
+
+func (c *ChatClient) decodeStreamEnvelope(ctx context.Context, envelope sessionEventEnvelope, rawLen int) (*wireChatEvent, bool, error) {
+	event, keep, err := decodeChatEnvelope(envelope, rawLen, &eventContentReader{ctx: ctx, conn: c.conn, session: c.agentID})
+	if err == nil {
+		return event, keep, nil
+	}
+	if api, ok := errors.AsType[*APIError](err); ok && api.Code == "history_publication_failed" {
+		c.ResetStream()
+		return nil, false, streamFailure(StreamTransient, err)
+	}
+	if _, ok := errors.AsType[*StreamError](err); ok {
+		return nil, false, err
+	}
+	return nil, false, streamFailure(StreamProtocol, err)
 }
 
 func deliverBatchEvents(ctx context.Context, stage *activeOutputStage, events []wireChatEvent, reset bool, restoredEvents int, onEvent func(StreamEvent) error) error {
@@ -349,38 +430,15 @@ func deliverBatchEvents(ctx context.Context, stage *activeOutputStage, events []
 }
 
 func (c *ChatClient) nextProgressCallIDs(snapshot []ToolProgress, events []wireChatEvent, reset bool) (map[string]struct{}, error) {
-	active := map[string]struct{}{}
-	if reset {
-		for _, progress := range snapshot {
-			if _, ok := active[progress.CallID]; ok {
-				return nil, errors.New("duplicate progress call")
-			}
-			active[progress.CallID] = struct{}{}
-		}
-	} else {
-		c.mu.Lock()
-		for id := range c.progressCallIDs {
-			active[id] = struct{}{}
-		}
-		c.mu.Unlock()
+	active, err := c.initialProgressCallIDs(snapshot, reset)
+	if err != nil {
+		return nil, err
 	}
 	for _, event := range events {
 		if event.Replayed {
 			continue
 		}
-		switch event.Type {
-		case EventRetry, EventUser, EventMessage, EventError, EventInterrupted, EventTurnCompleted:
-			clear(active)
-		case EventToolProgress:
-			if event.Progress == nil {
-				clear(active)
-			} else {
-				active[event.Progress.CallID] = struct{}{}
-			}
-		case EventTool:
-			delete(active, event.ProgressCallID)
-		case EventReset, EventText, EventTurnMembership, EventThinking, EventNote, EventCompacted, EventUsage, EventKernel, EventGlances, EventInvalidate, EventCommitted, EventShellCommand, EventSideQuestion:
-		}
+		applyProgressEvent(active, event)
 		if len(active) > maxActiveToolProgress {
 			return nil, errors.New("too many active progress calls")
 		}
@@ -389,4 +447,39 @@ func (c *ChatClient) nextProgressCallIDs(snapshot []ToolProgress, events []wireC
 		return nil, errors.New("too many active progress calls")
 	}
 	return active, nil
+}
+
+func (c *ChatClient) initialProgressCallIDs(snapshot []ToolProgress, reset bool) (map[string]struct{}, error) {
+	active := map[string]struct{}{}
+	if reset {
+		for _, progress := range snapshot {
+			if _, ok := active[progress.CallID]; ok {
+				return nil, errors.New("duplicate progress call")
+			}
+			active[progress.CallID] = struct{}{}
+		}
+		return active, nil
+	}
+	c.mu.Lock()
+	for id := range c.progressCallIDs {
+		active[id] = struct{}{}
+	}
+	c.mu.Unlock()
+	return active, nil
+}
+
+func applyProgressEvent(active map[string]struct{}, event wireChatEvent) {
+	switch event.Type {
+	case EventRetry, EventUser, EventMessage, EventError, EventInterrupted, EventTurnCompleted:
+		clear(active)
+	case EventToolProgress:
+		if event.Progress == nil {
+			clear(active)
+			return
+		}
+		active[event.Progress.CallID] = struct{}{}
+	case EventTool:
+		delete(active, event.ProgressCallID)
+	case EventReset, EventText, EventTurnMembership, EventThinking, EventNote, EventCompacted, EventUsage, EventKernel, EventGlances, EventInvalidate, EventCommitted, EventShellCommand, EventSideQuestion:
+	}
 }

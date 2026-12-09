@@ -146,63 +146,29 @@ func CompactSessionWithToken(ctx context.Context, conn *Connection, id, strategy
 	ctx, cancel := context.WithTimeout(ctx, completedActionTimeout)
 	defer cancel()
 	key := compactionClient{id, token}
-	entry, _ := conn.compactions.LoadOrStore(key, &pendingCompaction{})
-	pending, ok := entry.(*pendingCompaction)
-	if !ok {
-		return CompactionResult{}, errors.New("invalid pending compaction state")
-	}
-	if !pending.mu.TryLock() {
-		return CompactionResult{}, errors.New("compaction is already being observed")
+	pending, err := acquirePendingCompaction(conn, key)
+	if err != nil {
+		return CompactionResult{}, err
 	}
 	defer pending.mu.Unlock()
-	if active, ok := conn.compactions.Load(key); !ok || active != pending {
-		return CompactionResult{}, errors.New("compaction has already been observed")
-	}
-	var err error
-	resumed := pending.handle != nil
-	if !resumed {
-		pending.handle, err = NewCompaction(id, strategy, token)
-		if err != nil {
-			conn.compactions.CompareAndDelete(key, pending)
-			return CompactionResult{}, err
-		}
-		pending.strategy = strategy
+	resumed, err := ensurePendingCompactionHandle(conn, key, pending, strategy)
+	if err != nil {
+		return CompactionResult{}, err
 	}
 	handle := pending.handle
 	if strategy != pending.strategy {
 		return CompactionResult{}, fmt.Errorf("resolve compaction %s before changing its intent", handle.ID())
 	}
-	submitted := !resumed
-	var receipt protocol.CompactionReceipt
-	if resumed {
-		receipt, err = ReadCompaction(ctx, conn, handle)
-		if api, ok := errors.AsType[*APIError](err); ok && api.Code == "compaction_unknown" {
-			submitted = true
-			receipt, err = SubmitCompaction(ctx, conn, handle)
-		}
-	} else {
-		receipt, err = SubmitCompaction(ctx, conn, handle)
-	}
+	receipt, submitted, err := startOrResumeCompaction(ctx, conn, handle, resumed)
 	if err != nil {
-		if submitted {
-			if _, uncertain := errors.AsType[*UncertainOutcomeError](err); !uncertain && !IsOperationExpired(err) {
-				conn.compactions.CompareAndDelete(key, pending)
-			}
+		if shouldClearPendingCompaction(submitted, err) {
+			conn.compactions.CompareAndDelete(key, pending)
 		}
 		return CompactionResult{}, err
 	}
-	for delay := 200 * time.Millisecond; receipt.State == "running"; delay = min(2*time.Second, delay*2) {
-		timer := time.NewTimer(delay)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return CompactionResult{}, uncertainOperation(handle.operation, ctx.Err())
-		case <-timer.C:
-		}
-		receipt, err = ReadCompaction(ctx, conn, handle)
-		if err != nil {
-			return CompactionResult{}, uncertainOperation(handle.operation, err)
-		}
+	receipt, err = waitForCompactionReceipt(ctx, conn, handle, receipt)
+	if err != nil {
+		return CompactionResult{}, err
 	}
 	conn.compactions.CompareAndDelete(key, pending)
 	if receipt.State == "interrupted" {
@@ -212,6 +178,75 @@ func CompactSessionWithToken(ctx context.Context, conn *Connection, id, strategy
 		return CompactionResult{}, fieldError("compaction result")
 	}
 	return CompactionResult(*receipt.Result), nil
+}
+
+func acquirePendingCompaction(conn *Connection, key compactionClient) (*pendingCompaction, error) {
+	entry, _ := conn.compactions.LoadOrStore(key, &pendingCompaction{})
+	pending, ok := entry.(*pendingCompaction)
+	if !ok {
+		return nil, errors.New("invalid pending compaction state")
+	}
+	if !pending.mu.TryLock() {
+		return nil, errors.New("compaction is already being observed")
+	}
+	if active, loaded := conn.compactions.Load(key); !loaded || active != pending {
+		pending.mu.Unlock()
+		return nil, errors.New("compaction has already been observed")
+	}
+	return pending, nil
+}
+
+func ensurePendingCompactionHandle(conn *Connection, key compactionClient, pending *pendingCompaction, strategy string) (bool, error) {
+	if pending.handle != nil {
+		return true, nil
+	}
+	handle, err := NewCompaction(key.session, strategy, key.token)
+	if err != nil {
+		conn.compactions.CompareAndDelete(key, pending)
+		return false, err
+	}
+	pending.handle = handle
+	pending.strategy = strategy
+	return false, nil
+}
+
+func startOrResumeCompaction(ctx context.Context, conn *Connection, handle *OperationHandle, resumed bool) (protocol.CompactionReceipt, bool, error) {
+	if !resumed {
+		receipt, err := SubmitCompaction(ctx, conn, handle)
+		return receipt, true, err
+	}
+	receipt, err := ReadCompaction(ctx, conn, handle)
+	if api, ok := errors.AsType[*APIError](err); ok && api.Code == "compaction_unknown" {
+		receipt, err = SubmitCompaction(ctx, conn, handle)
+		return receipt, true, err
+	}
+	return receipt, false, err
+}
+
+func shouldClearPendingCompaction(submitted bool, err error) bool {
+	if !submitted {
+		return false
+	}
+	_, uncertain := errors.AsType[*UncertainOutcomeError](err)
+	return !uncertain && !IsOperationExpired(err)
+}
+
+func waitForCompactionReceipt(ctx context.Context, conn *Connection, handle *OperationHandle, receipt protocol.CompactionReceipt) (protocol.CompactionReceipt, error) {
+	for delay := 200 * time.Millisecond; receipt.State == "running"; delay = min(2*time.Second, delay*2) {
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return protocol.CompactionReceipt{}, uncertainOperation(handle.operation, ctx.Err())
+		case <-timer.C:
+		}
+		var err error
+		receipt, err = ReadCompaction(ctx, conn, handle)
+		if err != nil {
+			return protocol.CompactionReceipt{}, uncertainOperation(handle.operation, err)
+		}
+	}
+	return receipt, nil
 }
 
 // NewCompaction freezes an identity and intent that can be retained across an

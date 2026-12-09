@@ -30,34 +30,10 @@ func ListSessionCommands(ctx context.Context, conn *Connection, session string) 
 // InvokeDeclaredCommand follows the catalog's HTTP operation or admits its typed input.
 func InvokeDeclaredCommand(ctx context.Context, conn *Connection, snapshot Session, command SessionCommand, arguments map[string]json.RawMessage) (CommandResult, error) {
 	if command.Delivery == "input" {
-		encoded, err := json.Marshal(arguments)
-		if err != nil {
-			return CommandResult{}, err
-		}
-		request := SubmissionRequest{Type: "command", Name: command.CommandID, CommandArguments: encoded}
-		handle, err := NewSubmission(snapshot.ID, request)
-		if err != nil {
-			return CommandResult{}, err
-		}
-		_, err = SubmitOperation(ctx, conn, handle)
-		return CommandResult{Submitted: err == nil}, err
+		return invokeInputCommand(ctx, conn, snapshot.ID, command, arguments)
 	}
 	if command.Operation.OperationID == "putCompaction" {
-		if command.Delivery != "mutation" || command.Operation.Method != http.MethodPut || command.Operation.PathTemplate != "/sessions/{session_id}/compactions/{action_id}" {
-			return CommandResult{}, errors.New("invalid compaction operation declaration")
-		}
-		var strategy string
-		if raw, ok := arguments["strategy"]; ok {
-			if err := json.Unmarshal(raw, &strategy); err != nil {
-				return CommandResult{}, err
-			}
-		}
-		result, err := CompactSession(ctx, conn, snapshot.ID, strategy)
-		if err != nil {
-			return CommandResult{}, err
-		}
-		encoded, err := json.Marshal(result)
-		return CommandResult{Message: result.Message(), Result: encoded}, err
+		return invokeCompactionCommand(ctx, conn, snapshot.ID, command, arguments)
 	}
 	if command.Operation.PathTemplate == "" {
 		return CommandResult{}, errors.New("the command has no declared HTTP operation")
@@ -76,6 +52,38 @@ func InvokeDeclaredCommand(ctx context.Context, conn *Connection, snapshot Sessi
 		return CommandResult{Result: data, Page: page}, nil
 	}
 	return extensionResult(data), nil
+}
+
+func invokeInputCommand(ctx context.Context, conn *Connection, sessionID string, command SessionCommand, arguments map[string]json.RawMessage) (CommandResult, error) {
+	encoded, err := json.Marshal(arguments)
+	if err != nil {
+		return CommandResult{}, err
+	}
+	request := SubmissionRequest{Type: "command", Name: command.CommandID, CommandArguments: encoded}
+	handle, err := NewSubmission(sessionID, request)
+	if err != nil {
+		return CommandResult{}, err
+	}
+	_, err = SubmitOperation(ctx, conn, handle)
+	return CommandResult{Submitted: err == nil}, err
+}
+
+func invokeCompactionCommand(ctx context.Context, conn *Connection, sessionID string, command SessionCommand, arguments map[string]json.RawMessage) (CommandResult, error) {
+	if command.Delivery != "mutation" || command.Operation.Method != http.MethodPut || command.Operation.PathTemplate != "/sessions/{session_id}/compactions/{action_id}" {
+		return CommandResult{}, errors.New("invalid compaction operation declaration")
+	}
+	var strategy string
+	if raw, ok := arguments["strategy"]; ok {
+		if err := json.Unmarshal(raw, &strategy); err != nil {
+			return CommandResult{}, err
+		}
+	}
+	result, err := CompactSession(ctx, conn, sessionID, strategy)
+	if err != nil {
+		return CommandResult{}, err
+	}
+	encoded, err := json.Marshal(result)
+	return CommandResult{Message: result.Message(), Result: encoded}, err
 }
 
 // ParseCommandArguments reads the text typed after a command name. Words fill

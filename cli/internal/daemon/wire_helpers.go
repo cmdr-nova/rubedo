@@ -108,57 +108,76 @@ func validateWireValue(value any, kind reflect.Type) error {
 		return fieldError("null " + kind.String())
 	}
 	if kind.Kind() == reflect.Struct {
-		fields, ok := value.(map[string]any)
-		if !ok {
-			return fieldError("object")
-		}
-		for field := range kind.Fields() {
-			name, options, _ := strings.Cut(field.Tag.Get("json"), ",")
-			if name == "" || name == "-" {
-				continue
-			}
-			child, present := fields[name]
-			if !present {
-				if !strings.Contains(options, "omitempty") {
-					return fieldError(name)
-				}
-				continue
-			}
-			if child == nil && field.Type != reflect.TypeFor[json.RawMessage]() {
-				if field.Tag.Get("nullable") != "true" {
-					return fieldError(name)
-				}
-				continue
-			}
-			if err := validateWireValue(child, field.Type); err != nil {
-				return fmtField(name, err)
-			}
-		}
-		return nil
+		return validateWireStruct(value, kind)
 	}
 	if kind.Kind() == reflect.Slice {
-		items, ok := value.([]any)
-		if !ok {
-			return fieldError("array")
+		return validateWireSlice(value, kind.Elem())
+	}
+	if kind.Kind() == reflect.Map {
+		return validateWireMap(value, kind.Elem())
+	}
+	return nil
+}
+
+func validateWireStruct(value any, kind reflect.Type) error {
+	fields, ok := value.(map[string]any)
+	if !ok {
+		return fieldError("object")
+	}
+	for field := range kind.Fields() {
+		if err := validateWireStructField(field, fields); err != nil {
+			return err
 		}
-		for _, item := range items {
-			if err := validateWireValue(item, kind.Elem()); err != nil {
-				return err
-			}
+	}
+	return nil
+}
+
+func validateWireStructField(field reflect.StructField, fields map[string]any) error {
+	name, options, _ := strings.Cut(field.Tag.Get("json"), ",")
+	if name == "" || name == "-" {
+		return nil
+	}
+	child, present := fields[name]
+	if !present {
+		if !strings.Contains(options, "omitempty") {
+			return fieldError(name)
 		}
 		return nil
 	}
-	if kind.Kind() == reflect.Map {
-		fields, ok := value.(map[string]any)
-		if !ok {
-			return fieldError("object")
-		}
-		for _, child := range fields {
-			if err := validateWireValue(child, kind.Elem()); err != nil {
-				return err
-			}
+	if child == nil && field.Type != reflect.TypeFor[json.RawMessage]() {
+		if field.Tag.Get("nullable") != "true" {
+			return fieldError(name)
 		}
 		return nil
+	}
+	if err := validateWireValue(child, field.Type); err != nil {
+		return fmtField(name, err)
+	}
+	return nil
+}
+
+func validateWireSlice(value any, elemType reflect.Type) error {
+	items, ok := value.([]any)
+	if !ok {
+		return fieldError("array")
+	}
+	for _, item := range items {
+		if err := validateWireValue(item, elemType); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateWireMap(value any, elemType reflect.Type) error {
+	fields, ok := value.(map[string]any)
+	if !ok {
+		return fieldError("object")
+	}
+	for _, child := range fields {
+		if err := validateWireValue(child, elemType); err != nil {
+			return err
+		}
 	}
 	return nil
 }

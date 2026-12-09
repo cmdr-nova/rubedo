@@ -234,18 +234,40 @@ func validInput(input protocol.Input) error {
 	default:
 		return fieldError("input kind")
 	}
-	if input.Admission == "accepted" {
-		if input.HTTPStatus != http.StatusAccepted || input.AcceptedAt == nil || input.AcceptanceOrder == nil || *input.AcceptanceOrder < 1 || input.Problem != nil {
-			return fieldError("input admission")
-		}
-		switch value(input.Delivery) {
-		case "pending", "committed", "cancelled":
-			return nil
-		}
-	} else if input.Admission == "rejected" && input.HTTPStatus >= 400 && input.HTTPStatus <= 599 && input.Problem != nil && input.Delivery == nil && input.AcceptedAt == nil && input.AcceptanceOrder == nil && input.Turn == nil {
-		return nil
+	switch input.Admission {
+	case "accepted":
+		return validAcceptedInput(input)
+	case "rejected":
+		return validRejectedInput(input)
+	default:
+		return fieldError("input admission")
 	}
-	return fieldError("input admission")
+}
+
+func validAcceptedInput(input protocol.Input) error {
+	if input.HTTPStatus != http.StatusAccepted || input.AcceptedAt == nil || input.AcceptanceOrder == nil || *input.AcceptanceOrder < 1 || input.Problem != nil {
+		return fieldError("input admission")
+	}
+	switch value(input.Delivery) {
+	case "pending", "committed", "cancelled":
+		return nil
+	default:
+		return fieldError("input admission")
+	}
+}
+
+func validRejectedInput(input protocol.Input) error {
+	valid := input.HTTPStatus >= 400 &&
+		input.HTTPStatus <= 599 &&
+		input.Problem != nil &&
+		input.Delivery == nil &&
+		input.AcceptedAt == nil &&
+		input.AcceptanceOrder == nil &&
+		input.Turn == nil
+	if !valid {
+		return fieldError("input admission")
+	}
+	return nil
 }
 
 func ResolveOperation(ctx context.Context, conn *Connection, handle *OperationHandle) (InputReceipt, error) {
@@ -267,12 +289,7 @@ func executeReceipt[T any](ctx context.Context, conn *Connection, handle *Operat
 		if err == nil {
 			return result, nil
 		}
-		var uncertain *UncertainOutcomeError
-		collision := false
-		if api, ok := errors.AsType[*APIError](err); ok {
-			collision = handle.kind == "creation" && api.StatusCode == http.StatusPreconditionFailed
-		}
-		if !errors.As(err, &uncertain) && !collision {
+		if !isRetriableReceiptError(handle, err) {
 			return result, err
 		}
 		if ctx.Err() != nil {
@@ -285,21 +302,39 @@ func executeReceipt[T any](ctx context.Context, conn *Connection, handle *Operat
 		if IsOperationExpired(lookupErr) {
 			return result, uncertainOperation(handle.operation, lookupErr)
 		}
-		if handle.kind == "creation" {
-			if api, ok := errors.AsType[*APIError](lookupErr); ok {
-				if api.Code == "creation_conflict" {
-					return result, lookupErr
-				}
-				if len(api.Decision) > 0 && api.StatusCode >= http.StatusBadRequest && api.StatusCode < http.StatusInternalServerError && api.StatusCode != http.StatusNotFound {
-					return result, lookupErr
-				}
-			}
+		if isAuthoritativeCreationLookupError(handle, lookupErr) {
+			return result, lookupErr
 		}
 		if attempt == 1 {
 			return result, uncertainOperation(handle.operation, err)
 		}
 	}
 	panic("unreachable admission retry budget")
+}
+
+func isRetriableReceiptError(handle *OperationHandle, err error) bool {
+	if _, uncertain := errors.AsType[*UncertainOutcomeError](err); uncertain {
+		return true
+	}
+	api, ok := errors.AsType[*APIError](err)
+	return ok && handle.kind == "creation" && api.StatusCode == http.StatusPreconditionFailed
+}
+
+func isAuthoritativeCreationLookupError(handle *OperationHandle, err error) bool {
+	if handle.kind != "creation" {
+		return false
+	}
+	api, ok := errors.AsType[*APIError](err)
+	if !ok {
+		return false
+	}
+	if api.Code == "creation_conflict" {
+		return true
+	}
+	return len(api.Decision) > 0 &&
+		api.StatusCode >= http.StatusBadRequest &&
+		api.StatusCode < http.StatusInternalServerError &&
+		api.StatusCode != http.StatusNotFound
 }
 
 func ResolveCreation(ctx context.Context, conn *Connection, handle *OperationHandle) (Session, error) {

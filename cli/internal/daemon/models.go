@@ -293,47 +293,61 @@ const maxContextWindow = 100_000_000
 func ParseTokenWindow(raw string) (int64, error) {
 	cleaned := strings.ToLower(strings.TrimSpace(raw))
 	cleaned = strings.ReplaceAll(strings.ReplaceAll(cleaned, "_", ""), ",", "")
-	multiplier := int64(1)
-	switch {
-	case strings.HasSuffix(cleaned, "k"):
-		cleaned = strings.TrimSuffix(cleaned, "k")
-		multiplier = 1000
-	case strings.HasSuffix(cleaned, "m"):
-		cleaned = strings.TrimSuffix(cleaned, "m")
-		multiplier = 1_000_000
-	}
+	cleaned, multiplier := splitTokenMultiplier(cleaned)
 	var tokens int64
-	if wholeStr, fracStr, hasDot := strings.Cut(cleaned, "."); hasDot {
-		if multiplier == 1 || wholeStr == "" || fracStr == "" {
-			return 0, fmt.Errorf("expected a positive token count such as 100k, 250000, or 1m, not %s", raw)
+	if wholeText, fracText, hasDot := strings.Cut(cleaned, "."); hasDot {
+		parsed, ok := parseFractionalTokenWindow(wholeText, fracText, multiplier)
+		if !ok {
+			return 0, invalidTokenWindowError(raw)
 		}
-		whole, err := strconv.ParseInt(wholeStr, 10, 64)
-		if err != nil || whole < 0 {
-			return 0, fmt.Errorf("expected a positive token count such as 100k, 250000, or 1m, not %s", raw)
-		}
-		frac, err := strconv.ParseInt(fracStr, 10, 64)
-		if err != nil || frac < 0 {
-			return 0, fmt.Errorf("expected a positive token count such as 100k, 250000, or 1m, not %s", raw)
-		}
-		scale := int64(1)
-		for range len(fracStr) {
-			scale *= 10
-		}
-		if scale > multiplier {
-			return 0, fmt.Errorf("expected a positive token count such as 100k, 250000, or 1m, not %s", raw)
-		}
-		tokens = whole*multiplier + frac*(multiplier/scale)
+		tokens = parsed
 	} else {
 		whole, err := strconv.ParseInt(cleaned, 10, 64)
 		if err != nil {
-			return 0, fmt.Errorf("expected a positive token count such as 100k, 250000, or 1m, not %s", raw)
+			return 0, invalidTokenWindowError(raw)
 		}
 		tokens = whole * multiplier
 	}
 	if tokens <= 0 || tokens > maxContextWindow {
-		return 0, fmt.Errorf("expected a positive token count such as 100k, 250000, or 1m, not %s", raw)
+		return 0, invalidTokenWindowError(raw)
 	}
 	return tokens, nil
+}
+
+func splitTokenMultiplier(cleaned string) (string, int64) {
+	if trimmed, ok := strings.CutSuffix(cleaned, "k"); ok {
+		return trimmed, 1000
+	}
+	if trimmed, ok := strings.CutSuffix(cleaned, "m"); ok {
+		return trimmed, 1_000_000
+	}
+	return cleaned, 1
+}
+
+func parseFractionalTokenWindow(wholeText, fracText string, multiplier int64) (int64, bool) {
+	if multiplier == 1 || wholeText == "" || fracText == "" {
+		return 0, false
+	}
+	whole, err := strconv.ParseInt(wholeText, 10, 64)
+	if err != nil || whole < 0 {
+		return 0, false
+	}
+	frac, err := strconv.ParseInt(fracText, 10, 64)
+	if err != nil || frac < 0 {
+		return 0, false
+	}
+	scale := int64(1)
+	for range len(fracText) {
+		scale *= 10
+	}
+	if scale > multiplier {
+		return 0, false
+	}
+	return whole*multiplier + frac*(multiplier/scale), true
+}
+
+func invalidTokenWindowError(raw string) error {
+	return fmt.Errorf("expected a positive token count such as 100k, 250000, or 1m, not %s", raw)
 }
 
 // ReadCompactAt reports the window the session compacts against, in the

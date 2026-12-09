@@ -50,31 +50,66 @@ func sessionCommandValue(command protocol.HTTPCommand, commandID string) (Sessio
 	if command.ID == "" || !strings.HasPrefix(command.SlashName, "/") || command.Arguments == nil {
 		return SessionCommand{}, fieldError("command")
 	}
-	result := SessionCommand{ID: command.ID, Name: command.SlashName, Description: command.Description, Delivery: command.Delivery, Operation: command.Operation}
-	if command.Delivery == "input" {
+	result := SessionCommand{
+		ID:          command.ID,
+		Name:        command.SlashName,
+		Description: command.Description,
+		Delivery:    command.Delivery,
+		Operation:   command.Operation,
+	}
+	if err := applyCommandDelivery(&result, command, commandID); err != nil {
+		return SessionCommand{}, err
+	}
+	page := isReadCommandPage(command)
+	result.Page = &page
+	result.Arguments = visibleCommandArguments(command.Arguments)
+	return result, nil
+}
+
+func applyCommandDelivery(result *SessionCommand, command protocol.HTTPCommand, commandID string) error {
+	switch command.Delivery {
+	case "input":
 		if commandID == "" {
-			return SessionCommand{}, fieldError("command ID")
+			return fieldError("command ID")
 		}
 		result.CommandID = commandID
 		result.Method = "PUT"
 		result.UserTurn = true
-	} else if command.Delivery != "read" && command.Delivery != "mutation" {
-		return SessionCommand{}, fieldError("command delivery")
-	}
-	if !result.UserTurn {
+		return nil
+	case "read", "mutation":
 		result.Method = command.Operation.Method
+		return nil
+	default:
+		return fieldError("command delivery")
 	}
-	page := command.Delivery == "read" && len(command.Arguments) == 0 && (strings.HasPrefix(command.Operation.PathTemplate, "/extensions/") || command.SlashName == "/ttl" || command.SlashName == "/requests")
-	result.Page = &page
-	for _, field := range command.Arguments {
+}
+
+func isReadCommandPage(command protocol.HTTPCommand) bool {
+	if command.Delivery != "read" || len(command.Arguments) != 0 {
+		return false
+	}
+	return strings.HasPrefix(command.Operation.PathTemplate, "/extensions/") ||
+		command.SlashName == "/ttl" ||
+		command.SlashName == "/requests"
+}
+
+func visibleCommandArguments(fields []protocol.FormField) []CommandArgument {
+	var arguments []CommandArgument
+	for _, field := range fields {
 		if field.Type == "hidden" {
 			continue
 		}
-		argument := CommandArgument{Name: field.Name, Description: field.Description, Required: field.Required, Type: field.Type, field: field}
+		argument := CommandArgument{
+			Name:        field.Name,
+			Description: field.Description,
+			Required:    field.Required,
+			Type:        field.Type,
+			field:       field,
+		}
 		for _, choice := range field.Choices {
 			argument.Choices = append(argument.Choices, choice.Label)
 		}
-		result.Arguments = append(result.Arguments, argument)
+		arguments = append(arguments, argument)
 	}
-	return result, nil
+	return arguments
 }

@@ -128,70 +128,105 @@ func GetQuotaTrail(ctx context.Context, conn *Connection, q QuotaTrailQuery) ([]
 // remain usable by clients that do not display terminal pages.
 func loadPlatformInspector(ctx context.Context, conn *Connection, snapshot Session, command string) (*PageDocument, error) {
 	doc := &PageDocument{Title: strings.TrimPrefix(command, "/"), Rows: []PageRow{}, Actions: []PageAction{}, Session: &snapshot}
-	next := ""
-	seen := map[string]bool{}
-	var calls int
-	appendRow := func(id, text, badge string, details any) error {
-		encoded, err := json.MarshalIndent(details, "", "  ")
-		if err != nil {
-			return err
-		}
-		doc.Rows = append(doc.Rows, PageRow{ID: id, Text: text, Badge: badge, Detail: string(encoded), Tone: TonePlain})
-		return nil
+	var err error
+	switch command {
+	case "/ttl":
+		err = loadCachePolicyInspector(ctx, conn, doc)
+	case "/requests":
+		err = loadRequestRecordsInspector(ctx, conn, snapshot, doc)
+	default:
+		return nil, fmt.Errorf("unknown platform inspector %s", command)
 	}
-	for {
-		switch command {
-		case "/ttl":
-			page, err := GetCachePolicy(ctx, conn, CachePolicyQuery{Limit: 200, Next: next})
-			if err != nil {
-				return nil, err
-			}
-			if next == "" {
-				for _, layer := range page.Layers {
-					state := "loaded"
-					if !layer.Loaded {
-						state = "not loaded"
-					}
-					if layer.Error != nil {
-						state = layer.Error.Detail
-					}
-					doc.Summary += fmt.Sprintf("%s: %s · %s\n", layer.Name, state, layer.Path)
-				}
-			}
-			for _, entry := range page.Entries {
-				if err := appendRow(entry.ID, entry.ID, entry.Policy, entry); err != nil {
-					return nil, err
-				}
-			}
-			next = value(page.Next)
-		case "/requests":
-			page, err := GetRequestRecords(ctx, conn, snapshot.ID, next, 200)
-			if err != nil {
-				return nil, err
-			}
-			for _, entry := range page.Items {
-				calls++
-				if err := appendRow(strconv.FormatInt(entry.Sequence, 10), entry.ProviderProfile+" · "+entry.Model, entry.Outcome, entry); err != nil {
-					return nil, err
-				}
-			}
-			doc.Summary = fmt.Sprintf("%d calls", calls)
-			if spent := snapshot.wire.Usage.Spent; spent != nil {
-				doc.Summary += " · spent " + spent.Basis + " " + FormatCharge(spent.Usd)
-			}
-			next = value(page.Next)
-		default:
-			return nil, fmt.Errorf("unknown platform inspector %s", command)
-		}
-		if next == "" {
-			break
-		}
-		if seen[next] {
-			return nil, fieldError("inspector page cursor")
-		}
-		seen[next] = true
+	if err != nil {
+		return nil, err
 	}
 	doc.Summary = strings.TrimSpace(doc.Summary)
 	doc.Empty = "No observations yet."
 	return doc, nil
+}
+
+func loadCachePolicyInspector(ctx context.Context, conn *Connection, doc *PageDocument) error {
+	next := ""
+	seen := map[string]bool{}
+	for {
+		page, err := GetCachePolicy(ctx, conn, CachePolicyQuery{Limit: 200, Next: next})
+		if err != nil {
+			return err
+		}
+		if next == "" {
+			doc.Summary += formatCachePolicyLayers(page.Layers)
+		}
+		for _, entry := range page.Entries {
+			if err := appendInspectorRow(doc, entry.ID, entry.ID, entry.Policy, entry); err != nil {
+				return err
+			}
+		}
+		next = value(page.Next)
+		if next == "" {
+			return nil
+		}
+		if seen[next] {
+			return fieldError("inspector page cursor")
+		}
+		seen[next] = true
+	}
+}
+
+func formatCachePolicyLayers(layers []protocol.CachePolicyLayer) string {
+	var summary strings.Builder
+	for _, layer := range layers {
+		state := "loaded"
+		if !layer.Loaded {
+			state = "not loaded"
+		}
+		if layer.Error != nil {
+			state = layer.Error.Detail
+		}
+		fmt.Fprintf(&summary, "%s: %s · %s\n", layer.Name, state, layer.Path)
+	}
+	return summary.String()
+}
+
+func loadRequestRecordsInspector(ctx context.Context, conn *Connection, snapshot Session, doc *PageDocument) error {
+	next := ""
+	seen := map[string]bool{}
+	var calls int
+	for {
+		page, err := GetRequestRecords(ctx, conn, snapshot.ID, next, 200)
+		if err != nil {
+			return err
+		}
+		for _, entry := range page.Items {
+			calls++
+			if err := appendInspectorRow(doc, strconv.FormatInt(entry.Sequence, 10), entry.ProviderProfile+" · "+entry.Model, entry.Outcome, entry); err != nil {
+				return err
+			}
+		}
+		doc.Summary = formatRequestRecordsSummary(calls, snapshot.wire.Usage.Spent)
+		next = value(page.Next)
+		if next == "" {
+			return nil
+		}
+		if seen[next] {
+			return fieldError("inspector page cursor")
+		}
+		seen[next] = true
+	}
+}
+
+func formatRequestRecordsSummary(calls int, spent *protocol.Cost) string {
+	summary := fmt.Sprintf("%d calls", calls)
+	if spent != nil {
+		summary += " · spent " + spent.Basis + " " + FormatCharge(spent.Usd)
+	}
+	return summary
+}
+
+func appendInspectorRow(doc *PageDocument, id, text, badge string, details any) error {
+	encoded, err := json.MarshalIndent(details, "", "  ")
+	if err != nil {
+		return err
+	}
+	doc.Rows = append(doc.Rows, PageRow{ID: id, Text: text, Badge: badge, Detail: string(encoded), Tone: TonePlain})
+	return nil
 }

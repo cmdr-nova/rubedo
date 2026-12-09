@@ -126,8 +126,7 @@ func executeBoundOperation(ctx context.Context, conn *Connection, declared proto
 		return nil, err
 	}
 	var body any
-	// GET and DELETE take a body only when the action declares one.
-	if (method != http.MethodGet && method != http.MethodDelete) || len(declared.Body) > 0 {
+	if actionNeedsBody(declared, method) {
 		body, err = buildActionBody(declared, resolve)
 		if err != nil {
 			return nil, err
@@ -136,23 +135,45 @@ func executeBoundOperation(ctx context.Context, conn *Connection, declared proto
 	if encoded := query.Encode(); encoded != "" {
 		route += "?" + encoded
 	}
-	policy := noRecovery
-	if method == http.MethodGet {
-		policy = readRecovery
-	}
 	target := extensionAcknowledgmentTarget(declared.OperationID)
 	var resultSchema *jsonschema.Resolved
-	if target == nil && method != http.MethodGet && len(declared.ResultSchema) > 0 && string(bytes.TrimSpace(declared.ResultSchema)) != "{}" {
+	if hasActionResultSchema(declared, method, target) {
 		resultSchema, err = compileActionResultSchema(declared.ResultSchema)
 		if err != nil {
 			return nil, err
 		}
 	}
-	op := operation{Name: "invoke " + declared.OperationID, Method: method, Path: route, Headers: headers, Body: body, Policy: policy}
+	op := operation{
+		Name:    "invoke " + declared.OperationID,
+		Method:  method,
+		Path:    route,
+		Headers: headers,
+		Body:    body,
+		Policy:  actionRetryPolicy(method),
+	}
 	if method == http.MethodGet {
 		return requestBytes(ctx, conn, op, responseLimits{successStatuses: statuses, bodyBytes: 1048576, errorBytes: 65536})
 	}
 	return executeBoundMutation(ctx, conn, op, statuses, resultSchema, target)
+}
+
+func actionNeedsBody(declared protocol.ActionOperation, method string) bool {
+	// GET and DELETE take a body only when the action declares one.
+	return (method != http.MethodGet && method != http.MethodDelete) || len(declared.Body) > 0
+}
+
+func actionRetryPolicy(method string) retryPolicy {
+	if method == http.MethodGet {
+		return readRecovery
+	}
+	return noRecovery
+}
+
+func hasActionResultSchema(declared protocol.ActionOperation, method string, target any) bool {
+	if target != nil || method == http.MethodGet || len(declared.ResultSchema) == 0 {
+		return false
+	}
+	return string(bytes.TrimSpace(declared.ResultSchema)) != "{}"
 }
 
 func actionBindingResolver(row *PageRow, form map[string]json.RawMessage, session *Session) (func(protocol.Binding) (json.RawMessage, error), error) {
@@ -205,27 +226,51 @@ func resolveActionRoute(declared protocol.ActionOperation, resolve func(protocol
 }
 
 func actionSuccessStatuses(declared protocol.ActionOperation, method, route string, session *Session) ([]int, error) {
-	// Native fast-mode edits are scoped to the captured session, not arbitrary platform writes.
-	fastEdit := session != nil && session.ID != "" && method == http.MethodPatch && route == "/sessions/"+url.PathEscape(session.ID)+"/fast-mode"
-	titleEdit := session != nil && session.ID != "" && method == http.MethodPost && route == "/sessions/"+url.PathEscape(session.ID)+"/title-generation"
-	if !strings.HasPrefix(route, "/extensions/") && method != http.MethodGet && !fastEdit && !titleEdit {
+	if !isAllowedActionRoute(method, route, session) {
 		return nil, errors.New("a page cannot edit platform credentials, defaults, or daemon lifecycle")
 	}
-	if method != http.MethodGet && method != http.MethodPut && method != http.MethodPost && method != http.MethodPatch && method != http.MethodDelete {
+	if !isSupportedActionMethod(method) {
 		return nil, errors.New("unsupported declared action method")
 	}
-	statuses := []int{http.StatusOK}
-	if method != http.MethodGet {
-		statuses = append(statuses, http.StatusCreated)
+	return declaredSuccessStatuses(declared, method)
+}
+
+func isAllowedActionRoute(method, route string, session *Session) bool {
+	if strings.HasPrefix(route, "/extensions/") || method == http.MethodGet {
+		return true
 	}
+	if session == nil || session.ID == "" {
+		return false
+	}
+	// Native fast-mode and title-generation edits are scoped to the captured session, not arbitrary platform writes.
+	sessionPrefix := "/sessions/" + url.PathEscape(session.ID)
+	if method == http.MethodPatch && route == sessionPrefix+"/fast-mode" {
+		return true
+	}
+	return method == http.MethodPost && route == sessionPrefix+"/title-generation"
+}
+
+func isSupportedActionMethod(method string) bool {
+	switch method {
+	case http.MethodGet, http.MethodPut, http.MethodPost, http.MethodPatch, http.MethodDelete:
+		return true
+	default:
+		return false
+	}
+}
+
+func declaredSuccessStatuses(declared protocol.ActionOperation, method string) ([]int, error) {
 	if declared.SuccessStatus != nil {
 		status := int(*declared.SuccessStatus)
-		if status != http.StatusOK && status != http.StatusCreated || method == http.MethodGet && status != http.StatusOK {
+		if (status != http.StatusOK && status != http.StatusCreated) || (method == http.MethodGet && status != http.StatusOK) {
 			return nil, errors.New("unsupported declared success status")
 		}
-		statuses = []int{status}
+		return []int{status}, nil
 	}
-	return statuses, nil
+	if method == http.MethodGet {
+		return []int{http.StatusOK}, nil
+	}
+	return []int{http.StatusOK, http.StatusCreated}, nil
 }
 
 func buildActionQueryAndHeaders(declared protocol.ActionOperation, method string, resolve func(protocol.Binding) (json.RawMessage, error)) (url.Values, http.Header, error) {

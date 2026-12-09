@@ -21,29 +21,55 @@ const (
 func NewSideQuestionID() (string, error) { return operationID() }
 
 func validSideQuestion(question SideQuestion) error {
-	if question.ID == "" || question.Question == "" || len(question.Question) > maxSideQuestionBytes || !utf8.ValidString(question.Question) || strings.ContainsRune(question.Question, 0) || question.AskedAt < 0 {
-		return fieldError("side question")
+	if err := validSideQuestionHeader(question); err != nil {
+		return err
 	}
 	if question.ContinuationSessionID != nil && (*question.ContinuationSessionID == "" || question.Status != "answered") {
 		return fieldError("side question continuation")
 	}
+	return validSideQuestionStatus(question)
+}
+
+func validSideQuestionHeader(question SideQuestion) error {
+	invalid := question.ID == "" ||
+		question.Question == "" ||
+		len(question.Question) > maxSideQuestionBytes ||
+		!utf8.ValidString(question.Question) ||
+		strings.ContainsRune(question.Question, 0) ||
+		question.AskedAt < 0
+	if invalid {
+		return fieldError("side question")
+	}
+	return nil
+}
+
+func validSideQuestionStatus(question SideQuestion) error {
 	switch question.Status {
 	case "running", "cancelled":
 		if question.Answer != nil || question.Error != nil {
 			return fieldError("side question status")
 		}
+		return nil
 	case "answered":
-		if question.Answer == nil || question.Error != nil || !utf8.ValidString(*question.Answer) || len(*question.Answer) > maxSideAnswerBytes {
+		if !validAnsweredSideQuestion(question) {
 			return fieldError("side question status")
 		}
+		return nil
 	case "failed":
 		if question.Answer != nil || question.Error == nil || *question.Error == "" {
 			return fieldError("side question status")
 		}
+		return nil
 	default:
 		return fieldError("side question status")
 	}
-	return nil
+}
+
+func validAnsweredSideQuestion(question SideQuestion) bool {
+	return question.Answer != nil &&
+		question.Error == nil &&
+		utf8.ValidString(*question.Answer) &&
+		len(*question.Answer) <= maxSideAnswerBytes
 }
 
 func decodeSideQuestion(data []byte) (SideQuestion, error) {

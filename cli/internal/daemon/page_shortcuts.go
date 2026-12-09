@@ -27,42 +27,18 @@ type pageShortcut struct {
 
 func parsePageShortcut(command, text string) (pageShortcut, error) {
 	verb, rest, _ := strings.Cut(strings.TrimSpace(text), " ")
-	shortcut := pageShortcut{text: strings.TrimSpace(rest)}
-	switch command {
-	case "/work":
-		switch verb {
-		case "add":
-			shortcut.action, shortcut.field = "create", "title"
-		case "edit":
-			shortcut.action, shortcut.field = "edit", "title"
-		case "status":
-			shortcut.action, shortcut.field = "edit", "status"
-		case "remove":
-			shortcut.action = "delete"
-		}
-	case "/paperclips":
-		switch verb {
-		case "acknowledge", "dismiss":
-			shortcut.action = verb
-		case "reply":
-			shortcut.action, shortcut.field = "reply", "reply"
-		case "resolve":
-			shortcut.action, shortcut.field = "resolve", "resolution"
-		case "remove":
-			shortcut.action = "delete"
-		}
-	}
+	action, field := lookupPageShortcut(command, verb)
+	shortcut := pageShortcut{action: action, field: field, text: strings.TrimSpace(rest)}
 	if shortcut.action == "" {
 		return shortcut, fmt.Errorf("unknown %s action %q", command, verb)
 	}
 	if shortcut.action != "create" {
-		shortcut.id, shortcut.text, _ = strings.Cut(shortcut.text, " ")
-		shortcut.text = strings.TrimSpace(shortcut.text)
-		id, err := strconv.ParseInt(shortcut.id, 10, 64)
-		if err != nil || id < 1 {
-			return shortcut, errors.New("the action requires a positive item ID")
+		id, remaining, err := parseShortcutItemID(shortcut.text)
+		if err != nil {
+			return shortcut, err
 		}
-		shortcut.id = strconv.FormatInt(id, 10)
+		shortcut.id = id
+		shortcut.text = remaining
 	}
 	if shortcut.field == "" && shortcut.text != "" {
 		return shortcut, errors.New("this action takes only an item ID")
@@ -71,6 +47,56 @@ func parsePageShortcut(command, text string) (pageShortcut, error) {
 		return shortcut, fmt.Errorf("%s requires %s", verb, shortcut.field)
 	}
 	return shortcut, nil
+}
+
+func lookupPageShortcut(command, verb string) (string, string) {
+	switch command {
+	case "/work":
+		return lookupWorkShortcut(verb)
+	case "/paperclips":
+		return lookupPaperclipsShortcut(verb)
+	default:
+		return "", ""
+	}
+}
+
+func lookupWorkShortcut(verb string) (string, string) {
+	switch verb {
+	case "add":
+		return "create", "title"
+	case "edit":
+		return "edit", "title"
+	case "status":
+		return "edit", "status"
+	case "remove":
+		return "delete", ""
+	default:
+		return "", ""
+	}
+}
+
+func lookupPaperclipsShortcut(verb string) (string, string) {
+	switch verb {
+	case "acknowledge", "dismiss":
+		return verb, ""
+	case "reply":
+		return "reply", "reply"
+	case "resolve":
+		return "resolve", "resolution"
+	case "remove":
+		return "delete", ""
+	default:
+		return "", ""
+	}
+}
+
+func parseShortcutItemID(text string) (string, string, error) {
+	rawID, rest, _ := strings.Cut(text, " ")
+	id, err := strconv.ParseInt(rawID, 10, 64)
+	if err != nil || id < 1 {
+		return "", "", errors.New("the action requires a positive item ID")
+	}
+	return strconv.FormatInt(id, 10), strings.TrimSpace(rest), nil
 }
 
 // PreparePageShortcut uses the page's own actions and captures off-page targets by ID.

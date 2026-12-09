@@ -93,6 +93,13 @@ func (s *catalogPageState) validatePage(catalog protocol.Catalog, result *Capabi
 	if catalog.Loaded.Commands == nil || (catalog.Discovery == nil) != (catalog.DiscoveryFailure != nil) {
 		return fieldError("catalog")
 	}
+	if err := s.validateDiscovery(catalog, result); err != nil {
+		return err
+	}
+	return s.validateLoadedRevision(catalog.Loaded.Revision)
+}
+
+func (s *catalogPageState) validateDiscovery(catalog protocol.Catalog, result *CapabilityCatalog) error {
 	if catalog.DiscoveryFailure != nil {
 		if catalog.DiscoveryFailure.Code == "" || catalog.DiscoveryFailure.Detail == "" {
 			return fieldError("catalog discovery failure")
@@ -101,20 +108,29 @@ func (s *catalogPageState) validatePage(catalog protocol.Catalog, result *Capabi
 			return &CatalogDiscoveryError{Code: catalog.DiscoveryFailure.Code, Detail: catalog.DiscoveryFailure.Detail}
 		}
 	}
-	if s.withDiscovery {
-		if catalog.Discovery.Revision == "" || catalog.Discovery.Candidates == nil {
-			return fieldError("catalog discovery")
-		}
-		if s.first {
-			result.Workspace, result.Revision = catalog.Discovery.Workspace, catalog.Discovery.Revision
-			s.first = false
-		} else if result.Revision != catalog.Discovery.Revision {
-			return &APIError{StatusCode: 409, Code: "catalog_changed", Message: "the catalog changed during paging; refresh it"}
-		}
+	if !s.withDiscovery {
+		return nil
 	}
+	if catalog.Discovery.Revision == "" || catalog.Discovery.Candidates == nil {
+		return fieldError("catalog discovery")
+	}
+	if s.first {
+		result.Workspace, result.Revision = catalog.Discovery.Workspace, catalog.Discovery.Revision
+		s.first = false
+		return nil
+	}
+	if result.Revision != catalog.Discovery.Revision {
+		return &APIError{StatusCode: 409, Code: "catalog_changed", Message: "the catalog changed during paging; refresh it"}
+	}
+	return nil
+}
+
+func (s *catalogPageState) validateLoadedRevision(revision *string) error {
 	if !s.loadedSeen {
-		s.loadedRevision, s.loadedSeen = catalog.Loaded.Revision, true
-	} else if (s.loadedRevision == nil) != (catalog.Loaded.Revision == nil) || value(s.loadedRevision) != value(catalog.Loaded.Revision) {
+		s.loadedRevision, s.loadedSeen = revision, true
+		return nil
+	}
+	if (s.loadedRevision == nil) != (revision == nil) || value(s.loadedRevision) != value(revision) {
 		return fieldError("loaded catalog revision")
 	}
 	return nil

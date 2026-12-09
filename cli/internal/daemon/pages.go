@@ -72,23 +72,9 @@ func pageValue(wire protocol.PageDescriptor) (*PageDocument, error) {
 		result.Rows = append(result.Rows, pageRowValue(row))
 	}
 	for _, action := range wire.Actions {
-		if action.ID == "" || action.Operation.PathTemplate == "" {
-			return nil, fieldError("page action")
-		}
-		converted := PageAction{ID: action.ID, Key: value(action.KeyboardHint), Label: action.Label, Confirmation: value(action.Confirmation), Confirm: action.Confirmation != nil, Fields: action.Fields, Operation: action.Operation}
-		for _, bindings := range []map[string]protocol.Binding{action.Operation.Body, action.Operation.Query, action.Operation.Path, action.Operation.Headers} {
-			for _, raw := range bindings {
-				var binding struct {
-					Source string `json:"source"`
-				}
-				if err := json.Unmarshal(raw, &binding); err != nil {
-					return nil, fieldError("page action binding")
-				}
-				converted.Row = converted.Row || binding.Source == "row"
-			}
-		}
-		for _, field := range action.Fields {
-			converted.Row = converted.Row || field.DefaultBinding != nil && field.DefaultBinding.Source == "row"
+		converted, err := pageActionValue(action)
+		if err != nil {
+			return nil, err
 		}
 		result.Actions = append(result.Actions, converted)
 	}
@@ -96,6 +82,50 @@ func pageValue(wire protocol.PageDescriptor) (*PageDocument, error) {
 		result.Glance = glanceValue(*wire.Glance)
 	}
 	return result, nil
+}
+
+func pageActionValue(action protocol.PageAction) (PageAction, error) {
+	if action.ID == "" || action.Operation.PathTemplate == "" {
+		return PageAction{}, fieldError("page action")
+	}
+	usesRow, err := actionBindingsUseRow(action.Operation)
+	if err != nil {
+		return PageAction{}, err
+	}
+	for _, field := range action.Fields {
+		if field.DefaultBinding != nil && field.DefaultBinding.Source == "row" {
+			usesRow = true
+		}
+	}
+	return PageAction{
+		ID:           action.ID,
+		Key:          value(action.KeyboardHint),
+		Label:        action.Label,
+		Confirmation: value(action.Confirmation),
+		Confirm:      action.Confirmation != nil,
+		Row:          usesRow,
+		Fields:       action.Fields,
+		Operation:    action.Operation,
+	}, nil
+}
+
+func actionBindingsUseRow(op protocol.ActionOperation) (bool, error) {
+	usesRow := false
+	bindingGroups := []map[string]protocol.Binding{op.Body, op.Query, op.Path, op.Headers}
+	for _, bindings := range bindingGroups {
+		for _, raw := range bindings {
+			var binding struct {
+				Source string `json:"source"`
+			}
+			if err := json.Unmarshal(raw, &binding); err != nil {
+				return false, fieldError("page action binding")
+			}
+			if binding.Source == "row" {
+				usesRow = true
+			}
+		}
+	}
+	return usesRow, nil
 }
 
 func decodePageDocument(data []byte) (*PageDocument, error) {
@@ -185,28 +215,37 @@ func parseActionFieldByType(field protocol.FormField, text string) (json.RawMess
 		data, err := json.Marshal(text)
 		return data, err
 	case "choice":
-		for _, choice := range field.Choices {
-			if choice.Label == text || string(choice.Value) == text {
-				return choice.Value, nil
-			}
-		}
-		return nil, fmt.Errorf("choose one of the values for %s", field.Label)
+		return parseChoiceField(field, text)
 	case "boolean":
 		if text == "true" || text == "false" {
 			return json.RawMessage(text), nil
 		}
 	case "integer":
-		var number int64
-		if json.Unmarshal([]byte(text), &number) == nil {
-			if field.Minimum != nil && float64(number) < *field.Minimum || field.Maximum != nil && float64(number) > *field.Maximum {
-				return nil, fmt.Errorf("%s is outside its permitted range", field.Label)
-			}
-			return json.RawMessage(text), nil
-		}
+		return parseIntegerField(field, text)
 	case "hidden":
 		return field.Default, nil
 	}
 	return nil, fmt.Errorf("invalid %s value", field.Label)
+}
+
+func parseChoiceField(field protocol.FormField, text string) (json.RawMessage, error) {
+	for _, choice := range field.Choices {
+		if choice.Label == text || string(choice.Value) == text {
+			return choice.Value, nil
+		}
+	}
+	return nil, fmt.Errorf("choose one of the values for %s", field.Label)
+}
+
+func parseIntegerField(field protocol.FormField, text string) (json.RawMessage, error) {
+	var number int64
+	if json.Unmarshal([]byte(text), &number) != nil {
+		return nil, fmt.Errorf("invalid %s value", field.Label)
+	}
+	if (field.Minimum != nil && float64(number) < *field.Minimum) || (field.Maximum != nil && float64(number) > *field.Maximum) {
+		return nil, fmt.Errorf("%s is outside its permitted range", field.Label)
+	}
+	return json.RawMessage(text), nil
 }
 
 // ParseActionField keeps values typed while the terminal edits their text representation.
@@ -251,40 +290,59 @@ func ResolveFormField(field FormField, row *PageRow, session *Session) (FormFiel
 }
 
 func validateFormValue(field FormField, raw json.RawMessage) error {
+	var valid bool
 	switch field.Type {
 	case "hidden":
-		if json.Valid(raw) {
-			return nil
-		}
+		valid = json.Valid(raw)
 	case "text", "secret":
-		var text string
-		if string(raw) != "null" && json.Unmarshal(raw, &text) == nil {
-			return nil
-		}
+		valid = validFormScalar[string](raw)
 	case "boolean":
-		var flag bool
-		if string(raw) != "null" && json.Unmarshal(raw, &flag) == nil {
-			return nil
-		}
+		valid = validFormScalar[bool](raw)
 	case "integer":
-		var number int64
-		if string(raw) != "null" && json.Unmarshal(raw, &number) == nil {
-			if (field.Minimum == nil || float64(number) >= *field.Minimum) && (field.Maximum == nil || float64(number) <= *field.Maximum) {
-				return nil
-			}
-		}
+		valid = validFormInteger(field, raw)
 	case "choice":
-		received, err := dynamicValue(raw)
-		if err == nil {
-			for _, choice := range field.Choices {
-				candidate, err := dynamicValue(choice.Value)
-				if err == nil && reflect.DeepEqual(received, candidate) {
-					return nil
-				}
-			}
+		valid = validFormChoice(field, raw)
+	}
+	if !valid {
+		return fmt.Errorf("invalid displayed default for %s", field.Label)
+	}
+	return nil
+}
+
+func validFormScalar[T any](raw json.RawMessage) bool {
+	if string(raw) == "null" {
+		return false
+	}
+	var parsed T
+	return json.Unmarshal(raw, &parsed) == nil
+}
+
+func validFormInteger(field FormField, raw json.RawMessage) bool {
+	if string(raw) == "null" {
+		return false
+	}
+	var number int64
+	if json.Unmarshal(raw, &number) != nil {
+		return false
+	}
+	if field.Minimum != nil && float64(number) < *field.Minimum {
+		return false
+	}
+	return field.Maximum == nil || float64(number) <= *field.Maximum
+}
+
+func validFormChoice(field FormField, raw json.RawMessage) bool {
+	received, err := dynamicValue(raw)
+	if err != nil {
+		return false
+	}
+	for _, choice := range field.Choices {
+		candidate, err := dynamicValue(choice.Value)
+		if err == nil && reflect.DeepEqual(received, candidate) {
+			return true
 		}
 	}
-	return fmt.Errorf("invalid displayed default for %s", field.Label)
+	return false
 }
 
 func FormChoiceDefault(field FormField) int {

@@ -75,63 +75,83 @@ type AgentsSnapshot struct {
 }
 
 func StreamAgents(ctx context.Context, conn *Connection, onBatch func([]AgentEvent) error) error {
-	first := true
+	consumer := &agentStreamConsumer{first: true, onBatch: onBatch}
 	err := scanEventStream(ctx, conn, operation{Name: "watch sessions", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
 		return protocol.NewListSessionsRequest(base, nil)
 	}, Policy: readRecovery}, streamLimits{requireSSE: true, lineBytes: 1048577}, func(scanner *bufio.Scanner) error {
-		return scanSSEFrames(ctx, scanner, func(payload []byte) error {
-			var w struct {
-				Events []json.RawMessage `json:"events"`
-			}
-			if err := decodeRequired(payload, &w, "events"); err != nil {
-				return streamFailure(StreamProtocol, err)
-			}
-			if w.Events == nil || len(w.Events) > 256 {
-				return streamFailure(StreamProtocol, fieldError("collection batch"))
-			}
-			events := []AgentEvent{}
-			types := []string{}
-			for _, raw := range w.Events {
-				event, ok, err := decodeAgentEvent(raw)
-				if err != nil {
-					return streamFailure(StreamProtocol, err)
-				}
-				var kind struct {
-					Type string `json:"type"`
-				}
-				_ = json.Unmarshal(raw, &kind)
-				types = append(types, kind.Type)
-				if ok {
-					events = append(events, *event)
-				}
-			}
-			if first {
-				if len(types) != 2 || types[0] != "ready" || types[1] != "reset" {
-					return streamFailure(StreamProtocol, errors.New("collection stream requires ready and reset before snapshots"))
-				}
-				first = false
-			} else {
-				for _, kind := range types {
-					if kind == "ready" || kind == "reset" {
-						return streamFailure(StreamProtocol, fieldError("collection readiness"))
-					}
-					if kind == "overflow" || kind == "failure" {
-						if len(types) != 1 {
-							return streamFailure(StreamProtocol, fieldError("terminal collection batch"))
-						}
-					}
-				}
-			}
-			if err := onBatch(events); err != nil {
-				return streamFailure(StreamTerminal, err)
-			}
-			if len(types) == 1 && types[0] == "overflow" {
-				return streamFailure(StreamTransient, errors.New("collection stream overflow; capture a fresh snapshot"))
-			}
-			return nil
-		})
+		return scanSSEFrames(ctx, scanner, consumer.consumePayload)
 	})
 	return classifyStreamFailure(err)
+}
+
+type agentStreamConsumer struct {
+	first   bool
+	onBatch func([]AgentEvent) error
+}
+
+func (consumer *agentStreamConsumer) consumePayload(payload []byte) error {
+	var wrapper struct {
+		Events []json.RawMessage `json:"events"`
+	}
+	if err := decodeRequired(payload, &wrapper, "events"); err != nil {
+		return streamFailure(StreamProtocol, err)
+	}
+	if wrapper.Events == nil || len(wrapper.Events) > 256 {
+		return streamFailure(StreamProtocol, fieldError("collection batch"))
+	}
+	events, kinds, err := decodeAgentBatch(wrapper.Events)
+	if err != nil {
+		return streamFailure(StreamProtocol, err)
+	}
+	if err := consumer.validateBatchKinds(kinds); err != nil {
+		return streamFailure(StreamProtocol, err)
+	}
+	if err := consumer.onBatch(events); err != nil {
+		return streamFailure(StreamTerminal, err)
+	}
+	if len(kinds) == 1 && kinds[0] == "overflow" {
+		return streamFailure(StreamTransient, errors.New("collection stream overflow; capture a fresh snapshot"))
+	}
+	return nil
+}
+
+func decodeAgentBatch(rawEvents []json.RawMessage) ([]AgentEvent, []string, error) {
+	events := []AgentEvent{}
+	kinds := []string{}
+	for _, raw := range rawEvents {
+		event, ok, err := decodeAgentEvent(raw)
+		if err != nil {
+			return nil, nil, err
+		}
+		var header struct {
+			Type string `json:"type"`
+		}
+		_ = json.Unmarshal(raw, &header)
+		kinds = append(kinds, header.Type)
+		if ok {
+			events = append(events, *event)
+		}
+	}
+	return events, kinds, nil
+}
+
+func (consumer *agentStreamConsumer) validateBatchKinds(kinds []string) error {
+	if consumer.first {
+		if len(kinds) != 2 || kinds[0] != "ready" || kinds[1] != "reset" {
+			return errors.New("collection stream requires ready and reset before snapshots")
+		}
+		consumer.first = false
+		return nil
+	}
+	for _, kind := range kinds {
+		if kind == "ready" || kind == "reset" {
+			return fieldError("collection readiness")
+		}
+		if (kind == "overflow" || kind == "failure") && len(kinds) != 1 {
+			return fieldError("terminal collection batch")
+		}
+	}
+	return nil
 }
 
 func decodeAgentEvent(raw json.RawMessage) (*AgentEvent, bool, error) {
@@ -146,48 +166,74 @@ func decodeAgentEvent(raw json.RawMessage) (*AgentEvent, bool, error) {
 		return nil, false, fieldError("collection event")
 	}
 	event := &AgentEvent{Type: AgentEventType(envelope.Type)}
+	var err error
 	switch event.Type {
 	case AgentReady, AgentOverflow:
 	case AgentReset:
-		var d struct {
-			Reason ResetReason `json:"reason"`
-		}
-		if err := decodeRequired(envelope.Data, &d, "reason"); err != nil {
-			return nil, false, err
-		}
-		if d.Reason != ResetInitial {
-			return nil, false, fieldError("collection reset")
-		}
+		err = decodeAgentResetEvent(envelope.Data)
 	case AgentActivity:
-		if err := decodeAgentActivityEvent(envelope.Data, event); err != nil {
-			return nil, false, err
-		}
+		err = decodeAgentActivityEvent(envelope.Data, event)
 	case AgentMail:
-		var d protocol.MailMetadata
-		if err := decodeRequired(envelope.Data, &d); err != nil {
-			return nil, false, err
-		}
-		event.MailID = d.MailID
-		event.From, event.To, event.FromName, event.Kind, event.Bytes = value(d.SenderSessionID), d.ReceiverSessionID, value(d.SenderLabel), d.Kind, int(d.Bytes)
+		err = decodeAgentMailEvent(envelope.Data, event)
 	case AgentInvalidate:
-		var d struct {
-			SessionIDs []string `json:"session_ids"`
-			ScopeDirty bool     `json:"scope_dirty"`
-		}
-		if err := decodeRequired(envelope.Data, &d, "urls", "session_ids", "scope_dirty"); err != nil {
-			return nil, false, err
-		}
-		event.SessionIDs, event.ScopeDirty = d.SessionIDs, d.ScopeDirty
+		err = decodeAgentInvalidateEvent(envelope.Data, event)
 	case "failure":
-		var d protocol.SafeReason
-		if err := decodeRequired(envelope.Data, &d); err != nil {
-			return nil, false, err
-		}
-		return nil, false, streamFailure(StreamTerminal, &APIError{Code: d.Code, Message: d.Detail})
+		return nil, false, decodeAgentFailureEvent(envelope.Data)
 	default:
 		return nil, false, nil
 	}
+	if err != nil {
+		return nil, false, err
+	}
 	return event, true, nil
+}
+
+func decodeAgentResetEvent(data json.RawMessage) error {
+	var payload struct {
+		Reason ResetReason `json:"reason"`
+	}
+	if err := decodeRequired(data, &payload, "reason"); err != nil {
+		return err
+	}
+	if payload.Reason != ResetInitial {
+		return fieldError("collection reset")
+	}
+	return nil
+}
+
+func decodeAgentMailEvent(data json.RawMessage, event *AgentEvent) error {
+	var payload protocol.MailMetadata
+	if err := decodeRequired(data, &payload); err != nil {
+		return err
+	}
+	event.MailID = payload.MailID
+	event.From = value(payload.SenderSessionID)
+	event.To = payload.ReceiverSessionID
+	event.FromName = value(payload.SenderLabel)
+	event.Kind = payload.Kind
+	event.Bytes = int(payload.Bytes)
+	return nil
+}
+
+func decodeAgentInvalidateEvent(data json.RawMessage, event *AgentEvent) error {
+	var payload struct {
+		SessionIDs []string `json:"session_ids"`
+		ScopeDirty bool     `json:"scope_dirty"`
+	}
+	if err := decodeRequired(data, &payload, "urls", "session_ids", "scope_dirty"); err != nil {
+		return err
+	}
+	event.SessionIDs = payload.SessionIDs
+	event.ScopeDirty = payload.ScopeDirty
+	return nil
+}
+
+func decodeAgentFailureEvent(data json.RawMessage) error {
+	var payload protocol.SafeReason
+	if err := decodeRequired(data, &payload); err != nil {
+		return err
+	}
+	return streamFailure(StreamTerminal, &APIError{Code: payload.Code, Message: payload.Detail})
 }
 
 func decodeAgentActivityEvent(data json.RawMessage, event *AgentEvent) error {
