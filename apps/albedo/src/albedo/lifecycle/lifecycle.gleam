@@ -9,6 +9,7 @@ import albedo_env
 import albedo_file
 import albedo_json
 import albedo_ports
+import albedo_process/local
 import albedo_protect
 import gleam/bit_array
 import gleam/crypto
@@ -217,11 +218,14 @@ fn write_record(home: String, text: String) -> Result(Nil, String) {
   albedo_file.move(temporary, file) |> write_result
 }
 
+type HomeLock {
+  HomeLock
+}
+
 /// Keep the home lock connection reachable from the calling process. A
 /// collected connection closes and releases the lock.
 pub fn hold(connection: a) -> Nil {
-  let _stored = put(atom.create("albedo_home_lock"), connection)
-  Nil
+  local.put(local.key("albedo/lifecycle/lifecycle", HomeLock), connection)
 }
 
 /// Stop when the process named by `parent` exits, so a killed test runner
@@ -356,9 +360,6 @@ fn map_remove(key: String, map: Dynamic) -> Dynamic
 
 @external(erlang, "os", "getpid")
 fn getpid() -> Charlist
-
-@external(erlang, "erlang", "put")
-fn put(key: Atom, value: a) -> Dynamic
 
 @external(erlang, "erlang", "halt")
 fn halt(status: Int) -> Nil

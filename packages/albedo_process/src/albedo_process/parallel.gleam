@@ -9,11 +9,9 @@
 //// need of it, such as an outbound route, in the caller and sets it again
 //// around each call.
 
+import albedo_process/flag
 import albedo_protect
 import gleam/dict.{type Dict}
-import gleam/dynamic.{type Dynamic}
-import gleam/dynamic/decode
-import gleam/erlang/atom.{type Atom}
 import gleam/erlang/process.{type Subject}
 import gleam/int
 import gleam/list
@@ -64,7 +62,7 @@ fn start(
   let #(index, item) = entry
   let run = call(item)
   process.spawn(fn() {
-    let _previous_flag = put(worker_key(), True)
+    flag.set(ParallelWorker)
     process.send(answers, #(index, albedo_protect.guarded(run)))
   })
   Nil
@@ -106,17 +104,11 @@ fn collect(
   }
 }
 
-fn in_worker() -> Bool {
-  decode.run(get(worker_key()), decode.bool) == Ok(True)
-}
-
 /// Marks a worker's process dictionary, so a map inside it runs serially.
-fn worker_key() -> Atom {
-  atom.create("albedo_process_parallel_worker")
+type WorkerFlag {
+  ParallelWorker
 }
 
-@external(erlang, "erlang", "put")
-fn put(key: Atom, value: Bool) -> Dynamic
-
-@external(erlang, "erlang", "get")
-fn get(key: Atom) -> Dynamic
+fn in_worker() -> Bool {
+  flag.is_set(ParallelWorker)
+}

@@ -3,6 +3,8 @@
 //// process starts with an empty dictionary.
 
 import albedo_protect
+import gleam/erlang/atom.{type Atom}
+import gleam/erlang/process.{type Pid}
 import gleam/option.{type Option, None, Some}
 
 pub opaque type Key(name, value) {
@@ -39,6 +41,20 @@ pub fn take(key: Key(name, value)) -> Option(value) {
   }
 }
 
+/// Reads `key` from `pid`'s process dictionary without messaging it. Returns
+/// `None` when `pid` has exited or has no entry for `key`.
+pub fn peek(pid: Pid, key: Key(name, value)) -> Option(value) {
+  let info = process_info(pid, #(atom.create("dictionary"), key))
+  case is_tuple(info) {
+    False -> None
+    True ->
+      case second(2, info) {
+        Undefined -> None
+        Stored(value) -> Some(value)
+      }
+  }
+}
+
 /// Restore the previous entry after `run` returns or raises.
 pub fn with_value(key: Key(name, value), value: value, run: fn() -> a) -> a {
   let previous = write(key, Stored(value))
@@ -53,6 +69,8 @@ pub fn with_value(key: Key(name, value), value: value, run: fn() -> a) -> a {
   })
 }
 
+type DictionaryItem(name, value)
+
 @external(erlang, "erlang", "get")
 fn read(key: Key(name, value)) -> Entry(value)
 
@@ -61,3 +79,15 @@ fn write(key: Key(name, value), value: Entry(value)) -> Entry(value)
 
 @external(erlang, "erlang", "erase")
 fn erase(key: Key(name, value)) -> Entry(value)
+
+@external(erlang, "erlang", "process_info")
+fn process_info(
+  pid: Pid,
+  item: #(Atom, Key(name, value)),
+) -> DictionaryItem(name, value)
+
+@external(erlang, "erlang", "is_tuple")
+fn is_tuple(value: DictionaryItem(name, value)) -> Bool
+
+@external(erlang, "erlang", "element")
+fn second(index: Int, tuple: DictionaryItem(name, value)) -> Entry(value)

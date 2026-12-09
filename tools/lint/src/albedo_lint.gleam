@@ -25,6 +25,7 @@ import albedo_lint/rules/logging_owner
 import albedo_lint/rules/nolint_reason
 import albedo_lint/rules/package_external
 import albedo_lint/rules/package_layers
+import albedo_lint/rules/process_local_owner
 import albedo_lint/rules/process_registration
 import albedo_lint/rules/refusal_owner
 import albedo_lint/rules/resolve_within
@@ -84,6 +85,7 @@ pub fn main() -> Nil {
         env_owner.rule(index),
         file_owner.rule(index),
         logging_owner.rule(index),
+        process_local_owner.rule(index),
         store_discipline.rule(index),
         term_codec.rule(index),
         unchecked_cast.rule(index),
@@ -220,6 +222,8 @@ fn check_allowlists_main(root: String) -> Nil {
         |> list.map(file_owner.describe_stale),
       logging_owner.stale_edges(index, logging_owner.edges)
         |> list.map(logging_owner.describe_stale),
+      process_local_owner.stale_edges(index, process_local_owner.edges)
+        |> list.map(process_local_owner.describe_stale),
       unchecked_cast.stale_entries(index, unchecked_cast.reviewed)
         |> list.map(unchecked_cast.describe_stale),
       core_layers.stale_edges(root, core_layers.edges)

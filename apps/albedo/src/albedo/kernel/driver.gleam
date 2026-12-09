@@ -49,12 +49,12 @@ import albedo/kernel/wedge
 import albedo/kernel/wire
 import albedo_bytes/scalars
 import albedo_bytes/term
-import albedo_bytes/term_codec
 import albedo_bytes/text
 import albedo_clock
 import albedo_file
 import albedo_json
 import albedo_process
+import albedo_process/local
 import albedo_process/registry.{type Registry}
 import albedo_protect
 import albedo_sdk/kernel.{type Job, Job} as sdk_kernel
@@ -987,25 +987,23 @@ type Key {
   Facts
 }
 
-fn table_key() -> Atom {
-  atom.create("albedo_kernel_observation_table")
+type TableKey {
+  ObservationTable
+}
+
+fn table_key() -> local.Key(TableKey, Table) {
+  local.key("albedo/kernel/driver", ObservationTable)
 }
 
 /// The driver's last published facts, read from its table without asking it.
 fn published(kernel: Kernel) -> Result(Published, Nil) {
-  let key = table_key()
-  let entry =
-    process_info(kernel, #(atom.create("dictionary"), key))
-    |> term_codec.tuple
-  case entry {
-    Ok([_, table]) ->
-      case
-        albedo_protect.attempt(fn() { ets_lookup(unsafe_table(table), Facts) })
-      {
+  case local.peek(kernel, table_key()) {
+    Some(table) ->
+      case albedo_protect.attempt(fn() { ets_lookup(table, Facts) }) {
         Ok([#(_, facts)]) -> Ok(facts)
         _ -> Error(Nil)
       }
-    _ -> Error(Nil)
+    None -> Error(Nil)
   }
 }
 
@@ -1043,7 +1041,7 @@ fn own_table() -> Table {
       atom.create("set"),
       atom.create("protected"),
     ])
-  let _stored = put(table_key(), table)
+  local.put(table_key(), table)
   table
 }
 
@@ -4213,9 +4211,6 @@ fn to_dynamic(value: a) -> Dynamic {
   term.to_dynamic(value)
 }
 
-@external(erlang, "gleam_stdlib", "identity")
-fn unsafe_table(value: Dynamic) -> Table
-
 @external(erlang, "erlang", "is_map")
 fn is_map(value: Dynamic) -> Bool
 
@@ -4230,12 +4225,6 @@ fn io_lib_format(format: Charlist, args: List(Dynamic)) -> Dynamic
 
 @external(erlang, "binary", "split")
 fn binary_split(data: BitArray, pattern: BitArray) -> List(BitArray)
-
-@external(erlang, "erlang", "process_info")
-fn process_info(pid: Pid, item: #(Atom, Atom)) -> Dynamic
-
-@external(erlang, "erlang", "put")
-fn put(key: Atom, value: Table) -> Dynamic
 
 @external(erlang, "ets", "new")
 fn ets_new(name: Atom, options: List(Atom)) -> Table

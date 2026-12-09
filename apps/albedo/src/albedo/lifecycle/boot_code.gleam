@@ -12,6 +12,7 @@ import albedo_file
 import albedo_file/native_path
 import albedo_ports
 import albedo_process
+import albedo_process/local
 import albedo_protect
 import albedo_sdk/priv
 import gleam/bit_array
@@ -58,7 +59,7 @@ pub fn prepare(home: String) -> Nil {
 fn prepare_snapshot(original: List(Charlist), cache: Charlist) -> Nil {
   let paths = application_paths()
   let pins = pin_store(paths)
-  let _stored = put(key("store_pins"), pins)
+  local.put(local.key("albedo/lifecycle/boot_code", key("store_pins")), pins)
   let pinned = list.map(pins, fn(pin) { pin.0 })
   let mutable =
     list.filter(paths, fn(path) {
@@ -780,9 +781,6 @@ fn lists_prefix(prefix: Charlist, whole: Charlist) -> Bool
 
 @external(erlang, "erlang", "list_to_atom")
 fn list_to_atom(name: Charlist) -> Atom
-
-@external(erlang, "erlang", "put")
-fn put(key: Key, value: a) -> Dynamic
 
 @external(erlang, "persistent_term", "put")
 fn put_term(key: Key, value: a) -> Dynamic

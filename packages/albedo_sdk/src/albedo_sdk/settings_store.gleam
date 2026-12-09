@@ -23,6 +23,7 @@ import albedo_file
 import albedo_file/info as file_info
 import albedo_file/journal
 import albedo_json
+import albedo_process/local
 import albedo_process/lock as key_lock
 import albedo_protect
 import gleam/bit_array
@@ -33,6 +34,7 @@ import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}
 import gleam/json
 import gleam/list
+import gleam/option.{Some}
 import gleam/result
 
 /// The largest `capabilities.json` the store reads or publishes.
@@ -145,8 +147,12 @@ pub fn held(home: String) -> Bool {
   is_held(AlbedoSettingsLock(directory(home)))
 }
 
+fn lock_key(key: LockKey) -> local.Key(LockKey, Bool) {
+  local.key("albedo_sdk/settings_store", key)
+}
+
 fn is_held(key: LockKey) -> Bool {
-  get(key) == atom.to_dynamic(atom.create("held"))
+  local.get(lock_key(key)) == Some(True)
 }
 
 /// The home as given when it is already absolute, which the daemon's is.
@@ -488,18 +494,8 @@ pub fn to_dynamic(value: a) -> Dynamic {
 /// caller caught the crash, must still clear its mark, or later calls in that
 /// process would skip the lock.
 fn holding(key: LockKey, run: fn() -> a) -> a {
-  put(key, atom.create("held"))
-  albedo_protect.finally(run, fn() { erase(key) })
+  local.with_value(lock_key(key), True, run)
 }
-
-@external(erlang, "erlang", "put")
-fn put(key: LockKey, value: Atom) -> Dynamic
-
-@external(erlang, "erlang", "erase")
-fn erase(key: LockKey) -> Dynamic
-
-@external(erlang, "erlang", "get")
-fn get(key: LockKey) -> Dynamic
 
 @external(erlang, "erlang", "throw")
 fn throw(raised: Raised) -> a

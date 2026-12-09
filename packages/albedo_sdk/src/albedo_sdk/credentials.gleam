@@ -4,6 +4,7 @@ import albedo_bytes/digest
 import albedo_bytes/ids
 import albedo_bytes/scalars
 import albedo_env
+import albedo_process/local
 import albedo_process/lock as key_lock
 import albedo_protect
 import albedo_sdk/account_migration
@@ -663,23 +664,17 @@ type SectionUpdate {
   SectionUpdate(home: String, section: String)
 }
 
+fn section_key(key: SectionUpdate) -> local.Key(SectionUpdate, Bool) {
+  local.key("albedo_sdk/credentials", key)
+}
+
 fn updating(key: SectionUpdate) -> Bool {
-  get_mark(key) == atom.to_dynamic(atom.create("updating"))
+  local.get(section_key(key)) == Some(True)
 }
 
 fn marking(key: SectionUpdate, run: fn() -> a) -> a {
-  put_mark(key, atom.create("updating"))
-  albedo_protect.finally(run, fn() { erase_mark(key) })
+  local.with_value(section_key(key), True, run)
 }
-
-@external(erlang, "erlang", "put")
-fn put_mark(key: SectionUpdate, value: atom.Atom) -> Dynamic
-
-@external(erlang, "erlang", "erase")
-fn erase_mark(key: SectionUpdate) -> Dynamic
-
-@external(erlang, "erlang", "get")
-fn get_mark(key: SectionUpdate) -> Dynamic
 
 /// The whole `creds.json` document and its `section` object.
 fn read_section(

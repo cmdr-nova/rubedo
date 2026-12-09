@@ -16,9 +16,11 @@ import albedo_lint/rules/extension_external
 import albedo_lint/rules/extension_isolation
 import albedo_lint/rules/extension_raw_store
 import albedo_lint/rules/http_options
+import albedo_lint/rules/logging_owner
 import albedo_lint/rules/nolint_reason
 import albedo_lint/rules/package_external
 import albedo_lint/rules/package_layers
+import albedo_lint/rules/process_local_owner
 import albedo_lint/rules/process_registration
 import albedo_lint/rules/refusal_owner
 import albedo_lint/rules/resolve_within
@@ -769,6 +771,12 @@ fn glinter_test_ignores_and_twins(root: String) -> Nil {
         "@external(erlang, \"unicode\", \"characters_to_binary\")",
         "fn unicode_raw(value: String) -> String",
         "",
+        "@external(erlang, \"logger\", \"error\")",
+        "fn logger_raw(message: String) -> Nil",
+        "",
+        "@external(erlang, \"erlang\", \"get\")",
+        "fn dict_raw(key: String) -> String",
+        "",
         "fn estimate_size(text: String) -> Int {",
         "  string.byte_size(text) / 4",
         "}",
@@ -785,6 +793,8 @@ fn glinter_test_ignores_and_twins(root: String) -> Nil {
         "  Bool,",
         "  String,",
         "  BitArray,",
+        "  String,",
+        "  Nil,",
         "  String,",
         "  a,",
         "  b,",
@@ -804,6 +814,8 @@ fn glinter_test_ignores_and_twins(root: String) -> Nil {
         "    env_raw(\"HOME\"),",
         "    term_raw(1),",
         "    unicode_raw(\"abc\"),",
+        "    logger_raw(\"err\"),",
+        "    dict_raw(\"k\"),",
         "    feature.run(),",
         "    store.empty(),",
         "    process.sleep(1),",
@@ -929,6 +941,8 @@ fn all_project_rules(indexed: index.Index) -> List(rule.Rule) {
     token_estimates.rule(indexed),
     clock.rule(indexed),
     env_owner.rule(indexed),
+    logging_owner.rule(indexed),
+    process_local_owner.rule(indexed),
     term_codec.rule(indexed),
     unicode_owner.rule(indexed),
     extension_external.rule(indexed),

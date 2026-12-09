@@ -11,6 +11,7 @@ import albedo_lint/file_owner_test
 import albedo_lint/logging_owner_test
 import albedo_lint/nolint_reason_test
 import albedo_lint/package_rules_test
+import albedo_lint/process_local_owner_test
 import albedo_lint/process_registration_test
 import albedo_lint/refusal_owner_test
 import albedo_lint/runtime_ffi_owners_test
@@ -42,6 +43,7 @@ pub fn main() -> Nil {
   token_estimates_test.run(root <> "/token_estimates_test")
   file_owner_test.run(root <> "/file_owner_test")
   logging_owner_test.run(root <> "/logging_owner_test")
+  process_local_owner_test.run(root <> "/process_local_owner_test")
   store_discipline_test.run(root <> "/store_discipline_test")
   unchecked_cast_test.run(root <> "/unchecked_cast_test")
   nolint_reason_test.run()

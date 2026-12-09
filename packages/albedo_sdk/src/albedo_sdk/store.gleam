@@ -7,6 +7,7 @@
 import albedo_clock
 import albedo_process
 import albedo_process/actor_call
+import albedo_process/local
 import albedo_protect
 import albedo_sdk/core_tables
 import albedo_sdk/generated/sql/store_sql
@@ -832,63 +833,52 @@ type Held {
   AlbedoStoreCommitted
 }
 
-/// A process dictionary entry. `Undefined` is the atom `get` answers for an
-/// absent key.
-type Slot(a) {
-  Undefined
-  Slot(a)
+fn connection_key() -> local.Key(Held, sqlight.Connection) {
+  local.key("albedo_sdk/store", AlbedoStoreConnection)
+}
+
+fn committed_key() -> local.Key(Held, List(fn() -> Nil)) {
+  local.key("albedo_sdk/store", AlbedoStoreCommitted)
 }
 
 fn hold_connection(db: sqlight.Connection) -> Nil {
-  dictionary_put(AlbedoStoreConnection, Slot(db))
-  Nil
+  local.put(connection_key(), db)
 }
 
 fn held_connection() -> Result(sqlight.Connection, Nil) {
-  case dictionary_get(AlbedoStoreConnection) {
-    Slot(db) -> Ok(db)
-    Undefined -> Error(Nil)
-  }
+  local.get(connection_key()) |> option.to_result(Nil)
 }
 
 fn register_committed(callback: fn() -> Nil) -> Nil {
   let callbacks = case committed_mark() {
-    Slot(callbacks) -> [callback, ..callbacks]
-    Undefined -> [callback]
+    Some(callbacks) -> [callback, ..callbacks]
+    None -> [callback]
   }
-  dictionary_put(AlbedoStoreCommitted, Slot(callbacks))
-  Nil
+  local.put(committed_key(), callbacks)
 }
 
 /// The callbacks registered since the last take, oldest first.
 fn take_committed() -> List(fn() -> Nil) {
-  case dictionary_erase(AlbedoStoreCommitted) {
-    Slot(callbacks) -> list.reverse(callbacks)
-    Undefined -> []
+  case local.take(committed_key()) {
+    Some(callbacks) -> list.reverse(callbacks)
+    None -> []
   }
 }
 
 /// What is registered now, for a transaction to restore if it rolls back.
-fn committed_mark() -> Slot(List(fn() -> Nil)) {
-  dictionary_get(AlbedoStoreCommitted)
+fn committed_mark() -> Option(List(fn() -> Nil)) {
+  local.get(committed_key())
 }
 
-fn committed_restore(mark: Slot(List(fn() -> Nil))) -> Nil {
+fn committed_restore(mark: Option(List(fn() -> Nil))) -> Nil {
   case mark {
-    Undefined -> dictionary_erase(AlbedoStoreCommitted)
-    Slot(_) -> dictionary_put(AlbedoStoreCommitted, mark)
+    None -> {
+      let _erased = local.take(committed_key())
+      Nil
+    }
+    Some(callbacks) -> local.put(committed_key(), callbacks)
   }
-  Nil
 }
-
-@external(erlang, "erlang", "put")
-fn dictionary_put(key: Held, value: Slot(a)) -> Slot(a)
-
-@external(erlang, "erlang", "get")
-fn dictionary_get(key: Held) -> Slot(a)
-
-@external(erlang, "erlang", "erase")
-fn dictionary_erase(key: Held) -> Slot(a)
 
 @external(erlang, "proc_lib", "get_label")
 fn caller_label(pid: process.Pid) -> dynamic.Dynamic

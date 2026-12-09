@@ -63,12 +63,6 @@ pub const reviewed: List(Allowed) = [
     "unboxes the sealed-build extension config term decoded by binary_to_term",
   ),
   Allowed(
-    "albedo/kernel/driver",
-    "unsafe_table",
-    "Dynamic -> Table",
-    "casts the driver's ETS table reference read from its own process dictionary",
-  ),
-  Allowed(
     "albedo/lifecycle/boot_code",
     "unsafe_charlist",
     "Dynamic -> Charlist",

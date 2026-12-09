@@ -43,6 +43,10 @@ external terms, and native UTF-8 conversion,
 [daemon and extension logging](#logging-ownership-rule) through
 [`albedo_env/log`](../packages/albedo_env/src/albedo_env/log.gleam) and
 [`albedo_sdk/log`](../packages/albedo_sdk/src/albedo_sdk/log.gleam),
+[process-dictionary bindings](#process-local-ownership-rule) outside
+[`albedo_process/local`](../packages/albedo_process/src/albedo_process/local.gleam)
+and
+[`albedo_process/flag`](../packages/albedo_process/src/albedo_process/flag.gleam),
 [store lock order and SQL read/write separation](#store-discipline-rule),
 [unchecked identity casts](#unchecked-cast-rule),
 [text scalar operations](#text-and-token-rules) outside
@@ -291,6 +295,33 @@ profile and checks every first-party source module (`layout.is_source` over
   [logging_owner_test.gleam](../tools/lint/test/albedo_lint/logging_owner_test.gleam)
   for the rule tests.
 
+## Process-local ownership rule
+
+[`albedo_process_local_owner`](../tools/lint/src/albedo_lint/rules/process_local_owner.gleam)
+enforces
+[`albedo_process/local`](../packages/albedo_process/src/albedo_process/local.gleam)
+and
+[`albedo_process/flag`](../packages/albedo_process/src/albedo_process/flag.gleam)
+as the owners of Erlang process-dictionary access (`erlang:get`, `erlang:put`,
+and `erlang:erase`). It is an error in the default profile and checks every
+first-party source module (`layout.is_source` over `index.paths_of`).
+
+- It flags `@external(erlang, "erlang", "get" | "put" | "erase")` outside
+  `albedo_process/local`, `albedo_process/flag`, and its explicit `edges` list.
+- Use `albedo_process/local` (`key`, `get`, `put`, `take`, `with_value`, `peek`)
+  for typed process-local entries or `albedo_process/flag` (`set`, `is_set`,
+  `clear`) for per-process boolean flags.
+- Lower-tier workspace packages that do not depend on `albedo_process`
+  (`albedo_http` and `albedo_property`) are listed in `edges` per function with
+  a one-line reason. `albedo-lint --check-allowlists` calls
+  `process_local_owner.stale_edges` and fails if any listed edge module is
+  unreadable, cannot be parsed, is missing, or no longer declares that external.
+  See
+  [`process_local_owner.gleam`](../tools/lint/src/albedo_lint/rules/process_local_owner.gleam)
+  for the current allow-list and
+  [process_local_owner_test.gleam](../tools/lint/test/albedo_lint/process_local_owner_test.gleam)
+  for the rule tests.
+
 ## Store discipline rule
 
 [`albedo_store_discipline`](../tools/lint/src/albedo_lint/rules/store_discipline.gleam)
@@ -516,11 +547,12 @@ named `estimate_*`, outside
 which owns the bytes-per-token figure.
 
 `albedo_actor_call`, `albedo_clock`, `albedo_file_owner`,
-`albedo_logging_owner`, `albedo_refusal_owner`, `albedo_store_discipline`,
-`albedo_unchecked_cast`, `albedo_extension_raw_store`, `albedo_extension_spawn`,
-`albedo_text_decisions`, `albedo_text_scalars`, and `albedo_token_estimates` all
-filter `index.paths_of(index, source)` with `layout.is_source` so test files
-never mask a `src/` finding. Meanwhile, the top-level test directory ignores in
+`albedo_logging_owner`, `albedo_process_local_owner`, `albedo_refusal_owner`,
+`albedo_store_discipline`, `albedo_unchecked_cast`,
+`albedo_extension_raw_store`, `albedo_extension_spawn`, `albedo_text_decisions`,
+`albedo_text_scalars`, and `albedo_token_estimates` all filter
+`index.paths_of(index, source)` with `layout.is_source` so test files never mask
+a `src/` finding. Meanwhile, the top-level test directory ignores in
 [gleam.toml](../apps/albedo/gleam.toml),
 [glinter-review.toml](../test/manual/glinter-review.toml), and
 [glinter-all.toml](../test/manual/glinter-all.toml) disable the project's
