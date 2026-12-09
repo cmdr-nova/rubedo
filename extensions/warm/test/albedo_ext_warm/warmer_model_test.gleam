@@ -263,93 +263,99 @@ fn run(case_: Case, counts: Cells) -> Nil {
   let start = #(warm.new(), Model(cap, None, 0, 0, False, 0), [])
   let _ =
     list.fold(ops, start, fn(state, op) {
-      let #(warmer, model, timers) = state
-      let now = get(world.cells, 1)
-      let timers = list.append(timers, drain(world.timers, []))
-      case op {
-        Turn(sent, cancelled) -> {
-          let warmer = observe(warmer, extension.Stirred)
-          let model = Model(..model, generation: model.generation + 1)
-          let #(warmer, model) = case sent {
-            Some(index) -> {
-              let call = call(index, now)
-              #(
-                observe(warmer, extension.CallSent(call)),
-                Model(
-                  ..model,
-                  sent: Some(call),
-                  pings: 0,
-                  ended: False,
-                  anchor: now,
-                ),
-              )
-            }
-            None -> #(warmer, model)
-          }
-          let warmer = observe(warmer, extension.TurnEnded(cancelled))
-          no_ping(world, "a turn")
-          case cancelled {
-            True -> #(warmer, model, timers)
-            False -> #(warmer, Model(..model, ended: False), timers)
-          }
-        }
-        Stir -> {
-          let warmer = observe(warmer, extension.Stirred)
-          no_ping(world, "activity")
-          #(warmer, Model(..model, generation: model.generation + 1), timers)
-        }
-        Compact -> {
-          let warmer = observe(warmer, extension.Compacted)
-          no_ping(world, "a compaction")
-          #(
-            warmer,
-            Model(
-              ..model,
-              sent: None,
-              generation: model.generation + 1,
-              pings: 0,
-            ),
-            timers,
-          )
-        }
-        Restore(index, pings) -> {
-          let call = call(index, now)
-          let warmer = observe(warmer, extension.Restored(call, pings))
-          no_ping(world, "a restore")
-          case model.sent, index, pings < cap {
-            None, 0, True -> #(
-              warmer,
-              Model(
-                ..model,
-                sent: Some(call),
-                pings:,
-                ended: False,
-                anchor: now,
-              ),
-              timers,
-            )
-            _, _, _ -> #(warmer, model, timers)
-          }
-        }
-        Advance(ms) -> {
-          put(world.cells, 1, now + ms)
-          fire(world, env, counts, warmer, model, timers)
-        }
-        Await(awaited) -> {
-          put(world.cells, 2, case awaited {
-            True -> 1
-            False -> 0
-          })
-          #(warmer, model, timers)
-        }
-        Answer(outcome) -> {
-          put(world.cells, 3, outcome_code(outcome))
-          #(warmer, model, timers)
-        }
-        Fire -> fire(world, env, counts, warmer, model, timers)
-      }
+      model_step(world, env, counts, observe, state, op)
     })
   Nil
+}
+
+fn model_turn(
+  world: World,
+  observe: fn(warm.Warmer, extension.SessionEvent) -> warm.Warmer,
+  warmer: warm.Warmer,
+  model: Model,
+  timers: List(#(Int, warm.Message)),
+  sent: Option(Int),
+  cancelled: Bool,
+  now: Int,
+) -> #(warm.Warmer, Model, List(#(Int, warm.Message))) {
+  let warmer = observe(warmer, extension.Stirred)
+  let model = Model(..model, generation: model.generation + 1)
+  let #(warmer, model) = case sent {
+    Some(index) -> {
+      let call = call(index, now)
+      #(
+        observe(warmer, extension.CallSent(call)),
+        Model(..model, sent: Some(call), pings: 0, ended: False, anchor: now),
+      )
+    }
+    None -> #(warmer, model)
+  }
+  let warmer = observe(warmer, extension.TurnEnded(cancelled))
+  no_ping(world, "a turn")
+  case cancelled {
+    True -> #(warmer, model, timers)
+    False -> #(warmer, Model(..model, ended: False), timers)
+  }
+}
+
+fn model_step(
+  world: World,
+  env: warm.Env,
+  counts: Cells,
+  observe: fn(warm.Warmer, extension.SessionEvent) -> warm.Warmer,
+  state: #(warm.Warmer, Model, List(#(Int, warm.Message))),
+  op: Op,
+) -> #(warm.Warmer, Model, List(#(Int, warm.Message))) {
+  let #(warmer, model, timers) = state
+  let now = get(world.cells, 1)
+  let timers = list.append(timers, drain(world.timers, []))
+  case op {
+    Turn(sent, cancelled) ->
+      model_turn(world, observe, warmer, model, timers, sent, cancelled, now)
+    Stir -> {
+      let warmer = observe(warmer, extension.Stirred)
+      no_ping(world, "activity")
+      #(warmer, Model(..model, generation: model.generation + 1), timers)
+    }
+    Compact -> {
+      let warmer = observe(warmer, extension.Compacted)
+      no_ping(world, "a compaction")
+      #(
+        warmer,
+        Model(..model, sent: None, generation: model.generation + 1, pings: 0),
+        timers,
+      )
+    }
+    Restore(index, pings) -> {
+      let call = call(index, now)
+      let warmer = observe(warmer, extension.Restored(call, pings))
+      no_ping(world, "a restore")
+      case model.sent, index, pings < model.cap {
+        None, 0, True -> #(
+          warmer,
+          Model(..model, sent: Some(call), pings:, ended: False, anchor: now),
+          timers,
+        )
+        _, _, _ -> #(warmer, model, timers)
+      }
+    }
+    Advance(ms) -> {
+      put(world.cells, 1, now + ms)
+      fire(world, env, counts, warmer, model, timers)
+    }
+    Await(awaited) -> {
+      put(world.cells, 2, case awaited {
+        True -> 1
+        False -> 0
+      })
+      #(warmer, model, timers)
+    }
+    Answer(outcome) -> {
+      put(world.cells, 3, outcome_code(outcome))
+      #(warmer, model, timers)
+    }
+    Fire -> fire(world, env, counts, warmer, model, timers)
+  }
 }
 
 /// Deliver the due timers in time order, checking each ping a tick sends.
