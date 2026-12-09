@@ -437,12 +437,12 @@ The SDK also provides these helpers:
   across a read and the write that depends on it.
 - [`sdk/settings_documents`](../packages/albedo_sdk/src/albedo_sdk/settings_documents.gleam)
   is an internal whole-document helper over `settings_store` used by host and
-  SDK modules (`read`, `object`, `with_lock`, `commit_group`, `mcp_secrets`).
+  SDK modules (`read`, `object`, `with_lock`, `commit_group`).
   `albedo_extension_raw_store` blocks `albedo_sdk/settings_documents` in
   extension and shared-library code, which instead uses
-  `settings.read_extension_section`, `credentials.mcp_secrets`,
-  `credentials.section`, and `credentials.update_section`. An extension that
-  must keep a credential consistent with its own tables stages it
+  `settings.read_extension_section`, `credentials.mcp_secrets`, and
+  `credentials.update_section`. An extension that must keep a credential
+  consistent with its own tables stages it
   ([staged extension secrets](auth.md#staged-extension-secrets)). It must not
   take `settings_store.lock` inside a writer callback. Holding the lock while
   waiting for the writer is the allowed order, which `credentials.replace` uses.
@@ -807,7 +807,7 @@ context. Core owns the tables those operations touch
 raw store. Core code that holds the store passes `storage.host(store)`, a handle
 with no extension, no tables, and every capability. Do not call `storage.new`,
 `storage.host`, `storage.grant`, `storage.declare`, `storage.bind`,
-`storage.ledger`, `storage.core`, `storage.is_host`, `storage.require_host`, or
+`storage.ledger`, `storage.core`, `storage.require_host`, or
 `storage.reads_any_session_or_bound` from an extension.
 
 A table keyed by session references `sessions(id)` with `ON DELETE CASCADE`, and
@@ -847,14 +847,12 @@ or a reader's. Two lint rules enforce the contract in extension code:
 The SDK also enforces host boundaries at run time when a caller passes a
 `storage.Storage` handle to host entry points:
 
-- **Handle gates in `sdk/storage`.** `storage.is_host` reports whether a handle
-  is a host handle (`Host`) rather than a declared extension handle
-  (`Declared`). `storage.require_host(storage, operation)` returns `Ok(Nil)`
-  only for a host handle, and returns
-  `Error("<ext> cannot call host-only <operation>")` for an extension handle.
-  `storage.reads_any_session_or_bound(storage, wanted)` allows a host handle,
-  any session-bound extension handle, or an unbound extension handle declaring
-  `wanted`, returning `capability.refusal` otherwise.
+- **Handle gates in `sdk/storage`.** `storage.require_host(storage, operation)`
+  returns `Ok(Nil)` only for a host handle (`Host`), and returns
+  `Error("<ext> cannot call host-only <operation>")` for a declared extension
+  handle (`Declared`). `storage.reads_any_session_or_bound(storage, wanted)`
+  allows a host handle, any session-bound extension handle, or an unbound
+  extension handle declaring `wanted`, returning `capability.refusal` otherwise.
   `storage.declares_table(storage, table)` returns `True` for a host handle or
   an extension handle whose `tables` list includes `table`.
   [`links.create_in`](../packages/albedo_sdk/src/albedo_sdk/links.gleam) uses it

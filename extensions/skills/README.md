@@ -3,8 +3,7 @@
 `"skills"` ([`extension.gleam`](src/albedo_ext_skills/extension.gleam), on by
 default) discovers Agent Skills and captures one immutable metadata snapshot per
 session for instructions, slash commands, and Python resource reads. The package
-exposes `extension()` and `extension_at(home: String)` for isolated testing and
-embedders.
+exposes `extension()`.
 
 - **Requires**: `["commands"]`
 - **Uses**: `[]`

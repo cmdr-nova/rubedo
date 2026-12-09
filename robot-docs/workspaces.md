@@ -48,11 +48,11 @@ less time to start than its SSH probe (`moves.preflight_relay_open_ms`). With
 less time, a reachable target that a move would reach is reported out of reach,
 and the user gets the wrong remedy. The move's own steps allow 30 seconds.
 
-`location.label` and `location.to_json` show a remote host's alias, including
-`user@` only when it differs from the user SSH config picks for that host. The
-SDK formats labels without reading SSH configuration itself, because the caller
-passes that lookup. `locations.label` and `locations.to_json` pass core's
-`ssh -G` reading, which the daemon caches for its life.
+`location.to_json` shows a remote host's alias, including `user@` only when it
+differs from the user SSH config picks for that host. The SDK formats labels
+without reading SSH configuration itself, because the caller passes that lookup.
+`locations.to_json` passes core's `ssh -G` reading, which the daemon caches for
+its life.
 
 Extensions reach these checks through the `hosts`
 [capability](extensions.md#extension-capabilities)

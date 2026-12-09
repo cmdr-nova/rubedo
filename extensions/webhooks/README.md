@@ -43,9 +43,9 @@ pages live in the [TUI](../../robot-docs/tui.md) and
 
 ## Delivery
 
-[`accept`](src/albedo_ext_webhooks/ledger.gleam) (`accept_at` with an explicit
-daemon home) resolves the signing key that `webhook_hooks.secret` selects
-through `credentials.staged` and `credentials.resolve` in
+[`accept_at`](src/albedo_ext_webhooks/ledger.gleam) (taking an explicit daemon
+home) resolves the signing key that `webhook_hooks.secret` selects through
+`credentials.staged` and `credentials.resolve` in
 [`sdk/credentials`](../../packages/albedo_sdk/src/albedo_sdk/credentials.gleam).
 The column holds a reference into `creds.json["webhooks"][hook_id]`, marked by
 `webhook_hooks.secret_ref`, or a legacy key from before `creds.json` held them.
@@ -72,7 +72,7 @@ session. The intake route is a `ServicePlugin` route, so it exists only while
 opt-in alone does not mount it. Accepted requests reject bodies over 64 KiB,
 store the delivery, and post a bounded preview as an `input.Filed` letter to the
 session [inbox](../../robot-docs/inbox.md) in one transaction. Deliveries wait
-for any running turn to finish. `accept` returns a delivery ID on success, or
+for any running turn to finish. `accept_at` returns a delivery ID on success, or
 errors such as invalid signature or full inbox.
 
 Deliveries track queue status through their inbox letter via

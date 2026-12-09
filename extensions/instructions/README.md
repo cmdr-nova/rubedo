@@ -4,8 +4,7 @@
 ([`extension.gleam`](src/albedo_ext_instructions/extension.gleam), on by
 default) adds discovered `AGENTS.md`, `CLAUDE.md`, and Markdown instruction
 files from project and user directories, followed by Albedo's built-in
-instructions, into session context. The package exposes `extension()` and
-`extension_at(home: String)` for tests and embedders.
+instructions, into session context. The package exposes `extension()`.
 
 - **Requires**: `[]`
 - **Uses**: `[]`

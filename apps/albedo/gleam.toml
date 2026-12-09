@@ -193,9 +193,7 @@ albedo_sqlite_close = "error"
 albedo_resolve_within = "error"
 albedo_http_options = "error"
 albedo_refusal_owner = "error"
-# Temporary "off" until the existing dead exports across core, packages, and
-# extensions are cleaned up; then flip to "error".
-albedo_unused_exports = "off"
+albedo_unused_exports = "error"
 
 [tools.glinter.ignore]
 # EUnit discovers test generators by the required _test_ suffix.
