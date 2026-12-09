@@ -147,13 +147,7 @@ fn step(
       let part = at_index(model.parts, index)
       let held = bit_array.byte_size(part)
       let total = bit_array.byte_size(segment)
-      let offset = case at {
-        Start -> 0
-        Held -> held
-        BeforeHeld -> int.max(held - 1, 0)
-        PastHeld -> held + 1
-        Anywhere(n) -> n % { total + 2 }
-      }
+      let offset = send_offset(at, held, total)
       let length = case length {
         Bytes(n) -> n
         Rest -> int.max(total - offset, 0)
@@ -193,31 +187,48 @@ fn step(
         _, _ -> panic as "receive answered differently from the model"
       }
     }
-    Settle -> {
-      let got = transfers.ready(target.ledger, target.home, id)
-      case model.ready {
-        True -> {
-          let assert Ok(status) = got
+    Settle -> settle_transfer(target, id, model, truth)
+  }
+}
+
+fn send_offset(at: Offset, held: Int, total: Int) -> Int {
+  case at {
+    Start -> 0
+    Held -> held
+    BeforeHeld -> int.max(held - 1, 0)
+    PastHeld -> held + 1
+    Anywhere(n) -> n % { total + 2 }
+  }
+}
+
+fn settle_transfer(
+  target: Daemon,
+  id: String,
+  model: Model,
+  truth: List(BitArray),
+) -> Model {
+  let got = transfers.ready(target.ledger, target.home, id)
+  case model.ready {
+    True -> {
+      let assert Ok(status) = got
+      assert status.state == Ready
+      model
+    }
+    False -> {
+      let #(model, expected) = settle(truth, model)
+      case expected, got {
+        Ok(Nil), Ok(status) -> {
           assert status.state == Ready
+          Model(..model, ready: True)
+        }
+        Error(code), Error(Refusal(code: found, ..)) -> {
+          assert found == code
+          let assert Ok(status) =
+            transfers.status(target.ledger, target.home, id)
+          check(status, truth, model)
           model
         }
-        False -> {
-          let #(model, expected) = settle(truth, model)
-          case expected, got {
-            Ok(Nil), Ok(status) -> {
-              assert status.state == Ready
-              Model(..model, ready: True)
-            }
-            Error(code), Error(Refusal(code: found, ..)) -> {
-              assert found == code
-              let assert Ok(status) =
-                transfers.status(target.ledger, target.home, id)
-              check(status, truth, model)
-              model
-            }
-            _, _ -> panic as "ready answered differently from the model"
-          }
-        }
+        _, _ -> panic as "ready answered differently from the model"
       }
     }
   }
