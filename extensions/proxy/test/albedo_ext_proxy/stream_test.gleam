@@ -64,6 +64,17 @@ pub fn a_client_reads_back_the_calls_the_turn_settled_test() -> Nil {
         _ -> Error(Nil)
       }
     })
+  let expected = expected_calls(indexed, announced, turn)
+  assert dict.to_list(seen) |> list.sort(fn(a, b) { int.compare(a.0, b.0) })
+    == expected
+  check_fragments(streamed, announced, expected, indexed)
+}
+
+fn expected_calls(
+  indexed: List(#(Int, String, Call)),
+  announced: List(Int),
+  turn: types.Turn,
+) -> List(#(Int, Seen)) {
   let whole =
     list.filter_map(indexed, fn(entry) {
       case { entry.2 }.announced {
@@ -72,21 +83,27 @@ pub fn a_client_reads_back_the_calls_the_turn_settled_test() -> Nil {
       }
     })
     |> list.sort(int.compare)
-  let expected =
-    list.append(announced, whole)
-    |> list.index_map(fn(output_index, position) {
-      let assert Ok(call) =
-        list.find(turn.tool_calls, fn(call) {
-          list.key_find(turn.call_indices, call.id) == Ok(output_index)
-        })
-      let id = case position {
-        0 -> call.id <> "__albedo__" <> token
-        _ -> call.id
-      }
-      #(position, Seen(id, call.name, call.arguments))
-    })
-  assert dict.to_list(seen) |> list.sort(fn(a, b) { int.compare(a.0, b.0) })
-    == expected
+
+  list.append(announced, whole)
+  |> list.index_map(fn(output_index, position) {
+    let assert Ok(call) =
+      list.find(turn.tool_calls, fn(call) {
+        list.key_find(turn.call_indices, call.id) == Ok(output_index)
+      })
+    let id = case position {
+      0 -> call.id <> "__albedo__" <> token
+      _ -> call.id
+    }
+    #(position, Seen(id, call.name, call.arguments))
+  })
+}
+
+fn check_fragments(
+  streamed: List(json.Json),
+  announced: List(Int),
+  expected: List(#(Int, Seen)),
+  indexed: List(#(Int, String, Call)),
+) -> Nil {
   // An announced call and every fragment of it reach the client as they
   // arrive, before the turn ends.
   let early = read(streamed)
