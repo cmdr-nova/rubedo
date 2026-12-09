@@ -236,72 +236,7 @@ pub fn profiles_settings_and_auth_accounts_malformed_test() -> Nil {
     assert profiles.select_default(dir, "openai", "gpt-4o")
       == Error(profiles.explain(profiles.ActiveMissing))
 
-    // rename_key and update report the read failure a settings load reports
-    // for the same extensions.json
-    let ext_dir = albedo_file.join(dir, "extensions.json")
-    let demo_section =
-      settings.section(
-        "demo",
-        "Demo",
-        settings.Tools,
-        [
-          settings.field(settings.whole(
-            "count",
-            "Count",
-            "Demo count",
-            1,
-            0,
-            10,
-          )),
-        ],
-        decode.at(["count"], decode.int),
-        fn(x: Int) -> Result(Int, String) { Ok(x) },
-      )
-    let loaded = fn() { settings.load("demo", decode.dynamic, dynamic.nil()) }
-    let saved_home = albedo_env.lookup("ALBEDO_HOME")
-    albedo_protect.finally(
-      fn() -> Nil {
-        let _ = albedo_env.set("ALBEDO_HOME", dir)
-        let assert Ok(Nil) = albedo_file.make_directory(ext_dir)
-        let assert Error(unreadable) = loaded()
-        assert settings.rename_key(dir, settings.Root, "old", "new")
-          == Error(unreadable)
-        let assert Ok(Nil) = albedo_file.delete_tree(ext_dir)
-
-        let huge = string.repeat("a", 1_048_600)
-        let assert Ok(Nil) =
-          albedo_file.write(
-            ext_dir,
-            bit_array.from_string("\"" <> huge <> "\""),
-          )
-        let assert Error(oversized) = loaded()
-        assert settings.rename_key(dir, settings.Root, "old", "new")
-          == Error(oversized)
-
-        let assert Ok(Nil) = albedo_file.write(ext_dir, <<"[]":utf8>>)
-        let assert Error(not_object) = loaded()
-        assert settings.update(
-            demo_section,
-            fn(x: Int) -> List(settings.Edit) {
-              [settings.Set(key: "count", value: json.int(x))]
-            },
-            fn(x: Int) -> Result(Int, String) { Ok(x) },
-          )
-          == Error(not_object)
-      },
-      fn() -> Nil {
-        case saved_home {
-          Some(prev) -> {
-            let _ = albedo_env.set("ALBEDO_HOME", prev)
-            Nil
-          }
-          None -> {
-            let _ = albedo_env.unset("ALBEDO_HOME")
-            Nil
-          }
-        }
-      },
-    )
+    assert_settings_read_errors(dir)
 
     // auth_accounts.signed_in / joined / account_projection return Error on corrupt inputs
     let account_fn = fn(_: Dynamic) -> oauth.Account {
@@ -358,6 +293,65 @@ pub fn profiles_settings_and_auth_accounts_malformed_test() -> Nil {
       auth_accounts.account_projection(dir, [], key_environment.empty())
     Nil
   })
+}
+
+fn assert_settings_read_errors(dir: String) -> Nil {
+  // rename_key and update report the read failure a settings load reports
+  // for the same extensions.json
+  let ext_dir = albedo_file.join(dir, "extensions.json")
+  let demo_section =
+    settings.section(
+      "demo",
+      "Demo",
+      settings.Tools,
+      [
+        settings.field(settings.whole("count", "Count", "Demo count", 1, 0, 10)),
+      ],
+      decode.at(["count"], decode.int),
+      fn(x: Int) -> Result(Int, String) { Ok(x) },
+    )
+  let loaded = fn() { settings.load("demo", decode.dynamic, dynamic.nil()) }
+  let saved_home = albedo_env.lookup("ALBEDO_HOME")
+  albedo_protect.finally(
+    fn() -> Nil {
+      let _ = albedo_env.set("ALBEDO_HOME", dir)
+      let assert Ok(Nil) = albedo_file.make_directory(ext_dir)
+      let assert Error(unreadable) = loaded()
+      assert settings.rename_key(dir, settings.Root, "old", "new")
+        == Error(unreadable)
+      let assert Ok(Nil) = albedo_file.delete_tree(ext_dir)
+
+      let huge = string.repeat("a", 1_048_600)
+      let assert Ok(Nil) =
+        albedo_file.write(ext_dir, bit_array.from_string("\"" <> huge <> "\""))
+      let assert Error(oversized) = loaded()
+      assert settings.rename_key(dir, settings.Root, "old", "new")
+        == Error(oversized)
+
+      let assert Ok(Nil) = albedo_file.write(ext_dir, <<"[]":utf8>>)
+      let assert Error(not_object) = loaded()
+      assert settings.update(
+          demo_section,
+          fn(x: Int) -> List(settings.Edit) {
+            [settings.Set(key: "count", value: json.int(x))]
+          },
+          fn(x: Int) -> Result(Int, String) { Ok(x) },
+        )
+        == Error(not_object)
+    },
+    fn() -> Nil {
+      case saved_home {
+        Some(prev) -> {
+          let _ = albedo_env.set("ALBEDO_HOME", prev)
+          Nil
+        }
+        None -> {
+          let _ = albedo_env.unset("ALBEDO_HOME")
+          Nil
+        }
+      }
+    },
+  )
 }
 
 fn bit_array_from_bytes(codes: List(Int)) -> BitArray {
