@@ -26,77 +26,95 @@ fn stub_store() -> store.Store {
   let tables =
     core_tables.Tables(
       sessions: core_tables.Sessions(
-        names: fn(_, _) { Error("unused") },
-        summaries: fn(_, _) { Error("unused") },
-        find: fn(_, _) { Error("unused") },
-        all: fn(_) { Error("unused") },
-        occupied: fn(_, _) { Error("unused") },
-        standing: fn(_, _) { Error("unused") },
-        importing: fn(_, _) { Error("unused") },
-        info: fn(_, _) { Error("unused") },
-        listing: fn(_, _, _, _) { Error("unused") },
-        acp_marker: fn(_, _) { Error("unused") },
-        context_use: fn(_, _) { Error("unused") },
-        prompts_metadata: fn(_, _) { Error("unused") },
-        prompt_snapshot: fn(_, _) { Error("unused") },
-        assistant_name: fn(_, _) { Error("unused") },
-        agent_snapshots: fn(_, _) { Error("unused") },
-        counts_by_cwd: fn(_, _) { Error("unused") },
-        in_origins: fn(_, _) { Error("unused") },
+        names: unused_query_2,
+        summaries: unused_query_2,
+        find: unused_query_2,
+        all: unused_query_1,
+        occupied: unused_query_2,
+        standing: unused_query_2,
+        importing: unused_query_2,
+        info: unused_query_2,
+        listing: unused_query_4,
+        acp_marker: unused_query_2,
+        context_use: unused_query_2,
+        prompts_metadata: unused_query_2,
+        prompt_snapshot: unused_query_2,
+        assistant_name: unused_query_2,
+        agent_snapshots: unused_query_2,
+        counts_by_cwd: unused_query_2,
+        in_origins: unused_query_2,
       ),
       family: core_tables.Family(
-        member: fn(_, _) { Error("unused") },
-        children: fn(_, _) { Error("unused") },
-        named: fn(_, _, _) { Error("unused") },
-        address: fn(_, _) { Error("unused") },
-        remote: fn(_, _, _) { Error("unused") },
-        started_by: fn(_, _) { Error("unused") },
-        role: fn(_, _) { Error("unused") },
-        set_role: fn(_, _, _) { Error("unused") },
-        verifier: fn(_, _) { Error("unused") },
-        set_verifier: fn(_, _, _) { Error("unused") },
-        peer_closed: fn(_, _) { Error("unused") },
+        member: unused_query_2,
+        children: unused_query_2,
+        named: unused_query_3,
+        address: unused_query_2,
+        remote: unused_query_3,
+        started_by: unused_query_2,
+        role: unused_query_2,
+        set_role: unused_query_3,
+        verifier: unused_query_2,
+        set_verifier: unused_query_3,
+        peer_closed: unused_query_2,
       ),
       transcript: core_tables.Transcript(
-        snapshot: fn(_, _) { Error("unused") },
-        source_stats: fn(_, _, _) { Error("unused") },
-        latest_user_seq: fn(_, _, _, _) { Error("unused") },
-        rows_before: fn(_, _, _) { Error("unused") },
-        seqs: fn(_, _, _, _) { Error("unused") },
-        span: fn(_, _, _) { Error("unused") },
-        image_fits: fn(_, _, _, _) { Error("unused") },
-        sources: fn(_, _, _, _, _) { Error("unused") },
-        conversation_page: fn(_, _, _, _) { Error("unused") },
-        user_payload: fn(_, _, _) { Error("unused") },
-        uploads: fn(_, _, _, _) { Error("unused") },
-        newest: fn(_, _, _) { Error("unused") },
-        bounds: fn(_, _) { Error("unused") },
-        window: fn(_, _) { Error("unused") },
-        candidates: fn(_, _, _) { Error("unused") },
+        snapshot: unused_query_2,
+        source_stats: unused_query_3,
+        latest_user_seq: unused_query_4,
+        rows_before: unused_query_3,
+        seqs: unused_query_4,
+        span: unused_query_3,
+        image_fits: unused_query_4,
+        sources: unused_query_5,
+        conversation_page: unused_query_4,
+        user_payload: unused_query_3,
+        uploads: unused_query_4,
+        newest: unused_query_3,
+        bounds: unused_query_2,
+        window: unused_query_2,
+        candidates: unused_query_3,
       ),
       mail: core_tables.Mail(
-        statuses: fn(_, _) { Error("unused") },
-        queued: fn(_, _) { Error("unused") },
-        filed: fn(_, _, _, _, _) { Error("unused") },
-        unfiled_recipients: fn(_, _) { Error("unused") },
-        file: fn(_, _, _) { Error("unused") },
-        requested: fn(_, _) { Error("unused") },
-        open_counts: fn(_, _) { Error("unused") },
+        statuses: unused_query_2,
+        queued: unused_query_2,
+        filed: unused_query_5,
+        unfiled_recipients: unused_query_2,
+        file: unused_query_3,
+        requested: unused_query_2,
+        open_counts: unused_query_2,
       ),
       images: core_tables.Images(
         payload: fn(_, _) { Ok(None) },
         insert: fn(_, _) { Ok(Nil) },
       ),
       requests: core_tables.Requests(
-        last_turn: fn(_, _) { Error("unused") },
-        outputs: fn(_, _, _) { Error("unused") },
+        last_turn: unused_query_2,
+        outputs: unused_query_3,
       ),
-      transfers: core_tables.Transfers(occurrence: fn(_, _, _, _) {
-        Error("unused")
-      }),
+      transfers: core_tables.Transfers(occurrence: unused_query_4),
     )
   let assert Ok(ledger) = store.start(":memory:", fn(_) { Ok(Nil) }, tables)
   ledger
+}
+
+fn unused_query_1(_: a) -> Result(value, String) {
+  Error("unused")
+}
+
+fn unused_query_2(_: a, _: b) -> Result(value, String) {
+  Error("unused")
+}
+
+fn unused_query_3(_: a, _: b, _: c) -> Result(value, String) {
+  Error("unused")
+}
+
+fn unused_query_4(_: a, _: b, _: c, _: d) -> Result(value, String) {
+  Error("unused")
+}
+
+fn unused_query_5(_: a, _: b, _: c, _: d, _: e) -> Result(value, String) {
+  Error("unused")
 }
 
 pub fn source_text_preserves_replay_calls_and_handles_null_tool_calls_test() -> Nil {
