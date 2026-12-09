@@ -788,52 +788,53 @@ pub fn summaries(
           |> list.map(fn(tool) { tool.definition.name }),
         list.flat_map(values, extension.all_python_modules),
         ext.requires,
-        list.map(ext.plugins, fn(plugin) {
-          case plugin {
-            extension.ContextPlugin(_) -> "context"
-            extension.ToolPlugin(..) -> "tool"
-            extension.PythonPreloadPlugin(_) -> "python_preload"
-            extension.OwnedManagedPlugin(_) | extension.ManagedPlugin(_) ->
-              "managed"
-            extension.CommandPlugin(_) -> "commands"
-            extension.HookPlugin(_) | extension.FilteredHookPlugin(..) -> "hook"
-            extension.ExternalAnswerPlugin(_) -> "external_answer"
-            extension.CompactionPlugin(_) -> "compaction"
-            extension.NotesPlugin(_) -> "notes"
-            extension.FoldPlugin(_) -> "folds"
-            extension.ModelsPlugin(_) -> "models"
-            extension.ModelProviderPlugin(_) -> "model_provider"
-            extension.CyberAccessPlugin(_) -> "cyber_access"
-            extension.CyberCatalogPlugin(_) -> "cyber_access"
-            extension.LoginPlugin(_) -> "login"
-            extension.LoginResolverPlugin(..) -> "login"
-            extension.ServicePlugin(_) -> "service"
-            extension.StartupPlugin(_) -> "startup"
-            extension.GlancePlugin(..) -> "glance"
-            extension.ClientPlugin(_) -> "client"
-            extension.MigrationPlugin(_) -> "migration"
-            extension.CleanPlugin(_) -> "clean"
-            extension.SearchPlugin(_) -> "search"
-            extension.WorktreePlugin(_) -> "worktree"
-            extension.ImagegenPlugin(_) -> "imagegen"
-            extension.SettingsPlugin(_) -> "settings"
-            extension.TransferPlugin(_) -> "transfer"
-            extension.QuotaPlugin(_) -> "quota"
-            extension.ProfileModelPlugin(_) -> "profile_model"
-            extension.KeyEnvironmentPlugin(_) -> "key_environment"
-            extension.FollowPlugin(_) -> "follow"
-            extension.SchedulePlugin(_) -> "schedule"
-            extension.McpServersPlugin(_) -> "mcp_servers"
-            extension.EditorMcpPlugin(_) -> "editor_mcp"
-            extension.FeaturePlugin(_) -> "feature"
-            extension.LinkedSummaryPlugin(_) -> "linked_summary"
-          }
-        }),
+        list.map(ext.plugins, plugin_kind),
         None,
       )
     })
     |> list.append(list.map(quarantined, quarantined_summary)),
   )
+}
+
+fn plugin_kind(plugin: extension.Plugin) -> String {
+  case plugin {
+    extension.ContextPlugin(_) -> "context"
+    extension.ToolPlugin(..) -> "tool"
+    extension.PythonPreloadPlugin(_) -> "python_preload"
+    extension.OwnedManagedPlugin(_) | extension.ManagedPlugin(_) -> "managed"
+    extension.CommandPlugin(_) -> "commands"
+    extension.HookPlugin(_) | extension.FilteredHookPlugin(..) -> "hook"
+    extension.ExternalAnswerPlugin(_) -> "external_answer"
+    extension.CompactionPlugin(_) -> "compaction"
+    extension.NotesPlugin(_) -> "notes"
+    extension.FoldPlugin(_) -> "folds"
+    extension.ModelsPlugin(_) -> "models"
+    extension.ModelProviderPlugin(_) -> "model_provider"
+    extension.CyberAccessPlugin(_) -> "cyber_access"
+    extension.CyberCatalogPlugin(_) -> "cyber_access"
+    extension.LoginPlugin(_) -> "login"
+    extension.LoginResolverPlugin(..) -> "login"
+    extension.ServicePlugin(_) -> "service"
+    extension.StartupPlugin(_) -> "startup"
+    extension.GlancePlugin(..) -> "glance"
+    extension.ClientPlugin(_) -> "client"
+    extension.MigrationPlugin(_) -> "migration"
+    extension.CleanPlugin(_) -> "clean"
+    extension.SearchPlugin(_) -> "search"
+    extension.WorktreePlugin(_) -> "worktree"
+    extension.ImagegenPlugin(_) -> "imagegen"
+    extension.SettingsPlugin(_) -> "settings"
+    extension.TransferPlugin(_) -> "transfer"
+    extension.QuotaPlugin(_) -> "quota"
+    extension.ProfileModelPlugin(_) -> "profile_model"
+    extension.KeyEnvironmentPlugin(_) -> "key_environment"
+    extension.FollowPlugin(_) -> "follow"
+    extension.SchedulePlugin(_) -> "schedule"
+    extension.McpServersPlugin(_) -> "mcp_servers"
+    extension.EditorMcpPlugin(_) -> "editor_mcp"
+    extension.FeaturePlugin(_) -> "feature"
+    extension.LinkedSummaryPlugin(_) -> "linked_summary"
+  }
 }
 
 /// What a quarantined extension shows: no capabilities, never enabled, and
