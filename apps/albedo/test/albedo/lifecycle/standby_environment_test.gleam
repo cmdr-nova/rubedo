@@ -96,18 +96,32 @@ fn run(script: Script, value: Option(String)) -> Option(String) {
 fn expected(variable: Variable) -> Result(Option(String), Nil) {
   let Variable(name:, launched:, script:, given:) = variable
   let current = run(script, launched)
-  case name, script, given {
-    "ALBEDO_STANDBY_" <> _, _, _ -> Ok(None)
-    "BINDIR", _, _ -> Ok(current)
-    "ERL_" <> _, _, _ if given == launched -> Ok(current)
-    "ERL_" <> _, _, _ -> Error(Nil)
-    _, Leave, _ | _, Remove, _ -> Ok(run(script, given))
+  case name {
+    "ALBEDO_STANDBY_" <> _ -> Ok(None)
+    "BINDIR" -> Ok(current)
+    "ERL_" <> _ ->
+      case given == launched {
+        True -> Ok(current)
+        False -> Error(Nil)
+      }
+    _ -> expected_script(script, launched, given, current)
+  }
+}
+
+fn expected_script(
+  script: Script,
+  launched: Option(String),
+  given: Option(String),
+  current: Option(String),
+) -> Result(Option(String), Nil) {
+  case script, given {
+    Leave, _ | Remove, _ -> Ok(run(script, given))
     // A prepend carries over to any value now, but an unset one may mean the
     // scripts' default, which the standby does not know.
-    _, Prepend(_), Some(_) -> Ok(run(script, given))
-    _, Add(_), None -> Ok(current)
-    _, Replace(_), _ if given == launched -> Ok(current)
-    _, _, _ -> Error(Nil)
+    Prepend(_), Some(_) -> Ok(run(script, given))
+    Add(_), None -> Ok(current)
+    Replace(_), _ if given == launched -> Ok(current)
+    _, _ -> Error(Nil)
   }
 }
 

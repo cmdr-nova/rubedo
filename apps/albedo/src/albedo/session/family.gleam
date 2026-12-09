@@ -525,24 +525,7 @@ pub fn claim_deletion(
         True -> 1
         False -> 0
       }
-      use leaf_children <- result.try(
-        family_sql.count_children(db: db, parent: request.session)
-        |> albedo_sqlite.first(missing: "family unavailable")
-        |> refusal.storage,
-      )
-      use _ <- result.try(case !request.subtree && leaf_children > 0 {
-        True -> Error(refusal.SessionHasChildren)
-        False -> Ok(Nil)
-      })
-      use active <- result.try(
-        family_sql.has_running_turn(db: db, session: request.session)
-        |> albedo_sqlite.first(missing: "session activity unavailable")
-        |> refusal.storage,
-      )
-      use _ <- result.try(case !request.subtree && active == 1 {
-        True -> Error(refusal.Busy("session must be idle to delete"))
-        False -> Ok(Nil)
-      })
+      use _ <- result.try(check_leaf_deletable(db, request))
       use _ <- result.try(
         family_sql.mark_deletion(
           db: db,
@@ -568,6 +551,30 @@ pub fn claim_deletion(
       Ok(DeletionClaim(token, request.session, members))
     })
   })
+}
+
+fn check_leaf_deletable(
+  db: sqlight.Connection,
+  request: DeletionRequest,
+) -> Result(Nil, Refusal) {
+  use leaf_children <- result.try(
+    family_sql.count_children(db: db, parent: request.session)
+    |> albedo_sqlite.first(missing: "family unavailable")
+    |> refusal.storage,
+  )
+  use _ <- result.try(case !request.subtree && leaf_children > 0 {
+    True -> Error(refusal.SessionHasChildren)
+    False -> Ok(Nil)
+  })
+  use active <- result.try(
+    family_sql.has_running_turn(db: db, session: request.session)
+    |> albedo_sqlite.first(missing: "session activity unavailable")
+    |> refusal.storage,
+  )
+  case !request.subtree && active == 1 {
+    True -> Error(refusal.Busy("session must be idle to delete"))
+    False -> Ok(Nil)
+  }
 }
 
 // An accepted input increments input_order before execution or transcript writes.

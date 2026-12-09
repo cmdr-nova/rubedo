@@ -87,29 +87,34 @@ pub fn claim(
     Some(exchange) if exchange.id == id ->
       case exchange.progress {
         Answered(answer, checkpoint, continuation) -> {
-          let allowed = case continuation {
-            NotContinued -> Ok(Nil)
-            Continuing(prior) if prior == session_id -> Ok(Nil)
-            Continued(prior) if prior == session_id -> Ok(Nil)
-            Continuing(_) -> Error(ContinuingElsewhere)
-            Continued(prior) -> Error(ContinuedElsewhere(prior))
-          }
-          use Nil <- result.try(allowed)
-          let next_continuation = case continuation {
-            Continued(_) -> continuation
-            _ -> Continuing(session_id)
-          }
-          Ok(#(
+          use next_continuation <- result.map(claim_continuation(
+            continuation,
+            session_id,
+          ))
+          #(
             Exchange(
               ..exchange,
               progress: Answered(answer, checkpoint, next_continuation),
             ),
             Promotion(checkpoint, exchange.question, answer),
-          ))
+          )
         }
         _ -> Error(Unanswered)
       }
     _ -> Error(NotFound)
+  }
+}
+
+fn claim_continuation(
+  continuation: Continuation,
+  session_id: String,
+) -> Result(Continuation, Refusal) {
+  case continuation {
+    NotContinued -> Ok(Continuing(session_id))
+    Continuing(prior) if prior == session_id -> Ok(Continuing(session_id))
+    Continued(prior) if prior == session_id -> Ok(continuation)
+    Continuing(_) -> Error(ContinuingElsewhere)
+    Continued(prior) -> Error(ContinuedElsewhere(prior))
   }
 }
 

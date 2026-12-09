@@ -33,15 +33,41 @@ fn line(state: Scan, text: String) -> Scan {
     True -> None
     False -> fence_marker(content)
   }
-  case state.fence, marker {
-    Some(open), Some(#(fence, info))
-      if fence.mark == open.mark && fence.size >= open.size && info == ""
-    -> Scan(..state, fence: None)
-    Some(_), _ -> state
-    None, Some(#(fence, _)) if state.ticks == 0 ->
-      Scan(..state, fence: Some(fence))
-    None, _ if indented -> state
-    None, _ -> scan(chars, "", state)
+  case state.fence {
+    Some(open) -> line_in_fence(state, open, marker)
+    None -> line_outside_fence(state, chars, indented, marker)
+  }
+}
+
+fn line_in_fence(
+  state: Scan,
+  open: Fence,
+  marker: Option(#(Fence, String)),
+) -> Scan {
+  case marker {
+    Some(#(fence, info)) ->
+      case closes_fence(open, fence, info) {
+        True -> Scan(..state, fence: None)
+        False -> state
+      }
+    None -> state
+  }
+}
+
+fn closes_fence(open: Fence, fence: Fence, info: String) -> Bool {
+  fence.mark == open.mark && fence.size >= open.size && info == ""
+}
+
+fn line_outside_fence(
+  state: Scan,
+  chars: List(String),
+  indented: Bool,
+  marker: Option(#(Fence, String)),
+) -> Scan {
+  case marker {
+    Some(#(fence, _)) if state.ticks == 0 -> Scan(..state, fence: Some(fence))
+    _ if indented -> state
+    _ -> scan(chars, "", state)
   }
 }
 
@@ -65,34 +91,38 @@ fn scan(chars: List(String), previous: String, state: Scan) -> Scan {
   case chars {
     [] -> state
     ["\\", escaped, ..rest] if state.ticks == 0 -> scan(rest, escaped, state)
-    ["`", ..] -> {
-      let #(marks, rest) = list.split_while(chars, fn(char) { char == "`" })
-      let count = list.length(marks)
-      let ticks = case state.ticks {
-        0 -> count
-        current if current == count -> 0
-        current -> current
-      }
-      scan(rest, "`", Scan(..state, ticks:))
-    }
-    ["$", ..rest] if state.ticks == 0 -> {
-      let #(letters, after) = list.split_while(rest, name_character)
-      let name = string.concat(letters)
-      let state = case
-        name != "" && !attached(previous) && !set.contains(state.seen, name)
-      {
-        True ->
-          Scan(
-            ..state,
-            names: [name, ..state.names],
-            seen: set.insert(state.seen, name),
-          )
-        False -> state
-      }
-      scan(after, "$", state)
-    }
+    ["`", ..] -> scan_backticks(chars, state)
+    ["$", ..rest] if state.ticks == 0 -> scan_mention(rest, previous, state)
     [char, ..rest] -> scan(rest, char, state)
   }
+}
+
+fn scan_backticks(chars: List(String), state: Scan) -> Scan {
+  let #(marks, rest) = list.split_while(chars, fn(char) { char == "`" })
+  let count = list.length(marks)
+  let ticks = case state.ticks {
+    0 -> count
+    current if current == count -> 0
+    current -> current
+  }
+  scan(rest, "`", Scan(..state, ticks:))
+}
+
+fn scan_mention(rest: List(String), previous: String, state: Scan) -> Scan {
+  let #(letters, after) = list.split_while(rest, name_character)
+  let name = string.concat(letters)
+  let state = case
+    name != "" && !attached(previous) && !set.contains(state.seen, name)
+  {
+    True ->
+      Scan(
+        ..state,
+        names: [name, ..state.names],
+        seen: set.insert(state.seen, name),
+      )
+    False -> state
+  }
+  scan(after, "$", state)
 }
 
 /// A dollar sign right after a word character, another dollar sign, or a

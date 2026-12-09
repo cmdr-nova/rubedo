@@ -180,46 +180,89 @@ fn check_steps(attempts: List(Attempt), pauses: List(Int), case_: Case) -> Nil {
   let _ =
     list.window_by_2(attempts)
     |> list.fold(#(pauses, hops), fn(budget, pair) {
-      let #(pauses, hops) = budget
-      let #(this, next) = pair
-      let moved = next.account.id != this.account.id
-      let renewed = next.account.generation > this.account.generation
-      let room =
-        list.any(int_range(case_.accounts), fn(id) {
-          id != this.account.id && !dict.has_key(this.limited, id)
-        })
-      case this.outcome {
-        Answer | Failed -> panic as "an attempt followed an answer or a failure"
-        Rejected -> {
-          assert case_.renewable && renewed && !moved
-            as "a refused credential was not renewed in place"
-          #(pauses, hops)
-        }
-        Lasting -> {
-          assert moved && room && hops > 0
-            as "a lasting limit waited or hopped to no room"
-          assert !dict.has_key(this.limited, next.account.id)
-          #(pauses, hops - 1)
-        }
-        Brief if room && hops > 0 -> {
-          assert moved as "a brief limit with a sibling ready did not hop"
-          assert !dict.has_key(this.limited, next.account.id)
-            as "a hop went to a limited account"
-          #(pauses, hops - 1)
-        }
-        Brief | Unattributed -> {
-          // With hops spent, the retry after the wait goes to the pool's
-          // current account, which may be a ready sibling.
-          assert !moved
-            || hops == 0
-            && !dict.has_key(this.limited, next.account.id)
-            as "a limit with no room moved the request"
-          let assert [_, ..rest] = pauses as "a retry came without a wait"
-          #(rest, hops)
-        }
-      }
+      check_step(budget, pair, case_)
     })
   Nil
+}
+
+fn check_step(
+  budget: #(List(Int), Int),
+  pair: #(Attempt, Attempt),
+  case_: Case,
+) -> #(List(Int), Int) {
+  let #(pauses, hops) = budget
+  let #(this, next) = pair
+  let moved = next.account.id != this.account.id
+  let room = has_room(case_, this)
+  case this.outcome {
+    Answer | Failed -> panic as "an attempt followed an answer or a failure"
+    Rejected -> check_rejected_step(case_, this, next, moved, pauses, hops)
+    Lasting -> check_lasting_step(this, next, moved, room, pauses, hops)
+    Brief if room && hops > 0 -> check_brief_hop(this, next, moved, pauses, hops)
+    Brief | Unattributed -> check_wait_step(this, next, moved, pauses, hops)
+  }
+}
+
+fn has_room(case_: Case, this: Attempt) -> Bool {
+  list.any(int_range(case_.accounts), fn(id) {
+    id != this.account.id && !dict.has_key(this.limited, id)
+  })
+}
+
+fn check_rejected_step(
+  case_: Case,
+  this: Attempt,
+  next: Attempt,
+  moved: Bool,
+  pauses: List(Int),
+  hops: Int,
+) -> #(List(Int), Int) {
+  let renewed = next.account.generation > this.account.generation
+  assert case_.renewable && renewed && !moved
+    as "a refused credential was not renewed in place"
+  #(pauses, hops)
+}
+
+fn check_lasting_step(
+  this: Attempt,
+  next: Attempt,
+  moved: Bool,
+  room: Bool,
+  pauses: List(Int),
+  hops: Int,
+) -> #(List(Int), Int) {
+  assert moved && room && hops > 0
+    as "a lasting limit waited or hopped to no room"
+  assert !dict.has_key(this.limited, next.account.id)
+  #(pauses, hops - 1)
+}
+
+fn check_brief_hop(
+  this: Attempt,
+  next: Attempt,
+  moved: Bool,
+  pauses: List(Int),
+  hops: Int,
+) -> #(List(Int), Int) {
+  assert moved as "a brief limit with a sibling ready did not hop"
+  assert !dict.has_key(this.limited, next.account.id)
+    as "a hop went to a limited account"
+  #(pauses, hops - 1)
+}
+
+fn check_wait_step(
+  this: Attempt,
+  next: Attempt,
+  moved: Bool,
+  pauses: List(Int),
+  hops: Int,
+) -> #(List(Int), Int) {
+  // With hops spent, the retry after the wait goes to the pool's
+  // current account, which may be a ready sibling.
+  assert !moved || hops == 0 && !dict.has_key(this.limited, next.account.id)
+    as "a limit with no room moved the request"
+  let assert [_, ..rest] = pauses as "a retry came without a wait"
+  #(rest, hops)
 }
 
 // ---- the fake pool -----------------------------------------------------------

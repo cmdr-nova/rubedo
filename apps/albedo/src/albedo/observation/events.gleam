@@ -783,61 +783,13 @@ pub fn observe(
 ) -> session_activity.Projection {
   let projection = session_activity.Projection(..projection, observed_at: now)
   case event {
-    Status(value) ->
-      case value.phase {
-        session_activity.Preparing ->
-          session_activity.Projection(..projection, streamed_answer: False)
-        _ -> projection
-      }
+    Status(value) -> observe_status(projection, value)
     Text(_, _, text) ->
       session_activity.output(projection, session_activity.AssistantLine, text)
     Thinking(_, _, text, _) ->
       session_activity.output(projection, session_activity.ThinkingLine, text)
-    Input(outcome, Some(display)) ->
-      case outcome.receipt.delivery {
-        Some(operations.Committed) ->
-          session_activity.input(
-            projection,
-            outcome.receipt.operation.id,
-            case display.source {
-              operations.DisplayChat | operations.DisplayContinue ->
-                session_activity.Chat
-              operations.DisplayMail -> session_activity.Agent
-              _ -> session_activity.System
-            },
-            display.text,
-          )
-        _ -> projection
-      }
-    Message(entry, _) -> {
-      let text =
-        list.filter_map(entry.parts, fn(part) {
-          case part {
-            history_projection.Text(_, value) -> Ok(value)
-            _ -> Error(Nil)
-          }
-        })
-        |> string.concat
-      case entry.kind {
-        "assistant" if text != "" ->
-          session_activity.answer(projection, entry.id, text)
-        "assistant" -> projection
-        "user" ->
-          case entry.input_id {
-            None ->
-              session_activity.append(
-                projection,
-                session_activity.InputLine,
-                text,
-              )
-            Some(_) -> projection
-          }
-        "thinking" -> projection
-        "note" | "compaction" | "image_fit" ->
-          session_activity.append(projection, session_activity.NoteLine, text)
-        _ -> projection
-      }
-    }
+    Input(outcome, Some(display)) -> observe_input(projection, outcome, display)
+    Message(entry, _) -> observe_message(projection, entry)
     Tool(_, output, _, _, _, _) -> {
       let text =
         json.parse(
@@ -857,5 +809,61 @@ pub fn observe(
     Failure(_, _, text) ->
       session_activity.append(projection, session_activity.ErrorLine, text)
     _ -> projection
+  }
+}
+
+fn observe_status(
+  projection: session_activity.Projection,
+  value: session_activity.Status,
+) -> session_activity.Projection {
+  case value.phase {
+    session_activity.Preparing ->
+      session_activity.Projection(..projection, streamed_answer: False)
+    _ -> projection
+  }
+}
+
+fn observe_input(
+  projection: session_activity.Projection,
+  outcome: operations.InputOutcome,
+  display: operations.Display,
+) -> session_activity.Projection {
+  case outcome.receipt.delivery {
+    Some(operations.Committed) ->
+      session_activity.input(
+        projection,
+        outcome.receipt.operation.id,
+        case display.source {
+          operations.DisplayChat | operations.DisplayContinue ->
+            session_activity.Chat
+          operations.DisplayMail -> session_activity.Agent
+          _ -> session_activity.System
+        },
+        display.text,
+      )
+    _ -> projection
+  }
+}
+
+fn observe_message(
+  projection: session_activity.Projection,
+  entry: history_projection.Entry,
+) -> session_activity.Projection {
+  let text =
+    list.filter_map(entry.parts, fn(part) {
+      case part {
+        history_projection.Text(_, value) -> Ok(value)
+        _ -> Error(Nil)
+      }
+    })
+    |> string.concat
+  case entry.kind, entry.input_id {
+    "assistant", _ if text != "" ->
+      session_activity.answer(projection, entry.id, text)
+    "user", None ->
+      session_activity.append(projection, session_activity.InputLine, text)
+    "note", _ | "compaction", _ | "image_fit", _ ->
+      session_activity.append(projection, session_activity.NoteLine, text)
+    _, _ -> projection
   }
 }

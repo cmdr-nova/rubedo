@@ -1836,9 +1836,6 @@ fn confirm_move(
     Paired(signer:, relay:, ..) -> #(signer, relay)
     Local -> #("", "")
   }
-  let named = fn(expected: String) {
-    signer != "" && digest.secure_equal(<<token:utf8>>, <<expected:utf8>>)
-  }
   // A move is pending only while the ready companion that staged it runs:
   // every path that stops that companion drops the move first.
   case state.moving, state.committed, state.companion {
@@ -1849,17 +1846,41 @@ fn confirm_move(
       _,
       Some(Companion(endpoint: Some(endpoint), ..) as companion)
       if move.signer == signer
-    ->
-      case named(move.token) {
-        True -> commit_move(state, move, companion, endpoint)
-        False -> #(state, Error(refusal.IrohMoveNotFound))
-      }
+    -> confirm_proving_move(state, signer, token, move, companion, endpoint)
     _, Some(#(committed, by)), _ if by == signer ->
-      case named(committed), grants(state) {
-        True, Ok(grants) -> #(state, Ok(addresses(grants)))
-        _, _ -> #(state, Error(refusal.IrohMoveNotFound))
-      }
+      confirm_committed_move(state, signer, token, committed)
     _, _, _ -> #(state, Error(refusal.IrohMoveNotFound))
+  }
+}
+
+fn token_matches(signer: String, token: String, expected: String) -> Bool {
+  signer != "" && digest.secure_equal(<<token:utf8>>, <<expected:utf8>>)
+}
+
+fn confirm_proving_move(
+  state: State,
+  signer: String,
+  token: String,
+  move: Move,
+  companion: Companion,
+  endpoint: Endpoint,
+) -> #(State, Result(Addresses, Refusal)) {
+  use <- bool.guard(!token_matches(signer, token, move.token), #(
+    state,
+    Error(refusal.IrohMoveNotFound),
+  ))
+  commit_move(state, move, companion, endpoint)
+}
+
+fn confirm_committed_move(
+  state: State,
+  signer: String,
+  token: String,
+  committed: String,
+) -> #(State, Result(Addresses, Refusal)) {
+  case token_matches(signer, token, committed), grants(state) {
+    True, Ok(grants) -> #(state, Ok(addresses(grants)))
+    _, _ -> #(state, Error(refusal.IrohMoveNotFound))
   }
 }
 

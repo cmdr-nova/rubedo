@@ -193,16 +193,45 @@ fn parse_line(
 // The hex size before any chunk extension; `digits` counts the digits read.
 fn chunk_size(text: BitArray, size: Int, digits: Int) -> Result(Int, Nil) {
   case text {
-    <<c, rest:bytes>> if c >= 0x30 && c <= 0x39 ->
-      chunk_size(rest, size * 16 + c - 0x30, digits + 1)
-    <<c, rest:bytes>> if c >= 0x61 && c <= 0x66 ->
-      chunk_size(rest, size * 16 + c - 0x61 + 10, digits + 1)
-    <<c, rest:bytes>> if c >= 0x41 && c <= 0x46 ->
-      chunk_size(rest, size * 16 + c - 0x41 + 10, digits + 1)
-    <<c, _:bytes>> if digits > 0 && { c == 0x3B || c == 0x20 || c == 0x09 } ->
-      Ok(size)
     <<>> if digits > 0 -> Ok(size)
+    <<byte, rest:bytes>> -> chunk_size_byte(byte, rest, size, digits)
     _ -> Error(Nil)
+  }
+}
+
+fn chunk_size_byte(
+  byte: Int,
+  rest: BitArray,
+  size: Int,
+  digits: Int,
+) -> Result(Int, Nil) {
+  case hex_digit(byte) {
+    Ok(digit) -> chunk_size(rest, size * 16 + digit, digits + 1)
+    Error(Nil) ->
+      case digits > 0 && is_chunk_delimiter(byte) {
+        True -> Ok(size)
+        False -> Error(Nil)
+      }
+  }
+}
+
+fn hex_digit(byte: Int) -> Result(Int, Nil) {
+  use <- bool.guard(when: byte >= 0x30 && byte <= 0x39, return: Ok(byte - 0x30))
+  hex_letter(byte)
+}
+
+fn hex_letter(byte: Int) -> Result(Int, Nil) {
+  case byte {
+    byte if byte >= 0x61 && byte <= 0x66 -> Ok(byte - 0x61 + 10)
+    byte if byte >= 0x41 && byte <= 0x46 -> Ok(byte - 0x41 + 10)
+    _ -> Error(Nil)
+  }
+}
+
+fn is_chunk_delimiter(byte: Int) -> Bool {
+  case byte {
+    0x3B | 0x20 | 0x09 -> True
+    _ -> False
   }
 }
 

@@ -681,34 +681,48 @@ pub fn loss_between(
   current: Row,
   whole_for_ms: Int,
 ) -> Option(Loss) {
-  let same_prefix =
-    previous.model == current.model
-    && previous.effort == current.effort
-    && previous.head_hash == current.head_hash
-    && previous.replaced == current.replaced
-    && previous.projection_hash == current.projection_hash
-    && current.inputs > previous.inputs
   let warm = current.started_ms - previous.finished_ms < whole_for_ms
-  case same_prefix && warm, previous.cached_input_tokens, current.input_tokens {
-    True, Some(read), Some(input) if read > 0 -> {
-      // What the previous call left cached: all it wrote under its marks,
-      // or, from a provider that caches on its own, its whole prompt.
-      let left = case previous.cache_creation_tokens, previous.input_tokens {
-        Some(written), _ if written > 0 -> read + written
-        _, Some(prompt) -> prompt
-        _, None -> read
-      }
-      let lost = left - option.unwrap(current.cached_input_tokens, 0)
-      case lost >= miss_floor && lost * miss_share > input {
-        False -> None
-        True ->
-          case drifted(previous, current) {
-            True -> Some(Drifted(lost))
-            False -> Some(Missed(lost))
-          }
-      }
-    }
+  case
+    same_cache_prefix(previous, current) && warm,
+    previous.cached_input_tokens,
+    current.input_tokens
+  {
+    True, Some(read), Some(input) if read > 0 ->
+      classify_cache_loss(previous, current, read, input)
     _, _, _ -> None
+  }
+}
+
+fn same_cache_prefix(previous: Row, current: Row) -> Bool {
+  previous.model == current.model
+  && previous.effort == current.effort
+  && previous.head_hash == current.head_hash
+  && previous.replaced == current.replaced
+  && previous.projection_hash == current.projection_hash
+  && current.inputs > previous.inputs
+}
+
+fn classify_cache_loss(
+  previous: Row,
+  current: Row,
+  read: Int,
+  input: Int,
+) -> Option(Loss) {
+  // What the previous call left cached: all it wrote under its marks,
+  // or, from a provider that caches on its own, its whole prompt.
+  let left = case previous.cache_creation_tokens, previous.input_tokens {
+    Some(written), _ if written > 0 -> read + written
+    _, Some(prompt) -> prompt
+    _, None -> read
+  }
+  let lost = left - option.unwrap(current.cached_input_tokens, 0)
+  case lost >= miss_floor && lost * miss_share > input {
+    False -> None
+    True ->
+      case drifted(previous, current) {
+        True -> Some(Drifted(lost))
+        False -> Some(Missed(lost))
+      }
   }
 }
 

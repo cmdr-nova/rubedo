@@ -254,38 +254,54 @@ fn variable(
 ) -> Result(Option(#(String, String)), Nil) {
   case key {
     "ALBEDO_STANDBY_SERVE" | "ALBEDO_STANDBY_ENV" -> Ok(None)
-    "ERL_" <> _ ->
-      case dict.get(given, key) == dict.get(launched, key) {
-        True -> Ok(keep(key, current))
-        False -> Error(Nil)
-      }
+    "ERL_" <> _ -> erl_variable(key, given, current, launched)
     "BINDIR" | "ROOTDIR" | "EMU" | "PROGNAME" -> Ok(keep(key, current))
-    _ ->
-      case
-        dict.get(launched, key),
-        dict.get(current, key),
-        dict.get(given, key)
-      {
-        Ok(value), Ok(same), Ok(new) if same == value -> Ok(Some(#(key, new)))
-        Ok(value), Ok(same), Error(Nil) if same == value -> Ok(None)
-        Ok(value), Ok(changed), wanted -> {
-          let prefix = byte_size(changed) - byte_size(value)
-          let prepended =
-            prefix > 0
-            && binary_part(changed, prefix, byte_size(value)) == value
-          case prepended, wanted {
-            True, Ok(new) ->
-              Ok(Some(#(key, binary_part(changed, 0, prefix) <> new)))
-            _, _ if wanted == Ok(value) -> Ok(Some(#(key, changed)))
-            _, _ -> Error(Nil)
-          }
-        }
-        Ok(_), Error(Nil), _ -> Ok(None)
-        Error(Nil), Ok(added), Error(Nil) -> Ok(Some(#(key, added)))
-        Error(Nil), Ok(_), Ok(_) -> Error(Nil)
-        Error(Nil), Error(Nil), Ok(new) -> Ok(Some(#(key, new)))
-        Error(Nil), Error(Nil), Error(Nil) -> Ok(None)
-      }
+    _ -> reconcile_variable(key, given, current, launched)
+  }
+}
+
+fn erl_variable(
+  key: String,
+  given: Dict(String, String),
+  current: Dict(String, String),
+  launched: Dict(String, String),
+) -> Result(Option(#(String, String)), Nil) {
+  use <- bool.guard(dict.get(given, key) != dict.get(launched, key), Error(Nil))
+  Ok(keep(key, current))
+}
+
+fn reconcile_variable(
+  key: String,
+  given: Dict(String, String),
+  current: Dict(String, String),
+  launched: Dict(String, String),
+) -> Result(Option(#(String, String)), Nil) {
+  case dict.get(launched, key), dict.get(current, key), dict.get(given, key) {
+    Ok(value), Ok(same), Ok(new) if same == value -> Ok(Some(#(key, new)))
+    Ok(value), Ok(same), Error(Nil) if same == value -> Ok(None)
+    Ok(value), Ok(changed), wanted ->
+      reconcile_changed_variable(key, value, changed, wanted)
+    Ok(_), Error(Nil), _ -> Ok(None)
+    Error(Nil), Ok(added), Error(Nil) -> Ok(Some(#(key, added)))
+    Error(Nil), Ok(_), Ok(_) -> Error(Nil)
+    Error(Nil), Error(Nil), Ok(new) -> Ok(Some(#(key, new)))
+    Error(Nil), Error(Nil), Error(Nil) -> Ok(None)
+  }
+}
+
+fn reconcile_changed_variable(
+  key: String,
+  value: String,
+  changed: String,
+  wanted: Result(String, Nil),
+) -> Result(Option(#(String, String)), Nil) {
+  let prefix = byte_size(changed) - byte_size(value)
+  let prepended =
+    prefix > 0 && binary_part(changed, prefix, byte_size(value)) == value
+  case prepended, wanted {
+    True, Ok(new) -> Ok(Some(#(key, binary_part(changed, 0, prefix) <> new)))
+    _, _ if wanted == Ok(value) -> Ok(Some(#(key, changed)))
+    _, _ -> Error(Nil)
   }
 }
 

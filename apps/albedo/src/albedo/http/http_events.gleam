@@ -159,30 +159,46 @@ fn handle(
   connection: mist.WebsocketConnection,
 ) -> mist.Next(State, Wake) {
   case message {
-    mist.Text(text) ->
-      case event_command.parse(text) {
-        Error(error) ->
-          case failure(connection, event_command.error_key(text), error) {
-            Error(_) -> mist.stop()
-            Ok(_) -> mist.continue(state)
-          }
-        Ok(event_command.Ping) -> pong(state, connection)
-        Ok(event_command.Stop(key)) -> finish(state, key, connection)
-        Ok(event_command.Subscribe(key, target, parameters)) ->
-          subscribe(state, key, target, parameters, connection)
-      }
+    mist.Text(text) -> handle_text(state, text, connection)
     mist.Custom(Tick) -> {
       let _timer = albedo_clock.send_after(state.subject, 15_000, Tick)
       pong(state, connection)
     }
     mist.Custom(Wake(key, incarnation)) ->
-      case dict.get(state.follows, key) {
-        Ok(#(current, follow)) if current == incarnation ->
-          deliver(state, key, incarnation, follow, connection)
-        _ -> mist.continue(state)
-      }
+      handle_wake(state, key, incarnation, connection)
     mist.Binary(_) -> mist.stop()
     mist.Closed | mist.Shutdown -> mist.stop()
+  }
+}
+
+fn handle_text(
+  state: State,
+  text: String,
+  connection: mist.WebsocketConnection,
+) -> mist.Next(State, Wake) {
+  case event_command.parse(text) {
+    Error(error) ->
+      case failure(connection, event_command.error_key(text), error) {
+        Error(_) -> mist.stop()
+        Ok(_) -> mist.continue(state)
+      }
+    Ok(event_command.Ping) -> pong(state, connection)
+    Ok(event_command.Stop(key)) -> finish(state, key, connection)
+    Ok(event_command.Subscribe(key, target, parameters)) ->
+      subscribe(state, key, target, parameters, connection)
+  }
+}
+
+fn handle_wake(
+  state: State,
+  key: String,
+  incarnation: Int,
+  connection: mist.WebsocketConnection,
+) -> mist.Next(State, Wake) {
+  case dict.get(state.follows, key) {
+    Ok(#(current, follow)) if current == incarnation ->
+      deliver(state, key, incarnation, follow, connection)
+    _ -> mist.continue(state)
   }
 }
 

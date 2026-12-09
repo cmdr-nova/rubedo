@@ -5,6 +5,7 @@ import albedo_env
 import albedo_sdk/priv
 import albedo_sdk/skills/files
 import gleam/bit_array
+import gleam/bool
 import gleam/json
 import gleam/list
 import gleam/result
@@ -425,17 +426,24 @@ fn escape_xml_codepoint(codepoint: UtfCodepoint) -> String {
     0x3E -> "&gt;"
     0x22 -> "&quot;"
     0x27 -> "&apos;"
-    scalar
-      if scalar == 9
-      || scalar == 10
-      || scalar == 13
-      || scalar >= 0x20
-      && scalar <= 0xD7FF
-      || scalar >= 0xE000
-      && scalar <= 0xFFFD
-      || scalar >= 0x10000
-      && scalar <= 0x10FFFF
-    -> string.from_utf_codepoints([codepoint])
-    _ -> "\u{FFFD}"
+    scalar -> valid_xml_codepoint(codepoint, scalar)
   }
+}
+
+fn valid_xml_codepoint(codepoint: UtfCodepoint, scalar: Int) -> String {
+  use <- bool.guard(when: !is_xml_char(scalar), return: "\u{FFFD}")
+  string.from_utf_codepoints([codepoint])
+}
+
+fn is_xml_char(scalar: Int) -> Bool {
+  scalar == 9
+  || scalar == 10
+  || scalar == 13
+  || in_range(scalar, 0x20, 0xD7FF)
+  || in_range(scalar, 0xE000, 0xFFFD)
+  || in_range(scalar, 0x10000, 0x10FFFF)
+}
+
+fn in_range(value: Int, low: Int, high: Int) -> Bool {
+  value >= low && value <= high
 }

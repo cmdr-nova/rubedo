@@ -143,18 +143,35 @@ fn target_text(harness: h.Harness, target: Int) -> String {
 /// robot-docs/sessions.md and the HTTP contract of side questions, not from
 /// `side_question`.
 fn step(model: Model, op: Op) -> #(Model, Outcome) {
-  case op, model.exchange {
-    Ask(id, question, _), Some(current) if current.id == id ->
+  case op {
+    Ask(id, question, reply) -> ask_exchange(model, id, question, reply)
+    Cancel(id) -> cancel_exchange(model, id)
+    Dismiss(id, dismissed) -> dismiss_exchange(model, id, dismissed)
+    Claim(id, target) -> claim_step(model, id, target)
+    Settle(id, target, created) -> settle_exchange(model, id, target, created)
+    ParentTurn -> #(
+      Model(..model, prepared: True, turns: model.turns + 1),
+      Accepted,
+    )
+    Restart -> restart_exchange(model)
+  }
+}
+
+fn ask_exchange(
+  model: Model,
+  id: Int,
+  question: Int,
+  reply: Reply,
+) -> #(Model, Outcome) {
+  case model.exchange {
+    Some(current) if current.id == id ->
       case current.question == question {
         True -> #(model, Accepted)
         False -> #(model, Refused(side.Conflict))
       }
-    Ask(_, _, _), _ if !model.prepared -> #(model, Refused(side.NoContext("")))
-    Ask(_, _, _), Some(Exchange(status: Running, ..)) -> #(
-      model,
-      Refused(side.Busy),
-    )
-    Ask(id, question, reply), _ -> {
+    _ if !model.prepared -> #(model, Refused(side.NoContext("")))
+    Some(Exchange(status: Running, ..)) -> #(model, Refused(side.Busy))
+    _ -> {
       let status = case reply {
         Answer -> Answered(answer_text(model.asks), NotContinued)
         Fail | ToolOnly -> Failed(False)
@@ -169,20 +186,51 @@ fn step(model: Model, op: Op) -> #(Model, Outcome) {
         Accepted,
       )
     }
-    Cancel(id), Some(current) if current.id == id -> {
+  }
+}
+
+fn cancel_exchange(model: Model, id: Int) -> #(Model, Outcome) {
+  case model.exchange {
+    Some(current) if current.id == id -> {
       let status = case current.status {
         Running -> Cancelled
         other -> other
       }
       #(Model(..model, exchange: Some(Exchange(..current, status:))), Accepted)
     }
-    Dismiss(id, dismissed), Some(current) if current.id == id -> #(
+    _ -> #(model, Refused(side.NotFound))
+  }
+}
+
+fn dismiss_exchange(
+  model: Model,
+  id: Int,
+  dismissed: Bool,
+) -> #(Model, Outcome) {
+  case model.exchange {
+    Some(current) if current.id == id -> #(
       Model(..model, exchange: Some(Exchange(..current, dismissed:))),
       Accepted,
     )
-    Claim(id, target), Some(current) if current.id == id ->
-      claim_exchange(model, current, target)
-    Settle(id, target, created), Some(current) if current.id == id ->
+    _ -> #(model, Refused(side.NotFound))
+  }
+}
+
+fn claim_step(model: Model, id: Int, target: Int) -> #(Model, Outcome) {
+  case model.exchange {
+    Some(current) if current.id == id -> claim_exchange(model, current, target)
+    _ -> #(model, Refused(side.NotFound))
+  }
+}
+
+fn settle_exchange(
+  model: Model,
+  id: Int,
+  target: Int,
+  created: Bool,
+) -> #(Model, Outcome) {
+  case model.exchange {
+    Some(current) if current.id == id ->
       case current.status {
         Answered(answer, Continuing(prior)) if prior == target -> {
           let continuation = case created {
@@ -201,16 +249,7 @@ fn step(model: Model, op: Op) -> #(Model, Outcome) {
         }
         _ -> #(model, Accepted)
       }
-    Settle(..), _ -> #(model, Accepted)
-    Cancel(_), _ | Dismiss(..), _ | Claim(..), _ -> #(
-      model,
-      Refused(side.NotFound),
-    )
-    ParentTurn, _ -> #(
-      Model(..model, prepared: True, turns: model.turns + 1),
-      Accepted,
-    )
-    Restart, _ -> restart_exchange(model)
+    _ -> #(model, Accepted)
   }
 }
 

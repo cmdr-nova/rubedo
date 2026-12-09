@@ -321,29 +321,42 @@ pub fn is_field_name(name: String) -> Bool {
 fn token(name: BitArray) -> Bool {
   case name {
     <<>> -> True
-    <<byte, rest:bytes>>
-      if byte >= 0x61
-      && byte <= 0x7A
-      || byte >= 0x41
-      && byte <= 0x5A
-      || byte >= 0x30
-      && byte <= 0x39
-      || byte == 0x21
-      || byte == 0x23
-      || byte == 0x24
-      || byte == 0x25
-      || byte == 0x26
-      || byte == 0x27
-      || byte == 0x2A
-      || byte == 0x2B
-      || byte == 0x2D
-      || byte == 0x2E
-      || byte == 0x5E
-      || byte == 0x5F
-      || byte == 0x60
-      || byte == 0x7C
-      || byte == 0x7E
-    -> token(rest)
+    <<byte, rest:bytes>> -> is_token_byte(byte) && token(rest)
+    _ -> False
+  }
+}
+
+fn is_token_byte(byte: Int) -> Bool {
+  is_ascii_alnum(byte) || is_token_symbol(byte)
+}
+
+fn is_ascii_alnum(byte: Int) -> Bool {
+  in_range(byte, 0x61, 0x7A)
+  || in_range(byte, 0x41, 0x5A)
+  || in_range(byte, 0x30, 0x39)
+}
+
+fn in_range(byte: Int, low: Int, high: Int) -> Bool {
+  byte >= low && byte <= high
+}
+
+fn is_token_symbol(byte: Int) -> Bool {
+  case byte {
+    0x21
+    | 0x23
+    | 0x24
+    | 0x25
+    | 0x26
+    | 0x27
+    | 0x2A
+    | 0x2B
+    | 0x2D
+    | 0x2E
+    | 0x5E
+    | 0x5F
+    | 0x60
+    | 0x7C
+    | 0x7E -> True
     _ -> False
   }
 }
@@ -786,65 +799,83 @@ pub fn receive_until(
 fn next(state: State) -> Result(#(Message, State), #(Error, State)) {
   case state.phase {
     Failed -> Error(#(TransportError("response failed earlier"), state))
-    ReadingHead(buffer) ->
-      case response_head(buffer) {
-        // An interim response; the final one follows.
-        Head(status:, rest:, ..)
-          if status >= 100 && status < 200 && status != 101
-        -> next(State(..state, phase: ReadingHead(rest)))
-        Head(version, status, headers, rest) -> {
-          let frame = framing.of(status, headers)
-          let reusable =
-            version == #(1, 1)
-            && frame != framing.Close
-            && !framing.closing(headers)
-          Ok(#(
-            Headers(status, headers, frame == framing.Done),
-            State(..state, phase: ReadingBody(frame, rest), reusable:),
-          ))
-        }
-        More ->
-          case bit_array.byte_size(buffer) > framing.max_head {
-            True ->
-              Error(#(TransportError("response failed: head too large"), state))
-            False ->
-              await(
-                state,
-                buffer,
-                ReadingHead,
-                ClosedEarly,
-                Some(state.timeout),
-              )
-          }
-        HeadError(reason) ->
-          Error(#(TransportError(failure("response failed", reason)), state))
+    ReadingHead(buffer) -> next_head(state, buffer)
+    ReadingBody(frame, buffer) -> next_body(state, frame, buffer)
+  }
+}
+
+fn next_head(
+  state: State,
+  buffer: BitArray,
+) -> Result(#(Message, State), #(Error, State)) {
+  case response_head(buffer) {
+    Head(version, status, headers, rest) ->
+      handle_head(state, version, status, headers, rest)
+    More ->
+      case bit_array.byte_size(buffer) > framing.max_head {
+        True ->
+          Error(#(TransportError("response failed: head too large"), state))
+        False ->
+          await(state, buffer, ReadingHead, ClosedEarly, Some(state.timeout))
       }
-    ReadingBody(frame, buffer) ->
-      case framing.unframe(frame, buffer) {
-        Ok(#(data, after, rest)) if data != [] || after == framing.Done ->
-          Ok(#(
-            Data(payload(data), after == framing.Done),
-            State(..state, phase: ReadingBody(after, rest)),
-          ))
-        Ok(#(_, after, rest)) -> {
-          let on_close = case after {
-            framing.Close -> EndsBody
-            _ -> ClosedEarly
-          }
-          // Servers that buffer a whole tool call send nothing while they
-          // generate it; keepalive, not a deadline, finds a dead peer,
-          // unless the caller set a budget for this read.
-          await(
-            state,
-            rest,
-            fn(more) { ReadingBody(after, more) },
-            on_close,
-            state.body_wait,
-          )
-        }
-        Error(reason) ->
-          Error(#(TransportError("response failed: " <> reason), state))
+    HeadError(reason) ->
+      Error(#(TransportError(failure("response failed", reason)), state))
+  }
+}
+
+fn handle_head(
+  state: State,
+  version: #(Int, Int),
+  status: Int,
+  headers: List(#(String, String)),
+  rest: BitArray,
+) -> Result(#(Message, State), #(Error, State)) {
+  // An interim response; the final one follows.
+  case status >= 100 && status < 200 && status != 101 {
+    True -> next(State(..state, phase: ReadingHead(rest)))
+    False -> {
+      let frame = framing.of(status, headers)
+      let reusable =
+        version == #(1, 1)
+        && frame != framing.Close
+        && !framing.closing(headers)
+      Ok(#(
+        Headers(status, headers, frame == framing.Done),
+        State(..state, phase: ReadingBody(frame, rest), reusable:),
+      ))
+    }
+  }
+}
+
+fn next_body(
+  state: State,
+  frame: Framing,
+  buffer: BitArray,
+) -> Result(#(Message, State), #(Error, State)) {
+  case framing.unframe(frame, buffer) {
+    Ok(#(data, after, rest)) if data != [] || after == framing.Done ->
+      Ok(#(
+        Data(payload(data), after == framing.Done),
+        State(..state, phase: ReadingBody(after, rest)),
+      ))
+    Ok(#(_, after, rest)) -> {
+      let on_close = case after {
+        framing.Close -> EndsBody
+        _ -> ClosedEarly
       }
+      // Servers that buffer a whole tool call send nothing while they
+      // generate it; keepalive, not a deadline, finds a dead peer,
+      // unless the caller set a budget for this read.
+      await(
+        state,
+        rest,
+        fn(more) { ReadingBody(after, more) },
+        on_close,
+        state.body_wait,
+      )
+    }
+    Error(reason) ->
+      Error(#(TransportError("response failed: " <> reason), state))
   }
 }
 

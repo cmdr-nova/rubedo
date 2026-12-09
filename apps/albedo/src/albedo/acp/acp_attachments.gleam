@@ -286,40 +286,15 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
   case message {
     Attach(ledger, session, digest, reply) ->
       handle_attach(state, ledger, session, digest, reply)
-    Renew(session, digest, reply) -> {
-      let entry = entry(state, session)
-      case live(entry, digest, now) {
-        Some(held) -> {
-          let attachment = extend(held, now)
-          reply_with(
-            put(state, session, Entry(..entry, attachment: Some(attachment))),
-            reply,
-            Ok(Nil),
-          )
-        }
-        None -> reply_with(state, reply, Error(Nil))
-      }
-    }
-    Release(session, digest, reply) -> {
+    Renew(session, digest, reply) ->
+      handle_renew(state, session, digest, now, reply)
+    Release(session, digest, reply) ->
       release_lease(state, session, digest, reply)
-    }
-    ClaimUnused(session, ledger, cutoff, token, reply) -> {
-      let claimed = case entry(state, session).attachment {
-        Some(held) if held.deadline > now -> Ok(None)
-        _ -> family.claim_unused_acp(ledger, session, cutoff, token)
-      }
-      reply_with(state, reply, claimed)
-    }
+    ClaimUnused(session, ledger, cutoff, token, reply) ->
+      handle_claim_unused(state, session, ledger, cutoff, token, now, reply)
     Holds(session, digest, reply) ->
       reply_with(state, reply, live(entry(state, session), digest, now) != None)
-    Read(session, reply) -> {
-      let entry = entry(state, session)
-      let view = case entry.attachment {
-        Some(held) if held.deadline > now -> View(True, entry.readiness)
-        _ -> View(False, entry.readiness)
-      }
-      reply_with(state, reply, #(view, entry.overlay))
-    }
+    Read(session, reply) -> handle_read(state, session, now, reply)
     Publish(session, digest, generation, servers, catalogues, reply) ->
       handle_publish(
         state,
@@ -331,12 +306,7 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
         now,
         reply,
       )
-    Reloaded(session) ->
-      case dict.get(state.entries, session) {
-        Ok(entry) ->
-          actor.continue(put(state, session, Entry(..entry, readiness: Ready)))
-        Error(_) -> actor.continue(state)
-      }
+    Reloaded(session) -> handle_reloaded(state, session)
     Forget(session) ->
       actor.continue(
         State(..state, entries: dict.delete(state.entries, session)),
@@ -350,6 +320,68 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
         fingerprint,
         catalogue,
       )
+  }
+}
+
+fn handle_renew(
+  state: State,
+  session: String,
+  digest: acp.Digest,
+  now: Int,
+  reply: Subject(Result(Nil, Nil)),
+) -> actor.Next(State, Message) {
+  let entry = entry(state, session)
+  case live(entry, digest, now) {
+    Some(held) -> {
+      let attachment = extend(held, now)
+      reply_with(
+        put(state, session, Entry(..entry, attachment: Some(attachment))),
+        reply,
+        Ok(Nil),
+      )
+    }
+    None -> reply_with(state, reply, Error(Nil))
+  }
+}
+
+fn handle_claim_unused(
+  state: State,
+  session: String,
+  ledger: store.Store,
+  cutoff: Int,
+  token: String,
+  now: Int,
+  reply: Subject(Result(Option(family.DeletionClaim), String)),
+) -> actor.Next(State, Message) {
+  let claimed = case entry(state, session).attachment {
+    Some(held) if held.deadline > now -> Ok(None)
+    _ -> family.claim_unused_acp(ledger, session, cutoff, token)
+  }
+  reply_with(state, reply, claimed)
+}
+
+fn handle_read(
+  state: State,
+  session: String,
+  now: Int,
+  reply: Subject(#(View, Option(Overlay))),
+) -> actor.Next(State, Message) {
+  let entry = entry(state, session)
+  let view = case entry.attachment {
+    Some(held) if held.deadline > now -> View(True, entry.readiness)
+    _ -> View(False, entry.readiness)
+  }
+  reply_with(state, reply, #(view, entry.overlay))
+}
+
+fn handle_reloaded(
+  state: State,
+  session: String,
+) -> actor.Next(State, Message) {
+  case dict.get(state.entries, session) {
+    Ok(entry) ->
+      actor.continue(put(state, session, Entry(..entry, readiness: Ready)))
+    Error(_) -> actor.continue(state)
   }
 }
 

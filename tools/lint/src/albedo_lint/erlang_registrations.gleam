@@ -30,6 +30,7 @@
 
 import albedo_lint/index
 import albedo_lint/registrations.{type Allowed}
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -815,42 +816,41 @@ fn arity(
   commas: Int,
   any: Bool,
 ) -> Option(Int) {
-  case tokens {
-    [] | [Dot(_), ..] ->
-      case any {
-        True -> Some(commas + 1)
-        False -> Some(0)
-      }
-    [Mark(")", _), ..] if depth == 0 ->
-      case any {
-        True -> Some(commas + 1)
-        False -> Some(0)
-      }
-    [Mark("?", _), ..] -> None
-    [Mark(",", _), ..rest] if depth == 0 -> arity(rest, depth, commas + 1, True)
+  case tokens, depth {
+    [], _ | [Dot(_), ..], _ -> finish_arity(any, commas)
+    [Mark(")", _), ..], 0 -> finish_arity(any, commas)
+    [Mark("?", _), ..], _ -> None
+    [Mark(",", _), ..rest], 0 -> arity(rest, 0, commas + 1, True)
     // An anonymous `fun (...) -> ... end` or named `fun Name(...) -> ... end`
     // opens a block closed by `end`; a `fun name/1` or `fun m:f/1` reference
     // opens nothing.
-    [Mark("fun", _), Mark("(", _) as open, ..rest]
-    | [Mark("fun", _), Variable(_), Mark("(", _) as open, ..rest] ->
-      arity([open, ..rest], depth + 1, commas, True)
-    [Mark("(", _), ..rest]
-    | [Mark("[", _), ..rest]
-    | [Mark("{", _), ..rest]
-    | [Mark("<<", _), ..rest]
-    | [Mark("begin", _), ..rest]
-    | [Mark("case", _), ..rest]
-    | [Mark("if", _), ..rest]
-    | [Mark("receive", _), ..rest]
-    | [Mark("try", _), ..rest]
-    | [Mark("maybe", _), ..rest] -> arity(rest, depth + 1, commas, True)
-    [Mark(")", _), ..rest]
-    | [Mark("]", _), ..rest]
-    | [Mark("}", _), ..rest]
-    | [Mark(">>", _), ..rest]
-    | [Mark("end", _), ..rest] -> arity(rest, depth - 1, commas, True)
-    [_, ..rest] -> arity(rest, depth, commas, True)
+    [Mark("fun", _), Mark("(", _) as open, ..rest], _
+    | [Mark("fun", _), Variable(_), Mark("(", _) as open, ..rest], _
+    -> arity([open, ..rest], depth + 1, commas, True)
+    [Mark("(", _), ..rest], _
+    | [Mark("[", _), ..rest], _
+    | [Mark("{", _), ..rest], _
+    | [Mark("<<", _), ..rest], _
+    | [Mark("begin", _), ..rest], _
+    | [Mark("case", _), ..rest], _
+    | [Mark("if", _), ..rest], _
+    | [Mark("receive", _), ..rest], _
+    | [Mark("try", _), ..rest], _
+    | [Mark("maybe", _), ..rest], _
+    -> arity(rest, depth + 1, commas, True)
+    [Mark(")", _), ..rest], _
+    | [Mark("]", _), ..rest], _
+    | [Mark("}", _), ..rest], _
+    | [Mark(">>", _), ..rest], _
+    | [Mark("end", _), ..rest], _
+    -> arity(rest, depth - 1, commas, True)
+    [_, ..rest], _ -> arity(rest, depth, commas, True)
   }
+}
+
+fn finish_arity(any: Bool, commas: Int) -> Option(Int) {
+  use <- bool.guard(!any, Some(0))
+  Some(commas + 1)
 }
 
 /// The registration a call to `module:function` makes, given the tokens that
@@ -897,16 +897,19 @@ fn names_table(arguments: List(Token)) -> Bool {
 }
 
 fn contains_named_table(remaining: List(Token), depth: Int) -> Bool {
-  case remaining {
-    [] -> False
-    [Atom("named_table", _), ..] -> True
-    [Mark(open, _), ..rest] if open == "(" || open == "[" || open == "{" ->
-      contains_named_table(rest, depth + 1)
-    [Mark(close, _), ..]
-      if depth == 1 && { close == ")" || close == "]" || close == "}" }
-    -> False
-    [Mark(close, _), ..rest] if close == ")" || close == "]" || close == "}" ->
-      contains_named_table(rest, depth - 1)
-    [_, ..rest] -> contains_named_table(rest, depth)
+  case remaining, depth {
+    [], _ -> False
+    [Atom("named_table", _), ..], _ -> True
+    [Mark("(", _), ..rest], _
+    | [Mark("[", _), ..rest], _
+    | [Mark("{", _), ..rest], _
+    -> contains_named_table(rest, depth + 1)
+    [Mark(")", _), ..], 1 | [Mark("]", _), ..], 1 | [Mark("}", _), ..], 1 ->
+      False
+    [Mark(")", _), ..rest], _
+    | [Mark("]", _), ..rest], _
+    | [Mark("}", _), ..rest], _
+    -> contains_named_table(rest, depth - 1)
+    [_, ..rest], _ -> contains_named_table(rest, depth)
   }
 }

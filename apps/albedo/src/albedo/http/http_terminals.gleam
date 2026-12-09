@@ -292,23 +292,18 @@ fn handle(
     mist.Custom(Open(cols, rows, restart)) ->
       open_terminal(state, cols, rows, restart, connection)
     mist.Custom(Terminal(terminals.TerminalOutput(bytes))) ->
-      case mist.send_binary_frame(connection, bytes) {
-        Ok(_) -> mist.continue(state)
-        Error(_) -> mist.stop()
-      }
+      continue_or_stop(mist.send_binary_frame(connection, bytes), state)
     mist.Custom(Terminal(terminals.TerminalExited(code))) ->
-      case
+      continue_or_stop(
         send_json(
           connection,
           json.object([
             #("type", json.string("exit")),
             #("exit_code", json.int(code)),
           ]),
-        )
-      {
-        Ok(_) -> mist.continue(state)
-        Error(_) -> mist.stop()
-      }
+        ),
+        state,
+      )
     mist.Custom(Terminal(terminals.TerminalClosed)) -> {
       let _sent =
         send_json(connection, json.object([#("type", json.string("closed"))]))
@@ -316,12 +311,10 @@ fn handle(
     }
     mist.Custom(Tick) -> {
       let _timer = albedo_clock.send_after(state.subject, 15_000, Tick)
-      case
-        send_json(connection, json.object([#("type", json.string("pong"))]))
-      {
-        Ok(_) -> mist.continue(state)
-        Error(_) -> mist.stop()
-      }
+      continue_or_stop(
+        send_json(connection, json.object([#("type", json.string("pong"))])),
+        state,
+      )
     }
     mist.Binary(bytes) -> {
       terminals.input(state.id, bytes)
@@ -329,6 +322,16 @@ fn handle(
     }
     mist.Text(text) -> handle_text(state, text, connection)
     mist.Closed | mist.Shutdown -> mist.stop()
+  }
+}
+
+fn continue_or_stop(
+  sent: Result(a, b),
+  state: State,
+) -> mist.Next(State, Event) {
+  case sent {
+    Ok(_) -> mist.continue(state)
+    Error(_) -> mist.stop()
   }
 }
 

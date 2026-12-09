@@ -1489,42 +1489,70 @@ fn startup(
     Ok(StartTick(FlushAck)) -> startup(flush_ack(state), mode, reply, deadline)
     Ok(StartTick(_)) -> startup(state, mode, reply, deadline)
     Ok(StartKernel(native.Data(data))) ->
-      case bit_array.byte_size(data) <= max_frame {
-        True -> startup_frame(data, state, mode, reply, deadline)
-        False -> bad_handshake(state, attach, reply)
-      }
+      startup_data(data, state, mode, attach, reply, deadline)
     Ok(StartKernel(native.Eol(_))) | Ok(StartKernel(native.NoEol(_))) ->
       bad_handshake(state, attach, reply)
-    Ok(StartKernel(native.Exited(status))) -> {
-      let state = State(..state, conn: None, exit_status: Some(status))
-      case status {
-        _ if attach && status == gone_status ->
-          case gone(state) {
-            True -> startup_fail(state, reply, Lost)
-            False -> unreachable(state, reply, Refused)
-          }
-        // Only "no kernel there" or a refusal proves a recorded kernel gone.
-        // Any other end of an attach (ssh down, a socket that refuses us for
-        // another reason, a timeout) is a connection that dropped: the
-        // kernel stays ours and is attached again in the background.
-        _ if attach -> unreachable(state, reply, ExitStatus(status))
-        _ if status == no_folder && remote ->
-          startup_fail(
-            state,
-            reply,
-            Unavailable(state.cwd <> " is not a folder there"),
-          )
-        _ if status == ssh_failed && remote ->
-          startup_fail(
-            state,
-            reply,
-            Unavailable("ssh to the kernel's host failed"),
-          )
-        _ -> startup_fail(state, reply, Unavailable("python exited at startup"))
-      }
-    }
+    Ok(StartKernel(native.Exited(status))) ->
+      startup_exited(state, status, attach, remote, reply)
     Ok(StartKernel(_)) -> startup(state, mode, reply, deadline)
-    Ok(StartDown) if attach -> {
+    Ok(StartDown) -> startup_down(state, attach, reply)
+    Error(Nil) -> startup_timeout(state, mode, remote, reply)
+  }
+}
+
+fn startup_data(
+  data: BitArray,
+  state: State,
+  mode: Mode,
+  attach: Bool,
+  reply: Subject(Result(Kernel, Error)),
+  deadline: Int,
+) -> Nil {
+  case bit_array.byte_size(data) <= max_frame {
+    True -> startup_frame(data, state, mode, reply, deadline)
+    False -> bad_handshake(state, attach, reply)
+  }
+}
+
+fn startup_exited(
+  state: State,
+  status: Int,
+  attach: Bool,
+  remote: Bool,
+  reply: Subject(Result(Kernel, Error)),
+) -> Nil {
+  let state = State(..state, conn: None, exit_status: Some(status))
+  case attach, status == gone_status, remote {
+    True, True, _ ->
+      case gone(state) {
+        True -> startup_fail(state, reply, Lost)
+        False -> unreachable(state, reply, Refused)
+      }
+    // Only "no kernel there" or a refusal proves a recorded kernel gone.
+    // Any other end of an attach (ssh down, a socket that refuses us for
+    // another reason, a timeout) is a connection that dropped: the
+    // kernel stays ours and is attached again in the background.
+    True, False, _ -> unreachable(state, reply, ExitStatus(status))
+    False, _, True if status == no_folder ->
+      startup_fail(
+        state,
+        reply,
+        Unavailable(state.cwd <> " is not a folder there"),
+      )
+    False, _, True if status == ssh_failed ->
+      startup_fail(state, reply, Unavailable("ssh to the kernel's host failed"))
+    False, _, _ ->
+      startup_fail(state, reply, Unavailable("python exited at startup"))
+  }
+}
+
+fn startup_down(
+  state: State,
+  attach: Bool,
+  reply: Subject(Result(Kernel, Error)),
+) -> Nil {
+  case attach {
+    True -> {
       // The daemon is stopping: let the kernel be, as a detach would.
       conn_close(state.conn)
       process.send(
@@ -1532,15 +1560,21 @@ fn startup(
         Error(Unavailable("kernel owner stopped during attach")),
       )
     }
-    Ok(StartDown) -> startup_fail(state, reply, Lost)
-    Error(Nil) ->
-      case mode {
-        AttachMode if !state.greeted && !remote ->
-          no_hello_at_attach(state, reply)
-        AttachMode -> unreachable(state, reply, StartupTimeout)
-        StartMode ->
-          startup_fail(state, reply, Unavailable("python startup timed out"))
-      }
+    False -> startup_fail(state, reply, Lost)
+  }
+}
+
+fn startup_timeout(
+  state: State,
+  mode: Mode,
+  remote: Bool,
+  reply: Subject(Result(Kernel, Error)),
+) -> Nil {
+  case mode {
+    AttachMode if !state.greeted && !remote -> no_hello_at_attach(state, reply)
+    AttachMode -> unreachable(state, reply, StartupTimeout)
+    StartMode ->
+      startup_fail(state, reply, Unavailable("python startup timed out"))
   }
 }
 
@@ -1564,35 +1598,54 @@ fn startup_frame(
 ) -> Nil {
   case read_wire(data, state) {
     WFrame(frame, next) ->
-      case frame.kind {
-        kernel_frame.Ready -> startup_ready(frame, next, mode, reply)
-        kernel_frame.StartupError ->
-          case decode.run(frame.body, decode.at(["message"], decode.string)) {
-            Ok(message) -> startup_fail(next, reply, Unavailable(message))
-            Error(_) ->
-              startup(handle_frame(frame, next), mode, reply, deadline)
-          }
-        _ -> startup(handle_frame(frame, next), mode, reply, deadline)
-      }
+      startup_wire_frame(frame, next, mode, reply, deadline)
     WHello(greeting, next) ->
-      case hello(greeting, next) {
-        Ok(greeted) -> {
-          let ready =
-            decode.run(greeting, decode.at(["ready"], decode.bool)) == Ok(True)
-          case ready && mode == AttachMode {
-            True -> started(greeted, reply)
-            False -> startup(greeted, mode, reply, deadline)
-          }
-        }
-        Error(#(reason, kept)) ->
-          case mode {
-            AttachMode -> unreachable(kept, reply, OutboxUnavailable(reason))
-            StartMode -> startup_fail(kept, reply, Unavailable(reason))
-          }
-      }
+      startup_hello(greeting, next, mode, reply, deadline)
     WRefused(_, next) -> startup_fail(next, reply, Lost)
     WSkip(next) | WPong(_, next) -> startup(next, mode, reply, deadline)
     WInvalid -> bad_handshake(state, mode == AttachMode, reply)
+  }
+}
+
+fn startup_wire_frame(
+  frame: kernel_frame.Frame,
+  next: State,
+  mode: Mode,
+  reply: Subject(Result(Kernel, Error)),
+  deadline: Int,
+) -> Nil {
+  case frame.kind {
+    kernel_frame.Ready -> startup_ready(frame, next, mode, reply)
+    kernel_frame.StartupError ->
+      case decode.run(frame.body, decode.at(["message"], decode.string)) {
+        Ok(message) -> startup_fail(next, reply, Unavailable(message))
+        Error(_) -> startup(handle_frame(frame, next), mode, reply, deadline)
+      }
+    _ -> startup(handle_frame(frame, next), mode, reply, deadline)
+  }
+}
+
+fn startup_hello(
+  greeting: Dynamic,
+  next: State,
+  mode: Mode,
+  reply: Subject(Result(Kernel, Error)),
+  deadline: Int,
+) -> Nil {
+  case hello(greeting, next) {
+    Ok(greeted) -> {
+      let ready =
+        decode.run(greeting, decode.at(["ready"], decode.bool)) == Ok(True)
+      case ready && mode == AttachMode {
+        True -> started(greeted, reply)
+        False -> startup(greeted, mode, reply, deadline)
+      }
+    }
+    Error(#(reason, kept)) ->
+      case mode {
+        AttachMode -> unreachable(kept, reply, OutboxUnavailable(reason))
+        StartMode -> startup_fail(kept, reply, Unavailable(reason))
+      }
   }
 }
 
@@ -2100,79 +2153,101 @@ fn stop_remote_job(
 fn ticked(tick: Tick, state: State) -> Next {
   let unreachable_now = state.conn == None || state.busy
   case tick {
-    CellDeadline(tag) ->
-      case state.active {
-        Some(active) if active.tag == tag && unreachable_now ->
-          // Nobody can hear the cell right now. It keeps running. The
-          // interrupt waits in the outbox (or the busy kernel's socket) and
-          // its result is journaled when it arrives.
-          Continue(answer_detached(interrupt_active(state, wire.Deadline)))
-        Some(active) if active.tag == tag ->
-          Continue(interrupt_active(state, wire.Deadline))
-        _ -> Continue(state)
-      }
-    CellKill(tag) ->
-      case state.active {
-        Some(active) if active.tag == tag && unreachable_now ->
-          Continue(answer_detached(state))
-        // The kernel could not even answer a probe: the caller is told why,
-        // and what to expect, rather than that the kernel is lost.
-        Some(active) if active.tag == tag && state.unresponsive != None ->
-          halted(wedged(Deadline(active.id), state))
-        Some(active) if active.tag == tag -> {
-          // A forced stop loses the execution. Its groups are supervised
-          // before the caller is answered, so the kernel is gone by then.
-          process.demonitor_process(active.caller)
-          // The cell outlived its deadline and could not be interrupted: the
-          // kernel goes with it, killed rather than shut down.
-          note_stop(state, None, restart_log.Unresponsive)
-          report(Escalated, shutdown(state, escalate_term_ms, escalate_kill_ms))
-          process.send(active.reply, Error(Lost))
-          Halt
-        }
-        _ -> Continue(state)
-      }
-    ProbeTick ->
-      case probe_tick(State(..state, probe_armed: False)) {
-        Over -> Halt
-        Continued(next) -> Continue(notice(state, next))
-      }
+    CellDeadline(tag) -> tick_cell_deadline(tag, unreachable_now, state)
+    CellKill(tag) -> tick_cell_kill(tag, unreachable_now, state)
+    ProbeTick -> tick_probe(state)
     Backstop(id, token) -> Continue(backstop(id, token, state))
-    BackstopKill(id, token) ->
-      case dict.get(state.running, id) {
-        Ok(cell) if cell.timer == token -> halted(wedged(Deadline(id), state))
-        // It ended between the interrupt and now, or went to the background
-        // again since: nothing to do.
-        _ -> Continue(state)
-      }
-    ReattachTimer(token) ->
-      case
-        recovery.accepts_timer(
-          recovery.ReattachTimer(state.reattach, state.conn != None),
-          token,
-        )
-      {
-        True -> reattach(State(..state, reattach: None))
-        False -> Continue(state)
-      }
-    HelloTimeout(conn) ->
-      case state.conn == Some(conn) && !state.greeted {
-        True -> no_hello(state)
-        False -> Continue(state)
-      }
+    BackstopKill(id, token) -> tick_backstop_kill(id, token, state)
+    ReattachTimer(token) -> tick_reattach(token, state)
+    HelloTimeout(conn) -> tick_hello_timeout(conn, state)
     FlushAck -> Continue(flush_ack(state))
     HostReply(id, answer) -> Continue(host_reply(id, answer, state))
-    AskTimeout(rid) ->
-      case dict.get(state.asking, rid) {
-        Error(Nil) -> Continue(state)
-        Ok(asker) -> {
-          process.send(asker.reply, Error("the kernel did not answer in time"))
-          Continue(State(..state, asking: dict.delete(state.asking, rid)))
-        }
-      }
+    AskTimeout(rid) -> tick_ask_timeout(rid, state)
     StopTimeout(id, tag) -> handle_stop_timeout(id, tag, state)
     // A launch that reports after startup has nobody to record it.
     LaunchIdentity(_, _) -> Continue(state)
+  }
+}
+
+fn tick_cell_deadline(
+  tag: Reference,
+  unreachable_now: Bool,
+  state: State,
+) -> Next {
+  case state.active {
+    Some(active) if active.tag == tag && unreachable_now ->
+      // Nobody can hear the cell right now. It keeps running. The
+      // interrupt waits in the outbox (or the busy kernel's socket) and
+      // its result is journaled when it arrives.
+      Continue(answer_detached(interrupt_active(state, wire.Deadline)))
+    Some(active) if active.tag == tag ->
+      Continue(interrupt_active(state, wire.Deadline))
+    _ -> Continue(state)
+  }
+}
+
+fn tick_cell_kill(tag: Reference, unreachable_now: Bool, state: State) -> Next {
+  case state.active {
+    Some(active) if active.tag == tag && unreachable_now ->
+      Continue(answer_detached(state))
+    // The kernel could not even answer a probe: the caller is told why,
+    // and what to expect, rather than that the kernel is lost.
+    Some(active) if active.tag == tag && state.unresponsive != None ->
+      halted(wedged(Deadline(active.id), state))
+    Some(active) if active.tag == tag -> {
+      // A forced stop loses the execution. Its groups are supervised
+      // before the caller is answered, so the kernel is gone by then.
+      process.demonitor_process(active.caller)
+      // The cell outlived its deadline and could not be interrupted: the
+      // kernel goes with it, killed rather than shut down.
+      note_stop(state, None, restart_log.Unresponsive)
+      report(Escalated, shutdown(state, escalate_term_ms, escalate_kill_ms))
+      process.send(active.reply, Error(Lost))
+      Halt
+    }
+    _ -> Continue(state)
+  }
+}
+
+fn tick_probe(state: State) -> Next {
+  case probe_tick(State(..state, probe_armed: False)) {
+    Over -> Halt
+    Continued(next) -> Continue(notice(state, next))
+  }
+}
+
+fn tick_backstop_kill(id: String, token: Reference, state: State) -> Next {
+  case dict.get(state.running, id) {
+    Ok(cell) if cell.timer == token -> halted(wedged(Deadline(id), state))
+    // It ended between the interrupt and now, or went to the background
+    // again since: nothing to do.
+    _ -> Continue(state)
+  }
+}
+
+fn tick_reattach(token: Reference, state: State) -> Next {
+  use <- bool.guard(
+    !recovery.accepts_timer(
+      recovery.ReattachTimer(state.reattach, state.conn != None),
+      token,
+    ),
+    Continue(state),
+  )
+  reattach(State(..state, reattach: None))
+}
+
+fn tick_hello_timeout(conn: Conn, state: State) -> Next {
+  use <- bool.guard(state.conn != Some(conn) || state.greeted, Continue(state))
+  no_hello(state)
+}
+
+fn tick_ask_timeout(rid: String, state: State) -> Next {
+  case dict.get(state.asking, rid) {
+    Error(Nil) -> Continue(state)
+    Ok(asker) -> {
+      process.send(asker.reply, Error("the kernel did not answer in time"))
+      Continue(State(..state, asking: dict.delete(state.asking, rid)))
+    }
   }
 }
 
@@ -2727,84 +2802,109 @@ fn skew(greeting: Dynamic, state: State) -> State {
 /// One kernel frame. Test supports drive this directly.
 pub fn handle_frame(received: kernel_frame.Frame, state: State) -> State {
   let frame = received.body
-  case received.kind, received.id, state.active {
-    kernel_frame.Done(status), Some(id), Some(active) if active.id == id -> {
+  case received.kind, received.id {
+    kernel_frame.Done(status), Some(id) ->
+      handle_done_frame(received, id, status, frame, state)
+    kernel_frame.JobStop, Some(id) -> handle_job_stop_frame(id, frame, state)
+    kernel_frame.Answer(ask), Some(rid) ->
+      handle_answer_frame(ask, rid, frame, state)
+    kernel_frame.Call, Some(id) -> receive_host_call(id, frame, state)
+    kernel_frame.Job, _ -> journal(frame, track(received, state))
+    kernel_frame.Cells, _ -> handle_cells_frame(received, frame, state)
+    kernel_frame.Jobs, _ -> receive_job_counts(received, state)
+    kernel_frame.Trace, _ -> journal(frame, state)
+    _, _ -> track(received, state)
+  }
+}
+
+fn handle_done_frame(
+  received: kernel_frame.Frame,
+  id: String,
+  status: Option(cell_status.CellStatus),
+  frame: Dynamic,
+  state: State,
+) -> State {
+  case state.active {
+    Some(active) if active.id == id -> {
       let _cancelled = process.cancel_timer(active.timer)
       process.demonitor_process(active.caller)
       process.send(active.reply, Ok(encode_dynamic(frame)))
       ended(id, status, State(..state, active: None))
     }
-    kernel_frame.Done(status), Some(id), _
-      if id != "snapshot" && id != "restore"
-    -> {
-      // A result nobody waits for any more: the caller gave up while the
-      // kernel was out of reach, or was answered here while the kernel could
-      // not say anything. Journal it, so the retained cell shows what
-      // happened. A cell backgrounded here also gets the wake the kernel
-      // sends for its own.
-      let wake = case dict.get(state.running, id), status {
-        Ok(Running(synthesized: True, summary:, ..)), Some(status)
-          if status != cell_status.Backgrounded
-        -> [
-          Ended(
-            id,
-            status,
-            decode.run(frame, decode.at(["duration"], number()))
-              |> result.unwrap(0.0),
-            summary,
-            "",
-          ),
-        ]
-        _, _ -> []
+    _ if id != "snapshot" && id != "restore" ->
+      journal_detached_done(id, status, frame, state)
+    _ -> track(received, state)
+  }
+}
+
+fn journal_detached_done(
+  id: String,
+  status: Option(cell_status.CellStatus),
+  frame: Dynamic,
+  state: State,
+) -> State {
+  // A result nobody waits for any more: the caller gave up while the
+  // kernel was out of reach, or was answered here while the kernel could
+  // not say anything. Journal it, so the retained cell shows what
+  // happened. A cell backgrounded here also gets the wake the kernel
+  // sends for its own.
+  let wake = case dict.get(state.running, id), status {
+    Ok(Running(synthesized: True, summary:, ..)), Some(status)
+      if status != cell_status.Backgrounded
+    -> [
+      Ended(
+        id,
+        status,
+        decode.run(frame, decode.at(["duration"], number()))
+          |> result.unwrap(0.0),
+        summary,
+        "",
+      ),
+    ]
+    _, _ -> []
+  }
+  let host = state.host
+  process.spawn_unlinked(fn() {
+    let _finished =
+      host_call(
+        host,
+        "cells.finish",
+        dynamic.properties([
+          #(dynamic.string("id"), dynamic.string(id)),
+          #(dynamic.string("outcome"), frame),
+        ]),
+      )
+    announce(host, wake)
+  })
+  ended(id, status, state)
+}
+
+fn handle_cells_frame(
+  received: kernel_frame.Frame,
+  frame: Dynamic,
+  state: State,
+) -> State {
+  case decode.run(frame, decode.at(["live"], decode.int)) {
+    Ok(live) if live >= 0 -> {
+      // No live cell means every backgrounded one ended, however it
+      // reported it.
+      let #(running, background) = case live {
+        0 -> #(dict.new(), [])
+        _ -> #(
+          state.running,
+          parse_background_cells(field_dynamic(frame, "background_cells")),
+        )
       }
-      let host = state.host
-      process.spawn_unlinked(fn() {
-        let _finished =
-          host_call(
-            host,
-            "cells.finish",
-            dynamic.properties([
-              #(dynamic.string("id"), dynamic.string(id)),
-              #(dynamic.string("outcome"), frame),
-            ]),
-          )
-        announce(host, wake)
-      })
-      ended(id, status, state)
+      State(
+        ..state,
+        cells: live,
+        running:,
+        background_cells: background,
+        quiescent: field_true(frame, "quiescent"),
+        bloated: field_true(frame, "bloated"),
+      )
     }
-    kernel_frame.JobStop, Some(id), _ -> handle_job_stop_frame(id, frame, state)
-    kernel_frame.Answer(ask), Some(rid), _ ->
-      handle_answer_frame(ask, rid, frame, state)
-    kernel_frame.Call, Some(id), _ -> {
-      receive_host_call(id, frame, state)
-    }
-    kernel_frame.Job, _, _ -> journal(frame, track(received, state))
-    kernel_frame.Cells, _, _ ->
-      case decode.run(frame, decode.at(["live"], decode.int)) {
-        Ok(live) if live >= 0 -> {
-          // No live cell means every backgrounded one ended, however it
-          // reported it.
-          let #(running, background) = case live {
-            0 -> #(dict.new(), [])
-            _ -> #(
-              state.running,
-              parse_background_cells(field_dynamic(frame, "background_cells")),
-            )
-          }
-          State(
-            ..state,
-            cells: live,
-            running:,
-            background_cells: background,
-            quiescent: field_true(frame, "quiescent"),
-            bloated: field_true(frame, "bloated"),
-          )
-        }
-        _ -> track(received, state)
-      }
-    kernel_frame.Jobs, _, _ -> receive_job_counts(received, state)
-    kernel_frame.Trace, _, _ -> journal(frame, state)
-    _, _, _ -> track(received, state)
+    _ -> track(received, state)
   }
 }
 

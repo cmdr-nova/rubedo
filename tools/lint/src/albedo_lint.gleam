@@ -13,6 +13,7 @@ import albedo_lint/rules/atomics_owner
 import albedo_lint/rules/banned_stdlib
 import albedo_lint/rules/base64_owner
 import albedo_lint/rules/clock
+import albedo_lint/rules/complexity
 import albedo_lint/rules/core_extension_import
 import albedo_lint/rules/core_layers
 import albedo_lint/rules/dynamic_atom
@@ -55,7 +56,6 @@ import glinter
 import glinter/config
 import glinter/ignore
 import glinter/rule
-import glinter/rules/function_complexity
 import glinter/source
 import simplifile
 
@@ -134,28 +134,25 @@ pub fn main() -> Nil {
   }
 }
 
-// Glinter 2.19.2 enables its built-in check from config but emits its
-// default Off severity. Keep its visitor and supply the profile's severity.
 fn complexity_rules(
   cfg: config.Config,
   rules: List(rule.Rule),
 ) -> List(rule.Rule) {
-  let name = "albedo_function_complexity"
-  case config.resolve_severity(cfg, name, fn() { Error(Nil) }) {
+  let rules = case
+    config.resolve_severity(cfg, complexity.module_rule_name, fn() {
+      Error(Nil)
+    })
+  {
     Error(Nil) -> rules
-    Ok(severity) -> {
-      let builtin = function_complexity.rule()
-      [
-        rule.module_rule_from_fn(
-          name: name,
-          default_severity: severity,
-          run: fn(module, source) {
-            rule.run_on_module(builtin, module, source)
-          },
-        ),
-        ..rules
-      ]
-    }
+    Ok(severity) -> [complexity.module_rule(severity), ..rules]
+  }
+  case
+    config.resolve_severity(cfg, complexity.function_rule_name, fn() {
+      Error(Nil)
+    })
+  {
+    Error(Nil) -> rules
+    Ok(severity) -> [complexity.function_rule(severity), ..rules]
   }
 }
 

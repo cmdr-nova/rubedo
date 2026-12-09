@@ -76,16 +76,39 @@ fn step(
     False -> off
   }
   case op {
-    Tick(advance) -> {
-      let now = model.now + advance
-      let model = Model(..model, now:)
-      let #(schedule, effects) = quota_schedule.tick(schedule, config, now)
-      let model = check_tick(model, effects)
-      let delay = quota_schedule.delay(schedule, config, now)
-      assert delay >= 250 && delay <= config.poll_seconds * 1000
-      #(schedule, model)
-    }
-    Discovered(found) if model.enumerating -> {
+    Tick(advance) -> tick_step(schedule, model, config, advance)
+    Discovered(found) -> discovered_step(schedule, model, found)
+    DiscoveryCrashed -> discovery_crashed_step(schedule, model)
+    Finished(n, failed, busy) ->
+      finish(schedule, model, config, n, failed, busy)
+    Crashed(n) -> finish(schedule, model, config, n, True, False)
+    Switch(enabled) -> #(schedule, Model(..model, enabled:))
+  }
+}
+
+fn tick_step(
+  schedule: quota_schedule.Schedule,
+  model: Model,
+  config: quota_schedule.Settings,
+  advance: Int,
+) -> #(quota_schedule.Schedule, Model) {
+  let now = model.now + advance
+  let model = Model(..model, now:)
+  let #(schedule, effects) = quota_schedule.tick(schedule, config, now)
+  let model = check_tick(model, effects)
+  let delay = quota_schedule.delay(schedule, config, now)
+  assert delay >= 250 && delay <= config.poll_seconds * 1000
+  #(schedule, model)
+}
+
+fn discovered_step(
+  schedule: quota_schedule.Schedule,
+  model: Model,
+  found: List(String),
+) -> #(quota_schedule.Schedule, Model) {
+  case model.enumerating {
+    False -> #(schedule, model)
+    True -> {
       let found = list.unique(found)
       let schedule = quota_schedule.enumerated(schedule, found, model.now)
       let listed = set.from_list(found)
@@ -105,15 +128,19 @@ fn step(
         )
       #(schedule, Model(..model, listed:, due:, enumerating: False))
     }
-    DiscoveryCrashed if model.enumerating -> #(
+  }
+}
+
+fn discovery_crashed_step(
+  schedule: quota_schedule.Schedule,
+  model: Model,
+) -> #(quota_schedule.Schedule, Model) {
+  case model.enumerating {
+    False -> #(schedule, model)
+    True -> #(
       quota_schedule.enumeration_ended(schedule),
       Model(..model, enumerating: False),
     )
-    Finished(n, failed, busy) ->
-      finish(schedule, model, config, n, failed, busy)
-    Crashed(n) -> finish(schedule, model, config, n, True, False)
-    Switch(enabled) -> #(schedule, Model(..model, enabled:))
-    _ -> #(schedule, model)
   }
 }
 

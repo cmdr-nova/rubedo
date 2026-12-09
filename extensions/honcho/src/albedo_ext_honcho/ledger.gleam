@@ -269,49 +269,70 @@ fn insert(
     sql.boundary(conn, session) |> albedo_sqlite.optional_first,
   )
   use <- bool.guard(
-    !explicit && option.map(boundary, fn(b) { b.require_bind }) == Some(1),
+    !explicit && option.map(boundary, fn(row) { row.require_bind }) == Some(1),
     Error("Use /honcho bind to enroll this imported session"),
   )
-  let floor = case old, boundary {
-    Some(_), _ -> opening.upper
-    _, Some(b) if b.require_bind == 1 -> opening.upper
-    _, Some(b) -> b.floor_seq
-    _, None -> 0
-  }
+  let floor = binding_floor(old, boundary, opening.upper)
   use _ <- result.try(case old {
     Some(_) -> sql.forget_fork(conn, session)
     None -> Ok(Nil)
   })
   use _ <- result.try(sql.set_boundary(conn, session, floor, 0))
   case old {
-    Some(row)
-      if row.endpoint == opening.dest.endpoint
-      && row.workspace == opening.dest.workspace
-      && row.human == opening.dest.human
-      && row.assistant == opening.dest.assistant
-    -> {
-      // This remote session still contains acknowledged messages. Keep their
-      // receipts for forks, while releasing all work from the revoked grant.
-      use _ <- result.try(sql.clear_outbox(conn, session))
-      sql.regrant(conn, opening.token, opening.upper, session)
-    }
-    _ -> {
-      use _ <- result.try(sql.forget(conn, session))
-      let dest = opening.dest
-      sql.bind(
-        conn,
-        session,
-        opening.token,
-        dest.endpoint,
-        dest.workspace,
-        dest.human,
-        dest.assistant,
-        ids.random_hex(16),
-        int.max(floor, opening.upper),
-        floor,
-      )
-    }
+    Some(row) ->
+      case same_destination(row, opening.dest) {
+        True -> {
+          // This remote session still contains acknowledged messages. Keep their
+          // receipts for forks, while releasing all work from the revoked grant.
+          use _ <- result.try(sql.clear_outbox(conn, session))
+          sql.regrant(conn, opening.token, opening.upper, session)
+        }
+        False -> rebind_session(conn, session, opening, floor)
+      }
+    None -> rebind_session(conn, session, opening, floor)
   }
+}
+
+fn binding_floor(
+  old: Option(sql.BindingRow),
+  boundary: Option(sql.BoundaryRow),
+  upper: Int,
+) -> Int {
+  case old, boundary {
+    Some(_), _ -> upper
+    _, Some(row) if row.require_bind == 1 -> upper
+    _, Some(row) -> row.floor_seq
+    _, None -> 0
+  }
+}
+
+fn same_destination(row: sql.BindingRow, target: Destination) -> Bool {
+  row.endpoint == target.endpoint
+  && row.workspace == target.workspace
+  && row.human == target.human
+  && row.assistant == target.assistant
+}
+
+fn rebind_session(
+  conn: sqlight.Connection,
+  session: String,
+  opening: Opening,
+  floor: Int,
+) -> Result(Nil, String) {
+  use _ <- result.try(sql.forget(conn, session))
+  let target = opening.dest
+  sql.bind(
+    conn,
+    session,
+    opening.token,
+    target.endpoint,
+    target.workspace,
+    target.human,
+    target.assistant,
+    ids.random_hex(16),
+    int.max(floor, opening.upper),
+    floor,
+  )
 }
 
 pub type Inspection {

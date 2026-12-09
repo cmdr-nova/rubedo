@@ -152,59 +152,68 @@ fn plan(limits: types.ImageLimits, image: types.Image) -> Option(Plan) {
   let fidelity = limits.fidelity
   let readable = list.contains(limits.media, mime_type)
   case types.media_kind(image), fidelity.audio, fidelity.video {
-    types.Picture, _, _ if width > limits.max_edge || height > limits.max_edge -> {
-      let edge = int.to_string(limits.max_edge)
-      Some(Plan(
-        profile: version <> ":fit:" <> edge,
-        description: " picture(s) scaled to fit within " <> edge <> " px",
-        encoding: FitPicture(limits.max_edge),
-      ))
-    }
+    types.Picture, _, _ if width > limits.max_edge || height > limits.max_edge ->
+      Some(picture_plan(limits.max_edge))
     _, _, _ if !readable || bytes < smallest -> None
-    types.Audio, Some(audio), _ ->
-      case
-        list.contains(audio.sources, mime_type)
-        && list.contains(limits.media, "audio/mpeg")
-      {
-        True ->
-          Some(Plan(
-            profile: string.join([version, "mp3", ..sound_profile(audio)], ":"),
-            description: " clip(s) sent re-encoded as "
-              <> sound(audio)
-              <> " MP3",
-            encoding: EncodeClip("audio/mpeg", transcode.audio(_, audio)),
-          ))
-        False -> None
-      }
-    types.Video, _, Some(video) ->
-      case list.contains(limits.media, "video/mp4") {
-        True -> {
-          let fps = option.unwrap(types.clip_fps(image), video.fps)
-          Some(Plan(
-            profile: string.join(
-              [
-                version,
-                "mp4",
-                int.to_string(video.edge),
-                float.to_string(fps),
-                ..sound_profile(video.audio)
-              ],
-              ":",
-            ),
-            description: " clip(s) sent re-encoded as H.264 MP4 at "
-              <> types.decimal(fps)
-              <> " fps within "
-              <> int.to_string(video.edge)
-              <> " px, with "
-              <> sound(video.audio)
-              <> " sound",
-            encoding: EncodeClip("video/mp4", transcode.video(_, video, fps)),
-          ))
-        }
-        False -> None
-      }
+    types.Audio, Some(audio), _ -> plan_audio(limits, mime_type, audio)
+    types.Video, _, Some(video) -> plan_video(limits, image, video)
     _, _, _ -> None
   }
+}
+
+fn picture_plan(max_edge: Int) -> Plan {
+  let edge = int.to_string(max_edge)
+  Plan(
+    profile: version <> ":fit:" <> edge,
+    description: " picture(s) scaled to fit within " <> edge <> " px",
+    encoding: FitPicture(max_edge),
+  )
+}
+
+fn plan_audio(
+  limits: types.ImageLimits,
+  mime_type: String,
+  audio: types.AudioCopy,
+) -> Option(Plan) {
+  use <- bool.guard(
+    !list.contains(audio.sources, mime_type)
+      || !list.contains(limits.media, "audio/mpeg"),
+    None,
+  )
+  Some(Plan(
+    profile: string.join([version, "mp3", ..sound_profile(audio)], ":"),
+    description: " clip(s) sent re-encoded as " <> sound(audio) <> " MP3",
+    encoding: EncodeClip("audio/mpeg", transcode.audio(_, audio)),
+  ))
+}
+
+fn plan_video(
+  limits: types.ImageLimits,
+  image: types.Image,
+  video: types.VideoCopy,
+) -> Option(Plan) {
+  use <- bool.guard(!list.contains(limits.media, "video/mp4"), None)
+  let fps = option.unwrap(types.clip_fps(image), video.fps)
+  Some(Plan(
+    profile: string.join(
+      [
+        version,
+        "mp4",
+        int.to_string(video.edge),
+        float.to_string(fps),
+        ..sound_profile(video.audio)
+      ],
+      ":",
+    ),
+    description: " clip(s) sent re-encoded as H.264 MP4 at "
+      <> types.decimal(fps)
+      <> " fps within "
+      <> int.to_string(video.edge)
+      <> " px, with "
+      <> sound(video.audio)
+      <> " sound",
+    encoding: EncodeClip("video/mp4", transcode.video(_, video, fps)),
+  ))
 }
 
 fn sound_profile(audio: types.AudioCopy) -> List(String) {

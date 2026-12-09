@@ -469,44 +469,62 @@ fn settle_failure(
   )
   case head {
     Some(head) if head.source_key == message.source_key ->
-      case failure {
-        client.Unknown(_) if message.attempted == 0 && head.attempted == 1 ->
-          Ok(More)
-        client.Unknown(_) if head.attempted == 1 -> {
-          use _ <- result.map(sql.unconfirmed(
-            conn,
-            unconfirmed,
-            albedo_clock.system_ms() + 60_000,
-            row.session,
-            row.grant_token,
-          ))
-          Later(60_000)
-        }
-        client.Retry(_) | client.Unknown(_) -> {
-          let delay = backoff(row.failures)
-          use _ <- result.map(sql.defer(
-            conn,
-            albedo_clock.system_ms() + delay,
-            row.session,
-            row.grant_token,
-          ))
-          Later(delay)
-        }
-        client.Refused(reason) | client.Absent(reason) -> {
-          use current <- result.try(
-            sql.binding(conn, row.session) |> albedo_sqlite.optional_first,
-          )
-          case current {
-            Some(binding)
-              if binding.clone_requested == 1
-              && head.copy_remote == ""
-              && head.attempted == 0
-            -> Ok(More)
-            _ -> block_failure(conn, row, reason)
-          }
-        }
-      }
+      settle_head_failure(conn, row, message, head, failure)
     _ -> Ok(More)
+  }
+}
+
+fn settle_head_failure(
+  conn: sqlight.Connection,
+  row: sql.BindingRow,
+  message: sql.PendingRow,
+  head: sql.PendingRow,
+  failure: client.Failure,
+) -> Result(Next, String) {
+  case failure {
+    client.Unknown(_) if message.attempted == 0 && head.attempted == 1 ->
+      Ok(More)
+    client.Unknown(_) if head.attempted == 1 -> {
+      use _ <- result.map(sql.unconfirmed(
+        conn,
+        unconfirmed,
+        albedo_clock.system_ms() + 60_000,
+        row.session,
+        row.grant_token,
+      ))
+      Later(60_000)
+    }
+    client.Retry(_) | client.Unknown(_) -> {
+      let delay = backoff(row.failures)
+      use _ <- result.map(sql.defer(
+        conn,
+        albedo_clock.system_ms() + delay,
+        row.session,
+        row.grant_token,
+      ))
+      Later(delay)
+    }
+    client.Refused(reason) | client.Absent(reason) ->
+      settle_refused(conn, row, head, reason)
+  }
+}
+
+fn settle_refused(
+  conn: sqlight.Connection,
+  row: sql.BindingRow,
+  head: sql.PendingRow,
+  reason: String,
+) -> Result(Next, String) {
+  use current <- result.try(
+    sql.binding(conn, row.session) |> albedo_sqlite.optional_first,
+  )
+  case current {
+    Some(binding)
+      if binding.clone_requested == 1
+      && head.copy_remote == ""
+      && head.attempted == 0
+    -> Ok(More)
+    _ -> block_failure(conn, row, reason)
   }
 }
 

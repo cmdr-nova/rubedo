@@ -198,52 +198,62 @@ fn supersede(model: Model) -> Model {
 /// robot-docs/sessions.md, not from `session_naming`.
 fn step(model: Model, op: Op) -> #(Model, Bool) {
   case op {
-    Human(reply) -> {
-      let text = message_text(model.messages)
-      let model = Model(..model, latest: text, messages: model.messages + 1)
-      case model.attempted {
-        0 ->
-          case model.person, model.by_model, model.job {
-            None, None, None -> #(
-              start(Model(..model, attempted: 2), True, reply),
-              False,
-            )
-            // A named session's first message starts nothing, and nothing
-            // later is a first message.
-            _, _, _ -> #(Model(..model, attempted: 1), False)
-          }
-        _ -> #(model, False)
-      }
-    }
+    Human(reply) -> human_step(model, reply)
     Note -> #(model, False)
     Person(name) -> #(
       Model(..supersede(model), person: option.map(name, person_name)),
       False,
     )
-    ModelRename(n) ->
-      case model.person {
-        Some(_) -> #(model, True)
-        None -> #(Model(..stop(model), by_model: Some(model_name(n))), False)
-      }
-    Regenerate(reply) ->
-      case model.job, model.messages {
-        Some(_), _ -> #(model, True)
-        // With no human text to name it fails before asking the provider.
-        None, 0 -> #(model, False)
-        None, _ -> #(start(model, False, reply), False)
-      }
+    ModelRename(n) -> model_rename_step(model, n)
+    Regenerate(reply) -> regenerate_step(model, reply)
     Release -> #(settle(model, True), False)
     Interrupt -> #(stop(model), False)
     Archive(_) -> #(model, False)
-    Restart(reply) -> {
-      // Closing cancels the job without settling an initial attempt, so
-      // the reload retries it while nobody has named the session.
-      let model = Model(..model, job: None)
-      case model.attempted, model.person, model.by_model {
-        2, None, None -> #(start(model, True, reply), False)
-        _, _, _ -> #(model, False)
+    Restart(reply) -> restart_step(model, reply)
+  }
+}
+
+fn human_step(model: Model, reply: Title) -> #(Model, Bool) {
+  let text = message_text(model.messages)
+  let model = Model(..model, latest: text, messages: model.messages + 1)
+  case model.attempted {
+    0 ->
+      case model.person, model.by_model, model.job {
+        None, None, None -> #(
+          start(Model(..model, attempted: 2), True, reply),
+          False,
+        )
+        // A named session's first message starts nothing, and nothing
+        // later is a first message.
+        _, _, _ -> #(Model(..model, attempted: 1), False)
       }
-    }
+    _ -> #(model, False)
+  }
+}
+
+fn model_rename_step(model: Model, n: Int) -> #(Model, Bool) {
+  case model.person {
+    Some(_) -> #(model, True)
+    None -> #(Model(..stop(model), by_model: Some(model_name(n))), False)
+  }
+}
+
+fn regenerate_step(model: Model, reply: Title) -> #(Model, Bool) {
+  case model.job, model.messages {
+    Some(_), _ -> #(model, True)
+    // With no human text to name it fails before asking the provider.
+    None, 0 -> #(model, False)
+    None, _ -> #(start(model, False, reply), False)
+  }
+}
+
+fn restart_step(model: Model, reply: Title) -> #(Model, Bool) {
+  // Closing cancels the job without settling an initial attempt, so
+  // the reload retries it while nobody has named the session.
+  let model = Model(..model, job: None)
+  case model.attempted, model.person, model.by_model {
+    2, None, None -> #(start(model, True, reply), False)
+    _, _, _ -> #(model, False)
   }
 }
 

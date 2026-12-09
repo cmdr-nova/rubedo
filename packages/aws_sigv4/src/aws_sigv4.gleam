@@ -210,21 +210,38 @@ fn canonical_path(path: String) -> String {
 fn encode_path(bytes: BitArray, encoded: List(String)) -> String {
   case bytes {
     <<>> -> encoded |> list.reverse |> string.concat
-    <<byte, rest:bytes>> -> {
-      let escaped = case byte {
-        byte if byte >= 65 && byte <= 90 -> ascii(byte)
-        byte if byte >= 97 && byte <= 122 -> ascii(byte)
-        byte if byte >= 48 && byte <= 57 -> ascii(byte)
-        45 | 46 | 47 | 95 | 126 -> ascii(byte)
-        _ -> "%" <> bit_array.base16_encode(<<byte>>)
-      }
-      encode_path(rest, [escaped, ..encoded])
-    }
+    <<byte, rest:bytes>> ->
+      encode_path(rest, [encode_path_byte(byte), ..encoded])
     _ -> {
       // nolint: avoid_panic -- bit_array.from_string always produces byte-aligned bytes.
       panic as "canonical URI input must contain complete bytes"
     }
   }
+}
+
+fn encode_path_byte(byte: Int) -> String {
+  case is_unreserved_path_byte(byte) {
+    True -> ascii(byte)
+    False -> "%" <> bit_array.base16_encode(<<byte>>)
+  }
+}
+
+fn is_unreserved_path_byte(byte: Int) -> Bool {
+  in_range(byte, 65, 90)
+  || in_range(byte, 97, 122)
+  || in_range(byte, 48, 57)
+  || is_unreserved_path_symbol(byte)
+}
+
+fn is_unreserved_path_symbol(byte: Int) -> Bool {
+  case byte {
+    45 | 46 | 47 | 95 | 126 -> True
+    _ -> False
+  }
+}
+
+fn in_range(value: Int, low: Int, high: Int) -> Bool {
+  value >= low && value <= high
 }
 
 fn ascii(byte: Int) -> String {

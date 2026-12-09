@@ -805,18 +805,39 @@ fn mentions(
   }
   case type_ {
     glance.NamedType(parameters:, ..) ->
-      { inside && context(found, Written(module, type_)) != None }
-      || list.any(parameters, deeper(_, inside))
+      mentions_named(found, module, type_, parameters, inside, deeper)
     glance.TupleType(elements:, ..) -> list.any(elements, deeper(_, inside))
     glance.FunctionType(parameters:, return:, ..) ->
       list.any(parameters, deeper(_, True)) || deeper(return, inside)
     glance.VariableType(name:, ..) ->
-      case dict.get(bindings, name) {
-        Ok(bound) ->
-          depth > 0 && mentions(found, bound, dict.new(), inside, depth - 1)
-        Error(Nil) -> False
-      }
+      mentions_variable(found, bindings, name, inside, depth)
     glance.HoleType(..) -> False
+  }
+}
+
+fn mentions_named(
+  found: Found,
+  module: Sdk,
+  type_: glance.Type,
+  parameters: List(glance.Type),
+  inside: Bool,
+  deeper: fn(glance.Type, Bool) -> Bool,
+) -> Bool {
+  { inside && context(found, Written(module, type_)) != None }
+  || list.any(parameters, deeper(_, inside))
+}
+
+fn mentions_variable(
+  found: Found,
+  bindings: Bindings,
+  name: String,
+  inside: Bool,
+  depth: Int,
+) -> Bool {
+  case dict.get(bindings, name) {
+    Ok(bound) ->
+      depth > 0 && mentions(found, bound, dict.new(), inside, depth - 1)
+    Error(Nil) -> False
   }
 }
 

@@ -208,29 +208,35 @@ pub fn kinds(
 fn row_kind(row: List(Submission)) -> transcript.Kind {
   case row {
     [] -> transcript.Said(None)
-    [first, ..] ->
-      case first.source {
-        turn.Mail(..) | turn.IsolatedEvent(_) -> transcript.Letter
-        turn.JobWake -> transcript.Note("job", first.display)
-        turn.Continue -> transcript.Notice
-        turn.Note(origin) if origin == session_namespace.notice_origin ->
-          transcript.Notice
-        turn.Note(origin) -> transcript.Note(origin, first.display)
-        turn.Chat if first.skill != None ->
-          case first.skill {
-            Some(skill) -> transcript.Activation(first.display, skill)
-            None -> transcript.Said(None)
-          }
-        turn.Chat | turn.Acp | turn.Shell(_) ->
-          transcript.Said(case row_input(row) {
-            types.User(text) | types.UserImage(text, _) ->
-              case text == first.display {
-                True -> None
-                False -> Some(first.display)
-              }
-            _ -> None
-          })
-      }
+    [first, ..] -> submission_row_kind(row, first)
+  }
+}
+
+fn submission_row_kind(
+  row: List(Submission),
+  first: Submission,
+) -> transcript.Kind {
+  case first.source, first.skill {
+    turn.Mail(..), _ | turn.IsolatedEvent(_), _ -> transcript.Letter
+    turn.JobWake, _ -> transcript.Note("job", first.display)
+    turn.Continue, _ -> transcript.Notice
+    turn.Note(origin), _ if origin == session_namespace.notice_origin ->
+      transcript.Notice
+    turn.Note(origin), _ -> transcript.Note(origin, first.display)
+    turn.Chat, Some(skill) -> transcript.Activation(first.display, skill)
+    turn.Chat, None | turn.Acp, _ | turn.Shell(_), _ ->
+      transcript.Said(said_display(row, first.display))
+  }
+}
+
+fn said_display(
+  row: List(Submission),
+  display: String,
+) -> option.Option(String) {
+  case row_input(row) {
+    types.User(text) | types.UserImage(text, _) if text != display ->
+      Some(display)
+    _ -> None
   }
 }
 

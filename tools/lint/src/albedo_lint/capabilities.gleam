@@ -455,22 +455,9 @@ fn expression_reads(
       location,
       glance.FieldAccess(_, glance.Variable(_, name), field) as container,
       label,
-    ) -> {
-      let held = case dict.get(env, name) {
-        Ok(context) ->
-          case held_by(scope, context, field) {
-            Some(holder) -> holder_reads(scope, holder, label, location)
-            None -> []
-          }
-        Error(Nil) -> []
-      }
-      list.append(walk(container), held)
-    }
+    ) -> nested_field_reads(scope, env, container, name, field, label, location)
     glance.Variable(location, name) ->
-      case dict.has_key(env, name) {
-        True -> []
-        False -> granting(scope, None, name, location)
-      }
+      variable_reads(scope, env, name, location)
     glance.FieldAccess(_, container, _) -> walk(container)
     glance.NegateInt(_, value) -> walk(value)
     glance.NegateBool(_, value) -> walk(value)
@@ -504,35 +491,87 @@ fn expression_reads(
       call_reads(scope, env, function, arguments)
     glance.TupleIndex(_, tuple, _) -> walk(tuple)
     glance.FnCapture(_, _, function, before, after) ->
-      list.flatten([
-        walk(function),
-        list.flat_map(list.append(before, after), fn(argument) {
-          case argument {
-            glance.LabelledField(item:, ..) -> walk(item)
-            glance.UnlabelledField(item) -> walk(item)
-            glance.ShorthandField(..) -> []
-          }
-        }),
-      ])
+      capture_reads(scope, env, function, before, after)
     glance.BitString(_, segments) ->
       list.flat_map(segments, fn(segment) { walk(segment.0) })
     glance.Case(_, subjects, clauses) ->
-      list.append(
-        list.flat_map(subjects, walk),
-        list.flat_map(clauses, fn(clause) {
-          let patterns = list.flatten(clause.patterns)
-          let env = list.fold(patterns, env, shadow)
-          list.flatten([
-            list.flat_map(patterns, pattern_reads(scope, _)),
-            optional_reads(scope, env, clause.guard),
-            expression_reads(scope, env, clause.body),
-          ])
-        }),
-      )
+      case_reads(scope, env, subjects, clauses)
     glance.BinaryOperator(_, _, left, right) ->
       list.append(walk(left), walk(right))
     _ -> []
   }
+}
+
+fn nested_field_reads(
+  scope: Scope,
+  env: Env,
+  container: glance.Expression,
+  name: String,
+  field: String,
+  label: String,
+  location: glance.Span,
+) -> List(Read) {
+  let held = case dict.get(env, name) {
+    Ok(context) ->
+      case held_by(scope, context, field) {
+        Some(holder) -> holder_reads(scope, holder, label, location)
+        None -> []
+      }
+    Error(Nil) -> []
+  }
+  list.append(expression_reads(scope, env, container), held)
+}
+
+fn variable_reads(
+  scope: Scope,
+  env: Env,
+  name: String,
+  location: glance.Span,
+) -> List(Read) {
+  case dict.has_key(env, name) {
+    True -> []
+    False -> granting(scope, None, name, location)
+  }
+}
+
+fn capture_reads(
+  scope: Scope,
+  env: Env,
+  function: glance.Expression,
+  before: List(glance.Field(glance.Expression)),
+  after: List(glance.Field(glance.Expression)),
+) -> List(Read) {
+  let walk = expression_reads(scope, env, _)
+  list.flatten([
+    walk(function),
+    list.flat_map(list.append(before, after), fn(argument) {
+      case argument {
+        glance.LabelledField(item:, ..) -> walk(item)
+        glance.UnlabelledField(item) -> walk(item)
+        glance.ShorthandField(..) -> []
+      }
+    }),
+  ])
+}
+
+fn case_reads(
+  scope: Scope,
+  env: Env,
+  subjects: List(glance.Expression),
+  clauses: List(glance.Clause),
+) -> List(Read) {
+  list.append(
+    list.flat_map(subjects, expression_reads(scope, env, _)),
+    list.flat_map(clauses, fn(clause) {
+      let patterns = list.flatten(clause.patterns)
+      let env = list.fold(patterns, env, shadow)
+      list.flatten([
+        list.flat_map(patterns, pattern_reads(scope, _)),
+        optional_reads(scope, env, clause.guard),
+        expression_reads(scope, env, clause.body),
+      ])
+    }),
+  )
 }
 
 fn field_reads(

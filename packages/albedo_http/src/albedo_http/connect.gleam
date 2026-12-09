@@ -212,73 +212,124 @@ fn choose(
         deadline_ms,
       )
     }
-    _, _, _ ->
-      case receive_event(coordinator, wait_until(later, deadline_ms)) {
-        #(Reported(Ready(pid, socket, adopt_subject)), coordinator) ->
-          case find(coordinator.attempts, pid) {
-            Ok(attempt) ->
-              case
-                adopt(coordinator, attempt, adopt_subject, socket, deadline_ms)
-              {
-                #(Ok(socket), coordinator) -> #(Ok(socket), coordinator)
-                #(Error(reason), coordinator) ->
-                  failed(
-                    coordinator,
-                    pending,
-                    later,
-                    failures,
-                    attempt,
-                    Transferring,
-                    reason,
-                    deadline_ms,
-                  )
-              }
-            Error(Nil) ->
-              choose(coordinator, pending, later, failures, deadline_ms)
-          }
-        #(Reported(Failed(pid, phase, reason)), coordinator) ->
-          case find(coordinator.attempts, pid) {
-            Ok(attempt) ->
-              failed(
-                coordinator,
-                pending,
-                later,
-                failures,
-                attempt,
-                phase,
-                reason,
-                deadline_ms,
-              )
-            Error(Nil) ->
-              choose(coordinator, pending, later, failures, deadline_ms)
-          }
-        #(AttemptDown(pid, monitor, reason), coordinator) -> {
-          let attempt =
-            list.find(coordinator.attempts, fn(attempt) {
-              attempt.pid == pid && attempt.monitor == monitor
-            })
-          let coordinator = forget(coordinator, pid)
-          case attempt, list.contains(coordinator.reported, pid) {
-            Ok(attempt), False ->
-              failed(
-                coordinator,
-                pending,
-                later,
-                failures,
-                attempt,
-                Connecting,
-                coerce(AttemptExit(reason)),
-                deadline_ms,
-              )
-            _, _ -> choose(coordinator, pending, later, failures, deadline_ms)
-          }
-        }
-        #(Ignored, coordinator) ->
-          choose(coordinator, pending, later, failures, deadline_ms)
-        // The deadline, or the stagger: the next pass tells which.
-        #(WaitExpired, coordinator) ->
-          choose(coordinator, pending, later, failures, deadline_ms)
+    _, _, _ -> {
+      let #(event, coordinator) =
+        receive_event(coordinator, wait_until(later, deadline_ms))
+      handle_event(event, coordinator, pending, later, failures, deadline_ms)
+    }
+  }
+}
+
+fn handle_event(
+  event: Event,
+  coordinator: Coordinator,
+  pending: List(Attempt),
+  later: Later,
+  failures: List(Failure),
+  deadline_ms: Int,
+) -> #(Result(Socket, Error), Coordinator) {
+  case event {
+    Reported(Ready(pid, socket, adopt_subject)) ->
+      handle_ready(
+        coordinator,
+        pending,
+        later,
+        failures,
+        pid,
+        socket,
+        adopt_subject,
+        deadline_ms,
+      )
+    Reported(Failed(pid, phase, reason)) ->
+      case find(coordinator.attempts, pid) {
+        Ok(attempt) ->
+          failed(
+            coordinator,
+            pending,
+            later,
+            failures,
+            attempt,
+            phase,
+            reason,
+            deadline_ms,
+          )
+        Error(Nil) -> choose(coordinator, pending, later, failures, deadline_ms)
       }
+    AttemptDown(pid, monitor, reason) ->
+      handle_attempt_down(
+        coordinator,
+        pending,
+        later,
+        failures,
+        pid,
+        monitor,
+        reason,
+        deadline_ms,
+      )
+    // The deadline, or the stagger: the next pass tells which.
+    Ignored | WaitExpired ->
+      choose(coordinator, pending, later, failures, deadline_ms)
+  }
+}
+
+fn handle_ready(
+  coordinator: Coordinator,
+  pending: List(Attempt),
+  later: Later,
+  failures: List(Failure),
+  pid: Pid,
+  socket: Socket,
+  adopt_subject: Subject(Nil),
+  deadline_ms: Int,
+) -> #(Result(Socket, Error), Coordinator) {
+  case find(coordinator.attempts, pid) {
+    Error(Nil) -> choose(coordinator, pending, later, failures, deadline_ms)
+    Ok(attempt) ->
+      case adopt(coordinator, attempt, adopt_subject, socket, deadline_ms) {
+        #(Ok(socket), coordinator) -> #(Ok(socket), coordinator)
+        #(Error(reason), coordinator) ->
+          failed(
+            coordinator,
+            pending,
+            later,
+            failures,
+            attempt,
+            Transferring,
+            reason,
+            deadline_ms,
+          )
+      }
+  }
+}
+
+fn handle_attempt_down(
+  coordinator: Coordinator,
+  pending: List(Attempt),
+  later: Later,
+  failures: List(Failure),
+  pid: Pid,
+  monitor: Monitor,
+  reason: Dynamic,
+  deadline_ms: Int,
+) -> #(Result(Socket, Error), Coordinator) {
+  let attempt =
+    list.find(coordinator.attempts, fn(attempt) {
+      attempt.pid == pid && attempt.monitor == monitor
+    })
+  let coordinator = forget(coordinator, pid)
+  case attempt, list.contains(coordinator.reported, pid) {
+    Ok(attempt), False ->
+      failed(
+        coordinator,
+        pending,
+        later,
+        failures,
+        attempt,
+        Connecting,
+        coerce(AttemptExit(reason)),
+        deadline_ms,
+      )
+    _, _ -> choose(coordinator, pending, later, failures, deadline_ms)
   }
 }
 

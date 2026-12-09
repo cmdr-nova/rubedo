@@ -228,64 +228,78 @@ fn step(
     Retry(units, followed) ->
       step(ledger, layer, model, Truncate(units, followed), index)
       |> step(ledger, layer, _, Turn, index)
-    Truncate(units, followed) -> {
-      let history = list.take(model.history, 2 * units)
-      let assert Ok(Nil) = case followed {
-        True ->
-          storage.query(storage.new(ledger, "notes", notes.tables), fn(db) {
-            follower()(
-              follow.Context(db, worktree.no_origins()),
-              follow.Truncated("notes", 2 * units),
-            )
-          })
-        False -> Ok(Nil)
-      }
-      case followed || model.covered > list.length(history) {
-        True -> Model(history:, notes: None, covered: 0)
-        False -> Model(..model, history:)
-      }
-    }
-    Compact(keep, replay, fail) -> {
-      let log = process.new_subject()
-      let kept = tail(model.history, keep)
-      let evicted =
-        list.take(model.history, list.length(model.history) - list.length(kept))
-      let written = "notes after step " <> int.to_string(index) <> "."
-      let current = list.append(model.history, [types.User("current")])
-      let assert Ok(prepared) =
-        layer.compact(
-          context(ledger, log, replay, fail, current, written),
-          model.history,
-          compaction.Prepared([fold, ..kept], Some(observation()), True, 1),
-        )
-      let fresh = list.drop(evicted, model.covered)
-      let separate = Asked(model.notes, fresh, None)
-      let #(want_asked, succeeds) = case fresh, replay, fail {
-        [], _, _ -> #([], False)
-        _, True, Never -> #([Asked(None, [], Some(current))], True)
-        _, True, ReplayOnly -> #(
-          [Asked(None, [], Some(current)), separate],
-          True,
-        )
-        _, True, Always -> #([Asked(None, [], Some(current)), separate], False)
-        _, False, Always -> #([separate], False)
-        _, False, _ -> #([separate], True)
-      }
-      drain(log, []) |> should.equal(want_asked)
-      let model = case succeeds {
-        True ->
-          Model(..model, notes: Some(written), covered: list.length(evicted))
-        False -> model
-      }
-      check_shown(prepared, model, kept)
-      // A failed rewrite says so, and the compaction still stands.
-      let assert Some(seen) = prepared.observation
-      string.contains(seen.source, "notes refresh failed")
-      |> should.equal(fresh != [] && !succeeds)
-      prepared.compacted |> should.be_true
-      model
-    }
+    Truncate(units, followed) -> truncate_step(ledger, model, units, followed)
+    Compact(keep, replay, fail) ->
+      compact_step(ledger, layer, model, keep, replay, fail, index)
   }
+}
+
+fn truncate_step(
+  ledger: store.Store,
+  model: Model,
+  units: Int,
+  followed: Bool,
+) -> Model {
+  let history = list.take(model.history, 2 * units)
+  let assert Ok(Nil) = case followed {
+    True ->
+      storage.query(storage.new(ledger, "notes", notes.tables), fn(db) {
+        follower()(
+          follow.Context(db, worktree.no_origins()),
+          follow.Truncated("notes", 2 * units),
+        )
+      })
+    False -> Ok(Nil)
+  }
+  case followed || model.covered > list.length(history) {
+    True -> Model(history:, notes: None, covered: 0)
+    False -> Model(..model, history:)
+  }
+}
+
+fn compact_step(
+  ledger: store.Store,
+  layer: compaction.Notes,
+  model: Model,
+  keep: Int,
+  replay: Bool,
+  fail: Fail,
+  index: Int,
+) -> Model {
+  let log = process.new_subject()
+  let kept = tail(model.history, keep)
+  let evicted =
+    list.take(model.history, list.length(model.history) - list.length(kept))
+  let written = "notes after step " <> int.to_string(index) <> "."
+  let current = list.append(model.history, [types.User("current")])
+  let assert Ok(prepared) =
+    layer.compact(
+      context(ledger, log, replay, fail, current, written),
+      model.history,
+      compaction.Prepared([fold, ..kept], Some(observation()), True, 1),
+    )
+  let fresh = list.drop(evicted, model.covered)
+  let separate = Asked(model.notes, fresh, None)
+  let #(want_asked, succeeds) = case fresh, replay, fail {
+    [], _, _ -> #([], False)
+    _, True, Never -> #([Asked(None, [], Some(current))], True)
+    _, True, ReplayOnly -> #([Asked(None, [], Some(current)), separate], True)
+    _, True, Always -> #([Asked(None, [], Some(current)), separate], False)
+    _, False, Always -> #([separate], False)
+    _, False, _ -> #([separate], True)
+  }
+  drain(log, []) |> should.equal(want_asked)
+  let model = case succeeds {
+    True -> Model(..model, notes: Some(written), covered: list.length(evicted))
+    False -> model
+  }
+  check_shown(prepared, model, kept)
+  // A failed rewrite says so, and the compaction still stands.
+  let assert Some(seen) = prepared.observation
+  string.contains(seen.source, "notes refresh failed")
+  |> should.equal(fresh != [] && !succeeds)
+  prepared.compacted |> should.be_true
+  model
 }
 
 /// The notes lead the request right after the strategy's folds, and nothing

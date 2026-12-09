@@ -629,40 +629,58 @@ fn copy_entry(
   entry: Entry,
   staging: String,
 ) -> Result(Nil, String) {
-  let refused = fn(why) { "legacy memory " <> relative <> " " <> why }
-  let limit = case entry {
+  let limit = entry_limit(entry)
+  case file_info.read_link(join([from, relative])) {
+    Error(file_info.Missing) -> Ok(Nil)
+    Error(file_info.Unreadable(reason)) -> Error(albedo_file.describe(reason))
+    Ok(found) if found.kind == file_info.Regular ->
+      copy_regular_entry(from, relative, entry, limit, staging)
+    Ok(_) -> Error(refused_entry(relative, "is not a regular file"))
+  }
+}
+
+fn entry_limit(entry: Entry) -> Int {
+  case entry {
     Payload -> max_file
     ImportReceipt -> max_receipt
     Manifest -> 32
   }
-  case file_info.read_link(join([from, relative])) {
-    Error(file_info.Missing) -> Ok(Nil)
-    Error(file_info.Unreadable(reason)) -> Error(albedo_file.describe(reason))
-    Ok(found) if found.kind == file_info.Regular -> {
-      use bytes <- result.try(
-        case albedo_file.read_within(from, relative, limit) {
-          Ok(bytes) -> Ok(bytes)
-          Error(albedo_file.TooLarge) if entry == ImportReceipt ->
-            Error(receipt_too_large)
-          Error(albedo_file.TooLarge) -> Error(refused("is too large"))
-          Error(albedo_file.Unreadable(reason)) ->
-            Error(albedo_file.describe(reason))
-          Error(_) -> Error(refused("is not a regular file"))
-        },
-      )
-      use _ <- result.try(case entry {
-        ImportReceipt -> decode_receipt(bytes) |> result.replace(Nil)
-        Payload | Manifest -> Ok(Nil)
-      })
-      albedo_file.replace(
-        join([staging, relative]),
-        bytes,
-        sync: True,
-        mode: None,
-      )
-      |> result.map_error(fn(error) { albedo_file.describe(error.reason) })
-    }
-    Ok(_) -> Error(refused("is not a regular file"))
+}
+
+fn refused_entry(relative: String, why: String) -> String {
+  "legacy memory " <> relative <> " " <> why
+}
+
+fn copy_regular_entry(
+  from: String,
+  relative: String,
+  entry: Entry,
+  limit: Int,
+  staging: String,
+) -> Result(Nil, String) {
+  use bytes <- result.try(read_legacy_entry(from, relative, entry, limit))
+  use _ <- result.try(case entry {
+    ImportReceipt -> decode_receipt(bytes) |> result.replace(Nil)
+    Payload | Manifest -> Ok(Nil)
+  })
+  albedo_file.replace(join([staging, relative]), bytes, sync: True, mode: None)
+  |> result.map_error(fn(error) { albedo_file.describe(error.reason) })
+}
+
+fn read_legacy_entry(
+  from: String,
+  relative: String,
+  entry: Entry,
+  limit: Int,
+) -> Result(BitArray, String) {
+  case albedo_file.read_within(from, relative, limit) {
+    Ok(bytes) -> Ok(bytes)
+    Error(albedo_file.TooLarge) if entry == ImportReceipt ->
+      Error(receipt_too_large)
+    Error(albedo_file.TooLarge) ->
+      Error(refused_entry(relative, "is too large"))
+    Error(albedo_file.Unreadable(reason)) -> Error(albedo_file.describe(reason))
+    Error(_) -> Error(refused_entry(relative, "is not a regular file"))
   }
 }
 

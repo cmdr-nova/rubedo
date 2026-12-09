@@ -61,82 +61,108 @@ fn post(
 ) -> Result(a, Failure) {
   use key <- result.try(config.api_key(dest) |> result.map_error(Refused))
   let deadline = albedo_clock.monotonic_ms() + budget.total_ms
+  use conn <- result.try(open_connection(dest, path, key, body, request, budget))
+  use <- albedo_http.with_connection_discard_errors(conn)
+  use head <- result.try(receive_headers(conn, deadline, request))
+  decode_response(conn, deadline, head, decoder, request)
+}
+
+fn open_connection(
+  dest: Destination,
+  path: String,
+  key: String,
+  body: json.Json,
+  request: Request,
+  budget: Budget,
+) -> Result(albedo_http.Connection, Failure) {
   use route <- result.try(
     network.resolve(network.Extension("honcho")) |> result.map_error(Refused),
   )
   let guard = case request {
     CreateMessage(claim) | Query(claim) -> Some(claim)
   }
-  use conn <- result.try(
-    albedo_http.open_once_with_timeouts(
-      albedo_http.Options(
-        ..network_context.connection_options(),
-        route:,
-        guard:,
-      ),
-      dest.endpoint <> "/v3/workspaces" <> path,
-      [
-        #("authorization", "Bearer " <> key),
-        #("accept", "application/json"),
-        #("content-type", "application/json"),
-      ],
-      json.to_string_tree(body),
-      connect_ms: int.min(budget.total_ms, connect_ms),
-      header_ms: budget.header_ms,
-    )
-    |> result.map_error(fn(error) {
-      case error {
-        albedo_http.RequestRefused(reason) -> Refused(reason)
-        albedo_http.TimedOut ->
-          failed(request, "Honcho request timed out during connection setup")
-        _ -> failed(request, "Honcho request did not complete")
-      }
-    }),
+  albedo_http.open_once_with_timeouts(
+    albedo_http.Options(..network_context.connection_options(), route:, guard:),
+    dest.endpoint <> "/v3/workspaces" <> path,
+    [
+      #("authorization", "Bearer " <> key),
+      #("accept", "application/json"),
+      #("content-type", "application/json"),
+    ],
+    json.to_string_tree(body),
+    connect_ms: int.min(budget.total_ms, connect_ms),
+    header_ms: budget.header_ms,
   )
-  use <- albedo_http.with_connection_discard_errors(conn)
-  use head <- result.try(
-    albedo_http.receive_until(conn, deadline)
-    |> result.map_error(fn(error) {
-      case error {
-        albedo_http.TimedOut ->
-          failed(request, "Timed out waiting for Honcho response headers")
-        _ -> failed(request, "Missing Honcho response")
-      }
-    }),
-  )
+  |> result.map_error(fn(error) {
+    case error {
+      albedo_http.RequestRefused(reason) -> Refused(reason)
+      albedo_http.TimedOut ->
+        failed(request, "Honcho request timed out during connection setup")
+      _ -> failed(request, "Honcho request did not complete")
+    }
+  })
+}
+
+fn receive_headers(
+  conn: albedo_http.Connection,
+  deadline: Int,
+  request: Request,
+) -> Result(albedo_http.Message, Failure) {
+  albedo_http.receive_until(conn, deadline)
+  |> result.map_error(fn(error) {
+    case error {
+      albedo_http.TimedOut ->
+        failed(request, "Timed out waiting for Honcho response headers")
+      _ -> failed(request, "Missing Honcho response")
+    }
+  })
+}
+
+fn decode_response(
+  conn: albedo_http.Connection,
+  deadline: Int,
+  head: albedo_http.Message,
+  decoder: decode.Decoder(a),
+  request: Request,
+) -> Result(a, Failure) {
   case head {
-    albedo_http.Headers(code, _, final) if code >= 200 && code < 300 -> {
-      use bytes <- result.try(
-        case final {
-          True -> Ok(<<>>)
-          False -> read_body(conn, deadline, 1_048_576, [])
-        }
-        |> result.map_error(failed(request, _)),
-      )
-      use text <- result.try(
-        bit_array.to_string(bytes)
-        |> result.replace_error(failed(
-          request,
-          "Invalid Honcho response encoding",
-        )),
-      )
-      json.parse(text, decoder)
-      |> result.replace_error(failed(
-        request,
-        "Unexpected Honcho response format",
-      ))
-    }
-    albedo_http.Headers(code, _, _) -> {
-      let status = "Honcho returned HTTP " <> int.to_string(code)
-      case code {
-        404 -> Error(Absent(status))
-        429 -> Error(Retry(status))
-        408 | 425 -> Error(failed(request, status))
-        n if n >= 500 -> Error(failed(request, status))
-        _ -> Error(Refused(status))
-      }
-    }
+    albedo_http.Headers(code, _, final) if code >= 200 && code < 300 ->
+      decode_success_body(conn, deadline, final, decoder, request)
+    albedo_http.Headers(code, _, _) -> Error(http_status_failure(request, code))
     _ -> Error(failed(request, "Missing Honcho response headers"))
+  }
+}
+
+fn decode_success_body(
+  conn: albedo_http.Connection,
+  deadline: Int,
+  final: Bool,
+  decoder: decode.Decoder(a),
+  request: Request,
+) -> Result(a, Failure) {
+  use bytes <- result.try(
+    case final {
+      True -> Ok(<<>>)
+      False -> read_body(conn, deadline, 1_048_576, [])
+    }
+    |> result.map_error(failed(request, _)),
+  )
+  use text <- result.try(
+    bit_array.to_string(bytes)
+    |> result.replace_error(failed(request, "Invalid Honcho response encoding")),
+  )
+  json.parse(text, decoder)
+  |> result.replace_error(failed(request, "Unexpected Honcho response format"))
+}
+
+fn http_status_failure(request: Request, code: Int) -> Failure {
+  let status = "Honcho returned HTTP " <> int.to_string(code)
+  case code {
+    404 -> Absent(status)
+    429 -> Retry(status)
+    408 | 425 -> failed(request, status)
+    code if code >= 500 -> failed(request, status)
+    _ -> Refused(status)
   }
 }
 

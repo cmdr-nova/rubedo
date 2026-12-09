@@ -685,38 +685,49 @@ fn handle(event: WorkerEvent, state: Worker) -> Nil {
       send_running(state, <<frame_signal, signal>>)
       worker_loop(state)
     }
-    PortData(<<tag, chunk:bits>>) if tag == frame_data -> {
+    PortData(frame) -> handle_port_data(state, frame)
+    FlushOutput ->
+      worker_loop(flush_output(Worker(..state, flush_timer: None), False))
+    PortExited(status) -> handle_port_exited(state, status)
+    IdleTimeout -> handle_idle_timeout(state)
+    Command(Restart(caller)) -> restart_worker(state, caller)
+    Command(Stop) -> {
+      cancel_idle(state)
+      shutdown_port(state.port)
+      broadcast(state.watchers, TerminalClosed)
+    }
+    Other -> worker_loop(state)
+  }
+}
+
+fn handle_port_data(state: Worker, frame: BitArray) -> Nil {
+  case frame {
+    <<tag, chunk:bits>> if tag == frame_data -> {
       send_port(state.port, <<frame_credit, 1:16>>)
       worker_loop(deliver_output(
         Worker(..state, history: append_history(state.history, chunk)),
         chunk,
       ))
     }
-    FlushOutput ->
-      worker_loop(flush_output(Worker(..state, flush_timer: None), False))
-    PortData(<<tag, code:32-big-signed>>) if tag == frame_exit -> {
+    <<tag, code:32-big-signed>> if tag == frame_exit -> {
       close_port(state.port)
       worker_loop(exited(state, code))
     }
-    PortExited(status) ->
-      case state.status {
-        Running -> worker_loop(exited(state, status))
-        Exited(_) -> worker_loop(Worker(..state, port: None))
-      }
-    IdleTimeout ->
-      case dict.is_empty(state.watchers) {
-        True -> shutdown_port(state.port)
-        False -> worker_loop(Worker(..state, idle_timer: None))
-      }
-    Command(Restart(caller)) -> {
-      restart_worker(state, caller)
-    }
-    Command(Stop) -> {
-      cancel_idle(state)
-      shutdown_port(state.port)
-      broadcast(state.watchers, TerminalClosed)
-    }
-    PortData(_) | Other -> worker_loop(state)
+    _ -> worker_loop(state)
+  }
+}
+
+fn handle_port_exited(state: Worker, status: Int) -> Nil {
+  case state.status {
+    Running -> worker_loop(exited(state, status))
+    Exited(_) -> worker_loop(Worker(..state, port: None))
+  }
+}
+
+fn handle_idle_timeout(state: Worker) -> Nil {
+  case dict.is_empty(state.watchers) {
+    True -> shutdown_port(state.port)
+    False -> worker_loop(Worker(..state, idle_timer: None))
   }
 }
 

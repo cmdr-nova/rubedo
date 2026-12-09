@@ -164,31 +164,34 @@ fn decode(data: BitArray, done: List(BitArray)) -> String {
 fn skip(lead: Int, rest: BitArray) -> BitArray {
   case lead {
     _ if lead >= 0xC2 && lead <= 0xDF -> rest
-    _ if lead >= 0xE0 && lead <= 0xEF -> {
-      let #(low, high) = case lead {
-        0xE0 -> #(0xA0, 0xBF)
-        0xED -> #(0x80, 0x9F)
-        _ -> #(0x80, 0xBF)
-      }
-      case rest {
-        <<b, more:bytes>> if b >= low && b <= high -> more
-        _ -> rest
-      }
-    }
-    _ if lead >= 0xF0 && lead <= 0xF4 -> {
-      let #(low, high) = case lead {
-        0xF0 -> #(0x90, 0xBF)
-        0xF4 -> #(0x80, 0x8F)
-        _ -> #(0x80, 0xBF)
-      }
-      case rest {
-        <<b, c, more:bytes>>
-          if b >= low && b <= high && c >= 0x80 && c <= 0xBF
-        -> more
-        <<b, more:bytes>> if b >= low && b <= high -> more
-        _ -> rest
-      }
-    }
+    _ if lead >= 0xE0 && lead <= 0xEF -> skip_three_byte(lead, rest)
+    _ if lead >= 0xF0 && lead <= 0xF4 -> skip_four_byte(lead, rest)
+    _ -> rest
+  }
+}
+
+fn skip_three_byte(lead: Int, rest: BitArray) -> BitArray {
+  let #(low, high) = case lead {
+    0xE0 -> #(0xA0, 0xBF)
+    0xED -> #(0x80, 0x9F)
+    _ -> #(0x80, 0xBF)
+  }
+  case rest {
+    <<b, more:bytes>> if b >= low && b <= high -> more
+    _ -> rest
+  }
+}
+
+fn skip_four_byte(lead: Int, rest: BitArray) -> BitArray {
+  let #(low, high) = case lead {
+    0xF0 -> #(0x90, 0xBF)
+    0xF4 -> #(0x80, 0x8F)
+    _ -> #(0x80, 0xBF)
+  }
+  case rest {
+    <<b, c, more:bytes>> if b >= low && b <= high && c >= 0x80 && c <= 0xBF ->
+      more
+    <<b, more:bytes>> if b >= low && b <= high -> more
     _ -> rest
   }
 }

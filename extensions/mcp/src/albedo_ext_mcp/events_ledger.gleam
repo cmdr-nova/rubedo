@@ -209,47 +209,55 @@ fn validate(
   bootstrap: events_wire.Batch,
   limits: Limits,
 ) -> Result(Nil, String) {
-  use _ <- result.try(
-    case
-      limits.per_session >= 1
-      && limits.per_session <= 1024
-      && limits.overall >= 1
-      && limits.overall <= 4096
-    {
-      True -> Ok(Nil)
-      False ->
-        Error(
-          "Events per session must be between 1 and 1024. Events per daemon must be between 1 and 4096.",
-        )
-    },
-  )
-  use _ <- result.try(
-    case
-      server != ""
-      && string.code_unit_size(server) <= 256
-      && name != ""
-      && string.code_unit_size(name) <= 256
-    {
-      True -> Ok(Nil)
-      False -> Error("MCP server and event names must be 1..256 bytes")
-    },
-  )
-  use _ <- result.try(case string.code_unit_size(arguments) <= argument_bytes {
-    True -> Ok(Nil)
-    False -> Error("MCP subscription arguments exceed 16 KiB")
-  })
-  use _ <- result.try(
-    json.parse(arguments, decode.dict(decode.string, decode.dynamic))
-    |> result.replace_error("MCP subscription arguments must be a JSON object"),
-  )
-  use _ <- result.try(case max_age_ms {
-    None -> Ok(Nil)
-    Some(ms) if ms >= 0 && ms <= 2_678_400_000 -> Ok(Nil)
-    _ -> Error("max_age_ms must be within 0..2678400000")
-  })
+  use _ <- result.try(validate_limits(limits))
+  use _ <- result.try(validate_names(server, name))
+  use _ <- result.try(validate_arguments(arguments))
+  use _ <- result.try(validate_max_age(max_age_ms))
   case bootstrap.events {
     [] -> Ok(Nil)
     _ -> Error("the null-cursor bootstrap poll returned occurrences")
+  }
+}
+
+fn validate_limits(limits: Limits) -> Result(Nil, String) {
+  use <- bool.guard(
+    when: limits.per_session >= 1
+      && limits.per_session <= 1024
+      && limits.overall >= 1
+      && limits.overall <= 4096,
+    return: Ok(Nil),
+  )
+  Error(
+    "Events per session must be between 1 and 1024. Events per daemon must be between 1 and 4096.",
+  )
+}
+
+fn validate_names(server: String, name: String) -> Result(Nil, String) {
+  use <- bool.guard(
+    when: server != ""
+      && string.code_unit_size(server) <= 256
+      && name != ""
+      && string.code_unit_size(name) <= 256,
+    return: Ok(Nil),
+  )
+  Error("MCP server and event names must be 1..256 bytes")
+}
+
+fn validate_arguments(arguments: String) -> Result(Nil, String) {
+  use <- bool.guard(
+    when: string.code_unit_size(arguments) > argument_bytes,
+    return: Error("MCP subscription arguments exceed 16 KiB"),
+  )
+  json.parse(arguments, decode.dict(decode.string, decode.dynamic))
+  |> result.replace(Nil)
+  |> result.replace_error("MCP subscription arguments must be a JSON object")
+}
+
+fn validate_max_age(max_age_ms: Option(Int)) -> Result(Nil, String) {
+  case max_age_ms {
+    None -> Ok(Nil)
+    Some(ms) if ms >= 0 && ms <= 2_678_400_000 -> Ok(Nil)
+    _ -> Error("max_age_ms must be within 0..2678400000")
   }
 }
 

@@ -550,18 +550,32 @@ fn read_hashed(
 }
 
 fn verify_cells(row: BitArray, columns: Int) -> Result(Nil, String) {
-  case row, columns {
-    <<>>, 0 -> Ok(Nil)
-    <<0, rest:bytes>>, n if n > 0 -> verify_cells(rest, n - 1)
-    <<1, _:64-big-signed, rest:bytes>>, n if n > 0 -> verify_cells(rest, n - 1)
-    <<2, _:float-64-big, rest:bytes>>, n if n > 0 -> verify_cells(rest, n - 1)
-    <<3, size:32, value:bytes-size(size), rest:bytes>>, n if n > 0 -> {
+  case columns == 0 {
+    True ->
+      case row {
+        <<>> -> Ok(Nil)
+        _ -> Error("invalid transfer row cells")
+      }
+    False ->
+      case columns > 0 {
+        False -> Error("invalid transfer row cells")
+        True -> verify_next_cell(row, columns)
+      }
+  }
+}
+
+fn verify_next_cell(row: BitArray, columns: Int) -> Result(Nil, String) {
+  case row {
+    <<0, rest:bytes>> -> verify_cells(rest, columns - 1)
+    <<1, _:64-big-signed, rest:bytes>> -> verify_cells(rest, columns - 1)
+    <<2, _:float-64-big, rest:bytes>> -> verify_cells(rest, columns - 1)
+    <<3, size:32, value:bytes-size(size), rest:bytes>> -> {
       use Nil <- result.try(valid_utf8(value))
-      verify_cells(rest, n - 1)
+      verify_cells(rest, columns - 1)
     }
-    <<4, size:32, _:bytes-size(size), rest:bytes>>, n if n > 0 ->
-      verify_cells(rest, n - 1)
-    _, _ -> Error("invalid transfer row cells")
+    <<4, size:32, _:bytes-size(size), rest:bytes>> ->
+      verify_cells(rest, columns - 1)
+    _ -> Error("invalid transfer row cells")
   }
 }
 
@@ -967,14 +981,7 @@ fn change(
 ) -> Result(Cell, String) {
   case step, cell {
     Shift(_), Null -> Ok(Null)
-    Shift(offset), Integer(value) if value > 0 -> {
-      use Nil <- result.map(require(
-        value <= max_int - offset,
-        "shifted transfer number overflows",
-      ))
-      Integer(value + offset)
-    }
-    Shift(_), Integer(value) -> Ok(Integer(value))
+    Shift(offset), Integer(value) -> shift_integer(offset, value)
     Shift(_), _ ->
       Error(name <> "." <> column <> " holds a value that is not a number")
     Workspace(source, destination), Text(value) ->
@@ -989,13 +996,24 @@ fn change(
       rewritten(name, column, rewrite, value) |> result.map(Blob)
     Rewrite(_), _ -> Ok(cell)
     Reference(_), Null -> Ok(Null)
-    Reference(probe), _ -> {
-      use found <- result.map(exists(probe, [cell]))
-      case found {
-        True -> cell
-        False -> Null
-      }
-    }
+    Reference(probe), _ -> resolve_reference(probe, cell)
+  }
+}
+
+fn shift_integer(offset: Int, value: Int) -> Result(Cell, String) {
+  use <- bool.guard(value <= 0, Ok(Integer(value)))
+  use Nil <- result.map(require(
+    value <= max_int - offset,
+    "shifted transfer number overflows",
+  ))
+  Integer(value + offset)
+}
+
+fn resolve_reference(probe: Probe, cell: Cell) -> Result(Cell, String) {
+  use found <- result.map(exists(probe, [cell]))
+  case found {
+    True -> cell
+    False -> Null
   }
 }
 

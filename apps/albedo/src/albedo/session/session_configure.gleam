@@ -77,34 +77,18 @@ pub fn change(
     ))
     // A new model/profile must not inherit a previous billable opt-in.
     let candidate = reset_model_options(candidate, current, patch)
-    let cyber_changed = candidate.cyber_access != current.cyber_access
-    let fast_changed = candidate.fast != current.fast
-    let model_changed =
-      candidate.provider_profile != current.provider_profile
-      || candidate.model != current.model
-      || candidate.effort != current.effort
-    let window_changed = candidate.context_window != current.context_window
-    let selection_changed = candidate.selection != current.selection
-    let prompts_changed = patch.prompts != None || patch.assistant_name != None
-    let requires_idle =
-      selection_changed
-      || prompts_changed
-      || {
-        { model_changed || fast_changed || cyber_changed }
-        && !is_switch(request)
-      }
+    let diff = configuration_diff(candidate, current, patch, request)
     use <- bool.guard(
-      requires_idle
-        && { turn.running(state.activity) != None || state.booting != None },
+      diff.requires_idle && is_session_busy(state),
       Error(refusal.Busy("session_busy")),
     )
     use #(state, observed_provider, candidate) <- result.try(
-      validate_requested_model(state, candidate, request, model_changed),
+      validate_requested_model(state, candidate, request, diff.model_changed),
     )
     use observed_provider <- result.try(validate_fast_mode(
       state,
       candidate,
-      fast_changed || model_changed || patch.fast == Some(True),
+      diff.fast_changed || diff.model_changed || patch.fast == Some(True),
       observed_provider,
     ))
     use observed_provider <- result.try(validate_cyber_access(
@@ -114,14 +98,10 @@ pub fn change(
       patch,
       observed_provider,
     ))
-    let protocol = case observed_provider {
-      Some(provider) -> provider.protocol
-      None -> state.info.protocol
-    }
+    let protocol = resolved_protocol(observed_provider, state.info.protocol)
     let model_changed =
-      candidate.provider_profile != current.provider_profile
-      || candidate.model != current.model
-      || candidate.effort != current.effort
+      diff.model_changed
+      || model_identity_changed(candidate, current)
       || protocol != state.info.protocol
     use #(saved, renumbered) <- result.try(
       settings_store.lock(
@@ -136,7 +116,7 @@ pub fn change(
             request,
             protocol,
             observed_provider,
-            prompts_changed,
+            diff.prompts_changed,
           )
         },
         fn(failure) {
@@ -149,23 +129,14 @@ pub fn change(
         },
       ),
     )
-    let naming_changed =
-      patch.name != None
-      || patch.model != None
-      || patch.provider_profile != None
-      || model_changed
-    let state = case naming_changed {
-      True ->
-        session_state.State(..state, title_revision: state.title_revision + 1)
-      False -> state
-    }
+    let state = bump_title_revision(state, patch, model_changed)
     Ok(#(
       state,
       protocol,
       saved,
       renumbered,
       model_changed,
-      window_changed || fast_changed || cyber_changed,
+      diff.context_changed,
     ))
   }
   case prepared {
@@ -180,6 +151,83 @@ pub fn change(
         model_changed,
         context_changed,
       )
+  }
+}
+
+type ConfigurationDiff {
+  ConfigurationDiff(
+    model_changed: Bool,
+    fast_changed: Bool,
+    prompts_changed: Bool,
+    requires_idle: Bool,
+    context_changed: Bool,
+  )
+}
+
+fn configuration_diff(
+  candidate: config.Configuration,
+  current: config.Configuration,
+  patch: config.Patch,
+  request: Request,
+) -> ConfigurationDiff {
+  let cyber_changed = candidate.cyber_access != current.cyber_access
+  let fast_changed = candidate.fast != current.fast
+  let model_changed = model_identity_changed(candidate, current)
+  let window_changed = candidate.context_window != current.context_window
+  let selection_changed = candidate.selection != current.selection
+  let prompts_changed = patch.prompts != None || patch.assistant_name != None
+  let requires_idle =
+    selection_changed
+    || prompts_changed
+    || {
+      { model_changed || fast_changed || cyber_changed } && !is_switch(request)
+    }
+  ConfigurationDiff(
+    model_changed:,
+    fast_changed:,
+    prompts_changed:,
+    requires_idle:,
+    context_changed: window_changed || fast_changed || cyber_changed,
+  )
+}
+
+fn model_identity_changed(
+  candidate: config.Configuration,
+  current: config.Configuration,
+) -> Bool {
+  candidate.provider_profile != current.provider_profile
+  || candidate.model != current.model
+  || candidate.effort != current.effort
+}
+
+fn is_session_busy(state: session_state.State(message)) -> Bool {
+  turn.running(state.activity) != None || state.booting != None
+}
+
+fn resolved_protocol(
+  observed_provider: option.Option(configuration.Provider),
+  fallback: types.Protocol,
+) -> types.Protocol {
+  case observed_provider {
+    Some(provider) -> provider.protocol
+    None -> fallback
+  }
+}
+
+fn bump_title_revision(
+  state: session_state.State(message),
+  patch: config.Patch,
+  model_changed: Bool,
+) -> session_state.State(message) {
+  let naming_changed =
+    patch.name != None
+    || patch.model != None
+    || patch.provider_profile != None
+    || model_changed
+  case naming_changed {
+    True ->
+      session_state.State(..state, title_revision: state.title_revision + 1)
+    False -> state
   }
 }
 
@@ -362,7 +410,22 @@ fn apply_saved_configuration(
     [state.info.id, ..renumbered],
     False,
   )
-  let state = case request {
+  let state = maybe_refresh_prompts(state, request)
+  let state = state |> session_state.invalidate(view.StaleSession, base)
+  let state = case model_changed || context_changed {
+    True ->
+      state
+      |> session_state.invalidate(view.StaleContext, base <> "/context")
+    False -> state
+  }
+  #(state, Ok(saved))
+}
+
+fn maybe_refresh_prompts(
+  state: session_state.State(message),
+  request: Request,
+) -> session_state.State(message) {
+  case request {
     Conditional(_, patch)
       if patch.prompts != None || patch.assistant_name != None
     -> {
@@ -381,14 +444,6 @@ fn apply_saved_configuration(
     }
     _ -> state
   }
-  let state = state |> session_state.invalidate(view.StaleSession, base)
-  let state = case model_changed || context_changed {
-    True ->
-      state
-      |> session_state.invalidate(view.StaleContext, base <> "/context")
-    False -> state
-  }
-  #(state, Ok(saved))
 }
 
 fn is_switch(request: Request) -> Bool {
@@ -446,7 +501,7 @@ fn request_patch(
       assistant_name: None,
     )
   let expected = config.Version(current.revision, current.family.revision)
-  let busy = turn.running(state.activity) != None || state.booting != None
+  let busy = is_session_busy(state)
   case request {
     Conditional(expected, patch) -> Ok(#(expected, patch))
     SwitchModel(model, provider, _, _) ->
@@ -459,58 +514,80 @@ fn request_patch(
           cyber_access: Some(None),
         ),
       ))
-    SelectModel(model, provider, effort) -> {
-      use _ <- result.try(
-        case
-          busy
-          || string.trim(model) == ""
-          || string.code_unit_size(model) > 512
-          || string.contains(model, "\r")
-          || string.contains(model, "\n")
-        {
-          True ->
-            Error(refusal.Unavailable("model must be nonempty and session idle"))
-          False -> Ok(Nil)
-        },
-      )
-      Ok(#(
-        expected,
-        config.Patch(
-          ..empty,
-          model: Some(model),
-          provider_profile: provider,
-          effort: option.map(effort, fn(level) {
-            Some(string.trim(string.lowercase(level)))
-          }),
-        ),
-      ))
-    }
-    SelectEffort(level) -> {
-      use _ <- result.try(case busy {
-        True ->
-          Error(refusal.Unavailable("switching effort requires an idle session"))
-        False -> Ok(Nil)
-      })
-      Ok(#(
-        expected,
-        config.Patch(
-          ..empty,
-          effort: Some(Some(string.trim(string.lowercase(level)))),
-        ),
-      ))
-    }
+    SelectModel(model, provider, effort) ->
+      select_model_patch(expected, empty, busy, model, provider, effort)
+    SelectEffort(level) -> select_effort_patch(expected, empty, busy, level)
     SelectName(name) -> Ok(#(expected, config.Patch(..empty, name: Some(name))))
-    SelectContextWindow(tokens) -> {
-      use _ <- result.try(case option.map(tokens, context_limits.is_window) {
-        Some(False) ->
-          Error(refusal.Unavailable(
-            "context window must be a positive token count",
-          ))
-        _ -> Ok(Nil)
-      })
-      Ok(#(expected, config.Patch(..empty, context_window: Some(tokens))))
-    }
+    SelectContextWindow(tokens) ->
+      select_context_window_patch(expected, empty, tokens)
   }
+}
+
+fn select_model_patch(
+  expected: config.Version,
+  empty: config.Patch,
+  busy: Bool,
+  model: String,
+  provider: option.Option(String),
+  effort: option.Option(String),
+) -> Result(#(config.Version, config.Patch), Refusal) {
+  use _ <- result.try(
+    case
+      busy
+      || string.trim(model) == ""
+      || string.code_unit_size(model) > 512
+      || string.contains(model, "\r")
+      || string.contains(model, "\n")
+    {
+      True ->
+        Error(refusal.Unavailable("model must be nonempty and session idle"))
+      False -> Ok(Nil)
+    },
+  )
+  Ok(#(
+    expected,
+    config.Patch(
+      ..empty,
+      model: Some(model),
+      provider_profile: provider,
+      effort: option.map(effort, fn(level) {
+        Some(string.trim(string.lowercase(level)))
+      }),
+    ),
+  ))
+}
+
+fn select_effort_patch(
+  expected: config.Version,
+  empty: config.Patch,
+  busy: Bool,
+  level: String,
+) -> Result(#(config.Version, config.Patch), Refusal) {
+  use _ <- result.try(case busy {
+    True ->
+      Error(refusal.Unavailable("switching effort requires an idle session"))
+    False -> Ok(Nil)
+  })
+  Ok(#(
+    expected,
+    config.Patch(
+      ..empty,
+      effort: Some(Some(string.trim(string.lowercase(level)))),
+    ),
+  ))
+}
+
+fn select_context_window_patch(
+  expected: config.Version,
+  empty: config.Patch,
+  tokens: option.Option(Int),
+) -> Result(#(config.Version, config.Patch), Refusal) {
+  use _ <- result.try(case option.map(tokens, context_limits.is_window) {
+    Some(False) ->
+      Error(refusal.Unavailable("context window must be a positive token count"))
+    _ -> Ok(Nil)
+  })
+  Ok(#(expected, config.Patch(..empty, context_window: Some(tokens))))
 }
 
 /// Choosing one strategy replaces older explicit choices. Incoming null still

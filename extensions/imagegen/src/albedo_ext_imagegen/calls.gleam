@@ -437,17 +437,19 @@ pub fn valid_id(id: String) -> Bool {
 fn id_bytes(bytes: BitArray) -> Bool {
   case bytes {
     <<>> -> True
-    <<byte, rest:bits>> ->
-      {
-        { byte >= 0x30 && byte <= 0x39 }
-        || { byte >= 0x41 && byte <= 0x5A }
-        || { byte >= 0x61 && byte <= 0x7A }
-        || byte == 0x2D
-        || byte == 0x5F
-      }
-      && id_bytes(rest)
+    <<byte, rest:bits>> -> is_id_byte(byte) && id_bytes(rest)
     _ -> False
   }
+}
+
+fn is_id_byte(byte: Int) -> Bool {
+  is_ascii_alnum(byte) || byte == 0x2D || byte == 0x5F
+}
+
+fn is_ascii_alnum(byte: Int) -> Bool {
+  { byte >= 0x30 && byte <= 0x39 }
+  || { byte >= 0x41 && byte <= 0x5A }
+  || { byte >= 0x61 && byte <= 0x7A }
 }
 
 /// Admit a call before any provider request. A duplicate, a full session or

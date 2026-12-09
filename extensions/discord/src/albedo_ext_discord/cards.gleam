@@ -149,65 +149,88 @@ pub fn apply(set: QuestionSet, draft: Draft, action: Action) -> Step {
     Send -> Submit(draft)
     Dismiss -> Decline
     Go(index) -> Redraw(Draft(..draft, index: clamp(set, index)))
-    Choose(index, option) ->
-      case question_at(set, index) {
-        Error(Nil) -> Redraw(draft)
-        Ok(question) ->
-          Redraw(put(
-            draft,
-            question,
-            choose_option(question, pick_of(draft, question), option),
-          ))
+    Choose(index, option) -> apply_choose(set, draft, index, option)
+    Select(index, options) -> apply_select(set, draft, index, options)
+    Write(index) -> apply_write(set, draft, index)
+    Wrote(index, text) -> apply_wrote(set, draft, index, text)
+  }
+}
+
+fn apply_choose(
+  set: QuestionSet,
+  draft: Draft,
+  index: Int,
+  option: Int,
+) -> Step {
+  case question_at(set, index) {
+    Error(Nil) -> Redraw(draft)
+    Ok(question) ->
+      Redraw(put(
+        draft,
+        question,
+        choose_option(question, pick_of(draft, question), option),
+      ))
+  }
+}
+
+fn apply_select(
+  set: QuestionSet,
+  draft: Draft,
+  index: Int,
+  options: List(Int),
+) -> Step {
+  case question_at(set, index) {
+    Error(Nil) -> Redraw(draft)
+    Ok(question) -> {
+      let count = list.length(question.options)
+      let selected =
+        options
+        |> list.filter(fn(item) { item >= 0 && item < count })
+        |> list.unique
+        |> list.sort(int.compare)
+      let selected = case question.multi {
+        True -> selected
+        False -> list.take(selected, 1)
       }
-    Select(index, options) ->
-      case question_at(set, index) {
-        Error(Nil) -> Redraw(draft)
-        Ok(question) -> {
-          let count = list.length(question.options)
-          let selected =
-            options
-            |> list.filter(fn(i) { i >= 0 && i < count })
-            |> list.unique
-            |> list.sort(int.compare)
-          let selected = case question.multi {
-            True -> selected
-            False -> list.take(selected, 1)
-          }
-          Redraw(put(
-            draft,
-            question,
-            Pick(..pick_of(draft, question), selected:),
-          ))
-        }
+      Redraw(put(draft, question, Pick(..pick_of(draft, question), selected:)))
+    }
+  }
+}
+
+fn apply_write(set: QuestionSet, draft: Draft, index: Int) -> Step {
+  case question_at(set, index) {
+    Error(Nil) -> Redraw(draft)
+    Ok(question) ->
+      Prompt(Modal(
+        custom_id: custom_id(set.id, ["text", int.to_string(index)]),
+        title: clip(heading(set), 45),
+        label: clip(question.label, 45),
+        description: clip(question.question, 100),
+        value: pick_of(draft, question).custom,
+        placeholder: clip(question.placeholder, 100),
+      ))
+  }
+}
+
+fn apply_wrote(
+  set: QuestionSet,
+  draft: Draft,
+  index: Int,
+  text: String,
+) -> Step {
+  case question_at(set, index) {
+    Error(Nil) -> Redraw(draft)
+    Ok(question) -> {
+      let text = scalars.take(string.trim(text), types.max_custom_answer)
+      let pick = pick_of(draft, question)
+      // A single-select holds one answer: text replaces the option.
+      let next = case text, question.multi {
+        "", _ -> Pick(..pick, custom: "")
+        _, True -> Pick(..pick, custom: text)
+        _, False -> Pick([], text)
       }
-    Write(index) ->
-      case question_at(set, index) {
-        Error(Nil) -> Redraw(draft)
-        Ok(question) ->
-          Prompt(Modal(
-            custom_id: custom_id(set.id, ["text", int.to_string(index)]),
-            title: clip(heading(set), 45),
-            label: clip(question.label, 45),
-            description: clip(question.question, 100),
-            value: pick_of(draft, question).custom,
-            placeholder: clip(question.placeholder, 100),
-          ))
-      }
-    Wrote(index, text) ->
-      case question_at(set, index) {
-        Error(Nil) -> Redraw(draft)
-        Ok(question) -> {
-          let text = scalars.take(string.trim(text), types.max_custom_answer)
-          let pick = pick_of(draft, question)
-          // A single-select holds one answer: text replaces the option.
-          let next = case text, question.multi {
-            "", _ -> Pick(..pick, custom: "")
-            _, True -> Pick(..pick, custom: text)
-            _, False -> Pick([], text)
-          }
-          Redraw(put(draft, question, next))
-        }
-      }
+      Redraw(put(draft, question, next))
+    }
   }
 }
 

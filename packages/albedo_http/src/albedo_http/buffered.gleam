@@ -382,30 +382,13 @@ fn routed(
   let response = receive(connection, name == "HEAD", deadline, 0, [], [])
   albedo_http.close(connection)
   use response <- result.try(response)
-  let target = {
-    use location <- result.try(list.key_find(response.headers, "location"))
-    use base <- result.try(uri.parse(url))
-    use target <- result.try(redirect_target(base, location))
-    case allowed(uri.to_string(target)) {
-      True -> Ok(#(base, target))
-      False -> Error(Nil)
-    }
-  }
+  let target = allowed_redirect(response, url, allowed)
   case
     redirects > 0 && list.contains([301, 302, 303, 307, 308], response.status),
     target
   {
     True, Ok(#(base, target)) if name == "GET" || name == "HEAD" -> {
-      let same =
-        base.scheme == target.scheme
-        && base.host == target.host
-        && base.port == target.port
-      let headers =
-        list.filter(headers, fn(header) {
-          let header = string.lowercase(header.0)
-          header != "host"
-          && { same || !list.contains(["authorization", "cookie"], header) }
-        })
+      let headers = redirect_headers(headers, base, target)
       let url = uri.to_string(target)
       routed(options, method, url, headers, body, deadline, #(
         redirects - 1,
@@ -414,6 +397,36 @@ fn routed(
     }
     _, _ -> Ok(response)
   }
+}
+
+fn allowed_redirect(
+  response: Response,
+  url: String,
+  allowed: fn(String) -> Bool,
+) -> Result(#(uri.Uri, uri.Uri), Nil) {
+  use location <- result.try(list.key_find(response.headers, "location"))
+  use base <- result.try(uri.parse(url))
+  use target <- result.try(redirect_target(base, location))
+  case allowed(uri.to_string(target)) {
+    True -> Ok(#(base, target))
+    False -> Error(Nil)
+  }
+}
+
+fn redirect_headers(
+  headers: List(#(String, String)),
+  base: uri.Uri,
+  target: uri.Uri,
+) -> List(#(String, String)) {
+  let same =
+    base.scheme == target.scheme
+    && base.host == target.host
+    && base.port == target.port
+  list.filter(headers, fn(header) {
+    let header = string.lowercase(header.0)
+    header != "host"
+    && { same || !list.contains(["authorization", "cookie"], header) }
+  })
 }
 
 /// Resolve a redirect location without allowing a TLS downgrade.

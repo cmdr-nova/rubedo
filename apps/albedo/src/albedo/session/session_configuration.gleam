@@ -461,21 +461,29 @@ pub fn place(
     [] -> [#(id, low)]
     [#(_, next), ..] if current >= low && current < next -> []
     [#(_, next), ..] if low < next -> [#(id, { low + next - 1 } / 2)]
-    [#(_, next), ..] -> {
-      let up = shift_up(after, low, [#(id, low)])
-      let down = case next > 0 {
-        True -> shift_down(before, next - 1, [#(id, next - 1)])
-        False -> Error(Nil)
+    [#(_, next), ..] -> shift_around(id, low, next, before, after)
+  }
+}
+
+fn shift_around(
+  id: String,
+  low: Int,
+  next: Int,
+  before: List(#(String, Int)),
+  after: List(#(String, Int)),
+) -> List(#(String, Int)) {
+  let up = shift_up(after, low, [#(id, low)])
+  let down = case next > 0 {
+    True -> shift_down(before, next - 1, [#(id, next - 1)])
+    False -> Error(Nil)
+  }
+  case down {
+    Ok(down) ->
+      case list.length(down) < list.length(up) {
+        True -> down
+        False -> up
       }
-      case down {
-        Ok(down) ->
-          case list.length(down) < list.length(up) {
-            True -> down
-            False -> up
-          }
-        Error(Nil) -> up
-      }
-    }
+    Error(Nil) -> up
   }
 }
 
@@ -720,23 +728,28 @@ fn record_visit_in(
 
 fn mask_name_controls(bytes: BitArray, masked: BitArray) -> BitArray {
   case bytes {
-    <<codepoint:utf8_codepoint, rest:bytes>> -> {
-      let value = string.utf_codepoint_to_int(codepoint)
-      case
-        value <= 31
-        || { value >= 127 && value <= 159 }
-        || value == 173
-        || value == 8203
-        || { value >= 8206 && value <= 8207 }
-        || { value >= 8232 && value <= 8238 }
-        || { value >= 8288 && value <= 8297 }
-        || value == 65_279
-      {
+    <<codepoint:utf8_codepoint, rest:bytes>> ->
+      case is_masked_name_codepoint(string.utf_codepoint_to_int(codepoint)) {
         True -> mask_name_controls(rest, <<masked:bits, 32>>)
         False ->
           mask_name_controls(rest, <<masked:bits, codepoint:utf8_codepoint>>)
       }
-    }
     _ -> masked
   }
+}
+
+fn is_masked_name_codepoint(value: Int) -> Bool {
+  is_ascii_or_latin_control(value) || is_unicode_format_control(value)
+}
+
+fn is_ascii_or_latin_control(value: Int) -> Bool {
+  value <= 31 || { value >= 127 && value <= 159 } || value == 173
+}
+
+fn is_unicode_format_control(value: Int) -> Bool {
+  value == 8203
+  || { value >= 8206 && value <= 8207 }
+  || { value >= 8232 && value <= 8238 }
+  || { value >= 8288 && value <= 8297 }
+  || value == 65_279
 }

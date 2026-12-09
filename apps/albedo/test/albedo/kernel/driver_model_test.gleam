@@ -251,80 +251,11 @@ fn status_name(status: Status) -> String {
 /// Applies one operation to the driver and to the model, and says what the
 /// model expects the driver to have answered and sent.
 fn apply(harness: Harness, op: Op) -> #(Harness, Expect, Bool) {
-  let model = harness.model
   case op {
-    Exec(cell) -> {
-      let reply = process.new_subject()
-      let waiter = list.length(harness.waiters)
-      let data =
-        wire.encode(wire.Execute(
-          id: cell_id(cell),
-          code: "pass",
-          durable: False,
-          max_edge: 0,
-          text_only: True,
-          media: [],
-          max_fps: None,
-          clip_room: 0,
-          max_clip_bytes: 0,
-          snapshots: False,
-          timeout_ms: 1000,
-        ))
-      let harness =
-        Harness(..harness, waiters: list.append(harness.waiters, [reply]))
-      let harness =
-        step(
-          harness,
-          driver.FromCaller(driver.Execute(
-            reply,
-            cell_id(cell),
-            data,
-            1000,
-            None,
-          )),
-        )
-      case model.active {
-        Some(_) -> #(harness, Expect([#(waiter, Busy)], []), False)
-        None -> #(
-          Harness(
-            ..harness,
-            model: Model(..model, active: Some(#(cell, waiter))),
-          ),
-          Expect([], ["execute"]),
-          False,
-        )
-      }
-    }
+    Exec(cell) -> exec_cell(harness, cell)
     Done(cell, status) -> finish_cell(harness, cell, status)
-    Deadline(current) -> {
-      // The driver's own tag is only how the test names the armed timer;
-      // whether one is armed is the model's to say.
-      let armed = current && model.active != None
-      let tag = case armed, harness.state.active {
-        True, Some(active) -> active.tag
-        _, _ -> reference.new()
-      }
-      let harness = step(harness, driver.FromTimer(driver.CellDeadline(tag)))
-      let frames = case armed {
-        True -> ["interrupt"]
-        False -> []
-      }
-      #(harness, Expect([], frames), !armed)
-    }
-    BackstopFires(cell, current) -> {
-      let armed = current && set.contains(model.running, cell)
-      let token = case armed, dict.get(harness.state.running, cell_id(cell)) {
-        True, Ok(running) -> running.timer
-        _, _ -> reference.new()
-      }
-      let harness =
-        step(harness, driver.FromTimer(driver.Backstop(cell_id(cell), token)))
-      let frames = case armed {
-        True -> ["interrupt"]
-        False -> []
-      }
-      #(harness, Expect([], frames), !armed)
-    }
+    Deadline(current) -> fire_deadline(harness, current)
+    BackstopFires(cell, current) -> fire_backstop(harness, cell, current)
     StaleReattach -> #(
       step(harness, driver.FromTimer(driver.ReattachTimer(reference.new()))),
       Expect([], []),
@@ -337,6 +268,76 @@ fn apply(harness: Harness, op: Op) -> #(Harness, Expect, Bool) {
       False,
     )
   }
+}
+
+fn exec_cell(harness: Harness, cell: Int) -> #(Harness, Expect, Bool) {
+  let model = harness.model
+  let reply = process.new_subject()
+  let waiter = list.length(harness.waiters)
+  let data =
+    wire.encode(wire.Execute(
+      id: cell_id(cell),
+      code: "pass",
+      durable: False,
+      max_edge: 0,
+      text_only: True,
+      media: [],
+      max_fps: None,
+      clip_room: 0,
+      max_clip_bytes: 0,
+      snapshots: False,
+      timeout_ms: 1000,
+    ))
+  let harness =
+    Harness(..harness, waiters: list.append(harness.waiters, [reply]))
+  let harness =
+    step(
+      harness,
+      driver.FromCaller(driver.Execute(reply, cell_id(cell), data, 1000, None)),
+    )
+  case model.active {
+    Some(_) -> #(harness, Expect([#(waiter, Busy)], []), False)
+    None -> #(
+      Harness(..harness, model: Model(..model, active: Some(#(cell, waiter)))),
+      Expect([], ["execute"]),
+      False,
+    )
+  }
+}
+
+fn fire_deadline(harness: Harness, current: Bool) -> #(Harness, Expect, Bool) {
+  // The driver's own tag is only how the test names the armed timer;
+  // whether one is armed is the model's to say.
+  let armed = current && harness.model.active != None
+  let tag = case armed, harness.state.active {
+    True, Some(active) -> active.tag
+    _, _ -> reference.new()
+  }
+  let harness = step(harness, driver.FromTimer(driver.CellDeadline(tag)))
+  let frames = case armed {
+    True -> ["interrupt"]
+    False -> []
+  }
+  #(harness, Expect([], frames), !armed)
+}
+
+fn fire_backstop(
+  harness: Harness,
+  cell: Int,
+  current: Bool,
+) -> #(Harness, Expect, Bool) {
+  let armed = current && set.contains(harness.model.running, cell)
+  let token = case armed, dict.get(harness.state.running, cell_id(cell)) {
+    True, Ok(running) -> running.timer
+    _, _ -> reference.new()
+  }
+  let harness =
+    step(harness, driver.FromTimer(driver.Backstop(cell_id(cell), token)))
+  let frames = case armed {
+    True -> ["interrupt"]
+    False -> []
+  }
+  #(harness, Expect([], frames), !armed)
 }
 
 /// Every answer any waiter has received since the last look.

@@ -9,6 +9,7 @@ import albedo_model as types
 import albedo_model/cost
 import albedo_model/replay
 import albedo_model_stream.{type Reducer}
+import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/json.{type Json}
@@ -303,35 +304,57 @@ fn update(
   text: String,
 ) -> #(List(Block), List(types.Event)) {
   case blocks {
-    [Text(i, chunks), ..rest] if i == index && kind == "text_delta" -> #(
-      [Text(i, [text, ..chunks]), ..rest],
-      [types.TextDelta(i, 0, text)],
-    )
-    [Thinking(i, chunks, signature), ..rest]
-      if i == index && kind == "thinking_delta"
-    -> #([Thinking(i, [text, ..chunks], signature), ..rest], [
-      types.ThinkingDelta(text),
-    ])
-    [Thinking(i, chunks, signature), ..rest]
-      if i == index && kind == "signature_delta"
-    -> {
-      // The first delta replaces an initial signature. Later deltas accumulate.
-      let signature = case signature {
-        SignatureChunks(previous) -> SignatureChunks([text, ..previous])
-        _ -> SignatureChunks([text])
-      }
-      #([Thinking(i, chunks, signature), ..rest], [])
-    }
-    [Tool(i, id, name, chunks), ..rest]
-      if i == index && kind == "input_json_delta"
-    -> #([Tool(i, id, name, [text, ..chunks]), ..rest], [
-      types.ArgumentsDelta(i, name, text),
-    ])
-    [head, ..rest] -> {
-      let #(rest, events) = update(rest, index, kind, text)
-      #([head, ..rest], events)
-    }
     [] -> #([], [])
+    [head, ..rest] ->
+      case update_block(head, index, kind, text) {
+        Some(#(updated, events)) -> #([updated, ..rest], events)
+        None -> {
+          let #(tail, events) = update(rest, index, kind, text)
+          #([head, ..tail], events)
+        }
+      }
+  }
+}
+
+fn update_block(
+  block: Block,
+  index: Int,
+  kind: String,
+  text: String,
+) -> Option(#(Block, List(types.Event))) {
+  use <- bool.guard(when: block.index != index, return: None)
+  case block, kind {
+    Text(block_index, chunks), "text_delta" ->
+      Some(
+        #(Text(block_index, [text, ..chunks]), [
+          types.TextDelta(block_index, 0, text),
+        ]),
+      )
+    Thinking(block_index, chunks, signature), "thinking_delta" ->
+      Some(
+        #(Thinking(block_index, [text, ..chunks], signature), [
+          types.ThinkingDelta(text),
+        ]),
+      )
+    Thinking(block_index, chunks, signature), "signature_delta" ->
+      Some(
+        #(Thinking(block_index, chunks, append_signature(signature, text)), []),
+      )
+    Tool(block_index, id, name, chunks), "input_json_delta" ->
+      Some(
+        #(Tool(block_index, id, name, [text, ..chunks]), [
+          types.ArgumentsDelta(block_index, name, text),
+        ]),
+      )
+    _, _ -> None
+  }
+}
+
+fn append_signature(signature: Signature, text: String) -> Signature {
+  // The first delta replaces an initial signature. Later deltas accumulate.
+  case signature {
+    SignatureChunks(previous) -> SignatureChunks([text, ..previous])
+    _ -> SignatureChunks([text])
   }
 }
 

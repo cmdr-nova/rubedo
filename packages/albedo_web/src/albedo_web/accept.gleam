@@ -3,6 +3,7 @@
 //// quality a client gives what a server offers.
 
 import gleam/bit_array
+import gleam/bool
 import gleam/int
 import gleam/list
 import gleam/result
@@ -102,26 +103,30 @@ fn quality(value: String) -> Result(Int, Nil) {
   case value {
     "1" -> Ok(1000)
     "0" -> Ok(0)
-    "1." <> rest ->
-      case
-        string.code_unit_size(rest) <= 3 && all_bytes(rest, fn(c) { c == 0x30 })
-      {
-        True -> Ok(1000)
-        False -> Error(Nil)
-      }
-    "0." <> rest -> {
-      let size = string.code_unit_size(rest)
-      case
-        size > 0
-        && size <= 3
-        && all_bytes(rest, fn(c) { c >= 0x30 && c <= 0x39 })
-      {
-        True -> int.parse(rest <> string.repeat("0", 3 - size))
-        False -> Error(Nil)
-      }
-    }
+    "1." <> rest -> parse_one_fraction(rest)
+    "0." <> rest -> parse_zero_fraction(rest)
     _ -> Error(Nil)
   }
+}
+
+fn parse_one_fraction(rest: String) -> Result(Int, Nil) {
+  use <- bool.guard(
+    when: string.code_unit_size(rest) > 3
+      || !all_bytes(rest, fn(byte) { byte == 0x30 }),
+    return: Error(Nil),
+  )
+  Ok(1000)
+}
+
+fn parse_zero_fraction(rest: String) -> Result(Int, Nil) {
+  let size = string.code_unit_size(rest)
+  use <- bool.guard(
+    when: size == 0
+      || size > 3
+      || !all_bytes(rest, fn(byte) { byte >= 0x30 && byte <= 0x39 }),
+    return: Error(Nil),
+  )
+  int.parse(rest <> string.repeat("0", 3 - size))
 }
 
 fn all_bytes(text: String, accept: fn(Int) -> Bool) -> Bool {

@@ -404,19 +404,22 @@ pub fn identity_headers(session: String) -> List(#(String, String)) {
   let plain =
     session != ""
     && string.to_utf_codepoints(session)
-    |> list.all(fn(codepoint) {
-      let value = string.utf_codepoint_to_int(codepoint)
-      { value >= 48 && value <= 57 }
-      || { value >= 65 && value <= 90 }
-      || { value >= 97 && value <= 122 }
-      || value == 45
-      || value == 46
-      || value == 95
-    })
+    |> list.all(is_plain_session_codepoint)
   case plain {
     True -> [#("user-agent", user_agent), #("session-id", session)]
     False -> [#("user-agent", user_agent)]
   }
+}
+
+fn is_plain_session_codepoint(codepoint: UtfCodepoint) -> Bool {
+  let value = string.utf_codepoint_to_int(codepoint)
+  is_ascii_alnum_code(value) || value == 45 || value == 46 || value == 95
+}
+
+fn is_ascii_alnum_code(value: Int) -> Bool {
+  { value >= 48 && value <= 57 }
+  || { value >= 65 && value <= 90 }
+  || { value >= 97 && value <= 122 }
 }
 
 /// The user agent of every request this extension sends.

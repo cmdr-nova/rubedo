@@ -163,34 +163,59 @@ fn model_step(world: World, op: Op) -> #(Model, Outcome) {
       Done,
     )
     Redeem(code, signer, offered) -> redeem_model(world, code, signer, offered)
-    Revoke(signer) ->
-      case dict.has_key(model.granted, signer) {
-        True -> #(
-          Model(
-            ..model,
-            granted: dict.delete(model.granted, signer),
-            times: dict.delete(model.times, signer),
-            revoked: [signer, ..model.revoked],
-          ),
-          Done,
-        )
-        False -> #(model, Done)
-      }
-    Rename(signer, name) ->
-      case dict.has_key(model.granted, signer) {
-        True -> #(
-          Model(..model, granted: dict.insert(model.granted, signer, name)),
-          Done,
-        )
-        False -> #(model, Done)
-      }
-    Disable ->
-      case model.enabled {
-        True -> #(Model(..model, enabled: False, invitation: None), Done)
-        False -> #(model, Done)
-      }
-    Configure(_, True) -> #(model, Refused("precondition_failed"))
-    Configure(relay, False) -> {
+    Revoke(signer) -> revoke_model(model, signer)
+    Rename(signer, name) -> rename_model(model, signer, name)
+    Disable -> disable_model(model)
+    Configure(relay, stale) -> configure_model(model, relay, stale)
+    Connect(signer) -> connect_model(world, signer)
+    Advance(_) | WallJump(_) -> #(model, Done)
+  }
+}
+
+fn revoke_model(model: Model, signer: String) -> #(Model, Outcome) {
+  case dict.has_key(model.granted, signer) {
+    True -> #(
+      Model(
+        ..model,
+        granted: dict.delete(model.granted, signer),
+        times: dict.delete(model.times, signer),
+        revoked: [signer, ..model.revoked],
+      ),
+      Done,
+    )
+    False -> #(model, Done)
+  }
+}
+
+fn rename_model(
+  model: Model,
+  signer: String,
+  name: String,
+) -> #(Model, Outcome) {
+  case dict.has_key(model.granted, signer) {
+    True -> #(
+      Model(..model, granted: dict.insert(model.granted, signer, name)),
+      Done,
+    )
+    False -> #(model, Done)
+  }
+}
+
+fn disable_model(model: Model) -> #(Model, Outcome) {
+  case model.enabled {
+    True -> #(Model(..model, enabled: False, invitation: None), Done)
+    False -> #(model, Done)
+  }
+}
+
+fn configure_model(
+  model: Model,
+  relay: String,
+  stale: Bool,
+) -> #(Model, Outcome) {
+  case stale {
+    True -> #(model, Refused("precondition_failed"))
+    False -> {
       let effective = option.unwrap(model.relay, pairing.default_relay)
       case relay == effective, model.enabled {
         True, _ -> #(model, Done)
@@ -201,15 +226,17 @@ fn model_step(world: World, op: Op) -> #(Model, Outcome) {
         False, False -> #(Model(..model, relay: Some(relay)), Done)
       }
     }
-    Connect(signer) ->
-      case dict.has_key(model.granted, signer) {
-        True -> #(
-          Model(..model, times: connected(model.times, signer, world.wall)),
-          Done,
-        )
-        False -> #(model, Done)
-      }
-    Advance(_) | WallJump(_) -> #(model, Done)
+  }
+}
+
+fn connect_model(world: World, signer: String) -> #(Model, Outcome) {
+  let model = world.model
+  case dict.has_key(model.granted, signer) {
+    True -> #(
+      Model(..model, times: connected(model.times, signer, world.wall)),
+      Done,
+    )
+    False -> #(model, Done)
   }
 }
 
@@ -256,50 +283,72 @@ fn system_step(world: World, op: Op) -> #(pairing.State, Outcome) {
         pairing.pending(code_for(world.issued + 1), name, world.monotonic)
       #(pairing.State(grants, Some(pending)), Done)
     }
-    Redeem(code, signer, offered) ->
-      case
-        pairing.redeem(
-          state,
-          chosen(code, world.issued),
-          signer,
-          offered,
-          world.monotonic,
-          world.wall,
-        )
-      {
-        Ok(pairing.Granted(next)) -> #(next, Done)
-        Ok(pairing.AlreadyGranted) -> #(state, Done)
-        Error(reason) -> #(state, refused(reason))
-      }
+    Redeem(code, signer, offered) -> redeem_system(world, code, signer, offered)
     Revoke(signer) -> #(saved(state, pairing.revoke(grants, signer)), Done)
-    Rename(signer, name) ->
-      case pairing.rename(grants, signer, name) {
-        Ok(next) -> #(saved(state, next), Done)
-        Error(Nil) -> #(state, Done)
-      }
+    Rename(signer, name) -> rename_system(state, signer, name)
     Disable -> #(option.unwrap(pairing.disable(state), state), Done)
-    Configure(relay, stale) -> {
-      let current = pairing.addresses_tag(pairing.addresses(grants, ""))
-      let observed = case stale {
-        True -> current <> "stale"
-        False -> current
-      }
-      case
-        pairing.configure(state, "", observed, pairing.Keep, pairing.Set(relay))
-      {
-        Ok(reconfiguration) ->
-          case reconfiguration.save {
-            True -> #(reconfiguration.state, Done)
-            False -> #(state, Done)
-          }
-        Error(reason) -> #(state, refused(reason))
-      }
-    }
+    Configure(relay, stale) -> configure_system(state, relay, stale)
     Connect(signer) -> #(
       saved(state, pairing.record_connection(grants, signer, world.wall)),
       Done,
     )
     Advance(_) | WallJump(_) -> #(state, Done)
+  }
+}
+
+fn redeem_system(
+  world: World,
+  code: Code,
+  signer: String,
+  offered: String,
+) -> #(pairing.State, Outcome) {
+  let state = world.state
+  case
+    pairing.redeem(
+      state,
+      chosen(code, world.issued),
+      signer,
+      offered,
+      world.monotonic,
+      world.wall,
+    )
+  {
+    Ok(pairing.Granted(next)) -> #(next, Done)
+    Ok(pairing.AlreadyGranted) -> #(state, Done)
+    Error(reason) -> #(state, refused(reason))
+  }
+}
+
+fn rename_system(
+  state: pairing.State,
+  signer: String,
+  name: String,
+) -> #(pairing.State, Outcome) {
+  case pairing.rename(state.grants, signer, name) {
+    Ok(next) -> #(saved(state, next), Done)
+    Error(Nil) -> #(state, Done)
+  }
+}
+
+fn configure_system(
+  state: pairing.State,
+  relay: String,
+  stale: Bool,
+) -> #(pairing.State, Outcome) {
+  let current = pairing.addresses_tag(pairing.addresses(state.grants, ""))
+  let observed = case stale {
+    True -> current <> "stale"
+    False -> current
+  }
+  case
+    pairing.configure(state, "", observed, pairing.Keep, pairing.Set(relay))
+  {
+    Ok(reconfiguration) ->
+      case reconfiguration.save {
+        True -> #(reconfiguration.state, Done)
+        False -> #(state, Done)
+      }
+    Error(reason) -> #(state, refused(reason))
   }
 }
 

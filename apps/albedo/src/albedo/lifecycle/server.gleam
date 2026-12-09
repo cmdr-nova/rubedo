@@ -772,40 +772,52 @@ fn parse_body_length(
     list.filter(headers, fn(header) {
       string.lowercase(header.0) == "transfer-encoding"
     })
-  let chunked = fn(value) { string.lowercase(trim_ows(value)) == "chunked" }
-  case
-    list.length(lengths) > 1
-    || list.length(encodings) > 1
-    || { lengths != [] && encodings != [] }
-  {
+  case has_ambiguous_framing(lengths, encodings) {
     True -> Error(AmbiguousFraming)
     False ->
       case encodings, lengths {
-        [#(_, coding)], [] ->
-          case chunked(coding) {
-            True -> Ok(None)
-            False -> Error(UnsupportedTransfer)
-          }
+        [#(_, coding)], [] -> parse_transfer_encoding(coding)
         [_, ..], _ -> Error(UnsupportedTransfer)
         [], [] -> Ok(Some(0))
-        [], [#(_, value)] -> {
-          let value = trim_ows(value)
-          let valid =
-            value != ""
-            && list.all(string.to_graphemes(value), fn(digit) {
-              list.contains(
-                ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"],
-                digit,
-              )
-            })
-          case valid, int.parse(value) {
-            True, Ok(length) if length <= limit -> Ok(Some(length))
-            True, Ok(_) -> Error(BodyTooLarge)
-            _, _ -> Error(InvalidContentLength)
-          }
-        }
+        [], [#(_, value)] -> parse_content_length_value(value, limit)
         _, _ -> Error(InvalidFraming)
       }
+  }
+}
+
+fn has_ambiguous_framing(
+  lengths: List(#(String, String)),
+  encodings: List(#(String, String)),
+) -> Bool {
+  list.length(lengths) > 1
+  || list.length(encodings) > 1
+  || { lengths != [] && encodings != [] }
+}
+
+fn parse_transfer_encoding(
+  coding: String,
+) -> Result(Option(Int), BodyLengthError) {
+  use <- bool.guard(
+    string.lowercase(trim_ows(coding)) != "chunked",
+    Error(UnsupportedTransfer),
+  )
+  Ok(None)
+}
+
+fn parse_content_length_value(
+  raw: String,
+  limit: Int,
+) -> Result(Option(Int), BodyLengthError) {
+  let value = trim_ows(raw)
+  let valid =
+    value != ""
+    && list.all(string.to_graphemes(value), fn(digit) {
+      list.contains(["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"], digit)
+    })
+  case valid, int.parse(value) {
+    True, Ok(length) if length <= limit -> Ok(Some(length))
+    True, Ok(_) -> Error(BodyTooLarge)
+    _, _ -> Error(InvalidContentLength)
   }
 }
 

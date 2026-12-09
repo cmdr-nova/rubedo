@@ -104,60 +104,11 @@ fn raw_execution(
   module: glance.Module,
   is_codec: Bool,
 ) -> List(rule.RuleError) {
-  let #(qualified, unqualified) =
-    list.fold(module.imports, #(dict.new(), []), fn(names, imported) {
-      let item = imported.definition
-      let operations = case item.module {
-        "albedo_sqlite" -> [
-          "exec",
-          "exec_native",
-          "rows",
-          "rows_native",
-          "run",
-          "run_native",
-        ]
-        "albedo_sqlite/schema" -> ["add_columns"]
-        "albedo_sqlite/statement" if !is_codec -> ["prepare"]
-        "sqlight" -> ["exec", "query"]
-        _ -> []
-      }
-      case operations {
-        [] -> names
-        _ -> {
-          let alias = case item.alias {
-            option.Some(glance.Named(alias)) -> alias
-            option.Some(glance.Discarded(_)) -> ""
-            option.None ->
-              string.split(item.module, "/")
-              |> list.last
-              |> result.unwrap(item.module)
-          }
-          let direct = matching_unqualified(item.unqualified_values, operations)
-          #(
-            dict.insert(names.0, alias, operations),
-            list.append(names.1, direct),
-          )
-        }
-      }
-    })
+  let #(qualified, unqualified) = collect_raw_imports(module.imports, is_codec)
   expressions.in_module(module)
   |> list.filter_map(fn(expression) {
-    let raw = case expression {
-      glance.FieldAccess(location, glance.Variable(_, mod), fn_name) ->
-        case
-          list.contains(result.unwrap(dict.get(qualified, mod), []), fn_name)
-        {
-          True -> Ok(location)
-          False -> Error(Nil)
-        }
-      glance.Variable(location, fn_name) ->
-        case list.contains(unqualified, fn_name) {
-          True -> Ok(location)
-          False -> Error(Nil)
-        }
-      _ -> Error(Nil)
-    }
-    result.map(raw, fn(location) {
+    raw_expression_location(expression, qualified, unqualified)
+    |> result.map(fn(location) {
       rule.error(
         message: "Call an owner-local Marmot operation instead of raw SQLite execution.",
         details: "Raw execution belongs to generated bindings and the shared SQLite implementation.",
@@ -166,6 +117,71 @@ fn raw_execution(
     })
   })
   |> list.unique
+}
+
+fn collect_raw_imports(
+  imports: List(glance.Definition(glance.Import)),
+  is_codec: Bool,
+) -> #(dict.Dict(String, List(String)), List(String)) {
+  list.fold(imports, #(dict.new(), []), fn(names, imported) {
+    let item = imported.definition
+    case raw_operations(item.module, is_codec) {
+      [] -> names
+      operations -> {
+        let alias = import_alias(item)
+        let direct = matching_unqualified(item.unqualified_values, operations)
+        #(dict.insert(names.0, alias, operations), list.append(names.1, direct))
+      }
+    }
+  })
+}
+
+fn raw_operations(module_name: String, is_codec: Bool) -> List(String) {
+  case module_name {
+    "albedo_sqlite" -> [
+      "exec",
+      "exec_native",
+      "rows",
+      "rows_native",
+      "run",
+      "run_native",
+    ]
+    "albedo_sqlite/schema" -> ["add_columns"]
+    "albedo_sqlite/statement" if !is_codec -> ["prepare"]
+    "sqlight" -> ["exec", "query"]
+    _ -> []
+  }
+}
+
+fn import_alias(item: glance.Import) -> String {
+  case item.alias {
+    option.Some(glance.Named(alias)) -> alias
+    option.Some(glance.Discarded(_)) -> ""
+    option.None ->
+      string.split(item.module, "/")
+      |> list.last
+      |> result.unwrap(item.module)
+  }
+}
+
+fn raw_expression_location(
+  expression: glance.Expression,
+  qualified: dict.Dict(String, List(String)),
+  unqualified: List(String),
+) -> Result(glance.Span, Nil) {
+  case expression {
+    glance.FieldAccess(location, glance.Variable(_, mod), fn_name) ->
+      case list.contains(result.unwrap(dict.get(qualified, mod), []), fn_name) {
+        True -> Ok(location)
+        False -> Error(Nil)
+      }
+    glance.Variable(location, fn_name) ->
+      case list.contains(unqualified, fn_name) {
+        True -> Ok(location)
+        False -> Error(Nil)
+      }
+    _ -> Error(Nil)
+  }
 }
 
 fn on_expression(

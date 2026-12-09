@@ -158,23 +158,39 @@ pub fn inject(
 // any encoding keeps its bytes.
 fn head_end(html: BitArray, at: Int) -> Result(Int, Nil) {
   case html {
-    <<60, h, e, a, d, next, rest:bytes>> ->
-      case
-        lower(h) == 104
-        && lower(e) == 101
-        && lower(a) == 97
-        && lower(d) == 100
-        && { next == 62 || next == 32 || next == 9 || next == 10 || next == 13 }
-      {
-        True ->
-          case next {
-            62 -> Ok(at + 6)
-            _ -> close(rest, at + 6, 0)
-          }
-        False -> head_end(<<h, e, a, d, next, rest:bits>>, at + 1)
+    <<60, byte_h, byte_e, byte_a, byte_d, next, rest:bytes>> ->
+      case is_head_tag(byte_h, byte_e, byte_a, byte_d, next) {
+        True -> head_close(next, rest, at + 6)
+        False ->
+          head_end(<<byte_h, byte_e, byte_a, byte_d, next, rest:bits>>, at + 1)
       }
     <<_, rest:bytes>> -> head_end(rest, at + 1)
     _ -> Error(Nil)
+  }
+}
+
+fn is_head_tag(
+  byte_h: Int,
+  byte_e: Int,
+  byte_a: Int,
+  byte_d: Int,
+  next: Int,
+) -> Bool {
+  lower(byte_h) == 104
+  && lower(byte_e) == 101
+  && lower(byte_a) == 97
+  && lower(byte_d) == 100
+  && is_tag_delimiter(next)
+}
+
+fn is_tag_delimiter(byte: Int) -> Bool {
+  byte == 62 || byte == 32 || byte == 9 || byte == 10 || byte == 13
+}
+
+fn head_close(next: Int, rest: BitArray, after_tag: Int) -> Result(Int, Nil) {
+  case next {
+    62 -> Ok(after_tag)
+    _ -> close(rest, after_tag, 0)
   }
 }
 

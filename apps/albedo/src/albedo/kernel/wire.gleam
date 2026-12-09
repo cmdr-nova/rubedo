@@ -109,13 +109,7 @@ pub fn encode(frame: Outgoing) -> String {
     Reply(id:, value:) -> reply(id, value)
     Interrupt(id:, reason:) ->
       typed("interrupt", id, [
-        #(
-          "reason",
-          json.string(case reason {
-            Deadline -> "deadline"
-            Cancelled -> "cancelled"
-          }),
-        ),
+        #("reason", json.string(interrupt_reason(reason))),
       ])
     Shutdown ->
       json.object([#("type", json.string("shutdown"))]) |> json.to_string
@@ -123,33 +117,59 @@ pub fn encode(frame: Outgoing) -> String {
     Event(id:, name:, payload:) ->
       typed("event", id, [#("name", json.string(name)), #("payload", payload)])
     Ask(id:, question:) ->
-      typed(kernel_frame.ask_name(question_kind(question)), id, case question {
-        HookScope(epoch:, names:) -> [
-          #("epoch", json.int(epoch)),
-          #("names", json.nullable(names, json.array(_, json.string))),
-        ]
-        JobList -> []
-        JobRead(job:, offset:, limit:) ->
-          case offset {
-            None -> []
-            Some(at) -> [#("offset", json.int(at))]
-          }
-          |> list.append([
-            #("job", json.string(job)),
-            #("limit", json.int(limit)),
-          ])
-        CellClaim(cell:) -> [#("cell", json.string(cell))]
-      })
+      typed(
+        kernel_frame.ask_name(question_kind(question)),
+        id,
+        ask_fields(question),
+      )
     Snapshot(id:, path:) ->
       typed("snapshot", id, [#("path", json.string(path))])
     Restore(id:, path:, originals:) ->
       typed("restore", id, [
         #("path", json.string(path)),
-        ..case originals {
-          None -> []
-          Some(archive) -> [#("originals", json.string(archive))]
-        }
+        ..restore_originals(originals)
       ])
+  }
+}
+
+fn interrupt_reason(reason: InterruptReason) -> String {
+  case reason {
+    Deadline -> "deadline"
+    Cancelled -> "cancelled"
+  }
+}
+
+fn ask_fields(question: Question) -> List(#(String, json.Json)) {
+  case question {
+    HookScope(epoch:, names:) -> [
+      #("epoch", json.int(epoch)),
+      #("names", json.nullable(names, json.array(_, json.string))),
+    ]
+    JobList -> []
+    JobRead(job:, offset:, limit:) -> job_read_fields(job, offset, limit)
+    CellClaim(cell:) -> [#("cell", json.string(cell))]
+  }
+}
+
+fn job_read_fields(
+  job: String,
+  offset: Option(Int),
+  limit: Int,
+) -> List(#(String, json.Json)) {
+  let offset_fields = case offset {
+    None -> []
+    Some(at) -> [#("offset", json.int(at))]
+  }
+  list.append(offset_fields, [
+    #("job", json.string(job)),
+    #("limit", json.int(limit)),
+  ])
+}
+
+fn restore_originals(originals: Option(String)) -> List(#(String, json.Json)) {
+  case originals {
+    None -> []
+    Some(archive) -> [#("originals", json.string(archive))]
   }
 }
 

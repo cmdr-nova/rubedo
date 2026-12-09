@@ -500,34 +500,50 @@ fn accepts(kind: Kind, saved: Dynamic, values: Dict(String, Dynamic)) -> Bool {
     Info(_) -> False
     Whole(_, minimum, maximum) -> within(saved, minimum, maximum)
     Toggle(_) -> decode.run(saved, decode.bool) |> result.is_ok
-    Text(_) ->
-      case decode.run(saved, decode.string) {
-        Ok(text) ->
-          string.trim(text) != "" && string.code_unit_size(text) <= text_limit
-        Error(_) -> False
-      }
-    Capped(_, minimum, maximum) ->
-      within(saved, minimum, maximum)
-      || decode.run(saved, decode.int) == Ok(no_limit)
-    Pairs ->
-      entries(saved, fn(text) {
-        string.trim(text) != ""
-        && string.code_unit_size(text) <= text_limit
-        && !controls(text)
-      })
-    Choices(_, fixed, from) -> {
-      let names =
-        dict.get(values, from)
-        |> result.try(fn(raw) {
-          decode.run(raw, decode.dict(decode.string, decode.dynamic))
-          |> result.replace_error(Nil)
-        })
-        |> result.unwrap(dict.new())
-      entries(saved, fn(option) {
-        list.contains(fixed, option) || dict.has_key(names, option)
-      })
-    }
+    Text(_) -> accepts_text(saved)
+    Capped(_, minimum, maximum) -> accepts_capped(saved, minimum, maximum)
+    Pairs -> accepts_pairs(saved)
+    Choices(_, fixed, from) -> accepts_choices(saved, values, fixed, from)
   }
+}
+
+fn accepts_text(saved: Dynamic) -> Bool {
+  case decode.run(saved, decode.string) {
+    Ok(text) ->
+      string.trim(text) != "" && string.code_unit_size(text) <= text_limit
+    Error(_) -> False
+  }
+}
+
+fn accepts_capped(saved: Dynamic, minimum: Int, maximum: Int) -> Bool {
+  within(saved, minimum, maximum)
+  || decode.run(saved, decode.int) == Ok(no_limit)
+}
+
+fn accepts_pairs(saved: Dynamic) -> Bool {
+  entries(saved, fn(text) {
+    string.trim(text) != ""
+    && string.code_unit_size(text) <= text_limit
+    && !controls(text)
+  })
+}
+
+fn accepts_choices(
+  saved: Dynamic,
+  values: Dict(String, Dynamic),
+  fixed: List(String),
+  from: String,
+) -> Bool {
+  let names =
+    dict.get(values, from)
+    |> result.try(fn(raw) {
+      decode.run(raw, decode.dict(decode.string, decode.dynamic))
+      |> result.replace_error(Nil)
+    })
+    |> result.unwrap(dict.new())
+  entries(saved, fn(option) {
+    list.contains(fixed, option) || dict.has_key(names, option)
+  })
 }
 
 /// Whether `saved` is at most `map_entries` names to text that `accept`

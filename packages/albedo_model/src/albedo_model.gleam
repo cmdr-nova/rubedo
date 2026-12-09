@@ -556,7 +556,36 @@ fn image_error(
   bytes: Int,
 ) -> Result(Nil, Error) {
   let clip = list.contains(clip_types, mime_type)
-  let dimensions = case clip {
+  use <- bool.guard(
+    when: !is_supported_media_type(mime_type, clip),
+    return: Error(InvalidRequest(
+      "image must be PNG, JPEG, or WebP, or a clip of a type albedo carries",
+    )),
+  )
+  use <- bool.guard(
+    when: !payload,
+    return: Error(InvalidRequest("invalid image payload size")),
+  )
+  use <- bool.guard(
+    when: !valid_dimensions(clip, width, height),
+    return: Error(InvalidRequest("invalid image dimensions")),
+  )
+  use <- bool.guard(
+    when: bytes <= 0 || bytes > max_bytes(mime_type),
+    return: Error(InvalidRequest("invalid decoded image size")),
+  )
+  Ok(Nil)
+}
+
+fn is_supported_media_type(mime_type: String, clip: Bool) -> Bool {
+  mime_type == "image/png"
+  || mime_type == "image/jpeg"
+  || mime_type == "image/webp"
+  || clip
+}
+
+fn valid_dimensions(clip: Bool, width: Int, height: Int) -> Bool {
+  case clip {
     True -> width == 0 && height == 0
     False ->
       width > 0
@@ -564,24 +593,6 @@ fn image_error(
       && width <= max_image_edge
       && height <= max_image_edge
       && width * height <= max_image_pixels
-  }
-  case
-    mime_type == "image/png"
-    || mime_type == "image/jpeg"
-    || mime_type == "image/webp"
-    || clip,
-    payload,
-    dimensions,
-    bytes > 0 && bytes <= max_bytes(mime_type)
-  {
-    False, _, _, _ ->
-      Error(InvalidRequest(
-        "image must be PNG, JPEG, or WebP, or a clip of a type albedo carries",
-      ))
-    _, False, _, _ -> Error(InvalidRequest("invalid image payload size"))
-    _, _, False, _ -> Error(InvalidRequest("invalid image dimensions"))
-    _, _, _, False -> Error(InvalidRequest("invalid decoded image size"))
-    True, True, True, True -> Ok(Nil)
   }
 }
 
@@ -995,20 +1006,23 @@ pub fn data_url(mime_type: String, data: ImageData) -> Json {
 
 fn base64_clean(data: BitArray) -> Bool {
   case data {
-    <<byte, rest:bytes>>
-      if byte >= 0x41
-      && byte <= 0x5A
-      || byte >= 0x61
-      && byte <= 0x7A
-      || byte >= 0x30
-      && byte <= 0x39
-      || byte == 0x2B
-      || byte == 0x2F
-      || byte == 0x3D
-    -> base64_clean(rest)
     <<>> -> True
+    <<byte, rest:bytes>> -> is_base64_byte(byte) && base64_clean(rest)
     _ -> False
   }
+}
+
+fn is_base64_byte(byte: Int) -> Bool {
+  in_range(byte, 0x41, 0x5A)
+  || in_range(byte, 0x61, 0x7A)
+  || in_range(byte, 0x30, 0x39)
+  || byte == 0x2B
+  || byte == 0x2F
+  || byte == 0x3D
+}
+
+fn in_range(value: Int, low: Int, high: Int) -> Bool {
+  value >= low && value <= high
 }
 
 /// A stored payload as a deferred body part, which the streaming transport

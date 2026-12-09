@@ -106,33 +106,57 @@ fn control_statement(text: String, all: List(Token)) -> Bool {
     string.starts_with(trimmed, "--")
     || string.starts_with(trimmed, "/*")
     || list.contains(all, Punct(";"))
-  let first = list.take_while(all, fn(token) { token != Punct(";") })
-  case first {
-    [Word(command)]
-      if command == "begin"
-      || command == "commit"
-      || command == "rollback"
-      || command == "vacuum"
-    -> marked || trimmed == string.uppercase(command)
-    [Word(command), Word("transaction")]
-      if command == "begin" || command == "commit" || command == "rollback"
-    -> True
-    [Word("begin"), Word(mode), ..]
-      if mode == "deferred" || mode == "immediate" || mode == "exclusive"
-    -> True
+  case list.take_while(all, fn(token) { token != Punct(";") }) {
+    [Word("begin"), ..rest] -> begin_control(rest, trimmed, marked)
+    [Word("commit"), ..rest] -> tx_control("commit", rest, trimmed, marked)
+    [Word("rollback"), ..rest] -> tx_control("rollback", rest, trimmed, marked)
     [Word("savepoint"), name] -> control_name(name)
-    [Word("release"), Word("savepoint"), name] -> control_name(name)
-    [Word("release"), Word(_)] ->
-      marked || string.starts_with(trimmed, "RELEASE ")
-    [Word("release"), Quoted(_)] | [Word("release"), Literal(_)] -> True
-    [Word("vacuum"), Word("main")]
-    | [Word("vacuum"), Word("temp")]
-    | [Word("vacuum"), Quoted(_)] -> True
-    [Word("vacuum"), Word("into"), target] -> vacuum_target(target)
-    [Word("vacuum"), name, Word("into"), target] ->
-      control_name(name) && vacuum_target(target)
-    [Word("vacuum"), Word(_)] ->
-      marked || string.starts_with(trimmed, "VACUUM ")
+    [Word("release"), ..rest] -> release_control(rest, trimmed, marked)
+    [Word("vacuum"), ..rest] -> vacuum_control(rest, trimmed, marked)
+    _ -> False
+  }
+}
+
+fn begin_control(rest: List(Token), trimmed: String, marked: Bool) -> Bool {
+  case rest {
+    [] -> marked || trimmed == "BEGIN"
+    [Word("transaction")] -> True
+    [Word("deferred"), ..]
+    | [Word("immediate"), ..]
+    | [Word("exclusive"), ..] -> True
+    _ -> False
+  }
+}
+
+fn tx_control(
+  command: String,
+  rest: List(Token),
+  trimmed: String,
+  marked: Bool,
+) -> Bool {
+  case rest {
+    [] -> marked || trimmed == string.uppercase(command)
+    [Word("transaction")] -> True
+    _ -> False
+  }
+}
+
+fn release_control(rest: List(Token), trimmed: String, marked: Bool) -> Bool {
+  case rest {
+    [Word("savepoint"), name] -> control_name(name)
+    [Word(_)] -> marked || string.starts_with(trimmed, "RELEASE ")
+    [Quoted(_)] | [Literal(_)] -> True
+    _ -> False
+  }
+}
+
+fn vacuum_control(rest: List(Token), trimmed: String, marked: Bool) -> Bool {
+  case rest {
+    [] -> marked || trimmed == "VACUUM"
+    [Word("main")] | [Word("temp")] | [Quoted(_)] -> True
+    [Word("into"), target] -> vacuum_target(target)
+    [name, Word("into"), target] -> control_name(name) && vacuum_target(target)
+    [Word(_)] -> marked || string.starts_with(trimmed, "VACUUM ")
     _ -> False
   }
 }
@@ -207,15 +231,18 @@ fn lex(text: String, found: List(Token)) -> List(Token) {
     "," <> rest -> lex(rest, [Punct(","), ..found])
     ";" <> rest -> lex(rest, [Punct(";"), ..found])
     "." <> rest -> lex(rest, [Punct("."), ..found])
-    _ ->
-      case string.pop_grapheme(text) {
-        Error(_) -> found
-        Ok(#(character, rest)) ->
-          case is_space(character), is_word(character) {
-            True, _ -> lex(rest, found)
-            False, True -> lex_word(character, rest, found)
-            False, False -> lex(rest, [Other, ..found])
-          }
+    _ -> lex_other(text, found)
+  }
+}
+
+fn lex_other(text: String, found: List(Token)) -> List(Token) {
+  case string.pop_grapheme(text) {
+    Error(_) -> found
+    Ok(#(character, rest)) ->
+      case is_space(character), is_word(character) {
+        True, _ -> lex(rest, found)
+        False, True -> lex_word(character, rest, found)
+        False, False -> lex(rest, [Other, ..found])
       }
   }
 }
@@ -337,22 +364,29 @@ fn sources(
   case all {
     [] -> list.reverse(found)
     [token, ..rest] -> {
-      let named = case token {
-        // `DELETE FROM items` deletes from items.
-        Word("from") if previous == Word("delete") -> one(rest) |> used(Write)
-        // `IS [NOT] DISTINCT FROM` compares values.
-        Word("from") if previous != Word("distinct") ->
-          from_list(rest) |> used(Read)
-        Word("join") -> one(rest) |> used(Read)
-        Word("into") -> one(rest) |> used(Write)
-        Word("update") -> one(past_conflict(rest)) |> used(Write)
-        Word("table") if previous == Word("drop") ->
-          one(past_exists(rest)) |> used(Drop)
-        Word("table") -> one(past_exists(rest)) |> used(Write)
-        _ -> []
-      }
+      let named = source_named(token, previous, rest)
       sources(rest, token, list.append(list.reverse(named), found))
     }
+  }
+}
+
+fn source_named(
+  token: Token,
+  previous: Token,
+  rest: List(Token),
+) -> List(Named) {
+  case token, previous {
+    // `DELETE FROM items` deletes from items.
+    Word("from"), Word("delete") -> one(rest) |> used(Write)
+    // `IS [NOT] DISTINCT FROM` compares values.
+    Word("from"), Word("distinct") -> []
+    Word("from"), _ -> from_list(rest) |> used(Read)
+    Word("join"), _ -> one(rest) |> used(Read)
+    Word("into"), _ -> one(rest) |> used(Write)
+    Word("update"), _ -> one(past_conflict(rest)) |> used(Write)
+    Word("table"), Word("drop") -> one(past_exists(rest)) |> used(Drop)
+    Word("table"), _ -> one(past_exists(rest)) |> used(Write)
+    _, _ -> []
   }
 }
 

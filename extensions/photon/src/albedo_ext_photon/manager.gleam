@@ -284,14 +284,7 @@ fn record_failure(state: State) -> State {
 
 fn handle(state: State, message: Message) -> actor.Next(State, Message) {
   case message {
-    Lookup(pair, reply) -> {
-      let available = available_helper(state, pair)
-      process.send(reply, case available {
-        True -> state.helper
-        False -> None
-      })
-      actor.continue(state)
-    }
+    Lookup(pair, reply) -> handle_lookup(state, pair, reply)
     Tick -> {
       albedo_clock.send_after(state.self, state.deps.tick_ms, Tick)
       actor.continue(reconcile_tick(state))
@@ -323,20 +316,38 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
       process.send(reply, Nil)
       actor.stop()
     }
-    Line(generation, line) -> {
-      let next = case state.pair, state.helper {
-        Some(pair), Some(port) if generation == state.generation -> {
-          handle_line(state, pair, port, line)
-        }
-        _, _ -> state
-      }
-      actor.continue(next)
-    }
+    Line(generation, line) -> handle_line_message(state, generation, line)
     Began(session, isolated) -> answering(state, session, isolated)
     Ended(session) -> answering(state, session, None)
     Down(process.ProcessDown(monitor:, ..)) -> process_down(state, monitor)
     Down(process.PortDown(..)) -> actor.continue(state)
   }
+}
+
+fn handle_lookup(
+  state: State,
+  pair: Pair,
+  reply: Subject(Option(helper_port.Helper)),
+) -> actor.Next(State, Message) {
+  let available = available_helper(state, pair)
+  process.send(reply, case available {
+    True -> state.helper
+    False -> None
+  })
+  actor.continue(state)
+}
+
+fn handle_line_message(
+  state: State,
+  generation: Int,
+  line: String,
+) -> actor.Next(State, Message) {
+  let next = case state.pair, state.helper {
+    Some(pair), Some(port) if generation == state.generation ->
+      handle_line(state, pair, port, line)
+    _, _ -> state
+  }
+  actor.continue(next)
 }
 
 fn answering(

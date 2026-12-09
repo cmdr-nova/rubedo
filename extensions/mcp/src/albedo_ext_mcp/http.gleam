@@ -266,26 +266,45 @@ fn listened(
   id: Option(Int),
   last_event: String,
 ) -> StreamEnd {
-  let read = {
-    use status, content, final, challenge <- headers(exchange, connection)
-    case status, final, is_stream(content) {
-      404, _, _ if exchange.in_session -> Stopped(SessionGone)
-      _, _, _ if status < 200 || status >= 300 ->
-        refused(exchange, connection, status, final, challenge)
-      _, True, _ -> Ended(Progress(last_event, None, 0))
-      _, False, True ->
-        events(exchange, connection, id, sse.new(max_message_bytes), 0)
-      // A JSON body answers the subscription at once; GET must stream.
-      _, False, False ->
-        case id {
-          Some(_) -> {
-            use _ <- result_read(body(exchange, connection))
-            Answered
-          }
-          None -> Stopped(Refused(status))
-        }
-    }
+  read_listen(exchange, connection, id, last_event)
+  |> stream_end(last_event)
+}
+
+fn read_listen(
+  exchange: Exchange,
+  connection: albedo_http.Connection,
+  id: Option(Int),
+  last_event: String,
+) -> Read {
+  use status, content, final, challenge <- headers(exchange, connection)
+  case status, final, is_stream(content) {
+    404, _, _ if exchange.in_session -> Stopped(SessionGone)
+    _, _, _ if status < 200 || status >= 300 ->
+      refused(exchange, connection, status, final, challenge)
+    _, True, _ -> Ended(Progress(last_event, None, 0))
+    _, False, True ->
+      events(exchange, connection, id, sse.new(max_message_bytes), 0)
+    // A JSON body answers the subscription at once; GET must stream.
+    _, False, False -> read_listen_body(exchange, connection, id, status)
   }
+}
+
+fn read_listen_body(
+  exchange: Exchange,
+  connection: albedo_http.Connection,
+  id: Option(Int),
+  status: Int,
+) -> Read {
+  case id {
+    Some(_) -> {
+      use _ <- result_read(body(exchange, connection))
+      Answered
+    }
+    None -> Stopped(Refused(status))
+  }
+}
+
+fn stream_end(read: Read, last_event: String) -> StreamEnd {
   case read {
     Answered -> Closed
     Stopped(SessionGone) -> StreamSessionGone
@@ -294,13 +313,17 @@ fn listened(
     Stopped(_) -> Dropped(last_event, None, False)
     Ended(progress) ->
       Dropped(
-        case progress.last_event {
-          "" -> last_event
-          last -> last
-        },
+        fallback_last_event(progress.last_event, last_event),
         progress.retry,
         progress.events > 0,
       )
+  }
+}
+
+fn fallback_last_event(received: String, previous: String) -> String {
+  case received {
+    "" -> previous
+    last -> last
   }
 }
 

@@ -245,31 +245,12 @@ fn bind_pattern(scope: Scope, pattern: glance.Pattern) -> Scope {
     glance.PatternAssignment(_, inner, var) ->
       bind_pattern(bind_value(scope, var), inner)
     glance.PatternTuple(_, elements) -> list.fold(elements, scope, bind_pattern)
-    glance.PatternList(_, elements, tail) -> {
-      let scope = list.fold(elements, scope, bind_pattern)
-      case tail {
-        Some(rest) -> bind_pattern(scope, rest)
-        None -> scope
-      }
-    }
+    glance.PatternList(_, elements, tail) ->
+      bind_optional_pattern(list.fold(elements, scope, bind_pattern), tail)
     glance.PatternVariant(arguments:, ..) ->
-      list.fold(arguments, scope, fn(acc, field) {
-        case field {
-          glance.LabelledField(item:, ..) | glance.UnlabelledField(item) ->
-            bind_pattern(acc, item)
-          glance.ShorthandField(name, _) -> bind_value(acc, name)
-        }
-      })
-    glance.PatternConcatenate(_, _, prefix, rest) -> {
-      let scope = case prefix {
-        Some(glance.Named(var)) -> bind_value(scope, var)
-        _ -> scope
-      }
-      case rest {
-        glance.Named(var) -> bind_value(scope, var)
-        glance.Discarded(_) -> scope
-      }
-    }
+      bind_variant_arguments(scope, arguments)
+    glance.PatternConcatenate(_, _, prefix, rest) ->
+      bind_concatenate_pattern(scope, prefix, rest)
     glance.PatternBitString(_, segments) ->
       list.fold(segments, scope, fn(acc, segment) {
         bind_pattern(acc, segment.0)
@@ -278,6 +259,44 @@ fn bind_pattern(scope: Scope, pattern: glance.Pattern) -> Scope {
     | glance.PatternFloat(..)
     | glance.PatternString(..)
     | glance.PatternDiscard(..) -> scope
+  }
+}
+
+fn bind_optional_pattern(
+  scope: Scope,
+  pattern: Option(glance.Pattern),
+) -> Scope {
+  case pattern {
+    Some(rest) -> bind_pattern(scope, rest)
+    None -> scope
+  }
+}
+
+fn bind_variant_arguments(
+  scope: Scope,
+  arguments: List(glance.Field(glance.Pattern)),
+) -> Scope {
+  list.fold(arguments, scope, fn(acc, field) {
+    case field {
+      glance.LabelledField(item:, ..) | glance.UnlabelledField(item) ->
+        bind_pattern(acc, item)
+      glance.ShorthandField(name, _) -> bind_value(acc, name)
+    }
+  })
+}
+
+fn bind_concatenate_pattern(
+  scope: Scope,
+  prefix: Option(glance.AssignmentName),
+  rest: glance.AssignmentName,
+) -> Scope {
+  let scope = case prefix {
+    Some(glance.Named(var)) -> bind_value(scope, var)
+    _ -> scope
+  }
+  case rest {
+    glance.Named(var) -> bind_value(scope, var)
+    glance.Discarded(_) -> scope
   }
 }
 
@@ -774,18 +793,7 @@ fn scoped_within(
         scoped_within(function, scope),
         scoped_fields(list.append(before, after), scope),
       )
-    glance.BitString(_, segments) ->
-      list.flat_map(segments, fn(segment) {
-        list.append(
-          scoped_within(segment.0, scope),
-          list.flat_map(segment.1, fn(option) {
-            case option {
-              glance.SizeValueOption(size) -> scoped_within(size, scope)
-              _ -> []
-            }
-          }),
-        )
-      })
+    glance.BitString(_, segments) -> scoped_bit_string(segments, scope)
     glance.Case(_, subjects, clauses) ->
       list.append(
         list.flat_map(subjects, scoped_within(_, scope)),
@@ -806,6 +814,25 @@ fn scoped_within(
       )
   }
   [#(expression, scope), ..inner]
+}
+
+fn scoped_bit_string(
+  segments: List(
+    #(glance.Expression, List(glance.BitStringSegmentOption(glance.Expression))),
+  ),
+  scope: Scope,
+) -> List(#(glance.Expression, Scope)) {
+  list.flat_map(segments, fn(segment) {
+    list.append(
+      scoped_within(segment.0, scope),
+      list.flat_map(segment.1, fn(option) {
+        case option {
+          glance.SizeValueOption(size) -> scoped_within(size, scope)
+          _ -> []
+        }
+      }),
+    )
+  })
 }
 
 // ---- Callback checks --------------------------------------------------------

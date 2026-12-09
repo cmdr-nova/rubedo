@@ -183,19 +183,26 @@ fn answered(
     Some(object), Some(_), _ -> Ok(object)
     _, _, Some("authorization_pending") ->
       poll(flow, authorization, interval, wait)
-    Some(object), _, Some("slow_down") -> {
-      let slower = case positive_int(dict.get(object, "interval"), 0) {
-        0 -> interval + slow_down_ms
-        seconds -> int.max(seconds * 1000, interval + slow_down_ms)
-      }
-      poll(flow, authorization, slower, wait)
-    }
+    Some(object), _, Some("slow_down") ->
+      poll(flow, authorization, slow_down_interval(object, interval), wait)
     _, _, Some("expired_token") -> Error(Expired)
     _, _, Some("access_denied") -> Error(Denied)
     _, _, Some(code) -> Error(Failed(code))
-    _, _, None if status == 400 || status == 428 ->
-      Error(Refused(TokenRequest, status, response))
-    _, _, None -> Error(Incomplete(TokenRequest))
+    _, _, None -> Error(missing_token_error(status, response))
+  }
+}
+
+fn slow_down_interval(object: Dict(String, Dynamic), interval: Int) -> Int {
+  case positive_int(dict.get(object, "interval"), 0) {
+    0 -> interval + slow_down_ms
+    seconds -> int.max(seconds * 1000, interval + slow_down_ms)
+  }
+}
+
+fn missing_token_error(status: Int, response: BitArray) -> Error {
+  case status {
+    400 | 428 -> Refused(TokenRequest, status, response)
+    _ -> Incomplete(TokenRequest)
   }
 }
 

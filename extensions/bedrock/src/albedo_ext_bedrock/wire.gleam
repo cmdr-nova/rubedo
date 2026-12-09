@@ -163,15 +163,7 @@ pub fn target(base_url: String) -> Result(#(String, String, String), Error) {
       "baseUrl must be an HTTPS bedrock-runtime or bedrock-mantle AWS host with no credentials, port, query, fragment or path",
     )
   use parsed <- result.try(uri.parse(base_url) |> result.replace_error(invalid))
-  use <- bool.guard(
-    parsed.scheme != Some("https")
-      || parsed.userinfo != None
-      || parsed.port != None
-      || parsed.query != None
-      || parsed.fragment != None
-      || { parsed.path != "" && parsed.path != "/" },
-    Error(invalid),
-  )
+  use <- bool.guard(!valid_base_uri(parsed), Error(invalid))
   use host <- result.try(option.to_result(parsed.host, invalid))
   use #(service, region, suffix) <- result.try(case string.split(host, ".") {
     ["bedrock-runtime", region, ..suffix] ->
@@ -180,12 +172,31 @@ pub fn target(base_url: String) -> Result(#(String, String, String), Error) {
       Ok(#("bedrock-mantle", region, string.join(suffix, ".")))
     _ -> Error(invalid)
   })
-  let valid_region =
-    region != ""
-    && list.all(string.to_graphemes(region), fn(c) {
-      string.contains("abcdefghijklmnopqrstuvwxyz0123456789-", c)
-    })
-  let valid_suffix = case suffix {
+  use <- bool.guard(
+    !valid_region(region) || !valid_aws_suffix(suffix),
+    Error(invalid),
+  )
+  Ok(#(host, region, service))
+}
+
+fn valid_base_uri(parsed: uri.Uri) -> Bool {
+  parsed.scheme == Some("https")
+  && parsed.userinfo == None
+  && parsed.port == None
+  && parsed.query == None
+  && parsed.fragment == None
+  && { parsed.path == "" || parsed.path == "/" }
+}
+
+fn valid_region(region: String) -> Bool {
+  region != ""
+  && list.all(string.to_graphemes(region), fn(char) {
+    string.contains("abcdefghijklmnopqrstuvwxyz0123456789-", char)
+  })
+}
+
+fn valid_aws_suffix(suffix: String) -> Bool {
+  case suffix {
     "amazonaws.com"
     | "api.aws"
     | "amazonaws.com.cn"
@@ -196,6 +207,4 @@ pub fn target(base_url: String) -> Result(#(String, String, String), Error) {
     | "csp.hci.ic.gov" -> True
     _ -> False
   }
-  use <- bool.guard(!valid_region || !valid_suffix, Error(invalid))
-  Ok(#(host, region, service))
 }

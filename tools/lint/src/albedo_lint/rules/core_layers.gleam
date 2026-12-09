@@ -571,57 +571,80 @@ fn classify_import(
   case subsystem_of(source_module), subsystem_of(target_module) {
     Ok(source_subsystem), Ok(target_subsystem) ->
       case
-        target_module == "albedo",
-        target_subsystem == Child("http")
-        && source_subsystem != Child("http")
-        && source_subsystem != Child("lifecycle"),
-        target_module == "albedo/lifecycle/server"
-        && source_subsystem != Child("lifecycle")
-        && source_module != "albedo"
+        hard_forbidden_verdict(
+          source_module,
+          target_module,
+          source_subsystem,
+          target_subsystem,
+        )
       {
-        True, _, _ ->
-          HardForbidden(
-            message: "albedo is the CLI entrypoint and must not be imported from "
-              <> source_module,
-            details: "Move shared startup or CLI helpers out of the root albedo module into an owning subsystem.",
-          )
-        _, True, _ ->
-          HardForbidden(
-            message: target_module
-              <> " is an HTTP adapter module imported from "
-              <> source_module,
-            details: "Only albedo/http/* and albedo/lifecycle/* may import albedo/http/* (zero exceptions). Move shared domain types or helpers into a lower core subsystem.",
-          )
-        _, _, True ->
-          HardForbidden(
-            message: "albedo/lifecycle/server is the daemon server entrypoint imported from "
-              <> source_module,
-            details: "Only albedo/lifecycle/* and albedo may import albedo/lifecycle/server (zero exceptions). Invert the dependency with a callback or move shared helpers to a lower subsystem.",
-          )
-        False, False, False ->
-          case tier_of(source_subsystem), tier_of(target_subsystem) {
-            Error(Nil), _ ->
-              UnclassifiedSubsystem(subsystem_name(source_subsystem))
-            _, Error(Nil) ->
-              UnclassifiedSubsystem(subsystem_name(target_subsystem))
-            Ok(source_tier), Ok(target_tier) ->
-              case
-                source_subsystem == target_subsystem,
-                target_tier < source_tier,
-                target_tier == source_tier && source_tier >= 2
-              {
-                True, _, _ | _, True, _ | _, _, True -> AllowedByTier
-                False, False, False ->
-                  UpwardViolation(
-                    source_subsystem: subsystem_name(source_subsystem),
-                    source_tier:,
-                    target_subsystem: subsystem_name(target_subsystem),
-                    target_tier:,
-                  )
-              }
-          }
+        Ok(verdict) -> verdict
+        Error(Nil) -> tier_verdict(source_subsystem, target_subsystem)
       }
     _, _ -> AllowedByTier
+  }
+}
+
+fn hard_forbidden_verdict(
+  source_module: String,
+  target_module: String,
+  source_subsystem: Subsystem,
+  target_subsystem: Subsystem,
+) -> Result(ImportVerdict, Nil) {
+  let forbidden_http =
+    target_subsystem == Child("http")
+    && source_subsystem != Child("http")
+    && source_subsystem != Child("lifecycle")
+  let forbidden_server =
+    target_module == "albedo/lifecycle/server"
+    && source_subsystem != Child("lifecycle")
+    && source_module != "albedo"
+  case target_module == "albedo", forbidden_http, forbidden_server {
+    True, _, _ ->
+      Ok(HardForbidden(
+        message: "albedo is the CLI entrypoint and must not be imported from "
+          <> source_module,
+        details: "Move shared startup or CLI helpers out of the root albedo module into an owning subsystem.",
+      ))
+    _, True, _ ->
+      Ok(HardForbidden(
+        message: target_module
+          <> " is an HTTP adapter module imported from "
+          <> source_module,
+        details: "Only albedo/http/* and albedo/lifecycle/* may import albedo/http/* (zero exceptions). Move shared domain types or helpers into a lower core subsystem.",
+      ))
+    _, _, True ->
+      Ok(HardForbidden(
+        message: "albedo/lifecycle/server is the daemon server entrypoint imported from "
+          <> source_module,
+        details: "Only albedo/lifecycle/* and albedo may import albedo/lifecycle/server (zero exceptions). Invert the dependency with a callback or move shared helpers to a lower subsystem.",
+      ))
+    False, False, False -> Error(Nil)
+  }
+}
+
+fn tier_verdict(
+  source_subsystem: Subsystem,
+  target_subsystem: Subsystem,
+) -> ImportVerdict {
+  case tier_of(source_subsystem), tier_of(target_subsystem) {
+    Error(Nil), _ -> UnclassifiedSubsystem(subsystem_name(source_subsystem))
+    _, Error(Nil) -> UnclassifiedSubsystem(subsystem_name(target_subsystem))
+    Ok(source_tier), Ok(target_tier) ->
+      case
+        source_subsystem == target_subsystem
+        || target_tier < source_tier
+        || { target_tier == source_tier && source_tier >= 2 }
+      {
+        True -> AllowedByTier
+        False ->
+          UpwardViolation(
+            source_subsystem: subsystem_name(source_subsystem),
+            source_tier:,
+            target_subsystem: subsystem_name(target_subsystem),
+            target_tier:,
+          )
+      }
   }
 }
 

@@ -1263,36 +1263,47 @@ fn wait(
     |> oauth.select_input(Pasted)
     |> process.selector_receive_forever
   case event {
-    Callback(query) ->
-      case dict.get(query, "error") {
-        Ok(error) ->
-          case dict.get(query, "state") |> result.unwrap(state) == state {
-            True ->
-              Error(
-                "authorization failed: "
-                <> {
-                  dict.get(query, "error_description") |> result.unwrap(error)
-                },
-              )
-            False -> wait(state, callbacks, timeout)
-          }
-        Error(Nil) ->
-          case dict.get(query, "code"), dict.get(query, "state") {
-            Ok(code), Ok(returned) if code != "" && returned == state ->
-              Ok(#(code, dict.get(query, "iss") |> option.from_result))
-            _, _ -> wait(state, callbacks, timeout)
-          }
-      }
-    Pasted(text) -> {
-      let issuer = input_issuer(text)
-      case parse_input(text) {
-        #("", _) -> Error("missing authorization code")
-        #(code, "") -> Ok(#(code, issuer))
-        #(code, returned) if returned == state -> Ok(#(code, issuer))
-        _ -> Error("oauth state mismatch")
-      }
-    }
+    Callback(query) -> handle_callback(query, state, callbacks, timeout)
+    Pasted(text) -> handle_pasted(text, state)
     TimedOut -> Error("sign-in timed out waiting for the browser")
+  }
+}
+
+fn handle_callback(
+  query: Dict(String, String),
+  state: String,
+  callbacks: Subject(Dict(String, String)),
+  timeout: Subject(Event),
+) -> Result(#(String, Option(String)), String) {
+  case dict.get(query, "error") {
+    Ok(error) ->
+      case dict.get(query, "state") |> result.unwrap(state) == state {
+        True ->
+          Error(
+            "authorization failed: "
+            <> { dict.get(query, "error_description") |> result.unwrap(error) },
+          )
+        False -> wait(state, callbacks, timeout)
+      }
+    Error(Nil) ->
+      case dict.get(query, "code"), dict.get(query, "state") {
+        Ok(code), Ok(returned) if code != "" && returned == state ->
+          Ok(#(code, dict.get(query, "iss") |> option.from_result))
+        _, _ -> wait(state, callbacks, timeout)
+      }
+  }
+}
+
+fn handle_pasted(
+  text: String,
+  state: String,
+) -> Result(#(String, Option(String)), String) {
+  let issuer = input_issuer(text)
+  case parse_input(text) {
+    #("", _) -> Error("missing authorization code")
+    #(code, "") -> Ok(#(code, issuer))
+    #(code, returned) if returned == state -> Ok(#(code, issuer))
+    _ -> Error("oauth state mismatch")
   }
 }
 

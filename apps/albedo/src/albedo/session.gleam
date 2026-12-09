@@ -2065,11 +2065,7 @@ fn handle(
     WorkspaceReset(pending, outcome) ->
       actor.continue(workspace_reset(state, pending, outcome))
     GlancesDue -> actor.continue(glances_due(state))
-    GlancesObserved(result) ->
-      actor.continue(case result {
-        Error(_) -> state
-        Ok(observed) -> session_state.announce_glances(state, observed.glances)
-      })
+    GlancesObserved(result) -> handle_glances_observed(state, result)
     ReadAwaited(reply) -> answer(state, reply, awaited_observer(state))
     ReadKernel(reply) ->
       answer(
@@ -2104,21 +2100,7 @@ fn handle(
     AcquireKernel(id, reply) -> acquire_kernel(state, id, reply)
     EnsureKernel(reply) -> ensure_kernel(state, reply)
     RestKernel(id, token) -> handle_rest_kernel(state, id, token)
-    IdleKernel(token) ->
-      case
-        token == state.rest_token,
-        uses_kernel_transition(state) || state.booting != None
-      {
-        // A turn, a cell or a job ending since armed a newer timer.
-        False, _ -> actor.continue(state)
-        // A swap or boot under way: look again once it settles.
-        True, True -> {
-          let _timer =
-            albedo_clock.send_after(state.self, 1000, IdleKernel(token))
-          actor.continue(state)
-        }
-        True, False -> begin_release(state, None, True, False)
-      }
+    IdleKernel(token) -> handle_idle_kernel(state, token)
     WorkspaceReady(token, purpose, result) ->
       actor.continue(workspace_ready(state, token, purpose, result))
     StartQueued ->
@@ -2358,6 +2340,32 @@ fn handle(
       check_children(state, message)
     ChildrenObserved(work, children_busy) ->
       finish_idle_work(state, work, children_busy)
+  }
+}
+
+fn handle_glances_observed(
+  state: State,
+  result: Result(runtime.CompositionObservation, String),
+) -> actor.Next(State, Message) {
+  actor.continue(case result {
+    Error(_) -> state
+    Ok(observed) -> session_state.announce_glances(state, observed.glances)
+  })
+}
+
+fn handle_idle_kernel(state: State, token: Int) -> actor.Next(State, Message) {
+  case
+    token == state.rest_token,
+    uses_kernel_transition(state) || state.booting != None
+  {
+    // A turn, a cell or a job ending since armed a newer timer.
+    False, _ -> actor.continue(state)
+    // A swap or boot under way: look again once it settles.
+    True, True -> {
+      let _timer = albedo_clock.send_after(state.self, 1000, IdleKernel(token))
+      actor.continue(state)
+    }
+    True, False -> begin_release(state, None, True, False)
   }
 }
 
@@ -3564,37 +3572,44 @@ fn handle_change_configuration(
   attachment: Option(acp.Digest),
   reply: Subject(Result(Unobserved, Refusal)),
 ) -> actor.Next(State, Message) {
-  let prompt_update_busy =
-    { patch.prompts != None || patch.assistant_name != None }
-    && {
-      busy(state)
-      || uses_kernel_transition(state)
-      || state.booting != None
-      || state.finishing
-      || state.admitting > 0
-    }
   // Recheck ownership in the actor: the lease can expire after HTTP validation.
   case option.map(attachment, acp_attachments.holds(state.info.id, _)) {
     Some(False) -> answer(state, reply, Error(refusal.AttachmentLost))
-    _ if prompt_update_busy ->
-      answer(state, reply, Error(refusal.Busy("session_busy")))
-    _ -> {
-      let was_halted = session_state.halted_for_safety(state)
-      let #(state, changed) =
-        session_configure.change(
-          state,
-          session_configure.Conditional(expected, patch),
-        )
-      case changed {
-        Error(error) -> answer(state, reply, Error(error))
-        Ok(_) ->
-          answer(
-            wake_if_unhalted(state, was_halted),
-            reply,
-            capture_state(state),
-          )
+    _ ->
+      case prompt_update_busy(state, patch) {
+        True -> answer(state, reply, Error(refusal.Busy("session_busy")))
+        False -> {
+          let was_halted = session_state.halted_for_safety(state)
+          let #(state, changed) =
+            session_configure.change(
+              state,
+              session_configure.Conditional(expected, patch),
+            )
+          case changed {
+            Error(error) -> answer(state, reply, Error(error))
+            Ok(_) ->
+              answer(
+                wake_if_unhalted(state, was_halted),
+                reply,
+                capture_state(state),
+              )
+          }
+        }
       }
-    }
+  }
+}
+
+fn prompt_update_busy(
+  state: State,
+  patch: session_configuration.Patch,
+) -> Bool {
+  { patch.prompts != None || patch.assistant_name != None }
+  && {
+    busy(state)
+    || uses_kernel_transition(state)
+    || state.booting != None
+    || state.finishing
+    || state.admitting > 0
   }
 }
 
@@ -4404,87 +4419,124 @@ fn finish_idle_work(
 ) -> actor.Next(State, Message) {
   // The actor may have admitted new work while the family was observed.
   case work {
-    Unload(reply) ->
-      case children_busy || occupied(state) || state.watchers != [] {
-        True -> answer(state, reply, False)
-        // Unloading is automatic: it keeps a kernel an idle release would.
-        False ->
-          case
-            save_on_close(state)
-            |> option.map(session_namespace.may_release(_, automatic: True))
-          {
-            Some(False) -> answer(state, reply, False)
-            _ -> {
-              // Unloading drops an idle kernel too, as a rest release would.
-              stop_line(state, restart_log.Idle)
-              forget(state)
-              process.send(reply, True)
-              actor.stop()
-            }
-          }
-      }
+    Unload(reply) -> finish_unload(state, children_busy, reply)
     StartSummary(checkpoint, instructions, out, ack) ->
-      case children_busy || occupied(state) {
-        True ->
-          answer(
-            state,
-            ack,
-            Error(refusal.Busy("session must be idle to rewind")),
-          )
-        False ->
-          // A summary needs the composition, not a kernel.
-          case
-            turn_or_park(
-              state,
-              StartSummary(checkpoint, instructions, out, ack),
-            )
-          {
-            Error(state) -> actor.continue(state)
-            Ok(state) ->
-              start_summary(state, checkpoint, instructions, out, ack)
-          }
-      }
+      finish_start_summary(
+        state,
+        children_busy,
+        checkpoint,
+        instructions,
+        out,
+        ack,
+      )
     RewindHistory(archive_id, checkpoint, summary, expected_last, reply) ->
-      case children_busy || occupied(state) {
-        True ->
-          answer(
-            state,
-            reply,
-            Error(refusal.Busy("session must be idle to rewind")),
-          )
-        False ->
-          case
-            history.rewind(
-              runtime.ledger(state.host),
-              runtime.followers(state.host),
-              state.info.id,
-              archive_id,
-              checkpoint,
-              summary,
-              expected_last,
-            )
-          {
-            Error(error) -> answer(state, reply, Error(error))
-            Ok(rewound) -> {
-              let base = "/sessions/" <> state.info.id
-              bus.invalidate(
-                [
-                  "/sessions",
-                  base,
-                  base <> "/context",
-                  base <> "/context-window",
-                ],
-                [state.info.id, archive_id],
-                False,
-              )
-              close_idle(state)
-              wake_watchers(state)
-              process.send(reply, Ok(rewound))
-              actor.stop()
-            }
-          }
-      }
+      finish_rewind_history(
+        state,
+        children_busy,
+        archive_id,
+        checkpoint,
+        summary,
+        expected_last,
+        reply,
+      )
     _ -> actor.continue(state)
+  }
+}
+
+fn finish_unload(
+  state: State,
+  children_busy: Bool,
+  reply: Subject(Bool),
+) -> actor.Next(State, Message) {
+  case children_busy || occupied(state) || state.watchers != [] {
+    True -> answer(state, reply, False)
+    // Unloading is automatic: it keeps a kernel an idle release would.
+    False ->
+      case
+        save_on_close(state)
+        |> option.map(session_namespace.may_release(_, automatic: True))
+      {
+        Some(False) -> answer(state, reply, False)
+        _ -> {
+          // Unloading drops an idle kernel too, as a rest release would.
+          stop_line(state, restart_log.Idle)
+          forget(state)
+          process.send(reply, True)
+          actor.stop()
+        }
+      }
+  }
+}
+
+fn finish_start_summary(
+  state: State,
+  children_busy: Bool,
+  checkpoint: Int,
+  instructions: Option(String),
+  out: Subject(Result(#(String, Int), String)),
+  ack: Subject(Result(Nil, Refusal)),
+) -> actor.Next(State, Message) {
+  case children_busy || occupied(state) {
+    True ->
+      answer(state, ack, Error(refusal.Busy("session must be idle to rewind")))
+    False ->
+      // A summary needs the composition, not a kernel.
+      case
+        turn_or_park(state, StartSummary(checkpoint, instructions, out, ack))
+      {
+        Error(state) -> actor.continue(state)
+        Ok(state) -> start_summary(state, checkpoint, instructions, out, ack)
+      }
+  }
+}
+
+fn finish_rewind_history(
+  state: State,
+  children_busy: Bool,
+  archive_id: String,
+  checkpoint: Int,
+  summary: Option(String),
+  expected_last: Option(Int),
+  reply: Subject(Result(history.Rewound, Refusal)),
+) -> actor.Next(State, Message) {
+  case children_busy || occupied(state) {
+    True ->
+      answer(
+        state,
+        reply,
+        Error(refusal.Busy("session must be idle to rewind")),
+      )
+    False ->
+      case
+        history.rewind(
+          runtime.ledger(state.host),
+          runtime.followers(state.host),
+          state.info.id,
+          archive_id,
+          checkpoint,
+          summary,
+          expected_last,
+        )
+      {
+        Error(error) -> answer(state, reply, Error(error))
+        Ok(rewound) -> {
+          let base = "/sessions/" <> state.info.id
+          bus.invalidate(
+            [
+              "/sessions",
+              base,
+              base <> "/context",
+              base <> "/context-window",
+            ],
+            [state.info.id, archive_id],
+            False,
+          )
+          close_idle(state)
+          wake_watchers(state)
+          process.send(reply, Ok(rewound))
+          actor.stop()
+        }
+      }
   }
 }
 
@@ -4628,10 +4680,10 @@ fn command_op(
             #("strategy", json.nullable(report.effective_strategy, json.string)),
             #(
               "message",
-              json.string(case report.failure {
-                Some(reason) -> reason
-                None -> "Compaction " <> report.state
-              }),
+              json.string(option.unwrap(
+                report.failure,
+                "Compaction " <> report.state,
+              )),
             ),
           ]),
         )

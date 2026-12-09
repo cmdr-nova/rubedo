@@ -614,78 +614,94 @@ fn refresh_with(
   get: fn(String, List(#(String, String))) -> Result(Response, Nil),
   force: Bool,
 ) -> Result(Nil, String) {
-  let cached = case read_cache(home) {
+  let cached = read_cached_dict(home)
+  use accounts <- result.try(cached_object(cached, "accounts"))
+  use entry <- result.try(cached_object(accounts, account))
+  use _ <- result.try(validate_metadata(cached, entry))
+  let #(version, updated) = check_version(cached, max_age_ms, now, get)
+  let matches_identity = entry_matches_identity(entry, version, access)
+  use <- bool.guard(
+    when: !force
+      && matches_identity
+      && now - value(entry, "fetchedAt", decode.int, 0) < max_age_ms,
+    return: Ok(Nil),
+  )
+  use etag <- result.try(cached_etag(entry, matches_identity, force))
+  let headers = refresh_headers(access, account, version, etag)
+  case
+    fetch_models(
+      get(models_url <> "?client_version=" <> version, headers),
+      entry,
+    )
+  {
+    Ok(selected) -> {
+      let selected =
+        selected
+        |> dict.insert("fetchedAt", json.int(now))
+        |> dict.insert("clientVersion", json.string(version))
+        |> dict.insert("accessHash", json.string(access_hash(access)))
+      let accounts =
+        encode_fields(accounts)
+        |> dict.insert(account, encode_object(selected))
+      updated
+      |> dict.insert("accounts", encode_object(accounts))
+      |> save(home, _)
+    }
+    Error(reason) -> {
+      let _saved = save(home, updated)
+      Error(reason)
+    }
+  }
+}
+
+fn read_cached_dict(home: String) -> dict.Dict(String, Dynamic) {
+  case read_cache(home) {
     Ok(bytes) ->
       json.parse_bits(bytes, decode.dict(decode.string, decode.dynamic))
       |> result.unwrap(dict.new())
     Error(_) -> dict.new()
   }
-  use accounts <- result.try(cached_object(cached, "accounts"))
-  use entry <- result.try(cached_object(accounts, account))
-  use _ <- result.try(validate_metadata(cached, entry))
-  let #(version, updated) = check_version(cached, max_age_ms, now, get)
-  let fresh =
-    now - value(entry, "fetchedAt", decode.int, 0) < max_age_ms
-    && value(entry, "clientVersion", decode.string, "") == version
-    && value(entry, "accessHash", decode.string, "") == access_hash(access)
-  case fresh && !force {
-    True -> Ok(Nil)
-    False -> {
-      use etag <- result.try(
-        case
-          !force
-          && value(entry, "clientVersion", decode.string, "") == version
-          && value(entry, "accessHash", decode.string, "")
-          == access_hash(access)
-        {
-          True ->
-            case dict.get(entry, "etag") {
-              Error(_) -> Ok("")
-              Ok(raw) ->
-                decode.run(raw, decode.string)
-                |> result.replace_error(
-                  "Codex model list could not be refreshed",
-                )
-            }
-          False -> Ok("")
-        },
-      )
-      let headers = [
-        #("authorization", "Bearer " <> access),
-        #("chatgpt-account-id", account),
-        #("originator", "albedo"),
-        #("version", version),
-        #("accept", "application/json"),
-      ]
-      let headers = case etag {
-        "" -> headers
-        _ -> list.append(headers, [#("if-none-match", etag)])
-      }
-      case
-        fetch_models(
-          get(models_url <> "?client_version=" <> version, headers),
-          entry,
-        )
-      {
-        Ok(selected) -> {
-          let selected =
-            selected
-            |> dict.insert("fetchedAt", json.int(now))
-            |> dict.insert("clientVersion", json.string(version))
-            |> dict.insert("accessHash", json.string(access_hash(access)))
-          let accounts =
-            encode_fields(accounts)
-            |> dict.insert(account, encode_object(selected))
-          updated
-          |> dict.insert("accounts", encode_object(accounts))
-          |> save(home, _)
-        }
-        Error(reason) -> {
-          let _saved = save(home, updated)
-          Error(reason)
-        }
-      }
-    }
+}
+
+fn entry_matches_identity(
+  entry: dict.Dict(String, Dynamic),
+  version: String,
+  access: String,
+) -> Bool {
+  value(entry, "clientVersion", decode.string, "") == version
+  && value(entry, "accessHash", decode.string, "") == access_hash(access)
+}
+
+fn cached_etag(
+  entry: dict.Dict(String, Dynamic),
+  matches_identity: Bool,
+  force: Bool,
+) -> Result(String, String) {
+  use <- bool.guard(when: force || !matches_identity, return: Ok(""))
+  case dict.get(entry, "etag") {
+    Error(_) -> Ok("")
+    Ok(raw) ->
+      decode.run(raw, decode.string)
+      |> result.replace_error("Codex model list could not be refreshed")
+  }
+}
+
+fn refresh_headers(
+  access: String,
+  account: String,
+  version: String,
+  etag: String,
+) -> List(#(String, String)) {
+  let headers = [
+    #("authorization", "Bearer " <> access),
+    #("chatgpt-account-id", account),
+    #("originator", "albedo"),
+    #("version", version),
+    #("accept", "application/json"),
+  ]
+  case etag {
+    "" -> headers
+    _ -> list.append(headers, [#("if-none-match", etag)])
   }
 }
 

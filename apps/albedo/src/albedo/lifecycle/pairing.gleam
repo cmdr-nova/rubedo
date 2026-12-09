@@ -475,11 +475,7 @@ pub fn web_address(value: String) -> Result(String, Nil) {
       fragment: None,
       ..,
     )) -> {
-      let loopback =
-        host == "localhost"
-        || host == "127.0.0.1"
-        || host == "::1"
-        || host == "[::1]"
+      let loopback = is_loopback_host(host)
       let reachable = case scheme {
         "https" -> plain_host(host) || loopback
         "http" -> loopback
@@ -492,6 +488,13 @@ pub fn web_address(value: String) -> Result(String, Nil) {
       }
     }
     _ -> Error(Nil)
+  }
+}
+
+fn is_loopback_host(host: String) -> Bool {
+  case host {
+    "localhost" | "127.0.0.1" | "::1" | "[::1]" -> True
+    _ -> False
   }
 }
 
@@ -547,18 +550,18 @@ pub fn plain_host(host: String) -> Bool {
     _ -> string.split(host, ".")
   }
 
-  let address =
-    list.length(labels) == 4
-    && list.all(labels, fn(label) {
-      decimal_label(label)
-      && string.code_unit_size(label) <= 3
-      && { label == "0" || !string.starts_with(label, "0") }
-      && result.unwrap(int.parse(label), 256) <= 255
-    })
+  let address = list.length(labels) == 4 && list.all(labels, ipv4_octet)
   case list.last(labels) {
     Ok(last) -> named && { !numeric_host_label(last) || address }
     Error(Nil) -> False
   }
+}
+
+fn ipv4_octet(label: String) -> Bool {
+  decimal_label(label)
+  && string.code_unit_size(label) <= 3
+  && { label == "0" || !string.starts_with(label, "0") }
+  && result.unwrap(int.parse(label), 256) <= 255
 }
 
 fn valid_host_characters(host: String) -> Bool {

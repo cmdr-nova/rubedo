@@ -263,44 +263,56 @@ fn without(
 
 fn apply(ledger: store.Store, model: Model, op: Op) -> Model {
   case op {
-    Create(name) ->
-      case
-        list.key_find(model.profiles, name),
-        list.key_find(model.ghosts, name) |> result.is_ok
-      {
-        Ok(_), _ | _, True -> model
-        Error(Nil), False ->
-          Model(..model, next: model.next + 1, profiles: [
-            #(name, model.next),
-            ..model.profiles
-          ])
-      }
-    Delete(name) ->
-      case list.key_find(model.profiles, name) {
-        Error(Nil) -> model
-        Ok(_) -> {
-          let assert Ok(_) = conversation.retire_provider(ledger, name)
-          Model(..model, profiles: without(model.profiles, name))
-        }
-      }
-    DeleteByHand(name) ->
-      case list.key_find(model.profiles, name) {
-        Error(Nil) -> model
-        Ok(identity) ->
-          Model(..model, profiles: without(model.profiles, name), ghosts: [
-            #(name, identity),
-            ..model.ghosts
-          ])
-      }
+    Create(name) -> create_step(model, name)
+    Delete(name) -> delete_step(ledger, model, name)
+    DeleteByHand(name) -> delete_by_hand_step(model, name)
     Rename(from, to) -> rename_step(ledger, model, from, to)
     Write(index) -> write_step(ledger, model, index)
-    Switch(index, name) ->
-      case session_at(model, index), list.key_find(model.profiles, name) {
-        Ok(#(id, _, rows)), Ok(identity) ->
-          replace_session(model, index, #(id, Some(identity), rows))
-        _, _ -> model
-      }
+    Switch(index, name) -> switch_step(model, index, name)
     Fork(index) -> fork_step(ledger, model, index)
+  }
+}
+
+fn create_step(model: Model, name: String) -> Model {
+  case
+    list.key_find(model.profiles, name),
+    list.key_find(model.ghosts, name) |> result.is_ok
+  {
+    Ok(_), _ | _, True -> model
+    Error(Nil), False ->
+      Model(..model, next: model.next + 1, profiles: [
+        #(name, model.next),
+        ..model.profiles
+      ])
+  }
+}
+
+fn delete_step(ledger: store.Store, model: Model, name: String) -> Model {
+  case list.key_find(model.profiles, name) {
+    Error(Nil) -> model
+    Ok(_) -> {
+      let assert Ok(_) = conversation.retire_provider(ledger, name)
+      Model(..model, profiles: without(model.profiles, name))
+    }
+  }
+}
+
+fn delete_by_hand_step(model: Model, name: String) -> Model {
+  case list.key_find(model.profiles, name) {
+    Error(Nil) -> model
+    Ok(identity) ->
+      Model(..model, profiles: without(model.profiles, name), ghosts: [
+        #(name, identity),
+        ..model.ghosts
+      ])
+  }
+}
+
+fn switch_step(model: Model, index: Int, name: String) -> Model {
+  case session_at(model, index), list.key_find(model.profiles, name) {
+    Ok(#(id, _, rows)), Ok(identity) ->
+      replace_session(model, index, #(id, Some(identity), rows))
+    _, _ -> model
   }
 }
 

@@ -399,18 +399,30 @@ fn uuid_v7(id: String) -> Bool {
 fn uuid_layout(bytes: BitArray, index: Int) -> Bool {
   case bytes {
     <<>> -> index == 36
-    <<byte, rest:bytes>> -> {
-      let valid = case index {
-        8 | 13 | 18 | 23 -> byte == 0x2D
-        14 -> byte == 0x37
-        19 -> byte == 0x38 || byte == 0x39 || byte == 0x61 || byte == 0x62
-        _ ->
-          { byte >= 0x30 && byte <= 0x39 } || { byte >= 0x61 && byte <= 0x66 }
-      }
-      valid && uuid_layout(rest, index + 1)
-    }
+    <<byte, rest:bytes>> ->
+      uuid_byte_valid(index, byte) && uuid_layout(rest, index + 1)
     _ -> False
   }
+}
+
+fn uuid_byte_valid(index: Int, byte: Int) -> Bool {
+  case index {
+    8 | 13 | 18 | 23 -> byte == 0x2D
+    14 -> byte == 0x37
+    19 -> is_uuid_variant(byte)
+    _ -> is_lower_hex(byte)
+  }
+}
+
+fn is_uuid_variant(byte: Int) -> Bool {
+  case byte {
+    0x38 | 0x39 | 0x61 | 0x62 -> True
+    _ -> False
+  }
+}
+
+fn is_lower_hex(byte: Int) -> Bool {
+  { byte >= 0x30 && byte <= 0x39 } || { byte >= 0x61 && byte <= 0x66 }
 }
 
 /// Read the public authentication resource as serialized JSON under the

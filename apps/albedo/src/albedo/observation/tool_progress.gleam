@@ -537,38 +537,36 @@ fn scan_codepoint(scanner: Scanner, character: UtfCodepoint) -> Scanner {
 
 fn scan_outside(scanner: Scanner, character: UtfCodepoint) -> Scanner {
   let cp = string.utf_codepoint_to_int(character)
-  case cp {
-    34 -> {
-      let role = case scanner.depth, scanner.last_significant {
-        1, 123 | 1, 44 -> KeyString
-        1, 58 if scanner.pending_code_key -> CodeString
-        _, _ -> IgnoreString
-      }
-      Scanner(..scanner, in_string: True, string_role: role, key: "")
-    }
-    123 | 91 -> {
-      let depth = scanner.depth + 1
-      case depth > 64 {
-        True -> disable_scanner(scanner)
-        False ->
-          Scanner(
-            ..scanner,
-            depth:,
-            last_significant: cp,
-            pending_code_key: False,
-          )
-      }
-    }
-    125 | 93 ->
+  case cp, scanner.depth {
+    34, _ -> open_string(scanner)
+    123, _ | 91, _ -> open_container(scanner, cp)
+    125, _ | 93, _ ->
       Scanner(
         ..scanner,
         depth: int.max(0, scanner.depth - 1),
         last_significant: cp,
       )
-    58 if scanner.depth == 1 -> Scanner(..scanner, last_significant: cp)
-    44 if scanner.depth == 1 ->
-      Scanner(..scanner, last_significant: cp, pending_code_key: False)
-    _ -> scanner
+    58, 1 -> Scanner(..scanner, last_significant: cp)
+    44, 1 -> Scanner(..scanner, last_significant: cp, pending_code_key: False)
+    _, _ -> scanner
+  }
+}
+
+fn open_string(scanner: Scanner) -> Scanner {
+  let role = case scanner.depth, scanner.last_significant {
+    1, 123 | 1, 44 -> KeyString
+    1, 58 if scanner.pending_code_key -> CodeString
+    _, _ -> IgnoreString
+  }
+  Scanner(..scanner, in_string: True, string_role: role, key: "")
+}
+
+fn open_container(scanner: Scanner, cp: Int) -> Scanner {
+  let depth = scanner.depth + 1
+  case depth > 64 {
+    True -> disable_scanner(scanner)
+    False ->
+      Scanner(..scanner, depth:, last_significant: cp, pending_code_key: False)
   }
 }
 

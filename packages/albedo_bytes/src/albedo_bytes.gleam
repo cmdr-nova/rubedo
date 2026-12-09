@@ -95,40 +95,54 @@ fn utf8_lossy_aligned(bytes: BitArray, acc: List(BitArray)) -> String {
 /// or incomplete sequence reported by `unicode:characters_to_binary`.
 fn drop_ill_formed(bytes: BitArray) -> BitArray {
   case bytes {
+    <<lead, rest:bytes>> -> drop_ill_formed_tail(lead, rest)
+    _ -> <<>>
+  }
+}
+
+fn drop_ill_formed_tail(lead: Int, rest: BitArray) -> BitArray {
+  case lead {
     // 3-byte lead with valid 2nd byte, missing or invalid 3rd byte: consume 2.
-    <<0xE0, b2, rest:bytes>> if b2 >= 0xA0 && b2 <= 0xBF -> rest
-    <<0xED, b2, rest:bytes>> if b2 >= 0x80 && b2 <= 0x9F -> rest
-    <<b1, b2, rest:bytes>>
-      if b1 >= 0xE1 && b1 <= 0xEC && b2 >= 0x80 && b2 <= 0xBF
-    -> rest
-    <<b1, b2, rest:bytes>>
-      if b1 >= 0xEE && b1 <= 0xEF && b2 >= 0x80 && b2 <= 0xBF
-    -> rest
-    // 4-byte lead with valid 2nd and 3rd bytes, missing/invalid 4th: consume 3.
-    <<0xF0, b2, b3, rest:bytes>>
-      if b2 >= 0x90 && b2 <= 0xBF && b3 >= 0x80 && b3 <= 0xBF
-    -> rest
-    <<0xF4, b2, b3, rest:bytes>>
-      if b2 >= 0x80 && b2 <= 0x8F && b3 >= 0x80 && b3 <= 0xBF
-    -> rest
-    <<b1, b2, b3, rest:bytes>>
-      if b1 >= 0xF1
-      && b1 <= 0xF3
-      && b2 >= 0x80
-      && b2 <= 0xBF
-      && b3 >= 0x80
-      && b3 <= 0xBF
-    -> rest
-    // 4-byte lead with valid 2nd byte, missing/invalid 3rd byte: consume 2.
-    <<0xF0, b2, rest:bytes>> if b2 >= 0x90 && b2 <= 0xBF -> rest
-    <<0xF4, b2, rest:bytes>> if b2 >= 0x80 && b2 <= 0x8F -> rest
-    <<b1, b2, rest:bytes>>
-      if b1 >= 0xF1 && b1 <= 0xF3 && b2 >= 0x80 && b2 <= 0xBF
-    -> rest
+    byte if byte >= 0xE0 && byte <= 0xEF ->
+      drop_in_range(rest, three_byte_second_range(byte))
+    // 4-byte lead: consume up to 3 bytes if the continuation prefix is valid.
+    byte if byte >= 0xF0 && byte <= 0xF4 -> drop_four_byte_tail(byte, rest)
     // Any other ill-formed byte (lone continuation, C0..C1, F5..FF,
     // 2-byte lead without continuation, or 3/4-byte lead with invalid 2nd byte).
-    <<_, rest:bytes>> -> rest
-    _ -> <<>>
+    _ -> rest
+  }
+}
+
+fn drop_four_byte_tail(lead: Int, rest: BitArray) -> BitArray {
+  let #(low, high) = four_byte_second_range(lead)
+  case rest {
+    <<second, after_second:bytes>> if second >= low && second <= high ->
+      drop_in_range(after_second, #(0x80, 0xBF))
+    _ -> rest
+  }
+}
+
+fn drop_in_range(bytes: BitArray, range: #(Int, Int)) -> BitArray {
+  let #(low, high) = range
+  case bytes {
+    <<byte, rest:bytes>> if byte >= low && byte <= high -> rest
+    _ -> bytes
+  }
+}
+
+fn three_byte_second_range(lead: Int) -> #(Int, Int) {
+  case lead {
+    0xE0 -> #(0xA0, 0xBF)
+    0xED -> #(0x80, 0x9F)
+    _ -> #(0x80, 0xBF)
+  }
+}
+
+fn four_byte_second_range(lead: Int) -> #(Int, Int) {
+  case lead {
+    0xF0 -> #(0x90, 0xBF)
+    0xF4 -> #(0x80, 0x8F)
+    _ -> #(0x80, 0xBF)
   }
 }
 

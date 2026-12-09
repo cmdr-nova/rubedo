@@ -8,6 +8,7 @@ import albedo_lint/expressions
 import albedo_lint/index.{type Index}
 import albedo_lint/layout
 import glance
+import gleam/bool
 import gleam/list
 import gleam/option.{None, Some}
 import glinter/rule
@@ -82,30 +83,24 @@ fn failure_reference(
   case expression {
     glance.FieldAccess(span, glance.Variable(_, qualifier), label)
       if label == constructor_name
-    ->
-      case list.contains(qualifiers, qualifier) {
-        True -> Ok(refusal_error(span))
-        False -> Error(Nil)
-      }
+    -> refusal_if(list.contains(qualifiers, qualifier), span)
     glance.Variable(span, name) ->
-      case list.contains(unqualified_names, name) {
-        True -> Ok(refusal_error(span))
-        False -> Error(Nil)
-      }
+      refusal_if(list.contains(unqualified_names, name), span)
     glance.RecordUpdate(span, module: Some(qualifier), constructor:, ..)
       if constructor == constructor_name
-    ->
-      case list.contains(qualifiers, qualifier) {
-        True -> Ok(refusal_error(span))
-        False -> Error(Nil)
-      }
+    -> refusal_if(list.contains(qualifiers, qualifier), span)
     glance.RecordUpdate(span, module: None, constructor:, ..) ->
-      case list.contains(unqualified_names, constructor) {
-        True -> Ok(refusal_error(span))
-        False -> Error(Nil)
-      }
+      refusal_if(list.contains(unqualified_names, constructor), span)
     _ -> Error(Nil)
   }
+}
+
+fn refusal_if(
+  matches: Bool,
+  location: glance.Span,
+) -> Result(rule.RuleError, Nil) {
+  use <- bool.guard(!matches, Error(Nil))
+  Ok(refusal_error(location))
 }
 
 fn refusal_error(location: glance.Span) -> rule.RuleError {

@@ -9,6 +9,7 @@ import albedo_ports/subprocess
 import albedo_sdk/network_context
 import aws_sigv4
 import gleam/bit_array
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/int
@@ -104,54 +105,70 @@ fn argv_loop(
   args: List(String),
 ) -> Result(List(String), String) {
   case chars {
-    [] ->
-      case quote, escaped {
-        None, False ->
-          Ok(
-            list.reverse(case started {
-              True -> [string.join(list.reverse(word), ""), ..args]
-              False -> args
-            }),
-          )
-        _, _ -> Error("credential_process has an unfinished quote or escape")
-      }
-    [char, ..rest] ->
-      case escaped {
-        True -> {
-          let word = case quote, char {
-            Some("\""), "\n" -> word
-            Some("\""), "\\"
-            | Some("\""), "\""
-            | Some("\""), "$"
-            | Some("\""), "`"
-            -> [char, ..word]
-            Some("\""), _ -> [char, "\\", ..word]
-            _, _ -> [char, ..word]
-          }
-          argv_loop(rest, quote, False, True, word, args)
-        }
-        False ->
-          case char, quote {
-            "\\", Some("'") ->
-              argv_loop(rest, quote, False, True, [char, ..word], args)
-            "\\", _ -> argv_loop(rest, quote, True, True, word, args)
-            "'", None -> argv_loop(rest, Some("'"), False, True, word, args)
-            "\"", None -> argv_loop(rest, Some("\""), False, True, word, args)
-            _, Some(q) if char == q ->
-              argv_loop(rest, None, False, True, word, args)
-            " ", None | "\t", None | "\n", None | "\r", None ->
-              case started {
-                True ->
-                  argv_loop(rest, None, False, False, [], [
-                    string.join(list.reverse(word), ""),
-                    ..args
-                  ])
-                False -> argv_loop(rest, None, False, False, [], args)
-              }
-            _, _ -> argv_loop(rest, quote, False, True, [char, ..word], args)
-          }
-      }
+    [] -> finish_argv(quote, escaped, started, word, args)
+    [char, ..rest] if escaped ->
+      argv_loop(rest, quote, False, True, escaped_word(quote, char, word), args)
+    [char, ..rest] -> step_argv(char, rest, quote, started, word, args)
   }
+}
+
+fn finish_argv(
+  quote: option.Option(String),
+  escaped: Bool,
+  started: Bool,
+  word: List(String),
+  args: List(String),
+) -> Result(List(String), String) {
+  case quote, escaped {
+    None, False -> Ok(list.reverse(push_word(started, word, args)))
+    _, _ -> Error("credential_process has an unfinished quote or escape")
+  }
+}
+
+fn escaped_word(
+  quote: option.Option(String),
+  char: String,
+  word: List(String),
+) -> List(String) {
+  case quote, char {
+    Some("\""), "\n" -> word
+    Some("\""), "\\" | Some("\""), "\"" | Some("\""), "$" | Some("\""), "`" -> [
+      char,
+      ..word
+    ]
+    Some("\""), _ -> [char, "\\", ..word]
+    _, _ -> [char, ..word]
+  }
+}
+
+fn step_argv(
+  char: String,
+  rest: List(String),
+  quote: option.Option(String),
+  started: Bool,
+  word: List(String),
+  args: List(String),
+) -> Result(List(String), String) {
+  case char, quote {
+    "\\", Some("'") -> argv_loop(rest, quote, False, True, [char, ..word], args)
+    "\\", _ -> argv_loop(rest, quote, True, True, word, args)
+    "'", None -> argv_loop(rest, Some("'"), False, True, word, args)
+    "\"", None -> argv_loop(rest, Some("\""), False, True, word, args)
+    _, Some(open_quote) if char == open_quote ->
+      argv_loop(rest, None, False, True, word, args)
+    " ", None | "\t", None | "\n", None | "\r", None ->
+      argv_loop(rest, None, False, False, [], push_word(started, word, args))
+    _, _ -> argv_loop(rest, quote, False, True, [char, ..word], args)
+  }
+}
+
+fn push_word(
+  started: Bool,
+  word: List(String),
+  args: List(String),
+) -> List(String) {
+  use <- bool.guard(when: !started, return: args)
+  [string.join(list.reverse(word), ""), ..args]
 }
 
 /// The pure half of `from_process`: a `credential_process`-documented JSON

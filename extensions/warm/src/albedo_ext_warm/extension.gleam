@@ -19,6 +19,7 @@ import albedo_sdk/compaction
 import albedo_sdk/extension
 import albedo_sdk/settings
 import albedo_sdk/worker
+import gleam/bool
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
 import gleam/float
@@ -136,14 +137,7 @@ pub fn step(env: Env, warmer: Warmer, message: Message) -> Warmer {
     // Whether work still waits is asked when the ping would go out: children
     // the restart resumes may not run yet.
     Observed(handle, extension.Restored(call, pings)) ->
-      case warmer.sent, env.plan(call) {
-        None, Some(plan) if pings < plan.cap -> {
-          let warmer = Warmer(..warmer, sent: Some(#(handle, call)), pings:)
-          schedule(env, warmer, plan, call.started_ms, call.finished_ms)
-          warmer
-        }
-        _, _ -> warmer
-      }
+      step_restored(env, warmer, handle, call, pings)
     // A turn's start changes nothing a ping repeats; its calls report it.
     Observed(_, extension.TurnStarted(_)) -> warmer
     Observed(_, extension.TurnEnded(cancelled: True)) -> warmer
@@ -151,23 +145,51 @@ pub fn step(env: Env, warmer: Warmer, message: Message) -> Warmer {
     // after a restore: a job the turn started reports its start once its
     // process has spawned, which can be after the cell's result ended the
     // turn.
-    Observed(_, extension.TurnEnded(cancelled: False)) -> {
-      case planned(env, warmer) {
-        Some(#(_, call, plan)) ->
-          schedule(env, warmer, plan, call.started_ms, call.finished_ms)
-        None -> Nil
-      }
-      warmer
-    }
+    Observed(_, extension.TurnEnded(cancelled: False)) ->
+      step_turn_ended(env, warmer)
     // A tick that fires late (a sleeping machine, a blocked scheduler) finds
     // the cache probably gone, so a ping would pay for a rewrite.
-    Tick(generation, latest_ms) if generation == warmer.generation ->
-      case env.now() > latest_ms {
-        True -> warmer
-        False -> ping(env, warmer)
-      }
-    Tick(_, _) -> warmer
+    Tick(generation, latest_ms) -> step_tick(env, warmer, generation, latest_ms)
   }
+}
+
+fn step_restored(
+  env: Env,
+  warmer: Warmer,
+  handle: extension.Session,
+  call: extension.SentCall,
+  pings: Int,
+) -> Warmer {
+  case warmer.sent, env.plan(call) {
+    None, Some(plan) if pings < plan.cap -> {
+      let warmer = Warmer(..warmer, sent: Some(#(handle, call)), pings:)
+      schedule(env, warmer, plan, call.started_ms, call.finished_ms)
+      warmer
+    }
+    _, _ -> warmer
+  }
+}
+
+fn step_turn_ended(env: Env, warmer: Warmer) -> Warmer {
+  case planned(env, warmer) {
+    Some(#(_, call, plan)) ->
+      schedule(env, warmer, plan, call.started_ms, call.finished_ms)
+    None -> Nil
+  }
+  warmer
+}
+
+fn step_tick(
+  env: Env,
+  warmer: Warmer,
+  generation: Int,
+  latest_ms: Int,
+) -> Warmer {
+  use <- bool.guard(
+    when: generation != warmer.generation || env.now() > latest_ms,
+    return: warmer,
+  )
+  ping(env, warmer)
 }
 
 /// The call to repeat and its plan, while the stretch can still ping: the

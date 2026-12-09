@@ -773,26 +773,32 @@ fn handle(state: State, message: Message) -> Result(State, String) {
       Error("the MCP server exited with status " <> int.to_string(status))
     FromChannel(Closed) -> Error("the MCP server closed the connection")
     FromChannel(Other) -> Ok(state)
-    Session(id) ->
-      case state.link, state.era, state.opening {
-        // Only `initialize` may assign a session, and a 2026-07-28 server
-        // has none.
-        Web(..) as web, Some(Legacy(_)), _
-        | Web(..) as web, None, Some(Opening(handshake: Sent(_), ..))
-        -> Ok(State(..state, link: Web(..web, session: Some(id))))
-        _, _, _ -> Ok(state)
-      }
+    Session(id) -> Ok(apply_session(state, id))
     Received(messages) -> list.try_fold(messages, state, receive)
     Posted(worker, id, outcome) ->
       posted(retire_post(state, worker, id), id, outcome)
     // `loop` answers these itself, since one can end the connection.
     Denied(..) -> Ok(state)
     Listened(end) -> listened(state, end)
-    Relisten ->
-      case state.listener {
-        Waiting(failures) -> Ok(listen(state, failures))
-        _ -> Ok(state)
-      }
+    Relisten -> Ok(relisten(state))
+  }
+}
+
+fn apply_session(state: State, id: String) -> State {
+  case state.link, state.era, state.opening {
+    // Only `initialize` may assign a session, and a 2026-07-28 server
+    // has none.
+    Web(..) as web, Some(Legacy(_)), _
+    | Web(..) as web, None, Some(Opening(handshake: Sent(_), ..))
+    -> State(..state, link: Web(..web, session: Some(id)))
+    _, _, _ -> state
+  }
+}
+
+fn relisten(state: State) -> State {
+  case state.listener {
+    Waiting(failures) -> listen(state, failures)
+    _ -> state
   }
 }
 
@@ -1140,15 +1146,7 @@ fn line(
 
 fn receive(state: State, message: Incoming) -> Result(State, String) {
   case message {
-    jsonrpc.Response(id, outcome) ->
-      case dict.get(state.pending, id) {
-        Error(Nil) -> Ok(state)
-        Ok(Pending(Caller(reply), _)) -> {
-          process.send(reply, completed(outcome))
-          Ok(forget(state, id))
-        }
-        Ok(Pending(Opener, _)) -> opened(forget(state, id), id, outcome)
-      }
+    jsonrpc.Response(id, outcome) -> receive_response(state, id, outcome)
     jsonrpc.Request(id, "ping") ->
       send(state, None, jsonrpc.result(id, json.object([])), [], 10_000)
     jsonrpc.Request(id, method) ->
@@ -1165,31 +1163,56 @@ fn receive(state: State, message: Incoming) -> Result(State, String) {
       )
     jsonrpc.Notification("notifications/tools/list_changed", _)
     | jsonrpc.Notification("notifications/resources/list_changed", _)
-    | jsonrpc.Notification("notifications/prompts/list_changed", _) -> {
-      case state.changed {
-        Some(changed) -> changed()
-        None -> Nil
-      }
-      Ok(state)
-    }
-    jsonrpc.Notification("notifications/events/list_changed", _) -> {
-      case state.events_changed {
-        Some(changed) -> {
-          changed()
-          Ok(State(..state, events_changed: None))
-        }
-        None -> Ok(state)
-      }
-    }
+    | jsonrpc.Notification("notifications/prompts/list_changed", _) ->
+      Ok(notify_list_changed(state))
+    jsonrpc.Notification("notifications/events/list_changed", _) ->
+      Ok(notify_events_changed(state))
     // The Claude Code channel contract: a server pushes one message per
     // notification. Its params are untrusted, so only the bounded event
     // leaves this process.
     jsonrpc.Notification("notifications/claude/channel", params) ->
-      case channels_wire.event(params) {
-        Ok(event) -> Ok(channel_notification(state, event))
-        Error(Nil) -> Ok(state)
-      }
+      Ok(receive_channel(state, params))
     jsonrpc.Notification(_, _) -> Ok(state)
+  }
+}
+
+fn receive_response(
+  state: State,
+  id: Int,
+  outcome: Result(Dynamic, Rejection),
+) -> Result(State, String) {
+  case dict.get(state.pending, id) {
+    Error(Nil) -> Ok(state)
+    Ok(Pending(Caller(reply), _)) -> {
+      process.send(reply, completed(outcome))
+      Ok(forget(state, id))
+    }
+    Ok(Pending(Opener, _)) -> opened(forget(state, id), id, outcome)
+  }
+}
+
+fn notify_list_changed(state: State) -> State {
+  case state.changed {
+    Some(changed) -> changed()
+    None -> Nil
+  }
+  state
+}
+
+fn notify_events_changed(state: State) -> State {
+  case state.events_changed {
+    Some(changed) -> {
+      changed()
+      State(..state, events_changed: None)
+    }
+    None -> state
+  }
+}
+
+fn receive_channel(state: State, params: Dynamic) -> State {
+  case channels_wire.event(params) {
+    Ok(event) -> channel_notification(state, event)
+    Error(Nil) -> state
   }
 }
 

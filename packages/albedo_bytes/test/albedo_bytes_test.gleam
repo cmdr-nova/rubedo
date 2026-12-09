@@ -215,23 +215,33 @@ fn decode_byte_list(
   case bytes {
     [] -> list.reverse(acc)
     [lead, ..rest] -> {
-      let #(value, tail) = case lead {
-        ascii if ascii < 0x80 -> #(ascii, rest)
-        byte if byte >= 0xC2 && byte <= 0xDF ->
-          continuation(rest, byte - 0xC0, 1, 0x80, 0xBF)
-        byte if byte >= 0xE0 && byte <= 0xEF -> {
-          let #(low, high) = first_continuation_range(byte)
-          continuation(rest, byte - 0xE0, 2, low, high)
-        }
-        byte if byte >= 0xF0 && byte <= 0xF4 -> {
-          let #(low, high) = first_continuation_range(byte)
-          continuation(rest, byte - 0xF0, 3, low, high)
-        }
-        _ -> #(0xFFFD, rest)
-      }
+      let #(value, tail) = decode_lead(lead, rest)
       let assert Ok(cp) = string.utf_codepoint(value)
       decode_byte_list(tail, [cp, ..acc])
     }
+  }
+}
+
+fn decode_lead(lead: Int, rest: List(Int)) -> #(Int, List(Int)) {
+  case lead < 0x80 {
+    True -> #(lead, rest)
+    False ->
+      case multibyte_lead(lead) {
+        Ok(#(initial, count)) -> {
+          let #(low, high) = first_continuation_range(lead)
+          continuation(rest, initial, count, low, high)
+        }
+        Error(Nil) -> #(0xFFFD, rest)
+      }
+  }
+}
+
+fn multibyte_lead(lead: Int) -> Result(#(Int, Int), Nil) {
+  case lead {
+    byte if byte < 0xC2 || byte > 0xF4 -> Error(Nil)
+    byte if byte <= 0xDF -> Ok(#(byte - 0xC0, 1))
+    byte if byte <= 0xEF -> Ok(#(byte - 0xE0, 2))
+    byte -> Ok(#(byte - 0xF0, 3))
   }
 }
 

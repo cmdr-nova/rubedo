@@ -165,27 +165,30 @@ fn quad_tail(
 
 fn charset(bytes: BitArray, padding: Bool) -> Bool {
   case bytes {
-    <<char, rest:bytes>>
-      if char >= 65
-      && char <= 90
-      || char >= 97
-      && char <= 122
-      || char >= 48
-      && char <= 57
-      || char == 43
-      || char == 47
-    -> charset(rest, padding)
-    <<61, rest:bytes>> if padding -> charset(rest, padding)
     <<>> -> True
+    <<61, rest:bytes>> if padding -> charset(rest, padding)
+    <<char, rest:bytes>> -> is_base64_char(char) && charset(rest, padding)
     _ -> False
   }
 }
 
+fn is_base64_char(char: Int) -> Bool {
+  in_range(char, 65, 90)
+  || in_range(char, 97, 122)
+  || in_range(char, 48, 57)
+  || char == 43
+  || char == 47
+}
+
+fn in_range(value: Int, low: Int, high: Int) -> Bool {
+  value >= low && value <= high
+}
+
 fn base64_value(char: Int) -> Int {
+  use <- bool.guard(when: in_range(char, 65, 90), return: char - 65)
+  use <- bool.guard(when: in_range(char, 97, 122), return: char - 97 + 26)
+  use <- bool.guard(when: in_range(char, 48, 57), return: char - 48 + 52)
   case char {
-    char if char >= 65 && char <= 90 -> char - 65
-    char if char >= 97 && char <= 122 -> char - 97 + 26
-    char if char >= 48 && char <= 57 -> char - 48 + 52
     43 -> 62
     _ -> 63
   }

@@ -142,18 +142,7 @@ pub fn within(expression: glance.Expression) -> List(glance.Expression) {
         within(function),
         field_expressions(list.append(before, after)),
       )
-    glance.BitString(_, segments) ->
-      list.flat_map(segments, fn(segment) {
-        list.append(
-          within(segment.0),
-          list.flat_map(segment.1, fn(option) {
-            case option {
-              glance.SizeValueOption(size) -> within(size)
-              _ -> []
-            }
-          }),
-        )
-      })
+    glance.BitString(_, segments) -> bit_string_expressions(segments)
     glance.Case(_, subjects, clauses) ->
       list.append(
         list.flat_map(subjects, within),
@@ -167,6 +156,24 @@ pub fn within(expression: glance.Expression) -> List(glance.Expression) {
       list.append(optional(value), optional(message))
   }
   [expression, ..inner]
+}
+
+fn bit_string_expressions(
+  segments: List(
+    #(glance.Expression, List(glance.BitStringSegmentOption(glance.Expression))),
+  ),
+) -> List(glance.Expression) {
+  list.flat_map(segments, fn(segment) {
+    list.append(
+      within(segment.0),
+      list.flat_map(segment.1, fn(option) {
+        case option {
+          glance.SizeValueOption(size) -> within(size)
+          _ -> []
+        }
+      }),
+    )
+  })
 }
 
 /// Visit each bit-string value before its size expressions, in source order.

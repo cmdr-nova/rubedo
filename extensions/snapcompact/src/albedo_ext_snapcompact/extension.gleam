@@ -334,14 +334,7 @@ fn validate_config(config: Config) -> Result(Config, String) {
     _, Some(frames) if frames <= 0 ->
       Error("snapcompact maxFrames must be positive")
     _, _ ->
-      case
-        config.trigger_percent > 0
-        && config.trigger_percent < 100
-        && config.tail_percent > 0
-        && config.tail_percent < config.trigger_percent
-        && config.archive_percent > 0
-        && config.archive_percent < 100
-      {
+      case valid_percentages(config) {
         True -> Ok(config)
         False ->
           Error(
@@ -349,6 +342,15 @@ fn validate_config(config: Config) -> Result(Config, String) {
           )
       }
   }
+}
+
+fn valid_percentages(config: Config) -> Bool {
+  config.trigger_percent > 0
+  && config.trigger_percent < 100
+  && config.tail_percent > 0
+  && config.tail_percent < config.trigger_percent
+  && config.archive_percent > 0
+  && config.archive_percent < 100
 }
 
 /// The strategy reads its settings at each projection and compaction, never

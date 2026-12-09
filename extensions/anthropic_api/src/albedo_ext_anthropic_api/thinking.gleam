@@ -88,24 +88,33 @@ fn mode(model: String) -> Option(Mode) {
   case claude_id(model) |> string.replace(".", "-") |> string.split("-") {
     ["claude", "3", "7", "sonnet", ..] -> Some(Budget(False))
     ["claude", "mythos", "preview", ..] -> Some(Adaptive)
-    ["claude", family, major, ..rest] -> {
-      use <- bool.guard(
-        !list.contains(["sonnet", "opus", "haiku", "mythos", "fable"], family),
-        None,
-      )
-      use major <- option.then(int.parse(major) |> option.from_result)
-      use minor <- option.then(minor(rest))
-      use <- bool.guard(major < 4 || major > 255, None)
-      let adaptive = case family {
-        "haiku" -> major > 5 || major == 5 && minor >= 5
-        _ -> major > 4 || major == 4 && minor >= 6
-      }
-      case adaptive {
-        True -> Some(Adaptive)
-        False -> Some(Budget(family == "opus" && major == 4 && minor >= 5))
-      }
-    }
+    ["claude", family, major, ..rest] -> family_mode(family, major, rest)
     _ -> None
+  }
+}
+
+fn family_mode(
+  family: String,
+  major: String,
+  rest: List(String),
+) -> Option(Mode) {
+  use <- bool.guard(
+    !list.contains(["sonnet", "opus", "haiku", "mythos", "fable"], family),
+    None,
+  )
+  use major <- option.then(int.parse(major) |> option.from_result)
+  use minor <- option.then(minor(rest))
+  use <- bool.guard(major < 4 || major > 255, None)
+  case is_adaptive(family, major, minor) {
+    True -> Some(Adaptive)
+    False -> Some(Budget(family == "opus" && major == 4 && minor >= 5))
+  }
+}
+
+fn is_adaptive(family: String, major: Int, minor: Int) -> Bool {
+  case family {
+    "haiku" -> major > 5 || major == 5 && minor >= 5
+    _ -> major > 4 || major == 4 && minor >= 6
   }
 }
 

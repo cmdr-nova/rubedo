@@ -23,12 +23,18 @@ describes. [test/quick.sh](../test/quick.sh) runs it as part of the commit gate.
 
 ## Profiles
 
-The default and all-rules profiles enforce a limit of 10 branching nodes per
-function, including test functions. The
-[lint runner](../tools/lint/src/albedo_lint.gleam) registers Glinter's function
-complexity check as `albedo_function_complexity` so findings carry the
-configured severity. Glinter 2.19.2 reports the built-in rule's default severity
-of `off` even when configured as an error.
+The default and all-rules profiles enforce McCabe cyclomatic complexity of at
+most 10 per function (including test functions) through
+[`albedo_function_complexity`](../tools/lint/src/albedo_lint/rules/complexity.gleam).
+Each `&&` and `||` adds 1, each `case` guard adds 1 plus any decision points in
+the guard, and each `case` adds `clauses - 1` (or 0 for a single-clause
+destructuring `case`), except an exhaustive flat leaf-only `case` (3 or more
+clauses with no guards and 0 decision points inside any clause body), which
+counts as 1 so pure sum-type lookups and dispatch tables are not penalized for
+variant count. Built-in `function_complexity` and `module_complexity` stay off
+because Glinter 2.19.2 reports their default severity of `off` even when
+configured as errors and counts `case`/`fn`/`{ ... }` blocks rather than
+cyclomatic decision points.
 
 Run `nix develop -c test/gleam-lint.sh` for the default profile. `--review` and
 `--all` select the corresponding files in [test/manual](../test/manual), using a

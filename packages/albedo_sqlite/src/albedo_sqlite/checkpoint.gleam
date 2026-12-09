@@ -231,36 +231,33 @@ fn tick(state: State) -> State {
     Error(Nil), False -> Ok(at)
   }
   let cycle = wal_frames(state.wal)
-  // Over the size bound, a cycle keeps being backfilled while it gains
-  // frames: a reader that kept the writer from restarting the WAL after the
-  // last backfill must not leave it growing until the age bound.
-  let over = case cycle, state.backfilled {
-    Ok(#(salt, frames, page)), #(last, done) if salt == last ->
-      frames > done && frames * page >= backfill_bytes
-    Ok(#(_, frames, page)), _ -> frames * page >= backfill_bytes
-    Error(Nil), _ -> False
-  }
+  let over = cycle_over_size_bound(cycle, state.backfilled)
   let due = case pending_since {
     Error(Nil) -> False
     Ok(since) -> at - since >= albedo_clock.delay_ms(backfill_age_ms) || over
   }
-  case due {
-    False -> State(..state, version:, pending_since:)
-    True ->
-      case backfill(state.db) {
-        // A reader still on older frames: try again next tick.
-        False -> State(..state, version:, pending_since:)
-        True ->
-          State(
-            ..state,
-            version:,
-            pending_since: Error(Nil),
-            backfilled: case cycle {
-              Ok(#(salt, frames, _)) -> #(salt, frames)
-              Error(Nil) -> state.backfilled
-            },
-          )
-      }
+  use <- bool.guard(
+    when: !due || !backfill(state.db),
+    return: State(..state, version:, pending_since:),
+  )
+  State(..state, version:, pending_since: Error(Nil), backfilled: case cycle {
+    Ok(#(salt, frames, _)) -> #(salt, frames)
+    Error(Nil) -> state.backfilled
+  })
+}
+
+// Over the size bound, a cycle keeps being backfilled while it gains
+// frames: a reader that kept the writer from restarting the WAL after the
+// last backfill must not leave it growing until the age bound.
+fn cycle_over_size_bound(
+  cycle: Result(#(BitArray, Int, Int), Nil),
+  backfilled: #(BitArray, Int),
+) -> Bool {
+  case cycle, backfilled {
+    Ok(#(salt, frames, page)), #(last, done) if salt == last ->
+      frames > done && frames * page >= backfill_bytes
+    Ok(#(_, frames, page)), _ -> frames * page >= backfill_bytes
+    Error(Nil), _ -> False
   }
 }
 

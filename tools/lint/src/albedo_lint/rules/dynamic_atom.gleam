@@ -613,31 +613,12 @@ fn bind_pattern(scope: Scope, pattern: glance.Pattern) -> Scope {
     glance.PatternAssignment(_, inner, var) ->
       bind_pattern(bind_var(scope, var), inner)
     glance.PatternTuple(_, elements) -> list.fold(elements, scope, bind_pattern)
-    glance.PatternList(_, elements, tail) -> {
-      let scope = list.fold(elements, scope, bind_pattern)
-      case tail {
-        Some(rest) -> bind_pattern(scope, rest)
-        None -> scope
-      }
-    }
+    glance.PatternList(_, elements, tail) ->
+      bind_optional_pattern(list.fold(elements, scope, bind_pattern), tail)
     glance.PatternVariant(arguments:, ..) ->
-      list.fold(arguments, scope, fn(acc, field) {
-        case field {
-          glance.LabelledField(item:, ..) | glance.UnlabelledField(item) ->
-            bind_pattern(acc, item)
-          glance.ShorthandField(label:, ..) -> bind_var(acc, label)
-        }
-      })
-    glance.PatternConcatenate(_, _, prefix, rest) -> {
-      let scope = case prefix {
-        Some(glance.Named(var)) -> bind_var(scope, var)
-        _ -> scope
-      }
-      case rest {
-        glance.Named(var) -> bind_var(scope, var)
-        glance.Discarded(_) -> scope
-      }
-    }
+      bind_variant_arguments(scope, arguments)
+    glance.PatternConcatenate(_, _, prefix, rest) ->
+      bind_concatenate_pattern(scope, prefix, rest)
     glance.PatternBitString(_, segments) ->
       list.fold(segments, scope, fn(acc, segment) {
         bind_pattern(acc, segment.0)
@@ -646,6 +627,44 @@ fn bind_pattern(scope: Scope, pattern: glance.Pattern) -> Scope {
     | glance.PatternFloat(..)
     | glance.PatternString(..)
     | glance.PatternDiscard(..) -> scope
+  }
+}
+
+fn bind_optional_pattern(
+  scope: Scope,
+  pattern: Option(glance.Pattern),
+) -> Scope {
+  case pattern {
+    Some(rest) -> bind_pattern(scope, rest)
+    None -> scope
+  }
+}
+
+fn bind_variant_arguments(
+  scope: Scope,
+  arguments: List(glance.Field(glance.Pattern)),
+) -> Scope {
+  list.fold(arguments, scope, fn(acc, field) {
+    case field {
+      glance.LabelledField(item:, ..) | glance.UnlabelledField(item) ->
+        bind_pattern(acc, item)
+      glance.ShorthandField(label:, ..) -> bind_var(acc, label)
+    }
+  })
+}
+
+fn bind_concatenate_pattern(
+  scope: Scope,
+  prefix: Option(glance.AssignmentName),
+  rest: glance.AssignmentName,
+) -> Scope {
+  let scope = case prefix {
+    Some(glance.Named(var)) -> bind_var(scope, var)
+    _ -> scope
+  }
+  case rest {
+    glance.Named(var) -> bind_var(scope, var)
+    glance.Discarded(_) -> scope
   }
 }
 
@@ -778,16 +797,9 @@ fn walk_expression(
 ) -> List(#(Target, glance.Span)) {
   case expression {
     glance.Int(..) | glance.Float(..) | glance.String(..) -> acc
-    glance.Variable(span, var) ->
-      case is_unqualified_create(var, scope, ctx) {
-        True -> [#(AtomCreate, span), ..acc]
-        False -> acc
-      }
+    glance.Variable(span, var) -> walk_variable(span, var, scope, ctx, acc)
     glance.FieldAccess(span, container, _) ->
-      case is_atom_create_ref(expression, scope, ctx) {
-        True -> [#(AtomCreate, span), ..acc]
-        False -> walk_expression(container, scope, ctx, acc)
-      }
+      walk_field_access(expression, span, container, scope, ctx, acc)
     glance.Call(span, callee, arguments) ->
       walk_call(span, callee, arguments, scope, ctx, acc)
     glance.BinaryOperator(span, glance.Pipe, left, right) ->
@@ -827,6 +839,31 @@ fn walk_expression(
       let acc = walk_optional(value, scope, ctx, acc)
       walk_optional(message, scope, ctx, acc)
     }
+  }
+}
+
+fn walk_variable(
+  span: glance.Span,
+  var: String,
+  scope: Scope,
+  ctx: Context,
+  acc: List(#(Target, glance.Span)),
+) -> List(#(Target, glance.Span)) {
+  use <- bool.guard(!is_unqualified_create(var, scope, ctx), acc)
+  [#(AtomCreate, span), ..acc]
+}
+
+fn walk_field_access(
+  expression: glance.Expression,
+  span: glance.Span,
+  container: glance.Expression,
+  scope: Scope,
+  ctx: Context,
+  acc: List(#(Target, glance.Span)),
+) -> List(#(Target, glance.Span)) {
+  case is_atom_create_ref(expression, scope, ctx) {
+    True -> [#(AtomCreate, span), ..acc]
+    False -> walk_expression(container, scope, ctx, acc)
   }
 }
 

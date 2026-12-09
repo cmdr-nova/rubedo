@@ -130,55 +130,64 @@ fn validate_adaptive_sampling(
       )
       Ok(Nil)
     }
-    Fable5Sampling | Fable51Sampling -> {
-      use <- bool.guard(
-        options.temperature != None && options.temperature != Some(1.0),
-        Error(types.InvalidRequest(
-          "Claude Fable/Mythos reasoning requires temperature 1.0 or unset",
-        )),
-      )
-      use <- bool.guard(
-        policy == Fable51Sampling
-          && options.temperature != None
-          && options.top_p != None,
-        Error(types.InvalidRequest(
-          "Claude Fable 5.1/Mythos 5.1 cannot combine temperature and top_p",
-        )),
-      )
-      case policy, options.top_p {
-        Fable5Sampling, Some(p) if p <. 0.99 || p >=. 1.0 ->
-          Error(types.InvalidRequest(
-            "Claude Fable 5 reasoning requires top_p >= 0.99 and < 1.0 or unset",
-          ))
-        Fable51Sampling, Some(p) if p != 0.99 ->
-          Error(types.InvalidRequest(
-            "Claude Fable 5.1/Mythos 5.1 reasoning requires top_p 0.99 or unset",
-          ))
-        _, _ -> Ok(Nil)
-      }
-    }
+    Fable5Sampling | Fable51Sampling -> validate_fable_sampling(policy, options)
+  }
+}
+
+fn validate_fable_sampling(
+  policy: SamplingPolicy,
+  options: types.Options,
+) -> Result(Nil, types.Error) {
+  use <- bool.guard(
+    options.temperature != None && options.temperature != Some(1.0),
+    Error(types.InvalidRequest(
+      "Claude Fable/Mythos reasoning requires temperature 1.0 or unset",
+    )),
+  )
+  use <- bool.guard(
+    policy == Fable51Sampling
+      && options.temperature != None
+      && options.top_p != None,
+    Error(types.InvalidRequest(
+      "Claude Fable 5.1/Mythos 5.1 cannot combine temperature and top_p",
+    )),
+  )
+  case policy, options.top_p {
+    Fable5Sampling, Some(top_p) if top_p <. 0.99 || top_p >=. 1.0 ->
+      Error(types.InvalidRequest(
+        "Claude Fable 5 reasoning requires top_p >= 0.99 and < 1.0 or unset",
+      ))
+    Fable51Sampling, Some(top_p) if top_p != 0.99 ->
+      Error(types.InvalidRequest(
+        "Claude Fable 5.1/Mythos 5.1 reasoning requires top_p 0.99 or unset",
+      ))
+    _, _ -> Ok(Nil)
   }
 }
 
 fn capability(model: String) -> Option(Capability) {
   use id <- option.then(model_identity(model))
-  let #(scope, base) = case string.split_once(id, ".") {
-    Ok(#(scope, base))
-      if scope == "us"
-      || scope == "eu"
-      || scope == "au"
-      || scope == "jp"
-      || scope == "in"
-      || scope == "global"
-      || scope == "us-gov"
-    -> #(scope, base)
-    _ -> #("", id)
-  }
+  let #(scope, base) = split_scope(id)
   use info <- option.then(base_capability(base))
   case scope == "" || list.contains(info.scopes, scope) {
     True -> Some(info)
     False -> None
   }
+}
+
+fn split_scope(id: String) -> #(String, String) {
+  case string.split_once(id, ".") {
+    Ok(#(scope, base)) ->
+      case is_inference_scope(scope) {
+        True -> #(scope, base)
+        False -> #("", id)
+      }
+    Error(_) -> #("", id)
+  }
+}
+
+fn is_inference_scope(scope: String) -> Bool {
+  list.contains(["us", "eu", "au", "jp", "in", "global", "us-gov"], scope)
 }
 
 fn base_capability(id: String) -> Option(Capability) {

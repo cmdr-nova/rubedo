@@ -583,12 +583,46 @@ fn reasoning_delta(
   value: Dynamic,
 ) -> Result(#(Block, List(types.Event)), types.Error) {
   use incoming <- result.try(object(value))
-  use #(parts, signatures, old) <- result.try(case current {
+  use #(parts, signatures, old) <- result.try(reasoning_parts(current))
+  use _ <- result.try(validate_reasoning_delta(parts, signatures, old, incoming))
+  use text <- result.try(optional_string_field(incoming, "text"))
+  use signature <- result.try(optional_string_field(incoming, "signature"))
+  let unknown_fields =
+    incoming |> dict.delete("text") |> dict.delete("signature")
+  use _ <- result.try(validate_redacted(unknown_fields))
+  use merged <- result.try(merge_opaque(old, unknown_fields))
+  let parts = case text {
+    Some(fragment) -> [fragment, ..parts]
+    None -> parts
+  }
+  let signatures = case signature {
+    Some(sig) -> [sig, ..signatures]
+    None -> signatures
+  }
+  let events = case text {
+    Some(fragment) if fragment != "" -> [types.ThinkingDelta(fragment)]
+    _ -> []
+  }
+  Ok(#(Reasoning(parts, signatures, merged), events))
+}
+
+fn reasoning_parts(
+  current: Option(Builder),
+) -> Result(#(List(String), List(String), Dict(String, Dynamic)), types.Error) {
+  case current {
     None -> Ok(#([], [], dict.new()))
     Some(Builder(Reasoning(parts, signatures, unknown_fields), _)) ->
       Ok(#(parts, signatures, unknown_fields))
     _ -> Error(invalid("reasoning delta changed block kind"))
-  })
+  }
+}
+
+fn validate_reasoning_delta(
+  parts: List(String),
+  signatures: List(String),
+  old: Dict(String, Dynamic),
+  incoming: Dict(String, Dynamic),
+) -> Result(Nil, types.Error) {
   // reasoningText belongs to complete responses, not to this delta
   // union. It must not silently override text/signature assembled here.
   use <- bool.guard(
@@ -618,31 +652,17 @@ fn reasoning_delta(
     has_redacted && has_text_or_signature,
     Error(invalid("mixed redacted and text reasoning")),
   )
-  use text <- result.try(case dict.get(incoming, "text") {
+  Ok(Nil)
+}
+
+fn optional_string_field(
+  fields: Dict(String, Dynamic),
+  key: String,
+) -> Result(Option(String), types.Error) {
+  case dict.get(fields, key) {
     Error(_) -> Ok(None)
     Ok(value) -> read(value, decode.string) |> result.map(Some)
-  })
-  use signature <- result.try(case dict.get(incoming, "signature") {
-    Error(_) -> Ok(None)
-    Ok(value) -> read(value, decode.string) |> result.map(Some)
-  })
-  let unknown_fields =
-    incoming |> dict.delete("text") |> dict.delete("signature")
-  use _ <- result.try(validate_redacted(unknown_fields))
-  use merged <- result.try(merge_opaque(old, unknown_fields))
-  let parts = case text {
-    Some(t) -> [t, ..parts]
-    None -> parts
   }
-  let signatures = case signature {
-    Some(s) -> [s, ..signatures]
-    None -> signatures
-  }
-  let events = case text {
-    Some(t) if t != "" -> [types.ThinkingDelta(t)]
-    _ -> []
-  }
-  Ok(#(Reasoning(parts, signatures, merged), events))
 }
 
 /// Preserve opaque reasoning fields. Concatenate redactedContent as binary,

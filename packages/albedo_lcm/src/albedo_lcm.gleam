@@ -329,21 +329,7 @@ pub fn compact(
     )
     |> result.map(list.reverse),
   )
-  // The tail's share means something only of a real window; a forced
-  // compaction without one, or whose tail would hold everything, keeps the
-  // newest user turn instead.
-  let known =
-    option.is_some(context.session_window)
-    || option.is_some(config.context_window_tokens)
-    || option.is_some(context.capacity)
-  let eligible = case
-    known,
-    before_tail(context, uncovered, capacity * config.tail_percent / 100)
-  {
-    True, [_, ..] as rows -> rows
-    _, _ if context.force -> before_newest_turn(context, uncovered)
-    _, rows -> rows
-  }
+  let eligible = eligible_rows(config, context, uncovered, capacity)
   use _ <- result.try(compaction.require(
     eligible != [] || frontier != [],
     "cannot compact without an older complete conversation unit",
@@ -370,6 +356,29 @@ pub fn compact(
     "LCM summaries and the newest conversation/tool unit do not fit the context window",
   ))
   Ok(frontier != previous)
+}
+
+fn eligible_rows(
+  config: Config,
+  context: compaction.Context,
+  uncovered: List(transcript.SourcedEntry),
+  capacity: Int,
+) -> List(transcript.SourcedEntry) {
+  // The tail's share means something only of a real window; a forced
+  // compaction without one, or whose tail would hold everything, keeps the
+  // newest user turn instead.
+  let known =
+    option.is_some(context.session_window)
+    || option.is_some(config.context_window_tokens)
+    || option.is_some(context.capacity)
+  case
+    known,
+    before_tail(context, uncovered, capacity * config.tail_percent / 100)
+  {
+    True, [_, ..] as rows -> rows
+    _, _ if context.force -> before_newest_turn(context, uncovered)
+    _, rows -> rows
+  }
 }
 
 /// What relief measures a frontier against: the history it projects and the

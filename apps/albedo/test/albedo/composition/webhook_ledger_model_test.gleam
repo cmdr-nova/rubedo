@@ -182,6 +182,10 @@ fn apply(db: storage.Storage, home: String, model: Model, op: Op) -> Model {
   }
 }
 
+fn is_signed(signature: Signature, target: Hook) -> Bool {
+  signature == Valid || { signature == Stale && target.old == target.secret }
+}
+
 fn accept_step(
   db: storage.Storage,
   home: String,
@@ -204,35 +208,46 @@ fn accept_step(
       bytes,
       key,
     )
-  let signed =
-    signature == Valid || { signature == Stale && target.old == target.secret }
-  let earlier = prior_receipt(model, n, key)
-  case b == 3, target.live && target.enabled, signed, target.selected, earlier {
-    True, _, _, _, _ -> {
+  let active = target.live && target.enabled
+  let signed = is_signed(signature, target)
+  case b == 3, active, signed, target.selected {
+    True, _, _, _ -> {
       let assert Error(webhooks.Invalid(_)) = got
       model
     }
-    _, False, _, _, _ -> {
+    _, False, _, _ -> {
       assert got == Error(webhooks.NotFound)
       model
     }
-    _, _, False, _, _ -> {
+    _, _, False, _ -> {
       assert got == Error(webhooks.Unauthorized)
       model
     }
-    _, _, _, False, _ -> {
+    _, _, _, False -> {
       assert got == Error(webhooks.NotFound)
       model
     }
-    _, _, _, _, Ok(previous) if previous.body == b -> {
+    False, True, True, True -> accept_earlier(model, n, key, b, got)
+  }
+}
+
+fn accept_earlier(
+  model: Model,
+  n: Int,
+  key: Option(String),
+  b: Int,
+  got: Result(String, webhooks.Error),
+) -> Model {
+  case prior_receipt(model, n, key) {
+    Ok(previous) if previous.body == b -> {
       assert got == Ok(previous.id)
       model
     }
-    _, _, _, _, Ok(_) -> {
+    Ok(_) -> {
       assert got == Error(webhooks.Conflict)
       model
     }
-    _, _, _, _, Error(Nil) -> {
+    Error(Nil) -> {
       let assert Ok(id) = got
       assert !list.any(model.stored, fn(s) { s.id == id })
       Model(

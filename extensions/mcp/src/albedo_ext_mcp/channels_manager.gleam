@@ -467,62 +467,86 @@ fn spawn_worker(
 fn step(context: Context, server: Server, debounce_ms: Int, held: Held) -> Nil {
   case held {
     Waiting(failures, retry_at) ->
-      case await(context, None, Some(int.max(0, retry_at - now()))) {
-        Told(Stop) -> Nil
-        Told(Keep(next, ms)) ->
-          step(context, next, ms, open_held(context, next, 0))
-        // An event a connection that ended had queued: nothing replays it.
-        Pushed(_) -> step(context, server, debounce_ms, held)
-        Lost | Idle ->
-          step(
-            context,
-            server,
-            debounce_ms,
-            open_held(context, server, failures),
-          )
-      }
+      step_waiting(context, server, debounce_ms, held, failures, retry_at)
     Unarmed(fingerprint) ->
-      case await(context, None, None) {
-        Told(Stop) -> Nil
-        Told(Keep(next, ms)) if next.fingerprint == fingerprint ->
-          step(context, next, ms, held)
-        Told(Keep(next, ms)) ->
-          step(context, next, ms, open_held(context, next, 0))
-        Pushed(_) | Lost | Idle -> step(context, server, debounce_ms, held)
-      }
+      step_unarmed(context, server, debounce_ms, held, fingerprint)
     Armed(connection) ->
-      case
-        await(context, Some(connection), Some(albedo_clock.delay_ms(report_ms)))
-      {
-        Told(Stop) -> connection.close()
-        // A changed quiet window needs no new connection; a changed
-        // definition does.
-        Told(Keep(next, ms)) if next.fingerprint == connection.fingerprint ->
-          step(context, next, ms, held)
-        Told(Keep(next, ms)) -> {
-          connection.close()
-          step(context, next, ms, open_held(context, next, 0))
-        }
-        Pushed(event) -> {
-          deliver(context, server.name, debounce_ms, event)
-          step(context, server, debounce_ms, held)
-        }
-        // Opened again after one backoff step, so a server that keeps
-        // dropping its connection cannot spin the worker.
-        Lost -> {
-          let reason = "the connection to the server ended"
-          context.seams.report(
-            context.pair,
-            channels_ledger.Connecting,
-            Some(reason),
-          )
-          step(context, server, debounce_ms, retrying(1))
-        }
-        Idle -> {
-          context.seams.report(context.pair, channels_ledger.Listening, None)
-          step(context, server, debounce_ms, held)
-        }
-      }
+      step_armed(context, server, debounce_ms, held, connection)
+  }
+}
+
+fn step_waiting(
+  context: Context,
+  server: Server,
+  debounce_ms: Int,
+  held: Held,
+  failures: Int,
+  retry_at: Int,
+) -> Nil {
+  case await(context, None, Some(int.max(0, retry_at - now()))) {
+    Told(Stop) -> Nil
+    Told(Keep(next, ms)) -> step(context, next, ms, open_held(context, next, 0))
+    // An event a connection that ended had queued: nothing replays it.
+    Pushed(_) -> step(context, server, debounce_ms, held)
+    Lost | Idle ->
+      step(context, server, debounce_ms, open_held(context, server, failures))
+  }
+}
+
+fn step_unarmed(
+  context: Context,
+  server: Server,
+  debounce_ms: Int,
+  held: Held,
+  fingerprint: String,
+) -> Nil {
+  case await(context, None, None) {
+    Told(Stop) -> Nil
+    Told(Keep(next, ms)) if next.fingerprint == fingerprint ->
+      step(context, next, ms, held)
+    Told(Keep(next, ms)) -> step(context, next, ms, open_held(context, next, 0))
+    Pushed(_) | Lost | Idle -> step(context, server, debounce_ms, held)
+  }
+}
+
+fn step_armed(
+  context: Context,
+  server: Server,
+  debounce_ms: Int,
+  held: Held,
+  connection: Connected,
+) -> Nil {
+  case
+    await(context, Some(connection), Some(albedo_clock.delay_ms(report_ms)))
+  {
+    Told(Stop) -> connection.close()
+    // A changed quiet window needs no new connection; a changed
+    // definition does.
+    Told(Keep(next, ms)) if next.fingerprint == connection.fingerprint ->
+      step(context, next, ms, held)
+    Told(Keep(next, ms)) -> {
+      connection.close()
+      step(context, next, ms, open_held(context, next, 0))
+    }
+    Pushed(event) -> {
+      deliver(context, server.name, debounce_ms, event)
+      step(context, server, debounce_ms, held)
+    }
+    // Opened again after one backoff step, so a server that keeps
+    // dropping its connection cannot spin the worker.
+    Lost -> {
+      let reason = "the connection to the server ended"
+      context.seams.report(
+        context.pair,
+        channels_ledger.Connecting,
+        Some(reason),
+      )
+      step(context, server, debounce_ms, retrying(1))
+    }
+    Idle -> {
+      context.seams.report(context.pair, channels_ledger.Listening, None)
+      step(context, server, debounce_ms, held)
+    }
   }
 }
 

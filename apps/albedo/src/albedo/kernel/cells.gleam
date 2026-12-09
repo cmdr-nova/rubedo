@@ -71,19 +71,7 @@ pub fn handle(
       use keys <- result.try(parse(args, ["keys", "ids"], notice.keys_decoder()))
       notice.waiting(inbox, scope, session, keys)
     }
-    "cells.list" -> {
-      use limit <- result.try(parse(
-        args,
-        ["limit"],
-        decode.optional_field("limit", 20, decode.int, decode.success),
-      ))
-      case limit < 1 || limit > 200 {
-        True -> Error("1 <= limit <= 200 required")
-        False ->
-          journal.recent(scope, session, limit)
-          |> result.map(json.array(_, summary_json))
-      }
-    }
+    "cells.list" -> list_cells(scope, session, args)
     // A turn that needs no user-facing output may end cleanly via
     // `cells.end_turn`; `cells.no_reply` stays accepted for older kernels.
     "cells.end_turn" | "cells.no_reply" -> {
@@ -105,6 +93,24 @@ pub fn handle(
       _ -> #("cell", message)
     }
   })
+}
+
+fn list_cells(
+  scope: storage.Storage,
+  session: String,
+  args: dynamic.Dynamic,
+) -> Result(json.Json, String) {
+  use limit <- result.try(parse(
+    args,
+    ["limit"],
+    decode.optional_field("limit", 20, decode.int, decode.success),
+  ))
+  case limit < 1 || limit > 200 {
+    True -> Error("1 <= limit <= 200 required")
+    False ->
+      journal.recent(scope, session, limit)
+      |> result.map(json.array(_, summary_json))
+  }
 }
 
 /// A cell without its source: what `cells.info` and `cells.list` show.

@@ -375,6 +375,7 @@ fn read_value(
   kind: Int,
   bytes: BitArray,
 ) -> Result(#(HeaderValue, BitArray), FrameError) {
+  use <- bool.guard(when: kind > 9, return: Error(UnknownHeaderType(kind)))
   case kind, bytes {
     0, _ -> Ok(#(HeaderBool(True), bytes))
     1, _ -> Ok(#(HeaderBool(False), bytes))
@@ -394,7 +395,6 @@ fn read_value(
       Ok(#(HeaderTimestamp(value), rest))
     9, <<value:bytes-size(16), rest:bytes>> ->
       Ok(#(HeaderUuid(compact(value)), rest))
-    kind, _ if kind > 9 -> Error(UnknownHeaderType(kind))
     _, _ -> Error(TruncatedHeaderValue)
   }
 }

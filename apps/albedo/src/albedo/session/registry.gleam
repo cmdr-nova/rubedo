@@ -258,20 +258,8 @@ fn serve(state: State, message: Message) -> actor.Next(State, a) {
       process.send(reply, Ok(state.host))
       actor.continue(state)
     }
-    WorkerDown(process.ProcessDown(_, pid, _))
-      if state.scheduling == Some(pid)
-    -> {
-      let state = State(..state, scheduling: None)
-      case state.mail_waiting {
-        True -> actor.continue(dispatch(state, False))
-        False -> actor.continue(state)
-      }
-    }
-    WorkerDown(process.ProcessDown(_, pid, _))
-      if state.maintenance == Some(pid)
-    -> actor.continue(State(..state, maintenance: None))
     WorkerDown(process.ProcessDown(_, pid, _)) ->
-      actor.continue(handle_worker_down(state, pid))
+      handle_process_down(state, pid)
     WorkerDown(_) -> actor.continue(state)
     ChatNameChanged -> handle_chat_name_changed(state)
     RenameProfiles(renames) -> handle_rename_profiles(state, renames)
@@ -282,6 +270,20 @@ fn serve(state: State, message: Message) -> actor.Next(State, a) {
     Sweep -> handle_sweep(state)
     Shutdown(stop_kernels, deadline_ms) ->
       handle_shutdown(state, stop_kernels, deadline_ms)
+  }
+}
+
+fn handle_process_down(state: State, pid: process.Pid) -> actor.Next(State, a) {
+  case state.scheduling == Some(pid), state.maintenance == Some(pid) {
+    True, _ -> {
+      let state = State(..state, scheduling: None)
+      case state.mail_waiting {
+        True -> actor.continue(dispatch(state, False))
+        False -> actor.continue(state)
+      }
+    }
+    _, True -> actor.continue(State(..state, maintenance: None))
+    False, False -> actor.continue(handle_worker_down(state, pid))
   }
 }
 
@@ -591,14 +593,7 @@ fn refuse(state: State, message: Message) -> Nil {
       process.send(reply, Error(refusal.DaemonShuttingDown))
     Created(_, _, reply) ->
       process.send(reply, Error(refusal.DaemonShuttingDown))
-    ReadHealth(reply) ->
-      process.send(
-        reply,
-        Error(case state.stage {
-          Closing -> "daemon_stopping"
-          _ -> "daemon_unavailable"
-        }),
-      )
+    ReadHealth(reply) -> process.send(reply, Error(closed_health(state.stage)))
     Create(_, _, _, reply) -> process.send(reply, Error(closed))
     Lookup(_, reply) -> process.send(reply, Error(refusal.DaemonShuttingDown))
     Adopt(_) | Rewarm(_) | RenameProfiles(_) | ChatNameChanged -> Nil
@@ -613,6 +608,13 @@ fn refuse(state: State, message: Message) -> Nil {
     | ScheduleTick
     | MailWaiting
     | Shutdown(..) -> Nil
+  }
+}
+
+fn closed_health(stage: Stage) -> String {
+  case stage {
+    Closing -> "daemon_stopping"
+    _ -> "daemon_unavailable"
   }
 }
 

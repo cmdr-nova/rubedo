@@ -83,23 +83,11 @@ pub fn encode(intent: Intent) -> json.Json {
           #("model", json.nullable(model, json.string)),
           #("effort", json.nullable(effort, json.string)),
         ],
-        case cyber_access {
-          Some(access) -> [#("cyber_access", json.string(access))]
-          None -> []
-        },
+        optional_field("cyber_access", cyber_access, json.string),
         // Absent unless set, so earlier requests keep their fingerprints.
-        case window {
-          Some(tokens) -> [#("context_window", json.int(tokens))]
-          None -> []
-        },
-        case prompt_values {
-          Some(value) -> [#("prompts", prompts.encode(value))]
-          None -> []
-        },
-        case assistant_name {
-          Some(value) -> [#("assistant_name", json.string(value))]
-          None -> []
-        },
+        optional_field("context_window", window, json.int),
+        optional_field("prompts", prompt_values, prompts.encode),
+        optional_field("assistant_name", assistant_name, json.string),
       ])
     ForkSession(source, checkpoint, name) -> [
       #("kind", json.string("fork")),
@@ -135,14 +123,8 @@ pub fn encode(intent: Intent) -> json.Json {
           #("model", json.nullable(model, json.string)),
           #("effort", json.nullable(effort, json.string)),
         ],
-        case prompt_values {
-          Some(value) -> [#("prompts", prompts.encode(value))]
-          None -> []
-        },
-        case assistant_name {
-          Some(value) -> [#("assistant_name", json.string(value))]
-          None -> []
-        },
+        optional_field("prompts", prompt_values, prompts.encode),
+        optional_field("assistant_name", assistant_name, json.string),
       ])
     AcpSession(workspace, _, identities) -> [
       #("kind", json.string("acp")),
@@ -150,6 +132,17 @@ pub fn encode(intent: Intent) -> json.Json {
       #("mcp_servers", acp.encode_identities(identities)),
     ]
   })
+}
+
+fn optional_field(
+  key: String,
+  value: Option(a),
+  encode_value: fn(a) -> json.Json,
+) -> List(#(String, json.Json)) {
+  case value {
+    Some(inner) -> [#(key, encode_value(inner))]
+    None -> []
+  }
 }
 
 /// Initial child tasks share message admission identity with HTTP inputs.

@@ -171,29 +171,33 @@ fn operation_path(model: String, streaming: Bool) -> String {
 fn encode_segment(bytes: BitArray, parts: List(String)) -> String {
   case bytes {
     <<>> -> parts |> list.reverse |> string.concat
-    <<byte:8, rest:bytes>> -> {
-      let part = case byte {
-        b
-          if b >= 65
-          && b <= 90
-          || b >= 97
-          && b <= 122
-          || b >= 48
-          && b <= 57
-          || b == 45
-          || b == 46
-          || b == 95
-          || b == 126
-        -> bit_array.to_string(<<b:8>>) |> result.unwrap("")
-        _ -> "%" <> string.uppercase(bit_array.base16_encode(<<byte:8>>))
-      }
-      encode_segment(rest, [part, ..parts])
-    }
+    <<byte:8, rest:bytes>> ->
+      encode_segment(rest, [encode_segment_byte(byte), ..parts])
     _ -> {
       // nolint: avoid_panic -- bit_array.from_string always produces byte-aligned bytes.
       panic as "model ids are byte-aligned UTF-8 strings"
     }
   }
+}
+
+fn encode_segment_byte(byte: Int) -> String {
+  case is_unreserved_byte(byte) {
+    True -> bit_array.to_string(<<byte:8>>) |> result.unwrap("")
+    False -> "%" <> string.uppercase(bit_array.base16_encode(<<byte:8>>))
+  }
+}
+
+fn is_unreserved_byte(byte: Int) -> Bool {
+  is_ascii_alnum(byte) || byte == 45 || byte == 46 || byte == 95 || byte == 126
+}
+
+fn is_ascii_alnum(byte: Int) -> Bool {
+  byte >= 65
+  && byte <= 90
+  || byte >= 97
+  && byte <= 122
+  || byte >= 48
+  && byte <= 57
 }
 
 /// Check only transcript replay compatibility using the encoder's existing

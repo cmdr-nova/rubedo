@@ -128,6 +128,13 @@ type Outcome {
   Committed(Result(Nil, String))
 }
 
+fn call_label(call: Call) -> String {
+  case call {
+    CallDrain -> "steering "
+    _ -> "commit "
+  }
+}
+
 /// What the worker sees, written from session_run's documented policy:
 /// publish tolerates a stall until cancelled; progress refuses on a stall,
 /// a cancel, or a missing owner, and sends nothing once cancelled; a commit
@@ -139,14 +146,6 @@ fn expect(
   raised: Bool,
 ) -> #(Outcome, Bool, Bool, Bool) {
   // #(outcome, message sent, owner alive after, raised after)
-  let what = case call {
-    CallDrain -> "steering "
-    _ -> "commit "
-  }
-  let stopped = what <> "unconfirmed: the session stopped"
-  let stalled =
-    what <> "unconfirmed after a session stall; it may still be saved"
-  let committed = fn(result) { Committed(result) }
   case call, alive {
     CallPublish, False | CallProgress, False | CallRunning, False -> #(
       Kept(False),
@@ -155,43 +154,61 @@ fn expect(
       raised,
     )
     CallCommit, False | CallDrain, False -> #(
-      committed(Error(stopped)),
+      Committed(Error(call_label(call) <> "unconfirmed: the session stopped")),
       False,
       False,
       raised,
     )
-    CallProgress, True | CallRunning, True if raised -> #(
-      Kept(False),
-      False,
-      True,
-      True,
-    )
-    CallPublish, True ->
-      case behaviour {
-        Answer(keep) -> #(Kept(keep), True, True, raised)
-        Stall -> #(Kept(!raised), True, True, raised)
-        Die | AckThenStop -> #(Kept(False), True, False, raised)
-        AckLate -> #(Kept(True), True, True, raised)
-        RaiseThenAnswer -> #(Kept(True), True, True, True)
-        Unexpected -> panic as "never generated"
-      }
-    CallProgress, True | CallRunning, True ->
-      case behaviour {
-        Answer(keep) -> #(Kept(keep), True, True, raised)
-        Stall -> #(Kept(False), True, True, raised)
-        Die | AckThenStop -> #(Kept(False), True, False, raised)
-        AckLate -> #(Kept(True), True, True, raised)
-        RaiseThenAnswer -> #(Kept(False), True, True, True)
-        Unexpected -> panic as "never generated"
-      }
-    CallCommit, True | CallDrain, True ->
-      case behaviour {
-        Answer(_) | AckLate -> #(committed(Ok(Nil)), True, True, raised)
-        RaiseThenAnswer -> #(committed(Ok(Nil)), True, True, True)
-        Stall -> #(committed(Error(stalled)), True, True, raised)
-        Die | AckThenStop -> #(committed(Error(stopped)), True, False, raised)
-        Unexpected -> panic as "never generated"
-      }
+    CallPublish, True -> expect_publish(behaviour, raised)
+    CallProgress, True | CallRunning, True -> expect_progress(behaviour, raised)
+    CallCommit, True | CallDrain, True -> expect_commit(call, behaviour, raised)
+  }
+}
+
+fn expect_publish(
+  behaviour: Behaviour,
+  raised: Bool,
+) -> #(Outcome, Bool, Bool, Bool) {
+  case behaviour {
+    Answer(keep) -> #(Kept(keep), True, True, raised)
+    Stall -> #(Kept(!raised), True, True, raised)
+    Die | AckThenStop -> #(Kept(False), True, False, raised)
+    AckLate -> #(Kept(True), True, True, raised)
+    RaiseThenAnswer -> #(Kept(True), True, True, True)
+    Unexpected -> panic as "never generated"
+  }
+}
+
+fn expect_progress(
+  behaviour: Behaviour,
+  raised: Bool,
+) -> #(Outcome, Bool, Bool, Bool) {
+  case raised, behaviour {
+    True, _ -> #(Kept(False), False, True, True)
+    False, Answer(keep) -> #(Kept(keep), True, True, False)
+    False, Stall -> #(Kept(False), True, True, False)
+    False, Die | False, AckThenStop -> #(Kept(False), True, False, False)
+    False, AckLate -> #(Kept(True), True, True, False)
+    False, RaiseThenAnswer -> #(Kept(False), True, True, True)
+    False, Unexpected -> panic as "never generated"
+  }
+}
+
+fn expect_commit(
+  call: Call,
+  behaviour: Behaviour,
+  raised: Bool,
+) -> #(Outcome, Bool, Bool, Bool) {
+  let what = call_label(call)
+  let stopped = what <> "unconfirmed: the session stopped"
+  let stalled =
+    what <> "unconfirmed after a session stall; it may still be saved"
+  case behaviour {
+    Answer(_) | AckLate -> #(Committed(Ok(Nil)), True, True, raised)
+    RaiseThenAnswer -> #(Committed(Ok(Nil)), True, True, True)
+    Stall -> #(Committed(Error(stalled)), True, True, raised)
+    Die | AckThenStop -> #(Committed(Error(stopped)), True, False, raised)
+    Unexpected -> panic as "never generated"
   }
 }
 

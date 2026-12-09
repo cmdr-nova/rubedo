@@ -308,58 +308,81 @@ pub fn transport(
   secrets: Dynamic,
 ) -> Result(client.Transport, Nil) {
   use fields <- result.try(object(config))
-  let get = fn(key, default) { dict.get(fields, key) |> result.unwrap(default) }
-  let kind = text(get("type", term.json_null()))
+  let kind = text(field_or(fields, "type", term.json_null()))
   case kind {
-    Ok(kind) if kind == "http" || kind == "editor_http" -> {
-      use url <- result.try(text(get("url", term.json_null())))
-      use <- check(url != "" && url_allowed(url))
-      use headers <- result.try(http_headers(fields, secrets))
-      let authorised =
-        list.any(headers, fn(header) {
-          string.lowercase(header.0) == "authorization"
-        })
-      let oauth_off = get("oauth", dynamic.bool(True)) == dynamic.bool(False)
-      Ok(
-        client.Http(
-          url,
-          headers,
-          case authorised || oauth_off || kind == "editor_http" {
-            True -> None
-            False -> Some(oauth.auth(settings.home(), name, url))
-          },
-        ),
-      )
-    }
-    Ok("stdio") -> {
-      use command <- result.try(text(get("command", term.json_null())))
-      use <- check(command != "")
-      use arguments <- result.try(strings(get("args", dynamic.list([]))))
-      let cwd = get("cwd", term.json_null())
-      use cwd <- result.try(case cwd == term.json_null() {
-        True -> Ok("")
-        False -> text(cwd)
-      })
-      use given <- result.try(environment(
-        get("env", dynamic.properties([])),
-        member(secrets, "env", dynamic.properties([])),
-      ))
-      use python <- result.try(executable("python3"))
-      use launcher <- result.try(launcher())
-      use command <- result.try(executable(command))
-      Ok(client.Stdio(
-        python,
-        [launcher, cwd, command, ..arguments],
-        stdio_environment(given, safe_environment),
-      ))
-    }
-    Ok("socket") -> {
-      use path <- result.try(text(get("socket", term.json_null())))
-      use <- check(socket_allowed(path))
-      Ok(client.Socket(path))
-    }
+    Ok("http") -> http_transport(name, False, fields, secrets)
+    Ok("editor_http") -> http_transport(name, True, fields, secrets)
+    Ok("stdio") -> stdio_transport(fields, secrets)
+    Ok("socket") -> socket_transport(fields)
     _ -> Error(Nil)
   }
+}
+
+fn field_or(
+  fields: Dict(String, Dynamic),
+  key: String,
+  default: Dynamic,
+) -> Dynamic {
+  dict.get(fields, key) |> result.unwrap(default)
+}
+
+fn http_transport(
+  name: String,
+  editor: Bool,
+  fields: Dict(String, Dynamic),
+  secrets: Dynamic,
+) -> Result(client.Transport, Nil) {
+  use url <- result.try(text(field_or(fields, "url", term.json_null())))
+  use <- check(url != "" && url_allowed(url))
+  use headers <- result.try(http_headers(fields, secrets))
+  let authorised =
+    list.any(headers, fn(header) {
+      string.lowercase(header.0) == "authorization"
+    })
+  let oauth_off =
+    field_or(fields, "oauth", dynamic.bool(True)) == dynamic.bool(False)
+  Ok(
+    client.Http(url, headers, case authorised || oauth_off || editor {
+      True -> None
+      False -> Some(oauth.auth(settings.home(), name, url))
+    }),
+  )
+}
+
+fn stdio_transport(
+  fields: Dict(String, Dynamic),
+  secrets: Dynamic,
+) -> Result(client.Transport, Nil) {
+  use command <- result.try(text(field_or(fields, "command", term.json_null())))
+  use <- check(command != "")
+  use arguments <- result.try(
+    strings(field_or(fields, "args", dynamic.list([]))),
+  )
+  let cwd = field_or(fields, "cwd", term.json_null())
+  use cwd <- result.try(case cwd == term.json_null() {
+    True -> Ok("")
+    False -> text(cwd)
+  })
+  use given <- result.try(environment(
+    field_or(fields, "env", dynamic.properties([])),
+    member(secrets, "env", dynamic.properties([])),
+  ))
+  use python <- result.try(executable("python3"))
+  use launcher <- result.try(launcher())
+  use command <- result.try(executable(command))
+  Ok(client.Stdio(
+    python,
+    [launcher, cwd, command, ..arguments],
+    stdio_environment(given, safe_environment),
+  ))
+}
+
+fn socket_transport(
+  fields: Dict(String, Dynamic),
+) -> Result(client.Transport, Nil) {
+  use path <- result.try(text(field_or(fields, "socket", term.json_null())))
+  use <- check(socket_allowed(path))
+  Ok(client.Socket(path))
 }
 
 /// The configured headers, resolved, then the saved ones, then a bearer

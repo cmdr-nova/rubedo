@@ -921,48 +921,64 @@ fn matches_disk(
   case entry.kind, worktree.disk_entry(full) {
     "file", Ok(worktree.DiskFile(executable))
       if executable == entry.executable
-    ->
-      case worktree.read_bytes(full) {
-        Error(Nil) -> dirty
-        Ok(bytes) if git ->
-          case worktree.git_blob_sha1(bytes) == entry.id {
-            True -> Ok(Nil)
-            False -> dirty
-          }
-        Ok(bytes) -> {
-          use committed <- result.try(
-            jj_read(
-              run,
-              ["file", "show", "-r", "@"],
-              ["--", root_file_fileset(entry.path)],
-              path,
-              10_000,
-            )
-            |> result.map_error(fn(err_msg) {
-              "could not verify committed file '"
-              <> entry.path
-              <> "' in jj workspace '"
-              <> name
-              <> "': "
-              <> err_msg
-            }),
-          )
-          case bit_array.from_string(committed) == bytes {
-            True -> Ok(Nil)
-            False -> dirty
-          }
-        }
-      }
+    -> matches_disk_file(run, name, path, full, git, entry, dirty)
     "symlink", Ok(worktree.DiskLink(target)) if git ->
-      case worktree.git_blob_sha1(target) == entry.id {
-        True -> Ok(Nil)
-        False -> dirty
-      }
+      check_blob_hash(target, entry.id, dirty)
     // Only a git store names a link's target by a hash this side can
     // check; jj cannot print one. Anything else, a conflict or a
     // submodule, is not a plain checkout either.
     _, _ -> dirty
   }
+}
+
+fn matches_disk_file(
+  run: Runner,
+  name: String,
+  path: String,
+  full: String,
+  git: Bool,
+  entry: Tracked,
+  dirty: Result(Nil, String),
+) -> Result(Nil, String) {
+  case worktree.read_bytes(full) {
+    Error(Nil) -> dirty
+    Ok(bytes) if git -> check_blob_hash(bytes, entry.id, dirty)
+    Ok(bytes) -> {
+      use committed <- result.try(
+        jj_read(
+          run,
+          ["file", "show", "-r", "@"],
+          ["--", root_file_fileset(entry.path)],
+          path,
+          10_000,
+        )
+        |> result.map_error(fn(err_msg) {
+          "could not verify committed file '"
+          <> entry.path
+          <> "' in jj workspace '"
+          <> name
+          <> "': "
+          <> err_msg
+        }),
+      )
+      case bit_array.from_string(committed) == bytes {
+        True -> Ok(Nil)
+        False -> dirty
+      }
+    }
+  }
+}
+
+fn check_blob_hash(
+  bytes: BitArray,
+  expected_id: String,
+  dirty: Result(Nil, String),
+) -> Result(Nil, String) {
+  use <- bool.guard(
+    when: worktree.git_blob_sha1(bytes) == expected_id,
+    return: Ok(Nil),
+  )
+  dirty
 }
 
 fn root_file_fileset(rel: String) -> String {

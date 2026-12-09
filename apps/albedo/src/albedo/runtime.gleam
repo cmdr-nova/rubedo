@@ -1450,34 +1450,45 @@ fn settling(
     | runtime_state.Restart(id, ..)
     | runtime_state.Forget(id, ..)
     | runtime_state.Delete(id, ..) ->
-      case
-        runtime_state.discarding(state, id)
-        || dict.has_key(state.stopping, id)
-        || dict.has_key(state.deferred, id)
-        || case message {
-          runtime_state.RequiredReset(..)
-          | runtime_state.RequiredForget(..)
-          | runtime_state.Reset(..)
-          | runtime_state.Restart(..)
-          | runtime_state.Forget(..)
-          | runtime_state.Delete(..) -> dict.has_key(state.booting, id)
-          _ -> False
-        }
-      {
-        True -> Some(id)
-        False -> None
-      }
+      option_if(session_settling(state, id, waits_for_boot(message)), id)
     runtime_state.Reload(id, ..) | runtime_state.ReloadDesired(id, ..) ->
-      case
-        dict.has_key(state.booting, id)
-        || dict.has_key(state.stopping, id)
-        || dict.has_key(state.deferred, id)
-      {
-        True -> Some(id)
-        False -> None
-      }
+      option_if(reload_settling(state, id), id)
     _ -> None
   }
+}
+
+fn waits_for_boot(message: runtime_state.Message) -> Bool {
+  case message {
+    runtime_state.RequiredReset(..)
+    | runtime_state.RequiredForget(..)
+    | runtime_state.Reset(..)
+    | runtime_state.Restart(..)
+    | runtime_state.Forget(..)
+    | runtime_state.Delete(..) -> True
+    _ -> False
+  }
+}
+
+fn session_settling(
+  state: runtime_state.State,
+  id: String,
+  include_booting: Bool,
+) -> Bool {
+  runtime_state.discarding(state, id)
+  || dict.has_key(state.stopping, id)
+  || dict.has_key(state.deferred, id)
+  || { include_booting && dict.has_key(state.booting, id) }
+}
+
+fn reload_settling(state: runtime_state.State, id: String) -> Bool {
+  dict.has_key(state.booting, id)
+  || dict.has_key(state.stopping, id)
+  || dict.has_key(state.deferred, id)
+}
+
+fn option_if(when: Bool, value: a) -> Option(a) {
+  use <- bool.guard(!when, None)
+  Some(value)
 }
 
 fn serve(
@@ -2937,26 +2948,8 @@ pub fn decide_effort(
   catalog_default: fn() -> Option(types.Effort),
   provider: String,
 ) -> Result(Option(types.Effort), EffortError) {
-  use _ <- result.try(case choice, configured {
-    Some("inherit"), Some(level) if level != "default" && level != "inherit" -> {
-      case
-        types.parse_effort(level) |> result.map(list.contains(supported(), _))
-      {
-        Ok(True) -> Ok(Nil)
-        _ -> Error(SavedEffortUnsupported)
-      }
-    }
-    _, _ -> Ok(Nil)
-  })
-  let choice = case choice {
-    Some("inherit") ->
-      case configured {
-        Some("inherit") | None -> Some("default")
-        value -> value
-      }
-    value -> value
-  }
-  case choice {
+  use _ <- result.try(validate_inherited_effort(choice, configured, supported))
+  case resolve_effort_choice(choice, configured) {
     Some("default") -> Ok(catalog_default())
     // Codex historically encoded null as medium. Keep old saved sessions stable.
     None if provider == "codex" -> Ok(Some(types.Medium))
@@ -2965,6 +2958,34 @@ pub fn decide_effort(
       types.parse_effort(level)
       |> result.map(Some)
       |> result.replace_error(EffortUnknown(level))
+  }
+}
+
+fn validate_inherited_effort(
+  choice: Option(String),
+  configured: Option(String),
+  supported: fn() -> List(types.Effort),
+) -> Result(Nil, EffortError) {
+  case choice, configured {
+    Some("inherit"), Some(level) if level != "default" && level != "inherit" ->
+      case
+        types.parse_effort(level) |> result.map(list.contains(supported(), _))
+      {
+        Ok(True) -> Ok(Nil)
+        _ -> Error(SavedEffortUnsupported)
+      }
+    _, _ -> Ok(Nil)
+  }
+}
+
+fn resolve_effort_choice(
+  choice: Option(String),
+  configured: Option(String),
+) -> Option(String) {
+  case choice, configured {
+    Some("inherit"), Some("inherit") | Some("inherit"), None -> Some("default")
+    Some("inherit"), value -> value
+    value, _ -> value
   }
 }
 

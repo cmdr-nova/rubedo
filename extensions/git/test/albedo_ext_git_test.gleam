@@ -185,50 +185,7 @@ pub fn create_uses_double_dash_separators_property_test() -> Nil {
     create_case_gen(),
   )
   let spec = worktree.CreateSpec(path:, name: "wt", revision:, branch:)
-  let run = fn(command: local_command.Command) {
-    case command.args {
-      ["--no-optional-locks", "show-ref", "--verify", "--quiet", "--", ref] -> {
-        assert Some("refs/heads/" <> ref_unprefix(ref)) == Some(ref)
-        case branch_exists {
-          True -> Ok(local_command.Exited(0, ""))
-          False -> Ok(local_command.Exited(1, ""))
-        }
-      }
-      ["worktree", "add", "--", got_path, got_branch] -> {
-        assert branch_exists
-        assert got_path == path
-        assert Some(got_branch) == branch
-        assert revision == None
-        Ok(local_command.Exited(0, ""))
-      }
-      ["worktree", "add", "-b", got_branch, "--", got_path] -> {
-        assert !branch_exists
-        assert got_path == path
-        assert Some(got_branch) == branch
-        assert revision == None
-        Ok(local_command.Exited(0, ""))
-      }
-      ["worktree", "add", "-b", got_branch, "--", got_path, got_rev] -> {
-        assert got_path == path
-        assert Some(got_branch) == branch
-        assert Some(got_rev) == revision
-        Ok(local_command.Exited(0, ""))
-      }
-      ["worktree", "add", "--detach", "--", got_path] -> {
-        assert branch == None && revision == None
-        assert got_path == path
-        Ok(local_command.Exited(0, ""))
-      }
-      ["worktree", "add", "--detach", "--", got_path, got_rev] -> {
-        assert branch == None && Some(got_rev) == revision
-        assert got_path == path
-        Ok(local_command.Exited(0, ""))
-      }
-      ["--no-optional-locks", "rev-parse", "--short", "HEAD", "--"] ->
-        Ok(local_command.Exited(0, "deadbeef\n"))
-      _ -> Error(Nil)
-    }
-  }
+  let run = simulate_create(_, branch, revision, branch_exists, path)
   let assert Ok(#(Some("deadbeef"), got_branch)) =
     extension.provider().create(
       run,
@@ -236,6 +193,63 @@ pub fn create_uses_double_dash_separators_property_test() -> Nil {
       spec,
     )
   assert got_branch == branch
+}
+
+fn simulate_create(
+  command: local_command.Command,
+  branch: Option(String),
+  revision: Option(String),
+  branch_exists: Bool,
+  path: String,
+) -> Result(local_command.Outcome, Nil) {
+  case command.args {
+    ["--no-optional-locks", "show-ref", "--verify", "--quiet", "--", ref] -> {
+      assert Some("refs/heads/" <> ref_unprefix(ref)) == Some(ref)
+      Ok(local_command.Exited(show_ref_status(branch_exists), ""))
+    }
+    ["worktree", "add", "--", got_path, got_branch] -> {
+      assert branch_exists
+      assert got_path == path
+      assert Some(got_branch) == branch
+      assert revision == None
+      Ok(local_command.Exited(0, ""))
+    }
+    ["worktree", "add", "-b", got_branch, "--", got_path] -> {
+      assert !branch_exists
+      assert got_path == path
+      assert Some(got_branch) == branch
+      assert revision == None
+      Ok(local_command.Exited(0, ""))
+    }
+    ["worktree", "add", "-b", got_branch, "--", got_path, got_rev] -> {
+      assert got_path == path
+      assert Some(got_branch) == branch
+      assert Some(got_rev) == revision
+      Ok(local_command.Exited(0, ""))
+    }
+    ["worktree", "add", "--detach", "--", got_path] -> {
+      assert branch == None
+      assert revision == None
+      assert got_path == path
+      Ok(local_command.Exited(0, ""))
+    }
+    ["worktree", "add", "--detach", "--", got_path, got_rev] -> {
+      assert branch == None
+      assert Some(got_rev) == revision
+      assert got_path == path
+      Ok(local_command.Exited(0, ""))
+    }
+    ["--no-optional-locks", "rev-parse", "--short", "HEAD", "--"] ->
+      Ok(local_command.Exited(0, "deadbeef\n"))
+    _ -> Error(Nil)
+  }
+}
+
+fn show_ref_status(branch_exists: Bool) -> Int {
+  case branch_exists {
+    True -> 0
+    False -> 1
+  }
 }
 
 fn ref_unprefix(ref: String) -> String {

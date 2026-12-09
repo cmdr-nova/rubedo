@@ -589,30 +589,40 @@ fn short(commit: String) -> String {
 /// backslash or a control character (`core.quotepath=false` keeps the rest).
 fn quote(path: String) -> String {
   let codepoints = string.to_utf_codepoints(path)
-  let plain =
-    list.all(codepoints, fn(codepoint) {
-      let code = string.utf_codepoint_to_int(codepoint)
-      code >= 0x20 && code != 0x7f && code != 0x22 && code != 0x5c
-    })
-  use <- bool.guard(plain, path)
-  let escaped =
-    list.map(codepoints, fn(codepoint) {
-      case string.utf_codepoint_to_int(codepoint) {
-        0x07 -> "\\a"
-        0x08 -> "\\b"
-        0x09 -> "\\t"
-        0x0a -> "\\n"
-        0x0b -> "\\v"
-        0x0c -> "\\f"
-        0x0d -> "\\r"
-        0x22 -> "\\\""
-        0x5c -> "\\\\"
-        code if code < 0x20 || code == 0x7f ->
-          "\\" <> string.pad_start(int.to_base8(code), 3, "0")
-        _ -> string.from_utf_codepoints([codepoint])
+  use <- bool.guard(list.all(codepoints, is_plain_path_codepoint), path)
+  "\"" <> string.concat(list.map(codepoints, escape_path_codepoint)) <> "\""
+}
+
+fn is_plain_path_codepoint(codepoint: UtfCodepoint) -> Bool {
+  let code = string.utf_codepoint_to_int(codepoint)
+  code >= 0x20 && code != 0x7f && code != 0x22 && code != 0x5c
+}
+
+fn escape_path_codepoint(codepoint: UtfCodepoint) -> String {
+  let code = string.utf_codepoint_to_int(codepoint)
+  case named_path_escape(code) {
+    Ok(escaped) -> escaped
+    Error(Nil) ->
+      case code < 0x20 || code == 0x7f {
+        True -> "\\" <> string.pad_start(int.to_base8(code), 3, "0")
+        False -> string.from_utf_codepoints([codepoint])
       }
-    })
-  "\"" <> string.concat(escaped) <> "\""
+  }
+}
+
+fn named_path_escape(code: Int) -> Result(String, Nil) {
+  case code {
+    0x07 -> Ok("\\a")
+    0x08 -> Ok("\\b")
+    0x09 -> Ok("\\t")
+    0x0a -> Ok("\\n")
+    0x0b -> Ok("\\v")
+    0x0c -> Ok("\\f")
+    0x0d -> Ok("\\r")
+    0x22 -> Ok("\\\"")
+    0x5c -> Ok("\\\\")
+    _ -> Error(Nil)
+  }
 }
 
 // jj ----------------------------------------------------------------------

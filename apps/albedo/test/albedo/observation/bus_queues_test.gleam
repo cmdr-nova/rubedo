@@ -433,19 +433,32 @@ fn real_step(
     }
     Capture(slot) -> capture_revision(real, slot)
     Refresh(slot, indexes) -> refresh_filter(real, slot, indexes)
-    Drain(slot) ->
-      case dict.get(real.subs, slot) {
-        Ok(#(subscription, _)) -> #(real, Some(bus_queues.drain(subscription)))
-        Error(Nil) -> #(real, None)
-      }
-    Rearm(slot, consumed) ->
-      case dict.get(real.subs, slot) {
-        Ok(#(subscription, _)) -> {
-          bus_queues.rearm(subscription, consumed)
-          #(real, None)
-        }
-        Error(Nil) -> #(real, None)
-      }
+    Drain(slot) -> drain_slot(real, slot)
+    Rearm(slot, consumed) -> rearm_slot(real, slot, consumed)
+  }
+}
+
+fn drain_slot(
+  real: Real,
+  slot: Int,
+) -> #(Real, Option(Result(#(List(String), Bool), Nil))) {
+  case dict.get(real.subs, slot) {
+    Ok(#(subscription, _)) -> #(real, Some(bus_queues.drain(subscription)))
+    Error(Nil) -> #(real, None)
+  }
+}
+
+fn rearm_slot(
+  real: Real,
+  slot: Int,
+  consumed: Bool,
+) -> #(Real, Option(Result(#(List(String), Bool), Nil))) {
+  case dict.get(real.subs, slot) {
+    Ok(#(subscription, _)) -> {
+      bus_queues.rearm(subscription, consumed)
+      #(real, None)
+    }
+    Error(Nil) -> #(real, None)
   }
 }
 

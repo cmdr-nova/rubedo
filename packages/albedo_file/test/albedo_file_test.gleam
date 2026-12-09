@@ -861,33 +861,38 @@ fn model_walk(
         True -> Error(albedo_file.OutsideRoot)
         False -> model_walk(vfs, drop_last(current), rest, hops)
       }
-    [name, ..rest] -> {
-      let candidate = list.append(current, [name])
-      case dict.get(vfs, candidate) {
-        Error(Nil) -> Error(albedo_file.Missing)
-        Ok(VDir) ->
-          case rest {
-            [] -> Error(albedo_file.NotRegular)
-            _ -> model_walk(vfs, candidate, rest, hops)
-          }
-        Ok(VFile(bytes)) ->
-          case rest {
-            [] -> Ok(bytes)
-            _ -> Error(albedo_file.Unreadable(atom.create("enotdir")))
-          }
-        Ok(VRelSym(target)) ->
-          case hops <= 0 {
-            True -> Error(albedo_file.Unreadable(atom.create("eloop")))
-            False ->
-              model_walk(vfs, current, list.append(target, rest), hops - 1)
-          }
-        Ok(VAbsSym(target)) ->
-          case hops <= 0 {
-            True -> Error(albedo_file.Unreadable(atom.create("eloop")))
-            False -> model_abs_to_root(vfs, [], target, rest, hops - 1)
-          }
+    [name, ..rest] ->
+      model_walk_entry(vfs, current, list.append(current, [name]), rest, hops)
+  }
+}
+
+fn model_walk_entry(
+  vfs: Dict(List(String), VNode),
+  current: List(String),
+  candidate: List(String),
+  rest: List(String),
+  hops: Int,
+) -> Result(BitArray, albedo_file.ContainedError) {
+  case dict.get(vfs, candidate) {
+    Error(Nil) -> Error(albedo_file.Missing)
+    Ok(VDir) ->
+      case rest {
+        [] -> Error(albedo_file.NotRegular)
+        _ -> model_walk(vfs, candidate, rest, hops)
       }
-    }
+    Ok(VFile(bytes)) ->
+      case rest {
+        [] -> Ok(bytes)
+        _ -> Error(albedo_file.Unreadable(atom.create("enotdir")))
+      }
+    Ok(VRelSym(target)) ->
+      follow_hop(hops, fn(next_hops) {
+        model_walk(vfs, current, list.append(target, rest), next_hops)
+      })
+    Ok(VAbsSym(target)) ->
+      follow_hop(hops, fn(next_hops) {
+        model_abs_to_root(vfs, [], target, rest, next_hops)
+      })
   }
 }
 
@@ -917,44 +922,64 @@ fn model_abs_to_root(
             after_parts,
             hops,
           )
-        [name, ..rest] -> {
-          let candidate = list.append(current, [name])
-          case dict.get(vfs, candidate) {
-            Error(Nil) -> Error(albedo_file.OutsideRoot)
-            Ok(VDir) ->
-              case candidate == ["root"] {
-                True ->
-                  model_abs_to_root(vfs, ["root"], rest, after_parts, hops)
-                False -> Error(albedo_file.OutsideRoot)
-              }
-            Ok(VRelSym(target)) ->
-              case hops <= 0 {
-                True -> Error(albedo_file.Unreadable(atom.create("eloop")))
-                False ->
-                  model_abs_to_root(
-                    vfs,
-                    current,
-                    list.append(target, rest),
-                    after_parts,
-                    hops - 1,
-                  )
-              }
-            Ok(VAbsSym(target)) ->
-              case hops <= 0 {
-                True -> Error(albedo_file.Unreadable(atom.create("eloop")))
-                False ->
-                  model_abs_to_root(
-                    vfs,
-                    [],
-                    list.append(target, rest),
-                    after_parts,
-                    hops - 1,
-                  )
-              }
-            Ok(VFile(_)) -> Error(albedo_file.OutsideRoot)
-          }
-        }
+        [name, ..rest] ->
+          model_abs_entry(
+            vfs,
+            current,
+            list.append(current, [name]),
+            rest,
+            after_parts,
+            hops,
+          )
       }
+  }
+}
+
+fn model_abs_entry(
+  vfs: Dict(List(String), VNode),
+  current: List(String),
+  candidate: List(String),
+  rest: List(String),
+  after_parts: List(String),
+  hops: Int,
+) -> Result(BitArray, albedo_file.ContainedError) {
+  case dict.get(vfs, candidate) {
+    Error(Nil) | Ok(VFile(_)) -> Error(albedo_file.OutsideRoot)
+    Ok(VDir) ->
+      case candidate == ["root"] {
+        True -> model_abs_to_root(vfs, ["root"], rest, after_parts, hops)
+        False -> Error(albedo_file.OutsideRoot)
+      }
+    Ok(VRelSym(target)) ->
+      follow_hop(hops, fn(next_hops) {
+        model_abs_to_root(
+          vfs,
+          current,
+          list.append(target, rest),
+          after_parts,
+          next_hops,
+        )
+      })
+    Ok(VAbsSym(target)) ->
+      follow_hop(hops, fn(next_hops) {
+        model_abs_to_root(
+          vfs,
+          [],
+          list.append(target, rest),
+          after_parts,
+          next_hops,
+        )
+      })
+  }
+}
+
+fn follow_hop(
+  hops: Int,
+  next: fn(Int) -> Result(BitArray, albedo_file.ContainedError),
+) -> Result(BitArray, albedo_file.ContainedError) {
+  case hops <= 0 {
+    True -> Error(albedo_file.Unreadable(atom.create("eloop")))
+    False -> next(hops - 1)
   }
 }
 

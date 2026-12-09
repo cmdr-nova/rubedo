@@ -35,45 +35,18 @@ fn collection_filter(
   let value = fn(name) { list.key_find(parameters, name) |> option.from_result }
   let parent = value("parent_id")
   let family = value("family_id")
-  let scope =
-    option.unwrap(value("scope"), case parent != None || family != None {
-      True -> "all"
-      False -> "roots"
-    })
+  let scope = default_scope(value("scope"), parent, family)
   let sort = option.unwrap(value("sort"), "activity")
   use children <- result.try(http_api.boolean_parameter(parameters, "children"))
   use empty <- result.try(http_api.boolean_parameter(parameters, "empty"))
-  use _ <- result.try(
-    case
-      parent != None
-      && family != None
-      || !list.contains(["roots", "all"], scope)
-      || scope == "roots"
-      && { parent != None || family != None }
-      || scope == "roots"
-      && children == Some(True)
-      || !list.contains(["activity", "frequent"], sort)
-    {
-      True ->
-        Error(sdk_http_api.invalid(
-          "choose roots/all, one parent or family filter, and an activity/frequent sort; children needs all",
-        ))
-      False -> Ok(Nil)
-    },
-  )
-  use _ <- result.try(
-    list.try_each(parameters, fn(parameter) {
-      let maximum = case parameter.0 {
-        "search" -> 256
-        "workspace" -> 4096
-        _ -> 16_384
-      }
-      case sdk_http_api.scalar_prefix(parameter.1, maximum) == parameter.1 {
-        True -> Ok(Nil)
-        False -> Error(sdk_http_api.invalid(parameter.0 <> " is too long"))
-      }
-    }),
-  )
+  use _ <- result.try(validate_scope_and_sort(
+    scope,
+    sort,
+    parent,
+    family,
+    children,
+  ))
+  use _ <- result.try(validate_parameter_lengths(parameters))
   use archived <- result.try(http_api.boolean_parameter(parameters, "archived"))
   use acp <- result.try(http_api.boolean_parameter(parameters, "acp"))
   use worktree <- result.try(http_api.boolean_parameter(parameters, "worktree"))
@@ -82,36 +55,96 @@ fn collection_filter(
     parameters,
     "needs_reload",
   ))
-  use pending <- result.try(case needs_reload {
-    None -> Ok([])
-    Some(_) ->
-      runtime.needs_reload(host, config.home)
-      |> result.map_error(refusal.unavailable)
+  use #(include_reload, exclude_reload) <- result.try(reload_lists(
+    config,
+    host,
+    needs_reload,
+  ))
+  Ok(session_collection.Filter(
+    scope == "roots",
+    parent,
+    family,
+    value("workspace"),
+    value("search"),
+    archived,
+    acp,
+    worktree,
+    pinned,
+    children,
+    empty,
+    sort == "frequent",
+    include_reload,
+    exclude_reload,
+  ))
+}
+
+fn default_scope(
+  explicit: Option(String),
+  parent: Option(String),
+  family: Option(String),
+) -> String {
+  option.unwrap(explicit, case parent != None || family != None {
+    True -> "all"
+    False -> "roots"
   })
-  Ok(
-    session_collection.Filter(
-      scope == "roots",
-      parent,
-      family,
-      value("workspace"),
-      value("search"),
-      archived,
-      acp,
-      worktree,
-      pinned,
-      children,
-      empty,
-      sort == "frequent",
-      case needs_reload {
-        Some(True) -> Some(pending)
-        _ -> None
-      },
-      case needs_reload {
-        Some(False) -> pending
-        _ -> []
-      },
-    ),
-  )
+}
+
+fn validate_scope_and_sort(
+  scope: String,
+  sort: String,
+  parent: Option(String),
+  family: Option(String),
+  children: Option(Bool),
+) -> Result(Nil, sdk_http_api.Failure) {
+  let has_relation = parent != None || family != None
+  let bad_relation = parent != None && family != None
+  let bad_scope =
+    !list.contains(["roots", "all"], scope)
+    || { scope == "roots" && { has_relation || children == Some(True) } }
+  let bad_sort = !list.contains(["activity", "frequent"], sort)
+  case bad_relation || bad_scope || bad_sort {
+    True ->
+      Error(sdk_http_api.invalid(
+        "choose roots/all, one parent or family filter, and an activity/frequent sort; children needs all",
+      ))
+    False -> Ok(Nil)
+  }
+}
+
+fn validate_parameter_lengths(
+  parameters: List(#(String, String)),
+) -> Result(Nil, sdk_http_api.Failure) {
+  list.try_each(parameters, fn(parameter) {
+    let maximum = case parameter.0 {
+      "search" -> 256
+      "workspace" -> 4096
+      _ -> 16_384
+    }
+    case sdk_http_api.scalar_prefix(parameter.1, maximum) == parameter.1 {
+      True -> Ok(Nil)
+      False -> Error(sdk_http_api.invalid(parameter.0 <> " is too long"))
+    }
+  })
+}
+
+fn reload_lists(
+  config: Config,
+  host: runtime.Runtime,
+  needs_reload: Option(Bool),
+) -> Result(#(Option(List(String)), List(String)), sdk_http_api.Failure) {
+  case needs_reload {
+    None -> Ok(#(None, []))
+    Some(required) -> {
+      use pending <- result.try(
+        runtime.needs_reload(host, config.home)
+        |> result.map_error(refusal.unavailable),
+      )
+      case required {
+        True -> Ok(#(Some(pending), []))
+        False -> Ok(#(None, pending))
+      }
+    }
+  }
 }
 
 fn collection_key() -> decode.Decoder(session_collection.Key) {

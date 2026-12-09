@@ -237,30 +237,39 @@ fn encode_input(
   case input {
     User(text) -> Ok(message("user", text))
     UserImage(text, images) -> Ok(image_message(protocol, text, images))
-    Assistant(text) if reasoning ->
-      Ok(
-        json.object([
-          #("role", json.string("assistant")),
-          #("content", json.string(text)),
-          #("reasoning_content", json.string("")),
-        ]),
-      )
-    Assistant(text) -> Ok(message("assistant", text))
+    Assistant(text) -> Ok(encode_assistant(reasoning, text))
     ToolOutput(id, text, images) ->
       Ok(encode_tool_output(protocol, id, text, images))
-    Replay(item) -> {
-      let item = replay.repair(item)
-      case types.replay_protocol(item) == protocol {
-        True if reasoning ->
-          Ok(case types.replay_has(item, "reasoning_content") {
-            True -> types.replay_json(item)
-            False ->
-              types.replay_json_with(item, "reasoning_content", json.string(""))
-          })
-        True -> Ok(types.replay_json(item))
-        False -> Error(InvalidRequest("cannot replay output across protocols"))
-      }
-    }
+    Replay(item) -> encode_replay(protocol, reasoning, item)
+  }
+}
+
+fn encode_assistant(reasoning: Bool, text: String) -> Json {
+  case reasoning {
+    True ->
+      json.object([
+        #("role", json.string("assistant")),
+        #("content", json.string(text)),
+        #("reasoning_content", json.string("")),
+      ])
+    False -> message("assistant", text)
+  }
+}
+
+fn encode_replay(
+  protocol: Protocol,
+  reasoning: Bool,
+  item: types.ReplayItem,
+) -> Result(Json, Error) {
+  let item = replay.repair(item)
+  use <- bool.guard(
+    when: types.replay_protocol(item) != protocol,
+    return: Error(InvalidRequest("cannot replay output across protocols")),
+  )
+  case reasoning && !types.replay_has(item, "reasoning_content") {
+    True ->
+      Ok(types.replay_json_with(item, "reasoning_content", json.string("")))
+    False -> Ok(types.replay_json(item))
   }
 }
 

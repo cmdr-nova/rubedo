@@ -20,7 +20,7 @@ import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/json
-import gleam/option.{Some}
+import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 import gleam/uri
@@ -164,19 +164,27 @@ fn poll(
   case http.get(url, headers, timeouts) {
     Ok(#(410, _)) -> Error("Mistral sign-in expired.")
     Ok(#(200, bytes)) ->
-      case json.parse_bits(bytes, status_decoder()) {
-        Ok(#("pending", _)) -> poll(url, deadline, progress, 0)
-        Ok(#("completed", token)) if token != "" -> Ok(token)
-        Ok(#("expired", _)) -> Error("Mistral sign-in expired.")
-        Ok(#("denied", _)) -> Error("Mistral sign-in was denied.")
-        Ok(#("error", "")) -> Error("Mistral sign-in failed.")
-        Ok(#("error", message)) -> Error("Mistral sign-in failed: " <> message)
-        _ -> Error("Mistral sign-in returned an unknown state.")
+      case parse_poll_status(bytes) {
+        Ok(None) -> poll(url, deadline, progress, 0)
+        Ok(Some(token)) -> Ok(token)
+        Error(reason) -> Error(reason)
       }
     _ if failures < 2 -> poll(url, deadline, progress, failures + 1)
     Ok(#(status, bytes)) ->
       Error(http.failure("Mistral sign-in status", status, bytes))
     Error(_) -> Error(unreachable(url))
+  }
+}
+
+fn parse_poll_status(bytes: BitArray) -> Result(Option(String), String) {
+  case json.parse_bits(bytes, status_decoder()) {
+    Ok(#("pending", _)) -> Ok(None)
+    Ok(#("completed", token)) if token != "" -> Ok(Some(token))
+    Ok(#("expired", _)) -> Error("Mistral sign-in expired.")
+    Ok(#("denied", _)) -> Error("Mistral sign-in was denied.")
+    Ok(#("error", "")) -> Error("Mistral sign-in failed.")
+    Ok(#("error", message)) -> Error("Mistral sign-in failed: " <> message)
+    _ -> Error("Mistral sign-in returned an unknown state.")
   }
 }
 

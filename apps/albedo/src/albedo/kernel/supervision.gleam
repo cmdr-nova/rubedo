@@ -446,34 +446,46 @@ fn collect(
     |> native.select(native.port_to_dynamic(port), fn(event) { event })
   case process.selector_receive(selector, 50), buffer {
     Ok(native.Data(data)), Ok(kept) ->
-      case bit_array.byte_size(kept) + bit_array.byte_size(data) {
-        size if size <= helper_output_bytes ->
-          collect(port, Ok(bit_array.append(kept, data)), deadline)
-        _ -> collect(port, Error(Nil), deadline)
-      }
+      collect(port, append_helper_output(kept, data), deadline)
     Ok(native.Data(_)), Error(Nil) -> collect(port, buffer, deadline)
     Ok(native.Exited(0)), Ok(kept) -> decode_verdict(kept)
     Ok(native.Exited(0)), Error(Nil) ->
       Error("termination helper output exceeded")
-    Ok(native.Exited(status)), _ -> {
-      let output = case buffer {
-        Ok(kept) -> to_dynamic(kept)
-        Error(Nil) -> atom.to_dynamic(atom.create("overflow"))
-      }
-      Error(
-        native.term_text(
-          to_dynamic(#(atom.create("helper_exit"), status, output)),
-        ),
-      )
-    }
+    Ok(native.Exited(status)), _ -> Error(helper_exit_error(status, buffer))
     Ok(_), _ -> collect(port, buffer, deadline)
     // A port that closed without an exit status: its program is gone.
-    Error(Nil), _ ->
-      case native.is_open(port) {
-        True -> collect(port, buffer, deadline)
-        False -> Error("termination helper port exited")
-      }
+    Error(Nil), _ -> continue_if_open(port, buffer, deadline)
   }
+}
+
+fn append_helper_output(
+  kept: BitArray,
+  data: BitArray,
+) -> Result(BitArray, Nil) {
+  case bit_array.byte_size(kept) + bit_array.byte_size(data) {
+    size if size <= helper_output_bytes -> Ok(bit_array.append(kept, data))
+    _ -> Error(Nil)
+  }
+}
+
+fn helper_exit_error(status: Int, buffer: Result(BitArray, Nil)) -> String {
+  let output = case buffer {
+    Ok(kept) -> to_dynamic(kept)
+    Error(Nil) -> atom.to_dynamic(atom.create("overflow"))
+  }
+  native.term_text(to_dynamic(#(atom.create("helper_exit"), status, output)))
+}
+
+fn continue_if_open(
+  port: Port,
+  buffer: Result(BitArray, Nil),
+  deadline: Int,
+) -> Result(List(Dynamic), String) {
+  use <- bool.guard(
+    !native.is_open(port),
+    Error("termination helper port exited"),
+  )
+  collect(port, buffer, deadline)
 }
 
 fn decode_verdict(buffer: BitArray) -> Result(List(Dynamic), String) {

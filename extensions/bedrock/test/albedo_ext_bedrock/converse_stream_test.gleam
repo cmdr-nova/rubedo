@@ -292,13 +292,7 @@ fn break(reply: Reply, fault: String, at: Int) -> #(List(String), Expect) {
         |> list.map(converse_events.envelope),
       Invalid,
     )
-    "wrong stop" -> #(
-      with([], case calls {
-        True -> pick_fault(at, ["end_turn", "max_tokens"])
-        False -> "tool_use"
-      }),
-      Invalid,
-    )
+    "wrong stop" -> #(with([], wrong_stop_reason(calls, at)), Invalid)
     "malformed arguments" -> #(
       with(
         tool_frames(n, tool_identity("bad"), [
@@ -542,6 +536,13 @@ fn pick_fault(at: Int, options: List(a)) -> a {
   let assert Ok(chosen) =
     list.drop(options, at % list.length(options)) |> list.first
   chosen
+}
+
+fn wrong_stop_reason(calls: Bool, at: Int) -> String {
+  case calls {
+    True -> pick_fault(at, ["end_turn", "max_tokens"])
+    False -> "tool_use"
+  }
 }
 
 fn tool_identity(id: String) -> String {

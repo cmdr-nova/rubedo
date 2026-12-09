@@ -185,18 +185,22 @@ pub fn valid_id(value: String) -> Bool {
 fn valid_bytes(bytes: BitArray) -> Bool {
   case bytes {
     <<>> -> True
-    <<c, rest:bytes>>
-      if c >= 65
-      && c <= 90
-      || c >= 97
-      && c <= 122
-      || c >= 48
-      && c <= 57
-      || c == 95
-      || c == 45
-    -> valid_bytes(rest)
+    <<byte, rest:bytes>> -> is_id_byte(byte) && valid_bytes(rest)
     _ -> False
   }
+}
+
+fn is_id_byte(byte: Int) -> Bool {
+  is_ascii_alnum(byte) || byte == 95 || byte == 45
+}
+
+fn is_ascii_alnum(byte: Int) -> Bool {
+  byte >= 65
+  && byte <= 90
+  || byte >= 97
+  && byte <= 122
+  || byte >= 48
+  && byte <= 57
 }
 
 /// A multi-request operation can outlive a configuration change. Check the
