@@ -276,24 +276,8 @@ pub fn a_global_default_change_is_recorded_only_when_valid_test_() -> albedo_pro
       case_.global,
       list.map(changes, fn(change) { #(change.name, change.value) }),
     )
-  // What the contract says is saved: each change as asked (a value sets
-  // the name, none removes it), and when exactly one strategy is newly
-  // enabled, the other strategies' earlier choices to run are cleared.
   let expected =
-    applied(case_.global, changes)
-    |> list.filter(fn(pair) {
-      case enabled_strategies {
-        [Change(chosen, _)] ->
-          !{
-            pair.1
-            && pair.0 != chosen
-            && compaction(pair.0)
-            && installed_name(pair.0)
-            && !list.any(changes, fn(change) { change.name == pair.0 })
-          }
-        _ -> True
-      }
-    })
+    expected_defaults(case_, changes, enabled_strategies, installed_name)
   let valid =
     selection.validate_selection(selection.select(
       installed,
@@ -314,6 +298,32 @@ pub fn a_global_default_change_is_recorded_only_when_valid_test_() -> albedo_pro
     False, False, _, _ ->
       panic as "saved an invalid default or refused a valid one"
   }
+}
+
+fn expected_defaults(
+  case_: Case,
+  changes: List(Change),
+  enabled_strategies: List(Change),
+  installed_name: fn(String) -> Bool,
+) -> List(#(String, Bool)) {
+  // What the contract says is saved: each change as asked (a value sets
+  // the name, none removes it), and when exactly one strategy is newly
+  // enabled, the other strategies' earlier choices to run are cleared.
+
+  applied(case_.global, changes)
+  |> list.filter(fn(pair) {
+    case enabled_strategies {
+      [Change(chosen, _)] ->
+        !{
+          pair.1
+          && pair.0 != chosen
+          && compaction(pair.0)
+          && installed_name(pair.0)
+          && !list.any(changes, fn(change) { change.name == pair.0 })
+        }
+      _ -> True
+    }
+  })
 }
 
 fn applied(
