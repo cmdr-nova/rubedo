@@ -94,44 +94,7 @@ fn check_messages(
         as "a user message straight after tool results"
       let calls = case role {
         "assistant" -> {
-          let ids =
-            decode.run(
-              message,
-              decode.optional_field(
-                "tool_calls",
-                [],
-                decode.list(decode.at(["id"], decode.string)),
-                decode.success,
-              ),
-            )
-            |> result.unwrap([])
-          list.each(ids, fn(id) {
-            assert string.code_unit_size(id) == 9 && alphanumeric(id)
-              as { id <> " is no Mistral tool call id" }
-          })
-          let content =
-            decode.run(
-              message,
-              decode.optional_field(
-                "content",
-                None,
-                decode.optional(decode.string),
-                decode.success,
-              ),
-            )
-          let empty = content == Ok(None) || content == Ok(Some(""))
-          assert !{ empty && ids == [] } as "an assistant message with nothing"
-          case thinking {
-            True -> Nil
-            False -> {
-              assert result.is_ok(decode.run(
-                message,
-                decode.at(["content"], decode.optional(decode.string)),
-              ))
-                as "thinking sent to a request that does not reason"
-            }
-          }
-          list.append(calls, ids)
+          assistant_calls(message, thinking, calls)
         }
         "tool" -> {
           assert list.contains(calls, text(message, ["tool_call_id"]))
@@ -143,6 +106,51 @@ fn check_messages(
       check_messages(rest, thinking, calls, role)
     }
   }
+}
+
+fn assistant_calls(
+  message: Dynamic,
+  thinking: Bool,
+  calls: List(String),
+) -> List(String) {
+  let ids =
+    decode.run(
+      message,
+      decode.optional_field(
+        "tool_calls",
+        [],
+        decode.list(decode.at(["id"], decode.string)),
+        decode.success,
+      ),
+    )
+    |> result.unwrap([])
+  list.each(ids, fn(id) {
+    assert string.code_unit_size(id) == 9 && alphanumeric(id)
+      as { id <> " is no Mistral tool call id" }
+  })
+  let content =
+    decode.run(
+      message,
+      decode.optional_field(
+        "content",
+        None,
+        decode.optional(decode.string),
+        decode.success,
+      ),
+    )
+  let empty = content == Ok(None) || content == Ok(Some(""))
+  assert !{ empty && ids == [] } as "an assistant message with nothing"
+  case thinking {
+    True -> Nil
+    False -> {
+      assert result.is_ok(decode.run(
+        message,
+        decode.at(["content"], decode.optional(decode.string)),
+      ))
+        as "thinking sent to a request that does not reason"
+    }
+  }
+  list.append(calls, ids)
 }
 
 /// A call id that is not nine letters and digits is replaced by a stable one,
