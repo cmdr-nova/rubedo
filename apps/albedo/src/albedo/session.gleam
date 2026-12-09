@@ -4366,29 +4366,7 @@ fn command_op(
         command.JsonState(json.object([#("quiet", json.bool(True))])),
       )
       |> result.map_error(command.Other)
-    command.KernelReport ->
-      capture(session)
-      |> result.map_error(refusal.explain)
-      |> result.map(fn(captured) {
-        command.JsonState(
-          json.object([
-            #(
-              "state",
-              json.string(runtime_state.kernel_state_name(captured.kernel.state)),
-            ),
-            #(
-              "instance_id",
-              json.nullable(captured.kernel.instance_id, json.string),
-            ),
-            #("build", json.nullable(captured.kernel.build, json.string)),
-            #(
-              "live_job_count",
-              json.nullable(captured.kernel.live_job_count, json.int),
-            ),
-          ]),
-        )
-      })
-      |> result.map_error(command.Other)
+    command.KernelReport -> command_kernel_report(session)
     command.KernelUpgrade ->
       upgrade_kernel(session)
       |> result.map_error(refusal.explain)
@@ -4411,17 +4389,7 @@ fn command_op(
       restart_another(runtime.ledger(host), id, to, caller)
       |> result.map(command.JsonState)
       |> result.map_error(command.Other)
-    command.KernelJobs ->
-      capture(session)
-      |> result.map_error(refusal.explain)
-      |> result.try(fn(captured) {
-        case captured.kernel.running_jobs {
-          Some(jobs) ->
-            Ok(command.RunningJobs(jobs, captured.kernel.live_job_count))
-          None -> Error("kernel job observation unavailable")
-        }
-      })
-      |> result.map_error(command.Other)
+    command.KernelJobs -> command_running_jobs(session)
     command.KernelStopJob(id) ->
       actor_call.try_call(session, 5000, StopJob(id, _))
       |> result.replace_error(command.SessionUnavailable)
@@ -4433,17 +4401,62 @@ fn command_op(
       actor_call.try_call(session, 5000, ReadKernel)
       |> result.replace_error(command.SessionUnavailable)
       |> result.map(command.AttachedKernel)
-    command.KernelEnsure ->
-      actor_call.try_call(session, 185_000, EnsureKernel)
-      |> result.replace_error(command.SessionUnavailable)
-      |> result.try(fn(result) {
-        result
-        |> result.map(fn(session) {
-          command.AttachedKernel(Some(session.kernel))
-        })
-        |> result.map_error(command.Other)
-      })
+    command.KernelEnsure -> command_ensure_kernel(session)
   }
+}
+
+fn command_ensure_kernel(
+  session: Session,
+) -> Result(command.StateResult, command.StateError) {
+  actor_call.try_call(session, 185_000, EnsureKernel)
+  |> result.replace_error(command.SessionUnavailable)
+  |> result.try(fn(result) {
+    result
+    |> result.map(fn(session) { command.AttachedKernel(Some(session.kernel)) })
+    |> result.map_error(command.Other)
+  })
+}
+
+fn command_running_jobs(
+  session: Session,
+) -> Result(command.StateResult, command.StateError) {
+  capture(session)
+  |> result.map_error(refusal.explain)
+  |> result.try(fn(captured) {
+    case captured.kernel.running_jobs {
+      Some(jobs) ->
+        Ok(command.RunningJobs(jobs, captured.kernel.live_job_count))
+      None -> Error("kernel job observation unavailable")
+    }
+  })
+  |> result.map_error(command.Other)
+}
+
+fn command_kernel_report(
+  session: Session,
+) -> Result(command.StateResult, command.StateError) {
+  capture(session)
+  |> result.map_error(refusal.explain)
+  |> result.map(fn(captured) {
+    command.JsonState(
+      json.object([
+        #(
+          "state",
+          json.string(runtime_state.kernel_state_name(captured.kernel.state)),
+        ),
+        #(
+          "instance_id",
+          json.nullable(captured.kernel.instance_id, json.string),
+        ),
+        #("build", json.nullable(captured.kernel.build, json.string)),
+        #(
+          "live_job_count",
+          json.nullable(captured.kernel.live_job_count, json.int),
+        ),
+      ]),
+    )
+  })
+  |> result.map_error(command.Other)
 }
 
 fn call_json_state(
