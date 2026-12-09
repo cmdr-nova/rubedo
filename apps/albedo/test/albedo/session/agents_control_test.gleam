@@ -211,6 +211,30 @@ fn check_pair(family: Family, caller: String, target: String) -> Nil {
     }
   }
   // cancel, alone and with the tree
+  check_cancellation(family, caller, target, allowed, what)
+  // close
+  let got =
+    call(family.world, caller, "agents.close", [#("id", json.string(target))])
+  let asked = drain(family.world)
+  case allowed {
+    True -> {
+      let assert Ok(_) = got as what("close")
+      assert asked == [control.Close(target)] as what("close")
+    }
+    False -> {
+      let assert Error(_) = got as what("close")
+      assert asked == [] as what("close")
+    }
+  }
+}
+
+fn check_cancellation(
+  family: Family,
+  caller: String,
+  target: String,
+  allowed: Bool,
+  what: fn(String) -> String,
+) -> Nil {
   list.each([False, True], fn(tree) {
     let got =
       call(family.world, caller, "agents.cancel", [
@@ -240,20 +264,6 @@ fn check_pair(family: Family, caller: String, target: String) -> Nil {
       }
     }
   })
-  // close
-  let got =
-    call(family.world, caller, "agents.close", [#("id", json.string(target))])
-  let asked = drain(family.world)
-  case allowed {
-    True -> {
-      let assert Ok(_) = got as what("close")
-      assert asked == [control.Close(target)] as what("close")
-    }
-    False -> {
-      let assert Error(_) = got as what("close")
-      assert asked == [] as what("close")
-    }
-  }
 }
 
 fn check_cancel_all(family: Family, caller: String) -> Nil {
