@@ -341,40 +341,7 @@ fn native_matches(
   calls: List(types.ToolCall),
   wire_name: fn(String) -> String,
 ) -> Bool {
-  let decoder = {
-    use kind <- decode.field("type", decode.string)
-    case kind {
-      "tool_use" -> {
-        use id <- decode.field("id", decode.string)
-        use name <- decode.field("name", decode.string)
-        use input <- decode.field("input", decode.dynamic)
-        case id != "" && name != "" {
-          True -> decode.success(#("", Some(#(id, name, input))))
-          False -> decode.failure(#("", None), "native call with an identity")
-        }
-      }
-      "thinking" -> {
-        use _ <- decode.field("thinking", decode.string)
-        use signature <- decode.field("signature", decode.string)
-        case signature != "" {
-          True -> decode.success(#("", None))
-          False -> decode.failure(#("", None), "signed thinking block")
-        }
-      }
-      "redacted_thinking" -> {
-        use data <- decode.field("data", decode.string)
-        case data != "" {
-          True -> decode.success(#("", None))
-          False -> decode.failure(#("", None), "redacted thinking data")
-        }
-      }
-      "text" -> {
-        use text <- decode.field("text", decode.string)
-        decode.success(#(text, None))
-      }
-      _ -> decode.failure(#("", None), "native Anthropic block")
-    }
-  }
+  let decoder = native_block_decoder()
   let native = list.try_map(blocks, decode.run(_, decoder))
   let portable =
     list.try_map(calls, fn(call) {
@@ -387,6 +354,43 @@ fn native_matches(
       string.concat(texts) == text && option.values(native_calls) == portable
     }
     _, _ -> False
+  }
+}
+
+fn native_block_decoder() -> decode.Decoder(
+  #(String, Option(#(String, String, Dynamic))),
+) {
+  use kind <- decode.field("type", decode.string)
+  case kind {
+    "tool_use" -> {
+      use id <- decode.field("id", decode.string)
+      use name <- decode.field("name", decode.string)
+      use input <- decode.field("input", decode.dynamic)
+      case id != "" && name != "" {
+        True -> decode.success(#("", Some(#(id, name, input))))
+        False -> decode.failure(#("", None), "native call with an identity")
+      }
+    }
+    "thinking" -> {
+      use _ <- decode.field("thinking", decode.string)
+      use signature <- decode.field("signature", decode.string)
+      case signature != "" {
+        True -> decode.success(#("", None))
+        False -> decode.failure(#("", None), "signed thinking block")
+      }
+    }
+    "redacted_thinking" -> {
+      use data <- decode.field("data", decode.string)
+      case data != "" {
+        True -> decode.success(#("", None))
+        False -> decode.failure(#("", None), "redacted thinking data")
+      }
+    }
+    "text" -> {
+      use text <- decode.field("text", decode.string)
+      decode.success(#(text, None))
+    }
+    _ -> decode.failure(#("", None), "native Anthropic block")
   }
 }
 
