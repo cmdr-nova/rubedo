@@ -179,6 +179,14 @@ pub fn verify(home: String, helper_calls: fn() -> Int) -> Nil {
   assert helper_calls() == 0
   runtime.stop(host)
 
+  verify_requests(home, model, helper_calls)
+}
+
+fn verify_requests(
+  home: String,
+  model: String,
+  helper_calls: fn() -> Int,
+) -> Nil {
   let converse = upstream(home, "converse")
   assert helper_calls() == 0
   let assert Error(types.InvalidRequest(_)) =
