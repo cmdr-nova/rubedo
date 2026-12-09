@@ -187,270 +187,7 @@ pub fn closed_mail_model_test_() -> albedo_property.Timed {
   let assert Ok(_) = conversation.create(ledger, info("root"))
   let initial = Model([Node("root", "root", None, False)], [], 1)
   let final_model =
-    list.fold(ops, initial, fn(model, op) {
-      case op {
-        SpawnChild(parent_idx) -> {
-          let parent = nth(model.nodes, parent_idx)
-          let id = "n-" <> int.to_string(model.next)
-          let name = "agent-" <> int.to_string(model.next)
-          let assert Ok(_) = conversation.create(ledger, info(id))
-          case
-            store.query(ledger, fn(conn) {
-              store.transaction_with(conn, fn(e) { e }, fn() {
-                family.link_in(
-                  conn,
-                  id,
-                  parent.id,
-                  name,
-                  family.Limits(settings.Unlimited, settings.Unlimited),
-                )
-                |> result.replace_error("refused")
-              })
-            })
-          {
-            Ok(_) ->
-              Model(
-                nodes: list.append(model.nodes, [
-                  Node(id, name, Some(parent.id), False),
-                ]),
-                queued: model.queued,
-                next: model.next + 1,
-              )
-            Error(_) -> Model(..model, next: model.next + 1)
-          }
-        }
-        StartPeer(caller_idx) -> {
-          let caller = nth(model.nodes, caller_idx)
-          let id = "p-" <> int.to_string(model.next)
-          create_peer(ledger, id, caller.id)
-          Model(
-            nodes: list.append(model.nodes, [Node(id, id, None, False)]),
-            queued: model.queued,
-            next: model.next + 1,
-          )
-        }
-        Close(target_idx) -> {
-          let target = nth(model.nodes, target_idx)
-          let before_counts: Dict(String, Int) =
-            list.fold(model.nodes, dict.new(), fn(acc, n) {
-              dict.insert(acc, n.id, bounce_count(ledger, n.id, target.id))
-            })
-          let assert Ok(Nil) = family.close(ledger, target.id)
-          let can_close = target.id != "root" && !target.closed
-          case can_close {
-            False -> model
-            True -> {
-              let #(bounced, kept) =
-                list.partition(model.queued, fn(q) {
-                  q.recipient == target.id && is_bounced_kind(q.kind)
-                })
-              // Check every expected sender got a bounce notice (unless closed).
-              let expected_per_sender =
-                list.fold(bounced, dict.new(), fn(acc, q) {
-                  case q.sender {
-                    Some(s) if s != target.id -> {
-                      let sender_node = find_node(model, s)
-                      case sender_node.closed {
-                        True -> acc
-                        False ->
-                          dict.upsert(acc, s, fn(prev) {
-                            option.unwrap(prev, 0) + 1
-                          })
-                      }
-                    }
-                    _ -> acc
-                  }
-                })
-              list.each(model.nodes, fn(n) {
-                let want_delta =
-                  dict.get(expected_per_sender, n.id) |> result.unwrap(0)
-                let prev = dict.get(before_counts, n.id) |> result.unwrap(0)
-                let now = bounce_count(ledger, n.id, target.id)
-                assert now - prev == want_delta
-              })
-              // Dropped letters must no longer wait in target's queue.
-              let target_waiting = waiting_ids(ledger, target.id)
-              list.each(bounced, fn(q) {
-                assert !list.contains(target_waiting, q.id)
-              })
-              // Bounces added to open senders' queues are modeled too.
-              let assert Ok(all_waiting_after) =
-                list.try_map(dict.keys(expected_per_sender), fn(s) {
-                  mail.queued(ledger, s)
-                })
-                |> result.map(list.flatten)
-              let new_bounces =
-                list.filter_map(all_waiting_after, fn(w) {
-                  case
-                    string.starts_with(w.letter.body, "not delivered:")
-                    && string.contains(w.letter.body, target.id)
-                    && !list.any(model.queued, fn(q) { q.id == w.letter.id })
-                  {
-                    True ->
-                      Ok(QueuedLetter(
-                        w.letter.id,
-                        w.letter.recipient,
-                        w.letter.sender,
-                        w.letter.kind,
-                        w.letter.body,
-                      ))
-                    False -> Error(Nil)
-                  }
-                })
-              Model(
-                nodes: list.map(model.nodes, fn(n) {
-                  case n.id == target.id {
-                    True -> Node(..n, closed: True)
-                    False -> n
-                  }
-                }),
-                queued: list.append(kept, new_bounces),
-                next: model.next,
-              )
-            }
-          }
-        }
-        Send(from_idx, to_idx, kind_choice) -> {
-          let from = nth(model.nodes, from_idx)
-          let to = nth(model.nodes, to_idx)
-          let kind = to_mail_kind(kind_choice)
-          let body = "body-" <> int.to_string(model.next)
-          let before = count_mail(ledger, to.id)
-          let res = forwarding.send(ledger, from.id, to.id, body, kind)
-          case from.id == to.id, to.closed {
-            True, _ -> {
-              assert result.is_error(res)
-              assert count_mail(ledger, to.id) == before
-              Model(..model, next: model.next + 1)
-            }
-            False, True -> {
-              let assert Error(reason) = res
-              assert string.contains(reason, to.name)
-              assert string.contains(reason, to.id)
-              assert string.contains(reason, "closed")
-              assert count_mail(ledger, to.id) == before
-              Model(..model, next: model.next + 1)
-            }
-            False, False -> {
-              let assert Ok(receipt) = res
-              assert count_mail(ledger, to.id) == before + 1
-              Model(
-                ..model,
-                queued: list.append(model.queued, [
-                  QueuedLetter(receipt.id, to.id, Some(from.id), kind, body),
-                ]),
-                next: model.next + 1,
-              )
-            }
-          }
-        }
-        Admit(from_idx, to_idx, kind_choice) -> {
-          let from = nth(model.nodes, from_idx)
-          let to = nth(model.nodes, to_idx)
-          let kind = to_mail_kind(kind_choice)
-          let id = "adm-" <> int.to_string(model.next)
-          let body = "admit-" <> int.to_string(model.next)
-          let before = count_mail(ledger, to.id)
-          let letter =
-            mail_value.Letter(
-              id,
-              to.id,
-              Some(from.id),
-              from.name,
-              kind,
-              body,
-              1,
-            )
-          let res = store.query(ledger, mail.insert(_, letter))
-          case to.closed {
-            True -> {
-              let assert Error(reason) = res
-              assert string.contains(reason, to.name)
-              assert string.contains(reason, to.id)
-              assert string.contains(reason, "closed")
-              assert count_mail(ledger, to.id) == before
-              Model(..model, next: model.next + 1)
-            }
-            False -> {
-              let assert Ok(True) = res
-              Model(
-                ..model,
-                queued: list.append(model.queued, [
-                  QueuedLetter(id, to.id, Some(from.id), kind, body),
-                ]),
-                next: model.next + 1,
-              )
-            }
-          }
-        }
-        PutNoteOrHook(to_idx, is_hook) -> {
-          let to = nth(model.nodes, to_idx)
-          let id = "put-" <> int.to_string(model.next)
-          let kind = case is_hook {
-            True -> mail_value.Webhook
-            False -> mail_value.Note
-          }
-          let letter =
-            mail_value.Letter(id, to.id, None, "outside", kind, "note/hook", 1)
-          let assert Ok(True) =
-            store.query(ledger, mail.put(_, letter, mail.stored(kind)))
-          Model(
-            ..model,
-            queued: list.append(model.queued, [
-              QueuedLetter(id, to.id, None, kind, "note/hook"),
-            ]),
-            next: model.next + 1,
-          )
-        }
-        DeliverOne(to_idx) -> {
-          let to = nth(model.nodes, to_idx)
-          case
-            list.find(model.queued, fn(q) {
-              q.recipient == to.id && { !to.closed || !mail.is_letter(q.kind) }
-            })
-          {
-            Error(Nil) -> model
-            Ok(q) -> {
-              let assert Ok(Nil) =
-                store.query(ledger, mail.receive(_, to.id, [q.id]))
-              Model(
-                ..model,
-                queued: list.filter(model.queued, fn(x) { x.id != q.id }),
-              )
-            }
-          }
-        }
-        Reopen(target_idx) -> {
-          let target = nth(model.nodes, target_idx)
-          case target.closed {
-            False -> model
-            True -> {
-              let assert Ok(Nil) =
-                store_fixture.write(
-                  ledger,
-                  "UPDATE session_family SET closed_at=NULL WHERE session=?",
-                  [sqlight.text(target.id)],
-                )
-              let assert Ok(Nil) =
-                store_fixture.write(
-                  ledger,
-                  "UPDATE sessions SET peer_closed_at=NULL WHERE id=?",
-                  [sqlight.text(target.id)],
-                )
-              Model(
-                ..model,
-                nodes: list.map(model.nodes, fn(n) {
-                  case n.id == target.id {
-                    True -> Node(..n, closed: False)
-                    False -> n
-                  }
-                }),
-              )
-            }
-          }
-        }
-      }
-    })
+    list.fold(ops, initial, fn(model, op) { apply_mail_op(ledger, model, op) })
   // No closed session should ever appear in mail.recipients for unread letters/jobs.
   let assert Ok(wakeable) = mail.recipients(ledger)
   list.each(final_model.nodes, fn(n) {
@@ -462,6 +199,307 @@ pub fn closed_mail_model_test_() -> albedo_property.Timed {
     }
   })
   runtime.stop(host)
+}
+
+fn apply_mail_op(ledger: store.Store, model: Model, op: Op) -> Model {
+  case op {
+    SpawnChild(parent_idx) -> spawn_child(ledger, model, parent_idx)
+    StartPeer(caller_idx) -> start_peer(ledger, model, caller_idx)
+    Close(target_idx) -> close_target(ledger, model, target_idx)
+    Send(from_idx, to_idx, kind_choice) ->
+      send_letter(ledger, model, from_idx, to_idx, kind_choice)
+    Admit(from_idx, to_idx, kind_choice) ->
+      admit_letter(ledger, model, from_idx, to_idx, kind_choice)
+    PutNoteOrHook(to_idx, is_hook) ->
+      put_note_or_hook(ledger, model, to_idx, is_hook)
+    DeliverOne(to_idx) -> deliver_one(ledger, model, to_idx)
+    Reopen(target_idx) -> reopen_target(ledger, model, target_idx)
+  }
+}
+
+fn spawn_child(ledger: store.Store, model: Model, parent_idx: Int) -> Model {
+  let parent = nth(model.nodes, parent_idx)
+  let id = "n-" <> int.to_string(model.next)
+  let name = "agent-" <> int.to_string(model.next)
+  let assert Ok(_) = conversation.create(ledger, info(id))
+  case
+    store.query(ledger, fn(conn) {
+      store.transaction_with(conn, fn(e) { e }, fn() {
+        family.link_in(
+          conn,
+          id,
+          parent.id,
+          name,
+          family.Limits(settings.Unlimited, settings.Unlimited),
+        )
+        |> result.replace_error("refused")
+      })
+    })
+  {
+    Ok(_) ->
+      Model(
+        nodes: list.append(model.nodes, [
+          Node(id, name, Some(parent.id), False),
+        ]),
+        queued: model.queued,
+        next: model.next + 1,
+      )
+    Error(_) -> Model(..model, next: model.next + 1)
+  }
+}
+
+fn start_peer(ledger: store.Store, model: Model, caller_idx: Int) -> Model {
+  let caller = nth(model.nodes, caller_idx)
+  let id = "p-" <> int.to_string(model.next)
+  create_peer(ledger, id, caller.id)
+  Model(
+    nodes: list.append(model.nodes, [Node(id, id, None, False)]),
+    queued: model.queued,
+    next: model.next + 1,
+  )
+}
+
+fn close_target(ledger: store.Store, model: Model, target_idx: Int) -> Model {
+  let target = nth(model.nodes, target_idx)
+  let before_counts: Dict(String, Int) =
+    list.fold(model.nodes, dict.new(), fn(acc, n) {
+      dict.insert(acc, n.id, bounce_count(ledger, n.id, target.id))
+    })
+  let assert Ok(Nil) = family.close(ledger, target.id)
+  let can_close = target.id != "root" && !target.closed
+  case can_close {
+    False -> model
+    True -> {
+      let #(bounced, kept) =
+        list.partition(model.queued, fn(q) {
+          q.recipient == target.id && is_bounced_kind(q.kind)
+        })
+      // Check every expected sender got a bounce notice (unless closed).
+      let expected_per_sender = expected_bounces(model, target, bounced)
+      list.each(model.nodes, fn(n) {
+        let want_delta = dict.get(expected_per_sender, n.id) |> result.unwrap(0)
+        let prev = dict.get(before_counts, n.id) |> result.unwrap(0)
+        let now = bounce_count(ledger, n.id, target.id)
+        assert now - prev == want_delta
+      })
+      // Dropped letters must no longer wait in target's queue.
+      let target_waiting = waiting_ids(ledger, target.id)
+      list.each(bounced, fn(q) {
+        assert !list.contains(target_waiting, q.id)
+      })
+      let new_bounces = read_bounces(ledger, model, target, expected_per_sender)
+      Model(
+        nodes: list.map(model.nodes, fn(n) {
+          case n.id == target.id {
+            True -> Node(..n, closed: True)
+            False -> n
+          }
+        }),
+        queued: list.append(kept, new_bounces),
+        next: model.next,
+      )
+    }
+  }
+}
+
+fn read_bounces(
+  ledger: store.Store,
+  model: Model,
+  target: Node,
+  expected_per_sender: Dict(String, a),
+) -> List(QueuedLetter) {
+  // Bounces added to open senders' queues are modeled too.
+  let assert Ok(all_waiting_after) =
+    list.try_map(dict.keys(expected_per_sender), fn(s) {
+      mail.queued(ledger, s)
+    })
+    |> result.map(list.flatten)
+
+  list.filter_map(all_waiting_after, fn(w) {
+    case
+      string.starts_with(w.letter.body, "not delivered:")
+      && string.contains(w.letter.body, target.id)
+      && !list.any(model.queued, fn(q) { q.id == w.letter.id })
+    {
+      True ->
+        Ok(QueuedLetter(
+          w.letter.id,
+          w.letter.recipient,
+          w.letter.sender,
+          w.letter.kind,
+          w.letter.body,
+        ))
+      False -> Error(Nil)
+    }
+  })
+}
+
+fn expected_bounces(
+  model: Model,
+  target: Node,
+  bounced: List(QueuedLetter),
+) -> Dict(String, Int) {
+  list.fold(bounced, dict.new(), fn(acc, q) {
+    case q.sender {
+      Some(s) if s != target.id -> {
+        let sender_node = find_node(model, s)
+        case sender_node.closed {
+          True -> acc
+          False -> dict.upsert(acc, s, fn(prev) { option.unwrap(prev, 0) + 1 })
+        }
+      }
+      _ -> acc
+    }
+  })
+}
+
+fn send_letter(
+  ledger: store.Store,
+  model: Model,
+  from_idx: Int,
+  to_idx: Int,
+  kind_choice: KindChoice,
+) -> Model {
+  let from = nth(model.nodes, from_idx)
+  let to = nth(model.nodes, to_idx)
+  let kind = to_mail_kind(kind_choice)
+  let body = "body-" <> int.to_string(model.next)
+  let before = count_mail(ledger, to.id)
+  let res = forwarding.send(ledger, from.id, to.id, body, kind)
+  case from.id == to.id, to.closed {
+    True, _ -> {
+      assert result.is_error(res)
+      assert count_mail(ledger, to.id) == before
+      Model(..model, next: model.next + 1)
+    }
+    False, True -> {
+      let assert Error(reason) = res
+      assert string.contains(reason, to.name)
+      assert string.contains(reason, to.id)
+      assert string.contains(reason, "closed")
+      assert count_mail(ledger, to.id) == before
+      Model(..model, next: model.next + 1)
+    }
+    False, False -> {
+      let assert Ok(receipt) = res
+      assert count_mail(ledger, to.id) == before + 1
+      Model(
+        ..model,
+        queued: list.append(model.queued, [
+          QueuedLetter(receipt.id, to.id, Some(from.id), kind, body),
+        ]),
+        next: model.next + 1,
+      )
+    }
+  }
+}
+
+fn admit_letter(
+  ledger: store.Store,
+  model: Model,
+  from_idx: Int,
+  to_idx: Int,
+  kind_choice: KindChoice,
+) -> Model {
+  let from = nth(model.nodes, from_idx)
+  let to = nth(model.nodes, to_idx)
+  let kind = to_mail_kind(kind_choice)
+  let id = "adm-" <> int.to_string(model.next)
+  let body = "admit-" <> int.to_string(model.next)
+  let before = count_mail(ledger, to.id)
+  let letter =
+    mail_value.Letter(id, to.id, Some(from.id), from.name, kind, body, 1)
+  let res = store.query(ledger, mail.insert(_, letter))
+  case to.closed {
+    True -> {
+      let assert Error(reason) = res
+      assert string.contains(reason, to.name)
+      assert string.contains(reason, to.id)
+      assert string.contains(reason, "closed")
+      assert count_mail(ledger, to.id) == before
+      Model(..model, next: model.next + 1)
+    }
+    False -> {
+      let assert Ok(True) = res
+      Model(
+        ..model,
+        queued: list.append(model.queued, [
+          QueuedLetter(id, to.id, Some(from.id), kind, body),
+        ]),
+        next: model.next + 1,
+      )
+    }
+  }
+}
+
+fn put_note_or_hook(
+  ledger: store.Store,
+  model: Model,
+  to_idx: Int,
+  is_hook: Bool,
+) -> Model {
+  let to = nth(model.nodes, to_idx)
+  let id = "put-" <> int.to_string(model.next)
+  let kind = case is_hook {
+    True -> mail_value.Webhook
+    False -> mail_value.Note
+  }
+  let letter =
+    mail_value.Letter(id, to.id, None, "outside", kind, "note/hook", 1)
+  let assert Ok(True) =
+    store.query(ledger, mail.put(_, letter, mail.stored(kind)))
+  Model(
+    ..model,
+    queued: list.append(model.queued, [
+      QueuedLetter(id, to.id, None, kind, "note/hook"),
+    ]),
+    next: model.next + 1,
+  )
+}
+
+fn deliver_one(ledger: store.Store, model: Model, to_idx: Int) -> Model {
+  let to = nth(model.nodes, to_idx)
+  case
+    list.find(model.queued, fn(q) {
+      q.recipient == to.id && { !to.closed || !mail.is_letter(q.kind) }
+    })
+  {
+    Error(Nil) -> model
+    Ok(q) -> {
+      let assert Ok(Nil) = store.query(ledger, mail.receive(_, to.id, [q.id]))
+      Model(..model, queued: list.filter(model.queued, fn(x) { x.id != q.id }))
+    }
+  }
+}
+
+fn reopen_target(ledger: store.Store, model: Model, target_idx: Int) -> Model {
+  let target = nth(model.nodes, target_idx)
+  case target.closed {
+    False -> model
+    True -> {
+      let assert Ok(Nil) =
+        store_fixture.write(
+          ledger,
+          "UPDATE session_family SET closed_at=NULL WHERE session=?",
+          [sqlight.text(target.id)],
+        )
+      let assert Ok(Nil) =
+        store_fixture.write(
+          ledger,
+          "UPDATE sessions SET peer_closed_at=NULL WHERE id=?",
+          [sqlight.text(target.id)],
+        )
+      Model(
+        ..model,
+        nodes: list.map(model.nodes, fn(n) {
+          case n.id == target.id {
+            True -> Node(..n, closed: False)
+            False -> n
+          }
+        }),
+      )
+    }
+  }
 }
 
 pub fn send_to_closed_child_and_peer_fails_naming_session_test() -> Nil {
