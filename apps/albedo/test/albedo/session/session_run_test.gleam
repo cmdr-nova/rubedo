@@ -58,20 +58,20 @@ fn messages() -> session_run.Messages(Owner) {
     publish: fn(_, _, reply) { Publish(reply) },
     tool_progress_delta: fn(_, _, _, _, _, _, reply) { Progress(reply) },
     tool_progress_running: fn(_, _, _, _, _, _, reply) { Progress(reply) },
-    tool_progress_reset: fn(_, _, _) { Unused },
-    tool_progress_finish: fn(_, _, _) { Unused },
+    tool_progress_reset: unused_three,
+    tool_progress_finish: unused_three,
     commit: fn(_, _, _, _, _, _, answer, ack) { Commit(answer, ack) },
     salvage: fn(_, _, _, _) { Unused },
     context: fn(_, _, _, _) { Unused },
     drain: fn(_, answer, ack) { Drain(answer, ack) },
-    pin: fn(_, _, _) { Unused },
-    sent: fn(_, _, _) { Unused },
-    shell_delivery: fn(_, _, _) { Unused },
-    compacting: fn(_, _, _) { Unused },
-    finished: fn(_, _) { Unused },
+    pin: unused_three,
+    sent: unused_three,
+    shell_delivery: unused_three,
+    compacting: unused_three,
+    finished: unused_two,
     collect: Unused,
-    acquire: fn(_, _) { Unused },
-    boundary: fn(_, _) { Unused },
+    acquire: unused_two,
+    boundary: unused_two,
   )
 }
 
@@ -524,4 +524,12 @@ pub fn cancellation_cleans_up_an_idle_provider_helper_test() -> Nil {
 pub fn restart_cleans_up_an_idle_provider_helper_without_stopping_the_run_test_() -> albedo_property.Timed {
   use <- albedo_property.within(45)
   idle_provider_cleanup(RestartRequest)
+}
+
+fn unused_three(_: a, _: b, _: c) -> Owner {
+  Unused
+}
+
+fn unused_two(_: a, _: b) -> Owner {
+  Unused
 }
