@@ -79,51 +79,7 @@ pub fn dispatch(
     }),
   )
   case req.method, path, job_route(path) {
-    Get, ["sessions", id, "jobs"], _ -> {
-      use declared_actions <- result.try(
-        actions(id)
-        |> result.map_error(api.Failure(500, "invalid_client_declaration", _)),
-      )
-      let now_ms = albedo_clock.system_ms()
-      use #(jobs, live_job_count) <- result.try(
-        case daemon.session_state(id).state(command.KernelJobs) {
-          Ok(command.RunningJobs(jobs, live_job_count)) ->
-            Ok(#(jobs, live_job_count))
-          Ok(_) -> Error(unexpected_observation())
-          Error(error) -> Error(failure(error))
-        },
-      )
-      let cell_ids =
-        list.filter_map(jobs, fn(job) {
-          case job.kind {
-            "cell" -> Ok(job.id)
-            _ -> Error(Nil)
-          }
-        })
-      let quiet_cells = case cell_ids {
-        [] -> dict.new()
-        _ ->
-          case attached_kernel(daemon, id) {
-            Ok(attached) -> quiet_cell_sources(book, id, attached, cell_ids)
-            Error(_) -> dict.new()
-          }
-      }
-      let observed =
-        json.object([
-          #(
-            "page",
-            descriptor(
-              declared_actions,
-              jobs,
-              live_job_count,
-              quiet_cells,
-              now_ms,
-            ),
-          ),
-          ..kernel.jobs_fields(jobs, live_job_count)
-        ])
-      Ok(api.reply(200, observed))
-    }
+    Get, ["sessions", id, "jobs"], _ -> list_jobs(daemon, id)
     Post, _, Ok(#(id, job, "stop")) -> {
       use _ <- result.try(api.empty_body(req))
       use _ <- result.try(
@@ -185,6 +141,50 @@ pub fn dispatch(
     -> Error(api.Failure(405, "method_not_allowed", "unsupported job method"))
     _, _, _ -> Error(api.Failure(404, "not_found", "job resource not found"))
   }
+}
+
+fn list_jobs(
+  daemon: extension.Daemon,
+  id: String,
+) -> Result(response.Response(mist.ResponseData), api.Failure) {
+  use declared_actions <- result.try(
+    actions(id)
+    |> result.map_error(api.Failure(500, "invalid_client_declaration", _)),
+  )
+  let now_ms = albedo_clock.system_ms()
+  use #(jobs, live_job_count) <- result.try(
+    case daemon.session_state(id).state(command.KernelJobs) {
+      Ok(command.RunningJobs(jobs, live_job_count)) ->
+        Ok(#(jobs, live_job_count))
+      Ok(_) -> Error(unexpected_observation())
+      Error(error) -> Error(failure(error))
+    },
+  )
+  let cell_ids =
+    list.filter_map(jobs, fn(job) {
+      case job.kind {
+        "cell" -> Ok(job.id)
+        _ -> Error(Nil)
+      }
+    })
+  let quiet_cells = case cell_ids {
+    [] -> dict.new()
+    _ ->
+      case attached_kernel(daemon, id) {
+        Ok(attached) ->
+          quiet_cell_sources(daemon.kernel_jobs, id, attached, cell_ids)
+        Error(_) -> dict.new()
+      }
+  }
+  let observed =
+    json.object([
+      #(
+        "page",
+        descriptor(declared_actions, jobs, live_job_count, quiet_cells, now_ms),
+      ),
+      ..kernel.jobs_fields(jobs, live_job_count)
+    ])
+  Ok(api.reply(200, observed))
 }
 
 fn unexpected_observation() -> api.Failure {
