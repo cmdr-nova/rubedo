@@ -915,70 +915,9 @@ fn schema(name: String) -> json.Json {
 /// ToolConfiguration. Roles alternate, so neighbouring turns of one role
 /// share a message.
 fn projection(generated: Generated) -> #(json.Json, Int) {
-  let text = fn(text) { json.object([#("text", json.string(text))]) }
-  let image = fn(pair: #(String, String)) {
-    json.object([
-      #(
-        "image",
-        json.object([
-          #("format", json.string(string.drop_start(pair.0, 6))),
-          #("source", json.object([#("bytes", json.string(pair.1))])),
-        ]),
-      ),
-    ])
-  }
-  let unless_empty = fn(value, block) {
-    case value {
-      "" -> []
-      _ -> [block]
-    }
-  }
   let messages =
     list.fold(generated.turns, [], fn(messages, turn) {
-      let #(role, blocks) = case turn {
-        Said(said) -> #("user", [text(said)])
-        Answered(said) -> #("assistant", [text(said)])
-        Showed(said, images) -> #(
-          "user",
-          list.append(unless_empty(said, text(said)), list.map(images, image)),
-        )
-        Returned(id, output, images) -> #("user", [
-          json.object([
-            #(
-              "toolResult",
-              json.object([
-                #("toolUseId", json.string(id)),
-                #(
-                  "content",
-                  json.preprocessed_array([
-                    text(output),
-                    ..list.map(images, image)
-                  ]),
-                ),
-              ]),
-            ),
-          ]),
-        ])
-        Replayed(said, calls) -> #(
-          "assistant",
-          list.append(
-            unless_empty(said, text(said)),
-            list.map(calls, fn(call) {
-              let assert Ok(input) = json.parse(call.input, decode.dynamic)
-              json.object([
-                #(
-                  "toolUse",
-                  json.object([
-                    #("toolUseId", json.string(call.id)),
-                    #("name", json.string(call.name)),
-                    #("input", types.encode_value(input)),
-                  ]),
-                ),
-              ])
-            }),
-          ),
-        )
-      }
+      let #(role, blocks) = turn_blocks(turn)
       case blocks, messages {
         [], _ -> messages
         _, [#(last, previous), ..rest] if last == role -> [
@@ -1046,7 +985,9 @@ fn projection(generated: Generated) -> #(json.Json, Int) {
       list.flatten([
         case generated.instructions {
           Some("") | None -> []
-          Some(system) -> [#("system", json.preprocessed_array([text(system)]))]
+          Some(system) -> [
+            #("system", json.preprocessed_array([text_block(system)])),
+          ]
         },
         [
           #(
@@ -1064,6 +1005,79 @@ fn projection(generated: Generated) -> #(json.Json, Int) {
       ]),
     )
   #(body, list.length(messages))
+}
+
+fn text_block(text: String) -> json.Json {
+  json.object([#("text", json.string(text))])
+}
+
+fn image_block(pair: #(String, String)) -> json.Json {
+  json.object([
+    #(
+      "image",
+      json.object([
+        #("format", json.string(string.drop_start(pair.0, 6))),
+        #("source", json.object([#("bytes", json.string(pair.1))])),
+      ]),
+    ),
+  ])
+}
+
+fn unless_empty(value: String, block: json.Json) -> List(json.Json) {
+  case value {
+    "" -> []
+    _ -> [block]
+  }
+}
+
+fn turn_blocks(turn: Turn) -> #(String, List(json.Json)) {
+  case turn {
+    Said(said) -> #("user", [text_block(said)])
+    Answered(said) -> #("assistant", [text_block(said)])
+    Showed(said, images) -> #(
+      "user",
+      list.append(
+        unless_empty(said, text_block(said)),
+        list.map(images, image_block),
+      ),
+    )
+    Returned(id, output, images) -> #("user", [
+      json.object([
+        #(
+          "toolResult",
+          json.object([
+            #("toolUseId", json.string(id)),
+            #(
+              "content",
+              json.preprocessed_array([
+                text_block(output),
+                ..list.map(images, image_block)
+              ]),
+            ),
+          ]),
+        ),
+      ]),
+    ])
+    Replayed(said, calls) -> #(
+      "assistant",
+      list.append(
+        unless_empty(said, text_block(said)),
+        list.map(calls, fn(call) {
+          let assert Ok(input) = json.parse(call.input, decode.dynamic)
+          json.object([
+            #(
+              "toolUse",
+              json.object([
+                #("toolUseId", json.string(call.id)),
+                #("name", json.string(call.name)),
+                #("input", types.encode_value(input)),
+              ]),
+            ),
+          ])
+        }),
+      ),
+    )
+  }
 }
 
 fn present(
