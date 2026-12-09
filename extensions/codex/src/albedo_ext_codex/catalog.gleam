@@ -620,18 +620,8 @@ fn refresh_with(
       |> result.unwrap(dict.new())
     Error(_) -> dict.new()
   }
-  use accounts <- result.try(case dict.get(cached, "accounts") {
-    Ok(raw) ->
-      decode.run(raw, decode.dict(decode.string, decode.dynamic))
-      |> result.replace_error("Codex model list could not be refreshed")
-    Error(_) -> Ok(dict.new())
-  })
-  use entry <- result.try(case dict.get(accounts, account) {
-    Ok(raw) ->
-      decode.run(raw, decode.dict(decode.string, decode.dynamic))
-      |> result.replace_error("Codex model list could not be refreshed")
-    Error(_) -> Ok(dict.new())
-  })
+  use accounts <- result.try(cached_object(cached, "accounts"))
+  use entry <- result.try(cached_object(accounts, account))
   use _ <- result.try(validate_metadata(cached, entry))
   let #(version, updated) = check_version(cached, max_age_ms, now, get)
   let fresh =
@@ -696,6 +686,18 @@ fn refresh_with(
         }
       }
     }
+  }
+}
+
+fn cached_object(
+  fields: dict.Dict(String, dynamic.Dynamic),
+  key: String,
+) -> Result(dict.Dict(String, dynamic.Dynamic), String) {
+  case dict.get(fields, key) {
+    Ok(raw) ->
+      decode.run(raw, decode.dict(decode.string, decode.dynamic))
+      |> result.replace_error("Codex model list could not be refreshed")
+    Error(_) -> Ok(dict.new())
   }
 }
 
