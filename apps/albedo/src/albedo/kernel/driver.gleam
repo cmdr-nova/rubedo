@@ -2776,49 +2776,7 @@ pub fn handle_frame(received: kernel_frame.Frame, state: State) -> State {
     kernel_frame.Answer(ask), Some(rid), _ ->
       handle_answer_frame(ask, rid, frame, state)
     kernel_frame.Call, Some(id), _ -> {
-      let state = finished_call(frame, state)
-      let replayable = field_string(frame, "method") == Some("cells.started")
-      case dict.has_key(state.calls, id), replayable {
-        // Already running here: its reply reaches the kernel through the
-        // outbox.
-        True, _ -> state
-        // It answers a resend the way it answered the first: run it again.
-        False, True -> handle_call(id, frame, True, state)
-        False, False ->
-          case link_call(state, id) {
-            link.Answered -> state
-            // It ran, but its reply is gone: fail it rather than run it twice
-            // or leave the cell waiting for an answer that never comes.
-            link.Dropped ->
-              host_reply(
-                id,
-                wire.failed_reply(
-                  "unknown",
-                  "this call's reply was dropped while the kernel was detached; its outcome is unknown",
-                ),
-                state,
-              )
-            link.Unknown ->
-              host_reply(
-                id,
-                wire.failed_reply(
-                  "unknown",
-                  "albedo restarted while this call ran; its outcome is unknown",
-                ),
-                state,
-              )
-            link.Unavailable ->
-              host_reply(
-                id,
-                wire.failed_reply(
-                  "unavailable",
-                  "the kernel ledger is unavailable; could not verify call state",
-                ),
-                state,
-              )
-            link.Fresh -> handle_call(id, frame, False, state)
-          }
-      }
+      receive_host_call(id, frame, state)
     }
     kernel_frame.Job, _, _ -> journal(frame, track(received, state))
     kernel_frame.Cells, _, _ ->
@@ -2844,33 +2802,83 @@ pub fn handle_frame(received: kernel_frame.Frame, state: State) -> State {
         }
         _ -> track(received, state)
       }
-    kernel_frame.Jobs, _, _ ->
-      case decode.run(frame, decode.at(["live"], decode.int)) {
-        Ok(live) if live >= 0 ->
-          case field_dynamic(frame, "awaited") {
-            None ->
+    kernel_frame.Jobs, _, _ -> receive_job_counts(received, state)
+    kernel_frame.Trace, _, _ -> journal(frame, state)
+    _, _, _ -> track(received, state)
+  }
+}
+
+fn receive_host_call(id: String, frame: Dynamic, state: State) -> State {
+  let state = finished_call(frame, state)
+  let replayable = field_string(frame, "method") == Some("cells.started")
+  case dict.has_key(state.calls, id), replayable {
+    // Already running here: its reply reaches the kernel through the
+    // outbox.
+    True, _ -> state
+    // It answers a resend the way it answered the first: run it again.
+    False, True -> handle_call(id, frame, True, state)
+    False, False ->
+      case link_call(state, id) {
+        link.Answered -> state
+        // It ran, but its reply is gone: fail it rather than run it twice
+        // or leave the cell waiting for an answer that never comes.
+        link.Dropped ->
+          host_reply(
+            id,
+            wire.failed_reply(
+              "unknown",
+              "this call's reply was dropped while the kernel was detached; its outcome is unknown",
+            ),
+            state,
+          )
+        link.Unknown ->
+          host_reply(
+            id,
+            wire.failed_reply(
+              "unknown",
+              "albedo restarted while this call ran; its outcome is unknown",
+            ),
+            state,
+          )
+        link.Unavailable ->
+          host_reply(
+            id,
+            wire.failed_reply(
+              "unavailable",
+              "the kernel ledger is unavailable; could not verify call state",
+            ),
+            state,
+          )
+        link.Fresh -> handle_call(id, frame, False, state)
+      }
+  }
+}
+
+fn receive_job_counts(received: kernel_frame.Frame, state: State) -> State {
+  let frame = received.body
+  case decode.run(frame, decode.at(["live"], decode.int)) {
+    Ok(live) if live >= 0 ->
+      case field_dynamic(frame, "awaited") {
+        None ->
+          State(
+            ..state,
+            external: live,
+            awaited_external: 0,
+            external_jobs: remote_jobs(field_dynamic(frame, "items")),
+          )
+        Some(value) ->
+          case decode.run(value, decode.int) {
+            Ok(awaited) if awaited >= 0 ->
               State(
                 ..state,
                 external: live,
-                awaited_external: 0,
+                awaited_external: awaited,
                 external_jobs: remote_jobs(field_dynamic(frame, "items")),
               )
-            Some(value) ->
-              case decode.run(value, decode.int) {
-                Ok(awaited) if awaited >= 0 ->
-                  State(
-                    ..state,
-                    external: live,
-                    awaited_external: awaited,
-                    external_jobs: remote_jobs(field_dynamic(frame, "items")),
-                  )
-                _ -> State(..state, external: live)
-              }
+            _ -> State(..state, external: live)
           }
-        _ -> track(received, state)
       }
-    kernel_frame.Trace, _, _ -> journal(frame, state)
-    _, _, _ -> track(received, state)
+    _ -> track(received, state)
   }
 }
 
