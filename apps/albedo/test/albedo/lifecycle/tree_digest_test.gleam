@@ -127,7 +127,6 @@ fn change() -> qcheck.Generator(Change) {
 /// The tree after `change`.
 fn apply(files: List(File), change: Change) -> List(File) {
   let at = fn(index) { list.drop(files, index) |> list.first }
-  let free = fn(file) { !list.any(files, fn(one) { path(one) == path(file) }) }
   case change {
     Flip(index) ->
       list.index_map(files, fn(file, position) {
@@ -137,7 +136,7 @@ fn apply(files: List(File), change: Change) -> List(File) {
         }
       })
     Add(file) | Elsewhere(file) ->
-      case free(file) {
+      case path_is_free(files, file) {
         True -> list.append(files, [file])
         False -> files
       }
@@ -146,25 +145,7 @@ fn apply(files: List(File), change: Change) -> List(File) {
         Ok(removed) -> list.filter(files, fn(one) { one != removed })
         Error(Nil) -> files
       }
-    Rename(index) ->
-      case at(index) {
-        // Same length, so no bytes move between name and content.
-        Ok(renamed) -> {
-          let moved =
-            File(..renamed, name: string.replace(renamed.name, ".", "_"))
-          case free(moved) {
-            True ->
-              list.map(files, fn(one) {
-                case one == renamed {
-                  True -> moved
-                  False -> one
-                }
-              })
-            False -> files
-          }
-        }
-        Error(Nil) -> files
-      }
+    Rename(index) -> rename_file(files, index)
   }
 }
 
@@ -235,4 +216,28 @@ pub fn links_and_unreadable_files_test() -> Nil {
       ]),
     )
   Nil
+}
+
+fn path_is_free(files: List(File), file: File) -> Bool {
+  !list.any(files, fn(one) { path(one) == path(file) })
+}
+
+fn rename_file(files: List(File), index: Int) -> List(File) {
+  case list.first(list.drop(files, index)) {
+    // Same length, so no bytes move between name and content.
+    Ok(renamed) -> {
+      let moved = File(..renamed, name: string.replace(renamed.name, ".", "_"))
+      case path_is_free(files, moved) {
+        True ->
+          list.map(files, fn(one) {
+            case one == renamed {
+              True -> moved
+              False -> one
+            }
+          })
+        False -> files
+      }
+    }
+    Error(Nil) -> files
+  }
 }
