@@ -588,22 +588,6 @@ fn start_listeners(
   }
   // A closed child or peer takes no more mail, so its subscriptions end. A
   // failed read ends nothing, and a suspended session is asked again later.
-  let ended = fn(session) { family.closed(db, session) == Ok(True) }
-  let deliverable = fn(session) { selection.deliverable(db, session, "mcp") }
-  let events_standing = fn(session) {
-    case ended(session), deliverable(session) {
-      True, _ -> events_manager.Ended
-      False, True -> events_manager.Polling
-      False, False -> events_manager.Suspended
-    }
-  }
-  let channel_standing = fn(session) {
-    case ended(session), deliverable(session) {
-      True, _ -> channels_manager.Ended
-      False, True -> channels_manager.Listening
-      False, False -> channels_manager.Suspended
-    }
-  }
   let events =
     events_manager.Host(
       host.storage,
@@ -616,7 +600,7 @@ fn start_listeners(
       host.storage,
       host.inbox,
       deliverable_in,
-      channel_standing,
+      channel_standing(db, _),
     )
   use _ <- result.map(
     supervisor_owner.start(
@@ -626,7 +610,7 @@ fn start_listeners(
         |> supervisor.restart_tolerance(intensity: 10, period: 60)
         |> supervisor.add(
           supervision.worker(fn() {
-            events_manager.start(events, events_standing)
+            events_manager.start(events, events_standing(db, _))
           })
           |> supervision.timeout(0),
         )
@@ -660,6 +644,34 @@ fn start_listeners(
       routes: [#("mcp_channels", channels_rpc.handle)],
     ),
   ]
+}
+
+fn channel_standing(
+  db: storage.Storage,
+  session: String,
+) -> channels_manager.Standing {
+  case
+    family.closed(db, session) == Ok(True),
+    selection.deliverable(db, session, "mcp")
+  {
+    True, _ -> channels_manager.Ended
+    False, True -> channels_manager.Listening
+    False, False -> channels_manager.Suspended
+  }
+}
+
+fn events_standing(
+  db: storage.Storage,
+  session: String,
+) -> events_manager.Standing {
+  case
+    family.closed(db, session) == Ok(True),
+    selection.deliverable(db, session, "mcp")
+  {
+    True, _ -> events_manager.Ended
+    False, True -> events_manager.Polling
+    False, False -> events_manager.Suspended
+  }
 }
 
 /// The host capabilities configured MCP uses: it posts Events and channel
