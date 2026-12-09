@@ -1148,159 +1148,33 @@ fn prepare_input(
   }
   case input {
     http_api.MessageInput(text, uploaded, pasted, files, _, _) -> {
-      use images <- result.try(
-        list.try_map(uploaded, fn(uploaded) {
-          case uploaded {
-            http_api.ImageUpload(mime_type, data) ->
-              media_uploads.media(mime_type, data)
-            http_api.UploadReference(upload) ->
-              media_uploads.read(
-                config.home,
-                session_id,
-                upload,
-                albedo_clock.system_seconds(),
-              )
-          }
-        }),
-      )
-      use _ <- result.try(
-        case string.trim(text) != "" || images != [] || files != [] {
-          True -> Ok(Nil)
-          False -> Error(refusal.MessageEmpty)
-        },
-      )
-      // Refuse files before saving any paste. The session checks the
-      // workspace again when it admits the input.
-      use checked <- result.try(case files {
-        [] -> Ok([])
-        _ -> {
-          use capture <- result.try(session.capture(worker))
-          use workspace <- result.try(
-            location.parse(capture.info.cwd) |> refusal.storage,
-          )
-          uploads.check(files, workspace)
-        }
-      })
-      use expanded <- result.try(
-        pastes.expand(text, pasted, config.home, session_id, files_key)
-        |> refusal.storage,
-      )
-      use expanded <- result.try(
-        expand_skill_mentions(worker, mentions.names(text), expanded)
-        |> refusal.storage,
-      )
-      use #(expanded, attached) <- result.try(
-        uploads.expand(expanded, checked, config.home, session_id, files_key)
-        |> refusal.storage,
-      )
-      Ok(turn.Submission(
+      prepare_message(
+        config,
+        worker,
         text,
-        expanded,
+        uploaded,
+        pasted,
+        files,
         client,
-        turn.Chat,
-        images,
-        Some(input_id),
-        Some(input_id),
-        Some(text),
-        attached,
-        None,
-      ))
+        session_id,
+        input_id,
+        files_key,
+      )
     }
     http_api.ContinueInput(_) -> Ok(session.continuation(client, input_id))
-    http_api.AcpPromptInput(blocks) -> {
-      use images <- result.try(
-        acp.images(blocks) |> result.replace_error(refusal.ImageInvalid),
-      )
-      let display = acp.render_display(blocks)
-      let model_text = acp.render_model(blocks)
-      let user_text =
-        blocks
-        |> list.filter_map(fn(block) {
-          case block {
-            acp.TextBlock(text:, ..) -> Ok(text)
-            _ -> Error(Nil)
-          }
-        })
-        |> string.join("\n")
-      use activation <- result.try(
-        acp_skill_activation(worker, blocks, model_text)
-        |> refusal.storage,
-      )
-      use expanded <- result.try(
-        case activation {
-          Some(skill) -> Ok(skills.activation_prompt(skill))
-          None ->
-            expand_skill_mentions(worker, mentions.names(user_text), model_text)
-        }
-        |> refusal.storage,
-      )
-      Ok(turn.Submission(
-        display,
-        expanded,
-        client,
-        turn.Acp,
-        images,
-        Some(input_id),
-        Some(input_id),
-        Some(user_text),
-        [],
-        option.map(activation, skills.activation_loaded),
-      ))
-    }
+    http_api.AcpPromptInput(blocks) ->
+      prepare_acp_prompt(worker, blocks, client, input_id)
     http_api.SkillInput(candidate_id, revision, arguments, _) -> {
-      use capture <- result.try(session.capture(worker))
-      use snapshot <- result.try(
-        session_catalog.inspect(
-          config.home,
-          runtime.inventory(host),
-          capture.info.id,
-        )
-        |> result.map_error(session_catalog.refuse),
-      )
-      use _ <- result.try(case snapshot.revision == revision {
-        True -> Ok(Nil)
-        False -> Error(refusal.CatalogChanged)
-      })
-      use selected <- result.try(
-        list.find(snapshot.candidates, fn(candidate) {
-          candidate.id == candidate_id
-          && candidate.kind == capability_catalog.Skill
-          && candidate.valid
-          && candidate.eligible
-          && candidate.shadowed_by == None
-        })
-        |> result.replace_error(refusal.Unavailable("skill is not eligible")),
-      )
-      use name <- result.try(option.to_result(
-        selected.preference_key,
-        refusal.Unavailable("skill has no identity"),
-      ))
-      use #(commands, context) <- result.try(
-        session.commands(worker) |> refusal.storage,
-      )
-      use command <- result.try(
-        list.find(commands, fn(command) { command.name == "/" <> name })
-        |> result.replace_error(refusal.Unavailable("skill is not loaded")),
-      )
-      use activate <- result.try(option.to_result(
-        command.skill_activation,
-        refusal.Unavailable("skill is not a turn input"),
-      ))
-      use activation <- result.try(
-        activate(context, arguments) |> refusal.storage,
-      )
-      Ok(turn.Submission(
-        skills.activation_display(activation),
-        skills.activation_prompt(activation),
+      prepare_skill(
+        config,
+        host,
+        worker,
+        candidate_id,
+        revision,
+        arguments,
         client,
-        turn.Chat,
-        [],
-        Some(input_id),
-        Some(input_id),
-        Some(skills.activation_display(activation)),
-        [],
-        Some(skills.activation_loaded(activation)),
-      ))
+        input_id,
+      )
     }
     http_api.CommandInput(command_id, supplied, _) -> {
       use #(commands, context) <- result.try(
@@ -1333,6 +1207,186 @@ fn prepare_input(
       ))
     }
   }
+}
+
+fn prepare_message(
+  config: Config,
+  worker: session.Session,
+  text: String,
+  uploaded: List(http_api.ImageUpload),
+  pasted: List(String),
+  files: List(uploads.Upload),
+  client: String,
+  session_id: String,
+  input_id: String,
+  files_key: String,
+) -> Result(turn.Submission, Refusal) {
+  use images <- result.try(
+    list.try_map(uploaded, fn(uploaded) {
+      case uploaded {
+        http_api.ImageUpload(mime_type, data) ->
+          media_uploads.media(mime_type, data)
+        http_api.UploadReference(upload) ->
+          media_uploads.read(
+            config.home,
+            session_id,
+            upload,
+            albedo_clock.system_seconds(),
+          )
+      }
+    }),
+  )
+  use _ <- result.try(
+    case string.trim(text) != "" || images != [] || files != [] {
+      True -> Ok(Nil)
+      False -> Error(refusal.MessageEmpty)
+    },
+  )
+  // Refuse files before saving any paste. The session checks the
+  // workspace again when it admits the input.
+  use checked <- result.try(case files {
+    [] -> Ok([])
+    _ -> {
+      use capture <- result.try(session.capture(worker))
+      use workspace <- result.try(
+        location.parse(capture.info.cwd) |> refusal.storage,
+      )
+      uploads.check(files, workspace)
+    }
+  })
+  use expanded <- result.try(
+    pastes.expand(text, pasted, config.home, session_id, files_key)
+    |> refusal.storage,
+  )
+  use expanded <- result.try(
+    expand_skill_mentions(worker, mentions.names(text), expanded)
+    |> refusal.storage,
+  )
+  use #(expanded, attached) <- result.try(
+    uploads.expand(expanded, checked, config.home, session_id, files_key)
+    |> refusal.storage,
+  )
+  Ok(turn.Submission(
+    text,
+    expanded,
+    client,
+    turn.Chat,
+    images,
+    Some(input_id),
+    Some(input_id),
+    Some(text),
+    attached,
+    None,
+  ))
+}
+
+fn prepare_acp_prompt(
+  worker: session.Session,
+  blocks: List(acp.Block),
+  client: String,
+  input_id: String,
+) -> Result(turn.Submission, Refusal) {
+  use images <- result.try(
+    acp.images(blocks) |> result.replace_error(refusal.ImageInvalid),
+  )
+  let display = acp.render_display(blocks)
+  let model_text = acp.render_model(blocks)
+  let user_text =
+    blocks
+    |> list.filter_map(fn(block) {
+      case block {
+        acp.TextBlock(text:, ..) -> Ok(text)
+        _ -> Error(Nil)
+      }
+    })
+    |> string.join("\n")
+  use activation <- result.try(
+    acp_skill_activation(worker, blocks, model_text)
+    |> refusal.storage,
+  )
+  use expanded <- result.try(
+    case activation {
+      Some(skill) -> Ok(skills.activation_prompt(skill))
+      None ->
+        expand_skill_mentions(worker, mentions.names(user_text), model_text)
+    }
+    |> refusal.storage,
+  )
+  Ok(turn.Submission(
+    display,
+    expanded,
+    client,
+    turn.Acp,
+    images,
+    Some(input_id),
+    Some(input_id),
+    Some(user_text),
+    [],
+    option.map(activation, skills.activation_loaded),
+  ))
+}
+
+fn prepare_skill(
+  config: Config,
+  host: runtime.Runtime,
+  worker: session.Session,
+  candidate_id: String,
+  revision: String,
+  arguments: String,
+  client: String,
+  input_id: String,
+) -> Result(turn.Submission, Refusal) {
+  use capture <- result.try(session.capture(worker))
+  use snapshot <- result.try(
+    session_catalog.inspect(
+      config.home,
+      runtime.inventory(host),
+      capture.info.id,
+    )
+    |> result.map_error(session_catalog.refuse),
+  )
+  use _ <- result.try(case snapshot.revision == revision {
+    True -> Ok(Nil)
+    False -> Error(refusal.CatalogChanged)
+  })
+  use selected <- result.try(
+    list.find(snapshot.candidates, fn(candidate) {
+      candidate.id == candidate_id
+      && candidate.kind == capability_catalog.Skill
+      && candidate.valid
+      && candidate.eligible
+      && candidate.shadowed_by == None
+    })
+    |> result.replace_error(refusal.Unavailable("skill is not eligible")),
+  )
+  use name <- result.try(option.to_result(
+    selected.preference_key,
+    refusal.Unavailable("skill has no identity"),
+  ))
+  use #(commands, context) <- result.try(
+    session.commands(worker) |> refusal.storage,
+  )
+  use command <- result.try(
+    list.find(commands, fn(command) { command.name == "/" <> name })
+    |> result.replace_error(refusal.Unavailable("skill is not loaded")),
+  )
+  use activate <- result.try(option.to_result(
+    command.skill_activation,
+    refusal.Unavailable("skill is not a turn input"),
+  ))
+  use activation <- result.try(activate(context, arguments) |> refusal.storage)
+  Ok(turn.Submission(
+    skills.activation_display(activation),
+    skills.activation_prompt(activation),
+    client,
+    turn.Chat,
+    [],
+    Some(input_id),
+    Some(input_id),
+    Some(skills.activation_display(activation)),
+    [],
+    Some(skills.activation_loaded(activation)),
+  ))
 }
 
 fn input_outcome(
