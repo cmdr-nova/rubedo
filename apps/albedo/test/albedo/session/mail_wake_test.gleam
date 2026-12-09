@@ -174,7 +174,7 @@ fn stopping_poster(pending: Subject(Once)) -> extension.Extension {
     "posts letters from inside a Stopping hook",
     [],
     [
-      extension.HookPlugin(fn(_, event) {
+      extension.hook_plugin(fn(_, event) {
         case event {
           hook.Stopping(..) -> {
             let run = process.call(pending, 5000, Ask)

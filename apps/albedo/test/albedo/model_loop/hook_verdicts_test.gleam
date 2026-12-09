@@ -29,7 +29,7 @@ fn hooks(
     name,
     "a fixture hook for the turn loop",
     [],
-    [extension.HookPlugin(fn(_, event) { verdict(event) })],
+    [extension.hook_plugin(fn(_, event) { verdict(event) })],
     extension.no_initialise,
     tables: [],
     uses: [],

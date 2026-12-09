@@ -126,7 +126,7 @@ fn quiet_hook(
     "raises quiet on c1 and optionally holds via Stopping",
     [],
     [
-      extension.HookPlugin(fn(_, event) {
+      extension.hook_plugin(fn(_, event) {
         case event {
           hook.Calling(call) if call.id == "c1" -> {
             let _ = turn.quiet(activity)

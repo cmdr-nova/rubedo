@@ -749,10 +749,11 @@ pub type Plugin {
   /// and this extension's handle bound to the session, exactly as it asks a
   /// managed contribution's hook. Use a managed contribution only when the
   /// hook needs something prepared, such as `Preparation.letters`.
-  HookPlugin(hook: fn(hook.Context, hook.Event) -> hook.Verdict)
-  /// Restricts inner events to the named calls, or to lifecycle events with
-  /// an empty list. The host resolves the list when composing a session.
-  FilteredHookPlugin(
+  /// The host resolves `inner_hook_calls` whenever it reads the static declaration.
+  /// `None` reports every inner call. `Some(names)` reports the named calls.
+  /// `Some([])` skips inner calls. Lifecycle events still reach the hook.
+  /// Use hook_plugin for unrestricted reporting.
+  HookPlugin(
     hook: fn(hook.Context, hook.Event) -> hook.Verdict,
     inner_hook_calls: fn() -> Option(List(String)),
   )
@@ -2430,6 +2431,13 @@ pub fn all_python_modules(value: Managed) -> List(String) {
   list.append(value.python_modules, value.shared_python_modules)
 }
 
+/// A static hook that receives every inner call.
+pub fn hook_plugin(
+  ask: fn(hook.Context, hook.Event) -> hook.Verdict,
+) -> Plugin {
+  HookPlugin(ask, fn() { None })
+}
+
 /// A static plugin's contribution, known without loading or preparing it.
 pub fn declare(plugin: Plugin) -> Option(Managed) {
   case plugin {
@@ -2445,8 +2453,7 @@ pub fn declare(plugin: Plugin) -> Option(Managed) {
         ),
       )
     CommandPlugin(commands) -> Some(Managed(..empty(), commands: commands))
-    HookPlugin(ask) -> Some(Managed(..empty(), hook: Some(ask)))
-    FilteredHookPlugin(ask, calls) ->
+    HookPlugin(ask, calls) ->
       Some(Managed(..empty(), hook: Some(ask), inner_hook_calls: calls()))
     _ -> None
   }

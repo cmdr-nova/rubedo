@@ -25,7 +25,7 @@ pub fn extension() -> extension.Extension {
     "Claude Code compatible command hooks from $ALBEDO_HOME/hooks.json",
     [],
     [
-      extension.FilteredHookPlugin(
+      extension.HookPlugin(
         fn(context, event) {
           fire(settings.home() <> "/hooks.json", context, event)
         },

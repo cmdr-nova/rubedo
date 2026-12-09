@@ -606,7 +606,7 @@ fn hooking(
           extension.ManagedPlugin(fn(_) {
             Ok(extension.Managed(..extension.empty(), hook: Some(ask)))
           })
-        False -> extension.HookPlugin(ask)
+        False -> extension.hook_plugin(ask)
       },
     ],
     fn(_) { Ok(Nil) },
@@ -692,7 +692,7 @@ fn blocking(name: String, managed: Bool) -> extension.Extension {
           extension.ManagedPlugin(fn(_) {
             Ok(extension.Managed(..extension.empty(), hook: Some(ask)))
           })
-        False -> extension.HookPlugin(ask)
+        False -> extension.hook_plugin(ask)
       },
     ],
     fn(_) { Ok(Nil) },

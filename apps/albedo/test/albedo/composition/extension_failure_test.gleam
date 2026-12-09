@@ -1533,7 +1533,7 @@ pub fn lifecycle_hooks_preserve_inner_call_filter_test() -> Nil {
   let probe =
     plugin_only(
       "probe",
-      extension.FilteredHookPlugin(fn(_, _) { hook.proceed }, fn() {
+      extension.HookPlugin(fn(_, _) { hook.proceed }, fn() {
         Some(["probe.run"])
       }),
     )

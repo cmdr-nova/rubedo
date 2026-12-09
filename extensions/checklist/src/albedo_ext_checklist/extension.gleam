@@ -45,7 +45,7 @@ pub fn extension() -> extension.Extension {
       extension.CommandPlugin([add_command()]),
       // A static hook: the host asks it with the session and this
       // extension's handle, so it needs nothing prepared.
-      extension.FilteredHookPlugin(remind, fn() { Some([]) }),
+      extension.HookPlugin(remind, fn() { Some([]) }),
       extension.MigrationPlugin(extension.column_migration(
         "checklist_completion_order",
         migration.Additive,

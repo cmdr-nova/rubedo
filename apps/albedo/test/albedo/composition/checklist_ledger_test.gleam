@@ -299,7 +299,7 @@ pub fn the_stop_hook_holds_a_turn_once_while_items_are_open_test() -> Nil {
   let assert Ok(remind) =
     list.find_map(checklist.extension().plugins, fn(plugin) {
       case plugin {
-        extension.FilteredHookPlugin(hook:, ..) -> Ok(hook)
+        extension.HookPlugin(hook:, ..) -> Ok(hook)
         _ -> Error(Nil)
       }
     })

@@ -803,7 +803,7 @@ fn plugin_kind(plugin: extension.Plugin) -> String {
     extension.PythonPreloadPlugin(_) -> "python_preload"
     extension.OwnedManagedPlugin(_) | extension.ManagedPlugin(_) -> "managed"
     extension.CommandPlugin(_) -> "commands"
-    extension.HookPlugin(_) | extension.FilteredHookPlugin(..) -> "hook"
+    extension.HookPlugin(..) -> "hook"
     extension.ExternalAnswerPlugin(_) -> "external_answer"
     extension.CompactionPlugin(_) -> "compaction"
     extension.NotesPlugin(_) -> "notes"

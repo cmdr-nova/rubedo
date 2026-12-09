@@ -36,13 +36,19 @@ sessions, and workspaces from the context instead of capturing handles during
 preparation because compositions copy across processes
 ([extension storage](extensions.md#extension-storage)).
 
-Managed hooks and `FilteredHookPlugin` can set `inner_hook_calls` to filter
-Python call reporting. Checklist and Honcho observe lifecycle events and declare
-an empty list. At composition time, the command hooks extension allows all inner
-reports when it has `PreToolUse` or `PostToolUse` commands and otherwise allows
-none. The daemon sends the union to kernels, waits for unrestricted reporting
-acknowledgment before live rebinds, clears filters on detach or reattach, and
-rejects stale replays.
+For a static hook that receives every inner Python call, use
+`extension.hook_plugin(ask)`. To select calls, supply a resolver to
+`HookPlugin(ask, inner_hook_calls)`. The host calls the resolver whenever it
+reads the static declaration. Managed hooks supply the resolved value directly.
+`None` reports every inner call, `Some(names)` reports the named calls, and
+`Some([])` skips inner reports. Lifecycle events still reach the hook.
+
+Checklist and Honcho observe lifecycle events and declare an empty list. At
+composition time, the command hooks extension allows all inner reports when it
+has `PreToolUse` or `PostToolUse` commands and otherwise allows none. The daemon
+sends the union to kernels, waits for unrestricted reporting acknowledgment
+before live rebinds, clears filters on detach or reattach, and rejects stale
+replays.
 
 ## Combining verdicts
 

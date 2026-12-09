@@ -71,6 +71,7 @@ to that one directory. Its constructor returns an
 
 ```gleam
 import albedo_ext_checklist/generated/sql/ledger_sql
+import gleam/option.{Some}
 
 pub fn extension() -> extension.Extension {
   extension.Extension(
@@ -84,7 +85,7 @@ pub fn extension() -> extension.Extension {
         }),
       ]),
       extension.CommandPlugin([add_command()]),
-      extension.HookPlugin(remind),
+      extension.HookPlugin(remind, fn() { Some([]) }),
       extension.TransferPlugin(transfer.adapter()),
       extension.CleanPlugin(ledger_sql.delete_session),
     ],
@@ -272,11 +273,15 @@ inbox, and returns it as `extension.StartedCommand`.
 
 ## Add a hook
 
-A hook responds to turn events. Declare it with `HookPlugin`:
+Checklist acts on `Stopping`, so its hook asks for no inner Python call reports.
 
 ```gleam
-extension.HookPlugin(remind)
+extension.HookPlugin(remind, fn() { Some([]) })
 ```
+
+For a hook that needs `Calling` or `Called` reports from every inner Python
+call, use `extension.hook_plugin(ask)`. To receive reports for specific calls,
+return `Some(names)` from the filter.
 
 The hook is a `fn(hook.Context, hook.Event) -> hook.Verdict`. Its context
 carries the session, the workspace the session loaded, and the extension's
@@ -500,7 +505,9 @@ instead of copying an old inventory:
 - Use `ToolPlugin` for static instructions, tools, Python modules, and host
   routes.
 - Use `CommandPlugin` for static commands.
-- Use `HookPlugin` for a static hook.
+- Use `extension.hook_plugin` for an unrestricted static hook, or pass an inner
+  call filter to `HookPlugin` (see
+  [hooks](../robot-docs/hooks.md#hook-context)).
 - Use `ManagedPlugin` when a contribution must be prepared before use.
 - Use `OwnedManagedPlugin` when allocated resources must survive preparation
   handoff safely.
