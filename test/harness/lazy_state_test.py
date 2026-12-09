@@ -14,15 +14,12 @@ from typing import Any, Never
 from unittest.mock import patch
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
-HERE = Path(__file__).resolve().parent
-sys.path[:0] = [str(HERE.parent), str(HERE.parents[1] / "python")]
-from hypothesis import given, settings  # noqa: E402
-from hypothesis import strategies as st  # noqa: E402
-
-import albedo_state as state  # noqa: E402
-import hypothesis_profiles  # noqa: E402
-from kernel_owner_support import Kernel  # noqa: E402
+import albedo_state as state
+import hypothesis_profiles
+from kernel_owner_support import Kernel
 
 DEFINITIONS = {
     "earlier": "def earlier():\n    return a",

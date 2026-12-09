@@ -40,16 +40,6 @@ pub const edges = [
     "albedo_sqlite does not depend on albedo_file and reads WAL frames by descriptor",
   ),
   #(
-    "albedo/workspace/instruction_files",
-    [#("file", "open"), #("file", "read"), #("file", "close")],
-    "bounded chunked SHA-256 hashing of instruction files",
-  ),
-  #(
-    "albedo/workspace/changes",
-    [#("file", "open"), #("file", "read"), #("file", "close")],
-    "streaming read-ahead hashing for workspace diffs",
-  ),
-  #(
     "albedo/transfer/transfer_files",
     [
       #("file", "open"),
@@ -75,11 +65,6 @@ pub const edges = [
       #("file", "close"),
     ],
     "streaming binary transfer segment codec over a raw descriptor",
-  ),
-  #(
-    "albedo/storage/storage_cli",
-    [#("file", "open"), #("file", "read"), #("file", "close")],
-    "chunked raw byte comparison of live SQLite and WAL snapshots",
   ),
   #(
     "albedo/storage/active_output_store",

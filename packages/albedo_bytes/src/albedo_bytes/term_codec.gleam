@@ -64,17 +64,11 @@ pub fn tagged(value: Dynamic) -> Result(#(String, List(Dynamic)), Nil) {
 
 /// A decoded binary. A bitstring whose size is not whole bytes is an error.
 pub fn binary(value: Dynamic) -> Result(BitArray, Nil) {
-  case is_binary(value) {
-    True -> Ok(unsafe_binary(value))
-    False -> Error(Nil)
+  case decode.run(value, decode.bit_array) {
+    Ok(<<bytes:bytes>>) -> Ok(bytes)
+    _ -> Error(Nil)
   }
 }
-
-@external(erlang, "erlang", "is_binary")
-fn is_binary(value: Dynamic) -> Bool
-
-@external(erlang, "gleam_stdlib", "identity")
-fn unsafe_binary(value: Dynamic) -> BitArray
 
 @external(erlang, "erlang", "is_tuple")
 fn is_tuple(value: Dynamic) -> Bool

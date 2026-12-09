@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"albedo/cli/internal/testutil"
 	"albedo/cli/internal/webui"
 )
 
@@ -141,10 +142,7 @@ func TestWebLoginServiceStartsStopsAndForgets(t *testing.T) {
 	}
 	checkPage()
 	statePath := filepath.Join(suite.home, "web-service-stub.json")
-	data, err := os.ReadFile(statePath) //nolint:gosec // reads service stub state in hermetic e2e home
-	if err != nil {
-		t.Fatal(err)
-	}
+	data := testutil.ReadFile(t, statePath)
 	var state struct {
 		Path string `json:"path"`
 	}

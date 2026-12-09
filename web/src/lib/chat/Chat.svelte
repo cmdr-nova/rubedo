@@ -340,14 +340,12 @@
     return () => removeEventListener('popstate', back);
   });
 
-  // svelte-ignore state_referenced_locally
-  const sideQuestions = new SideQuestions(sessionId);
-  // svelte-ignore state_referenced_locally
-  const userQuestions = new SessionQuestions(sessionId);
+  const initialSession = untrack(() => sessionId);
+  const sideQuestions = new SideQuestions(initialSession);
+  const userQuestions = new SessionQuestions(initialSession);
   $effect(() => () => userQuestions.destroy());
-  // svelte-ignore state_referenced_locally
   const transcript = new Transcript(
-    sessionId,
+    initialSession,
     () => prefs.collapseTraces,
     sideQuestions,
     userQuestions,
@@ -629,8 +627,7 @@
   // The chat keeps the reader's place itself as rows resize (holdAt, from the
   // page as drawn); the list moving the scroll for them too moves it twice.
   rows.virtualizer.shouldAdjustScrollPositionOnItemSizeChange = () => false;
-  // svelte-ignore state_referenced_locally
-  const known = heights.get(windowId);
+  const known = untrack(() => heights.get(windowId));
   if (known) rows.virtualizer.itemSizeCache = new Map(known);
   const drawn = $derived(
     rows.items.filter((item) => item.index < transcript.groups.length),
@@ -2489,7 +2486,7 @@
     padding-top: 28px;
   }
   .full.inline .latest {
-    bottom: calc(100% + 10px);
+    margin-bottom: 10px;
   }
   /* As the menu icons beside it (MenuButton's .icon). */
   .shell {
@@ -2602,7 +2599,8 @@
      composer's tone; on a phone, above the drawer's handle. */
   .latest {
     position: absolute;
-    bottom: calc(100% + 8px);
+    bottom: 100%;
+    margin-bottom: 8px;
     left: 50%;
     z-index: 2;
     display: flex;

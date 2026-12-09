@@ -5,7 +5,7 @@ so these checks drive the real kernel through its owner channel.
 """
 
 import contextlib
-from typing import Any, Self
+from typing import Any, Self, override
 
 from kernel_owner_support import OwnerChannel
 
@@ -27,6 +27,7 @@ EDIT = "open('note.txt', 'w').write('edited\\n')\nopen('note.txt').read()\n"
 
 
 class Owner(contextlib.ExitStack):
+    @override
     def __enter__(self) -> Self:
         super().__enter__()
         try:

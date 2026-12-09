@@ -9,17 +9,13 @@ process with its jobs, which is all of it a daemon would add.
 """
 
 import os
-import sys
 import tempfile
 from pathlib import Path
 from types import TracebackType
 from typing import Self
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "python"))
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from albedo_plugins import files as files_plugin  # noqa: E402
-from job_wake_test import Owner  # noqa: E402
+from albedo_plugins import files as files_plugin
+from job_owner_support import Owner
 
 
 class Workspace:
@@ -434,18 +430,26 @@ def test_fallback_search_globs_relative_and_absolute_targets() -> None:
             for target, prefix in ((Path(), "src"), (root, f"{root}/src")):
                 assert sorted(
                     files_plugin._fallback_paths(
-                        None, [target], ["src/*.py"], 100, False
+                        None, [target], ["src/*.py"], 100, hidden=False
                     ),
                     key=str,
                 ) == [f"{prefix}/main.py"]
                 assert sorted(
                     files_plugin._fallback_paths(
-                        None, [target], ["src/**/*.py"], 100, False
+                        None, [target], ["src/**/*.py"], 100, hidden=False
                     ),
                     key=str,
                 ) == sorted([f"{prefix}/main.py", f"{prefix}/a/b.py"])
                 rows, _ = files_plugin._fallback_scan(
-                    "needle", [target], "src/*.py", 0, 50, True, True, False, False
+                    "needle",
+                    [target],
+                    glob="src/*.py",
+                    context=0,
+                    max_results=50,
+                    literal=True,
+                    case_sensitive=True,
+                    hidden=False,
+                    ignored=False,
                 )
                 paths: list[str] = []
                 for row in rows:
@@ -454,7 +458,7 @@ def test_fallback_search_globs_relative_and_absolute_targets() -> None:
                 assert paths == [f"{prefix}/main.py"]
             assert list(
                 files_plugin._fallback_paths(
-                    None, [root], [f"{root}/src/*.py"], 100, False
+                    None, [root], [f"{root}/src/*.py"], 100, hidden=False
                 )
             ) == [f"{root}/src/main.py"]
         finally:

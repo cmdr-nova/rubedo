@@ -17,6 +17,7 @@ import (
 
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/loginservice"
+	"albedo/cli/internal/testutil"
 )
 
 func TestServicePolicyDoesNotTurnUncertaintyIntoDirectLaunch(t *testing.T) {
@@ -57,14 +58,10 @@ func TestRegistrationIsRecheckedAfterLauncherLock(t *testing.T) {
 	manager := filepath.Join(t.TempDir(), "manager")
 	registration := filepath.Join(t.TempDir(), "registered")
 	script := "#!/bin/sh\nif [ -f '" + registration + "' ]; then echo LoadState=loaded; else echo LoadState=not-found; fi\n"
-	if err := os.WriteFile(manager, []byte(script), 0o700); err != nil { //nolint:gosec // G306: executable test stub script
-		t.Fatal(err)
-	}
+	testutil.WriteExecutable(t, manager, script)
 	t.Setenv("ALBEDO_SYSTEMCTL", manager)
 	launcher := filepath.Join(t.TempDir(), "daemon")
-	if err := os.WriteFile(launcher, []byte("#!/bin/sh\nexit 42\n"), 0o700); err != nil { //nolint:gosec // G306: executable test stub script
-		t.Fatal(err)
-	}
+	testutil.WriteExecutable(t, launcher, "#!/bin/sh\nexit 42\n")
 	t.Setenv("ALBEDO_DAEMON", launcher)
 	view, err := ObserveService(t.Context(), home)
 	if err != nil || view.Class != NoService {

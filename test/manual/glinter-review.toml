@@ -20,17 +20,17 @@ avoid_todo = "error"
 todo_without_message = "error"
 division_by_zero = "error"
 short_variable_name = "off"
-trailing_underscore = "off"
+trailing_underscore = "error"
 nolint_unused = "error"
 nolint_inline = "error"
 assert_ok_pattern = "warning"
 avoid_panic = "warning"
-panic_without_message = "warning"
+panic_without_message = "error"
 discarded_result = "warning"
 thrown_away_error = "warning"
 error_context_lost = "warning"
 unused_exports = "warning"
-redundant_case = "warning"
+redundant_case = "error"
 label_possible = "off"
 prefer_guard_clause = "off"
 stringly_typed_error = "off"
@@ -43,12 +43,13 @@ string_inspect = "off"
 ffi_usage = "off"
 
 [tools.glinter.ignore]
+# EUnit discovers test generators by the required _test_ suffix.
 # Only each package's top-level test/ directory is exempt; a test/ directory
 # nested under src/ is production code.
 "apps/albedo/test/**/*.gleam" = [
+  "trailing_underscore",
   "assert_ok_pattern",
   "avoid_panic",
-  "panic_without_message",
   "unused_exports",
   "albedo_clock",
   "albedo_env_owner",
@@ -68,9 +69,9 @@ ffi_usage = "off"
   "albedo_extension_capability",
 ]
 "packages/*/test/**/*.gleam" = [
+  "trailing_underscore",
   "assert_ok_pattern",
   "avoid_panic",
-  "panic_without_message",
   "unused_exports",
   "albedo_clock",
   "albedo_env_owner",
@@ -90,9 +91,9 @@ ffi_usage = "off"
   "albedo_extension_capability",
 ]
 "extensions/*/test/**/*.gleam" = [
+  "trailing_underscore",
   "assert_ok_pattern",
   "avoid_panic",
-  "panic_without_message",
   "unused_exports",
   "albedo_clock",
   "albedo_env_owner",

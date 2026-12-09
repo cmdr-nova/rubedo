@@ -12,11 +12,10 @@ import sys
 from pathlib import Path
 from typing import Any
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "python"))
-from albedo_api import PythonApi  # noqa: E402
-from albedo_capture import Capture  # noqa: E402
-from albedo_plugins import remote  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
+from albedo_api import PythonApi
+from albedo_capture import Capture
+from albedo_plugins import remote
 
 
 async def main(host: str) -> int:

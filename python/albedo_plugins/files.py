@@ -636,7 +636,7 @@ class Files:
         targets = _targets(path)
         globs = _globs(glob)
         if not shutil.which("rg"):
-            return _fallback_paths(pattern, targets, globs, max_results, hidden)
+            return _fallback_paths(pattern, targets, globs, max_results, hidden=hidden)
         flags = ["--files", "--color=never"]
         if hidden:
             flags.append("--hidden")
@@ -814,13 +814,13 @@ def _fallback_find(
     rows, searched = _fallback_scan(
         pattern,
         targets,
-        glob,
-        context,
-        max_results,
-        literal,
-        case_sensitive,
-        hidden,
-        ignored,
+        glob=glob,
+        context=context,
+        max_results=max_results,
+        literal=literal,
+        case_sensitive=case_sensitive,
+        hidden=hidden,
+        ignored=ignored,
     )
     if rows:
         return rows
@@ -829,11 +829,11 @@ def _fallback_find(
         everything, _ = _fallback_scan(
             pattern,
             targets,
-            glob,
-            0,
-            WITHHELD,
-            literal,
-            case_sensitive,
+            glob=glob,
+            context=0,
+            max_results=WITHHELD,
+            literal=literal,
+            case_sensitive=case_sensitive,
             hidden=True,
             ignored=True,
         )
@@ -849,16 +849,17 @@ def _fallback_find(
     )
 
 
-def _fallback_scan(  # noqa: PLR0917  # called positionally by tests
+def _fallback_scan(
     pattern: str,
     targets: list[Path],
+    *,
     glob: str | Sequence[str] | None,
     context: int,
     max_results: int,
-    literal: bool,  # noqa: FBT001
-    case_sensitive: bool | None,  # noqa: FBT001
-    hidden: bool,  # noqa: FBT001
-    ignored: bool,  # noqa: FBT001
+    literal: bool,
+    case_sensitive: bool | None,
+    hidden: bool,
+    ignored: bool,
 ) -> tuple[Rows, int]:
     flags = 0 if case_sensitive else re.IGNORECASE
     matcher = re.compile(re.escape(pattern) if literal else pattern, flags)
@@ -958,7 +959,8 @@ def _fallback_paths(
     targets: list[Path],
     globs: list[str],
     max_results: int,
-    hidden: bool,  # noqa: FBT001
+    *,
+    hidden: bool,
 ) -> Rows:
     matches = _name_matcher(pattern)
     found = [

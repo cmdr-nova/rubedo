@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { mcp } from './mcp.svelte';
   import {
     draftFor,
@@ -27,10 +28,8 @@
 
   // The form is mounted per open: mode and server are its birth certificate,
   // and later prop changes come as a fresh mount.
-  // svelte-ignore state_referenced_locally
-  let draft = $state<Draft>(draftFor(server));
-  // svelte-ignore state_referenced_locally
-  let touchedName = $state(mode === 'edit');
+  let draft = $state<Draft>(untrack(() => draftFor(server)));
+  let touchedName = $state(untrack(() => mode === 'edit'));
 
   // What the form opened with: unsaved typing is anything that differs.
   const initial = JSON.stringify(draft);

@@ -1,6 +1,5 @@
 """Compare numbered reads and hinted edits with a whole-file model."""
 
-import sys
 import tempfile
 from collections.abc import Generator
 from contextlib import contextmanager
@@ -9,14 +8,11 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "python"), str(ROOT / "test")]
-from hypothesis import given, settings  # noqa: E402
-from hypothesis import strategies as st  # noqa: E402
-
-import hypothesis_profiles  # noqa: E402
-from albedo_plugins import files  # noqa: E402
+import hypothesis_profiles
+from albedo_plugins import files
 
 SEPARATORS = [
     "\n",

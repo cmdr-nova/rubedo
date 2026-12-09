@@ -48,8 +48,8 @@ def xterm(n: int) -> str:
         return BASIC[82 + n]
     if n < 232:
         n -= 16
-        level = lambda v: 0 if v == 0 else 55 + 40 * v  # noqa: E731
-        return f"#{level(n // 36):02x}{level(n // 6 % 6):02x}{level(n % 6):02x}"
+        levels = (0, 95, 135, 175, 215, 255)
+        return f"#{levels[n // 36]:02x}{levels[n // 6 % 6]:02x}{levels[n % 6]:02x}"
     v = 8 + 10 * (n - 232)
     return f"#{v:02x}{v:02x}{v:02x}"
 

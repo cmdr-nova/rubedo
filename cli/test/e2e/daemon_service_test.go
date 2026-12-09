@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"albedo/cli/internal/localdaemon"
+	"albedo/cli/internal/testutil"
 )
 
 func TestDaemonServiceLifecycle(t *testing.T) {
@@ -109,10 +110,7 @@ func TestDaemonServiceLifecycle(t *testing.T) {
 		t.Fatal("uninstall did not restore standalone launch")
 	}
 	must("daemon", "--stop")
-	log, err := os.ReadFile(filepath.Join(home, "service-stub.log")) //nolint:gosec // reads service stub log in test temp home
-	if err != nil {
-		t.Fatal(err)
-	}
+	log := testutil.ReadFile(t, filepath.Join(home, "service-stub.log"))
 	if strings.Contains(string(log), `["stop",`) {
 		t.Fatal("lifecycle used a name-addressed stop instead of instance-bound HTTP shutdown")
 	}

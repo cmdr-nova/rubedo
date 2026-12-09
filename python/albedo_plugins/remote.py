@@ -111,7 +111,8 @@ _fallback_done: dict[str, FallbackJob] = {}  # finished degraded-mode jobs, olde
 def _live_job(
     id: str,
     command: str,
-    service: bool,  # noqa: FBT001  # called positionally by tests
+    *,
+    service: bool,
     cell: str | None = None,
 ) -> LiveJob:
     return {
@@ -953,7 +954,7 @@ class RemoteConnection:
         self._started[job_id] = None
         for id in list(self._started)[: -4 * MAX_LISTED_JOBS]:
             del self._started[id]
-        self._live[job_id] = _live_job(job_id, command, service)
+        self._live[job_id] = _live_job(job_id, command, service=service)
         _report_live()
 
     def _dispatch(self, frame: RemoteMessage) -> None:
@@ -1935,7 +1936,9 @@ class FallbackJob(JobOutput):
             transport.close()
             if self._hooked is not None:
                 self.capture.write(
-                    await hook.job_ended(self._hooked, self.exit_code, self.timed_out)
+                    await hook.job_ended(
+                        self._hooked, self.exit_code, timed_out=self.timed_out
+                    )
                 )
             self.capture.finish()
             self.duration = loop.time() - self.started

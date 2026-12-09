@@ -10,13 +10,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+from albedo_ws import SimpleWebSocketClient
+from ws_support import handshake, read_frame, server_frame
+
 ROOT = Path(__file__).resolve().parents[2]
 PRIV = ROOT / "python"
-sys.path.insert(0, str(PRIV))
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-
-from albedo_ws import SimpleWebSocketClient  # noqa: E402
-from ws_support import handshake, read_frame, server_frame  # noqa: E402
 
 
 def test_browser_preload_leaves_http_client_unloaded() -> None:

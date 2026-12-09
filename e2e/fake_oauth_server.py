@@ -17,7 +17,7 @@ import secrets
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, Self, cast
+from typing import Any, Self, cast, override
 from urllib.parse import parse_qs, urlencode, urlparse
 
 
@@ -95,6 +95,7 @@ class Handler(BaseHTTPRequestHandler):
     def auth_server(self) -> AuthServer:
         return cast("AuthServer", self.server)
 
+    @override
     def log_message(self, *args: Any, **kwargs: Any) -> None:
         pass
 

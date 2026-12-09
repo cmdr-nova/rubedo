@@ -38,6 +38,7 @@ import (
 	"albedo/cli/internal/loginservice"
 	"albedo/cli/internal/property"
 	"albedo/cli/internal/terminal"
+	"albedo/cli/internal/testutil"
 	"albedo/cli/internal/testwire"
 
 	"pgregory.net/rapid"
@@ -292,9 +293,7 @@ func newLaunchdWorld(t *testing.T, tt tester, rt *rapid.T, cleanup func(func()),
 	}
 	// A direct launch only records that it happened.
 	launcher := filepath.Join(bin, "albedo-daemon")
-	if err := os.WriteFile(launcher, []byte("#!/bin/sh\ntouch \"$ALBEDO_HOME/direct-launch\"\nexit 1\n"), 0o700); err != nil { //nolint:gosec // G306: test launcher script must be executable
-		tt.Fatal(err)
-	}
+	testutil.WriteExecutable(tt, launcher, "#!/bin/sh\ntouch \"$ALBEDO_HOME/direct-launch\"\nexit 1\n")
 	setenv(tt, "HOME", userHome)
 	setenv(tt, "ALBEDO_DAEMON", launcher)
 	setenv(tt, "ALBEDO_ROOT", "/opt/albedo-a")

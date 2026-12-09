@@ -19,14 +19,12 @@ from typing import Any
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "python"))
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+from albedo_plugins.browser import spawn
+from albedo_plugins.browser.page import Page
+from albedo_plugins.browser.session import Browser
+from ws_support import handshake, read_frame, server_frame
 
-from albedo_plugins.browser import spawn  # noqa: E402
-from albedo_plugins.browser.page import Page  # noqa: E402
-from albedo_plugins.browser.session import Browser  # noqa: E402
-from ws_support import handshake, read_frame, server_frame  # noqa: E402
+ROOT = Path(__file__).resolve().parents[2]
 
 HELPER = ROOT / "python/albedo_browser_view.py"
 

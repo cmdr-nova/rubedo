@@ -10,7 +10,10 @@ excluding each package's `build/`, and promotes warnings to errors.
 [glinter-all.toml](../test/manual/glinter-all.toml)) ignore the project's
 `albedo_*` rules, except `albedo_package_external`, in each package's top-level
 test directory (`apps/albedo/test/`, `packages/*/test/`, and
-`extensions/*/test/`). Glinter's standard rules still check tests, and the
+`extensions/*/test/`). The default and review profiles check production function
+names for a trailing underscore. They allow that suffix in tests because EUnit
+discovers generators by their `_test_` suffix. Both profiles reject
+single-branch cases and panics without a message in source and tests. The
 project rules below target source modules in albedo's `src/` and each workspace
 package's `src/`, as [code in workspace packages](#code-in-workspace-packages)
 describes. [test/quick.sh](../test/quick.sh) runs it as part of the commit gate.
@@ -126,16 +129,12 @@ and timer ownership outside
   `albedo_clock.os_system_ms` anywhere outside `albedo_clock` so non-clock code
   uses `albedo_clock.system_ms` or `albedo_clock.system_seconds` rather than raw
   OS wall time (neither wall-clock reader is scaled).
-- Outside the boundary modules in `unscaled_edges` (`albedo/session`,
-  `albedo/observation/inspection`, `albedo/observation/stalls`,
-  `albedo/http/listener`, `albedo/kernel/driver`, `albedo/lifecycle/iroh`,
-  `albedo_process/memo`, `albedo_http/pool`, and `albedo_ext_warm/extension`,
-  whose `plan` already scales intervals once via `albedo_clock.delay_ms` against
-  unscaled `albedo_clock.system_ms()` before calling `process.send_after`), it
-  flags calls, value references, and unqualified imports of
-  `gleam/erlang/process.sleep` and `gleam/erlang/process.send_after`. Use
-  `albedo_clock.sleep`, `albedo_clock.send_after`, or `albedo_clock.delay_ms` so
-  simulated test time applies.
+- For `gleam/erlang/process.sleep` and `process.send_after`, the rule checks
+  calls, value references, and unqualified imports separately against the module
+  and function pairs in `unscaled_edges`. These exceptions cover real OS,
+  socket, and daemon deadlines and delays already scaled once, such as the warm
+  extension's scheduled ping. Use `albedo_clock.sleep`,
+  `albedo_clock.send_after`, or `albedo_clock.delay_ms` for simulated time.
 
 ## Runtime FFI owner rules
 
@@ -165,10 +164,9 @@ another source module.
   [`albedo_bytes`](../packages/albedo_bytes/src/albedo_bytes.gleam) and
   [`albedo_bytes/text`](../packages/albedo_bytes/src/albedo_bytes/text.gleam).
   Leaf packages that do not depend on `albedo_bytes` (`albedo_env`,
-  `albedo_file`, `albedo_file/info`, `albedo_ports/subprocess`,
-  `albedo_protect`, and `aws_event_stream`) are listed in the rule's `edges`.
-  Use `albedo_bytes/text` (`from_characters` or `to_string`),
-  `albedo_bytes.utf8`, or `gleam/erlang/charlist.to_string`.
+  `albedo_file`, `albedo_file/info`, `albedo_protect`, and `aws_event_stream`)
+  are listed in the rule's `edges`. Use `albedo_bytes/text` (`from_characters`
+  or `to_string`), `albedo_bytes.utf8`, or `gleam/erlang/charlist.to_string`.
 
 The rule tests in
 [runtime_ffi_owners_test.gleam](../tools/lint/test/albedo_lint/runtime_ffi_owners_test.gleam)
@@ -186,13 +184,13 @@ module outside `albedo_file` and `albedo_file/*`.
 - It flags `@external(erlang, "file"|"filename"|"filelib", _)` in any source
   module (`layout.is_source` over `index.paths_of`), so an identical file in
   `test/`, in `albedo_file`, or in an edge module never hides a source finding.
-- Modules that require low-level descriptor I/O, `file:set_cwd`,
-  `filelib:wildcard`, raw-mode `file:copy`, or sit below `albedo_file` in the
-  package dependency graph are listed in `edges` per
-  `#(erlang_module, erlang_function)` with a one-line reason. Even an edge
-  module cannot bind high-level path or whole-file operations outside its listed
-  functions, and `albedo-lint --check-allowlists` fails if any listed edge no
-  longer matches a declaration. See
+- Use `albedo_file.with_reader` for sequential descriptor reads. Modules that
+  require other low-level descriptor I/O, `file:set_cwd`, `filelib:wildcard`,
+  raw-mode `file:copy`, or sit below `albedo_file` in the package dependency
+  graph are listed in `edges` per `#(erlang_module, erlang_function)` with a
+  one-line reason. Even an edge module cannot bind high-level path or whole-file
+  operations outside its listed functions, and `albedo-lint --check-allowlists`
+  fails if any listed edge no longer matches a declaration. See
   [`file_owner.gleam`](../tools/lint/src/albedo_lint/rules/file_owner.gleam) for
   the current allow-list and
   [file_owner_test.gleam](../tools/lint/test/albedo_lint/file_owner_test.gleam)
@@ -245,8 +243,8 @@ flags `string.contains`, `starts_with`, and `ends_with` on any value named
 arms are string literals, as well as `==` or `!=` comparisons against a literal.
 Fix a finding at the producer by returning a variant so only one place formats
 that variant as text. A module that parses outside text once into types, such as
-a provider wire or a SQLite error message, belongs in the rule's `edges` list
-with a one-line reason.
+a provider finish reason, belongs in the rule's `edges` list by exact module
+path with a one-line reason.
 
 [`albedo_token_estimates`](../tools/lint/src/albedo_lint/rules/token_estimates.gleam)
 flags any length (`byte_size` or `length`) divided by 3 or 4, and any function
@@ -266,10 +264,10 @@ still checks test bindings. The five non-extension rules resolve source modules
 through `layout.module_of` and run whenever any `src/` module with that source
 text is outside its owner or edge list (and `albedo_clock` enables the
 `process.sleep` and `process.send_after` check whenever any such module is
-outside `unscaled_edges`). Identical files in `test/` or an exempt module
-therefore never hide a `src/` finding. A `test/` directory nested under `src/`
-is source and gets every rule. Owners and edges are module paths, and an edge
-ending in `/` covers all modules under it.
+outside the function's `unscaled_edges`). Identical files in `test/` or an
+exempt module therefore never hide a `src/` finding. A `test/` directory nested
+under `src/` is source and gets every rule. Owners and edges are module paths,
+and an edge ending in `/` covers all modules under it.
 
 `albedo_clock` and `albedo_extension_raw_store` flag `qualifier.member` whenever
 `qualifier` names an import, even if a local variable shares that name. Gleam
@@ -800,8 +798,11 @@ For keyed values kept for the VM's lifetime, use
 [`albedo_process/pinned`](../packages/albedo_process/src/albedo_process/pinned.gleam)
 rather than binding `persistent_term` directly. Do not store a behavior callback
 or handler in `pinned`; keep a daemon-owned dispatcher callback visible to
-`albedo_process_registration` and allow-listed under `DaemonService`. For
-per-process boolean flags in the process dictionary, use
+`albedo_process_registration` and allow-listed under `DaemonService`. Use
+[`albedo_process/local`](../packages/albedo_process/src/albedo_process/local.gleam)
+for typed process dictionary entries. Give each owner a distinct namespace and
+use `with_value` to restore scoped state after a return or exception. For
+per-process boolean flags, use
 [`albedo_process/flag`](../packages/albedo_process/src/albedo_process/flag.gleam).
 
 In SDK, extension, and library packages, do not allow a registered name,

@@ -209,11 +209,17 @@ fn unicode_owner_checks(root: String) -> Nil {
       "packages/albedo_env/src/albedo_env.gleam",
       "packages/albedo_file/src/albedo_file.gleam",
       "packages/albedo_file/src/albedo_file/info.gleam",
-      "packages/albedo_ports/src/albedo_ports/subprocess.gleam",
       "packages/albedo_protect/src/albedo_protect.gleam",
       "packages/aws_event_stream/src/aws_event_stream.gleam",
     ],
     fn(edge) { check(root, unicode_owner.rule, edge, to_bin, 0) },
+  )
+  check(
+    root,
+    unicode_owner.rule,
+    "packages/albedo_ports/src/albedo_ports/subprocess.gleam",
+    to_bin,
+    1,
   )
 
   // Test files are exempt, and a twin in an edge never hides a src/ finding.

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import {
     models,
     peekModels,
@@ -82,8 +82,7 @@
   let highlighted = $state(0);
   /** An arrow moved the highlight, so it is drawn with no filter too: Enter picks it. */
   let keyed = $state(false);
-  // svelte-ignore state_referenced_locally
-  const pinFirst = currentProfile ?? profile;
+  const pinFirst = untrack(() => currentProfile ?? profile);
 
   onMount(() => {
     profiles()

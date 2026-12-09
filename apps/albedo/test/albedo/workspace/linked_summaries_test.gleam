@@ -77,7 +77,12 @@ pub fn a_hung_linked_summary_holds_back_no_recipient_test() -> Nil {
           "never"
         }),
       ),
-      plugin_only("crashes", extension.LinkedSummaryPlugin(fn(_) { panic })),
+      plugin_only(
+        "crashes",
+        extension.LinkedSummaryPlugin(fn(_) {
+          panic as "linked summary plugin crashed"
+        }),
+      ),
       plugin_only(
         "answers",
         extension.LinkedSummaryPlugin(fn(joined) {

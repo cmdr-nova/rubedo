@@ -13,15 +13,14 @@ from pathlib import Path
 from typing import Any, cast
 from unittest import mock
 
+import pytest
+
+import albedo_api
+import albedo_cells
+import albedo_proc
+from albedo_plugins import run as plugin
+
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "python"))
-
-import pytest  # noqa: E402
-
-import albedo_api  # noqa: E402
-import albedo_cells  # noqa: E402
-import albedo_proc  # noqa: E402
-from albedo_plugins import run as plugin  # noqa: E402
 
 LOOP = asyncio.new_event_loop()
 asyncio.set_event_loop(LOOP)
@@ -59,20 +58,6 @@ def start(command: str, timeout: float = 300) -> plugin.Job:
     """Start a shell line as a job without waiting for it; supervision is the
     same for any program, and a shell makes descendants easy to arrange."""
     return plugin.start(["/bin/sh", "-c", command], timeout)
-
-
-def quick(term: float = 0.01, kill: float = 0.02) -> Any:
-    """Patch the ladder windows so a refusing group is tested without real waiting."""
-    real = albedo_proc.terminate
-    quick_term, quick_kill = term, kill
-
-    async def patched(
-        groups: Sequence[albedo_proc.Group], term: float = 0.0, kill: float = 0.0
-    ) -> list[albedo_proc.Termination]:
-        return await real(groups, quick_term, quick_kill)
-
-    setattr(albedo_proc, "terminate", patched)  # noqa: B010
-    return real
 
 
 def wait(job: plugin.Job) -> Any:
@@ -209,21 +194,20 @@ def test_stop_escalates_and_is_retryable() -> None:
 def test_surviving_group_stays_owned_and_is_surfaced() -> None:
     """A group that outlives KILL stays owned and is reported, not forgotten."""
     fresh()
-    real = (
-        albedo_proc.alive,
-        albedo_proc.current,
-        plugin.SHUTDOWN_TERM,
-        plugin.SHUTDOWN_KILL,
-        quick(),
-    )
+    terminate = albedo_proc.terminate
 
-    def still_alive(group: albedo_proc.Group) -> bool:
-        return True
+    async def quick_terminate(
+        groups: Sequence[albedo_proc.Group], *args: float, **kwargs: float
+    ) -> list[albedo_proc.Termination]:
+        return await terminate(groups, term=0.01, kill=0.02)
 
-    setattr(albedo_proc, "alive", still_alive)  # noqa: B010
-    setattr(albedo_proc, "current", still_alive)  # noqa: B010
-    plugin.SHUTDOWN_TERM, plugin.SHUTDOWN_KILL = 0.01, 0.02
-    try:
+    with (
+        mock.patch.object(albedo_proc, "terminate", quick_terminate),
+        mock.patch.object(albedo_proc, "alive", return_value=True),
+        mock.patch.object(albedo_proc, "current", return_value=True),
+        mock.patch.object(plugin, "SHUTDOWN_TERM", 0.01),
+        mock.patch.object(plugin, "SHUTDOWN_KILL", 0.02),
+    ):
         job = start("true")
         wait(job)
         assert job.termination is not None
@@ -232,14 +216,6 @@ def test_surviving_group_stays_owned_and_is_surfaced() -> None:
         assert job.id not in plugin.retained
         assert "cleanup failed" in job.tail()
         run(plugin.close())
-    finally:
-        (
-            albedo_proc.alive,
-            albedo_proc.current,
-            plugin.SHUTDOWN_TERM,
-            plugin.SHUTDOWN_KILL,
-            albedo_proc.terminate,
-        ) = real
     cleanup = [event for event in EVENTS if event.get("type") == "cleanup"]
     assert len(cleanup) == 1
     assert any(

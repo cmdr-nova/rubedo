@@ -133,7 +133,7 @@ async def after_async(call: Call, output: str) -> list[str]:
     return said(await ask("hook.called", call.outcome(output)), after=True)
 
 
-async def job_ended(call: Call, exit_code: int | None, timed_out: bool) -> str:  # noqa: FBT001
+async def job_ended(call: Call, exit_code: int | None, *, timed_out: bool) -> str:
     """Reports a finished job; answers what the hooks said, for its output."""
     outcome = as_json({"exit_code": exit_code, "timed_out": timed_out})
     return "".join(f"{line}\n" for line in await after_async(call, outcome))

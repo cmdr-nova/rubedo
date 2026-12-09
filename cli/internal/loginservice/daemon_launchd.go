@@ -739,7 +739,7 @@ type lwcrParser struct {
 	closedRequirements bool
 	closedCDHash       bool
 	closedList         bool
-	hashes             int
+	hashes             uint64
 }
 
 // launchctl prints this code requirement metadata in two fixed shapes: a shell
@@ -819,7 +819,7 @@ func (p *lwcrParser) stepCDHashList(line string) bool {
 		}
 		index, value, ok := strings.Cut(strings.TrimPrefix(entry, "\t\t\t\t\t"), " = ")
 		number, e := decimal(index, 31)
-		if !ok || e != nil || number != uint64(p.hashes) || !launchdLWCHash(strings.TrimSpace(value)) { //nolint:gosec // p.hashes is a non-negative entry counter
+		if !ok || e != nil || number != p.hashes || !launchdLWCHash(strings.TrimSpace(value)) {
 			return false
 		}
 		p.hashes++

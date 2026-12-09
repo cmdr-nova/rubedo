@@ -288,27 +288,6 @@ pub const reviewed = [
     "fetched model lists and their fetch claims",
   ),
   Allowed(
-    sdk
-    <> "layered_table.gleam",
-    "persistent_term:get",
-    Cache,
-    "each layered table's merged table and parsed layer files, by revision",
-  ),
-  Allowed(
-    sdk
-    <> "layered_table.gleam",
-    "persistent_term:put",
-    Cache,
-    "each layered table's merged table and parsed layer files, by revision",
-  ),
-  Allowed(
-    sdk
-    <> "layered_table.gleam",
-    "persistent_term:erase",
-    Cache,
-    "drops a layer file's parse when the file is replaced",
-  ),
-  Allowed(
     pinned,
     "persistent_term:get",
     Cache,

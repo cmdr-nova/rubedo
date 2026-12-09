@@ -13,8 +13,7 @@
   }: { sessionId: string; jobId: string; onjob?: (job: Job) => void } =
     $props();
 
-  // svelte-ignore state_referenced_locally
-  const tail = new Tail(sessionId, jobId);
+  const tail = $derived(new Tail(sessionId, jobId));
   const shown = $derived(readable(tail.text));
   let now = $state(Date.now());
   let showCode = $state(false);
@@ -33,8 +32,9 @@
   const statusText = $derived(tail.job ? outcome(tail.job, now) : '');
 
   $effect(() => {
-    tail.start();
-    return () => tail.stop();
+    const current = tail;
+    current.start();
+    return () => current.stop();
   });
 
   $effect(() => {

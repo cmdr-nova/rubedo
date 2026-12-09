@@ -38,6 +38,7 @@ import (
 	"albedo/cli/internal/loginservice"
 	"albedo/cli/internal/property"
 	"albedo/cli/internal/terminal"
+	"albedo/cli/internal/testutil"
 	"albedo/cli/internal/webui"
 
 	"pgregory.net/rapid"
@@ -58,9 +59,7 @@ func upgradeHome(t *testing.T) (executable string, key []byte) {
 	}
 	t.Setenv("ALBEDO_WEB_DIST", dist)
 	executable = filepath.Join(t.TempDir(), "albedo-web")
-	if err := os.WriteFile(executable, []byte("#!/bin/sh\n"), 0o700); err != nil { //nolint:gosec // G306: executable test stub
-		t.Fatal(err)
-	}
+	testutil.WriteExecutable(t, executable, "#!/bin/sh\n")
 	previousBuild, previousExecutable, previousOwned := webBuild, gatewayExecutable, gatewayOwned
 	webBuild = func() string { return thisBuild }
 	gatewayExecutable = func() (string, error) { return executable, nil }
@@ -983,9 +982,7 @@ case "$*" in
 esac
 exit 0
 `
-	if err := os.WriteFile(stub, []byte(script), 0o700); err != nil { //nolint:gosec // G306: executable test stub
-		t.Fatal(err)
-	}
+	testutil.WriteExecutable(t, stub, script)
 	// The bus answers with the loaded ExecStart as JSON. $LOADED_PROGRAM names
 	// the program of a definition that starts another one.
 	bus := filepath.Join(dir, "busctl")
@@ -996,9 +993,7 @@ case "$*" in
 esac
 exit 0
 `
-	if err := os.WriteFile(bus, []byte(answers), 0o700); err != nil { //nolint:gosec // G306: executable test stub
-		t.Fatal(err)
-	}
+	testutil.WriteExecutable(t, bus, answers)
 	t.Setenv("ALBEDO_BUSCTL", bus)
 	t.Setenv("LOADED_PROGRAM", "")
 	program, err := loginservice.Executable()

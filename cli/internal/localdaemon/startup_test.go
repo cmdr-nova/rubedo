@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -18,6 +19,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"albedo/cli/internal/testutil"
 )
 
 func TestStartupHelperProcess(t *testing.T) {
@@ -60,19 +63,28 @@ func TestStartupHelperProcess(t *testing.T) {
 // lock a daemon holds.
 var gatedStartup func(home string)
 
+func publishReadyRecord(home string, port int) {
+	root, err := os.OpenRoot(home)
+	if err != nil {
+		panic(err)
+	}
+	defer func() { _ = root.Close() }()
+	snapshot := fmt.Sprintf(`{"port":%d,"pid":%d,"token":"token","version":4,"build":"verified-build","digest":"verified-digest","instance_id":"instance-a"}`, port, os.Getpid())
+	if err := root.WriteFile("daemon.json.tmp", []byte(snapshot), 0o600); err != nil {
+		panic(err)
+	}
+	if err := root.Rename("daemon.json.tmp", "daemon.json"); err != nil {
+		panic(err)
+	}
+}
+
 // publishAndServe publishes a ready daemon's record and serves its /server.
 func publishAndServe(home string) {
 	listener, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		panic(err)
 	}
-	snapshot := fmt.Sprintf(`{"port":%d,"pid":%d,"token":"token","version":4,"build":"verified-build","digest":"verified-digest","instance_id":"instance-a"}`, listener.Addr().(*net.TCPAddr).Port, os.Getpid())
-	if err := os.WriteFile(filepath.Join(home, "daemon.json.tmp"), []byte(snapshot), 0o600); err != nil { //nolint:gosec // G703: test helper home from test env
-		panic(err)
-	}
-	if err := os.Rename(filepath.Join(home, "daemon.json.tmp"), filepath.Join(home, "daemon.json")); err != nil { //nolint:gosec // G703: test helper home from test env
-		panic(err)
-	}
+	publishReadyRecord(home, listener.Addr().(*net.TCPAddr).Port)
 	server := &http.Server{
 		ReadHeaderTimeout: time.Second,
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -109,7 +121,7 @@ func exitWithOwner() {
 func serveOnRecordedPort(home, mode string) {
 	sameToken := mode == "reused-port-same-token"
 	webhook := mode == "reused-port-webhook"
-	data, err := os.ReadFile(filepath.Join(home, "daemon.json")) //nolint:gosec // G304: test helper home from test env
+	data, err := fs.ReadFile(os.DirFS(filepath.Clean(home)), "daemon.json")
 	if err != nil {
 		panic(err)
 	}
@@ -161,13 +173,7 @@ func serveOnRecordedPort(home, mode string) {
 		time.Sleep(startupDelay(time.Second))
 	}
 	ready.Store(true)
-	snapshot := fmt.Sprintf(`{"port":%d,"pid":%d,"token":"token","version":4,"build":"verified-build","digest":"verified-digest","instance_id":"instance-a"}`, old.Port, os.Getpid())
-	if err := os.WriteFile(filepath.Join(home, "daemon.json.tmp"), []byte(snapshot), 0o600); err != nil { //nolint:gosec // G703: test helper home from test env
-		panic(err)
-	}
-	if err := os.Rename(filepath.Join(home, "daemon.json.tmp"), filepath.Join(home, "daemon.json")); err != nil { //nolint:gosec // G703: test helper home from test env
-		panic(err)
-	}
+	publishReadyRecord(home, old.Port)
 	for {
 		time.Sleep(time.Second)
 	}
@@ -200,9 +206,7 @@ func startupHelper(t *testing.T, mode string) string {
 	}
 	wrapper := filepath.Join(t.TempDir(), "daemon")
 	script := fmt.Sprintf("#!/bin/sh\nexec '%s' -test.run='^TestStartupHelperProcess$'\n", strings.ReplaceAll(executable, "'", "'\"'\"'"))
-	if err := os.WriteFile(wrapper, []byte(script), 0o700); err != nil { //nolint:gosec // G306: executable test wrapper script
-		t.Fatal(err)
-	}
+	testutil.WriteExecutable(t, wrapper, script)
 	t.Setenv("ALBEDO_DAEMON", wrapper)
 	t.Setenv("ALBEDO_STARTUP_TEST_HELPER", mode)
 	t.Setenv("ALBEDO_STARTUP_TEST_OWNER", strconv.Itoa(os.Getpid()))
@@ -264,10 +268,7 @@ func TestLaunchWaitsOutADeadDaemonsRecordWhenItsPortIsReused(t *testing.T) {
 				t.Fatalf("attached with token %q", got)
 			}
 
-			helperPid, err := os.ReadFile(filepath.Join(home, "helper.pid")) //nolint:gosec // G304: test temp dir path
-			if err != nil {
-				t.Fatal(err)
-			}
+			helperPid := testutil.ReadFile(t, filepath.Join(home, "helper.pid"))
 			want, err := strconv.Atoi(string(helperPid))
 			if err != nil {
 				t.Fatal(err)

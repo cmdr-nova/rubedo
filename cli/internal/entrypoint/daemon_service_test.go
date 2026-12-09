@@ -16,6 +16,7 @@ import (
 	"albedo/cli/internal/localdaemon"
 	"albedo/cli/internal/loginservice"
 	"albedo/cli/internal/terminal"
+	"albedo/cli/internal/testutil"
 )
 
 // scriptedManager installs a systemctl that logs each call and answers
@@ -32,9 +33,7 @@ func scriptedManager(t *testing.T, script string) (home, log string) {
 	log = filepath.Join(root, "calls")
 	manager := filepath.Join(root, "systemctl")
 	body := "#!/bin/sh\nroot='" + root + "'\nshift\necho \"$1\" >> \"$root/calls\"\n" + script
-	if err := os.WriteFile(manager, []byte(body), 0o700); err != nil { //nolint:gosec // G306: test helper script must be executable
-		t.Fatal(err)
-	}
+	testutil.WriteExecutable(t, manager, body)
 	t.Setenv("ALBEDO_SYSTEMCTL", manager)
 	return home, log
 }
@@ -90,9 +89,7 @@ start) exit 1;;
 esac
 `)
 	launcher := filepath.Join(filepath.Dir(log), "albedo-daemon")
-	if err := os.WriteFile(launcher, []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil { //nolint:gosec // G306: test launcher script must be executable
-		t.Fatal(err)
-	}
+	testutil.WriteExecutable(t, launcher, "#!/bin/sh\nexit 1\n")
 	t.Setenv("ALBEDO_DAEMON", launcher)
 	t.Setenv("ALBEDO_ROOT", "")
 	unit, err := loginservice.ForDaemon(home)

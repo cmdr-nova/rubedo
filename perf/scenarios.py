@@ -11,12 +11,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol, cast
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "e2e"))
-import harness  # noqa: E402
-from harness import Albedo, Daemon  # noqa: E402
-from measurement import Measurement, Writes, exited, uss_by_kind  # noqa: E402
-from transport import Recordings, TCPProxy  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "e2e"))
+import harness
+from harness import ROOT, Albedo, Daemon
+from measurement import Measurement, Writes, exited, uss_by_kind
+from transport import Recordings, TCPProxy
 
 NAMES = (
     "boot",

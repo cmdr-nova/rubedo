@@ -31,17 +31,15 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
+import hypothesis_profiles
+from albedo_api import HostError, PythonApi
+from albedo_plugins import mcp as binding
+from albedo_plugins import mcp_filters
 
 PYTHON = Path(__file__).resolve().parents[2] / "python"
-sys.path.insert(0, str(PYTHON))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from hypothesis import given, settings  # noqa: E402
-from hypothesis import strategies as st  # noqa: E402
-
-import hypothesis_profiles  # noqa: E402
-from albedo_api import HostError, PythonApi  # noqa: E402
-from albedo_plugins import mcp as binding  # noqa: E402
-from albedo_plugins import mcp_filters  # noqa: E402
 
 
 @dataclass

@@ -13,9 +13,7 @@ import sys
 from contextlib import ExitStack
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "e2e"))
-from _transfer_support import drop_relays  # noqa: E402
+from _transfer_support import drop_relays
 
 
 def relay(stack: ExitStack, home: Path) -> subprocess.Popen[bytes]:

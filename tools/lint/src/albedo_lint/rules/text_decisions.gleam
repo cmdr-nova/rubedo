@@ -21,22 +21,18 @@ const fact_names = [
 const matchers = ["contains", "starts_with", "ends_with"]
 
 /// Modules that read text from outside albedo, once, into types, by module
-/// path: a prefix ending in `/` covers the modules under it. Every entry says
-/// what it decodes.
+/// path. Each entry names the wire value it decodes.
 pub const edges = [
   // Provider wires: each decodes its own error bodies and stream events.
-  #("albedo_openai/", "OpenAI-compatible wire decoding"),
-  #("albedo_anthropic/", "Anthropic Messages wire decoding"),
-  #("albedo_gemini/", "Google generateContent wire decoding"),
+  #("albedo_openai/chat", "OpenAI-compatible chat finish reasons"),
+  #("albedo_anthropic/refusal", "Anthropic refusal bodies"),
+  #("albedo_gemini/refusal", "Google generateContent refusal bodies"),
+  #("albedo_gemini/stream", "Google generateContent finish reasons"),
   // Provider extensions that read their own refusal bodies and finish reasons.
   #("albedo_ext_bedrock/converse_stream", "Bedrock Converse stop reasons"),
   #("albedo_ext_claude/files", "Anthropic Files API refusal bodies"),
   #("albedo_ext_opencode_zen/wire", "OpenCode Zen refusal bodies"),
   #("albedo_ext_perplexity/wire", "Perplexity refusal bodies"),
-  // jj names a template keyword it lacks only in its error text.
-  #("albedo_ext_jj/stderr", "jj template errors"),
-  // SQLite error text: sqlight gives a missing table no code of its own.
-  #("albedo_sdk/store", "SQLite error messages"),
   // gleam_erlang reports a failed process.call only as panic text.
   #("albedo/http/request_guard", "gleam_erlang call panics"),
 ]
@@ -65,7 +61,7 @@ pub fn rule(index: Index) -> rule.Rule {
 }
 
 fn at_edge(path: String) -> Bool {
-  list.any(edges, fn(edge) { layout.within(path, edge.0) })
+  list.any(edges, fn(edge) { path == edge.0 })
 }
 
 fn on_import(

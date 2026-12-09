@@ -17,8 +17,6 @@
 # and the user's session bus. A manager without either is skipped.
 command -v systemctl >/dev/null 2>&1 || exit 0
 command -v runuser >/dev/null 2>&1 || exit 0
-limit=
-if command -v timeout >/dev/null 2>&1; then limit="timeout 30"; fi
 # Tests point this at their own runtime directories.
 runtime_root=${ALBEDO_USER_RUNTIME_ROOT:-/run/user}
 
@@ -74,8 +72,9 @@ for runtime in "$runtime_root"/[0-9]*; do
   uid=${runtime##*/}
   user=$(id -nu "$uid" 2>/dev/null) || continue
   as_user() {
-    # shellcheck disable=SC2086 # $limit is a command prefix or nothing
-    $limit runuser -u "$user" -- env XDG_RUNTIME_DIR="$runtime" DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime/bus" "$@"
+    set -- runuser -u "$user" -- env XDG_RUNTIME_DIR="$runtime" DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime/bus" "$@"
+    if command -v timeout >/dev/null 2>&1; then set -- timeout 30 "$@"; fi
+    "$@"
   }
   units=$(as_user systemctl --user list-units --state=active --plain --no-legend 'albedo-web.service' 'systems.albedo.web-*.service' 2>/dev/null) || continue
   printf '%s\n' "$units" | while read -r unit _; do

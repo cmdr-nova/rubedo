@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/testutil"
 	"albedo/cli/internal/webui"
 )
 
@@ -91,10 +92,7 @@ func TestProxyBackgroundScopesKeyAndRecoversAfterDaemonRestart(t *testing.T) {
 	started := cli(t, "proxy", "--port", "0")
 	record := proxyRecord(t)
 	keyPath := filepath.Join(suite.home, "proxy-key")
-	rawKey, err := os.ReadFile(keyPath) //nolint:gosec // reads test proxy-key file in e2e home
-	if err != nil {
-		t.Fatal(err)
-	}
+	rawKey := testutil.ReadFile(t, keyPath)
 	key := string(rawKey)
 	if info, statErr := os.Stat(keyPath); statErr != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("key permissions: %v %v", info, statErr)
@@ -143,10 +141,7 @@ func TestProxyBackgroundScopesKeyAndRecoversAfterDaemonRestart(t *testing.T) {
 	}
 	// Rotation revokes the old key without replacing the listener.
 	rotated := cli(t, "proxy", "--new-key")
-	newRaw, err := os.ReadFile(keyPath) //nolint:gosec // reads test proxy-key file in e2e home
-	if err != nil {
-		t.Fatal(err)
-	}
+	newRaw := testutil.ReadFile(t, keyPath)
 	newKey := string(newRaw)
 	if newKey == key || !strings.Contains(rotated, newKey) || proxyRecord(t).PID != record.PID {
 		t.Fatal("rotation did not keep listener and replace key")
@@ -159,7 +154,7 @@ func TestProxyBackgroundScopesKeyAndRecoversAfterDaemonRestart(t *testing.T) {
 	}
 	// The forwarder stays up while the daemon is down and never restarts it.
 	oldPID := suite.daemonPID
-	if err = daemon.StopDaemon(context.Background(), conn(t), false); err != nil {
+	if err := daemon.StopDaemon(context.Background(), conn(t), false); err != nil {
 		t.Fatal(err)
 	}
 	if !awaitExit(oldPID, 15*time.Second) {
@@ -195,8 +190,7 @@ func TestProxyBackgroundScopesKeyAndRecoversAfterDaemonRestart(t *testing.T) {
 	}
 	// A normal restart preserves the client key.
 	cli(t, "proxy", "--port", "0", "--quiet")
-	persisted, err := os.ReadFile(keyPath) //nolint:gosec // reads test proxy-key file in e2e home
-	if err != nil || string(persisted) != newKey {
+	if persisted := testutil.ReadFile(t, keyPath); string(persisted) != newKey {
 		t.Fatal("restart changed key")
 	}
 	quietRecord := proxyRecord(t)

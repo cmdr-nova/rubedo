@@ -40,8 +40,8 @@ def configure(app: Albedo, proxy: TunnelProxy, *, enabled: bool = True) -> None:
     app.store_secrets("honcho", {"apiKey": "fixture-key"})
 
 
-def select(app: Albedo, session: str, choice: bool | None) -> None:
-    app.patch_session(session, {"selection": {"extensions": {"honcho": choice}}})
+def select(app: Albedo, session: str, *, enabled: bool | None) -> None:
+    app.patch_session(session, {"selection": {"extensions": {"honcho": enabled}}})
     app.api(f"/sessions/{session}/reload", {"target": "session"}).close()
 
 
@@ -73,7 +73,7 @@ def test_committed_conversation_survives_restart_and_informs_another_session() -
             first = app.session()
             app.prompt(first, "Before enrollment.").close()
             app.idle(first)
-            select(app, first, True)
+            select(app, first, enabled=True)
             app.prompt(first, "I prefer narrow diffs.").close()
             app.idle(first)
             assert honcho.attempted.wait(30), "no Honcho write attempted"
@@ -87,13 +87,13 @@ def test_committed_conversation_survives_restart_and_informs_another_session() -
                 ("albedo", "Understood."),
             ]
             second = app.session()
-            select(app, second, False)
+            select(app, second, enabled=False)
             private_request = len(provider.requests)
             app.prompt(second, "A private turn.").close()
             app.idle(second)
             request = provider.requests[private_request]["request"]
             assert "Prefers narrow diffs." not in json.dumps(conversation(request))
-            select(app, second, None)
+            select(app, second, enabled=None)
             before = len(provider.requests)
             # Peer chat can spend longer generating its answer than connecting.
             honcho.chat_delay = 4

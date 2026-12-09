@@ -288,63 +288,30 @@ fn copy_files(
 /// Whether the files at `a` and `b` hold the same bytes, read a mebibyte at
 /// a time.
 fn same_bytes(a: String, b: String) -> Result(Bool, String) {
-  use left <- result.try(
-    open_raw(a) |> result.replace_error("cannot read " <> a),
+  use left <- albedo_file.with_reader(
+    a,
+    read_ahead: 0,
+    open_error: "cannot read " <> a,
   )
-  let outcome = case open_raw(b) {
-    Error(_) -> Error("cannot read " <> b)
-    Ok(right) -> {
-      let same = compare_chunks(left, right)
-      let _ = close_raw(right)
-      same
-    }
-  }
-  let _ = close_raw(left)
-  outcome
+  use right <- albedo_file.with_reader(
+    b,
+    read_ahead: 0,
+    open_error: "cannot read " <> b,
+  )
+  compare_chunks(left, right)
 }
 
-fn compare_chunks(left: Dynamic, right: Dynamic) -> Result(Bool, String) {
-  case read_raw(left, 1_048_576), read_raw(right, 1_048_576) {
-    Ok(Some(x)), Ok(Some(y)) if x == y -> compare_chunks(left, right)
-    Ok(None), Ok(None) -> Ok(True)
+fn compare_chunks(
+  left: albedo_file.Reader,
+  right: albedo_file.Reader,
+) -> Result(Bool, String) {
+  case left(1_048_576), right(1_048_576) {
+    Ok(<<>>), Ok(<<>>) -> Ok(True)
+    Ok(x), Ok(y) if x == y -> compare_chunks(left, right)
     Ok(_), Ok(_) -> Ok(False)
-    Error(why), _ | _, Error(why) -> Error(why)
+    _, _ -> Error("cannot read the offline snapshot's sources")
   }
 }
-
-/// One read of `size` bytes from a raw file: `None` at its end.
-fn read_raw(file: Dynamic, size: Int) -> Result(Option(BitArray), String) {
-  let read = file_read(file, size)
-  case decode.run(read, decode.at([1], decode.bit_array)) {
-    Ok(bytes) -> Ok(Some(bytes))
-    Error(_) ->
-      case read == atom.to_dynamic(atom.create("eof")) {
-        True -> Ok(None)
-        False -> Error("cannot read the offline snapshot's sources")
-      }
-  }
-}
-
-fn open_raw(path: String) -> Result(Dynamic, Nil) {
-  decode.run(
-    file_open(path, [
-      atom.create("read"),
-      atom.create("raw"),
-      atom.create("binary"),
-    ]),
-    decode.at([1], decode.dynamic),
-  )
-  |> result.replace_error(Nil)
-}
-
-@external(erlang, "file", "open")
-fn file_open(path: String, modes: List(atom.Atom)) -> Dynamic
-
-@external(erlang, "file", "read")
-fn file_read(file: Dynamic, size: Int) -> Dynamic
-
-@external(erlang, "file", "close")
-fn close_raw(file: Dynamic) -> Dynamic
 
 fn with_database(
   path: String,

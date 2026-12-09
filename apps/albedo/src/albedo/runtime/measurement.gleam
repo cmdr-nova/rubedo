@@ -10,9 +10,8 @@ import albedo/runtime/state as runtime_state
 import albedo_clock
 import albedo_env
 import albedo_file
+import albedo_process/local
 import gleam/dict.{type Dict}
-import gleam/dynamic.{type Dynamic}
-import gleam/erlang/atom
 import gleam/erlang/charlist.{type Charlist}
 import gleam/erlang/process
 import gleam/erlang/reference.{type Reference}
@@ -38,7 +37,7 @@ pub fn sample(state: runtime_state.State) -> Nil {
             dict.get(previous, key) |> result.unwrap(now),
           )
         })
-      let _ = put(Queued, Some(pending))
+      local.put(queued(), pending)
       let #(_, mailbox) = process_info(process.self(), MessageQueueLen)
       let #(_, memory) = process_info(process.self(), Memory)
       let lengths = fn(values: List(List(a))) {
@@ -94,7 +93,7 @@ pub fn started(ticket: Reference, request: runtime_state.BootRequest) -> Nil {
       let now = albedo_clock.monotonic_us()
       let class = class(request)
       let wait = now - { dict.get(times(), key(request)) |> result.unwrap(now) }
-      let _ = put(Started(ticket), Some(#(now, class, wait)))
+      local.put(start_key(ticket), #(now, class, wait))
       emit(path, [
         #("event", json.string("started")),
         #("ticket", json.string(ticket_id(ticket))),
@@ -108,7 +107,7 @@ pub fn started(ticket: Reference, request: runtime_state.BootRequest) -> Nil {
 
 /// A started worker finished with `outcome`: how long it ran.
 pub fn finished(ticket: Reference, outcome: String) -> Nil {
-  case erase(Started(ticket)), path() {
+  case local.take(start_key(ticket)), path() {
     Some(#(since, class, wait)), Some(path) -> {
       let now = albedo_clock.monotonic_us()
       emit(path, [
@@ -197,60 +196,34 @@ fn ticket_id(ticket: Reference) -> String {
 
 /// The measurement file, read once per runtime process.
 fn path() -> Option(String) {
-  case get(MeasurePath) {
+  let key: local.Key(Nil, Option(String)) =
+    local.key("albedo/runtime/measurement/path", Nil)
+  case local.get(key) {
     Some(path) -> path
     None -> {
       let path = albedo_env.lookup("ALBEDO_ADMISSION_MEASURE")
-      let _ = put(MeasurePath, Some(path))
+      local.put(key, path)
       path
     }
   }
 }
 
 fn times() -> Dict(Key, Int) {
-  get(Queued) |> option.unwrap(dict.new())
+  local.get(queued()) |> option.unwrap(dict.new())
 }
 
-/// Process dictionary keys. Each has one value type, read through `get`.
-type Slot {
-  MeasurePath
-  Queued
-  Started(ticket: Reference)
+fn queued() -> local.Key(Nil, Dict(Key, Int)) {
+  local.key("albedo/runtime/measurement/queued", Nil)
 }
 
-fn get(slot: Slot) -> Option(a) {
-  let value = dictionary_get(slot)
-  case value == atom.to_dynamic(atom.create("undefined")) {
-    True -> None
-    False -> coerce(value)
-  }
-}
-
-fn erase(slot: Slot) -> Option(a) {
-  let value = dictionary_erase(slot)
-  case value == atom.to_dynamic(atom.create("undefined")) {
-    True -> None
-    False -> coerce(value)
-  }
+fn start_key(ticket: Reference) -> local.Key(Reference, #(Int, String, Int)) {
+  local.key("albedo/runtime/measurement/started", ticket)
 }
 
 type InfoItem {
   MessageQueueLen
   Memory
 }
-
-@external(erlang, "erlang", "get")
-fn dictionary_get(slot: Slot) -> Dynamic
-
-@external(erlang, "erlang", "erase")
-fn dictionary_erase(slot: Slot) -> Dynamic
-
-/// Values are stored wrapped in `Some`, so an unset slot reads `undefined`.
-@external(erlang, "erlang", "put")
-fn put(slot: Slot, value: Option(a)) -> Dynamic
-
-@external(erlang, "gleam_stdlib", "identity")
-fn coerce(value: Dynamic) -> a
 
 @external(erlang, "erlang", "process_info")
 fn process_info(pid: process.Pid, item: InfoItem) -> #(InfoItem, Int)

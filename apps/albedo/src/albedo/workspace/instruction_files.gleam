@@ -14,9 +14,6 @@ import albedo_sdk/settings
 import albedo_sdk/storage
 import gleam/bit_array
 import gleam/crypto
-import gleam/dynamic.{type Dynamic}
-import gleam/dynamic/decode
-import gleam/erlang/atom
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -168,69 +165,31 @@ const hash_chunk_bytes = 65_536
 /// The SHA-256 of at most `limit` bytes of `path`, read through one open
 /// descriptor so the bytes all come from the same file.
 fn hash_file(path: String, limit: Int) -> Result(BitArray, Nil) {
-  case open_file(path, [Read, Binary, Raw]) {
-    Error(_) -> Error(Nil)
-    Ok(io) -> {
-      let hashed = hash_chunks(io, limit, crypto.new_hasher(crypto.Sha256))
-      let _ = close_file(io)
-      hashed
-    }
-  }
+  use read <- albedo_file.with_reader(path, read_ahead: 0, open_error: Nil)
+  hash_chunks(read, limit, crypto.new_hasher(crypto.Sha256))
 }
 
 fn hash_chunks(
-  io: File,
+  read: albedo_file.Reader,
   remaining: Int,
   hasher: crypto.Hasher,
 ) -> Result(BitArray, Nil) {
   case remaining {
     0 -> Ok(crypto.digest(hasher))
     _ -> {
-      let answer = read_chunk(io, int.min(remaining, hash_chunk_bytes))
-      case answer == atom.to_dynamic(atom.create("eof")) {
-        True -> Ok(crypto.digest(hasher))
-        False ->
-          case decode.run(answer, ok_bytes()) {
-            Ok(bytes) ->
-              hash_chunks(
-                io,
-                remaining - bit_array.byte_size(bytes),
-                crypto.hash_chunk(hasher, bytes),
-              )
-            Error(_) -> Error(Nil)
-          }
+      use bytes <- result.try(read(int.min(remaining, hash_chunk_bytes)))
+      case bytes {
+        <<>> -> Ok(crypto.digest(hasher))
+        _ ->
+          hash_chunks(
+            read,
+            remaining - bit_array.byte_size(bytes),
+            crypto.hash_chunk(hasher, bytes),
+          )
       }
     }
   }
 }
-
-/// `{ok, Bytes}` from `file:read`.
-fn ok_bytes() -> decode.Decoder(BitArray) {
-  use tag <- decode.field(0, atom.decoder())
-  use bytes <- decode.field(1, decode.bit_array)
-  case tag == atom.create("ok") {
-    True -> decode.success(bytes)
-    False -> decode.failure(bytes, "ok")
-  }
-}
-
-type File
-
-/// `file:open` modes, which these constructors spell as Erlang atoms.
-type Mode {
-  Read
-  Binary
-  Raw
-}
-
-@external(erlang, "file", "open")
-fn open_file(path: String, modes: List(Mode)) -> Result(File, Dynamic)
-
-@external(erlang, "file", "read")
-fn read_chunk(io: File, size: Int) -> Dynamic
-
-@external(erlang, "file", "close")
-fn close_file(io: File) -> Dynamic
 
 type ReadLimit {
   Instructions

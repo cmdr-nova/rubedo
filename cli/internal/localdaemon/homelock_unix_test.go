@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/testutil"
 )
 
 func TestEndpointGoneClassifiesClosedProbe(t *testing.T) {
@@ -196,9 +197,7 @@ func TestUpgradeCancellationAfterShutdownDoesNotLaunchReplacement(t *testing.T) 
 	t.Setenv("ALBEDO_SYSTEMCTL", filepath.Join(home, "no-systemctl"))
 	owner := holdHomeLock(t, home)
 	executable := filepath.Join(t.TempDir(), "replacement")
-	if err := os.WriteFile(executable, []byte("#!/bin/sh\n: > \"$ALBEDO_HOME/replacement-started\"\n"), 0o700); err != nil { //nolint:gosec // G306: test daemon wrapper script must be executable
-		t.Fatal(err)
-	}
+	testutil.WriteExecutable(t, executable, "#!/bin/sh\n: > \"$ALBEDO_HOME/replacement-started\"\n")
 	t.Setenv("ALBEDO_DAEMON", executable)
 	shutdownAcknowledged := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

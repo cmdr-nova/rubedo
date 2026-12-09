@@ -8,7 +8,7 @@ import socketserver
 import struct
 import threading
 import urllib.parse
-from typing import Any
+from typing import Any, override
 
 
 def patch_network(app: Any, values: dict[str, Any]) -> Any:
@@ -49,6 +49,7 @@ class TunnelProxy:
         proxy = self
 
         class Handler(socketserver.BaseRequestHandler):
+            @override
             def handle(self) -> None:
                 self.request.settimeout(10)
                 with contextlib.suppress(OSError, EOFError, ValueError):

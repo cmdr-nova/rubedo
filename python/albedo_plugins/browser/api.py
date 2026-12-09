@@ -41,13 +41,9 @@ def _loaded_launch() -> ModuleType | None:
     return sys.modules.get(f"{_PACKAGE}.launch")
 
 
-async def _cleanup() -> None:
+async def _close_launched() -> None:
     """End the browsers this kernel launched, if it ever launched one."""
     launch = _loaded_launch()
-    try:  # noqa: SIM105
-        await hooks.unregister_all()
-    except Exception:  # noqa: BLE001, S110
-        pass
     if launch is not None:
         await launch.cleanup_all()
 
@@ -63,7 +59,9 @@ def setup(api: PythonApi) -> dict[str, object]:
         api.on_attach(hooks.register_again)
     hooks.attach_media = api.attach_media
     hooks.unobserved = albedo_trace.unobserved
-    api.on_shutdown(_cleanup)
+    # The kernel runs shutdown callbacks independently, in reverse order.
+    api.on_shutdown(_close_launched)
+    api.on_shutdown(hooks.unregister_all)
     if api.owns_resources is not None:
         api.owns_resources(owns_resources)
     return {

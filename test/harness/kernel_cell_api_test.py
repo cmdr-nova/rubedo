@@ -156,9 +156,7 @@ def test_chdir_moves_run_and_files() -> None:
         assert "inside" in output
 
 
-def test_shadowing_injected_tools_is_refused_while_locals_and_stdlib_recovery_work() -> (  # noqa: E501
-    None
-):
+def test_tool_shadowing_is_refused_and_locals_and_stdlib_recover() -> None:
     with closing(Kernel(["run", "files"])) as kernel:
         (Path(kernel.workspace) / "note.txt").write_text("recovered\n")
         for bad in (

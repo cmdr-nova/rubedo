@@ -11,7 +11,6 @@ wrote. The saved form read by Gleam is checked across languages by
 saved_job_window_test.py.
 """
 
-import sys
 import tempfile
 import tracemalloc
 from pathlib import Path
@@ -19,19 +18,14 @@ from typing import cast
 from unittest import mock
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parents[1] / "python"))
-sys.path.insert(0, str(HERE.parent))
-
-from hypothesis import given, settings  # noqa: E402
-from hypothesis import strategies as st  # noqa: E402
-
-import albedo_capture  # noqa: E402
-import albedo_state  # noqa: E402
-import hypothesis_profiles  # noqa: E402
-from albedo_capture import PREVIEW, RETAIN, Capture  # noqa: E402
-from albedo_output import read_window  # noqa: E402
+import albedo_capture
+import albedo_state
+import hypothesis_profiles
+from albedo_capture import PREVIEW, RETAIN, Capture
+from albedo_output import read_window
 
 # One-, two-, three- and four-byte characters, and stray bytes no encoder
 # writes, which a pipe can still carry.

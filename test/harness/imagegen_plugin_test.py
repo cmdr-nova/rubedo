@@ -16,7 +16,6 @@ import io
 import json
 import os
 import struct
-import sys
 import tempfile
 import types
 import zlib
@@ -24,21 +23,18 @@ from collections.abc import Awaitable, Callable
 from contextlib import redirect_stdout
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Never, cast
+from typing import Any, Never, cast, override
 from unittest.mock import patch
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "python"))
-sys.path.insert(0, str(ROOT / "test"))
-from hypothesis import given, settings  # noqa: E402
-from hypothesis import strategies as st  # noqa: E402
-
-import albedo_hook as hook  # noqa: E402
-import albedo_plugins.imagegen as imagegen_module  # noqa: E402
-import hypothesis_profiles  # noqa: E402
-from albedo_plugins.imagegen import Imagegen  # noqa: E402
+import albedo_hook as hook
+import albedo_plugins.imagegen as imagegen_module
+import hypothesis_profiles
+from albedo_api import Record
+from albedo_plugins.imagegen import Imagegen
 
 
 def png(width: int, height: int) -> bytes:
@@ -272,7 +268,7 @@ def test_a_generation_publishes_one_complete_image_or_nothing(
         with patch.object(imagegen_module, "os", storage):
             try:
                 outcome = run(host, generate)
-            except (Exception, asyncio.CancelledError) as error:  # noqa: BLE001
+            except (RuntimeError, OSError, ValueError, asyncio.CancelledError) as error:
                 outcome = error
         after = files(root)
         added = {name: data for name, data in after.items() if name not in before}
@@ -286,12 +282,11 @@ def test_a_generation_publishes_one_complete_image_or_nothing(
         temporary = {n: d for n, d in added.items() if ".imagegen-" in n}
         published = {n: d for n, d in added.items() if ".imagegen-" not in n}
         if point == "none" or (point == "raced" and destination is None):
-            assert not isinstance(outcome, BaseException), outcome
+            assert isinstance(outcome, Record), outcome
             assert list(published.values()) == [IMAGE]
             assert temporary == {}
             [name] = published
-            path = getattr(outcome, "path")  # noqa: B009
-            assert path == str(root / name)
+            assert outcome.path == str(root / name)
         elif point == "cancelled":
             assert isinstance(outcome, asyncio.CancelledError)
             assert added == {}
@@ -466,6 +461,7 @@ class Rewriting(FakeHost):
         super().__init__()
         self.rewrite = rewrite
 
+    @override
     async def __call__(self, route: str, args: dict[str, Any]) -> object:
         if route == "hook.call":
             self.calls.append((route, args))

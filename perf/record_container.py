@@ -295,11 +295,7 @@ def _run_recording_containers(
     subprocess.run(  # noqa: S603  # fixed isolation probe container
         probe, check=True, timeout=180
     )
-    subprocess.run(  # noqa: S603  # remove probe container
-        ["docker", "rm", name],  # noqa: S607  # docker CLI from PATH
-        check=True,
-        stdout=subprocess.DEVNULL,
-    )
+    checked("docker", "rm", name)
     # A queued gpu.sh job stops bonsai, so only the run that talks to it
     # holds the lock; the build and the isolation probe do not.
     fcntl.flock(lock, fcntl.LOCK_EX)
@@ -307,11 +303,7 @@ def _run_recording_containers(
         command, check=True, timeout=args.timeout
     )
     fcntl.flock(lock, fcntl.LOCK_UN)
-    subprocess.run(  # noqa: S603  # remove recording container
-        ["docker", "rm", name],  # noqa: S607  # docker CLI from PATH
-        check=True,
-        stdout=subprocess.DEVNULL,
-    )
+    checked("docker", "rm", name)
     # The harness writes 0600 files as the container user. With no agent
     # left running, one fixed command hands them to this user to scan.
     subprocess.run(  # noqa: S603  # chmod recordings container

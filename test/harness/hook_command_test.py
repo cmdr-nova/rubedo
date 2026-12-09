@@ -21,14 +21,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "test"))
-sys.path.insert(0, str(ROOT / "python"))
-from hypothesis import given, settings  # noqa: E402
-from hypothesis import strategies as st  # noqa: E402
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
-import hypothesis_profiles  # noqa: E402
-from albedo_hook_command import VERDICT_LIMIT, bounded, verdict  # noqa: E402
+import hypothesis_profiles
+from albedo_hook_command import VERDICT_LIMIT, bounded, verdict
+
+ROOT = Path(__file__).resolve().parents[2]
 
 RUNNER = ROOT / "python" / "albedo_hook_command.py"
 EVENTS = ["PreToolUse", "PostToolUse", "UserPromptSubmit", "Stop"]

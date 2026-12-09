@@ -5,7 +5,7 @@ import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, cast, override
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
 from albedo_plugins import cua_spaces as spaces
@@ -41,7 +41,8 @@ class _Handler(BaseHTTPRequestHandler):
         self.wfile.write(out)
         self.close_connection = path in server.close_after
 
-    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+    @override
+    def log_message(self, format: str, *args: Any) -> None:
         pass
 
 

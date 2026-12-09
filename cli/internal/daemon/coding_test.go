@@ -17,8 +17,8 @@ import (
 // declares level 1's 512 KiB one, and both must decode.
 func TestCodedResponseWindows(t *testing.T) {
 	payload := []byte(strings.Repeat("the client keeps one decoder for its session stream. ", 22000))
-	for _, window := range []int{64 << 10, 512 << 10} {
-		encoder, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedFastest), zstd.WithEncoderConcurrency(1), zstd.WithWindowSize(window))
+	for _, window := range []uint32{64 << 10, 512 << 10} {
+		encoder, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedFastest), zstd.WithEncoderConcurrency(1), zstd.WithWindowSize(int(window)))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -28,7 +28,7 @@ func TestCodedResponseWindows(t *testing.T) {
 		if decodeErr := header.Decode(encoded); decodeErr != nil {
 			t.Fatal(decodeErr)
 		}
-		if header.WindowSize != uint64(window) { //nolint:gosec // window is a fixed positive test constant (64 KiB or 512 KiB)
+		if header.WindowSize != uint64(window) {
 			t.Fatalf("frame declares window %d, want %d", header.WindowSize, window)
 		}
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

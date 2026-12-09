@@ -30,6 +30,7 @@ import (
 	"albedo/cli/internal/loginservice"
 	"albedo/cli/internal/property"
 	"albedo/cli/internal/terminal"
+	"albedo/cli/internal/testutil"
 	"albedo/cli/internal/testwire"
 
 	"pgregory.net/rapid"
@@ -222,12 +223,10 @@ func newServiceWorld(t *testing.T, tt tester, rt *rapid.T, cleanup func(func()),
 		}
 	}
 	// A direct launch only records that it happened.
-	script := []byte("#!/bin/sh\ntouch \"$ALBEDO_HOME/direct-launch\"\nexit 1\n")
+	script := "#!/bin/sh\ntouch \"$ALBEDO_HOME/direct-launch\"\nexit 1\n"
 	launcher, wrapper := filepath.Join(bin, "albedo-daemon"), filepath.Join(bin, "non-exec-launcher")
 	for _, path := range []string{launcher, wrapper} {
-		if err := os.WriteFile(path, script, 0o700); err != nil { //nolint:gosec // G306: test launcher script must be executable
-			tt.Fatal(err)
-		}
+		testutil.WriteExecutable(tt, path, script)
 	}
 	setenv(tt, "HOME", userHome)
 	setenv(tt, "ALBEDO_DAEMON", launcher)
@@ -244,6 +243,7 @@ func newServiceWorld(t *testing.T, tt tester, rt *rapid.T, cleanup func(func()),
 
 // tester is what the model's checks need from *testing.T or *rapid.T.
 type tester interface {
+	Helper()
 	Fatal(args ...any)
 	Fatalf(format string, args ...any)
 	Logf(format string, args ...any)

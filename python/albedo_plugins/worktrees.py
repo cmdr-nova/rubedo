@@ -87,10 +87,10 @@ class Worktrees:
         repo: str | None = None,
         kind: str | None = None,
         session: object = None,
-        all: bool = False,  # noqa: A002
+        include_all: bool,
     ) -> WorktreeList:
         arguments, substring = _list_arguments(
-            repo=repo, session=session, include_all=all
+            repo=repo, session=session, include_all=include_all
         )
         raw = await _host_dict("worktrees.list", arguments)
         raw_sessions = raw.get("sessions") or {}
@@ -137,7 +137,7 @@ class Worktrees:
         `repo` only your own repository is searched.
         """
         matched = await self._matching(
-            query, repo=repo, kind=kind, session=session, all=all
+            query, repo=repo, kind=kind, session=session, include_all=all
         )
         return Record({"worktrees": matched, "count": len(matched)})
 
@@ -152,7 +152,7 @@ class Worktrees:
     ) -> WorktreeList:
         """The worktrees `query` finds, as a list."""
         return await self._matching(
-            query, repo=repo, kind=kind, session=session, all=all
+            query, repo=repo, kind=kind, session=session, include_all=all
         )
 
     async def remove(

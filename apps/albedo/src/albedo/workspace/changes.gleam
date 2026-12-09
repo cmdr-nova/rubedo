@@ -18,7 +18,6 @@ import albedo/workspace/folders
 import albedo/workspace/ssh
 import albedo/workspace/vcs
 import albedo_bytes/scalars
-import albedo_bytes/term
 import albedo_clock
 import albedo_file
 import albedo_ports
@@ -27,9 +26,7 @@ import albedo_sdk/location
 import gleam/bit_array
 import gleam/bool
 import gleam/dict
-import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
-import gleam/erlang/atom
 import gleam/erlang/port.{type Port}
 import gleam/erlang/process
 import gleam/int
@@ -1263,41 +1260,42 @@ fn read_lines(
   size: Int,
   want: Int,
 ) -> Result(#(Int, BitArray), Nil) {
-  case open_file(path, [Read, Raw, BinaryMode, ReadAhead(65_536)]) {
-    Error(_) -> Error(Nil)
-    Ok(device) -> {
-      let read = case size <= counted_bytes {
-        True -> count_lines(device, want, 0, <<>>, <<>>)
-        False -> read_prefix(device, want)
-      }
-      let _ = close_file(device)
-      read
-    }
+  use read <- albedo_file.with_reader(path, read_ahead: 65_536, open_error: Nil)
+  case size <= counted_bytes {
+    True -> count_lines(read, want, 0, <<>>, <<>>)
+    False -> read_prefix(read, want)
   }
 }
 
-fn read_prefix(device: Device, want: Int) -> Result(#(Int, BitArray), Nil) {
-  case read_chunk(device, int.max(want, 1)) {
-    Chunk(bytes) -> {
+fn read_prefix(
+  read: albedo_file.Reader,
+  want: Int,
+) -> Result(#(Int, BitArray), Nil) {
+  case read(int.max(want, 1)) {
+    Ok(bytes) -> {
       let keep = int.min(want, bit_array.byte_size(bytes))
       let assert Ok(kept) = bit_array.slice(bytes, 0, keep)
       Ok(#(0, kept))
     }
-    End -> Ok(#(0, <<>>))
-    Failed -> Error(Nil)
+    Error(Nil) -> Error(Nil)
   }
 }
 
 /// Newlines, plus one for a last line without one.
 fn count_lines(
-  device: Device,
+  read: albedo_file.Reader,
   want: Int,
   count: Int,
   kept: BitArray,
   last: BitArray,
 ) -> Result(#(Int, BitArray), Nil) {
-  case read_chunk(device, 1_048_576) {
-    Chunk(chunk) -> {
+  case read(1_048_576) {
+    Ok(<<>>) ->
+      case last {
+        <<>> | <<"\n">> -> Ok(#(count, kept))
+        _ -> Ok(#(count + 1, kept))
+      }
+    Ok(chunk) -> {
       let size = bit_array.byte_size(chunk)
       let have = bit_array.byte_size(kept)
       let kept = case have < want {
@@ -1310,69 +1308,11 @@ fn count_lines(
       }
       let newlines = list.length(binary_matches(chunk, <<"\n">>))
       let assert Ok(last) = bit_array.slice(chunk, size - 1, 1)
-      count_lines(device, want, count + newlines, kept, last)
+      count_lines(read, want, count + newlines, kept, last)
     }
-    End ->
-      case last {
-        <<>> | <<"\n">> -> Ok(#(count, kept))
-        _ -> Ok(#(count + 1, kept))
-      }
-    Failed -> Error(Nil)
+    Error(Nil) -> Error(Nil)
   }
 }
-
-type Device
-
-/// `file:open` options, as the Erlang terms they compile to, except
-/// `BinaryMode`, which `open_file` sends as `binary`.
-type OpenOption {
-  Read
-  Raw
-  BinaryMode
-  ReadAhead(Int)
-}
-
-type Chunk {
-  Chunk(BitArray)
-  End
-  Failed
-}
-
-/// `file:read`: `{ok, Bytes}`, `eof`, or `{error, Reason}`.
-fn read_chunk(device: Device, size: Int) -> Chunk {
-  let answer = file_read(device, size)
-  case answer == atom.to_dynamic(atom.create("eof")) {
-    True -> End
-    False ->
-      case decode.run(answer, decode.at([1], decode.bit_array)) {
-        Ok(bytes) -> Chunk(bytes)
-        Error(_) -> Failed
-      }
-  }
-}
-
-fn open_file(
-  path: String,
-  options: List(OpenOption),
-) -> Result(Device, Dynamic) {
-  let options =
-    list.map(options, fn(option) {
-      case option {
-        BinaryMode -> atom.to_dynamic(atom.create("binary"))
-        _ -> term.to_dynamic(option)
-      }
-    })
-  erlang_open(path, options)
-}
-
-@external(erlang, "file", "open")
-fn erlang_open(path: String, options: List(Dynamic)) -> Result(Device, Dynamic)
-
-@external(erlang, "file", "read")
-fn file_read(device: Device, size: Int) -> Dynamic
-
-@external(erlang, "file", "close")
-fn close_file(device: Device) -> Dynamic
 
 fn is_directory(path: String) -> Bool {
   albedo_file.is_directory(path)

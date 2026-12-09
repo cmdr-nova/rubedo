@@ -8,7 +8,6 @@ because routing, middleware, content negotiation, and extension dispatch only
 meet in the assembled daemon.
 """
 
-import sys
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -20,13 +19,13 @@ import schemathesis
 import yaml
 from hypothesis import HealthCheck, given, settings
 from schemathesis.config import SchemathesisConfig
+from schemathesis.core.failures import FailureGroup
 from schemathesis.core.result import Ok
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "test"))
+import hypothesis_profiles
+from harness import Albedo, operation_id
 
-import hypothesis_profiles  # noqa: E402
-from harness import Albedo, operation_id  # noqa: E402
+ROOT = Path(__file__).resolve().parents[1]
 
 OPENAPI_PATH = ROOT / "docs/openapi.yaml"
 
@@ -216,7 +215,7 @@ def checked(checks: list[str], label: str) -> Generator[None]:
     """Record a failing check under `label` and go on to the next."""
     try:
         yield
-    except Exception as failure:  # noqa: BLE001
+    except (Exception, FailureGroup) as failure:  # noqa: BLE001
         checks.append(f"{label}: {failure!r}")
 
 
@@ -400,10 +399,8 @@ def test_daemon_operations_conform_to_openapi() -> None:
                     excluded_checks=EXCLUDED_CHECKS,
                 )
 
-            try:
+            with checked(failures, f"{key[0]} {key[1]}"):
                 run_operation()
-            except BaseException as exc:  # noqa: BLE001
-                failures.append(f"{key[0]} {key[1]}:\n{exc}")
 
         assert checks == []
         assert fuzzed > 180

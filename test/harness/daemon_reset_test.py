@@ -9,16 +9,12 @@ real connection against a socket that resets every request.
 import contextlib
 import socket
 import struct
-import sys
 import threading
 from collections.abc import Generator
-from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "e2e"))
-import harness  # noqa: E402
+import harness
 
 
 @contextlib.contextmanager

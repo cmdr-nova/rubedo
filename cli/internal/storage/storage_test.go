@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/testutil"
 )
 
 func TestStoragePreviewAndOfflinePrune(t *testing.T) {
@@ -291,8 +292,8 @@ with sqlite3.connect(sys.argv[1]) as db:
 	if _, err := service.ApplyCleanup(t.Context(), plan); err == nil || !strings.Contains(err.Error(), "database disappeared") {
 		t.Fatalf("missing database authorized kernel deletion: %v", err)
 	}
-	if content, err := os.ReadFile(candidate); err != nil || string(content) != "retain" { //nolint:gosec // reads test fixture file in t.TempDir()
-		t.Fatalf("kernel changed: %q, %v", content, err)
+	if content := testutil.ReadFile(t, candidate); string(content) != "retain" {
+		t.Fatalf("kernel changed: %q", content)
 	}
 	helper, err := testService(home).startMaintenance(t.Context(), nil)
 	if err != nil {

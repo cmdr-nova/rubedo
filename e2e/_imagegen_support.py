@@ -9,7 +9,7 @@ import socket
 import struct
 import threading
 import zlib
-from typing import Any, TypedDict
+from typing import Any, TypedDict, override
 
 
 class ImageRequest(TypedDict):
@@ -55,6 +55,7 @@ class ImageService:
         owner = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
+            @override
             def log_message(self, *args: object, **kwargs: object) -> None:
                 pass
 

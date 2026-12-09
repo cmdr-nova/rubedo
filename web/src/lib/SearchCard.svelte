@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, type Snippet } from 'svelte';
+  import { type Snippet } from 'svelte';
 
   // Filterable picker card shared by the command palette (⌘K), the model
   // selector, and the new-session folder picker: a solid `--well` card with a
@@ -43,12 +43,12 @@
     foot?: Snippet;
   } = $props();
 
-  onMount(() => {
+  function focusOnMount(field: HTMLInputElement) {
     if (autofocus) {
-      input?.focus();
-      queueMicrotask(() => input?.focus());
+      field.focus();
+      queueMicrotask(() => field.isConnected && field.focus());
     }
-  });
+  }
 </script>
 
 <div class="search-card" class:large>
@@ -59,11 +59,10 @@
   {:else}
     <div class="head">
       <label class="search-field" class:leadingIcon={headEnd}>
-        <!-- svelte-ignore a11y_autofocus -->
         <input
+          {@attach focusOnMount}
           bind:this={input}
           bind:value={query}
-          {autofocus}
           {onkeydown}
           oninput={oncursor}
           onclick={oncursor}

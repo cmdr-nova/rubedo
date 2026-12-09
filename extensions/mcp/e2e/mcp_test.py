@@ -77,7 +77,7 @@ def prepare(app: Albedo) -> None:
     app.store_secrets("mcp", {"fake": {"env": {"FAKE_SECRET": "stored-secret"}}})
 
 
-def set_mcp(app: Albedo, session: str, enabled: bool) -> dict[str, Any]:
+def set_mcp(app: Albedo, session: str, *, enabled: bool) -> dict[str, Any]:
     route = f"/sessions/{session}/configuration"
     with app.api(route) as response:
         json.load(response)
@@ -98,7 +98,7 @@ def test_a_stdio_server_is_called_with_its_credentials_and_stopped() -> None:
         Albedo(provider, protocol="responses", prepare=prepare) as app,
     ):
         session = app.session()
-        assert set_mcp(app, session, True)["session"]["state"] == "applied"
+        assert set_mcp(app, session, enabled=True)["session"]["state"] == "applied"
         before = len(provider.requests)
         app.prompt(session, "use the mcp server").close()
         app.idle(session, timeout=60)
@@ -121,6 +121,6 @@ def test_a_stdio_server_is_called_with_its_credentials_and_stopped() -> None:
         }
 
         pid = int((app.root / "control" / "pid").read_text())
-        assert set_mcp(app, session, False)["session"]["state"] == "applied"
+        assert set_mcp(app, session, enabled=False)["session"]["state"] == "applied"
         wait_until(lambda: not alive(pid), 30, "the server outlived its session")
         assert (app.root / "closed").exists()

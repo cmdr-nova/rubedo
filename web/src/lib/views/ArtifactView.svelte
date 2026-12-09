@@ -207,8 +207,7 @@
   // frame catches up only once it is a tenth off, and settles on the
   // canvas's zoom once that holds still; until then the page is scaled.
   const zoom = $derived(fill ? 1 : canvasZoom());
-  // svelte-ignore state_referenced_locally
-  let drawn = $state(fill ? 1 : canvasZoom());
+  let drawn = $state(untrack(() => zoom));
   let across = $state(0);
   let down = $state(0);
   $effect(() => {

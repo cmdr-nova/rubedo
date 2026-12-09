@@ -18,20 +18,18 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Never, Self
+from typing import Any, Never, Self, override
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "python"))
-sys.path.insert(0, str(ROOT / "test"))
+import albedo_ssh
+import scratch
+from albedo_api import PythonApi
+from albedo_capture import Capture
+from albedo_plugins import colab
 
-import albedo_ssh  # noqa: E402
-import scratch  # noqa: E402
-from albedo_api import PythonApi  # noqa: E402
-from albedo_capture import Capture  # noqa: E402
-from albedo_plugins import colab  # noqa: E402
+ROOT = Path(__file__).resolve().parents[2]
 
 scratch.claim("harness")
 
@@ -73,7 +71,8 @@ def runtime_proxy(
             self.end_headers()
             self.wfile.write(body)
 
-        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+        @override
+        def log_message(self, format: str, *args: Any) -> None:
             pass
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -90,6 +89,7 @@ def runtime_proxy(
 
 
 class Colab(contextlib.ExitStack):
+    @override
     def __enter__(self) -> Self:
         super().__enter__()
         try:
@@ -735,7 +735,11 @@ def test_pull_rejects_bad_ranges_and_http_errors_without_overwriting() -> None:
                     local.write_bytes(b"abc")
                     with pytest.raises(colab.ColabError) as caught:
                         await asyncio.to_thread(
-                            colab._pull, url + "?token=secret", local, True, None
+                            colab._pull,
+                            url + "?token=secret",
+                            local,
+                            resume=True,
+                            route=None,
                         )
                     assert local.read_bytes() == b"abc"
                     assert "secret" not in str(caught.value)
@@ -751,7 +755,9 @@ def test_pull_detects_truncation_and_keeps_partial_file() -> None:
                 local = Path(env.home) / "download"
                 local.write_bytes(b"abc")
                 with pytest.raises(colab.ColabError, match="incomplete"):
-                    await asyncio.to_thread(colab._pull, url, local, True, None)
+                    await asyncio.to_thread(
+                        colab._pull, url, local, resume=True, route=None
+                    )
                 assert local.read_bytes() == b"abcd"
 
         asyncio.run(run())
@@ -769,7 +775,9 @@ def test_pull_fresh_multichunk_file_replaces_local_when_resume_disabled() -> Non
                 local = Path(env.home) / "nested" / "download"
                 local.parent.mkdir()
                 local.write_bytes(b"old")
-                await asyncio.to_thread(colab._pull, url, local, False, None)
+                await asyncio.to_thread(
+                    colab._pull, url, local, resume=False, route=None
+                )
                 assert local.read_bytes() == body
                 assert "Range" not in requests[0][1]
 

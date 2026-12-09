@@ -66,14 +66,18 @@ import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Never, Self, cast
+from typing import Any, Never, Self, cast, override
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "test"))
 
 import fake_provider
-from fake_provider import Reply, error, python, text  # noqa: F401
+import scratch
+from fake_provider import Reply as Reply
+from fake_provider import error as error
+from fake_provider import python as python
+from fake_provider import text as text
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "test"))
-import scratch  # noqa: E402
 
 scratch.claim("e2e")
 # Concurrent tests hold hundreds of connections between them, past the 256 open
@@ -179,6 +183,7 @@ class _Response(http.client.HTTPResponse):
 
     connection: _Connection | None = None
 
+    @override
     def close(self) -> None:
         if self.headers is None:
             # begin() died before any status line: there is no body to drain,

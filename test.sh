@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck source-path=SCRIPTDIR
 # The gate before a commit (robot-docs/testing.md#the-gate).
 #
 #   ./test.sh                   static checks, every unit suite, and the e2e
@@ -164,7 +165,6 @@ if ((${#chosen[@]} == 0)); then
   done
 fi
 
-# shellcheck source=/dev/null
 source test/resources.sh
 export ALBEDO_NO_BROWSER=1
 # gleam test walks test/ while the Python suites run; bytecode written into the

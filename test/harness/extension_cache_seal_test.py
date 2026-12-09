@@ -12,12 +12,9 @@ build that was sealed once.
 import json
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "test"))
-import beams  # noqa: E402
+import beams
 
 # Every function in a term, through tuples, lists and maps.
 FUNCTIONS = (

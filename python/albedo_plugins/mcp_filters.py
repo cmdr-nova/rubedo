@@ -11,7 +11,6 @@ import asyncio
 import inspect
 import textwrap
 from collections.abc import Awaitable, Callable
-from typing import cast
 
 from albedo_api import Host, Record
 from albedo_plugins import mcp as binding
@@ -92,9 +91,7 @@ async def _reinstall(host: Host, id: str) -> Callable[[object], object] | None:
     if not callable(fn):
         return None
     registry = binding.filter_registry()
-    registry[id] = cast(  # noqa: AL027  # exec-rebuilt user filter callable
-        "Callable[[object], object]", fn
-    )
+    registry[id] = fn
     return registry[id]
 
 

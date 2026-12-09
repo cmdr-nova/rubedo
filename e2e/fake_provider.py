@@ -32,7 +32,7 @@ import threading
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
-from typing import Any, Literal, Self
+from typing import Any, Literal, Self, override
 
 from provider_events import (
     chat_events,
@@ -182,6 +182,7 @@ def _provider_server(port: int = 0) -> http.server.ThreadingHTTPServer:
     if _STATE.server is None:
 
         class Handler(http.server.BaseHTTPRequestHandler):
+            @override
             def log_message(self, *args: Any, **kwargs: Any) -> None:
                 pass
 

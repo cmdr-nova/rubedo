@@ -14,21 +14,16 @@ from unittest.mock import patch
 from urllib.request import build_opener
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "python"))
-import albedo_ssh  # noqa: E402
-from albedo_plugins import remote  # noqa: E402
-from albedo_plugins import run as local_run  # noqa: E402
-from albedo_plugins.run import JobFailed  # noqa: E402
-
-sys.path.insert(0, str(ROOT / "test"))
-from hypothesis import given, settings  # noqa: E402
-from hypothesis import strategies as st  # noqa: E402
-
-import hypothesis_profiles  # noqa: E402
-import scratch  # noqa: E402
-from fixtures.uv_release.uv_release_support import UvRelease  # noqa: E402
+import albedo_ssh
+import hypothesis_profiles
+import scratch
+from albedo_plugins import remote
+from albedo_plugins import run as local_run
+from albedo_plugins.run import JobFailed
+from fixtures.uv_release.uv_release_support import UvRelease
 
 scratch.claim("harness")
 

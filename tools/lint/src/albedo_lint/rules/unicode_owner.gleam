@@ -15,12 +15,11 @@ const owners = ["albedo_bytes", "albedo_bytes/text"]
 /// - `albedo_env`: leaf environment package without an `albedo_bytes` dep.
 /// - `albedo_file`: leaf file I/O package without an `albedo_bytes` dep.
 /// - `albedo_file/info`: leaf file metadata module without an `albedo_bytes` dep.
-/// - `albedo_ports/subprocess`: port runner package without an `albedo_bytes` dep.
 /// - `albedo_protect`: leaf crash-boundary package that `albedo_bytes` depends on.
 /// - `aws_event_stream`: standalone wire-framing package without an `albedo_bytes` dep.
 const edges = [
-  "albedo_env", "albedo_file", "albedo_file/info", "albedo_ports/subprocess",
-  "albedo_protect", "aws_event_stream",
+  "albedo_env", "albedo_file", "albedo_file/info", "albedo_protect",
+  "aws_event_stream",
 ]
 
 pub fn rule(index: Index) -> rule.Rule {

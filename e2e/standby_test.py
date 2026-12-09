@@ -15,8 +15,8 @@ import os
 import shutil
 import signal
 import tempfile
-import threading
 from collections.abc import Collection
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import TracebackType
 from typing import Any, Self
@@ -111,20 +111,10 @@ def test_a_boot_through_a_standby_keeps_its_sessions_like_a_cold_one() -> None:
         # launches racing for it exactly one takes it.
         left = standbys.ready(other_than={standby["pid"]})
         racers = [standbys.daemon(f"racer-{n}") for n in range(2)]
-        failures: list[BaseException] = []
-
-        def boot(daemon: harness.Daemon) -> None:
-            try:
-                daemon.boot()
-            except BaseException as error:  # noqa: BLE001
-                failures.append(error)
-
-        threads = [threading.Thread(target=boot, args=(daemon,)) for daemon in racers]
-        for thread in threads:
-            thread.start()
-        for thread in threads:
-            thread.join()
-        assert failures == []
+        with ThreadPoolExecutor(max_workers=len(racers)) as pool:
+            boots = [pool.submit(daemon.boot) for daemon in racers]
+            for boot in boots:
+                boot.result()
         pids = [pid(daemon) for daemon in racers]
         assert pids.count(left["pid"]) == 1, pids
         assert len(set(pids)) == 2, pids

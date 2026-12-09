@@ -50,8 +50,7 @@ if [[ -n ${ALBEDO_IROH_BIN:-} ]]; then
   fi
   printf '%s\n' "$ALBEDO_IROH_BIN" >"$out/iroh-helper"
 else
-  # shellcheck disable=SC2016 # Literal command hint for the user to run.
-  echo 'no pairing helper in this snapshot; export ALBEDO_IROH_BIN="$(test/iroh-helper.sh)" to include one' >&2
+  echo "no pairing helper in this snapshot; set ALBEDO_IROH_BIN to the path printed by test/iroh-helper.sh to include one" >&2
 fi
 # Python caches are build artifacts, not changes to a sealed snapshot.
 "${python:-python3}" -m compileall -q -f --invalidation-mode checked-hash "$out/albedo/priv/python"

@@ -2,21 +2,16 @@
 
 import asyncio
 import pickle
-import sys
-from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
 from unittest.mock import patch
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "python"), str(ROOT / "test")]
-from hypothesis import given, settings  # noqa: E402
-from hypothesis import strategies as st  # noqa: E402
-
-import hypothesis_profiles  # noqa: E402
-from albedo_plugins import remote  # noqa: E402
+import hypothesis_profiles
+from albedo_plugins import remote
 
 
 @settings(max_examples=hypothesis_profiles.cases(100))
@@ -36,7 +31,9 @@ def test_every_live_resource_restarts_the_idle_interval(
             if held[2]:
                 connection._unsent["call"] = {}
             if held[3]:
-                connection._live["job"] = remote._live_job("job", "sleep", False)
+                connection._live["job"] = remote._live_job(
+                    "job", "sleep", service=False
+                )
             if held[4]:
                 connection._refs["handle"] = remote.RemoteRef(
                     connection, handle="handle"

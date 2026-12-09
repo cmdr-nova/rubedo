@@ -8,13 +8,9 @@ e2e drives remote commands with real sessions and never names a sibling of
 the workspace, so the prefix/subpath mismatch stays invisible there.
 """
 
-import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "python"))
-
-from albedo_plugins.remote import RemoteConnection, _remote_path  # noqa: E402
+from albedo_plugins.remote import RemoteConnection, _remote_path
 
 
 def test_a_workspace_file_maps_into_the_remote_root() -> None:

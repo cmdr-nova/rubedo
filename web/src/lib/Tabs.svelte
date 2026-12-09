@@ -15,6 +15,7 @@
   }
 
   function select(input: HTMLInputElement) {
+    input.focus();
     input.select();
   }
 </script>
@@ -55,13 +56,11 @@
       }}
     >
       {#if boards.renaming === tab.id}
-        <!-- svelte-ignore a11y_autofocus -->
         <input
           class="rename"
           value={tab.name}
           aria-label="Board name"
-          autofocus
-          use:select
+          {@attach select}
           onblur={(event) => finish(event, true)}
           onkeydown={(event) => {
             event.stopPropagation();

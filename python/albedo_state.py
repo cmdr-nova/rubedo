@@ -13,7 +13,7 @@ import tempfile
 import types
 from collections.abc import Callable, Iterator, KeysView
 from pathlib import Path
-from typing import Any, BinaryIO, Literal, Protocol, TypeIs, cast, override
+from typing import Any, BinaryIO, Literal, Protocol, TypeIs, override
 lazy import ast
 lazy import dis
 lazy import hashlib
@@ -49,12 +49,10 @@ def engine() -> tuple[_Serialiser, Literal["dill", "pickle"]]:
         import dill  # noqa: PLC0415  # optional dependency
 
         dill.settings["recurse"] = True
-        return (
-            cast("_Serialiser", dill),  # noqa: AL027 -- optional module satisfies Protocol
-            "dill",
-        )
     except ImportError:
         return pickle, "pickle"
+    else:
+        return dill, "dill"
 
 
 class TooLarge(Exception):

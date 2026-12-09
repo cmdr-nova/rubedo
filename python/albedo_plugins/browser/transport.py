@@ -9,8 +9,6 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Never, SupportsIndex, override
 
-from albedo_plugins.browser import _ConnectionClosed as ConnectionClosed
-from albedo_plugins.browser import _SimpleWebSocketClient as SimpleWebSocketClient
 from albedo_plugins.browser.errors import (
     BrowserError,
     CommandTimeout,
@@ -19,6 +17,7 @@ from albedo_plugins.browser.errors import (
     ProtocolError,
     WaitTimeout,
 )
+from albedo_ws import ConnectionClosed, SimpleWebSocketClient
 
 JSON = dict[str, Any]
 DEFAULT_MAX_MESSAGE_BYTES = 16 * 1024 * 1024

@@ -12,8 +12,7 @@
     commandId: string;
     oncommand?: (command: ShellCommand) => void;
   } = $props();
-  // svelte-ignore state_referenced_locally
-  const output = new ShellOutput(sessionId, commandId);
+  const output = $derived(new ShellOutput(sessionId, commandId));
   let scroller = $state<HTMLElement>();
   let pinned = true;
   let lastStart = 0;
@@ -38,8 +37,9 @@
   );
 
   $effect(() => {
-    output.watch();
-    return () => output.dispose();
+    const current = output;
+    current.watch();
+    return () => current.dispose();
   });
   $effect(() => {
     if (command) oncommand?.(command);

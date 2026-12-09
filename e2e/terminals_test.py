@@ -4,9 +4,8 @@ delete."""
 
 import json
 import time
-import urllib.request
 from contextlib import ExitStack
-from typing import Any
+from typing import Any, override
 
 from _ws_support import WebSocketClient
 from harness import Albedo
@@ -23,6 +22,7 @@ class TerminalWebSocket(WebSocketClient):
             params=params,
         )
 
+    @override
     def receive_frame(
         self, timeout: float | None = 10, max_frame_bytes: int | None = None
     ) -> tuple[int, bytes]:
@@ -128,12 +128,7 @@ def test_terminal_session_io_and_lifecycle() -> None:
         ws2.close()
 
         # 8. Explicit delete endpoint
-        req = urllib.request.Request(  # noqa: S310
-            f"{app.base}/terminals/{tid}",
-            headers={"Authorization": f"Bearer {app.connection['token']}"},
-            method="DELETE",
-        )
-        with urllib.request.urlopen(req, timeout=5) as resp:  # noqa: S310
+        with app.api(f"/terminals/{tid}", method="DELETE") as resp:
             assert resp.status == 200
             res = json.load(resp)
             assert res["closed"] == tid

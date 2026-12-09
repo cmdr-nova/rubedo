@@ -20,11 +20,11 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+import scratch
+
 ROOT = Path(__file__).resolve().parents[2]
 KERNEL = ROOT / "python" / "albedo_kernel.py"
 
-sys.path.insert(0, str(ROOT / "test"))
-import scratch  # noqa: E402
 
 # Temporary workspaces and homes go under this run's scratch directory, which
 # is removed at exit.

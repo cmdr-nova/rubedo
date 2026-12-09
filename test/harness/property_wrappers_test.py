@@ -5,14 +5,9 @@ so its CI failure cannot be replayed from the log. This feeds the check one
 bypass per language beside the wrapped form it must accept.
 """
 
-import sys
-from pathlib import Path
-
 import pytest
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "test"))
-from property_wrappers import violations  # noqa: E402
+from property_wrappers import violations
 
 REFUSED = {
     "apps/albedo/test/a_test.gleam": "  use x <- qcheck.run(config, gen)\n",

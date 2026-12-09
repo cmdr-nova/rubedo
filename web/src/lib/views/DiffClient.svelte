@@ -390,7 +390,7 @@
   }
 </script>
 
-<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (the client takes keys while focused) -->
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions (the client takes keys while focused) -->
 <div
   class="client"
   class:rail-open={rail}

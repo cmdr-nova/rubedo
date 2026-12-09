@@ -12,17 +12,15 @@ from typing import cast
 from unittest.mock import patch
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
+import hypothesis_profiles
+from albedo_api import PythonApi
+from albedo_plugins import personas as persona_module
+from albedo_plugins import prompts as prompt_module
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "python"))
-sys.path.insert(0, str(ROOT / "test"))
-from hypothesis import given, settings  # noqa: E402
-from hypothesis import strategies as st  # noqa: E402
-
-import hypothesis_profiles  # noqa: E402
-from albedo_api import PythonApi  # noqa: E402
-from albedo_plugins import personas as persona_module  # noqa: E402
-from albedo_plugins import prompts as prompt_module  # noqa: E402
 
 
 @settings(max_examples=hypothesis_profiles.cases(100))

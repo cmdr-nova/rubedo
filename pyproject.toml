@@ -169,19 +169,15 @@ max-complexity = 15
 "test/**" = [
   "ANN401",
   "ARG001",
-  "ARG002",
   "C901",
   "FBT",
   "PLC0415",
   "PLC2701",
-  "PLC2801",
   "PLR0911",
   "PLR0912",
   "PLR0914",
   "PLR0915",
-  "PLR0916",
   "PLR0917",
-  "PLR1702",
   "PLW0717",
   "RUF029",
   "SLF001",
@@ -189,78 +185,23 @@ max-complexity = 15
 "e2e/**" = [
   "ANN401",
   "ARG001",
-  "ARG002",
   "C901",
   "FBT",
   "PLC0415",
   "PLC2701",
-  "PLC2801",
   "PLR0911",
   "PLR0912",
   "PLR0914",
   "PLR0915",
-  "PLR0916",
   "PLR0917",
   "PLR1702",
   "PLW0717",
   "RUF029",
   "SLF001",
 ]
-"extensions/*/e2e/**" = [
-  "ANN401",
-  "ARG001",
-  "ARG002",
-  "C901",
-  "FBT",
-  "PLC0415",
-  "PLC2701",
-  "PLC2801",
-  "PLR0911",
-  "PLR0912",
-  "PLR0914",
-  "PLR0915",
-  "PLR0916",
-  "PLR0917",
-  "PLR1702",
-  "PLW0717",
-  "RUF029",
-  "SLF001",
-]
+"extensions/*/e2e/**" = ["ANN401", "PLC2701", "PLR0914", "PLR0915", "PLW0717"]
 "perf/**" = ["ANN401"]
-"cli/test/**" = [
-  "ARG001",
-  "ARG002",
-  "C901",
-  "PLC0415",
-  "PLC2701",
-  "PLC2801",
-  "PLR0911",
-  "PLR0912",
-  "PLR0914",
-  "PLR0915",
-  "PLR0916",
-  "PLR1702",
-  "PLW0717",
-  "RUF029",
-  "SLF001",
-]
-"extensions/*/test/**" = [
-  "ARG001",
-  "ARG002",
-  "C901",
-  "PLC0415",
-  "PLC2701",
-  "PLC2801",
-  "PLR0911",
-  "PLR0912",
-  "PLR0914",
-  "PLR0915",
-  "PLR0916",
-  "PLR1702",
-  "PLW0717",
-  "RUF029",
-  "SLF001",
-]
+"test/manual/**" = ["PLC2801"]
 "test/type_lint_scopes.py" = ["N802", "N815"]
 
 [tool.ruff.lint.flake8-builtins]
@@ -341,23 +282,11 @@ missing-type-argument = "error"
 possibly-unresolved-reference = "error"
 missing-override-decorator = "error"
 
-[[tool.ty.overrides]]
-include = [
-  "test/**",
-  "e2e/**",
-  "extensions/*/e2e/**",
-  "cli/test/**",
-  "extensions/*/test/**",
-]
-
-[tool.ty.overrides.rules]
-missing-override-decorator = "ignore"
-
 [tool.vulture]
 min_confidence = 60
 paths = ["python", "test/vulture_whitelist.py"]
 exclude = ["python/.venv"]
-ignore_decorators = ["@override", "@field_validator", "@model_validator"]
+ignore_decorators = ["@override", "@field_validator"]
 
 [tool.importlinter]
 root_packages = ["albedo_plugins"]
@@ -619,4 +548,3 @@ forbidden_modules = [
   "albedo_plugins.browser.recovery",
   "albedo_plugins.browser.session",
 ]
-ignore_imports = ["albedo_plugins.browser.transport -> albedo_plugins.browser"]

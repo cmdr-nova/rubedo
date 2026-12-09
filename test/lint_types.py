@@ -375,23 +375,25 @@ def _check_module_statements(
                 "Use PEP 810 lazy imports instead of module-level "
                 "if TYPE_CHECKING blocks.",
             )
-        elif (
-            isinstance(stmt, ast.AnnAssign)
-            and stmt.value is not None
-            and resolve(stmt.annotation)
-            in {"typing.TypeAlias", "typing_extensions.TypeAlias"}
-        ) or (
-            isinstance(stmt, ast.Assign)
-            and len(stmt.targets) == 1
-            and isinstance(stmt.targets[0], ast.Name)
-            and isinstance(stmt.value, ast.Subscript)
-            and resolve(stmt.value.value) in _TYPE_ALIAS_CONSTRUCTORS
-        ):
+        elif _is_type_alias(stmt, resolve):
             report(
                 stmt,
                 "AL013",
                 "Use PEP 695 `type Name = ...` syntax for module-level type aliases.",
             )
+
+
+def _is_type_alias(stmt: ast.stmt, resolve: _Resolver) -> bool:
+    match stmt:
+        case ast.AnnAssign(annotation=annotation, value=ast.expr()):
+            return resolve(annotation) in {
+                "typing.TypeAlias",
+                "typing_extensions.TypeAlias",
+            }
+        case ast.Assign(targets=[ast.Name()], value=ast.Subscript(value=constructor)):
+            return resolve(constructor) in _TYPE_ALIAS_CONSTRUCTORS
+        case _:
+            return False
 
 
 _ANY_NAMES = frozenset({"typing.Any", "typing_extensions.Any"})
@@ -585,15 +587,12 @@ def _collect_root_declarations(
             for target in targets:
                 if isinstance(target, ast.Name):
                     sentinels.add(target.id)
-        if (
-            isinstance(node, (ast.Assign, ast.AnnAssign))
-            and value is not None
-            and len(targets) == 1
-            and isinstance(targets[0], ast.Name)
-            and targets[0].id == "_LOGGER"
-            and _is_module_getlogger(value, resolve)
-        ):
-            valid_logger_calls.add(id(value))
+        match node:
+            case (
+                ast.Assign(targets=[ast.Name(id="_LOGGER")])
+                | ast.AnnAssign(target=ast.Name(id="_LOGGER"))
+            ) if value is not None and _is_module_getlogger(value, resolve):
+                valid_logger_calls.add(id(value))
     return sentinels, valid_logger_calls
 
 

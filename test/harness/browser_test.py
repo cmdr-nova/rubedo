@@ -18,35 +18,33 @@ from collections.abc import AsyncGenerator
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import override
 from unittest import mock
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "python"))
-sys.path.insert(0, str(ROOT / "test"))
-
-from hypothesis import given, settings  # noqa: E402
-from hypothesis import strategies as st  # noqa: E402
-
-import albedo_proc  # noqa: E402
-import hypothesis_profiles  # noqa: E402
-from albedo_plugins.browser import (  # noqa: E402
+import albedo_proc
+import hypothesis_profiles
+from albedo_plugins.browser import (
     one,
     paths,
     pixels,
     render,
     spawn,
 )
-from albedo_plugins.browser.errors import (  # noqa: E402
+from albedo_plugins.browser.errors import (
     JavaScriptError,
     LaunchError,
     NotActionable,
     SelectionError,
 )
-from albedo_plugins.browser.launch import _command, _executable  # noqa: E402
-from albedo_plugins.browser.page import Page  # noqa: E402
-from kernel_owner_support import Kernel, OwnerChannel  # noqa: E402
+from albedo_plugins.browser.launch import _command, _executable
+from albedo_plugins.browser.page import Page
+from kernel_owner_support import Kernel, OwnerChannel
+
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def chrome_installed() -> bool:
@@ -327,6 +325,7 @@ def test_wait_for_change_sees_a_small_change_in_a_quiet_region() -> None:
         armed = asyncio.Event()
 
         class Armed(pixels.ChangeDetector):
+            @override
             def feed(self, frame: list[tuple[float, ...]]) -> float | None:
                 fraction = super().feed(frame)
                 if not self.measuring:

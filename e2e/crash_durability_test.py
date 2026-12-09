@@ -42,15 +42,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "test"))
+import pytest
+from hypothesis import example, given, settings
+from hypothesis import strategies as st
 
-import pytest  # noqa: E402
-from hypothesis import example, given, settings  # noqa: E402
-from hypothesis import strategies as st  # noqa: E402
-
-import hypothesis_profiles  # noqa: E402
-from harness import (  # noqa: E402
+import hypothesis_profiles
+from harness import (
     Albedo,
     Provider,
     Reply,
@@ -59,7 +56,9 @@ from harness import (  # noqa: E402
     python,
     text,
 )
-from inspect_support import Inspection  # noqa: E402
+from inspect_support import Inspection
+
+ROOT = Path(__file__).resolve().parents[1]
 
 CONVERSATION = "'albedo@history@conversation'"
 JOURNAL = "'albedo@kernel@journal'"

@@ -8,7 +8,6 @@ import albedo_clock
 import albedo_ports
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
-import gleam/erlang/atom
 import gleam/erlang/charlist.{type Charlist}
 import gleam/erlang/port.{type Port}
 import gleam/int
@@ -91,11 +90,7 @@ fn executable(command: String) -> Result(String, Nil) {
 
 /// The executable `name` on PATH.
 pub fn on_path(name: String) -> Result(String, Nil) {
-  let found = find_executable(charlist.from_string(name))
-  case found == atom.to_dynamic(atom.create("false")) {
-    True -> Error(Nil)
-    False -> Ok(characters_to_binary(found))
-  }
+  albedo_ports.find_executable(name)
 }
 
 /// The port environment for a command: every inherited variable outside the
@@ -234,17 +229,11 @@ fn unchecked_text(bytes: BitArray) -> String
 @external(erlang, "os", "env")
 fn os_env() -> List(#(Charlist, Charlist))
 
-@external(erlang, "os", "find_executable")
-fn find_executable(name: Charlist) -> Dynamic
-
 @external(erlang, "erlang", "binary_to_list")
 fn binary_to_list(text: String) -> Charlist
 
 @external(erlang, "filelib", "is_file")
 fn is_file(path: String) -> Bool
-
-@external(erlang, "unicode", "characters_to_binary")
-fn characters_to_binary(characters: Dynamic) -> String
 
 @external(erlang, "gleam_stdlib", "identity")
 fn charlist_to_dynamic(value: Charlist) -> Dynamic

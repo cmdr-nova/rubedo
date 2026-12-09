@@ -27,7 +27,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from itertools import accumulate, pairwise
 from pathlib import Path
-from typing import Any
+from typing import Any, override
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "test"))
 
@@ -60,6 +60,7 @@ def held_catalog() -> HeldCatalog:
     released = threading.Event()
 
     class Handler(http.server.BaseHTTPRequestHandler):
+        @override
         def log_message(self, *args: Any, **kwargs: Any) -> None:
             pass
 

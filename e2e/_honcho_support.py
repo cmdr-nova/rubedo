@@ -6,7 +6,7 @@ import threading
 import time
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any
+from typing import Any, override
 from urllib.parse import urlsplit
 
 
@@ -43,6 +43,7 @@ class Honcho:
                 self.end_headers()
                 self.wfile.write(payload)
 
+            @override
             def log_message(self, *args: Any, **kwargs: Any) -> None:
                 pass
 

@@ -23,22 +23,17 @@ import os
 import re
 import struct
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 from typing import IO, Any
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "python"))
-sys.path.insert(0, str(ROOT / "test"))
-from hypothesis import given, settings  # noqa: E402
-from hypothesis import strategies as st  # noqa: E402
-
-import hypothesis_profiles  # noqa: E402
-from albedo_plugins import cua_spaces as spaces  # noqa: E402
-from cua_spaces_support import FakeSpacesd  # noqa: E402
+import hypothesis_profiles
+from albedo_plugins import cua_spaces as spaces
+from cua_spaces_support import FakeSpacesd
 
 
 def _fixture() -> dict[str, Any]:

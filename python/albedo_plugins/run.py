@@ -608,7 +608,9 @@ class Job(JobOutput):
                 self._done(ok=self.exit_code == 0 and not self.timed_out)
             if self._hooked is not None:
                 self.capture.write(
-                    await hook.job_ended(self._hooked, self.exit_code, self.timed_out)
+                    await hook.job_ended(
+                        self._hooked, self.exit_code, timed_out=self.timed_out
+                    )
                 )
             send(
                 {

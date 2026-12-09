@@ -10,6 +10,8 @@ operations within the VM. Its modules expose these functions:
   `make_directory`, `change_mode`, `move`, `copy`, `delete_tree`, and path
   helpers (`join`, `join_all`, `dirname`, `basename`, `extension`, `split`,
   `absolute`, `is_absolute`, `is_regular`, `is_directory`, `is_file`).
+- `with_reader` opens a sequential binary reader for a callback and closes it on
+  return or exception. Callers set the read-ahead and chunk sizes.
 - `replace` writes through a temporary file, `write_private` writes with mode
   `0600`, and `with_lock` serializes callers by path. `write_private_durable`
   also syncs the directory and distinguishes a failed directory sync from a

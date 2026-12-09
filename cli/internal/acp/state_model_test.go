@@ -12,6 +12,7 @@ import (
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/daemon/protocol"
 	"albedo/cli/internal/property"
+	"albedo/cli/internal/testwire"
 
 	sdk "github.com/coder/acp-go-sdk"
 	"pgregory.net/rapid"
@@ -71,7 +72,7 @@ func (r *stateRun) step(name string, effects []effect) {
 			r.answer(e.request, e.result, e.failure, e.activity)
 		case admitEffect:
 			r.start(e.activity)
-			handle, err := daemon.NewACPInput("s", testAttachmentToken, nil, "")
+			handle, err := daemon.NewACPInput("s", testwire.AttachmentToken, nil, "")
 			if err != nil {
 				r.t.Fatal(err)
 			}
@@ -87,8 +88,6 @@ func (r *stateRun) step(name string, effects []effect) {
 	}
 	r.check()
 }
-
-const testAttachmentToken = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8" //nolint:gosec // deterministic test fixture token, not a real secret
 
 func (r *stateRun) answer(req request, result any, failure error, finished *activity) {
 	model := r.requests[string(req.ID)]

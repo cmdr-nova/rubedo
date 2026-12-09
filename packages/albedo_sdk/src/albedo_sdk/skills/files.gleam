@@ -10,12 +10,12 @@ import albedo_bytes/digest
 import albedo_bytes/term_codec
 import albedo_file
 import albedo_file/info as file_info
+import albedo_process/local
 import albedo_protect
 import albedo_sdk/file_fingerprint
 import albedo_sdk/skills/frontmatter
 import gleam/bit_array
 import gleam/dict.{type Dict}
-import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom.{type Atom}
 import gleam/int
 import gleam/list
@@ -998,63 +998,41 @@ fn resolve_link(
 /// in far fewer of them. Threading the memo through every resolution would
 /// change every signature here for a cache that lives for one call.
 fn with_link_memo(run: fn() -> a) -> a {
-  case memo_get(LinkMemo) == undefined() {
-    False -> run()
-    True -> {
-      let _ = memo_put(LinkMemo, dict.new())
-      let outcome = albedo_protect.attempt(run)
-      let _ = memo_erase(LinkMemo)
-      case outcome {
-        Ok(value) -> value
-        Error(crash) -> panic as crash
-      }
-    }
+  let key = memo_key()
+  case local.get(key) {
+    Some(_) -> run()
+    None ->
+      local.with_value(key, dict.new(), fn() {
+        case albedo_protect.attempt(run) {
+          Ok(value) -> value
+          Error(crash) -> panic as crash
+        }
+      })
   }
 }
 
+fn memo_key() -> local.Key(
+  Nil,
+  Dict(String, Result(file_info.Info, file_info.Error)),
+) {
+  local.key("albedo_sdk/skills/files", Nil)
+}
+
 fn link_info(path: String) -> Result(file_info.Info, file_info.Error) {
-  let memo = memo_get(LinkMemo)
-  case memo == undefined() {
-    True -> file_info.read_link(path)
-    False -> {
-      let memo: Dict(String, Result(file_info.Info, file_info.Error)) =
-        coerce(memo)
+  let key = memo_key()
+  case local.get(key) {
+    None -> file_info.read_link(path)
+    Some(memo) ->
       case dict.get(memo, path) {
         Ok(known) -> known
         Error(Nil) -> {
           let fresh = file_info.read_link(path)
-          let _ = memo_put(LinkMemo, dict.insert(memo, path, fresh))
+          local.put(key, dict.insert(memo, path, fresh))
           fresh
         }
       }
-    }
   }
 }
-
-/// The process dictionary key, `albedo_skills_link_memo`.
-type MemoKey {
-  LinkMemo
-}
-
-fn undefined() -> Dynamic {
-  atom.to_dynamic(atom.create("undefined"))
-}
-
-@external(erlang, "erlang", "get")
-fn memo_get(key: MemoKey) -> Dynamic
-
-@external(erlang, "erlang", "put")
-fn memo_put(
-  key: MemoKey,
-  memo: Dict(String, Result(file_info.Info, file_info.Error)),
-) -> Dynamic
-
-@external(erlang, "erlang", "erase")
-fn memo_erase(key: MemoKey) -> Dynamic
-
-/// The memo is only ever stored by `link_info` and `with_link_memo`.
-@external(erlang, "gleam_stdlib", "identity")
-fn coerce(value: Dynamic) -> a
 
 // ---------------------------------------------------------------------------
 // Text

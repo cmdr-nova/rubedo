@@ -438,12 +438,6 @@ fn moved_sdk(root: String) -> Nil {
     "@external(erlang, \"os\", \"system_time\")\npub fn now() -> Int\n",
     1,
   )
-  // `albedo_sdk/store` reads SQLite's error text once, so its edge holds in
-  // the package and no other SDK module shares it.
-  let decides =
-    "import gleam/string\npub fn a(error: String) { string.contains(error, \"x\") }"
-  check(root, text_decisions.rule, sdk <> "store.gleam", decides, 0)
-  check(root, text_decisions.rule, sdk <> "storage.gleam", decides, 1)
 }
 
 fn text_and_tokens(root: String) -> Nil {
@@ -455,19 +449,20 @@ fn text_and_tokens(root: String) -> Nil {
     strings <> "pub fn a(error: String) { string.contains(error, \"x\") }",
     1,
   )
+  write(root, "packages/albedo_openai/gleam.toml", "name = \"albedo_openai\"\n")
   // An edge is a module path, so a provider wire in a package keeps its
-  // exemption, and the path it had before its package renamed it has none.
+  // exemption while another module in the same package is checked.
   check(
     root,
     text_decisions.rule,
-    "packages/albedo_openai/src/albedo_openai/wire.gleam",
+    "packages/albedo_openai/src/albedo_openai/chat.gleam",
     strings <> "pub fn a(error: String) { string.contains(error, \"x\") }",
     0,
   )
   check(
     root,
     text_decisions.rule,
-    "src/albedo/openai_api/wire.gleam",
+    "packages/albedo_openai/src/albedo_openai/request.gleam",
     strings <> "pub fn a(error: String) { string.contains(error, \"x\") }",
     1,
   )
@@ -540,13 +535,13 @@ fn clock_and_duplicate_paths(root: String) -> Nil {
       ),
     ],
   )
-  // Unscaled boundary edges exempt process.sleep and process.send_after,
-  // while still refusing albedo_clock.os_system_ms.
+  // Session deadlines can schedule an unscaled message, but cannot sleep
+  // or bypass the clock owner.
   check(
     root,
     clock.rule,
     "src/albedo/session.gleam",
-    "import albedo_clock\nimport gleam/erlang/process\npub fn wait(s) { process.sleep(1) let _ = process.send_after(s, 1, Nil) albedo_clock.system_ms() }",
+    "import albedo_clock\nimport gleam/erlang/process\npub fn wait(s) { let _ = process.send_after(s, 1, Nil) albedo_clock.system_ms() }",
     0,
   )
   check_errors(
@@ -555,6 +550,7 @@ fn clock_and_duplicate_paths(root: String) -> Nil {
     "src/albedo/session.gleam",
     "import albedo_clock\nimport gleam/erlang/process\npub fn wait() { process.sleep(1) albedo_clock.os_system_ms() }",
     [
+      #("process.sleep uses unscaled VM time", "process.sleep"),
       #(
         "albedo_clock.os_system_ms bypasses the scaled clock",
         "albedo_clock.os_system_ms",
@@ -578,7 +574,7 @@ fn clock_and_duplicate_paths(root: String) -> Nil {
     clock.rule,
     "apps/albedo/test/albedo/session_test.gleam",
     "apps/albedo/src/albedo/session.gleam",
-    "import gleam/erlang/process\npub fn wait() { process.sleep(1) }",
+    "import gleam/erlang/process\npub fn wait(s) { process.send_after(s, 1, Nil) }",
     0,
   )
   check_twin(

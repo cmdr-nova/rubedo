@@ -1,29 +1,24 @@
 //// Outbound routing is local to the calling process, not inherited by children.
 
-import albedo_bytes/term
 import albedo_env
 import albedo_http
 import albedo_http/route.{type Route, Direct}
 import albedo_http/tls
 import albedo_model_stream/http
-import albedo_protect
+import albedo_process/local
 import albedo_sdk/host_resources
 import albedo_sdk/network.{type Service}
-import gleam/dynamic.{type Dynamic}
-import gleam/erlang/atom
 import gleam/int
 import gleam/option.{type Option, None, Some}
 import gleam/result
 
-const key = "albedo_network_route"
+fn route_key() -> local.Key(Nil, Route) {
+  local.key("albedo_sdk/network_context", Nil)
+}
 
 /// The current process route, or Direct outside a scope.
 pub fn current() -> Route {
-  let route = get(key)
-  case route == atom.to_dynamic(atom.create("undefined")) {
-    True -> Direct
-    False -> unsafe_route(route)
-  }
+  option.unwrap(local.get(route_key()), Direct)
 }
 
 /// Options for a streaming connection this process opens: its current route,
@@ -57,11 +52,7 @@ fn provider_timeout_cap() -> Option(Int) {
 /// Restore the outer route on return or exception. Spawned workers do not
 /// inherit it; wrap their function with `carried`.
 pub fn with_route(route: Route, run: fn() -> value) -> value {
-  let previous = put(key, term.to_dynamic(route))
-  albedo_protect.finally(run, fn() {
-    put(key, previous)
-    Nil
-  })
+  local.with_value(route_key(), route, run)
 }
 
 /// Run under the route `service` selects, failing when it cannot be read.
@@ -79,12 +70,3 @@ pub fn carried(run: fn() -> value) -> fn() -> value {
   let route = current()
   fn() { with_route(route, run) }
 }
-
-@external(erlang, "erlang", "get")
-fn get(key: String) -> Dynamic
-
-@external(erlang, "erlang", "put")
-fn put(key: String, value: Dynamic) -> Dynamic
-
-@external(erlang, "gleam_stdlib", "identity")
-fn unsafe_route(value: Dynamic) -> Route

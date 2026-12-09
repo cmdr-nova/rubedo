@@ -8,8 +8,6 @@ in admission_test there.
 """
 
 import json
-import urllib.request
-from http.client import HTTPResponse
 from typing import Any
 
 from harness import Albedo, Provider, Reply
@@ -83,18 +81,6 @@ def accumulate_calls(deltas: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [calls[index] for index in sorted(calls)]
 
 
-def post(app: Albedo, body: dict[str, Any]) -> HTTPResponse:
-    request = urllib.request.Request(  # noqa: S310
-        app.base + "/extensions/proxy/v1/chat/completions",
-        json.dumps(body).encode(),
-        {
-            "Content-Type": "application/json",
-            "Authorization": "Bearer " + app.connection["token"],
-        },
-    )
-    return urllib.request.urlopen(request, timeout=30)  # noqa: S310
-
-
 def last_sent(provider: Provider) -> tuple[str, dict[str, Any]]:
     record = provider.requests[-1]
     return record["path"], record["request"]
@@ -112,8 +98,8 @@ def test_streamed_chat_deltas_usage_and_provider_routing() -> None:
             },
         }
         with Albedo(provider, providers=profiles) as app:
-            with post(
-                app,
+            with app.api(
+                "/extensions/proxy/v1/chat/completions",
                 {
                     "model": chat,
                     "messages": OPENING,

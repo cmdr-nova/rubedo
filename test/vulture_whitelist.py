@@ -16,7 +16,6 @@ import albedo_cells
 import albedo_hook_command
 import albedo_nix
 import albedo_protocol
-import albedo_spare
 import albedo_spill
 from albedo_plugins import (
     agents,
@@ -65,7 +64,6 @@ def _framework_and_api_symbols(
     answer_record: questions.AnswerRecord,
     question_set: questions.QuestionSet,
     skill_resources: skills.SkillResources,
-    skill_page: skills.SkillPage,
     webhook: webhooks.Hook,
     darwin_watcher: Any,
 ) -> tuple[object, ...]:
@@ -88,7 +86,6 @@ def _framework_and_api_symbols(
         python_api.attach_image,
         # Types referenced by stringified typing.cast("...", ...) calls (TC006)
         albedo_api.PythonPlugin,
-        albedo_spare._AdoptionIdentity,
         albedo_spill._SpillCodec,
         # Protobuf field-type constants exercised by cua_spaces tests
         cua_spaces.UINT64,
@@ -186,7 +183,6 @@ def _framework_and_api_symbols(
         question_set.updated_at,
         question_set.settled_at,
         skill_resources.diagnostics,
-        skill_page.encoding,
         webhook.intake_url,
         webhook.signature_header,
         webhook.signature_prefix,

@@ -9,10 +9,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"syscall"
 
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/localdaemon"
 )
 
 // selectedBuild describes the daemon executable this CLI would launch. The
@@ -68,8 +68,7 @@ func appDir(executable string) string {
 }
 
 func hasEbin(dir string) bool {
-	//nolint:gosec // G703: inspects resolved daemon application directory layout
-	info, err := os.Stat(filepath.Join(dir, "ebin"))
+	info, err := fs.Stat(os.DirFS(filepath.Clean(dir)), "ebin")
 	return err == nil && info.IsDir()
 }
 
@@ -81,16 +80,8 @@ func hasEbin(dir string) bool {
 // walker makes too, and the shared fixture in apps/albedo/test/fixtures/build-digest pins
 // both implementations to one constant.
 func digestTree(appDir string) string {
-	//nolint:gosec // G304: reads sealed build digest sidecar in resolved application directory
-	if file, err := os.Open(filepath.Join(appDir, ".build-digest-v2")); err == nil {
-		data, err := io.ReadAll(io.LimitReader(file, 66))
-		_ = file.Close()
-		if err == nil && len(data) == 65 && data[64] == '\n' {
-			digest := string(data[:64])
-			if decoded, err := hex.DecodeString(digest); err == nil && len(decoded) == sha256.Size && digest == strings.ToLower(digest) {
-				return digest
-			}
-		}
+	if digest := localdaemon.SealedBuildDigest(appDir); digest != "" {
+		return digest
 	}
 	if !hasEbin(appDir) {
 		return ""
@@ -104,8 +95,8 @@ func digestTree(appDir string) string {
 	applications := 0
 	for _, entry := range entries {
 		app := filepath.Join(output, entry.Name())
-		//nolint:gosec // G703: walks sibling OTP application directories under build output
-		info, err := os.Stat(filepath.Join(app, "ebin"))
+		files := os.DirFS(app)
+		info, err := fs.Stat(files, "ebin")
 		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 			continue
 		}
@@ -117,9 +108,7 @@ func digestTree(appDir string) string {
 		}
 		applications++
 		for _, sub := range []string{"ebin", "priv"} {
-			root := filepath.Join(app, sub)
-			//nolint:gosec // G703: walks ebin/priv subdirectories under build output
-			info, err := os.Stat(root)
+			info, err := fs.Stat(files, sub)
 			if errors.Is(err, fs.ErrNotExist) {
 				continue
 			}
@@ -129,7 +118,7 @@ func digestTree(appDir string) string {
 			if !info.IsDir() {
 				continue
 			}
-			paths, err = appendTreePaths(paths, root, entry.Name()+"/"+sub, 0)
+			paths, err = appendTreePaths(paths, filepath.Join(app, sub), entry.Name()+"/"+sub, 0)
 			if err != nil {
 				return ""
 			}

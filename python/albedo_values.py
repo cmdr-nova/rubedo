@@ -5,7 +5,6 @@ import base64
 import dataclasses
 import importlib
 import math
-from typing import cast
 
 import albedo_api
 
@@ -127,8 +126,8 @@ def _utf8(text: str) -> bool:
     return True
 
 
-def _load_class(marker: str) -> type[object]:
-    """The class a wire marker names; both bundles are identical, so it exists."""
+def _construct(marker: str, /, *args: object, **fields: object) -> object:
+    """Construct a value with the callable named by its wire marker."""
     parts = marker.split(".")
     for end in range(len(parts) - 1, 0, -1):
         module = ".".join(parts[:end])
@@ -146,9 +145,9 @@ def _load_class(marker: str) -> type[object]:
             break
     else:
         raise ModuleNotFoundError(marker)
-    # Markers are expected to name classes. Preserve the constructor lookup
-    # for existing peers, with the branch-specific fallback on call failure.
-    return cast("type[object]", obj)  # noqa: AL027 -- dynamic class lookup from remote marker.
+    if not callable(obj):
+        raise TypeError(f"{marker} is not callable")
+    return obj(*args, **fields)
 
 
 def _decode_dict_pairs(raw: list[object], depth: int) -> dict[object, object]:
@@ -167,21 +166,14 @@ def _decode_dict_pairs(raw: list[object], depth: int) -> dict[object, object]:
 
 def _build_class(name: str, fields: dict[str, object]) -> object:
     try:
-        return _load_class(name)(**fields)
+        return _construct(name, **fields)
     except Exception:  # noqa: BLE001
         return fields
 
 
-def _build_record(name: str, fields: dict[str, object]) -> object:
+def _build_collection(name: str, items: dict[str, object] | list[object]) -> object:
     try:
-        return _load_class(name)(fields)
-    except Exception:  # noqa: BLE001
-        return fields
-
-
-def _build_list(name: str, items: list[object]) -> object:
-    try:
-        return _load_class(name)(items)
+        return _construct(name, items)
     except Exception:  # noqa: BLE001
         return items
 
@@ -204,7 +196,7 @@ def _decode_tagged_object(value: dict[str, object], depth: int) -> tuple[bool, o
         and isinstance(raw_fields, dict)
     ):
         fields = {str(key): decode(item, depth + 1) for key, item in raw_fields.items()}
-        return True, _build_record(rec_name, fields)
+        return True, _build_collection(rec_name, fields)
     list_name = value.get("__list__")
     raw_items = value.get("items")
     if (
@@ -213,7 +205,7 @@ def _decode_tagged_object(value: dict[str, object], depth: int) -> tuple[bool, o
         and isinstance(raw_items, list)
     ):
         items = [decode(item, depth + 1) for item in raw_items]
-        return True, _build_list(list_name, items)
+        return True, _build_collection(list_name, items)
     return False, None
 
 

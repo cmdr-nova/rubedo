@@ -12,6 +12,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/testutil"
 )
 
 func TestSessionSearchTokensAreNotMatchedAsText(t *testing.T) {
@@ -71,17 +72,16 @@ func TestTypingAFilterTokenListsAgainOnlyWhenItChangesTheFilter(t *testing.T) {
 	defer app.Chat.Close()
 
 	for _, step := range []struct {
-		search string
-		relist bool
-		tokens string
+		search, tokens string
+		relist         bool
 	}{
-		{"", false, "-is:worktree -is:empty"},
-		{"auth", true, ""},
-		{"auth is:", false, ""},
-		{"auth is:worktree", true, "is:worktree"},
-		{"auth is:worktree ", false, "is:worktree"},
-		{"auth is:pinned", true, "is:pinned"},
-		{"", true, "-is:worktree -is:empty"},
+		{"", "-is:worktree -is:empty", false},
+		{"auth", "", true},
+		{"auth is:", "", false},
+		{"auth is:worktree", "is:worktree", true},
+		{"auth is:worktree ", "is:worktree", false},
+		{"auth is:pinned", "is:pinned", true},
+		{"", "-is:worktree -is:empty", true},
 	} {
 		app.SessionPicker.SearchInput.SetValue(step.search)
 		if got := app.relistForFilter() != nil; got != step.relist {
@@ -171,8 +171,8 @@ func TestSessionFilterPreferenceKeepsTheOtherKeysAndTheDefault(t *testing.T) {
 		}
 		prefs = saved
 		LoadPrefs()
-		//nolint:gosec // G304: path is the temp prefs file created by this test.
-		data, _ := os.ReadFile(path)
+
+		data := testutil.ReadFile(t, path)
 		if tokens(prefs) != step.tokens || !strings.Contains(string(data), `"theme": "dusk"`) || (step.file != "") != strings.Contains(string(data), "sessionFilter") || !strings.Contains(string(data), step.file) {
 			t.Fatalf("after saving %s: filter %q, file %s", step.saved, tokens(prefs), data)
 		}

@@ -280,14 +280,16 @@ func encodeInvitation(invite protocol.IrohInvitation) (string, error) {
 		return "", invitationFieldError("code")
 	}
 	relay := invite.Relay
-	if len(relay) > math.MaxUint16 {
+	relayBytes := len(relay)
+	if relayBytes > math.MaxUint16 {
 		return "", invitationFieldError("relay")
 	}
 	var name string
 	if invite.Name != nil {
 		name = *invite.Name
 	}
-	if len(name) > 32 {
+	nameBytes := len(name)
+	if nameBytes > 32 {
 		return "", invitationFieldError("name")
 	}
 	if invite.ExpiresAt < 0 || invite.ExpiresAt > math.MaxUint32 {
@@ -298,9 +300,9 @@ func encodeInvitation(invite protocol.IrohInvitation) (string, error) {
 	payload = append(payload, endpoint...)
 	payload = append(payload, code...)
 	payload = binary.BigEndian.AppendUint32(payload, uint32(invite.ExpiresAt))
-	payload = binary.BigEndian.AppendUint16(payload, uint16(len(relay))) //nolint:gosec // G115: len(relay) <= math.MaxUint16 checked above
+	payload = binary.BigEndian.AppendUint16(payload, uint16(relayBytes))
 	payload = append(payload, relay...)
-	payload = append(payload, byte(len(name))) //nolint:gosec // G115: len(name) <= 32 checked above
+	payload = append(payload, byte(nameBytes))
 	payload = append(payload, name...)
 	// The relay is the only field long enough to pass the reader's limit.
 	if base64.RawURLEncoding.EncodedLen(len(payload)) > invitationChars {

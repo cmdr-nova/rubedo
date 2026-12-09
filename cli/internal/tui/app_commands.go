@@ -159,9 +159,9 @@ func (m *Workspace) handleProfilesLoadedMsg(msg profilesLoadedMsg) tea.Cmd {
 		m.AddError("Could not load providers: " + msg.Err.Error())
 	} else {
 		m.Profiles = msg.Profiles
-		notice := fmt.Sprintf("%s selected for new sessions", msg.Provider)
+		notice := msg.Provider + " selected for new sessions"
 		if m.ActiveSession != nil {
-			notice += fmt.Sprintf("; use /model to switch this session from %s", m.ActiveSession.Provider)
+			notice += "; use /model to switch this session from " + m.ActiveSession.Provider
 		}
 		m.AddNotice(notice)
 	}
@@ -395,7 +395,7 @@ func executeCatalogCommand(
 }
 
 func buildCommandExecutedMsg(name, args, sessionID string, gen int, res daemon.CommandResult, acknowledgedModelsETag string) commandExecutedMsg {
-	msg := fmt.Sprintf("%s done", name)
+	msg := name + " done"
 	var newEffort string
 	if res.Effort != nil {
 		if args == "" {

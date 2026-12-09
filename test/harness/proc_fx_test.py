@@ -13,7 +13,6 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Generator, Sequence
-from pathlib import Path
 from typing import Any
 from unittest import mock
 
@@ -21,12 +20,8 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "test"))
-sys.path.insert(0, str(ROOT / "python"))
-
-import albedo_proc  # noqa: E402
-import hypothesis_profiles  # noqa: E402
+import albedo_proc
+import hypothesis_profiles
 
 LOOP = asyncio.new_event_loop()
 asyncio.set_event_loop(LOOP)
@@ -345,9 +340,7 @@ def test_adopted_keeps_socketpair_proxy_reparented_to_pid_1_and_kills_orphan() -
         assert not pid_present(proxy), "proxy survived after mux exited"
 
 
-def test_adopted_keeps_pipe_proxy_reparented_to_pid_1_and_kills_shared_stdout_orphan() -> (  # noqa: E501
-    None
-):
+def test_adoption_keeps_pid_1_pipe_proxy_and_kills_stdout_orphan() -> None:
     script = (
         "import os, sys, time\n"
         "r_in, w_in = os.pipe()\n"

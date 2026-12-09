@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"albedo/cli/internal/testutil"
 )
 
 func write(t *testing.T, path, content string) {
@@ -21,11 +23,7 @@ func write(t *testing.T, path, content string) {
 // fixture in apps/albedo/test/fixtures/build-digest pins both implementations together.
 func TestDigestTreeMatchesTheSharedFixture(t *testing.T) {
 	fixture := filepath.Join("..", "..", "..", "apps", "albedo", "test", "fixtures", "build-digest")
-	//nolint:gosec // G304: reads checked-in build-digest fixture at fixed relative path
-	expected, err := os.ReadFile(filepath.Join(fixture, "expected.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	expected := testutil.ReadFile(t, filepath.Join(fixture, "expected.txt"))
 	for line := range strings.SplitSeq(strings.TrimSpace(string(expected)), "\n") {
 		fields := strings.Fields(line)
 		t.Run(fields[0], func(t *testing.T) {

@@ -24,10 +24,11 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "test"))
+import scratch
+
 ROOT = Path(__file__).resolve().parents[2]
 KERNEL = ROOT / "python" / "albedo_kernel.py"  # --kernel-dir points elsewhere
-sys.path.insert(0, str(ROOT / "test"))
-import scratch  # noqa: E402
 
 scratch.claim("kernel-memory")
 MODULES = [

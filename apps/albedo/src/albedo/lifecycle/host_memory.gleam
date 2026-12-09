@@ -18,40 +18,38 @@ import gleam/string
 
 /// Megabytes of physical memory, or 0 when it cannot be read.
 pub fn physical_memory_mb() -> Int {
-  case os_type() {
-    #(_, family) ->
-      case atom.to_string(family) {
-        "linux" ->
-          case albedo_file.read("/proc/meminfo") {
-            Ok(info) ->
-              case
-                run_regex(info, "MemTotal:\\s+(\\d+) kB", [
-                  Capture(AllButFirst, Binary),
-                ])
-                |> decode.run(decode.at([1], decode.list(decode.string)))
-              {
-                Ok([kilobytes]) ->
-                  case int.parse(kilobytes) {
-                    Ok(kilobytes) -> kilobytes / 1024
-                    Error(Nil) -> 0
-                  }
-                _ -> 0
-              }
-            Error(_) -> 0
-          }
-        "darwin" ->
+  let #(_, family) = os_type()
+  case atom.to_string(family) {
+    "linux" ->
+      case albedo_file.read("/proc/meminfo") {
+        Ok(info) ->
           case
-            leading_integer(
-              charlist.to_string(
-                os_cmd(charlist.from_string("sysctl -n hw.memsize")),
-              ),
-            )
+            run_regex(info, "MemTotal:\\s+(\\d+) kB", [
+              Capture(AllButFirst, Binary),
+            ])
+            |> decode.run(decode.at([1], decode.list(decode.string)))
           {
-            Ok(bytes) -> bytes / { 1024 * 1024 }
-            Error(Nil) -> 0
+            Ok([kilobytes]) ->
+              case int.parse(kilobytes) {
+                Ok(kilobytes) -> kilobytes / 1024
+                Error(Nil) -> 0
+              }
+            _ -> 0
           }
-        _ -> 0
+        Error(_) -> 0
       }
+    "darwin" ->
+      case
+        leading_integer(
+          charlist.to_string(
+            os_cmd(charlist.from_string("sysctl -n hw.memsize")),
+          ),
+        )
+      {
+        Ok(bytes) -> bytes / { 1024 * 1024 }
+        Error(Nil) -> 0
+      }
+    _ -> 0
   }
 }
 

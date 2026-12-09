@@ -13,6 +13,7 @@ import (
 
 	"albedo/cli/internal/loginservice"
 	"albedo/cli/internal/property"
+	"albedo/cli/internal/testutil"
 )
 
 func TestSmallLogsKeepTheirBytesAndInode(t *testing.T) {
@@ -36,10 +37,7 @@ func TestSmallLogsKeepTheirBytesAndInode(t *testing.T) {
 		if err != nil {
 			rt.Fatal(err)
 		}
-		kept, err := os.ReadFile(path) //nolint:gosec // G304: test temp dir path
-		if err != nil {
-			rt.Fatal(err)
-		}
+		kept := testutil.ReadFile(rt, path)
 		if string(data) != string(kept) || !os.SameFile(before, after) {
 			rt.Fatal("small log was rotated")
 		}
@@ -82,10 +80,7 @@ func TestRotationKeepsNewestLinesAndDoesNotTruncateOldAppenders(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = current.Close()
-	data, err := os.ReadFile(path) //nolint:gosec // G304: test temp dir path
-	if err != nil {
-		t.Fatal(err)
-	}
+	data := testutil.ReadFile(t, path)
 	if !strings.Contains(string(data), "newest old line\n"+logBoundary) || !strings.HasSuffix(string(data), refusal+"\n") || strings.Contains(string(data), "still appending") {
 		t.Fatalf("rotated log tail: %q", data[max(0, len(data)-300):])
 	}
@@ -131,10 +126,7 @@ func TestServiceLogReopensInheritedAppendDescriptors(t *testing.T) {
 	if _, err := old.WriteString("old descriptor\n"); err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(path) //nolint:gosec // G304: test temp dir path
-	if err != nil {
-		t.Fatal(err)
-	}
+	data := testutil.ReadFile(t, path)
 	for _, line := range []string{"current stdout\n", "current stderr\n"} {
 		if !strings.Contains(string(data), line) {
 			t.Fatalf("new daemon output missing: %q", data[max(0, len(data)-300):])

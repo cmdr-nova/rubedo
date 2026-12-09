@@ -1,25 +1,20 @@
 """Inspection discovery must handle old announcements without loading huge logs."""
 
-import sys
 from io import BytesIO
 from pathlib import Path
-from typing import Any
+from typing import Any, override
 from unittest.mock import patch
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
-sys.path[:0] = [
-    str(Path(__file__).resolve().parents[2] / "e2e"),
-    str(Path(__file__).resolve().parents[1]),
-]
-from hypothesis import given, settings  # noqa: E402
-from hypothesis import strategies as st  # noqa: E402
-
-import hypothesis_profiles  # noqa: E402
-from inspect_support import inspection_node  # noqa: E402
+import hypothesis_profiles
+from inspect_support import inspection_node
 
 
 class BoundedLog(BytesIO):
+    @override
     def read(self, size: Any = -1) -> bytes:
         if not 0 <= size <= 65536:
             raise AssertionError(f"unbounded log read: {size}")

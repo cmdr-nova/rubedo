@@ -18,13 +18,12 @@ import sys
 import time
 from pathlib import Path
 
+import pytest
+
+import albedo_proc
+
 ROOT = Path(__file__).resolve().parents[2]
 PYTHON = ROOT / "python"
-sys.path.insert(0, str(PYTHON))
-
-import pytest  # noqa: E402
-
-import albedo_proc  # noqa: E402
 
 # Ignores EOF and SIGTERM, starts a child in its own process group, and
 # reports both pids before reading nothing more.

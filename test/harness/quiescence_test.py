@@ -15,22 +15,17 @@ import asyncio
 import contextlib
 import os
 import socket
-import sys
 import tempfile
 import threading
 from pathlib import Path
 from typing import cast
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parents[1] / "python"))
-sys.path.insert(0, str(HERE.parent))
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
-from hypothesis import given, settings  # noqa: E402
-from hypothesis import strategies as st  # noqa: E402
-
-import albedo_quiescence  # noqa: E402
-import hypothesis_profiles  # noqa: E402
-from kernel_owner_support import Kernel  # noqa: E402
+import albedo_quiescence
+import hypothesis_profiles
+from kernel_owner_support import Kernel
 
 KINDS = ("thread", "socket", "timer", "task", "environment", "owned")
 SLOTS = 2

@@ -97,7 +97,8 @@ package's name, so the module `albedo_process/memo` compiles to the atom
 - [`albedo_file`](../packages/albedo_file/src/albedo_file.gleam) provides whole,
   optional, reason-preserving (`read_detailed`), and byte-bounded reads by path,
   plus `read_link` and raw-byte `read_link_bytes` for symbolic link targets. It
-  also provides canonical root-contained resolution and bounded reads
+  opens one descriptor for sequential chunk reads with `with_reader`. It also
+  provides canonical root-contained resolution and bounded reads
   (`canonicalize`, `resolve_within`, and `read_within`), and `with_lock` per
   absolute path waiting `Forever` or `Within` a limit. For writes, it provides
   `write`, `write_synced`, `create_exclusive`, `append`, and atomic replacement

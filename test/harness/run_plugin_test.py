@@ -10,7 +10,7 @@ from typing import Any, Self
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
-from job_wake_test import Owner
+from job_owner_support import Owner
 
 
 class RunKernel:

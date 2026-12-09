@@ -113,15 +113,13 @@
       if (mounted) stopping = false;
     }
   }
-  // svelte-ignore state_referenced_locally
-  let text = $state(draft.text);
+  const initialDraft = untrack(() => draft);
+  let text = $state(initialDraft.text);
   let editor = $state<HTMLDivElement>();
   let picker = $state<HTMLInputElement>();
   let dragging = $state(false);
-  // svelte-ignore state_referenced_locally
-  let notice = $state(draft.notice);
-  // svelte-ignore state_referenced_locally
-  let reading = $state(draft.reading);
+  let notice = $state(initialDraft.notice);
+  let reading = $state(initialDraft.reading);
   let mounted = true;
   onDestroy(() => {
     mounted = false;
@@ -131,10 +129,8 @@
     null,
   );
   let hoverTimer: ReturnType<typeof setTimeout> | undefined;
-  // svelte-ignore state_referenced_locally
-  const images = draft.images;
-  // svelte-ignore state_referenced_locally
-  const files = draft.files;
+  const images = $derived(draft.images);
+  const files = $derived(draft.files);
   // Reads, restores and notices may finish after another composer replaced
   // this one; the draft tells whichever is mounted. The first call runs inside
   // this effect, so it is untracked to subscribe once per draft, not per keystroke.
@@ -176,8 +172,7 @@
       : [...new Set([held, notice].filter(Boolean))].join(' · '),
   );
   // While the name is being typed, the commands it could be.
-  // svelte-ignore state_referenced_locally
-  let caret = $state(draft.text.length);
+  let caret = $state(initialDraft.text.length);
   let selecting = $state(false);
   let dismissed = $state('');
   const mention = $derived(

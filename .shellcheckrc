@@ -1,0 +1,2 @@
+# Follow checked-in helpers when a script sources them.
+external-sources=true

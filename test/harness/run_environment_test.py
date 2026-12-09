@@ -19,7 +19,7 @@ from typing import Any, Self
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from job_wake_test import Owner
+from job_owner_support import Owner
 
 ENVRC = "export ALBEDO_DIRENV_PROBE=from-envrc\nPATH_add bin\n"
 PROBE = '#!/bin/sh\necho "probe:${ALBEDO_DIRENV_PROBE-unset}"\n'

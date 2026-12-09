@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"albedo/cli/internal/testutil"
 )
 
 // A partial installation fails locally with the shell's exit codes, 127 for a
@@ -14,9 +16,7 @@ import (
 // runnable copy from another installation.
 func TestCompanionResolvesOnlyBesideItsInstallation(t *testing.T) {
 	installation, other := t.TempDir(), t.TempDir()
-	if err := os.WriteFile(filepath.Join(other, "albedo-web"), []byte("#!/bin/sh\n"), 0o700); err != nil { //nolint:gosec // executable fixture
-		t.Fatal(err)
-	}
+	testutil.WriteExecutable(t, filepath.Join(other, "albedo-web"), "#!/bin/sh\n")
 	t.Setenv("PATH", other)
 	self := filepath.Join(installation, "albedo")
 	companion := filepath.Join(installation, "albedo-web")

@@ -86,12 +86,6 @@ pub const reviewed: List(Allowed) = [
     "builds ETS match-spec variables and erases polymorphic worker envelope and cancel callbacks",
   ),
   Allowed(
-    "albedo/runtime/measurement",
-    "coerce",
-    "Dynamic -> a",
-    "reads typed Option(a) values stored by this module in the process dictionary",
-  ),
-  Allowed(
     "albedo/session/turn",
     "unsafe_coerce",
     "Dynamic -> a",
@@ -120,12 +114,6 @@ pub const reviewed: List(Allowed) = [
     "to_dynamic",
     "a -> Dynamic",
     "canonical upcast boxing Gleam terms as Dynamic for Erlang interop",
-  ),
-  Allowed(
-    "albedo_bytes/term_codec",
-    "unsafe_binary",
-    "Dynamic -> BitArray",
-    "post-erlang:is_binary whole-byte binary cast",
   ),
   Allowed(
     "albedo_bytes/text",
@@ -242,34 +230,16 @@ pub const reviewed: List(Allowed) = [
     "boxes and unboxes typed values stored under a module-private persistent_term key",
   ),
   Allowed(
-    "albedo_sdk/accounts",
-    "unsafe_coerce",
-    "Dynamic -> a",
-    "reads the typed account value last stored in this module's process-dictionary slot",
-  ),
-  Allowed(
     "albedo_sdk/image_codec",
     "coerce",
     "a -> b",
     "walks and rewrites persisted Erlang image terms (tuples, lists, maps, closures)",
   ),
   Allowed(
-    "albedo_sdk/network_context",
-    "unsafe_route",
-    "Dynamic -> Route",
-    "reads the Route value stored by this module in the process dictionary",
-  ),
-  Allowed(
     "albedo_sdk/peers",
     "from_dynamic",
     "Dynamic -> a",
     "unboxes a peer service value stored under its phantom-typed Key(service)",
-  ),
-  Allowed(
-    "albedo_sdk/skills/files",
-    "coerce",
-    "Dynamic -> a",
-    "reads the link-info memo Dict stored by this module in the process dictionary",
   ),
   Allowed(
     "aws_event_stream",

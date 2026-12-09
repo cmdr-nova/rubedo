@@ -10,6 +10,7 @@ import albedo_file/info
 import albedo_process/lock
 import albedo_protect
 import gleam/bit_array
+import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}
@@ -131,6 +132,45 @@ pub fn read_range(
           }
         }
       }
+  }
+}
+
+/// Read the next positive byte count. Empty bytes mark EOF. The reader is
+/// valid only inside the callback and on the process that opened it.
+pub type Reader =
+  fn(Int) -> Result(BitArray, Nil)
+
+/// Run a sequential read on one raw descriptor. Set read_ahead to 0 to
+/// disable buffering. The descriptor closes even if the callback raises.
+pub fn with_reader(
+  path: String,
+  read_ahead read_ahead: Int,
+  open_error open_error: e,
+  run run: fn(Reader) -> Result(a, e),
+) -> Result(a, e) {
+  use <- bool.guard(read_ahead < 0, Error(open_error))
+  let modes = case read_ahead {
+    0 -> [Read, Binary, Raw]
+    _ -> [Read, Binary, Raw, ReadAhead(read_ahead)]
+  }
+  use file <- result.try(
+    open_file(path, modes) |> result.replace_error(open_error),
+  )
+  albedo_protect.finally(run: fn() { run(read_chunk(file, _)) }, after: fn() {
+    close_file(file)
+  })
+}
+
+fn read_chunk(file: File, size: Int) -> Result(BitArray, Nil) {
+  case size > 0 {
+    False -> Error(Nil)
+    True -> {
+      let answer = file_read(file, size)
+      case answer == atom.to_dynamic(atom.create("eof")) {
+        True -> Ok(<<>>)
+        False -> decode.run(answer, ok_bytes()) |> result.replace_error(Nil)
+      }
+    }
   }
 }
 
@@ -967,6 +1007,7 @@ type File
 
 /// `file:open` and `file:write_file` modes, spelled as Erlang atoms.
 type Mode {
+  ReadAhead(Int)
   Read
   Write
   Binary
@@ -1040,6 +1081,9 @@ fn open_file(path: String, modes: List(Mode)) -> Result(File, Dynamic)
 
 @external(erlang, "file", "close")
 fn close_file(file: File) -> Dynamic
+
+@external(erlang, "file", "read")
+fn file_read(file: File, size: Int) -> Dynamic
 
 @external(erlang, "file", "pread")
 fn pread(file: File, at: Int, size: Int) -> Dynamic

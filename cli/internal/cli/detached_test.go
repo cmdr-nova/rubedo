@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"albedo/cli/internal/testutil"
 )
 
 // A detached start that never becomes ready ends its own child, through the
@@ -43,7 +45,7 @@ func TestAFailedStartStopsItsChild(t *testing.T) {
 	case <-time.After(20 * time.Second):
 		t.Fatal("the failed start did not return")
 	}
-	if data, err := os.ReadFile(stopped); err != nil || string(data) != "stopped\n" { //nolint:gosec // G304: test temp dir path
-		t.Fatalf("the child was not asked to stop: %q, %v", data, err)
+	if data := testutil.ReadFile(t, stopped); string(data) != "stopped\n" {
+		t.Fatalf("the child was not asked to stop: %q", data)
 	}
 }

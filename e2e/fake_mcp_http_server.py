@@ -37,7 +37,7 @@ import threading
 import time
 from collections.abc import Iterable, Sequence
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, Self, cast
+from typing import Any, Self, cast, override
 
 SESSION = "fake-session-1"
 MODERN = "2026-07-28"
@@ -202,6 +202,7 @@ class Handler(BaseHTTPRequestHandler):
     def mcp_server(self) -> Server:
         return cast("Server", self.server)
 
+    @override
     def log_message(self, *args: Any, **kwargs: Any) -> None:
         pass
 

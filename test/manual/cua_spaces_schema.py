@@ -15,11 +15,12 @@ import json
 import os
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, override
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
+from albedo_plugins import cua_spaces as spaces
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "python"))
-from albedo_plugins import cua_spaces as spaces  # noqa: E402
 
 OUT = ROOT / "test" / "harness" / "cua_spaces_schema.jsonl"
 USED = [
@@ -75,6 +76,7 @@ class _Recording(spaces._Schema):
         super().__init__(base)
         self.blobs: list[bytes] = []
 
+    @override
     def add_file(self, raw: bytes) -> list[str]:
         self.blobs.append(raw)
         return super().add_file(raw)

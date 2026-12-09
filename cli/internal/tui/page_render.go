@@ -2,7 +2,6 @@ package tui
 
 import (
 	"cmp"
-	"fmt"
 	"slices"
 	"strings"
 
@@ -155,7 +154,7 @@ func rowID(row PageRow) string {
 // pageNotice picks the wording for a finished action: the daemon's message
 // when it sent one, else the action's label.
 func pageNotice(msg pageActionExecutedMsg) string {
-	notice := fmt.Sprintf("%s completed", msg.Action.Label)
+	notice := msg.Action.Label + " completed"
 	if msg.Message != "" {
 		return msg.Message
 	}

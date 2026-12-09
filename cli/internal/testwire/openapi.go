@@ -3,6 +3,7 @@ package testwire
 import (
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,13 +19,13 @@ import (
 type Contract struct {
 	Document map[string]any
 	defs     map[string]any
-	mu       sync.Mutex
 	schemas  map[string]*jsonschema.Resolved
+	mu       sync.Mutex
 }
 
 // LoadContract reads docs/openapi.yaml under the repository root.
 func LoadContract(root string) (*Contract, error) {
-	data, err := os.ReadFile(filepath.Join(root, "docs", "openapi.yaml")) //nolint:gosec // reads docs/openapi.yaml from repo root in tests
+	data, err := fs.ReadFile(os.DirFS(filepath.Clean(root)), "docs/openapi.yaml")
 	if err != nil {
 		return nil, err
 	}

@@ -39,10 +39,10 @@ func (p pidfd) Signal(signal syscall.Signal) error {
 // Wait reports whether the process exited within d. A pidfd reads as ready
 // once its process exits.
 func (p pidfd) Wait(d time.Duration) bool {
-	if p < 0 || int(p) > math.MaxInt32 {
+	if p < 0 || p > math.MaxInt32 {
 		return false
 	}
-	fd := int32(p) //nolint:gosec // G115: bounds-checked above
+	fd := int32(p)
 	deadline := time.Now().Add(d)
 	for {
 		timeout := max(time.Until(deadline).Milliseconds(), 0)

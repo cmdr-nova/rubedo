@@ -9,6 +9,7 @@
 
 import albedo_bytes/term
 import albedo_file/info as file_info
+import albedo_process/pinned
 import albedo_protect
 import albedo_sdk/settings_store
 import gleam/dict.{type Dict}
@@ -74,9 +75,12 @@ type Parsed {
   Parsed(revision: Revision, outcome: Result(Entries, String), last: Entries)
 }
 
-type CacheKey {
-  MergedTable(owner: String)
-  ParsedLayer(owner: String, path: String)
+fn merged_tables() -> pinned.Pinned(#(List(Key), table)) {
+  pinned.new("albedo_sdk/layered_table/merged")
+}
+
+fn parsed_layers(owner: String) -> pinned.Pinned(Parsed) {
+  pinned.new("albedo_sdk/layered_table/parsed/" <> owner)
 }
 
 /// The merged table, rebuilt only when a layer changed.
@@ -84,15 +88,15 @@ pub fn table(source: Source(table)) -> Result(table, String) {
   albedo_protect.attempt(fn() {
     let resolved = list.map(source.layers, resolve(source, _))
     let key = list.map(resolved, key)
-    case get(MergedTable(source.owner), None) {
-      Some(#(cached, table)) if cached == key -> table
+    case pinned.get(merged_tables(), source.owner) {
+      Ok(#(cached, table)) if cached == key -> table
       _ -> {
         let table =
           source.build(
             list.map(resolved, fn(layer) { #(layer.name, layer.entries) }),
             list.map(resolved, report),
           )
-        let _ = put(MergedTable(source.owner), Some(#(key, table)))
+        pinned.put(merged_tables(), source.owner, #(key, table))
         table
       }
     }
@@ -103,9 +107,8 @@ pub fn table(source: Source(table)) -> Result(table, String) {
 /// Drops what is cached for a layer file that was just replaced: a new file
 /// can have the same size and mtime as the one before it.
 pub fn forget(owner: String, path: String) -> Nil {
-  let _ = erase(ParsedLayer(owner, path))
-  let _ = erase(MergedTable(owner))
-  Nil
+  pinned.erase(parsed_layers(owner), path)
+  pinned.erase(merged_tables(), owner)
 }
 
 fn resolve(source: Source(table), layer: Layer) -> Resolved {
@@ -136,8 +139,8 @@ fn resolve(source: Source(table), layer: Layer) -> Resolved {
           if size <= max_bytes
         -> {
           let revision = #(size, mtime)
-          case get(ParsedLayer(source.owner, path), None) {
-            Some(Parsed(cached, Ok(entries), _)) if cached == revision ->
+          case pinned.get(parsed_layers(source.owner), path) {
+            Ok(Parsed(cached, Ok(entries), _)) if cached == revision ->
               Resolved(
                 layer.name,
                 Some(path),
@@ -146,7 +149,7 @@ fn resolve(source: Source(table), layer: Layer) -> Resolved {
                 None,
                 entries,
               )
-            Some(Parsed(cached, Error(reason), last)) if cached == revision ->
+            Ok(Parsed(cached, Error(reason), last)) if cached == revision ->
               Resolved(
                 layer.name,
                 Some(path),
@@ -218,20 +221,20 @@ fn save(
 ) -> Resolved {
   case outcome {
     Ok(entries) -> {
-      let _ =
-        put(
-          ParsedLayer(source.owner, path),
-          Some(Parsed(revision, outcome, entries)),
-        )
+      pinned.put(
+        parsed_layers(source.owner),
+        path,
+        Parsed(revision, outcome, entries),
+      )
       Resolved(name, Some(path), Some(revision), True, None, entries)
     }
     Error(reason) -> {
       let last = last(source, path)
-      let _ =
-        put(
-          ParsedLayer(source.owner, path),
-          Some(Parsed(revision, outcome, last)),
-        )
+      pinned.put(
+        parsed_layers(source.owner),
+        path,
+        Parsed(revision, outcome, last),
+      )
       Resolved(name, Some(path), Some(revision), False, Some(reason), last)
     }
   }
@@ -239,9 +242,9 @@ fn save(
 
 /// The entries of the last good parse of `path`, if any.
 fn last(source: Source(table), path: String) -> Entries {
-  case get(ParsedLayer(source.owner, path), None) {
-    Some(Parsed(last:, ..)) -> last
-    None -> []
+  case pinned.get(parsed_layers(source.owner), path) {
+    Ok(Parsed(last:, ..)) -> last
+    Error(Nil) -> []
   }
 }
 
@@ -252,15 +255,6 @@ fn key(layer: Resolved) -> Key {
 fn report(layer: Resolved) -> Report {
   Report(layer.name, option.unwrap(layer.path, ""), layer.loaded, layer.error)
 }
-
-@external(erlang, "persistent_term", "get")
-fn get(key: CacheKey, default: Option(a)) -> Option(a)
-
-@external(erlang, "persistent_term", "put")
-fn put(key: CacheKey, value: Option(a)) -> Dynamic
-
-@external(erlang, "persistent_term", "erase")
-fn erase(key: CacheKey) -> Bool
 
 /// An entry map is already a dynamic value, which the table decoders read.
 pub fn entry_value(entry: Dict(String, Dynamic)) -> Dynamic {

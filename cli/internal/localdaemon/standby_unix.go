@@ -68,19 +68,17 @@ func runtimeDigest(options LocalOptions) string {
 	}
 	dir := filepath.Dir(resolved)
 	for _, app := range []string{filepath.Join(dir, "..", "lib", "albedo", "albedo"), filepath.Join(dir, "albedo"), filepath.Dir(filepath.Dir(dir))} {
-		//nolint:gosec // G304: reads sealed build digest sidecar in resolved application directory
-		data, err := os.ReadFile(filepath.Join(app, ".build-digest-v2"))
-		if err == nil && len(data) == 65 && data[64] == '\n' && strings.Trim(string(data[:64]), "0123456789abcdef") == "" {
-			return string(data[:64])
+		if digest := SealedBuildDigest(app); digest != "" {
+			return digest
 		}
 	}
 	return ""
 }
 
 type standbyRecord struct {
-	Pid    int    `json:"pid"`
 	Digest string `json:"digest"`
 	Socket string `json:"socket"`
+	Pid    int    `json:"pid"`
 }
 
 // liveStandby reads the record a standby of this build wrote and reports
@@ -170,11 +168,11 @@ func offer(conn *net.UnixConn, cmd *exec.Cmd, digest string, log *os.File) bool 
 	if err != nil {
 		return false
 	}
-	if len(request) > math.MaxUint32 {
+	requestBytes := len(request)
+	if requestBytes > math.MaxUint32 {
 		return false
 	}
-	//nolint:gosec // G115: len(request) is non-negative and checked against math.MaxUint32 above
-	message := binary.BigEndian.AppendUint32(nil, uint32(len(request)))
+	message := binary.BigEndian.AppendUint32(nil, uint32(requestBytes))
 	message = append(message, request...)
 	if conn.SetDeadline(time.Now().Add(standbySilence)) != nil {
 		return false

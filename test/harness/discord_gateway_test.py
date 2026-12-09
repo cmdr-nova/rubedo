@@ -22,16 +22,16 @@ import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Self
+from typing import Any, Self, override
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+import albedo_discord
+from discord_fake_support import FakeDiscord
+from network_support import TunnelProxy
+
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "e2e"), str(ROOT / "python")]
-import albedo_discord  # noqa: E402
-from discord_fake_support import FakeDiscord  # noqa: E402
-from network_support import TunnelProxy  # noqa: E402
 
 BOT = ROOT / "python" / "albedo_discord.py"
 ALICE = {"id": "100000000000000001", "username": "alice", "global_name": "Alice"}
@@ -244,6 +244,7 @@ def test_attachment_is_bounded_by_metadata_headers_and_body() -> None:
 
 
 class Gateway(contextlib.ExitStack):
+    @override
     def __enter__(self) -> Self:
         super().__enter__()
         try:

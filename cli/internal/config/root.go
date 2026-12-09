@@ -1,6 +1,7 @@
 package config
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 )
@@ -9,12 +10,13 @@ func isAlbedoRoot(dir string) bool {
 	if dir == "" {
 		return false
 	}
-	if _, err := os.Stat(filepath.Join(dir, "apps", "albedo", "gleam.toml")); err == nil { //nolint:gosec // probing candidate project root directory
-		if _, err := os.Stat(filepath.Join(dir, "apps", "albedo", "src", "albedo.gleam")); err == nil { //nolint:gosec // probing candidate project root directory
-			return true
+	root := os.DirFS(dir)
+	for _, marker := range []string{"apps/albedo/gleam.toml", "apps/albedo/src/albedo.gleam"} {
+		if _, err := fs.Stat(root, marker); err != nil {
+			return false
 		}
 	}
-	return false
+	return true
 }
 
 func ProjectRoot(buildRoot string) string {

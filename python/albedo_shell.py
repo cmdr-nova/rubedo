@@ -19,6 +19,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import FrameType
+lazy import time
 
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish", "nu"}
 CELL_PREFIX = "<albedo:"  # the filename every cell compiles under
@@ -308,9 +309,7 @@ def guard(event: str, args: tuple[object, ...]) -> None:
 def install() -> None:
     if not _STATE.installed:
         _STATE.installed = True
-        import time as _time  # noqa: PLC0415  # defer time import until audit hook install
-
-        real_sleep = _time.sleep
+        real_sleep = time.sleep
 
         def _guarded_sleep(seconds: float) -> None:
             if (
@@ -322,5 +321,5 @@ def install() -> None:
                 raise sleep_refusal(seconds)
             real_sleep(seconds)
 
-        setattr(_time, "sleep", _guarded_sleep)  # noqa: B010
+        setattr(time, "sleep", _guarded_sleep)  # noqa: B010
         sys.addaudithook(guard)

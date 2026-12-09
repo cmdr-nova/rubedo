@@ -23,11 +23,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "e2e"))
-import harness  # noqa: E402
-from harness import Albedo, Daemon, Provider, python, text  # noqa: E402
-from inspect_support import Inspection  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "e2e"))
+import harness
+from harness import ROOT, Albedo, Daemon, Provider, python, text
+from inspect_support import Inspection
 
 DEFINE = """import fractions
 answer = 7

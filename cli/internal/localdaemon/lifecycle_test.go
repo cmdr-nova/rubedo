@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/testutil"
 )
 
 const readyServer = `{"instance_id":"instance-a","protocol":4,"state":"ready","capabilities":{"durable_inputs":1,"session_replay":2,"collection_invalidation":1,"tool_progress":1},"build":"verified-build","digest":"verified-digest","extensions":[],"quota":[],"notices":[]}`
@@ -118,11 +119,7 @@ func TestDiscoveryChecksReportedPidAgainstTheRecord(t *testing.T) {
 			}
 			writeDiscovery(t, home, snapshot)
 			path := filepath.Join(home, "daemon.json")
-			//nolint:gosec // G304: reads daemon.json inside t.TempDir()
-			before, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatal(err)
-			}
+			before := testutil.ReadFile(t, path)
 			found, err := Discover(t.Context(), home)
 			if reported == snapshot.Pid {
 				if err != nil || found.Kind != Running || found.Server.Pid != reported {
@@ -134,10 +131,10 @@ func TestDiscoveryChecksReportedPidAgainstTheRecord(t *testing.T) {
 					t.Fatalf("mismatched daemon pid was not refused with its record: %+v, %v", found, err)
 				}
 			}
-			//nolint:gosec // G304: reads daemon.json inside t.TempDir()
-			after, err := os.ReadFile(path)
-			if err != nil || string(after) != string(before) {
-				t.Fatalf("discovery changed the record: %q, %v", after, err)
+
+			after := testutil.ReadFile(t, path)
+			if string(after) != string(before) {
+				t.Fatalf("discovery changed the record: %q", after)
 			}
 		})
 	}
@@ -190,10 +187,10 @@ func TestDiscoveryExplainsOlderProtocolWithoutTreatingItAsReady(t *testing.T) {
 					t.Fatalf("missing actionable protocol mismatch: %v", err)
 				}
 			}
-			//nolint:gosec // G304: reads daemon.json inside t.TempDir()
-			data, readErr := os.ReadFile(filepath.Join(home, "daemon.json"))
+
+			data := testutil.ReadFile(t, filepath.Join(home, "daemon.json"))
 			var retained daemon.ConnectionSnapshot
-			if readErr != nil || json.Unmarshal(data, &retained) != nil || retained != snapshot {
+			if json.Unmarshal(data, &retained) != nil || retained != snapshot {
 				t.Fatal("discovery changed the old daemon record")
 			}
 		})
@@ -216,9 +213,7 @@ func TestDiscoveryAndLauncherWaitHonorCancellation(t *testing.T) {
 					t.Skip("advisory locking requires Unix")
 				}
 				executable := filepath.Join(t.TempDir(), "unused-daemon")
-				if err := os.WriteFile(executable, []byte("#!/bin/sh\nexit 99\n"), 0o700); err != nil { //nolint:gosec // G306: test daemon wrapper script must be executable
-					t.Fatal(err)
-				}
+				testutil.WriteExecutable(t, executable, "#!/bin/sh\nexit 99\n")
 				t.Setenv("ALBEDO_DAEMON", executable)
 				lock, err := acquireLauncher(t.Context(), home)
 				if err != nil {

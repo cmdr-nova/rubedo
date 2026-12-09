@@ -24,6 +24,7 @@ import (
 	"albedo/cli/internal/config"
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/daemon/protocol"
+	"albedo/cli/internal/testutil"
 
 	tea "charm.land/bubbletea/v2"
 	uv "github.com/charmbracelet/ultraviolet"
@@ -111,11 +112,8 @@ func perfFixtureFor(tb testing.TB) perfFixture {
 	if path == "" {
 		return syntheticFixture()
 	}
-	//nolint:gosec // G304: ALBEDO_BENCH_FIXTURE is an explicit operator-chosen benchmark fixture path.
-	data, err := os.ReadFile(path)
-	if err != nil {
-		tb.Fatalf("ALBEDO_BENCH_FIXTURE: %v", err)
-	}
+
+	data := testutil.ReadFile(tb, path)
 	var captured capturedFixture
 	//nolint:musttag // daemon domain structs are serialized directly for local benchmark fixtures
 	if err := json.Unmarshal(data, &captured); err != nil {

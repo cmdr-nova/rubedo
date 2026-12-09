@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Never, SupportsIndex, Unpack, override
 
-from albedo_plugins.browser import _reported as reported
+from albedo_hook import reported
 from albedo_plugins.browser import hooks, paths, pixels
 from albedo_plugins.browser import javascript as js
 from albedo_plugins.browser.capture import (

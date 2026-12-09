@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"fmt"
 	"maps"
 	"slices"
 	"strconv"
@@ -372,7 +371,7 @@ func (m *LoginModel) selectAccountCmd(account daemon.Account) tea.Cmd {
 // straight to naming the new one.
 func (m *LoginModel) chooseAccount(account daemon.Account) tea.Cmd {
 	if account.Kind == "service" {
-		m.Status = fmt.Sprintf("%s is ready for use with tools; ctrl+x removes it", account.Label)
+		m.Status = account.Label + " is ready for use with tools; ctrl+x removes it"
 		return nil
 	}
 	m.SelectedAccount = &account

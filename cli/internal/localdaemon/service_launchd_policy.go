@@ -68,8 +68,7 @@ func observeLaunchdIdentity(ctx context.Context, home string, view ServiceView) 
 	if view.Class != ManagedService {
 		return view, nil
 	}
-	//nolint:gosec // G304: reads daemon.json in configured Albedo home directory
-	record, recordErr := os.Open(filepath.Join(home, "daemon.json"))
+	record, recordErr := os.DirFS(filepath.Clean(home)).Open("daemon.json")
 	if recordErr != nil {
 		view.Class = ServiceTransition
 		view.Problem = "daemon record changed while checking daemon identity"

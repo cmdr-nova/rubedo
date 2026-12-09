@@ -26,25 +26,22 @@ from unittest.mock import patch
 from urllib.request import build_opener
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
+import albedo_capture
+import albedo_cells
+import albedo_ssh
+import albedo_uv
+import hypothesis_profiles
+import scratch
+from albedo_api import PythonApi
+from albedo_capture import Capture
+from albedo_plugins import remote
+from albedo_plugins import run as local_run
+from fixtures.uv_release.uv_release_support import UvRelease
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "python"))
-import albedo_capture  # noqa: E402
-import albedo_cells  # noqa: E402
-import albedo_ssh  # noqa: E402
-import albedo_uv  # noqa: E402
-from albedo_api import PythonApi  # noqa: E402
-from albedo_capture import Capture  # noqa: E402
-from albedo_plugins import remote  # noqa: E402
-from albedo_plugins import run as local_run  # noqa: E402
-
-sys.path.insert(0, str(ROOT / "test"))
-from hypothesis import given, settings  # noqa: E402
-from hypothesis import strategies as st  # noqa: E402
-
-import hypothesis_profiles  # noqa: E402
-import scratch  # noqa: E402
-from fixtures.uv_release.uv_release_support import UvRelease  # noqa: E402
 
 # Temporary workspaces and homes go under this run's scratch directory, which
 # is removed at exit.
@@ -1211,9 +1208,10 @@ class SilentPipe:
         pass
 
 
-def captured(job: object) -> Capture:
+def captured(job: local_run.Job) -> Capture:
     """A local job's capture, with the spill state the kernel's capture keeps."""
-    return cast("Capture", getattr(job, "capture"))  # noqa: B009
+    assert isinstance(job.capture, Capture)
+    return job.capture
 
 
 def end_processes(argv: list[bytes]) -> None:
@@ -1463,7 +1461,7 @@ def test_a_late_pipe_refuses_past_the_replay_limit_wherever_it_ran() -> None:
             await over
             try:
                 await over.pipe(sys.executable, "-c", count)
-            except Exception as error:  # noqa: BLE001
+            except (ValueError, remote.RemoteExecutionError) as error:
                 return piped.strip(), str(error)
             raise AssertionError("a late pipe past the replay limit was accepted")
 
@@ -1604,7 +1602,7 @@ def test_a_spill_reads_live_and_a_damaged_one_refuses() -> None:
                 value = call(*args, **kwargs)
                 if inspect.isawaitable(value):
                     await value
-            except Exception as error:  # noqa: BLE001
+            except (OSError, ValueError, RuntimeError) as error:
                 assert message in str(error)
             else:
                 pytest.fail("accepted incomplete output")

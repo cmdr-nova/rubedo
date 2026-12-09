@@ -18,13 +18,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import beams
+
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
-sys.path.insert(0, str(HERE.parent))
-
-from support import ROOT  # noqa: E402
-
-import beams  # noqa: E402
 
 
 def main() -> int:
@@ -67,7 +65,7 @@ def main() -> int:
                 "loadfile",
                 *tests,
             ],
-            cwd=ROOT,
+            cwd=beams.ROOT,
             env=env,
             check=False,
         ).returncode

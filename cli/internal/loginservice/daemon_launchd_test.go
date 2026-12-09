@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"albedo/cli/internal/testutil"
 )
 
 // Hostile launchd output cannot be produced reliably through daemon E2E. These
@@ -23,10 +25,7 @@ var fixtureUnit = DaemonUnit{
 
 func nativeCapture(t *testing.T, name string) string {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("testdata/launchd", name+".txt")) //nolint:gosec // reads test fixture from testdata/launchd
-	if err != nil {
-		t.Fatal(err)
-	}
+	data := testutil.ReadFile(t, filepath.Join("testdata/launchd", name+".txt"))
 	return strings.NewReplacer("@UID@", strconv.Itoa(os.Getuid()), "@LABEL@", fixtureUnit.name,
 		"@PATH@", fixtureUnit.path, "@HOME@", fixtureUnit.home, "@LOG@", fixtureUnit.home+"/daemon.log",
 		"@PROGRAM@", "/opt/albedo/bin/albedo").Replace(string(data))
@@ -249,9 +248,7 @@ func fakeLaunchctl(t *testing.T, status int, stdout, stderr string) {
 	}
 	script := fmt.Sprintf("#!/bin/sh\nif [ \"$1\" = print-disabled ]; then printf 'disabled services = {\\n}\\n'; exit 0; fi\ncat %q\ncat %q >&2\nexit %d\n", filepath.Join(directory, "stdout"), filepath.Join(directory, "stderr"), status)
 	path := filepath.Join(directory, "launchctl")
-	if err := os.WriteFile(path, []byte(script), 0o700); err != nil { //nolint:gosec // writes executable test stub script in t.TempDir()
-		t.Fatal(err)
-	}
+	testutil.WriteExecutable(t, path, script)
 	t.Setenv("ALBEDO_LAUNCHCTL", path)
 }
 

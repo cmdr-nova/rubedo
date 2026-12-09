@@ -8,7 +8,7 @@ so these checks patch them inside a real kernel driven through its owner channel
 """
 
 import contextlib
-from typing import Any, Self
+from typing import Any, Self, override
 
 from kernel_owner_support import OwnerChannel
 
@@ -34,6 +34,7 @@ relieve, deliver_trace = kernel.albedo_spill.relieve, kernel.deliver_trace
 
 
 class Owner(contextlib.ExitStack):
+    @override
     def __enter__(self) -> Self:
         super().__enter__()
         try:

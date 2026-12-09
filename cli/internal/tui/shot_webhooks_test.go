@@ -32,6 +32,10 @@ func init() {
 		}
 		return keys
 	}
+	reveal := func(m *WebhooksPageModel) {
+		//nolint:gosec // G101: synthetic webhook secret fixture for screenshot gallery.
+		m.Reveal = &webhookSecret{Hook: "deploy", Session: "s", Secret: "whsec_9fQ2xLr7Tq1mZ0vBcW4yHs8dNe3KpA6u"}
+	}
 	tuishots.Register("webhooks",
 		tuishots.State{Name: "list", View: webhooksShot(nil)},
 		tuishots.State{Name: "list-agent-on", View: webhooksShot(func(m *WebhooksPageModel) { m.AgentManagement = true })},
@@ -85,19 +89,8 @@ func init() {
 			m, _ = m.Update(webhooksSavedMsg{Gen: m.Generation, Err: errors.New("daemon refused the change: a webhook named ci-deploys already wakes this session")})
 			return m.View()
 		}},
-		tuishots.State{Name: "reveal", View: func(w, h int) string {
-			m := webhooksModel(w, h, nil)
-			//nolint:gosec // G101: synthetic webhook secret fixture for screenshot gallery.
-			m.Reveal = &webhookSecret{Hook: "deploy", Session: "s", Secret: "whsec_9fQ2xLr7Tq1mZ0vBcW4yHs8dNe3KpA6u"}
-			return m.View()
-		}},
-		tuishots.State{Name: "reveal-copied", View: func(w, h int) string {
-			m := webhooksModel(w, h, nil)
-			//nolint:gosec // G101: synthetic webhook secret fixture for screenshot gallery.
-			m.Reveal = &webhookSecret{Hook: "deploy", Session: "s", Secret: "whsec_9fQ2xLr7Tq1mZ0vBcW4yHs8dNe3KpA6u"}
-			m, _ = m.Update(ctrl('l'))
-			return m.View()
-		}},
+		tuishots.State{Name: "reveal", View: webhooksShot(reveal)},
+		tuishots.State{Name: "reveal-copied", View: webhooksShot(reveal, ctrl('l'))},
 	)
 }
 

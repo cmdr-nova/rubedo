@@ -19,7 +19,7 @@ import json
 import time
 import urllib.error
 import urllib.request
-from typing import Any
+from typing import Any, override
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -44,7 +44,8 @@ TOOLS = [
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+    @override
+    def redirect_request(self, *_args: Any, **_kwargs: Any) -> None:
         return None
 
 
@@ -89,7 +90,7 @@ class Web:
         ) as response:
             return json.load(response)
 
-    def set_mcp(self, enabled: bool) -> dict[str, Any]:
+    def set_mcp(self, *, enabled: bool) -> dict[str, Any]:
         route = f"/sessions/{self.session}/configuration"
         with self.app.api(route) as response:
             json.load(response)
@@ -106,8 +107,8 @@ class Web:
             return json.load(response)
 
     def reconnect(self) -> None:
-        self.set_mcp(False)
-        self.set_mcp(True)
+        self.set_mcp(enabled=False)
+        self.set_mcp(enabled=True)
 
     def turn(self, prompt: str) -> list[dict[str, Any]]:
         before = len(self.provider.requests)
@@ -186,7 +187,7 @@ def test_sign_in_refresh_and_step_up() -> None:
         web.patch({"web": {"transport": "http", "url": web.server.url}})
         auth = web.auth_state()
         assert auth["state"] == "needs_sign_in", auth
-        web.set_mcp(True)
+        web.set_mcp(enabled=True)
         requests = web.turn("anything there?")
         assert mcp_operations(requests[0]) == []
         assert "needs the user to sign in" in json.dumps(requests[0])

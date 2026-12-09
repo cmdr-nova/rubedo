@@ -21,7 +21,7 @@ import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from types import TracebackType
-from typing import Any, Self
+from typing import Any, Self, override
 from urllib.parse import quote
 
 import pytest
@@ -238,6 +238,7 @@ class AcpSessionCase(AcpCase):
         self.prepare = prepare
         self.script: Callable[[dict[str, Any]], Reply] = lambda request: text("ok")
 
+    @override
     def __enter__(self) -> Self:
         try:
 
@@ -411,6 +412,7 @@ class AcpTurns(AcpSessionCase):
                 self.end_headers()
                 self.wfile.write(b"fetched")
 
+            @override
             def log_message(self, *args: Any, **kwargs: Any) -> None:
                 pass
 

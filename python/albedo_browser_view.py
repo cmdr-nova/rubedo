@@ -772,10 +772,7 @@ async def run(arguments: list[str]) -> int:
         for task in (pump, reader, ended, *view.tasks):
             task.cancel()
         await view.report_closed("the browser view ended")
-        try:  # noqa: SIM105
-            await ws.close()
-        except Exception:  # noqa: BLE001, S110
-            pass
+        await ws.close()
     return 0
 
 

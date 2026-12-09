@@ -28,9 +28,8 @@ func main() {
 }
 
 func generate(check bool) error {
-	root := filepath.Join("..", "..", "..")
-	//nolint:gosec // G304: reads repository OpenAPI spec from fixed relative path
-	data, err := os.ReadFile(filepath.Join(root, "docs", "openapi.yaml"))
+	const root = "../../.."
+	data, err := os.ReadFile(root + "/docs/openapi.yaml")
 	if err != nil {
 		return err
 	}

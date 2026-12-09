@@ -125,16 +125,15 @@ def test_python_request_handlers_match_types() -> None:
     tree = ast.parse((PYTHON / "albedo_cells.py").read_text())
     handled: set[str] = set()
     for node in ast.walk(tree):
-        if (
-            isinstance(node, ast.Compare)
-            and isinstance(node.left, ast.Subscript)
-            and isinstance(node.left.value, ast.Name)
-            and node.left.value.id == "message"
-            and isinstance(node.left.slice, ast.Constant)
-            and node.left.slice.value == "type"
-        ):
-            for value in node.comparators:
-                handled |= strings(value)
+        match node:
+            case ast.Compare(
+                left=ast.Subscript(
+                    value=ast.Name(id="message"), slice=ast.Constant(value="type")
+                ),
+                comparators=comparators,
+            ):
+                for value in comparators:
+                    handled |= strings(value)
     assert handled == incoming
     # Inbound validation dispatches on `type` in the two parsers, so
     # their branches must cover the typed members above (plus `cells`).

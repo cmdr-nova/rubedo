@@ -11,8 +11,10 @@ errors load with the kernel; the rest loads on first use, so a kernel that
 never drives a browser does not hold it.
 """
 
-# Lazy submodules use these after the kernel replaces its startup sys.path entry.
-from albedo_hook import reported as _reported  # noqa: F401
+# Cache top-level modules before the kernel replaces its startup sys.path entry.
+# The browser package keeps its own search path for its lazy submodules.
+import albedo_hook  # noqa: F401
+import albedo_ws  # noqa: F401
 from albedo_plugins.browser.api import (
     BrowserApi as BrowserApi,
 )
@@ -43,8 +45,6 @@ from albedo_plugins.browser.errors import (
     UnsupportedOperation,
     WaitTimeout,
 )
-from albedo_ws import ConnectionClosed as _ConnectionClosed  # noqa: F401
-from albedo_ws import SimpleWebSocketClient as _SimpleWebSocketClient  # noqa: F401
 lazy from albedo_plugins.browser.events import EventScope
 lazy from albedo_plugins.browser.launch import cleanup_all as cleanup_all
 lazy from albedo_plugins.browser.launch import spawn

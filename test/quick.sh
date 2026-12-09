@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck source-path=SCRIPTDIR/..
 # The static checks, in two groups (robot-docs/testing.md#static-checks):
 #
 #   hygiene     formatting, lint, dead code, lockfiles, and documentation links
@@ -117,7 +118,6 @@ for arg in "$@"; do
 done
 ((${#selected[@]})) || selected=("${hygiene[@]}" "${compliance[@]}")
 
-# shellcheck source=/dev/null
 source test/resources.sh
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT

@@ -815,7 +815,8 @@ async def read(instance: str | ColabInstance, path: str) -> str:
 def _pull(
     url: str,
     local: Path,
-    resume: bool,  # noqa: FBT001
+    *,
+    resume: bool,
     route: albedo_proxy.Route | None,
 ) -> Path:
     local = local.expanduser()
@@ -867,7 +868,9 @@ async def pull(
     """
     route = "/files/" + urllib.parse.quote(remote.lstrip("/"), safe="/")
     url = await _runtime_url(instance, route)
-    return await asyncio.to_thread(_pull, url, Path(local), resume, await _route())
+    return await asyncio.to_thread(
+        _pull, url, Path(local), resume=resume, route=await _route()
+    )
 
 
 class Colab:

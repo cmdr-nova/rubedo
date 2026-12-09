@@ -3,6 +3,7 @@
 
 import albedo_clock
 import albedo_file
+import albedo_process/local
 import albedo_process/registry.{type Registry}
 import albedo_sdk/credential_store
 import albedo_sdk/settings_store
@@ -493,18 +494,16 @@ fn limits_table() -> Atom {
 /// process, so the failure it ends with is explained against that account
 /// rather than the one it started on.
 pub fn served(slot: slot, account: account) -> Nil {
-  put(#(atom.create("albedo_accounts"), atom.create("served"), slot), account)
-  Nil
+  local.put(served_key(slot), account)
 }
 
 /// The account `served` last recorded for `slot`, else `first`.
 pub fn last_served(slot: slot, first: account) -> account {
-  let saved =
-    get(#(atom.create("albedo_accounts"), atom.create("served"), slot))
-  case saved == atom.to_dynamic(atom.create("undefined")) {
-    True -> first
-    False -> unsafe_coerce(saved)
-  }
+  option.unwrap(local.get(served_key(slot)), first)
+}
+
+fn served_key(slot: slot) -> local.Key(slot, account) {
+  local.key("albedo_sdk/accounts/served", slot)
 }
 
 /// A limit's end as /login shows it: `HH:MM` today, else with the date.
@@ -524,15 +523,6 @@ pub fn local_time(ms: Int) -> String {
 fn pad(number: Int, width: Int) -> String {
   int.to_string(number) |> string.pad_start(width, "0")
 }
-
-@external(erlang, "erlang", "get")
-fn get(key: key) -> Dynamic
-
-@external(erlang, "erlang", "put")
-fn put(key: key, value: value) -> Dynamic
-
-@external(erlang, "gleam_stdlib", "identity")
-fn unsafe_coerce(value: Dynamic) -> a
 
 /// A daemon-wide increasing integer, so two assignments in the same
 /// millisecond still order.

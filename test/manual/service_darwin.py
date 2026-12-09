@@ -20,9 +20,8 @@ from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "e2e"))
-from harness import Albedo, Provider, alive, python, text, wait_until  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "e2e"))
+from harness import ROOT, Albedo, Provider, alive, python, text, wait_until
 
 LAUNCHCTL = "/bin/launchctl"
 # Runner-only settings that must never reach the managed daemon.

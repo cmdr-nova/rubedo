@@ -12,7 +12,6 @@ import os
 import pickle
 import shutil
 import subprocess
-import sys
 import tempfile
 from collections.abc import Generator
 from contextlib import ExitStack, closing, contextmanager
@@ -20,22 +19,16 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "python"))
-sys.path.insert(0, str(ROOT / "test"))
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-
-from hypothesis import given, settings  # noqa: E402
-from hypothesis import strategies as st  # noqa: E402
-
-import albedo_capture  # noqa: E402
-import hypothesis_profiles  # noqa: E402
-import scratch  # noqa: E402
-from albedo_plugins import colab, view  # noqa: E402
-from albedo_plugins import files as files_plugin  # noqa: E402
-from albedo_plugins import run as run_plugin  # noqa: E402
-from job_wake_test import Owner  # noqa: E402
+import albedo_capture
+import hypothesis_profiles
+import scratch
+from albedo_plugins import colab, view
+from albedo_plugins import files as files_plugin
+from albedo_plugins import run as run_plugin
+from job_owner_support import Owner
 
 scratch.claim("harness")
 
@@ -76,12 +69,12 @@ def test_targets_accepts_str_pathlike_and_mixed_sequences(
 
     if single:
         kind, raw = items[0]
-        arg: object = make(kind, raw)
+        arg = make(kind, raw)
         expected = [Path(raw).expanduser()]
     else:
         arg = [make(kind, raw) for kind, raw in items]
         expected = [Path(raw).expanduser() for _, raw in items]
-    assert files_plugin._targets(arg) == expected  # type: ignore[arg-type]
+    assert files_plugin._targets(arg) == expected
 
 
 def test_find_and_paths_accept_path_and_pathlike_in_kernel() -> None:

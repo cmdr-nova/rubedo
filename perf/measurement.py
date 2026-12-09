@@ -16,10 +16,10 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "e2e"), str(ROOT / "test"), str(ROOT / "test/manual")]
-from inspect_support import Inspection, inspection_node  # noqa: E402
-from manual.agent_density import linux_home, processes  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "test"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "e2e"))
+from inspect_support import Inspection, inspection_node
+from manual.agent_density import linux_home, processes
 
 
 def tree(app: Any, *, others: bool = False) -> list[dict[str, Any]]:

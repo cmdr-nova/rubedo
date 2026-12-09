@@ -19,9 +19,16 @@ const unscaled_process_functions = ["sleep", "send_after"]
 /// daemon boundaries rather than simulated domain delays, or schedule delays
 /// already scaled against `albedo_clock.system_ms()`.
 const unscaled_edges = [
-  "albedo/session", "albedo/observation/inspection", "albedo/observation/stalls",
-  "albedo/http/listener", "albedo/kernel/driver", "albedo/lifecycle/iroh",
-  "albedo_process/memo", "albedo_http/pool", "albedo_ext_warm/extension",
+  #("albedo/session", "send_after"),
+  #("albedo/observation/inspection", "sleep"),
+  #("albedo/observation/stalls", "send_after"),
+  #("albedo/http/listener", "sleep"),
+  #("albedo/kernel/driver", "send_after"),
+  #("albedo/kernel/driver", "sleep"),
+  #("albedo/lifecycle/iroh", "send_after"),
+  #("albedo_process/memo", "send_after"),
+  #("albedo_http/pool", "send_after"),
+  #("albedo_ext_warm/extension", "send_after"),
 ]
 
 const time_modules = ["erlang", "os", "calendar"]
@@ -45,15 +52,19 @@ pub fn rule(index: Index) -> rule.Rule {
       case modules {
         [] -> []
         _ -> {
-          let check_unscaled =
-            list.any(modules, fn(path) { !list.contains(unscaled_edges, path) })
+          let prohibited =
+            list.filter(unscaled_process_functions, fn(function) {
+              list.any(modules, fn(path) {
+                !list.contains(unscaled_edges, #(path, function))
+              })
+            })
           let checked =
             rule.new(name: "albedo_clock")
             |> rule.with_simple_import_visitor(visitor: on_import)
             |> rule.with_simple_function_visitor(visitor: on_function)
           list.append(
             rule.visit_module(module:, schema: checked, source:).0,
-            unscaled_calls(module, check_unscaled),
+            unscaled_calls(module, prohibited),
           )
         }
       }
@@ -63,12 +74,9 @@ pub fn rule(index: Index) -> rule.Rule {
 
 fn unscaled_calls(
   module: glance.Module,
-  check_process: Bool,
+  prohibited: List(String),
 ) -> List(rule.RuleError) {
-  let process_qualifiers = case check_process {
-    True -> import_qualifiers(module, process_module, "process")
-    False -> []
-  }
+  let process_qualifiers = import_qualifiers(module, process_module, "process")
   let clock_qualifiers = import_qualifiers(module, owner, owner)
   let unqualified =
     list.flat_map(module.imports, fn(definition) {
@@ -82,10 +90,10 @@ fn unscaled_calls(
             }
           })
         False ->
-          case check_process && imported.module == process_module {
+          case imported.module == process_module {
             True ->
               list.filter_map(imported.unqualified_values, fn(value) {
-                case list.contains(unscaled_process_functions, value.name) {
+                case list.contains(prohibited, value.name) {
                   True -> Ok(process_error(value.name, imported.location))
                   False -> Error(Nil)
                 }
@@ -108,7 +116,7 @@ fn unscaled_calls(
             True -> [os_clock_error(span)]
             False ->
               case
-                list.contains(unscaled_process_functions, function)
+                list.contains(prohibited, function)
                 && list.contains(process_qualifiers, qualifier)
               {
                 True -> [process_error(function, span)]

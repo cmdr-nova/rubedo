@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { Terminal } from '@xterm/xterm';
   import { FitAddon } from '@xterm/addon-fit';
   import { WebLinksAddon } from '@xterm/addon-web-links';
@@ -38,8 +38,7 @@
   // follows, and the glyph atlas is drawn again once per gesture.
   const getBoard = windowBoard();
   const zoom = $derived((windowId && getBoard()?.zoomOf(windowId)) || 1);
-  // svelte-ignore state_referenced_locally
-  let drawn = $state(zoom);
+  let drawn = $state(untrack(() => zoom));
   $effect(() => {
     const next = zoom;
     const timer = setTimeout(() => (drawn = next), SETTLE);
@@ -90,8 +89,7 @@
   let running = $state(true);
   let exitCode = $state<number | null>(null);
   let shell = $state('sh');
-  // svelte-ignore state_referenced_locally
-  let currentCwd = $state(cwd);
+  let currentCwd = $state(untrack(() => cwd));
   let error = $state<string | null>(null);
 
   // The client's colours are color-mix() expressions; a probe's computed colour

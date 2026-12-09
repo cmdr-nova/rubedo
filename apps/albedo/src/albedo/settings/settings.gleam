@@ -534,12 +534,10 @@ fn profile_change(
   use old <- result.try(object_or_invalid(get_or(profiles, name, empty())))
   let public = translate(dict.delete(change, "api_key"), provider_fields())
   let complete = dict.merge(old, public)
-  let endpoint = case get_or(complete, "baseUrl", dynamic.string("")) {
-    endpoint ->
-      case is_null(endpoint) {
-        True -> dynamic.string("")
-        False -> endpoint
-      }
+  let endpoint = get_or(complete, "baseUrl", dynamic.string(""))
+  let endpoint = case is_null(endpoint) {
+    True -> dynamic.string("")
+    False -> endpoint
   }
   let standard =
     complete

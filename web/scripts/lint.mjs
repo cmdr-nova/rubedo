@@ -8,10 +8,6 @@ const rules = [
     why: 'crypto.randomUUID only exists in secure contexts (https or localhost); use uuidv7 from api.ts',
   },
   {
-    pattern: /<[a-z][^>]*\sautofocus\b/,
-    why: 'autofocus does not take inside a flow node or a mounted window; focus with an attachment',
-  },
-  {
     pattern: /svelte-flow__node\s*>\s*\.window-slot/,
     why: 'where a window sits is board.placeOf, on its slot as data-place; do not read it off its ancestors',
   },
@@ -27,10 +23,13 @@ const rules = [
 // by a dialog, window body, or viewport edge.
 const fileRules = [
   {
+    test: (text) => /<[a-z][^>]*\s(?:autofocus\b|\{autofocus\})/.test(text),
+    why: 'autofocus does not take inside a flow node or a mounted window; focus with an attachment',
+  },
+  {
     test: (text) =>
       /(?:top|bottom):\s*calc\(100%\s*\+/.test(text) &&
       !/\b(?:fit|fitted)\b/.test(text),
-    except: ['lib/chat/Chat.svelte'],
     why: 'anchored popovers (top/bottom: calc(100% + ...)) must use fit or fitted from popover.ts so they stay inside their clipping container and viewport',
   },
 ];
@@ -54,14 +53,14 @@ for await (const path of sources(root)) {
   const text = await readFile(path, 'utf8');
   const lines = text.split('\n');
   lines.forEach((line, at) => {
-    for (const { pattern, why, except = [] } of rules) {
-      if (!pattern.test(line) || except.includes(rel)) continue;
+    for (const { pattern, why } of rules) {
+      if (!pattern.test(line)) continue;
       console.error(`src/${rel}:${at + 1}: ${why}`);
       process.exitCode = 1;
     }
   });
-  for (const { test, why, except = [] } of fileRules) {
-    if (except.includes(rel) || !test(text)) continue;
+  for (const { test, why } of fileRules) {
+    if (!test(text)) continue;
     console.error(`src/${rel}: ${why}`);
     process.exitCode = 1;
   }

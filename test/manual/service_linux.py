@@ -17,9 +17,23 @@ from typing import Any
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "e2e"))
-from harness import Albedo, Provider, alive, python, text, wait_until  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "e2e"))
+from harness import ROOT, Albedo, Provider, alive, python, text, wait_until
+
+
+def systemctl(
+    *args: str,
+    check: bool = True,
+    stdout: int | None = None,
+    capture_output: bool = False,
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(  # noqa: S603
+        ["systemctl", "--user", *args],  # noqa: S607
+        check=check,
+        stdout=stdout,
+        capture_output=capture_output,
+        text=True,
+    )
 
 
 def run() -> None:
@@ -59,21 +73,17 @@ def run() -> None:
             )
 
             def state() -> dict[str, str]:
-                output = subprocess.check_output(  # noqa: S603
-                    [  # noqa: S607
-                        "systemctl",
-                        "--user",
-                        "show",
-                        unit,
-                        "-p",
-                        "MainPID",
-                        "-p",
-                        "ActiveState",
-                        "-p",
-                        "NRestarts",
-                    ],
-                    text=True,
-                )
+                output = systemctl(
+                    "show",
+                    unit,
+                    "-p",
+                    "MainPID",
+                    "-p",
+                    "ActiveState",
+                    "-p",
+                    "NRestarts",
+                    stdout=subprocess.PIPE,
+                ).stdout
                 return dict(line.split("=", 1) for line in output.splitlines())
 
             def cell(code: str) -> dict[str, Any]:
@@ -109,10 +119,7 @@ def run() -> None:
             app.daemon.await_ready()
             adopted = cell("survivor += 1\n(survivor, os.getpid())")
             assert adopted["value"] == f"(42, {kernel_pid})", adopted
-            subprocess.run(  # noqa: S603
-                ["systemctl", "--user", "stop", unit],  # noqa: S607
-                check=True,
-            )
+            systemctl("stop", unit)
             assert alive(kernel_pid)
             app.daemon.connection = None
             app.cli("daemon")
@@ -146,33 +153,22 @@ def run() -> None:
             try:
                 app.daemon.connection = None
                 app.daemon.await_ready()
-                subprocess.run(  # noqa: S603
-                    ["systemctl", "--user", "reset-failed", unit],  # noqa: S607
-                    check=True,
-                )
-                subprocess.run(  # noqa: S603
-                    ["systemctl", "--user", "start", unit],  # noqa: S607
-                    check=False,
-                    capture_output=True,
-                )
+                systemctl("reset-failed", unit)
+                systemctl("start", unit, check=False, capture_output=True)
                 wait_until(
                     lambda: state()["ActiveState"] == "failed",
                     10,
                     "contended service did not fail",
                 )
-                status = subprocess.check_output(  # noqa: S603
-                    [  # noqa: S607
-                        "systemctl",
-                        "--user",
-                        "show",
-                        unit,
-                        "-p",
-                        "ExecMainStatus",
-                        "-p",
-                        "NRestarts",
-                    ],
-                    text=True,
-                )
+                status = systemctl(
+                    "show",
+                    unit,
+                    "-p",
+                    "ExecMainStatus",
+                    "-p",
+                    "NRestarts",
+                    stdout=subprocess.PIPE,
+                ).stdout
                 assert "ExecMainStatus=75" in status and "NRestarts=0" in status, status
                 app.cli("daemon", "--stop", "--kernels")
                 direct.wait(timeout=10)
@@ -201,27 +197,11 @@ def run() -> None:
                     + ".service"
                 )
             if unit is not None:
-                subprocess.run(  # noqa: S603
-                    ["systemctl", "--user", "stop", unit],  # noqa: S607
-                    capture_output=True,
-                    check=False,
-                )
-                subprocess.run(  # noqa: S603
-                    ["systemctl", "--user", "disable", unit],  # noqa: S607
-                    capture_output=True,
-                    check=False,
-                )
+                systemctl("stop", unit, capture_output=True, check=False)
+                systemctl("disable", unit, capture_output=True, check=False)
                 (actual_config / "systemd/user" / unit).unlink(missing_ok=True)
-                subprocess.run(
-                    ["systemctl", "--user", "daemon-reload"],  # noqa: S607
-                    capture_output=True,
-                    check=False,
-                )
-                subprocess.run(  # noqa: S603
-                    ["systemctl", "--user", "reset-failed", unit],  # noqa: S607
-                    capture_output=True,
-                    check=False,
-                )
+                systemctl("daemon-reload", capture_output=True, check=False)
+                systemctl("reset-failed", unit, capture_output=True, check=False)
             app.__exit__(None, None, None)
             provider.release()
 

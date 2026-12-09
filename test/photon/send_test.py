@@ -16,7 +16,7 @@ class Refusing:
     def __init__(self, status: str, code: str) -> None:
         self.trailers = {"grpc-status": str(status), "error-code": code}
 
-    async def unary(self, method: str, payload: bytes) -> Message:
+    async def unary(self, _method: str, _payload: bytes) -> Message:
         raise RpcError(self.trailers)
 
 

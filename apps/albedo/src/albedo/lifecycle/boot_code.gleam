@@ -315,15 +315,13 @@ fn clone_paths(
   cache: Charlist,
   paths: List(#(Atom, Charlist)),
 ) -> Result(List(#(Atom, Charlist)), Nil) {
-  let python = case os_type() {
-    #(_, family) ->
-      case atom.to_string(family) {
-        "darwin" ->
-          python_tree.local_paths()
-          |> result.map(fn(paths) { paths.0 })
-          |> result.replace_error(Nil)
-        _ -> Error(Nil)
-      }
+  let #(_, family) = os_type()
+  let python = case atom.to_string(family) {
+    "darwin" ->
+      python_tree.local_paths()
+      |> result.map(fn(paths) { paths.0 })
+      |> result.replace_error(Nil)
+    _ -> Error(Nil)
   }
   case paths, python {
     [], _ -> Ok([])

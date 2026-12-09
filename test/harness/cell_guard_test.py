@@ -10,15 +10,9 @@ show the refusal only through a real kernel; these tests call the guard
 through `compile_cell` directly.
 """
 
-import sys
-from pathlib import Path
-
 import pytest
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "python"))
-
-from albedo_cells import compile_cell  # noqa: E402
+from albedo_cells import compile_cell
 
 GUIDANCE = (
     "open(path, 'w') truncates the file before evaluating .write(...) arguments; "

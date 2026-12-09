@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -55,8 +56,8 @@ var webBuild = sync.OnceValue(func() string {
 // line, and the web files directory it serves (ALBEDO_WEB_DIST).
 type gatewayLaunch struct {
 	Executable string
-	Args       []string
 	WebDist    string
+	Args       []string
 }
 
 // startWebGateway starts a detached gateway and returns once it serves.
@@ -118,7 +119,7 @@ func selectWebDist(recorded *webui.Manifest, projectRoot string) (string, error)
 	}
 	candidates = append(candidates, filepath.Join(projectRoot, "web", "dist"))
 	for _, dist := range candidates {
-		if info, err := os.Stat(filepath.Join(dist, "index.html")); err == nil && !info.IsDir() { //nolint:gosec // G703: ALBEDO_WEB_DIST is intentionally user-configured
+		if info, err := fs.Stat(os.DirFS(dist), "index.html"); err == nil && !info.IsDir() {
 			return absolutePath(dist), nil
 		}
 	}

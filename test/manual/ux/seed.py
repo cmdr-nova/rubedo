@@ -114,9 +114,16 @@ def web_deps_argv() -> list[str] | None:
 def web_build(dist: Path) -> list[str]:
     """The command that builds the web client into dist, never web/dist."""
     return dev_argv(
-        "npm", "--prefix", str(ROOT / "web"), "run", "build", "--",
-        "--outDir", str(dist), "--emptyOutDir",
-    )  # fmt: skip
+        "npm",
+        "--prefix",
+        str(ROOT / "web"),
+        "run",
+        "build",
+        "--",
+        "--outDir",
+        str(dist),
+        "--emptyOutDir",
+    )
 
 
 def daemon_env(home: Path, daemon: str, parent: int) -> dict[str, str]:

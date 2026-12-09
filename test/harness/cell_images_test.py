@@ -5,7 +5,7 @@ these checks use the real kernel through the shared owner channel.
 """
 
 import contextlib
-from typing import Any, Self
+from typing import Any, Self, override
 
 from kernel_owner_support import OwnerChannel
 from media_capture_support import IMAGE, PNG
@@ -23,6 +23,7 @@ def finished_images():
 
 
 class Owner(contextlib.ExitStack):
+    @override
     def __enter__(self) -> Self:
         super().__enter__()
         try:

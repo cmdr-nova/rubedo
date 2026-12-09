@@ -187,8 +187,7 @@ pub fn source_page(
     pending -> keep_grapheme(page, pending)
   }
   let content = page.kept |> list.reverse |> string.concat
-  // nolint: albedo_text_scalars -- Page offsets count graphemes.
-  Ok(#(content, offset + string.length(content), page.more))
+  Ok(#(content, offset + list.length(page.kept), page.more))
 }
 
 fn consume(page: TextPage, text: String) -> TextPage {

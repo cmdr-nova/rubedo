@@ -7,6 +7,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"albedo/cli/internal/testutil"
 )
 
 // A web registration another tool declared (home-manager, nix-darwin) belongs
@@ -36,8 +38,8 @@ func TestDeclaredWebRegistrationCannotBeReplacedByCLI(t *testing.T) {
 			t.Fatalf("%v replaced the declared registration", args)
 		}
 	}
-	if data, err := os.ReadFile(declared); err != nil || string(data) != original { //nolint:gosec // G304: test temp dir path
-		t.Fatalf("declared registration changed: %q (%v)", data, err)
+	if data := testutil.ReadFile(t, declared); string(data) != original {
+		t.Fatalf("declared registration changed: %q", data)
 	}
 	for _, call := range serviceCalls(t, calls) {
 		if fields := strings.Fields(call); len(fields) > 1 && fields[1] != "show" {

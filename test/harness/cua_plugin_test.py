@@ -17,16 +17,13 @@ import contextlib
 import json
 import os
 import struct
-import sys
 import tempfile
 import zlib
 from pathlib import Path
-from typing import Any, Self, cast
+from typing import Any, Self, cast, override
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "python"))
-from albedo_plugins import cua as cua_module  # noqa: E402
-from albedo_plugins.cua import CuaError, cua  # noqa: E402
+from albedo_plugins import cua as cua_module
+from albedo_plugins.cua import CuaError, cua
 
 
 def png_bytes(width: int, height: int) -> bytes:
@@ -264,6 +261,7 @@ for raw in sys.stdin:
 
 
 class Plugin(contextlib.ExitStack):
+    @override
     def __enter__(self) -> Self:
         super().__enter__()
         try:

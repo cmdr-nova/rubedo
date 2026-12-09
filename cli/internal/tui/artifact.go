@@ -89,9 +89,11 @@ func openArtifactCmd(conn *daemon.Connection, openBrowser func(string), id strin
 
 func findOrStartWeb(ctx context.Context) (string, error) {
 	path := webui.ManifestPath()
-	//nolint:contextcheck // webui.ManifestAlive probes with its own 250ms HTTP client timeout and takes no context
-	if manifest, err := webui.ReadManifest(path); err == nil && webui.ManifestAlive(manifest) {
+	if manifest, err := webui.ReadManifest(path); err == nil && webui.ManifestAliveContext(ctx, manifest) {
 		return manifest.URL, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
 	}
 	executable, err := component.Path("web")
 	if err != nil {
@@ -141,8 +143,7 @@ func launchWeb(ctx context.Context, executable, path string, extra ...string) (s
 			}
 			exited = nil // it started its background server and left
 		case <-ticker.C:
-			//nolint:contextcheck // webui.ManifestAlive probes with its own 250ms HTTP client timeout and takes no context
-			if manifest, err := webui.ReadManifest(path); err == nil && webui.ManifestAlive(manifest) {
+			if manifest, err := webui.ReadManifest(path); err == nil && webui.ManifestAliveContext(ctx, manifest) {
 				return manifest.URL, nil
 			}
 		}

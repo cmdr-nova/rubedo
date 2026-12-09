@@ -219,8 +219,6 @@ linters:
     nolintlint:
       require-explanation: true
       require-specific: true
-    perfsprint:
-      strconcat: false
     revive:
       rules:
         - name: blank-imports
@@ -251,14 +249,9 @@ linters:
     staticcheck:
       checks:
         - all
-        - -ST1000
-        - -ST1020
-        - -ST1021
-        - -ST1022
   exclusions:
-    generated: lax
+    generated: strict
     paths:
-      - '.*\.gen\.go$'
       - '^third_party/'
     rules:
       - path: '.*_test\.go$'
@@ -288,7 +281,6 @@ formatters:
       local-prefixes:
         - albedo/cli
   exclusions:
-    generated: lax
+    generated: strict
     paths:
-      - '.*\.gen\.go$'
       - '^third_party/'

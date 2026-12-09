@@ -27,9 +27,9 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, BinaryIO
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "test"))
-import beams  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "test"))
+import beams
+from beams import ROOT as ROOT
 
 
 def write_message(stream: BinaryIO, message: object) -> None:

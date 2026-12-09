@@ -13,25 +13,19 @@ import asyncio
 import contextlib
 import json
 import struct
-import sys
 import warnings
 from pathlib import Path
-from typing import Any, Self
+from typing import Any, Self, override
 
 import pytest
+from hypothesis import example, given, settings
+from hypothesis import strategies as st
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "python"))
-sys.path.insert(0, str(ROOT / "test"))
-sys.path.insert(0, str(ROOT / "test" / "harness"))
-from hypothesis import example, given, settings  # noqa: E402
-from hypothesis import strategies as st  # noqa: E402
-
-import hypothesis_profiles  # noqa: E402
-from albedo_plugins import cua_spaces as spaces  # noqa: E402
-from albedo_plugins.cua import CuaError  # noqa: E402
-from cua_spaces_support import FakeSpacesd  # noqa: E402
-from kernel_owner_support import Kernel  # noqa: E402
+import hypothesis_profiles
+from albedo_plugins import cua_spaces as spaces
+from albedo_plugins.cua import CuaError
+from cua_spaces_support import FakeSpacesd
+from kernel_owner_support import Kernel
 
 F = spaces._Field
 
@@ -336,7 +330,7 @@ class _Lost:
     def __init__(self, unwritten: bool) -> None:
         self.unwritten, self.written = unwritten, False
 
-    async def send(self, data: bytes) -> None:
+    async def send(self, _data: bytes) -> None:
         if self.unwritten:
             raise spaces._NotSent("gone before sending")
         self.written = True
@@ -355,7 +349,8 @@ class _Scripted(spaces.Endpoint):
         super().__init__("http://127.0.0.1:9", None)
         self.channels, self.opened = channels, 0
 
-    async def _open(self, timeout: float) -> Any:  # noqa: ASYNC109
+    @override
+    async def _open(self, timeout: float) -> Any:
         self.opened += 1
         return self.channels.pop(0)
 
@@ -442,6 +437,7 @@ def _capabilities_file() -> bytes:
 class Protocol(contextlib.ExitStack):
     server: FakeSpacesd
 
+    @override
     def __enter__(self) -> Self:
         super().__enter__()
         try:
@@ -519,6 +515,7 @@ WRITE = "HostSpacesService/DeleteHostSpace"
 class Retry(contextlib.ExitStack):
     """A request lost with its connection is resent only when it cannot run twice."""
 
+    @override
     def __enter__(self) -> Self:
         super().__enter__()
         try:

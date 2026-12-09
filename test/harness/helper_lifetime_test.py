@@ -2,17 +2,13 @@
 cannot be read."""
 
 import os
-import sys
 from pathlib import Path
 from unittest import mock
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "python"))
-
-import albedo_helper_lifetime  # noqa: E402
-import albedo_proc  # noqa: E402
+import albedo_helper_lifetime
+import albedo_proc
 
 
 def test_an_unreadable_process_table_ends_the_wait() -> None:
