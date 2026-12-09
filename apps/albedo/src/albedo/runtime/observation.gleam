@@ -244,50 +244,12 @@ fn observe_composition_value(
         |> list.map(fn(candidate) { candidate.id }),
     )
   let loaded = option.then(cached, fn(value) { value.loaded_revision })
-  let failures =
-    option.map(cached, fn(value) {
-      composition.inactive(value.composition) |> list.map(fn(item) { item.0 })
-    })
-    |> option.unwrap([])
-  let selected =
-    option.map(cached, fn(value) {
-      composition.extensions(value.composition)
-      |> list.map(fn(item) { item.name })
-    })
-    |> option.unwrap([])
-  let availability =
-    list.map(
-      discovery.candidates
-        |> list.filter(fn(candidate) {
-          candidate.kind == capability_catalog.Extension
-        }),
-      fn(candidate) {
-        #(
-          candidate.id,
-          list.contains(selected, candidate.id)
-            && !list.contains(failures, candidate.id),
-        )
-      },
-    )
-    |> dict.from_list
+  let availability = extension_availability(cached, discovery)
   let dependencies =
     inventory.installed
     |> list.map(fn(item) { #(item.name, item.requires) })
     |> dict.from_list
-  let quarantine =
-    list.append(
-      inventory.quarantined,
-      list.filter_map(
-        option.map(cached, fn(value) { composition.inactive(value.composition) })
-          |> option.unwrap([]),
-        fn(failure) {
-          list.find(inventory.installed, fn(item) { item.name == failure.0 })
-          |> result.map(fn(item) {
-            extension.Quarantined(item.name, item.description, failure.1)
-          })
-        },
-      ),
-    )
+  let quarantine = observed_quarantine(inventory, cached)
   use glances <- result.try(case cached {
     None -> Ok([])
     Some(cached) ->
@@ -306,6 +268,57 @@ fn observe_composition_value(
     availability,
     glances,
   ))
+}
+
+fn extension_availability(
+  cached: Option(runtime_state.Cached),
+  discovery: session_catalog.Snapshot,
+) -> dict.Dict(String, Bool) {
+  let failures =
+    option.map(cached, fn(value) {
+      composition.inactive(value.composition) |> list.map(fn(item) { item.0 })
+    })
+    |> option.unwrap([])
+  let selected =
+    option.map(cached, fn(value) {
+      composition.extensions(value.composition)
+      |> list.map(fn(item) { item.name })
+    })
+    |> option.unwrap([])
+
+  list.map(
+    discovery.candidates
+      |> list.filter(fn(candidate) {
+        candidate.kind == capability_catalog.Extension
+      }),
+    fn(candidate) {
+      #(
+        candidate.id,
+        list.contains(selected, candidate.id)
+          && !list.contains(failures, candidate.id),
+      )
+    },
+  )
+  |> dict.from_list
+}
+
+fn observed_quarantine(
+  inventory: session_catalog.Inventory,
+  cached: Option(runtime_state.Cached),
+) -> List(extension.Quarantined) {
+  list.append(
+    inventory.quarantined,
+    list.filter_map(
+      option.map(cached, fn(value) { composition.inactive(value.composition) })
+        |> option.unwrap([]),
+      fn(failure) {
+        list.find(inventory.installed, fn(item) { item.name == failure.0 })
+        |> result.map(fn(item) {
+          extension.Quarantined(item.name, item.description, failure.1)
+        })
+      },
+    ),
+  )
 }
 
 /// Reuse immutable discovery facts from observations and actual preparations.
