@@ -217,32 +217,7 @@ fn break(reply: Reply, fault: String, at: Int) -> #(List(String), Expect) {
     list.flatten([body, extra, [converse_events.stop(stop), metadata]])
     |> list.map(converse_events.envelope)
   }
-  let pick = fn(options: List(a)) {
-    let assert Ok(chosen) =
-      list.drop(options, at % list.length(options)) |> list.first
-    chosen
-  }
   let n = blocks
-  let tool = fn(index: Int, fields: String, input: List(String)) {
-    list.flatten([
-      [start(index, "{\"toolUse\":{" <> fields <> "}}")],
-      list.map(input, fn(part) {
-        delta(
-          index,
-          "{\"toolUse\":{\"input\":"
-            <> json.to_string(json.string(part))
-            <> "}}",
-        )
-      }),
-      [close(index)],
-    ])
-  }
-  let identity = fn(id: String) {
-    "\"toolUseId\":\"" <> id <> "\",\"name\":\"python\""
-  }
-  let reasoning = fn(fields: List(String)) {
-    delta(n, "{\"reasoningContent\":{" <> string.join(fields, ",") <> "}}")
-  }
   case fault {
     "drop metadata" -> #(
       list.map(list.append(body, [stop]), converse_events.envelope),
@@ -302,7 +277,7 @@ fn break(reply: Reply, fault: String, at: Int) -> #(List(String), Expect) {
           #(
             "metadata",
             "{\"usage\":"
-              <> pick([
+              <> pick_fault(at, [
               "{\"inputTokens\":1,\"outputTokens\":2,\"cacheReadInputTokens\":-1}",
               "{\"inputTokens\":1,\"outputTokens\":2,\"cacheWriteInputTokens\":-1}",
               "{\"inputTokens\":-1,\"outputTokens\":2}",
@@ -319,15 +294,15 @@ fn break(reply: Reply, fault: String, at: Int) -> #(List(String), Expect) {
     )
     "wrong stop" -> #(
       with([], case calls {
-        True -> pick(["end_turn", "max_tokens"])
+        True -> pick_fault(at, ["end_turn", "max_tokens"])
         False -> "tool_use"
       }),
       Invalid,
     )
     "malformed arguments" -> #(
       with(
-        tool(n, identity("bad"), [
-          pick(["{broken", "[]", "\"s\"", "1", "null", "{}x"]),
+        tool_frames(n, tool_identity("bad"), [
+          pick_fault(at, ["{broken", "[]", "\"s\"", "1", "null", "{}x"]),
         ]),
         "tool_use",
       ),
@@ -336,8 +311,8 @@ fn break(reply: Reply, fault: String, at: Int) -> #(List(String), Expect) {
     "duplicate tool id" -> #(
       with(
         list.append(
-          tool(n, identity("dup"), ["{}"]),
-          tool(n + 1, identity("dup"), ["{}"]),
+          tool_frames(n, tool_identity("dup"), ["{}"]),
+          tool_frames(n + 1, tool_identity("dup"), ["{}"]),
         ),
         "tool_use",
       ),
@@ -345,11 +320,11 @@ fn break(reply: Reply, fault: String, at: Int) -> #(List(String), Expect) {
     )
     "input in tool start" -> #(
       with(
-        tool(
+        tool_frames(
           n,
-          identity("id")
+          tool_identity("id")
             <> ",\"input\":"
-            <> pick(["{\"code\":\"wrong\"}", "null", "\"wrong\""]),
+            <> pick_fault(at, ["{\"code\":\"wrong\"}", "null", "\"wrong\""]),
           ["{\"code\":\"right\"}"],
         ),
         "tool_use",
@@ -360,7 +335,7 @@ fn break(reply: Reply, fault: String, at: Int) -> #(List(String), Expect) {
       // Rejected types are named by fixed labels only, never the provider's
       // own value.
       let #(value, label) =
-        pick([
+        pick_fault(at, [
           #("\"server_tool_use\"", "server_tool_use"),
           #("\"SECRET_RESPONSE_SENTINEL\"", "unknown string (redacted)"),
           #("\"\"", "unknown string (redacted)"),
@@ -370,7 +345,7 @@ fn break(reply: Reply, fault: String, at: Int) -> #(List(String), Expect) {
         ])
       #(
         with(
-          tool(n, identity("id") <> ",\"type\":" <> value, ["{}"]),
+          tool_frames(n, tool_identity("id") <> ",\"type\":" <> value, ["{}"]),
           "tool_use",
         ),
         Refused("Converse toolUse.type is not supported: " <> label),
@@ -378,9 +353,9 @@ fn break(reply: Reply, fault: String, at: Int) -> #(List(String), Expect) {
     }
     "empty tool identity" -> #(
       with(
-        tool(
+        tool_frames(
           n,
-          pick([
+          pick_fault(at, [
             "\"toolUseId\":\"\",\"name\":\"python\"",
             "\"toolUseId\":\"id\",\"name\":\"\"",
             "\"name\":\"python\"",
@@ -411,7 +386,7 @@ fn break(reply: Reply, fault: String, at: Int) -> #(List(String), Expect) {
     "tool delta field" -> #(
       with(
         [
-          start(n, "{\"toolUse\":{" <> identity("id") <> "}}"),
+          start(n, "{\"toolUse\":{" <> tool_identity("id") <> "}}"),
           delta(n, "{\"toolUse\":{\"input\":\"{}\",\"extra\":1}}"),
           close(n),
         ],
@@ -425,14 +400,14 @@ fn break(reply: Reply, fault: String, at: Int) -> #(List(String), Expect) {
     )
     "kind change" -> #(
       with(
-        pick([
+        pick_fault(at, [
           [
-            start(n, "{\"toolUse\":{" <> identity("id") <> "}}"),
+            start(n, "{\"toolUse\":{" <> tool_identity("id") <> "}}"),
             text(n, "x"),
             close(n),
           ],
-          [text(n, "x"), reasoning(["\"text\":\"hmm\""]), close(n)],
-          [reasoning(["\"text\":\"hmm\""]), text(n, "x"), close(n)],
+          [text(n, "x"), reasoning_frame(n, ["\"text\":\"hmm\""]), close(n)],
+          [reasoning_frame(n, ["\"text\":\"hmm\""]), text(n, "x"), close(n)],
         ]),
         "tool_use",
       ),
@@ -446,15 +421,15 @@ fn break(reply: Reply, fault: String, at: Int) -> #(List(String), Expect) {
       #(
         with(
           list.append(
-            pick([
-              [reasoning([text, redacted])],
-              [reasoning([text]), reasoning([redacted])],
-              [reasoning([redacted]), reasoning([text])],
-              [reasoning([empty]), reasoning([redacted])],
-              [reasoning([signature]), reasoning([redacted])],
-              [reasoning([redacted]), reasoning([signature])],
-              [reasoning([signature, redacted])],
-              [reasoning([text, signature])],
+            pick_fault(at, [
+              [reasoning_frame(n, [text, redacted])],
+              [reasoning_frame(n, [text]), reasoning_frame(n, [redacted])],
+              [reasoning_frame(n, [redacted]), reasoning_frame(n, [text])],
+              [reasoning_frame(n, [empty]), reasoning_frame(n, [redacted])],
+              [reasoning_frame(n, [signature]), reasoning_frame(n, [redacted])],
+              [reasoning_frame(n, [redacted]), reasoning_frame(n, [signature])],
+              [reasoning_frame(n, [signature, redacted])],
+              [reasoning_frame(n, [text, signature])],
             ]),
             [close(n)],
           ),
@@ -469,12 +444,18 @@ fn break(reply: Reply, fault: String, at: Int) -> #(List(String), Expect) {
       #(
         with(
           list.append(
-            pick([
-              [reasoning([reserved])],
-              [reasoning([reserved, "\"text\":\"hmm\""])],
-              [reasoning(["\"text\":\"hmm\""]), reasoning([reserved])],
-              [reasoning([reserved]), reasoning(["\"signature\":\"s\""])],
-              [reasoning([reserved, "\"redactedContent\":\"AQI=\""])],
+            pick_fault(at, [
+              [reasoning_frame(n, [reserved])],
+              [reasoning_frame(n, [reserved, "\"text\":\"hmm\""])],
+              [
+                reasoning_frame(n, ["\"text\":\"hmm\""]),
+                reasoning_frame(n, [reserved]),
+              ],
+              [
+                reasoning_frame(n, [reserved]),
+                reasoning_frame(n, ["\"signature\":\"s\""]),
+              ],
+              [reasoning_frame(n, [reserved, "\"redactedContent\":\"AQI=\""])],
             ]),
             [close(n)],
           ),
@@ -486,8 +467,8 @@ fn break(reply: Reply, fault: String, at: Int) -> #(List(String), Expect) {
     "conflicting vendor" -> #(
       with(
         [
-          reasoning(["\"text\":\"hmm\"", "\"vendor\":{\"v\":3}"]),
-          reasoning(["\"vendor\":{\"v\":4}"]),
+          reasoning_frame(n, ["\"text\":\"hmm\"", "\"vendor\":{\"v\":3}"]),
+          reasoning_frame(n, ["\"vendor\":{\"v\":4}"]),
           close(n),
         ],
         reply.stop,
@@ -497,8 +478,9 @@ fn break(reply: Reply, fault: String, at: Int) -> #(List(String), Expect) {
     "bad redacted" -> #(
       with(
         [
-          reasoning([
-            "\"redactedContent\":" <> pick(["\"not-base64!\"", "null", "3"]),
+          reasoning_frame(n, [
+            "\"redactedContent\":"
+            <> pick_fault(at, ["\"not-base64!\"", "null", "3"]),
           ]),
           close(n),
         ],
@@ -509,8 +491,10 @@ fn break(reply: Reply, fault: String, at: Int) -> #(List(String), Expect) {
     "bad signature" -> #(
       with(
         [
-          reasoning(["\"text\":\"hmm\""]),
-          reasoning(["\"signature\":" <> pick(["null", "3", "{}"])]),
+          reasoning_frame(n, ["\"text\":\"hmm\""]),
+          reasoning_frame(n, [
+            "\"signature\":" <> pick_fault(at, ["null", "3", "{}"]),
+          ]),
           close(n),
         ],
         reply.stop,
@@ -535,6 +519,37 @@ fn break(reply: Reply, fault: String, at: Int) -> #(List(String), Expect) {
     )
     _ -> panic as { "unknown fault " <> fault }
   }
+}
+
+fn tool_frames(
+  index: Int,
+  fields: String,
+  input: List(String),
+) -> List(#(String, String)) {
+  list.flatten([
+    [start(index, "{\"toolUse\":{" <> fields <> "}}")],
+    list.map(input, fn(part) {
+      delta(
+        index,
+        "{\"toolUse\":{\"input\":" <> json.to_string(json.string(part)) <> "}}",
+      )
+    }),
+    [close(index)],
+  ])
+}
+
+fn pick_fault(at: Int, options: List(a)) -> a {
+  let assert Ok(chosen) =
+    list.drop(options, at % list.length(options)) |> list.first
+  chosen
+}
+
+fn tool_identity(id: String) -> String {
+  "\"toolUseId\":\"" <> id <> "\",\"name\":\"python\""
+}
+
+fn reasoning_frame(n: Int, fields: List(String)) -> #(String, String) {
+  delta(n, "{\"reasoningContent\":{" <> string.join(fields, ",") <> "}}")
 }
 
 fn insert(events: List(String), at: Int, event: String) -> List(String) {
