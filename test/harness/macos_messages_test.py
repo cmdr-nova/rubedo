@@ -305,7 +305,7 @@ def test_send_translates_automation_denial_and_passes_clean_argv() -> None:
 
     def ok_runner(argv: list[str], _timeout: float) -> tuple[int, str, str]:
         recorded.append(argv)
-        return 0, "", ""
+        return 0, "SMS", ""
 
     result = helper.handle_send(
         {
@@ -319,6 +319,21 @@ def test_send_translates_automation_denial_and_passes_clean_argv() -> None:
     assert result["sent"] is True
     assert result["service"] == "SMS"
     assert recorded[0][4:] == ["+15551234567", 'hello "world"', "SMS"]
+
+    def auto_runner(argv: list[str], _timeout: float) -> tuple[int, str, str]:
+        recorded.append(argv)
+        return 0, "iMessage", ""
+
+    auto_result = helper.handle_send(
+        {
+            "target_kind": "handle",
+            "target": "+15551234567",
+            "text": "auto route",
+        },
+        auto_runner,
+    )
+    assert auto_result["service"] == "iMessage"
+    assert recorded[1][4:] == ["+15551234567", "auto route", "auto"]
 
     def denied_runner(_argv: list[str], _timeout: float) -> tuple[int, str, str]:
         return (

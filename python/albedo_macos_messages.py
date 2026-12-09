@@ -64,28 +64,55 @@ SEND_HANDLE_SCRIPT = """on run argv
   set messageText to item 2 of argv
   set servicePref to item 3 of argv
   tell application "Messages"
+    set desiredService to servicePref
+    if desiredService is "auto" then
+      try
+        set existingChat to chat id ("any;-;" & recipientId)
+        set chatSvc to ((service type of account of existingChat) as text)
+        if chatSvc is "iMessage" or chatSvc is "SMS" or chatSvc is "RCS" then
+          set desiredService to chatSvc
+        end if
+      end try
+    end if
+    if desiredService is "auto" then
+      set desiredService to "iMessage"
+    end if
     set targetAccount to missing value
     repeat with acc in accounts
       try
         if enabled of acc then
-          if servicePref is "SMS" and service type of acc = SMS then
+          if desiredService is "SMS" and service type of acc = SMS then
             set targetAccount to acc
             exit repeat
-          else if servicePref is "RCS" and service type of acc = RCS then
+          else if desiredService is "RCS" and service type of acc = RCS then
             set targetAccount to acc
             exit repeat
-          else if servicePref is "iMessage" and service type of acc = iMessage then
+          else if desiredService is "iMessage" and service type of acc = iMessage then
             set targetAccount to acc
             exit repeat
           end if
         end if
       end try
     end repeat
+    if targetAccount is missing value and servicePref is "auto" then
+      if desiredService is not "SMS" then
+        repeat with acc in accounts
+          try
+            if enabled of acc and service type of acc = SMS then
+              set targetAccount to acc
+              set desiredService to "SMS"
+              exit repeat
+            end if
+          end try
+        end repeat
+      end if
+    end if
     if targetAccount is missing value then
-      error "no enabled " & servicePref & " account in Messages.app" number -1728
+      error "no enabled " & desiredService & " account in Messages.app" number -1728
     end if
     set targetParticipant to participant recipientId of targetAccount
     send messageText to targetParticipant
+    return desiredService
   end tell
 end run"""
 
@@ -975,7 +1002,7 @@ def build_send_argv(
     """Construct the argv for `/usr/bin/osascript` with zero string interpolation."""
     if target_kind == "chat":
         return [OSASCRIPT_PATH, "-e", SEND_CHAT_SCRIPT, "--", target, text]
-    chosen_service = service if service in ("iMessage", "SMS", "RCS") else "iMessage"
+    chosen_service = service if service in ("iMessage", "SMS", "RCS") else "auto"
     return [
         OSASCRIPT_PATH,
         "-e",
@@ -1049,14 +1076,19 @@ def handle_send(request: dict[str, object], runner: CommandRunner) -> dict[str, 
     argv = build_send_argv(
         target_kind=target_kind, target=target, text=text, service=service
     )
-    status, _, stderr = runner(argv, OSASCRIPT_TIMEOUT_SECONDS)
+    status, stdout, stderr = runner(argv, OSASCRIPT_TIMEOUT_SECONDS)
     if status != 0:
         raise _translate_osascript_error(status, stderr)
+    resolved_service = (
+        stdout
+        if stdout in ("iMessage", "SMS", "RCS")
+        else (service or ("chat" if target_kind == "chat" else "iMessage"))
+    )
     return {
         "sent": True,
         "target_kind": target_kind,
         "target": target,
-        "service": service or ("chat" if target_kind == "chat" else "iMessage"),
+        "service": resolved_service,
     }
 
 

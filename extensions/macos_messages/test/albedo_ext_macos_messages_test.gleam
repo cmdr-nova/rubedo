@@ -133,6 +133,8 @@ pub fn bare_group_id_is_refused_for_send_test() -> Nil {
   let assert Ok(short_code) = target.parse("22000")
   let assert Ok(any_group) =
     target.parse("any;+;0123456789abcdef0123456789abcdef")
+  let assert Ok(any_direct) = target.parse("any;-;+15551234567")
+  let assert Ok(imsg_direct) = target.parse("iMessage;-;+15551234567")
   let cfg =
     config.Config(
       read_scope: config.ReadAllowlist,
@@ -146,6 +148,8 @@ pub fn bare_group_id_is_refused_for_send_test() -> Nil {
         #("team", group_id),
         #("hex", hex_group),
         #("hex_guid", any_group),
+        #("any_dm", any_direct),
+        #("imsg_dm", imsg_direct),
         #("alerts", short_code),
       ]),
       max_messages: 50,
@@ -163,6 +167,10 @@ pub fn bare_group_id_is_refused_for_send_test() -> Nil {
   let assert Error(_) = config.resolve_send_target(cfg, "hex", None)
   assert config.resolve_send_target(cfg, "hex_guid", None)
     == Ok(config.ToChat("any;+;0123456789abcdef0123456789abcdef"))
+  assert config.resolve_send_target(cfg, "any_dm", None)
+    == Ok(config.ToHandle("+15551234567", None))
+  assert config.resolve_send_target(cfg, "imsg_dm", None)
+    == Ok(config.ToHandle("+15551234567", Some("iMessage")))
   assert config.resolve_send_target(cfg, "alerts", Some("RCS"))
     == Ok(config.ToHandle("22000", Some("RCS")))
   Nil

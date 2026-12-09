@@ -408,12 +408,38 @@ fn target_to_send(
   service: Option(String),
 ) -> Result(SendDestination, String) {
   case value {
-    target.ChatGuid(guid, _) -> Ok(ToChat(guid))
+    target.ChatGuid(guid, True) -> Ok(ToChat(guid))
+    target.ChatGuid(guid, False) -> Ok(direct_chat_to_send(guid, service))
     target.DirectHandle(normalized, _) -> Ok(ToHandle(normalized, service))
     target.GroupChatId(_) ->
       Error(
         "sending to a group chat requires its full chat GUID (e.g. any;+;chat... or iMessage;+;chat...)",
       )
+  }
+}
+
+fn direct_chat_to_send(
+  guid: String,
+  service: Option(String),
+) -> SendDestination {
+  case string.split_once(guid, ";-;") {
+    Ok(#(prefix, handle)) -> {
+      let chosen = case service {
+        Some(explicit) -> Some(explicit)
+        None -> service_from_guid_prefix(prefix)
+      }
+      ToHandle(handle, chosen)
+    }
+    Error(_) -> ToChat(guid)
+  }
+}
+
+fn service_from_guid_prefix(prefix: String) -> Option(String) {
+  case prefix {
+    "iMessage" -> Some("iMessage")
+    "SMS" -> Some("SMS")
+    "RCS" -> Some("RCS")
+    _ -> None
   }
 }
 
