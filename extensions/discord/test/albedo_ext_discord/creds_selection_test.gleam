@@ -79,15 +79,7 @@ type InboxBox {
 fn recording_inbox() -> InboxBox {
   let assert Ok(started) =
     actor.new([])
-    |> actor.on_message(fn(events, msg) {
-      case msg {
-        Ok(event) -> actor.continue([event, ..events])
-        Error(reply) -> {
-          process.send(reply, list.reverse(events))
-          actor.continue([])
-        }
-      }
-    })
+    |> actor.on_message(record_inbox_event)
     |> actor.start
   let box = started.data
   let inbox =
@@ -113,6 +105,19 @@ fn recording_inbox() -> InboxBox {
       waiting: fn(_, _, _) { Ok([]) },
     )
   InboxBox(inbox:, take: fn() { actor.call(box, 5000, Error) })
+}
+
+fn record_inbox_event(
+  events: List(InboxEvent),
+  msg: Result(InboxEvent, Subject(List(InboxEvent))),
+) -> actor.Next(List(InboxEvent), Result(InboxEvent, Subject(List(InboxEvent)))) {
+  case msg {
+    Ok(event) -> actor.continue([event, ..events])
+    Error(reply) -> {
+      process.send(reply, list.reverse(events))
+      actor.continue([])
+    }
+  }
 }
 
 type TestTablesConfig {
