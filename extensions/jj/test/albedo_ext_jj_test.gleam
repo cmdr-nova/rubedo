@@ -824,13 +824,7 @@ pub fn remove_refuses_what_it_cannot_read_test() -> Nil {
       Ok(answer(list.drop(args, list.length(reads))))
     })
   }
-  let clean = fn(args) {
-    case args {
-      ["diff", "-r", "@", "--name-only"] -> local_command.Exited(0, "")
-      ["file", "list", "-r", "@", "-T", _, "--"] -> local_command.Exited(0, "")
-      _ -> panic as { "unexpected jj call: " <> string.join(args, " ") }
-    }
-  }
+
   let #(forgot, forgets) = counter()
   assert provider.remove(
       listing(owned, forgot, fn(args) {
@@ -878,6 +872,14 @@ pub fn remove_refuses_what_it_cannot_read_test() -> Nil {
   let assert True = worktree.is_file(wt <> "/.jj/repo")
   let _ = worktree.delete_tree(root)
   Nil
+}
+
+fn clean(args: List(String)) -> local_command.Outcome {
+  case args {
+    ["diff", "-r", "@", "--name-only"] -> local_command.Exited(0, "")
+    ["file", "list", "-r", "@", "-T", _, "--"] -> local_command.Exited(0, "")
+    _ -> panic as { "unexpected jj call: " <> string.join(args, " ") }
+  }
 }
 
 /// A workspace listing cut at the cap, or one that fails for any reason
