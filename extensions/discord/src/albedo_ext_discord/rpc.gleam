@@ -902,6 +902,7 @@ fn sent(
     })
     |> result.replace_error(Refused("discord", unexpected)),
   )
+  manager.sent(gateway, bot.id, channel)
   use _ <- result.try(case list.last(ids) {
     Ok(last) -> stored(ledger.note_sent(db, bot.id, channel, last))
     Error(_) -> Ok(Nil)

@@ -100,14 +100,21 @@ class Bot:
     def ping(self, sent_before: int) -> None:
         """The owner's DM wakes the session, and its cell's reply, with a file,
         reaches Discord through the bot process."""
+        channel = self.fake.dm_channel(OWNER)
+        start = len(self.fake.requests)
         ping = self.fake.post(
-            self.fake.dm_channel(OWNER),
+            channel,
             OWNER_PING,
             author={"id": OWNER, "username": "ana", "global_name": "Ana"},
         )
         sent = self.fake.wait_for_sent(sent_before + 1, timeout=40)[-1]
         assert sent["content"] == "pong"
         assert sent["message_reference"]["message_id"] == ping
+        # The bot shows itself typing in the DM its turn answers, before replying.
+        rest = self.fake.requests[start:]
+        assert rest.index(("POST", f"/channels/{channel}/typing")) < rest.index(
+            ("POST", f"/channels/{channel}/messages")
+        )
         assert [(a["filename"], a["data"]) for a in sent["attachments"]] == [
             ("attached.txt", "for ana")
         ]

@@ -529,10 +529,13 @@ fn ingest_for_recipient(
   credentials.Answer(#(posted, session))
 }
 
+/// Someone other than the bot typing in `channel` holds the messages waiting
+/// there, so a bot woken by the same message as another waits for its reply.
 pub fn typing(
   db: storage.Storage,
   inbox: input.Inbox,
   bot: String,
+  self_id: Option(String),
   channel: String,
   author: String,
 ) -> Result(Nil, String) {
@@ -540,15 +543,16 @@ pub fn typing(
     storage.transaction(connection, fn() {
       use found <- result.try(recipient(connection, bot))
       case found {
-        Some(ingest_sql.RecipientRow(session, _, _, _, _)) ->
+        Some(ingest_sql.RecipientRow(session, _, stored_self, _, _)) ->
           case
-            sdk_selection.deliverable_in(db, connection, session, "discord")
+            Some(author) != option.or(self_id, stored_self)
+            && sdk_selection.deliverable_in(db, connection, session, "discord")
           {
             True ->
               inbox.defer_events_in(
                 connection,
                 session,
-                burst_group(bot, channel, author),
+                burst_group(bot, channel),
                 input.Typing,
               )
             False -> Ok(Nil)
@@ -559,8 +563,18 @@ pub fn typing(
   })
 }
 
-fn burst_group(bot: String, channel: String, author: String) -> String {
-  "discord-burst:" <> bot <> ":" <> channel <> ":" <> author
+fn burst_group(bot: String, channel: String) -> String {
+  "discord-burst:" <> bot <> ":" <> channel
+}
+
+/// A guild channel's burst waits a random 0.5–2.5 s more than a DM's, so
+/// bots woken by the same message start apart and the later one sees the
+/// earlier one typing.
+fn contended(debounce_ms: Int) -> Int {
+  case debounce_ms {
+    0 -> 0
+    _ -> debounce_ms + 500 + int.random(2001)
+  }
 }
 
 type Accepted {
@@ -682,7 +696,7 @@ fn guild(
         session,
         delivery,
         message,
-        debounce_ms,
+        contended(debounce_ms),
       )
     }
   }
@@ -881,7 +895,7 @@ fn store_letter(
     session,
     delivery,
     body(message, media_refs.Location(bot, channel.ref, number), reply),
-    Some(#(burst_group(bot, message.channel_id, message.author.id), debounce_ms)),
+    Some(#(burst_group(bot, message.channel_id), debounce_ms)),
   )
 }
 

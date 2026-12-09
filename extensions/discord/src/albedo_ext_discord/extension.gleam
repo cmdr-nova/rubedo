@@ -90,6 +90,16 @@ fn plugins(gateway: manager.Manager) -> List(extension.Started) {
         ],
       ),
     ),
+    extension.StartedManaged(fn(_) {
+      Ok(
+        extension.Managed(
+          ..extension.empty(),
+          observe: fn(session: extension.Session, event) {
+            manager.observe(gateway, session.id, event)
+          },
+        ),
+      )
+    }),
   ]
 }
 

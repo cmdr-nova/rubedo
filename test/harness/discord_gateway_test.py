@@ -483,6 +483,26 @@ def test_dm_arrives_as_a_dm() -> None:
         assert message["guild_id"] is None
 
 
+def test_typing_after_a_message_is_forwarded_unless_it_is_the_bots_own() -> None:
+    peer = "100000000000000002"
+    with Gateway() as gateway:
+        bot = gateway.start()
+        bot.online()
+        gateway.fake.wait_for_gateway()
+        gateway.fake.typing("300", peer)
+        gateway.fake.post("300", "who answers?", author=ALICE)
+        bot.message()
+        gateway.fake.typing("300", gateway.fake.bot["id"])
+        gateway.fake.typing("300", peer)
+        forwarded = bot.take(lambda x: x["type"] == "typing")
+        assert forwarded["user_id"] == peer
+        assert forwarded["channel_id"] == "300"
+        with pytest.raises(TimeoutError):
+            bot.take(lambda x: x["type"] == "typing", timeout=0.5)
+        assert bot.ask("typing", channel_id="300")["ok"]
+        assert ("POST", "/channels/300/typing") in gateway.fake.requests
+
+
 def test_send_splits_long_content_and_only_the_first_part_replies() -> None:
     with Gateway() as gateway:
         bot = gateway.start()

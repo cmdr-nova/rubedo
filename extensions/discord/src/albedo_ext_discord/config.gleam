@@ -9,7 +9,7 @@ fn debounce() -> settings.Setting(Int) {
   settings.whole(
     "debounceMs",
     "message debounce (ms)",
-    "Wait for follow-up messages before starting a turn. Set to 0 to skip debounce and typing holds.",
+    "Wait for follow-up messages before starting a turn. Set to 0 to skip debounce, channel jitter, and typing holds.",
     default_debounce,
     0,
     input.event_hold_max_ms,

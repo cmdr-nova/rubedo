@@ -48,7 +48,10 @@ LISTED_TYPES = (0, 2, 4, 5, 15)
 CONVERSATIONAL_MESSAGE_TYPES = (0, 19, 20, 23)
 CATCH_UP_LIMIT = 50
 CATCH_UP_MAX_PAGES = 20
-TYPING_CANDIDATES = 256
+# Channels whose last message from someone else is recent enough that typing
+# there can still hold it: the daemon caps a hold 7 s after the message.
+TYPING_CHANNELS = 256
+TYPING_WINDOW = 7.0
 BACKOFF_MIN, BACKOFF_MAX = 1.0, 60.0
 AUTH_FAILED = "authentication failed: Discord rejected the bot token"
 FATAL_CLOSES = {
@@ -573,7 +576,7 @@ class Bot:
         self.fatal = False
         self.dm_channels: set[str] = set()
         self.people: dict[str, dict[str, object]] = {}
-        self.typing_candidates: dict[tuple[str, str], None] = {}
+        self.heard: dict[str, float] = {}
         # Clicks the daemon has yet to answer: None while it may still answer
         # in time, then the helper's own acknowledgement.
         self.interactions: dict[str, asyncio.Task[object] | None] = {}
@@ -786,24 +789,29 @@ class Bot:
             return self._dispatch_channel_cache(name, data)
         return True
 
+    def _own(self, user_id: str) -> bool:
+        return self.user is not None and user_id == str(self.user["id"])
+
     def _dispatch_message(self, data: dict[str, object]) -> None:
         if not self.gateway_message(data):
             return
         message = self.normalize(data)
-        user_id = str(_dict(message["author"])["id"])
-        if not self.user or user_id != str(self.user["id"]):
-            key = (str(message["channel_id"]), user_id)
-            self.typing_candidates.pop(key, None)
-            self.typing_candidates[key] = None
-            if len(self.typing_candidates) > TYPING_CANDIDATES:
-                del self.typing_candidates[next(iter(self.typing_candidates))]
+        if not self._own(str(_dict(message["author"])["id"])):
+            channel_id = str(message["channel_id"])
+            self.heard.pop(channel_id, None)
+            self.heard[channel_id] = time.monotonic()
+            if len(self.heard) > TYPING_CHANNELS:
+                del self.heard[next(iter(self.heard))]
         emit({"type": "message", "backfill": False, "message": message})
 
     def _dispatch_typing(self, data: dict[str, object]) -> None:
         channel_id, user_id = str(data["channel_id"]), str(data["user_id"])
-        key = (channel_id, user_id)
-        if key in self.typing_candidates:
-            del self.typing_candidates[key]
+        heard = self.heard.get(channel_id)
+        if (
+            heard is not None
+            and time.monotonic() - heard <= TYPING_WINDOW
+            and not self._own(user_id)
+        ):
             emit(
                 {
                     "type": "typing",
@@ -1304,6 +1312,9 @@ class Bot:
         )
         return
 
+    async def op_typing(self, req: dict[str, object]) -> None:
+        await self.rest.call("POST", f"/channels/{req['channel_id']}/typing")
+
     async def op_guilds(self, _req: dict[str, object]) -> list[dict[str, object]]:
         return self.cache.guild_view()
 
@@ -1337,6 +1348,7 @@ class Bot:
             "history": self.op_history,
             "media": self.op_media,
             "react": self.op_react,
+            "typing": self.op_typing,
             "guilds": self.op_guilds,
             "user": self.op_user,
             "catch_up": self.op_catch_up,

@@ -17,9 +17,11 @@ import albedo_ext_discord/interactions
 import albedo_ext_discord/ledger
 import albedo_ext_discord/memory
 import albedo_ext_discord/port
+import albedo_ext_discord/typing
 import albedo_http/route
 import albedo_process/actor_call
 import albedo_questions/ledger as questions
+import albedo_sdk/extension
 import albedo_sdk/input
 import albedo_sdk/log
 import albedo_sdk/network
@@ -78,6 +80,14 @@ pub opaque type Message {
   )
   Lookup(bot: String, reply: Subject(#(Option(port.Bot), Status)))
   Snapshot(reply: Subject(Dict(String, Status)))
+  Retype(Retyping)
+}
+
+/// What changes where a bot shows itself typing.
+type Retyping {
+  TurnStarted(session: String)
+  TurnEnded(session: String)
+  Sent(bot: String, channel: String)
 }
 
 type Live {
@@ -90,6 +100,8 @@ type Live {
     failures: Int,
     retry_at: Int,
     fatal: Bool,
+    session: String,
+    typing: typing.Typing,
   )
 }
 
@@ -259,6 +271,27 @@ pub fn request(
   }
 }
 
+/// Tells the manager a session's turn started or ended, so its bot shows
+/// itself typing where the turn's messages came from.
+pub fn observe(
+  manager: Manager,
+  session: String,
+  event: extension.SessionEvent,
+) -> Nil {
+  case event {
+    extension.TurnStarted(_) ->
+      actor_call.try_send(subject(manager), Retype(TurnStarted(session)))
+    extension.TurnEnded(_) ->
+      actor_call.try_send(subject(manager), Retype(TurnEnded(session)))
+    _ -> Nil
+  }
+}
+
+/// The bot sent in `channel`, which clears its typing indicator there.
+pub fn sent(manager: Manager, bot: String, channel: String) -> Nil {
+  actor_call.try_send(subject(manager), Retype(Sent(bot, channel)))
+}
+
 /// Resolve the live helper only after confirming this reply is still allowed.
 pub fn memory_reply(
   manager: Manager,
@@ -312,8 +345,9 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
       albedo_clock.send_after(state.self, tick_ms, Tick)
       let state = reconciled(state)
       sweep_cards(state)
-      actor.continue(state)
+      actor.continue(dict.fold(state.bots, state, show_typing))
     }
+    Retype(retyping) -> actor.continue(retype(state, retyping))
     Reconcile(reply) -> {
       let state = reconciled(state)
       process.send(reply, Nil)
@@ -335,11 +369,7 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
       actor.continue(state)
     }
     Line(bot, generation, line) ->
-      case dict.get(state.bots, bot) {
-        Ok(live) if live.generation == generation ->
-          actor.continue(line_from(state, bot, live, line))
-        _ -> actor.continue(state)
-      }
+      actor.continue(bot_line(state, bot, generation, line))
     Down(process.ProcessDown(pid: pid, ..)) -> bot_process_down(state, pid)
     Down(process.PortDown(..)) -> actor.continue(state)
   }
@@ -409,6 +439,100 @@ fn permit_memory_reply(
     }
     _, _ -> Error("Discord bot is unavailable")
   }
+}
+
+/// A line from the bot's current process; one from a stopped one is dropped.
+fn bot_line(state: State, bot: String, generation: Int, line: String) -> State {
+  case dict.get(state.bots, bot) {
+    Ok(live) if live.generation == generation ->
+      line_from(state, bot, live, line)
+    _ -> state
+  }
+}
+
+fn retype(state: State, retyping: Retyping) -> State {
+  case retyping {
+    TurnStarted(session) -> turned(state, session, typing.started)
+    TurnEnded(session) -> turned(state, session, typing.ended)
+    Sent(bot, channel) -> retyped(state, bot, typing.sent(_, channel))
+  }
+}
+
+/// Changes the typing state of the bot serving `session`, then shows it.
+fn turned(
+  state: State,
+  session: String,
+  change: fn(typing.Typing) -> typing.Typing,
+) -> State {
+  dict.fold(state.bots, state, fn(state, bot, live) {
+    case live.session == session {
+      True -> {
+        let live = Live(..live, typing: change(live.typing))
+        show_typing(
+          State(..state, bots: dict.insert(state.bots, bot, live)),
+          bot,
+          live,
+        )
+      }
+      False -> state
+    }
+  })
+}
+
+fn retyped(
+  state: State,
+  bot: String,
+  change: fn(typing.Typing) -> typing.Typing,
+) -> State {
+  case dict.get(state.bots, bot) {
+    Ok(live) ->
+      State(
+        ..state,
+        bots: dict.insert(
+          state.bots,
+          bot,
+          Live(..live, typing: change(live.typing)),
+        ),
+      )
+    Error(Nil) -> state
+  }
+}
+
+/// Asks Discord to show the bot typing in each channel whose indicator is
+/// due, away from the manager.
+fn show_typing(state: State, bot: String, live: Live) -> State {
+  case live.bot, live.status.state {
+    Some(helper), "online" -> {
+      let waiting = fn(letters) {
+        state.inbox.waiting(state.db, live.session, letters)
+        |> result.unwrap(letters)
+      }
+      let #(next, channels) =
+        typing.due(live.typing, waiting, albedo_clock.monotonic_ms())
+      list.each(channels, ask_typing(helper, _))
+      State(
+        ..state,
+        bots: dict.insert(state.bots, bot, Live(..live, typing: next)),
+      )
+    }
+    _, _ -> state
+  }
+}
+
+fn ask_typing(helper: port.Bot, channel: String) -> Nil {
+  network_context.spawn_unlinked(fn() {
+    let asked =
+      port.call(
+        helper,
+        [#("op", json.string("typing")), #("channel_id", json.string(channel))],
+        request_timeout,
+      )
+    case asked {
+      Ok(_) -> Nil
+      Error(reason) -> log.warning("discord: typing: " <> reason)
+    }
+  })
+  Nil
 }
 
 fn put(state: State, bot: String, live: Live) -> State {
@@ -504,6 +628,7 @@ fn reconcile_with(
     }
     Error(_) -> fresh(token, route)
   }
+  let live = Live(..live, session: row.session)
   case state.deliverable(row.session), row.enabled, token {
     False, _, _ ->
       put(
@@ -573,6 +698,8 @@ fn fresh(token: String, route: Result(route.Route, String)) -> Live {
     0,
     now,
     False,
+    "",
+    typing.new(),
   )
 }
 
@@ -747,7 +874,8 @@ fn line_from(state: State, bot: String, live: Live, line: String) -> State {
       }
       state
     }
-    Ok(Typing(channel, author)) -> ingest_typing(state, bot, channel, author)
+    Ok(Typing(channel, author)) ->
+      ingest_typing(state, bot, live, channel, author)
     Ok(Reacted(reaction)) -> record_reaction(state, bot, live, reaction)
   }
 }
@@ -797,27 +925,37 @@ fn ingest_message(
       Some(live.token),
     )
   {
-    Ok(True) -> Nil
-    Ok(False) ->
+    Ok(True) ->
+      retyped(state, bot, typing.posted(
+        _,
+        ingest.letter_id(bot, message.id),
+        message.channel_id,
+      ))
+    Ok(False) -> {
       case message.is_dm {
         True -> changed(state.invalidate, bot)
         False -> Nil
       }
-    Error(reason) ->
+      state
+    }
+    Error(reason) -> {
       log.warning("discord: message " <> message.id <> ": " <> reason)
+      state
+    }
   }
-  state
 }
 
 fn ingest_typing(
   state: State,
   bot: String,
+  live: Live,
   channel: String,
   author: String,
 ) -> State {
+  let self_id = option.map(live.status.user, fn(user) { user.id })
   case state.debounce_ms > 0 {
     True ->
-      case ingest.typing(state.db, state.inbox, bot, channel, author) {
+      case ingest.typing(state.db, state.inbox, bot, self_id, channel, author) {
         Ok(Nil) -> Nil
         Error(reason) -> log.warning("discord: typing: " <> reason)
       }

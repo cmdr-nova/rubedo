@@ -21,6 +21,7 @@ import albedo/storage/core_store
 import albedo/support/store_fixture
 import albedo/transfer/moves
 import albedo/transfer/transfers
+import albedo_clock
 import albedo_ext_discord/ingest
 import albedo_ext_discord/ledger
 import albedo_model as types
@@ -29,8 +30,10 @@ import albedo_sdk/generated/sql/extension_sql
 import albedo_sdk/session_info
 import albedo_sdk/storage
 import albedo_sdk/store
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
+import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/set.{type Set}
@@ -378,4 +381,265 @@ pub fn ingest_posts_each_letter_once_by_its_channel_rules_test_() -> albedo_prop
     model
   })
   assert store.close(db) == Ok(Nil)
+}
+
+const dm_channel = "200000000000000009"
+
+/// A message (a DM in channel 0, from the owner) or someone typing, in the DM
+/// or guild channel 1 or 2; or a channel's holds running out.
+type Burst {
+  Speak(channel: Int, who: Author)
+  Type(channel: Int, who: Author)
+  Lapse(channel: Int)
+}
+
+fn burst_channel(n: Int) -> String {
+  case n {
+    0 -> dm_channel
+    n -> channel_id(n)
+  }
+}
+
+fn bursts() -> List(#(Int, Generator(Burst))) {
+  let channel = qcheck.bounded_int(0, 2)
+  let author =
+    qcheck.from_generators(qcheck.return(Owner), [
+      qcheck.return(Friend),
+      qcheck.return(Itself),
+    ])
+  [
+    #(4, qcheck.map2(channel, author, Speak)),
+    #(4, qcheck.map2(channel, author, Type)),
+    #(1, qcheck.map(channel, Lapse)),
+  ]
+}
+
+type Hold {
+  Hold(channel: Int, created: Int, held: Int)
+}
+
+fn holds(db: store.Store, channels: Dict(String, Int)) -> Dict(String, Hold) {
+  let assert Ok(rows) =
+    store_fixture.read(
+      db,
+      "SELECT id,created_at,held_until FROM mail WHERE recipient=? AND held_until IS NOT NULL",
+      [sqlight.text(session)],
+      {
+        use id <- decode.field(0, decode.string)
+        use created <- decode.field(1, decode.int)
+        use held <- decode.field(2, decode.int)
+        decode.success(#(id, created, held))
+      },
+    )
+  list.filter_map(rows, fn(row) {
+    case dict.get(channels, row.0) {
+      Ok(channel) -> Ok(#(row.0, Hold(channel, row.1, row.2)))
+      Error(Nil) -> Error(Nil)
+    }
+  })
+  |> dict.from_list
+}
+
+const cap = 7000
+
+const debounce = 1500
+
+/// Defects: a guild message starting its turn without the 0.5–2.5 s jitter
+/// (bots woken by one message collide), a DM delayed by it, typing by
+/// someone else in a guild channel not holding every message waiting there
+/// (only its own author's), the bot's own typing holding its messages,
+/// typing in one channel holding another's, typing reopening a hold that ran
+/// out, or any hold passing 7 s after its message (a peer typing forever
+/// deadlocks the bot).
+pub fn typing_holds_a_channels_burst_up_to_its_cap_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(120)
+  use history <- albedo_property.run(
+    100,
+    albedo_property.sequence(bursts(), 1, 30),
+  )
+  let #(db, scope) = start()
+  list.each([1, 2], fn(n) {
+    let assert Ok(Nil) =
+      ledger.set_channel(
+        scope,
+        bot,
+        ledger.Channel(
+          channel_id(n),
+          Some("400000000000000001"),
+          Some("guild"),
+          Some("chan"),
+          "tool",
+          False,
+        ),
+      )
+  })
+  list.index_fold(history, dict.new(), fn(channels, op, index) {
+    let before = holds(db, channels)
+    let now = albedo_clock.system_ms()
+    let channels = burst(db, scope, channels, before, op, index, now)
+    let after = holds(db, channels)
+    dict.each(after, fn(id, hold) {
+      assert hold.held <= hold.created + cap
+      check_hold(op, dict.get(before, id), hold, new_holds(before, after), now)
+    })
+    channels
+  })
+  assert store.close(db) == Ok(Nil)
+}
+
+fn burst(
+  db: store.Store,
+  scope: storage.Storage,
+  channels: Dict(String, Int),
+  before: Dict(String, Hold),
+  op: Burst,
+  index: Int,
+  now: Int,
+) -> Dict(String, Int) {
+  case op {
+    Speak(channel, who) -> speak(scope, channels, channel, who, index)
+    Type(channel, who) -> {
+      let assert Ok(Nil) =
+        ingest.typing(
+          scope,
+          inbox.extension_inbox(),
+          bot,
+          Some(self),
+          burst_channel(channel),
+          author_id(who),
+        )
+      channels
+    }
+    Lapse(channel) -> {
+      dict.each(before, fn(id, hold) { lapse(db, id, hold, channel, now) })
+      channels
+    }
+  }
+}
+
+fn speak(
+  scope: storage.Storage,
+  channels: Dict(String, Int),
+  channel: Int,
+  who: Author,
+  index: Int,
+) -> Dict(String, Int) {
+  let dm = channel == 0
+  let guild = case dm {
+    True -> None
+    False -> Some("400000000000000001")
+  }
+  let message =
+    ingest.Message(
+      "31000000000000" <> int.to_string(1000 + index),
+      burst_channel(channel),
+      guild,
+      None,
+      None,
+      None,
+      dm,
+      "hello",
+      None,
+      author(who),
+      None,
+      False,
+      None,
+      [],
+      [],
+    )
+  let assert Ok(posted) =
+    ingest.ingest(
+      scope,
+      inbox.extension_inbox(),
+      bot,
+      Some(self),
+      message,
+      debounce,
+    )
+  case posted {
+    True -> dict.insert(channels, ingest.letter_id(bot, message.id), channel)
+    False -> channels
+  }
+}
+
+fn lapse(
+  db: store.Store,
+  id: String,
+  hold: Hold,
+  channel: Int,
+  now: Int,
+) -> Nil {
+  use <- bool.guard(when: hold.channel != channel, return: Nil)
+  let assert Ok(Nil) =
+    store_fixture.write(db, "UPDATE mail SET held_until=? WHERE id=?", [
+      sqlight.int(now - 1),
+      sqlight.text(id),
+    ])
+  Nil
+}
+
+fn new_holds(
+  before: Dict(String, Hold),
+  after: Dict(String, Hold),
+) -> List(Hold) {
+  dict.filter(after, fn(id, _) { !dict.has_key(before, id) })
+  |> dict.values
+}
+
+fn check_hold(
+  op: Burst,
+  previous: Result(Hold, Nil),
+  hold: Hold,
+  fresh: List(Hold),
+  now: Int,
+) -> Nil {
+  case op, previous {
+    Speak(channel, _), Error(Nil) -> check_quiet(channel, hold)
+    Speak(channel, _), Ok(old) if old.channel == channel ->
+      check_reset(old, hold, fresh)
+    Type(channel, who), Ok(old) if old.channel == channel && who != Itself ->
+      check_typed(old, hold, now)
+    Lapse(channel), Ok(old) if old.channel == channel -> Nil
+    _, Ok(old) -> {
+      assert hold == old
+    }
+    _, Error(Nil) -> panic as "a hold appeared without a message"
+  }
+}
+
+/// A new message waits the debounce, and a guild one 0.5–2.5 s more.
+fn check_quiet(channel: Int, hold: Hold) -> Nil {
+  let quiet = hold.held - hold.created
+  let #(least, most) = case channel {
+    0 -> #(debounce, debounce + 50)
+    _ -> #(debounce + 500, debounce + 2550)
+  }
+  assert quiet >= least && quiet <= most
+}
+
+/// A new message in the channel moves every waiting one to its window,
+/// never past their own cap.
+fn check_reset(old: Hold, hold: Hold, fresh: List(Hold)) -> Nil {
+  case fresh {
+    [newest] -> {
+      assert hold.held == int.min(newest.held, hold.created + cap)
+    }
+    _ -> {
+      assert hold == old
+    }
+  }
+}
+
+/// Someone else typing extends a running hold to its cap and leaves one that
+/// ran out alone.
+fn check_typed(old: Hold, hold: Hold, now: Int) -> Nil {
+  case old.held > now + 50, old.held <= now {
+    True, _ -> {
+      assert hold.held == hold.created + cap
+    }
+    _, True -> {
+      assert hold == old
+    }
+    False, False -> Nil
+  }
 }

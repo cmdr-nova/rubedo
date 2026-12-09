@@ -128,8 +128,20 @@ across all bot tables.
 
 Before starting a turn, the session waits for a quiet window
 (`discord.debounceMs`, default `1500` ms, range `0` to `7000`, where `0`
-disables debounce and typing holds). `TYPING_START` from the same author in the
-same channel extends the hold up to 7 seconds from the oldest queued message.
+disables debounce, jitter, and typing holds). Messages are held per channel, so
+a new message in a channel resets the window for every message waiting there.
+Guild channels wait a random 0.5 to 2.5 seconds more than DMs, so bots woken by
+the same message start apart. `TYPING_START` from anyone but the bot, within 7
+seconds of someone else's message in that channel, extends the channel's hold to
+7 seconds after each waiting message, the cap shared with
+`input.event_hold_max_ms`. Typing never reopens a window that already closed, so
+a peer that keeps typing delays a turn by at most those 7 seconds.
+
+While a turn runs, the bot shows itself typing (`POST /channels/{id}/typing`) in
+each channel whose message the turn has read, every 7 seconds on the manager's
+tick, until the turn ends or the bot sends there.
+[`typing.gleam`](src/albedo_ext_discord/typing.gleam) decides which channels are
+due; the manager hears turns through its managed `observe` contribution.
 
 Allowed DMs and `tool`-channel messages can interrupt an in-flight model request
 up to three times before visible output or tool calls occur, restarting the

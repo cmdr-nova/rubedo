@@ -962,7 +962,14 @@ fn check_ingest_gate(fix: Fixture, bot: ledger.Bot, want: Bool) -> Nil {
     )
     == Ok(want)
   let assert Ok(Nil) =
-    ingest.typing(fix.db, fix.inbox.inbox, bot.id, dm_channel, owner_id)
+    ingest.typing(
+      fix.db,
+      fix.inbox.inbox,
+      bot.id,
+      Some(app_a),
+      dm_channel,
+      owner_id,
+    )
   let recorded = fix.inbox.take()
   case want {
     True -> {

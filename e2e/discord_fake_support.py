@@ -1028,18 +1028,23 @@ class FakeDiscord:
         if parts[2:] == ["messages"] and method == "GET":
             return 200, self._history(channel_id, query)
         if len(parts) == 4 and parts[2] == "messages" and method == "GET":
-            try:
-                return 200, self._find(channel_id, parts[3])
-            except StopIteration:
-                return 404, {"message": "Unknown Message", "code": 10008}
+            return self._get_channel_message(channel_id, parts[3])
         if len(parts) == 4 and parts[2] == "messages" and method == "PATCH":
             return self._patch_channel_message(channel_id, parts[3], data)
+        if parts[2:] == ["typing"] and method == "POST":
+            return 204, None
         if len(parts) == 7 and parts[2] == "messages" and parts[4] == "reactions":
             self.reactions.append(
                 {"channel_id": channel_id, "message_id": parts[3], "emoji": parts[5]}
             )
             return 204, None
         return 404, {"message": "404: Not Found", "code": 0}
+
+    def _get_channel_message(self, channel_id: str, message_id: str) -> tuple[int, Any]:
+        try:
+            return 200, self._find(channel_id, message_id)
+        except StopIteration:
+            return 404, {"message": "Unknown Message", "code": 10008}
 
     def _find(self, channel_id: str, message_id: str) -> dict[str, Any]:
         return next(m for m in self.messages[channel_id] if m["id"] == message_id)
