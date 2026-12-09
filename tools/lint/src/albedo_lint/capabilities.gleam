@@ -450,15 +450,7 @@ fn expression_reads(
   let walk = expression_reads(scope, env, _)
   case expression {
     glance.FieldAccess(location, glance.Variable(_, name), label) ->
-      case dict.get(env, name) {
-        Ok(context) ->
-          case capabilities_of(scope.table, context, label) {
-            [] -> holder_reads(scope, context, label, location)
-            capabilities ->
-              list.map(capabilities, Read(_, label, context, location, False))
-          }
-        Error(Nil) -> granting(scope, Some(name), label, location)
-      }
+      field_reads(scope, env, name, label, location)
     glance.FieldAccess(
       location,
       glance.FieldAccess(_, glance.Variable(_, name), field) as container,
@@ -507,52 +499,9 @@ fn expression_reads(
       )
     glance.Fn(..) -> function_reads(scope, env, expression, None)
     glance.RecordUpdate(module:, constructor:, record:, fields: updates, ..) ->
-      list.append(
-        walk(record),
-        list.flat_map(updates, fn(update) {
-          case update.item {
-            Some(item) ->
-              argument_reads(
-                scope,
-                env,
-                module,
-                constructor,
-                -1,
-                Some(update.label),
-                item,
-              )
-            None -> []
-          }
-        }),
-      )
-    glance.Call(_, function, arguments) -> {
-      let target = case function {
-        glance.Variable(_, name) -> Some(#(None, name))
-        glance.FieldAccess(_, glance.Variable(_, qualifier), name) ->
-          Some(#(Some(qualifier), name))
-        _ -> None
-      }
-      list.append(
-        walk(function) |> unbound(scope, env, function, arguments),
-        list.index_map(arguments, fn(argument, position) {
-          let #(label, item) = case argument {
-            glance.LabelledField(label:, item:, ..) -> #(
-              Some(label),
-              Some(item),
-            )
-            glance.UnlabelledField(item) -> #(None, Some(item))
-            glance.ShorthandField(..) -> #(None, None)
-          }
-          case item, target {
-            Some(item), Some(#(qualifier, name)) ->
-              argument_reads(scope, env, qualifier, name, position, label, item)
-            Some(item), None -> walk(item)
-            None, _ -> []
-          }
-        })
-          |> list.flatten,
-      )
-    }
+      record_update_reads(scope, env, module, constructor, record, updates)
+    glance.Call(_, function, arguments) ->
+      call_reads(scope, env, function, arguments)
     glance.TupleIndex(_, tuple, _) -> walk(tuple)
     glance.FnCapture(_, _, function, before, after) ->
       list.flatten([
@@ -584,6 +533,85 @@ fn expression_reads(
       list.append(walk(left), walk(right))
     _ -> []
   }
+}
+
+fn field_reads(
+  scope: Scope,
+  env: Env,
+  name: String,
+  label: String,
+  location: glance.Span,
+) -> List(Read) {
+  case dict.get(env, name) {
+    Ok(context) ->
+      case capabilities_of(scope.table, context, label) {
+        [] -> holder_reads(scope, context, label, location)
+        capabilities ->
+          list.map(capabilities, Read(_, label, context, location, False))
+      }
+    Error(Nil) -> granting(scope, Some(name), label, location)
+  }
+}
+
+fn call_reads(
+  scope: Scope,
+  env: Env,
+  function: glance.Expression,
+  arguments: List(glance.Field(glance.Expression)),
+) -> List(Read) {
+  let walk = expression_reads(scope, env, _)
+  let target = case function {
+    glance.Variable(_, name) -> Some(#(None, name))
+    glance.FieldAccess(_, glance.Variable(_, qualifier), name) ->
+      Some(#(Some(qualifier), name))
+    _ -> None
+  }
+  list.append(
+    walk(function) |> unbound(scope, env, function, arguments),
+    list.index_map(arguments, fn(argument, position) {
+      let #(label, item) = case argument {
+        glance.LabelledField(label:, item:, ..) -> #(Some(label), Some(item))
+        glance.UnlabelledField(item) -> #(None, Some(item))
+        glance.ShorthandField(..) -> #(None, None)
+      }
+      case item, target {
+        Some(item), Some(#(qualifier, name)) ->
+          argument_reads(scope, env, qualifier, name, position, label, item)
+        Some(item), None -> walk(item)
+        None, _ -> []
+      }
+    })
+      |> list.flatten,
+  )
+}
+
+fn record_update_reads(
+  scope: Scope,
+  env: Env,
+  module: Option(String),
+  constructor: String,
+  record: glance.Expression,
+  updates: List(glance.RecordUpdateField(glance.Expression)),
+) -> List(Read) {
+  let walk = expression_reads(scope, env, _)
+  list.append(
+    walk(record),
+    list.flat_map(updates, fn(update) {
+      case update.item {
+        Some(item) ->
+          argument_reads(
+            scope,
+            env,
+            module,
+            constructor,
+            -1,
+            Some(update.label),
+            item,
+          )
+        None -> []
+      }
+    }),
+  )
 }
 
 /// A call of an SDK function that grants a capability, named qualified or
