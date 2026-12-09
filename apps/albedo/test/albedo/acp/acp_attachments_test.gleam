@@ -472,89 +472,23 @@ fn step(
   pid: process.Pid,
   operation: Op,
 ) -> #(Model, process.Pid) {
-  let entry = fn(session) {
-    dict.get(model.entries, session)
-    |> result_unwrap(Entry(None, None, model.fresh))
-  }
-  let live = fn(session) {
-    case entry(session).held {
-      Some(held) if held.deadline > model.now -> Some(held)
-      _ -> None
-    }
-  }
-  let holds = fn(session, index) {
-    case live(session) {
-      Some(held) if held.digest == index -> Some(held)
-      _ -> None
-    }
-  }
-  let put = fn(model: Model, session, entry) {
-    Model(..model, entries: dict.insert(model.entries, session, entry))
-  }
   case operation {
-    Attach(session, index) -> {
-      let actual = attachments.attach(ledger, session, digest(index))
-      case set.contains(model.claimed, session), live(session) {
-        True, _ -> {
-          let assert Ok(Error(attachments.SessionUnavailable(_))) = actual
-          #(model, pid)
-        }
-        False, Some(held) if held.digest != index -> {
-          assert actual == Ok(Error(attachments.AttachmentHeld))
-          #(model, pid)
-        }
-        False, Some(held) -> {
-          let assert Ok(Ok(#(lease, generation))) = actual
-          assert lease == attachments.Lease(5000, lease_ms)
-          assert generation == held.generation
-          let held = Held(..held, deadline: model.now + lease_ms)
-          #(put(model, session, Entry(..entry(session), held: Some(held))), pid)
-        }
-        False, None -> {
-          let assert Ok(Ok(#(_, generation))) = actual
-          assert !list.contains(model.generations, generation)
-          let held = Held(index, generation, model.now + lease_ms)
-          let model =
-            Model(..model, generations: [generation, ..model.generations])
-          #(put(model, session, Entry(..entry(session), held: Some(held))), pid)
-        }
-      }
-    }
-    Renew(session, index) -> {
-      let actual = attachments.renew(session, digest(index))
-      case holds(session, index) {
-        Some(held) -> {
-          assert actual == Ok(Ok(Nil))
-          let held = Held(..held, deadline: model.now + lease_ms)
-          #(put(model, session, Entry(..entry(session), held: Some(held))), pid)
-        }
-        None -> {
-          assert actual == Ok(Error(Nil))
-          #(model, pid)
-        }
-      }
-    }
-    Release(session, index) -> {
-      assert attachments.release(session, digest(index)) == Ok(Nil)
-      case entry(session).held {
-        // A holder may release an expired lease too; it was still its own.
-        Some(held) if held.digest == index -> #(
-          put(model, session, Entry(..entry(session), held: None)),
-          pid,
-        )
-        _ -> #(model, pid)
-      }
-    }
+    Attach(session, index) -> attach_step(ledger, model, pid, session, index)
+    Renew(session, index) -> renew_step(model, pid, session, index)
+    Release(session, index) -> release_step(model, pid, session, index)
     Holds(session, index) -> {
       assert attachments.holds(session, digest(index))
-        == option.is_some(holds(session, index))
+        == option.is_some(model_holds(model, session, index))
       #(model, pid)
     }
     Read(session) -> {
-      let current = entry(session)
+      let current = model_entry(model, session)
       assert attachments.read(session)
         == #(
-          attachments.View(option.is_some(live(session)), current.readiness),
+          attachments.View(
+            option.is_some(model_live(model, session)),
+            current.readiness,
+          ),
           current.overlay,
         )
       #(model, pid)
@@ -564,136 +498,18 @@ fn step(
       #(Model(..model, now: model.now + ms), pid)
     }
     ToDeadline(session, offset) ->
-      case entry(session).held {
-        Some(held) if held.deadline + offset > model.now -> {
-          let now = held.deadline + offset
-          set_clock(clock, now)
-          #(Model(..model, now:), pid)
-        }
-        _ -> #(model, pid)
-      }
-    Publish(session, index, which, count) -> {
-      let offered = case which, entry(session).held {
-        Current, Some(held) -> held.generation
-        _, _ -> list.fold(model.generations, 0, int.min) - 1
-      }
-      let actual =
-        attachments.publish(
-          session,
-          digest(index),
-          offered,
-          servers(count),
-          catalogues(count),
-        )
-      case holds(session, index) {
-        Some(held) if held.generation == offered -> {
-          let assert Ok(Ok(overlay)) = actual
-          assert !list.contains(model.revisions, overlay.revision)
-          assert overlay.servers == servers(count)
-          assert overlay.catalogues
-            == dict.from_list(
-              list.map(catalogues(count), fn(item) {
-                #(#(item.0, item.1), item.2)
-              }),
-            )
-          let kept = case count {
-            0 -> None
-            _ -> Some(overlay)
-          }
-          let model =
-            Model(..model, revisions: [overlay.revision, ..model.revisions])
-          #(
-            put(
-              model,
-              session,
-              Entry(
-                ..entry(session),
-                overlay: kept,
-                readiness: attachments.ReloadPending,
-              ),
-            ),
-            pid,
-          )
-        }
-        _ -> {
-          assert actual == Ok(Error(Nil))
-          #(model, pid)
-        }
-      }
-    }
-    Reloaded(session) -> {
-      attachments.reloaded(session)
-      case dict.get(model.entries, session) {
-        Ok(current) -> #(
-          put(model, session, Entry(..current, readiness: attachments.Ready)),
-          pid,
-        )
-        Error(Nil) -> #(model, pid)
-      }
-    }
+      to_deadline_step(clock, model, pid, session, offset)
+    Publish(session, index, which, count) ->
+      publish_step(model, pid, session, index, which, count)
+    Reloaded(session) -> reloaded_step(model, pid, session)
     Forget(session) -> {
       attachments.forget(session)
       #(Model(..model, entries: dict.delete(model.entries, session)), pid)
     }
-    SaveCatalogue(session, current, known) -> {
-      let bytes = bit_array.from_string(int.to_string(model.catalogue))
-      let model = Model(..model, catalogue: model.catalogue + 1)
-      let revision = case current, entry(session).overlay {
-        True, Some(overlay) -> overlay.revision
-        _, _ -> list.fold(model.revisions, 0, int.min) - 1
-      }
-      let key = case known {
-        True -> #("x", "fx")
-        False -> #("x", "unvalidated")
-      }
-      attachments.save_catalogue(session, revision, key.0, key.1, bytes)
-      case entry(session).overlay {
-        Some(overlay) if overlay.revision == revision ->
-          case dict.has_key(overlay.catalogues, key) {
-            True -> {
-              let overlay =
-                attachments.Overlay(
-                  ..overlay,
-                  catalogues: dict.insert(overlay.catalogues, key, bytes),
-                )
-              #(
-                put(
-                  model,
-                  session,
-                  Entry(..entry(session), overlay: Some(overlay)),
-                ),
-                pid,
-              )
-            }
-            False -> #(model, pid)
-          }
-        _ -> #(model, pid)
-      }
-    }
-    ClaimUnused(session) -> {
-      let actual = attachments.claim_unused(session, ledger, 1, "claim")
-      case live(session), set.contains(model.claimed, session) {
-        None, False -> {
-          let assert Ok(Some(_)) = actual
-          #(Model(..model, claimed: set.insert(model.claimed, session)), pid)
-        }
-        _, _ -> {
-          assert actual == Ok(None)
-          #(model, pid)
-        }
-      }
-    }
-    ReleaseClaim(session) -> {
-      let assert Ok(Nil) =
-        store_fixture.write(
-          ledger,
-          "UPDATE sessions SET deletion_id=NULL WHERE id=?",
-          [
-            sqlight.text(session),
-          ],
-        )
-      #(Model(..model, claimed: set.delete(model.claimed, session)), pid)
-    }
+    SaveCatalogue(session, current, known) ->
+      save_catalogue_step(model, pid, session, current, known)
+    ClaimUnused(session) -> claim_unused_step(ledger, model, pid, session)
+    ReleaseClaim(session) -> release_claim_step(ledger, model, pid, session)
     Restart -> {
       stop(pid)
       let assert Ok(started) =
@@ -713,88 +529,385 @@ fn step(
         started.pid,
       )
     }
-    RecordFailure(on) -> {
-      let assert Ok(Nil) =
-        store.query(ledger, fn(db) {
-          albedo_sqlite.exec(
-            case on {
-              True ->
-                "DROP TRIGGER IF EXISTS fail_identities; CREATE TRIGGER fail_identities BEFORE UPDATE OF acp_overlay_identities ON sessions BEGIN SELECT RAISE(ABORT, 'injected'); END"
-              False -> "DROP TRIGGER IF EXISTS fail_identities"
-            },
-            on: db,
-          )
-        })
-      #(Model(..model, failing: on), pid)
+    RecordFailure(on) -> record_failure_step(ledger, model, pid, on)
+    SessionPublish(session, index, which, count) ->
+      session_publish_step(ledger, model, pid, session, index, which, count)
+  }
+}
+
+fn attach_step(
+  ledger: store.Store,
+  model: Model,
+  pid: process.Pid,
+  session: String,
+  index: Int,
+) -> #(Model, process.Pid) {
+  let actual = attachments.attach(ledger, session, digest(index))
+  case set.contains(model.claimed, session), model_live(model, session) {
+    True, _ -> {
+      let assert Ok(Error(attachments.SessionUnavailable(_))) = actual
+      #(model, pid)
     }
-    SessionPublish(session, index, which, count) -> {
-      let offered = case which, entry(session).held {
-        Current, Some(held) -> held.generation
-        _, _ -> list.fold(model.generations, 0, int.min) - 1
-      }
-      let identities = case count {
-        0 -> "[]"
-        _ -> "[" <> int.to_string(model.catalogue) <> "]"
-      }
-      // Each candidate records different identities, so a restore is visible.
-      let model = Model(..model, catalogue: model.catalogue + 1)
-      let actual =
-        acp_session.publish(
-          ledger,
+    False, Some(held) if held.digest != index -> {
+      assert actual == Ok(Error(attachments.AttachmentHeld))
+      #(model, pid)
+    }
+    False, Some(held) -> {
+      let assert Ok(Ok(#(lease, generation))) = actual
+      assert lease == attachments.Lease(5000, lease_ms)
+      assert generation == held.generation
+      let held = Held(..held, deadline: model.now + lease_ms)
+      #(
+        put(
+          model,
           session,
-          digest(index),
-          offered,
-          acp_session.Candidate(servers(count), catalogues(count), identities),
-        )
-      let previous = dict.get(model.markers, session) |> result_unwrap("[]")
-      let #(model, recorded) = case model.failing, holds(session, index) {
-        True, _ -> {
-          let assert Error(acp_session.Storage(_)) = actual
-          #(model, previous)
-        }
-        False, Some(held) if held.generation == offered -> {
-          assert actual == Ok(Nil)
-          let #(_, overlay) = attachments.read(session)
-          let model = case overlay {
-            Some(overlay) -> {
-              assert count > 0
-              assert overlay.servers == servers(count)
-              assert !list.contains(model.revisions, overlay.revision)
-              Model(..model, revisions: [overlay.revision, ..model.revisions])
-            }
-            None -> {
-              assert count == 0
-              model
-            }
-          }
-          let model =
-            put(
-              model,
-              session,
-              Entry(
-                ..entry(session),
-                overlay:,
-                readiness: attachments.ReloadPending,
-              ),
-            )
-          #(
-            Model(
-              ..model,
-              markers: dict.insert(model.markers, session, identities),
-            ),
-            identities,
-          )
-        }
-        False, _ -> {
-          assert actual == Error(acp_session.AttachmentChanged)
-          #(model, previous)
-        }
-      }
-      assert history.acp_marker(storage.host(ledger), session)
-        == Ok(Some(recorded))
+          Entry(..model_entry(model, session), held: Some(held)),
+        ),
+        pid,
+      )
+    }
+    False, None -> {
+      let assert Ok(Ok(#(_, generation))) = actual
+      assert !list.contains(model.generations, generation)
+      let held = Held(index, generation, model.now + lease_ms)
+      let model = Model(..model, generations: [generation, ..model.generations])
+      #(
+        put(
+          model,
+          session,
+          Entry(..model_entry(model, session), held: Some(held)),
+        ),
+        pid,
+      )
+    }
+  }
+}
+
+fn renew_step(
+  model: Model,
+  pid: process.Pid,
+  session: String,
+  index: Int,
+) -> #(Model, process.Pid) {
+  let actual = attachments.renew(session, digest(index))
+  case model_holds(model, session, index) {
+    Some(held) -> {
+      assert actual == Ok(Ok(Nil))
+      let held = Held(..held, deadline: model.now + lease_ms)
+      #(
+        put(
+          model,
+          session,
+          Entry(..model_entry(model, session), held: Some(held)),
+        ),
+        pid,
+      )
+    }
+    None -> {
+      assert actual == Ok(Error(Nil))
       #(model, pid)
     }
   }
+}
+
+fn release_step(
+  model: Model,
+  pid: process.Pid,
+  session: String,
+  index: Int,
+) -> #(Model, process.Pid) {
+  assert attachments.release(session, digest(index)) == Ok(Nil)
+  case model_entry(model, session).held {
+    // A holder may release an expired lease too; it was still its own.
+    Some(held) if held.digest == index -> #(
+      put(model, session, Entry(..model_entry(model, session), held: None)),
+      pid,
+    )
+    _ -> #(model, pid)
+  }
+}
+
+fn to_deadline_step(
+  clock: Clock,
+  model: Model,
+  pid: process.Pid,
+  session: String,
+  offset: Int,
+) -> #(Model, process.Pid) {
+  case model_entry(model, session).held {
+    Some(held) if held.deadline + offset > model.now -> {
+      let now = held.deadline + offset
+      set_clock(clock, now)
+      #(Model(..model, now:), pid)
+    }
+    _ -> #(model, pid)
+  }
+}
+
+fn publish_step(
+  model: Model,
+  pid: process.Pid,
+  session: String,
+  index: Int,
+  which: Generation,
+  count: Int,
+) -> #(Model, process.Pid) {
+  let offered = case which, model_entry(model, session).held {
+    Current, Some(held) -> held.generation
+    _, _ -> list.fold(model.generations, 0, int.min) - 1
+  }
+  let actual =
+    attachments.publish(
+      session,
+      digest(index),
+      offered,
+      servers(count),
+      catalogues(count),
+    )
+  case model_holds(model, session, index) {
+    Some(held) if held.generation == offered -> {
+      let assert Ok(Ok(overlay)) = actual
+      assert !list.contains(model.revisions, overlay.revision)
+      assert overlay.servers == servers(count)
+      assert overlay.catalogues
+        == dict.from_list(
+          list.map(catalogues(count), fn(item) { #(#(item.0, item.1), item.2) }),
+        )
+      let kept = case count {
+        0 -> None
+        _ -> Some(overlay)
+      }
+      let model =
+        Model(..model, revisions: [overlay.revision, ..model.revisions])
+      #(
+        put(
+          model,
+          session,
+          Entry(
+            ..model_entry(model, session),
+            overlay: kept,
+            readiness: attachments.ReloadPending,
+          ),
+        ),
+        pid,
+      )
+    }
+    _ -> {
+      assert actual == Ok(Error(Nil))
+      #(model, pid)
+    }
+  }
+}
+
+fn reloaded_step(
+  model: Model,
+  pid: process.Pid,
+  session: String,
+) -> #(Model, process.Pid) {
+  attachments.reloaded(session)
+  case dict.get(model.entries, session) {
+    Ok(current) -> #(
+      put(model, session, Entry(..current, readiness: attachments.Ready)),
+      pid,
+    )
+    Error(Nil) -> #(model, pid)
+  }
+}
+
+fn save_catalogue_step(
+  model: Model,
+  pid: process.Pid,
+  session: String,
+  current: Bool,
+  known: Bool,
+) -> #(Model, process.Pid) {
+  let bytes = bit_array.from_string(int.to_string(model.catalogue))
+  let model = Model(..model, catalogue: model.catalogue + 1)
+  let revision = case current, model_entry(model, session).overlay {
+    True, Some(overlay) -> overlay.revision
+    _, _ -> list.fold(model.revisions, 0, int.min) - 1
+  }
+  let key = case known {
+    True -> #("x", "fx")
+    False -> #("x", "unvalidated")
+  }
+  attachments.save_catalogue(session, revision, key.0, key.1, bytes)
+  case model_entry(model, session).overlay {
+    Some(overlay) if overlay.revision == revision ->
+      case dict.has_key(overlay.catalogues, key) {
+        True -> {
+          let overlay =
+            attachments.Overlay(
+              ..overlay,
+              catalogues: dict.insert(overlay.catalogues, key, bytes),
+            )
+          #(
+            put(
+              model,
+              session,
+              Entry(..model_entry(model, session), overlay: Some(overlay)),
+            ),
+            pid,
+          )
+        }
+        False -> #(model, pid)
+      }
+    _ -> #(model, pid)
+  }
+}
+
+fn claim_unused_step(
+  ledger: store.Store,
+  model: Model,
+  pid: process.Pid,
+  session: String,
+) -> #(Model, process.Pid) {
+  let actual = attachments.claim_unused(session, ledger, 1, "claim")
+  case model_live(model, session), set.contains(model.claimed, session) {
+    None, False -> {
+      let assert Ok(Some(_)) = actual
+      #(Model(..model, claimed: set.insert(model.claimed, session)), pid)
+    }
+    _, _ -> {
+      assert actual == Ok(None)
+      #(model, pid)
+    }
+  }
+}
+
+fn release_claim_step(
+  ledger: store.Store,
+  model: Model,
+  pid: process.Pid,
+  session: String,
+) -> #(Model, process.Pid) {
+  let assert Ok(Nil) =
+    store_fixture.write(
+      ledger,
+      "UPDATE sessions SET deletion_id=NULL WHERE id=?",
+      [
+        sqlight.text(session),
+      ],
+    )
+  #(Model(..model, claimed: set.delete(model.claimed, session)), pid)
+}
+
+fn record_failure_step(
+  ledger: store.Store,
+  model: Model,
+  pid: process.Pid,
+  on: Bool,
+) -> #(Model, process.Pid) {
+  let assert Ok(Nil) =
+    store.query(ledger, fn(db) {
+      albedo_sqlite.exec(
+        case on {
+          True ->
+            "DROP TRIGGER IF EXISTS fail_identities; CREATE TRIGGER fail_identities BEFORE UPDATE OF acp_overlay_identities ON sessions BEGIN SELECT RAISE(ABORT, 'injected'); END"
+          False -> "DROP TRIGGER IF EXISTS fail_identities"
+        },
+        on: db,
+      )
+    })
+  #(Model(..model, failing: on), pid)
+}
+
+fn session_publish_step(
+  ledger: store.Store,
+  model: Model,
+  pid: process.Pid,
+  session: String,
+  index: Int,
+  which: Generation,
+  count: Int,
+) -> #(Model, process.Pid) {
+  let offered = case which, model_entry(model, session).held {
+    Current, Some(held) -> held.generation
+    _, _ -> list.fold(model.generations, 0, int.min) - 1
+  }
+  let identities = case count {
+    0 -> "[]"
+    _ -> "[" <> int.to_string(model.catalogue) <> "]"
+  }
+  // Each candidate records different identities, so a restore is visible.
+  let model = Model(..model, catalogue: model.catalogue + 1)
+  let actual =
+    acp_session.publish(
+      ledger,
+      session,
+      digest(index),
+      offered,
+      acp_session.Candidate(servers(count), catalogues(count), identities),
+    )
+  let previous = dict.get(model.markers, session) |> result_unwrap("[]")
+  let #(model, recorded) = case
+    model.failing,
+    model_holds(model, session, index)
+  {
+    True, _ -> {
+      let assert Error(acp_session.Storage(_)) = actual
+      #(model, previous)
+    }
+    False, Some(held) if held.generation == offered -> {
+      assert actual == Ok(Nil)
+      let #(_, overlay) = attachments.read(session)
+      let model = case overlay {
+        Some(overlay) -> {
+          assert count > 0
+          assert overlay.servers == servers(count)
+          assert !list.contains(model.revisions, overlay.revision)
+          Model(..model, revisions: [overlay.revision, ..model.revisions])
+        }
+        None -> {
+          assert count == 0
+          model
+        }
+      }
+      let model =
+        put(
+          model,
+          session,
+          Entry(
+            ..model_entry(model, session),
+            overlay:,
+            readiness: attachments.ReloadPending,
+          ),
+        )
+      #(
+        Model(..model, markers: dict.insert(model.markers, session, identities)),
+        identities,
+      )
+    }
+    False, _ -> {
+      assert actual == Error(acp_session.AttachmentChanged)
+      #(model, previous)
+    }
+  }
+  assert history.acp_marker(storage.host(ledger), session) == Ok(Some(recorded))
+  #(model, pid)
+}
+
+fn model_entry(model: Model, session: String) -> Entry {
+  dict.get(model.entries, session)
+  |> result_unwrap(Entry(None, None, model.fresh))
+}
+
+fn model_live(model: Model, session: String) -> Option(Held) {
+  case model_entry(model, session).held {
+    Some(held) if held.deadline > model.now -> Some(held)
+    _ -> None
+  }
+}
+
+fn model_holds(model: Model, session: String, index: Int) -> Option(Held) {
+  case model_live(model, session) {
+    Some(held) if held.digest == index -> Some(held)
+    _ -> None
+  }
+}
+
+fn put(model: Model, session: String, entry: Entry) -> Model {
+  Model(..model, entries: dict.insert(model.entries, session, entry))
 }
 
 /// `acp_session.ready`, which admits an ACP turn: robot-docs/acp.md "MCP
