@@ -62,13 +62,7 @@ fn ops() -> List(peer.Op) {
 }
 
 pub fn main() -> Nil {
-  let selected = case albedo_env.get("ALBEDO_CONTRACTS") {
-    "" -> fn(_) { True }
-    names -> {
-      let names = string.split(names, ",")
-      fn(name) { list.contains(names, name) }
-    }
-  }
+  let selected = selected_contracts()
   let python = peer.start()
   let failed =
     properties()
@@ -106,6 +100,16 @@ pub fn main() -> Nil {
     [] -> 0
     _ -> 1
   })
+}
+
+fn selected_contracts() -> fn(String) -> Bool {
+  case albedo_env.get("ALBEDO_CONTRACTS") {
+    "" -> fn(_) { True }
+    names -> {
+      let names = string.split(names, ",")
+      fn(name) { list.contains(names, name) }
+    }
+  }
 }
 
 pub fn serve() -> Nil {
