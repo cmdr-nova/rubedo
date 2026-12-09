@@ -432,74 +432,7 @@ pub fn login(
       registry.logins(registry) |> result.map_error(refusal.unavailable),
     )
     case req.method {
-      Put -> {
-        use submitted <- result.try(
-          sdk_http_api.body(req, ["provider", "flow", "values"], {
-            use provider <- decode.field("provider", decode.string)
-            use flow <- decode.optional_field("flow", "browser", decode.string)
-            use values <- decode.field(
-              "values",
-              decode.dict(decode.string, decode.dynamic),
-            )
-            decode.success(#(provider, flow, values))
-          }),
-        )
-        let #(provider, flow, values) = submitted
-        use _ <- result.try(
-          case
-            list.contains(["browser", "manual"], flow) && dict.size(values) == 0
-          {
-            True -> Ok(Nil)
-            False ->
-              Error(sdk_http_api.invalid(
-                "provider supports browser and manual flows with no form values",
-              ))
-          },
-        )
-        let intent =
-          json.object([
-            #("provider", json.string(provider)),
-            #("flow", json.string(flow)),
-            #("values", json.object([])),
-          ])
-          |> json.to_string
-        use #(login, keep) <- result.try(resolve_login_provider(
-          config,
-          registry,
-          logins,
-          provider,
-        ))
-        use host <- result.try(
-          registry.host(registry) |> result.map_error(refusal.failure),
-        )
-        use created <- result.try(
-          oauth_flows.start_identified(
-            config.oauth,
-            config.home,
-            id,
-            provider,
-            login,
-            keep,
-            intent,
-            first_profile(host, provider),
-          )
-          |> result.map_error(http_api.native_failure),
-        )
-        let response =
-          sdk_http_api.raw(
-            case created.0 {
-              True -> 201
-              False -> 200
-            },
-            created.1,
-          )
-          |> response.set_header("etag", etag.strong(created.1))
-        Ok(case created.0 {
-          True ->
-            response |> response.set_header("location", "/auth/logins/" <> id)
-          False -> response
-        })
-      }
+      Put -> start_login(config, registry, id, req, logins)
       Get -> {
         use value <- result.try(
           oauth_flows.get_identified(config.oauth, config.home, id, logins)
@@ -555,6 +488,78 @@ pub fn login(
     }
   }
   http_api.answer(outcome)
+}
+
+fn start_login(
+  config: Config,
+  registry: Subject(Message),
+  id: String,
+  req: request.Request(BitArray),
+  logins: List(oauth.Login),
+) -> Result(response.Response(mist.ResponseData), sdk_http_api.Failure) {
+  use submitted <- result.try(
+    sdk_http_api.body(req, ["provider", "flow", "values"], {
+      use provider <- decode.field("provider", decode.string)
+      use flow <- decode.optional_field("flow", "browser", decode.string)
+      use values <- decode.field(
+        "values",
+        decode.dict(decode.string, decode.dynamic),
+      )
+      decode.success(#(provider, flow, values))
+    }),
+  )
+  let #(provider, flow, values) = submitted
+  use _ <- result.try(
+    case list.contains(["browser", "manual"], flow) && dict.size(values) == 0 {
+      True -> Ok(Nil)
+      False ->
+        Error(sdk_http_api.invalid(
+          "provider supports browser and manual flows with no form values",
+        ))
+    },
+  )
+  let intent =
+    json.object([
+      #("provider", json.string(provider)),
+      #("flow", json.string(flow)),
+      #("values", json.object([])),
+    ])
+    |> json.to_string
+  use #(login, keep) <- result.try(resolve_login_provider(
+    config,
+    registry,
+    logins,
+    provider,
+  ))
+  use host <- result.try(
+    registry.host(registry) |> result.map_error(refusal.failure),
+  )
+  use created <- result.try(
+    oauth_flows.start_identified(
+      config.oauth,
+      config.home,
+      id,
+      provider,
+      login,
+      keep,
+      intent,
+      first_profile(host, provider),
+    )
+    |> result.map_error(http_api.native_failure),
+  )
+  let response =
+    sdk_http_api.raw(
+      case created.0 {
+        True -> 201
+        False -> 200
+      },
+      created.1,
+    )
+    |> response.set_header("etag", etag.strong(created.1))
+  Ok(case created.0 {
+    True -> response |> response.set_header("location", "/auth/logins/" <> id)
+    False -> response
+  })
 }
 
 fn resolve_login_provider(
