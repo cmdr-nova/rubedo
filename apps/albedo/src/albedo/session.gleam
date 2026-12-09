@@ -7161,30 +7161,7 @@ fn admit_new_operation(
     }
   })
   let #(state, image_error) = refused_media(state, submission)
-  // Preparation saved the files for a local workspace; the actor orders
-  // this check after any workspace change that won the race.
-  let remote_files =
-    submission.files != []
-    && case location.parse(state.info.cwd) {
-      Ok(location.Remote(..)) -> True
-      _ -> False
-    }
-  let refusal = case
-    remote_files,
-    image_error,
-    turn.admit(state.activity, submission)
-  {
-    True, _, _ ->
-      Some(session_creation.rejection(refusal.AttachmentWorkspaceUnsupported))
-    _, Some(refused), _ -> Some(session_creation.rejection(refused))
-    _, _, turn.Reject(turn.Oversized) ->
-      Some(operations.Rejection(
-        413,
-        "input_too_large",
-        "prompt or activation exceeds its bounded size",
-      ))
-    _, _, _ -> None
-  }
+  let refusal = submission_rejection(state, submission, image_error)
   case refusal {
     Some(reason) -> {
       operations.reject_then(db, operation, reason, process.send(committed, _))
@@ -7215,6 +7192,33 @@ fn admit_new_operation(
         Committing(db),
       )
     }
+  }
+}
+
+fn submission_rejection(
+  state: State,
+  submission: Submission,
+  image_error: Option(Refusal),
+) -> Option(operations.Rejection) {
+  // Preparation saved the files for a local workspace; the actor orders
+  // this check after any workspace change that won the race.
+  let remote_files =
+    submission.files != []
+    && case location.parse(state.info.cwd) {
+      Ok(location.Remote(..)) -> True
+      _ -> False
+    }
+  case remote_files, image_error, turn.admit(state.activity, submission) {
+    True, _, _ ->
+      Some(session_creation.rejection(refusal.AttachmentWorkspaceUnsupported))
+    _, Some(refused), _ -> Some(session_creation.rejection(refused))
+    _, _, turn.Reject(turn.Oversized) ->
+      Some(operations.Rejection(
+        413,
+        "input_too_large",
+        "prompt or activation exceeds its bounded size",
+      ))
+    _, _, _ -> None
   }
 }
 
