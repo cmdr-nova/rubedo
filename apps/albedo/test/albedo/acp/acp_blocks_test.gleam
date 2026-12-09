@@ -68,12 +68,7 @@ fn block(kind: Kind, break: option.Option(Break), seed: Int) -> Json {
     Some(UnknownField) -> [#("extra", json.bool(True))]
     _ -> []
   }
-  let kind_name = fn(name) {
-    case break {
-      Some(UnknownType) -> json.string("audio")
-      _ -> json.string(name)
-    }
-  }
+  let kind_name = block_type(break, _)
   case kind {
     Text ->
       json.object([
@@ -106,17 +101,7 @@ fn block(kind: Kind, break: option.Option(Break), seed: Int) -> Json {
         ..extra
       ])
     ResourceText | ResourceBlob -> {
-      let blob = bit_array.base64_encode(<<text:utf8, seed:size(16)>>, True)
-      let payload = case kind, break {
-        _, Some(BothPayloads) -> [
-          #("text", json.string(text)),
-          #("blob", json.string(blob)),
-        ]
-        _, Some(NoPayload) -> []
-        _, Some(MalformedBlob) -> [#("blob", json.string("%%%"))]
-        ResourceText, _ -> [#("text", json.string(text))]
-        _, _ -> [#("blob", json.string(blob))]
-      }
+      let payload = resource_payload(kind, break, text, seed)
       json.object([
         #("type", kind_name("resource")),
         #(
@@ -127,14 +112,7 @@ fn block(kind: Kind, break: option.Option(Break), seed: Int) -> Json {
       ])
     }
     Link -> {
-      let uri = case break {
-        Some(BadFileUri(uri)) -> uri
-        _ ->
-          case list.drop(valid_uris, seed % list.length(valid_uris)) {
-            [uri, ..] -> uri
-            [] -> "file:///tmp/a"
-          }
-      }
+      let uri = link_uri(break, seed)
       json.object([
         #("type", kind_name("resource_link")),
         #("uri", json.string(uri)),
@@ -149,6 +127,43 @@ fn block(kind: Kind, break: option.Option(Break), seed: Int) -> Json {
         ..extra
       ])
     }
+  }
+}
+
+fn resource_payload(
+  kind: Kind,
+  break: option.Option(Break),
+  text: String,
+  seed: Int,
+) -> List(#(String, Json)) {
+  let blob = bit_array.base64_encode(<<text:utf8, seed:size(16)>>, True)
+  case kind, break {
+    _, Some(BothPayloads) -> [
+      #("text", json.string(text)),
+      #("blob", json.string(blob)),
+    ]
+    _, Some(NoPayload) -> []
+    _, Some(MalformedBlob) -> [#("blob", json.string("%%%"))]
+    ResourceText, _ -> [#("text", json.string(text))]
+    _, _ -> [#("blob", json.string(blob))]
+  }
+}
+
+fn link_uri(break: option.Option(Break), seed: Int) -> String {
+  case break {
+    Some(BadFileUri(uri)) -> uri
+    _ ->
+      case list.drop(valid_uris, seed % list.length(valid_uris)) {
+        [uri, ..] -> uri
+        [] -> "file:///tmp/a"
+      }
+  }
+}
+
+fn block_type(break: option.Option(Break), name: String) -> Json {
+  case break {
+    Some(UnknownType) -> json.string("audio")
+    _ -> json.string(name)
   }
 }
 
