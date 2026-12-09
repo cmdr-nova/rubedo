@@ -218,78 +218,10 @@ fn finish(
 
 fn step(ledger: store.Store, now: Int, model: Model, op: Op) -> Model {
   case op {
-    Admit(index, target, strategy, expired) -> {
-      let minted = case expired {
-        True -> now - 8 * 86_400_000
-        False -> now
-      }
-      let id = identity(minted, index)
-      let target = session(target)
-      let result = admit(ledger, id, target, strategy)
-      case dict.get(model.receipts, id) {
-        Ok(receipt) -> {
-          // An existing receipt wins over every other check.
-          case receipt.target == target && receipt.strategy == strategy {
-            True -> result |> should.equal(Ok(False))
-            False -> result |> should.equal(Error(refusal.IdConflict))
-          }
-          model
-        }
-        Error(Nil) -> {
-          let busy =
-            dict.values(model.receipts)
-            |> list.any(fn(receipt) {
-              receipt.active && receipt.target == target
-            })
-          case expired, busy {
-            True, _ -> {
-              result |> should.equal(Error(refusal.IdExpired))
-              model
-            }
-            False, True -> {
-              let assert Error(refusal.Busy(_)) = result
-              model
-            }
-            False, False -> {
-              result |> should.equal(Ok(True))
-              Model(dict.insert(
-                model.receipts,
-                id,
-                Receipt(target, strategy, "running", True),
-              ))
-            }
-          }
-        }
-      }
-    }
-    Finish(index, refused) -> {
-      let id = identity(now, index)
-      let target = case dict.get(model.receipts, id) {
-        Ok(receipt) -> receipt.target
-        Error(Nil) -> session(0)
-      }
-      let written = finish(ledger, id, target, refused)
-      case dict.get(model.receipts, id), refused {
-        Ok(Receipt(active: True, ..) as receipt), False -> {
-          written |> should.equal(Ok(Nil))
-          Model(dict.insert(
-            model.receipts,
-            id,
-            Receipt(..receipt, state: "completed", active: False),
-          ))
-        }
-        Ok(Receipt(active: True, ..)), True -> {
-          // Refused: the receipt still runs and holds the session.
-          let assert Error(_) = written
-          model
-        }
-        _, _ -> {
-          // Nothing is running under this identity: the write changes
-          // nothing, refused or not.
-          model
-        }
-      }
-    }
+    Admit(index, target, strategy, expired) ->
+      admit_compaction(ledger, now, model, index, target, strategy, expired)
+    Finish(index, refused) ->
+      finish_compaction(ledger, now, model, index, refused)
     Interrupt(target) -> {
       let target = session(target)
       let assert Ok(_) =
@@ -304,6 +236,92 @@ fn step(ledger: store.Store, now: Int, model: Model, op: Op) -> Model {
           }
         }),
       )
+    }
+  }
+}
+
+fn admit_compaction(
+  ledger: store.Store,
+  now: Int,
+  model: Model,
+  index: Int,
+  target: Int,
+  strategy: String,
+  expired: Bool,
+) -> Model {
+  let minted = case expired {
+    True -> now - 8 * 86_400_000
+    False -> now
+  }
+  let id = identity(minted, index)
+  let target = session(target)
+  let result = admit(ledger, id, target, strategy)
+  case dict.get(model.receipts, id) {
+    Ok(receipt) -> {
+      // An existing receipt wins over every other check.
+      case receipt.target == target && receipt.strategy == strategy {
+        True -> result |> should.equal(Ok(False))
+        False -> result |> should.equal(Error(refusal.IdConflict))
+      }
+      model
+    }
+    Error(Nil) -> {
+      let busy =
+        dict.values(model.receipts)
+        |> list.any(fn(receipt) { receipt.active && receipt.target == target })
+      case expired, busy {
+        True, _ -> {
+          result |> should.equal(Error(refusal.IdExpired))
+          model
+        }
+        False, True -> {
+          let assert Error(refusal.Busy(_)) = result
+          model
+        }
+        False, False -> {
+          result |> should.equal(Ok(True))
+          Model(dict.insert(
+            model.receipts,
+            id,
+            Receipt(target, strategy, "running", True),
+          ))
+        }
+      }
+    }
+  }
+}
+
+fn finish_compaction(
+  ledger: store.Store,
+  now: Int,
+  model: Model,
+  index: Int,
+  refused: Bool,
+) -> Model {
+  let id = identity(now, index)
+  let target = case dict.get(model.receipts, id) {
+    Ok(receipt) -> receipt.target
+    Error(Nil) -> session(0)
+  }
+  let written = finish(ledger, id, target, refused)
+  case dict.get(model.receipts, id), refused {
+    Ok(Receipt(active: True, ..) as receipt), False -> {
+      written |> should.equal(Ok(Nil))
+      Model(dict.insert(
+        model.receipts,
+        id,
+        Receipt(..receipt, state: "completed", active: False),
+      ))
+    }
+    Ok(Receipt(active: True, ..)), True -> {
+      // Refused: the receipt still runs and holds the session.
+      let assert Error(_) = written
+      model
+    }
+    _, _ -> {
+      // Nothing is running under this identity: the write changes
+      // nothing, refused or not.
+      model
     }
   }
 }
