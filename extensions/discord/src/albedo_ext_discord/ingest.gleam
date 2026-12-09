@@ -435,7 +435,16 @@ pub fn with_memory_at(
       }
     })
   })
-  case posted.captured, memory {
+  wake_capture(posted.captured, memory, session)
+  posted.letter
+}
+
+fn wake_capture(
+  captured: Bool,
+  memory: Option(memory.Hooks),
+  session: String,
+) -> Nil {
+  case captured, memory {
     True, Some(hooks) -> {
       let _woken =
         albedo_protect.guarded(fn() {
@@ -446,7 +455,6 @@ pub fn with_memory_at(
     }
     _, _ -> Nil
   }
-  posted.letter
 }
 
 fn ingest_for_recipient(
