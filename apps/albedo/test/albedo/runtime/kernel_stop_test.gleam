@@ -10,7 +10,7 @@
 
 import albedo/composition/extensions
 import albedo/kernel/driver
-import albedo/kernel/link
+import albedo/kernel/kernel_link_fixture
 import albedo/runtime
 import albedo/runtime/kernels
 import albedo/runtime/state as runtime_state
@@ -51,21 +51,7 @@ fn detached_kernel() -> Pid {
   process.spawn_unlinked(fn() {
     driver.serve(driver.detached(
       process.self(),
-      link.Link(
-        persist: fn(_, _, _, _) { Ok(Nil) },
-        ack: fn(_) { Nil },
-        number: fn(_) { Ok(Nil) },
-        renumber: fn(_, _) { Ok(Nil) },
-        pending: fn() { Ok([]) },
-        call: fn(_) { link.Fresh },
-        reply: fn(_, _, _, _) { Ok(Nil) },
-        record: fn(_) { Nil },
-        forget: fn() { Ok(Nil) },
-        own: fn(_) { Nil },
-        orphan: fn() { Ok(Nil) },
-        read_media: fn(_, _) { Error("no cell media") },
-        lose: fn(_) { Nil },
-      ),
+      kernel_link_fixture.new(),
       fn(_, _) { "{}" },
       "stop-test",
     ))
