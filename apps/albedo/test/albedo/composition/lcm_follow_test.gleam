@@ -249,140 +249,177 @@ fn step(host: runtime.Runtime, model: Model, op: Op, index: Int) -> Model {
         )
       Model(..model, units: model.units + 1)
     }
-    Leaves(count) -> {
-      let from = cursor(model.nodes) + 1
-      let count = int.min(count, model.units - from)
-      case count > 0 {
-        False -> model
-        True -> {
-          let leaves =
-            list.map(range(from, count), fn(unit) {
-              Node(
-                name("leaf") <> "." <> int.to_string(unit),
-                0,
-                unit,
-                unit,
-                [],
-              )
-            })
-          let assert Ok(_) =
-            graph.save_leaves(
-              lcm,
-              "live",
-              list.map(leaves, fn(leaf) {
-                graph.Leaf(
-                  at(leaf.first).0,
-                  at(leaf.last).1,
-                  leaf.summary,
-                  False,
-                  None,
-                )
-              }),
-            )
-          Model(..model, nodes: list.append(model.nodes, leaves))
-        }
-      }
-    }
-    Merge(count) -> {
-      let assert Ok(nodes) = graph.frontier(lcm, "live")
-      case list.length(nodes) >= count {
-        False -> model
-        True -> {
-          let children = list.take(nodes, count)
-          let summary = name("node")
-          let assert Ok(_) =
-            graph.save_parent(lcm, "live", children, summary, False, None)
-          let spans =
-            list.filter(model.nodes, fn(node) {
-              list.any(children, fn(child) { child.summary == node.summary })
-            })
-          let first =
-            list.fold(spans, model.units, fn(low, n) { int.min(low, n.first) })
-          let last = list.fold(spans, -1, fn(high, n) { int.max(high, n.last) })
-          let depth =
-            list.fold(spans, 0, fn(high, n) { int.max(high, n.depth) }) + 1
-          Model(
-            ..model,
-            nodes: list.append(model.nodes, [
-              Node(
-                summary,
-                depth,
-                first,
-                last,
-                list.map(children, fn(child) { child.summary }),
-              ),
-            ]),
-          )
-        }
-      }
-    }
-    Pending(count) -> {
-      let from =
-        list.fold(model.pending, cursor(model.nodes), fn(high, memory) {
-          int.max(high, memory.2)
+    Leaves(count) -> leaves_step(model, lcm, name, at, count)
+    Merge(count) -> merge_step(model, lcm, name, count)
+    Pending(count) -> pending_step(model, lcm, name, at, count)
+    Fork(unit) -> fork_step(host, model, ledger, name, at, unit)
+    Rewind(unit) -> rewind_step(host, model, ledger, name, at, unit)
+  }
+}
+
+fn leaves_step(
+  model: Model,
+  lcm: storage.Storage,
+  name: fn(String) -> String,
+  at: fn(Int) -> #(Int, Int),
+  count: Int,
+) -> Model {
+  let from = cursor(model.nodes) + 1
+  let count = int.min(count, model.units - from)
+  case count > 0 {
+    False -> model
+    True -> {
+      let leaves =
+        list.map(range(from, count), fn(unit) {
+          Node(name("leaf") <> "." <> int.to_string(unit), 0, unit, unit, [])
         })
-        + 1
-      let last = int.min(model.units - 1, from + count - 1)
-      case last >= from {
-        False -> model
-        True -> {
-          let summary = name("memory")
-          let assert Ok(_) =
-            graph.save_pending(
-              lcm,
-              "live",
-              at(from).0,
-              at(last).1,
-              summary,
+      let assert Ok(_) =
+        graph.save_leaves(
+          lcm,
+          "live",
+          list.map(leaves, fn(leaf) {
+            graph.Leaf(
+              at(leaf.first).0,
+              at(leaf.last).1,
+              leaf.summary,
               False,
               None,
             )
-          Model(
-            ..model,
-            pending: list.append(model.pending, [#(summary, from, last)]),
-          )
-        }
-      }
+          }),
+        )
+      Model(..model, nodes: list.append(model.nodes, leaves))
     }
-    Fork(unit) ->
-      case model.units {
-        0 -> model
-        units -> {
-          let unit = unit % units
-          let branch = name("branch")
-          let assert Ok(_) =
-            history.fork(
-              ledger,
-              runtime.followers(host),
-              "live",
-              branch,
-              at(unit).1,
-            )
-          observed(ledger, branch)
-          |> should.equal(expected(keep(model, unit + 1)))
-          model
-        }
-      }
-    Rewind(unit) ->
-      case model.units {
-        0 -> model
-        units -> {
-          let unit = unit % units
-          let archive = name("archive")
-          let assert Ok(_) =
-            history.rewind(
-              ledger,
-              runtime.followers(host),
-              "live",
-              archive,
-              at(unit).0,
-              None,
-              None,
-            )
-          observed(ledger, archive) |> should.equal(expected(model))
-          keep(model, unit)
-        }
-      }
+  }
+}
+
+fn merge_step(
+  model: Model,
+  lcm: storage.Storage,
+  name: fn(String) -> String,
+  count: Int,
+) -> Model {
+  let assert Ok(nodes) = graph.frontier(lcm, "live")
+  case list.length(nodes) >= count {
+    False -> model
+    True -> {
+      let children = list.take(nodes, count)
+      let summary = name("node")
+      let assert Ok(_) =
+        graph.save_parent(lcm, "live", children, summary, False, None)
+      let spans =
+        list.filter(model.nodes, fn(node) {
+          list.any(children, fn(child) { child.summary == node.summary })
+        })
+      let first =
+        list.fold(spans, model.units, fn(low, n) { int.min(low, n.first) })
+      let last = list.fold(spans, -1, fn(high, n) { int.max(high, n.last) })
+      let depth =
+        list.fold(spans, 0, fn(high, n) { int.max(high, n.depth) }) + 1
+      Model(
+        ..model,
+        nodes: list.append(model.nodes, [
+          Node(
+            summary,
+            depth,
+            first,
+            last,
+            list.map(children, fn(child) { child.summary }),
+          ),
+        ]),
+      )
+    }
+  }
+}
+
+fn pending_step(
+  model: Model,
+  lcm: storage.Storage,
+  name: fn(String) -> String,
+  at: fn(Int) -> #(Int, Int),
+  count: Int,
+) -> Model {
+  let from =
+    list.fold(model.pending, cursor(model.nodes), fn(high, memory) {
+      int.max(high, memory.2)
+    })
+    + 1
+  let last = int.min(model.units - 1, from + count - 1)
+  case last >= from {
+    False -> model
+    True -> {
+      let summary = name("memory")
+      let assert Ok(_) =
+        graph.save_pending(
+          lcm,
+          "live",
+          at(from).0,
+          at(last).1,
+          summary,
+          False,
+          None,
+        )
+      Model(
+        ..model,
+        pending: list.append(model.pending, [#(summary, from, last)]),
+      )
+    }
+  }
+}
+
+fn fork_step(
+  host: runtime.Runtime,
+  model: Model,
+  ledger: store.Store,
+  name: fn(String) -> String,
+  at: fn(Int) -> #(Int, Int),
+  unit: Int,
+) -> Model {
+  case model.units {
+    0 -> model
+    units -> {
+      let unit = unit % units
+      let branch = name("branch")
+      let assert Ok(_) =
+        history.fork(
+          ledger,
+          runtime.followers(host),
+          "live",
+          branch,
+          at(unit).1,
+        )
+      observed(ledger, branch)
+      |> should.equal(expected(keep(model, unit + 1)))
+      model
+    }
+  }
+}
+
+fn rewind_step(
+  host: runtime.Runtime,
+  model: Model,
+  ledger: store.Store,
+  name: fn(String) -> String,
+  at: fn(Int) -> #(Int, Int),
+  unit: Int,
+) -> Model {
+  case model.units {
+    0 -> model
+    units -> {
+      let unit = unit % units
+      let archive = name("archive")
+      let assert Ok(_) =
+        history.rewind(
+          ledger,
+          runtime.followers(host),
+          "live",
+          archive,
+          at(unit).0,
+          None,
+          None,
+        )
+      observed(ledger, archive) |> should.equal(expected(model))
+      keep(model, unit)
+    }
   }
 }
 
