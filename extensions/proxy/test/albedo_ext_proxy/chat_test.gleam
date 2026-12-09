@@ -36,6 +36,30 @@ pub fn tool_history_becomes_replay_and_tool_output_test() -> List(types.Tool) {
   let assert [types.Tool("bash", "", _, False)] = completion.request.tools
 }
 
+pub fn tool_choices_preserve_the_client_selection_test() -> Nil {
+  list.each(
+    [
+      #("\"auto\"", types.AutoTool),
+      #("\"none\"", types.NoTool),
+      #("\"required\"", types.AnyTool),
+      #(
+        "{\"type\":\"function\",\"function\":{\"name\":\"bash\"}}",
+        types.NamedTool("bash"),
+      ),
+    ],
+    fn(example) {
+      let #(choice, expected) = example
+      let assert Ok(parsed) =
+        parse(
+          "{\"model\":\"p/m\",\"messages\":[{\"role\":\"user\",\"content\":\"go\"}],\"tool_choice\":"
+          <> choice
+          <> "}",
+        )
+      assert parsed.request.options.tool_choice == Some(expected)
+    },
+  )
+}
+
 pub fn remote_images_are_refused_test() -> Nil {
   let assert Error(message) =
     parse(

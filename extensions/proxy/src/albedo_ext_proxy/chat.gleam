@@ -263,37 +263,7 @@ fn maybe(
 fn options_decoder() -> decode.Decoder(types.Options) {
   let number =
     decode.one_of(decode.float, [decode.int |> decode.map(int.to_float)])
-  let choice =
-    decode.one_of(
-      decode.string
-        |> decode.then(fn(choice) {
-          case choice {
-            "auto" -> decode.success(types.AutoTool)
-            "none" -> decode.success(types.NoTool)
-            "required" -> decode.success(types.AnyTool)
-            other ->
-              decode.failure(types.AutoTool, "tool choice, got " <> other)
-          }
-        }),
-      [
-        api.object(["type", "function"], {
-          use _ <- decode.field("type", literal("function"))
-          decode.field(
-            "function",
-            api.object(
-              ["name"],
-              decode.field(
-                "name",
-                api.bounded_string(256, True),
-                decode.success,
-              ),
-            ),
-            decode.success,
-          )
-        })
-        |> decode.map(types.NamedTool),
-      ],
-    )
+  let choice = tool_choice_decoder()
   let format = {
     use kind <- decode.field("type", decode.string)
     case kind {
@@ -361,6 +331,34 @@ fn options_decoder() -> decode.Decoder(types.Options) {
     0,
     types.GeneralRequest,
   ))
+}
+
+fn tool_choice_decoder() -> decode.Decoder(types.ToolChoice) {
+  decode.one_of(
+    decode.string
+      |> decode.then(fn(choice) {
+        case choice {
+          "auto" -> decode.success(types.AutoTool)
+          "none" -> decode.success(types.NoTool)
+          "required" -> decode.success(types.AnyTool)
+          other -> decode.failure(types.AutoTool, "tool choice, got " <> other)
+        }
+      }),
+    [
+      api.object(["type", "function"], {
+        use _ <- decode.field("type", literal("function"))
+        decode.field(
+          "function",
+          api.object(
+            ["name"],
+            decode.field("name", api.bounded_string(256, True), decode.success),
+          ),
+          decode.success,
+        )
+      })
+      |> decode.map(types.NamedTool),
+    ],
+  )
 }
 
 fn message_decoder() -> decode.Decoder(Message) {
