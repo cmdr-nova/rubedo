@@ -431,24 +431,8 @@ fn render(blocks: List(Block), include_resource_contents: Bool) -> String {
         <> mime_type
         <> option.unwrap(option.map(uri, fn(uri) { " " <> uri }), "")
         <> "]"
-      EmbeddedResource(resource:, ..) -> {
-        let mime =
-          option.unwrap(
-            option.map(resource.mime_type, fn(mime) { " (" <> mime <> ")" }),
-            "",
-          )
-        let kind = case resource.payload {
-          ResourceText(_) -> "text"
-          ResourceBlob(_) -> "base64"
-        }
-        let label =
-          "[Embedded resource " <> resource.uri <> mime <> ", " <> kind <> "]"
-        case include_resource_contents, resource.payload {
-          False, _ -> label
-          True, ResourceText(text) | True, ResourceBlob(text) ->
-            label <> "\n" <> text <> "\n[End embedded resource]"
-        }
-      }
+      EmbeddedResource(resource:, ..) ->
+        render_embedded_resource(resource, include_resource_contents)
       ResourceLink(
         uri:,
         name:,
@@ -485,6 +469,28 @@ fn render(blocks: List(Block), include_resource_contents: Bool) -> String {
     }
   })
   |> string.join("\n")
+}
+
+fn render_embedded_resource(
+  resource: Resource,
+  include_resource_contents: Bool,
+) -> String {
+  let mime =
+    option.unwrap(
+      option.map(resource.mime_type, fn(mime) { " (" <> mime <> ")" }),
+      "",
+    )
+  let kind = case resource.payload {
+    ResourceText(_) -> "text"
+    ResourceBlob(_) -> "base64"
+  }
+  let label =
+    "[Embedded resource " <> resource.uri <> mime <> ", " <> kind <> "]"
+  case include_resource_contents, resource.payload {
+    False, _ -> label
+    True, ResourceText(text) | True, ResourceBlob(text) ->
+      label <> "\n" <> text <> "\n[End embedded resource]"
+  }
 }
 
 /// The durable intent: every block in order with its metadata and URI.

@@ -238,3 +238,22 @@ pub fn a_prompt_has_one_to_256_blocks_and_at_most_ten_images_test() -> Nil {
   assert accepted(list.repeat(image, 10))
   assert !accepted(list.repeat(image, 11))
 }
+
+pub fn embedded_contents_are_only_in_the_model_prompt_test() -> Nil {
+  use sample <- albedo_property.run(
+    100,
+    qcheck.tuple2(qcheck.bool(), qcheck.string()),
+  )
+  let #(blob, text) = sample
+  let encoded = bit_array.base64_encode(bit_array.from_string(text), True)
+  let #(payload, kind, contents) = case blob {
+    True -> #(acp.ResourceBlob(encoded), "base64", encoded)
+    False -> #(acp.ResourceText(text), "text", text)
+  }
+  let resource = acp.Resource("urn:example", None, payload, None)
+  let blocks = [acp.EmbeddedResource(resource, None, None)]
+  let label = "[Embedded resource urn:example, " <> kind <> "]"
+  assert acp.render_display(blocks) == label
+  assert acp.render_model(blocks)
+    == label <> "\n" <> contents <> "\n[End embedded resource]"
+}
