@@ -106,6 +106,38 @@ func storageFiles(ctx context.Context, dir string, eligible func(string, os.File
 	return total, candidates, nil
 }
 
+type fileIdentity struct {
+	device deviceID
+	inode  uint64
+}
+
+func shellSessionOutput(ctx context.Context, sessionDir string, seen map[fileIdentity]bool) (int64, error) {
+	captures, err := os.ReadDir(sessionDir)
+	if err != nil {
+		return 0, err
+	}
+	var total int64
+	for _, capture := range captures {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		info, err := capture.Info()
+		if err != nil {
+			return 0, err
+		}
+		stat, ok := info.Sys().(*syscall.Stat_t)
+		if !info.Mode().IsRegular() || !ok {
+			continue
+		}
+		key := fileIdentity{device: stat.Dev, inode: stat.Ino}
+		if !seen[key] {
+			seen[key] = true
+			total += info.Size()
+		}
+	}
+	return total, nil
+}
+
 // shellOutput totals the shell captures under dir, <session>/<command> files.
 // A fork's capture is a second name for its source's file, so each file
 // counts once.
@@ -117,38 +149,17 @@ func shellOutput(ctx context.Context, dir string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	type identity struct {
-		device deviceID
-		inode  uint64
-	}
-	seen := map[identity]bool{}
+	seen := map[fileIdentity]bool{}
 	var total int64
 	for _, session := range sessions {
 		if !session.IsDir() {
 			continue
 		}
-		captures, err := os.ReadDir(filepath.Join(dir, session.Name()))
+		sessionBytes, err := shellSessionOutput(ctx, filepath.Join(dir, session.Name()), seen)
 		if err != nil {
 			return 0, err
 		}
-		for _, capture := range captures {
-			if err := ctx.Err(); err != nil {
-				return 0, err
-			}
-			info, err := capture.Info()
-			if err != nil {
-				return 0, err
-			}
-			stat, ok := info.Sys().(*syscall.Stat_t)
-			if !info.Mode().IsRegular() || !ok {
-				continue
-			}
-			key := identity{stat.Dev, stat.Ino}
-			if !seen[key] {
-				seen[key] = true
-				total += info.Size()
-			}
-		}
+		total += sessionBytes
 	}
 	return total, nil
 }

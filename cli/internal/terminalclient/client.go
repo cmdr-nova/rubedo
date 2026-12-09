@@ -140,6 +140,36 @@ func (c *Client) Dispatch(msg tea.Msg) tea.Cmd {
 	return c.screens[c.workspace.Route()].Input(msg)
 }
 
+func (c *Client) handleDetailWheel(host *Client, msg tea.Msg) bool {
+	wheel, ok := msg.(tea.MouseWheelMsg)
+	if !ok || host.workspace.PointerModal() || host.detailRoute != host.workspace.Route() || !image.Pt(wheel.X, wheel.Y).In(host.detailBounds) {
+		return false
+	}
+	if delta := wheelDelta(wheel.Button); delta != 0 {
+		host.detailOffset = max(0, host.detailOffset+delta*3)
+	}
+	c.painted = nil
+	return true
+}
+
+func (c *Client) finishDispatch(before *Client, route Route, modal bool, selection chrome.Hint, cmd tea.Cmd) tea.Cmd {
+	after := c.visible()
+	if c.keysOpen {
+		// An asynchronous update may change the route or replace a command
+		// while Enter is queued. Keep focus only on the same command.
+		if before == after && route == after.workspace.Route() && modal == after.workspace.PointerModal() {
+			c.keysSelected = c.shortcutMenu().IndexOf(selection)
+		} else {
+			c.keysSelected, c.keysOffset = -1, 0
+		}
+	}
+	if c.focused && (before != after || route != after.workspace.Route()) && after.workspace.Route() != Chat {
+		c.entrance = anim.NewPresence(anim.Duration(180*time.Millisecond), anim.FPS(24))
+		cmd = tea.Batch(cmd, c.entrance.Show())
+	}
+	return cmd
+}
+
 func (c *Client) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	msg, cmd, stop := c.normalizeEvent(msg)
 	if stop {
@@ -156,11 +186,7 @@ func (c *Client) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	}
 	host := c.visible()
-	if wheel, ok := msg.(tea.MouseWheelMsg); ok && !host.workspace.PointerModal() && host.detailRoute == host.workspace.Route() && image.Pt(wheel.X, wheel.Y).In(host.detailBounds) {
-		if delta := wheelDelta(wheel.Button); delta != 0 {
-			host.detailOffset = max(0, host.detailOffset+delta*3)
-		}
-		c.painted = nil
+	if c.handleDetailWheel(host, msg) {
 		return c, nil
 	}
 	switch msg.(type) {
@@ -181,54 +207,50 @@ func (c *Client) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		modal = before.workspace.PointerModal()
 	}
 	cmd = c.Dispatch(msg)
-	after := c.visible()
-	if c.keysOpen {
-		// An asynchronous update may change the route or replace a command
-		// while Enter is queued. Keep focus only on the same command.
-		if before == after && route == after.workspace.Route() && modal == after.workspace.PointerModal() {
-			c.keysSelected = c.shortcutMenu().IndexOf(selection)
-		} else {
-			c.keysSelected, c.keysOffset = -1, 0
+	return c, c.finishDispatch(before, route, modal, selection, cmd)
+}
+
+func (c *Client) normalizeWindowSize(event tea.WindowSizeMsg) tea.WindowSizeMsg {
+	c.side, c.top = 0, 0
+	if event.Width >= 40 {
+		c.side = 2
+	}
+	if event.Height >= 16 {
+		c.top = 1
+	}
+	event.Width -= 2 * c.side
+	event.Height -= 2 * c.top
+	return event
+}
+
+func (c *Client) normalizeMouseEvent(event tea.MouseMsg) (tea.Msg, bool) {
+	mouse := event.Mouse()
+	mouse.X -= c.side
+	mouse.Y -= c.top
+	switch event.(type) {
+	case tea.MouseClickMsg:
+		host := c.visible()
+		if mouse.X < 0 || mouse.Y < 0 || mouse.X >= host.width || mouse.Y >= host.height {
+			return event, true
 		}
+		return tea.MouseClickMsg(mouse), false
+	case tea.MouseReleaseMsg:
+		return tea.MouseReleaseMsg(mouse), false
+	case tea.MouseMotionMsg:
+		return tea.MouseMotionMsg(mouse), false
+	case tea.MouseWheelMsg:
+		return tea.MouseWheelMsg(mouse), false
 	}
-	if c.focused && (before != after || route != after.workspace.Route()) && after.workspace.Route() != Chat {
-		c.entrance = anim.NewPresence(anim.Duration(180*time.Millisecond), anim.FPS(24))
-		cmd = tea.Batch(cmd, c.entrance.Show())
-	}
-	return c, cmd
+	return event, false
 }
 
 func (c *Client) normalizeEvent(msg tea.Msg) (tea.Msg, tea.Cmd, bool) {
 	switch event := msg.(type) {
 	case tea.WindowSizeMsg:
-		c.side, c.top = 0, 0
-		if event.Width >= 40 {
-			c.side = 2
-		}
-		if event.Height >= 16 {
-			c.top = 1
-		}
-		event.Width -= 2 * c.side
-		event.Height -= 2 * c.top
-		return event, nil, false
+		return c.normalizeWindowSize(event), nil, false
 	case tea.MouseMsg:
-		mouse := event.Mouse()
-		mouse.X -= c.side
-		mouse.Y -= c.top
-		switch event.(type) {
-		case tea.MouseClickMsg:
-			host := c.visible()
-			if mouse.X < 0 || mouse.Y < 0 || mouse.X >= host.width || mouse.Y >= host.height {
-				return msg, nil, true
-			}
-			return tea.MouseClickMsg(mouse), nil, false
-		case tea.MouseReleaseMsg:
-			return tea.MouseReleaseMsg(mouse), nil, false
-		case tea.MouseMotionMsg:
-			return tea.MouseMotionMsg(mouse), nil, false
-		case tea.MouseWheelMsg:
-			return tea.MouseWheelMsg(mouse), nil, false
-		}
+		normalized, stop := c.normalizeMouseEvent(event)
+		return normalized, nil, stop
 	case anim.FrameMsg:
 		return msg, c.entrance.Update(msg), true
 	case tea.FocusMsg:
@@ -294,6 +316,36 @@ func wheelDelta(button tea.MouseButton) int {
 	return 0
 }
 
+func findRowActionKey(host *Client, action, description string) (tea.KeyPressMsg, bool) {
+	if action == "" {
+		return tea.KeyPressMsg{}, false
+	}
+	for _, hint := range host.shortcuts() {
+		if hint.Key == action && hint.Does == description {
+			if key, ok := shortcutKey(hint.Key, 0); ok {
+				return key, true
+			}
+		}
+	}
+	return tea.KeyPressMsg{}, false
+}
+
+func (c *Client) handleRowPick(host *Client, pick *terminalui.RowTarget) (tea.Model, tea.Cmd) {
+	if key, ok := findRowActionKey(host, pick.Action, pick.Description); ok {
+		return c.Update(key)
+	}
+	steps := pick.Steps
+	key := tea.KeyDown
+	if steps < 0 {
+		steps, key = -steps, tea.KeyUp
+	}
+	var cmds []tea.Cmd
+	for range steps {
+		cmds = append(cmds, host.Dispatch(tea.KeyPressMsg{Code: key}))
+	}
+	return c, tea.Batch(cmds...)
+}
+
 func (c *Client) handleLeftClick(host *Client, click tea.MouseClickMsg) (tea.Model, tea.Cmd, bool) {
 	if host.workspace.PointerModal() {
 		label, col := host.workspace.DialogShortcut(click.X, click.Y)
@@ -303,35 +355,16 @@ func (c *Client) handleLeftClick(host *Client, click tea.MouseClickMsg) (tea.Mod
 		}
 		return c, nil, true
 	}
-	if click.Y != host.height-1 {
-		if pick := host.rowPick.Hit(image.Pt(click.X, click.Y)); pick != nil {
-			if pick.Action != "" {
-				for _, hint := range host.shortcuts() {
-					if hint.Key == pick.Action && hint.Does == pick.Description {
-						if key, ok := shortcutKey(hint.Key, 0); ok {
-							model, cmd := c.Update(key)
-							return model, cmd, true
-						}
-					}
-				}
-			}
-			steps := pick.Steps
-			key := tea.KeyDown
-			if steps < 0 {
-				steps, key = -steps, tea.KeyUp
-			}
-			var cmds []tea.Cmd
-			for range steps {
-				cmds = append(cmds, host.Dispatch(tea.KeyPressMsg{Code: key}))
-			}
-			return c, tea.Batch(cmds...), true
-		}
-	}
 	if click.Y == host.height-1 {
 		if key, ok := host.footerKey(click.X); ok {
 			model, cmd := c.Update(key)
 			return model, cmd, true
 		}
+		return c, nil, false
+	}
+	if pick := host.rowPick.Hit(image.Pt(click.X, click.Y)); pick != nil {
+		model, cmd := c.handleRowPick(host, pick)
+		return model, cmd, true
 	}
 	return c, nil, false
 }
@@ -378,76 +411,90 @@ func (c *Client) View() tea.View {
 	return view
 }
 
+func clipDetailRows(host *Client, detail terminalui.Rows) terminalui.Rows {
+	return func(width, height int) []string {
+		rows := detail(width, height+host.detailOffset)
+		end := len(rows)
+		for end > 0 && strings.TrimSpace(ansi.Strip(rows[end-1])) == "" {
+			end--
+		}
+		host.detailOffset = min(host.detailOffset, max(0, end-height))
+		return rows[host.detailOffset:min(len(rows), host.detailOffset+height)]
+	}
+}
+
+func renderScreenBody(host *Client, screen Screen, footer chrome.FooterRenderer) string {
+	if screen.Page == nil {
+		return screen.Draw(footer)
+	}
+	page := screen.Page(footer)
+	host.rowPick = page.Pick
+	page.DetailBounds = &host.detailBounds
+	if page.Detail != nil && host.detailOffset > 0 {
+		page.Detail = clipDetailRows(host, page.Detail)
+	}
+	return page.Render(host.width, host.height, host.theme())
+}
+
+func renderHostView(host *Client, route Route) tea.View {
+	host.footerSpans = nil
+	footer := func(width int, hints []chrome.Hint, status string, urgent bool) string {
+		line, spans := chrome.LayoutFooter(width, hints, status, urgent)
+		if len(hints) > 0 {
+			host.footerSpans = spans
+		}
+		return line
+	}
+	host.rowPick = nil
+	host.detailBounds = image.Rectangle{}
+	if host.detailRoute != route {
+		host.detailOffset = 0
+	}
+	host.detailRoute = route
+	body := renderScreenBody(host, host.screens[route], footer)
+	view := tea.NewView(host.workspace.Overlay(body))
+	view.WindowTitle = host.workspace.WindowTitle()
+	view.ReportFocus = true
+	view.AltScreen = true
+	view.MouseMode = tea.MouseModeCellMotion
+	return view
+}
+
+func (c *Client) animateEntrance(view tea.View) tea.View {
+	header, body, ok := strings.Cut(view.Content, "\n")
+	if !ok {
+		return view
+	}
+	progress := c.entrance.Progress()
+	glyph := "·"
+	if progress >= 0.45 {
+		glyph = "✧"
+	}
+	header = strings.Replace(header, "✦", glyph, 1)
+	// Pulse the existing rule without shifting the title or the filter below.
+	offset := 0
+	for range int(progress * 12) {
+		index := strings.Index(header[offset:], "─")
+		if index < 0 {
+			break
+		}
+		offset += index + len("─")
+	}
+	header = header[:offset] + strings.Replace(header[offset:], "─", "━", 1)
+	view.SetContent(header + "\n" + body)
+	return view
+}
+
 func (c *Client) contentView() tea.View {
 	host := c.visible()
 	route := host.workspace.Route()
 	animated := c.focused && route != Chat && c.entrance.Animating()
 	if c.painted == nil || !animated {
-		screen := host.screens[route]
-		var body string
-		host.footerSpans = nil
-		footer := func(w int, h []chrome.Hint, status string, urgent bool) string {
-			line, spans := chrome.LayoutFooter(w, h, status, urgent)
-			if len(h) > 0 {
-				host.footerSpans = spans
-			}
-			return line
-		}
-		host.rowPick = nil
-		host.detailBounds = image.Rectangle{}
-		if host.detailRoute != route {
-			host.detailOffset = 0
-		}
-		host.detailRoute = route
-		if screen.Page != nil {
-			page := screen.Page(footer)
-			host.rowPick = page.Pick
-			page.DetailBounds = &host.detailBounds
-			if detail := page.Detail; detail != nil && host.detailOffset > 0 {
-				page.Detail = func(w, h int) []string {
-					rows := detail(w, h+host.detailOffset)
-					end := len(rows)
-					for end > 0 && strings.TrimSpace(ansi.Strip(rows[end-1])) == "" {
-						end--
-					}
-					host.detailOffset = min(host.detailOffset, max(0, end-h))
-					return rows[host.detailOffset:min(len(rows), host.detailOffset+h)]
-				}
-			}
-			body = page.Render(host.width, host.height, host.theme())
-		} else {
-			body = screen.Draw(footer)
-		}
-		view := tea.NewView(host.workspace.Overlay(body))
-		view.WindowTitle = host.workspace.WindowTitle()
-		view.ReportFocus = true
-		view.AltScreen = true
-		view.MouseMode = tea.MouseModeCellMotion
+		view := renderHostView(host, route)
 		if !animated {
 			return view
 		}
 		c.painted = &view
 	}
-	view := *c.painted
-	header, body, ok := strings.Cut(view.Content, "\n")
-	if ok {
-		progress := c.entrance.Progress()
-		glyph := "·"
-		if progress >= 0.45 {
-			glyph = "✧"
-		}
-		header = strings.Replace(header, "✦", glyph, 1)
-		// Pulse the existing rule without shifting the title or the filter below.
-		offset := 0
-		for range int(progress * 12) {
-			i := strings.Index(header[offset:], "─")
-			if i < 0 {
-				break
-			}
-			offset += i + len("─")
-		}
-		header = header[:offset] + strings.Replace(header[offset:], "─", "━", 1)
-		view.SetContent(header + "\n" + body)
-	}
-	return view
+	return c.animateEntrance(*c.painted)
 }

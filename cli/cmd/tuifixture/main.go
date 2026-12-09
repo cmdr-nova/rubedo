@@ -89,15 +89,40 @@ func run() error {
 		return fmt.Errorf("read session: %w", err)
 	}
 
+	fullEvents, more, err := readHistoryEvents(ctx, client, *pageRows, *full)
+	if err != nil {
+		return err
+	}
+	tailEvents := lastRows(fullEvents, *tail)
+	carried := capture{
+		CapturedAt: time.Now(),
+		Session: capturedSession{
+			ID: snapshot.ID, Title: snapshot.Title, Workspace: snapshot.Workspace,
+			Model: snapshot.Model, Effort: snapshot.Effort, Provider: snapshot.Provider,
+			TranscriptCount: snapshot.TranscriptCount, Status: snapshot.Status, Glances: snapshot.Glances,
+			Before: firstRowPosition(tailEvents), More: more || len(tailEvents) < len(fullEvents),
+		},
+		Tail: withoutReset(tailEvents),
+		Full: withoutReset(fullEvents),
+	}
+	writtenBytes, err := writeCapture(*out, carried)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "%s: %d rows, tail %d rows, %d bytes\n", snapshot.ID, len(carried.Full), len(carried.Tail), writtenBytes)
+	return nil
+}
+
+func readHistoryEvents(ctx context.Context, client *daemon.ChatClient, pageRows, fullLimit int) ([]daemon.StreamEvent, bool, error) {
 	// Newest page first, then backwards, so each page is prepended.
 	var pages [][]daemon.StreamEvent
 	before := int64(0)
 	var more bool
 	rows := 0
 	for {
-		historyPage, histErr := client.History(ctx, before, *pageRows)
+		historyPage, histErr := client.History(ctx, before, pageRows)
 		if histErr != nil {
-			return fmt.Errorf("read history: %w", histErr)
+			return nil, false, fmt.Errorf("read history: %w", histErr)
 		}
 		pages = append(pages, historyPage.Events)
 		rows += len(historyPage.Events)
@@ -106,7 +131,7 @@ func run() error {
 			break
 		}
 		before = historyPage.Before
-		if *full > 0 && rows >= *full {
+		if fullLimit > 0 && rows >= fullLimit {
 			break
 		}
 	}
@@ -115,42 +140,34 @@ func run() error {
 	for _, page := range slices.Backward(pages) {
 		fullEvents = append(fullEvents, page...)
 	}
-	if *full > 0 && len(fullEvents) > *full {
-		fullEvents = fullEvents[len(fullEvents)-*full:]
+	if fullLimit > 0 && len(fullEvents) > fullLimit {
+		fullEvents = fullEvents[len(fullEvents)-fullLimit:]
 	}
-	tailEvents := lastRows(fullEvents, *tail)
-	tailStart := int64(0)
-	for _, event := range tailEvents {
+	return fullEvents, more, nil
+}
+
+func firstRowPosition(events []daemon.StreamEvent) int64 {
+	for _, event := range events {
 		if isRow(event) {
-			tailStart = event.Position
-			break
+			return event.Position
 		}
 	}
+	return 0
+}
 
-	carried := capture{
-		CapturedAt: time.Now(),
-		Session: capturedSession{
-			ID: snapshot.ID, Title: snapshot.Title, Workspace: snapshot.Workspace,
-			Model: snapshot.Model, Effort: snapshot.Effort, Provider: snapshot.Provider,
-			TranscriptCount: snapshot.TranscriptCount, Status: snapshot.Status, Glances: snapshot.Glances,
-			Before: tailStart, More: more || len(tailEvents) < len(fullEvents),
-		},
-		Tail: withoutReset(tailEvents),
-		Full: withoutReset(fullEvents),
-	}
+func writeCapture(outPath string, carried capture) (int, error) {
 	//nolint:musttag // daemon domain structs are serialized directly for local benchmark fixtures
 	data, err := json.Marshal(carried)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	if err := os.MkdirAll(filepath.Dir(*out), 0o750); err != nil {
-		return err
+	if err := os.MkdirAll(filepath.Dir(outPath), 0o750); err != nil {
+		return 0, err
 	}
-	if err := os.WriteFile(*out, data, 0o600); err != nil {
-		return err
+	if err := os.WriteFile(outPath, data, 0o600); err != nil {
+		return 0, err
 	}
-	fmt.Fprintf(os.Stderr, "%s: %d rows, tail %d rows, %d bytes\n", snapshot.ID, len(carried.Full), len(carried.Tail), len(data))
-	return nil
+	return len(data), nil
 }
 
 // lastRows keeps the newest transcript rows and any intervening events.

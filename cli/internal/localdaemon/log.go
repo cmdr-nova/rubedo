@@ -24,43 +24,53 @@ func openDaemonLog(home string) (*os.File, error) {
 	}
 	defer func() { _ = lock.Close() }()
 	path := filepath.Join(home, "daemon.log")
-	//nolint:gosec // G304: opens daemon.log in configured Albedo home directory
-	old, err := os.Open(path)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := rotateDaemonLogIfNeeded(path); err != nil {
 		return nil, err
-	}
-	if err == nil {
-		defer func() { _ = old.Close() }()
-		info, err := old.Stat()
-		if err != nil {
-			return nil, err
-		}
-		if !info.Mode().IsRegular() {
-			return nil, fmt.Errorf("daemon log is not a regular file: %s", path)
-		}
-		if info.Size() > daemonLogLimit {
-			// Replacing, not truncating, leaves older append descriptors usable.
-			tail := make([]byte, daemonLogArchive)
-			n, err := old.ReadAt(tail, info.Size()-daemonLogArchive)
-			if err != nil && err != io.EOF {
-				return nil, err
-			}
-			tail = completeLogTail(tail[:n])
-			if err := replaceLog(path+".1", tail); err != nil {
-				return nil, err
-			}
-			seed := tail
-			if len(seed) > daemonLogSeed {
-				seed = completeLogTail(seed[len(seed)-daemonLogSeed:])
-			}
-			seed = append(seed, logBoundary...)
-			if err := replaceLog(path, seed); err != nil {
-				return nil, err
-			}
-		}
 	}
 	//nolint:gosec // G304: opens daemon.log in configured Albedo home directory
 	return os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+}
+
+func rotateDaemonLogIfNeeded(path string) error {
+	//nolint:gosec // G304: opens daemon.log in configured Albedo home directory
+	existing, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = existing.Close() }()
+	info, err := existing.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("daemon log is not a regular file: %s", path)
+	}
+	if info.Size() <= daemonLogLimit {
+		return nil
+	}
+	return rotateDaemonLog(existing, path, info.Size())
+}
+
+func rotateDaemonLog(existing *os.File, path string, size int64) error {
+	// Replacing, not truncating, leaves older append descriptors usable.
+	tail := make([]byte, daemonLogArchive)
+	readCount, err := existing.ReadAt(tail, size-daemonLogArchive)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return err
+	}
+	tail = completeLogTail(tail[:readCount])
+	if err := replaceLog(path+".1", tail); err != nil {
+		return err
+	}
+	seed := tail
+	if len(seed) > daemonLogSeed {
+		seed = completeLogTail(seed[len(seed)-daemonLogSeed:])
+	}
+	seed = append(seed, logBoundary...)
+	return replaceLog(path, seed)
 }
 
 func completeLogTail(tail []byte) []byte {

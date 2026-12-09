@@ -169,13 +169,9 @@ func validateWebListener(options webui.Options) error {
 }
 
 func configureWebAccess(cmd *cobra.Command, access *webui.Access, options webui.Options) (string, []string, []string, webui.Tailnet, error) {
-	var networks []*net.IPNet
-	for _, value := range options.Allow {
-		network, err := webui.ParseNetwork(value)
-		if err != nil {
-			return "", nil, nil, webui.Tailnet{}, err
-		}
-		networks = append(networks, network)
+	networks, err := parseAllowedNetworks(options.Allow)
+	if err != nil {
+		return "", nil, nil, webui.Tailnet{}, err
 	}
 	bind := "127.0.0.1"
 	explicit := explicitBind(options)
@@ -183,11 +179,7 @@ func configureWebAccess(cmd *cobra.Command, access *webui.Access, options webui.
 		bind = explicit.Hostname()
 	}
 	explicitLoopback := explicit != nil && net.ParseIP(bind).IsLoopback()
-	var tailnet webui.Tailnet
-	onTailnet := false
-	if !options.Local && (!explicitLoopback || options.TailnetHTTPS) {
-		tailnet, onTailnet = webui.CurrentTailnet(cmd.Context())
-	}
+	tailnet, onTailnet := detectWebTailnet(cmd.Context(), options, explicitLoopback)
 	if explicitLoopback {
 		access.Answer(bind)
 		return bind, nil, nil, tailnet, nil
@@ -196,35 +188,78 @@ func configureWebAccess(cmd *cobra.Command, access *webui.Access, options webui.
 	if implicit {
 		networks = []*net.IPNet{webui.TailscaleNetwork}
 	}
-	var addresses, names []string
-	switch {
-	case bind == "0.0.0.0" || explicit == nil && len(networks) != 0:
-		machine, err := webui.NetworkAddresses()
-		if err != nil {
-			return "", nil, nil, tailnet, fmt.Errorf("cannot list this machine's network addresses: %w", err)
-		}
-		addresses = machine
-	case explicit != nil:
-		addresses = []string{bind}
+	addresses, err := resolveWebListenAddresses(bind, explicit, networks)
+	if err != nil {
+		return "", nil, nil, tailnet, err
 	}
-	if len(networks) > 0 {
-		addresses = access.Share(networks, addresses)
-		if len(addresses) == 0 && !implicit {
-			return "", nil, nil, tailnet, fmt.Errorf("the web listener has no address in %s", strings.Join(options.Allow, ", "))
-		}
-	} else {
-		access.Answer(addresses...)
+	addresses, err = applyWebAccessFilters(access, addresses, networks, implicit, options.Allow)
+	if err != nil {
+		return "", nil, nil, tailnet, err
 	}
 	if explicit == nil && len(addresses) > 0 {
 		bind = "0.0.0.0"
 	}
-	if onTailnet && slices.ContainsFunc(addresses, func(address string) bool {
+	names := applyWebTailnetNames(access, addresses, tailnet, onTailnet)
+	return bind, addresses, names, tailnet, nil
+}
+
+func parseAllowedNetworks(allow []string) ([]*net.IPNet, error) {
+	var networks []*net.IPNet
+	for _, value := range allow {
+		network, err := webui.ParseNetwork(value)
+		if err != nil {
+			return nil, err
+		}
+		networks = append(networks, network)
+	}
+	return networks, nil
+}
+
+func detectWebTailnet(ctx context.Context, options webui.Options, explicitLoopback bool) (webui.Tailnet, bool) {
+	if options.Local || (explicitLoopback && !options.TailnetHTTPS) {
+		return webui.Tailnet{}, false
+	}
+	return webui.CurrentTailnet(ctx)
+}
+
+func resolveWebListenAddresses(bind string, explicit *url.URL, networks []*net.IPNet) ([]string, error) {
+	switch {
+	case bind == "0.0.0.0" || explicit == nil && len(networks) != 0:
+		machine, err := webui.NetworkAddresses()
+		if err != nil {
+			return nil, fmt.Errorf("cannot list this machine's network addresses: %w", err)
+		}
+		return machine, nil
+	case explicit != nil:
+		return []string{bind}, nil
+	default:
+		return nil, nil
+	}
+}
+
+func applyWebAccessFilters(access *webui.Access, addresses []string, networks []*net.IPNet, implicit bool, allow []string) ([]string, error) {
+	if len(networks) == 0 {
+		access.Answer(addresses...)
+		return addresses, nil
+	}
+	shared := access.Share(networks, addresses)
+	if len(shared) == 0 && !implicit {
+		return nil, fmt.Errorf("the web listener has no address in %s", strings.Join(allow, ", "))
+	}
+	return shared, nil
+}
+
+func applyWebTailnetNames(access *webui.Access, addresses []string, tailnet webui.Tailnet, onTailnet bool) []string {
+	if !onTailnet {
+		return nil
+	}
+	if !slices.ContainsFunc(addresses, func(address string) bool {
 		return webui.TailscaleNetwork.Contains(net.ParseIP(address))
 	}) {
-		names = tailnet.Names
-		access.Answer(names...)
+		return nil
 	}
-	return bind, addresses, names, tailnet, nil
+	access.Answer(tailnet.Names...)
+	return tailnet.Names
 }
 
 // listenWeb opens the gateway's listener. replacePort is the port a

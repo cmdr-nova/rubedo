@@ -106,62 +106,76 @@ func (s *session) start() {
 	s.ready = ready
 	s.refreshResources(allResources)
 	subscribed := sync.OnceFunc(func() { close(ready) })
-	go func() {
-		err := s.watch(s.ctx, func(event daemon.StreamEvent) error {
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			return s.consumeLocked(event)
-		}, subscribed)
-		if s.ctx.Err() == nil {
-			s.mu.Lock()
-			streamErr, classified := errors.AsType[*daemon.StreamError](err)
-			if err == nil || classified && streamErr.Kind == daemon.StreamTransient {
-				s.disconnect("The session stream disconnected")
-			} else {
-				s.fail(fmt.Sprintf("Session stream ended: %v", err))
-			}
-			s.mu.Unlock()
-		}
-		// A load waits for this stream; a stream that failed before it was
-		// accepted must answer that wait with the failure instead of nothing.
-		subscribed()
-	}()
+	go s.watchStream(subscribed)
+	go s.runLeaseHeartbeat()
+}
 
-	go func() {
-		interval := time.Duration(s.lease.HeartbeatMs) * time.Millisecond
-		if interval <= 0 {
-			interval = 5 * time.Second
-		}
-		lease := time.Duration(s.lease.LeaseMs) * time.Millisecond
-		renewed := time.Now()
-		timer := time.NewTicker(interval)
-		defer timer.Stop()
-		for {
-			select {
-			case <-s.ctx.Done():
+func (s *session) watchStream(subscribed func()) {
+	err := s.watch(s.ctx, func(event daemon.StreamEvent) error {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.consumeLocked(event)
+	}, subscribed)
+	if s.ctx.Err() == nil {
+		s.handleStreamEnd(err)
+	}
+	// A load waits for this stream; a stream that failed before it was
+	// accepted must answer that wait with the failure instead of nothing.
+	subscribed()
+}
+
+func (s *session) handleStreamEnd(err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	streamErr, classified := errors.AsType[*daemon.StreamError](err)
+	if err == nil || classified && streamErr.Kind == daemon.StreamTransient {
+		s.disconnect("The session stream disconnected")
+		return
+	}
+	s.fail(fmt.Sprintf("Session stream ended: %v", err))
+}
+
+func (s *session) runLeaseHeartbeat() {
+	interval := time.Duration(s.lease.HeartbeatMs) * time.Millisecond
+	if interval <= 0 {
+		interval = 5 * time.Second
+	}
+	lease := time.Duration(s.lease.LeaseMs) * time.Millisecond
+	renewed := time.Now()
+	timer := time.NewTicker(interval)
+	defer timer.Stop()
+	for {
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-timer.C:
+			if !s.renewLeaseOnce(&renewed, lease) {
 				return
-			case <-timer.C:
-				s.mu.Lock()
-				done := s.observation == lost || s.ctx.Err() != nil
-				s.mu.Unlock()
-				if done {
-					return
-				}
-				err := s.adapter.backend.Renew(s.ctx, s.id)
-				if err == nil {
-					renewed = time.Now()
-					continue
-				}
-				api, refused := errors.AsType[*daemon.APIError](err)
-				if (refused && api.Code == "attachment_lost") || time.Since(renewed) >= lease {
-					s.mu.Lock()
-					s.disconnect("The attachment was lost")
-					s.mu.Unlock()
-					return
-				}
 			}
 		}
-	}()
+	}
+}
+
+func (s *session) renewLeaseOnce(renewed *time.Time, lease time.Duration) bool {
+	s.mu.Lock()
+	done := s.observation == lost || s.ctx.Err() != nil
+	s.mu.Unlock()
+	if done {
+		return false
+	}
+	err := s.adapter.backend.Renew(s.ctx, s.id)
+	if err == nil {
+		*renewed = time.Now()
+		return true
+	}
+	api, refused := errors.AsType[*daemon.APIError](err)
+	if (refused && api.Code == "attachment_lost") || time.Since(*renewed) >= lease {
+		s.mu.Lock()
+		s.disconnect("The attachment was lost")
+		s.mu.Unlock()
+		return false
+	}
+	return true
 }
 
 // A fresh capture can replace an idle observation only if the durable history
@@ -464,19 +478,13 @@ func (s *session) observe(event daemon.StreamEvent) {
 	if s.ctx.Err() != nil || s.observation == lost || event.Replayed {
 		return
 	}
-	for _, id := range []string{event.MessageID, event.EntryID, event.ProgressCallID} {
-		if len(id) > maxReconciliationIDBytes {
-			s.fail("Output identity exceeds reconciliation limit")
-			return
-		}
+	if hasOversizedIdentity(event) {
+		s.fail("Output identity exceeds reconciliation limit")
+		return
 	}
 	defer s.limitReconciliation()
 	if event.Type == daemon.EventReset {
-		if s.reconcileReset(event.Snapshot) {
-			s.refreshResources(allResources)
-			return
-		}
-		s.fail("The session stream reset; resume required")
+		s.observeReset(event.Snapshot)
 		return
 	}
 	if event.Sequence > 0 {
@@ -486,22 +494,41 @@ func (s *session) observe(event daemon.StreamEvent) {
 		return
 	}
 	s.observedHistory = max(s.observedHistory, event.Position, event.Seq)
-	if s.observeSessionEvent(event) {
+	if s.observeSessionEvent(event) || s.activeFinishing() {
 		return
 	}
-	if s.active != nil && s.active.phase == activityFinishing {
+	s.observeAdmissionAndMembership(event)
+	if s.turn == "" || event.TurnID != "" && event.TurnID != s.turn {
 		return
 	}
+	s.observeTurnEvent(event)
+}
+
+func hasOversizedIdentity(event daemon.StreamEvent) bool {
+	return len(event.MessageID) > maxReconciliationIDBytes ||
+		len(event.EntryID) > maxReconciliationIDBytes ||
+		len(event.ProgressCallID) > maxReconciliationIDBytes
+}
+
+func (s *session) observeReset(snapshot *daemon.Session) {
+	if s.reconcileReset(snapshot) {
+		s.refreshResources(allResources)
+		return
+	}
+	s.fail("The session stream reset; resume required")
+}
+
+func (s *session) activeFinishing() bool {
+	return s.active != nil && s.active.phase == activityFinishing
+}
+
+func (s *session) observeAdmissionAndMembership(event daemon.StreamEvent) {
 	if s.active != nil && s.active.handle != nil && event.OperationID == s.active.handle.ID() && event.Receipt != nil && event.Receipt.Admission == admissionAccepted {
 		s.runEffects(s.admitted(s.active))
 	}
 	if event.Type == daemon.EventTurnMembership {
 		s.runEffects(s.turnMembership(event.TurnID, event.SubmissionIDs))
 	}
-	if s.turn == "" || event.TurnID != "" && event.TurnID != s.turn {
-		return
-	}
-	s.observeTurnEvent(event)
 }
 
 func (s *session) observeSessionEvent(event daemon.StreamEvent) bool {

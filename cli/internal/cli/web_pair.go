@@ -33,78 +33,86 @@ The link opens Albedo's web client at https://app.albedo.sh. Run albedo pair con
 to use a copy of the web client at another address, or pass --url for one invitation.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			// The daemon checks the address before it replaces the open
-			// invitation. Refuse here only what no daemon would accept.
-			var override *protocol.IrohWebURL
-			if cmd.Flags().Changed("url") {
-				if _, err := invitationPage(pageURL); err != nil {
-					return err
-				}
-				override = &pageURL
-			}
-			conn, err := deps.Application.Connect(cmd.Context())
-			if err != nil {
-				return err
-			}
-			// A blank name is left out, as the web form does, so the daemon
-			// names the app itself.
-			var grantName *string
-			if name := strings.TrimSpace(browserName); name != "" {
-				grantName = &name
-			}
-			invite, err := daemon.InviteBrowser(cmd.Context(), conn, grantName, override)
-			if err != nil {
-				return err
-			}
-			// The ID is what the user compares by eye with the app.
-			if !hexID(invite.EndpointID) {
-				return fmt.Errorf("the daemon returned an invalid computer ID %q", invite.EndpointID)
-			}
-			link, err := PairingLink(invite)
-			if err != nil {
-				return err
-			}
-			if _, writeErr := fmt.Fprintln(cmd.OutOrStdout(), link); writeErr != nil {
-				return writeErr
-			}
-			name := "this computer"
-			if invite.Name != nil {
-				name = *invite.Name
-			}
-			stderr := cmd.ErrOrStderr()
-			_, _ = fmt.Fprintf(stderr, "\npairing invitation for %s\n", name)
-			// Grouped in fours, as the web client shows it, to compare by eye.
-			// hexID above guarantees 64 characters.
-			id := invite.EndpointID
-			_, _ = fmt.Fprintf(stderr, "  computer ID  %.4s %.4s %.4s\n", id, id[4:], id[8:])
-			// 0 is no expiry: the daemon's clock gave a time the invitation
-			// cannot hold.
-			if invite.ExpiresAt > 0 {
-				_, _ = fmt.Fprintf(stderr, "  expires      %s\n", time.Unix(invite.ExpiresAt, 0).Local().Format("15:04 MST"))
-			}
-			_, _ = fmt.Fprintln(stderr)
-			// Someone reading the link from a file or a pipe has no use for
-			// a code drawn on the terminal, so draw it only when both
-			// streams are terminals.
-			code := ""
-			if writesToTerminal(cmd.OutOrStdout()) {
-				code = terminalQR(stderr, link)
-			}
-			if code != "" {
-				_, _ = fmt.Fprint(stderr, code)
-				_, _ = fmt.Fprintln(stderr, "\nOpen the link in the app you want to pair, or scan the code with your phone.")
-			} else {
-				_, _ = fmt.Fprintln(stderr, "Open the link in the app you want to pair.")
-			}
-			_, _ = fmt.Fprintln(stderr, "Anyone with the link can pair, so keep it private.")
-			_, _ = fmt.Fprintln(stderr, "Check that the app shows the same computer ID before you pair.")
-			return nil
+			return runPairInvite(cmd, deps, pageURL, browserName)
 		},
 	}
 	command.Flags().StringVar(&pageURL, "url", "", "web address this invitation opens, in place of the saved one")
 	command.Flags().StringVar(&browserName, "name", "", "name to show for the app in albedo pair list")
 	command.AddCommand(newPairList(deps), newPairConfig(deps), newPairRename(deps), newPairRevoke(deps), newPairDisable(deps))
 	return command
+}
+
+func runPairInvite(cmd *cobra.Command, deps Dependencies, pageURL, browserName string) error {
+	// The daemon checks the address before it replaces the open
+	// invitation. Refuse here only what no daemon would accept.
+	var override *protocol.IrohWebURL
+	if cmd.Flags().Changed("url") {
+		if _, err := invitationPage(pageURL); err != nil {
+			return err
+		}
+		override = &pageURL
+	}
+	conn, err := deps.Application.Connect(cmd.Context())
+	if err != nil {
+		return err
+	}
+	// A blank name is left out, as the web form does, so the daemon
+	// names the app itself.
+	var grantName *string
+	if name := strings.TrimSpace(browserName); name != "" {
+		grantName = &name
+	}
+	invite, err := daemon.InviteBrowser(cmd.Context(), conn, grantName, override)
+	if err != nil {
+		return err
+	}
+	// The ID is what the user compares by eye with the app.
+	if !hexID(invite.EndpointID) {
+		return fmt.Errorf("the daemon returned an invalid computer ID %q", invite.EndpointID)
+	}
+	link, err := PairingLink(invite)
+	if err != nil {
+		return err
+	}
+	return printPairInvitation(cmd, invite, link)
+}
+
+func printPairInvitation(cmd *cobra.Command, invite protocol.IrohInvitation, link string) error {
+	if _, writeErr := fmt.Fprintln(cmd.OutOrStdout(), link); writeErr != nil {
+		return writeErr
+	}
+	name := "this computer"
+	if invite.Name != nil {
+		name = *invite.Name
+	}
+	stderr := cmd.ErrOrStderr()
+	_, _ = fmt.Fprintf(stderr, "\npairing invitation for %s\n", name)
+	// Grouped in fours, as the web client shows it, to compare by eye.
+	// hexID above guarantees 64 characters.
+	id := invite.EndpointID
+	_, _ = fmt.Fprintf(stderr, "  computer ID  %.4s %.4s %.4s\n", id, id[4:], id[8:])
+	// 0 is no expiry: the daemon's clock gave a time the invitation
+	// cannot hold.
+	if invite.ExpiresAt > 0 {
+		_, _ = fmt.Fprintf(stderr, "  expires      %s\n", time.Unix(invite.ExpiresAt, 0).Local().Format("15:04 MST"))
+	}
+	_, _ = fmt.Fprintln(stderr)
+	// Someone reading the link from a file or a pipe has no use for
+	// a code drawn on the terminal, so draw it only when both
+	// streams are terminals.
+	code := ""
+	if writesToTerminal(cmd.OutOrStdout()) {
+		code = terminalQR(stderr, link)
+	}
+	if code != "" {
+		_, _ = fmt.Fprint(stderr, code)
+		_, _ = fmt.Fprintln(stderr, "\nOpen the link in the app you want to pair, or scan the code with your phone.")
+	} else {
+		_, _ = fmt.Fprintln(stderr, "Open the link in the app you want to pair.")
+	}
+	_, _ = fmt.Fprintln(stderr, "Anyone with the link can pair, so keep it private.")
+	_, _ = fmt.Fprintln(stderr, "Check that the app shows the same computer ID before you pair.")
+	return nil
 }
 
 func newPairConfig(deps Dependencies) *cobra.Command {
@@ -131,43 +139,49 @@ the closest.
 A new relay disconnects paired apps. Each one needs a new invitation.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			var change protocol.IrohAddressPatch
-			if cmd.Flags().Changed("url") {
-				change.WebURL = addressChange[protocol.IrohWebURL](webURL)
-			}
-			if cmd.Flags().Changed("relay") {
-				change.Relay = addressChange[protocol.IrohRelay](relay)
-			}
-			conn, err := deps.Application.Connect(cmd.Context())
-			if err != nil {
-				return err
-			}
-			listing, etag, err := daemon.ListPairedBrowsers(cmd.Context(), conn)
-			if err != nil {
-				return err
-			}
-			now := listing
-			if cmd.Flags().Changed("url") || cmd.Flags().Changed("relay") {
-				if _, err = daemon.ConfigurePairing(cmd.Context(), conn, etag, change); err != nil {
-					return err
-				}
-				// Only the listing says whether the next invitation measures.
-				if now, _, err = daemon.ListPairedBrowsers(cmd.Context(), conn); err != nil {
-					return err
-				}
-			}
-			if _, err = fmt.Fprintf(cmd.OutOrStdout(), "invitation links open at  %s\npaired apps connect via   %s\n", now.WebURL, relayLine(relayInUse(now))); err != nil {
-				return err
-			}
-			if now.Relay != listing.Relay {
-				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Apps paired through another relay can no longer connect. Run albedo pair to invite them again.")
-			}
-			return nil
+			return runPairConfig(cmd, deps, webURL, relay)
 		},
 	}
 	command.Flags().StringVar(&webURL, "url", "", "address of the web client that invitation links open")
 	command.Flags().StringVar(&relay, "relay", "", "HTTPS origin of the relay paired apps connect through")
 	return command
+}
+
+func runPairConfig(cmd *cobra.Command, deps Dependencies, webURL, relay string) error {
+	var change protocol.IrohAddressPatch
+	changedURL := cmd.Flags().Changed("url")
+	changedRelay := cmd.Flags().Changed("relay")
+	if changedURL {
+		change.WebURL = addressChange[protocol.IrohWebURL](webURL)
+	}
+	if changedRelay {
+		change.Relay = addressChange[protocol.IrohRelay](relay)
+	}
+	conn, err := deps.Application.Connect(cmd.Context())
+	if err != nil {
+		return err
+	}
+	listing, etag, err := daemon.ListPairedBrowsers(cmd.Context(), conn)
+	if err != nil {
+		return err
+	}
+	now := listing
+	if changedURL || changedRelay {
+		if _, err = daemon.ConfigurePairing(cmd.Context(), conn, etag, change); err != nil {
+			return err
+		}
+		// Only the listing says whether the next invitation measures.
+		if now, _, err = daemon.ListPairedBrowsers(cmd.Context(), conn); err != nil {
+			return err
+		}
+	}
+	if _, err = fmt.Fprintf(cmd.OutOrStdout(), "invitation links open at  %s\npaired apps connect via   %s\n", now.WebURL, relayLine(relayInUse(now))); err != nil {
+		return err
+	}
+	if now.Relay != listing.Relay {
+		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Apps paired through another relay can no longer connect. Run albedo pair to invite them again.")
+	}
+	return nil
 }
 
 // relayOrigin is where the relay pair config names came from, printed after

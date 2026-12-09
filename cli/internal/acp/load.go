@@ -7,7 +7,9 @@ import (
 	"path/filepath"
 	"time"
 
+	"albedo/cli/internal/app"
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/daemon/protocol"
 
 	sdk "github.com/coder/acp-go-sdk"
 )
@@ -137,18 +139,11 @@ func (s *session) replayHistory(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if next.Position < cursor.Position || next.Position > s.historyCutoff ||
-			!next.Done && (next.Token == "" || next.Token == cursor.Token) {
+		if !validHistoryProgress(cursor, next, s.historyCutoff) {
 			return errors.New("invalid history replay progress")
 		}
 		if s.v2 {
-			s.mu.Lock()
-			for _, event := range events {
-				if event.Type == daemon.EventUser {
-					s.rememberInput(event.OperationID)
-				}
-			}
-			s.mu.Unlock()
+			s.rememberV2UserInputs(events)
 		}
 		if err = s.replayPage(ctx, events); err != nil {
 			return err
@@ -156,6 +151,23 @@ func (s *session) replayHistory(ctx context.Context) error {
 		cursor = next
 	}
 	return nil
+}
+
+func validHistoryProgress(cursor, next daemon.ACPHistoryCursor, cutoff int64) bool {
+	if next.Position < cursor.Position || next.Position > cutoff {
+		return false
+	}
+	return next.Done || (next.Token != "" && next.Token != cursor.Token)
+}
+
+func (s *session) rememberV2UserInputs(events []daemon.StreamEvent) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, event := range events {
+		if event.Type == daemon.EventUser {
+			s.rememberInput(event.OperationID)
+		}
+	}
 }
 
 func (s *session) finishV2LoadLocked(ctx context.Context) error {
@@ -179,15 +191,20 @@ func (s *session) finishV2LoadLocked(ctx context.Context) error {
 }
 
 func (s *session) replay(event daemon.StreamEvent) error {
+	if err := s.replayEventBody(event); err != nil {
+		return err
+	}
+	s.limitReconciliation()
+	if s.observation == lost {
+		return s.failure
+	}
+	return s.adapter.writer.failure()
+}
+
+func (s *session) replayEventBody(event daemon.StreamEvent) error {
 	switch event.Type {
 	case daemon.EventUser:
-		if event.Source.FromPerson() {
-			id := event.EntryID
-			if s.v2 && event.OperationID != "" {
-				id = event.OperationID
-			}
-			s.chunk(updateUserChunk, id, event.Text)
-		}
+		s.replayUserEvent(event)
 	case daemon.EventMessage, daemon.EventText:
 		s.chunk(updateAgentChunk, event.EntryID, event.Text)
 	case daemon.EventThinking:
@@ -197,62 +214,95 @@ func (s *session) replay(event daemon.StreamEvent) error {
 	case daemon.EventCompacted:
 		s.compacted(event)
 	case daemon.EventTool:
-		if event.ProgressCallID == "" || !settled(event.ToolStatus) {
-			return errors.New("invalid history tool identity or outcome")
-		}
-		s.finishTool(event)
-		if s.turn == "" || event.TurnID != s.turn {
-			delete(s.tools, event.ProgressCallID)
-		}
+		return s.replayToolEvent(event)
 	case daemon.EventReset, daemon.EventRetry, daemon.EventError, daemon.EventInterrupted,
 		daemon.EventTurnMembership, daemon.EventTurnCompleted, daemon.EventNote,
 		daemon.EventToolProgress, daemon.EventKernel, daemon.EventGlances,
 		daemon.EventInvalidate, daemon.EventCommitted, daemon.EventShellCommand, daemon.EventSideQuestion:
 	}
-	s.limitReconciliation()
-	if s.observation == lost {
-		return s.failure
+	return nil
+}
+
+func (s *session) replayUserEvent(event daemon.StreamEvent) {
+	if !event.Source.FromPerson() {
+		return
 	}
-	return s.adapter.writer.failure()
+	id := event.EntryID
+	if s.v2 && event.OperationID != "" {
+		id = event.OperationID
+	}
+	s.chunk(updateUserChunk, id, event.Text)
+}
+
+func (s *session) replayToolEvent(event daemon.StreamEvent) error {
+	if event.ProgressCallID == "" || !settled(event.ToolStatus) {
+		return errors.New("invalid history tool identity or outcome")
+	}
+	s.finishTool(event)
+	if s.turn == "" || event.TurnID != s.turn {
+		delete(s.tools, event.ProgressCallID)
+	}
+	return nil
 }
 
 func (s *session) replayPage(ctx context.Context, events []daemon.StreamEvent) error {
 	for _, event := range events {
-		if s.v2 { // Pieces from one retained entry are consecutive.
-			s.mu.Lock()
-			clear(s.seenMessages)
-			s.mu.Unlock()
-		}
-		for {
-			piece := event
-			if event.Type == daemon.EventUser || event.Type == daemon.EventMessage || event.Type == daemon.EventText || event.Type == daemon.EventThinking {
-				piece.Text = boundedText(event.Text, 128*1024)
-				event.Text = event.Text[len(piece.Text):]
-			} else {
-				event.Text = ""
-			}
-			s.mu.Lock()
-			err := s.bufferFailure
-			if err == nil {
-				err = s.replay(piece)
-			}
-			s.mu.Unlock()
-			if err != nil {
-				return err
-			}
-			select {
-			case <-s.adapter.writer.flush():
-			case <-s.adapter.writer.done:
-				return errors.Join(errors.New("stdout writer stopped during load"), s.adapter.writer.failure())
-			case <-ctx.Done():
-				return ctx.Err()
-			}
-			if event.Text == "" {
-				break
-			}
+		if err := s.replayEvent(ctx, event); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+func (s *session) replayEvent(ctx context.Context, event daemon.StreamEvent) error {
+	if s.v2 { // Pieces from one retained entry are consecutive.
+		s.mu.Lock()
+		clear(s.seenMessages)
+		s.mu.Unlock()
+	}
+	for {
+		piece := nextReplayPiece(&event)
+		if err := s.replayPieceLocked(piece); err != nil {
+			return err
+		}
+		if err := s.awaitReplayFlush(ctx); err != nil {
+			return err
+		}
+		if event.Text == "" {
+			return nil
+		}
+	}
+}
+
+func nextReplayPiece(event *daemon.StreamEvent) daemon.StreamEvent {
+	piece := *event
+	if event.Type == daemon.EventUser || event.Type == daemon.EventMessage || event.Type == daemon.EventText || event.Type == daemon.EventThinking {
+		piece.Text = boundedText(event.Text, 128*1024)
+		event.Text = event.Text[len(piece.Text):]
+		return piece
+	}
+	event.Text = ""
+	return piece
+}
+
+func (s *session) replayPieceLocked(piece daemon.StreamEvent) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.bufferFailure != nil {
+		return s.bufferFailure
+	}
+	return s.replay(piece)
+}
+
+func (s *session) awaitReplayFlush(ctx context.Context) error {
+	select {
+	case <-s.adapter.writer.flush():
+		return nil
+	case <-s.adapter.writer.done:
+		return errors.Join(errors.New("stdout writer stopped during load"), s.adapter.writer.failure())
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (s *session) pauseObservation() {
@@ -297,12 +347,19 @@ func (a *adapter) forInput(id string) (*session, error) {
 	if prior == nil {
 		return nil, noSession(id)
 	}
-	prior.mu.Lock()
-	needsReconnect := prior.observation == disconnected
-	prior.mu.Unlock()
-	if !needsReconnect {
+	if !prior.isDisconnected() {
 		return prior, nil
 	}
+	return a.reconnectIdleSession(id, prior)
+}
+
+func (s *session) isDisconnected() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.observation == disconnected
+}
+
+func (a *adapter) reconnectIdleSession(id string, prior *session) (*session, error) {
 	// Catalog is a recoverable read: it rediscovers the daemon before the
 	// attachment mutation, which must go to the current endpoint exactly once.
 	catalog, err := a.backend.Catalog(a.ctx)
@@ -313,27 +370,54 @@ func (a *adapter) forInput(id string) (*session, error) {
 	var current *session
 	defer func() {
 		if !installed {
-			if current != nil {
-				current.stop()
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			defer cancel()
-			_ = a.backend.Release(ctx, id)
+			a.cleanupFailedReconnect(id, current)
 		}
 	}()
 	attachment, err := a.backend.Resume(a.ctx, id, prior.cwd, prior.servers)
 	if err != nil {
 		return nil, err
 	}
-	if attachment.SessionID != id || attachment.HistoryCutoff != prior.observedHistory ||
-		attachment.ActiveTurn != nil || len(attachment.PendingInputIDs) != 0 || len(attachment.OutputBoundaries) != 0 {
+	if !idleAttachmentMatchesPrior(id, attachment, prior) {
 		return nil, uncertain("Session history changed while disconnected; load the thread from the editor's history")
 	}
 	settings, err := a.backend.Refresh(a.ctx, id, catalog)
 	if err != nil {
 		return nil, err
 	}
-	current = newSession(a, attachment)
+	current = a.buildReconnectedSession(attachment, prior, settings)
+	current.start()
+	if err := awaitReady(a.ctx, current.ready, uncertain("The session stream did not reconnect; load the thread from the editor's history")); err != nil {
+		return nil, err
+	}
+	if err := current.finishReconnect(); err != nil {
+		return nil, err
+	}
+	a.mu.Lock()
+	a.sessions[id] = current
+	a.mu.Unlock()
+	installed = true
+	return current, nil
+}
+
+func (a *adapter) cleanupFailedReconnect(id string, current *session) {
+	if current != nil {
+		current.stop()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_ = a.backend.Release(ctx, id)
+}
+
+func idleAttachmentMatchesPrior(id string, attachment protocol.ACPAttachment, prior *session) bool {
+	return attachment.SessionID == id &&
+		attachment.HistoryCutoff == prior.observedHistory &&
+		attachment.ActiveTurn == nil &&
+		len(attachment.PendingInputIDs) == 0 &&
+		len(attachment.OutputBoundaries) == 0
+}
+
+func (a *adapter) buildReconnectedSession(attachment protocol.ACPAttachment, prior *session, settings app.ACPSettings) *session {
+	current := newSession(a, attachment)
 	current.cwd, current.servers = prior.cwd, prior.servers
 	current.settings = settings
 	current.compactionEnabled = prior.compactionEnabled
@@ -347,24 +431,20 @@ func (a *adapter) forInput(id string) (*session, error) {
 	if a.watch == nil {
 		current.watch = current.client.StreamReady
 	}
-	current.start()
+	return current
+}
+
+func awaitReady(ctx context.Context, ready <-chan struct{}, timeoutErr error) error {
 	timer := time.NewTimer(subscribeTimeout)
 	defer timer.Stop()
 	select {
-	case <-current.ready:
+	case <-ready:
+		return nil
 	case <-timer.C:
-		return nil, uncertain("The session stream did not reconnect; load the thread from the editor's history")
-	case <-a.ctx.Done():
-		return nil, a.ctx.Err()
+		return timeoutErr
+	case <-ctx.Done():
+		return ctx.Err()
 	}
-	if err := current.finishReconnect(); err != nil {
-		return nil, err
-	}
-	a.mu.Lock()
-	a.sessions[id] = current
-	a.mu.Unlock()
-	installed = true
-	return current, nil
 }
 
 func (s *session) finishReconnect() error {

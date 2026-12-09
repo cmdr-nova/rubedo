@@ -41,6 +41,34 @@ func (v *ListIndex) Item(sticky bool) {
 	v.positions = append(v.positions, line)
 }
 
+func (v *ListIndex) isOrphanFoot(start, height int) bool {
+	if height < 3 || start+height >= len(v.lines) {
+		return false
+	}
+	last := v.lines[start+height-2]
+	return last.item < 0 || last.isHeading && v.lines[start+height-1].item >= 0
+}
+
+func (v *ListIndex) windowStart(selected, height int) int {
+	start := min(max(0, selected-height/2), max(0, len(v.lines)-height))
+	// Move a partial window away from an orphaned heading or gap at its foot.
+	for v.isOrphanFoot(start, height) && start > 0 && selected < start+height-3 {
+		start--
+	}
+	for v.isOrphanFoot(start, height) && selected > start+1 {
+		start++
+	}
+	return start
+}
+
+func paintListLine(row int, line listLine, active bool, cursor int, draw func(int, bool) string, pick *RowPick) string {
+	pick.Row(row, line.item, cursor)
+	if line.item < 0 {
+		return line.text
+	}
+	return draw(line.item, active)
+}
+
 // Window keeps the selected item visible. Pin its heading above a clipped
 // group and reserve an overflow marker below when more items follow.
 func (v *ListIndex) Window(cursor, height int, overflow string, draw func(int, bool) string, pick *RowPick) []string {
@@ -50,31 +78,10 @@ func (v *ListIndex) Window(cursor, height int, overflow string, draw func(int, b
 	}
 	cursor = min(max(0, cursor), len(v.positions)-1)
 	selected := v.positions[cursor]
-	start := min(max(0, selected-height/2), max(0, len(v.lines)-height))
-	// Move a partial window away from an orphaned heading or gap at its foot.
-	orphan := func() bool {
-		if height < 3 || start+height >= len(v.lines) {
-			return false
-		}
-		last := v.lines[start+height-2]
-		return last.item < 0 || last.isHeading && v.lines[start+height-1].item >= 0
-	}
-	for orphan() && start > 0 && selected < start+height-3 {
-		start--
-	}
-	for orphan() && selected > start+1 {
-		start++
-	}
+	start := v.windowStart(selected, height)
 	end := min(start+height, len(v.lines))
-	paint := func(y int, l listLine, active bool) string {
-		pick.Row(y, l.item, cursor)
-		if l.item < 0 {
-			return l.text
-		}
-		return draw(l.item, active)
-	}
 	for i := start; i < end; i++ {
-		out[i-start] = paint(i-start, v.lines[i], i == selected)
+		out[i-start] = paintListLine(i-start, v.lines[i], i == selected, cursor, draw, pick)
 	}
 	if height < 3 {
 		return out
@@ -82,7 +89,7 @@ func (v *ListIndex) Window(cursor, height int, overflow string, draw func(int, b
 	if start > 0 && start < selected {
 		head := v.lines[start+1].heading
 		if v.lines[start+1].item >= 0 && head >= 0 && head <= start {
-			out[0] = paint(0, v.lines[head], false)
+			out[0] = paintListLine(0, v.lines[head], false, cursor, draw, pick)
 		} else {
 			pick.Row(0, -1, cursor)
 			out[0] = overflow

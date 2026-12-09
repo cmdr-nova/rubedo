@@ -85,37 +85,41 @@ func schemaReferences(value any) any {
 	}
 }
 
-func (contract *Contract) reachableDefs(root any) map[string]any {
-	needed := map[string]any{}
-	var visit func(any)
-	visit = func(node any) {
-		switch node := node.(type) {
-		case map[string]any:
-			for key, child := range node {
-				if key == "$ref" {
-					ref, ok := child.(string)
-					if !ok || !strings.HasPrefix(ref, "#/$defs/") {
-						continue
-					}
-					name, _, _ := strings.Cut(strings.TrimPrefix(ref, "#/$defs/"), "/")
-					if _, seen := needed[name]; seen {
-						continue
-					}
-					if def, exists := contract.defs[name]; exists {
-						needed[name] = def
-						visit(def)
-					}
-				} else {
-					visit(child)
-				}
+func (contract *Contract) collectRefDef(value any, needed map[string]any) {
+	ref, ok := value.(string)
+	if !ok || !strings.HasPrefix(ref, "#/$defs/") {
+		return
+	}
+	name, _, _ := strings.Cut(strings.TrimPrefix(ref, "#/$defs/"), "/")
+	if _, seen := needed[name]; seen {
+		return
+	}
+	if def, exists := contract.defs[name]; exists {
+		needed[name] = def
+		contract.collectReachableDefs(def, needed)
+	}
+}
+
+func (contract *Contract) collectReachableDefs(node any, needed map[string]any) {
+	switch node := node.(type) {
+	case map[string]any:
+		for key, child := range node {
+			if key == "$ref" {
+				contract.collectRefDef(child, needed)
+				continue
 			}
-		case []any:
-			for _, child := range node {
-				visit(child)
-			}
+			contract.collectReachableDefs(child, needed)
+		}
+	case []any:
+		for _, child := range node {
+			contract.collectReachableDefs(child, needed)
 		}
 	}
-	visit(root)
+}
+
+func (contract *Contract) reachableDefs(root any) map[string]any {
+	needed := map[string]any{}
+	contract.collectReachableDefs(root, needed)
 	return needed
 }
 

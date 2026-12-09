@@ -67,20 +67,16 @@ type detachedWebPlan struct {
 }
 
 func planDetachedWeb(cmd *cobra.Command, projectRoot string, manifest webui.Manifest, manifestErr error, alive bool, options webui.Options, rotate bool) (detachedWebPlan, error) {
-	selection, err := webGatewaySelection(cmd, true)
+	options, selection, err := applyDetachedSelection(cmd, options, alive, manifest)
 	if err != nil {
 		return detachedWebPlan{}, err
-	}
-	selection.apply(&options)
-	if alive && webOptionsConflict(cmd, options, manifest.Options, selection) {
-		return detachedWebPlan{}, errDifferentOptions
 	}
 	// A gateway from another build is replaced with the same options and key,
 	// when it is a detached gateway that proves it owns web.json.
 	upgrade := alive && checkDetachedUpgrade(cmd, manifest, projectRoot)
 	// A failed replacement left the gateway it stopped to be started again.
 	restore := !alive && manifestErr == nil && manifest.Restore
-	if (rotate || upgrade || restore) && manifestErr == nil {
+	if shouldRelaunchManifest(rotate, upgrade, restore, manifestErr) {
 		// Restart how the last server was published, even if it died without
 		// removing web.json: its tailscale handler still points at the port.
 		// What this command selected explicitly still wins.
@@ -92,7 +88,7 @@ func planDetachedWeb(cmd *cobra.Command, projectRoot string, manifest webui.Mani
 			return detachedWebPlan{}, err
 		}
 	}
-	restartLive := alive && (upgrade || rotate && !manifest.NoAuth)
+	restartLive := shouldRestartLiveWeb(alive, upgrade, rotate, manifest)
 	var launch gatewayLaunch
 	if !alive || restartLive {
 		launch, err = prepareDetachedLaunch(manifest, manifestErr, options, projectRoot, rotate, upgrade, restore)
@@ -107,6 +103,26 @@ func planDetachedWeb(cmd *cobra.Command, projectRoot string, manifest webui.Mani
 		restore:     restore,
 		restartLive: restartLive,
 	}, nil
+}
+
+func applyDetachedSelection(cmd *cobra.Command, options webui.Options, alive bool, manifest webui.Manifest) (webui.Options, webSelection, error) {
+	selection, err := webGatewaySelection(cmd, true)
+	if err != nil {
+		return webui.Options{}, webSelection{}, err
+	}
+	selection.apply(&options)
+	if alive && webOptionsConflict(cmd, options, manifest.Options, selection) {
+		return webui.Options{}, webSelection{}, errDifferentOptions
+	}
+	return options, selection, nil
+}
+
+func shouldRelaunchManifest(rotate, upgrade, restore bool, manifestErr error) bool {
+	return manifestErr == nil && (rotate || upgrade || restore)
+}
+
+func shouldRestartLiveWeb(alive, upgrade, rotate bool, manifest webui.Manifest) bool {
+	return alive && (upgrade || (rotate && !manifest.NoAuth))
 }
 
 func applyDetachedWeb(cmd *cobra.Command, manifest webui.Manifest, manifestErr error, alive, rotate bool, plan detachedWebPlan) (webui.Manifest, error) {
@@ -158,14 +174,32 @@ func stopDetachedWeb(cmd *cobra.Command, manifest webui.Manifest, manifestErr er
 }
 
 func webOptionsConflict(cmd *cobra.Command, options, running webui.Options, selection webSelection) bool {
+	return webFlagOptionsConflict(cmd, options, running) || webSelectionConflict(options, running, selection)
+}
+
+func webFlagOptionsConflict(cmd *cobra.Command, options, running webui.Options) bool {
+	flags := cmd.Flags()
 	bind := explicitBind(options)
-	return cmd.Flags().Changed("port") && (bind == nil || bind.Port() == "") && options.Port != running.Port ||
-		cmd.Flags().Changed("local") && options.Local != running.Local ||
-		cmd.Flags().Changed("public-url") && options.Public != running.Public ||
-		cmd.Flags().Changed("tailnet-https") && options.TailnetHTTPS != running.TailnetHTTPS ||
-		cmd.Flags().Changed("allow") && !options.SameAllow(running) ||
-		selection.BindURL != nil && options.BindURL != running.BindURL ||
-		selection.NoAuth != nil && !sameAuthOverride(options, running)
+	if flags.Changed("port") && (bind == nil || bind.Port() == "") && options.Port != running.Port {
+		return true
+	}
+	if flags.Changed("local") && options.Local != running.Local {
+		return true
+	}
+	if flags.Changed("public-url") && options.Public != running.Public {
+		return true
+	}
+	if flags.Changed("tailnet-https") && options.TailnetHTTPS != running.TailnetHTTPS {
+		return true
+	}
+	return flags.Changed("allow") && !options.SameAllow(running)
+}
+
+func webSelectionConflict(options, running webui.Options, selection webSelection) bool {
+	if selection.BindURL != nil && options.BindURL != running.BindURL {
+		return true
+	}
+	return selection.NoAuth != nil && !sameAuthOverride(options, running)
 }
 
 func checkDetachedUpgrade(cmd *cobra.Command, manifest webui.Manifest, projectRoot string) bool {

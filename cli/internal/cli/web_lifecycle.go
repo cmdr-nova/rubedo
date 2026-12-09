@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -221,53 +222,72 @@ func webUninstall() *cobra.Command {
 	}}
 }
 
+type webStatusReport struct {
+	Service string `json:"service"`
+	State   string `json:"state,omitempty"`
+	Unit    string `json:"unit"`
+	URL     string `json:"url,omitempty"`
+	PID     int    `json:"pid,omitempty"`
+}
+
 func webStatus() *cobra.Command {
 	var jsonOutput bool
 	cmd := &cobra.Command{Use: "status", Short: "show web server and login service status", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
-		unit, err := loginservice.FindWeb(config.HomeDir())
-		if err != nil {
-			return err
-		}
-		status := struct {
-			Service string `json:"service"`
-			State   string `json:"state,omitempty"`
-			Unit    string `json:"unit"`
-			URL     string `json:"url,omitempty"`
-			PID     int    `json:"pid,omitempty"`
-		}{Service: "not installed", Unit: unit.Name()}
-		if unit.Registered() {
-			status.Service = "installed"
-			status.State, err = unit.State(cmd.Context())
-			if err != nil {
-				return err
-			}
-		}
-		if unit.Declared {
-			status.Service = "externally managed"
-		}
-		manifest, err := webui.ReadManifest(webui.ManifestPath())
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-		if err == nil && webui.ManifestAlive(manifest) {
-			status.PID = manifest.PID
-			status.URL = manifest.URL
-		}
-		if jsonOutput {
-			return writeJSON(cmd.OutOrStdout(), status, false)
-		}
-		state := "not running"
-		if status.PID > 0 {
-			state = fmt.Sprintf("running, pid %d, %s", status.PID, status.URL)
-		}
-		if status.State != "" {
-			status.Service += "; " + status.State
-		}
-		_, err = fmt.Fprintf(cmd.OutOrStdout(), "web: %s\nservice: %s (%s)\n", state, status.Service, status.Unit)
-		return err
+		return runWebStatus(cmd, jsonOutput)
 	}}
 	cmd.Flags().BoolVar(&jsonOutput, "json", false, "print structured status")
 	return cmd
+}
+
+func runWebStatus(cmd *cobra.Command, jsonOutput bool) error {
+	status, err := collectWebStatus(cmd.Context())
+	if err != nil {
+		return err
+	}
+	if jsonOutput {
+		return writeJSON(cmd.OutOrStdout(), status, false)
+	}
+	_, err = fmt.Fprint(cmd.OutOrStdout(), formatWebStatus(status))
+	return err
+}
+
+func collectWebStatus(ctx context.Context) (webStatusReport, error) {
+	unit, err := loginservice.FindWeb(config.HomeDir())
+	if err != nil {
+		return webStatusReport{}, err
+	}
+	status := webStatusReport{Service: "not installed", Unit: unit.Name()}
+	if unit.Registered() {
+		status.Service = "installed"
+		status.State, err = unit.State(ctx)
+		if err != nil {
+			return webStatusReport{}, err
+		}
+	}
+	if unit.Declared {
+		status.Service = "externally managed"
+	}
+	manifest, err := webui.ReadManifest(webui.ManifestPath())
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return webStatusReport{}, err
+	}
+	if err == nil && webui.ManifestAliveContext(ctx, manifest) {
+		status.PID = manifest.PID
+		status.URL = manifest.URL
+	}
+	return status, nil
+}
+
+func formatWebStatus(status webStatusReport) string {
+	state := "not running"
+	if status.PID > 0 {
+		state = fmt.Sprintf("running, pid %d, %s", status.PID, status.URL)
+	}
+	service := status.Service
+	if status.State != "" {
+		service += "; " + status.State
+	}
+	return fmt.Sprintf("web: %s\nservice: %s (%s)\n", state, service, status.Unit)
 }
 
 func externalWebServiceError(unit loginservice.WebUnit) error {

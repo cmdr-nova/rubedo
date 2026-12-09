@@ -190,27 +190,38 @@ func FindWeb(home string) (WebUnit, error) {
 func (s Service) DeclaredPID(ctx context.Context) (int, error) {
 	invalid := fmt.Errorf("loaded %s does not match the web gateway for %s; activate its declaration", s.name, s.home)
 	if runtime.GOOS == "darwin" {
-		target := s.domain + "/" + s.name
-		out, err := s.manager(ctx, "print", target)
-		if err != nil {
-			return 0, err
-		}
-		f, err := parseLaunchdFields(out, target)
-		if err != nil {
-			return 0, err
-		}
-		args := f.blocks["arguments"]
-		direct := len(args) >= 3 && filepath.Base(args[0]) == "albedo-web" && args[1] == "--foreground" && args[2] == "--service"
-		// Home Manager waits for the Nix store before execing the declared binary.
-		wrapped := len(args) == 3 && args[0] == "/bin/sh" && args[1] == "-c" && strings.HasPrefix(args[2], "/bin/wait4path /nix/store && exec /nix/store/") && strings.Contains(args[2], "/bin/albedo-web --foreground --service ")
-		if !s.launchdLoadsThis(f) || (!direct && !wrapped) {
-			return 0, invalid
-		}
-		if f.scalars["pid"] == "" {
-			return 0, nil
-		}
-		return strconv.Atoi(f.scalars["pid"])
+		return s.declaredLaunchdPID(ctx, invalid)
 	}
+	return s.declaredSystemdPID(ctx, invalid)
+}
+
+func (s Service) declaredLaunchdPID(ctx context.Context, invalid error) (int, error) {
+	target := s.domain + "/" + s.name
+	out, err := s.manager(ctx, "print", target)
+	if err != nil {
+		return 0, err
+	}
+	fields, err := parseLaunchdFields(out, target)
+	if err != nil {
+		return 0, err
+	}
+	if !s.launchdLoadsThis(fields) || !isDeclaredLaunchdWebArgs(fields.blocks["arguments"]) {
+		return 0, invalid
+	}
+	if fields.scalars["pid"] == "" {
+		return 0, nil
+	}
+	return strconv.Atoi(fields.scalars["pid"])
+}
+
+func isDeclaredLaunchdWebArgs(args []string) bool {
+	direct := len(args) >= 3 && filepath.Base(args[0]) == "albedo-web" && args[1] == "--foreground" && args[2] == "--service"
+	// Home Manager waits for the Nix store before execing the declared binary.
+	wrapped := len(args) == 3 && args[0] == "/bin/sh" && args[1] == "-c" && strings.HasPrefix(args[2], "/bin/wait4path /nix/store && exec /nix/store/") && strings.Contains(args[2], "/bin/albedo-web --foreground --service ")
+	return direct || wrapped
+}
+
+func (s Service) declaredSystemdPID(ctx context.Context, invalid error) (int, error) {
 	out, err := s.manager(ctx, "show", s.name, "--property=MainPID,FragmentPath,LoadState,NeedDaemonReload,ExecStart,Environment")
 	if err != nil {
 		return 0, err
@@ -222,12 +233,16 @@ func (s Service) DeclaredPID(ctx context.Context) (int, error) {
 	if owned, err := s.systemdLoadsThis(props); err != nil || !owned {
 		return 0, cmp.Or(err, invalid)
 	}
-	command, _ := strings.CutPrefix(props["ExecStart"], "{ path=")
-	executable, args, ok := strings.Cut(command, " ; argv[]=")
-	if !ok || strings.Count(command, "argv[]=") != 1 || filepath.Base(executable) != "albedo-web" || !strings.HasPrefix(args, executable+" --foreground --service ") {
+	if !isDeclaredSystemdWebExecStart(props["ExecStart"]) {
 		return 0, invalid
 	}
 	return strconv.Atoi(props["MainPID"])
+}
+
+func isDeclaredSystemdWebExecStart(raw string) bool {
+	command, _ := strings.CutPrefix(raw, "{ path=")
+	executable, args, ok := strings.Cut(command, " ; argv[]=")
+	return ok && strings.Count(command, "argv[]=") == 1 && filepath.Base(executable) == "albedo-web" && strings.HasPrefix(args, executable+" --foreground --service ")
 }
 
 func (s Service) StartDeclared(ctx context.Context) error {
@@ -416,51 +431,18 @@ func sameProgram(a, b string) bool {
 // different restart policy and unordered env.
 func (s Service) parseWebRegistration(data []byte) ([]string, map[string]string) {
 	var args, environment []string
+	var ok bool
 	if runtime.GOOS == "darwin" {
-		var plist struct {
-			Args         []string `xml:"dict>array>string"`
-			Dictionaries []struct {
-				Keys   []string `xml:"key"`
-				Values []string `xml:"string"`
-			} `xml:"dict>dict"`
-		}
-		if xml.Unmarshal(data, &plist) != nil || len(plist.Dictionaries) == 0 {
-			return nil, nil
-		}
-		args = plist.Args
-		env := plist.Dictionaries[0]
-		if len(env.Keys) != len(env.Values) {
-			return nil, nil
-		}
-		for i, key := range env.Keys {
-			environment = append(environment, key+"="+env.Values[i])
-		}
+		args, environment, ok = parseLaunchdWebRegistration(data)
 	} else {
-		for line := range strings.SplitSeq(string(data), "\n") {
-			if raw, ok := strings.CutPrefix(line, "ExecStart="); ok {
-				var err error
-				args, err = splitWords(strings.NewReplacer("%%", "%", "$$", "$").Replace(raw))
-				if err != nil {
-					return nil, nil
-				}
-			}
-			if raw, ok := strings.CutPrefix(line, "Environment="); ok {
-				value, err := strconv.Unquote(strings.ReplaceAll(raw, "%%", "%"))
-				if err != nil {
-					return nil, nil
-				}
-				environment = append(environment, value)
-			}
-		}
+		args, environment, ok = parseSystemdWebRegistration(data)
 	}
-	saved := map[string]string{}
-	for _, entry := range environment {
-		key, value, ok := strings.Cut(entry, "=")
-		_, duplicate := saved[key]
-		if !ok || duplicate || !slices.Contains([]string{"PATH", "ALBEDO_HOME", "ALBEDO_ROOT", "ALBEDO_DAEMON", "ALBEDO_WEB_DIST"}, key) {
-			return nil, nil
-		}
-		saved[key] = value
+	if !ok {
+		return nil, nil
+	}
+	saved, ok := parseWebRegistrationEnvironment(environment)
+	if !ok {
+		return nil, nil
 	}
 	if len(args) < 7 || !filepath.IsAbs(args[0]) || !slices.Equal(args[1:6], []string{"web", "--foreground", "--service", "--no-open", "--port"}) || !slices.Contains(environment, "ALBEDO_HOME="+s.home) {
 		return nil, nil
@@ -469,4 +451,60 @@ func (s Service) parseWebRegistration(data []byte) ([]string, map[string]string)
 		return args, saved
 	}
 	return nil, nil
+}
+
+func parseLaunchdWebRegistration(data []byte) ([]string, []string, bool) {
+	var plist struct {
+		Args         []string `xml:"dict>array>string"`
+		Dictionaries []struct {
+			Keys   []string `xml:"key"`
+			Values []string `xml:"string"`
+		} `xml:"dict>dict"`
+	}
+	if xml.Unmarshal(data, &plist) != nil || len(plist.Dictionaries) == 0 {
+		return nil, nil, false
+	}
+	env := plist.Dictionaries[0]
+	if len(env.Keys) != len(env.Values) {
+		return nil, nil, false
+	}
+	environment := make([]string, 0, len(env.Keys))
+	for i, key := range env.Keys {
+		environment = append(environment, key+"="+env.Values[i])
+	}
+	return plist.Args, environment, true
+}
+
+func parseSystemdWebRegistration(data []byte) ([]string, []string, bool) {
+	var args, environment []string
+	for line := range strings.SplitSeq(string(data), "\n") {
+		if raw, ok := strings.CutPrefix(line, "ExecStart="); ok {
+			var err error
+			args, err = splitWords(strings.NewReplacer("%%", "%", "$$", "$").Replace(raw))
+			if err != nil {
+				return nil, nil, false
+			}
+		}
+		if raw, ok := strings.CutPrefix(line, "Environment="); ok {
+			value, err := strconv.Unquote(strings.ReplaceAll(raw, "%%", "%"))
+			if err != nil {
+				return nil, nil, false
+			}
+			environment = append(environment, value)
+		}
+	}
+	return args, environment, true
+}
+
+func parseWebRegistrationEnvironment(environment []string) (map[string]string, bool) {
+	saved := make(map[string]string, len(environment))
+	for _, entry := range environment {
+		key, value, ok := strings.Cut(entry, "=")
+		_, duplicate := saved[key]
+		if !ok || duplicate || !slices.Contains([]string{"PATH", "ALBEDO_HOME", "ALBEDO_ROOT", "ALBEDO_DAEMON", "ALBEDO_WEB_DIST"}, key) {
+			return nil, false
+		}
+		saved[key] = value
+	}
+	return saved, true
 }

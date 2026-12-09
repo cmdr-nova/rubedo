@@ -77,6 +77,26 @@ func Run(ctx context.Context, input io.Reader, output, diagnostics io.Writer, ve
 	}
 	adapter := &adapter{ctx: ctx, cancel: cancel, writer: newWriter(output), connect: connect, token: base64.RawURLEncoding.EncodeToString(token), sessions: map[string]*session{}, diagnostics: diagnostics}
 	go adapter.writer.run(ctx)
+	lines, readDone := startLineScanner(ctx, input)
+	defer adapter.release(ctx)
+	for {
+		select {
+		case <-ctx.Done():
+			return writerOrContextError(ctx, adapter.writer)
+		case <-adapter.writer.done:
+			return writerOrContextError(ctx, adapter.writer)
+		case err := <-readDone:
+			if err != nil {
+				return err
+			}
+			return flushWriterOnEOF(ctx, adapter.writer)
+		case line := <-lines:
+			adapter.dispatchLine(line, version)
+		}
+	}
+}
+
+func startLineScanner(ctx context.Context, input io.Reader) (<-chan []byte, <-chan error) {
 	lines := make(chan []byte)
 	readDone := make(chan error, 1)
 	go func() {
@@ -92,44 +112,38 @@ func Run(ctx context.Context, input io.Reader, output, diagnostics io.Writer, ve
 		}
 		readDone <- scanner.Err()
 	}()
-	defer adapter.release(ctx)
-	for {
-		select {
-		case <-ctx.Done():
-			if failure := adapter.writer.failure(); failure != nil {
-				return failure
-			}
-			return ctx.Err()
-		case <-adapter.writer.done:
-			if err := adapter.writer.failure(); err != nil {
-				return err
-			}
-			return ctx.Err()
-		case err := <-readDone:
-			if err != nil {
-				return err
-			}
-			barrier := adapter.writer.flush()
-			select {
-			case <-barrier:
-			case <-adapter.writer.done:
-				return adapter.writer.failure()
-			case <-ctx.Done():
-				return ctx.Err()
-			}
-			return nil
-		case line := <-lines:
-			message, failure := parse(line)
-			if failure != nil {
-				if failure.Code == -32602 && message.ID == nil {
-					continue
-				}
-				adapter.respond(message.ID, nil, failure)
-				continue
-			}
-			adapter.handle(message, version)
-		}
+	return lines, readDone
+}
+
+func writerOrContextError(ctx context.Context, out *writer) error {
+	if failure := out.failure(); failure != nil {
+		return failure
 	}
+	return ctx.Err()
+}
+
+func flushWriterOnEOF(ctx context.Context, out *writer) error {
+	barrier := out.flush()
+	select {
+	case <-barrier:
+		return nil
+	case <-out.done:
+		return out.failure()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (a *adapter) dispatchLine(line []byte, version string) {
+	message, failure := parse(line)
+	if failure != nil {
+		if failure.Code == -32602 && message.ID == nil {
+			return
+		}
+		a.respond(message.ID, nil, failure)
+		return
+	}
+	a.handle(message, version)
 }
 
 type requestRoute struct {
@@ -169,23 +183,27 @@ func (a *adapter) handle(message request, version string) {
 	case message.ID == nil:
 		return
 	default:
-		a.used = true
-		route, known := requestRoutes[message.Method]
-		if !known || a.v2 && (message.Method == methodLoad || message.Method == methodAuthenticate) {
-			a.respond(message.ID, nil, unknownMethod())
-			return
-		}
-		switch {
-		case route.worker && route.ordered:
-			// Reserve the session's place here, on the reader, so two ordered
-			// requests keep arrival order instead of racing their workers.
-			run := a.reserve(message, route.run)
-			a.workers.Go(run)
-		case route.worker:
-			a.workers.Go(func() { route.run(a, message) })
-		default:
-			route.run(a, message)
-		}
+		a.dispatchRoute(message)
+	}
+}
+
+func (a *adapter) dispatchRoute(message request) {
+	a.used = true
+	route, known := requestRoutes[message.Method]
+	if !known || a.v2 && (message.Method == methodLoad || message.Method == methodAuthenticate) {
+		a.respond(message.ID, nil, unknownMethod())
+		return
+	}
+	switch {
+	case route.worker && route.ordered:
+		// Reserve the session's place here, on the reader, so two ordered
+		// requests keep arrival order instead of racing their workers.
+		run := a.reserve(message, route.run)
+		a.workers.Go(run)
+	case route.worker:
+		a.workers.Go(func() { route.run(a, message) })
+	default:
+		route.run(a, message)
 	}
 }
 
@@ -284,23 +302,9 @@ type newSessionResult struct {
 }
 
 func (a *adapter) setup(message request) {
-	var replay bool
-	if a.v2 {
-		var failure error
-		replay, failure = v2Setup(message)
-		if failure != nil {
-			a.respond(message.ID, nil, failure)
-			return
-		}
-	}
-	params, refusal := parseSetup(message)
-	if refusal != nil {
-		a.respond(message.ID, nil, refusal)
-		return
-	}
-	servers, refusal := a.decodeMCPServers(params.mcpServers)
-	if refusal != nil {
-		a.respond(message.ID, nil, refusal)
+	params, servers, replay, failure := a.parseSetupRequest(message)
+	if failure != nil {
+		a.respond(message.ID, nil, failure)
 		return
 	}
 	if err := a.connectBackend(); err != nil {
@@ -312,20 +316,7 @@ func (a *adapter) setup(message request) {
 		a.respond(message.ID, nil, err)
 		return
 	}
-	var attachment protocol.ACPAttachment
-	var prior *session
-	if message.Method == methodNew {
-		attachment, err = a.backend.New(a.ctx, params.cwd, servers)
-	} else {
-		prior = a.pausePrior(params.sessionID)
-		attachment, err = a.backend.Resume(a.ctx, params.sessionID, params.cwd, servers)
-		if missingSession(err) {
-			err = noSession(params.sessionID)
-		}
-		if err != nil && prior != nil {
-			prior.resumeObservation()
-		}
-	}
+	attachment, prior, err := a.attachSession(message.Method, params, servers)
 	if err != nil {
 		a.respond(message.ID, nil, err)
 		return
@@ -337,8 +328,56 @@ func (a *adapter) setup(message request) {
 		return
 	}
 	a.stopPrior(attachment.SessionID)
+	loading := message.Method == methodLoad || a.v2 && message.Method == methodResume
+	current := a.buildAttachedSession(attachment, params.cwd, servers, settings, replay, loading)
+	a.activateAttachedSession(message, current, loading)
+}
+
+func (a *adapter) parseSetupRequest(message request) (setupParams, []protocol.ACPMCPServer, bool, error) {
+	var replay bool
+	if a.v2 {
+		var failure error
+		replay, failure = v2Setup(message)
+		if failure != nil {
+			return setupParams{}, nil, false, failure
+		}
+	}
+	params, refusal := parseSetup(message)
+	if refusal != nil {
+		return setupParams{}, nil, false, refusal
+	}
+	servers, refusal := a.decodeMCPServers(params.mcpServers)
+	if refusal != nil {
+		return setupParams{}, nil, false, refusal
+	}
+	return params, servers, replay, nil
+}
+
+func (a *adapter) attachSession(reqMethod method, params setupParams, servers []protocol.ACPMCPServer) (protocol.ACPAttachment, *session, error) {
+	if reqMethod == methodNew {
+		attachment, err := a.backend.New(a.ctx, params.cwd, servers)
+		return attachment, nil, err
+	}
+	prior := a.pausePrior(params.sessionID)
+	attachment, err := a.backend.Resume(a.ctx, params.sessionID, params.cwd, servers)
+	if missingSession(err) {
+		err = noSession(params.sessionID)
+	}
+	if err != nil && prior != nil {
+		prior.resumeObservation()
+	}
+	return attachment, prior, err
+}
+
+func (a *adapter) buildAttachedSession(
+	attachment protocol.ACPAttachment,
+	cwd string,
+	servers []protocol.ACPMCPServer,
+	settings app.ACPSettings,
+	replay, loading bool,
+) *session {
 	current := newSession(a, attachment)
-	current.cwd, current.servers = params.cwd, servers
+	current.cwd, current.servers = cwd, servers
 	current.settings = settings
 	a.reportSettings(attachment.SessionID, settings)
 	current.v2 = a.v2
@@ -351,17 +390,20 @@ func (a *adapter) setup(message request) {
 			current.rememberInput(id)
 		}
 	}
-	loading := message.Method == methodLoad || a.v2 && message.Method == methodResume
 	if loading {
 		current.pauseObservation()
 		for id := range current.boundaries {
 			current.withheld[id] = true
 		}
 	}
+	return current
+}
+
+func (a *adapter) activateAttachedSession(message request, current *session, loading bool) {
 	a.mu.Lock()
 	current.compactionEnabled = a.capabilities.compaction
 	current.planUpdates = a.v2 || a.capabilities.plan
-	a.sessions[attachment.SessionID] = current
+	a.sessions[current.id] = current
 	if loading {
 		current.start()
 		a.mu.Unlock()
@@ -373,7 +415,7 @@ func (a *adapter) setup(message request) {
 	}
 	result := newSessionResult{Options: current.wireOptions(configOptions(current.settings))}
 	if message.Method == methodNew {
-		result.SessionID = attachment.SessionID
+		result.SessionID = current.id
 	}
 	a.respond(message.ID, result, nil)
 	current.start()

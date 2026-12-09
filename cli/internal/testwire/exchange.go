@@ -11,8 +11,10 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -77,7 +79,7 @@ func NewChecker() (*Checker, error) {
 func (checker *Checker) Failures() []error {
 	checker.mu.Lock()
 	defer checker.mu.Unlock()
-	return append([]error(nil), checker.failures...)
+	return slices.Clone(checker.failures)
 }
 
 func (checker *Checker) record(method, path string, err error) {
@@ -109,6 +111,38 @@ func NewDaemon(tb testing.TB, handler http.Handler) *httptest.Server {
 	return server
 }
 
+func matchPathTemplate(template, path string) (int, bool) {
+	expected, actual := strings.Split(template, "/"), strings.Split(path, "/")
+	if len(expected) != len(actual) {
+		return 0, false
+	}
+	specific := 0
+	for index, segment := range expected {
+		if strings.HasPrefix(segment, "{") {
+			if actual[index] == "" {
+				return 0, false
+			}
+			continue
+		}
+		if segment != actual[index] {
+			return 0, false
+		}
+		specific++
+	}
+	return specific, true
+}
+
+func mergeOperationParameters(operation map[string]any, shared []any) map[string]any {
+	if len(shared) == 0 {
+		return operation
+	}
+	own, _ := operation["parameters"].([]any)
+	merged := make(map[string]any, len(operation)+1)
+	maps.Copy(merged, operation)
+	merged["parameters"] = slices.Concat(shared, own)
+	return merged
+}
+
 // Operation finds the documented operation for method and path. A literal
 // segment beats a parameter, as it does in routing, so a path like
 // /history/content is not read as /history/{entry_id}.
@@ -121,46 +155,87 @@ func (checker *Checker) Operation(method, path string) (map[string]any, error) {
 	var shared []any
 	literals := -1
 	for template, definition := range paths {
-		expected, actual := strings.Split(template, "/"), strings.Split(path, "/")
-		if len(expected) != len(actual) {
+		specific, matched := matchPathTemplate(template, path)
+		if !matched || specific <= literals {
 			continue
 		}
-		matched, specific := true, 0
-		for index, segment := range expected {
-			if strings.HasPrefix(segment, "{") {
-				if actual[index] == "" {
-					matched = false
-					break
-				}
-				continue
-			}
-			if segment != actual[index] {
-				matched = false
-				break
-			}
-			specific++
+		item, ok := definition.(map[string]any)
+		if !ok {
+			continue
 		}
-		if matched && specific > literals {
-			item, ok := definition.(map[string]any)
-			if !ok {
-				continue
-			}
-			operation, _ = item[strings.ToLower(method)].(map[string]any)
-			shared, _ = item["parameters"].([]any)
-			literals = specific
-		}
+		operation, _ = item[strings.ToLower(method)].(map[string]any)
+		shared, _ = item["parameters"].([]any)
+		literals = specific
 	}
 	if operation == nil {
 		return nil, fmt.Errorf("undocumented operation %s %s", method, path)
 	}
-	if len(shared) != 0 {
-		own, _ := operation["parameters"].([]any)
-		merged := make(map[string]any, len(operation)+1)
-		maps.Copy(merged, operation)
-		merged["parameters"] = append(append([]any(nil), shared...), own...)
-		operation = merged
+	return mergeOperationParameters(operation, shared), nil
+}
+
+func (checker *Checker) checkParameter(raw any, request *http.Request, query url.Values, declared map[string]bool) error {
+	rawMap, ok := raw.(map[string]any)
+	if !ok {
+		return nil
 	}
-	return operation, nil
+	parameter := checker.Dereference(rawMap)
+	name, _ := parameter["name"].(string)
+	location, _ := parameter["in"].(string)
+	required, _ := parameter["required"].(bool)
+	schema, _ := parameter["schema"].(map[string]any)
+	var values []string
+	switch location {
+	case "query":
+		declared[name] = true
+		values = query[name]
+	case "header":
+		values = request.Header.Values(name)
+	default:
+		return nil
+	}
+	if len(values) == 0 {
+		if required {
+			return fmt.Errorf("missing required %s parameter %s", location, name)
+		}
+		return nil
+	}
+	if schema == nil {
+		return nil
+	}
+	if err := checker.Validate(schema, checker.parameterValue(schema, values)); err != nil {
+		return fmt.Errorf("%s parameter %s: %w", location, name, err)
+	}
+	return nil
+}
+
+func (checker *Checker) checkRequestBody(operation map[string]any, request *http.Request, body []byte) error {
+	definition, _ := operation["requestBody"].(map[string]any)
+	if definition == nil {
+		if len(bytes.TrimSpace(body)) != 0 {
+			return errors.New("body sent to an operation without a request body")
+		}
+		return nil
+	}
+	definition = checker.Dereference(definition)
+	if len(body) == 0 {
+		if required, _ := definition["required"].(bool); required {
+			return errors.New("missing required request body")
+		}
+		return nil
+	}
+	if !identity(request.Header) {
+		return nil
+	}
+	content, _ := definition["content"].(map[string]any)
+	mediaType, _, _ := strings.Cut(request.Header.Get("Content-Type"), ";")
+	media, ok := content[strings.TrimSpace(mediaType)].(map[string]any)
+	if !ok {
+		return fmt.Errorf("undocumented request media type %q", mediaType)
+	}
+	if schema, _ := media["schema"].(map[string]any); schema != nil && strings.HasSuffix(mediaType, "json") {
+		return checker.validateJSON(schema, body)
+	}
+	return nil
 }
 
 // CheckRequest validates the query, the declared headers, and the body of a
@@ -171,35 +246,8 @@ func (checker *Checker) CheckRequest(operation map[string]any, request *http.Req
 	declared := map[string]bool{}
 	parameters, _ := operation["parameters"].([]any)
 	for _, raw := range parameters {
-		rawMap, ok := raw.(map[string]any)
-		if !ok {
-			continue
-		}
-		parameter := checker.Dereference(rawMap)
-		name, _ := parameter["name"].(string)
-		location, _ := parameter["in"].(string)
-		required, _ := parameter["required"].(bool)
-		schema, _ := parameter["schema"].(map[string]any)
-		var values []string
-		switch location {
-		case "query":
-			declared[name] = true
-			values = query[name]
-		case "header":
-			values = request.Header.Values(name)
-		default:
-			continue
-		}
-		if len(values) == 0 {
-			if required {
-				problems = append(problems, fmt.Errorf("missing required %s parameter %s", location, name))
-			}
-			continue
-		}
-		if schema != nil {
-			if err := checker.Validate(schema, checker.parameterValue(schema, values)); err != nil {
-				problems = append(problems, fmt.Errorf("%s parameter %s: %w", location, name, err))
-			}
+		if err := checker.checkParameter(raw, request, query, declared); err != nil {
+			problems = append(problems, err)
 		}
 	}
 	for name := range query {
@@ -207,32 +255,8 @@ func (checker *Checker) CheckRequest(operation map[string]any, request *http.Req
 			problems = append(problems, fmt.Errorf("undocumented query parameter %s", name))
 		}
 	}
-	definition, _ := operation["requestBody"].(map[string]any)
-	if definition == nil {
-		if len(bytes.TrimSpace(body)) != 0 {
-			problems = append(problems, errors.New("body sent to an operation without a request body"))
-		}
-		return errors.Join(problems...)
-	}
-	definition = checker.Dereference(definition)
-	if len(body) == 0 {
-		if required, _ := definition["required"].(bool); required {
-			problems = append(problems, errors.New("missing required request body"))
-		}
-		return errors.Join(problems...)
-	}
-	if !identity(request.Header) {
-		return errors.Join(problems...)
-	}
-	content, _ := definition["content"].(map[string]any)
-	mediaType, _, _ := strings.Cut(request.Header.Get("Content-Type"), ";")
-	media, ok := content[strings.TrimSpace(mediaType)].(map[string]any)
-	if !ok {
-		problems = append(problems, fmt.Errorf("undocumented request media type %q", mediaType))
-		return errors.Join(problems...)
-	}
-	if schema, _ := media["schema"].(map[string]any); schema != nil && strings.HasSuffix(mediaType, "json") {
-		problems = append(problems, checker.validateJSON(schema, body))
+	if err := checker.checkRequestBody(operation, request, body); err != nil {
+		problems = append(problems, err)
 	}
 	return errors.Join(problems...)
 }

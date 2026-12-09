@@ -48,68 +48,93 @@ func (connector *connector) Connect(ctx context.Context) (*daemon.Connection, er
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	for {
-		view, err := localdaemon.ObserveService(ctx, connector.options.HomeDir)
+		connection, retry, err := connector.connectStep(ctx, parent)
 		if err != nil {
 			return nil, err
 		}
-		if view.Class == localdaemon.NoService {
-			connection, directErr := connector.connectDirect(parent, view.Discovery)
-			if _, changed := errors.AsType[*localdaemon.ServicePolicyChangedError](directErr); changed {
-				continue
-			}
-			return connection, directErr
-		}
-		if view.Discovery.Kind == localdaemon.Running {
-			if view.Class != localdaemon.ManagedService {
-				reason := view.Problem
-				if reason == "" {
-					reason = "service registration does not match this daemon"
-				}
-				_, _ = fmt.Fprintf(connector.term.Err, "daemon service %s: %s; attaching without restarting the daemon\n", view.Unit.Name(), reason)
-			} else if !connector.acpMode && daemon.BuildMismatch(daemon.BuildIdentity{Build: view.Discovery.Snapshot.Build, Digest: view.Discovery.Snapshot.Digest}, selectedBuild(connector.options.ProjectRoot)) {
-				_, _ = fmt.Fprintf(connector.term.Err, "daemon service %s runs a different build; the build its service would start may differ from this CLI. Restart with albedo daemon --stop, then albedo.\n", view.Unit.Name())
-			}
-			connector.chosen, err = checkedConnection(daemon.Attach(ctx, view.Discovery.Snapshot, func(ctx context.Context) (daemon.ConnectionSnapshot, error) {
-				return localdaemon.Rediscover(ctx, connector.options.HomeDir)
-			}))
-			return connector.chosen, err
-		}
-		if loginservice.UsesLaunchd() {
-			if startPolicyErr := view.LaunchdStartError(); startPolicyErr != nil {
-				return nil, startPolicyErr
-			}
-			if view.Class == localdaemon.UnloadedService || view.Class == localdaemon.ServiceRetrying || view.Class == localdaemon.ServiceTransition {
-				connection, startErr := connector.startService(ctx)
-				if _, changed := errors.AsType[*localdaemon.ServicePolicyChangedError](startErr); changed {
-					continue
-				}
-				if startErr != nil {
-					return nil, startErr
-				}
-				connector.chosen, err = checkedConnection(connection, nil)
-				return connector.chosen, err
-			}
-		}
-		if view.Class == localdaemon.ServiceTransition {
-			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-time.After(100 * time.Millisecond):
-				continue
-			}
-		}
-		if view.Class != localdaemon.ServiceIdle {
-			return nil, view.MutationError()
-		}
-		connection, err := connector.startService(ctx)
-		if _, changed := errors.AsType[*localdaemon.ServicePolicyChangedError](err); changed {
+		if retry {
 			continue
 		}
-		if err != nil {
-			return nil, err
+		return connection, nil
+	}
+}
+
+func (connector *connector) connectStep(ctx, parent context.Context) (*daemon.Connection, bool, error) {
+	view, err := localdaemon.ObserveService(ctx, connector.options.HomeDir)
+	if err != nil {
+		return nil, false, err
+	}
+	if view.Class == localdaemon.NoService {
+		connection, directErr := connector.connectDirect(parent, view.Discovery)
+		if _, changed := errors.AsType[*localdaemon.ServicePolicyChangedError](directErr); changed {
+			return nil, true, nil
 		}
-		connector.chosen, err = checkedConnection(connection, nil)
-		return connector.chosen, err
+		return connection, false, directErr
+	}
+	if view.Discovery.Kind == localdaemon.Running {
+		connection, attachErr := connector.attachRunningService(ctx, view)
+		return connection, false, attachErr
+	}
+	if loginservice.UsesLaunchd() {
+		if startPolicyErr := view.LaunchdStartError(); startPolicyErr != nil {
+			return nil, false, startPolicyErr
+		}
+		if view.Class == localdaemon.UnloadedService || view.Class == localdaemon.ServiceRetrying || view.Class == localdaemon.ServiceTransition {
+			return connector.startAndCheckService(ctx)
+		}
+	}
+	if view.Class == localdaemon.ServiceTransition {
+		if err := waitServiceTransition(ctx); err != nil {
+			return nil, false, err
+		}
+		return nil, true, nil
+	}
+	if view.Class != localdaemon.ServiceIdle {
+		return nil, false, view.MutationError()
+	}
+	return connector.startAndCheckService(ctx)
+}
+
+func (connector *connector) attachRunningService(ctx context.Context, view localdaemon.ServiceView) (*daemon.Connection, error) {
+	connector.warnRunningService(view)
+	connection, err := checkedConnection(connector.attachManaged(ctx, view.Discovery.Snapshot))
+	connector.chosen = connection
+	return connector.chosen, err
+}
+
+func (connector *connector) warnRunningService(view localdaemon.ServiceView) {
+	if view.Class != localdaemon.ManagedService {
+		reason := view.Problem
+		if reason == "" {
+			reason = "service registration does not match this daemon"
+		}
+		_, _ = fmt.Fprintf(connector.term.Err, "daemon service %s: %s; attaching without restarting the daemon\n", view.Unit.Name(), reason)
+		return
+	}
+	running := daemon.BuildIdentity{Build: view.Discovery.Snapshot.Build, Digest: view.Discovery.Snapshot.Digest}
+	if !connector.acpMode && daemon.BuildMismatch(running, selectedBuild(connector.options.ProjectRoot)) {
+		_, _ = fmt.Fprintf(connector.term.Err, "daemon service %s runs a different build; the build its service would start may differ from this CLI. Restart with albedo daemon --stop, then albedo.\n", view.Unit.Name())
+	}
+}
+
+func (connector *connector) startAndCheckService(ctx context.Context) (*daemon.Connection, bool, error) {
+	connection, err := connector.startService(ctx)
+	if _, changed := errors.AsType[*localdaemon.ServicePolicyChangedError](err); changed {
+		return nil, true, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	connector.chosen, err = checkedConnection(connection, nil)
+	return connector.chosen, false, err
+}
+
+func waitServiceTransition(ctx context.Context) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(100 * time.Millisecond):
+		return nil
 	}
 }
 

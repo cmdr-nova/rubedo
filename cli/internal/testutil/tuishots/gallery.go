@@ -107,6 +107,25 @@ func RenderGallery(t *testing.T) {
 	}
 }
 
+func checkStateFits(t *testing.T, state State, size shotSize) {
+	t.Helper()
+	view := state.View(size.width, size.height)
+	if view == "" {
+		t.Errorf("drew nothing at %s", size.name)
+		return
+	}
+	rows := strings.Split(view, "\n")
+	if len(rows) > size.height {
+		t.Errorf("at %s draws %d rows in %d", size.name, len(rows), size.height)
+	}
+	for index, row := range rows {
+		if width := ansi.StringWidth(row); width > size.width {
+			t.Errorf("at %s: row %d is %d cells wide in %d: %q", size.name, index, width, size.width, ansi.Strip(row))
+			return
+		}
+	}
+}
+
 // CheckFits draws every registered state at every
 // shot size and checks what a terminal can show: something drawn, no more rows
 // than the terminal has, and no row wider than it. A row past the width wraps
@@ -124,21 +143,7 @@ func CheckFits(t *testing.T) {
 					t.Parallel()
 				}
 				for _, size := range shotSizes {
-					view := state.View(size.width, size.height)
-					if view == "" {
-						t.Errorf("drew nothing at %s", size.name)
-						continue
-					}
-					rows := strings.Split(view, "\n")
-					if len(rows) > size.height {
-						t.Errorf("at %s draws %d rows in %d", size.name, len(rows), size.height)
-					}
-					for index, row := range rows {
-						if width := ansi.StringWidth(row); width > size.width {
-							t.Errorf("at %s: row %d is %d cells wide in %d: %q", size.name, index, width, size.width, ansi.Strip(row))
-							break
-						}
-					}
+					checkStateFits(t, state, size)
 				}
 			})
 		}

@@ -130,13 +130,8 @@ func runWeb(cmd *cobra.Command, deps Dependencies, opts webRunOptions) error {
 }
 
 func serveWebForeground(cmd *cobra.Command, deps Dependencies, opts webRunOptions, options webui.Options, dist string) error {
-	// Detached and supervised children use the settings supplied by their launcher.
-	selection, err := webGatewaySelection(cmd, !opts.serve && !opts.service)
+	options, err := resolveWebForegroundOptions(cmd, opts, options)
 	if err != nil {
-		return err
-	}
-	selection.apply(&options)
-	if err = validateWebListener(options); err != nil {
 		return err
 	}
 	lock, lockErr := serverLock("web")
@@ -144,32 +139,21 @@ func serveWebForeground(cmd *cobra.Command, deps Dependencies, opts webRunOption
 		return lockErr
 	}
 	defer func() { _ = lock.Close() }()
-	conn, err := deps.Application.Connect(cmd.Context())
+	conn, options, err := connectWebGateway(cmd.Context(), deps, options)
 	if err != nil {
 		return err
-	}
-	settings, err := daemon.GetSettings(cmd.Context(), conn)
-	if err != nil {
-		return err
-	}
-	if len(options.Allow) == 0 && !options.Local {
-		options.Allow = settings.UI.WebAllow
 	}
 	access := webui.NewAccess()
 	bind, addresses, names, tailnet, err := configureWebAccess(cmd, access, options)
 	if err != nil {
 		return err
 	}
-	listener, err := listenWeb(cmd.Context(), bind, options, opts.replacePort)
+	listener, port, err := listenWebTCP(cmd.Context(), bind, options, opts.replacePort)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = listener.Close() }()
-	tcpAddr, ok := listener.Addr().(*net.TCPAddr)
-	if !ok {
-		return fmt.Errorf("unexpected listener address %T", listener.Addr())
-	}
-	options.Port = tcpAddr.Port
+	options.Port = port
 	noAuth := webWithoutAuth(bind, options)
 	server, err := webui.New(dist, conn, noAuth)
 	if err != nil {
@@ -181,12 +165,58 @@ func serveWebForeground(cmd *cobra.Command, deps Dependencies, opts webRunOption
 		return err
 	}
 	defer release()
+	manifest := buildWebManifest(options, names, addresses, bind, noAuth, "", opts.serve, opts.service, dist)
+	return runPublishedWebGateway(cmd, deps, listener, server, manifest, opts)
+}
+
+func resolveWebForegroundOptions(cmd *cobra.Command, opts webRunOptions, options webui.Options) (webui.Options, error) {
+	// Detached and supervised children use the settings supplied by their launcher.
+	selection, err := webGatewaySelection(cmd, !opts.serve && !opts.service)
+	if err != nil {
+		return webui.Options{}, err
+	}
+	selection.apply(&options)
+	if err = validateWebListener(options); err != nil {
+		return webui.Options{}, err
+	}
+	return options, nil
+}
+
+func connectWebGateway(ctx context.Context, deps Dependencies, options webui.Options) (*daemon.Connection, webui.Options, error) {
+	conn, err := deps.Application.Connect(ctx)
+	if err != nil {
+		return nil, webui.Options{}, err
+	}
+	settings, err := daemon.GetSettings(ctx, conn)
+	if err != nil {
+		return nil, webui.Options{}, err
+	}
+	if len(options.Allow) == 0 && !options.Local {
+		options.Allow = settings.UI.WebAllow
+	}
+	return conn, options, nil
+}
+
+func listenWebTCP(ctx context.Context, bind string, options webui.Options, replacePort int) (net.Listener, int, error) {
+	listener, err := listenWeb(ctx, bind, options, replacePort)
+	if err != nil {
+		return nil, 0, err
+	}
+	tcpAddr, ok := listener.Addr().(*net.TCPAddr)
+	if !ok {
+		_ = listener.Close()
+		return nil, 0, fmt.Errorf("unexpected listener address %T", listener.Addr())
+	}
+	return listener, tcpAddr.Port, nil
+}
+
+func runPublishedWebGateway(cmd *cobra.Command, deps Dependencies, listener net.Listener, server *webui.Server, manifest webui.Manifest, opts webRunOptions) error {
 	// A proven stop request ends the gateway as SIGTERM would, where the
 	// CLI cannot signal it through a PID-bound handle (stopGateway).
 	ctx, shutdown := context.WithCancel(cmd.Context())
 	defer shutdown()
 	server.Identity = &webui.Identity{Secret: webui.NewGatewaySecret(), PID: os.Getpid(), Stop: shutdown}
-	manifest := buildWebManifest(options, names, addresses, bind, noAuth, server.Identity.Secret, opts.serve, opts.service, dist)
+	manifest.Secret = server.Identity.Secret
 	cleanupManifest, err := publishWebManifest(manifest)
 	if err != nil {
 		return err

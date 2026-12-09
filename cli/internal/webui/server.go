@@ -109,6 +109,40 @@ func loadSignInKey() (string, error) {
 // is disabled.
 func (s *Server) Key() string { return s.key }
 
+func (s *Server) allowRequest(w http.ResponseWriter, r *http.Request) bool {
+	if !s.allowed(r.Host) {
+		http.Error(w, "albedo web does not answer on this name", http.StatusMisdirectedRequest)
+		return false
+	}
+	if !s.client(r.RemoteAddr) {
+		http.Error(w, "albedo web does not serve this network; allow it with --allow", http.StatusForbidden)
+		return false
+	}
+	if s.noAuth && s.public == nil && forwarded(r) {
+		http.Error(w, "albedo web is open without sign-in for this computer only, and this request came through a proxy; restart it with --public-url <the proxy's address>", http.StatusForbidden)
+		return false
+	}
+	return true
+}
+
+func (s *Server) serveIndex(w http.ResponseWriter, r *http.Request) {
+	page, err := os.ReadFile(filepath.Join(s.dist, "index.html"))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			http.NotFound(w, r)
+		} else {
+			http.Error(w, "could not read the web client", http.StatusInternalServerError)
+		}
+		return
+	}
+	page = gatewayPage(page)
+	// Packaged files share an epoch mtime across releases. Validate the
+	// shell's bytes, never that date, including old date-only requests.
+	w.Header().Set("ETag", fmt.Sprintf(`"%x"`, sha256.Sum256(page)))
+	w.Header().Set("Content-Security-Policy", appPolicy(page))
+	http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(page))
+}
+
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// The proof reveals nothing to a caller without the manifest's secret, so
 	// it is answered before the name, network and sign-in checks that a
@@ -123,16 +157,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set(name, value)
 		}
 	}
-	if !s.allowed(r.Host) {
-		http.Error(w, "albedo web does not answer on this name", http.StatusMisdirectedRequest)
-		return
-	}
-	if !s.client(r.RemoteAddr) {
-		http.Error(w, "albedo web does not serve this network; allow it with --allow", http.StatusForbidden)
-		return
-	}
-	if s.noAuth && s.public == nil && forwarded(r) {
-		http.Error(w, "albedo web is open without sign-in for this computer only, and this request came through a proxy; restart it with --public-url <the proxy's address>", http.StatusForbidden)
+	if !s.allowRequest(w, r) {
 		return
 	}
 	if key := r.URL.Query().Get("key"); !s.noAuth && key != "" && r.URL.Path == "/" {
@@ -153,21 +178,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-cache")
 	}
 	if r.URL.Path == "/" {
-		page, err := os.ReadFile(filepath.Join(s.dist, "index.html"))
-		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				http.NotFound(w, r)
-			} else {
-				http.Error(w, "could not read the web client", http.StatusInternalServerError)
-			}
-			return
-		}
-		page = gatewayPage(page)
-		// Packaged files share an epoch mtime across releases. Validate the
-		// shell's bytes, never that date, including old date-only requests.
-		w.Header().Set("ETag", fmt.Sprintf(`"%x"`, sha256.Sum256(page)))
-		w.Header().Set("Content-Security-Policy", appPolicy(page))
-		http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(page))
+		s.serveIndex(w, r)
 		return
 	}
 	// An alias of / such as // would reach the file server, which serves

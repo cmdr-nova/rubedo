@@ -199,29 +199,15 @@ func declaredWeb(cmd *cobra.Command, deps Dependencies, unit loginservice.WebUni
 	}
 	alive := err == nil && webui.ManifestAliveContext(cmd.Context(), manifest)
 	if alive && !stop && (!rotate || manifest.NoAuth) {
-		// A keyless gateway does not hold the key; revoke it without a restart.
-		if rotate {
-			if err = provenKeyless(manifest); err != nil {
-				return err
-			}
-			if err = removeStoredWebKey(); err != nil {
-				return err
-			}
-		}
-		return waitWebLinks(cmd, deps, noOpen)
+		return reuseRunningDeclaredWeb(cmd, deps, manifest, rotate, noOpen)
 	}
 	pid, err := unit.DeclaredPID(cmd.Context())
 	if err != nil {
 		return err
 	}
 	if stop || rotate {
-		if pid != 0 || alive {
-			if !alive || pid != manifest.PID {
-				return fmt.Errorf("%s has no matching ready gateway", unit.Name())
-			}
-			if exited, stopErr := stopGateway(cmd.Context(), manifest); !exited {
-				return stopErr
-			}
+		if err = stopDeclaredWeb(cmd.Context(), unit, manifest, alive, pid); err != nil {
+			return err
 		}
 		if stop {
 			return nil
@@ -234,6 +220,32 @@ func declaredWeb(cmd *cobra.Command, deps Dependencies, unit loginservice.WebUni
 		return err
 	}
 	return waitWebLinks(cmd, deps, noOpen)
+}
+
+func reuseRunningDeclaredWeb(cmd *cobra.Command, deps Dependencies, manifest webui.Manifest, rotate, noOpen bool) error {
+	// A keyless gateway does not hold the key; revoke it without a restart.
+	if rotate {
+		if err := provenKeyless(manifest); err != nil {
+			return err
+		}
+		if err := removeStoredWebKey(); err != nil {
+			return err
+		}
+	}
+	return waitWebLinks(cmd, deps, noOpen)
+}
+
+func stopDeclaredWeb(ctx context.Context, unit loginservice.WebUnit, manifest webui.Manifest, alive bool, pid int) error {
+	if pid == 0 && !alive {
+		return nil
+	}
+	if !alive || pid != manifest.PID {
+		return fmt.Errorf("%s has no matching ready gateway", unit.Name())
+	}
+	if exited, stopErr := stopGateway(ctx, manifest); !exited {
+		return stopErr
+	}
+	return nil
 }
 
 func waitWebLinks(cmd *cobra.Command, deps Dependencies, noOpen bool) error {

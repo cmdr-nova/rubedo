@@ -112,11 +112,7 @@ func serveProxyForeground(cmd *cobra.Command, deps Dependencies, opts proxyRunOp
 		_, err = fmt.Fprintln(cmd.OutOrStdout(), "The proxy extension is off. Open /extensions in the terminal client and enable the proxy extension, then run albedo proxy again.")
 		return err
 	}
-	allow, networks, err := resolveProxyAllow(cmd.Context(), prepared.Connection, opts.allow, networks)
-	if err != nil {
-		return err
-	}
-	key, err := proxyserver.LoadKey(opts.newKey)
+	allow, networks, key, err := resolveProxyStartupConfig(cmd.Context(), prepared.Connection, opts, networks)
 	if err != nil {
 		return err
 	}
@@ -130,30 +126,55 @@ func serveProxyForeground(cmd *cobra.Command, deps Dependencies, opts proxyRunOp
 	if err != nil {
 		return err
 	}
-	listener, err := listenProxy(cmd.Context(), bind, opts.port)
+	listener, port, err := listenProxyTCP(cmd.Context(), bind, opts.port)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = listener.Close() }()
-	tcpAddr, ok := listener.Addr().(*net.TCPAddr)
-	if !ok {
-		return fmt.Errorf("unexpected proxy listener address %T", listener.Addr())
-	}
-	port := tcpAddr.Port
 	public, release, err := publishProxyOrigin(cmd, server, tailnet, port, opts.tailnetHTTPS, public)
 	if err != nil {
 		return err
 	}
 	defer release()
+	manifest := proxyManifest{
+		Port: port, Allow: allow, Public: public, TailnetHTTPS: opts.tailnetHTTPS, Names: names, Addresses: addresses, PID: os.Getpid(), URL: webui.Loopback(port).String(),
+		Started: time.Now().UTC(), Quiet: opts.quiet, Providers: prepared.Providers, Unavailable: prepared.Unavailable,
+	}
+	return runPublishedProxy(cmd, listener, server, key, manifest, opts)
+}
+
+func resolveProxyStartupConfig(ctx context.Context, conn *daemon.Connection, opts proxyRunOptions, networks []*net.IPNet) ([]string, []*net.IPNet, string, error) {
+	allow, networks, err := resolveProxyAllow(ctx, conn, opts.allow, networks)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	key, err := proxyserver.LoadKey(opts.newKey)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	return allow, networks, key, nil
+}
+
+func listenProxyTCP(ctx context.Context, bind string, port int) (net.Listener, int, error) {
+	listener, err := listenProxy(ctx, bind, port)
+	if err != nil {
+		return nil, 0, err
+	}
+	tcpAddr, ok := listener.Addr().(*net.TCPAddr)
+	if !ok {
+		_ = listener.Close()
+		return nil, 0, fmt.Errorf("unexpected proxy listener address %T", listener.Addr())
+	}
+	return listener, tcpAddr.Port, nil
+}
+
+func runPublishedProxy(cmd *cobra.Command, listener net.Listener, server *proxyserver.Server, key string, manifest proxyManifest, opts proxyRunOptions) error {
 	// A proven stop request ends the proxy as SIGTERM would, where a
 	// later albedo proxy --stop cannot hold its process by a handle.
 	requested, requestStop := context.WithCancel(cmd.Context())
 	defer requestStop()
 	identity := &webui.Identity{Secret: webui.NewGatewaySecret(), PID: os.Getpid(), Stop: requestStop}
-	manifest := proxyManifest{
-		Port: port, Allow: allow, Public: public, TailnetHTTPS: opts.tailnetHTTPS, Names: names, Addresses: addresses, PID: os.Getpid(), URL: webui.Loopback(port).String(), Secret: identity.Secret,
-		Started: time.Now().UTC(), Quiet: opts.quiet, Providers: prepared.Providers, Unavailable: prepared.Unavailable,
-	}
+	manifest.Secret = identity.Secret
 	if err := writeProxyManifest(manifest); err != nil {
 		return err
 	}

@@ -36,50 +36,66 @@ func (a *adapter) decodeMCPServers(raw []json.RawMessage) ([]protocol.ACPMCPServ
 	servers := make([]protocol.ACPMCPServer, 0, len(raw))
 	names := make(map[string]bool, len(raw))
 	for i, item := range raw {
-		var fields map[string]json.RawMessage
-		var name string
-		if json.Unmarshal(item, &fields) != nil || json.Unmarshal(fields["name"], &name) != nil || name == "" {
-			return nil, invalidParams(fmt.Sprintf("mcpServers[%d].name must be a non-empty string", i))
-		}
-		if names[name] {
-			return nil, problem(-32602, "mcp_overlay_conflict", fmt.Sprintf("Duplicate editor MCP server %q", name))
-		}
-		names[name] = true
-		var transport string
-		if a.v2 {
-			var kind string
-			if json.Unmarshal(fields["type"], &kind) != nil || (kind != "stdio" && kind != "http") {
-				return nil, invalidParams(fmt.Sprintf("MCP server %q has an unsupported transport", name))
-			}
-			// Optional collections have an empty default in v2.
-			for _, key := range []string{"args", "env", "headers"} {
-				if fields[key] == nil {
-					fields[key] = json.RawMessage("[]")
-				}
-			}
-		}
-		if kind, present := fields["type"]; present {
-			if json.Unmarshal(kind, &transport) != nil || (transport != "http" && transport != "sse" && (!a.v2 || transport != "stdio")) {
-				return nil, invalidParams(fmt.Sprintf("MCP server %q has an unrecognized type", name))
-			}
-		}
-		var server protocol.ACPMCPServer
-		var refusal *rpcError
-		switch transport {
-		case "sse":
-			a.note("skipping MCP server %q: unsupported sse transport", name)
-			continue
-		case "http":
-			server, refusal = decodeHTTP(name, fields)
-		default:
-			server, refusal = decodeStdio(name, fields)
-		}
+		server, keep, refusal := a.decodeMCPServer(i, item, names)
 		if refusal != nil {
 			return nil, refusal
 		}
-		servers = append(servers, server)
+		if keep {
+			servers = append(servers, server)
+		}
 	}
 	return servers, nil
+}
+
+func (a *adapter) decodeMCPServer(index int, item json.RawMessage, names map[string]bool) (protocol.ACPMCPServer, bool, *rpcError) {
+	var fields map[string]json.RawMessage
+	var name string
+	if json.Unmarshal(item, &fields) != nil || json.Unmarshal(fields["name"], &name) != nil || name == "" {
+		return protocol.ACPMCPServer{}, false, invalidParams(fmt.Sprintf("mcpServers[%d].name must be a non-empty string", index))
+	}
+	if names[name] {
+		return protocol.ACPMCPServer{}, false, problem(-32602, "mcp_overlay_conflict", fmt.Sprintf("Duplicate editor MCP server %q", name))
+	}
+	names[name] = true
+	transport, refusal := a.resolveMCPTransport(name, fields)
+	if refusal != nil {
+		return protocol.ACPMCPServer{}, false, refusal
+	}
+	switch transport {
+	case "sse":
+		a.note("skipping MCP server %q: unsupported sse transport", name)
+		return protocol.ACPMCPServer{}, false, nil
+	case "http":
+		server, err := decodeHTTP(name, fields)
+		return server, err == nil, err
+	default:
+		server, err := decodeStdio(name, fields)
+		return server, err == nil, err
+	}
+}
+
+func (a *adapter) resolveMCPTransport(name string, fields map[string]json.RawMessage) (string, *rpcError) {
+	if a.v2 {
+		var kind string
+		if json.Unmarshal(fields["type"], &kind) != nil || (kind != "stdio" && kind != "http") {
+			return "", invalidParams(fmt.Sprintf("MCP server %q has an unsupported transport", name))
+		}
+		// Optional collections have an empty default in v2.
+		for _, key := range []string{"args", "env", "headers"} {
+			if fields[key] == nil {
+				fields[key] = json.RawMessage("[]")
+			}
+		}
+	}
+	kind, present := fields["type"]
+	if !present {
+		return "", nil
+	}
+	var transport string
+	if json.Unmarshal(kind, &transport) != nil || (transport != "http" && transport != "sse" && (!a.v2 || transport != "stdio")) {
+		return "", invalidParams(fmt.Sprintf("MCP server %q has an unrecognized type", name))
+	}
+	return transport, nil
 }
 
 func decodeStdio(name string, fields map[string]json.RawMessage) (protocol.ACPMCPServer, *rpcError) {

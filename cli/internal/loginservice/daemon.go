@@ -342,7 +342,29 @@ func (s DaemonUnit) parseDefinition(data []byte) (Definition, error) {
 }
 
 func (s DaemonUnit) loadedContract(observation Observation) (Definition, string) {
-	p := observation.Properties
+	properties := observation.Properties
+	if problem := s.validateLoadedProperties(properties); problem != "" {
+		return Definition{}, problem
+	}
+	executable, ok := parseLoadedExecStart(properties["ExecStart"])
+	if !ok {
+		return Definition{}, "unsupported loaded property ExecStart"
+	}
+	actualEnvironment, problem := parseLoadedEnvironment(properties["Environment"])
+	if problem != "" {
+		return Definition{}, problem
+	}
+	loaded := Definition{
+		Executable:  executable,
+		Environment: actualEnvironment,
+	}
+	if _, err := s.Render(loaded); err != nil {
+		return Definition{}, "unsupported loaded Environment or executable"
+	}
+	return loaded, ""
+}
+
+func (s DaemonUnit) validateLoadedProperties(properties map[string]string) string {
 	expected := []struct{ key, value string }{
 		{"FragmentPath", s.path},
 		{"TriggeredBy", ""},
@@ -369,57 +391,60 @@ func (s DaemonUnit) loadedContract(observation Observation) (Definition, string)
 		{"StandardError", "append"},
 	}
 	for _, property := range expected {
-		if p[property.key] != property.value {
-			return Definition{}, "unsupported loaded property " + property.key
+		if properties[property.key] != property.value {
+			return "unsupported loaded property " + property.key
 		}
 	}
-	if !allowedDaemonDropIns(p["DropInPaths"]) {
-		return Definition{}, "unsupported loaded property DropInPaths"
+	if !allowedDaemonDropIns(properties["DropInPaths"]) {
+		return "unsupported loaded property DropInPaths"
 	}
 	stopFailureMode := "terminate"
-	if p["DropInPaths"] != "" {
+	if properties["DropInPaths"] != "" {
 		stopFailureMode = "abort"
 	}
-	if p["TimeoutStopFailureMode"] != stopFailureMode {
-		return Definition{}, "unsupported loaded property TimeoutStopFailureMode"
+	if properties["TimeoutStopFailureMode"] != stopFailureMode {
+		return "unsupported loaded property TimeoutStopFailureMode"
 	}
 	// Before systemd 250, services always followed the main process.
-	if p["ExitType"] != "" && p["ExitType"] != "main" {
-		return Definition{}, "unsupported loaded property ExitType"
+	if properties["ExitType"] != "" && properties["ExitType"] != "main" {
+		return "unsupported loaded property ExitType"
 	}
-	if exempt := p["RestartPreventExitStatus"]; exempt != restartExempt && exempt != formerRestartExempt {
-		return Definition{}, "unsupported loaded property RestartPreventExitStatus"
+	if exempt := properties["RestartPreventExitStatus"]; exempt != restartExempt && exempt != formerRestartExempt {
+		return "unsupported loaded property RestartPreventExitStatus"
 	}
-	loaded := Definition{}
-	command, ok := strings.CutPrefix(p["ExecStart"], "{ path=")
+	return ""
+}
+
+func parseLoadedExecStart(raw string) (string, bool) {
+	command, ok := strings.CutPrefix(raw, "{ path=")
 	if !ok {
-		return Definition{}, "unsupported loaded property ExecStart"
+		return "", false
 	}
-	loaded.Executable, _, ok = strings.Cut(command, " ; argv[]=")
+	executable, _, ok := strings.Cut(command, " ; argv[]=")
 	if !ok {
-		return Definition{}, "unsupported loaded property ExecStart"
+		return "", false
 	}
-	prefix := "{ path=" + loaded.Executable + " ; argv[]=" + loaded.Executable + " daemon --serve ; "
-	if !strings.HasPrefix(p["ExecStart"], prefix) || strings.Count(p["ExecStart"], "{ path=") != 1 {
-		return Definition{}, "unsupported loaded property ExecStart"
+	prefix := "{ path=" + executable + " ; argv[]=" + executable + " daemon --serve ; "
+	if !strings.HasPrefix(raw, prefix) || strings.Count(raw, "{ path=") != 1 {
+		return "", false
 	}
-	environment, err := splitWords(p["Environment"])
+	return executable, true
+}
+
+func parseLoadedEnvironment(raw string) (map[string]string, string) {
+	environment, err := splitWords(raw)
 	if err != nil {
-		return Definition{}, "unrecognized loaded Environment"
+		return nil, "unrecognized loaded Environment"
 	}
 	actualEnvironment := make(map[string]string, len(environment))
 	for _, entry := range environment {
 		key, value, ok := strings.Cut(entry, "=")
 		if _, duplicate := actualEnvironment[key]; !ok || duplicate {
-			return Definition{}, "unsupported loaded Environment"
+			return nil, "unsupported loaded Environment"
 		}
 		actualEnvironment[key] = value
 	}
-	loaded.Environment = actualEnvironment
-	if _, err = s.Render(loaded); err != nil {
-		return Definition{}, "unsupported loaded Environment or executable"
-	}
-	return loaded, ""
+	return actualEnvironment, ""
 }
 
 // RemovedButLoaded reports this CLI's unit whose file is gone while the

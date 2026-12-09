@@ -87,47 +87,72 @@ func digestTree(appDir string) string {
 		return ""
 	}
 	output := filepath.Dir(appDir)
+	paths, ok := collectBuildTreePaths(output)
+	if !ok {
+		return ""
+	}
+	slices.Sort(paths)
+	return hashTreeFiles(output, paths)
+}
+
+func collectBuildTreePaths(output string) ([]string, bool) {
 	entries, err := os.ReadDir(output)
 	if err != nil {
-		return ""
+		return nil, false
 	}
 	var paths []string
 	applications := 0
 	for _, entry := range entries {
-		app := filepath.Join(output, entry.Name())
-		files := os.DirFS(app)
-		info, err := fs.Stat(files, "ebin")
-		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
-			continue
-		}
+		appPaths, isApp, err := collectAppPaths(output, entry.Name())
 		if err != nil {
-			return ""
+			return nil, false
 		}
-		if !info.IsDir() {
+		if !isApp {
 			continue
 		}
 		applications++
-		for _, sub := range []string{"ebin", "priv"} {
-			info, err := fs.Stat(files, sub)
-			if errors.Is(err, fs.ErrNotExist) {
-				continue
-			}
-			if err != nil {
-				return ""
-			}
-			if !info.IsDir() {
-				continue
-			}
-			paths, err = appendTreePaths(paths, filepath.Join(app, sub), entry.Name()+"/"+sub, 0)
-			if err != nil {
-				return ""
-			}
-		}
+		paths = append(paths, appPaths...)
 	}
 	if applications == 0 {
-		return ""
+		return nil, false
 	}
-	slices.Sort(paths)
+	return paths, true
+}
+
+func collectAppPaths(output, appName string) ([]string, bool, error) {
+	app := filepath.Join(output, appName)
+	files := os.DirFS(app)
+	info, err := fs.Stat(files, "ebin")
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	if !info.IsDir() {
+		return nil, false, nil
+	}
+	var paths []string
+	for _, sub := range []string{"ebin", "priv"} {
+		subInfo, subErr := fs.Stat(files, sub)
+		if errors.Is(subErr, fs.ErrNotExist) {
+			continue
+		}
+		if subErr != nil {
+			return nil, false, subErr
+		}
+		if !subInfo.IsDir() {
+			continue
+		}
+		paths, subErr = appendTreePaths(paths, filepath.Join(app, sub), appName+"/"+sub, 0)
+		if subErr != nil {
+			return nil, false, subErr
+		}
+	}
+	return paths, true, nil
+}
+
+func hashTreeFiles(output string, paths []string) string {
 	hasher := sha256.New()
 	// One buffer for every file: io.Copy from an *os.File allocates its own
 	// for each, and a build tree has hundreds.

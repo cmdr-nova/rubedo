@@ -12,6 +12,16 @@ import (
 	"strings"
 )
 
+type patchStruct struct {
+	name   string
+	object *ast.StructType
+}
+
+type patchRewriter struct {
+	methods strings.Builder
+	extra   []ast.Decl
+}
+
 // patchTypes gives merge-patch objects presence-aware fields. Responses keep
 // their ordinary Go types. Nested anonymous objects get the same semantics.
 func patchTypes(source string) (string, string, error) {
@@ -20,74 +30,12 @@ func patchTypes(source string) (string, string, error) {
 	if err != nil {
 		return "", "", err
 	}
-	var methods strings.Builder
-	var extra []ast.Decl
-	var rewrite func(string, *ast.StructType)
-	rewrite = func(name string, object *ast.StructType) {
-		var method strings.Builder
-		fmt.Fprintf(&method, "func (p %s) MarshalJSON() ([]byte, error) {\n fields := map[string]any{}\n", name)
-		for _, field := range object.Fields.List {
-			if len(field.Names) != 1 || field.Tag == nil {
-				continue
-			}
-			tags, _ := strconv.Unquote(field.Tag.Value)
-			tag := reflect.StructTag(tags)
-			jsonTag := strings.Split(tag.Get("json"), ",")
-			key := jsonTag[0]
-			member := field.Names[0].Name
-			optional := strings.Contains(tag.Get("json"), ",omitempty")
-			if !optional {
-				fmt.Fprintf(&method, "fields[%q] = p.%s\n", key, member)
-				continue
-			}
-			underlying := field.Type
-			if pointer, ok := underlying.(*ast.StarExpr); ok {
-				underlying = pointer.X
-			}
-			if nested, ok := underlying.(*ast.StructType); ok {
-				nestedName := name + member
-				rewrite(nestedName, nested)
-				extra = append(extra, &ast.GenDecl{Tok: token.TYPE, Specs: []ast.Spec{&ast.TypeSpec{Name: ast.NewIdent(nestedName), Type: nested}}})
-				underlying = ast.NewIdent(nestedName)
-			}
-			wrapper := "PatchField"
-			if tag.Get("nullable") == "true" {
-				wrapper = "NullablePatchField"
-			}
-			field.Type = &ast.IndexExpr{X: ast.NewIdent(wrapper), Index: underlying}
-			fmt.Fprintf(&method, "if p.%s.present { fields[%q] = p.%s }\n", member, key, member)
-		}
-		method.WriteString("return json.Marshal(fields)\n}\n")
-		methods.WriteString(method.String())
-	}
 	// Collect first: recursive methods must not be emitted inside another method.
-	var objects []struct {
-		name   string
-		object *ast.StructType
+	var rewriter patchRewriter
+	for _, object := range collectPatchStructs(file) {
+		rewriter.rewrite(object.name, object.object)
 	}
-	for _, decl := range file.Decls {
-		declaration, ok := decl.(*ast.GenDecl)
-		if !ok {
-			continue
-		}
-		for _, spec := range declaration.Specs {
-			typ, ok := spec.(*ast.TypeSpec)
-			if !ok || !strings.HasSuffix(typ.Name.Name, "Patch") {
-				continue
-			}
-			object, ok := typ.Type.(*ast.StructType)
-			if ok {
-				objects = append(objects, struct {
-					name   string
-					object *ast.StructType
-				}{typ.Name.Name, object})
-			}
-		}
-	}
-	for _, object := range objects {
-		rewrite(object.name, object.object)
-	}
-	file.Decls = append(file.Decls, extra...)
+	file.Decls = append(file.Decls, rewriter.extra...)
 	var output bytes.Buffer
 	if err = format.Node(&output, files, file); err != nil {
 		return "", "", err
@@ -108,7 +56,69 @@ type NullablePatchField[T any] struct { present bool; value *T }
 func SetNullablePatch[T any](value T) NullablePatchField[T] { return NullablePatchField[T]{true, &value} }
 func (p NullablePatchField[T]) MarshalJSON() ([]byte, error) { return json.Marshal(p.value) }
 func ClearPatch[T any]() NullablePatchField[T] { return NullablePatchField[T]{present:true} }
-` + methods.String()
+` + rewriter.methods.String()
 	formatted, err := format.Source([]byte(helper))
 	return output.String(), string(formatted), err
+}
+
+func (r *patchRewriter) rewrite(name string, object *ast.StructType) {
+	var method strings.Builder
+	fmt.Fprintf(&method, "func (p %s) MarshalJSON() ([]byte, error) {\n fields := map[string]any{}\n", name)
+	for _, field := range object.Fields.List {
+		r.rewriteField(name, field, &method)
+	}
+	method.WriteString("return json.Marshal(fields)\n}\n")
+	r.methods.WriteString(method.String())
+}
+
+func (r *patchRewriter) rewriteField(structName string, field *ast.Field, method *strings.Builder) {
+	if len(field.Names) != 1 || field.Tag == nil {
+		return
+	}
+	tags, _ := strconv.Unquote(field.Tag.Value)
+	tag := reflect.StructTag(tags)
+	jsonTag := strings.Split(tag.Get("json"), ",")
+	key := jsonTag[0]
+	member := field.Names[0].Name
+	optional := strings.Contains(tag.Get("json"), ",omitempty")
+	if !optional {
+		fmt.Fprintf(method, "fields[%q] = p.%s\n", key, member)
+		return
+	}
+	underlying := field.Type
+	if pointer, ok := underlying.(*ast.StarExpr); ok {
+		underlying = pointer.X
+	}
+	if nested, ok := underlying.(*ast.StructType); ok {
+		nestedName := structName + member
+		r.rewrite(nestedName, nested)
+		r.extra = append(r.extra, &ast.GenDecl{Tok: token.TYPE, Specs: []ast.Spec{&ast.TypeSpec{Name: ast.NewIdent(nestedName), Type: nested}}})
+		underlying = ast.NewIdent(nestedName)
+	}
+	wrapper := "PatchField"
+	if tag.Get("nullable") == "true" {
+		wrapper = "NullablePatchField"
+	}
+	field.Type = &ast.IndexExpr{X: ast.NewIdent(wrapper), Index: underlying}
+	fmt.Fprintf(method, "if p.%s.present { fields[%q] = p.%s }\n", member, key, member)
+}
+
+func collectPatchStructs(file *ast.File) []patchStruct {
+	var objects []patchStruct
+	for _, decl := range file.Decls {
+		declaration, ok := decl.(*ast.GenDecl)
+		if !ok {
+			continue
+		}
+		for _, spec := range declaration.Specs {
+			typ, ok := spec.(*ast.TypeSpec)
+			if !ok || !strings.HasSuffix(typ.Name.Name, "Patch") {
+				continue
+			}
+			if object, ok := typ.Type.(*ast.StructType); ok {
+				objects = append(objects, patchStruct{name: typ.Name.Name, object: object})
+			}
+		}
+	}
+	return objects
 }

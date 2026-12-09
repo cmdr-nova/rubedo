@@ -9,13 +9,24 @@ import (
 	"strings"
 )
 
+func isValidBindURL(parsed *url.URL, raw string) bool {
+	if parsed.Scheme != "http" || parsed.User != nil || parsed.Opaque != "" {
+		return false
+	}
+	if parsed.RawQuery != "" || parsed.ForceQuery || strings.Contains(raw, "#") {
+		return false
+	}
+	if parsed.Path != "" && parsed.Path != "/" {
+		return false
+	}
+	return !strings.HasSuffix(parsed.Host, ":")
+}
+
 // ParseBindURL accepts an HTTP listener on an IPv4 address or localhost.
 // A port is optional. Keep even the default HTTP port if explicitly supplied.
 func ParseBindURL(value string) (*url.URL, error) {
 	parsed, err := url.Parse(strings.TrimSpace(value))
-	if err != nil || parsed.Scheme != "http" || parsed.User != nil || parsed.Opaque != "" ||
-		parsed.RawQuery != "" || parsed.ForceQuery || strings.Contains(value, "#") ||
-		(parsed.Path != "" && parsed.Path != "/") || strings.HasSuffix(parsed.Host, ":") {
+	if err != nil || !isValidBindURL(parsed, value) {
 		return nil, fmt.Errorf("invalid web bind URL %q: use http://IPv4-address[:port] or http://localhost[:port]", value)
 	}
 	host := strings.ToLower(parsed.Hostname())

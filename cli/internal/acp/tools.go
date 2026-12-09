@@ -32,50 +32,67 @@ func toolDisplay(event daemon.StreamEvent) toolCall {
 		Content:   []any{wrappedText(event.ToolResult)},
 		Locations: []sdk.ToolCallLocation{},
 	}
-	seen := map[string]bool{}
-	addLocation := func(path string) {
-		if path != "" && !seen[path] {
-			update.Locations = append(update.Locations, sdk.ToolCallLocation{Path: path})
-			seen[path] = true
-		}
-	}
-	evidence := map[string]bool{}
-	if trace := event.ToolTrace; trace != nil {
-		for _, activity := range trace.Activities {
-			evidence[activity.Kind] = true
-			if activity.Kind == "read" {
-				addLocation(activity.Target)
-			}
-		}
-		for _, change := range trace.Changes {
-			evidence["edit"] = true
-			addLocation(change.Path)
-			if change.Kind == "diff" && change.NewText != nil {
-				update.Content = append(update.Content, diffBlock{Type: "diff", Path: change.Path, OldText: change.OldText, NewText: *change.NewText})
-				continue
-			}
-			reason := change.Reason
-			if reason == "" {
-				reason = "file snapshots unavailable"
-			}
-			text := change.Path + ": " + reason
-			if change.Diff != "" {
-				text += "\nUnified diff:\n" + change.Diff
-			}
-			update.Content = append(update.Content, wrappedText(text))
-		}
-	}
-	if len(evidence) == 1 {
-		for kind := range evidence {
-			if mapped, ok := evidenceKinds[kind]; ok {
-				update.ToolKind = mapped
-			}
-		}
-	}
+	applyToolTrace(&update, event.ToolTrace)
 	if encoded, err := json.Marshal(update); err == nil && len(encoded) <= toolDisplayLimit {
 		return update
 	}
 	return shortened(update)
+}
+
+func applyToolTrace(update *toolCall, trace *daemon.ToolTrace) {
+	if trace == nil {
+		return
+	}
+	seen := map[string]bool{}
+	evidence := map[string]bool{}
+	for _, activity := range trace.Activities {
+		evidence[activity.Kind] = true
+		if activity.Kind == "read" {
+			addUniqueLocation(update, seen, activity.Target)
+		}
+	}
+	for _, change := range trace.Changes {
+		evidence["edit"] = true
+		addUniqueLocation(update, seen, change.Path)
+		update.Content = append(update.Content, fileChangeContent(change))
+	}
+	if kind, ok := singleEvidenceKind(evidence); ok {
+		update.ToolKind = kind
+	}
+}
+
+func addUniqueLocation(update *toolCall, seen map[string]bool, path string) {
+	if path == "" || seen[path] {
+		return
+	}
+	update.Locations = append(update.Locations, sdk.ToolCallLocation{Path: path})
+	seen[path] = true
+}
+
+func fileChangeContent(change daemon.FileChange) any {
+	if change.Kind == "diff" && change.NewText != nil {
+		return diffBlock{Type: "diff", Path: change.Path, OldText: change.OldText, NewText: *change.NewText}
+	}
+	reason := change.Reason
+	if reason == "" {
+		reason = "file snapshots unavailable"
+	}
+	text := change.Path + ": " + reason
+	if change.Diff != "" {
+		text += "\nUnified diff:\n" + change.Diff
+	}
+	return wrappedText(text)
+}
+
+func singleEvidenceKind(evidence map[string]bool) (sdk.ToolKind, bool) {
+	if len(evidence) != 1 {
+		return "", false
+	}
+	for kind := range evidence {
+		mapped, ok := evidenceKinds[kind]
+		return mapped, ok
+	}
+	return "", false
 }
 
 func shortened(update toolCall) toolCall {

@@ -84,26 +84,36 @@ func (s *Service) PlanCleanup(ctx context.Context, options CleanupOptions) (Clea
 	return plan, nil
 }
 
-func normalizeCleanupOptions(options CleanupOptions) (CleanupOptions, error) {
-	options.Sessions = slices.Clone(options.Sessions)
-	for i, id := range options.Sessions {
+func validateSessionIDs(sessions []string) error {
+	for i, id := range sessions {
 		if !storageID.MatchString(id) {
-			return options, errors.New("--session needs a full session ID; find it with albedo sessions")
+			return errors.New("--session needs a full session ID; find it with albedo sessions")
 		}
-		if slices.Contains(options.Sessions[:i], id) {
-			return options, fmt.Errorf("session %s was selected more than once", id)
+		if slices.Contains(sessions[:i], id) {
+			return fmt.Errorf("session %s was selected more than once", id)
 		}
 	}
+	return nil
+}
+
+func normalizeCleanupOptions(options CleanupOptions) (CleanupOptions, error) {
+	options.Sessions = slices.Clone(options.Sessions)
+	if err := validateSessionIDs(options.Sessions); err != nil {
+		return options, err
+	}
+	hasSessions := len(options.Sessions) > 0
+	hasFileOptions := options.OldKernels || options.Backups || options.Vacuum
 	if options.All {
-		if len(options.Sessions) > 0 || options.OldKernels || options.Backups || options.Vacuum {
+		if hasSessions || hasFileOptions {
 			return options, errors.New("--all cannot be combined with other cleanup options; use --all on its own or choose individual options")
 		}
 		options.OldKernels, options.Backups, options.Vacuum = true, true, true
+		hasFileOptions = true
 	}
-	if len(options.Sessions) == 0 && !options.OldKernels && !options.Backups && !options.Vacuum {
+	if !hasSessions && !hasFileOptions {
 		return options, errors.New("choose what to clean up: --all, --session, --old-kernels, --backups or --vacuum")
 	}
-	if len(options.Sessions) > 0 && (options.OldKernels || options.Backups || options.Vacuum) {
+	if hasSessions && hasFileOptions {
 		return options, errors.New("delete sessions and clean up local files in separate commands; session deletion needs Albedo running, file cleanup needs it stopped")
 	}
 	return options, nil
@@ -163,6 +173,49 @@ func snapshotCleanupFiles(ctx context.Context, preview daemon.StorageReport) (ma
 	return files, nil
 }
 
+func cleanupCandidateFiles(options CleanupOptions, preview daemon.StorageReport) []daemon.StorageFile {
+	var files []daemon.StorageFile
+	if options.OldKernels {
+		files = append(files, preview.OldKernels...)
+	}
+	if options.Backups {
+		files = append(files, preview.OldBackups...)
+	}
+	return files
+}
+
+func verifyFreshPreview(options CleanupOptions, preview, fresh daemon.StorageReport) error {
+	if options.OldKernels && fresh.Database == 0 {
+		return errors.New("database disappeared after the preview; no Python state files have been removed; restore the database and retry cleanup")
+	}
+	if options.OldKernels && !slices.Equal(preview.OldKernels, fresh.OldKernels) {
+		return errors.New("unused Python state files changed after the preview; no files have been removed; run cleanup again to review the new list")
+	}
+	if options.Backups && !slices.Equal(preview.OldBackups, fresh.OldBackups) {
+		return errors.New("backups changed after the preview; no backups have been removed; run cleanup again to review the new list")
+	}
+	return nil
+}
+
+// verifyApprovedFiles rechecks all approved candidates before deleting any,
+// including replacements of equal size.
+func verifyApprovedFiles(ctx context.Context, files []daemon.StorageFile, approved map[string]os.FileInfo) error {
+	for _, file := range files {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		info, err := os.Lstat(file.Path)
+		if err != nil {
+			return err
+		}
+		expected := approved[file.Path]
+		if !info.Mode().IsRegular() || !os.SameFile(expected, info) || info.Size() != expected.Size() || !info.ModTime().Equal(expected.ModTime()) {
+			return fmt.Errorf("file changed after the preview; cleanup stopped: %s", file.Path)
+		}
+	}
+	return nil
+}
+
 func (s *Service) ApplyCleanup(ctx context.Context, plan CleanupPlan) (CleanupResult, error) {
 	var result CleanupResult
 	if plan.home != s.Home || plan.files == nil {
@@ -179,13 +232,7 @@ func (s *Service) ApplyCleanup(ctx context.Context, plan CleanupPlan) (CleanupRe
 	if running {
 		return result, errors.New("daemon started while you were confirming cleanup; no files have been removed; stop Albedo and try again")
 	}
-	var files []daemon.StorageFile
-	if options.OldKernels {
-		files = append(files, preview.OldKernels...)
-	}
-	if options.Backups {
-		files = append(files, preview.OldBackups...)
-	}
+	files := cleanupCandidateFiles(options, preview)
 	helper, err := s.startMaintenance(ctx, files)
 	if err != nil {
 		return result, err
@@ -198,28 +245,11 @@ func (s *Service) ApplyCleanup(ctx context.Context, plan CleanupPlan) (CleanupRe
 		}
 		return result, err
 	}
-	if options.OldKernels && fresh.Database == 0 {
-		return result, errors.New("database disappeared after the preview; no Python state files have been removed; restore the database and retry cleanup")
+	if err := verifyFreshPreview(options, preview, fresh); err != nil {
+		return result, err
 	}
-	if options.OldKernels && !slices.Equal(preview.OldKernels, fresh.OldKernels) {
-		return result, errors.New("unused Python state files changed after the preview; no files have been removed; run cleanup again to review the new list")
-	}
-	if options.Backups && !slices.Equal(preview.OldBackups, fresh.OldBackups) {
-		return result, errors.New("backups changed after the preview; no backups have been removed; run cleanup again to review the new list")
-	}
-	// Recheck all approved candidates before deleting any, including replacements of equal size.
-	for _, file := range files {
-		if err := ctx.Err(); err != nil {
-			return result, err
-		}
-		info, err := os.Lstat(file.Path)
-		if err != nil {
-			return result, err
-		}
-		approved := plan.files[file.Path]
-		if !info.Mode().IsRegular() || !os.SameFile(approved, info) || info.Size() != approved.Size() || !info.ModTime().Equal(approved.ModTime()) {
-			return result, fmt.Errorf("file changed after the preview; cleanup stopped: %s", file.Path)
-		}
+	if err := verifyApprovedFiles(ctx, files, plan.files); err != nil {
+		return result, err
 	}
 	if err := ctx.Err(); err != nil {
 		return result, err

@@ -63,40 +63,60 @@ func classifySystemdUnitState(observation loginservice.Observation) (ServiceClas
 	return "", false
 }
 
-func classifySystemdProcess(p map[string]string, found Discovery) ServiceClass {
-	if found.Kind == Stopping || p["ActiveState"] == "activating" || p["ActiveState"] == "deactivating" || p["ActiveState"] == "reloading" || strings.HasPrefix(p["SubState"], "auto-restart") || p["Job"] != "" {
+func classifySystemdProcess(properties map[string]string, found Discovery) ServiceClass {
+	if isSystemdTransitioning(properties, found) {
 		return ServiceTransition
 	}
 	if found.Kind == Running && found.Server.Pid == 0 {
 		return UnsafeService
 	}
-	pid, err := strconv.Atoi(p["MainPID"])
+	pid, err := strconv.Atoi(properties["MainPID"])
 	if err != nil {
 		return UnsafeService
 	}
-	if (p["ActiveState"] == "inactive" || p["ActiveState"] == "failed") && pid == 0 {
+	activeState := properties["ActiveState"]
+	if (activeState == "inactive" || activeState == "failed") && pid == 0 {
 		if found.Kind == Running {
 			return StandaloneBeside
 		}
 		return ServiceIdle
 	}
-	if p["ActiveState"] == "active" && found.Kind == Running && found.Server.Pid > 0 && pid == found.Server.Pid && pid == found.Snapshot.Pid {
-		if p["InvocationID"] == "" {
+	if activeState == "active" && matchesRunningDaemon(pid, found) {
+		if properties["InvocationID"] == "" {
 			return UnsafeService
 		}
 		return ManagedService
 	}
-	if p["ActiveState"] == "active" && found.Kind != Running {
+	if activeState == "active" && found.Kind != Running {
 		return ServiceTransition
 	}
 	return UnsafeService
+}
+
+func isSystemdTransitioning(properties map[string]string, found Discovery) bool {
+	if found.Kind == Stopping || properties["Job"] != "" {
+		return true
+	}
+	switch properties["ActiveState"] {
+	case "activating", "deactivating", "reloading":
+		return true
+	}
+	return strings.HasPrefix(properties["SubState"], "auto-restart")
+}
+
+func matchesRunningDaemon(pid int, found Discovery) bool {
+	return found.Kind == Running && found.Server.Pid > 0 && pid == found.Server.Pid && pid == found.Snapshot.Pid
+}
+
+func isManagedServicePlatform() bool {
+	return runtime.GOOS == "linux" || runtime.GOOS == "darwin"
 }
 
 func ObserveService(ctx context.Context, home string) (ServiceView, error) {
 	var unit loginservice.DaemonUnit
 	var before loginservice.Observation
 	var managerErr error
-	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
+	if isManagedServicePlatform() {
 		unit, before, managerErr = loginservice.FindDaemon(ctx, home)
 	}
 	found, err := Discover(ctx, home)
@@ -105,7 +125,7 @@ func ObserveService(ctx context.Context, home string) (ServiceView, error) {
 		return ServiceView{Unit: unit, Observation: before, Discovery: found}, err
 	}
 	view := ServiceView{Unit: unit, Observation: before, Discovery: found}
-	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+	if !isManagedServicePlatform() {
 		view.Class = NoService
 		return view, nil
 	}
@@ -117,25 +137,47 @@ func ObserveService(ctx context.Context, home string) (ServiceView, error) {
 	if loginservice.UsesLaunchd() {
 		return observeLaunchdIdentity(ctx, home, view)
 	}
-	view.Class = ClassifyService(before, found)
-	view.Problem = before.Problem
-	if before.Problem == "" && before.LoadedDefinition.Executable != "" && !SameServiceDefinition(before.Definition, before.LoadedDefinition) {
-		view.Problem = "loaded service definition differs from file; " + ServiceAdvice(before)
+	return observeSystemdIdentity(ctx, view), nil
+}
+
+func observeSystemdIdentity(ctx context.Context, view ServiceView) ServiceView {
+	before := view.Observation
+	view.Class = ClassifyService(before, view.Discovery)
+	view.Problem = systemdObservationProblem(before)
+	if view.Class != ManagedService {
+		return view
 	}
-	if before.Problem == "" && before.Properties["NeedDaemonReload"] == "yes" {
-		view.Problem = "unit needs daemon-reload; " + ServiceAdvice(before)
+	after, err := view.Unit.Observe(ctx)
+	if err != nil {
+		view.Class = UnknownService
+		view.Problem = err.Error()
+		return view
 	}
-	if view.Class == ManagedService {
-		after, err := unit.Observe(ctx)
-		if err != nil {
-			view.Class = UnknownService
-			view.Problem = err.Error()
-		} else if after.Properties["MainPID"] != before.Properties["MainPID"] || after.Properties["InvocationID"] != before.Properties["InvocationID"] || ClassifyService(after, found) != ManagedService {
-			view.Class = ServiceTransition
-			view.Problem = "service changed while checking daemon identity"
-		}
+	if !systemdIdentityUnchanged(before, after, view.Discovery) {
+		view.Class = ServiceTransition
+		view.Problem = "service changed while checking daemon identity"
 	}
-	return view, nil
+	return view
+}
+
+func systemdObservationProblem(observation loginservice.Observation) string {
+	if observation.Problem != "" {
+		return observation.Problem
+	}
+	problem := ""
+	if observation.LoadedDefinition.Executable != "" && !SameServiceDefinition(observation.Definition, observation.LoadedDefinition) {
+		problem = "loaded service definition differs from file; " + ServiceAdvice(observation)
+	}
+	if observation.Properties["NeedDaemonReload"] == "yes" {
+		problem = "unit needs daemon-reload; " + ServiceAdvice(observation)
+	}
+	return problem
+}
+
+func systemdIdentityUnchanged(before, after loginservice.Observation, found Discovery) bool {
+	return after.Properties["MainPID"] == before.Properties["MainPID"] &&
+		after.Properties["InvocationID"] == before.Properties["InvocationID"] &&
+		ClassifyService(after, found) == ManagedService
 }
 
 func (view ServiceView) MutationError() error {
@@ -181,8 +223,7 @@ func AwaitManaged(ctx context.Context, home string, dead daemon.ConnectionSnapsh
 	for {
 		view, err := ObserveService(ctx, home)
 		if err != nil {
-			var local *LocalError
-			if dead.Pid == 0 || view.Discovery.Snapshot != dead || !errors.As(err, &local) || (local.Kind != InvalidDiscovery && local.Kind != AuthenticationFailed) {
+			if !isStaleManagedDiscoveryError(err, view, dead) {
 				return nil, err
 			}
 			view.Class = ServiceTransition
@@ -190,32 +231,58 @@ func AwaitManaged(ctx context.Context, home string, dead daemon.ConnectionSnapsh
 		if view.Class == ManagedService {
 			return daemon.Attach(ctx, view.Discovery.Snapshot, func(ctx context.Context) (daemon.ConnectionSnapshot, error) { return Rediscover(ctx, home) })
 		}
-		p := view.Observation.Properties
-		if p["ActiveState"] == "failed" {
-			// The unit's RestartPreventExitStatus leaves a refusal failed.
-			if status, err := strconv.Atoi(p["ExecMainStatus"]); err == nil {
-				if refused := progress.refusal(status, home); refused != nil {
-					return nil, refused
-				}
-			}
-			return nil, fmt.Errorf("daemon service failed: result=%s status=%s; check %s/daemon.log", p["Result"], p["ExecMainStatus"], home)
+		if err := checkManagedStartupState(view, home, &progress); err != nil {
+			return nil, err
 		}
-		if view.Class == ServiceIdle && p["ActiveState"] == "inactive" {
-			return nil, fmt.Errorf("daemon service exited before becoming ready; check %s/daemon.log", home)
+		if err := waitServicePoll(ctx); err != nil {
+			return nil, err
 		}
-		if view.Class != ServiceTransition && view.Class != ServiceIdle {
-			return nil, view.MutationError()
+	}
+}
+
+func isStaleManagedDiscoveryError(err error, view ServiceView, dead daemon.ConnectionSnapshot) bool {
+	var local *LocalError
+	if dead.Pid == 0 || view.Discovery.Snapshot != dead || !errors.As(err, &local) {
+		return false
+	}
+	return local.Kind == InvalidDiscovery || local.Kind == AuthenticationFailed
+}
+
+func checkManagedStartupState(view ServiceView, home string, progress *startupProgress) error {
+	properties := view.Observation.Properties
+	if properties["ActiveState"] == "failed" {
+		return managedFailureError(properties, home, progress)
+	}
+	if view.Class == ServiceIdle && properties["ActiveState"] == "inactive" {
+		return fmt.Errorf("daemon service exited before becoming ready; check %s/daemon.log", home)
+	}
+	if view.Class != ServiceTransition && view.Class != ServiceIdle {
+		return view.MutationError()
+	}
+	if progress.stalled() {
+		return fmt.Errorf("daemon service made no log progress; check %s/daemon.log", home)
+	}
+	return nil
+}
+
+func managedFailureError(properties map[string]string, home string, progress *startupProgress) error {
+	// The unit's RestartPreventExitStatus leaves a refusal failed.
+	if status, err := strconv.Atoi(properties["ExecMainStatus"]); err == nil {
+		if refused := progress.refusal(status, home); refused != nil {
+			return refused
 		}
-		if progress.stalled() {
-			return nil, fmt.Errorf("daemon service made no log progress; check %s/daemon.log", home)
-		}
-		timer := time.NewTimer(100 * time.Millisecond)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return nil, ctx.Err()
-		case <-timer.C:
-		}
+	}
+	return fmt.Errorf("daemon service failed: result=%s status=%s; check %s/daemon.log", properties["Result"], properties["ExecMainStatus"], home)
+}
+
+func waitServicePoll(ctx context.Context) error {
+	timer := time.NewTimer(100 * time.Millisecond)
+	select {
+	case <-ctx.Done():
+		timer.Stop()
+		return ctx.Err()
+	case <-timer.C:
+		return nil
 	}
 }
 

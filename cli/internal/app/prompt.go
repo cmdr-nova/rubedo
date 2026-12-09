@@ -20,84 +20,106 @@ type PromptResult struct{ SessionID, Answer string }
 
 // RunPrompt waits for the reply to this invocation's turn. Zero timeout is unlimited.
 func (s *Service) RunPrompt(ctx context.Context, options PromptOptions) (PromptResult, error) {
-	prompt, sessionID, cwd, model, timeout := options.Prompt, options.SessionID, options.Workspace, options.Model, options.Timeout
-	if sessionID != "" && options.Persona != "" {
+	if options.SessionID != "" && options.Persona != "" {
 		return PromptResult{}, errors.New("--persona applies only when creating a new session")
 	}
-	if timeout > 0 {
+	if options.Timeout > 0 {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, timeout)
+		ctx, cancel = context.WithTimeout(ctx, options.Timeout)
 		defer cancel()
 	}
 	conn, err := s.Connect(ctx)
 	if err != nil {
 		return PromptResult{}, err
 	}
-	var choice modelChoice
-	if model != "" {
-		profiles, profileErr := daemon.ProviderProfiles(ctx, conn)
-		if profileErr != nil {
-			return PromptResult{}, profileErr
-		}
-		if choice, err = chooseModel(configuredModels(ctx, conn, profiles), profiles.Active, model); err != nil {
-			return PromptResult{}, err
-		}
+	choice, err := resolvePromptModel(ctx, conn, options.Model)
+	if err != nil {
+		return PromptResult{}, err
 	}
-	if sessionID != "" {
-		if sessionID, err = resolveSession(ctx, conn, sessionID); err != nil {
-			return PromptResult{}, err
-		}
-	}
-	if sessionID == "" {
-		create := daemon.CreateSessionRequest{Workspace: cwd, ContextWindow: options.ContextWindow, CyberAccess: accessValue(options.CyberAccess)}
-		if options.Persona != "" {
-			definition, _, personaErr := daemon.GetPersona(ctx, conn, cwd, options.Persona)
-			if personaErr != nil {
-				return PromptResult{}, personaErr
-			}
-			prompts := daemon.PersonaPrompts(definition)
-			create.Prompts = &prompts
-			create.AssistantName = &definition.Name
-			if defaultsErr := daemon.ApplyPersonaDefaults(definition, &create, model != ""); defaultsErr != nil {
-				return PromptResult{}, defaultsErr
-			}
-		}
-		if model != "" {
-			create.Provider, create.Model = choice.provider, choice.model
-		}
-		session, createErr := daemon.CreateSession(ctx, conn, create)
-		if createErr != nil {
-			return PromptResult{}, createErr
-		}
-		sessionID = session.ID
-	} else {
-		if model != "" || options.CyberAccess != nil {
-			if switchErr := switchModelAccess(ctx, conn, sessionID, choice, "", options.CyberAccess); switchErr != nil {
-				return PromptResult{}, switchErr
-			}
-		}
-		if options.ContextWindow > 0 {
-			if _, windowErr := daemon.SetContextWindow(ctx, conn, sessionID, "", &options.ContextWindow); windowErr != nil {
-				return PromptResult{}, windowErr
-			}
-		}
+	sessionID, err := preparePromptSession(ctx, conn, options, choice)
+	if err != nil {
+		return PromptResult{}, err
 	}
 
 	client := daemon.NewChatClient(conn, sessionID)
-	answer, err := awaitReply(ctx, client, prompt)
-	if err == nil {
-		return PromptResult{SessionID: sessionID, Answer: answer}, nil
+	answer, err := awaitReply(ctx, client, options.Prompt)
+	if err != nil {
+		return PromptResult{}, wrapPromptError(ctx, err, options.Timeout, sessionID)
 	}
+	return PromptResult{SessionID: sessionID, Answer: answer}, nil
+}
+
+func resolvePromptModel(ctx context.Context, conn *daemon.Connection, model string) (modelChoice, error) {
+	if model == "" {
+		return modelChoice{}, nil
+	}
+	profiles, err := daemon.ProviderProfiles(ctx, conn)
+	if err != nil {
+		return modelChoice{}, err
+	}
+	return chooseModel(configuredModels(ctx, conn, profiles), profiles.Active, model)
+}
+
+func preparePromptSession(ctx context.Context, conn *daemon.Connection, options PromptOptions, choice modelChoice) (string, error) {
+	if options.SessionID == "" {
+		return createPromptSession(ctx, conn, options, choice)
+	}
+	sessionID, err := resolveSession(ctx, conn, options.SessionID)
+	if err != nil {
+		return "", err
+	}
+	if options.Model != "" || options.CyberAccess != nil {
+		if err := switchModelAccess(ctx, conn, sessionID, choice, "", options.CyberAccess); err != nil {
+			return "", err
+		}
+	}
+	if options.ContextWindow > 0 {
+		if _, err := daemon.SetContextWindow(ctx, conn, sessionID, "", &options.ContextWindow); err != nil {
+			return "", err
+		}
+	}
+	return sessionID, nil
+}
+
+func createPromptSession(ctx context.Context, conn *daemon.Connection, options PromptOptions, choice modelChoice) (string, error) {
+	create := daemon.CreateSessionRequest{
+		Workspace:     options.Workspace,
+		ContextWindow: options.ContextWindow,
+		CyberAccess:   accessValue(options.CyberAccess),
+	}
+	if options.Persona != "" {
+		definition, _, err := daemon.GetPersona(ctx, conn, options.Workspace, options.Persona)
+		if err != nil {
+			return "", err
+		}
+		prompts := daemon.PersonaPrompts(definition)
+		create.Prompts = &prompts
+		create.AssistantName = &definition.Name
+		if err := daemon.ApplyPersonaDefaults(definition, &create, options.Model != ""); err != nil {
+			return "", err
+		}
+	}
+	if options.Model != "" {
+		create.Provider, create.Model = choice.provider, choice.model
+	}
+	session, err := daemon.CreateSession(ctx, conn, create)
+	if err != nil {
+		return "", err
+	}
+	return session.ID, nil
+}
+
+func wrapPromptError(ctx context.Context, err error, timeout time.Duration, sessionID string) error {
 	switch {
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
-		return PromptResult{}, fmt.Errorf("timed out after %s; %w; the session is %s", timeout, err, sessionID)
+		return fmt.Errorf("timed out after %s; %w; the session is %s", timeout, err, sessionID)
 	case ctx.Err() != nil:
-		return PromptResult{}, fmt.Errorf("interrupted; %w; the session is %s", err, sessionID)
+		return fmt.Errorf("interrupted; %w; the session is %s", err, sessionID)
 	}
 	if _, uncertain := errors.AsType[*daemon.UncertainOutcomeError](err); uncertain {
-		return PromptResult{}, fmt.Errorf("%w; the session is %s", err, sessionID)
+		return fmt.Errorf("%w; the session is %s", err, sessionID)
 	}
-	return PromptResult{}, err
+	return err
 }
 
 // awaitReply follows the logical turn containing this submission. The actor
@@ -109,12 +131,7 @@ func awaitReply(ctx context.Context, client *daemon.ChatClient, prompt string) (
 	}
 	submissionID := handle.ID()
 	defer func() {
-		if failure != nil && ctx.Err() != nil {
-			if _, uncertain := errors.AsType[*daemon.UncertainOutcomeError](failure); !uncertain {
-				uncertain := &daemon.UncertainOutcomeError{Operation: "await turn", Handle: handle, Cause: failure}
-				failure = fmt.Errorf("%w; %w", uncertain, failure)
-			}
-		}
+		failure = wrapUncertainCancellation(ctx, handle, failure)
 	}()
 	streamCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -126,12 +143,8 @@ func awaitReply(ctx context.Context, client *daemon.ChatClient, prompt string) (
 		failure = cancelSubmittedTurn(ctx, client, submissionID, failure)
 	}()
 	ready, events, streamDone := startReplyStream(streamCtx, client)
-	select {
-	case <-ready:
-	case err := <-streamDone:
-		return "", fmt.Errorf("could not follow the session: %w", err)
-	case <-ctx.Done():
-		return "", ctx.Err()
+	if err := waitReplyStreamReady(ctx, ready, streamDone); err != nil {
+		return "", err
 	}
 	// A failed request can already have reached the actor. Cleanup always uses
 	// its identity, so it cannot interrupt a different client's turn.
@@ -139,6 +152,32 @@ func awaitReply(ctx context.Context, client *daemon.ChatClient, prompt string) (
 	if _, err := client.SubmitOperation(ctx, handle); err != nil {
 		return "", err
 	}
+	return followReplyEvents(ctx, handle, events, streamDone, submissionID)
+}
+
+func wrapUncertainCancellation(ctx context.Context, handle *daemon.OperationHandle, failure error) error {
+	if failure == nil || ctx.Err() == nil {
+		return failure
+	}
+	if _, uncertain := errors.AsType[*daemon.UncertainOutcomeError](failure); uncertain {
+		return failure
+	}
+	uncertain := &daemon.UncertainOutcomeError{Operation: "await turn", Handle: handle, Cause: failure}
+	return fmt.Errorf("%w; %w", uncertain, failure)
+}
+
+func waitReplyStreamReady(ctx context.Context, ready <-chan struct{}, streamDone <-chan error) error {
+	select {
+	case <-ready:
+		return nil
+	case err := <-streamDone:
+		return fmt.Errorf("could not follow the session: %w", err)
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func followReplyEvents(ctx context.Context, handle *daemon.OperationHandle, events <-chan daemon.StreamEvent, streamDone <-chan error, submissionID string) (string, error) {
 	// Discard the initial reset already acknowledged before submission.
 	tracker := replyTracker{submissionID: submissionID, initialReset: true}
 	for {
@@ -212,12 +251,8 @@ type replyTracker struct {
 }
 
 func (r *replyTracker) apply(event daemon.StreamEvent, handle *daemon.OperationHandle) (bool, string, error) {
-	if event.Type == daemon.EventReset && r.initialReset {
-		r.initialReset = false
-		return false, "", nil
-	}
 	if event.Type == daemon.EventReset {
-		return true, "", &daemon.UncertainOutcomeError{Operation: "await turn", Handle: handle, Cause: errors.New("session stream reset before the submission completed")}
+		return r.applyReset(handle)
 	}
 	if event.Type == daemon.EventTurnMembership && slices.Contains(event.SubmissionIDs, r.submissionID) {
 		r.turnID = event.TurnID
@@ -228,9 +263,13 @@ func (r *replyTracker) apply(event daemon.StreamEvent, handle *daemon.OperationH
 	if r.turnID == "" && event.Type == daemon.EventError && event.TurnID == "" {
 		return true, "", errors.New(event.Text)
 	}
-	if r.turnID == "" || event.TurnID != "" && event.TurnID != r.turnID {
+	if r.turnID == "" || (event.TurnID != "" && event.TurnID != r.turnID) {
 		return false, "", nil
 	}
+	return r.applyTurnEvent(event)
+}
+
+func (r *replyTracker) applyTurnEvent(event daemon.StreamEvent) (bool, string, error) {
 	switch event.Type {
 	case daemon.EventMessage:
 		r.answer, r.failure = event.Text, nil
@@ -241,26 +280,42 @@ func (r *replyTracker) apply(event daemon.StreamEvent, handle *daemon.OperationH
 	case daemon.EventRetry:
 		r.failure = nil
 	case daemon.EventTurnCompleted:
-		if event.TurnID != r.turnID {
-			return false, "", nil
-		}
-		if event.Outcome == daemon.OutcomeInterrupted {
-			return true, "", errors.New("the turn was interrupted")
-		}
-		if event.Outcome == daemon.OutcomeFailed && r.failure == nil {
-			r.failure = errors.New("the turn failed")
-		}
-		if r.failure != nil {
-			return true, "", r.failure
-		}
-		if r.answer == "" {
-			return true, "", errors.New("the turn ended without an assistant reply")
-		}
-		return true, r.answer, nil
+		return r.finishTurn(event)
 	case daemon.EventReset, daemon.EventText, daemon.EventUser, daemon.EventTurnMembership,
 		daemon.EventThinking, daemon.EventNote, daemon.EventCompacted, daemon.EventToolProgress,
 		daemon.EventTool, daemon.EventUsage, daemon.EventKernel, daemon.EventGlances,
 		daemon.EventInvalidate, daemon.EventCommitted, daemon.EventShellCommand, daemon.EventSideQuestion:
 	}
 	return false, "", nil
+}
+
+func (r *replyTracker) applyReset(handle *daemon.OperationHandle) (bool, string, error) {
+	if r.initialReset {
+		r.initialReset = false
+		return false, "", nil
+	}
+	return true, "", &daemon.UncertainOutcomeError{
+		Operation: "await turn",
+		Handle:    handle,
+		Cause:     errors.New("session stream reset before the submission completed"),
+	}
+}
+
+func (r *replyTracker) finishTurn(event daemon.StreamEvent) (bool, string, error) {
+	if event.TurnID != r.turnID {
+		return false, "", nil
+	}
+	if event.Outcome == daemon.OutcomeInterrupted {
+		return true, "", errors.New("the turn was interrupted")
+	}
+	if event.Outcome == daemon.OutcomeFailed && r.failure == nil {
+		r.failure = errors.New("the turn failed")
+	}
+	if r.failure != nil {
+		return true, "", r.failure
+	}
+	if r.answer == "" {
+		return true, "", errors.New("the turn ended without an assistant reply")
+	}
+	return true, r.answer, nil
 }

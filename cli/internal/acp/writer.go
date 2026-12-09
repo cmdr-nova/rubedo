@@ -123,48 +123,64 @@ func (w *writer) failure() error { w.mu.Lock(); defer w.mu.Unlock(); return w.er
 func (w *writer) run(ctx context.Context) {
 	defer close(w.done)
 	for {
-		w.mu.Lock()
-		if w.err != nil {
-			w.mu.Unlock()
+		item, ok := w.nextItem(ctx)
+		if !ok {
 			return
 		}
-		if len(w.queue) == 0 {
-			w.mu.Unlock()
-			select {
-			case <-ctx.Done():
-				return
-			case <-w.wake:
-				continue
-			}
-		}
-		item := w.queue[0]
-		w.queue[0] = queuedMessage{}
-		w.queue = w.queue[1:]
-		w.mu.Unlock()
-		for len(item.data) > 0 {
-			count, err := w.output.Write(item.data)
-			if count < 0 || count > len(item.data) {
-				count = 0
-				err = io.ErrShortWrite
-			}
-			w.mu.Lock()
-			w.unsent -= count
-			if err == nil && count == 0 {
-				err = io.ErrShortWrite
-			}
-			if err != nil {
-				w.err = err
-			}
-			w.mu.Unlock()
-			if err != nil {
-				return
-			}
-			item.data = item.data[count:]
+		if !w.writeItem(item.data) {
+			return
 		}
 		if item.barrier != nil {
 			close(item.barrier)
 		}
 	}
+}
+
+func (w *writer) nextItem(ctx context.Context) (queuedMessage, bool) {
+	for {
+		w.mu.Lock()
+		if w.err != nil {
+			w.mu.Unlock()
+			return queuedMessage{}, false
+		}
+		if len(w.queue) > 0 {
+			item := w.queue[0]
+			w.queue[0] = queuedMessage{}
+			w.queue = w.queue[1:]
+			w.mu.Unlock()
+			return item, true
+		}
+		w.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return queuedMessage{}, false
+		case <-w.wake:
+		}
+	}
+}
+
+func (w *writer) writeItem(data []byte) bool {
+	for len(data) > 0 {
+		count, err := w.output.Write(data)
+		if count < 0 || count > len(data) {
+			count = 0
+			err = io.ErrShortWrite
+		}
+		w.mu.Lock()
+		w.unsent -= count
+		if err == nil && count == 0 {
+			err = io.ErrShortWrite
+		}
+		if err != nil {
+			w.err = err
+		}
+		w.mu.Unlock()
+		if err != nil {
+			return false
+		}
+		data = data[count:]
+	}
+	return true
 }
 
 func (w *writer) flush() <-chan struct{} {

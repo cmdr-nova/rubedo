@@ -116,45 +116,68 @@ func decodeBlock(block json.RawMessage) (map[string]json.RawMessage, error) {
 	if !accepted {
 		return nil, errors.New("unsupported prompt block")
 	}
+	if err := validateBlockFields(fields, spec); err != nil {
+		return nil, err
+	}
+	if err := validateBlockExtras(kind, fields, spec); err != nil {
+		return nil, err
+	}
+	renameDaemonFields(fields)
+	return fields, nil
+}
+
+func validateBlockFields(fields map[string]json.RawMessage, spec blockSpec) error {
 	for _, key := range spec.required {
 		if err := requireString(fields, key); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	for _, key := range spec.text {
 		if err := optionalString(fields, key); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	for _, key := range spec.object {
 		if err := optionalObject(fields, key); err != nil {
-			return nil, err
+			return err
 		}
 	}
+	return nil
+}
+
+func validateBlockExtras(kind string, fields map[string]json.RawMessage, spec blockSpec) error {
 	if spec.sized {
-		if value, exists := fields["size"]; exists && string(value) != "null" {
-			var size int64
-			if json.Unmarshal(value, &size) != nil || size < 0 {
-				return nil, errors.New("invalid resource size")
-			}
+		if err := validateResourceSize(fields); err != nil {
+			return err
 		}
 	}
 	if spec.local {
 		var uri string
 		_ = json.Unmarshal(fields["uri"], &uri)
 		if _, _, err := resourcePath(uri); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	if kind == blockResource {
 		resource, err := translateResource(fields["resource"])
 		if err != nil {
-			return nil, err
+			return err
 		}
 		fields["resource"] = resource
 	}
-	renameDaemonFields(fields)
-	return fields, nil
+	return nil
+}
+
+func validateResourceSize(fields map[string]json.RawMessage) error {
+	value, exists := fields["size"]
+	if !exists || string(value) == "null" {
+		return nil
+	}
+	var size int64
+	if json.Unmarshal(value, &size) != nil || size < 0 {
+		return errors.New("invalid resource size")
+	}
+	return nil
 }
 
 func translateResource(raw json.RawMessage) (json.RawMessage, error) {

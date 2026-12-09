@@ -188,62 +188,77 @@ func (s DaemonUnit) renderLaunchd(definition Definition) ([]byte, error) {
 	return []byte(b.String()), nil
 }
 
+type launchdPlistParser struct {
+	definition  Definition
+	previousKey string
+	inEnv       bool
+	inArguments bool
+}
+
+func (parser *launchdPlistParser) handleStartElement(decoder *xml.Decoder, element xml.StartElement) error {
+	switch element.Name.Local {
+	case "key":
+		return decoder.DecodeElement(&parser.previousKey, &element)
+	case "dict":
+		if parser.previousKey == "EnvironmentVariables" {
+			parser.inEnv = true
+		}
+	case "array":
+		parser.inArguments = parser.previousKey == "ProgramArguments"
+	case "string":
+		var value string
+		if err := decoder.DecodeElement(&value, &element); err != nil {
+			return err
+		}
+		if parser.inEnv {
+			parser.definition.Environment[parser.previousKey] = value
+		} else if parser.inArguments && parser.definition.Executable == "" {
+			parser.definition.Executable = value
+		}
+	}
+	return nil
+}
+
+func (parser *launchdPlistParser) handleEndElement(element xml.EndElement) {
+	if element.Name.Local == "dict" {
+		parser.inEnv = false
+	}
+	if element.Name.Local == "array" {
+		parser.inArguments = false
+	}
+}
+
 // Exact re-rendering makes all edits, including duplicate keys, unowned.
 func (s DaemonUnit) parseLaunchdDefinition(data []byte) (Definition, error) {
-	definition := Definition{Environment: map[string]string{}}
+	parser := launchdPlistParser{
+		definition: Definition{Environment: map[string]string{}},
+	}
 	decoder := xml.NewDecoder(bytes.NewReader(data))
-	var previous string
-	environment := false
-	arguments := false
 	for {
 		token, err := decoder.Token()
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
-			return definition, err
+			return parser.definition, err
 		}
-		switch token := token.(type) {
+		switch typed := token.(type) {
 		case xml.StartElement:
-			switch token.Name.Local {
-			case "key":
-				if err := decoder.DecodeElement(&previous, &token); err != nil {
-					return definition, err
-				}
-			case "dict":
-				if previous == "EnvironmentVariables" {
-					environment = true
-				}
-			case "array":
-				arguments = previous == "ProgramArguments"
-			case "string":
-				var value string
-				if err := decoder.DecodeElement(&value, &token); err != nil {
-					return definition, err
-				}
-				if environment {
-					definition.Environment[previous] = value
-				} else if arguments && definition.Executable == "" {
-					definition.Executable = value
-				}
+			if err := parser.handleStartElement(decoder, typed); err != nil {
+				return parser.definition, err
 			}
 		case xml.EndElement:
-			if token.Name.Local == "dict" {
-				environment = false
-			}
-			if token.Name.Local == "array" {
-				arguments = false
-			}
+			parser.handleEndElement(typed)
 		}
 	}
-	expected, err := s.renderLaunchd(definition)
+	expected, err := s.renderLaunchd(parser.definition)
 	if err != nil {
-		return definition, err
+		return parser.definition, err
 	}
 	if !bytes.Equal(expected, data) {
-		return definition, errors.New("plist contains edits outside generated format")
+		return parser.definition, errors.New("plist contains edits outside generated format")
 	}
-	return definition, nil
+	return parser.definition, nil
 }
 
 func parseDisabled(output, label string) (bool, error) {
@@ -291,14 +306,10 @@ func parseLaunchdFields(output, target string) (launchdFields, error) {
 		if line == "" {
 			continue
 		}
-		if !strings.HasPrefix(line, "\t") || strings.HasPrefix(line, "\t\t") {
-			return fields, errors.New("invalid launchd indentation")
+		key, value, err := parseLaunchdFieldHeader(line, seen)
+		if err != nil {
+			return fields, err
 		}
-		key, value, ok := strings.Cut(line[1:], " = ")
-		if !ok || seen[key] {
-			return fields, errors.New("invalid or duplicate launchd field")
-		}
-		seen[key] = true
 		if value != "{" {
 			if strings.ContainsAny(value, "{}") {
 				return fields, fmt.Errorf("invalid launchd field %s", key)
@@ -306,40 +317,57 @@ func parseLaunchdFields(output, target string) (launchdFields, error) {
 			fields.scalars[key] = value
 			continue
 		}
-		if key == "LWCR" {
-			var entries []string
-			closed := false
-			for i++; i < len(lines)-1; i++ {
-				if lines[i] == "\t}" {
-					closed = true
-					break
-				}
-				entries = append(entries, lines[i])
-			}
-			if !closed || !validLaunchdLWCR(entries) {
-				return fields, errors.New("unsupported LWCR metadata")
-			}
-			fields.blocks[key] = entries
-			continue
-		}
-		var entries []string
-		closed := false
-		for i++; i < len(lines)-1; i++ {
-			if lines[i] == "\t}" {
-				closed = true
-				break
-			}
-			if !strings.HasPrefix(lines[i], "\t\t") || strings.HasPrefix(lines[i], "\t\t\t") || strings.ContainsAny(lines[i], "{}") {
-				return fields, fmt.Errorf("invalid launchd block %s", key)
-			}
-			entries = append(entries, lines[i][2:])
-		}
-		if !closed {
-			return fields, errors.New("unterminated launchd block")
+		entries, nextIndex, err := parseLaunchdBlockLines(key, lines, i+1)
+		if err != nil {
+			return fields, err
 		}
 		fields.blocks[key] = entries
+		i = nextIndex
 	}
 	return fields, nil
+}
+
+func parseLaunchdFieldHeader(line string, seen map[string]bool) (string, string, error) {
+	if !strings.HasPrefix(line, "\t") || strings.HasPrefix(line, "\t\t") {
+		return "", "", errors.New("invalid launchd indentation")
+	}
+	key, value, ok := strings.Cut(line[1:], " = ")
+	if !ok || seen[key] {
+		return "", "", errors.New("invalid or duplicate launchd field")
+	}
+	seen[key] = true
+	return key, value, nil
+}
+
+func parseLaunchdBlockLines(key string, lines []string, start int) ([]string, int, error) {
+	if key == "LWCR" {
+		return parseLaunchdLWCRBlock(lines, start)
+	}
+	var entries []string
+	for i := start; i < len(lines)-1; i++ {
+		if lines[i] == "\t}" {
+			return entries, i, nil
+		}
+		if !strings.HasPrefix(lines[i], "\t\t") || strings.HasPrefix(lines[i], "\t\t\t") || strings.ContainsAny(lines[i], "{}") {
+			return nil, 0, fmt.Errorf("invalid launchd block %s", key)
+		}
+		entries = append(entries, lines[i][2:])
+	}
+	return nil, 0, errors.New("unterminated launchd block")
+}
+
+func parseLaunchdLWCRBlock(lines []string, start int) ([]string, int, error) {
+	var entries []string
+	for i := start; i < len(lines)-1; i++ {
+		if lines[i] == "\t}" {
+			if !validLaunchdLWCR(entries) {
+				return nil, 0, errors.New("unsupported LWCR metadata")
+			}
+			return entries, i, nil
+		}
+		entries = append(entries, lines[i])
+	}
+	return nil, 0, errors.New("unsupported LWCR metadata")
 }
 
 func blockAssignments(lines []string, separator string) (map[string]string, error) {
@@ -402,11 +430,35 @@ func invalidLaunchdField(key string) error {
 }
 
 func (s DaemonUnit) validateLaunchdScalars(scalars map[string]string) error {
-	expected := map[string]string{
+	expected := s.expectedLaunchdScalars()
+	for key, value := range expected {
+		if scalars[key] != value {
+			return invalidLaunchdField(key)
+		}
+	}
+	if err := validateAllowedLaunchdScalarKeys(scalars, expected); err != nil {
+		return err
+	}
+	// macOS 26 does not print sanitizer flags; later releases print 0x0.
+	if value, ok := scalars["sanitizer flags"]; ok && value != "0x0" {
+		return invalidLaunchdField("sanitizer flags")
+	}
+	if value, exists := scalars["job state"]; exists && value != "running" && value != "exited" {
+		return invalidLaunchdField("job state")
+	}
+	if err := validateLaunchdProperties(scalars["properties"]); err != nil {
+		return err
+	}
+	return validateLaunchdDomainASID(scalars)
+}
+
+func (s DaemonUnit) expectedLaunchdScalars() map[string]string {
+	logPath := filepath.Join(s.home, "daemon.log")
+	return map[string]string{
 		"path":                           s.path,
 		"type":                           "LaunchAgent",
-		"stdout path":                    filepath.Join(s.home, "daemon.log"),
-		"stderr path":                    filepath.Join(s.home, "daemon.log"),
+		"stdout path":                    logPath,
+		"stderr path":                    logPath,
 		"minimum runtime":                "10",
 		"exit timeout":                   "45",
 		"spawn type":                     "daemon (3)",
@@ -417,18 +469,12 @@ func (s DaemonUnit) validateLaunchdScalars(scalars map[string]string) error {
 		"jetsam thread limit":            "32",
 		"cpumon":                         "default",
 	}
-	for key, value := range expected {
-		if scalars[key] != value {
-			return invalidLaunchdField(key)
-		}
-	}
-	allowed := map[string]bool{}
+}
+
+func validateAllowedLaunchdScalarKeys(scalars, expected map[string]string) error {
+	allowed := make(map[string]bool, len(expected)+25)
 	for key := range expected {
 		allowed[key] = true
-	}
-	// macOS 26 does not print sanitizer flags; later releases print 0x0.
-	if value, ok := scalars["sanitizer flags"]; ok && value != "0x0" {
-		return invalidLaunchdField("sanitizer flags")
 	}
 	for _, key := range []string{
 		"sanitizer flags",
@@ -463,14 +509,12 @@ func (s DaemonUnit) validateLaunchdScalars(scalars map[string]string) error {
 			return invalidLaunchdField(key)
 		}
 	}
-	if value, exists := scalars["job state"]; exists && value != "running" && value != "exited" {
-		return invalidLaunchdField("job state")
-	}
-	if err := validateLaunchdProperties(scalars["properties"]); err != nil {
-		return err
-	}
-	asid, e := decimal(scalars["asid"], 64)
-	if e != nil || asid == 0 || scalars["domain"] != "gui/"+strconv.Itoa(os.Getuid())+" ["+scalars["asid"]+"]" {
+	return nil
+}
+
+func validateLaunchdDomainASID(scalars map[string]string) error {
+	asid, err := decimal(scalars["asid"], 64)
+	if err != nil || asid == 0 || scalars["domain"] != "gui/"+strconv.Itoa(os.Getuid())+" ["+scalars["asid"]+"]" {
 		return invalidLaunchdField("domain/asid")
 	}
 	return nil
@@ -533,40 +577,51 @@ var (
 
 func parseLaunchdDiagnostics(scalars map[string]string, job *LaunchdObservation) error {
 	for key, value := range scalars {
-		switch key {
-		case "last exit code":
-			if err := parseLaunchdExitCode(value, job); err != nil {
-				return err
-			}
-		case "last terminating signal":
-			if err := parseLaunchdSignal(value, job); err != nil {
-				return err
-			}
-		case "last exit reason":
-			if !launchdOSReasonPattern.MatchString(value) {
-				return invalidLaunchdField(key)
-			}
-			job.OSReason = value
-		case "BTM uuid":
-			if !launchdBTMUUIDPattern.MatchString(value) {
-				return invalidLaunchdField(key)
-			}
-		case "immediate reason":
-			if !slices.Contains([]string{"speculative", "non-ipc demand", "semaphore", "inefficient", "one-shot"}, value) {
-				return invalidLaunchdField(key)
-			}
-		case "checked allocations":
-			if !launchdCheckedAllocPat.MatchString(value) {
-				return invalidLaunchdField(key)
-			}
-		case "checked allocations reason":
-			if value != "no host" {
-				return invalidLaunchdField(key)
-			}
-		case "checked allocations flags":
-			if value != "0x0" {
-				return invalidLaunchdField(key)
-			}
+		if err := parseLaunchdDiagnosticField(key, value, job); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func parseLaunchdDiagnosticField(key, value string, job *LaunchdObservation) error {
+	switch key {
+	case "last exit code":
+		return parseLaunchdExitCode(value, job)
+	case "last terminating signal":
+		return parseLaunchdSignal(value, job)
+	case "last exit reason":
+		if !launchdOSReasonPattern.MatchString(value) {
+			return invalidLaunchdField(key)
+		}
+		job.OSReason = value
+		return nil
+	default:
+		return validateLaunchdDiagnosticScalar(key, value)
+	}
+}
+
+func validateLaunchdDiagnosticScalar(key, value string) error {
+	switch key {
+	case "BTM uuid":
+		if !launchdBTMUUIDPattern.MatchString(value) {
+			return invalidLaunchdField(key)
+		}
+	case "immediate reason":
+		if !slices.Contains([]string{"speculative", "non-ipc demand", "semaphore", "inefficient", "one-shot"}, value) {
+			return invalidLaunchdField(key)
+		}
+	case "checked allocations":
+		if !launchdCheckedAllocPat.MatchString(value) {
+			return invalidLaunchdField(key)
+		}
+	case "checked allocations reason":
+		if value != "no host" {
+			return invalidLaunchdField(key)
+		}
+	case "checked allocations flags":
+		if value != "0x0" {
+			return invalidLaunchdField(key)
 		}
 	}
 	return nil
@@ -605,6 +660,16 @@ func validateLaunchdState(job *LaunchdObservation) error {
 	if job.PID != 0 && job.Runs == 0 {
 		return invalidLaunchdField("pid/runs")
 	}
+	if err := validateLaunchdStatePID(job); err != nil {
+		return err
+	}
+	if job.State == "not running" && !hasLaunchdExitHistory(job) && job.Runs != 0 {
+		return invalidLaunchdField("idle history")
+	}
+	return nil
+}
+
+func validateLaunchdStatePID(job *LaunchdObservation) error {
 	switch job.State {
 	// xpcproxy is the native state between spawn and exec of the job's program.
 	case "running", "xpcproxy":
@@ -619,75 +684,98 @@ func validateLaunchdState(job *LaunchdObservation) error {
 	default:
 		return invalidLaunchdField("state")
 	}
-	if job.State == "not running" && job.ExitCode == nil && job.Signal == nil && job.OSReason == "" && job.Runs != 0 {
-		return invalidLaunchdField("idle history")
-	}
 	return nil
+}
+
+func hasLaunchdExitHistory(job *LaunchdObservation) bool {
+	return job.ExitCode != nil || job.Signal != nil || job.OSReason != ""
 }
 
 func (s DaemonUnit) parseLaunchdBlocks(scalars map[string]string, blocks map[string][]string, job *LaunchdObservation) error {
 	for key, lines := range blocks {
-		switch key {
-		case "LWCR":
-		case "arguments":
-			if len(lines) != 3 || lines[0] != scalars["program"] || !launchdServeArguments(lines) {
-				return invalidLaunchdField(key)
-			}
-			job.Definition.Executable = lines[0]
-		case "environment", "default environment", "inherited environment", "semaphores":
-			if err := s.parseLaunchdAssignmentBlock(key, lines, job); err != nil {
-				return err
-			}
-		case "probabilistic guard malloc policy":
-			// macOS 15 prints this fixed two-entry policy block.
-			values, e := blockAssignments(lines, " = ")
-			if e != nil || len(values) != 2 || values["activation rate"] != "1/1000" || values["sample rate"] != "1/0" {
-				return invalidLaunchdField(key)
-			}
-		case "resource coalition", "jetsam coalition":
-			if err := s.validateLaunchdCoalition(key, lines); err != nil {
-				return err
-			}
-		default:
+		if err := s.parseLaunchdBlock(key, lines, scalars, job); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s DaemonUnit) parseLaunchdBlock(key string, lines []string, scalars map[string]string, job *LaunchdObservation) error {
+	switch key {
+	case "LWCR":
+		return nil
+	case "arguments":
+		if len(lines) != 3 || lines[0] != scalars["program"] || !launchdServeArguments(lines) {
 			return invalidLaunchdField(key)
 		}
+		job.Definition.Executable = lines[0]
+		return nil
+	case "environment", "default environment", "inherited environment", "semaphores":
+		return s.parseLaunchdAssignmentBlock(key, lines, job)
+	case "probabilistic guard malloc policy":
+		return validateLaunchdGuardMallocPolicy(key, lines)
+	case "resource coalition", "jetsam coalition":
+		return s.validateLaunchdCoalition(key, lines)
+	default:
+		return invalidLaunchdField(key)
+	}
+}
+
+func validateLaunchdGuardMallocPolicy(key string, lines []string) error {
+	// macOS 15 prints this fixed two-entry policy block.
+	values, err := blockAssignments(lines, " = ")
+	if err != nil || len(values) != 2 || values["activation rate"] != "1/1000" || values["sample rate"] != "1/0" {
+		return invalidLaunchdField(key)
 	}
 	return nil
 }
 
 func (s DaemonUnit) parseLaunchdAssignmentBlock(key string, lines []string, job *LaunchdObservation) error {
-	values, e := blockAssignments(lines, " => ")
-	if e != nil {
+	values, err := blockAssignments(lines, " => ")
+	if err != nil {
 		return invalidLaunchdField(key)
 	}
 	switch key {
 	case "environment":
-		if value, ok := values["OSLogRateLimit"]; ok && value != "64" {
-			return invalidLaunchdField(key)
+		environment, err := s.parseLaunchdEnvironment(values)
+		if err != nil {
+			return err
 		}
-		if values["XPC_SERVICE_NAME"] != s.name {
-			return invalidLaunchdField(key)
-		}
-		delete(values, "OSLogRateLimit")
-		delete(values, "XPC_SERVICE_NAME")
-		for name := range values {
-			if !slices.Contains([]string{"PATH", "ALBEDO_HOME", "ALBEDO_DAEMON", "ALBEDO_ROOT"}, name) {
-				return invalidLaunchdField("environment " + name)
-			}
-		}
-		job.Definition.Environment = values
+		job.Definition.Environment = environment
 	case "default environment":
 		if len(values) != 1 || values["PATH"] != "/usr/bin:/bin:/usr/sbin:/sbin" {
 			return invalidLaunchdField(key)
 		}
 	case "inherited environment":
-		for name, value := range values {
-			if (name != "SSH_AUTH_SOCK" && name != "DISPLAY") || value == "" || ambiguousLaunchd(value) {
-				return invalidLaunchdField(key)
-			}
-		}
+		return validateLaunchdInheritedEnvironment(key, values)
 	case "semaphores":
 		if len(values) != 1 || values["successful exit"] != "0" {
+			return invalidLaunchdField(key)
+		}
+	}
+	return nil
+}
+
+func (s DaemonUnit) parseLaunchdEnvironment(values map[string]string) (map[string]string, error) {
+	if value, ok := values["OSLogRateLimit"]; ok && value != "64" {
+		return nil, invalidLaunchdField("environment")
+	}
+	if values["XPC_SERVICE_NAME"] != s.name {
+		return nil, invalidLaunchdField("environment")
+	}
+	delete(values, "OSLogRateLimit")
+	delete(values, "XPC_SERVICE_NAME")
+	for name := range values {
+		if !slices.Contains([]string{"PATH", "ALBEDO_HOME", "ALBEDO_DAEMON", "ALBEDO_ROOT"}, name) {
+			return nil, invalidLaunchdField("environment " + name)
+		}
+	}
+	return values, nil
+}
+
+func validateLaunchdInheritedEnvironment(key string, values map[string]string) error {
+	for name, value := range values {
+		if (name != "SSH_AUTH_SOCK" && name != "DISPLAY") || value == "" || ambiguousLaunchd(value) {
 			return invalidLaunchdField(key)
 		}
 	}
@@ -764,43 +852,55 @@ func validLaunchdLWCR(lines []string) bool {
 func (p *lwcrParser) step(line string) bool {
 	switch p.state {
 	case lwcrFields:
-		if line == "\t\t\"reqs\" => {" {
-			if len(p.fields) != 0 || p.closedRequirements {
-				return false
-			}
-			p.state = lwcrRequirements
-			return true
-		}
-		return launchdLWCScalar(line, "\t\t", p.fields)
+		return p.stepFields(line)
 	case lwcrRequirements:
-		switch {
-		case line == "\t\t}":
-			p.state, p.closedRequirements = lwcrFields, true
-			return true
-		case line == "\t\t\t\"cdhash\" => {" && !p.closedCDHash:
-			p.state = lwcrCDHash
-			return true
-		default:
-			return launchdLWCScalar(line, "\t\t\t", p.requirements)
-		}
+		return p.stepRequirements(line)
 	case lwcrCDHash:
-		switch {
-		case line == "\t\t\t}":
-			if !p.closedList || p.hashes == 0 {
-				return false
-			}
-			p.state, p.closedCDHash = lwcrRequirements, true
-			return true
-		case line == "\t\t\t\t\"$in\" => [" && !p.closedList:
-			p.state = lwcrCDHashList
-			return true
-		default:
-			return false
-		}
+		return p.stepCDHash(line)
 	case lwcrCDHashList:
 		return p.stepCDHashList(line)
 	}
 	return false
+}
+
+func (p *lwcrParser) stepFields(line string) bool {
+	if line == "\t\t\"reqs\" => {" {
+		if len(p.fields) != 0 || p.closedRequirements {
+			return false
+		}
+		p.state = lwcrRequirements
+		return true
+	}
+	return launchdLWCScalar(line, "\t\t", p.fields)
+}
+
+func (p *lwcrParser) stepRequirements(line string) bool {
+	switch {
+	case line == "\t\t}":
+		p.state, p.closedRequirements = lwcrFields, true
+		return true
+	case line == "\t\t\t\"cdhash\" => {" && !p.closedCDHash:
+		p.state = lwcrCDHash
+		return true
+	default:
+		return launchdLWCScalar(line, "\t\t\t", p.requirements)
+	}
+}
+
+func (p *lwcrParser) stepCDHash(line string) bool {
+	switch {
+	case line == "\t\t\t}":
+		if !p.closedList || p.hashes == 0 {
+			return false
+		}
+		p.state, p.closedCDHash = lwcrRequirements, true
+		return true
+	case line == "\t\t\t\t\"$in\" => [" && !p.closedList:
+		p.state = lwcrCDHashList
+		return true
+	default:
+		return false
+	}
 }
 
 func (p *lwcrParser) stepCDHashList(line string) bool {
@@ -878,72 +978,99 @@ const launchdRemovedProblem = "service file removed while launchd still holds th
 
 func (s DaemonUnit) observeLaunchd(ctx context.Context) (Observation, error) {
 	observation := Observation{File: AbsentFile, Properties: map[string]string{}, Launchd: &LaunchdObservation{}}
-	info, err := os.Lstat(s.path)
-	if err == nil {
-		observation.Info = info
-		switch {
-		case s.declarative:
-			observation.File = DeclaredFile
-		case !info.Mode().IsRegular():
-			observation.File = ForeignFile
-			observation.Problem = "service file is not a regular file"
-		default:
-			observation.Data, err = readServiceFile(s.path)
-			if err != nil {
-				return observation, err
-			}
-			definition, parseErr := s.parseLaunchdDefinition(observation.Data)
-			if parseErr != nil {
-				observation.File = ForeignFile
-				observation.Problem = parseErr.Error()
-			} else {
-				observation.File = OwnedFile
-				observation.Definition = definition
-			}
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
+	if err := s.inspectLaunchdFile(&observation); err != nil {
 		return observation, err
 	}
-	output, diagnostic, err := launchdCommand(ctx, "print", s.Target())
-	if err != nil {
-		if (errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist)) && observation.File == AbsentFile {
-			return observation, nil
-		}
-		absent, domainAbsent := launchdAbsent(err, output, diagnostic, s.name, os.Getuid())
-		if domainAbsent {
-			observation.Launchd.DomainAbsent = true
-			if observation.File != AbsentFile {
-				return observation, errors.New("GUI domain unavailable with service file present")
-			}
-			return observation, nil
-		}
-		if !absent {
-			return observation, fmt.Errorf("launchctl print unavailable: %w", err)
-		}
-	} else {
-		if strings.TrimSpace(diagnostic) != "" {
-			return observation, errors.New("unexpected launchctl print diagnostic")
-		}
-		loaded, e := s.parseLaunchd(output)
-		if e != nil {
-			return observation, e
-		}
-		observation.Launchd = loaded
-		if s.declarative {
-			observation.Definition = loaded.Definition
-		} else if observation.File == AbsentFile {
-			// parseLaunchd has checked that launchd loaded it from this path.
-			observation.Problem = launchdRemovedProblem
-		}
+	done, err := s.observeLaunchdPrint(ctx, &observation)
+	if err != nil || done {
+		return observation, err
 	}
 	observation.Available = true
-	output, diagnostic, err = launchdCommand(ctx, "print-disabled", "gui/"+strconv.Itoa(os.Getuid()))
+	observation.Launchd.Disabled, err = s.observeLaunchdDisabled(ctx)
+	return observation, err
+}
+
+func (s DaemonUnit) inspectLaunchdFile(observation *Observation) error {
+	info, err := os.Lstat(s.path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
-		return observation, fmt.Errorf("launchctl print-disabled unavailable: %w", err)
+		return err
+	}
+	observation.Info = info
+	if s.declarative {
+		observation.File = DeclaredFile
+		return nil
+	}
+	if !info.Mode().IsRegular() {
+		observation.File = ForeignFile
+		observation.Problem = "service file is not a regular file"
+		return nil
+	}
+	data, err := readServiceFile(s.path)
+	if err != nil {
+		return err
+	}
+	observation.Data = data
+	definition, parseErr := s.parseLaunchdDefinition(data)
+	if parseErr != nil {
+		observation.File = ForeignFile
+		observation.Problem = parseErr.Error()
+	} else {
+		observation.File = OwnedFile
+		observation.Definition = definition
+	}
+	return nil
+}
+
+func (s DaemonUnit) observeLaunchdPrint(ctx context.Context, observation *Observation) (bool, error) {
+	output, diagnostic, err := launchdCommand(ctx, "print", s.Target())
+	if err != nil {
+		return s.handleLaunchdPrintError(err, output, diagnostic, observation)
 	}
 	if strings.TrimSpace(diagnostic) != "" {
-		return observation, errors.New("unexpected print-disabled diagnostic")
+		return false, errors.New("unexpected launchctl print diagnostic")
 	}
-	observation.Launchd.Disabled, err = parseDisabled(output, s.name)
-	return observation, err
+	loaded, err := s.parseLaunchd(output)
+	if err != nil {
+		return false, err
+	}
+	observation.Launchd = loaded
+	if s.declarative {
+		observation.Definition = loaded.Definition
+	} else if observation.File == AbsentFile {
+		// parseLaunchd has checked that launchd loaded it from this path.
+		observation.Problem = launchdRemovedProblem
+	}
+	return false, nil
+}
+
+func (s DaemonUnit) handleLaunchdPrintError(err error, output, diagnostic string, observation *Observation) (bool, error) {
+	if (errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist)) && observation.File == AbsentFile {
+		return true, nil
+	}
+	absent, domainAbsent := launchdAbsent(err, output, diagnostic, s.name, os.Getuid())
+	if domainAbsent {
+		observation.Launchd.DomainAbsent = true
+		if observation.File != AbsentFile {
+			return false, errors.New("GUI domain unavailable with service file present")
+		}
+		return true, nil
+	}
+	if !absent {
+		return false, fmt.Errorf("launchctl print unavailable: %w", err)
+	}
+	return false, nil
+}
+
+func (s DaemonUnit) observeLaunchdDisabled(ctx context.Context) (bool, error) {
+	output, diagnostic, err := launchdCommand(ctx, "print-disabled", "gui/"+strconv.Itoa(os.Getuid()))
+	if err != nil {
+		return false, fmt.Errorf("launchctl print-disabled unavailable: %w", err)
+	}
+	if strings.TrimSpace(diagnostic) != "" {
+		return false, errors.New("unexpected print-disabled diagnostic")
+	}
+	return parseDisabled(output, s.name)
 }

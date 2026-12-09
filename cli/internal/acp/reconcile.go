@@ -131,10 +131,7 @@ func (s *session) update(update any) {
 }
 
 func (s *session) durableMessage(event daemon.StreamEvent) {
-	id := event.MessageID
-	if id == "" {
-		id = event.EntryID
-	}
+	id := durableMessageID(event)
 	if id == "" {
 		s.fail("Missing durable message identity")
 		return
@@ -145,38 +142,11 @@ func (s *session) durableMessage(event daemon.StreamEvent) {
 	offset := 0
 	var unsent strings.Builder
 	for _, liveID := range event.ReplacesLiveIDs {
-		start := offset
-		boundary, hasBoundary := s.boundaries[liveID]
-		prefix, hasLive := s.live[liveID]
-		if !hasBoundary && !hasLive {
-			s.fail("Durable replacement names unknown live output")
+		nextOffset, ok := s.reconcileReplacedLive(event.Text, liveID, offset, &unsent)
+		if !ok {
 			return
 		}
-		if boundary < 0 || boundary > int64(len(event.Text)-offset) {
-			s.fail("Invalid output boundary")
-			return
-		}
-		offset += int(boundary)
-		if !utf8.ValidString(event.Text[offset:]) {
-			s.fail("Invalid output boundary")
-			return
-		}
-		if hasLive {
-			if prefix.bytes > len(event.Text)-offset {
-				s.fail("Durable text does not extend streamed output")
-				return
-			}
-			sum := sha256.Sum256([]byte(event.Text[offset : offset+prefix.bytes]))
-			if !bytes.Equal(sum[:], prefix.digest.Sum(nil)) {
-				s.fail("Durable text does not extend streamed output")
-				return
-			}
-			offset += prefix.bytes
-		}
-
-		if s.withheld[liveID] {
-			unsent.WriteString(event.Text[start:offset])
-		}
+		offset = nextOffset
 	}
 	s.durable[id] = true
 	kind := updateAgentChunk
@@ -185,7 +155,61 @@ func (s *session) durableMessage(event daemon.StreamEvent) {
 	}
 	unsent.WriteString(event.Text[offset:])
 	s.chunk(kind, id, unsent.String())
-	for _, liveID := range event.ReplacesLiveIDs {
+	s.deleteLiveEntries(event.ReplacesLiveIDs)
+}
+
+func durableMessageID(event daemon.StreamEvent) string {
+	if event.MessageID != "" {
+		return event.MessageID
+	}
+	return event.EntryID
+}
+
+func (s *session) reconcileReplacedLive(text, liveID string, offset int, unsent *strings.Builder) (int, bool) {
+	start := offset
+	boundary, hasBoundary := s.boundaries[liveID]
+	prefix, hasLive := s.live[liveID]
+	if !hasBoundary && !hasLive {
+		s.fail("Durable replacement names unknown live output")
+		return 0, false
+	}
+	if boundary < 0 || boundary > int64(len(text)-offset) {
+		s.fail("Invalid output boundary")
+		return 0, false
+	}
+	offset += int(boundary)
+	if !utf8.ValidString(text[offset:]) {
+		s.fail("Invalid output boundary")
+		return 0, false
+	}
+	if hasLive {
+		nextOffset, ok := s.matchStreamedPrefix(text, offset, prefix)
+		if !ok {
+			return 0, false
+		}
+		offset = nextOffset
+	}
+	if s.withheld[liveID] {
+		unsent.WriteString(text[start:offset])
+	}
+	return offset, true
+}
+
+func (s *session) matchStreamedPrefix(text string, offset int, prefix *streamedPrefix) (int, bool) {
+	if prefix.bytes > len(text)-offset {
+		s.fail("Durable text does not extend streamed output")
+		return 0, false
+	}
+	sum := sha256.Sum256([]byte(text[offset : offset+prefix.bytes]))
+	if !bytes.Equal(sum[:], prefix.digest.Sum(nil)) {
+		s.fail("Durable text does not extend streamed output")
+		return 0, false
+	}
+	return offset + prefix.bytes, true
+}
+
+func (s *session) deleteLiveEntries(liveIDs []string) {
+	for _, liveID := range liveIDs {
 		delete(s.live, liveID)
 		delete(s.boundaries, liveID)
 		delete(s.withheld, liveID)

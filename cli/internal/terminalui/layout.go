@@ -78,6 +78,37 @@ const (
 	SideHeight = 14
 )
 
+func (p Page) wrapNotices(width, limit int) []string {
+	var notices []string
+	for _, message := range p.Notices[max(0, len(p.Notices)-limit):] {
+		notices = append(notices, strings.Split(ansi.Wrap(message, width, ""), "\n")...)
+	}
+	return notices[max(0, len(notices)-limit):]
+}
+
+func (p Page) configureBounds(headerLen, width, body int) Page {
+	if p.DetailBounds != nil {
+		*p.DetailBounds = image.Rectangle{}
+	}
+	if p.Pick != nil {
+		p.ListBounds = &p.Pick.Bounds
+	}
+	if p.ListBounds != nil {
+		*p.ListBounds = image.Rect(0, headerLen, width, headerLen+body)
+	}
+	return p
+}
+
+func fitPageLines(lines []string, width, height int) []string {
+	if len(lines) > height {
+		lines = append(lines[:height-1], lines[len(lines)-1])
+	}
+	for i, line := range lines {
+		lines[i] = ansi.Truncate(line, width, "…")
+	}
+	return lines
+}
+
 func (p Page) Render(width, height int, chrome Chrome) string {
 	width, height = max(1, cmp.Or(width, 80)), max(1, cmp.Or(height, 24))
 	header := p.buildHeader(width, height, chrome)
@@ -87,11 +118,7 @@ func (p Page) Render(width, height int, chrome Chrome) string {
 	}
 	// Keep the latest notices and reserve at least one row for the selection.
 	limit := max(0, height-len(header)-len(footer)-1)
-	var notices []string
-	for _, message := range p.Notices[max(0, len(p.Notices)-limit):] {
-		notices = append(notices, strings.Split(ansi.Wrap(message, width, ""), "\n")...)
-	}
-	header = append(header, notices[max(0, len(notices)-limit):]...)
+	header = append(header, p.wrapNotices(width, limit)...)
 	body := max(0, height-len(header)-len(footer))
 	side := p.Detail != nil && width >= SideWidth && height >= SideHeight
 	stack := p.Detail != nil && !side && body >= 12
@@ -99,24 +126,10 @@ func (p Page) Render(width, height int, chrome Chrome) string {
 		footer = append([]string{" " + p.Summary}, footer...)
 		body--
 	}
-	if p.DetailBounds != nil {
-		*p.DetailBounds = image.Rectangle{}
-	}
-	if p.Pick != nil {
-		p.ListBounds = &p.Pick.Bounds
-	}
-	if p.ListBounds != nil {
-		*p.ListBounds = image.Rect(0, len(header), width, len(header)+body)
-	}
+	p = p.configureBounds(len(header), width, body)
 	lines := p.renderBody(header, width, body, side, stack, chrome)
 	lines = append(lines, footer...)
-	if len(lines) > height {
-		lines = append(lines[:height-1], lines[len(lines)-1])
-	}
-	for i, line := range lines {
-		lines[i] = ansi.Truncate(line, width, "…")
-	}
-	return strings.Join(lines, "\n")
+	return strings.Join(fitPageLines(lines, width, height), "\n")
 }
 
 func (p Page) buildHeader(width, height int, chrome Chrome) []string {

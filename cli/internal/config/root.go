@@ -19,38 +19,53 @@ func isAlbedoRoot(dir string) bool {
 	return true
 }
 
+func executableRoot() string {
+	executable, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	if resolved, err := filepath.EvalSymlinks(executable); err == nil {
+		executable = resolved
+	}
+	// Check exe/../.. (e.g. repo/cli/bin/albedo -> repo)
+	parent2 := filepath.Dir(filepath.Dir(executable))
+	if isAlbedoRoot(parent2) {
+		return parent2
+	}
+	parent3 := filepath.Dir(parent2)
+	if isAlbedoRoot(parent3) {
+		return parent3
+	}
+	return ""
+}
+
+func ancestorRoot(start string) string {
+	current := start
+	for {
+		if isAlbedoRoot(current) {
+			return current
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return ""
+		}
+		current = parent
+	}
+}
+
 func ProjectRoot(buildRoot string) string {
 	if env := os.Getenv("ALBEDO_ROOT"); env != "" && isAlbedoRoot(env) {
 		return env
 	}
-	if exe, err := os.Executable(); err == nil {
-		if resolved, err := filepath.EvalSymlinks(exe); err == nil {
-			exe = resolved
-		}
-		// Check exe/../.. (e.g. repo/cli/bin/albedo -> repo)
-		parent2 := filepath.Dir(filepath.Dir(exe))
-		if isAlbedoRoot(parent2) {
-			return parent2
-		}
-		parent3 := filepath.Dir(parent2)
-		if isAlbedoRoot(parent3) {
-			return parent3
-		}
+	if root := executableRoot(); root != "" {
+		return root
 	}
 	if buildRoot != "" && isAlbedoRoot(buildRoot) {
 		return buildRoot
 	}
 	if cwd, err := os.Getwd(); err == nil {
-		cur := cwd
-		for {
-			if isAlbedoRoot(cur) {
-				return cur
-			}
-			parent := filepath.Dir(cur)
-			if parent == cur {
-				break
-			}
-			cur = parent
+		if root := ancestorRoot(cwd); root != "" {
+			return root
 		}
 	}
 	if buildRoot != "" {

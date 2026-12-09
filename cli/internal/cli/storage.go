@@ -103,30 +103,38 @@ func renderCleanup(cmd *cobra.Command, plan storage.CleanupPlan) error {
 	if err := storagePrint(cmd.OutOrStdout(), preview, false); err != nil {
 		return err
 	}
+	_, err := fmt.Fprint(cmd.OutOrStdout(), formatCleanupActions(preview, options))
+	return err
+}
+
+func formatCleanupActions(preview daemon.StorageReport, options storage.CleanupOptions) string {
 	var text strings.Builder
 	if len(options.Sessions) > 0 {
 		for _, id := range options.Sessions {
 			fmt.Fprintf(&text, "Permanently delete session %s\n", id)
 		}
-	} else {
-		if options.All {
-			fmt.Fprintf(&text, "Remove %d unused Python state files and %d old backups. Keep %d recent migration backups and all sessions.\n", len(preview.OldKernels), len(preview.OldBackups), preview.RecentBackupCount)
-		} else {
-			if options.OldKernels {
-				for _, file := range preview.OldKernels {
-					fmt.Fprintf(&text, "Remove %s\n", file.Path)
-				}
-			}
-			if options.Backups {
-				for _, file := range preview.OldBackups {
-					fmt.Fprintf(&text, "Remove %s\n", file.Path)
-				}
-			}
-		}
-		if options.Vacuum {
-			fmt.Fprintf(&text, "Shrink the database to reclaim up to %s of unused disk space.\n", storageSize(preview.DB.FreePages*preview.DB.PageSize))
+		return text.String()
+	}
+	writeCleanupFiles(&text, preview, options)
+	if options.Vacuum {
+		fmt.Fprintf(&text, "Shrink the database to reclaim up to %s of unused disk space.\n", storageSize(preview.DB.FreePages*preview.DB.PageSize))
+	}
+	return text.String()
+}
+
+func writeCleanupFiles(text *strings.Builder, preview daemon.StorageReport, options storage.CleanupOptions) {
+	if options.All {
+		fmt.Fprintf(text, "Remove %d unused Python state files and %d old backups. Keep %d recent migration backups and all sessions.\n", len(preview.OldKernels), len(preview.OldBackups), preview.RecentBackupCount)
+		return
+	}
+	if options.OldKernels {
+		for _, file := range preview.OldKernels {
+			fmt.Fprintf(text, "Remove %s\n", file.Path)
 		}
 	}
-	_, err := fmt.Fprint(cmd.OutOrStdout(), text.String())
-	return err
+	if options.Backups {
+		for _, file := range preview.OldBackups {
+			fmt.Fprintf(text, "Remove %s\n", file.Path)
+		}
+	}
 }

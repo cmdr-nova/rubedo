@@ -111,44 +111,65 @@ func matchTokenPrefix(q []rune, tokens []searchToken) (Rank, []int, bool) {
 	return Rank{}, nil, false
 }
 
-func matchTokenChain(q []rune, rawField string, tokens []searchToken) (rank Rank, hits []int, ok bool) {
+type tokenChainMatcher struct {
+	query   []rune
+	tokens  []searchToken
+	maxSkip int
+}
+
+func (matcher tokenChainMatcher) match(start, queryIndex, tokenIndex, skips int) (int, []int, bool) {
+	if queryIndex == len(matcher.query) {
+		return 78 - start*2 - skips*8, nil, true
+	}
+	if tokenIndex >= len(matcher.tokens) {
+		return 0, nil, false
+	}
+	score, hits, ok := matcher.matchTokenPrefix(start, queryIndex, tokenIndex, skips)
+	if skips >= matcher.maxSkip {
+		return score, hits, ok
+	}
+	skipScore, skipHits, found := matcher.match(start, queryIndex, tokenIndex+1, skips+1)
+	if found && (!ok || skipScore > score) {
+		return skipScore, skipHits, true
+	}
+	return score, hits, ok
+}
+
+func (matcher tokenChainMatcher) matchTokenPrefix(start, queryIndex, tokenIndex, skips int) (int, []int, bool) {
+	token := matcher.tokens[tokenIndex]
+	limit := min(len(token.text), len(matcher.query)-queryIndex)
+	for length := limit; length >= 1; length-- {
+		if !slices.Equal(token.text[:length], matcher.query[queryIndex:queryIndex+length]) {
+			continue
+		}
+		tailScore, tailHits, found := matcher.match(start, queryIndex+length, tokenIndex+1, skips)
+		if found {
+			return tailScore + (length-1)*3, append(rangeHits(token.start, length), tailHits...), true
+		}
+	}
+	return 0, nil, false
+}
+
+func matchTokenChain(query []rune, rawField string, tokens []searchToken) (Rank, []int, bool) {
 	spaceWords := len(strings.Fields(rawField))
-	if spaceWords > 2 || len(q) < 2 || len(tokens) < 2 {
+	if spaceWords > 2 || len(query) < 2 || len(tokens) < 2 {
 		return Rank{}, nil, false
 	}
 	maxSkip := 0
 	if spaceWords == 1 && len(tokens) <= 5 {
 		maxSkip = 1
 	}
-	var chain func(start, qi, ti, skips int) (int, []int, bool)
-	chain = func(start, qi, ti, skips int) (score int, hits []int, ok bool) {
-		if qi == len(q) {
-			return 78 - start*2 - skips*8, nil, true
+	matcher := tokenChainMatcher{query: query, tokens: tokens, maxSkip: maxSkip}
+	var rank Rank
+	var hits []int
+	ok := false
+	for start, token := range tokens {
+		if token.text[0] != query[0] {
+			continue
 		}
-		if ti >= len(tokens) {
-			return 0, nil, false
-		}
-		t := tokens[ti]
-		for n := min(len(t.text), len(q)-qi); n >= 1; n-- {
-			if slices.Equal(t.text[:n], q[qi:qi+n]) {
-				if sc, h, found := chain(start, qi+n, ti+1, skips); found {
-					score, hits, ok = sc+(n-1)*3, append(rangeHits(t.start, n), h...), true
-					break
-				}
-			}
-		}
-		if skips < maxSkip {
-			if sc, h, found := chain(start, qi, ti+1, skips+1); found && (!ok || sc > score) {
-				score, hits, ok = sc, h, true
-			}
-		}
-		return score, hits, ok
-	}
-	for st, t := range tokens {
-		if t.text[0] == q[0] {
-			if sc, h, found := chain(st, 0, st, 0); found && (!ok || sc > rank[2]) {
-				rank, hits, ok = Rank{3, 0, sc}, h, true
-			}
+		score, candidateHits, found := matcher.match(start, 0, start, 0)
+		if found && (!ok || score > rank[2]) {
+			rank, hits, ok = Rank{3, 0, score}, candidateHits, true
 		}
 	}
 	if ok && hits[0] == tokens[0].start {

@@ -27,30 +27,16 @@ func LaunchdDrift(observation loginservice.Observation) bool {
 
 func classifyLaunchd(observation loginservice.Observation, found Discovery) ServiceClass {
 	job := observation.Launchd
-	if observation.File == loginservice.AbsentFile && !job.Loaded && observation.Problem == "" {
-		return NoService
+	if class, decided := classifyLaunchdFileState(observation, job); decided {
+		return class
 	}
-	if observation.Problem != "" || (observation.File != loginservice.OwnedFile && observation.File != loginservice.DeclaredFile) {
-		return UnsafeService
-	}
-	if observation.File == loginservice.DeclaredFile && !job.Loaded {
-		return UnsafeService
-	}
-	if found.Kind == Running {
-		if found.Server.Pid <= 0 || found.Server.Pid != found.Snapshot.Pid || found.Snapshot.InstanceID == "" || found.Snapshot.InstanceID != found.Server.InstanceID {
-			return UnsafeService
-		}
-		if !job.Loaded || job.PID != found.Server.Pid {
-			return StandaloneBeside
-		}
-		if job.State == "running" {
-			return ManagedService
-		}
+	if class, decided := classifyLaunchdRunning(job, found); decided {
+		return class
 	}
 	if !job.Loaded {
 		return UnloadedService
 	}
-	if found.Kind == Stopping || job.State == "SIGTERMed" || job.State == "running" || job.State == "xpcproxy" {
+	if isLaunchdTransitioning(job, found) {
 		return ServiceTransition
 	}
 	if job.State == "spawn scheduled" || launchdRunFailed(job) {
@@ -62,27 +48,63 @@ func classifyLaunchd(observation loginservice.Observation, found Discovery) Serv
 	return UnsafeService
 }
 
+func classifyLaunchdFileState(observation loginservice.Observation, job *loginservice.LaunchdObservation) (ServiceClass, bool) {
+	if observation.File == loginservice.AbsentFile && !job.Loaded && observation.Problem == "" {
+		return NoService, true
+	}
+	if observation.Problem != "" || (observation.File != loginservice.OwnedFile && observation.File != loginservice.DeclaredFile) {
+		return UnsafeService, true
+	}
+	if observation.File == loginservice.DeclaredFile && !job.Loaded {
+		return UnsafeService, true
+	}
+	return "", false
+}
+
+func classifyLaunchdRunning(job *loginservice.LaunchdObservation, found Discovery) (ServiceClass, bool) {
+	if found.Kind != Running {
+		return "", false
+	}
+	if !hasVerifiedRunningDaemon(found) {
+		return UnsafeService, true
+	}
+	if !job.Loaded || job.PID != found.Server.Pid {
+		return StandaloneBeside, true
+	}
+	if job.State == "running" {
+		return ManagedService, true
+	}
+	return "", false
+}
+
+func hasVerifiedRunningDaemon(found Discovery) bool {
+	return found.Server.Pid > 0 &&
+		found.Server.Pid == found.Snapshot.Pid &&
+		found.Snapshot.InstanceID != "" &&
+		found.Snapshot.InstanceID == found.Server.InstanceID
+}
+
+func isLaunchdTransitioning(job *loginservice.LaunchdObservation, found Discovery) bool {
+	if found.Kind == Stopping {
+		return true
+	}
+	switch job.State {
+	case "SIGTERMed", "running", "xpcproxy":
+		return true
+	}
+	return false
+}
+
 func observeLaunchdIdentity(ctx context.Context, home string, view ServiceView) (ServiceView, error) {
 	view.Class = ClassifyService(view.Observation, view.Discovery)
 	view.Problem = view.Observation.Problem
 	if view.Class != ManagedService {
 		return view, nil
 	}
-	record, recordErr := os.DirFS(filepath.Clean(home)).Open("daemon.json")
-	if recordErr != nil {
+	if !daemonRecordMatches(home, view.Discovery.Snapshot) {
 		view.Class = ServiceTransition
 		view.Problem = "daemon record changed while checking daemon identity"
-		return view, nil //nolint:nilerr // record change is reported as ServiceTransition in ServiceView
-	}
-	data, recordErr := io.ReadAll(io.LimitReader(record, 64*1024+1))
-	_ = record.Close()
-	var snapshot daemon.ConnectionSnapshot
-	// daemon.json carries no instance ID; discovery authenticated it through /server.
-	found := view.Discovery.Snapshot
-	if recordErr != nil || len(data) > 64*1024 || json.Unmarshal(data, &snapshot) != nil || snapshot.Pid != found.Pid || snapshot.Token != found.Token || snapshot.Port != found.Port || (snapshot.InstanceID != "" && snapshot.InstanceID != found.InstanceID) {
-		view.Class = ServiceTransition
-		view.Problem = "daemon record changed while checking daemon identity"
-		return view, nil //nolint:nilerr // record mismatch is reported as ServiceTransition in ServiceView
+		return view, nil
 	}
 	after, err := view.Unit.Observe(ctx)
 	if err != nil {
@@ -90,12 +112,42 @@ func observeLaunchdIdentity(ctx context.Context, home string, view ServiceView) 
 		view.Problem = err.Error()
 		return view, nil //nolint:nilerr // observation error is reported as UnknownService in ServiceView
 	}
-	beforeJob, afterJob := view.Observation.Launchd, after.Launchd
-	if afterJob == nil || ClassifyService(after, view.Discovery) != ManagedService || beforeJob.Path != afterJob.Path || beforeJob.PID != afterJob.PID || beforeJob.Runs != afterJob.Runs || !SameServiceDefinition(beforeJob.Definition, afterJob.Definition) {
+	if !launchdIdentityUnchanged(view.Observation, after, view.Discovery) {
 		view.Class = ServiceTransition
 		view.Problem = "service changed while checking daemon identity"
 	}
 	return view, nil
+}
+
+func daemonRecordMatches(home string, found daemon.ConnectionSnapshot) bool {
+	record, err := os.DirFS(filepath.Clean(home)).Open("daemon.json")
+	if err != nil {
+		return false
+	}
+	data, err := io.ReadAll(io.LimitReader(record, 64*1024+1))
+	_ = record.Close()
+	if err != nil || len(data) > 64*1024 {
+		return false
+	}
+	var snapshot daemon.ConnectionSnapshot
+	if json.Unmarshal(data, &snapshot) != nil {
+		return false
+	}
+	// daemon.json carries no instance ID; discovery authenticated it through /server.
+	return snapshot.Pid == found.Pid &&
+		snapshot.Token == found.Token &&
+		snapshot.Port == found.Port &&
+		(snapshot.InstanceID == "" || snapshot.InstanceID == found.InstanceID)
+}
+
+func launchdIdentityUnchanged(before, after loginservice.Observation, found Discovery) bool {
+	beforeJob, afterJob := before.Launchd, after.Launchd
+	return afterJob != nil &&
+		ClassifyService(after, found) == ManagedService &&
+		beforeJob.Path == afterJob.Path &&
+		beforeJob.PID == afterJob.PID &&
+		beforeJob.Runs == afterJob.Runs &&
+		SameServiceDefinition(beforeJob.Definition, afterJob.Definition)
 }
 
 // LaunchdStartError refuses a start the registration cannot safely make.

@@ -80,9 +80,7 @@ func (connector *connector) startLaunchd(ctx context.Context) (*daemon.Connectio
 		return nil, err
 	}
 	if view.Class == localdaemon.ManagedService {
-		return daemon.Attach(ctx, view.Discovery.Snapshot, func(ctx context.Context) (daemon.ConnectionSnapshot, error) {
-			return localdaemon.Rediscover(ctx, connector.options.HomeDir)
-		})
+		return connector.attachManaged(ctx, view.Discovery.Snapshot)
 	}
 	if err = view.LaunchdStartError(); err != nil {
 		return nil, err
@@ -90,58 +88,69 @@ func (connector *connector) startLaunchd(ctx context.Context) (*daemon.Connectio
 	mark := localdaemon.MarkLogStart(connector.options.HomeDir)
 	switch view.Class {
 	case localdaemon.UnloadedService, localdaemon.ServiceIdle:
-		if localdaemon.HomeHeld(connector.options.HomeDir) {
-			return nil, errors.New("home is held; service start refused")
-		}
-		if !unchangedLaunchdFile(view) {
-			return nil, errors.New("service file changed before start; left in place")
-		}
-		current, observeErr := localdaemon.ObserveService(ctx, connector.options.HomeDir)
-		if observeErr != nil {
-			return nil, observeErr
-		}
-		if !sameLaunchdContract(view.Observation, current.Observation) || !unchangedLaunchdFile(view) || !localdaemon.SameServiceDefinition(view.Observation.Definition, current.Observation.Definition) {
-			return nil, errors.New("service changed before start; configuration left in place")
-		}
-		if err = current.LaunchdStartError(); err != nil {
-			return nil, err
-		}
-		if current.Class == localdaemon.ManagedService {
-			return daemon.Attach(ctx, current.Discovery.Snapshot, func(ctx context.Context) (daemon.ConnectionSnapshot, error) {
-				return localdaemon.Rediscover(ctx, connector.options.HomeDir)
-			})
-		}
-		if current.Class != view.Class {
-			return connector.awaitLaunchd(ctx, view.Observation, false, mark)
-		}
-		if localdaemon.HomeHeld(connector.options.HomeDir) {
-			return nil, errors.New("home is held; service start refused")
-		}
-		if err = ctx.Err(); err != nil {
-			return nil, err
-		}
-		verb := "kickstart"
-		if view.Class == localdaemon.UnloadedService {
-			verb = "bootstrap"
-			err = view.Unit.Bootstrap(ctx)
-		} else {
-			err = view.Unit.Kickstart(ctx)
-		}
-		if err != nil {
-			return nil, launchdPartial(ctx, view.Unit, verb, err)
-		}
+		return connector.startInactiveLaunchd(ctx, view, mark)
 	case localdaemon.ServiceRetrying, localdaemon.ServiceTransition:
+		return connector.awaitLaunchd(ctx, view.Observation, false, mark)
 	case localdaemon.NoService, localdaemon.StandaloneBeside:
 		return nil, &localdaemon.ServicePolicyChangedError{}
 	case localdaemon.ManagedService, localdaemon.UnsafeService, localdaemon.UnknownService:
 		return nil, view.MutationError()
 	}
-	submitted := view.Class == localdaemon.ServiceIdle || view.Class == localdaemon.UnloadedService
-	connection, readyErr := connector.awaitLaunchd(ctx, view.Observation, submitted, mark)
-	if readyErr != nil && submitted {
+	return nil, view.MutationError()
+}
+
+func (connector *connector) startInactiveLaunchd(ctx context.Context, view localdaemon.ServiceView, mark localdaemon.LogStart) (*daemon.Connection, error) {
+	if localdaemon.HomeHeld(connector.options.HomeDir) {
+		return nil, errors.New("home is held; service start refused")
+	}
+	if !unchangedLaunchdFile(view) {
+		return nil, errors.New("service file changed before start; left in place")
+	}
+	current, err := localdaemon.ObserveService(ctx, connector.options.HomeDir)
+	if err != nil {
+		return nil, err
+	}
+	if !sameLaunchdContract(view.Observation, current.Observation) || !unchangedLaunchdFile(view) || !localdaemon.SameServiceDefinition(view.Observation.Definition, current.Observation.Definition) {
+		return nil, errors.New("service changed before start; configuration left in place")
+	}
+	if err = current.LaunchdStartError(); err != nil {
+		return nil, err
+	}
+	if current.Class == localdaemon.ManagedService {
+		return connector.attachManaged(ctx, current.Discovery.Snapshot)
+	}
+	if current.Class != view.Class {
+		return connector.awaitLaunchd(ctx, view.Observation, false, mark)
+	}
+	if localdaemon.HomeHeld(connector.options.HomeDir) {
+		return nil, errors.New("home is held; service start refused")
+	}
+	if err = submitLaunchdStartUnit(ctx, view); err != nil {
+		return nil, err
+	}
+	connection, readyErr := connector.awaitLaunchd(ctx, view.Observation, true, mark)
+	if readyErr != nil {
 		return nil, launchdPartial(ctx, view.Unit, "service start", readyErr)
 	}
-	return connection, readyErr
+	return connection, nil
+}
+
+func submitLaunchdStartUnit(ctx context.Context, view localdaemon.ServiceView) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	verb := "kickstart"
+	var err error
+	if view.Class == localdaemon.UnloadedService {
+		verb = "bootstrap"
+		err = view.Unit.Bootstrap(ctx)
+	} else {
+		err = view.Unit.Kickstart(ctx)
+	}
+	if err != nil {
+		return launchdPartial(ctx, view.Unit, verb, err)
+	}
+	return nil
 }
 
 // awaitLaunchd waits as localdaemon.AwaitLaunchd does. If the job's spawn
@@ -165,30 +174,16 @@ func (connector *connector) reregisterLaunchd(ctx context.Context, stuck *locald
 	if err != nil {
 		return nil, err
 	}
-	job := view.Observation.Launchd
-	if view.Observation.File != loginservice.OwnedFile || view.Class != localdaemon.ServiceTransition || job == nil || job.State != "xpcproxy" || job.PID != stuck.PID || view.LaunchdStartError() != nil || !unchangedLaunchdFile(view) || localdaemon.HomeHeld(home) {
+	if !canReregisterLaunchd(view, stuck, home) {
 		return nil, stuck
 	}
 	_, _ = fmt.Fprintf(connector.term.Err, "daemon service %s: spawn stuck before exec (pid %d); registering it again\n", view.Unit.Name(), stuck.PID)
 	if err = view.Unit.Bootout(ctx); err != nil {
 		return nil, launchdPartial(ctx, view.Unit, "bootout", err)
 	}
-	wait, stop := context.WithTimeout(ctx, 50*time.Second)
-	defer stop()
-	var unloaded loginservice.Observation
-	for {
-		if unloaded, err = view.Unit.Observe(wait); err != nil {
-			return nil, launchdPartial(ctx, view.Unit, "bootout", err)
-		}
-		if unloaded.Problem != "" || unloaded.File != loginservice.OwnedFile || unloaded.Launchd == nil || !unchangedLaunchdFile(view) {
-			return nil, errors.New("service or file changed after bootout; file retained")
-		}
-		if !unloaded.Launchd.Loaded {
-			break
-		}
-		if err = launchdPoll(wait); err != nil {
-			return nil, launchdPartial(ctx, view.Unit, "bootout", err)
-		}
+	unloaded, err := awaitLaunchdUnloaded(ctx, view)
+	if err != nil {
+		return nil, err
 	}
 	if localdaemon.HomeHeld(home) {
 		return nil, errors.New("home holder appeared after bootout; service left unloaded, file retained")
@@ -202,6 +197,38 @@ func (connector *connector) reregisterLaunchd(ctx context.Context, stuck *locald
 		return nil, launchdPartial(ctx, view.Unit, "bootstrap", err)
 	}
 	return connection, nil
+}
+
+func canReregisterLaunchd(view localdaemon.ServiceView, stuck *localdaemon.LaunchdSpawnStuckError, home string) bool {
+	job := view.Observation.Launchd
+	return view.Observation.File == loginservice.OwnedFile &&
+		view.Class == localdaemon.ServiceTransition &&
+		job != nil &&
+		job.State == "xpcproxy" &&
+		job.PID == stuck.PID &&
+		view.LaunchdStartError() == nil &&
+		unchangedLaunchdFile(view) &&
+		!localdaemon.HomeHeld(home)
+}
+
+func awaitLaunchdUnloaded(ctx context.Context, view localdaemon.ServiceView) (loginservice.Observation, error) {
+	wait, stop := context.WithTimeout(ctx, 50*time.Second)
+	defer stop()
+	for {
+		unloaded, err := view.Unit.Observe(wait)
+		if err != nil {
+			return loginservice.Observation{}, launchdPartial(ctx, view.Unit, "bootout", err)
+		}
+		if unloaded.Problem != "" || unloaded.File != loginservice.OwnedFile || unloaded.Launchd == nil || !unchangedLaunchdFile(view) {
+			return loginservice.Observation{}, errors.New("service or file changed after bootout; file retained")
+		}
+		if !unloaded.Launchd.Loaded {
+			return unloaded, nil
+		}
+		if err = launchdPoll(wait); err != nil {
+			return loginservice.Observation{}, launchdPartial(ctx, view.Unit, "bootout", err)
+		}
+	}
 }
 
 func sameLaunchdContract(before, after loginservice.Observation) bool {
@@ -265,11 +292,10 @@ func (connector *connector) awaitLaunchdIdle(ctx context.Context, view localdaem
 		if err != nil {
 			return err
 		}
-		job := after.Launchd
-		if after.Problem != "" || (after.File != loginservice.OwnedFile && after.File != loginservice.DeclaredFile) || !unchangedLaunchdFile(view) || !sameLaunchdContract(view.Observation, after) || job.Runs != view.Observation.Launchd.Runs || (job.PID != 0 && job.PID != view.Observation.Launchd.PID) || job.Signal != nil {
+		if launchdChangedDuringShutdown(view, after) {
 			return errors.New("target stopped; service changed during shutdown; no further mutation performed")
 		}
-		if job.State == "not running" && job.PID == 0 && job.ExitCode != nil && *job.ExitCode == 0 {
+		if launchdObservedIdle(after.Launchd) {
 			_, _ = fmt.Fprintln(connector.term.Err, "target stopped; service observed idle")
 			return nil
 		}
@@ -277,6 +303,21 @@ func (connector *connector) awaitLaunchdIdle(ctx context.Context, view localdaem
 			return fmt.Errorf("target stopped; service not observed idle: %w", err)
 		}
 	}
+}
+
+func launchdChangedDuringShutdown(view localdaemon.ServiceView, after loginservice.Observation) bool {
+	if after.Problem != "" || (after.File != loginservice.OwnedFile && after.File != loginservice.DeclaredFile) {
+		return true
+	}
+	if !unchangedLaunchdFile(view) || !sameLaunchdContract(view.Observation, after) {
+		return true
+	}
+	job, initial := after.Launchd, view.Observation.Launchd
+	return job.Runs != initial.Runs || (job.PID != 0 && job.PID != initial.PID) || job.Signal != nil
+}
+
+func launchdObservedIdle(job *loginservice.LaunchdObservation) bool {
+	return job.State == "not running" && job.PID == 0 && job.ExitCode != nil && *job.ExitCode == 0
 }
 
 func launchdPoll(ctx context.Context) error {
@@ -595,19 +636,35 @@ func (connector *connector) finishLaunchdRemoval(ctx context.Context, unit login
 
 func (connector *connector) stopRemovedLaunchdDaemon(ctx context.Context, original loginservice.Observation) error {
 	view, discoverErr := localdaemon.ObserveService(ctx, connector.options.HomeDir)
+	if err := checkRemovedLaunchdDiscovery(view, original, discoverErr); err != nil {
+		return err
+	}
+	if discoverErr == nil && removedLaunchdMatchesDiscovery(view) {
+		return stopDiscoveredRemovedLaunchd(ctx, view)
+	}
+	return nil
+}
+
+func checkRemovedLaunchdDiscovery(view localdaemon.ServiceView, original loginservice.Observation, discoverErr error) error {
 	if discoverErr == nil && view.Class == localdaemon.UnknownService {
 		return fmt.Errorf("service state unavailable; registration retained: %s", view.Problem)
 	}
 	if discoverErr != nil && original.Launchd != nil && original.Launchd.PID != 0 {
 		return fmt.Errorf("daemon service runs a daemon that could not be reached; registration retained: %w", discoverErr)
 	}
+	return nil
+}
+
+func removedLaunchdMatchesDiscovery(view localdaemon.ServiceView) bool {
 	job := view.Observation.Launchd
-	if discoverErr != nil || job == nil || !job.Loaded || job.PID == 0 || job.PID != view.Discovery.Snapshot.Pid {
-		return nil
-	}
+	return job != nil && job.Loaded && job.PID != 0 && job.PID == view.Discovery.Snapshot.Pid
+}
+
+func stopDiscoveredRemovedLaunchd(ctx context.Context, view localdaemon.ServiceView) error {
+	pid := view.Observation.Launchd.PID
 	switch view.Discovery.Kind {
 	case localdaemon.Running:
-		if job.PID != view.Discovery.Server.Pid {
+		if pid != view.Discovery.Server.Pid {
 			return view.MutationError()
 		}
 		connection, err := daemon.Attach(ctx, view.Discovery.Snapshot, nil)
@@ -618,9 +675,9 @@ func (connector *connector) stopRemovedLaunchdDaemon(ctx context.Context, origin
 		if err = daemon.StopDaemon(ctx, connection, false); err != nil {
 			return err
 		}
-		return daemon.WaitForExit(ctx, job.PID)
+		return daemon.WaitForExit(ctx, pid)
 	case localdaemon.Stopping:
-		return daemon.WaitForExit(ctx, job.PID)
+		return daemon.WaitForExit(ctx, pid)
 	case localdaemon.Absent, localdaemon.Stale:
 		return nil
 	}
