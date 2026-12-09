@@ -324,32 +324,7 @@ pub fn put_key(
   let conflict = #(409, "conflict", "Account identity has different content.")
   use created <- result.try(case identified {
     [] -> {
-      let existing =
-        credential_store.values(saved, provider)
-        |> list.filter(fn(value) {
-          field(value, "type") == dyn("key")
-          && field(value, "apiKey") == dyn(key)
-          && field(value, "endpoint") == dyn(endpoint)
-        })
-      case existing {
-        [previous, ..] ->
-          case credential_store.text(previous, "_albedo_account_id") {
-            Ok(previous_id) ->
-              Error(#(
-                409,
-                "key_exists",
-                "Key already exists as account " <> previous_id <> ".",
-              ))
-            Error(Nil) -> Error(#(409, "key_exists", "Key already exists."))
-          }
-        [] -> {
-          credential_store.values(saved, provider)
-          |> list.append([value])
-          |> credential_store.put_values(saved, provider, _)
-          |> commit_creds(home, creds, _)
-          Ok(True)
-        }
-      }
+      insert_new_key(home, creds, saved, provider, key, endpoint, value)
     }
     [#(store, previous)] if store == provider ->
       case dict.take(previous, dict.keys(value)) == value {
@@ -372,6 +347,43 @@ pub fn put_key(
   {
     [public, ..] -> Ok(#(created, encode(dyn(public))))
     [] -> Error(storage_unavailable)
+  }
+}
+
+fn insert_new_key(
+  home: String,
+  creds: Object,
+  saved: Object,
+  provider: String,
+  key: String,
+  endpoint: String,
+  value: Object,
+) -> Result(Bool, Failure) {
+  let existing =
+    credential_store.values(saved, provider)
+    |> list.filter(fn(value) {
+      field(value, "type") == dyn("key")
+      && field(value, "apiKey") == dyn(key)
+      && field(value, "endpoint") == dyn(endpoint)
+    })
+  case existing {
+    [previous, ..] ->
+      case credential_store.text(previous, "_albedo_account_id") {
+        Ok(previous_id) ->
+          Error(#(
+            409,
+            "key_exists",
+            "Key already exists as account " <> previous_id <> ".",
+          ))
+        Error(Nil) -> Error(#(409, "key_exists", "Key already exists."))
+      }
+    [] -> {
+      credential_store.values(saved, provider)
+      |> list.append([value])
+      |> credential_store.put_values(saved, provider, _)
+      |> commit_creds(home, creds, _)
+      Ok(True)
+    }
   }
 }
 
