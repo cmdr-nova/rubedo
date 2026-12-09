@@ -14,12 +14,12 @@ import albedo/session/session_state
 import albedo/session/turn
 import albedo/storage/active_output_store
 import albedo_bytes/scalars
+import albedo_env/log
 import albedo_model as types
 import albedo_sdk/projection
 import albedo_sdk/store
 import albedo_sdk/transcript
 import gleam/int
-import gleam/io
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -143,7 +143,7 @@ pub fn recover_crashed(
     text ->
       case partial([#(active_output_store.Text, text, None)]) {
         Error(reason) -> {
-          io.println_error("crash output recovery skipped: " <> reason)
+          log.warning("crash output recovery skipped: " <> reason)
           False
         }
         Ok(inputs) ->
@@ -161,7 +161,7 @@ pub fn recover_crashed(
               True
             }
             Error(reason) -> {
-              io.println_error("crash output recovery failed: " <> reason)
+              log.warning("crash output recovery failed: " <> reason)
               False
             }
           }

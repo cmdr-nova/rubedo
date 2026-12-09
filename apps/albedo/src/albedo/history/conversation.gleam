@@ -31,6 +31,7 @@ import albedo/storage/transcript_rows
 import albedo/usage/cache_fade
 import albedo/usage/usage
 import albedo_bytes/scalars
+import albedo_env/log
 import albedo_model as types
 import albedo_sdk/context_block
 import albedo_sdk/conversation_text
@@ -52,7 +53,6 @@ import gleam/bool
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/int
-import gleam/io
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -644,7 +644,7 @@ pub fn heal_in(
     row_kind: Some(transcript.kind_json(healed_kind)),
     seq: position,
   ))
-  io.println_error(
+  log.warning(
     "transcript row "
     <> int.to_string(position)
     <> " of session "

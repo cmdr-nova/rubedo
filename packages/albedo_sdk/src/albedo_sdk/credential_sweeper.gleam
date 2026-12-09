@@ -7,10 +7,10 @@
 
 import albedo_clock
 import albedo_protect
+import albedo_sdk/log
 import albedo_sdk/storage
 import albedo_sdk/supervisor_owner
 import gleam/erlang/process.{type Subject}
-import gleam/io
 import gleam/otp/actor
 import gleam/otp/static_supervisor as supervisor
 import gleam/otp/supervision
@@ -60,9 +60,8 @@ fn worker(
     case albedo_protect.attempt(sweep) {
       Ok(Ok(Nil)) -> Nil
       Ok(Error(reason)) ->
-        io.println_error(label <> ": secret sweep failed: " <> reason)
-      Error(crash) ->
-        io.println_error(label <> ": secret sweep crashed: " <> crash)
+        log.warning(label <> ": secret sweep failed: " <> reason)
+      Error(crash) -> log.error(label <> ": secret sweep crashed: " <> crash)
     }
     albedo_clock.send_after(self, interval_ms, Sweep)
     actor.continue(self)

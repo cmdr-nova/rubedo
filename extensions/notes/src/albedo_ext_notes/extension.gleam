@@ -13,6 +13,7 @@ import albedo_sdk/compaction
 import albedo_sdk/extension
 import albedo_sdk/follow
 import albedo_sdk/image_codec
+import albedo_sdk/log
 import albedo_sdk/migration
 import albedo_sdk/note
 import albedo_sdk/settings
@@ -21,7 +22,6 @@ import albedo_sqlite
 import gleam/bool
 import gleam/dynamic/decode
 import gleam/int
-import gleam/io
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -259,7 +259,7 @@ fn refresh(
           Ok(#(Some(next), None))
         }
         Error(reason) -> {
-          io.println_error("notes: " <> reason)
+          log.warning("notes: " <> reason)
           Ok(#(saved, Some(reason)))
         }
       }

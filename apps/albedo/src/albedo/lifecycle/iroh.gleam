@@ -108,6 +108,7 @@ import albedo_bytes/ids
 import albedo_bytes/term
 import albedo_clock
 import albedo_env
+import albedo_env/log
 import albedo_file
 import albedo_ports
 import albedo_process/actor_call
@@ -121,7 +122,6 @@ import gleam/erlang/port.{type Port}
 import gleam/erlang/process.{type Name, type Selector, type Subject, type Timer}
 import gleam/erlang/reference.{type Reference}
 import gleam/int
-import gleam/io
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/otp/actor
@@ -465,9 +465,7 @@ pub fn supervise(
       move_ms: #(online_ms, move_confirm_ms),
       nearest: fn() { option.from_result(iroh_relay.nearest()) },
       chose: fn(relay) {
-        io.println_error(
-          "pairing: chose the relay " <> relay <> " automatically",
-        )
+        log.warning("pairing: chose the relay " <> relay <> " automatically")
       },
       timing: timing(),
       ingress:,
@@ -483,7 +481,7 @@ pub fn supervise(
         |> supervisor.start
       {
         Error(error) ->
-          io.println_error(
+          log.error(
             "pairing service could not start: " <> string.inspect(error),
           )
         Ok(started) -> {
@@ -495,7 +493,7 @@ pub fn supervise(
           case daemon_stopped {
             True ->
               process.send_abnormal_exit(started.pid, atom.create("shutdown"))
-            False -> io.println_error("pairing service stopped")
+            False -> log.warning("pairing service stopped")
           }
           pinned.erase(published(), ingress.key)
         }
@@ -944,7 +942,7 @@ fn launch_companion(state: State, binary: Result(String, Nil)) -> State {
   case pairing.relay_origin(relay) {
     Ok(_) -> Nil
     Error(Nil) ->
-      io.println_error(
+      log.warning(
         "pairing: the relay "
         <> relay
         <> " is not an HTTPS origin albedo can use. Check ALBEDO_IROH_RELAY or run albedo pair config --relay default.",
@@ -1013,7 +1011,7 @@ fn spawn(
   {
     Ok(port) -> Ok(#(port, token))
     Error(_) -> {
-      io.println_error("could not start albedo-iroh")
+      log.error("could not start albedo-iroh")
       Error(Nil)
     }
   }

@@ -14,6 +14,7 @@ import albedo_lint/capabilities
 import albedo_lint/capability_table
 import albedo_lint/extension_uses.{type Constructor, type Owner}
 import albedo_lint/layout
+import albedo_lint/sql
 import glance
 import gleam/dict.{type Dict}
 import gleam/list
@@ -22,6 +23,12 @@ import gleam/set.{type Set}
 import gleam/string
 import simplifile
 import tom
+
+/// How a generated Marmot SQL query uses the database.
+pub type SqlKind {
+  SqlRead
+  SqlWrite
+}
 
 /// A handle to an index `build` made. Copying it copies no facts.
 pub opaque type Index {
@@ -38,6 +45,8 @@ type Facts {
     /// Each table created inside one extension to that extension's name.
     table_owners: Dict(String, String),
     sql_sources: List(#(String, String)),
+    /// Generated Marmot SQL module + function name to Read vs Write.
+    sql_kinds: Dict(#(String, String), SqlKind),
     /// The tables core creates: those a first-party source outside the SDK
     /// and every extension creates.
     core_tables: Set(String),
@@ -162,6 +171,7 @@ fn build(root: String) -> Index {
       }),
       table_owners: owned_tables(schemas),
       sql_sources:,
+      sql_kinds: classify_sql_sources(sql_sources),
       core_tables: core_tables(schemas),
       native_owners: owned_natives(prefix),
       declared: table_declarations(files),
@@ -593,6 +603,105 @@ pub fn sources(index: Index) -> List(#(String, String)) {
 
 pub fn sql_sources(index: Index) -> List(#(String, String)) {
   facts(index).sql_sources
+}
+
+/// Whether the generated Marmot SQL function `function` in `module` is a
+/// read-only query or a write/mutating statement. Fragments and unknown
+/// functions return `Error(Nil)`.
+pub fn sql_kind(
+  index: Index,
+  module: String,
+  function: String,
+) -> Result(SqlKind, Nil) {
+  dict.get(facts(index).sql_kinds, #(module, function))
+}
+
+const sql_write_keywords = [
+  "insert", "update", "delete", "replace", "create", "alter", "drop", "vacuum",
+]
+
+fn classify_sql_sources(
+  sources: List(#(String, String)),
+) -> Dict(#(String, String), SqlKind) {
+  list.filter_map(sources, fn(file) {
+    let #(path, source) = file
+    use target <- result.try(generated_sql_target(path))
+    use kind <- result.map(classify_sql(source))
+    #(target, kind)
+  })
+  |> dict.from_list
+}
+
+fn generated_sql_target(path: String) -> Result(#(String, String), Nil) {
+  case string.ends_with(path, ".sql") {
+    False -> Error(Nil)
+    True -> {
+      use module_path <- result.try(layout.module_of(path))
+      case string.split(module_path, "/") |> list.reverse {
+        [function, "sql", ..reversed_prefix] ->
+          case list.reverse(reversed_prefix) {
+            [top] -> Ok(#(top <> "/generated/sql/" <> top <> "_sql", function))
+            [top, ..mid] ->
+              Ok(#(
+                top <> "/generated/sql/" <> string.join(mid, "/") <> "_sql",
+                function,
+              ))
+            [] -> Error(Nil)
+          }
+        _ -> Error(Nil)
+      }
+    }
+  }
+}
+
+fn classify_sql(source: String) -> Result(SqlKind, Nil) {
+  let is_fragment =
+    string.split(source, "\n")
+    |> list.any(fn(line) {
+      string.starts_with(string.trim(line), "-- albedo: fragment")
+    })
+  case is_fragment {
+    True -> Error(Nil)
+    False -> {
+      let tokens = sql.tokens(source)
+      let has_write =
+        list.any(tokens, fn(token) {
+          case token {
+            sql.Word(word) -> list.contains(sql_write_keywords, word)
+            _ -> False
+          }
+        })
+      let has_mutating_pragma =
+        list.any(tokens, fn(token) {
+          case token {
+            sql.Other -> True
+            sql.Word("wal_checkpoint") | sql.Word("begin") -> True
+            _ -> False
+          }
+        })
+      case tokens {
+        [sql.Word(first), ..] ->
+          case list.contains(sql_write_keywords, first) {
+            True -> Ok(SqlWrite)
+            False ->
+              case first {
+                "select" | "with" ->
+                  case has_write {
+                    True -> Ok(SqlWrite)
+                    False -> Ok(SqlRead)
+                  }
+                "pragma" ->
+                  case has_write || has_mutating_pragma {
+                    True -> Ok(SqlWrite)
+                    False -> Ok(SqlRead)
+                  }
+                _ -> Error(Nil)
+              }
+          }
+        _ -> Error(Nil)
+      }
+    }
+  }
 }
 
 fn expand_sql_includes(

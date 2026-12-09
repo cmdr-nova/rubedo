@@ -31,6 +31,7 @@ import albedo_sdk/compaction
 import albedo_sdk/compaction_prompt
 import albedo_sdk/extension
 import albedo_sdk/history as conversation
+import albedo_sdk/log
 import albedo_sdk/network_context
 import albedo_sdk/note
 import albedo_sdk/request_history as requests
@@ -43,7 +44,6 @@ import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/int
-import gleam/io
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -1005,7 +1005,7 @@ fn hear(former: Former, heard: Heard) -> Former {
         Some(#(handle, call)) ->
           case form(former, handle, call) {
             Ok(_) -> Nil
-            Error(reason) -> io.println_error("persistent-agent: " <> reason)
+            Error(reason) -> log.warning("persistent-agent: " <> reason)
           }
         None -> Nil
       }

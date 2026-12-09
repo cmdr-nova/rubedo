@@ -570,9 +570,10 @@ pub fn unused_acp_sessions(
   ledger: store.Store,
   cutoff: Int,
 ) -> Result(List(String), String) {
-  store.query(ledger, fn(db) {
-    family_sql.unused_acp_sessions(db: db, created_at: cutoff)
-  })
+  store.reading(ledger, family_sql.unused_acp_sessions(
+    db: _,
+    created_at: cutoff,
+  ))
 }
 
 pub fn claim_unused_acp(

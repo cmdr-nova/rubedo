@@ -39,6 +39,10 @@ addition to glinter's rules. The rule implementations cover
 external terms, and native UTF-8 conversion,
 [file and path bindings](#file-ownership-rule) outside
 [`albedo_file`](../packages/albedo_file/src/albedo_file.gleam),
+[daemon and extension logging](#logging-ownership-rule) through
+[`albedo_env/log`](../packages/albedo_env/src/albedo_env/log.gleam) and
+[`albedo_sdk/log`](../packages/albedo_sdk/src/albedo_sdk/log.gleam),
+[store lock order and SQL read/write separation](#store-discipline-rule),
 [unchecked identity casts](#unchecked-cast-rule),
 [text scalar operations](#text-and-token-rules) outside
 [`albedo_bytes/scalars`](../packages/albedo_bytes/src/albedo_bytes/scalars.gleam),
@@ -243,6 +247,66 @@ module outside `albedo_file` and `albedo_file/*`.
   [file_owner_test.gleam](../tools/lint/test/albedo_lint/file_owner_test.gleam)
   for the rule tests.
 
+## Logging ownership rule
+
+[`albedo_logging_owner`](../tools/lint/src/albedo_lint/rules/logging_owner.gleam)
+enforces [`albedo_env/log`](../packages/albedo_env/src/albedo_env/log.gleam) (in
+core daemon modules) and
+[`albedo_sdk/log`](../packages/albedo_sdk/src/albedo_sdk/log.gleam) (in SDK and
+extension modules) as the diagnostic logging path. It is an error in the default
+profile and checks every first-party source module (`layout.is_source` over
+`index.paths_of`).
+
+- It flags qualified calls, value references, and unqualified imports of
+  `gleam/io.{print, print_error, println, println_error}` outside its explicit
+  `edges` list, reading expressions through
+  [`expressions.gleam`](../tools/lint/src/albedo_lint/expressions.gleam).
+- Modules that print CLI protocol output, startup banners, periodic summaries,
+  structured stdout logs, exact stderr refusals before halting, or sit below
+  `albedo_env` are listed in `edges` per `gleam/io` function with a one-line
+  reason. An edge module cannot call unlisted `gleam/io` functions.
+- `albedo-lint --check-allowlists` calls `logging_owner.stale_edges` and fails
+  if any listed edge module is missing, cannot be parsed, or no longer uses that
+  `gleam/io` function. See
+  [`logging_owner.gleam`](../tools/lint/src/albedo_lint/rules/logging_owner.gleam)
+  for the current allow-list and
+  [logging_owner_test.gleam](../tools/lint/test/albedo_lint/logging_owner_test.gleam)
+  for the rule tests.
+
+## Store discipline rule
+
+[`albedo_store_discipline`](../tools/lint/src/albedo_lint/rules/store_discipline.gleam)
+enforces two storage invariants from [Change Albedo](contributing.md) across all
+first-party source modules (`layout.is_source` over `index.paths_of`). It is an
+error in the default profile.
+
+- **Writer lock order.** Inside any callback passed to `store.query`,
+  `store.query_then` (both `run` and `delivered`), `store.writing`,
+  `storage.query`, `storage.query_then`, or `storage.writing` (whether an inline
+  `fn`, a `use` binding, a pipe, or a direct function argument), the rule flags
+  calls or references to lock-taking or settings-reading functions in
+  `albedo_sdk/settings_store`, `albedo_sdk/settings`,
+  `albedo/settings/settings`, `albedo/settings/capability_preferences`, and
+  `albedo/settings/composition`. Always take the settings lock before entering a
+  store writer callback, or read published defaults from SQLite.
+- **SQL read/write separation.** The
+  [lint index](../tools/lint/src/albedo_lint/index.gleam) classifies every
+  Marmot `.sql` source via `sql.tokens` in `persistent_term` (`index.sql_kind`),
+  so rule closures hold no query map. A query is classified as read-only only
+  when it starts with `SELECT`, `WITH`, or a non-mutating `PRAGMA` and contains
+  no `INSERT`, `UPDATE`, `DELETE`, `REPLACE`, `CREATE`, `ALTER`, `DROP`, or
+  `VACUUM` tokens. Inside any `store.reading`, `storage.reading`,
+  `store.snapshot`, or `storage.snapshot` callback (including captures and piped
+  arguments), the rule flags any call to a write SQL query. Inside any
+  `store.query`, `storage.query`, `store.writing`, or `storage.writing` callback
+  whose body runs only a single read SQL query with no writes, transactions,
+  `after_commit`, or other helper calls that could write, the rule flags it as a
+  pure read queued behind the shared writer. Run pure reads through `reading` or
+  `snapshot` instead.
+- See
+  [store_discipline_test.gleam](../tools/lint/test/albedo_lint/store_discipline_test.gleam)
+  for the rule tests.
+
 ## Unchecked cast rule
 
 [`albedo_unchecked_cast`](../tools/lint/src/albedo_lint/rules/unchecked_cast.gleam)
@@ -345,10 +409,11 @@ named `estimate_*`, outside
 which owns the bytes-per-token figure.
 
 `albedo_actor_call`, `albedo_clock`, `albedo_file_owner`,
-`albedo_unchecked_cast`, `albedo_extension_raw_store`, `albedo_extension_spawn`,
-`albedo_text_decisions`, `albedo_text_scalars`, and `albedo_token_estimates` all
-filter `index.paths_of(index, source)` with `layout.is_source` so test files
-never mask a `src/` finding. Meanwhile, the top-level test directory ignores in
+`albedo_logging_owner`, `albedo_store_discipline`, `albedo_unchecked_cast`,
+`albedo_extension_raw_store`, `albedo_extension_spawn`, `albedo_text_decisions`,
+`albedo_text_scalars`, and `albedo_token_estimates` all filter
+`index.paths_of(index, source)` with `layout.is_source` so test files never mask
+a `src/` finding. Meanwhile, the top-level test directory ignores in
 [gleam.toml](../apps/albedo/gleam.toml),
 [glinter-review.toml](../test/manual/glinter-review.toml), and
 [glinter-all.toml](../test/manual/glinter-all.toml) disable the project's

@@ -18,11 +18,13 @@ import albedo_lint/rules/extension_raw_store
 import albedo_lint/rules/extension_spawn
 import albedo_lint/rules/file_owner
 import albedo_lint/rules/http_options
+import albedo_lint/rules/logging_owner
 import albedo_lint/rules/nolint_reason
 import albedo_lint/rules/package_external
 import albedo_lint/rules/process_registration
 import albedo_lint/rules/resolve_within
 import albedo_lint/rules/sqlite_close
+import albedo_lint/rules/store_discipline
 import albedo_lint/rules/table_ownership
 import albedo_lint/rules/term_codec
 import albedo_lint/rules/text_decisions
@@ -67,6 +69,8 @@ pub fn main() -> Nil {
         clock.rule(index),
         env_owner.rule(index),
         file_owner.rule(index),
+        logging_owner.rule(index),
+        store_discipline.rule(index),
         term_codec.rule(index),
         unchecked_cast.rule(index),
         unicode_owner.rule(index),
@@ -96,6 +100,8 @@ fn check_allowlists_main(root: String) -> Nil {
         |> list.map(process_registration.describe_stale),
       file_owner.stale_edges(index, file_owner.edges)
         |> list.map(file_owner.describe_stale),
+      logging_owner.stale_edges(index, logging_owner.edges)
+        |> list.map(logging_owner.describe_stale),
       unchecked_cast.stale_entries(index, unchecked_cast.reviewed)
         |> list.map(unchecked_cast.describe_stale),
     ])

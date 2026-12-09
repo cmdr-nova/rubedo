@@ -21,6 +21,7 @@ import albedo_http/route
 import albedo_process/actor_call
 import albedo_questions/ledger as questions
 import albedo_sdk/input
+import albedo_sdk/log
 import albedo_sdk/network
 import albedo_sdk/network_context
 import albedo_sdk/peers
@@ -32,7 +33,6 @@ import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/int
-import gleam/io
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -758,7 +758,7 @@ fn line_from(state: State, bot: String, live: Live, line: String) -> State {
             False -> Nil
           }
         Error(reason) ->
-          io.println_error("discord: message " <> message.id <> ": " <> reason)
+          log.warning("discord: message " <> message.id <> ": " <> reason)
       }
       state
     }
@@ -774,7 +774,7 @@ fn line_from(state: State, bot: String, live: Live, line: String) -> State {
         True ->
           case ingest.typing(state.db, state.inbox, bot, channel, author) {
             Ok(Nil) -> Nil
-            Error(reason) -> io.println_error("discord: typing: " <> reason)
+            Error(reason) -> log.warning("discord: typing: " <> reason)
           }
         False -> Nil
       }
@@ -787,9 +787,7 @@ fn line_from(state: State, bot: String, live: Live, line: String) -> State {
       {
         Ok(_) -> Nil
         Error(reason) ->
-          io.println_error(
-            "discord: reaction " <> reaction.id <> ": " <> reason,
-          )
+          log.warning("discord: reaction " <> reaction.id <> ": " <> reason)
       }
       state
     }
@@ -826,7 +824,7 @@ fn interacted(
       )
     {
       Ok(_) -> Nil
-      Error(reason) -> io.println_error("discord: interaction: " <> reason)
+      Error(reason) -> log.warning("discord: interaction: " <> reason)
     }
   })
   Nil
@@ -854,7 +852,7 @@ fn sweep_cards(state: State) -> Nil {
           )
         {
           Ok(_) -> interactions.swept(db, stale)
-          Error(reason) -> io.println_error("discord: card: " <> reason)
+          Error(reason) -> log.warning("discord: card: " <> reason)
         }
       })
       Nil

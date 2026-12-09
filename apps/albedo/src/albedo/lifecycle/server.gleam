@@ -51,6 +51,7 @@ import albedo/workspace/worktree
 import albedo_bytes/scalars
 import albedo_clock
 import albedo_env
+import albedo_env/log
 import albedo_process/within
 import albedo_sdk/credentials
 import albedo_sdk/extension
@@ -152,7 +153,7 @@ pub fn start(
   )
   case install_sigterm_drain(sigterm_request(name), ordinary_drain_ms) {
     Ok(Nil) -> Nil
-    Error(reason) -> io.println_error("sigterm: " <> reason)
+    Error(reason) -> log.warning("sigterm: " <> reason)
   }
   // A name, not a pid: handlers keep reaching the registry across restarts.
   runtime.resume_kernels(host, registry.rewarm(process.named_subject(name), _))
@@ -165,7 +166,7 @@ pub fn start(
     )
   {
     Ok(_) -> Nil
-    Error(reason) -> io.println_error("moves: not resumed: " <> reason)
+    Error(reason) -> log.warning("moves: not resumed: " <> reason)
   }
   // An activation the last daemon left half way goes on from its receipt.
   case
@@ -177,7 +178,7 @@ pub fn start(
     )
   {
     Ok(_) -> Nil
-    Error(reason) -> io.println_error("transfers: not resumed: " <> reason)
+    Error(reason) -> log.warning("transfers: not resumed: " <> reason)
   }
   let registry = process.named_subject(name)
   let instance_id = http_api.instance_id()
@@ -308,7 +309,7 @@ fn bind_listener(
       case lifecycle.bind_failure(port) {
         Error(lifecycle.Unbindable(why)) -> Error(address <> ": " <> why)
         _ if attempts_left > 1 && port < 65_535 -> {
-          io.println_error(
+          log.warning(
             address <> " is in use; trying " <> int.to_string(port + 1),
           )
           bind_listener(prefix, port + 1, attempts_left - 1, restarts, handler)
@@ -322,9 +323,7 @@ fn bind_listener(
 fn stop_intake(home: String) -> Nil {
   webhook_intake.clear()
   lifecycle.forget_webhook_port(home)
-  io.println_error(
-    "webhook intake stopped; restart the daemon to bring it back",
-  )
+  log.error("webhook intake stopped; restart the daemon to bring it back")
 }
 
 /// The intake answers only the signed delivery POST; every other request is
@@ -359,7 +358,7 @@ fn route(
   {
     Ok(response) -> http_coding.encode(req, response)
     Error(why) -> {
-      io.println_error(
+      log.warning(
         "daemon_unavailable: "
         <> http.method_to_string(req.method)
         <> " "

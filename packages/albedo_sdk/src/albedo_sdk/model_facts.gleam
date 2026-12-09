@@ -16,6 +16,7 @@
 
 import albedo_sdk/cached_fetch
 import albedo_sdk/layered_table
+import albedo_sdk/log
 import albedo_sdk/network
 import albedo_sdk/network_context
 import albedo_sdk/priv
@@ -25,7 +26,6 @@ import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/int
-import gleam/io
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -70,7 +70,7 @@ pub fn section(name: String, decoder: decode.Decoder(entry)) -> Table(entry) {
   case layered_table.table(source(name, decoder)) {
     Ok(table) -> table
     Error(reason) -> {
-      io.println_error(label <> ": " <> reason)
+      log.warning(label <> ": " <> reason)
       Table([], [])
     }
   }
@@ -281,7 +281,7 @@ pub fn validate_layer(
   )
   case checked.2 > 0 {
     True ->
-      io.println_error(
+      log.warning(
         label
         <> ": skipping "
         <> int.to_string(checked.2)
@@ -330,7 +330,7 @@ fn report(
       error.expected <> " (found " <> error.found <> ") at " <> where
     })
     |> string.join("; ")
-  io.println_error(
+  log.warning(
     label
     <> ": skipping the "
     <> name

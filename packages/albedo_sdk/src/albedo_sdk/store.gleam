@@ -10,6 +10,7 @@ import albedo_process/actor_call
 import albedo_protect
 import albedo_sdk/core_tables
 import albedo_sdk/generated/sql/store_sql
+import albedo_sdk/log
 import albedo_sqlite
 import albedo_sqlite/checkpoint
 import albedo_sqlite/readers
@@ -17,7 +18,6 @@ import albedo_sqlite/schema
 import gleam/dynamic
 import gleam/erlang/process.{type Subject}
 import gleam/int
-import gleam/io
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/otp/actor
@@ -381,7 +381,7 @@ fn log_commit(runs: Int, began: Int) -> Nil {
   let held = albedo_clock.monotonic_ms() - began
   case held >= slow_ms {
     True ->
-      io.println_error(
+      log.warning(
         "store: committing "
         <> int.to_string(runs)
         <> " grouped runs took "
@@ -396,7 +396,7 @@ fn log_duration(caller: process.Pid, callback: String, began: Int) -> Nil {
   let held = albedo_clock.monotonic_ms() - began
   case held >= slow_ms {
     True ->
-      io.println_error(
+      log.warning(
         "store: one query held the store "
         <> int.to_string(held)
         <> " ms for "

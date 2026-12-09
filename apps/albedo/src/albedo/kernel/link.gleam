@@ -21,6 +21,7 @@ import albedo/kernel/supervision
 import albedo_bytes/ids
 import albedo_bytes/scalars
 import albedo_clock
+import albedo_env/log as env_log
 import albedo_sdk/settings
 import albedo_sdk/store
 import albedo_sqlite
@@ -28,7 +29,6 @@ import gleam/bool
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
-import gleam/io
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -395,7 +395,7 @@ pub fn reconcile(storage: store.Store) -> Result(Nil, String) {
   )
   case supervision.discover(settings.home(), known) {
     Error(reason) -> {
-      io.println_error("kernel identity reconciliation: " <> reason)
+      env_log.warning("kernel identity reconciliation: " <> reason)
       Ok(Nil)
     }
     Ok(identities) ->
@@ -629,7 +629,7 @@ fn own(
 fn log(outcome: Result(Nil, String)) -> Nil {
   case outcome {
     Ok(_) -> Nil
-    Error(reason) -> io.println_error("kernel link: " <> reason)
+    Error(reason) -> env_log.warning("kernel link: " <> reason)
   }
 }
 

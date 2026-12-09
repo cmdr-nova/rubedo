@@ -11,6 +11,7 @@ import albedo_ext_honcho/generated/sql/discord_sql
 import albedo_ext_honcho/generated/sql/ledger_sql as sql
 import albedo_ext_honcho/ledger
 import albedo_process/actor_call
+import albedo_sdk/log
 import albedo_sdk/network_context
 import albedo_sdk/selection
 import albedo_sdk/storage
@@ -19,7 +20,6 @@ import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/int
-import gleam/io
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/otp/actor
@@ -87,7 +87,7 @@ pub fn start(
   reply: discord.Reply,
 ) -> Result(actor.Started(Nil), actor.StartError) {
   actor.new_with_initialiser(5000, fn(self) {
-    io.println_error("honcho: delivery worker started")
+    log.warning("honcho: delivery worker started")
     process.trap_exits(True)
     let done: Subject(#(Key, Pid, Result(Next, String))) = process.new_subject()
     let retry: Subject(#(Key, Int)) = process.new_subject()
@@ -417,7 +417,7 @@ fn deliver_batch(
 }
 
 fn report(session: String, event: String) -> Nil {
-  io.println_error("honcho: session " <> session <> ": " <> event)
+  log.warning("honcho: session " <> session <> ": " <> event)
 }
 
 /// Guard settlement with the same source identity as the request: a rewind

@@ -176,6 +176,8 @@ albedo_actor_call = "error"
 albedo_clock = "error"
 albedo_env_owner = "error"
 albedo_file_owner = "error"
+albedo_logging_owner = "error"
+albedo_store_discipline = "error"
 albedo_term_codec = "error"
 albedo_unchecked_cast = "error"
 albedo_unicode_owner = "error"
@@ -200,6 +202,8 @@ albedo_http_options = "error"
   "albedo_clock",
   "albedo_env_owner",
   "albedo_file_owner",
+  "albedo_logging_owner",
+  "albedo_store_discipline",
   "albedo_term_codec",
   "albedo_unchecked_cast",
   "albedo_unicode_owner",
@@ -224,6 +228,8 @@ albedo_http_options = "error"
   "albedo_clock",
   "albedo_env_owner",
   "albedo_file_owner",
+  "albedo_logging_owner",
+  "albedo_store_discipline",
   "albedo_term_codec",
   "albedo_unchecked_cast",
   "albedo_unicode_owner",
@@ -271,6 +277,8 @@ albedo_http_options = "error"
   "albedo_clock",
   "albedo_env_owner",
   "albedo_file_owner",
+  "albedo_logging_owner",
+  "albedo_store_discipline",
   "albedo_term_codec",
   "albedo_unchecked_cast",
   "albedo_unicode_owner",

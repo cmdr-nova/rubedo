@@ -45,7 +45,6 @@ import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/int
-import gleam/io
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -1711,7 +1710,7 @@ fn call(
       let row = case row {
         Ok(id) -> Some(id)
         Error(error) -> {
-          io.println_error(
+          log.warning(
             "provider request record failed for session "
             <> state.session
             <> ": "
@@ -1994,7 +1993,7 @@ pub fn retry_stream(
           let #(salvage_ts, kept) = case salvage(reason) {
             Ok(kept) -> kept
             Error(error) -> {
-              io.println_error(
+              log.warning(
                 "keeping a broken stream's output failed for run "
                 <> run_id
                 <> ": "

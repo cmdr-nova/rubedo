@@ -21,11 +21,11 @@
 
 import albedo/lifecycle/pairing
 import albedo_env
+import albedo_env/log
 import albedo_ports
 import albedo_ports/subprocess
 import albedo_protect
 import gleam/bit_array
-import gleam/io
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
@@ -98,7 +98,7 @@ pub fn nearest() -> Result(String, Problem) {
     Error(Nil) -> Error(Unavailable)
     Ok(binary) -> nearest_with(binary, pairing.candidate_relays, nearest_ms)
   }
-  io.println_error(case outcome {
+  log.warning(case outcome {
     Ok(relay) -> "pairing: measured the public relays; the closest is " <> relay
     Error(_) -> "pairing: could not measure the public relays"
   })

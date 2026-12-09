@@ -6,11 +6,11 @@
 
 import albedo/generated/sql/storage/transcript_text_sql
 import albedo/history/conversation
+import albedo_env/log
 import albedo_sdk/store
 import albedo_sdk/tool
 import albedo_sdk/transcript_codec as codec
 import albedo_sqlite
-import gleam/io
 import gleam/json
 import gleam/list
 import gleam/result
@@ -93,7 +93,7 @@ pub fn drain(ledger: store.Store, more: fn() -> Bool) -> Nil {
         True -> drain(ledger, more)
         False -> Nil
       }
-    Error(error) -> io.println_error("transcript text index failed: " <> error)
+    Error(error) -> log.warning("transcript text index failed: " <> error)
   }
 }
 

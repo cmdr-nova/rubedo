@@ -9,6 +9,7 @@ import albedo/composition/extension_cache
 import albedo/composition/extensions
 import albedo_bytes/digest
 import albedo_bytes/text
+import albedo_env/log
 import albedo_file
 import albedo_file/info as file_info
 import albedo_process/pinned
@@ -17,7 +18,6 @@ import gleam/crypto
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}
-import gleam/io
 import gleam/list
 import gleam/option.{None}
 import gleam/result
@@ -98,9 +98,7 @@ pub fn seal_build(app_dir: String) -> Result(Nil, String) {
       case extension_cache.write(app_dir, digest, extensions.declared) {
         Ok(Nil) -> Nil
         Error(reason) ->
-          io.println_error(
-            "extension cache not written: " <> string.inspect(reason),
-          )
+          log.warning("extension cache not written: " <> string.inspect(reason))
       }
       albedo_file.replace(
         albedo_file.join(app_dir, seal_name),

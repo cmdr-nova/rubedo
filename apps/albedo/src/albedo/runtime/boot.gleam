@@ -17,6 +17,7 @@ import albedo/runtime/shared
 import albedo/runtime/state as runtime_state
 import albedo/runtime/upgrade
 import albedo_clock
+import albedo_env/log
 import albedo_protect
 import albedo_sdk/extension
 import albedo_sdk/store
@@ -24,7 +25,6 @@ import gleam/dict
 import gleam/erlang/process.{type Subject}
 import gleam/erlang/reference.{type Reference}
 import gleam/int
-import gleam/io
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -451,7 +451,7 @@ fn start(
             case upgrade.discard_upgrade(previous, outcome) {
               Ok(_) -> Nil
               Error(reason) ->
-                io.println_error("orphaned upgrade cleanup: " <> reason)
+                log.warning("orphaned upgrade cleanup: " <> reason)
             }
             answer(Error("runtime owner stopped during kernel upgrade"))
           },
@@ -759,7 +759,7 @@ pub fn shutdown(
       teardown_then_close(ledger, deadline, fn() {
         list.each(spares, fn(spare) {
           case python.stop_spare(spare) {
-            Error(reason) -> io.println_error("spare shutdown: " <> reason)
+            Error(reason) -> log.warning("spare shutdown: " <> reason)
             Ok(_) -> Nil
           }
         })
@@ -955,7 +955,7 @@ pub fn spare_abandoned(
   case dict.has_key(state.warming, ticket) {
     False -> state
     True -> {
-      io.println_error(
+      log.warning(
         "spare warmup outcome is unknown; further warmups disabled until runtime restart",
       )
       runtime_state.State(

@@ -16,6 +16,7 @@ import albedo_protect
 import albedo_sdk/credentials
 import albedo_sdk/input
 import albedo_sdk/letter as mail_value
+import albedo_sdk/log
 import albedo_sdk/mail
 import albedo_sdk/selection as sdk_selection
 import albedo_sdk/settings
@@ -25,7 +26,6 @@ import albedo_sqlite
 import gleam/bool
 import gleam/dynamic/decode
 import gleam/int
-import gleam/io
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -701,7 +701,7 @@ fn approved(
         })
       case captured {
         Error(_) -> {
-          io.println_error(
+          log.warning(
             "discord: memory capture failed for message " <> message.id,
           )
           Ok(Accepted(letter, False))

@@ -21,6 +21,7 @@ import albedo_rolling as rolling
 import albedo_sdk/compaction
 import albedo_sdk/extension
 import albedo_sdk/follow
+import albedo_sdk/log
 import albedo_sdk/renderer
 import albedo_sdk/settings
 import albedo_sdk/storage
@@ -29,7 +30,6 @@ import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/int
-import gleam/io
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -800,9 +800,7 @@ fn view(
       "compacted",
     )
     Error(reason) -> {
-      io.println_error(
-        "snapcompact: archive withheld, frames failed: " <> reason,
-      )
+      log.warning("snapcompact: archive withheld, frames failed: " <> reason)
       #([types.User(truncation_note), ..tail], "fallback")
     }
   }

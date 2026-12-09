@@ -13,6 +13,7 @@ import albedo/kernel/wire
 import albedo/workspace/ssh
 import albedo_bytes/ids
 import albedo_clock
+import albedo_env/log
 import albedo_model as types
 import albedo_sdk/hosts
 import albedo_sdk/image
@@ -25,7 +26,6 @@ import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/int
-import gleam/io
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -515,7 +515,7 @@ pub fn reap_orphans(store: store.Store, idle_ms: Int) -> Nil {
           use remote <- result.try(recorded_remote(record))
           stop_recorded_native(record, remote)
         }
-        io.println_error(
+        log.warning(
           "kernel orphan "
           <> record.kernel
           <> case stopped {
@@ -832,7 +832,7 @@ fn open_inner(
               use _ <- result.try(
                 stop_recorded(store, session) |> result.map_error(Unavailable),
               )
-              io.println_error(
+              log.warning(
                 "kernel for "
                 <> session
                 <> " failed to start from the current python tree ("
@@ -1073,7 +1073,7 @@ fn reattach(
         }
         // Another workspace is a move, which never keeps the namespace.
         Ok(kernel) -> {
-          io.println_error(
+          log.warning(
             "kernel "
             <> record.kernel
             <> " belongs to another workspace; replacing it",

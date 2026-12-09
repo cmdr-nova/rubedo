@@ -211,7 +211,7 @@ fn report(
   progress: Progress,
 ) -> Result(Report, String) {
   use remaining_count <- result.try(
-    store.query(ledger, fn(db) {
+    store.reading(ledger, fn(db) {
       session_deletion_sql.report(db: db, deletion_id: claim.token)
       |> albedo_sqlite.first(missing: "deletion report unavailable")
     }),

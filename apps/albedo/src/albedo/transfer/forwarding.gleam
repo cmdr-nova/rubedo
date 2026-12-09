@@ -24,6 +24,7 @@ import albedo/transfer/relays
 import albedo/transfer/transfer_files
 import albedo/workspace/ssh
 import albedo_clock
+import albedo_env/log as env_log
 import albedo_process
 import albedo_process/registry.{type Registry}
 import albedo_sdk/family
@@ -39,7 +40,6 @@ import gleam/erlang/atom
 import gleam/erlang/charlist
 import gleam/erlang/process
 import gleam/int
-import gleam/io
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -164,7 +164,7 @@ pub fn forward(db: store.Store, letter: mail_value.Letter) -> Bool {
               True
             }
             Error(reason) -> {
-              io.println_error("forwarding: letter not queued: " <> reason)
+              env_log.warning("forwarding: letter not queued: " <> reason)
               False
             }
           }
@@ -272,7 +272,7 @@ fn pusher(
 ) -> Nil {
   case waiting(db, "push", peer) {
     Error(reason) -> {
-      io.println_error("forwarding: outbox unreadable: " <> reason)
+      env_log.warning("forwarding: outbox unreadable: " <> reason)
       close(relay)
     }
     Ok([]) -> close(relay)
@@ -487,14 +487,14 @@ fn bounce(db: store.Store, peer: String, letter: Wire, reason: String) -> Nil {
       case admit_here(db, peer, host, back) {
         Ok(_) -> Nil
         Error(_) ->
-          io.println_error(
+          env_log.warning(
             "forwarding: bounce not written back to " <> letter.sender,
           )
       }
     }
     Ok(_) -> Nil
     Error(reason) ->
-      io.println_error("forwarding: bounce not marked: " <> reason)
+      env_log.warning("forwarding: bounce not marked: " <> reason)
   }
 }
 
@@ -783,7 +783,7 @@ pub fn wires_json(letters: List(Wire)) -> json.Json {
 fn log(outcome: Result(Nil, String)) -> Nil {
   case outcome {
     Ok(_) -> Nil
-    Error(reason) -> io.println_error("forwarding: " <> reason)
+    Error(reason) -> env_log.warning("forwarding: " <> reason)
   }
 }
 

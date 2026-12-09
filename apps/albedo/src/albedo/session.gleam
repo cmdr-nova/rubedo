@@ -76,6 +76,7 @@ import albedo/transfer/moves
 import albedo/usage/cache_fade
 import albedo/usage/usage
 import albedo/workspace/ssh
+import albedo_env/log
 import albedo_model as types
 import albedo_model/size
 import albedo_process
@@ -99,7 +100,6 @@ import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom
 import gleam/erlang/process.{type Subject}
 import gleam/int
-import gleam/io
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -665,7 +665,7 @@ pub fn start(
     {
       Ok(found) -> found
       Error(reason) -> {
-        io.println_error("pending switch load skipped: " <> reason)
+        log.warning("pending switch load skipped: " <> reason)
         None
       }
     }
@@ -674,7 +674,7 @@ pub fn start(
     {
       Ok(found) -> found
       Error(reason) -> {
-        io.println_error("side question load skipped: " <> reason)
+        log.warning("side question load skipped: " <> reason)
         None
       }
     }
@@ -685,7 +685,7 @@ pub fn start(
     {
       Ok(rows) -> rows
       Error(reason) -> {
-        io.println_error("active holds load skipped: " <> reason)
+        log.warning("active holds load skipped: " <> reason)
         []
       }
     }
@@ -6150,7 +6150,7 @@ fn spend_of(state: State) -> Option(types.Cost) {
   case conversation.load_spend(runtime.ledger(state.host), state.info.id) {
     Ok(spent) -> spent
     Error(error) -> {
-      io.println_error(
+      log.warning(
         "spend read failed for session " <> state.info.id <> ": " <> error,
       )
       state.spent

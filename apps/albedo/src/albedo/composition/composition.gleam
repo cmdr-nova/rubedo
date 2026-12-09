@@ -13,6 +13,7 @@ import albedo/storage/mail
 import albedo/workspace/instruction_files
 import albedo/workspace/locations
 import albedo/workspace/worktree
+import albedo_env/log
 import albedo_model as types
 import albedo_protect
 import albedo_sdk/client_api
@@ -25,7 +26,6 @@ import albedo_sdk/storage
 import albedo_sdk/store
 import albedo_sdk/worktree as sdk_worktree
 import gleam/bool
-import gleam/io
 import gleam/list
 import gleam/option
 import gleam/result
@@ -760,7 +760,5 @@ fn close_prepared(prepared: List(extension.Prepared)) -> Nil {
 
 /// What an extension's crash leaves in the daemon's log.
 fn report(name: String, stage: String, crash: String) -> Nil {
-  io.println_error(
-    "extension " <> name <> " " <> stage <> " crashed, " <> crash,
-  )
+  log.error("extension " <> name <> " " <> stage <> " crashed, " <> crash)
 }

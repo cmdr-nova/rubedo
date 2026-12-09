@@ -9,6 +9,7 @@ import albedo_protect
 import albedo_sdk/extension
 import albedo_sdk/helper_port
 import albedo_sdk/host_resources
+import albedo_sdk/log
 import albedo_sdk/network
 import albedo_sdk/network_context
 import albedo_sdk/selection
@@ -17,7 +18,6 @@ import gleam/bool
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Monitor, type Pid, type Subject}
 import gleam/int
-import gleam/io
 import gleam/json
 import gleam/option.{type Option, None, Some}
 import gleam/otp/actor
@@ -436,7 +436,7 @@ fn publish(state: State) -> State {
       case ledger.publish_pairing(state.host.storage, state.pair) {
         Ok(generation) -> State(..state, published: Some(generation))
         Error(reason) -> {
-          io.println_error("photon: pairing not published: " <> reason)
+          log.warning("photon: pairing not published: " <> reason)
           state
         }
       }
@@ -618,9 +618,9 @@ fn drain(state: State, pair: Pair, helper: helper_port.Helper) -> State {
           {
             Ok(Ok(_)) -> Nil
             Ok(Error(reason)) ->
-              io.println_error("photon: automatic reply: " <> reason)
+              log.warning("photon: automatic reply: " <> reason)
             Error(crash) ->
-              io.println_error("photon: automatic reply crashed: " <> crash)
+              log.error("photon: automatic reply crashed: " <> crash)
           }
         })
       let monitor = process.monitor(pid)

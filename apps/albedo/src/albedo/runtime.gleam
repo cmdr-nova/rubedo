@@ -31,6 +31,7 @@ import albedo/storage/core_store
 import albedo/workspace/worktree
 import albedo_clock
 import albedo_env
+import albedo_env/log
 import albedo_model as types
 import albedo_process
 import albedo_process/memo
@@ -57,7 +58,6 @@ import gleam/dynamic/decode
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/erlang/reference
 import gleam/int
-import gleam/io
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -350,7 +350,7 @@ pub fn start_with_options(
     )
     let #(installed, quarantined) = installation
     list.each(quarantined, fn(failure) {
-      io.println_error(
+      log.warning(
         "extension " <> failure.name <> " is quarantined: " <> failure.reason,
       )
     })
@@ -461,8 +461,7 @@ fn prepare_kernel_storage(ledger: store.Store) -> Result(Nil, String) {
   )
   case albedo_protect.guarded(fn() { link.reconcile(ledger) }) {
     Ok(Nil) -> Nil
-    Error(reason) ->
-      io.println_error("kernel identity reconciliation: " <> reason)
+    Error(reason) -> log.warning("kernel identity reconciliation: " <> reason)
   }
   Ok(Nil)
 }
@@ -907,7 +906,7 @@ fn close_after_failed_start(ledger: store.Store) -> Nil {
   case store.close(ledger) {
     Ok(Nil) -> Nil
     Error(_) ->
-      io.println_error(
+      log.warning(
         "runtime start: storage did not finish closing after the failure",
       )
   }
@@ -997,7 +996,7 @@ pub fn resume_kernels(runtime: Runtime, awaited: fn(String) -> Nil) -> Nil {
     })
   case recovered {
     Ok(_) -> Nil
-    Error(refusal) -> io.println_error(refusal_reason(refusal))
+    Error(refusal) -> log.warning(refusal_reason(refusal))
   }
   Nil
 }
@@ -1467,7 +1466,7 @@ fn serve(
       continue(boot.spare_abandoned(state, ticket) |> boot.boot_next)
     runtime_state.SpareStopped(ticket, spare, outcome) -> {
       case outcome {
-        Error(reason) -> io.println_error("spare stop: " <> reason)
+        Error(reason) -> log.warning("spare stop: " <> reason)
         Ok(_) -> Nil
       }
       continue(
@@ -1935,7 +1934,7 @@ fn serve(
       }
     runtime_state.ShutdownComplete(reply, outcome) -> {
       case outcome {
-        Error(reason) -> io.println_error("runtime stop: " <> reason)
+        Error(reason) -> log.warning("runtime stop: " <> reason)
         Ok(_) -> Nil
       }
       // Released before anyone hears the answer: a caller that has it may

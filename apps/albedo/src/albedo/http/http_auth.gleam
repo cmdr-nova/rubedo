@@ -13,6 +13,7 @@ import albedo/settings/composition
 import albedo/settings/core_settings
 import albedo/settings/settings
 import albedo_bytes/scalars
+import albedo_env/log
 import albedo_json
 import albedo_sdk/auth_accounts
 import albedo_sdk/extension
@@ -28,7 +29,6 @@ import gleam/erlang/process.{type Subject}
 import gleam/http.{Delete, Get, Patch, Put}
 import gleam/http/request
 import gleam/http/response
-import gleam/io
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -60,9 +60,7 @@ pub fn settings(
         case runtime.reconcile_defaults(host) {
           Ok(Nil) -> Nil
           Error(reason) ->
-            io.println_error(
-              "extension defaults were not published: " <> reason,
-            )
+            log.warning("extension defaults were not published: " <> reason)
         }
         use observed <- result.try(
           settings.observe_group(

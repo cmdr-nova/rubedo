@@ -16,6 +16,7 @@ import albedo/session/turn
 import albedo/storage/mail
 import albedo/workspace/ssh
 import albedo_bytes/scalars
+import albedo_env/log
 import albedo_sdk/input
 import albedo_sdk/kernel as sdk_kernel
 import albedo_sdk/letter
@@ -24,7 +25,6 @@ import albedo_sdk/storage
 import gleam/bool
 import gleam/erlang/process
 import gleam/int
-import gleam/io
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -304,7 +304,7 @@ pub fn log_release(
     Ok(pid) -> int.to_string(pid)
     Error(Nil) -> "unknown"
   }
-  io.println_error(
+  log.warning(
     "kernel released: session "
     <> id
     <> " pid "
@@ -353,7 +353,7 @@ fn restored_notice(
     True -> None
     False -> {
       let notice = detailed_restored_notice(saved, jobs, cells, reason)
-      io.println(notice)
+      log.warning(notice)
       Some(notice)
     }
   }

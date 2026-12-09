@@ -55,6 +55,7 @@ import albedo/transfer/moves
 import albedo/transfer/transfer as core_transfer
 import albedo/transfer/transfers
 import albedo/usage/usage
+import albedo_env/log
 import albedo_model as types
 import albedo_process/registry as keyed
 import albedo_protect
@@ -379,8 +380,7 @@ fn serve(state: State, message: Message) -> actor.Next(State, a) {
             })
           {
             Ok(_) -> Nil
-            Error(reason) ->
-              io.println_error("compaction owner cleanup: " <> reason)
+            Error(reason) -> log.warning("compaction owner cleanup: " <> reason)
           }
           case
             session_lookup.info(
@@ -397,7 +397,7 @@ fn serve(state: State, message: Message) -> actor.Next(State, a) {
                 ),
               )
             Error(reason) -> {
-              io.println_error(
+              log.warning(
                 "session observation after owner stop: "
                 <> refusal.explain(reason),
               )
@@ -689,7 +689,7 @@ pub fn prepare_storage(
 ) -> Result(Nil, String) {
   let ledger = runtime.ledger(host)
   use existing <- result.try(
-    store.query(ledger, fn(db) {
+    store.reading(ledger, fn(db) {
       registry_sql.session_schema_exists(db: db)
       |> albedo_sqlite.first(missing: "schema unavailable")
     }),
@@ -1054,7 +1054,7 @@ fn dispatch_schedules(
   let time = albedo_clock.system_seconds()
   list.each(runtime.schedules(host), fn(due) {
     case due(runtime.ledger(host), time) {
-      Error(error) -> io.println("scheduler query failed: " <> error)
+      Error(error) -> log.warning("scheduler query failed: " <> error)
       Ok(jobs) -> list.each(jobs, dispatch_schedule(host, registry, _))
     }
   })
@@ -1067,7 +1067,7 @@ fn dispatch_schedules(
 fn dispatch_mail(host: runtime.Runtime, registry: Subject(Message)) -> Nil {
   let db = runtime.ledger(host)
   case mail.recipients(db) {
-    Error(error) -> io.println_error("mail inbox query failed: " <> error)
+    Error(error) -> log.warning("mail inbox query failed: " <> error)
     Ok(recipients) -> list.each(recipients, dispatch_to(host, registry, _))
   }
 }
@@ -1091,7 +1091,7 @@ fn dispatch_to(
     // Refused by a closing registry: it goes out after the restart.
     Error(refusal.DaemonShuttingDown) -> Nil
     Error(reason) ->
-      io.println_error(
+      log.warning(
         "inbox of " <> recipient <> " not read: " <> refusal.explain(reason),
       )
   }
@@ -1132,8 +1132,7 @@ fn settle_moved(
 fn record(db: store.Store, id: String, reason: String) -> Nil {
   case mail.record_failure(db, id, reason) {
     Ok(_) -> Nil
-    Error(error) ->
-      io.println_error("mail failure could not be saved: " <> error)
+    Error(error) -> log.warning("mail failure could not be saved: " <> error)
   }
 }
 
@@ -1173,10 +1172,9 @@ fn dispatch_schedule(
             Ok(False) -> Nil
             // A full inbox or a failed write: the next tick tries again.
             Error(error) ->
-              io.println_error("schedule occurrence not queued: " <> error)
+              log.warning("schedule occurrence not queued: " <> error)
           }
-        Error(error) ->
-          io.println_error("schedule move check failed: " <> error)
+        Error(error) -> log.warning("schedule move check failed: " <> error)
       }
   }
 }
@@ -1225,7 +1223,7 @@ fn advance(db: store.Store, job: extension.Due) -> Nil {
   case store.query(db, job.advance(_, albedo_clock.system_seconds())) {
     Ok(_) -> Nil
     Error(error) ->
-      io.println_error("schedule occurrence could not be advanced: " <> error)
+      log.warning("schedule occurrence could not be advanced: " <> error)
   }
 }
 
@@ -1257,7 +1255,7 @@ fn report_start_error(id: String, error: actor.StartError) -> Nil {
     actor.InitTimeout -> "initialisation timed out"
     actor.InitExited(_) -> "initialiser exited"
   }
-  io.println_error("session " <> id <> " could not start: " <> reason)
+  log.warning("session " <> id <> " could not start: " <> reason)
 }
 
 fn activate(

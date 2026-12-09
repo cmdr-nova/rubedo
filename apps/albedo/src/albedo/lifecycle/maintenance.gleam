@@ -20,6 +20,7 @@ import albedo/storage/state_expiry
 import albedo/storage/transcript_text
 import albedo/workspace/disk
 import albedo_clock
+import albedo_env/log
 import albedo_file
 import albedo_process/actor_call
 import albedo_sdk/store
@@ -57,8 +58,7 @@ pub fn run(sweep: Sweep) -> Nil {
     )
   {
     Ok(_) -> Nil
-    Error(error) ->
-      io.println_error("unused ACP session cleanup failed: " <> error)
+    Error(error) -> log.warning("unused ACP session cleanup failed: " <> error)
   }
   active_output_store.maintenance(sweep.home)
   // A hand edit of extensions.json reaches the deliveries it gates within
@@ -66,7 +66,7 @@ pub fn run(sweep: Sweep) -> Nil {
   case runtime.reconcile_defaults(sweep.host) {
     Ok(Nil) -> Nil
     Error(reason) ->
-      io.println_error("extension defaults were not published: " <> reason)
+      log.warning("extension defaults were not published: " <> reason)
   }
   let reports =
     list.filter_map(sweep.workers, fn(entry) {
@@ -119,7 +119,7 @@ fn expire_images(sweep: Sweep) -> Nil {
       io.println(
         "image expiry: elided " <> int.to_string(count) <> " tool outputs",
       )
-    Error(error) -> io.println_error("image expiry failed: " <> error)
+    Error(error) -> log.warning("image expiry failed: " <> error)
   }
 }
 

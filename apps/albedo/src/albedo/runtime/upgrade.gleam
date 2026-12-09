@@ -7,12 +7,12 @@ import albedo/kernel/link
 import albedo/runtime/kernels
 import albedo/runtime/preparation
 import albedo/runtime/state as runtime_state
+import albedo_env/log
 import albedo_protect
 import albedo_sdk/store
 import gleam/dict
 import gleam/erlang/process
 import gleam/erlang/reference.{type Reference}
-import gleam/io
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -76,11 +76,11 @@ pub fn swap_stale(
   {
     Ok(Ok(#(session, _))) -> Ok(session)
     Ok(Error(error)) -> {
-      io.println_error("kernel upgrade waits: " <> string.inspect(error.reason))
+      log.warning("kernel upgrade waits: " <> string.inspect(error.reason))
       kept_unless_gone(session, error.reason)
     }
     Error(crash) -> {
-      io.println_error("kernel upgrade failed: " <> crash)
+      log.error("kernel upgrade failed: " <> crash)
       kept_unless_gone(session, python.Unavailable(crash))
     }
   }

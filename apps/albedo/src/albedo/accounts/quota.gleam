@@ -16,6 +16,7 @@
 import albedo/accounts/quota_schedule as schedule
 import albedo/generated/sql/accounts/quota_sql
 import albedo_clock
+import albedo_env/log
 import albedo_process
 import albedo_sdk/key_environment.{type KeyEnvironment}
 import albedo_sdk/network
@@ -28,7 +29,6 @@ import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
 import gleam/int
-import gleam/io
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -433,7 +433,7 @@ pub fn record(
     })
   case outcome {
     Ok(_) -> Nil
-    Error(message) -> io.println_error("quota sample write failed: " <> message)
+    Error(message) -> log.warning("quota sample write failed: " <> message)
   }
 }
 

@@ -22,6 +22,7 @@ import albedo/storage/mail
 import albedo/transfer/forwarding
 import albedo/transfer/moves
 import albedo/workspace/worktree
+import albedo_env/log
 import albedo_sdk/extension
 import albedo_sdk/hook
 import albedo_sdk/host
@@ -31,7 +32,6 @@ import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/process
 import gleam/erlang/reference.{type Reference}
-import gleam/io
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -42,7 +42,7 @@ import gleam/string
 pub fn drop_kernel(context: String, kernel: python.Kernel) -> Nil {
   case python.stop(kernel) {
     Ok(_) -> Nil
-    Error(report) -> io.println_error(context <> ": " <> report)
+    Error(report) -> log.warning(context <> ": " <> report)
   }
 }
 
@@ -576,7 +576,7 @@ pub fn stopped(
         runtime_state.ResetOwned(ticket) | runtime_state.ForgetOwned(ticket) -> {
           case outcome {
             Error(reason) ->
-              io.println_error("kernel release " <> id <> ": " <> reason)
+              log.warning("kernel release " <> id <> ": " <> reason)
             Ok(_) -> Nil
           }
           admission.complete(ticket, fn() { Nil })
@@ -584,7 +584,7 @@ pub fn stopped(
         runtime_state.RetireKernel ->
           case outcome {
             Error(reason) ->
-              io.println_error("kernel cleanup " <> id <> ": " <> reason)
+              log.warning("kernel cleanup " <> id <> ": " <> reason)
             Ok(_) -> Nil
           }
         runtime_state.DeleteKernel(reply) -> {
@@ -606,7 +606,7 @@ pub fn stopped(
         runtime_state.ResetKernel(reply) | runtime_state.ForgetKernel(reply) -> {
           case outcome {
             Error(reason) ->
-              io.println_error("kernel release " <> id <> ": " <> reason)
+              log.warning("kernel release " <> id <> ": " <> reason)
             Ok(_) -> Nil
           }
           process.send(reply, Nil)
@@ -614,7 +614,7 @@ pub fn stopped(
         runtime_state.RestartKernel(answer) -> {
           case outcome {
             Error(reason) ->
-              io.println_error("kernel restart " <> id <> ": " <> reason)
+              log.warning("kernel restart " <> id <> ": " <> reason)
             Ok(_) -> Nil
           }
           answer(outcome)

@@ -8,11 +8,11 @@
 //// up to a cap, so the port comes back once the pressure passes.
 
 import albedo_clock
+import albedo_env/log
 import albedo_process
 import gleam/bool
 import gleam/erlang/process.{type Pid}
 import gleam/int
-import gleam/io
 import gleam/otp/actor
 import gleam/otp/static_supervisor.{type Supervisor}
 import gleam/string
@@ -121,11 +121,11 @@ fn restart(
 ) -> Nil {
   case restarts {
     Bounded(attempts, stopped) if failed >= attempts -> {
-      io.println_error(why <> "; giving the listener up")
+      log.error(why <> "; giving the listener up")
       stopped()
     }
     _ -> {
-      io.println_error(
+      log.warning(
         why
         <> "; starting the listener again in "
         <> int.to_string(pause)

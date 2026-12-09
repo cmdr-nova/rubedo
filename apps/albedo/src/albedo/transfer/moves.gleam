@@ -21,6 +21,7 @@ import albedo/transfer/transfer_files
 import albedo/transfer/transfers.{type Refusal, Refusal}
 import albedo/workspace/ssh
 import albedo_clock
+import albedo_env/log
 import albedo_process/registry.{type Registry}
 import albedo_sdk/extension
 import albedo_sdk/family
@@ -41,7 +42,6 @@ import gleam/dynamic/decode
 import gleam/erlang/atom
 import gleam/erlang/process
 import gleam/int
-import gleam/io
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -1906,8 +1906,7 @@ pub fn ran_schedule(
     ))
   case recorded {
     Ok(_) -> Nil
-    Error(reason) ->
-      io.println_error("moves: schedule not recorded: " <> reason)
+    Error(reason) -> log.warning("moves: schedule not recorded: " <> reason)
   }
 }
 
@@ -2018,7 +2017,7 @@ fn write_back(
   {
     Ok(_) -> Nil
     Error(reason) ->
-      io.println_error(
+      log.warning(
         "moves: refused letter not answered to " <> sender <> ": " <> reason,
       )
   }
@@ -2049,7 +2048,7 @@ pub fn tell_refused(ledger: store.Store, session: String, what: String) -> Nil {
       {
         Ok(_) -> Nil
         Error(refused) ->
-          io.println_error(
+          log.warning(
             "moves: note for "
             <> session
             <> " not recorded: "
