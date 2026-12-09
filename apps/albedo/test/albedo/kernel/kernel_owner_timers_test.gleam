@@ -5,6 +5,7 @@
 //// so these drive the real loop with a hand-built state.
 
 import albedo/kernel/driver
+import albedo/kernel/kernel_link_fixture
 import albedo/kernel/link
 import albedo/kernel/supervision
 import albedo/workspace/ssh
@@ -22,25 +23,15 @@ type Heard {
 /// A link that says when it is told to orphan or forget the kernel.
 fn reporting_link(listener: Subject(Heard)) -> link.Link {
   link.Link(
-    persist: fn(_, _, _, _) { Ok(Nil) },
-    ack: fn(_) { Nil },
-    number: fn(_) { Ok(Nil) },
-    renumber: fn(_, _) { Ok(Nil) },
-    pending: fn() { Ok([]) },
-    call: fn(_) { link.Fresh },
-    reply: fn(_, _, _, _) { Ok(Nil) },
-    record: fn(_) { Nil },
+    ..kernel_link_fixture.new(),
     forget: fn() {
       process.send(listener, Forgotten)
       Ok(Nil)
     },
-    own: fn(_) { Nil },
     orphan: fn() {
       process.send(listener, Orphaned)
       Ok(Nil)
     },
-    read_media: fn(_, _) { Error("no cell media") },
-    lose: fn(_) { Nil },
   )
 }
 
