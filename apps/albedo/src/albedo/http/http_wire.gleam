@@ -150,20 +150,7 @@ pub fn summary(
   acp: List(#(String, json.Json)),
 ) -> json.Json {
   let info = durable.info
-  let status_value = case live {
-    Some(live) -> live.status
-    None ->
-      session_activity.Status(
-        session_activity.Idle,
-        None,
-        False,
-        option.then(
-          list.first(durable.pending_inputs) |> option.from_result,
-          fn(input) { input.blocking_reason },
-        ),
-        None,
-      )
-  }
+  let status_value = summary_status(durable, live)
   let activity_value = case live {
     Some(live) -> live.activity
     None ->
@@ -265,6 +252,26 @@ pub fn summary(
     ),
     ..acp
   ])
+}
+
+fn summary_status(
+  durable: conversation.CapturedInfo,
+  live: Option(session.Summary),
+) -> session_activity.Status {
+  case live {
+    Some(live) -> live.status
+    None ->
+      session_activity.Status(
+        session_activity.Idle,
+        None,
+        False,
+        option.then(
+          list.first(durable.pending_inputs) |> option.from_result,
+          fn(input) { input.blocking_reason },
+        ),
+        None,
+      )
+  }
 }
 
 pub fn timestamp(value: Int) -> json.Json {
