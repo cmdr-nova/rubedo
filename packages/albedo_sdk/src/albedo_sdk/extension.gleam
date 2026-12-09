@@ -1592,34 +1592,35 @@ fn gated_worktrees(
   extension: Extension,
   worktrees: worktree.Worktrees,
 ) -> worktree.Worktrees {
-  let refused = fn(refusal: fn() -> String) {
-    worktree.Worktrees(
-      create: fn(_, _) { Error(refusal()) },
-      create_for_agent: fn(_, _, _, _) { Error(refusal()) },
-      attach_session: fn(_, _, _) { Error(refusal()) },
-      get: fn(_, _, _) { Error(refusal()) },
-      for_session: fn(_, _, _) {
-        let _logged = refusal()
-        None
-      },
-      for_sessions: fn(_, _) {
-        let _logged = refusal()
-        dict.new()
-      },
-      list: fn(_, _, _, _) { Error(refusal()) },
-      remove: fn(_, _, _, _) { Error(refusal()) },
-      running_occupant: fn(_, _) {
-        let _logged = refusal()
-        None
-      },
-    )
-  }
   let sessions = {
     use refusal <- gate(extension, capability.Sessions, worktrees)
-    refused(refusal)
+    refused_worktrees(refusal)
   }
   use refusal <- gate(extension, capability.Worktrees, sessions)
-  refused(refusal)
+  refused_worktrees(refusal)
+}
+
+fn refused_worktrees(refusal: fn() -> String) -> worktree.Worktrees {
+  worktree.Worktrees(
+    create: fn(_, _) { Error(refusal()) },
+    create_for_agent: fn(_, _, _, _) { Error(refusal()) },
+    attach_session: fn(_, _, _) { Error(refusal()) },
+    get: fn(_, _, _) { Error(refusal()) },
+    for_session: fn(_, _, _) {
+      let _logged = refusal()
+      None
+    },
+    for_sessions: fn(_, _) {
+      let _logged = refusal()
+      dict.new()
+    },
+    list: fn(_, _, _, _) { Error(refusal()) },
+    remove: fn(_, _, _, _) { Error(refusal()) },
+    running_occupant: fn(_, _) {
+      let _logged = refusal()
+      None
+    },
+  )
 }
 
 /// `reach` unless `extension` declares `Hosts`: then a host observes as
