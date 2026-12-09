@@ -153,6 +153,16 @@ pub fn parser_include_containment_property_test() -> Nil {
       )
   }
 
+  check_include(scenario, outcome, include, body, exact_payload)
+}
+
+fn check_include(
+  scenario: Scenario,
+  outcome: Result(ledger.Definition, String),
+  include: String,
+  body: String,
+  exact_payload: String,
+) -> Nil {
   case scenario.include_kind {
     ValidBlock -> assert_ok_contains(outcome, "Block instruction.", body)
     ValidNested -> assert_ok_contains(outcome, "Nested instruction.", body)
