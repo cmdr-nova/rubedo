@@ -715,25 +715,7 @@ fn event_decoder() -> decode.Decoder(Event) {
 fn line_from(state: State, bot: String, live: Live, line: String) -> State {
   case json.parse(line, event_decoder()) {
     Error(_) -> state
-    Ok(Reported(reported)) -> {
-      let status =
-        Status(
-          ..reported,
-          user: option.or(reported.user, live.status.user),
-          application_id: option.or(
-            reported.application_id,
-            live.status.application_id,
-          ),
-        )
-      let live = case reported.state {
-        "online" -> {
-          online(state.db, bot, live, status)
-          Live(..live, failures: 0)
-        }
-        _ -> live
-      }
-      put(state, bot, Live(..live, status: status))
-    }
+    Ok(Reported(reported)) -> reported_status(state, bot, live, reported)
     Ok(Fatal(detail)) ->
       put(
         state,
@@ -757,32 +739,7 @@ fn line_from(state: State, bot: String, live: Live, line: String) -> State {
             ),
           )
       }
-    Ok(Seen(message)) -> {
-      let self_id = option.map(live.status.user, fn(user) { user.id })
-      case
-        ingest.with_memory_at(
-          state.db,
-          state.home,
-          state.inbox,
-          bot,
-          self_id,
-          message,
-          state.debounce_ms,
-          state.memory,
-          Some(live.token),
-        )
-      {
-        Ok(True) -> Nil
-        Ok(False) ->
-          case message.is_dm {
-            True -> changed(state.invalidate, bot)
-            False -> Nil
-          }
-        Error(reason) ->
-          log.warning("discord: message " <> message.id <> ": " <> reason)
-      }
-      state
-    }
+    Ok(Seen(message)) -> ingest_message(state, bot, live, message)
     Ok(Interacted(interaction)) -> {
       case live.bot {
         Some(helper) -> interacted(state, bot, helper, interaction)
@@ -790,29 +747,98 @@ fn line_from(state: State, bot: String, live: Live, line: String) -> State {
       }
       state
     }
-    Ok(Typing(channel, author)) -> {
-      case state.debounce_ms > 0 {
-        True ->
-          case ingest.typing(state.db, state.inbox, bot, channel, author) {
-            Ok(Nil) -> Nil
-            Error(reason) -> log.warning("discord: typing: " <> reason)
-          }
+    Ok(Typing(channel, author)) -> ingest_typing(state, bot, channel, author)
+    Ok(Reacted(reaction)) -> record_reaction(state, bot, live, reaction)
+  }
+}
+
+fn reported_status(
+  state: State,
+  bot: String,
+  live: Live,
+  reported: Status,
+) -> State {
+  let status =
+    Status(
+      ..reported,
+      user: option.or(reported.user, live.status.user),
+      application_id: option.or(
+        reported.application_id,
+        live.status.application_id,
+      ),
+    )
+  let live = case reported.state {
+    "online" -> {
+      online(state.db, bot, live, status)
+      Live(..live, failures: 0)
+    }
+    _ -> live
+  }
+  put(state, bot, Live(..live, status: status))
+}
+
+fn ingest_message(
+  state: State,
+  bot: String,
+  live: Live,
+  message: ingest.Message,
+) -> State {
+  let self_id = option.map(live.status.user, fn(user) { user.id })
+  case
+    ingest.with_memory_at(
+      state.db,
+      state.home,
+      state.inbox,
+      bot,
+      self_id,
+      message,
+      state.debounce_ms,
+      state.memory,
+      Some(live.token),
+    )
+  {
+    Ok(True) -> Nil
+    Ok(False) ->
+      case message.is_dm {
+        True -> changed(state.invalidate, bot)
         False -> Nil
       }
-      state
-    }
-    Ok(Reacted(reaction)) -> {
-      let self_id = option.map(live.status.user, fn(user) { user.id })
-      case
-        ingest.ingest_reaction(state.db, state.inbox, bot, self_id, reaction)
-      {
-        Ok(_) -> Nil
-        Error(reason) ->
-          log.warning("discord: reaction " <> reaction.id <> ": " <> reason)
-      }
-      state
-    }
+    Error(reason) ->
+      log.warning("discord: message " <> message.id <> ": " <> reason)
   }
+  state
+}
+
+fn ingest_typing(
+  state: State,
+  bot: String,
+  channel: String,
+  author: String,
+) -> State {
+  case state.debounce_ms > 0 {
+    True ->
+      case ingest.typing(state.db, state.inbox, bot, channel, author) {
+        Ok(Nil) -> Nil
+        Error(reason) -> log.warning("discord: typing: " <> reason)
+      }
+    False -> Nil
+  }
+  state
+}
+
+fn record_reaction(
+  state: State,
+  bot: String,
+  live: Live,
+  reaction: ingest.Reaction,
+) -> State {
+  let self_id = option.map(live.status.user, fn(user) { user.id })
+  case ingest.ingest_reaction(state.db, state.inbox, bot, self_id, reaction) {
+    Ok(_) -> Nil
+    Error(reason) ->
+      log.warning("discord: reaction " <> reaction.id <> ": " <> reason)
+  }
+  state
 }
 
 /// Answers a click on a question card away from the manager, which Discord
