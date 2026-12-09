@@ -371,20 +371,7 @@ fn change(
   let targets = notification_targets(daemon, notes)
   // One host call answers every recipient within its deadline, so a slow
   // summary for one session holds back no other session's note.
-  let summaries =
-    targets
-    |> list.filter_map(fn(target) {
-      case { target.1 }.joined {
-        [] -> Error(Nil)
-        joined -> Ok(extension.LinkedRecipient(target.0, joined))
-      }
-    })
-    |> fn(recipients) {
-      case recipients {
-        [] -> dict.new()
-        _ -> daemon.linked_summaries(recipients)
-      }
-    }
+  let summaries = linked_summaries(targets, daemon)
   let #(outcomes, _) =
     list.fold(targets, #([], 0), fn(state, target) {
       let outcome =
@@ -436,6 +423,25 @@ fn change(
     #("notification_count", json.int(list.length(targets))),
     #("truncated", json.bool(list.length(targets) > 200)),
   ])
+}
+
+fn linked_summaries(
+  targets: List(#(String, Note)),
+  daemon: extension.Daemon,
+) -> dict.Dict(String, List(String)) {
+  targets
+  |> list.filter_map(fn(target) {
+    case { target.1 }.joined {
+      [] -> Error(Nil)
+      joined -> Ok(extension.LinkedRecipient(target.0, joined))
+    }
+  })
+  |> fn(recipients) {
+    case recipients {
+      [] -> dict.new()
+      _ -> daemon.linked_summaries(recipients)
+    }
+  }
 }
 
 fn descriptor(
