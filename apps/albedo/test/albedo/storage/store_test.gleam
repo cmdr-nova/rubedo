@@ -612,16 +612,7 @@ pub fn a_connection_owner_death_stops_the_store_with_work_pending_test() -> Nil 
     let writer_down = process.monitor(writer)
     process.unlink(writer)
     use <- with_store_cleanup(writer, path)
-    let entered = process.new_subject()
-    process.spawn_unlinked(fn() {
-      store.query(database, fn(_) {
-        let gate = process.new_subject()
-        process.send(entered, gate)
-        let assert Ok(Nil) = process.receive(gate, 30_000)
-        Nil
-      })
-    })
-    let assert Ok(gate) = process.receive(entered, 30_000)
+    let gate = hold_writer(database)
     store.query_then(
       database,
       fn(connection) {
@@ -648,4 +639,18 @@ pub fn a_connection_owner_death_stops_the_store_with_work_pending_test() -> Nil 
       |> process.selector_receive(30_000)
       as "the store writer survived a connection owner death"
   })
+}
+
+fn hold_writer(database: store.Store) -> process.Subject(Nil) {
+  let entered = process.new_subject()
+  process.spawn_unlinked(fn() {
+    store.query(database, fn(_) {
+      let gate = process.new_subject()
+      process.send(entered, gate)
+      let assert Ok(Nil) = process.receive(gate, 30_000)
+      Nil
+    })
+  })
+  let assert Ok(gate) = process.receive(entered, 30_000)
+  gate
 }
