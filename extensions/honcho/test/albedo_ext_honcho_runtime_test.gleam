@@ -488,16 +488,6 @@ fn dummy_startup(
   peers: peers.Peers,
   enabled: fn() -> Bool,
 ) -> extension.Startup {
-  let dummy_inbox =
-    input.Inbox(
-      initialise: fn(_) { Ok(Nil) },
-      post: fn(_, _) { Ok(True) },
-      post_in: fn(_, _) { Ok(True) },
-      post_image_event_in: fn(_, _) { Ok(True) },
-      defer_events_in: fn(_, _, _, _) { Ok(Nil) },
-      withdraw: fn(_, _, _) { Ok(False) },
-      waiting: fn(_, _, _) { Ok([]) },
-    )
   let sel =
     selection.Selection(
       enabled_by_default: fn(name) { name == "honcho" && enabled() },
@@ -506,12 +496,24 @@ fn dummy_startup(
       raise_cap: fn(_, _) { Ok(Nil) },
     )
   extension.Startup(
-    dummy_inbox,
+    startup_inbox(),
     fn(_, _, _) { Nil },
     sel,
     peers,
     db,
     sdk_kernel.no_events(),
+  )
+}
+
+fn startup_inbox() -> input.Inbox {
+  input.Inbox(
+    initialise: fn(_) { Ok(Nil) },
+    post: fn(_, _) { Ok(True) },
+    post_in: fn(_, _) { Ok(True) },
+    post_image_event_in: fn(_, _) { Ok(True) },
+    defer_events_in: fn(_, _, _, _) { Ok(Nil) },
+    withdraw: fn(_, _, _) { Ok(False) },
+    waiting: fn(_, _, _) { Ok([]) },
   )
 }
 
