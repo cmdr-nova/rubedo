@@ -312,32 +312,7 @@ fn apply(
 ) -> Model {
   let text = "message " <> int.to_string(step)
   case op {
-    Post(id) | PostFirst(id) -> {
-      let first = case op {
-        PostFirst(_) -> True
-        _ -> False
-      }
-      let posted = case first {
-        True ->
-          inbox.post_first(db, session, "you", submission(session, id, text))
-        False -> inbox.post(db, session, "you", submission(session, id, text))
-      }
-      case list.contains(model.used, id) {
-        // A key already stored is not stored again.
-        True -> {
-          let assert Error(_) = posted
-          model
-        }
-        False -> {
-          let assert Ok(_) = posted
-          let waiting = case first {
-            True -> [#(id, text), ..model.waiting]
-            False -> list.append(model.waiting, [#(id, text)])
-          }
-          Model(waiting, [id, ..model.used])
-        }
-      }
-    }
+    Post(id) | PostFirst(id) -> post_message(db, session, model, op, id, text)
     Arrange(ids) -> {
       let ids = list.unique(ids)
       let assert Ok(Nil) =
@@ -354,61 +329,111 @@ fn apply(
         list.filter(model.waiting, fn(row) { !list.contains(ids, row.0) })
       Model(..model, waiting: list.append(front, rest))
     }
-    Drop(ids) -> {
-      let ids = list.unique(ids)
-      let assert Ok(dropped) =
-        store.query(db, mail.drop_in(_, session, list.map(ids, key(session, _))))
-      let expected =
-        list.filter(ids, fn(id) { list.any(model.waiting, fn(r) { r.0 == id }) })
-      assert dropped == list.map(expected, key(session, _))
-      Model(
-        ..model,
-        waiting: list.filter(model.waiting, fn(row) {
-          !list.contains(ids, row.0)
-        }),
-      )
+    Drop(ids) -> drop_messages(db, session, model, ids)
+    Edit(id) -> edit_waiting(db, session, model, id, text)
+    Take(ids) -> take_messages(db, session, model, ids)
+  }
+}
+
+fn edit_waiting(
+  db: store.Store,
+  session: String,
+  model: Model,
+  id: Int,
+  text: String,
+) -> Model {
+  let edited = "edited " <> text
+  let assert Ok(replaced) =
+    inbox.replace(db, session, submission(session, id, edited))
+  let waits = list.any(model.waiting, fn(row) { row.0 == id })
+  assert replaced == waits
+  Model(
+    ..model,
+    waiting: list.map(model.waiting, fn(row) {
+      case row.0 == id {
+        True -> #(id, edited)
+        False -> row
+      }
+    }),
+  )
+}
+
+fn post_message(
+  db: store.Store,
+  session: String,
+  model: Model,
+  op: Op,
+  id: Int,
+  text: String,
+) -> Model {
+  let first = case op {
+    PostFirst(_) -> True
+    _ -> False
+  }
+  let posted = case first {
+    True -> inbox.post_first(db, session, "you", submission(session, id, text))
+    False -> inbox.post(db, session, "you", submission(session, id, text))
+  }
+  case list.contains(model.used, id) {
+    // A key already stored is not stored again.
+    True -> {
+      let assert Error(_) = posted
+      model
     }
-    Edit(id) -> {
-      let edited = "edited " <> text
-      let assert Ok(replaced) =
-        inbox.replace(db, session, submission(session, id, edited))
-      let waits = list.any(model.waiting, fn(row) { row.0 == id })
-      assert replaced == waits
-      Model(
-        ..model,
-        waiting: list.map(model.waiting, fn(row) {
-          case row.0 == id {
-            True -> #(id, edited)
-            False -> row
-          }
-        }),
-      )
-    }
-    Take(ids) -> {
-      let ids = list.unique(ids)
-      let assert Ok(taken) =
-        inbox.take(db, session, list.map(ids, key(session, _)))
-      // The rows that still wait, in the order the caller named them.
-      let expected =
-        list.filter_map(ids, fn(id) {
-          list.find(model.waiting, fn(row) { row.0 == id })
-        })
-      assert list.map(taken, fn(s) { #(s.submission_id, s.text) })
-        == list.map(expected, fn(row) { #(Some(key(session, row.0)), row.1) })
-      let assert Ok(Nil) =
-        store.query(db, mail.receive(
-          _,
-          session,
-          list.map(expected, fn(r) { key(session, r.0) }),
-        ))
-      Model(
-        ..model,
-        waiting: list.filter(model.waiting, fn(row) {
-          !list.contains(ids, row.0)
-        }),
-      )
+    False -> {
+      let assert Ok(_) = posted
+      let waiting = case first {
+        True -> [#(id, text), ..model.waiting]
+        False -> list.append(model.waiting, [#(id, text)])
+      }
+      Model(waiting, [id, ..model.used])
     }
   }
+}
+
+fn drop_messages(
+  db: store.Store,
+  session: String,
+  model: Model,
+  ids: List(Int),
+) -> Model {
+  let ids = list.unique(ids)
+  let assert Ok(dropped) =
+    store.query(db, mail.drop_in(_, session, list.map(ids, key(session, _))))
+  let expected =
+    list.filter(ids, fn(id) { list.any(model.waiting, fn(r) { r.0 == id }) })
+  assert dropped == list.map(expected, key(session, _))
+  Model(
+    ..model,
+    waiting: list.filter(model.waiting, fn(row) { !list.contains(ids, row.0) }),
+  )
+}
+
+fn take_messages(
+  db: store.Store,
+  session: String,
+  model: Model,
+  ids: List(Int),
+) -> Model {
+  let ids = list.unique(ids)
+  let assert Ok(taken) = inbox.take(db, session, list.map(ids, key(session, _)))
+  // The rows that still wait, in the order the caller named them.
+  let expected =
+    list.filter_map(ids, fn(id) {
+      list.find(model.waiting, fn(row) { row.0 == id })
+    })
+  assert list.map(taken, fn(s) { #(s.submission_id, s.text) })
+    == list.map(expected, fn(row) { #(Some(key(session, row.0)), row.1) })
+  let assert Ok(Nil) =
+    store.query(db, mail.receive(
+      _,
+      session,
+      list.map(expected, fn(r) { key(session, r.0) }),
+    ))
+  Model(
+    ..model,
+    waiting: list.filter(model.waiting, fn(row) { !list.contains(ids, row.0) }),
+  )
 }
 
 /// The cases share one store, each in a session of its own: preparing the
