@@ -1173,84 +1173,83 @@ pub fn standing_and_selection_gating_and_retirement_test() -> Nil {
         )
         == 0
 
-      // 2. Importing or moved sessions neither acquire grants nor retire state.
-      publish_default(ledger, True)
-      seed_session(ledger, "s-importing")
-      seed_session(ledger, "s-moved")
-      list.each(
-        [
-          #("s-importing", Standing(True, False)),
-          #("s-moved", Standing(False, True)),
-        ],
-        fn(item) {
-          let #(ns, st) = item
-          set_standing(Some(st))
-          let discord_att = fn(_) { Ok(#(Some("bot1"), "epoch1")) }
-          let destination = config.discord()
-          let assert Ok(False) =
-            store.writing(ledger, fn(conn) {
-              discord.capture(
-                db,
-                conn,
-                destination,
-                discord_att,
-                discord.Event(
-                  ns,
-                  "bot1",
-                  "author1",
-                  "chan1",
-                  "msg3",
-                  "content",
-                  None,
-                  None,
-                ),
-              )
-            })
-          assert count_rows(
-              ledger,
-              "SELECT COUNT(*) FROM session_effective_extension_grants WHERE session='"
-                <> ns
-                <> "'",
-            )
-            == 0
-          let assert Error(_) = ledger.opening(access, ns)
-          assert count_rows(
-              ledger,
-              "SELECT COUNT(*) FROM session_effective_extension_grants WHERE session='"
-                <> ns
-                <> "'",
-            )
-            == 0
-          // Pre-existing outbox on an active-then-moved/importing binding stays untouched.
-          let assert Ok(_) =
-            store.writing(ledger, fn(conn) {
-              sql.enqueue(
-                conn,
-                "s-gate",
-                9,
-                0,
-                "human",
-                "src-import",
-                "kept",
-                None,
-              )
-            })
-          let assert Ok(ledger.Inactive(_)) =
-            ledger.inspection(access, "s-gate")
-          assert count_rows(
-              ledger,
-              "SELECT COUNT(*) FROM honcho_outbox WHERE source_key='src-import'",
-            )
-            == 1
-          let assert Ok(_) =
-            store.writing(ledger, fn(conn) { sql.clear_outbox(conn, "s-gate") })
-          Nil
-        },
-      )
+      check_inactive_sessions(ledger, db, access, set_standing)
     },
     fn() {
       assert store.close(ledger) == Ok(Nil)
       stop_standing()
+    },
+  )
+}
+
+fn check_inactive_sessions(
+  ledger: store.Store,
+  db: storage.Storage,
+  access: ledger.Access,
+  set_standing: fn(Option(Standing)) -> Nil,
+) -> Nil {
+  // 2. Importing or moved sessions neither acquire grants nor retire state.
+  publish_default(ledger, True)
+  seed_session(ledger, "s-importing")
+  seed_session(ledger, "s-moved")
+  list.each(
+    [
+      #("s-importing", Standing(True, False)),
+      #("s-moved", Standing(False, True)),
+    ],
+    fn(item) {
+      let #(ns, st) = item
+      set_standing(Some(st))
+      let discord_att = fn(_) { Ok(#(Some("bot1"), "epoch1")) }
+      let destination = config.discord()
+      let assert Ok(False) =
+        store.writing(ledger, fn(conn) {
+          discord.capture(
+            db,
+            conn,
+            destination,
+            discord_att,
+            discord.Event(
+              ns,
+              "bot1",
+              "author1",
+              "chan1",
+              "msg3",
+              "content",
+              None,
+              None,
+            ),
+          )
+        })
+      assert count_rows(
+          ledger,
+          "SELECT COUNT(*) FROM session_effective_extension_grants WHERE session='"
+            <> ns
+            <> "'",
+        )
+        == 0
+      let assert Error(_) = ledger.opening(access, ns)
+      assert count_rows(
+          ledger,
+          "SELECT COUNT(*) FROM session_effective_extension_grants WHERE session='"
+            <> ns
+            <> "'",
+        )
+        == 0
+      // Pre-existing outbox on an active-then-moved/importing binding stays untouched.
+      let assert Ok(_) =
+        store.writing(ledger, fn(conn) {
+          sql.enqueue(conn, "s-gate", 9, 0, "human", "src-import", "kept", None)
+        })
+      let assert Ok(ledger.Inactive(_)) = ledger.inspection(access, "s-gate")
+      assert count_rows(
+          ledger,
+          "SELECT COUNT(*) FROM honcho_outbox WHERE source_key='src-import'",
+        )
+        == 1
+      let assert Ok(_) =
+        store.writing(ledger, fn(conn) { sql.clear_outbox(conn, "s-gate") })
+      Nil
     },
   )
 }
