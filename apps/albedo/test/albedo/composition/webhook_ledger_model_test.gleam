@@ -172,175 +172,220 @@ fn revision(db: storage.Storage, id: String) -> Int {
 
 fn apply(db: storage.Storage, home: String, model: Model, op: Op) -> Model {
   case op {
-    Accept(n, key, b, signature) -> {
-      let target = hook(model, n)
-      let bytes = body(b)
-      let headers = case signature {
-        Valid -> [#("x-albedo-signature", sign(bytes, target.secret))]
-        Stale -> [#("x-albedo-signature", sign(bytes, target.old))]
-        Mutated -> [
-          #("x-albedo-signature", sign(<<bytes:bits, 1>>, target.secret)),
-        ]
-        Missing -> []
-      }
-      let got =
-        webhooks.accept_at(
+    Accept(n, key, b, signature) ->
+      accept_step(db, home, model, n, key, b, signature)
+    Rotate(n) -> rotate_step(db, home, model, n)
+    Enable(n, enabled) -> enable_step(db, model, n, enabled)
+    Select(n, enabled) -> select_step(db, model, n, enabled)
+    Delete(n) -> delete_step(db, home, model, n)
+    Read(k) -> read_step(db, model, k)
+  }
+}
+
+fn accept_step(
+  db: storage.Storage,
+  home: String,
+  model: Model,
+  n: Int,
+  key: Option(String),
+  b: Int,
+  signature: Signature,
+) -> Model {
+  let target = hook(model, n)
+  let bytes = body(b)
+  let headers = signature_headers(signature, bytes, target)
+  let got =
+    webhooks.accept_at(
+      db,
+      inbox.extension_inbox(),
+      home,
+      target.id,
+      headers,
+      bytes,
+      key,
+    )
+  let signed =
+    signature == Valid || { signature == Stale && target.old == target.secret }
+  let earlier = prior_receipt(model, n, key)
+  case b == 3, target.live && target.enabled, signed, target.selected, earlier {
+    True, _, _, _, _ -> {
+      let assert Error(webhooks.Invalid(_)) = got
+      model
+    }
+    _, False, _, _, _ -> {
+      assert got == Error(webhooks.NotFound)
+      model
+    }
+    _, _, False, _, _ -> {
+      assert got == Error(webhooks.Unauthorized)
+      model
+    }
+    _, _, _, False, _ -> {
+      assert got == Error(webhooks.NotFound)
+      model
+    }
+    _, _, _, _, Ok(previous) if previous.body == b -> {
+      assert got == Ok(previous.id)
+      model
+    }
+    _, _, _, _, Ok(_) -> {
+      assert got == Error(webhooks.Conflict)
+      model
+    }
+    _, _, _, _, Error(Nil) -> {
+      let assert Ok(id) = got
+      assert !list.any(model.stored, fn(s) { s.id == id })
+      Model(
+        ..model,
+        stored: list.append(model.stored, [Stored(n, id, key, b, False)]),
+      )
+    }
+  }
+}
+
+fn rotate_step(
+  db: storage.Storage,
+  home: String,
+  model: Model,
+  n: Int,
+) -> Model {
+  let target = hook(model, n)
+  case target.live {
+    False -> model
+    True -> {
+      let assert Ok(webhooks.Provisioned(_, secret)) =
+        webhooks.rotate_at(
           db,
-          inbox.extension_inbox(),
           home,
+          webhooks.Human,
+          target.session,
           target.id,
-          headers,
-          bytes,
-          key,
+          revision(db, target.id),
+          None,
         )
-      let signed =
-        signature == Valid
-        || { signature == Stale && target.old == target.secret }
-      let earlier =
-        list.find(model.stored, fn(s) {
-          s.hook == n && key != None && s.key == key
-        })
-      case
-        b == 3,
-        target.live && target.enabled,
-        signed,
-        target.selected,
-        earlier
-      {
-        True, _, _, _, _ -> {
-          let assert Error(webhooks.Invalid(_)) = got
-          model
-        }
-        _, False, _, _, _ -> {
-          assert got == Error(webhooks.NotFound)
-          model
-        }
-        _, _, False, _, _ -> {
-          assert got == Error(webhooks.Unauthorized)
-          model
-        }
-        _, _, _, False, _ -> {
-          assert got == Error(webhooks.NotFound)
-          model
-        }
-        _, _, _, _, Ok(previous) if previous.body == b -> {
-          assert got == Ok(previous.id)
-          model
-        }
-        _, _, _, _, Ok(_) -> {
-          assert got == Error(webhooks.Conflict)
-          model
-        }
-        _, _, _, _, Error(Nil) -> {
-          let assert Ok(id) = got
-          assert !list.any(model.stored, fn(s) { s.id == id })
-          Model(
-            ..model,
-            stored: list.append(model.stored, [Stored(n, id, key, b, False)]),
-          )
-        }
-      }
+      set(model, n, Hook(..target, old: target.secret, secret: secret))
     }
-    Rotate(n) -> {
-      let target = hook(model, n)
-      case target.live {
-        False -> model
-        True -> {
-          let assert Ok(webhooks.Provisioned(_, secret)) =
-            webhooks.rotate_at(
-              db,
-              home,
-              webhooks.Human,
-              target.session,
-              target.id,
-              revision(db, target.id),
-              None,
-            )
-          set(model, n, Hook(..target, old: target.secret, secret: secret))
-        }
-      }
+  }
+}
+
+fn enable_step(
+  db: storage.Storage,
+  model: Model,
+  n: Int,
+  enabled: Bool,
+) -> Model {
+  let target = hook(model, n)
+  case target.live {
+    False -> model
+    True -> {
+      let assert Ok(_) =
+        webhooks.set_enabled(
+          db,
+          webhooks.Human,
+          target.session,
+          target.id,
+          revision(db, target.id),
+          enabled,
+        )
+      set(model, n, Hook(..target, enabled:))
     }
-    Enable(n, enabled) -> {
-      let target = hook(model, n)
-      case target.live {
-        False -> model
-        True -> {
-          let assert Ok(_) =
-            webhooks.set_enabled(
-              db,
-              webhooks.Human,
-              target.session,
-              target.id,
-              revision(db, target.id),
-              enabled,
-            )
-          set(model, n, Hook(..target, enabled:))
-        }
-      }
+  }
+}
+
+fn select_step(
+  db: storage.Storage,
+  model: Model,
+  n: Int,
+  enabled: Bool,
+) -> Model {
+  let target = hook(model, n)
+  let flag = case enabled {
+    True -> 1
+    False -> 0
+  }
+  let assert Ok(_) =
+    storage.query(db, fn(connection) {
+      albedo_sqlite.run(
+        "INSERT INTO session_extensions(session,name,enabled) VALUES(?,'webhooks',?) ON CONFLICT(session,name) DO UPDATE SET enabled=excluded.enabled",
+        on: connection,
+        with: [sqlight.text(target.session), sqlight.int(flag)],
+      )
+    })
+  set(model, n, Hook(..target, selected: enabled))
+}
+
+fn delete_step(
+  db: storage.Storage,
+  home: String,
+  model: Model,
+  n: Int,
+) -> Model {
+  let target = hook(model, n)
+  case target.live {
+    False -> model
+    True -> {
+      let assert Ok(_) =
+        webhooks.delete_at(
+          db,
+          home,
+          webhooks.Human,
+          target.session,
+          target.id,
+          revision(db, target.id),
+        )
+      let model = set(model, n, Hook(..target, live: False))
+      Model(..model, stored: list.filter(model.stored, fn(s) { s.hook != n }))
     }
-    Select(n, enabled) -> {
-      let target = hook(model, n)
-      let flag = case enabled {
-        True -> 1
-        False -> 0
-      }
+  }
+}
+
+fn read_step(db: storage.Storage, model: Model, k: Int) -> Model {
+  case list.drop(model.stored, k) {
+    [] -> model
+    [chosen, ..] -> {
       let assert Ok(_) =
         storage.query(db, fn(connection) {
-          albedo_sqlite.run(
-            "INSERT INTO session_extensions(session,name,enabled) VALUES(?,'webhooks',?) ON CONFLICT(session,name) DO UPDATE SET enabled=excluded.enabled",
-            on: connection,
-            with: [sqlight.text(target.session), sqlight.int(flag)],
+          sqlight.query(
+            "UPDATE mail SET delivered_at=1 WHERE id=? AND delivered_at IS NULL",
+            connection,
+            [sqlight.text(chosen.id)],
+            decode.dynamic,
           )
         })
-      set(model, n, Hook(..target, selected: enabled))
+      Model(
+        ..model,
+        stored: list.map(model.stored, fn(s) {
+          case s.id == chosen.id {
+            True -> Stored(..s, read: True)
+            False -> s
+          }
+        }),
+      )
     }
-    Delete(n) -> {
-      let target = hook(model, n)
-      case target.live {
-        False -> model
-        True -> {
-          let assert Ok(_) =
-            webhooks.delete_at(
-              db,
-              home,
-              webhooks.Human,
-              target.session,
-              target.id,
-              revision(db, target.id),
-            )
-          let model = set(model, n, Hook(..target, live: False))
-          Model(
-            ..model,
-            stored: list.filter(model.stored, fn(s) { s.hook != n }),
-          )
-        }
-      }
-    }
-    Read(k) ->
-      case list.drop(model.stored, k) {
-        [] -> model
-        [chosen, ..] -> {
-          let assert Ok(_) =
-            storage.query(db, fn(connection) {
-              sqlight.query(
-                "UPDATE mail SET delivered_at=1 WHERE id=? AND delivered_at IS NULL",
-                connection,
-                [sqlight.text(chosen.id)],
-                decode.dynamic,
-              )
-            })
-          Model(
-            ..model,
-            stored: list.map(model.stored, fn(s) {
-              case s.id == chosen.id {
-                True -> Stored(..s, read: True)
-                False -> s
-              }
-            }),
-          )
-        }
-      }
   }
+}
+
+fn signature_headers(
+  signature: Signature,
+  bytes: BitArray,
+  target: Hook,
+) -> List(#(String, String)) {
+  case signature {
+    Valid -> [#("x-albedo-signature", sign(bytes, target.secret))]
+    Stale -> [#("x-albedo-signature", sign(bytes, target.old))]
+    Mutated -> [
+      #("x-albedo-signature", sign(<<bytes:bits, 1>>, target.secret)),
+    ]
+    Missing -> []
+  }
+}
+
+fn prior_receipt(
+  model: Model,
+  n: Int,
+  key: Option(String),
+) -> Result(Stored, Nil) {
+  list.find(model.stored, fn(s) { s.hook == n && key != None && s.key == key })
 }
 
 fn set(model: Model, n: Int, hook: Hook) -> Model {
