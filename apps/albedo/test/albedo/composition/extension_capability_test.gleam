@@ -1117,11 +1117,25 @@ fn on_startup(
 }
 
 fn function_calls(world: World) -> List(Call) {
-  let sessions_ = [capability.Sessions]
-  let nobody = fn(_, _) { Ok(None) }
-  let wt = world.worktree
-  // A snapshot that names the session, past every row it holds.
-  let forged = fn(session) { transcript.Snapshot(session, 1_000_000, 0) }
+  list.flatten([
+    selection_grant_calls(),
+    selection_delivery_calls(),
+    family_discovery_calls(),
+    workspace_discovery_calls(world),
+    session_discovery_calls(),
+    family_control_calls(),
+    session_workspace_calls(),
+    history_snapshot_calls(),
+    history_source_calls(),
+    search_and_request_calls(),
+    history_input_calls(),
+    journal_calls(),
+    mail_storage_calls(world),
+    mail_relationship_calls(),
+  ])
+}
+
+fn selection_grant_calls() -> List(Call) {
   [
     listed(
       "albedo_sdk/selection.grant_in",
@@ -1165,6 +1179,11 @@ fn function_calls(world: World) -> List(Call) {
       Some(capability.Sessions),
       fn(h, s) { in_connection(h, sdk_selection.session_allows_in(h, _, s)) },
     ),
+  ]
+}
+
+fn selection_delivery_calls() -> List(Call) {
+  [
     listed(
       "albedo_sdk/selection.default_in",
       [capability.Selection],
@@ -1207,6 +1226,14 @@ fn function_calls(world: World) -> List(Call) {
         })
       },
     ),
+  ]
+}
+
+fn family_discovery_calls() -> List(Call) {
+  let sessions_ = [capability.Sessions]
+  let nobody = fn(_, _) { Ok(None) }
+
+  [
     // Discovery: answers another session's ID, or whether one works there.
     beyond("albedo_sdk/history.sessions", sessions_, fn(h) {
       outcome(history.sessions(h, "", False, False))
@@ -1234,6 +1261,14 @@ fn function_calls(world: World) -> List(Call) {
     beyond("albedo_sdk/family.remote", sessions_, fn(h) {
       outcome(family.remote(h, own, "scout", nobody))
     }),
+  ]
+}
+
+fn workspace_discovery_calls(world: World) -> List(Call) {
+  let sessions_ = [capability.Sessions]
+  let wt = world.worktree
+
+  [
     beyond("albedo/workspace/worktree.get", sessions_, fn(h) {
       outcome(worktree.get(h, [], "/work", "repo/wt"))
     }),
@@ -1260,6 +1295,13 @@ fn function_calls(world: World) -> List(Call) {
     beyond("albedo/kernel/resources.recorded_kernels", sessions_, fn(h) {
       outcome(resources.capability().recorded(h))
     }),
+  ]
+}
+
+fn session_discovery_calls() -> List(Call) {
+  let sessions_ = [capability.Sessions]
+
+  [
     beyond("albedo_sdk/sessions.find", sessions_, fn(h) {
       outcome(sessions.find(h, other))
     }),
@@ -1275,6 +1317,11 @@ fn function_calls(world: World) -> List(Call) {
     beyond("albedo_sdk/sessions.in_origins", sessions_, fn(h) {
       outcome(sessions.in_origins(h, ["/work"]))
     }),
+  ]
+}
+
+fn family_control_calls() -> List(Call) {
+  [
     beyond("albedo_sdk/family.set_role", [capability.SessionControl], fn(h) {
       outcome(family.set_role(h, other, "lead"))
     }),
@@ -1299,6 +1346,11 @@ fn function_calls(world: World) -> List(Call) {
       Some(capability.Sessions),
       fn(h, s) { outcome(session_prompts.read_assistant_name_for(h, s)) },
     ),
+  ]
+}
+
+fn session_workspace_calls() -> List(Call) {
+  [
     // A session's workspace, which every `Sessions` listing shows.
     listed(
       "albedo_sdk/sessions.describe",
@@ -1312,6 +1364,13 @@ fn function_calls(world: World) -> List(Call) {
       Some(capability.Sessions),
       fn(h, s) { outcome(sessions.agent_snapshots(h, [s])) },
     ),
+  ]
+}
+
+fn history_snapshot_calls() -> List(Call) {
+  let forged = fn(session) { transcript.Snapshot(session, 1_000_000, 0) }
+
+  [
     // A session's stored history.
     reads("albedo_sdk/history.get", fn(h, s) { outcome(history.get(h, s)) }),
     reads("albedo_sdk/history.find", fn(h, s) { outcome(history.find(h, s)) }),
@@ -1330,6 +1389,13 @@ fn function_calls(world: World) -> List(Call) {
     reads("albedo_sdk/history.latest_user_seq", fn(h, s) {
       outcome(history.latest_user_seq(h, forged(s), 1))
     }),
+  ]
+}
+
+fn history_source_calls() -> List(Call) {
+  let forged = fn(session) { transcript.Snapshot(session, 1_000_000, 0) }
+
+  [
     reads("albedo_sdk/history.rows_before", fn(h, s) {
       outcome(history.rows_before(h, forged(s), 1_000_000))
     }),
@@ -1358,6 +1424,13 @@ fn function_calls(world: World) -> List(Call) {
     reads("albedo_sdk/history.context_use", fn(h, s) {
       outcome(history.context_use(h, s))
     }),
+  ]
+}
+
+fn search_and_request_calls() -> List(Call) {
+  let forged = fn(session) { transcript.Snapshot(session, 1_000_000, 0) }
+
+  [
     reads("albedo_sdk/search.newest", fn(h, s) {
       outcome(search.newest(h, s, "needle", 3))
     }),
@@ -1385,6 +1458,11 @@ fn function_calls(world: World) -> List(Call) {
     reads("albedo_sdk/request_history.outputs", fn(h, s) {
       outcome(requests.outputs(h, s, [2]))
     }),
+  ]
+}
+
+fn history_input_calls() -> List(Call) {
+  [
     beyond("albedo_sdk/images.reader", [capability.History], fn(h) {
       let hash = digest.hex(digest.sha256(<<"aGVsbG8=":utf8>>))
       present(result.is_ok(sdk_images.reader(h)(hash)))
@@ -1401,6 +1479,11 @@ fn function_calls(world: World) -> List(Call) {
       let assert Ok(image) = types.image("image/png", "aGVsbG8=", 1, 1, 5)
       present(result.is_ok(sdk_images.bytes(h, image)))
     }),
+  ]
+}
+
+fn journal_calls() -> List(Call) {
+  [
     reads("albedo/kernel/journal.get", fn(h, s) {
       outcome(journal.get(h, s <> "/cell"))
     }),
@@ -1425,6 +1508,11 @@ fn function_calls(world: World) -> List(Call) {
     reads("albedo/kernel/journal.saved_trace", fn(h, s) {
       some(journal.saved_trace(h, s <> "/cell"))
     }),
+  ]
+}
+
+fn mail_storage_calls(world: World) -> List(Call) {
+  [
     // A session's letters: the inbox reads need `Inbox`, which posts them.
     letters("albedo_sdk/mail.statuses_in", [capability.Inbox], fn(h, s) {
       in_connection(h, sdk_mail.statuses_in(h, _, [s <> "-asked"]))
@@ -1460,6 +1548,11 @@ fn function_calls(world: World) -> List(Call) {
     letters("albedo_sdk/mail.open_counts", [capability.Mail], fn(h, s) {
       outcome(sdk_mail.open_counts(h, [s]))
     }),
+  ]
+}
+
+fn mail_relationship_calls() -> List(Call) {
+  [
     // The inbox and letters the host hands extensions, by field.
     letters("albedo_sdk/input.withdraw", [], fn(h, s) {
       outcome(inbox.extension_inbox().withdraw(h, s, s <> "-spare"))
