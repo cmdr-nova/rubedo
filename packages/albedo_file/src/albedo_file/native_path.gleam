@@ -34,6 +34,10 @@ pub fn basename_without(path: Charlist, extension: Charlist) -> Charlist
 @external(erlang, "filelib", "is_dir")
 pub fn is_directory(path: Charlist) -> Bool
 
+/// Read Erlang terms from a trusted OTP resource file.
+@external(erlang, "file", "consult")
+pub fn consult(path: Charlist) -> Result(List(Dynamic), Dynamic)
+
 /// Create every missing parent directory of `path`.
 pub fn make_parent(path: Charlist) -> Result(Nil, WriteError) {
   unit_result(ensure_dir(path))

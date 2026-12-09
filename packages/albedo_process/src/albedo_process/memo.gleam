@@ -285,9 +285,5 @@ pub fn holds(namespace: String) -> Bool {
 fn get_state(owner: process.Pid) -> State
 
 /// The fixed name `albedo_process_memo`, so every caller finds one owner.
-fn owner_name() -> process.Name(Message) {
-  binary_to_atom("albedo_process_memo")
-}
-
-@external(erlang, "erlang", "binary_to_atom")
-fn binary_to_atom(name: String) -> process.Name(Message)
+@external(erlang, "albedo_process_memo_ffi", "owner_name")
+fn owner_name() -> process.Name(Message)

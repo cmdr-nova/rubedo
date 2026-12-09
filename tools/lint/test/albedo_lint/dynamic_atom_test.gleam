@@ -330,34 +330,11 @@ pub fn still_module(atom: Int, name: String) {
   // Reviewed edges allow only their listed targets and refuse unlisted ones.
   check(
     root,
-    "apps/albedo/src/albedo/lifecycle/boot_code.gleam",
-    dynamic_call,
-    0,
-  )
-  check(root, "apps/albedo/src/albedo/lifecycle/boot_code.gleam", list_ext, 0)
-  check(root, "apps/albedo/src/albedo/lifecycle/boot_code.gleam", bin_ext, 1)
-  check(root, "apps/albedo/src/albedo/lifecycle/standby.gleam", bin_ext, 0)
-  check(root, "apps/albedo/src/albedo/lifecycle/standby.gleam", dynamic_call, 1)
-  check(
-    root,
     "apps/albedo/src/albedo/observation/inspection.gleam",
     dynamic_call,
     0,
   )
   check(root, "apps/albedo/src/albedo/observation/inspection.gleam", bin_ext, 1)
-  check(
-    root,
-    "packages/albedo_process/src/albedo_process/memo.gleam",
-    bin_ext,
-    0,
-  )
-  check(
-    root,
-    "packages/albedo_process/src/albedo_process/memo.gleam",
-    list_ext,
-    1,
-  )
-
   // Custom edges match exact module paths (not child prefixes).
   let custom_edges = [
     #("albedo/session/fixture", [dynamic_atom.AtomCreate], "fixture"),

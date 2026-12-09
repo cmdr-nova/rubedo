@@ -525,10 +525,8 @@ review profiles.
   `ets:info`, the options of `binary:split/3`, and the method of
   `httpc:request/4,5`. It checks the declared argument type, including renamed
   imports.
-- Genuinely unavoidable bounded VM-lifetime atom creations (such as boot-time
-  module manifests, opt-in distribution node/cookie setup, and a fixed process
-  name binding) are listed in `edges` per exact module path and `Target`
-  (`AtomCreate`, `BinaryToAtom`, `ListToAtom`) with a one-line reason.
+- Only opt-in inspection may create dynamic atoms for its distribution node name
+  and cookie. The exception in `edges` names the exact module and target.
 - `albedo-lint --check-allowlists` calls `dynamic_atom.stale_edges` and fails if
   any listed edge module is unreadable, cannot be parsed, is missing, or no
   longer performs that dynamic atom creation. Both the lint rule and

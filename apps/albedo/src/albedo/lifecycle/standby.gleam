@@ -5,6 +5,7 @@
 //// of those steps, the socket, the descriptor ports, the relay process and
 //// the halts.
 
+import albedo/lifecycle/boot_manifest
 import albedo/lifecycle/build_identity
 import albedo_bytes/term
 import albedo_clock
@@ -12,7 +13,6 @@ import albedo_env
 import albedo_file
 import albedo_file/info as file_info
 import albedo_ports
-import albedo_sdk/priv
 import gleam/bit_array
 import gleam/bool
 import gleam/dict.{type Dict}
@@ -122,8 +122,7 @@ pub fn write_record(
 /// environment. Loading everything at once keeps about 30 MB more of the
 /// loader's peak, and batches of eight take as long.
 pub fn load_code() -> Nil {
-  ["ready-modules.txt", "boot-modules.txt"]
-  |> list.flat_map(manifest)
+  list.append(boot_manifest.ready(), boot_manifest.warm())
   |> list.unique
   |> list.sort(fn(left, right) {
     string.compare(atom.to_string(left), atom.to_string(right))
@@ -139,16 +138,6 @@ fn load_batches(modules: List(Atom)) -> Nil {
       let _loaded = ensure_modules_loaded(batch)
       load_batches(rest)
     }
-  }
-}
-
-fn manifest(name: String) -> List(Atom) {
-  case albedo_file.read(priv.path([name])) {
-    Ok(bytes) ->
-      split_lines(bytes, <<"\n">>, [Global])
-      |> list.filter(fn(line) { line != <<>> })
-      |> list.map(binary_to_atom)
-    Error(_) -> []
   }
 }
 
@@ -415,10 +404,6 @@ type InitArgument {
   Home
 }
 
-type SplitOption {
-  Global
-}
-
 @external(erlang, "binary", "match")
 fn binary_match(subject: BitArray, pattern: BitArray) -> Dynamic
 
@@ -433,16 +418,6 @@ fn proplist_value(key: IoProperty, list: Dynamic) -> Dynamic
 
 @external(erlang, "init", "get_argument")
 fn init_argument(name: InitArgument) -> Dynamic
-
-@external(erlang, "binary", "split")
-fn split_lines(
-  bytes: BitArray,
-  pattern: BitArray,
-  options: List(SplitOption),
-) -> List(BitArray)
-
-@external(erlang, "erlang", "binary_to_atom")
-fn binary_to_atom(name: BitArray) -> Atom
 
 @external(erlang, "code", "ensure_modules_loaded")
 fn ensure_modules_loaded(modules: List(Atom)) -> Dynamic

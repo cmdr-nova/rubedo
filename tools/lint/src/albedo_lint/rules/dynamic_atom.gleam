@@ -49,24 +49,9 @@ pub type Target {
 /// permitted and why.
 pub const edges: List(#(String, List(Target), String)) = [
   #(
-    "albedo/lifecycle/boot_code",
-    [AtomCreate, ListToAtom],
-    "preloads build-time priv/boot-modules.txt and code-path .app/.beam module atoms once at boot",
-  ),
-  #(
-    "albedo/lifecycle/standby",
-    [BinaryToAtom],
-    "preloads build-time priv/ready-modules.txt and priv/boot-modules.txt module atoms during standby boot",
-  ),
-  #(
     "albedo/observation/inspection",
     [AtomCreate],
     "creates the once-per-VM opt-in distribution node name and cookie when ALBEDO_INSPECT is set",
-  ),
-  #(
-    "albedo_process/memo",
-    [BinaryToAtom],
-    "casts the fixed process-name literal albedo_process_memo to process.Name(Message)",
   ),
 ]
 

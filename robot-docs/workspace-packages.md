@@ -467,8 +467,8 @@ constructor tags, field order, arity, and preloads. Run the
 fixtures. An extension's Erlang binding is the exception. Any extension Erlang
 binding sits at the top of its package's `src/` under `albedo_ext_<dir>_ffi`, so
 it cannot collide with another application's module, and the
-[boot manifest](../apps/albedo/priv/boot-modules.txt) lists that atom if boot
-loads it.
+[boot manifest](../apps/albedo/src/albedo/lifecycle/albedo_boot_manifest.erl)
+lists that atom if boot loads it.
 
 An extension package that serves HTTP routes, such as `webhooks`, `links`, or
 `artifacts`, depends on the patched mist under `vendor/` for the request and
@@ -689,11 +689,12 @@ takes a name such as `albedo_protect_ffi`, because the Gleam module
 names such as `albedo_process_lock`. The buffered client binds httpc from Gleam
 and adds no Erlang module.
 
-[priv/boot-modules.txt](../apps/albedo/priv/boot-modules.txt) and
-[priv/ready-modules.txt](../apps/albedo/priv/ready-modules.txt) list modules by
-atom, so any module renamed as it moves into a package must be renamed there
-too. [test/manual/record_boot_modules.py](../test/manual/record_boot_modules.py)
-records every loaded module regardless of its application.
+The
+[boot manifest](../apps/albedo/src/albedo/lifecycle/albedo_boot_manifest.erl)
+names the ready and first-turn modules as literal atoms. Update it when a module
+moves or changes name. [The recorder](../test/manual/record_boot_modules.py)
+collects the names from both protocols and writes the manifest. The preload
+fallback also discovers installed modules from the code path.
 
 The [build identity](../docs/daemon-lifecycle.md#build-identity) covers every
 application in the compiled runtime output, including workspace libraries,
