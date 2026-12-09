@@ -816,74 +816,75 @@ fn calls(world: World) -> List(Call) {
 }
 
 fn field_calls(world: World) -> List(Call) {
-  let on_host = fn(name, needs, run: fn(host.Context) -> Outcome) {
-    field("host.Context", name, needs, fn(fixture) {
-      run(extension.gate_host(host_context(world), fixture))
-    })
-  }
-  let on_daemon = fn(name, needs, run: fn(extension.Daemon) -> Outcome) {
-    field("extension.Daemon", name, needs, fn(fixture) {
-      run(extension.gate_daemon(daemon(world), fixture))
-    })
-  }
-  let on_preparation = fn(
-    name,
-    needs,
-    run: fn(extension.Preparation) -> Outcome,
-  ) {
-    field("extension.Preparation", name, needs, fn(fixture) {
-      run(extension.gate_preparation(preparation(world), fixture))
-    })
-  }
-  let on_startup = fn(name, needs, run: fn(extension.Startup) -> Outcome) {
-    field("extension.Startup", name, needs, fn(fixture) {
-      run(extension.gate_startup(startup(world), fixture))
-    })
-  }
+  list.flatten([
+    host_session_fields(world),
+    host_service_fields(world),
+    daemon_catalog_fields(world),
+    daemon_service_fields(world),
+    preparation_fields(world),
+    startup_fields(world),
+    transfer_and_command_fields(world),
+  ])
+}
+
+fn host_session_fields(world: World) -> List(Call) {
   let inbox_answer = inbox_answers(world)
   let letters_answer = letters_answer(world)
-  let worktrees_answer = worktrees_answer(world)
+
   [
-    on_host("intake_port", [capability.Intake], fn(c) {
+    on_host(world, "intake_port", [capability.Intake], fn(c) {
       port_answers(c.intake_port)
     }),
-    on_host("inbox", [capability.Inbox], fn(c) { inbox_answer(c.inbox) }),
-    on_host("invalidate", [capability.Invalidate], fn(c) {
+    on_host(world, "inbox", [capability.Inbox], fn(c) { inbox_answer(c.inbox) }),
+    on_host(world, "invalidate", [capability.Invalidate], fn(c) {
       c.invalidate([], [], False)
       heard(world, "invalidate")
     }),
-    on_host("letters", [capability.Mail], fn(c) { letters_answer(c.letters) }),
-    on_host("send_mail", [capability.Mail], fn(c) {
+    on_host(world, "letters", [capability.Mail], fn(c) {
+      letters_answer(c.letters)
+    }),
+    on_host(world, "send_mail", [capability.Mail], fn(c) {
       outcome(c.send_mail(own, "text", letter.Message))
     }),
-    on_host("control", [capability.SessionControl], fn(c) {
+    on_host(world, "control", [capability.SessionControl], fn(c) {
       control_answers(c.control)
     }),
-    on_host("session_state", [capability.SessionState], fn(c) {
+    on_host(world, "session_state", [capability.SessionState], fn(c) {
       state_answers(c.session_state)
     }),
-    on_host("correspondents", [capability.Remote], fn(c) {
+  ]
+}
+
+fn host_service_fields(world: World) -> List(Call) {
+  let worktrees_answer = worktrees_answer(world)
+
+  [
+    on_host(world, "correspondents", [capability.Remote], fn(c) {
       outcome(c.correspondents(own, "scout"))
     }),
-    on_host("ask_moved", [capability.Remote], fn(c) {
+    on_host(world, "ask_moved", [capability.Remote], fn(c) {
       outcome(c.ask_moved(own, "scout", "question"))
     }),
-    on_host("stage_media", [capability.CellMedia], fn(c) {
+    on_host(world, "stage_media", [capability.CellMedia], fn(c) {
       outcome(c.stage_media("cell", <<1>>))
     }),
-    on_host("read_shell_output", [capability.ShellOutput], fn(c) {
+    on_host(world, "read_shell_output", [capability.ShellOutput], fn(c) {
       outcome(c.read_shell_output("command", 0, 10))
     }),
-    on_host("searches", [capability.Providers], fn(c) {
+    on_host(world, "searches", [capability.Providers], fn(c) {
       present(c.searches != [])
     }),
-    on_host("imagegens", [capability.Providers], fn(c) {
+    on_host(world, "imagegens", [capability.Providers], fn(c) {
       present(c.imagegens != [])
     }),
-    on_host("worktrees", [capability.Worktrees, capability.Sessions], fn(c) {
-      worktrees_answer(c.worktrees)
-    }),
     on_host(
+      world,
+      "worktrees",
+      [capability.Worktrees, capability.Sessions],
+      fn(c) { worktrees_answer(c.worktrees) },
+    ),
+    on_host(
+      world,
       "kernel_resources",
       [capability.KernelResources, capability.Sessions],
       fn(c) { outcome(c.kernel_resources.recorded(storage.host(world.ledger))) },
@@ -897,73 +898,109 @@ fn field_calls(world: World) -> List(Call) {
         )
       register_discord_gateway(extension.gate_host(context, discord).peers)
     }),
-    on_daemon("inbox", [capability.Inbox], fn(d) { inbox_answer(d.inbox) }),
-    on_daemon("upstream", [capability.Upstream], fn(d) {
+  ]
+}
+
+fn daemon_catalog_fields(world: World) -> List(Call) {
+  let inbox_answer = inbox_answers(world)
+
+  [
+    on_daemon(world, "inbox", [capability.Inbox], fn(d) {
+      inbox_answer(d.inbox)
+    }),
+    on_daemon(world, "upstream", [capability.Upstream], fn(d) {
       outcome(d.upstream("profile", "model", own))
     }),
-    on_daemon("models", [capability.Models], fn(d) {
+    on_daemon(world, "models", [capability.Models], fn(d) {
       present(d.models("profile", None) != [])
     }),
-    on_daemon("efforts", [capability.Models], fn(d) {
+    on_daemon(world, "efforts", [capability.Models], fn(d) {
       present(d.efforts(option.None)("profile", "model") != [])
     }),
-    on_daemon("sessions", [capability.Sessions], fn(d) {
+    on_daemon(world, "sessions", [capability.Sessions], fn(d) {
       present(d.sessions() != [])
     }),
-    on_daemon("linked_summaries", [capability.Sessions], fn(d) {
+    on_daemon(world, "linked_summaries", [capability.Sessions], fn(d) {
       present(d.linked_summaries([]) != dict.new())
     }),
-    on_daemon("searches", [capability.Providers], fn(d) {
+    on_daemon(world, "searches", [capability.Providers], fn(d) {
       outcome(d.searches())
     }),
-    on_daemon("invalidate", [capability.Invalidate], fn(d) {
+  ]
+}
+
+fn daemon_service_fields(world: World) -> List(Call) {
+  [
+    on_daemon(world, "invalidate", [capability.Invalidate], fn(d) {
       d.invalidate([], [], False)
       heard(world, "invalidate")
     }),
-    on_daemon("tell_refused", [capability.Remote], fn(d) {
+    on_daemon(world, "tell_refused", [capability.Remote], fn(d) {
       d.tell_refused(own, "refused")
       heard(world, "tell_refused")
     }),
-    on_daemon("hook_gone", [capability.Remote], fn(d) {
+    on_daemon(world, "hook_gone", [capability.Remote], fn(d) {
       outcome(Error(d.hook_gone("hook", None)))
     }),
-    on_daemon("session_state", [capability.SessionState], fn(d) {
+    on_daemon(world, "session_state", [capability.SessionState], fn(d) {
       state_answers(d.session_state(own))
     }),
-    on_daemon("control", [capability.SessionControl], fn(d) {
+    on_daemon(world, "control", [capability.SessionControl], fn(d) {
       control_answers(d.control)
     }),
-    on_daemon("intake_port", [capability.Intake], fn(d) {
+    on_daemon(world, "intake_port", [capability.Intake], fn(d) {
       port_answers(d.intake_port)
     }),
-    on_daemon("kernel_jobs", [capability.KernelJobs], fn(d) {
+    on_daemon(world, "kernel_jobs", [capability.KernelJobs], fn(d) {
       case d.kernel_jobs.list(own, None) {
         Error(sdk_kernel.Unavailable(reason)) -> outcome(Error(reason))
         _ -> Allowed
       }
     }),
-    on_daemon("hosts", [capability.Hosts], fn(d) { hosts_answer(d.hosts) }),
-    on_preparation("letters", [capability.Mail], fn(p) {
+    on_daemon(world, "hosts", [capability.Hosts], fn(d) {
+      hosts_answer(d.hosts)
+    }),
+  ]
+}
+
+fn preparation_fields(world: World) -> List(Call) {
+  let letters_answer = letters_answer(world)
+  let worktrees_answer = worktrees_answer(world)
+
+  [
+    on_preparation(world, "letters", [capability.Mail], fn(p) {
       letters_answer(p.letters)
     }),
-    on_preparation("editor_overlay", [capability.EditorOverlay], fn(p) {
+    on_preparation(world, "editor_overlay", [capability.EditorOverlay], fn(p) {
       outcome(p.editor_overlay())
     }),
-    on_preparation("intake_port", [capability.Intake], fn(p) {
+    on_preparation(world, "intake_port", [capability.Intake], fn(p) {
       port_answers(p.intake_port)
     }),
-    on_preparation("hosts", [capability.Hosts], fn(p) { hosts_answer(p.hosts) }),
+    on_preparation(world, "hosts", [capability.Hosts], fn(p) {
+      hosts_answer(p.hosts)
+    }),
     on_preparation(
+      world,
       "worktrees",
       [capability.Worktrees, capability.Sessions],
       fn(p) { worktrees_answer(p.worktrees) },
     ),
-    on_startup("inbox", [capability.Inbox], fn(s) { inbox_answer(s.inbox) }),
-    on_startup("invalidate", [capability.Invalidate], fn(s) {
+  ]
+}
+
+fn startup_fields(world: World) -> List(Call) {
+  let inbox_answer = inbox_answers(world)
+
+  [
+    on_startup(world, "inbox", [capability.Inbox], fn(s) {
+      inbox_answer(s.inbox)
+    }),
+    on_startup(world, "invalidate", [capability.Invalidate], fn(s) {
       s.invalidate([], [], False)
       heard(world, "invalidate")
     }),
-    on_startup("selection", [capability.Selection], fn(s) {
+    on_startup(world, "selection", [capability.Selection], fn(s) {
       selection_answers(s.selection)
     }),
     field("extension.Startup", "peers", [capability.Providers], fn(fixture) {
@@ -976,10 +1013,18 @@ fn field_calls(world: World) -> List(Call) {
       register_discord_gateway(extension.gate_startup(context, discord).peers)
     }),
     on_startup(
+      world,
       "kernel_events",
       [capability.KernelEvents, capability.Sessions],
       fn(s) { outcome(s.kernel_events.post(own, "probe", json.object([]))) },
     ),
+  ]
+}
+
+fn transfer_and_command_fields(world: World) -> List(Call) {
+  let inbox_answer = inbox_answers(world)
+
+  [
     field("extension.Setup", "inbox", [capability.Inbox], fn(fixture) {
       inbox_answer(extension.gate_setup(setup(world), fixture).inbox)
     }),
@@ -1025,6 +1070,50 @@ fn field_calls(world: World) -> List(Call) {
       },
     ),
   ]
+}
+
+fn on_host(
+  world: World,
+  name: String,
+  needs: List(Capability),
+  run: fn(host.Context) -> Outcome,
+) -> Call {
+  field("host.Context", name, needs, fn(fixture) {
+    run(extension.gate_host(host_context(world), fixture))
+  })
+}
+
+fn on_daemon(
+  world: World,
+  name: String,
+  needs: List(Capability),
+  run: fn(extension.Daemon) -> Outcome,
+) -> Call {
+  field("extension.Daemon", name, needs, fn(fixture) {
+    run(extension.gate_daemon(daemon(world), fixture))
+  })
+}
+
+fn on_preparation(
+  world: World,
+  name: String,
+  needs: List(Capability),
+  run: fn(extension.Preparation) -> Outcome,
+) -> Call {
+  field("extension.Preparation", name, needs, fn(fixture) {
+    run(extension.gate_preparation(preparation(world), fixture))
+  })
+}
+
+fn on_startup(
+  world: World,
+  name: String,
+  needs: List(Capability),
+  run: fn(extension.Startup) -> Outcome,
+) -> Call {
+  field("extension.Startup", name, needs, fn(fixture) {
+    run(extension.gate_startup(startup(world), fixture))
+  })
 }
 
 fn function_calls(world: World) -> List(Call) {
