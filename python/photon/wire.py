@@ -20,7 +20,7 @@ def varint(value: int) -> bytes:
         out.append(128 | (value & 127))
         value >>= 7
     out.append(value)
-    return bytes(out)
+    return out.take_bytes()
 
 
 def field(tag: int, value: int | str | bytes) -> bytes:

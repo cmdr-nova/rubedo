@@ -133,7 +133,7 @@ def read_exact(read: Callable[[int], bytes], size: int) -> bytes:
         if not chunk:
             raise EOFError
         data.extend(chunk)
-    return bytes(data)
+    return data.take_bytes()
 
 
 def read_frame(read: Callable[[int], bytes]) -> object:

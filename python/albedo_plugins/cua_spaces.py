@@ -124,7 +124,7 @@ def _varint(value: int) -> bytes:
         out.append(value & 0x7F | 0x80)
         value >>= 7
     out.append(value)
-    return bytes(out)
+    return out.take_bytes()
 
 
 def _read_varint(data: bytes, pos: int) -> tuple[int, int]:
@@ -434,7 +434,7 @@ class _Schema:
                 )
             items = self._prepare_field_items(key, spec, item)
             out += self._encode_field_items(type_name, spec, items)
-        return bytes(out)
+        return out.take_bytes()
 
     def _encode_delimited(self, spec: _Field, value: object) -> bytes:
         kind = spec.type
@@ -689,17 +689,13 @@ class _Connection:
         while (end := self.buffer.find(marker)) < 0:
             if not await self._fill():
                 raise ConnectionError("connection closed mid-response")
-        out = bytes(self.buffer[: end + len(marker)])
-        del self.buffer[: end + len(marker)]
-        return out
+        return self.buffer.take_bytes(end + len(marker))
 
     async def exactly(self, size: int) -> bytes:
         while len(self.buffer) < size:
             if not await self._fill():
                 raise ConnectionError("connection closed mid-response")
-        out = bytes(self.buffer[:size])
-        del self.buffer[:size]
-        return out
+        return self.buffer.take_bytes(size)
 
     async def closed_while_idle(self) -> bool:
         """Whether the peer closed the connection, or wrote to it, since the
@@ -723,15 +719,13 @@ class _Connection:
                 await self.exactly(2)
             while await self.until(b"\r\n") != b"\r\n":
                 pass  # trailer fields
-            return status, headers, bytes(body), reusable
+            return status, headers, body.take_bytes(), reusable
         if "content-length" in headers:
             body = await self.exactly(int(headers["content-length"]))
             return status, headers, body, reusable
         while await self._fill():
             pass
-        body = bytes(self.buffer)
-        self.buffer.clear()
-        return status, headers, body, False
+        return status, headers, self.buffer.take_bytes(), False
 
     async def close(self) -> None:
         await self.channel.close()

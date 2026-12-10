@@ -156,8 +156,7 @@ class Feed:
 
     def connect(self, pipe: asyncio.WriteTransport) -> None:
         self.pipe = pipe
-        pipe.write(bytes(self.pending))
-        self.pending.clear()
+        pipe.write(self.pending.take_bytes())
         if self.ended:
             pipe.close()
 

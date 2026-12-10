@@ -292,7 +292,7 @@ def static_png(data: bytes) -> bytes:
         if kind not in (b"acTL", b"fcTL", b"fdAT"):
             image.extend(memoryview(data)[offset:end])
         if kind == b"IEND":
-            return bytes(image)
+            return image.take_bytes()
         offset = end
     raise ValueError("couldn't read the discord sticker as a complete png")
 

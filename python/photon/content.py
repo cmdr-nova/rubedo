@@ -114,7 +114,7 @@ def format_message(source: str) -> tuple[str, bytes]:
                 append(token[1] or token[0])
         append(line[pos:])
         _append_style_spans(spans, tokens, pairs, offsets)
-    return "".join(parts), bytes(spans)
+    return "".join(parts), spans.take_bytes()
 
 
 class Incoming(TypedDict):
@@ -284,7 +284,7 @@ async def _download_photo(
             raw.extend(chunk)
     if not raw:
         raise ValueError("empty photo")
-    return bytes(raw)
+    return raw.take_bytes()
 
 
 def _classify_photo(data: bytes, name: str, mime: str) -> tuple[bool, bool]:

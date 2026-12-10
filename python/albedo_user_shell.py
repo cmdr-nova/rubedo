@@ -35,7 +35,7 @@ def read_exact(size: int) -> bytes:
         if not chunk:
             break
         parts.extend(chunk)
-    return bytes(parts)
+    return parts.take_bytes()
 
 
 def packet() -> bytes | None:
@@ -239,11 +239,11 @@ class _ShellRunner:
             try:
                 chunk = os.read(fd, room - len(data))
             except BlockingIOError:
-                return bytes(data), False
+                return data.take_bytes(), False
             if not chunk:
-                return bytes(data), True
+                return data.take_bytes(), True
             data.extend(chunk)
-        return bytes(data), False
+        return data.take_bytes(), False
 
     def capture(self, data: bytes, *, final: bool = False) -> None:
         text = self.sanitizer.feed(data, final=final)

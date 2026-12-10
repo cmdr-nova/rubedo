@@ -116,7 +116,7 @@ def read_exact(fd: int, size: int) -> bytes | None:
         if not chunk:
             return None
         chunks.extend(chunk)
-    return bytes(chunks)
+    return chunks.take_bytes()
 
 
 def read_frame(fd: int) -> bytes | None:

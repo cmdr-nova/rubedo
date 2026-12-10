@@ -32,7 +32,7 @@ def read_request() -> bytes:
         if byte == b"\n":
             break
         data.extend(byte)
-    return bytes(data)
+    return data.take_bytes()
 
 
 class Commands:

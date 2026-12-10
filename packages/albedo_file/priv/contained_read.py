@@ -27,7 +27,7 @@ def _read_verified_file(file: int, expected_file: tuple[int, int], limit: int) -
     while len(contents) <= limit:
         chunk = os.read(file, min(65536, limit + 1 - len(contents)))
         if not chunk:
-            return bytes(contents)
+            return contents.take_bytes()
         contents.extend(chunk)
     raise Refusal("too_large")
 

@@ -38,7 +38,7 @@ def _idat_payload(png: bytes) -> bytes:
         if chunk == b"IDAT":
             data += png[at + 8 : at + 8 + size]
         at += 12 + size
-    return bytes(data)
+    return data.take_bytes()
 
 
 def _paeth(a: int, b: int, c: int) -> int:
@@ -96,7 +96,7 @@ def decode(png: bytes) -> tuple[int, int, int, bytes]:
         _unfilter_row(raw[start], row, prior, step)
         out[y * stride : (y + 1) * stride] = row
         prior = row
-    return width, height, step, bytes(out)
+    return width, height, step, out.take_bytes()
 
 
 def blocks(png: bytes) -> list[tuple[float, ...]]:
