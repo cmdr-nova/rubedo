@@ -283,7 +283,7 @@ fn encode_tool_output(
     Responses ->
       json.object([
         #("type", json.string("function_call_output")),
-        #("call_id", json.string(id)),
+        #("call_id", json.string(replay.call_id(id))),
         #("output", case images {
           [] -> json.string(text)
           _ -> {

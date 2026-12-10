@@ -91,6 +91,48 @@ pub fn a_repaired_chat_call_keeps_its_other_fields_test() -> Nil {
     == Ok(7)
 }
 
+/// fix(openai): the Responses API refuses a `call_id` over 64 characters, as
+/// the proxy's carried ids are. Native and bridged calls send a long id as the
+/// same short one their output does, distinct ids stay distinct, and ids within
+/// the limit go unchanged so cached prefixes hold.
+pub fn long_call_ids_pair_within_the_responses_limit_test() -> Nil {
+  let carried =
+    "toolu_01AbCdEfGhIjKlMnOpQrStUv__albedo__0123456789abcdef0123456789abcdef"
+  use lengths <- albedo_property.run(
+    200,
+    albedo_property.sequence([#(1, qcheck.bounded_int(1, 120))], 1, 4),
+  )
+  let ids =
+    list.index_map(lengths, fn(length, i) {
+      string.pad_end("toolu_" <> int.to_string(i) <> "_", length, "x")
+    })
+  let ids = [carried, ..ids]
+  let calls = list.map(ids, fn(id) { #(id, Arguments("{}", True)) })
+  let outputs = list.map(ids, types.ToolOutput(_, "ok", []))
+  let native = list.map(calls, fn(call) { types.Replay(responses_call(call)) })
+  let assert Ok(bridged) =
+    bridge.responses_inputs([types.Replay(chat_message(calls))])
+  use calls <- list.each([native, bridged])
+  let assert Ok(sent) =
+    request.inputs(types.Responses, list.append(calls, outputs))
+  let #(call_ids, output_ids) =
+    list.map(sent, sent_call_id) |> list.split(list.length(ids))
+  assert call_ids == output_ids
+  assert list.unique(call_ids) == call_ids
+  use #(id, sent) <- list.each(list.zip(ids, call_ids))
+  assert string.length(sent) <= 64
+  assert string.length(id) > 64 || sent == id
+}
+
+fn sent_call_id(item: json.Json) -> String {
+  let assert Ok(id) =
+    decode.run(
+      json_value(item),
+      decode.field("call_id", decode.string, decode.success),
+    )
+  id
+}
+
 fn arguments() -> Generator(Arguments) {
   let fixed = [
     Arguments("{}", True),

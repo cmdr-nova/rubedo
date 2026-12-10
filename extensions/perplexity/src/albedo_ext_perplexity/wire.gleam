@@ -201,7 +201,7 @@ fn encode_input(input: Input) -> Result(Option(Json), types.Error) {
         Some(
           json.object([
             #("type", json.string("function_call_output")),
-            #("call_id", json.string(call_id)),
+            #("call_id", json.string(replay.call_id(call_id))),
             #("output", case images {
               [] -> json.string(text)
               _ -> parts(text, images)

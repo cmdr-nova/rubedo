@@ -28,9 +28,13 @@ const documented = [
 ]
 
 pub fn the_agent_api_gets_perplexitys_own_responses_body_test() -> Nil {
+  let id =
+    "toolu_01AbCdEfGhIjKlMnOpQrStUv__albedo__0123456789abcdef0123456789abcdef"
   let assert Ok(call) =
     json.parse(
-      "{\"type\":\"function_call\",\"call_id\":\"call-1\",\"name\":\"python\",\"arguments\":\"{}\",\"status\":\"completed\"}",
+      "{\"type\":\"function_call\",\"call_id\":\""
+        <> id
+        <> "\",\"name\":\"python\",\"arguments\":\"{}\",\"status\":\"completed\"}",
       types.replay_decoder(types.Responses),
     )
   let assert Ok(search) =
@@ -46,7 +50,7 @@ pub fn the_agent_api_gets_perplexitys_own_responses_body_test() -> Nil {
         types.User("what is new"),
         types.Replay(search),
         types.Replay(call),
-        types.ToolOutput("call-1", "42", []),
+        types.ToolOutput(id, "42", []),
         types.Assistant("it is 42"),
       ],
       [types.Tool("python", "run", json.object([]), False)],
@@ -68,13 +72,13 @@ pub fn the_agent_api_gets_perplexitys_own_responses_body_test() -> Nil {
   let assert Ok(kinds) =
     decode.run(input, decode.list(decode.at(["type"], decode.string)))
   // The search results only Perplexity produces are not sent back; the call
-  // is replayed beside its result.
+  // is replayed beside its result, under an id short enough for Responses.
   assert kinds
     == ["message", "function_call", "function_call_output", "message"]
   let assert Ok(items) = decode.run(input, decode.list(decode.dynamic))
   let assert [_, replayed, result, _] = items
-  assert text(replayed, ["call_id"]) == "call-1"
-  assert text(result, ["call_id"]) == "call-1"
+  assert text(replayed, ["call_id"]) == text(result, ["call_id"])
+  assert string.length(text(result, ["call_id"])) <= 64
   assert text(result, ["output"]) == "42"
 }
 
