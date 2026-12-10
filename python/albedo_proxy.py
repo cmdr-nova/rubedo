@@ -1,12 +1,12 @@
 """Per-service outbound routes, without urllib's process-wide proxy settings."""
 
 import asyncio
-import ipaddress
 import json
 import socket
-import urllib.parse
 from collections.abc import Mapping
 from typing import Literal, NamedTuple
+lazy import ipaddress
+lazy import urllib.parse
 
 
 class ProxyError(OSError):

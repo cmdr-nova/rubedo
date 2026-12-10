@@ -1,11 +1,11 @@
 """Kernel callbacks the browser modules read once something imports them."""
 
 import asyncio
-import uuid
 import weakref
 from collections.abc import Awaitable, Callable
 from contextlib import AbstractContextManager, nullcontext
-from urllib.parse import urlsplit
+lazy import uuid
+lazy from urllib.parse import urlsplit
 
 lazy from albedo_plugins.browser.session import Browser
 

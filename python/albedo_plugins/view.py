@@ -8,10 +8,10 @@ like the files plugin's searches; its pages attach to the running cell.
 import asyncio
 import os
 import shlex
-import shutil
-import tempfile
 from collections.abc import Callable
 from pathlib import Path
+lazy import shutil
+lazy import tempfile
 
 from albedo_api import PythonApi, Text
 from albedo_plugins.files import Search, _missing, _run

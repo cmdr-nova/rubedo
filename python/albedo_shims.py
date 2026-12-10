@@ -22,10 +22,10 @@ could be served another checkout's stale object.
 """
 
 import os
-import shutil
 import sys
-import tempfile
 from pathlib import Path
+lazy import shutil
+lazy import tempfile
 
 CARGO = r"""#!/bin/sh
 # albedo's cargo: mbx when it is installed (see albedo_shims.py), else the next

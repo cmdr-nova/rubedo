@@ -30,12 +30,12 @@ import re
 import shlex
 import subprocess
 import sys
-import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 lazy import tarfile  # staging a host is rare; not worth every kernel's boot
+lazy import tempfile
 lazy import tomllib
 
 import albedo_bundle

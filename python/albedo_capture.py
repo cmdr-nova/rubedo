@@ -6,12 +6,12 @@ import hashlib
 import os
 import re
 import struct
-import tempfile
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
+lazy import tempfile
 
 import albedo_api
 import albedo_trace

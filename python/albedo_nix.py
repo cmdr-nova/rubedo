@@ -23,22 +23,22 @@ ALBEDO_PLAIN_NIX=1 runs nix as is.
 
 import contextlib
 import fcntl
-import fnmatch
-import hashlib
 import json
 import os
-import platform
 import re
-import shutil
 import signal
-import subprocess
 import sys
-import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NoReturn, NotRequired, TypedDict
-from urllib.parse import quote
+lazy import fnmatch
+lazy import hashlib
+lazy import platform
+lazy import shutil
+lazy import subprocess
+lazy import tempfile
+lazy from urllib.parse import quote
 
 # the first line albedo_shims.NIX writes after its shebang, in every generation
 SHIM_HEADER = b"# albedo's nix: albedo_nix.py"

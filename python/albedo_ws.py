@@ -15,8 +15,8 @@ import json
 import os
 import struct
 import sys
-import urllib.parse
 from dataclasses import dataclass
+lazy import urllib.parse
 
 import albedo_proxy
 

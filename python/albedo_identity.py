@@ -3,8 +3,8 @@
 import json
 import os
 import stat
-import tempfile
 from pathlib import Path
+lazy import tempfile
 
 import albedo_proc
 

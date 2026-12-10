@@ -11,15 +11,15 @@ import fnmatch
 import json
 import os
 import re
-import shutil
 import stat
-import tempfile
 from collections.abc import Awaitable, Callable, Generator, Iterator, Sequence
 from dataclasses import dataclass
 from io import BufferedReader
 from pathlib import Path, PurePosixPath
 from typing import NoReturn, override
 lazy import difflib  # only a failed edit or missing path asks
+lazy import shutil
+lazy import tempfile
 
 import albedo_hook as hook
 import albedo_trace

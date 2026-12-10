@@ -72,6 +72,8 @@ def test_lazy_plugin_modules_import_after_the_workspace_enters_sys_path() -> Non
 # `cua_spaces` / `mcp_filters` are lazy helper submodules rather than plugins.
 FORBIDDEN_AT_PRELOAD = (
     "urllib.request",
+    "urllib.parse",
+    "ipaddress",
     "http.client",
     "albedo_proxy_http",
     "albedo_plugins.cua_spaces",
@@ -79,10 +81,16 @@ FORBIDDEN_AT_PRELOAD = (
     "albedo_plugins.browser.launch",
     "albedo_plugins.browser.cdp",
     "albedo_plugins.browser.page",
+    "bz2",
+    "compression.zstd",
     "difflib",
     "dill",
+    "lzma",
     "pydantic",
+    "shutil",
     "sqlite3",
+    "tempfile",
+    "uuid",
 )
 SKIP_PRELOAD = ("colab", "cua_spaces", "mcp_filters")
 

@@ -14,15 +14,15 @@ import contextlib
 import functools
 import json
 import os
-import shutil
 import sys
-import tempfile
-import uuid
 import warnings
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TypedDict, Unpack, override
+lazy import shutil
+lazy import tempfile
+lazy import uuid
 
 import albedo_helper_lifetime
 import albedo_hook as hook
@@ -877,7 +877,7 @@ class _DriverClient:
         self._next_id = 0
         self._stderr_tail = bytearray()
         self._stderr_task: asyncio.Task[None] | None = None
-        self._session_name = f"albedo-{uuid.uuid4().hex[:8]}"
+        self._session_name = ""
 
     def is_running(self) -> bool:
         return self._process is not None and self._process.returncode is None

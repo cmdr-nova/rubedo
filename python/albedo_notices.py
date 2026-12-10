@@ -9,8 +9,8 @@ that satisfies it. Withdrawing one the session already read changes nothing.
 
 import asyncio
 import contextlib
-import uuid
 from collections.abc import Awaitable, Callable
+lazy import uuid
 
 type Call = Callable[[str, dict[str, object]], Awaitable[object]]
 type ReadCheck = Callable[[], bool]

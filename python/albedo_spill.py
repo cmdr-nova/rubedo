@@ -12,11 +12,11 @@ import gc
 import itertools
 import os
 import sys
-import tempfile
 import types
 from collections.abc import Iterator, Sized
 from pathlib import Path
 from typing import BinaryIO, Protocol, TypeGuard, override
+lazy import tempfile
 
 import albedo_api
 import albedo_capture

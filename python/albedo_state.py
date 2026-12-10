@@ -9,7 +9,6 @@ import os
 # imported at the first save, each kernel paid ~200 KB of private memory.
 import pickle
 import sys
-import tempfile
 import types
 from collections.abc import Callable, Iterator, KeysView
 from pathlib import Path
@@ -18,6 +17,7 @@ lazy import ast
 lazy import dis
 lazy import hashlib
 lazy import pickletools
+lazy import tempfile
 lazy import threading
 lazy import weakref
 

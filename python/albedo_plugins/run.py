@@ -22,20 +22,21 @@ import asyncio
 import base64
 import contextlib
 import contextvars
+import functools
 import json
 import os
 import re
 import secrets
 import shlex
-import shutil
 import sys
-import tempfile
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Coroutine, Generator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NoReturn, NotRequired, TypedDict, TypeIs, override
+lazy import shutil
+lazy import tempfile
 
 import albedo_capture
 import albedo_direnv
@@ -87,10 +88,14 @@ COMPLETION_GRACE = 0.1  # seconds to keep reading after the command exits
 SHUTDOWN_TERM = 0.25  # shared by every live group at shutdown
 SHUTDOWN_KILL = 1.0
 NICENESS = 10
-# macOS runs utility-QoS work below the interface, so a busy swarm yields.
-TASKPOLICY = shutil.which("taskpolicy") if sys.platform == "darwin" else None
 NOTICE_RETRY = 2.0  # seconds before announcing again to a host not ready yet
 NOTICE_COMMAND_CAP = 200  # command characters a wake notice carries
+
+
+@functools.cache
+def _taskpolicy() -> str | None:
+    # macOS runs utility-QoS work below the interface, so a busy swarm yields.
+    return shutil.which("taskpolicy") if sys.platform == "darwin" else None
 
 
 class Outlet:
@@ -250,8 +255,8 @@ async def spawn(
     """Start argv at a lower priority than the person at the machine, with
     stdin fed from text, bytes, a file, or another job, and stdout and stderr
     joined."""
-    if TASKPOLICY is not None:
-        argv = [TASKPOLICY, "-c", "utility", *argv]
+    if (policy := _taskpolicy()) is not None:
+        argv = [policy, "-c", "utility", *argv]
     with contextlib.ExitStack() as stack:
         file = (
             stack.enter_context(await asyncio.to_thread(Path(stdin).open, "rb"))

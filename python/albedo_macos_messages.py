@@ -7,18 +7,18 @@ passes all message parameters through `osascript` `argv` rather than AppleScript
 string interpolation.
 """
 
-import datetime
 import json
 import os
-import sqlite3
 import struct
-import subprocess
-import tempfile
-import urllib.parse
 from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
+lazy import datetime
+lazy import sqlite3
+lazy import subprocess
+lazy import tempfile
+lazy import urllib.parse
 
 from albedo_helper_lifetime import Commands, read_request
 

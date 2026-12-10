@@ -19,10 +19,8 @@ import re
 import reprlib
 import secrets
 import select
-import shutil
 import signal
 import sys
-import tempfile
 import threading
 import time
 import traceback
@@ -38,6 +36,8 @@ from collections.abc import (
 )
 from types import CodeType, FrameType, ModuleType
 from typing import NamedTuple, NoReturn, override
+lazy import shutil
+lazy import tempfile
 
 import albedo_alarms
 import albedo_api
@@ -3901,8 +3901,11 @@ def open_link(argv: list[str]) -> list[str]:
     return _parse_modules(argv[3])
 
 
+_LAZY_PRELOADED = frozenset({"shutil"})
 PRELOADED = {
-    name: importlib.import_module(name)
+    name: globals()[name]
+    if name in _LAZY_PRELOADED
+    else importlib.import_module(name)
     for name in (
         "asyncio",
         "base64",

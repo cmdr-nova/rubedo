@@ -14,11 +14,11 @@ afterwards sees the same environment."""
 import json
 import os
 import re
-import shutil
 import subprocess
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
+lazy import shutil
+lazy import tempfile
 
 import albedo_trace
 

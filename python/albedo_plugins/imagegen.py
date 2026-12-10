@@ -10,11 +10,11 @@ import binascii
 import os
 import re
 import stat
-import tempfile
-import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
+lazy import tempfile
+lazy import uuid
 
 import albedo_hook as hook
 import albedo_trace

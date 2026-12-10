@@ -3,12 +3,12 @@ and prints their merged verdict as one JSON line (robot-docs/hooks.md). The
 hooks extension starts one per event, with the request on stdin."""
 
 import json
-import re
-import subprocess
-import tempfile
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import TypedDict, Unpack
+lazy import re
+lazy import subprocess
+lazy import tempfile
+lazy from concurrent.futures import ThreadPoolExecutor
 
 from albedo_helper_lifetime import Commands, read_request
 

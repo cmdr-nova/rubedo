@@ -3,8 +3,8 @@
 import codecs
 import os
 import re
-import tempfile
 from pathlib import Path
+lazy import tempfile
 
 from albedo_api import OUTPUT_PREVIEW, RETAIN, OutputCapture, OutputPage, Text, excerpt
 

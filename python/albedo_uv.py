@@ -3,8 +3,8 @@
 import os
 import re
 import shlex
-import tempfile
 from pathlib import Path, PurePosixPath
+lazy import tempfile
 lazy from urllib.request import Request, urlopen
 
 lazy import albedo_ssh
