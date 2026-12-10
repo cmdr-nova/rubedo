@@ -16,7 +16,6 @@ to command mode -- only rem.run() -- and says so at connect.
 import asyncio
 import base64
 import contextlib
-import enum
 import json
 import os
 import secrets
@@ -170,11 +169,7 @@ configured: dict[str, str | None] = {}
 connections: list[RemoteConnection] = []
 
 
-class _Unset(enum.Enum):
-    VALUE = "unset"
-
-
-_UNSET = _Unset.VALUE  # a value result that has not settled yet
+_UNSET = sentinel("_UNSET")  # a value result that has not settled yet
 
 
 class RemoteError(RuntimeError):

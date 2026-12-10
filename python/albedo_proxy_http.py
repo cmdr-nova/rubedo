@@ -4,10 +4,11 @@ import http.client
 import ssl
 import urllib.request
 from functools import partial
-from types import EllipsisType
 from typing import TypedDict, Unpack, override
 
 from albedo_proxy import Route, open_socket
+
+_DEFAULT_TIMEOUT = sentinel("_DEFAULT_TIMEOUT")
 
 
 class _ConnectionOptions(TypedDict, total=False):
@@ -26,7 +27,7 @@ class HTTPConnection(http.client.HTTPConnection):
         self,
         host: str,
         port: int | None = None,
-        timeout: float | None | EllipsisType = ...,
+        timeout: float | None | _DEFAULT_TIMEOUT = _DEFAULT_TIMEOUT,
         source_address: tuple[str, int] | None = None,
         blocksize: int = 8192,
         *,
@@ -38,7 +39,7 @@ class HTTPConnection(http.client.HTTPConnection):
             "blocksize": blocksize,
             "max_response_headers": max_response_headers,
         }
-        if timeout is not ...:
+        if timeout is not _DEFAULT_TIMEOUT:
             options["timeout"] = timeout
         super().__init__(host, port, **options)
         self.route = route
