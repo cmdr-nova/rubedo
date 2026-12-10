@@ -111,7 +111,7 @@ def base(target: str) -> list[str]:
     options come first: ssh keeps the first value it is given for an option."""
     argv = options(*multiplexing(target))
     named = ALIASES.get(target, ([], {}))[0]
-    return [argv[0], *(arg for value in named for arg in ("-o", value)), *argv[1:]]
+    return [argv[0], *[*("-o", value) for value in named], *argv[1:]]
 
 
 def sign_in(target: str) -> list[str]:

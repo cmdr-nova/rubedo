@@ -140,7 +140,7 @@ def _reachable_messages(
     messages: dict[str, dict[str, Any]], methods: dict[str, list[str]]
 ) -> dict[str, dict[str, Any]]:
     kept: dict[str, dict[str, Any]] = {}
-    todo = [t for pair in methods.values() for t in pair]
+    todo = [*pair for pair in methods.values()]
     while todo:
         name = todo.pop()
         if name not in kept:

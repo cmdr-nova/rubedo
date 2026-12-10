@@ -466,7 +466,7 @@ class Crashes:
         history: dict[str, list[dict[str, Any]]],
         model: Model,
     ) -> None:
-        reported = [pair for entries in history.values() for pair in results(entries)]
+        reported = [*results(entries) for entries in history.values()]
         finished = {cell for cell, result in reported if result.get("status") == "ok"}
         unknown = {
             cell for cell, result in reported if "outcome unknown" in str(result)

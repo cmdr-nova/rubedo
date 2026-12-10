@@ -2273,7 +2273,7 @@ async def view_jobs(request: dict[str, object]) -> dict[str, object] | None:
         commands = [*_fallback_jobs.values(), *_fallback_done.values()]
         return {
             "ok": True,
-            "jobs": [*map(_fallback_record, commands), *(j for b in books for j in b)],
+            "jobs": [*map(_fallback_record, commands), *[*b for b in books]],
         }
     job_id = request["job"]
     assert isinstance(job_id, str)

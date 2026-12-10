@@ -793,7 +793,7 @@ def test_request_framing_over_one_connection() -> None:
                 assert served(app) == 200
 
             # One property per fault, so the gate's budget reaches each.
-            for fault in [None, *(f for faults in FAULTS.values() for f in faults)]:
+            for fault in [None, *[*faults for faults in FAULTS.values()]]:
 
                 @settings(
                     max_examples=hypothesis_profiles.cases(60 if fault is None else 8),
@@ -815,9 +815,7 @@ def test_request_framing_over_one_connection() -> None:
             and "ALBEDO_PROPERTY_CASES" not in os.environ
         ):
             # The gate's seed must reach kept-alive connections and each fault.
-            wanted = {"kept alive", "dropped"} | {
-                fault for faults in FAULTS.values() for fault in faults
-            }
+            wanted = {"kept alive", "dropped"} | {*faults for faults in FAULTS.values()}
             assert wanted <= {key for key, count in seen.items() if count}
 
 

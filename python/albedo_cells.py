@@ -2793,7 +2793,7 @@ def cancel_cell(id: str, *, quiet: bool = False) -> bool:
     READ_CELLS.add(id)
     CELL_CAPTURES[id].interruption = "cancelled"
     if not quiet:
-        running = [job for named in CELL_JOBS for job in named(id)]
+        running = [*named(id) for named in CELL_JOBS]
         if running:
             listed = "; ".join(f"{job} ({command[:200]})" for job, command in running)
             print(

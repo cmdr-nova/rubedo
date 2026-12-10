@@ -14,7 +14,7 @@ spec.loader.exec_module(m)
 
 
 def points(intervals: Iterable[tuple[int, ...]]) -> set[int]:
-    return {x for a, b in intervals for x in range(a, b)}
+    return {*range(a, b) for a, b in intervals}
 
 
 def canonical(values: Iterable[int]) -> list[tuple[int, int]]:

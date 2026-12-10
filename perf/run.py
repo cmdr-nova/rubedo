@@ -134,7 +134,7 @@ def write_report(name: str, runs: list[dict[str, Any]]) -> dict[str, Any]:
     (each file's median over the runs, largest first)."""
     windows = [write_window(name, run) for run in runs]
     files = [written_files(first, last) for first, last in windows]
-    paths = {path for row in files for path in row}
+    paths = {*row for row in files}
     medians = {
         path: statistics.median(row.get(path, 0) for row in files) for path in paths
     }

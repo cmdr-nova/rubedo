@@ -34,7 +34,7 @@ def load_budgets() -> dict[str, Any]:
 
 
 def required_metrics(budgets: dict[str, Any]) -> set[str]:
-    return {name for names in budgets["required"].values() for name in names}
+    return {*names for names in budgets["required"].values()}
 
 
 def _regression_tolerance(

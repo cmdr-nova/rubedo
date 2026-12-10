@@ -765,7 +765,7 @@ class FakeDiscord:
 
         def walk(node: Any) -> list[str]:
             if isinstance(node, list):
-                return [found for item in node for found in walk(item)]
+                return [*walk(item) for item in node]
             if not isinstance(node, dict):
                 return []
             own = [node["custom_id"]] if "custom_id" in node else []
@@ -780,7 +780,7 @@ class FakeDiscord:
 
         def walk(node: Any) -> list[str]:
             if isinstance(node, list):
-                return [found for item in node for found in walk(item)]
+                return [*walk(item) for item in node]
             if not isinstance(node, dict):
                 return []
             own = [node["content"]] if node.get("type") == 10 else []
@@ -795,9 +795,7 @@ class FakeDiscord:
     @staticmethod
     def _walk_components(node: Any) -> list[dict[str, Any]]:
         if isinstance(node, list):
-            return [
-                found for item in node for found in FakeDiscord._walk_components(item)
-            ]
+            return [*FakeDiscord._walk_components(item) for item in node]
         if not isinstance(node, dict):
             return []
         return [
