@@ -291,12 +291,12 @@ type StreamEvent struct {
 type InputSource string
 
 const (
-	SourceChat     InputSource = "chat"
-	SourceMail     InputSource = "mail"
-	SourceWebhook  InputSource = "webhook"
-	SourceEvent    InputSource = "event"
-	SourceJob      InputSource = "job"
-	SourceContinue InputSource = "continue"
+	SourceChat      InputSource = "chat"
+	SourceMail      InputSource = "mail"
+	SourceWebhook   InputSource = "webhook"
+	SourceEvent     InputSource = "event"
+	SourceScheduled InputSource = "scheduled"
+	SourceContinue  InputSource = "continue"
 )
 
 // FromPerson reports whether a person typed the entry. A local echo the

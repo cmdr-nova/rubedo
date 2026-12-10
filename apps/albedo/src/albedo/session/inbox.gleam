@@ -147,6 +147,9 @@ fn submission(row: mail.Waiting) -> Submission {
     None, mail_value.Note -> made(turn.Note(letter.sender_name))
     None, mail_value.Job -> made(turn.JobWake)
     None, mail_value.Input(mail_value.Shelled) -> made(turn.Shell(letter.id))
+    None, mail_value.Input(mail_value.Typed)
+      if letter.sender == None && letter.sender_name == "schedule"
+    -> made(turn.Scheduled)
     None, mail_value.Input(mail_value.Typed) -> made(turn.Chat)
     None, _ -> {
       let submission = letter_submission(letter, row.delivery)

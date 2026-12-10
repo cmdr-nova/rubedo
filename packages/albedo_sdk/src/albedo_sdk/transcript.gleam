@@ -64,6 +64,8 @@ pub type Kind {
   /// differs from the model's text: the line a skill activation was typed as,
   /// or the message without the note appended to it.
   Said(shown: Option(String))
+  /// A scheduled prompt with its user-visible text.
+  Scheduled(shown: String)
   /// The kernel's notice. It steers the model and shows nothing.
   Notice
   /// A note from the daemon or an extension; `body` is what people read.
@@ -88,6 +90,11 @@ pub fn kind_json(kind: Kind) -> String {
       json.object([
         #("kind", json.string("said")),
         #("shown", json.nullable(shown, json.string)),
+      ])
+    Scheduled(shown) ->
+      json.object([
+        #("kind", json.string("scheduled")),
+        #("shown", json.string(shown)),
       ])
     Notice -> json.object([#("kind", json.string("notice"))])
     Note(origin, body) ->
@@ -123,6 +130,10 @@ fn kind_decoder() -> decode.Decoder(Kind) {
         decode.optional(decode.string),
       )
       decode.success(Said(shown))
+    }
+    "scheduled" -> {
+      use shown <- decode.field("shown", decode.string)
+      decode.success(Scheduled(shown))
     }
     "notice" -> decode.success(Notice)
     "note" -> {

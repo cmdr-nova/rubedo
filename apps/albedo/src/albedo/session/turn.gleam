@@ -31,6 +31,7 @@ import gleam/string
 /// (`kind`) decides how it reaches a turn.
 pub type Source {
   Chat
+  Scheduled
   JobWake
   /// A letter: letters between agents steer a running turn; webhooks and
   /// events delivered after the turn wait in the queue until it ends.
@@ -462,6 +463,7 @@ pub type Rejection {
 pub fn source_name(source: Source) -> String {
   case source {
     Chat -> "chat"
+    Scheduled -> "scheduled"
     JobWake -> "job"
     Mail(_, mail_value.Webhook) -> "webhook"
     Mail(_, mail_value.Event) | IsolatedEvent(_) -> "event"
@@ -476,7 +478,7 @@ pub fn source_name(source: Source) -> String {
 /// The inbox kind a submission is stored as.
 pub fn kind(source: Source) -> mail_value.Kind {
   case source {
-    Chat -> mail_value.Input(mail_value.Typed)
+    Chat | Scheduled -> mail_value.Input(mail_value.Typed)
     Continue -> mail_value.Input(mail_value.Continued)
     Acp -> mail_value.Input(mail_value.Editor)
     Shell(_) -> mail_value.Input(mail_value.Shelled)

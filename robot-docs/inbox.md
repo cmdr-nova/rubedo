@@ -169,8 +169,8 @@ A scheduled prompt is a `chat` row from `schedule`, so it steers like a typed
 message and its final text stays in the session transcript instead of delivering
 automatically to external channels. The posted prompt text tells the model to
 call a channel's send API explicitly when it needs to notify externally, while
-the transcript display keeps the short `[scheduled <kind> #<id>]` prefix. A
-heartbeat skips a busy session.
+the transcript labels the sender `scheduled` and keeps the short
+`[scheduled <kind> #<id>]` prefix. A heartbeat skips a busy session.
 
 The registry's dispatcher delivers scheduled prompts on its tick. It asks the
 `due` callback of every declared extension's `SchedulePlugin`, quarantined ones

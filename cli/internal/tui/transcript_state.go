@@ -533,7 +533,7 @@ func inputSpeaker(evt daemon.StreamEvent) string {
 	case daemon.SourceEvent:
 		// Named by its producer, such as discord.
 		return cmp.Or(evt.Speaker, "event")
-	case daemon.SourceChat, daemon.SourceWebhook, daemon.SourceJob, daemon.SourceContinue:
+	case daemon.SourceChat, daemon.SourceWebhook, daemon.SourceScheduled, daemon.SourceContinue:
 	}
 	if evt.Source.FromPerson() {
 		return "You"

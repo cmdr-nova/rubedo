@@ -4,12 +4,14 @@ import albedo/generated/sql/session/session_configuration_sql
 import albedo/generated/sql/storage/migrations/conversation_columns_sql
 import albedo/generated/sql/storage/session_personas_sql
 import albedo/history/conversation
+import albedo/history/projection
 import albedo/runtime
 import albedo/session/family
 import albedo/session/inbox
 import albedo/session/session_submission
 import albedo/session/turn
 import albedo/storage/core_store
+import albedo/storage/mail
 import albedo/storage/migrations/session_titles
 import albedo/storage/session_rows
 import albedo/support/scratch
@@ -17,6 +19,8 @@ import albedo/support/store_fixture
 import albedo_model as types
 import albedo_sdk/conversation_text
 import albedo_sdk/history
+import albedo_sdk/input
+import albedo_sdk/letter
 import albedo_sdk/session_info
 import albedo_sdk/storage
 import albedo_sdk/store
@@ -256,19 +260,20 @@ pub fn conversation_text_follows_admissions_across_empty_pages_test() -> Nil {
       [],
       None,
     )
-  let schedule =
-    turn.Submission(
-      "scheduled",
-      "scheduled",
-      "schedule",
-      turn.Chat,
-      [],
-      Some("scheduled"),
-      None,
-      None,
-      [],
-      None,
+  let assert Ok(True) =
+    mail.post_input(
+      ledger,
+      input.Input(
+        "s",
+        input.Daemon("schedule"),
+        letter.Input(letter.Typed),
+        "expanded scheduler instructions",
+        "scheduled prompt",
+        letter.Steer,
+        input.Once("scheduled"),
+      ),
     )
+  let assert Ok([schedule]) = inbox.take(ledger, "s", ["scheduled"])
   let command =
     turn.Submission(
       ..human,
@@ -279,7 +284,7 @@ pub fn conversation_text_follows_admissions_across_empty_pages_test() -> Nil {
     )
   let submissions = [schedule, human, command]
   session_submission.human_prompt(submissions) |> should.equal(Some("/skill"))
-  list.each(submissions, fn(item) {
+  list.each([human, command], fn(item) {
     let assert Ok(_) = inbox.post(ledger, "s", item.client_id, item)
     Nil
   })
@@ -309,6 +314,16 @@ pub fn conversation_text_follows_admissions_across_empty_pages_test() -> Nil {
     )
   let db = storage.host(ledger)
   let assert Ok(snapshot) = history.snapshot(db, "s")
+  let assert Ok(page) =
+    conversation.read_range(
+      ledger,
+      conversation.Range(snapshot, conversation.After(0), 2, 0),
+    )
+  let assert [automatic, typed] = projection.project(page)
+  automatic.input_id |> should.equal(None)
+  automatic.turn_type |> should.equal("scheduled")
+  automatic.parts |> should.equal([projection.Text("text", "scheduled prompt")])
+  typed.turn_type |> should.equal("user")
   let assert Ok(_) =
     conversation.commit(
       ledger,

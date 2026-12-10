@@ -334,7 +334,7 @@ func historyTurnSource(turnType string) InputSource {
 	case "event":
 		return SourceEvent
 	case "scheduled":
-		return SourceJob
+		return SourceScheduled
 	case "continue":
 		return SourceContinue
 	default:

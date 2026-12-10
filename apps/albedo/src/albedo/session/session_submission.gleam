@@ -61,7 +61,7 @@ pub fn refresh_ids(
 
 fn display_source(source: turn.Source) -> operations.DisplaySource {
   case source {
-    turn.Chat -> operations.DisplayChat
+    turn.Chat | turn.Scheduled -> operations.DisplayChat
     turn.JobWake -> operations.DisplayJob
     turn.Mail(_, mail_value.Webhook) -> operations.DisplayWebhook
     turn.Mail(_, mail_value.Event) | turn.IsolatedEvent(_) ->
@@ -224,6 +224,7 @@ fn submission_row_kind(
       transcript.Notice
     turn.Note(origin), _ -> transcript.Note(origin, first.display)
     turn.Chat, Some(skill) -> transcript.Activation(first.display, skill)
+    turn.Scheduled, _ -> transcript.Scheduled(first.display)
     turn.Chat, None | turn.Acp, _ | turn.Shell(_), _ ->
       transcript.Said(said_display(row, first.display))
   }

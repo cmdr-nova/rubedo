@@ -205,7 +205,11 @@ fn turn_type(ownership: conversation.TranscriptOwnership) -> String {
     Some(operations.DisplayEvent) -> "event"
     Some(operations.DisplayJob) -> "scheduled"
     Some(operations.DisplayContinue) -> "continue"
-    _ -> "user"
+    _ ->
+      case ownership.kind {
+        Some(transcript.Scheduled(_)) -> "scheduled"
+        _ -> "user"
+      }
   }
 }
 
@@ -446,6 +450,7 @@ fn user_view(
         transcript.Note(origin, body) -> Some(#("note", body, Some(origin)))
         transcript.Said(shown) ->
           Some(#("user", option.unwrap(shown, text), None))
+        transcript.Scheduled(shown) -> Some(#("user", shown, None))
         transcript.Letter -> Some(#("user", text, None))
         transcript.Activation(line, _) -> Some(#("user", line, None))
       }
