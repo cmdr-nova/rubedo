@@ -29,6 +29,35 @@ The package installs `albedo` and four supporting commands:
 To declare Albedo in your configuration and run its daemon as a login service,
 see [Manage Albedo with home-manager](home-manager.md).
 
+### Use the binary cache
+
+When you run the Albedo flake directly, Nix may ask whether to trust its extra
+substituter and signing key. Accept both to download matching builds from
+`https://albedo.cachix.org`. To accept the flake settings for a single run, use
+`nix run --accept-flake-config git+https://tangled.org/okami.mom/albedo`. Nix
+builds missing packages locally.
+
+If you use Albedo as an input to your own flake, configure the cache on the
+machine that builds it. On NixOS or nix-darwin, add these settings to your
+system configuration and rebuild:
+
+```nix
+nix.settings = {
+  extra-substituters = [ "https://albedo.cachix.org" ];
+  extra-trusted-public-keys = [
+    "albedo.cachix.org-1:IS9j0mxv++EvWfedcgFRTQFBUBL+H/ahWy0LzK67qJ0="
+  ];
+};
+```
+
+On other multi-user Nix installations, add these lines to `/etc/nix/nix.conf`
+and restart the Nix daemon:
+
+```ini
+extra-substituters = https://albedo.cachix.org
+extra-trusted-public-keys = albedo.cachix.org-1:IS9j0mxv++EvWfedcgFRTQFBUBL+H/ahWy0LzK67qJ0=
+```
+
 ## Without Nix
 
 The deb, rpm, and Arch packages install `albedo-web`, `albedo-acp`,

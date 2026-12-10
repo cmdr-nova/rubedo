@@ -9,13 +9,10 @@ engine: microvm
 image: nixos
 
 environment:
-  # The runner's only cache is its local proxy (127.0.0.1:10500). When it cuts a
-  # download short ("Transferred a partial file", "Requested range was not
-  # delivered"), Nix moves on to the next cache instead of failing the build.
   NIX_CONFIG: |
     experimental-features = nix-command flakes
-    extra-substituters = https://cache.nixos.org
-    extra-trusted-public-keys = cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY=
+    extra-substituters = https://albedo.cachix.org?priority=30 https://cache.nixos.org
+    extra-trusted-public-keys = cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY= albedo.cachix.org-1:IS9j0mxv++EvWfedcgFRTQFBUBL+H/ahWy0LzK67qJ0=
 
 steps:
   - name: evaluate every system
@@ -30,5 +27,11 @@ steps:
     command: nix flake check -L
   - name: build albedo
     command:
-      nix build -L .#albedo .#albedo-lint .#albedo_sdk.library
-      .#albedo_sqlite.library .#albedo_ext_mcp.library
+      nix build -L --print-out-paths .#albedo .#albedo-lint .#albedo_sdk.library
+      .#albedo_sqlite.library .#albedo_ext_mcp.library > /tmp/albedo-store-paths
+  - name: upload packages to Cachix
+    command: |
+      if [ "$TANGLED_PIPELINE_KIND" = push ] && [ "$TANGLED_REF" = refs/heads/main ]; then
+        export CACHIX_AUTH_TOKEN="${CACHIX_TOKEN:?Set the CACHIX_TOKEN repository secret}"
+        nix shell --inputs-from . nixpkgs#cachix -c cachix push albedo < /tmp/albedo-store-paths
+      fi

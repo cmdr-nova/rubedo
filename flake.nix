@@ -1,6 +1,11 @@
 {
   description = "albedo coding agent and terminal client";
 
+  nixConfig = {
+    extra-substituters = ["https://albedo.cachix.org"];
+    extra-trusted-public-keys = ["albedo.cachix.org-1:IS9j0mxv++EvWfedcgFRTQFBUBL+H/ahWy0LzK67qJ0="];
+  };
+
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     import-tree.url = "github:vic/import-tree";
@@ -47,7 +52,7 @@
     # its own development tooling into this lock for one Go binary. Pinned to a
     # release: tg's main can require a Go newer than this nixpkgs carries.
     tg = {
-      url = "git+https://tangled.org/aly.codes/tg?ref=refs/tags/v0.10.0";
+      url = "git+https://tangled.org/aly.codes/tg?ref=refs/tags/v0.11.0";
       flake = false;
     };
   };
