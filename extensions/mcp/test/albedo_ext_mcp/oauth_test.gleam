@@ -6,6 +6,7 @@
 import albedo_bytes/ids
 import albedo_bytes/term
 import albedo_env
+import albedo_ext_mcp/client
 import albedo_ext_mcp/oauth
 import albedo_ext_mcp/sign_in
 import albedo_file
@@ -65,20 +66,21 @@ fn with_temp_home(name: String, body: fn(String) -> Nil) -> Nil {
 }
 
 fn write_creds(home: String, document: Dynamic) -> Nil {
-  let text = types.encode_value(document) |> json.to_string
-  let assert Ok(Nil) =
-    albedo_file.write_private(
-      albedo_file.join(home, "creds.json"),
-      bit_array.from_string(text),
-    )
-  Nil
+  write_text(home, "creds.json", types.encode_value(document) |> json.to_string)
 }
 
 fn write_extensions(home: String, document: Dynamic) -> Nil {
-  let text = types.encode_value(document) |> json.to_string
+  write_text(
+    home,
+    "extensions.json",
+    types.encode_value(document) |> json.to_string,
+  )
+}
+
+fn write_text(home: String, file: String, text: String) -> Nil {
   let assert Ok(Nil) =
     albedo_file.write_private(
-      albedo_file.join(home, "extensions.json"),
+      albedo_file.join(home, file),
       bit_array.from_string(text),
     )
   Nil
@@ -119,6 +121,27 @@ pub fn discover_refuses_servers_with_oauth_disabled_test() -> Nil {
   assert oauth.discover(home, "web")
     == Error("OAuth sign-in is disabled for this server")
   assert oauth.discover(home, "local") == Error("only HTTP MCP servers sign in")
+}
+
+pub fn stale_challenge_does_not_replace_changed_server_sign_in_test() -> Nil {
+  use home <- with_temp_home("stale_challenge")
+  write_text(
+    home,
+    "creds.json",
+    "{\"mcp\":{\"docs\":{\"oauth\":{\"resource\":\"https://old.example/mcp\",\"state\":\"signed_in\",\"access\":\"old-token\"}}}}",
+  )
+  write_text(
+    home,
+    "extensions.json",
+    "{\"mcp\":{\"servers\":{\"docs\":{\"type\":\"http\",\"url\":\"https://new.example/mcp\"}}}}",
+  )
+
+  let client.Auth(token: _, challenged:) =
+    oauth.auth(home, "docs", "https://old.example/mcp")
+  assert challenged(401, "Bearer")
+    == "MCP server configuration changed; reload before updating its sign-in"
+  assert oauth.access(home, "docs", "https://old.example/mcp", None)
+    == Ok(Some("old-token"))
 }
 
 pub fn only_bearer_tokens_are_sent_test() -> Nil {

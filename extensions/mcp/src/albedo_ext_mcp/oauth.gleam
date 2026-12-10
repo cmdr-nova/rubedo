@@ -1015,6 +1015,7 @@ fn update(
   change: fn(Object) -> Object,
 ) -> Result(Nil, String) {
   credentials.update_section(home, "mcp", fn(servers) {
+    use _ <- result.try(still_configured(home, name, url))
     use secrets <- result.map(
       dict.get(servers, name)
       |> result.unwrap(protocol.to_dynamic(dict.new()))
@@ -1038,6 +1039,26 @@ fn update(
       }
     }
   })
+}
+
+/// Ok while `name` is still configured with `url`. A connection built for an
+/// earlier configuration must not write the sign-in of the current one, so
+/// `update` asks this under the settings lock that also guards
+/// `extensions.json`.
+fn still_configured(
+  home: String,
+  name: String,
+  url: String,
+) -> Result(Nil, String) {
+  case server_url(home, name) {
+    Ok(configured) if configured == url -> Ok(Nil)
+    Ok(_) ->
+      Error(
+        "MCP server configuration changed; reload before updating its sign-in",
+      )
+    Error(Failed(reason)) -> Error(reason)
+    Error(Broken) -> Error("could not read MCP server configuration")
+  }
 }
 
 // ---- values -------------------------------------------------------------
