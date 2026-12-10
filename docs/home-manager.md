@@ -417,10 +417,11 @@ find its tools.
 On macOS the LaunchAgent runs the daemon from `Albedo.app`, a static trampoline
 bundle that carries the bundle identifier `systems.albedo.daemon` (declared in
 `AssociatedBundleIdentifiers`) and executes `ALBEDO_BIN` from the LaunchAgent
-environment. Because `Albedo.app` does not embed any `albedo` Nix store path or
-version, its binary and code-signature `cdhash` stay unchanged across Albedo
-updates, so macOS TCC permissions (Full Disk Access, App Management, and
-Automation) survive updates automatically. Set
+environment. The CLI recognizes this absolute executable path when it inspects
+the Home Manager service with `albedo daemon status`. Because `Albedo.app` does
+not embed any `albedo` Nix store path or version, its binary and code-signature
+`cdhash` stay unchanged across Albedo updates, so macOS TCC permissions (Full
+Disk Access, App Management, and Automation) survive updates automatically. Set
 `services.albedo.appBundle = null;` to run the package executable directly.
 
 When `targets.darwin.copyApps.enable` is enabled (the default for macOS state

@@ -150,6 +150,13 @@ func ambiguousLaunchd(value string) bool {
 	return false
 }
 
+func (s DaemonUnit) acceptsLaunchdEnvironment(key, value string) bool {
+	if key == "ALBEDO_BIN" {
+		return s.declarative && filepath.IsAbs(value)
+	}
+	return slices.Contains([]string{"PATH", "ALBEDO_HOME", "ALBEDO_DAEMON", "ALBEDO_ROOT"}, key)
+}
+
 func (s DaemonUnit) validateLaunchdDefinition(definition Definition) error {
 	if !filepath.IsAbs(definition.Executable) || ambiguousLaunchd(definition.Executable) || ambiguousLaunchd(s.home) || ambiguousLaunchd(s.path) {
 		return errors.New("launchd requires absolute executable and unambiguous paths")
@@ -161,7 +168,7 @@ func (s DaemonUnit) validateLaunchdDefinition(definition Definition) error {
 		return errors.New("launchd service requires a captured PATH")
 	}
 	for key, value := range definition.Environment {
-		if !slices.Contains([]string{"PATH", "ALBEDO_HOME", "ALBEDO_DAEMON", "ALBEDO_ROOT"}, key) || ambiguousLaunchd(value) {
+		if !s.acceptsLaunchdEnvironment(key, value) || ambiguousLaunchd(value) {
 			return fmt.Errorf("unsupported launchd environment key or value for %s", key)
 		}
 	}
@@ -765,8 +772,8 @@ func (s DaemonUnit) parseLaunchdEnvironment(values map[string]string) (map[strin
 	}
 	delete(values, "OSLogRateLimit")
 	delete(values, "XPC_SERVICE_NAME")
-	for name := range values {
-		if !slices.Contains([]string{"PATH", "ALBEDO_HOME", "ALBEDO_DAEMON", "ALBEDO_ROOT"}, name) {
+	for name, value := range values {
+		if !s.acceptsLaunchdEnvironment(name, value) {
 			return nil, invalidLaunchdField("environment " + name)
 		}
 	}

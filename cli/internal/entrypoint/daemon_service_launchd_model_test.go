@@ -590,7 +590,7 @@ func (w *launchdWorld) declaration() []byte {
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	return []byte(strings.NewReplacer("@HOME@", xmlEscape(w.home), "@EXECUTABLE@", xmlEscape(executable), "@PATH@", xmlEscape(os.Getenv("PATH")), "@LABEL@", w.declared).Replace(string(sample)))
+	return []byte(strings.NewReplacer("@HOME@", xmlEscape(w.home), "@EXECUTABLE@", xmlEscape(executable), "@BIN@", xmlEscape(w.launcher), "@PATH@", xmlEscape(os.Getenv("PATH")), "@LABEL@", w.declared).Replace(string(sample)))
 }
 
 // launchdState is the model's view of the world when a command begins.
