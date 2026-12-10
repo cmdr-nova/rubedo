@@ -42,7 +42,7 @@ from typing import Protocol
 
 import albedo_hook as hook
 import albedo_trace
-from albedo_api import Host, HostError, PythonApi, Record, scoped_host
+from albedo_api import Host, HostError, PythonApi, Record, saved_source, scoped_host
 from albedo_api import nested_record as _record
 lazy from albedo_plugins import mcp_filters
 
@@ -387,7 +387,7 @@ class Events:
             raise TypeError("a filter is a callable: filter(event) -> bool")
 
         record = await self._host(
-            "mcp_events.set_filter", {"id": id, "source": mcp_filters.source(fn)}
+            "mcp_events.set_filter", {"id": id, "source": saved_source(fn)}
         )
         # Only a daemon that saved the filter may have this kernel run it.
         _FILTERS[id] = fn

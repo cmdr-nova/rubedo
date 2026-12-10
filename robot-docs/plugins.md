@@ -308,15 +308,15 @@ another process-wide lookup.
 The callback returns
 [`extension.Started`](../packages/albedo_sdk/src/albedo_sdk/extension.gleam)
 values. `StartedTool`, `StartedCommand`, `StartedManaged`,
-`StartedOwnedManaged`, `StartedService`, and `StartedTransfer` carry the
-payloads of `ToolPlugin`, `CommandPlugin`, `ManagedPlugin`,
-`OwnedManagedPlugin`, `ServicePlugin`, and `TransferPlugin`, and install
-converts each to its corresponding plugin. Because the host reads every other
-plugin kind before startup or from static declarations, `extension.Started` has
-no variant for them and the compiler rejects returning one. Install checks the
-default selection again after startup, so a returned tool, command, route, or
-Python module that clashes quarantines its extension. Declarations that need no
-started resource stay in the static plugin list. The
+`StartedOwnedManaged`, `StartedService`, `StartedTransfer`, and `StartedHook`
+carry the payloads of `ToolPlugin`, `CommandPlugin`, `ManagedPlugin`,
+`OwnedManagedPlugin`, `ServicePlugin`, `TransferPlugin`, and `HookPlugin`, and
+install converts each to its corresponding plugin. Because the host reads every
+other plugin kind before startup or from static declarations,
+`extension.Started` has no variant for them and the compiler rejects returning
+one. Install checks the default selection again after startup, so a returned
+tool, command, route, or Python module that clashes quarantines its extension.
+Declarations that need no started resource stay in the static plugin list. The
 [Discord extension](../extensions/discord/README.md#bot-process-and-transfers)
 returns its routes, service, and transfer adapter this way, and the
 [image generation extension](../extensions/imagegen/README.md#cancellation-and-recovery)

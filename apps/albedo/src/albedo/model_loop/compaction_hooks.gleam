@@ -22,14 +22,16 @@ pub type Session {
   )
 }
 
+/// `ask` answers a PreCompact hook's question about the fold it starts.
 pub fn lifecycle(
   session: Session,
   trigger: hook.CompactionTrigger,
   history_items: Int,
+  ask: fn(compaction.Folding, String) -> Result(String, String),
 ) -> compaction.Lifecycle {
   compaction.Lifecycle(
     before: fn(folding: compaction.Folding) {
-      ask(
+      asked(
         session,
         hook.PreCompact(
           folding.strategy,
@@ -38,10 +40,12 @@ pub fn lifecycle(
           tokens(folding.shown),
           fn(running) {
             stage(session, case running {
-              hook.Started(name) -> compaction.PreCompactHook(name)
+              hook.Started(name) -> compaction.PreCompactHook(name, False)
+              hook.Asking(name) -> compaction.PreCompactHook(name, True)
               hook.Finished -> compaction.Preparing
             })
           },
+          ask(folding, _),
         ),
       )
       |> string.join("\n\n")
@@ -59,7 +63,7 @@ pub fn lifecycle(
       committed: Option(compaction.Prepared),
     ) {
       let _context =
-        ask(
+        asked(
           session,
           hook.PostCompact(
             folding.strategy,
@@ -70,7 +74,7 @@ pub fn lifecycle(
             option.map(committed, fn(value) { list.length(value.inputs) }),
             fn(running) {
               case running {
-                hook.Started(name) ->
+                hook.Started(name) | hook.Asking(name) ->
                   stage(session, compaction.PostCompactHook(name))
                 hook.Finished -> Nil
               }
@@ -93,7 +97,7 @@ fn tokens(prepared: Option(compaction.Prepared)) -> Option(Int) {
   |> option.map(size.total_tokens)
 }
 
-fn ask(session: Session, event: hook.Event) -> List(String) {
+fn asked(session: Session, event: hook.Event) -> List(String) {
   let verdict = runtime.hook(session.prepared, event).verdict
   let refusal =
     option.or(verdict.halt, verdict.block)

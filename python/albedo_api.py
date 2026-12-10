@@ -1,9 +1,11 @@
 """Python plugin boundary; imported without starting a kernel."""
 
+import ast
 import asyncio
 import importlib
 import inspect
 import keyword
+import textwrap
 from collections.abc import Awaitable, Callable, Generator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol, Self, TypedDict, TypeVar, overload
@@ -178,6 +180,44 @@ def nested_record(value: object) -> object:
     if isinstance(value, list):
         return [nested_record(item) for item in value]
     return value
+
+
+def saved_source(fn: object) -> str | None:
+    """The source of a plain module-level `def` or `async def` without
+    closures, which `rebuilt` can turn back into the function after a kernel
+    restart; None for any other callable, or one Python cannot quote."""
+    if not inspect.isfunction(fn):
+        return None
+    if fn.__name__ == "<lambda>" or fn.__qualname__ != fn.__name__:
+        return None
+    if fn.__closure__ is not None:
+        return None
+    try:
+        return textwrap.dedent(inspect.getsource(fn))
+    except OSError, TypeError:
+        return None
+
+
+def rebuilt(
+    source: str, namespace: dict[str, object], filename: str
+) -> Callable[[object], object] | None:
+    """The function `source` defines, compiled in the session's namespace so
+    the names it uses resolve there; None when it defines none. Only for
+    source the session's own code saved with `saved_source`."""
+    definition = next(
+        (
+            node
+            for node in ast.parse(source).body
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        ),
+        None,
+    )
+    if definition is None:
+        return None
+    scratch: dict[str, object] = {}
+    exec(compile(source, filename, "exec"), namespace, scratch)  # noqa: S102
+    fn = scratch.get(definition.name)
+    return fn if callable(fn) else None
 
 
 MAX_JOB_SECONDS = 86400  # a day: long builds fit, a deadline in ms does not

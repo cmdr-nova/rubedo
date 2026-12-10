@@ -478,10 +478,11 @@
       post_compact_hook: 'post-compaction hook',
     };
     const phase = hookPhase[compaction.stage];
-    const stage =
-      phase && compaction.hook
-        ? `running ${phase} ${compaction.hook}`
-        : stages[compaction.stage];
+    let stage = stages[compaction.stage];
+    if (phase && compaction.hook)
+      stage = compaction.asking
+        ? `${phase} ${compaction.hook}: asking model`
+        : `running ${phase} ${compaction.hook}`;
     const hasBatchCount =
       compaction.total !== null &&
       (compaction.stage === 'summarizing' || compaction.total > 1);
@@ -491,7 +492,9 @@
     else if (compaction.completed > 0)
       count = ` ${compaction.completed} completed`;
     const active =
-      (compaction.active ?? 0) > 0 ? ` · ${compaction.active} active` : '';
+      !compaction.asking && (compaction.active ?? 0) > 0
+        ? ` · ${compaction.active} active`
+        : '';
     const strategy = compaction.strategy ? ` · ${compaction.strategy}` : '';
     return `compacting${strategy} · ${stage}${count}${active}${compactionElapsed ? ` · ${compactionElapsed}` : ''}`;
   });

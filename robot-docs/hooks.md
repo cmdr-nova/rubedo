@@ -21,7 +21,10 @@ to turns and kernel calls.
 
 - `PreCompact` observes an ordinary or forced fold before the strategy changes
   saved state. Its context reaches the fold's summaries, merges, and notes
-  rewrites, never the transcript, and it cannot stop the fold.
+  rewrites, never the transcript, and it cannot stop the fold. Its `ask` puts a
+  question to the session's model over the request as it stands, without running
+  hooks or changing the transcript; a session's own Python hooks use it through
+  `event.ask`.
 - `PostCompact` observes a committed fold before the next request is prepared.
   It cannot stop the request or add model context.
 
@@ -87,6 +90,16 @@ hooks. Compaction hooks report progress in the compaction status and cannot veto
 a fold. See the extension's
 [compaction hook contract](../extensions/hooks/README.md#compaction-hooks) for
 payloads, output, and deadlines.
+
+## Session hooks
+
+A session can set its own hooks: plain Python functions, saved by source in the
+hooks extension's table and run in the session's kernel on the same events. The
+extension posts a `session_hook` frame through the `KernelEvents` capability and
+waits for the kernel's verdict, so a session hook needs no host process. Calls a
+cell makes hold the kernel's loop, so the kernel runs the session's hooks on
+those itself before reporting them. See the extension's
+[session hook contract](../extensions/hooks/README.md#session-hooks).
 
 ## Related pages
 

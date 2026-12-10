@@ -790,8 +790,11 @@ type CompactionObservation struct {
 
 // CompactionProgress Live progress for the current compaction, not a durable transcript entry. Counts cover the current stage or batch, not the whole compaction.
 type CompactionProgress struct {
-	Active    *int64 `json:"active,omitempty"`
-	Completed int64  `json:"completed"`
+	Active *int64 `json:"active,omitempty"`
+
+	// Asking Whether the pre_compact_hook stage's hook is waiting on the model's reply to a question it asked.
+	Asking    *bool `json:"asking,omitempty"`
+	Completed int64 `json:"completed"`
 
 	// Hook The hook a pre_compact_hook or post_compact_hook stage is running; hooks.json's commands run as one, named hooks.json.
 	Hook      *string `json:"hook,omitempty"`

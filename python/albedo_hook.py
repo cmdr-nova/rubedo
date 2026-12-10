@@ -9,6 +9,7 @@ import json
 import secrets
 import time
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import Protocol, cast
 
 import albedo_trace
@@ -24,6 +25,13 @@ OUTPUT_LIMIT = 65_536
 
 host: Host | None = None
 host_now: Callable[[str, dict[str, object]], object] | None = None
+# The session's own hooks, which the hooks binding sets: given the event, what
+# its matchers test and its input, they answer a verdict. A call a cell makes
+# holds the loop the daemon would reach them through, so they run here.
+local: Callable[[str, str, dict[str, object]], dict[str, object]] | None = None
+# What hooks.json's matchers call the calls a cell makes, as the hooks
+# extension names them.
+TOOL_NAMES = {"run": "Bash", "files.edit": "Edit", "files.write": "Write"}
 
 
 def setup(api: PythonApi) -> dict[str, object]:
@@ -53,7 +61,8 @@ class Call:
             "id": secrets.token_hex(16),
             "name": name,
             "arguments": as_json(arguments),
-            "within": cell.rsplit("/", 1)[-1] if isinstance(cell, str) else None,
+            # Never None, which marks the model's own tool calls.
+            "within": cell.rsplit("/", 1)[-1] if isinstance(cell, str) else "",
         }
 
     def asked(self, answer: dict[str, object]) -> Call:
@@ -74,6 +83,23 @@ class Call:
             "started_ms": self.started,
             "finished_ms": now_ms(),
         }
+
+    def locally(self, event: str, output: str | None = None) -> dict[str, object]:
+        """What the session's own hooks say about this call."""
+        if local is None:
+            return {}
+        name = str(self.call["name"])
+        tool = TOOL_NAMES.get(name, name)
+        fields: dict[str, object] = {
+            "cwd": str(Path.cwd()),
+            "hook_event_name": event,
+            "tool_name": tool,
+            "tool_input": self.arguments,
+            "tool_use_id": self.call["id"],
+        }
+        if output is not None:
+            fields["tool_response"] = output[:OUTPUT_LIMIT]
+        return local(event, tool, fields)
 
     def changed(self, given: dict[str, object]) -> dict[str, object]:
         """`given` with each value a hook rewrote, so an unchanged argument
@@ -120,17 +146,24 @@ async def ask(method: str, args: dict[str, object]) -> dict[str, object]:
 def before(name: str, arguments: dict[str, object]) -> Call:
     """Asks the hooks before `name` runs, from synchronous code."""
     call = Call(name, arguments)
+    call.asked(call.locally("PreToolUse"))
     return call.asked(ask_now("hook.call", call.call))
 
 
 def after(call: Call, output: str) -> list[str]:
     """Reports the outcome; answers the lines the hooks said about it."""
-    return said(ask_now("hook.called", call.outcome(output)), after=True)
+    return [
+        *said(call.locally("PostToolUse", output), after=True),
+        *said(ask_now("hook.called", call.outcome(output)), after=True),
+    ]
 
 
 async def after_async(call: Call, output: str) -> list[str]:
     """`after`, for async code."""
-    return said(await ask("hook.called", call.outcome(output)), after=True)
+    return [
+        *said(call.locally("PostToolUse", output), after=True),
+        *said(await ask("hook.called", call.outcome(output)), after=True),
+    ]
 
 
 async def job_ended(call: Call, exit_code: int | None, *, timed_out: bool) -> str:
@@ -147,6 +180,7 @@ async def around[Result](
     """Runs `run` on the arguments the hooks left, reporting it before and
     after; for async calls."""
     call = Call(name, arguments)
+    call.asked(call.locally("PreToolUse"))
     call.asked(await ask("hook.call", call.call))
     try:
         result = await run(call.changed(arguments))

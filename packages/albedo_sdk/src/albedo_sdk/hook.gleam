@@ -39,13 +39,18 @@ pub type Event {
   /// A strategy is about to fold history. Context a hook gives reaches the
   /// summaries, merges and notes rewrites of this fold, never the
   /// transcript; a block or halt cannot stop it. A hook reports its own
-  /// work through `running` so clients show it.
+  /// work through `running` so clients show it. `ask` puts a question to
+  /// the session's model at the end of the request as it stands, under its
+  /// own prompt and tools, so a warm cache serves that prefix, and answers
+  /// the reply, or why it cannot. Its call runs no hooks and changes no
+  /// transcript.
   PreCompact(
     strategy: String,
     trigger: CompactionTrigger,
     history_items: Int,
     before_tokens: Option(Int),
     running: fn(Running) -> Nil,
+    ask: fn(String) -> Result(String, String),
   )
   /// A fold changed the saved state; the counts are None when the request
   /// after it could not be projected.
@@ -61,9 +66,11 @@ pub type Event {
 }
 
 /// What the hooks around a fold are doing: the hook `name` started
-/// (hooks.json's commands run as one, "hooks.json"), or all of them finished.
+/// (hooks.json's commands run as one, "hooks.json"), is waiting on the
+/// model's reply to its `ask`, or all of them finished.
 pub type Running {
   Started(name: String)
+  Asking(name: String)
   Finished
 }
 
@@ -85,7 +92,8 @@ pub fn compaction_trigger(trigger: CompactionTrigger) -> String {
 }
 
 /// A model tool call, or `run`, `files.edit` or `files.write` inside a cell,
-/// whose `within` is the model call that ran the cell.
+/// whose `within` is the model call that ran the cell. A model tool call has
+/// None, and a call the kernel makes outside a cell has an empty one.
 pub type Call {
   Call(id: String, name: String, arguments: String, within: Option(String))
 }

@@ -246,7 +246,7 @@ func (m *ChatModel) compactionStatusLine() string {
 		}
 		label += " " + count
 	}
-	if progress.Active != nil && *progress.Active > 0 {
+	if (progress.Asking == nil || !*progress.Asking) && progress.Active != nil && *progress.Active > 0 {
 		label += fmt.Sprintf(" · %d active", *progress.Active)
 	}
 	if started, err := time.Parse(time.RFC3339, progress.StartedAt); err == nil {
@@ -280,12 +280,17 @@ func compactionStageLabels(progress *protocol.CompactionProgress) (longLabel, sh
 	}
 }
 
-// compactionHookLabels names the hook running, when the daemon says which.
+// compactionHookLabels names the hook running, when the daemon says which,
+// and says when it is asking the model.
 func compactionHookLabels(phase string, progress *protocol.CompactionProgress) (longLabel, shortLabel string) {
 	if progress.Hook == nil || *progress.Hook == "" {
 		return "running " + phase + "s", phase + "s"
 	}
-	return "running " + phase + " " + *progress.Hook, phase + " " + *progress.Hook
+	name := *progress.Hook
+	if progress.Asking != nil && *progress.Asking {
+		return phase + " " + name + ": asking model", "asking model · " + name
+	}
+	return "running " + phase + " " + name, phase + " " + name
 }
 
 func compactionCountLabel(stage string, completed int64, total *int64) string {

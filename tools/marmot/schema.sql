@@ -500,6 +500,14 @@ CREATE TABLE session_family (
  closed_at INTEGER, verifier TEXT NOT NULL DEFAULT '',
  UNIQUE(parent,name)
 );
+CREATE TABLE session_hooks (
+ session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+ name TEXT NOT NULL,
+ event TEXT NOT NULL,
+ matcher TEXT NOT NULL DEFAULT '',
+ source TEXT NOT NULL,
+ PRIMARY KEY(session, name)
+) WITHOUT ROWID;
 CREATE TABLE session_personas(
   session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
   seq INTEGER NOT NULL,

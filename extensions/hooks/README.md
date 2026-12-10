@@ -2,7 +2,7 @@
 
 `"hooks"` ([`extension.gleam`](src/albedo_ext_hooks/extension.gleam), off by
 default) runs Claude Code compatible command hooks configured in
-`$ALBEDO_HOME/hooks.json`.
+`$ALBEDO_HOME/hooks.json`, and Python hooks a session sets for itself.
 
 The file is limited to 1 MiB. A larger file fails open with a note naming it,
 without starting the helper. The helper bounds its own read too, so a file that
@@ -13,9 +13,10 @@ byte-order mark. A file in another encoding, or with a byte-order mark, fails
 open.
 
 - **Requires**: `[]`
-- **Uses**: `[]`
-- **Tables**: `[]`
-- **Plugins**: `HookPlugin`
+- **Uses**: `[KernelEvents, Sessions]`
+- **Tables**: `["session_hooks"]`
+- **Plugins**: `ToolPlugin` (the `hooks` binding), `StartupPlugin` (returning
+  `StartedHook`)
 
 The extension maps SDK turn events (`Prompted`, `Calling`, `Called`, `Stopping`)
 to `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, and `Stop`. It keeps raw
@@ -55,9 +56,9 @@ to run for all three.
   evict), and `before_tokens`. A command can return
   `{"hookSpecificOutput":{"additionalContext":"Saved a helper at bin/check"}}`.
   Albedo passes up to 4,000 characters of combined context to every summary,
-  merge, and notes rewrite in that fold, after its own instructions. It does
-  not add that text to the transcript. A fold that does not use a summarizer,
-  such as a visual archive without a notes layer, ignores it.
+  merge, and notes rewrite in that fold, after its own instructions. It does not
+  add that text to the transcript. A fold that does not use a summarizer, such
+  as a visual archive without a notes layer, ignores it.
 - `PostCompact` runs after a new fold is committed, before the next main request
   is built. Its JSON includes `strategy`, `trigger`, `before_tokens`,
   `after_tokens`, `folds` (leading stored-fold inputs), and `remaining_items`
@@ -72,5 +73,71 @@ command timeout is capped at 10 s and the whole helper has 12 s per phase, plus
 its existing cleanup wait. `systemMessage` and failure notes use the hook note
 channel. Compaction progress shows the phase running and the hook running in it;
 hooks.json's commands run as one hook, named `hooks.json`.
+
+## Session hooks
+
+A session sets its own hooks from its kernel with the `hooks` binding
+([`hooks.py`](../../python/albedo_plugins/hooks.py)):
+`await hooks.set(name, event, fn, matcher="")`, `await hooks.list()`,
+`await hooks.remove(name)`, and `await hooks.clear()`. A hook is a plain
+module-level `def` or `async def` without closures, called as `fn(event)` on
+`PreCompact`, `PostCompact`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, or
+`Stop`. Its matcher means what a `hooks.json` matcher does for that event. The
+table `session_hooks` ([`session.gleam`](src/albedo_ext_hooks/session.gleam))
+keeps each hook's source, keyed by session and name, until the session is
+deleted. A fork does not copy them. A session keeps at most 64 hooks, each name
+at most 64 bytes and each source at most 16 KiB. A session cannot register a
+command, so text the model reads can never start a host process this way.
+
+`event` is a record of the fields a `hooks.json` command reads on stdin, plus
+`event`, the event's name. A hook returns `None` or `""` to proceed, a string to
+add it as context (`additionalContext`), or a dict with `block`, `halt`,
+`arguments`, `context`, or `notes`, or with Claude Code's `decision` and
+`reason`, `continue` and `stopReason`, `updatedInput`, `additionalContext`, or
+`systemMessage`. Their verdicts merge as commands' do, and the session's hooks
+run after the commands, seeing the arguments those rewrote. `PreCompact` and
+`PostCompact` still cannot block or halt, and their context steers the fold as a
+command's does.
+
+The daemon runs a session's hooks in its kernel
+([`running.gleam`](src/albedo_ext_hooks/running.gleam)). For each step it reads
+the session's hooks for the event, and when there are any it posts a
+`session_hook` frame through the `KernelEvents` capability, which boots a kernel
+when the session keeps none. The frame carries a fresh nonce, the input, and
+each hook's name, matcher, and source. The kernel
+([`hooks_runtime.py`](../../python/albedo_plugins/hooks_runtime.py)) runs the
+hooks whose matcher matches, the function `hooks.set` installed when its source
+is unchanged and otherwise one rebuilt from the source in the session's
+namespace, as after a restart. It answers the merged verdict on `hooks.answer`.
+The daemon waits 30 s for it (12 s on `PostCompact`), and a hook that raises,
+returns something else, or outlasts the wait fails open with a note. The wait is
+keyed by session and nonce, so a kernel answers only its own session's runs and
+an answer after the wait is refused as stale. A resent frame whose run is under
+way or whose deadline passed runs nothing. On `PreCompact` and `PostCompact` the
+kernel names each hook on `hooks.started` as it begins, and compaction progress
+shows that name (the first hook's until the kernel names one).
+
+On `PreCompact`, `await event.ask(question)` puts a question to the session's
+model through `hooks.ask`, which the waiting run answers with the event's `ask`:
+at the end of the request the session was about to send, as a
+`<system-note origin="hook">`, under the session's prompt and tools, so the
+model answers with everything about to fold in view and a warm provider cache
+serves that prefix. The question is a summarizer call: it runs no hooks and adds
+nothing to the transcript. It fails when the fold writes no summary or notes
+rewrite (a planned fold without a notes layer), when the provider just refused
+the request as too long, or when the model call fails, and `ask` raises then. A
+run asks at most 4 questions, and its wait grows by the time each takes, up to
+180 s each. Compaction progress shows the asking hook as asking the model until
+the reply arrives. Other events' hooks have no model to ask.
+
+A call a cell makes (`run`, `files.edit`, `files.write`) holds the kernel's loop
+until its hooks answer, so a frame for it would wait out its deadline. The
+kernel runs the session's `PreToolUse` and `PostToolUse` hooks on those calls
+itself, before reporting them to the daemon
+([`albedo_hook.py`](../../python/albedo_hook.py)), on a thread with its own loop
+bounded at 30 s: such a hook cannot await the kernel's tools. Those calls carry
+a `within`, empty outside a cell, and the extension reads no session hooks for
+them. The kernel reads the session's hooks once, on the first such call. A call
+a hook itself makes runs no session hooks.
 
 See [the core hooks contract](../../robot-docs/hooks.md).

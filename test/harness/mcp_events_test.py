@@ -35,9 +35,8 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 import hypothesis_profiles
-from albedo_api import HostError, PythonApi
+from albedo_api import HostError, PythonApi, saved_source
 from albedo_plugins import mcp as binding
-from albedo_plugins import mcp_filters
 
 PYTHON = Path(__file__).resolve().parents[2] / "python"
 
@@ -275,9 +274,9 @@ def test_a_nested_or_bound_filter_saves_no_source() -> None:
         def nested(event: object) -> bool:
             return True
 
-        assert mcp_filters.source(nested) is None
-        assert mcp_filters.source(lambda event: True) is None
-        assert mcp_filters.source(only_specs.__call__) is None
+        assert saved_source(nested) is None
+        assert saved_source(lambda event: True) is None
+        assert saved_source(only_specs.__call__) is None
 
 
 def test_a_filter_python_cannot_quote_saves_no_source() -> None:

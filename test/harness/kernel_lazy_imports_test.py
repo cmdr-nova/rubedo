@@ -69,7 +69,8 @@ def test_lazy_plugin_modules_import_after_the_workspace_enters_sys_path() -> Non
 
 # Heavy or lazy-only modules that default spare preloading must not pull into
 # every forked kernel's zygote. `colab` is opt-in (not in default preload) and
-# `cua_spaces` / `mcp_filters` are lazy helper submodules rather than plugins.
+# `cua_spaces` / `mcp_filters` / `hooks_runtime` are lazy helper submodules
+# rather than plugins.
 FORBIDDEN_AT_PRELOAD = (
     "urllib.request",
     "urllib.parse",
@@ -78,6 +79,7 @@ FORBIDDEN_AT_PRELOAD = (
     "albedo_proxy_http",
     "albedo_plugins.cua_spaces",
     "albedo_plugins.mcp_filters",
+    "albedo_plugins.hooks_runtime",
     "albedo_plugins.browser.launch",
     "albedo_plugins.browser.cdp",
     "albedo_plugins.browser.page",
@@ -92,7 +94,7 @@ FORBIDDEN_AT_PRELOAD = (
     "tempfile",
     "uuid",
 )
-SKIP_PRELOAD = ("colab", "cua_spaces", "mcp_filters")
+SKIP_PRELOAD = ("colab", "cua_spaces", "mcp_filters", "hooks_runtime")
 
 PRELOAD_PROBE = """
 import json

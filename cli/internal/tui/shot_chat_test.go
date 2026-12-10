@@ -63,6 +63,9 @@ func init() {
 		tuishots.State{Name: "compaction-pre-hook", View: func(w, h int) string {
 			return renderCompactionChatShot(&protocol.CompactionProgress{Strategy: "coding-lcm", Stage: "pre_compact_hook", Hook: new("keep-tasks")}, w, h)
 		}},
+		tuishots.State{Name: "compaction-pre-hook-asking", View: func(w, h int) string {
+			return renderCompactionChatShot(&protocol.CompactionProgress{Strategy: "coding-lcm", Stage: "pre_compact_hook", Hook: new("keep-tasks"), Asking: new(true)}, w, h)
+		}},
 		tuishots.State{Name: "compaction-post-hook", View: func(w, h int) string {
 			return renderCompactionChatShot(&protocol.CompactionProgress{Strategy: "coding-lcm", Stage: "post_compact_hook", Hook: new("hooks.json")}, w, h)
 		}},

@@ -55,6 +55,10 @@ func TestCompactionStatusShowsStageCountAndElapsed(t *testing.T) {
 			t.Errorf("named %s-compaction hook status = %q", stage, got)
 		}
 	}
+	m.Status.Compaction.Stage, m.Status.Compaction.Asking, m.Status.Compaction.Active = "pre_compact_hook", new(true), new(int64(1))
+	if got := m.statusLine(); !strings.Contains(got, "pre-compaction hook keep-tasks: asking model") || strings.Contains(got, "1 active") {
+		t.Errorf("asking status = %q", got)
+	}
 	m.Status.Compaction = nil
 	if got := m.statusLine(); got != "compacting context" {
 		t.Fatalf("legacy status = %q", got)

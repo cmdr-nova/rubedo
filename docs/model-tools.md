@@ -157,7 +157,9 @@ Use await honcho.ask(question) for questions about this conversation, the user's
 
 ## hooks
 
-Adds no model tool or callable command.
+```text
+Your session can set its own Python hooks, which run in this kernel around your turns and folds. Write a plain module-level def or async def without closures, fn(event), and await hooks.set(name, event, fn, matcher="") to add or replace it; the daemon saves its source and the kernel rebuilds it after a restart. event is one of PreCompact, PostCompact, UserPromptSubmit, PreToolUse, PostToolUse or Stop, and matcher is a regex over the trigger (manual, auto or overflow) on the compaction events and the tool name (Bash, Edit and Write for run, files.edit and files.write in a cell) on the tool events; empty matches all. The event record carries what a Claude Code command hook reads (event.event, event.cwd, event.strategy, event.trigger, event.tool_name, event.tool_input, ...). Return None to proceed, a str to add it as context (on PreCompact it steers that fold's summaries and notes, never the transcript), or a dict with block, halt, arguments, context or notes. On PreCompact, await event.ask(question) puts a question to you at the end of the conversation as it stands and returns your plain-text reply. A hook that raises or runs past its time fails open; on a call a cell makes, it runs while the cell waits, so it cannot await kernel tools there. await hooks.list() returns them as Hook records, await hooks.remove(name) and await hooks.clear() drop them; they last until the session is deleted. Use one for something you know matters, such as an open task or exact identifiers a fold must keep, or a check before a write.
+```
 
 ## imagegen
 

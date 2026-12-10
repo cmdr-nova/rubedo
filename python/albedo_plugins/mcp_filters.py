@@ -1,35 +1,19 @@
-"""Running an MCP event subscription's filter: saving its source, rebuilding it
-after a kernel restart, and deciding a batch.
+"""Running an MCP event subscription's filter: rebuilding it from its saved
+source after a kernel restart, and deciding a batch.
 
 `mcp` loads this with the first `set_filter` or the first batch, so a kernel
 that never filters keeps none of it. The installed filters, the batches being
 decided, and the deadline stay in `mcp`, which every kernel loads.
 """
 
-import ast
 import asyncio
 import inspect
-import textwrap
 from collections.abc import Awaitable, Callable
 
-from albedo_api import Host, Record
+from albedo_api import Host, Record, rebuilt
 from albedo_plugins import mcp as binding
 
 NO_FILTER = "no filter installed in this kernel (lost after a kernel restart?)"
-
-
-def source(fn: Callable[[object], object]) -> str | None:
-    """Save source only when the callable can be rebuilt as a plain function."""
-    if not inspect.isfunction(fn):
-        return None
-    if fn.__name__ == "<lambda>" or fn.__qualname__ != fn.__name__:
-        return None
-    if fn.__closure__ is not None:
-        return None
-    try:
-        return textwrap.dedent(inspect.getsource(fn))
-    except OSError, TypeError:
-        return None
 
 
 async def _lost(host: Host, id: str, reason: str) -> None:
@@ -73,22 +57,8 @@ async def _reinstall(host: Host, id: str) -> Callable[[object], object] | None:
     )
     if not isinstance(saved, str):
         return None
-    definition = next(
-        (
-            node
-            for node in ast.parse(saved).body
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-        ),
-        None,
-    )
-    if definition is None:
-        return None
-    scratch: dict[str, object] = {}
-    exec(  # noqa: S102  # compiles user-supplied MCP event filter
-        compile(saved, f"<mcp filter {id}>", "exec"), namespace, scratch
-    )
-    fn = scratch.get(definition.name)
-    if not callable(fn):
+    fn = rebuilt(saved, namespace, f"<mcp filter {id}>")
+    if fn is None:
         return None
     registry = binding.filter_registry()
     registry[id] = fn

@@ -30,7 +30,7 @@ const built_in = [
   #("macos-messages", #("channels", "read and send macOS Messages")),
   #("webhooks", #("channels", "signed requests wake a session")),
   #("proxy", #("channels", "your models as an openai api")),
-  #("hooks", #("channels", "claude code style command hooks")),
+  #("hooks", #("channels", "command and python hooks")),
   #("claude", #("providers", "claude pro/max or an api key")),
   #("codex", #("providers", "chatgpt plus/pro for codex models")),
   #("openai", #("providers", "openai-compatible api keys")),

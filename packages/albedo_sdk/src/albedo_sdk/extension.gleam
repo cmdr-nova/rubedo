@@ -340,6 +340,10 @@ pub type Started {
   StartedManaged(prepare: fn(Preparation) -> Result(Managed, String))
   StartedService(service: Service)
   StartedTransfer(adapter: transfer.Adapter)
+  StartedHook(
+    hook: fn(hook.Context, hook.Event) -> hook.Verdict,
+    inner_hook_calls: fn() -> Option(List(String)),
+  )
 }
 
 pub type ExternalAnswer {
@@ -2024,6 +2028,7 @@ fn started_plugin(started: Started) -> Plugin {
     StartedManaged(prepare) -> ManagedPlugin(prepare)
     StartedService(service) -> ServicePlugin(service)
     StartedTransfer(adapter) -> TransferPlugin(adapter)
+    StartedHook(hook, calls) -> HookPlugin(hook, calls)
   }
 }
 

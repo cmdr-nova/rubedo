@@ -659,7 +659,8 @@ pub fn row_sizes(
 }
 
 /// The request a turn would send now, under its own prompt, tools, tool
-/// choice and cache marks, with the summary asked for in a note at its end.
+/// choice and cache marks, with the summary or a hook's question asked for
+/// in a note from `origin` at its end.
 pub fn replayed_summary(
   model: String,
   effort: Option(types.Effort),
@@ -668,6 +669,7 @@ pub fn replayed_summary(
   prompt: Prompt,
   rendered: python_view.Rendered,
   current: List(transcript.Entry),
+  origin: String,
   instructions: String,
 ) -> types.Request {
   request_for(
@@ -679,7 +681,7 @@ pub fn replayed_summary(
     rendered,
     list.append(
       current,
-      stamped_entries([types.User(note.wrap("compaction", instructions))], None),
+      stamped_entries([types.User(note.wrap(origin, instructions))], None),
     ),
   )
 }

@@ -507,14 +507,17 @@ pub fn status(value: session_activity.Status) -> json.Json {
   ])
 }
 
-/// The hook a compaction hook stage is running.
+/// The hook a compaction hook stage is running, and whether it is asking
+/// the model.
 fn compaction_hook(
   stage: compaction.ProgressStage,
 ) -> List(#(String, json.Json)) {
   case stage {
-    compaction.PreCompactHook(hook:) | compaction.PostCompactHook(hook:) -> [
+    compaction.PreCompactHook(hook:, asking:) -> [
       #("hook", json.string(hook)),
+      #("asking", json.bool(asking)),
     ]
+    compaction.PostCompactHook(hook:) -> [#("hook", json.string(hook))]
     _ -> []
   }
 }

@@ -1419,9 +1419,48 @@ fn prepare(
       ),
       trigger,
       list.length(original),
+      fn(folding, question) {
+        ask_before_fold(state, original_entries, folding, question)
+      },
     ),
   )
 }
+
+/// A PreCompact hook's question, asked at the end of the request the fold
+/// starts from, as a replayed summary is.
+fn ask_before_fold(
+  state: Loop,
+  original_entries: List(transcript.Entry),
+  folding: compaction.Folding,
+  question: String,
+) -> Result(String, String) {
+  use <- bool.guard(
+    !folding.summarizes,
+    Error("this fold writes no summary to steer"),
+  )
+  use <- bool.guard(
+    state.overflowed,
+    Error("the provider refused the request as too long"),
+  )
+  use shown <- result.try(folding.request())
+  summarize(
+    state,
+    original_entries,
+    compaction.SummaryRequest(
+      state.model,
+      None,
+      [],
+      hook_answer_tokens,
+      question,
+      Some(shown.inputs),
+      compaction.HookQuestion,
+    ),
+  )
+  |> result.map(fn(summary) { summary.text })
+  |> result.map_error(fn(error) { error.reason })
+}
+
+const hook_answer_tokens = 4096
 
 /// The route this turn's sizes are learned and estimated for.
 fn route(state: Loop) -> size.Route {
@@ -2222,6 +2261,10 @@ fn summarize(
         request_prompt(state),
         state.rendered,
         matched,
+        case request.purpose {
+          compaction.HookQuestion -> "hook"
+          _ -> "compaction"
+        },
         instructions,
       )
     None ->

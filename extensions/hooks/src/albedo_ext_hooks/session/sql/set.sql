@@ -1,0 +1,1 @@
+INSERT INTO session_hooks(session,name,event,matcher,source) VALUES(@session,@name,@event,@matcher,@source) ON CONFLICT(session,name) DO UPDATE SET event=excluded.event,matcher=excluded.matcher,source=excluded.source
