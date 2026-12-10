@@ -1,6 +1,6 @@
-"""Run albedo_inspect against the live daemon.
+"""Run albedo_inspect against the live daemon, or inspect live Python kernels.
 
-Start the daemon with ALBEDO_INSPECT=1 first. Then:
+Start the daemon with ALBEDO_INSPECT=1 first for BEAM commands. Then:
   python3 test/manual/inspect_daemon.py cpu [seconds]
       where the VM's work goes (default 30)
   python3 test/manual/inspect_daemon.py report
@@ -11,6 +11,12 @@ Start the daemon with ALBEDO_INSPECT=1 first. Then:
       memory high-water mark (default 5000)
   python3 test/manual/inspect_daemon.py eval EXPRESSION
       any expression run on the daemon; printed with ~p unless iodata
+  python3 test/manual/inspect_daemon.py kernels
+      list live Python kernel PIDs under $ALBEDO_HOME
+  python3 test/manual/inspect_daemon.py kernel-cpu PID [seconds] [Tachyon args...]
+      profile a live Python kernel with Python 3.15 profiling.sampling (default 10s)
+  python3 test/manual/inspect_daemon.py kernel-tasks PID [--ps]
+      show a live Python kernel's asyncio task tree (Python 3.14+ asyncio pstree/ps)
 
 $ALBEDO_HOME (default ~/.albedo) says which daemon.
 """
@@ -26,6 +32,59 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "e2e"))
 from inspect_support import inspection_node
 
 HOME = Path(os.environ.get("ALBEDO_HOME", Path.home() / ".albedo"))
+
+
+def _pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _live_kernels(home: Path) -> list[tuple[int, str, str]]:
+    found: list[tuple[int, str, str]] = []
+    for path in sorted(home.glob("*/*/identity.json")):
+        try:
+            data = json.loads(path.read_text())
+        except OSError, json.JSONDecodeError:
+            continue
+        pid = data.get("pid")
+        if isinstance(pid, int) and not isinstance(pid, bool) and _pid_alive(pid):
+            found.append((pid, str(data.get("cwd", "")), str(path.parent)))
+    return found
+
+
+def _run_kernel_command(argv: list[str]) -> int | None:
+    match argv:
+        case ["kernels"]:
+            for pid, cwd, run_dir in _live_kernels(HOME):
+                print(f"{pid}\t{cwd}\t{run_dir}")
+            return 0
+        case ["kernel-cpu", pid, *rest]:
+            duration = "10"
+            extra = rest
+            if rest and rest[0].isdigit():
+                duration, extra = rest[0], rest[1:]
+            cmd = [
+                sys.executable,
+                "-m",
+                "profiling.sampling",
+                "attach",
+                "-a",
+                "-d",
+                duration,
+                *extra,
+                pid,
+            ]
+            return subprocess.run(cmd, check=False).returncode  # noqa: S603
+        case ["kernel-tasks", pid, *rest]:
+            mode = "ps" if "--ps" in rest else "pstree"
+            cmd = [sys.executable, "-m", "asyncio", mode, pid]
+            return subprocess.run(cmd, check=False).returncode  # noqa: S603
+    return None
 
 
 def node() -> str:
@@ -55,6 +114,9 @@ def expression(argv: list[str]) -> tuple[str, int]:
 
 
 def main() -> None:
+    kernel_status = _run_kernel_command(sys.argv[1:])
+    if kernel_status is not None:
+        sys.exit(kernel_status)
     call, timeout = expression(sys.argv[1:])
     target = node()
     cookie = (HOME / "inspect.cookie").read_text().strip()
