@@ -142,6 +142,19 @@ pub fn canonical(url: String) -> Result(String, Nil) {
   }
 }
 
+/// Whether the canonical URL `server` is the canonical `resource` or lies
+/// under its path (RFC 9728 section 3.3). A query on `server` is ignored
+/// unless `resource` has the same one.
+pub fn within(server: String, resource: String) -> Bool {
+  let path = case string.split_once(server, "?") {
+    Ok(#(path, _)) -> path
+    Error(Nil) -> server
+  }
+  server == resource
+  || path == resource
+  || string.starts_with(path, resource <> "/")
+}
+
 /// A URL's origin, its path without trailing slashes, and the parsed URL.
 pub fn located(url: String) -> Result(#(String, String, uri.Uri), Nil) {
   case uri.parse(url) {

@@ -475,10 +475,7 @@ fn resource_parameter(
       use server <- result.try(
         protocol.canonical(url) |> result.replace_error(Broken),
       )
-      case
-        server == canonical_resource
-        || string.starts_with(server, canonical_resource <> "/")
-      {
+      case protocol.within(server, canonical_resource) {
         True -> Ok(canonical_resource)
         False -> Error(Failed("the server's metadata names another resource"))
       }
