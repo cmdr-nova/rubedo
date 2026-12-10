@@ -33,22 +33,24 @@ OSASCRIPT_PATH = "/usr/bin/osascript"
 OSASCRIPT_TIMEOUT_SECONDS = 12.0
 SQLITE_TIMEOUT_SECONDS = 5.0
 
-TAPBACK_NAMES: dict[int, tuple[str, str]] = {
-    2000: ("added", "loved"),
-    2001: ("added", "liked"),
-    2002: ("added", "disliked"),
-    2003: ("added", "laughed"),
-    2004: ("added", "emphasized"),
-    2005: ("added", "questioned"),
-    2006: ("added", "emoji"),
-    3000: ("removed", "loved"),
-    3001: ("removed", "liked"),
-    3002: ("removed", "disliked"),
-    3003: ("removed", "laughed"),
-    3004: ("removed", "emphasized"),
-    3005: ("removed", "questioned"),
-    3006: ("removed", "emoji"),
-}
+TAPBACK_NAMES: frozendict[int, tuple[str, str]] = frozendict(
+    {
+        2000: ("added", "loved"),
+        2001: ("added", "liked"),
+        2002: ("added", "disliked"),
+        2003: ("added", "laughed"),
+        2004: ("added", "emphasized"),
+        2005: ("added", "questioned"),
+        2006: ("added", "emoji"),
+        3000: ("removed", "loved"),
+        3001: ("removed", "liked"),
+        3002: ("removed", "disliked"),
+        3003: ("removed", "laughed"),
+        3004: ("removed", "emphasized"),
+        3005: ("removed", "questioned"),
+        3006: ("removed", "emoji"),
+    }
+)
 
 SEND_CHAT_SCRIPT = """on run argv
   set chatGuid to item 1 of argv

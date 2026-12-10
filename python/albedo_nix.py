@@ -64,10 +64,12 @@ QUIET |= {"debug", "accept-flake-config", "no-write-lock-file", "no-update-lock-
 # flags that write into the repository the ref names, not into the workspace
 WRITING = {"commit-lock-file"}
 # Alternate paths for commands the flag table does not list under their own names.
-ALIASES = {
-    (): {"shell": ["env", "shell"], "dev-shell": ["develop"]},
-    ("profile",): {"install": ["add"]},
-}
+ALIASES: frozendict[tuple[str, ...], frozendict[str, tuple[str, ...]]] = frozendict(
+    {
+        (): frozendict({"shell": ("env", "shell"), "dev-shell": ("develop",)}),
+        ("profile",): frozendict({"install": ("add",)}),
+    }
+)
 # argument labels (nix __dump-cli) of one word naming a flake or its installable;
 # "installables" is every word
 FLAKE_ARGS = {"installable", "flake-url", "package", "dependency"}
@@ -75,11 +77,13 @@ VARIADIC = {"args", "strings", "paths", "elements", "hashes", "inputs"}
 # flags that make installables something other than flakes
 NOT_FLAKES = {"expr", "file"}
 # commands that run the formatter of the flake at `.`, and the nix verb for that
-FORMATTERS = {
-    ("fmt",): "run",
-    ("formatter", "run"): "run",
-    ("formatter", "build"): "build",
-}
+FORMATTERS = frozendict(
+    {
+        ("fmt",): "run",
+        ("formatter", "run"): "run",
+        ("formatter", "build"): "build",
+    }
+)
 NOTE = "albedo:"
 REFUSED = (
     "nix would copy this jj workspace (it has no .git) into the store, build "
@@ -299,7 +303,9 @@ def _resolve_subcommand(
 ) -> tuple[FlagTable, list[str]]:
     names = [word]
     if word not in node["commands"]:
-        names = ALIASES.get(tuple(path), {}).get(word, names)
+        alias = ALIASES.get(tuple(path))
+        if alias is not None and word in alias:
+            names = list(alias[word])
     if names[0] not in node["commands"]:
         raise Unreadable(word)
     current = node

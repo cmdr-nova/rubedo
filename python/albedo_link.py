@@ -50,7 +50,7 @@ OUTBOX_BYTES = 64 * 1024 * 1024
 KEPT_CLIP_BYTES = 64 * 1024 * 1024
 # Frames whose newest copy supersedes every older unacknowledged one, by the
 # field naming what they describe. Everything else must be delivered.
-COALESCE = {"mirror": "handle", "trace": "id", "jobs": None, "cells": None}
+COALESCE = frozendict({"mirror": "handle", "trace": "id", "jobs": None, "cells": None})
 
 
 def encode(value: object) -> bytes:

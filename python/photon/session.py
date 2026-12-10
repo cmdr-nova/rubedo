@@ -13,7 +13,9 @@ from photon.content import Incoming, dump, event_frame, format_message, incoming
 from photon.spectrum import connect
 from photon.wire import Client, Message, RpcError, field
 
-TAPBACKS = {"❤": 0, "❤️": 0, "👍": 1, "👎": 2, "😂": 3, "‼": 4, "‼️": 4, "❓": 5}
+TAPBACKS = frozendict(
+    {"❤": 0, "❤️": 0, "👍": 1, "👎": 2, "😂": 3, "‼": 4, "‼️": 4, "❓": 5}
+)
 EMOJI = frozenset(Path(__file__).with_name("rgi-emoji.txt").read_text().splitlines())
 
 

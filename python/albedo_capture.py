@@ -599,7 +599,9 @@ def image_header(data: bytes) -> tuple[str, int, int, int] | None:
     return None
 
 
-IMAGE_ENDS = {"image/png": "IEND chunk", "image/jpeg": "end-of-image marker"}
+IMAGE_ENDS = frozendict(
+    {"image/png": "IEND chunk", "image/jpeg": "end-of-image marker"}
+)
 
 
 def image_complete(data: bytes, header: tuple[str, int, int, int]) -> bool:
@@ -707,19 +709,21 @@ def image_type(data: bytes) -> str | None:
     return None
 
 
-SUFFIXES = {
-    "image/png": ".png",
-    "image/jpeg": ".jpg",
-    "image/webp": ".webp",
-    "audio/wav": ".wav",
-    "audio/mpeg": ".mp3",
-    "audio/aac": ".aac",
-    "audio/flac": ".flac",
-    "audio/ogg": ".ogg",
-    "audio/mp4": ".m4a",
-    "video/mp4": ".mp4",
-    "video/webm": ".webm",
-}
+SUFFIXES = frozendict(
+    {
+        "image/png": ".png",
+        "image/jpeg": ".jpg",
+        "image/webp": ".webp",
+        "audio/wav": ".wav",
+        "audio/mpeg": ".mp3",
+        "audio/aac": ".aac",
+        "audio/flac": ".flac",
+        "audio/ogg": ".ogg",
+        "audio/mp4": ".m4a",
+        "video/mp4": ".mp4",
+        "video/webm": ".webm",
+    }
+)
 
 
 def clip_type(data: bytes) -> str | None:

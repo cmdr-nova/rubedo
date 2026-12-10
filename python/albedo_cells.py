@@ -60,7 +60,7 @@ from albedo_values import Unencodable, decode, encode
 CLEANUP_DEADLINE = (
     1.5  # seconds: plugins must finish cleanup inside the supervisor's patience
 )
-LIMITS = {"cell": 16, "job": 64, "native": 1}  # retained captures per kind
+LIMITS = frozendict({"cell": 16, "job": 64, "native": 1})  # retained captures per kind
 MAX_JOB_SOURCE = 16_384
 CELL: contextvars.ContextVar[Capture | None] = contextvars.ContextVar(
     "cell", default=None

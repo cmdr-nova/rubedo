@@ -9,12 +9,14 @@ lazy from urllib.request import Request, urlopen
 
 lazy import albedo_ssh
 
-_ASSETS = {
-    ("Darwin", "arm64"): "aarch64-apple-darwin",
-    ("Darwin", "x86_64"): "x86_64-apple-darwin",
-    ("Linux", "aarch64"): "aarch64-unknown-linux-musl",
-    ("Linux", "x86_64"): "x86_64-unknown-linux-musl",
-}
+_ASSETS = frozendict(
+    {
+        ("Darwin", "arm64"): "aarch64-apple-darwin",
+        ("Darwin", "x86_64"): "x86_64-apple-darwin",
+        ("Linux", "aarch64"): "aarch64-unknown-linux-musl",
+        ("Linux", "x86_64"): "x86_64-unknown-linux-musl",
+    }
+)
 
 
 def latest_release() -> str:

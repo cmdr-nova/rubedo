@@ -8,7 +8,7 @@ import math
 import struct
 import zlib
 
-CHANNELS = {0: 1, 2: 3, 4: 2, 6: 4}
+CHANNELS = frozendict({0: 1, 2: 3, 4: 2, 6: 4})
 # Pixels per block side. At half scale Chrome averages each 2x2 itself, so a
 # block covers 8 page pixels or more and dither inside it cancels out.
 BLOCK = 4

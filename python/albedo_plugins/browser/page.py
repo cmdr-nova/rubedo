@@ -3,7 +3,6 @@
 import asyncio
 import base64
 import contextlib
-import copy
 import json
 import math
 import time
@@ -48,7 +47,13 @@ from albedo_plugins.browser.observation import (
     find,
 )
 from albedo_plugins.browser.recovery import PageCDPSession, RecoverySetting
-from albedo_plugins.browser.transport import JSON, CDPSession, positive
+from albedo_plugins.browser.transport import (
+    JSON,
+    CDPSession,
+    FrozenJSON,
+    freeze_json,
+    positive,
+)
 lazy from albedo_plugins.browser.launch import _finish_cleanup
 lazy from albedo_plugins.browser.session import Browser
 
@@ -116,7 +121,7 @@ class Page:
         self.last_recovery: JSON | None = None
         self._closed = False
         self._main_frame = ""
-        self.last_action: JSON | None = None
+        self.last_action: FrozenJSON | None = None
         self._frame_sessions: dict[str, str | None] = {}
         self._frame_info: dict[str, JSON] = {}
         self._tab = tab
@@ -131,7 +136,7 @@ class Page:
         session: PageCDPSession,
         key: str,
         method: str,
-        payload: JSON,
+        payload: FrozenJSON,
         *,
         max_bytes: int,
         send_fn: Callable[[], Awaitable[JSON]],
@@ -307,7 +312,10 @@ class Page:
     @property
     def recovery_settings(self) -> list[RecoverySetting]:
         """Copy of acknowledged, replayable root-page settings; not browser state."""
-        return copy.deepcopy(list(self._settings.values()))
+        return [
+            {"method": item["method"], "params": item["params"]}
+            for item in self._settings.values()
+        ]
 
     def _check(self) -> None:
         if self._destroyed:
@@ -857,24 +865,26 @@ class Page:
                 "may_have_executed": False,
                 "started_at": now(),
             }
-            self.last_action = receipt
+            self.last_action = freeze_json(receipt)
             try:
                 yield receipt
                 receipt["status"] = "input_dispatched"
                 receipt["finished_at"] = now()
+                self.last_action = freeze_json(receipt)
             except BaseException as exc:
                 receipt["status"] = (
                     "outcome_unknown" if receipt["may_have_executed"] else "rejected"
                 )
                 receipt["error"] = type(exc).__name__
                 receipt["finished_at"] = now()
+                self.last_action = freeze_json(receipt)
                 if receipt["may_have_executed"] and isinstance(exc, Exception):
                     raise ActionOutcomeUnknown(
                         (
                             "Action may have happened. "
                             "Observe application state before retrying."
                         ),
-                        receipt=copy.deepcopy(receipt),
+                        receipt=self.last_action,
                         cause=exc.to_dict()
                         if isinstance(exc, BrowserError)
                         else str(exc),
@@ -976,7 +986,7 @@ class Page:
                 raise WaitTimeout(
                     "Navigation did not reach its milestone before the deadline."
                 ) from exc
-        return copy.deepcopy(receipt)
+        return receipt
 
     @staticmethod
     def _match_semantic_state(
@@ -1391,7 +1401,7 @@ class Page:
             "click", None if isinstance(ref, tuple) else ref
         ) as receipt:
             await self._mouse_gesture([await self._point(ref)], button, receipt)
-        return copy.deepcopy(receipt)
+        return receipt
 
     @reported("browser.hover", {"ref": "ref"})
     async def hover(self, ref: str | Node | tuple[float, float]) -> JSON:
@@ -1403,7 +1413,7 @@ class Page:
             await self.cdp.send(
                 "Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y}
             )
-        return copy.deepcopy(receipt)
+        return receipt
 
     async def click_text(self, text: str) -> JSON:
         """Click the unique button or link whose accessible name contains text."""
@@ -1449,7 +1459,7 @@ class Page:
                 for i in range(steps + 1)
             ]
             await self._mouse_gesture(points, "left", receipt)
-        return copy.deepcopy(receipt)
+        return receipt
 
     @reported("browser.fill", {"ref": "ref", "text": "text"})
     async def fill(self, ref: str | Node, text: str) -> JSON:
@@ -1507,7 +1517,7 @@ class Page:
                     expected_length=len(text),
                     actual_length=len(str(actual)),
                 )
-        return copy.deepcopy(receipt)
+        return receipt
 
     @reported("browser.select", {"ref": "ref", "value": "value"})
     async def select(self, ref: str | Node, value: str) -> JSON:
@@ -1538,7 +1548,7 @@ class Page:
                 )
             receipt["may_have_executed"] = True
             receipt["selected"] = chosen
-        return copy.deepcopy(receipt)
+        return receipt
 
     async def _key(self, cdp: CDPSession, key: str) -> None:
         virtual_key, text = _key_definition(key)
@@ -1607,7 +1617,7 @@ class Page:
                         "DOM.focus", {"backendNodeId": record.backend_id}
                     )
                     await send(state.cdp)
-        return copy.deepcopy(receipt)
+        return receipt
 
     async def scroll(
         self,
@@ -1637,7 +1647,7 @@ class Page:
                     "deltaY": dy,
                 },
             )
-        return copy.deepcopy(receipt)
+        return receipt
 
     @staticmethod
     def _region(

@@ -62,10 +62,12 @@ exec nix "$@"
 """
 
 # directory (named for the program a shim needs on PATH) -> (shim, script)
-SHIMS = {"nix": ("nix", NIX), "mbx": ("cargo", CARGO)}
+SHIMS = frozendict({"nix": ("nix", NIX), "mbx": ("cargo", CARGO)})
 # where a program lives when the process that started the daemon had a thin
 # PATH (a GUI or launchd start never ran the user's profile)
-FALLBACKS = {"nix": ("/nix/var/nix/profiles/default/bin", "~/.nix-profile/bin")}
+FALLBACKS = frozendict(
+    {"nix": ("/nix/var/nix/profiles/default/bin", "~/.nix-profile/bin")}
+)
 _written: set[Path] = set()
 
 

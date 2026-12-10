@@ -16,15 +16,17 @@ from photon.wire import Client, Message, field
 # Escaped punctuation and complete inline code spans are opaque tokens.
 TOKENS = re.compile(r"\\([\\*_~`])|(?<!`)(`+)(?!`)[^\n]*?(?<!`)\2(?!`)|\*+|_+|~+")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
-STYLES = {
-    "*": ("italic",),
-    "**": ("bold",),
-    "***": ("bold", "italic"),
-    "_": ("italic",),
-    "__": ("bold",),
-    "___": ("bold", "italic"),
-    "~~": ("strikethrough",),
-}
+STYLES = frozendict(
+    {
+        "*": ("italic",),
+        "**": ("bold",),
+        "***": ("bold", "italic"),
+        "_": ("italic",),
+        "__": ("bold",),
+        "___": ("bold", "italic"),
+        "~~": ("strikethrough",),
+    }
+)
 
 
 def inline_pairs(line: str, tokens: list[re.Match[str]]) -> dict[int, int]:

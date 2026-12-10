@@ -54,26 +54,28 @@ TYPING_CHANNELS = 256
 TYPING_WINDOW = 7.0
 BACKOFF_MIN, BACKOFF_MAX = 1.0, 60.0
 AUTH_FAILED = "authentication failed: Discord rejected the bot token"
-FATAL_CLOSES = {
-    4004: AUTH_FAILED,
-    4010: "invalid shard sent to the gateway",
-    4011: "sharding required",
-    4012: "invalid gateway API version",
-    4013: "invalid intents",
-    4014: (
-        "disallowed intents: enable the Message Content intent "
-        "in the Discord developer portal"
-    ),
-}
+FATAL_CLOSES = frozendict(
+    {
+        4004: AUTH_FAILED,
+        4010: "invalid shard sent to the gateway",
+        4011: "sharding required",
+        4012: "invalid gateway API version",
+        4013: "invalid intents",
+        4014: (
+            "disallowed intents: enable the Message Content intent "
+            "in the Discord developer portal"
+        ),
+    }
+)
 # Closes after which the session cannot be resumed: identify afresh.
 FRESH_CLOSES = {4007, 4009}
-ALLOWED_MENTIONS = {"parse": ["users"], "replied_user": True}
+ALLOWED_MENTIONS = frozendict({"parse": ("users",), "replied_user": True})
 
 
 # IS_COMPONENTS_V2: a question card is built from components alone.
 COMPONENTS_V2 = 1 << 15
 # A card's text is the model's, so it pings nobody.
-CARD_MENTIONS: dict[str, list[str]] = {"parse": []}
+CARD_MENTIONS: frozendict[str, tuple[str, ...]] = frozendict({"parse": ()})
 # Discord wants an interaction answered within three seconds. Past this the
 # helper acknowledges the click itself, and the daemon's reply edits the card.
 INTERACTION_ACK_SECONDS = 2.0

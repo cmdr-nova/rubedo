@@ -1,11 +1,10 @@
 """One reader owns the socket. It never awaits a consumer or user callback."""
 
 import asyncio
-import copy
 import json
 import math
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Never, SupportsIndex, override
 
@@ -20,9 +19,19 @@ from albedo_plugins.browser.errors import (
 from albedo_ws import ConnectionClosed, SimpleWebSocketClient
 
 JSON = dict[str, Any]
+type FrozenJSON = frozendict[str, Any]  # noqa: AL021  # dynamic CDP JSON payload
 DEFAULT_MAX_MESSAGE_BYTES = 16 * 1024 * 1024
 DEFAULT_EVENT_CAPACITY = 256
 DEFAULT_EVENT_MAX_BYTES = 2 * 1024 * 1024
+
+
+def freeze_json(value: Any) -> Any:  # noqa: ANN401
+    """Freeze nested JSON mappings and arrays into immutable frozendict/tuple."""
+    if isinstance(value, Mapping):
+        return frozendict((k, freeze_json(v)) for k, v in value.items())
+    if isinstance(value, list):
+        return tuple(freeze_json(item) for item in value)
+    return value
 
 
 @dataclass(frozen=True)
@@ -53,13 +62,13 @@ class Subscription:
         self.session_id = session_id
         self.capacity = capacity
         self.max_bytes = max_bytes
-        self._queue: deque[tuple[JSON, int]] = deque()
+        self._queue: deque[tuple[FrozenJSON, int]] = deque()
         self._ready = asyncio.Event()
         self._bytes = 0
         self._error: BrowserError | None = None
         self._closed = False
 
-    def push(self, params: JSON, size: int) -> None:
+    def push(self, params: FrozenJSON, size: int) -> None:
         if self._closed:
             return
         if len(self._queue) >= self.capacity or self._bytes + size > self.max_bytes:
@@ -75,7 +84,7 @@ class Subscription:
                 )
             )
             return
-        self._queue.append((copy.deepcopy(params), size))
+        self._queue.append((params, size))
         self._ready.set()
         self._bytes += size
 
@@ -90,7 +99,9 @@ class Subscription:
         self._bytes = 0
         self._ready.set()
 
-    async def _next_matching(self, where: Callable[[JSON], bool] | None) -> JSON:
+    async def _next_matching(
+        self, where: Callable[[FrozenJSON], bool] | None
+    ) -> FrozenJSON:
         while True:
             if self._error is not None:
                 raise self._error
@@ -108,9 +119,9 @@ class Subscription:
     async def next(
         self,
         *,
-        where: Callable[[JSON], bool] | None = None,
+        where: Callable[[FrozenJSON], bool] | None = None,
         timeout: float = 10,  # noqa: ASYNC109
-    ) -> JSON:
+    ) -> FrozenJSON:
         """Return one payload. A predicate consumes unmatched events on this stream."""
         positive(timeout, "timeout")
         try:
@@ -121,7 +132,7 @@ class Subscription:
                 "No matching event before the deadline.", method=self.method
             ) from exc
 
-    def drain(self) -> list[JSON]:
+    def drain(self) -> list[FrozenJSON]:
         """Take the currently buffered payloads without waiting."""
         if self._error is not None:
             raise self._error
@@ -241,7 +252,7 @@ class Connection:
     async def send(
         self,
         method: str,
-        params: JSON | None = None,
+        params: Mapping[str, object] | None = None,
         *,
         session_id: str | None = None,
         timeout: float | None = None,  # noqa: ASYNC109
@@ -319,9 +330,15 @@ class Connection:
         session_id = message.get("sessionId")
         if self.on_event is not None:
             self.on_event(method, params, session_id)
-        for sub in tuple(self._subscriptions):
-            if sub.method == method and sub.session_id == session_id:
-                sub.push(params, len(raw))
+        matching = [
+            sub
+            for sub in tuple(self._subscriptions)
+            if sub.method == method and sub.session_id == session_id
+        ]
+        if matching:
+            frozen: FrozenJSON = freeze_json(params)
+            for sub in matching:
+                sub.push(frozen, len(raw))
 
     def _read_connection_lost(self, exc: Exception) -> ConnectionLost:
         details: JSON = {
@@ -386,7 +403,7 @@ class CDPSession:
     async def send(
         self,
         method: str,
-        params: JSON | None = None,
+        params: Mapping[str, object] | None = None,
         *,
         timeout: float | None = None,  # noqa: ASYNC109
     ) -> JSON:

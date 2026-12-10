@@ -45,12 +45,14 @@ API_BASE = "https://colab.research.google.com"
 CONNECT_TIMEOUT = 60.0
 API_TIMEOUT = 30.0
 PRIV = Path(__file__).resolve().parent.parent
-REFUSALS = {
-    401: "authentication failed: invalid or expired token",
-    403: "request forbidden",
-    404: "resource not found",
-    503: "GPU capacity exhausted",
-}
+REFUSALS = frozendict(
+    {
+        401: "authentication failed: invalid or expired token",
+        403: "request forbidden",
+        404: "resource not found",
+        503: "GPU capacity exhausted",
+    }
+)
 
 
 class ColabError(RuntimeError):

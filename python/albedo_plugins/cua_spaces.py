@@ -1120,22 +1120,24 @@ def _dotted(protocol: tuple[int, int]) -> str:
 DEFAULT_PORT = 3211
 CREATE_TIMEOUT = 600.0
 SIGNED_URL_TTL = 300
-KEY_ALIASES = {
-    "ctrl": "control",
-    "cmd": "meta",
-    "command": "meta",
-    "super": "meta",
-    "win": "meta",
-    "option": "alt",
-    "opt": "alt",
-    "return": "enter",
-    "esc": "escape",
-    "up": "arrow_up",
-    "down": "arrow_down",
-    "left": "arrow_left",
-    "right": "arrow_right",
-}
-SCROLL = {"down": (0, 1), "up": (0, -1), "right": (1, 0), "left": (-1, 0)}
+KEY_ALIASES = frozendict(
+    {
+        "ctrl": "control",
+        "cmd": "meta",
+        "command": "meta",
+        "super": "meta",
+        "win": "meta",
+        "option": "alt",
+        "opt": "alt",
+        "return": "enter",
+        "esc": "escape",
+        "up": "arrow_up",
+        "down": "arrow_down",
+        "left": "arrow_left",
+        "right": "arrow_right",
+    }
+)
+SCROLL = frozendict({"down": (0, 1), "up": (0, -1), "right": (1, 0), "left": (-1, 0)})
 # Endpoints this kernel opened, so reflection and tunnel tickets are reused:
 # computers by (url, token), and Spaces by (computer url, Space name). A Space
 # is in _routes once create() made it or space() was given its port and token.
