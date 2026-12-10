@@ -50,6 +50,10 @@ const notes_prompt =
 const text_only =
   "This model reads text only, so no image reaches it: show_image, view_diff and view_code raise, and screenshots come back without the picture. Review changes with `git diff` and read code with files.read instead."
 
+/// Opens a summarizer request whose history starts partway through a turn.
+const summary_open =
+  "The history to summarize begins here, partway through a conversation."
+
 const summary_close =
   "<newly-evicted-history>\nEverything above, after any previous summary, is newly evicted history. Write the summary of it now as your instructions describe. Do not call tools.\n</newly-evicted-history>"
 
@@ -728,10 +732,24 @@ pub fn separate_summary(
     )
   types.Request(
     ..base,
+    input: summary_inputs(base.input),
     options: types.Options(
       ..base.options,
       tool_choice: Some(types.NoTool),
       cache: False,
     ),
   )
+}
+
+/// A summarizer request's paired inputs, opening with a user turn. Its rows
+/// are a slice of the transcript that can start partway through a turn: on a
+/// call, or on a result whose call an earlier slice holds, which pairing
+/// drops. Providers refuse a conversation that opens on the model's turn;
+/// Gemini wants a function call right after a user turn or a function
+/// response.
+pub fn summary_inputs(paired: List(types.Input)) -> List(types.Input) {
+  case list.first(paired) |> result.map(compaction.is_user) {
+    Ok(False) -> [types.User(note.wrap("compaction", summary_open)), ..paired]
+    _ -> paired
+  }
 }
