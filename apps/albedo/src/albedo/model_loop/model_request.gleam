@@ -286,7 +286,7 @@ fn allow_stream_event(gate: Option(turn.Request), event: types.Event) -> Bool {
   }
 }
 
-fn has_output(outcome: Result(types.Turn, types.Error)) -> Bool {
+pub fn has_output(outcome: Result(types.Turn, types.Error)) -> Bool {
   case outcome {
     Ok(turn) ->
       turn.tool_calls != []

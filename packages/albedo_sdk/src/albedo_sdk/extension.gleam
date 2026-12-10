@@ -355,6 +355,11 @@ pub type SessionEvent {
   /// inbox letter the turn answers when it reads one outside event alone,
   /// the letter `ExternalAnswer.letter_id` names when it completes.
   TurnStarted(isolated: Option(String))
+  /// A turn's model began to answer: a request of the turn streamed its first
+  /// thinking, text, or tool call arguments, or returned them whole. Heard
+  /// once for each request that answers, never for one restarted or failed
+  /// before it did.
+  Responding
   /// A turn ended; a cancelled one was stopped before it finished.
   TurnEnded(cancelled: Bool)
   /// A forced compaction rewrote the history the next turn sends.

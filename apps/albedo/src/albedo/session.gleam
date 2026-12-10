@@ -2391,7 +2391,7 @@ fn handle(
         view.Note(mail.new_id(), "agent", text, None),
       ))
     Publish(id, event, reply) ->
-      session_worker.handle_publish(state, id, event, reply)
+      session_worker.handle_publish(state, id, event, reply, signals())
     ToolProgressDelta(id, step, attempt, output_index, name, fragment, reply) ->
       session_progress.tool_progress_delta(
         state,

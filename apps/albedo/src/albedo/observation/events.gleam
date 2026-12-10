@@ -100,6 +100,8 @@ pub type Event {
   /// A worker liveness handshake, never a public observation.
   Checkpoint
   ProviderStarted
+  /// A turn request showed its first output; never a public observation.
+  Responding
 }
 
 /// Why the session reports a failure outside a request.
@@ -296,7 +298,7 @@ pub fn encode(session: String, sequence: Int, event: Event) -> json.Json {
       "glances",
       json.object([#("glances", glances(values))]),
     )
-    Checkpoint | ProviderStarted -> #("checkpoint", json.null())
+    Checkpoint | ProviderStarted | Responding -> #("checkpoint", json.null())
   }
   json.object([
     #("type", json.string(kind)),

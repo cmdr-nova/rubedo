@@ -153,6 +153,12 @@ fn note(reported: Reported, event: types.Event, at_ms: Int) -> Reported {
   }
 }
 
+/// Whether the call has streamed any thinking, text, or call arguments.
+pub fn answered(trace: Trace) -> Bool {
+  let Trace(counters, _, _) = trace
+  atomic.get(counters, thinking) + atomic.get(counters, output) > 0
+}
+
 /// What the call has streamed so far.
 pub fn streamed(trace: Trace) -> Streamed {
   let Trace(counters, _, _) = trace

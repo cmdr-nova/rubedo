@@ -60,7 +60,7 @@ joins, and boosts.
 In server channels the bot waits a moment before answering and holds off while
 someone else is typing, for up to 7 seconds after the message. Several bots in
 one channel then take turns instead of all answering the same message at once.
-The bot shows itself typing while its turn works on a message.
+The bot shows itself typing once its model starts answering a message.
 
 ## Direct messages and requests
 

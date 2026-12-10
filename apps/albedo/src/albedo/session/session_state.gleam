@@ -226,7 +226,7 @@ const draft_ms = 1000
 pub fn emit(state: State(message), event: view.Event) -> State(message) {
   case event {
     // Internal worker signals never receive public SSE sequence numbers.
-    view.Checkpoint | view.ProviderStarted -> state
+    view.Checkpoint | view.ProviderStarted | view.Responding -> state
     view.Text(..) | view.Thinking(..) -> hold(state, event)
     view.Status(status) ->
       publish(

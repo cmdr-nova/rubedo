@@ -86,6 +86,7 @@ pub opaque type Message {
 /// What changes where a bot shows itself typing.
 type Retyping {
   TurnStarted(session: String)
+  Responding(session: String)
   TurnEnded(session: String)
   Sent(bot: String, channel: String)
 }
@@ -271,8 +272,8 @@ pub fn request(
   }
 }
 
-/// Tells the manager a session's turn started or ended, so its bot shows
-/// itself typing where the turn's messages came from.
+/// Tells the manager how a session's turn goes, so its bot shows itself
+/// typing where the turn's messages came from once its model answers.
 pub fn observe(
   manager: Manager,
   session: String,
@@ -281,6 +282,8 @@ pub fn observe(
   case event {
     extension.TurnStarted(_) ->
       actor_call.try_send(subject(manager), Retype(TurnStarted(session)))
+    extension.Responding ->
+      actor_call.try_send(subject(manager), Retype(Responding(session)))
     extension.TurnEnded(_) ->
       actor_call.try_send(subject(manager), Retype(TurnEnded(session)))
     _ -> Nil
@@ -453,7 +456,9 @@ fn bot_line(state: State, bot: String, generation: Int, line: String) -> State {
 fn retype(state: State, retyping: Retyping) -> State {
   case retyping {
     TurnStarted(session) -> turned(state, session, typing.started)
-    TurnEnded(session) -> turned(state, session, typing.ended)
+    Responding(session) -> turned(state, session, typing.responding)
+    TurnEnded(session) ->
+      turned(state, session, typing.ended(_, waiting(state, session)))
     Sent(bot, channel) -> retyped(state, bot, typing.sent(_, channel))
   }
 }
@@ -503,12 +508,12 @@ fn retyped(
 fn show_typing(state: State, bot: String, live: Live) -> State {
   case live.bot, live.status.state {
     Some(helper), "online" -> {
-      let waiting = fn(letters) {
-        state.inbox.waiting(state.db, live.session, letters)
-        |> result.unwrap(letters)
-      }
       let #(next, channels) =
-        typing.due(live.typing, waiting, albedo_clock.monotonic_ms())
+        typing.due(
+          live.typing,
+          waiting(state, live.session),
+          albedo_clock.monotonic_ms(),
+        )
       list.each(channels, ask_typing(helper, _))
       State(
         ..state,
@@ -516,6 +521,15 @@ fn show_typing(state: State, bot: String, live: Live) -> State {
       )
     }
     _, _ -> state
+  }
+}
+
+/// Which of `letters` still wait in the session's inbox; all of them when the
+/// inbox cannot say.
+fn waiting(state: State, session: String) -> fn(List(String)) -> List(String) {
+  fn(letters) {
+    state.inbox.waiting(state.db, session, letters)
+    |> result.unwrap(letters)
   }
 }
 

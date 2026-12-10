@@ -137,11 +137,15 @@ seconds of someone else's message in that channel, extends the channel's hold to
 `input.event_hold_max_ms`. Typing never reopens a window that already closed, so
 a peer that keeps typing delays a turn by at most those 7 seconds.
 
-While a turn runs, the bot shows itself typing (`POST /channels/{id}/typing`) in
-each channel whose message the turn has read, every 7 seconds on the manager's
-tick, until the turn ends or the bot sends there.
-[`typing.gleam`](src/albedo_ext_discord/typing.gleam) decides which channels are
-due; the manager hears turns through its managed `observe` contribution.
+Once a turn's model begins to answer (the session's `Responding` event), the bot
+shows itself typing (`POST /channels/{id}/typing`) in each channel whose message
+the turn has read, every 7 seconds on the manager's tick, until the turn ends or
+the bot sends there. Nothing shows while the turn prepares, compacts, waits on
+the provider, or restarts a request for a new message. A turn that ends drops
+the letters it read, answered or not, so a later turn does not show typing for
+them. [`typing.gleam`](src/albedo_ext_discord/typing.gleam) decides which
+channels are due; the manager hears turns through its managed `observe`
+contribution.
 
 Allowed DMs and `tool`-channel messages can interrupt an in-flight model request
 up to three times before visible output or tool calls occur, restarting the

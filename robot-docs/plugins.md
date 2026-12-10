@@ -62,7 +62,10 @@ observe session events, provide a hook that needs what preparation supplies, and
 define adoption and close callbacks. Observers run inside the session actor and
 must only send and return. Once a turn's inputs commit, the observer reports
 `TurnStarted` with its isolated letter ID if it has one, and it reports
-`TurnEnded` however the turn ends.
+`TurnEnded` however the turn ends. In between, `Responding` reports each request
+of the turn whose model began to answer, at its first thinking, text, or tool
+call arguments, or with a whole answer. Preparation, compaction, retry waits,
+and a request restarted or failed before it answered report none.
 
 Resource close callbacks must be idempotent. `OwnedManagedPlugin` returns
 `Result(Option(Owned), String)`. `extension.owned(contribution, adopt, close)`

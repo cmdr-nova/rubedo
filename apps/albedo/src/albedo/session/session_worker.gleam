@@ -51,6 +51,7 @@ pub fn handle_publish(
   id: String,
   event: view.Event,
   reply: Subject(Bool),
+  signals: Signals(message),
 ) -> actor.Next(State(message), message) {
   use <- bool.lazy_guard(when: !turn.live(state.activity, id), return: fn() {
     session_shared.answer(state, reply, False)
@@ -67,6 +68,10 @@ pub fn handle_publish(
         reply,
         True,
       )
+    view.Responding -> {
+      session_shared.observe(state, extension.Responding, signals)
+      session_shared.answer(state, reply, True)
+    }
     view.Compacted(observed, evicted, summary) -> {
       let activity = case turn.running(state.activity) {
         Some(

@@ -1,8 +1,8 @@
 //// Which channels a bot shows itself typing in: those whose messages its
-//// session's running turn has read, until the turn ends or the bot sends
-//// there. Discord drops the indicator about ten seconds after each request,
-//// or when the bot sends, so a shown channel is asked again every
-//// `refresh_ms` while the turn runs.
+//// session's running turn has read, from when the turn's model starts to
+//// answer until the turn ends or the bot sends there. Discord drops the
+//// indicator about ten seconds after each request, or when the bot sends, so
+//// a shown channel is asked again every `refresh_ms` while the turn answers.
 
 import gleam/bool
 import gleam/dict.{type Dict}
@@ -15,14 +15,20 @@ pub opaque type Typing {
     /// Letters posted for the session, by id, with their channel, until a
     /// turn reads them.
     unread: Dict(String, String),
-    running: Bool,
+    turn: Turn,
     /// Channels shown typing, with when the indicator was last requested.
     shown: Dict(String, Int),
   )
 }
 
+type Turn {
+  Idle
+  Preparing
+  Responding
+}
+
 pub fn new() -> Typing {
-  Typing(dict.new(), False, dict.new())
+  Typing(dict.new(), Idle, dict.new())
 }
 
 pub fn posted(typing: Typing, letter: String, channel: String) -> Typing {
@@ -30,11 +36,25 @@ pub fn posted(typing: Typing, letter: String, channel: String) -> Typing {
 }
 
 pub fn started(typing: Typing) -> Typing {
-  Typing(..typing, running: True)
+  Typing(..typing, turn: Preparing)
 }
 
-pub fn ended(typing: Typing) -> Typing {
-  Typing(..typing, running: False, shown: dict.new())
+/// The running turn's model began to answer.
+pub fn responding(typing: Typing) -> Typing {
+  case typing.turn {
+    Idle -> typing
+    Preparing | Responding -> Typing(..typing, turn: Responding)
+  }
+}
+
+/// The turn ended: the letters it read are answered, or left unanswered, and
+/// show nothing in a later turn.
+pub fn ended(
+  typing: Typing,
+  waiting: fn(List(String)) -> List(String),
+) -> Typing {
+  let #(still, _) = read(typing, waiting)
+  Typing(unread: still, turn: Idle, shown: dict.new())
 }
 
 /// The bot sent in `channel`, which ends its indicator there.
@@ -42,27 +62,22 @@ pub fn sent(typing: Typing, channel: String) -> Typing {
   Typing(..typing, shown: dict.delete(typing.shown, channel))
 }
 
-/// While a turn runs, the unread letters that `waiting` no longer names were
-/// read by it and show their channels; answers the channels whose indicator
-/// is due at `now`, stamped as requested. `waiting` is asked only then.
+/// While the turn's model answers, the unread letters that `waiting` no
+/// longer names were read by the turn and show their channels; answers the
+/// channels whose indicator is due at `now`, stamped as requested. `waiting`
+/// is asked only then.
 pub fn due(
   typing: Typing,
   waiting: fn(List(String)) -> List(String),
   now: Int,
 ) -> #(Typing, List(String)) {
-  use <- bool.guard(when: !typing.running, return: #(typing, []))
-  let waiting = case dict.is_empty(typing.unread) {
-    True -> []
-    False -> waiting(dict.keys(typing.unread))
-  }
-  let #(still, read) =
-    dict.to_list(typing.unread)
-    |> list.partition(fn(entry) { list.contains(waiting, entry.0) })
+  use <- bool.guard(when: typing.turn != Responding, return: #(typing, []))
+  let #(still, read) = read(typing, waiting)
   let shown =
-    list.fold(read, typing.shown, fn(shown, entry) {
-      case dict.has_key(shown, entry.1) {
+    dict.fold(read, typing.shown, fn(shown, _, channel) {
+      case dict.has_key(shown, channel) {
         True -> shown
-        False -> dict.insert(shown, entry.1, now - refresh_ms)
+        False -> dict.insert(shown, channel, now - refresh_ms)
       }
     })
   let channels =
@@ -72,5 +87,21 @@ pub fn due(
     list.fold(channels, shown, fn(shown, channel) {
       dict.insert(shown, channel, now)
     })
-  #(Typing(unread: dict.from_list(still), running: True, shown:), channels)
+  #(Typing(..typing, unread: still, shown:), channels)
+}
+
+/// The unread letters split into those still waiting and those read.
+fn read(
+  typing: Typing,
+  waiting: fn(List(String)) -> List(String),
+) -> #(Dict(String, String), Dict(String, String)) {
+  use <- bool.guard(when: dict.is_empty(typing.unread), return: #(
+    typing.unread,
+    dict.new(),
+  ))
+  let waiting = waiting(dict.keys(typing.unread))
+  let #(still, read) =
+    dict.to_list(typing.unread)
+    |> list.partition(fn(entry) { list.contains(waiting, entry.0) })
+  #(dict.from_list(still), dict.from_list(read))
 }

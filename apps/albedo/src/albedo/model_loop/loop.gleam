@@ -1472,6 +1472,50 @@ pub fn row_sizes(
   model_request.row_sizes(ledger, session, route, rows)
 }
 
+/// The event a stream let through that carried its first output announces
+/// the answer.
+fn first_output(
+  control: types.Control,
+  silent: Bool,
+  trace: stream_trace.Trace,
+  kind: requests.Kind,
+  publish: fn(view.Event) -> Bool,
+) -> types.Control {
+  use <- bool.guard(
+    when: control != types.Continue || !silent || !stream_trace.answered(trace),
+    return: control,
+  )
+  responding(kind, publish)
+}
+
+/// A provider that answers whole streams no output to announce.
+fn whole_output(
+  outcome: Result(types.Turn, types.Error),
+  trace: stream_trace.Trace,
+  kind: requests.Kind,
+  publish: fn(view.Event) -> Bool,
+) -> Nil {
+  use <- bool.guard(
+    when: stream_trace.answered(trace) || !model_request.has_output(outcome),
+    return: Nil,
+  )
+  let _control = responding(kind, publish)
+  Nil
+}
+
+/// Tells the session a turn's model began to answer; compaction and auxiliary
+/// calls answer no one.
+fn responding(
+  kind: requests.Kind,
+  publish: fn(view.Event) -> Bool,
+) -> types.Control {
+  use <- bool.guard(when: kind != requests.Turn, return: types.Continue)
+  case publish(view.Responding) {
+    True -> types.Continue
+    False -> types.Stop
+  }
+}
+
 /// Streams one provider call, recording one provider request per attempt: what
 /// it cost, how it ended, and the prefix identity it went out with. The row
 /// id of the attempt that succeeded is answered so its transcript seq can be
@@ -1518,6 +1562,7 @@ fn call(
       let trace = stream_trace.new(started)
       let streamed =
         state.upstream.stream(request, fn(event) {
+          let silent = !stream_trace.answered(trace)
           stream_trace.observe(trace, event, requests.now())
           model_request.forward_stream_event(
             gate,
@@ -1526,8 +1571,10 @@ fn call(
             progress_event,
             attempt,
           )
+          |> first_output(silent, trace, kind, publish)
         })
       let outcome = model_request.claim_stream_result(gate, streamed)
+      whole_output(outcome, trace, kind, publish)
       let finished = requests.now()
       let reported = stream_trace.reported(trace)
       // A failed call costs what its stream last metered.

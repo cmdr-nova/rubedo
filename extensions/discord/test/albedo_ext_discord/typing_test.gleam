@@ -1,7 +1,9 @@
 //// Defects: typing shown while no turn runs (an idle bot spamming
-//// Discord), in a channel whose message the turn has not read, again before
-//// `refresh_ms` (spam) or not again within it (the indicator lapses
-//// mid-turn), after the bot sent there, or after the turn ended.
+//// Discord), or before the turn's model answers (while it prepares, waits
+//// on the provider, or restarts), in a channel whose message the turn has
+//// not read, again before `refresh_ms` (spam) or not again within it (the
+//// indicator lapses mid-turn), after the bot sent there, after the turn
+//// ended, or in a later turn for a letter an earlier turn read.
 
 import albedo_ext_discord/typing
 import albedo_property
@@ -17,6 +19,8 @@ type Op {
   /// The inbox hands the oldest waiting letter to the turn.
   Read
   Start
+  /// The turn's model begins to answer.
+  Respond
   End
   Sent(channel: Int)
   /// Time passes, then the manager asks what is due.
@@ -29,6 +33,7 @@ fn ops() -> List(#(Int, Generator(Op))) {
     #(3, qcheck.map(channel, Post)),
     #(3, qcheck.return(Read)),
     #(1, qcheck.return(Start)),
+    #(1, qcheck.return(Respond)),
     #(1, qcheck.return(End)),
     #(1, qcheck.map(channel, Sent)),
     #(5, qcheck.map(qcheck.bounded_int(0, 9000), Tick)),
@@ -44,23 +49,29 @@ type Model {
     waiting: List(#(String, String)),
     /// Letters a turn read since they were posted.
     read: Dict(String, String),
-    running: Bool,
+    turn: Turn,
     /// Channels shown, with when each was last requested.
     shown: Dict(String, Int),
   )
+}
+
+type Turn {
+  Idle
+  Preparing
+  Responding
 }
 
 fn name(channel: Int) -> String {
   "c" <> int.to_string(channel)
 }
 
-pub fn typing_shows_read_channels_while_a_turn_runs_test_() -> albedo_property.Timed {
+pub fn typing_shows_read_channels_while_a_turns_model_answers_test_() -> albedo_property.Timed {
   use <- albedo_property.within(60)
   use history <- albedo_property.run(
     300,
     albedo_property.sequence(ops(), 1, 40),
   )
-  let initial = Model(typing.new(), 0, 0, [], dict.new(), False, dict.new())
+  let initial = Model(typing.new(), 0, 0, [], dict.new(), Idle, dict.new())
   list.fold(history, initial, fn(model, op) {
     case op {
       Post(channel) -> {
@@ -83,12 +94,22 @@ pub fn typing_shows_read_channels_while_a_turn_runs_test_() -> albedo_property.T
           [] -> model
         }
       Start ->
-        Model(..model, typing: typing.started(model.typing), running: True)
+        Model(..model, typing: typing.started(model.typing), turn: Preparing)
+      Respond ->
+        Model(
+          ..model,
+          typing: typing.responding(model.typing),
+          turn: case model.turn {
+            Idle -> Idle
+            _ -> Responding
+          },
+        )
       End ->
         Model(
           ..model,
-          typing: typing.ended(model.typing),
-          running: False,
+          typing: typing.ended(model.typing, held(model)),
+          read: dict.new(),
+          turn: Idle,
           shown: dict.new(),
         )
       Sent(channel) ->
@@ -103,20 +124,24 @@ pub fn typing_shows_read_channels_while_a_turn_runs_test_() -> albedo_property.T
   Nil
 }
 
-fn tick(model: Model) -> Model {
-  let asked = fn(letters) {
+/// The inbox, answering which of the letters asked about it still holds.
+fn held(model: Model) -> fn(List(String)) -> List(String) {
+  fn(letters) {
     let held = list.map(model.waiting, fn(entry) { entry.0 })
     list.filter(letters, list.contains(held, _))
   }
-  let #(next, channels) = typing.due(model.typing, asked, model.now)
+}
+
+fn tick(model: Model) -> Model {
+  let #(next, channels) = typing.due(model.typing, held(model), model.now)
   let requested: Set(String) = set.from_list(channels)
   assert list.length(channels) == set.size(requested)
-  case model.running {
-    False -> {
+  case model.turn {
+    Idle | Preparing -> {
       assert channels == []
       Model(..model, typing: next)
     }
-    True -> {
+    Responding -> {
       let shown =
         dict.fold(model.read, model.shown, fn(shown, _, channel) {
           case dict.has_key(shown, channel) {
