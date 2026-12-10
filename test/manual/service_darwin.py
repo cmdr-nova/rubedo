@@ -10,7 +10,6 @@ private to the run. Captures and logs stay in the printed evidence directory
 import hashlib
 import json
 import os
-import shutil
 import signal
 import subprocess
 import sys
@@ -185,7 +184,7 @@ def _cleanup_production_lifecycle(
             cleanup["errors"] = cleanup_errors
             (evidence / "cleanup.json").write_text(json.dumps(cleanup, indent=2))
             if (app.home / "daemon.log").exists():
-                shutil.copy(app.home / "daemon.log", evidence / "daemon.log")
+                (app.home / "daemon.log").copy(evidence / "daemon.log")
         finally:
             try:
                 app.__exit__(None, None, None)
@@ -237,7 +236,7 @@ def test_production_lifecycle() -> None:
             / "Library/LaunchAgents"
             / (target.split("/")[-1] + ".plist")
         )
-        shutil.copy(path, evidence / "generated.plist")
+        path.copy(evidence / "generated.plist")
         (evidence / "identity.json").write_text(
             json.dumps({"home": str(app.home), "target": target})
         )

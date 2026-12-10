@@ -136,9 +136,7 @@ def _build(uv: str, env: Path, visible_sites: list[str]) -> None:
         f"site.addsitedir({path!r}) if {path!r} not in sys.path else None"
         for path in visible_sites
     )
-    Path(purelib, "albedo_host.pth").write_text(
-        "; ".join(load_host_paths) + "\n", encoding="utf-8"
-    )
+    Path(purelib, "albedo_host.pth").write_text("; ".join(load_host_paths) + "\n")
     failure = _check(env)
     if failure is not None:
         raise RuntimeError(f"prepared Python failed its startup check\n{failure}")

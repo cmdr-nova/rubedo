@@ -17,7 +17,6 @@ staging, activation and finish by the other tests beside it.
 import json
 import os
 import shlex
-import shutil
 import tempfile
 import urllib.error
 from contextlib import ExitStack
@@ -157,8 +156,8 @@ class Move:
             # The target runs the source's profiles unless a test says otherwise.
             self.target = self.app.peer(
                 "move-target",
-                prepare=lambda peer: shutil.copy(
-                    self.app.home / "config.json", peer.home / "config.json"
+                prepare=lambda peer: (self.app.home / "config.json").copy(
+                    peer.home / "config.json"
                 ),
             )
             (self.hosts / "vassago").write_text(str(self.target.home))

@@ -809,7 +809,7 @@ def probe(
 
 def _read_lines(path: str) -> list[str]:
     try:
-        with Path(path).open(encoding="utf-8", errors="replace") as handle:
+        with Path(path).open(errors="replace") as handle:
             return handle.read().splitlines()
     except OSError:
         return []

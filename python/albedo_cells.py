@@ -2940,7 +2940,7 @@ def view_background_cells(msg: dict[str, object]) -> dict[str, object] | None:
 
 def _load_sidecar_jobs(sidecar: str, seen: set[str]) -> list[dict[str, object]]:
     with contextlib.suppress(OSError, ValueError):
-        with pathlib.Path(sidecar).open(encoding="utf-8") as f:
+        with pathlib.Path(sidecar).open() as f:
             raw = json.load(f)
         if isinstance(raw, dict) and isinstance(raw.get("jobs"), list):
             return [
@@ -4012,7 +4012,7 @@ def _configure_runtime() -> None:
     os.set_blocking(read_fd, False)
     STATE.native_fd = read_fd
     remember(STATE.native)
-    sys.stdin = pathlib.Path(os.devnull).open(encoding="utf-8")  # noqa: SIM115
+    sys.stdin = pathlib.Path(os.devnull).open()  # noqa: SIM115
     sys.stdout = sys.stderr = Stream()
     threading.Thread(target=native_output, args=(read_fd,), daemon=True).start()
     threading.Thread(target=reader, daemon=True).start()

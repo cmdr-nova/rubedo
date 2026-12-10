@@ -111,7 +111,7 @@ def source_snapshot(destination: Path) -> None:
             continue
         target = destination / name
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, target)
+        source.copy(target)
         target.chmod(source.stat().st_mode & 0o777)
     (destination / "perf/recordings").mkdir(parents=True, exist_ok=True)
 
@@ -123,7 +123,8 @@ def scan_and_copy(source: Path, destination: Path) -> None:
             raise ValueError(f"unexpected output file: {path.name}")
         if path.is_file():
             scanner.check(json.loads(path.read_text()), label=path.name)
-    shutil.copytree(source, destination)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    source.copy(destination)
 
 
 def _wait_for_bridge(bridge: subprocess.Popen[bytes], socket_path: Path) -> None:

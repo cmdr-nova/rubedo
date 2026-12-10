@@ -890,7 +890,7 @@ def test_boot_code_survives_install_changes() -> None:
 
     def prepare(app: Albedo) -> None:
         install = app.root / "erlang"
-        shutil.copytree(root, install, symlinks=True)
+        root.copy(install, follow_symlinks=False)
         # A copy of the nix store keeps its read-only directories.
         for directory, _, _ in os.walk(install):
             Path(directory).chmod(0o755)

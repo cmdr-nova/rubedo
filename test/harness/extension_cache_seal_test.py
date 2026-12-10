@@ -10,7 +10,6 @@ build that was sealed once.
 """
 
 import json
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -40,7 +39,8 @@ def tree(out: Path) -> Path:
                     (target / tree).symlink_to((app / tree).resolve())
         elif app.name == "albedo_sdk":
             # A copy of the SDK's code that this test changes.
-            shutil.copytree(app / "ebin", target / "ebin")
+            target.mkdir()
+            (app / "ebin").copy(target / "ebin")
         else:
             target.symlink_to(app.resolve())
     return out

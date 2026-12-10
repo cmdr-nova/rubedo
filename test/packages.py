@@ -874,7 +874,7 @@ class Builder:
         erlang.mkdir(parents=True, exist_ok=True)
         compiler = self.cache / "fingerprint"
         if not (erlang / "fingerprint").exists() and compiler.exists():
-            shutil.copy2(compiler, erlang / "fingerprint")
+            compiler.copy(erlang / "fingerprint", preserve_metadata=True)
         current, deps_changed = self._stage_wanted(plan, erlang, wanted, installed)
         changed = seeds.get("self") is None or deps_changed
         apps = {app_dir(plan.keys.locked[name]) for name in wanted} | {plan.name}
@@ -898,7 +898,7 @@ class Builder:
         )
         compiler = self.cache / "fingerprint"
         if not compiler.exists():
-            shutil.copy2(erlang / "fingerprint", compiler)
+            (erlang / "fingerprint").copy(compiler, preserve_metadata=True)
 
     def export(
         self, plan: Plan, wanted: dict[str, str], gleam: Callable[..., bool]

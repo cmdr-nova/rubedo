@@ -48,7 +48,7 @@ def record(home: str) -> tuple[int, str] | str:
     """The port and token of this home's daemon, or why there are none."""
     path = Path(home) / "daemon.json"
     try:
-        with path.open(encoding="utf-8") as handle:
+        with path.open() as handle:
             data = json.load(handle)
     except FileNotFoundError:
         return f"no albedo daemon has run here ({path} is missing)"

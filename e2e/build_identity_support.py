@@ -1,7 +1,6 @@
 """Rebuild one library in a private runtime output owned by the lifecycle harness."""
 
 import shlex
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -18,10 +17,11 @@ class PackageBuild:
                 target.mkdir(parents=True)
                 for tree in ("ebin", "priv"):
                     if (package / tree).is_dir():
-                        shutil.copytree(package / tree, target / tree)
+                        (package / tree).copy(target / tree)
         self.package = app.root / "albedo_bytes"
-        shutil.copytree(ROOT / "packages/albedo_bytes/src", self.package / "src")
-        shutil.copy(ROOT / "packages/albedo_bytes/gleam.toml", self.package)
+        self.package.mkdir()
+        (ROOT / "packages/albedo_bytes/src").copy(self.package / "src")
+        (ROOT / "packages/albedo_bytes/gleam.toml").copy_into(self.package)
         self.rebuild("before")
         # A recognized packaged layout runs the same private output. The
         # harness owns the daemon and cleanup, including any upgraded process.

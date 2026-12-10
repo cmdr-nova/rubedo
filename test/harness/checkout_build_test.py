@@ -10,7 +10,6 @@ real launcher and build step in a scratch checkout against a `gleam` that keeps
 stale beams as Gleam does."""
 
 import os
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -45,8 +44,8 @@ class Checkout:
         launchers = self.checkout / "priv" / "bin"
         launchers.mkdir(parents=True)
         for name in ("albedo-build", "albedo-daemon"):
-            shutil.copy2(
-                ROOT / "apps" / "albedo" / "priv" / "bin" / name, launchers / name
+            (ROOT / "apps" / "albedo" / "priv" / "bin" / name).copy(
+                launchers / name, preserve_metadata=True
             )
         tools = self.checkout.parent / "tools"
         tools.mkdir()

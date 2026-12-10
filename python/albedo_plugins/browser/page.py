@@ -1708,7 +1708,7 @@ class Page:
         destination = (
             Path(path)
             if path is not None
-            else paths.screenshots() / (uuid.uuid4().hex + ".png")
+            else paths.screenshots() / (uuid.uuid7().hex + ".png")
         )
         destination = destination.expanduser().resolve()
         if destination.suffix.lower() != ".png":

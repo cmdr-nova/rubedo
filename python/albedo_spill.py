@@ -165,7 +165,7 @@ class Paged:
         self._require_text()
         if self.kind == "bytes":
             raise TypeError("bytes on disk have no lines; page them with .read()")
-        with Path(self.path).open(encoding="utf-8", newline="") as file:
+        with Path(self.path).open(newline="") as file:
             for line in file:
                 yield line.rstrip("\n") if self.kind == "lines" else line
 

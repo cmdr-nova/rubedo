@@ -738,7 +738,7 @@ class Files:
         refuse_listing(content)
         target = Path(path).expanduser()
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content, encoding="utf-8")
+        target.write_text(content)
         return Text(f"Wrote {target.resolve()} ({len(content.encode())} bytes)")
 
 
@@ -976,7 +976,7 @@ def _fallback_scan(
             if not _globbed(file, globs) or _secret(file):
                 continue
             try:
-                lines = file.read_text(encoding="utf-8", errors="replace").splitlines()
+                lines = file.read_text(errors="replace").splitlines()
             except OSError:
                 continue
             searched += 1
@@ -1116,11 +1116,7 @@ def _ignore_rules(directory: Path) -> list[tuple[Path, str, bool]]:
     found: list[tuple[Path, str, bool]] = []
     for source in (".gitignore", ".ignore"):
         try:
-            lines = (
-                (directory / source)
-                .read_text(encoding="utf-8", errors="replace")
-                .splitlines()
-            )
+            lines = (directory / source).read_text(errors="replace").splitlines()
         except OSError:
             continue
         for line in lines:

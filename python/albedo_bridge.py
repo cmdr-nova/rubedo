@@ -113,7 +113,7 @@ def start(
         status = kernel.poll()
         if status is not None:
             try:
-                with log_path.open(encoding="utf-8", errors="replace") as log:
+                with log_path.open(errors="replace") as log:
                     detail = log.read().strip()
             except OSError:
                 detail = "no kernel log"

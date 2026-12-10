@@ -503,7 +503,7 @@ def _linux_unix_peers() -> dict[int, int]:
 
 def _linux_pipe_mode(pid: int, fd_name: str) -> int:
     try:
-        with Path(f"/proc/{pid}/fdinfo/{fd_name}").open(encoding="utf-8") as info:
+        with Path(f"/proc/{pid}/fdinfo/{fd_name}").open() as info:
             for line in info:
                 if line.startswith("flags:"):
                     return int(line.split()[1], 8) & 3

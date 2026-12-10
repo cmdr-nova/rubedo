@@ -13,7 +13,6 @@ takes bounces by forwarding_bounce_test.gleam.
 """
 
 import json
-import shutil
 import sqlite3
 import sys
 import tempfile
@@ -77,7 +76,7 @@ class Forwarding:
                 # The source's profile, with its key: the moved child runs there.
                 for name in ("config.json", "creds.json"):
                     if (self.app.home / name).exists():
-                        shutil.copy(self.app.home / name, peer.home / name)
+                        (self.app.home / name).copy(peer.home / name)
 
             self.target = self.app.peer("forward-target", prepare=target_prepare)
             (self.hosts / "vassago").write_text(str(self.target.home))

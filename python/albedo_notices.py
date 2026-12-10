@@ -26,7 +26,7 @@ IDLE = (
 
 def key() -> str:
     """A fresh notice key: posting under it twice stores one notice."""
-    return uuid.uuid4().hex
+    return uuid.uuid7().hex
 
 
 async def settle() -> None:

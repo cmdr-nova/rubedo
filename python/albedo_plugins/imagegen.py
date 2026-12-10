@@ -121,7 +121,7 @@ def _reference(value: str | os.PathLike[str]) -> str | dict[str, str]:
 
 def _destination(output: str | os.PathLike[str] | None) -> Path:
     path = (
-        Path.cwd() / "output" / "imagegen" / f"generated-{uuid.uuid4().hex}.png"
+        Path.cwd() / "output" / "imagegen" / f"generated-{uuid.uuid7().hex}.png"
         if output is None
         else Path(output).expanduser().absolute()
     )

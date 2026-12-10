@@ -232,7 +232,7 @@ def flag_table(nix: str) -> FlagTable:
     cache = _home() / "cache" / "nix-cli"
     entry = cache / (hashlib.sha256(binary.encode()).hexdigest()[:32] + ".json")
     try:
-        loaded: FlagTable = json.loads(entry.read_text(encoding="utf-8"))
+        loaded: FlagTable = json.loads(entry.read_text())
     except OSError, ValueError:
         pass
     else:
@@ -635,7 +635,7 @@ def capture(nix: str, arguments: list[str], profile: Path, cwd: Path | None) -> 
     profile.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="albedo-nix-") as scratch:
         script = Path(scratch, "rc")
-        with script.open("w", encoding="utf-8") as out:
+        with script.open("w") as out:
             built = subprocess.run(  # noqa: S603  # vetted nix print-dev-env argv list
                 [
                     nix,
@@ -651,10 +651,10 @@ def capture(nix: str, arguments: list[str], profile: Path, cwd: Path | None) -> 
             )
         if built.returncode != 0:
             raise NixError(f"nix print-dev-env failed (exit {built.returncode})")
-        provided = exported(script.read_text(encoding="utf-8"))
-        variables = json.loads(
-            Path(os.path.realpath(profile)).read_text(encoding="utf-8")
-        ).get("variables", {})
+        provided = exported(script.read_text())
+        variables = json.loads(Path(os.path.realpath(profile)).read_text()).get(
+            "variables", {}
+        )
         bash = variables.get("shell", {}).get("value", "")
         if Path(bash).name != "bash":
             bash = shutil.which("bash") or "bash"  # the script needs bash 4 or later
@@ -697,7 +697,7 @@ def _cache() -> Path:
 def _cached(key: str, ttl: float | None) -> _ShellRecord | None:
     entry = _cache() / f"{key}.json"
     try:
-        record: _ShellRecord = json.loads(entry.read_text(encoding="utf-8"))
+        record: _ShellRecord = json.loads(entry.read_text())
     except OSError, ValueError:
         return None
     if record.get("format") != FORMAT:

@@ -397,10 +397,10 @@ def seed(base: Path) -> None:
             component = cli.with_name(name)
             destination = pinned_cli.with_name(name)
             if component.is_file():
-                shutil.copy2(component, destination)
+                component.copy(destination, preserve_metadata=True)
             else:
                 destination.unlink(missing_ok=True)
-        shutil.copy2(cli, pinned_cli)
+        cli.copy(pinned_cli, preserve_metadata=True)
     print("daemon snapshot", flush=True)
     executable = sh(
         *dev_argv(ROOT / "test/snapshot-daemon.sh", base / "daemon"), cwd=ROOT
