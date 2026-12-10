@@ -11,6 +11,7 @@ import select
 import socket
 import socketserver
 import threading
+from compression import zstd
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -133,6 +134,18 @@ def request_digests(request: dict[str, Any]) -> dict[str, str]:
     }
 
 
+def decode_request_body(raw: bytes, encoding: str | None) -> bytes:
+    """Decode an HTTP request body compressed with gzip or zstd."""
+    if encoding is None:
+        return raw
+    normalized = encoding.strip().lower()
+    if normalized == "gzip":
+        return gzip.decompress(raw)
+    if normalized == "zstd":
+        return zstd.decompress(raw)
+    return raw
+
+
 class Recordings:
     """A scenario's ordered SSE responses; missing or surplus replies fail the run.
     With an upstream it records them from there instead of replaying."""
@@ -168,8 +181,7 @@ class Recordings:
 
             def _handle_post(self) -> None:
                 raw = self.rfile.read(int(self.headers["Content-Length"]))
-                if self.headers.get("Content-Encoding") == "gzip":
-                    raw = gzip.decompress(raw)
+                raw = decode_request_body(raw, self.headers.get("Content-Encoding"))
                 response, body = owner._resolve_response(raw)
                 self.send_response_only(response["status"])
                 for key, value in response["headers"]:

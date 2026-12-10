@@ -2,10 +2,12 @@
 force."""
 
 import base64
+import gzip
 import io
 import json
 import sys
 import tempfile
+from compression import zstd
 from contextlib import redirect_stdout
 from pathlib import Path
 from typing import Any
@@ -28,6 +30,7 @@ from scenarios import (
     pool_cohort_ready,
     retained_kernel_pid,
 )
+from transport import decode_request_body
 
 
 def test_required_budgets_name_live_scenarios_and_metrics() -> None:
@@ -290,3 +293,11 @@ def test_rejects_encoded_credentials_and_key_shapes() -> None:
     for content in ("test%2Dsecret%2Dvalue", "sk-" + "x" * 32):
         with pytest.raises(ValueError):
             scanner.check(content)
+
+
+def test_decode_request_body_handles_plain_gzip_and_zstd() -> None:
+    payload = b'{"model":"test","messages":[{"role":"user","content":"hi"}]}'
+    assert decode_request_body(payload, None) == payload
+    assert decode_request_body(gzip.compress(payload), "gzip") == payload
+    assert decode_request_body(zstd.compress(payload), "zstd") == payload
+    assert decode_request_body(zstd.compress(payload), " ZSTD ") == payload
