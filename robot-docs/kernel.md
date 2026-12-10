@@ -903,6 +903,12 @@ A module outside the list loads at adoption, before the workspace enters
 `sys.path`, like a cold kernel's modules. Users' default changes are left out,
 so every spare and the one zygote import the same list for the daemon's life.
 
+The kernel imports the
+[standard-library modules exposed to cells](../python/albedo_cells.py) and the
+[memory cap's `resource` module](../python/albedo_memory.py) before the zygote
+forks. Every adopted kernel uses these modules and can share the imported pages.
+Each session still gets its own builtins dictionary.
+
 The list does not cover every shipped module. A zygote exits after a minute
 without forks, and from then on each kernel it forked keeps the modules it
 imported as private memory. Every plugin module together costs about 3.1 MB of

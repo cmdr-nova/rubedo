@@ -13,6 +13,7 @@ import ctypes
 import io
 import os
 import queue
+import resource
 import socket
 import struct
 import subprocess
@@ -24,7 +25,6 @@ from pathlib import Path
 from types import FrameType, TracebackType
 from typing import IO, Protocol
 lazy import concurrent.futures.thread as pools
-lazy import resource
 
 from albedo_shell import CELL_PREFIX
 

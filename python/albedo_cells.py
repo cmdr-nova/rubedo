@@ -3901,31 +3901,33 @@ def open_link(argv: list[str]) -> list[str]:
     return _parse_modules(argv[3])
 
 
-PRELOADED = [
-    "asyncio",
-    "base64",
-    "collections",
-    "datetime",
-    "functools",
-    "hashlib",
-    "itertools",
-    "json",
-    "math",
-    "os",
-    "re",
-    "shutil",
-    "sys",
-    "textwrap",
-    "time",
-]
+PRELOADED = {
+    name: importlib.import_module(name)
+    for name in (
+        "asyncio",
+        "base64",
+        "collections",
+        "datetime",
+        "functools",
+        "hashlib",
+        "itertools",
+        "json",
+        "math",
+        "os",
+        "re",
+        "shutil",
+        "sys",
+        "textwrap",
+        "time",
+    )
+}
 
 
 def session_builtins(bindings: dict[str, object]) -> dict[str, object]:
     """Python's builtins plus the common standard-library modules and the
     injected bindings. Standard-library modules may be shadowed and `del`
     reveals them again; injected tool bindings are locked in cell globals."""
-    modules = {name: importlib.import_module(name) for name in PRELOADED}
-    return vars(builtins) | modules | {"Path": pathlib.Path} | bindings
+    return vars(builtins) | PRELOADED | {"Path": pathlib.Path} | bindings
 
 
 class Bindings(ModuleType):
