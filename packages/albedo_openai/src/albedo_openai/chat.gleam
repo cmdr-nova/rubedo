@@ -313,10 +313,7 @@ fn apply_chunk(
         ))
         let Delta(_, content_delta, refusal_delta, reasoning_delta, fragments) =
           delta
-        use reasoning <- result.try(reasoning.append(
-          state.reasoning,
-          reasoning_delta,
-        ))
+        let reasoning = reasoning.append(state.reasoning, reasoning_delta)
         use #(tools, call_events) <- result.try(merge_fragments(
           state.tools,
           fragments,

@@ -1,13 +1,13 @@
 //// Compatible-provider reasoning fields. Preserve their names and opaque metadata.
 
 import albedo_json/fields
-import albedo_model as types
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
+import gleam/order
 import gleam/result
 import gleam/string
 
@@ -15,8 +15,10 @@ import gleam/string
 /// Replay and text readers share this list so saved output stays readable.
 pub const text_fields = ["reasoning_content", "reasoning", "reasoning_text"]
 
+/// Details are keyed by index and type: OpenRouter's Gemini sends a
+/// `reasoning.encrypted` signature at the same index as its `reasoning.text`.
 pub opaque type State {
-  State(text: Dict(String, List(String)), details: Dict(Int, Detail))
+  State(text: Dict(String, List(String)), details: Dict(#(Int, String), Detail))
 }
 
 pub opaque type Delta {
@@ -25,7 +27,7 @@ pub opaque type Delta {
 
 type Detail {
   Detail(
-    kind: String,
+    order: Int,
     fields: Dict(String, Dynamic),
     fragments: Dict(String, List(String)),
   )
@@ -119,32 +121,25 @@ fn strings(keys: List(String)) -> decode.Decoder(Dict(String, String)) {
   }
 }
 
-pub fn append(state: State, delta: Delta) -> Result(State, types.Error) {
+pub fn append(state: State, delta: Delta) -> State {
   let Delta(text, details) = delta
-  use details <- result.try(
-    list.try_fold(details, state.details, fn(acc, delta) {
+  let details =
+    list.fold(details, state.details, fn(acc, delta) {
+      let key = #(delta.index, delta.kind)
       let old =
-        dict.get(acc, delta.index)
-        |> result.unwrap(Detail(delta.kind, dict.new(), dict.new()))
-      case old.kind == delta.kind {
-        False ->
-          Error(types.InvalidEvent(
-            "reasoning detail type changed at the same index",
-          ))
-        True ->
-          Ok(dict.insert(
-            acc,
-            delta.index,
-            Detail(
-              delta.kind,
-              dict.merge(old.fields, delta.fields),
-              append_text(old.fragments, delta.fragments),
-            ),
-          ))
-      }
-    }),
-  )
-  Ok(State(append_text(state.text, text), details))
+        dict.get(acc, key)
+        |> result.unwrap(Detail(dict.size(acc), dict.new(), dict.new()))
+      dict.insert(
+        acc,
+        key,
+        Detail(
+          old.order,
+          dict.merge(old.fields, delta.fields),
+          append_text(old.fragments, delta.fragments),
+        ),
+      )
+    })
+  State(append_text(state.text, text), details)
 }
 
 fn append_text(
@@ -172,7 +167,10 @@ pub fn fields(state: State) -> List(#(Dynamic, Dynamic)) {
       let details =
         state.details
         |> dict.to_list
-        |> list.sort(fn(a, b) { int.compare(a.0, b.0) })
+        |> list.sort(fn(a, b) {
+          int.compare(a.0.0, b.0.0)
+          |> order.break_tie(int.compare({ a.1 }.order, { b.1 }.order))
+        })
         |> list.map(fn(entry) {
           let detail = entry.1
           let fields =

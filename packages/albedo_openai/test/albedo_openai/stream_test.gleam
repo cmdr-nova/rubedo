@@ -401,6 +401,40 @@ pub fn reasoning_details_merge_fragments_by_index_and_keep_metadata_test() -> Ni
     == Ok(["unknown"])
 }
 
+/// Regression (#407): OpenRouter's Gemini models stream `reasoning.text` and
+/// then its `reasoning.encrypted` signature, both at index 0.
+pub fn reasoning_details_keep_each_type_sharing_an_index_test() -> Nil {
+  let first =
+    "{\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\"a\",\"reasoning_details\":[{\"type\":\"reasoning.text\",\"index\":0,\"format\":\"google-gemini-v1\",\"text\":\"a\"}]}}]}"
+  let second =
+    "{\"choices\":[{\"index\":0,\"delta\":{\"reasoning_details\":[{\"type\":\"reasoning.encrypted\",\"index\":0,\"format\":\"google-gemini-v1\",\"data\":\"sig\"}],\"content\":\"answer\"},\"finish_reason\":\"stop\"}]}"
+  let assert Ok(#(state, _, None)) =
+    send(stream.new(types.ChatCompletions), "", first)
+  let assert Ok(#(state, _, None)) = send(state, "", second)
+  let assert Ok(#(_, _, Some(turn))) = send(state, "", "[DONE]")
+  let assert [item] = turn.output
+  assert types.inspect_item(
+      item,
+      decode.at(
+        ["reasoning_details"],
+        decode.list(decode.at(["type"], decode.string)),
+      ),
+    )
+    == Ok(["reasoning.text", "reasoning.encrypted"])
+  assert types.inspect_item(
+      item,
+      decode.at(
+        ["reasoning_details"],
+        decode.list(
+          decode.one_of(decode.at(["text"], decode.string), [
+            decode.at(["data"], decode.string),
+          ]),
+        ),
+      ),
+    )
+    == Ok(["a", "sig"])
+}
+
 pub fn responses_uses_streamed_done_items_when_terminal_output_is_empty_test() -> Nil {
   let state = stream.new(types.Responses)
   let done =
