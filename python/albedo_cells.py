@@ -60,7 +60,7 @@ from albedo_values import Unencodable, decode, encode
 CLEANUP_DEADLINE = (
     1.5  # seconds: plugins must finish cleanup inside the supervisor's patience
 )
-LIMITS = frozendict({"cell": 16, "job": 64, "native": 1})  # retained captures per kind
+LIMITS = {"cell": 16, "job": 64, "native": 1}  # retained captures per kind
 MAX_JOB_SOURCE = 16_384
 CELL: contextvars.ContextVar[Capture | None] = contextvars.ContextVar(
     "cell", default=None
@@ -3903,9 +3903,7 @@ def open_link(argv: list[str]) -> list[str]:
 
 _LAZY_PRELOADED = frozenset({"shutil"})
 PRELOADED = {
-    name: globals()[name]
-    if name in _LAZY_PRELOADED
-    else importlib.import_module(name)
+    name: globals()[name] if name in _LAZY_PRELOADED else importlib.import_module(name)
     for name in (
         "asyncio",
         "base64",
