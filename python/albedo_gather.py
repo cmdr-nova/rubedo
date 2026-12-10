@@ -41,18 +41,18 @@ from typing import Literal, NotRequired, TypedDict
 type WireCommand = list[str | list[str]]
 
 
-class Tracked(TypedDict):
+class Tracked(TypedDict, closed=True):
     command: WireCommand
     separator: str
 
 
-class FileRequest(TypedDict):
+class FileRequest(TypedDict, closed=True):
     route: Literal["file"]
     path: str
     limit: int
 
 
-class RunRequest(TypedDict):
+class RunRequest(TypedDict, closed=True):
     route: Literal["run"]
     root: str
     deadline: float
@@ -63,7 +63,7 @@ class RunRequest(TypedDict):
     head_budget: int
 
 
-class DirectoryRequest(TypedDict):
+class DirectoryRequest(TypedDict, closed=True):
     route: Literal["repo", "list", "preview", "project", "exists"]
     dir: str
     files: NotRequired[bool]
@@ -76,23 +76,23 @@ class DirectoryRequest(TypedDict):
 type Request = FileRequest | RunRequest | DirectoryRequest
 
 
-class FileHead(TypedDict):
+class FileHead(TypedDict, closed=True):
     size: int
     lines: int
     data: str
 
 
-class CommandOutput(TypedDict):
+class CommandOutput(TypedDict, closed=True):
     status: int
     stdout: str
     truncated: bool
 
 
-class CommandTimedOut(TypedDict):
+class CommandTimedOut(TypedDict, closed=True):
     timed_out: bool
 
 
-class CommandMissing(TypedDict):
+class CommandMissing(TypedDict, closed=True):
     missing: bool
 
 

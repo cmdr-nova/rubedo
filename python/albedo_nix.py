@@ -92,7 +92,7 @@ REFUSED = (
 )
 
 
-class Change(TypedDict):
+class Change(TypedDict, closed=True):
     """What a dev shell does to an environment."""
 
     set: dict[str, str]
@@ -115,14 +115,14 @@ class _DumpCommand(TypedDict, total=False):
     commands: dict[str, _DumpCommand]
 
 
-class FlagTable(TypedDict):
+class FlagTable(TypedDict, closed=True):
     flags: dict[str, int]
     short: dict[str, str]
     args: list[str]
     commands: dict[str, FlagTable]
 
 
-class _ShellRecord(TypedDict):
+class _ShellRecord(TypedDict, closed=True):
     ref: str
     delta: Change
     profile: str

@@ -21,7 +21,7 @@ VERDICT_LIMIT = 8 << 20
 DROPPED_NOTE_ROOM = 256
 
 
-class VerdictFields(TypedDict, total=False):
+class VerdictFields(TypedDict, total=False, closed=True):
     block: str | None
     halt: str | None
     arguments: str | None
@@ -29,7 +29,7 @@ class VerdictFields(TypedDict, total=False):
     notes: list[str]
 
 
-class Verdict(TypedDict):
+class Verdict(TypedDict, closed=True):
     block: str | None
     halt: str | None
     arguments: str | None

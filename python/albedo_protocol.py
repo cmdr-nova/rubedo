@@ -23,7 +23,7 @@ from collections.abc import Callable
 from typing import Literal, NotRequired, TypedDict, TypeIs
 
 
-class Execute(TypedDict):
+class Execute(TypedDict, closed=True):
     type: Literal["execute"]
     id: str
     code: str
@@ -38,12 +38,12 @@ class Execute(TypedDict):
     timeout_ms: NotRequired[int]
 
 
-class HostSuccess(TypedDict):
+class HostSuccess(TypedDict, closed=True):
     ok: Literal[True]
     value: object
 
 
-class HostFailure(TypedDict):
+class HostFailure(TypedDict, closed=True):
     ok: Literal[False]
     code: str
     message: str
@@ -52,20 +52,20 @@ class HostFailure(TypedDict):
 HostReply = HostSuccess | HostFailure
 
 
-class Reply(TypedDict):
+class Reply(TypedDict, closed=True):
     type: Literal["reply"]
     id: str
     value: HostReply
 
 
-class Interrupt(TypedDict):
+class Interrupt(TypedDict, closed=True):
     type: Literal["interrupt"]
     id: str
     # `memory` is the kernel's own, from its memory guard; the owner sends the others.
     reason: NotRequired[Literal["deadline", "cancelled", "memory"]]
 
 
-class Shutdown(TypedDict):
+class Shutdown(TypedDict, closed=True):
     type: Literal["shutdown"]
 
 
@@ -86,7 +86,7 @@ Invoke = TypedDict(
 )
 
 
-class Chained(TypedDict):
+class Chained(TypedDict, closed=True):
     id: str
     name: str
     target: dict[str, str]
@@ -94,17 +94,17 @@ class Chained(TypedDict):
     kwargs: NotRequired[dict[str, object]]
 
 
-class Introspect(TypedDict):
+class Introspect(TypedDict, closed=True):
     type: Literal["introspect"]
     id: str
 
 
-class Release(TypedDict):
+class Release(TypedDict, closed=True):
     type: Literal["release"]
     handle: str
 
 
-class State(TypedDict):
+class State(TypedDict, closed=True):
     """Save the namespace to disk, or revive it from an earlier save."""
 
     type: Literal["snapshot", "restore"]
@@ -113,28 +113,28 @@ class State(TypedDict):
     originals: NotRequired[str]
 
 
-class JobStop(TypedDict):
+class JobStop(TypedDict, closed=True):
     """Stop a background job."""
 
     type: Literal["job_stop"]
     id: str
 
 
-class HookScope(TypedDict):
+class HookScope(TypedDict, closed=True):
     type: Literal["hook_scope"]
     id: str
     epoch: int
     names: list[str] | None
 
 
-class JobList(TypedDict):
+class JobList(TypedDict, closed=True):
     """Ask for every job the kernel knows, finished ones included."""
 
     type: Literal["job_list"]
     id: str
 
 
-class JobRead(TypedDict):
+class JobRead(TypedDict, closed=True):
     """Read one page of a job's output; without `offset`, the page that ends it."""
 
     type: Literal["job_read"]
@@ -144,7 +144,7 @@ class JobRead(TypedDict):
     limit: int
 
 
-class CellClaim(TypedDict):
+class CellClaim(TypedDict, closed=True):
     """Ask for a cell's result after a restart; a running one is backgrounded."""
 
     type: Literal["cell_claim"]
@@ -152,7 +152,7 @@ class CellClaim(TypedDict):
     cell: str
 
 
-class Event(TypedDict):
+class Event(TypedDict, closed=True):
     """A daemon event a plugin registered a handler for; nothing answers it.
 
     `name` selects the handlers (`PythonApi.on_event`) and `payload` is the
@@ -183,7 +183,7 @@ Incoming = (
 )
 
 
-class SavedCell(TypedDict):
+class SavedCell(TypedDict, closed=True):
     id: str
     source: str
     started: bool
@@ -191,26 +191,26 @@ class SavedCell(TypedDict):
     finished: bool
 
 
-class Ready(TypedDict):
+class Ready(TypedDict, closed=True):
     type: Literal["ready"]
     pid: int
     pgid: int | None
     leader: str | None
 
 
-class StartupError(TypedDict):
+class StartupError(TypedDict, closed=True):
     type: Literal["startup_error"]
     message: str
 
 
-class RemoteCall(TypedDict):
+class RemoteCall(TypedDict, closed=True):
     type: Literal["call"]
     id: str
     method: str
     args: dict[str, object]
 
 
-class InvocationError(TypedDict):
+class InvocationError(TypedDict, closed=True):
     ename: str
     evalue: str
     traceback: list[str]
@@ -226,7 +226,7 @@ class MirrorState(TypedDict, total=False):
     duration: float | None
 
 
-class Invoked(TypedDict):
+class Invoked(TypedDict, closed=True):
     type: Literal["invoked"]
     id: str
     ok: bool
@@ -237,35 +237,35 @@ class Invoked(TypedDict):
     cancelled: NotRequired[bool]
 
 
-class RemoteHandle(TypedDict):
+class RemoteHandle(TypedDict, closed=True):
     id: str
     repr: str
 
 
-class Introspected(TypedDict):
+class Introspected(TypedDict, closed=True):
     type: Literal["introspected"]
     id: str
     names: list[str]
     handles: list[RemoteHandle]
 
 
-class Mirror(MirrorState):
+class Mirror(MirrorState, closed=True):
     type: Literal["mirror"]
     handle: str
 
 
-class RemoteEvent(TypedDict):
+class RemoteEvent(TypedDict, extra_items=object):
     type: Literal["job_start", "job", "trace", "done"]
     id: str
     service: NotRequired[bool]  # job_start: nothing waits on the job's end
 
 
-class RemoteCleanup(TypedDict):
+class RemoteCleanup(TypedDict, closed=True):
     type: Literal["cleanup"]
     module: str
 
 
-class JobStopReply(TypedDict):
+class JobStopReply(TypedDict, closed=True):
     type: Literal["job_stop"]
     id: str
     ok: bool
@@ -273,7 +273,7 @@ class JobStopReply(TypedDict):
     code: NotRequired[str]
 
 
-class JobViewReply(TypedDict):
+class JobViewReply(TypedDict, extra_items=object):
     """The answer to a `job_list` or `job_read`: its fields, or `code` and `error`."""
 
     type: Literal["job_list", "job_read"]
@@ -283,13 +283,13 @@ class JobViewReply(TypedDict):
     error: NotRequired[str]
 
 
-class HookScopeReply(TypedDict):
+class HookScopeReply(TypedDict, closed=True):
     type: Literal["hook_scope"]
     id: str
     ok: bool
 
 
-class CellClaimReply(TypedDict):
+class CellClaimReply(TypedDict, closed=True):
     """The answer to a `cell_claim`: the cell's done frame, if it knows one."""
 
     type: Literal["cell_claim"]
@@ -298,7 +298,7 @@ class CellClaimReply(TypedDict):
     done: NotRequired[dict[str, object]]
 
 
-class Blob(TypedDict):
+class Blob(TypedDict, closed=True):
     """One part of a clip a cell result names by digest; its bytes follow the
     envelope in a binary packet (albedo_link.send_blob)."""
 
@@ -309,7 +309,7 @@ class Blob(TypedDict):
     parts: int
 
 
-class _CellsObservation(TypedDict):
+class _CellsObservation(TypedDict, extra_items=object):
     """A remote kernel publishes its cell count for its local owner."""
 
     type: Literal["cells"]
