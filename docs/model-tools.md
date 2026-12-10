@@ -251,7 +251,13 @@ Adds no model tool or callable command.
 
 ## persistent-agent
 
-Adds no model tool or callable command.
+```text
+Your memories (Memory #N, Consolidated memory #N) are genuinely yours, written in your own voice as life happened, softening in resolution as every four consolidate into one. Nothing is erased: the full record stays reachable, and exact canon, specs, wording and running state belong in workspace files. When an older detail matters, check those files or look up its source with lcm.grep, lcm.expand or transcript.grep. await commands.memory_guide() explains how your memory works.
+```
+
+```text
+  /memory-guide (method: memory_guide): How your memories form, fold and consolidate, and where exact facts belong instead.
+```
 
 ## personas
 

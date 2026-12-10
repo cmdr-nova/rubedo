@@ -10,8 +10,9 @@ consolidates older history over the
 - **Requires**: `["lcm-memory"]`
 - **Uses**: `[]`
 - **Tables**: `persistent_agent_failed_merge`
-- **Plugins**: `SettingsPlugin`, `CompactionPlugin`, `OwnedManagedPlugin`,
-  `CleanPlugin`, `TransferPlugin`, `FeaturePlugin`
+- **Plugins**: `SettingsPlugin`, `CompactionPlugin`, `ToolPlugin`,
+  `CommandPlugin`, `OwnedManagedPlugin`, `CleanPlugin`, `TransferPlugin`,
+  `FeaturePlugin`
 
 ## Memory formation and consolidation
 
@@ -62,5 +63,16 @@ are discarded. If a pair merge also fails or is discarded,
 `CleanPlugin` removes session rows from `persistent_agent_failed_merge` (while
 `"lcm-memory"` cleans the summary graph). Transfers move the LCM graph through
 `"lcm-memory"` and leave failed-merge records behind.
+
+## What the agent is told
+
+A session enables at most one compaction strategy, so this extension's
+`ToolPlugin` note reaches only sessions that use it. The note
+([`guide.gleam`](src/albedo_ext_persistent_agent/guide.gleam)) says that
+memories grow lossier with each merge, that exact canon and running state belong
+in workspace files, and that old details should be checked with `lcm.grep`,
+`lcm.expand` or `transcript.grep`. The model-callable `/memory-guide` command
+returns the full guide, with this daemon's settings appended. Keep the guide in
+step with the mechanics above.
 
 See [compaction](../../robot-docs/compaction.md).

@@ -22,6 +22,7 @@ import albedo_ext_persistent_agent/consolidation
 import albedo_ext_persistent_agent/failures
 import albedo_ext_persistent_agent/forming
 import albedo_ext_persistent_agent/generated/sql/failures_sql
+import albedo_ext_persistent_agent/guide
 import albedo_ext_persistent_agent/reading
 import albedo_ext_persistent_agent/transfer
 import albedo_lcm as lcm
@@ -29,6 +30,7 @@ import albedo_lcm/graph
 import albedo_model as types
 import albedo_model/size
 import albedo_process/parallel
+import albedo_sdk/command
 import albedo_sdk/compaction
 import albedo_sdk/compaction_prompt
 import albedo_sdk/extension
@@ -46,6 +48,7 @@ import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/int
+import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -102,6 +105,13 @@ pub fn extension() -> extension.Extension {
         False,
         lcm.horizon,
       )),
+      extension.ToolPlugin(
+        extension.ToolContribution(
+          ..extension.empty_tool_contribution,
+          instructions: guide.note,
+        ),
+      ),
+      extension.CommandPlugin([guide_command()]),
       extension.OwnedManagedPlugin(prepare_former),
       extension.CleanPlugin(failures_sql.delete_session),
       extension.TransferPlugin(transfer.adapter()),
@@ -111,6 +121,42 @@ pub fn extension() -> extension.Extension {
     tables: failures.tables,
     uses: [],
   )
+}
+
+fn guide_command() -> command.Command(command.Invocation) {
+  command.Command(
+    "/memory-guide",
+    "How your memories form, fold and consolidate, and where exact facts belong instead.",
+    [],
+    True,
+    False,
+    False,
+    None,
+    fn(_, _, _) {
+      use config <- result.map(load_config())
+      command.Data(json.string(guide.text <> settings_line(config)))
+    },
+  )
+}
+
+/// The numbers this daemon runs with; the guide gives only the defaults.
+fn settings_line(config: Config) -> String {
+  let window = case config.context_window_tokens {
+    Some(tokens) -> ", contextWindowTokens " <> int.to_string(tokens)
+    None -> ""
+  }
+  "\nThis daemon's settings: foldTokens "
+  <> int.to_string(config.fold_tokens)
+  <> ", tailTokens "
+  <> int.to_string(config.tail_tokens)
+  <> ", memoryTokens "
+  <> int.to_string(config.memory_tokens)
+  <> ", chunkTokens "
+  <> int.to_string(config.chunk_tokens)
+  <> ", reformDays "
+  <> int.to_string(config.reform_days)
+  <> window
+  <> ".\n"
 }
 
 fn load_config() -> Result(Config, String) {
