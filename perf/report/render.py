@@ -9,6 +9,7 @@ import re
 import sys
 from collections.abc import Mapping
 from pathlib import Path
+from string.templatelib import Template
 from typing import Any, override
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -61,22 +62,40 @@ def summary(result: dict[str, Any]) -> dict[str, Any]:
 ASSETS = ("app.js", "routes.js", "style.css")
 
 
+def _html(template: Template) -> str:
+    """Render an HTML template, escaping text/attributes and script JSON."""
+    parts: list[str] = []
+    for item in template:
+        if isinstance(item, str):
+            parts.append(item)
+        elif item.format_spec == "json":
+            parts.append(
+                json.dumps(item.value, separators=(",", ":")).replace("<", "\\u003c")
+            )
+        elif item.format_spec:
+            raise ValueError(f"unsupported HTML template spec: {item.format_spec!r}")
+        else:
+            parts.append(html.escape(str(item.value), quote=True))
+    return "".join(parts)
+
+
 def page(config: Mapping[str, Any], assets_version: str) -> str:
     """The one HTML page every route is served; the app draws the route."""
-    payload = json.dumps(config, separators=(",", ":")).replace("<", "\\u003c")
     # Absolute paths: wisp rewrites them to the site's root on sites.wisp.place.
-    v = html.escape(assets_version, quote=True)
-    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+    v = assets_version
+    return _html(
+        t"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>albedo perf</title><link rel="stylesheet" href="/style.css?v={v}">
 </head><body><div id="app"></div>
 <noscript><main><p>This page draws albedo's perf runs from the
-<code>{html.escape(COLLECTION)}</code> records in okami.mom's repo
+<code>{COLLECTION}</code> records in okami.mom's repo
 and needs JavaScript.</p></main></noscript>
-<script type="application/json" id="config">{payload}</script>
+<script type="application/json" id="config">{config:json}</script>
 <script src="{ECHARTS}" integrity="{ECHARTS_SRI}" crossorigin="anonymous"></script>
 <script src="/routes.js?v={v}"></script><script src="/app.js?v={v}"></script>
 </body></html>"""
+    )
 
 
 def digest(named: Mapping[str, bytes]) -> str:

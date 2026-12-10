@@ -2,11 +2,11 @@
 
 import os
 import re
-import shlex
 from pathlib import Path, PurePosixPath
 lazy import tempfile
 lazy from urllib.request import Request, urlopen
 
+from albedo_shell import sh
 lazy import albedo_ssh
 
 _ASSETS = frozendict(
@@ -61,10 +61,9 @@ def ensure_uv(target: str, system: str, arch: str, home: str) -> str:
     version = latest_release()
     directory = PurePosixPath(home, albedo_ssh.STAGED_DIR, "uv", version, platform)
     binary = str(directory / "uv")
-    quoted = shlex.quote(binary)
     # Some SSH wrappers lose a command's exit status. Require the remote shell
     # to confirm that it actually found or installed an executable.
-    confirm = f"test -x {quoted} && echo ready"
+    confirm = sh(t"test -x {binary} && echo ready")
     probe = albedo_ssh.run(
         target, albedo_ssh.in_login_shell(confirm), albedo_ssh.PROBE_TIMEOUT
     )
@@ -75,11 +74,12 @@ def ensure_uv(target: str, system: str, arch: str, home: str) -> str:
             probe.stderr.decode(errors="replace").strip() or "uv probe failed"
         )
 
-    script = (
-        f"set -eu; umask 077; mkdir -p {shlex.quote(str(directory))}; "
-        f"p=$(mktemp {quoted}.XXXXXX); trap 'rm -f \"$p\"' EXIT; "
-        f'tar -xzOf - uv-{platform}/uv > "$p"; '
-        f'chmod 700 "$p"; mv -f "$p" {quoted}; {confirm}'
+    template = f"{binary}.XXXXXX"
+    script = sh(
+        t"set -eu; umask 077; mkdir -p {directory}; "
+        t"p=$(mktemp {template}); trap 'rm -f \"$p\"' EXIT; "
+        t'tar -xzOf - uv-{platform:raw}/uv > "$p"; '
+        t'chmod 700 "$p"; mv -f "$p" {binary}; {confirm:raw}'
     )
     install = albedo_ssh.run(
         target,

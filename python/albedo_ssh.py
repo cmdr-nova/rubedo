@@ -40,6 +40,7 @@ lazy import tomllib
 
 import albedo_bundle
 import albedo_uv
+from albedo_shell import sh
 
 CONNECT_TIMEOUT = 10  # seconds ssh may take to reach a host
 PROBE_TIMEOUT = 30  # seconds for the whole probe command
@@ -209,7 +210,7 @@ def in_login_shell(script: str) -> str:
         "exec 3>&1 4>&2 1>/dev/null 2>&1\n"
         'exec "${SHELL:-/bin/sh}" -l -c "/bin/sh $f"\n'
     )
-    return f"/bin/sh -c {shlex.quote(outer)}"
+    return sh(t"/bin/sh -c {outer}")
 
 
 def selector(bundle: str, candidate: str, remote_cwd: str | None) -> str:
@@ -433,19 +434,17 @@ PROBE = (
 
 
 def _nixos_shell_test() -> str:
-    return (
-        f"[ -e {shlex.quote(NIXOS_MARKER)} ] || "
-        f"grep -qs '^ID=nixos$' {shlex.quote(OS_RELEASE)} 2>/dev/null"
+    return sh(
+        t"[ -e {NIXOS_MARKER} ] || grep -qs '^ID=nixos$' {OS_RELEASE} 2>/dev/null"
     )
 
 
 def _discover_python_script(candidate: str | None, floor: tuple[int, int]) -> str:
     if candidate is not None:
-        q = shlex.quote(candidate)
-        return (
-            f"_v=$({q} -c 'import sys; "
-            'print("%d.%d" % sys.version_info[:2])\') || _v=none; '
-            f'printf "%s\\n%s\\n" "$_v" {q}'
+        return sh(
+            t"_v=$({candidate} -c 'import sys; "
+            t'print("%d.%d" % sys.version_info[:2])\') || _v=none; '
+            t'printf "%s\\n%s\\n" "$_v" {candidate}'
         )
     major, minor = floor
     sys_py = shlex.quote(NIXOS_SYSTEM_PYTHON)
@@ -645,7 +644,7 @@ def _run_probe_script(
 ) -> subprocess.CompletedProcess[bytes] | tuple[str, str]:
     command = candidate if candidate is not None else "python3"
     discover = _discover_python_script(candidate, floor)
-    directory = f"CDPATH= cd -- {shlex.quote(remote_cwd)} && " if remote_cwd else ""
+    directory = sh(t"CDPATH= cd -- {remote_cwd} && ") if remote_cwd else ""
     script = PROBE.format(
         bundle=bundle,
         discover=discover,
@@ -711,17 +710,16 @@ def _probe_env_check(
     *,
     supported: bool,
 ) -> tuple[str, str]:
-    directory = f"CDPATH= cd -- {shlex.quote(remote_cwd)} && " if remote_cwd else ""
+    directory = sh(t"CDPATH= cd -- {remote_cwd} && ") if remote_cwd else ""
     current = selector(root, command, remote_cwd)
     source = "host" if supported else "managed"
     setup = shlex.join([f"{root}/albedo_remote_env.py", current, source])
     if supported:
-        return setup, f"{directory}{shlex.quote(command)} {setup}"
-    cached = shlex.quote(current)
-    check = (
-        f"if envdir=$(CDPATH= cd -P {cached} 2>/dev/null && pwd -P); then "
-        f'"$envdir/bin/python" -E {setup} 2>/dev/null '
-        "|| echo cold; else echo cold; fi"
+        return setup, sh(t"{directory:raw}{command} {setup:raw}")
+    check = sh(
+        t"if envdir=$(CDPATH= cd -P {current} 2>/dev/null && pwd -P); then "
+        t'"$envdir/bin/python" -E {setup:raw} 2>/dev/null '
+        t"|| echo cold; else echo cold; fi"
     )
     return setup, check
 
@@ -751,7 +749,7 @@ def _prepare_remote_env(
                 info.home, floor, ".".join(map(str, floor)), tool, info.python
             )
         )
-        directory = f"CDPATH= cd -- {shlex.quote(remote_cwd)} && " if remote_cwd else ""
+        directory = sh(t"CDPATH= cd -- {remote_cwd} && ") if remote_cwd else ""
         prepared = run(
             target,
             in_login_shell(f"{directory}{interpreter} {setup} {tool}"),
@@ -906,7 +904,7 @@ def fetch_snapshot(target: str, source: str, archive: str, digest: str) -> None:
     try:
         with os.fdopen(fd, "w+b") as out:
             subprocess.run(  # noqa: S603  # vetted ssh argv list
-                [*base(target), target, "cat < " + shlex.quote(original)],
+                [*base(target), target, sh(t"cat < {original}")],
                 stdin=subprocess.DEVNULL,
                 stdout=out,
                 check=True,

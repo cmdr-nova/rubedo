@@ -18,6 +18,7 @@ import threading
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from string.templatelib import Template
 from types import FrameType
 lazy import time
 
@@ -52,6 +53,33 @@ def shell_script(argv: Sequence[str]) -> str | None:
         if "c" in arg[1:]:
             return argv[index + 1] if index + 1 < len(argv) else ""
     return None
+
+
+def _shell_word(value: object) -> str:
+    if isinstance(value, (str, bytes, os.PathLike)):
+        return os.fsdecode(value)
+    return str(value)
+
+
+def sh(template: Template) -> str:
+    """Render a POSIX shell template, quoting every interpolated value.
+
+    Values that are lists or tuples are shell-joined as argv words. Pass
+    format spec ``raw`` to splice a pre-built shell fragment verbatim.
+    """
+    parts: list[str] = []
+    for item in template:
+        if isinstance(item, str):
+            parts.append(item)
+        elif item.format_spec == "raw":
+            parts.append(str(item.value))
+        elif item.format_spec:
+            raise ValueError(f"unsupported shell template spec: {item.format_spec!r}")
+        elif isinstance(item.value, (list, tuple)):
+            parts.append(shlex.join(_shell_word(part) for part in item.value))
+        else:
+            parts.append(shlex.quote(_shell_word(item.value)))
+    return "".join(parts)
 
 
 def words(items: Sequence[object]) -> list[str]:

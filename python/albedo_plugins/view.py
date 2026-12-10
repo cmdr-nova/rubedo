@@ -7,7 +7,6 @@ like the files plugin's searches; its pages attach to the running cell.
 
 import asyncio
 import os
-import shlex
 from collections.abc import Callable
 from pathlib import Path
 lazy import shutil
@@ -15,6 +14,7 @@ lazy import tempfile
 
 from albedo_api import PythonApi, Text
 from albedo_plugins.files import Search, _missing, _run
+from albedo_shell import sh
 
 # Built by native/render/install.sh next to the kernel's own files.
 RENDERER = Path(__file__).resolve().parents[2] / "bin" / "albedo-render"
@@ -194,7 +194,7 @@ def _diff_command(target: Path, diff: Path, *, staged: bool) -> tuple[str, str]:
             "--",
             str(target.resolve()),
         ]
-        command = " ".join(map(shlex.quote, jj_diff)) + " > " + shlex.quote(str(diff))
+        command = sh(t"{jj_diff} > {diff}")
         return "jj", command
     git = ["git", "-C", str(where)]
     changes = [
@@ -207,12 +207,8 @@ def _diff_command(target: Path, diff: Path, *, staged: bool) -> tuple[str, str]:
         str(target.resolve()),
     ]
     # Outside a repository git diff compares paths instead; ask first.
-    command = (
-        " ".join(map(shlex.quote, [*git, "rev-parse", "--git-dir"]))
-        + " > /dev/null && "
-        + " ".join(map(shlex.quote, changes))
-        + " > "
-        + shlex.quote(str(diff))
+    command = sh(
+        t"{[*git, 'rev-parse', '--git-dir']} > /dev/null && {changes} > {diff}"
     )
     return "git", command
 
@@ -282,27 +278,25 @@ async def _render(
     that continues from a display row within a source line."""
     resolved = await asyncio.to_thread(file.resolve)
     with tempfile.TemporaryDirectory(prefix="albedo-view-") as out:
-        command = " ".join(
-            shlex.quote(part)
-            for part in [
-                renderer,
-                str(resolved),
-                "--out",
-                out,
-                "--start",
-                str(start_line),
-                "--end",
-                str(end_line or 2**32),
-                "--columns",
-                str(columns),
-                "--max-rows",
-                str(ROWS),
-                "--max-images",
-                str(IMAGES),
-                *options,
-                *(["--start-row", str(start_row)] if start_row != 1 else []),
-            ]
-        )
+        argv = [
+            renderer,
+            resolved,
+            "--out",
+            out,
+            "--start",
+            start_line,
+            "--end",
+            end_line or 2**32,
+            "--columns",
+            columns,
+            "--max-rows",
+            ROWS,
+            "--max-images",
+            IMAGES,
+            *options,
+            *(["--start-row", start_row] if start_row != 1 else []),
+        ]
+        command = sh(t"{argv}")
         status, output, _ = await _run(command)
         if status != 0:
             failure = [

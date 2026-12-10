@@ -10,8 +10,11 @@ import tempfile
 from pathlib import Path
 from unittest import mock
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
 import albedo_bundle
+import albedo_shell
 import albedo_ssh
 
 
@@ -60,3 +63,15 @@ def test_sources_travel_and_caches_do_not() -> None:
         "a.py",
         "plugins/b.py",
     }
+
+
+def test_shell_template_quotes_arguments_and_rejects_unknown_specs() -> None:
+    target = Path("/tmp/a b; rm -rf x")
+    argv = ["git", "-C", target, "diff"]
+    fragment = "&& echo ok"
+    rendered = albedo_shell.sh(t"{argv} > {target} {fragment:raw}")
+    assert rendered == (
+        "git -C '/tmp/a b; rm -rf x' diff > '/tmp/a b; rm -rf x' && echo ok"
+    )
+    with pytest.raises(ValueError, match="unsupported shell template spec"):
+        albedo_shell.sh(t"echo {target:unknown}")

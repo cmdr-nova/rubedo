@@ -885,16 +885,16 @@ class RemoteConnection:
         script_path = f"{prepared['bundle']}/albedo_kernel.py"
         # The stamp reaches the remote kernel's plugins, so a finished remote
         # job's wake notice names the machine it ran on.
-        inner = (
-            f"ALBEDO_REMOTE_TARGET={shlex.quote(self.host)} exec "
-            f"{shlex.quote(python)} -E -u {shlex.quote(script_path)} "
-            + shlex.quote(
-                json.dumps(modules if modules is not None else default_modules())
-            )
+        encoded_modules = json.dumps(
+            modules if modules is not None else default_modules()
+        )
+        inner = albedo_shell.sh(
+            t"ALBEDO_REMOTE_TARGET={self.host} exec "
+            t"{python} -E -u {script_path} {encoded_modules}"
         )
         remote_cwd = self.target.get("remote_cwd")
         if remote_cwd:
-            inner = f"CDPATH= cd -- {shlex.quote(remote_cwd)} && {inner}"
+            inner = albedo_shell.sh(t"CDPATH= cd -- {remote_cwd} && {inner:raw}")
         script = in_login_shell(inner)
         self._handshake = loop.create_future()
         self._process = await asyncio.create_subprocess_exec(
@@ -1544,7 +1544,7 @@ class RemoteConnection:
         """A remote file over the control connection, not the kernel: its
         text, or its bytes when it is not UTF-8."""
         remote = _remote_path(self, path)
-        data = await self._ssh(f"cat {shlex.quote(remote)}", timeout)
+        data = await self._ssh(albedo_shell.sh(t"cat {remote}"), timeout)
         try:
             return data.decode()
         except UnicodeDecodeError:
@@ -1576,8 +1576,8 @@ class RemoteConnection:
         if isinstance(source, (bytes, bytearray, memoryview)):
             return bytes(source)
         if isinstance(source, (str, os.PathLike)):
-            remote = shlex.quote(_remote_path(self, os.fspath(source)))
-            return await self._ssh(f"head -c {READ} {remote}", timeout)
+            remote = _remote_path(self, os.fspath(source))
+            return await self._ssh(albedo_shell.sh(t"head -c {READ} {remote}"), timeout)
         raise TypeError(
             f"show_media takes bytes or a remote path, not {type(source).__name__}"
         )
@@ -1623,7 +1623,7 @@ class RemoteConnection:
             body = data if text == shown else str(text).encode()
             remote = _remote_path(self, str(given["file_path"]))
             effective = _transfer_timeout(len(body)) if timeout is None else timeout
-            await self._ssh(f"cat > {shlex.quote(remote)}", effective, body)
+            await self._ssh(albedo_shell.sh(t"cat > {remote}"), effective, body)
 
         arguments: dict[str, object] = {
             "file_path": path,
@@ -1914,7 +1914,7 @@ class FallbackJob(JobOutput):
         _report_live()
         # the remote login shell reads this line; everything in it is quoted
         steps = [
-            f"cd {shlex.quote(str(where))}"
+            albedo_shell.sh(t"cd {where}")
             for where in (connection.target.get("remote_cwd"), cwd)
             if where
         ]
