@@ -46,6 +46,12 @@ const pages = [
     label: 'discord',
   },
   {
+    file: 'extensions/macos_messages/guide.md',
+    out: 'macos-messages.html',
+    group: 'guide',
+    label: 'macOS Messages',
+  },
+  {
     file: 'extensions/photon/guide.md',
     out: 'photon.html',
     group: 'guide',
