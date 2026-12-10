@@ -57,13 +57,18 @@ changed since and no image fit is stored after it. Triggers in
 [the transcript tracking script](../apps/albedo/src/albedo/history/conversation/sql/install_transcript_tracking.sql)
 log every change to a stored row other than an append in `transcript_rewrites`,
 so a write that rewrites, moves, deletes or reinserts a row needs no step of its
-own to retire a prefix. The loop compares each request with that history the way
-it would with the whole one: it reads in the user rows a request input could
-match, and reads the whole history when a request could match any other input
-before the cut or holds a placeholder, a tool result in the history reads as a
-cell's only because of a python call before the cut, the rendered request's
-shared end reaches past the newest prefix input, or a compaction is forced.
-Change those comparisons together with
+own to retire a prefix. A
+[session move](../apps/albedo/src/albedo/transfer/transfer.gleam) leaves the
+rewrite log on the source daemon. The destination builds its own prefix from the
+transferred transcript.
+
+The loop compares each request with that history the way it would with the whole
+one: it reads in the user rows a request input could match, and reads the whole
+history when a request could match any other input before the cut or holds a
+placeholder, a tool result in the history reads as a cell's only because of a
+python call before the cut, the rendered request's shared end reaches past the
+newest prefix input, or a compaction is forced. Change those comparisons
+together with
 [`history_prefix.exact`](../apps/albedo/src/albedo/model_loop/history_prefix.gleam),
 and keep the cut at a user row: a projection merges nothing across one.
 
