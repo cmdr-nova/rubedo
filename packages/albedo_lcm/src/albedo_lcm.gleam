@@ -1176,7 +1176,7 @@ pub fn summary_with_stage(
 }
 
 /// What one summarizer request reads at most.
-const summary_input_tokens = 200_000
+pub const summary_input_tokens = 200_000
 
 /// Summarizer requests one compaction sends at once: enough that its
 /// independent summaries finish together, few enough that the account's

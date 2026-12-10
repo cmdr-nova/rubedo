@@ -45,6 +45,15 @@ pass:
 - Merged parents stay in the LCM graph for `lcm.grep`, `lcm.describe`, and
   `lcm.expand`.
 
+A merge reads one level below the memories it replaces, so no level is a summary
+of summaries: a batch of written memories is merged from the transcript rows
+they cover, and a batch of consolidated memories from their children in the
+graph. A batch of mixed levels, one over another strategy's archive pointer, or
+one whose lower level is missing or exceeds one summarizer request
+(`lcm.summary_input_tokens`, 200,000 tokens) is merged from its own memories.
+When the merge does not see the memories it replaces, it is asked for a word
+count derived from their measured size.
+
 Merges that hit output limits (`cut_off`) or fail to reduce size by at least 10%
 are discarded. If a pair merge also fails or is discarded,
 [`failures.gleam`](src/albedo_ext_persistent_agent/failures.gleam) records a
