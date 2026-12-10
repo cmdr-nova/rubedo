@@ -28,7 +28,11 @@ provider reads the prefix from cache. It reads the session's compaction policy
 when it forms a memory. `augment` appends the policy's instructions to the
 request, and `replace_system` skips the in-band memory, leaving it to the fold.
 The memory's output limit is the lower of 16,000 tokens and the turn's own
-limit.
+limit. [`reading.gleam`](src/albedo_ext_persistent_agent/reading.gleam) marks a
+stretch as reading when tool outputs of 2,000 tokens or more hold at least half
+its tokens; such a stretch, in-band or from rows, is asked for as the reader's
+own account, so the memory keeps the agent's voice instead of taking on the
+document's.
 
 When total memory exceeds `memoryTokens`,
 [`consolidation.gleam`](src/albedo_ext_persistent_agent/consolidation.gleam)
