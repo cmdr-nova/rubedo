@@ -12,13 +12,10 @@ engine: microvm
 image: nixos
 
 environment:
-  # The runner's only cache is its local proxy (127.0.0.1:10500). When it cuts a
-  # download short ("Transferred a partial file", "Requested range was not
-  # delivered"), Nix moves on to the next cache instead of failing the build.
   NIX_CONFIG: |
     experimental-features = nix-command flakes
-    extra-substituters = https://cache.nixos.org
-    extra-trusted-public-keys = cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY=
+    extra-substituters = https://albedo.cachix.org?priority=30 https://cache.nixos.org
+    extra-trusted-public-keys = cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY= albedo.cachix.org-1:IS9j0mxv++EvWfedcgFRTQFBUBL+H/ahWy0LzK67qJ0=
   npm_config_cache: '/workspace/.cache/npm'
   WISPCTL_NO_PROGRESS: '1'
 

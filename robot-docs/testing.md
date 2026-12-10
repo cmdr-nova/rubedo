@@ -334,10 +334,11 @@ runs:
   then `./test.sh --full units`.
 - [e2e.yml](../.tangled/workflows/e2e.yml) runs `./test.sh --full e2e`.
 
-The [Nix workflow](../.tangled/workflows/nix.yml) reads packages from
-`https://albedo.cachix.org`. On pushes to `main`, it uploads the package outputs
-and their runtime dependencies to that cache. Set the Tangled pipeline secret
-`CACHIX_TOKEN` to a token with write access to the `albedo` cache.
+CI workflows that run Nix read packages from `https://albedo.cachix.org`. On
+pushes to `main`, the [Nix workflow](../.tangled/workflows/nix.yml) uploads the
+package outputs and their runtime dependencies to that cache. Set the Tangled
+pipeline secret `CACHIX_TOKEN` to a token with write access to the `albedo`
+cache.
 
 The snapcompact tests in `gleam test` render frames through `albedo-render`. The
 daemon looks for `albedo-render` in `apps/albedo/priv/bin`, then on `PATH`. The
