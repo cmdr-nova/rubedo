@@ -157,7 +157,7 @@ class Move:
             self.target = self.app.peer(
                 "move-target",
                 prepare=lambda peer: (self.app.home / "config.json").copy(
-                    peer.home / "config.json"
+                    peer.home / "config.json", preserve_metadata=True
                 ),
             )
             (self.hosts / "vassago").write_text(str(self.target.home))

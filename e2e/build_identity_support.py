@@ -17,11 +17,15 @@ class PackageBuild:
                 target.mkdir(parents=True)
                 for tree in ("ebin", "priv"):
                     if (package / tree).is_dir():
-                        (package / tree).copy(target / tree)
+                        (package / tree).copy(target / tree, preserve_metadata=True)
         self.package = app.root / "albedo_bytes"
         self.package.mkdir()
-        (ROOT / "packages/albedo_bytes/src").copy(self.package / "src")
-        (ROOT / "packages/albedo_bytes/gleam.toml").copy_into(self.package)
+        (ROOT / "packages/albedo_bytes/src").copy(
+            self.package / "src", preserve_metadata=True
+        )
+        (ROOT / "packages/albedo_bytes/gleam.toml").copy_into(
+            self.package, preserve_metadata=True
+        )
         self.rebuild("before")
         # A recognized packaged layout runs the same private output. The
         # harness owns the daemon and cleanup, including any upgraded process.

@@ -124,7 +124,7 @@ def scan_and_copy(source: Path, destination: Path) -> None:
         if path.is_file():
             scanner.check(json.loads(path.read_text()), label=path.name)
     destination.parent.mkdir(parents=True, exist_ok=True)
-    source.copy(destination)
+    source.copy(destination, preserve_metadata=True)
 
 
 def _wait_for_bridge(bridge: subprocess.Popen[bytes], socket_path: Path) -> None:

@@ -82,7 +82,9 @@ class Checklist:
 
             self.target = self.app.peer("checklist-target", target_prepare)
             # The target runs the source's profile, so the sessions can move there.
-            (self.app.home / "config.json").copy(self.target.home / "config.json")
+            (self.app.home / "config.json").copy(
+                self.target.home / "config.json", preserve_metadata=True
+            )
             (self.hosts / "vassago").write_text(str(self.target.home))
             self.destination = Path(
                 tempfile.mkdtemp(prefix="dest-", dir=self.remote_home)

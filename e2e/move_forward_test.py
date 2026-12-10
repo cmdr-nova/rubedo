@@ -76,7 +76,9 @@ class Forwarding:
                 # The source's profile, with its key: the moved child runs there.
                 for name in ("config.json", "creds.json"):
                     if (self.app.home / name).exists():
-                        (self.app.home / name).copy(peer.home / name)
+                        (self.app.home / name).copy(
+                            peer.home / name, preserve_metadata=True
+                        )
 
             self.target = self.app.peer("forward-target", prepare=target_prepare)
             (self.hosts / "vassago").write_text(str(self.target.home))
