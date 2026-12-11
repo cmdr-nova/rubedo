@@ -1,7 +1,9 @@
-//// The proxy lists each model with the input modalities its catalog knows,
-//// under `architecture`, so OpenAI-compatible clients send images to a model
-//// that reads them. A model no catalog knows has no `architecture`, and the
-//// client keeps its own fallback.
+//// The proxy lists each model with the input modalities a client can send
+//// through it, under `architecture`, so OpenAI-compatible clients send images
+//// and audio only to a route that carries them: the catalog's modalities,
+//// less those the route's upstream refuses and those the proxy takes no part
+//// for. A model no catalog knows, or whose upstream does not resolve, has no
+//// `architecture`, and the client keeps its own fallback.
 
 import albedo/kernel/jobs
 import albedo/runtime
@@ -10,10 +12,13 @@ import albedo/support/scratch
 import albedo/workspace/locations
 import albedo/workspace/worktree
 import albedo_ext_proxy/extension as proxy
+import albedo_model as types
 import albedo_sdk/command
 import albedo_sdk/extension
+import albedo_sdk/profiles as configuration
 import albedo_sdk/session_control
 import gleam/bit_array
+import gleam/bool
 import gleam/bytes_tree
 import gleam/dict
 import gleam/dynamic/decode
@@ -22,25 +27,30 @@ import gleam/http/request
 import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
+import gleam/result
+import gleam/string
 import mist
 
-const seeing = "seeing"
+const wire = "fixture-wire"
+
+const hearing = "hearing"
 
 const unknown = "unknown-to-every-catalog"
 
-pub fn listing_names_input_modalities_the_catalog_knows_test() -> Nil {
+pub fn listing_names_the_inputs_each_route_carries_test() -> Nil {
   let home = scratch.directory("proxy-models-")
   let _ =
     scratch.write(
       home,
       "config.json",
       "{\"accountsVersion\":2,\"providers\":{"
-        <> profile("p", seeing)
-        <> ","
-        <> profile("q", unknown)
+        <> string.join(
+        list.map(["wav", "ogg", "blind", "signed-out"], profile(_, hearing)),
+        ",",
+      )
         <> "}}",
     )
-  let assert Ok(host) = runtime.start_with_extensions(":memory:", [catalog()])
+  let assert Ok(host) = runtime.start_with_extensions(":memory:", [fixture()])
   let daemon = daemon(home, host)
 
   let assert Ok(listed) =
@@ -48,22 +58,30 @@ pub fn listing_names_input_modalities_the_catalog_knows_test() -> Nil {
       use data <- decode.field("data", decode.list(model()))
       decode.success(data)
     })
-  assert list.key_find(listed, "p/" <> seeing) == Ok(Some(["text", "image"]))
-  assert list.key_find(listed, "q/" <> unknown) == Ok(None)
+  // The proxy takes no video part, and `input_audio` names no ogg.
+  assert list.key_find(listed, "wav/" <> hearing)
+    == Ok(Some(["text", "image", "audio"]))
+  assert list.key_find(listed, "ogg/" <> hearing) == Ok(Some(["text", "image"]))
+  assert list.key_find(listed, "blind/" <> hearing)
+    == Ok(Some(["text", "audio"]))
+  assert list.key_find(listed, "signed-out/" <> hearing) == Ok(None)
 
-  assert json.parse(get(daemon, ["v1", "models", "q", seeing]), model())
-    == Ok(#("q/" <> seeing, Some(["text", "image"])))
-  assert json.parse(get(daemon, ["v1", "models", "p", unknown]), model())
-    == Ok(#("p/" <> unknown, None))
+  assert json.parse(get(daemon, ["v1", "models", "blind", hearing]), model())
+    == Ok(#("blind/" <> hearing, Some(["text", "audio"])))
+  assert json.parse(get(daemon, ["v1", "models", "wav", unknown]), model())
+    == Ok(#("wav/" <> unknown, None))
   runtime.stop(host)
   scratch.cleanup(home)
 }
 
-/// A saved profile `name` with no endpoint of its own, whose model is `model`.
+/// A saved profile `name` of the fixture wire with no endpoint of its own,
+/// whose model is `model`.
 fn profile(name: String, model: String) -> String {
   "\""
   <> name
-  <> "\":{\"extension\":\"openai\",\"model\":\""
+  <> "\":{\"extension\":\""
+  <> wire
+  <> "\",\"model\":\""
   <> model
   <> "\",\"protocol\":\"chat_completions\"}"
 }
@@ -109,27 +127,44 @@ fn get(daemon: extension.Daemon, path: List(String)) -> String {
   body
 }
 
-/// A catalog that lists nothing and knows only that `seeing` reads images.
-fn catalog() -> extension.Extension {
+/// A catalog that lists nothing and knows only that `hearing` reads every
+/// kind of input, and a wire whose limits each profile names: `wav` carries
+/// wav audio and mp4 video, `ogg` only ogg audio, `blind` wav audio but no
+/// pictures, and `signed-out` does not resolve.
+fn fixture() -> extension.Extension {
   extension.Extension(
-    "fixture-catalog",
-    "modalities for one model",
+    wire,
+    "modalities for one model and a wire per profile",
     [],
     [
       extension.ModelsPlugin(extension.ModelCatalog(
         fn(id, _) {
-          case id == seeing {
-            True ->
-              Some(
-                extension.ModelInfo(
-                  ..extension.blank_model(id, "openai"),
-                  input_modalities: ["text", "image"],
-                ),
-              )
-            False -> None
-          }
+          use <- bool.guard(id != hearing, None)
+          Some(
+            extension.ModelInfo(
+              ..extension.blank_model(id, wire),
+              input_modalities: ["text", "image", "audio", "video"],
+            ),
+          )
         },
         fn(_, _, _) { extension.Unlisted },
+        None,
+      )),
+      extension.ModelProviderPlugin(extension.ModelProvider(
+        wire,
+        fn(context) {
+          use <- bool.guard(context.provider != wire, None)
+          let images = case context.profile {
+            "wav" -> Ok(#(None, ["audio/wav", "video/mp4"]))
+            "ogg" -> Ok(#(None, ["audio/ogg"]))
+            "blind" -> Ok(#(Some(0), ["audio/wav"]))
+            _ -> Error("signed out")
+          }
+          Some({
+            use #(max_images, media) <- result.map(images)
+            upstream(types.ImageLimits(..types.any_images, max_images:, media:))
+          })
+        },
         None,
       )),
     ],
@@ -139,12 +174,47 @@ fn catalog() -> extension.Extension {
   )
 }
 
-/// A daemon whose model facts come from `host`, as the server builds them.
+fn upstream(images: types.ImageLimits) -> extension.Upstream {
+  extension.Upstream(
+    endpoint: "https://fixture.invalid",
+    protocol: types.ChatCompletions,
+    stream: fn(_, _) { Error(types.Cancelled) },
+    explain: fn(_) { None },
+    account: fn() { None },
+    cache_marks: fn(_) { [] },
+    images:,
+    output: extension.NoCeiling,
+    resolved_effort: None,
+    model_info: None,
+    count: None,
+  )
+}
+
+/// A daemon whose model facts and upstreams come from `host`, as the server
+/// builds them.
 fn daemon(home: String, host: runtime.Runtime) -> extension.Daemon {
   extension.Daemon(
     home,
     inbox.extension_inbox(),
-    fn(_, _, _) { Error("no upstream") },
+    fn(profile, model, session) {
+      use provider <- result.try(
+        configuration.named(home, profile)
+        |> result.map_error(configuration.explain),
+      )
+      runtime.upstream(
+        host,
+        session,
+        home,
+        profile,
+        provider.extension,
+        model,
+        provider.protocol,
+        None,
+        False,
+        None,
+      )
+      |> result.map_error(runtime.upstream_error_text)
+    },
     fn(provider, endpoint) { runtime.model_names(host, provider, endpoint) },
     fn(snapshot) { runtime.profile_efforts_reader(host, home, snapshot) },
     fn(snapshot) { runtime.profile_model_info_reader(host, home, snapshot) },

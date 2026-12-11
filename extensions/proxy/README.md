@@ -27,8 +27,13 @@ and `efforts` fields. Listing reads `Daemon.efforts` and `every_settings` once
 to avoid per-entry quadratic settings reads. An entry whose model the cached
 catalogs (`Daemon.model_info`) list input modalities for also carries
 `architecture.input_modalities` and `architecture.output_modalities: ["text"]`,
-the shape the generic OpenAI-compatible extension reads; without them the entry
-has no `architecture`, and clients fall back to their own lookup.
+the shape the generic OpenAI-compatible extension reads. The inputs are the
+catalog's, kept only where a client can send them through the proxy to the
+route's upstream (`Daemon.upstream`, resolved per entry): `image` unless the
+upstream takes no images, `audio` when its clip types include WAV or MP3
+(`types.chat_audio`), and no video or files, which the proxy has no part for.
+Without catalog modalities, or when the upstream does not resolve, the entry has
+no `architecture`, and clients fall back to their own lookup.
 `GET /v1/models/{id}` resolves `<profile>/<model>` (with a literal slash or
 `%2F`) or a bare profile name (its saved model), returning 404 only for unknown
 profiles.

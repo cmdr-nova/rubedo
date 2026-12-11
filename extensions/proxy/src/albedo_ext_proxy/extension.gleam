@@ -157,6 +157,7 @@ fn models(daemon: extension.Daemon) -> Result(Json, String) {
   )
   let efforts = daemon.efforts(option.Some(saved))
   let info = daemon.model_info(option.Some(saved))
+  let limits = listed_limits(daemon)
   let ids =
     list.flat_map(profiles, fn(profile) {
       let endpoint =
@@ -178,7 +179,7 @@ fn models(daemon: extension.Daemon) -> Result(Json, String) {
         [] -> [profile.model]
         models -> models
       }
-      |> list.map(entry(efforts, info, profile, _))
+      |> list.map(entry(efforts, info, limits, profile, _))
     })
   let fields = [
     #("object", json.string("list")),
@@ -221,6 +222,7 @@ fn lookup(daemon: extension.Daemon, id: String) -> Result(Json, String) {
   entry(
     daemon.efforts(option.None),
     daemon.model_info(option.None),
+    listed_limits(daemon),
     profile,
     case model {
       "" -> profile.model
@@ -229,11 +231,12 @@ fn lookup(daemon: extension.Daemon, id: String) -> Result(Json, String) {
   )
 }
 
-/// Leaves out `architecture` for a model no catalog lists modalities for, so
-/// clients keep their own fallback.
+/// Leaves out `architecture` for a model no catalog lists modalities for, or
+/// whose upstream does not resolve, so clients keep their own fallback.
 fn entry(
   efforts: fn(String, String) -> List(types.Effort),
   info: fn(String, String) -> option.Option(extension.ModelInfo),
+  limits: fn(String, String) -> Result(types.ImageLimits, String),
   profile: configuration.Provider,
   model: String,
 ) -> Json {
@@ -249,8 +252,13 @@ fn entry(
       }),
     ),
   ]
-  json.object(case info(profile.name, model) {
+  let inputs = case info(profile.name, model) {
     option.Some(extension.ModelInfo(input_modalities: [_, ..] as inputs, ..)) ->
+      limits(profile.name, model) |> result.map(carried(inputs, _))
+    _ -> Error("no catalog lists the model's inputs")
+  }
+  json.object(case inputs {
+    Ok(inputs) ->
       list.append(fields, [
         #(
           "architecture",
@@ -260,7 +268,32 @@ fn entry(
           ]),
         ),
       ])
-    _ -> fields
+    Error(_) -> fields
+  })
+}
+
+/// What each `<profile>/<model>` route takes, as a completion resolves it.
+fn listed_limits(
+  daemon: extension.Daemon,
+) -> fn(String, String) -> Result(types.ImageLimits, String) {
+  fn(profile, model) {
+    daemon.upstream(profile, model, conversation("models"))
+    |> result.map(fn(upstream) { upstream.images })
+  }
+}
+
+/// The catalog's `inputs` a client can send through the proxy to a route
+/// with `limits`: pictures unless the route refuses them, and audio when it
+/// carries a format Chat Completions `input_audio` names. The proxy takes no
+/// video or files.
+fn carried(inputs: List(String), limits: types.ImageLimits) -> List(String) {
+  list.filter(inputs, fn(input) {
+    case input {
+      "text" -> True
+      "image" -> limits.max_images != option.Some(0)
+      "audio" -> list.any(types.chat_audio, list.contains(limits.media, _))
+      _ -> False
+    }
   })
 }
 

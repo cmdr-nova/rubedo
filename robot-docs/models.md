@@ -281,8 +281,9 @@ projected out instead of sent to a server that would refuse them. A model reads
 audio or video clips only when its modalities list `audio` or `video` (see
 [audio and video input](media.md)). The [proxy](../extensions/proxy/README.md)
 lists its `<profile>/<model>` entries in the same shape, with the input
-modalities from its own cached catalog, so another daemon reaching Claude
-through the proxy still sends images.
+modalities from its own cached catalog less those the route's upstream or the
+proxy cannot carry, so another daemon reaching Claude through the proxy still
+sends images, and sends audio only to a route that takes it.
 
 Each successful refresh replaces the saved input modalities for that endpoint,
 while an omitted field falls back to the usual catalog lookup. The extension's
