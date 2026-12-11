@@ -64,8 +64,9 @@ fn tier_of(package: String) -> Result(Int, Nil) {
     | "albedo_property"
     | "albedo_sse"
     | "albedo_web" -> Ok(2)
-    // Tier 3: file, SQLite, and provider-neutral model contracts (Tiers 0..2)
-    "albedo_file" | "albedo_model" | "albedo_sqlite" -> Ok(3)
+    // Tier 3: file, SQLite, HTTP API wire, and provider-neutral model
+    // contracts (Tiers 0..2)
+    "albedo_file" | "albedo_model" | "albedo_sqlite" | "albedo_wire" -> Ok(3)
     // Tier 4: streaming model pump (Tiers 0..3)
     "albedo_model_stream" -> Ok(4)
     // Tier 5: provider wire protocols (Tiers 0..4)

@@ -186,8 +186,8 @@ generates session events across their variants and sends each batch with the
 component schema it claims. The Python side hands each batch to one Go process,
 [`wirecheck`](../cli/internal/testwire/wirecheck/main.go), which validates with
 the same [`testwire.Contract`](../cli/internal/testwire/openapi.go) the Go
-end-to-end suite uses for live responses. Extend its generators when an encoder
-gains a variant or a field.
+end-to-end suite uses for live responses. Extend the session event generators
+when a hand-written event encoder gains a variant or a field.
 
 ### `skill_mentions`
 

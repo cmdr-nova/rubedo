@@ -7270,6 +7270,8 @@ paths:
     get:
       operationId: readHonchoSession
       summary: Read Honcho enrollment and delivery status
+      tags:
+        - honcho
       parameters:
         - name: session_id
           in: path
@@ -7304,6 +7306,8 @@ paths:
     post:
       operationId: changeHonchoSession
       summary: Change Honcho delivery for this session
+      tags:
+        - honcho
       parameters:
         - name: session_id
           in: path
@@ -8856,6 +8860,8 @@ paths:
     get:
       operationId: listJobs
       summary: Read bounded live job observations and the jobs page
+      tags:
+        - run
       parameters:
         - name: session_id
           in: path
@@ -8887,6 +8893,8 @@ paths:
     get:
       operationId: listRecentJobs
       summary: Read the kernel's jobs, running and finished
+      tags:
+        - run
       description:
         What the session's kernel still knows of the jobs its run tool started,
         newest first, with up to 100 rows. Finished jobs stay for as long as the
@@ -8923,6 +8931,8 @@ paths:
     get:
       operationId: readJobOutput
       summary: Read a page of one job's output
+      tags:
+        - run
       description:
         Pages are byte ranges cut on character boundaries, so a reader that
         continues from `next_offset` loses none of what the job wrote; a running
@@ -8990,6 +9000,8 @@ paths:
     post:
       operationId: stopJob
       summary: Explicitly stop one observed process group
+      tags:
+        - run
       description:
         No automatic retry after response loss. Read the job collection before
         confirming another attempt. A successful response confirms the
@@ -9041,6 +9053,8 @@ paths:
     get:
       operationId: readQueue
       summary: Read what waits in the session's inbox and the queue page
+      tags:
+        - mail
       description:
         Every input the session has not read yet, in the order it will read
         them, the first 200 shown. Reading never loads the session's kernel.
@@ -9074,6 +9088,8 @@ paths:
     delete:
       operationId: clearQueue
       summary: Drop everything waiting in the session's inbox
+      tags:
+        - mail
       description:
         A person's waiting input is cancelled, as cancelling the input would.
         What the running turn already took stays with it.
@@ -9119,6 +9135,8 @@ paths:
     put:
       operationId: arrangeQueue
       summary: Put waiting inputs first, in the order given
+      tags:
+        - mail
       description:
         The listed inputs move to the front in this order; the rest keep their
         order after them. Ids that no longer wait are skipped.
@@ -9164,6 +9182,8 @@ paths:
     delete:
       operationId: dropQueued
       summary: Take one input out of the session's queue
+      tags:
+        - mail
       description:
         A person's input is cancelled, as cancelling the input would. Fails with
         404 `queue_item_not_found` when nothing with that id waits, including an
@@ -9215,6 +9235,8 @@ paths:
     post:
       operationId: moveQueuedFirst
       summary: Move one waiting input to the front of the queue
+      tags:
+        - mail
       parameters:
         - name: session_id
           in: path
@@ -18497,19 +18519,21 @@ components:
           source,
         ]
       additionalProperties: false
+    CachePolicyLayerName:
+      type: string
+      enum:
+        - default
+        - remote
+        - cache-ttl
+        - context-limits
+        - local
     CachePolicyEntry:
       type: object
       properties:
         id:
           $ref: '#/components/schemas/ID'
         layer:
-          type: string
-          enum:
-            - default
-            - remote
-            - cache-ttl
-            - context-limits
-            - local
+          $ref: '#/components/schemas/CachePolicyLayerName'
         match:
           type: object
           properties:
@@ -18628,13 +18652,7 @@ components:
       type: object
       properties:
         name:
-          type: string
-          enum:
-            - default
-            - remote
-            - cache-ttl
-            - context-limits
-            - local
+          $ref: '#/components/schemas/CachePolicyLayerName'
         path:
           type: string
           maxLength: 16384

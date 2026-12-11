@@ -4,6 +4,7 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"flag"
@@ -13,10 +14,15 @@ import (
 	"path/filepath"
 	"strings"
 
+	"albedo/apigen/gleamgen"
+
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/oapi-codegen/oapi-codegen/v2/pkg/codegen"
 	"go.yaml.in/yaml/v3"
 )
+
+//go:embed requests.tmpl
+var requestsTemplate string
 
 func main() {
 	check := flag.Bool("check", false, "fail if generated code differs")
@@ -58,7 +64,29 @@ func generate(check bool) error {
 	if err != nil {
 		return err
 	}
+	gleam, generatedDirs, err := generateGleamCode(root, data)
+	if err != nil {
+		return err
+	}
+	if err = gleamgen.Prune(generatedDirs, gleam, check); err != nil {
+		return err
+	}
+	for _, out := range gleam {
+		outputs = append(outputs, generatedOutput{path: out.Path, content: out.Content})
+	}
 	return writeOrCheckOutputs(outputs, check)
+}
+
+func generateGleamCode(root string, data []byte) ([]gleamgen.Output, []string, error) {
+	return gleamgen.Generate(data, gleamgen.Config{
+		WirePackage:      "albedo_wire",
+		WireDir:          filepath.Join(root, "packages", "albedo_wire", "src", "albedo_wire"),
+		Mode:             gleamgen.CodecServer,
+		OmitUnreferenced: true,
+		SourceLabel:      "docs/openapi.yaml",
+		ToolLabel:        "cli/tools/apigen",
+		DocsHint:         "packages/albedo_wire/README.md states how schemas map to Gleam.",
+	})
 }
 
 func loadProjectedSpec(document map[string]any) (*openapi3.T, []string, error) {
@@ -108,7 +136,10 @@ func generateProtocolCode(spec *openapi3.T, excluded []string) (string, string, 
 					{Name: "json", Template: `{{.FieldName}}{{if .OmitZero}},omitzero{{else if or .OmitEmpty .IsOptional}},omitempty{{end}}`},
 				},
 			},
-			UserTemplates: map[string]string{"client-with-responses.tmpl": "// Response decoding is owned by the daemon adapter.\n"},
+			UserTemplates: map[string]string{
+				"client.tmpl":                requestsTemplate,
+				"client-with-responses.tmpl": "// Response decoding is owned by the daemon adapter.\n",
+			},
 		},
 		NoVCSVersionOverride: &version,
 	})

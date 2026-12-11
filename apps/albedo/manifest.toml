@@ -30,7 +30,7 @@ packages = [
   { name = "albedo_ext_github_copilot", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_anthropic", "albedo_bytes", "albedo_clock", "albedo_env", "albedo_file", "albedo_http", "albedo_model", "albedo_models_dev", "albedo_openai", "albedo_process", "albedo_sdk", "gleam_json", "gleam_stdlib"], source = "local", path = "../../extensions/github_copilot" },
   { name = "albedo_ext_google_ai_studio", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_gemini", "albedo_http", "albedo_model", "albedo_models_dev", "albedo_openai", "albedo_sdk", "gleam_json", "gleam_stdlib"], source = "local", path = "../../extensions/google_ai_studio" },
   { name = "albedo_ext_honcho", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_bytes", "albedo_clock", "albedo_file", "albedo_http", "albedo_process", "albedo_sdk", "albedo_sqlite", "gleam_erlang", "gleam_http", "gleam_json", "gleam_otp", "gleam_regexp", "gleam_stdlib", "sqlight"], source = "local", path = "../../extensions/honcho" },
-  { name = "albedo_ext_hooks", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_file", "albedo_sdk", "gleam_json", "gleam_stdlib"], source = "local", path = "../../extensions/hooks" },
+  { name = "albedo_ext_hooks", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_clock", "albedo_file", "albedo_process", "albedo_sdk", "albedo_sqlite", "gleam_crypto", "gleam_erlang", "gleam_json", "gleam_stdlib", "sqlight"], source = "local", path = "../../extensions/hooks" },
   { name = "albedo_ext_imagegen", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_bytes", "albedo_model", "albedo_process", "albedo_protect", "albedo_sdk", "gleam_erlang", "gleam_json", "gleam_otp", "gleam_stdlib"], source = "local", path = "../../extensions/imagegen" },
   { name = "albedo_ext_instructions", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_env", "albedo_sdk", "gleam_stdlib"], source = "local", path = "../../extensions/instructions" },
   { name = "albedo_ext_jj", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_sdk", "gleam_stdlib"], source = "local", path = "../../extensions/jj" },
@@ -48,7 +48,7 @@ packages = [
   { name = "albedo_ext_opencode_zen", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_bytes", "albedo_env", "albedo_model", "albedo_models_dev", "albedo_openai", "albedo_opencode", "albedo_sdk", "gleam_json", "gleam_stdlib"], source = "local", path = "../../extensions/opencode_zen" },
   { name = "albedo_ext_paperclips", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_bytes", "albedo_sdk", "albedo_sqlite", "gleam_http", "gleam_json", "gleam_stdlib", "mist", "sqlight"], source = "local", path = "../../extensions/paperclips" },
   { name = "albedo_ext_perplexity", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_bytes", "albedo_env", "albedo_http", "albedo_model", "albedo_models_dev", "albedo_openai", "albedo_sdk", "gleam_json", "gleam_stdlib"], source = "local", path = "../../extensions/perplexity" },
-  { name = "albedo_ext_persistent_agent", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_bytes", "albedo_clock", "albedo_lcm", "albedo_model", "albedo_process", "albedo_sdk", "albedo_sqlite", "gleam_stdlib", "sqlight"], source = "local", path = "../../extensions/persistent_agent" },
+  { name = "albedo_ext_persistent_agent", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_bytes", "albedo_clock", "albedo_lcm", "albedo_model", "albedo_process", "albedo_sdk", "albedo_sqlite", "gleam_json", "gleam_stdlib", "sqlight"], source = "local", path = "../../extensions/persistent_agent" },
   { name = "albedo_ext_personas", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_bytes", "albedo_file", "albedo_sdk", "albedo_sqlite", "albedo_web", "gleam_http", "gleam_json", "gleam_stdlib", "mist", "sqlight"], source = "local", path = "../../extensions/personas" },
   { name = "albedo_ext_photon", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_bytes", "albedo_clock", "albedo_env", "albedo_file", "albedo_http", "albedo_ports", "albedo_process", "albedo_protect", "albedo_sdk", "albedo_sqlite", "gleam_erlang", "gleam_http", "gleam_json", "gleam_otp", "gleam_stdlib", "sqlight"], source = "local", path = "../../extensions/photon" },
   { name = "albedo_ext_proxy", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_bytes", "albedo_clock", "albedo_env", "albedo_model", "albedo_sdk", "albedo_sqlite", "gleam_erlang", "gleam_http", "gleam_json", "gleam_otp", "gleam_stdlib", "mist", "sqlight"], source = "local", path = "../../extensions/proxy" },
@@ -90,6 +90,7 @@ packages = [
   { name = "albedo_sqlite", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_clock", "albedo_process", "esqlite", "gleam_erlang", "gleam_otp", "gleam_stdlib", "sqlight"], source = "local", path = "../../packages/albedo_sqlite" },
   { name = "albedo_sse", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_bytes", "gleam_stdlib"], source = "local", path = "../../packages/albedo_sse" },
   { name = "albedo_web", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_bytes", "gleam_stdlib"], source = "local", path = "../../packages/albedo_web" },
+  { name = "albedo_wire", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_bytes", "albedo_json", "gleam_json", "gleam_stdlib"], source = "local", path = "../../packages/albedo_wire" },
   { name = "aws_event_stream", version = "0.1.0", build_tools = ["gleam"], requirements = ["gleam_stdlib"], source = "local", path = "../../packages/aws_event_stream" },
   { name = "aws_sigv4", version = "0.1.0", build_tools = ["gleam"], requirements = ["gleam_crypto", "gleam_stdlib"], source = "local", path = "../../packages/aws_sigv4" },
   { name = "esqlite", version = "0.9.0", build_tools = ["rebar3"], requirements = [], otp_app = "esqlite", source = "hex", outer_checksum = "CCF72258A4EE152EC7AD92AA9A03552EB6CA1B06B65C93AD5B6E55C302E05855" },
@@ -199,6 +200,7 @@ albedo_sdk = { path = "../../packages/albedo_sdk" }
 albedo_sqlite = { path = "../../packages/albedo_sqlite" }
 albedo_sse = { path = "../../packages/albedo_sse" }
 albedo_web = { path = "../../packages/albedo_web" }
+albedo_wire = { path = "../../packages/albedo_wire" }
 aws_event_stream = { path = "../../packages/aws_event_stream" }
 aws_sigv4 = { path = "../../packages/aws_sigv4" }
 gleam_crypto = { version = ">= 1.0.0 and < 2.0.0" }

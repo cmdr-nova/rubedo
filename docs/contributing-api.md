@@ -73,9 +73,18 @@ go -C cli generate ./internal/daemon
 npm --prefix web run generate
 ```
 
-The [static gate](../test/quick.sh) also checks Go generation and the
-[web generator](../web/scripts/apigen.mjs). Include generated files when their
-output changes.
+The Go generator also writes the directional Gleam wire codecs in
+[`albedo_wire`](../packages/albedo_wire/README.md), so run it inside
+`nix develop`, where `gleam` is on `PATH`. The [static gate](../test/quick.sh)
+also checks Go generation and the [web generator](../web/scripts/apigen.mjs).
+Include generated files when their output changes.
+
+Build a daemon response from the generated `albedo_wire` record and encode it
+with the generated encoder, as the `GET /models` and `GET /usage` handlers in
+[`http_resources.gleam`](../apps/albedo/src/albedo/http/http_resources.gleam)
+do. Do not write a new `json.object` for a schema that `albedo_wire` already
+encodes. Encoders do not truncate, so shorten bounded text before building the
+record.
 
 Keep discovery and launch outside the API connection. A failed authenticated
 request does not authorize starting or replacing a daemon. Follow
@@ -108,10 +117,12 @@ buffers.
 
 Put each check in the cheapest tier that can observe its defect
 ([test tiers](../robot-docs/testing.md)). Check identity, admission, and stream
-rules against the owning module in process. When an encoder gains a variant or a
-field, add it to the generator of the
-[`openapi_encodings` contract](../robot-docs/testing.md#cross-language-contracts),
-which validates every generated value against `docs/openapi.yaml`.
+rules against the owning module in process. The
+[`openapi_encodings` contract](../robot-docs/testing.md#cross-language-contracts)
+validates generated values of every component schema against
+`docs/openapi.yaml`, through the generated `albedo_wire` encoders. When a
+hand-written session event encoder gains a variant or a field, add it to that
+contract's session event generator.
 
 Use the shared real-daemon harness only for wiring that exists in the assembled
 daemon, and extend an existing scenario where possible. The Go end-to-end suite

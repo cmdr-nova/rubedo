@@ -9,6 +9,7 @@ include = [
   "tools/lint/test/",
   "tools/marmot/src/",
 ]
+exclude = ["packages/albedo_wire/src/albedo_wire/"]
 stats = true
 
 [tools.glinter.rules]

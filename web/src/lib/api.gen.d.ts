@@ -5963,10 +5963,11 @@ export interface components {
             };
             source: string;
         };
+        /** @enum {string} */
+        CachePolicyLayerName: "default" | "remote" | "cache-ttl" | "context-limits" | "local";
         CachePolicyEntry: {
             id: components["schemas"]["ID"];
-            /** @enum {string} */
-            layer: "default" | "remote" | "cache-ttl" | "context-limits" | "local";
+            layer: components["schemas"]["CachePolicyLayerName"];
             match: {
                 extension: string[] | null;
                 host: string[] | null;
@@ -5992,8 +5993,7 @@ export interface components {
             note: string;
         };
         CachePolicyLayer: {
-            /** @enum {string} */
-            name: "default" | "remote" | "cache-ttl" | "context-limits" | "local";
+            name: components["schemas"]["CachePolicyLayerName"];
             path: string;
             loaded: boolean;
             error: components["schemas"]["SafeReason"] | null;

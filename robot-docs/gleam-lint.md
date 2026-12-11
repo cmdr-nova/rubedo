@@ -5,8 +5,11 @@ glinter wrapper. The default profile in [gleam.toml](../apps/albedo/gleam.toml)
 includes `apps/albedo/src/`, `apps/albedo/test/`, the
 [workspace packages](workspace-packages.md) under `packages/` and `extensions/`,
 and the Gleam tooling under `tools/lint/src/`, `tools/lint/test/`, and
-`tools/marmot/src/`, excluding each package's `build/`, and promotes warnings to
-errors. [gleam.toml](../apps/albedo/gleam.toml) and the manual profiles
+`tools/marmot/src/`, excluding each package's `build/` and the modules that
+[cli/tools/apigen](../cli/tools/apigen/README.md) generates under
+`packages/albedo_wire/src/albedo_wire/`, and promotes warnings to errors. The
+manual profiles exclude those generated modules too; fix generated code in the
+generator. [gleam.toml](../apps/albedo/gleam.toml) and the manual profiles
 ([glinter-review.toml](../test/manual/glinter-review.toml) and
 [glinter-all.toml](../test/manual/glinter-all.toml)) ignore the project's
 `albedo_*` rules, except `albedo_package_external`, `albedo_nolint_reason`,
@@ -846,7 +849,7 @@ upward edges:
 | 0    | `albedo_env`, `albedo_image`, `albedo_protect`, `aws_event_stream`, `aws_sigv4`                                               | Same package only          |
 | 1    | `albedo_bytes`, `albedo_clock`, `albedo_jwt`                                                                                  | Same package and tier 0    |
 | 2    | `albedo_http`, `albedo_json`, `albedo_oauth`, `albedo_ports`, `albedo_process`, `albedo_property`, `albedo_sse`, `albedo_web` | Same package and tiers 0–1 |
-| 3    | `albedo_file`, `albedo_model`, `albedo_sqlite`                                                                                | Same package and tiers 0–2 |
+| 3    | `albedo_file`, `albedo_model`, `albedo_sqlite`, `albedo_wire`                                                                 | Same package and tiers 0–2 |
 | 4    | `albedo_model_stream`                                                                                                         | Same package and tiers 0–3 |
 | 5    | `albedo_anthropic`, `albedo_gemini`, `albedo_openai`                                                                          | Same package and tiers 0–4 |
 | 6    | `albedo_opencode`                                                                                                             | Same package and tiers 0–5 |

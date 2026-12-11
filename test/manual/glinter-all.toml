@@ -11,6 +11,7 @@ include = [
   "tools/lint/test/",
   "tools/marmot/src/",
 ]
+exclude = ["packages/albedo_wire/src/albedo_wire/"]
 
 [tools.glinter.rules]
 avoid_panic = "error"

@@ -108,6 +108,7 @@ albedo_sdk = { path = "../../packages/albedo_sdk" }
 albedo_sqlite = { path = "../../packages/albedo_sqlite" }
 albedo_sse = { path = "../../packages/albedo_sse" }
 albedo_web = { path = "../../packages/albedo_web" }
+albedo_wire = { path = "../../packages/albedo_wire" }
 aws_event_stream = { path = "../../packages/aws_event_stream" }
 aws_sigv4 = { path = "../../packages/aws_sigv4" }
 
@@ -129,7 +130,14 @@ include = [
   "tools/lint/test/",
   "tools/marmot/src/",
 ]
-exclude = ["packages/*/build/", "extensions/*/build/", "apps/albedo/build/"]
+# cli/tools/apigen writes the albedo_wire codecs;
+# packages/albedo_wire/README.md says why they are not linted.
+exclude = [
+  "packages/*/build/",
+  "extensions/*/build/",
+  "apps/albedo/build/",
+  "packages/albedo_wire/src/albedo_wire/",
+]
 stats = true
 warnings_as_errors = true
 

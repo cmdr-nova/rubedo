@@ -195,6 +195,17 @@ package's name, so the module `albedo_process/memo` compiles to the atom
   [http_transcript.gleam](../apps/albedo/src/albedo/http/http_transcript.gleam)
   serves clips through it.
 
+### HTTP API wire
+
+- [`albedo_wire`](../packages/albedo_wire/README.md) holds a Gleam type and
+  directional JSON codec (encoder for responses, decoder for requests, or both
+  when shared) for every operation-referenced component schema in
+  [`docs/openapi.yaml`](../docs/openapi.yaml), in one module per operation tag
+  plus `albedo_wire/common`. [`cli/tools/apigen`](../cli/tools/apigen/README.md)
+  generates every module except the hand-written core `albedo_wire`, which holds
+  the `Patch` type and the bounded decoders. Albedo's HTTP handlers build these
+  records instead of writing response JSON by hand. Only albedo depends on it.
+
 ### Test support
 
 One package holds test support. Name it under `[dev_dependencies]` only.
@@ -549,7 +560,9 @@ packages `albedo_openai`, `albedo_anthropic`, and `albedo_gemini` sit in the
 second layer. The shared libraries `albedo_models_dev`, `albedo_lcm`,
 `albedo_questions`, and `albedo_rolling` along with the
 [extension packages](#current-packages) sit in the third, and every other
-package sits in the first.
+package sits in the first. `albedo_wire` holds albedo's HTTP contract rather
+than an extension contract. It depends only on general packages, and only albedo
+depends on it, so it sits in the first layer too.
 
 The compiler holds the SDK below albedo because importing an albedo module from
 the SDK fails to build. The compiler and the checks below enforce the same
@@ -601,6 +614,7 @@ albedo_sse       -> albedo_bytes
 albedo_oauth     -> albedo_clock
 albedo_jwt       -> albedo_protect
 albedo_property  -> albedo_clock, albedo_env, albedo_protect
+albedo_wire      -> albedo_bytes, albedo_json
 aws_sigv4           (none)
 aws_event_stream    (none)
 albedo_model     -> albedo_http, albedo_json, albedo_process, albedo_protect

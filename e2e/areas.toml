@@ -365,6 +365,8 @@
   "openapi_fuzz_test.py",
 ]
 "apps/albedo/src/albedo/acp/*" = ["acp_test.py", "acp_daemon_test.py"]
+"packages/albedo_wire/**" = ["openapi_fuzz_test.py"]
+"cli/tools/apigen/**" = ["openapi_fuzz_test.py"]
 "e2e/_ws_support.py" = [
   "events_test.py",
   "stream_pressure_test.py",
