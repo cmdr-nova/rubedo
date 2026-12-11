@@ -225,7 +225,7 @@ pub fn check_candidate(
     Ok(False) -> Ok(Nil)
     _ ->
       case
-        endpoint.open(
+        endpoint.open_candidate(
           name,
           config,
           secrets,

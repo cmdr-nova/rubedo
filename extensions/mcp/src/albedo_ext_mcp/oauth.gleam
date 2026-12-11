@@ -73,13 +73,38 @@ type Registered {
   Registered(id: String, secret: Dynamic, method: Dynamic)
 }
 
+/// Whether a credential update must confirm `name` is already configured with
+/// `url` in `extensions.json`. Live connections require it so a stale client
+/// cannot clobber a newer URL's sign-in; `PATCH /settings/mcp` candidate probes
+/// skip it because they run before `extensions.json` is written.
+type UpdateGuard {
+  RequireConfigured
+  Candidate
+}
+
 // ---- tokens for requests ------------------------------------------------
 
-/// The client.Auth for one server's OAuth sign-in in `home`.
+/// The client.Auth for one configured server's OAuth sign-in in `home`.
 pub fn auth(home: String, name: String, url: String) -> client.Auth {
+  auth_with(home, name, url, RequireConfigured)
+}
+
+/// The client.Auth for an unpublished `PATCH /settings/mcp` candidate probe.
+pub fn candidate_auth(home: String, name: String, url: String) -> client.Auth {
+  auth_with(home, name, url, Candidate)
+}
+
+fn auth_with(
+  home: String,
+  name: String,
+  url: String,
+  guard: UpdateGuard,
+) -> client.Auth {
   client.Auth(
-    fn(refused) { access(home, name, url, refused) },
-    fn(status, challenge) { challenged(home, name, url, status, challenge) },
+    fn(refused) { access_with(home, name, url, refused, guard) },
+    fn(status, challenge) {
+      challenged_with(home, name, url, status, challenge, guard)
+    },
   )
 }
 
@@ -95,12 +120,22 @@ pub fn access(
   url: String,
   rejected: Option(String),
 ) -> Result(Option(String), String) {
+  access_with(home, name, url, rejected, RequireConfigured)
+}
+
+fn access_with(
+  home: String,
+  name: String,
+  url: String,
+  rejected: Option(String),
+  guard: UpdateGuard,
+) -> Result(Option(String), String) {
   case record(home, name, url) {
     None -> Ok(None)
     Some(saved) ->
       case usable(saved, rejected) {
         Ok(Some(token)) -> Ok(Some(token))
-        Ok(None) -> refreshed(home, name, url, rejected)
+        Ok(None) -> refreshed(home, name, url, rejected, guard)
         Error(reason) -> Error(reason)
       }
   }
@@ -132,6 +167,7 @@ fn refreshed(
   name: String,
   url: String,
   rejected: Option(String),
+  guard: UpdateGuard,
 ) -> Result(Option(String), String) {
   let run = fn() {
     case record(home, name, url) {
@@ -140,7 +176,7 @@ fn refreshed(
         case usable(saved, rejected) {
           Ok(Some(token)) -> Ok(Some(token))
           Error(reason) -> Error(reason)
-          Ok(None) -> refresh(home, name, url, saved, rejected)
+          Ok(None) -> refresh(home, name, url, saved, rejected, guard)
         }
     }
   }
@@ -162,14 +198,17 @@ fn refresh(
   url: String,
   saved: Object,
   rejected: Option(String),
+  guard: UpdateGuard,
 ) -> Result(Option(String), String) {
   case protocol.text(saved, "refresh") {
     Some(refresh_token) ->
-      refresh_with_token(home, name, url, saved, rejected, refresh_token)
+      refresh_with_token(home, name, url, saved, rejected, refresh_token, guard)
     None -> {
       let reason = "the sign-in expired; sign in again"
       use _ <- result.try(
-        update(home, name, url, fn(current) { needs_sign_in(current, reason) }),
+        update_with(home, name, url, guard, fn(current) {
+          needs_sign_in(current, reason)
+        }),
       )
       Error(reason)
     }
@@ -183,6 +222,7 @@ fn refresh_with_token(
   saved: Object,
   rejected: Option(String),
   refresh_token: String,
+  guard: UpdateGuard,
 ) -> Result(Option(String), String) {
   let resource =
     dict.get(saved, "resourceParameter")
@@ -200,13 +240,15 @@ fn refresh_with_token(
     Tokens(tokens) -> {
       let next =
         protocol.with_tokens(saved, tokens, protocol.field(saved, "scope"))
-      use _ <- result.try(update(home, name, url, fn(_) { next }))
+      use _ <- result.try(update_with(home, name, url, guard, fn(_) { next }))
       Ok(protocol.text(next, "access"))
     }
     Refused(_) -> {
       let reason = "the saved sign-in expired; sign in again"
       use _ <- result.try(
-        update(home, name, url, fn(current) { needs_sign_in(current, reason) }),
+        update_with(home, name, url, guard, fn(current) {
+          needs_sign_in(current, reason)
+        }),
       )
       Error(reason)
     }
@@ -228,12 +270,13 @@ fn refresh_with_token(
 /// insufficient_scope keeps the token and asks for the wider scope, the
 /// union of what was asked before and what the challenge names (2026-07-28
 /// basic/authorization, "Step-Up Authorization Flow").
-fn challenged(
+fn challenged_with(
   home: String,
   name: String,
   url: String,
   status: Int,
   header: String,
+  guard: UpdateGuard,
 ) -> String {
   let challenge = protocol.parse_challenge(header)
   let metadata = dict.get(challenge, "resource_metadata") |> option.from_result
@@ -250,7 +293,7 @@ fn challenged(
         <> wider
         <> "); sign in again to grant it"
       let saved =
-        update(home, name, url, fn(current) {
+        update_with(home, name, url, guard, fn(current) {
           current
           |> dict.insert("stepUp", dynamic.string(wider))
           |> dict.insert("reason", dynamic.string(reason))
@@ -271,7 +314,7 @@ fn challenged(
         _ -> "the server asks you to sign in"
       }
       let saved =
-        update(home, name, url, fn(current) {
+        update_with(home, name, url, guard, fn(current) {
           needs_sign_in(current, reason) |> with_challenge(metadata, scope)
         })
       case saved {
@@ -1014,8 +1057,21 @@ fn update(
   url: String,
   change: fn(Object) -> Object,
 ) -> Result(Nil, String) {
+  update_with(home, name, url, RequireConfigured, change)
+}
+
+fn update_with(
+  home: String,
+  name: String,
+  url: String,
+  guard: UpdateGuard,
+  change: fn(Object) -> Object,
+) -> Result(Nil, String) {
   credentials.update_section(home, "mcp", fn(servers) {
-    use _ <- result.try(still_configured(home, name, url))
+    use _ <- result.try(case guard {
+      RequireConfigured -> still_configured(home, name, url)
+      Candidate -> Ok(Nil)
+    })
     use secrets <- result.map(
       dict.get(servers, name)
       |> result.unwrap(protocol.to_dynamic(dict.new()))

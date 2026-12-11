@@ -87,7 +87,32 @@ pub fn open(
   owners: Owners,
   session: Option(client.Identity),
 ) -> Result(Endpoint, Refusal) {
-  albedo_protect.attempt(fn() { start(name, config, secrets, owners, session) })
+  open_with(name, config, secrets, owners, session, servers.transport)
+}
+
+/// Starts an unpublished `PATCH /settings/mcp` candidate client so a 401
+/// challenge can record `needs_sign_in` before `extensions.json` is written.
+pub fn open_candidate(
+  name: String,
+  config: Dynamic,
+  secrets: Dynamic,
+  owners: Owners,
+  session: Option(client.Identity),
+) -> Result(Endpoint, Refusal) {
+  open_with(name, config, secrets, owners, session, servers.candidate_transport)
+}
+
+fn open_with(
+  name: String,
+  config: Dynamic,
+  secrets: Dynamic,
+  owners: Owners,
+  session: Option(client.Identity),
+  make_transport: fn(String, Dynamic, Dynamic) -> Result(client.Transport, Nil),
+) -> Result(Endpoint, Refusal) {
+  albedo_protect.attempt(fn() {
+    start(name, config, secrets, owners, session, make_transport)
+  })
   |> result.unwrap(Error(Unreachable))
 }
 
@@ -97,12 +122,13 @@ fn start(
   secrets: Dynamic,
   owners: Owners,
   session: Option(client.Identity),
+  make_transport: fn(String, Dynamic, Dynamic) -> Result(client.Transport, Nil),
 ) -> Result(Endpoint, Refusal) {
   use #(startup, call) <- result.try(
     servers.timeouts(config) |> result.replace_error(Unreachable),
   )
   use transport <- result.try(
-    servers.transport(name, config, secrets)
+    make_transport(name, config, secrets)
     |> result.replace_error(Unreachable),
   )
   let started = case owners {

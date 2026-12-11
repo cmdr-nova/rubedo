@@ -307,11 +307,29 @@ pub fn transport(
   config: Dynamic,
   secrets: Dynamic,
 ) -> Result(client.Transport, Nil) {
+  transport_with(name, config, secrets, oauth.auth)
+}
+
+/// Transport for an unpublished `PATCH /settings/mcp` candidate probe.
+pub fn candidate_transport(
+  name: String,
+  config: Dynamic,
+  secrets: Dynamic,
+) -> Result(client.Transport, Nil) {
+  transport_with(name, config, secrets, oauth.candidate_auth)
+}
+
+fn transport_with(
+  name: String,
+  config: Dynamic,
+  secrets: Dynamic,
+  make_auth: fn(String, String, String) -> client.Auth,
+) -> Result(client.Transport, Nil) {
   use fields <- result.try(object(config))
   let kind = text(field_or(fields, "type", term.json_null()))
   case kind {
-    Ok("http") -> http_transport(name, False, fields, secrets)
-    Ok("editor_http") -> http_transport(name, True, fields, secrets)
+    Ok("http") -> http_transport(name, False, fields, secrets, make_auth)
+    Ok("editor_http") -> http_transport(name, True, fields, secrets, make_auth)
     Ok("stdio") -> stdio_transport(fields, secrets)
     Ok("socket") -> socket_transport(fields)
     _ -> Error(Nil)
@@ -331,6 +349,7 @@ fn http_transport(
   editor: Bool,
   fields: Dict(String, Dynamic),
   secrets: Dynamic,
+  make_auth: fn(String, String, String) -> client.Auth,
 ) -> Result(client.Transport, Nil) {
   use url <- result.try(text(field_or(fields, "url", term.json_null())))
   use <- check(url != "" && url_allowed(url))
@@ -344,7 +363,7 @@ fn http_transport(
   Ok(
     client.Http(url, headers, case authorised || oauth_off || editor {
       True -> None
-      False -> Some(oauth.auth(settings.home(), name, url))
+      False -> Some(make_auth(settings.home(), name, url))
     }),
   )
 }

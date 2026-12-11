@@ -144,6 +144,15 @@ pub fn stale_challenge_does_not_replace_changed_server_sign_in_test() -> Nil {
     == Ok(Some("old-token"))
 }
 
+pub fn candidate_challenge_records_sign_in_before_server_is_saved_test() -> Nil {
+  use home <- with_temp_home("candidate_challenge")
+  let client.Auth(token: _, challenged:) =
+    oauth.candidate_auth(home, "web", "https://new.example/mcp")
+  assert challenged(401, "Bearer") == "the server asks you to sign in"
+  assert oauth.access(home, "web", "https://new.example/mcp", None)
+    == Error("the server asks you to sign in")
+}
+
 pub fn only_bearer_tokens_are_sent_test() -> Nil {
   assert oauth.sendable(tokens([]))
   list.each(["bearer", "Bearer", "BEARER"], fn(kind) {
