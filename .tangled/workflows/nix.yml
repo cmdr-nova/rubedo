@@ -1,5 +1,10 @@
-# Evaluates the flake for every system and builds the package, which test.sh
-# never does: it runs from the checkout, not the packaged daemon and CLI.
+# Evaluates the flake and builds the packaged daemon, CLI, and web assets, which
+# test.sh never does: it runs from the checkout, not the packaged outputs.
+# Cross-system evaluation, default.nix evaluation, and the full `nix flake check`
+# suite (whose linters and workspace package tests duplicate checks.yml and
+# tests.yml) run when Nix, packaging, manifest, or lockfile inputs change, and
+# on manual runs. Every run builds the Home Manager check and the packaged
+# albedo outputs.
 when:
   - event: ['push', 'pull_request']
     branch: ['main']
@@ -15,20 +20,32 @@ environment:
     extra-trusted-public-keys = cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY= albedo.cachix.org-1:IS9j0mxv++EvWfedcgFRTQFBUBL+H/ahWy0LzK67qJ0=
 
 steps:
-  - name: evaluate every system
-    command:
-      nix flake check --all-systems --no-build --option
-      allow-import-from-derivation false
-  - name: evaluate default.nix
-    command:
-      nix-instantiate default.nix -A default --option
-      allow-import-from-derivation false
-  - name: run checks
-    command: nix flake check -L
-  - name: build albedo
-    command:
-      nix build -L --print-out-paths .#albedo .#albedo-lint .#albedo_sdk.library
-      .#albedo_sqlite.library .#albedo_ext_mcp.library > /tmp/albedo-store-paths
+  - name: evaluate and check Nix packaging
+    command: |
+      if test/ci-paths-changed.sh \
+        flake.nix flake.lock default.nix nix/ \
+        ':(glob)**/package.nix' ':(glob)**/shipment.nix' \
+        ':(glob)**/gleam.toml' ':(glob)**/manifest.toml' \
+        ':(glob)**/Cargo.toml' ':(glob)**/Cargo.lock' \
+        ':(glob)**/package.json' ':(glob)**/package-lock.json' \
+        ':(glob)**/gomod2nix.toml' ':(glob)**/uv.lock' \
+        python/pyproject.toml tools/marmot/albedo-output.patch \
+        apps/albedo/registry.awk apps/albedo/shipment-entrypoint.sh \
+        cli/internal/loginservice/testdata/home-manager/ \
+        .tangled/workflows/nix.yml; then
+        nix flake check --all-systems --no-build --option allow-import-from-derivation false
+        nix-instantiate default.nix -A default --option allow-import-from-derivation false
+        nix flake check -L
+      else
+        echo "no Nix, packaging, manifest, or lockfile changes; skipping cross-system eval and duplicate flake checks"
+      fi
+  - name: build albedo and Home Manager check
+    command: |
+      sys="$(uname -m)-linux"
+      nix build -L --print-out-paths \
+        ".#checks.${sys}.home-manager" \
+        .#albedo .#albedo-lint .#albedo_sdk.library \
+        .#albedo_sqlite.library .#albedo_ext_mcp.library > /tmp/albedo-store-paths
   - name: upload packages to Cachix
     command: |
       if [ "$TANGLED_PIPELINE_KIND" = push ] && [ "$TANGLED_REF" = refs/heads/main ]; then
