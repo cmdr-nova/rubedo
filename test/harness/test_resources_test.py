@@ -68,7 +68,7 @@ def test_lanes_follow_memory_and_cpus_and_fit_the_budget(
     reserved = (
         lanes * resources.E2E_LANE_MEMORY
         + workers["gleam"] * 4 * MIB
-        + workers["harness"] * 32 * MIB
+        + workers["harness"] * resources.HARNESS_WORKER_MEMORY
         + workers["build"] * 128 * MIB
     )
     assert reserved <= memory * 3 // 4

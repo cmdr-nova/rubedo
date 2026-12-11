@@ -17,6 +17,11 @@ MIB = 1024 * 1024
 # and builds, which the other half of the budget and the reserved quarter
 # cover. CI's runner has about 3.1 GiB available, so it gets 2 lanes.
 E2E_LANE_MEMORY = 512 * MIB
+# Python harness workers peak near 390 MiB RSS in CI (observed OOM kills at
+# 393-397 MiB anon-rss with 12-13 workers on 3.1 GiB runners). Budgeting 128 MiB
+# per worker keeps CI at 3 workers, well below the OOM ceiling while still
+# finishing minutes ahead of the gleam and packages suites.
+HARNESS_WORKER_MEMORY = 128 * MIB
 
 
 def cpu_count(*, include_quota: bool = True) -> int:
@@ -125,7 +130,7 @@ def plan(cpus: int, memory: int, quota_cpus: int) -> dict[str, int]:
         "e2e": 2 * lanes,
         "go": lanes,
         "gleam": max(1, min(128, quota_cpus * 4, unit_budget // (4 * MIB))),
-        "harness": max(1, min(32, cpus * 2, unit_budget // (32 * MIB))),
+        "harness": max(1, min(16, cpus, unit_budget // HARNESS_WORKER_MEMORY)),
         "build": max(1, min(8, quota_cpus, unit_budget // (128 * MIB))),
     }
 
