@@ -198,7 +198,12 @@ start() {
 # Names the suites still running every 30 s, so a long quiet stretch (CI's log
 # shows nothing until a suite ends) reads as progress rather than a stall.
 ticker() {
-  while sleep 30; do
+  local sleep_pid=""
+  trap '[[ -n $sleep_pid ]] && kill "$sleep_pid" 2>/dev/null || true; exit 0' TERM INT
+  while true; do
+    sleep 30 &
+    sleep_pid=$!
+    wait "$sleep_pid" || break
     local running=()
     for i in "${!pids[@]}"; do
       if kill -0 "${pids[$i]}" 2>/dev/null; then
