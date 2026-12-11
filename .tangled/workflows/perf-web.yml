@@ -42,16 +42,11 @@ cache:
 steps:
   - name: seed review home and check web performance budgets
     command: |
-      if [ "${TANGLED_PIPELINE_KIND:-}" = "push" ]; then
-        base="${TANGLED_OLD_SHA:-}"
-        if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ] \
-          || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
-          base="HEAD^"
-        fi
-        if git rev-parse --verify -q "$base" >/dev/null \
-          && git diff --quiet "$base" HEAD -- web/ test/manual/ux/ .tangled/workflows/perf-web.yml; then
-          echo "no web or ux-perf changes since ${base}; skipping"
-          exit 0
-        fi
+      if ! test/ci-paths-changed.sh \
+        web/ test/manual/ux/ .tangled/workflows/perf-web.yml \
+        ':(exclude)web/src/lib/api.gen.d.ts' \
+        ':(exclude)web/src/lib/api-digest.gen.ts'; then
+        echo "no web or ux-perf changes; skipping"
+        exit 0
       fi
       nix develop .#ci-perf-web -c python3 test/manual/ux/perf.py check --seed --out /dev/shm/web-perf-check.json
