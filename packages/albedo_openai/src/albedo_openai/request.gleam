@@ -329,29 +329,52 @@ fn text_part(protocol: Protocol, text: String) -> Json {
   json.object([#("type", json.string(kind)), #("text", json.string(text))])
 }
 
-/// input_audio takes only wav and mp3. other clips become a note here
+/// input_audio takes `types.chat_audio` on Chat Completions and
+/// `types.responses_audio` on Responses. other clips become a note here
 fn image_part(protocol: Protocol, image: types.Image) -> Json {
   let #(mime_type, _, _, _) = types.image_meta(image)
-  case types.media_kind(image), protocol, mime_type {
-    types.Picture, _, _ -> picture_part(protocol, image)
-    _, ChatCompletions, "audio/wav" -> audio_part(image, "wav")
-    _, ChatCompletions, "audio/mpeg" -> audio_part(image, "mp3")
-    _, _, _ ->
+  let audio = case protocol {
+    ChatCompletions -> types.chat_audio
+    Responses -> types.responses_audio
+  }
+  case types.media_kind(image), list.contains(audio, mime_type) {
+    types.Picture, _ -> picture_part(protocol, image)
+    _, True -> audio_part(protocol, image, mime_type)
+    _, False ->
       text_part(protocol, "[" <> mime_type <> " clip omitted: not sent here]")
   }
 }
 
-fn audio_part(image: types.Image, format: String) -> Json {
-  json.object([
-    #("type", json.string("input_audio")),
-    #(
-      "input_audio",
+fn audio_part(
+  protocol: Protocol,
+  image: types.Image,
+  mime_type: String,
+) -> Json {
+  let data = types.image_data(image)
+  case protocol {
+    Responses ->
       json.object([
-        #("data", types.base64_string(types.image_data(image))),
-        #("format", json.string(format)),
-      ]),
-    ),
-  ])
+        #("type", json.string("input_audio")),
+        #("audio_url", data_url(mime_type, data)),
+      ])
+    ChatCompletions ->
+      json.object([
+        #("type", json.string("input_audio")),
+        #(
+          "input_audio",
+          json.object([
+            #("data", types.base64_string(data)),
+            #(
+              "format",
+              json.string(case mime_type {
+                "audio/mpeg" -> "mp3"
+                _ -> "wav"
+              }),
+            ),
+          ]),
+        ),
+      ])
+  }
 }
 
 fn picture_part(protocol: Protocol, image: types.Image) -> Json {

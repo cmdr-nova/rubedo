@@ -292,7 +292,9 @@ fn resolve(
         types.max_image_edge,
         None,
         types.openai_vision,
-        [],
+        // `runtime.upstream` keeps these only for a model the backend lists
+        // with audio input; the backend refuses audio to the others.
+        types.responses_audio,
         False,
         types.request_clip_budget,
         types.max_clip_bytes,

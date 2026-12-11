@@ -101,8 +101,12 @@ upstream declares what its wire carries:
 - Chat Completions `input_audio` takes WAV and MP3 (`types.chat_audio`),
   covering the OpenAI-compatible extension on that protocol and OpenCode Go's
   Chat route.
-- Every other wire, including the Responses API and Anthropic Messages, takes
-  none.
+- Responses `input_audio` takes WAV, MP3, Ogg and MP4 audio as an `audio_url`
+  data url (`types.responses_audio`), covering the Codex extension. Its ChatGPT
+  backend refuses FLAC and AAC, and refuses any audio to a model its catalog
+  lists without audio input.
+- Every other wire, including the OpenAI-compatible extension's Responses route
+  and Anthropic Messages, takes none.
 
 [`runtime.upstream`](../apps/albedo/src/albedo/runtime.gleam) keeps only the
 types whose kind (`audio` or `video`) the model's catalog lists in
@@ -176,6 +180,7 @@ that carries no clips leaves both bounds at Albedo's ceilings.
 | Antigravity's Gemini models        | 64 MiB              | Measured: a 100 MB request with a 75 MiB WAV inline went through                                                                                                                                   |
 | OpenCode Go                        | 12 MiB              | Nothing published. Its edge took 16 MB bodies and refused about 17 MB ([#54784](https://github.com/anomalyco/opencode/issues/54784), [#59067](https://github.com/anomalyco/opencode/issues/59067)) |
 | OpenAI-compatible Chat Completions | 64 MiB              | Nothing published for `input_audio`                                                                                                                                                                |
+| Codex                              | 64 MiB              | Nothing published for the ChatGPT backend                                                                                                                                                          |
 
 The `clip_budget` reported by a `/shake` listing is the budget of the session's
 current model, or Albedo's ceiling when the session has no provider.

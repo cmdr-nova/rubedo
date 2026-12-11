@@ -196,6 +196,10 @@ pub const gemini_clips = clip_types
 
 pub const chat_audio = ["audio/wav", "audio/mpeg"]
 
+/// what a Responses `input_audio` data url takes; the ChatGPT backend refused
+/// flac and aac in december 2026.
+pub const responses_audio = ["audio/wav", "audio/mpeg", "audio/ogg", "audio/mp4"]
+
 pub type MediaKind {
   Picture
   Audio
