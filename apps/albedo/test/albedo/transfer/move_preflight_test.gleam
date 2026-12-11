@@ -1,24 +1,25 @@
 //// Before a move, preflight asks the target whether it would take the
 //// session (robot-docs/workspaces.md, "Moving a session"): its daemon
-//// reachable, its transfer protocol this daemon's, its schema taking every
-//// column the export sends, and the session able to run there. It writes
-//// nothing on either side. A defect offers a move the target will refuse at
-//// staging, refuses one it would take, or leaves a receipt behind. The
-//// target is an in-process daemon whose `/transfers/check` runs on its real
-//// store; the profile answer is scripted, since it reads the target's own
-//// provider configuration.
+//// reachable, and in one `POST /transfers/check` its transfer protocol this
+//// daemon's, its schema taking every column the export sends, and the
+//// session able to run there. It writes nothing on either side. A defect
+//// offers a move the target will refuse at staging, refuses one it would
+//// take, or leaves a receipt behind. The target is an in-process daemon
+//// whose check route runs on its real store; the profile answer is
+//// scripted, since it reads the target's own provider configuration.
 
 import albedo/support/store_fixture
+import albedo/transfer/move_relay
 import albedo/transfer/moves
 import albedo/transfer/relays
 import albedo/transfer/transfer_pair.{type Daemon}
-import albedo/transfer/transfers
 import albedo_sdk/store
 import albedo_sdk/transfer
 import albedo_sqlite
 import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/json
+import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
 
@@ -39,7 +40,7 @@ pub fn a_compatible_target_is_offered_and_nothing_is_written_test() -> Nil {
       transfer_pair.adapters(source),
       session,
       "vassago:/w",
-      reaching(target, transfer.protocol),
+      reaching(target),
     )
   assert found.available
   assert found.code == None
@@ -65,7 +66,7 @@ pub fn a_column_the_target_lacks_refuses_the_move_test() -> Nil {
       transfer_pair.adapters(source),
       session,
       "vassago:/w",
-      reaching(target, transfer.protocol),
+      reaching(target),
     )
   assert !found.available
   assert found.code == Some("transfer_target_older")
@@ -75,9 +76,11 @@ pub fn a_column_the_target_lacks_refuses_the_move_test() -> Nil {
   assert written(target) == 0
 }
 
+/// A target of another protocol refuses the check naming its own; one from
+/// before this protocol names none, or has no check route at all.
 pub fn another_protocol_is_refused_naming_the_side_to_update_test() -> Nil {
-  use source, target, session <- pair
-  let ask = fn(theirs) {
+  use source, _target, session <- pair
+  let ask = fn(answer) {
     let assert Ok(found) =
       moves.preflight_with(
         source.ledger,
@@ -85,16 +88,32 @@ pub fn another_protocol_is_refused_naming_the_side_to_update_test() -> Nil {
         transfer_pair.adapters(source),
         session,
         "vassago:/w",
-        reaching(target, theirs),
+        answering(answer),
       )
     found
   }
-  let older = ask(transfer.protocol - 1)
-  assert !older.available
-  assert older.code == Some("transfer_protocol")
-  let assert Some(reason) = older.reason
-  assert string.contains(reason, "update albedo on vassago")
-  let newer = ask(transfer.protocol + 1)
+  let refusal = fn(fields) {
+    json.object([
+      #("code", json.string("transfer_protocol")),
+      #("detail", json.string("the source speaks another protocol")),
+      ..fields
+    ])
+  }
+  let older = [
+    reply(422, refusal([])),
+    reply(422, refusal([#("protocol", json.int(transfer.protocol - 1))])),
+    reply(404, json.object([])),
+  ]
+  list.each(older, fn(answer) {
+    let found = ask(answer)
+    assert !found.available
+    assert found.code == Some("transfer_protocol")
+    let assert Some(reason) = found.reason
+    assert string.contains(reason, "update albedo on vassago")
+  })
+  let newer =
+    ask(reply(422, refusal([#("protocol", json.int(transfer.protocol + 1))])))
+  assert newer.code == Some("transfer_protocol")
   let assert Some(reason) = newer.reason
   assert string.contains(reason, "update albedo on this machine")
 }
@@ -144,14 +163,15 @@ fn written(daemon: Daemon) -> Int {
   n
 }
 
-/// A relay to `target`, speaking transfer protocol `protocol`.
-fn reaching(target: Daemon, protocol: Int) -> relays.Connector {
+/// A relay to `target`'s own check route; every session fits there.
+fn reaching(target: Daemon) -> relays.Connector {
+  let to = move_relay.target(target, move_relay.fitting)
   fn(_, _, _, _, _) {
     Ok(
       relays.Relay(
         home: target.home,
         send: fn(method, path, _content_type, body, _timeout) {
-          Ok(route(target, protocol, method, path, body))
+          Ok(move_relay.serve(to, method, path, body))
         },
         close: fn() { Nil },
       ),
@@ -159,63 +179,16 @@ fn reaching(target: Daemon, protocol: Int) -> relays.Connector {
   }
 }
 
-fn route(
-  target: Daemon,
-  protocol: Int,
-  method: String,
-  path: String,
-  body: BitArray,
-) -> #(Int, BitArray) {
-  let assert Ok(text) = bit_array.to_string(body)
-  case method, path {
-    "GET", "/transfers/protocol" ->
-      reply(200, json.object([#("protocol", json.int(protocol))]))
-    "POST", "/transfers/check" ->
-      case
-        transfers.check(target.ledger, transfer_pair.adapters(target), [], text)
-      {
-        Ok(Nil) -> reply(200, json.object([]))
-        Error(refusal) ->
-          reply(
-            422,
-            json.object([
-              #("code", json.string(refusal.code)),
-              #("detail", json.string(refusal.detail)),
-            ]),
-          )
-      }
-    "POST", "/transfers/runs-there" -> {
-      let assert Ok(sessions) =
-        json.parse(
-          text,
-          decode.field(
-            "sessions",
-            decode.list(decode.field(
-              "session_id",
-              decode.string,
-              decode.success,
-            )),
-            decode.success,
-          ),
-        )
-      reply(
-        200,
-        json.object([
-          #(
-            "sessions",
-            json.array(sessions, fn(session) {
-              json.object([
-                #("session_id", json.string(session)),
-                #("ok", json.bool(True)),
-                #("problem", json.null()),
-                #("alternatives", json.array([], json.string)),
-              ])
-            }),
-          ),
-        ]),
-      )
-    }
-    _, _ -> reply(404, json.object([]))
+/// A relay to a daemon that answers every call with `answer`.
+fn answering(answer: #(Int, BitArray)) -> relays.Connector {
+  fn(_, _, _, _, _) {
+    Ok(
+      relays.Relay(
+        home: "/elsewhere",
+        send: fn(_, _, _, _, _) { Ok(answer) },
+        close: fn() { Nil },
+      ),
+    )
   }
 }
 

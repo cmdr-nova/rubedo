@@ -375,15 +375,7 @@ func OperationRecovery(operation string) RecoveryPolicy {
 		return RecoveryPolicy("safe-read")
 	case "getTransferProtocol":
 		return RecoveryPolicy("safe-read")
-	case "checkTransferProfiles":
-		return RecoveryPolicy("no-automatic-replay")
 	case "getTransfer":
-		return RecoveryPolicy("safe-read")
-	case "getTransferExport":
-		return RecoveryPolicy("safe-read")
-	case "exportTransfer":
-		return RecoveryPolicy("no-automatic-replay")
-	case "getTransferSegment":
 		return RecoveryPolicy("safe-read")
 	case "finishTransfer":
 		return RecoveryPolicy("no-automatic-replay")
@@ -391,15 +383,9 @@ func OperationRecovery(operation string) RecoveryPolicy {
 		return RecoveryPolicy("safe-read")
 	case "stageTransfer":
 		return RecoveryPolicy("no-automatic-replay")
-	case "cancelTransferImport":
-		return RecoveryPolicy("no-automatic-replay")
 	case "activateTransfer":
 		return RecoveryPolicy("no-automatic-replay")
-	case "recordTransferFamily":
-		return RecoveryPolicy("no-automatic-replay")
 	case "recordTransferOccurrences":
-		return RecoveryPolicy("no-automatic-replay")
-	case "readyTransfer":
 		return RecoveryPolicy("no-automatic-replay")
 	case "putTransferSegment":
 		return RecoveryPolicy("no-automatic-replay")

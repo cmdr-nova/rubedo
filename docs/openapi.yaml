@@ -424,8 +424,9 @@ paths:
       tags:
         - transfers
       description:
-        A source's preflight reads it through the relay before it exports
-        anything.
+        A daemon forwarding mail to sessions that moved here reads it through
+        its relay before its first call. A move reads the protocol from every
+        answer of the transfer routes instead.
       responses:
         '200':
           description: This daemon's transfer protocol.
@@ -451,12 +452,13 @@ paths:
       tags:
         - transfers
       description:
-        Answers within about ten seconds. A target out of reach, a daemon there
-        that speaks another transfer protocol or can't take what the export
-        would send, a session mid-turn or one that already moved is available
-        false with the reason, not an error. The target is asked through its
-        read-only `POST /transfers/check`. A target from before that route is
-        not checked, and its staging refuses what it lacks once the move starts.
+        Answers within about twenty seconds. A target out of reach, a daemon
+        there that speaks another transfer protocol or can't take what the
+        export would send, a session mid-turn or one that already moved is
+        available false with the reason, not an error. The target is asked in
+        one call to its read-only `POST /transfers/check`, which also says
+        whether each session can run there. A target without that route is from
+        before this transfer protocol and refused as `transfer_protocol`.
       parameters:
         - name: session_id
           in: query
@@ -618,120 +620,6 @@ paths:
           $ref: '#/components/responses/Problem409'
       x-albedo-audience: internal-transfer
       x-albedo-recovery: no-automatic-replay
-  /transfers/{transfer_id}/export:
-    post:
-      operationId: exportTransfer
-      summary: Export a session and its same-workspace descendants for a move
-      tags:
-        - transfers
-      description:
-        One consistent snapshot per transfer id; a repeat answers the same
-        manifest. Every session in scope must be idle.
-      parameters:
-        - name: transfer_id
-          in: path
-          required: true
-          schema:
-            type: string
-            pattern: ^[0-9a-fA-F-]{8,64}$
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required:
-                - session_id
-              properties:
-                session_id:
-                  type: string
-      responses:
-        '200':
-          description: The manifest the target is given.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/TransferManifest'
-        '400':
-          $ref: '#/components/responses/Problem400'
-        '401':
-          $ref: '#/components/responses/Problem401'
-        '404':
-          $ref: '#/components/responses/Problem404'
-        '409':
-          $ref: '#/components/responses/Problem409'
-        '503':
-          $ref: '#/components/responses/Problem503'
-      x-albedo-audience: internal-transfer
-      x-albedo-recovery: no-automatic-replay
-    get:
-      operationId: getTransferExport
-      summary: Read an export's manifest
-      tags:
-        - transfers
-      parameters:
-        - name: transfer_id
-          in: path
-          required: true
-          schema:
-            type: string
-            pattern: ^[0-9a-fA-F-]{8,64}$
-      responses:
-        '200':
-          description: The manifest the target is given.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/TransferManifest'
-        '401':
-          $ref: '#/components/responses/Problem401'
-        '404':
-          $ref: '#/components/responses/Problem404'
-      x-albedo-audience: internal-transfer
-      x-albedo-recovery: safe-read
-  /transfers/{transfer_id}/export/segments/{index}:
-    get:
-      operationId: getTransferSegment
-      summary: Read one chunk of an exported segment
-      tags:
-        - transfers
-      description: At most 512 KiB from offset; an empty body past the end.
-      parameters:
-        - name: transfer_id
-          in: path
-          required: true
-          schema:
-            type: string
-            pattern: ^[0-9a-fA-F-]{8,64}$
-        - name: index
-          in: path
-          required: true
-          schema:
-            type: integer
-            minimum: 0
-        - name: offset
-          in: query
-          schema:
-            type: integer
-            minimum: 0
-            default: 0
-      responses:
-        '200':
-          description: Raw segment bytes.
-          content:
-            application/octet-stream:
-              schema:
-                type: string
-                format: binary
-        '400':
-          $ref: '#/components/responses/Problem400'
-        '401':
-          $ref: '#/components/responses/Problem401'
-        '404':
-          $ref: '#/components/responses/Problem404'
-      x-albedo-audience: internal-transfer
-      x-albedo-recovery: safe-read
   /transfers/{transfer_id}/import:
     put:
       operationId: stageTransfer
@@ -739,10 +627,12 @@ paths:
       tags:
         - transfers
       description:
-        Refuses an unknown owner or table version, a session that already lives
-        here, or too little free space, before any byte arrives. A repeat with
-        the same manifest and workspace answers the status; another workspace is
-        a conflict.
+        Refuses another transfer protocol, an unknown owner or table version, a
+        session that already lives here, or too little free space, before any
+        byte arrives. A repeat with the same manifest and workspace answers the
+        status; another workspace is a conflict. Like every transfer route a
+        source's move calls, each answer, a refusal too, names this daemon's
+        transfer protocol.
       parameters:
         - name: transfer_id
           in: path
@@ -771,17 +661,19 @@ paths:
               schema:
                 $ref: '#/components/schemas/TransferStatus'
         '400':
-          $ref: '#/components/responses/Problem400'
+          $ref: '#/components/responses/TransferRefused'
         '401':
           $ref: '#/components/responses/Problem401'
         '409':
-          $ref: '#/components/responses/Problem409'
+          $ref: '#/components/responses/TransferRefused'
+        '413':
+          $ref: '#/components/responses/Problem413'
         '415':
-          $ref: '#/components/responses/Problem415'
+          $ref: '#/components/responses/TransferRefused'
         '422':
-          $ref: '#/components/responses/Problem422'
+          $ref: '#/components/responses/TransferRefused'
         '507':
-          $ref: '#/components/responses/Problem507'
+          $ref: '#/components/responses/TransferRefused'
       x-albedo-audience: internal-transfer
       x-albedo-recovery: no-automatic-replay
     get:
@@ -789,6 +681,9 @@ paths:
       summary: Read a staged transfer's progress
       tags:
         - transfers
+      description:
+        What has arrived, for a source to resume its copy from after a dropped
+        connection or a restart, and how far activation got.
       parameters:
         - name: transfer_id
           in: path
@@ -806,40 +701,9 @@ paths:
         '401':
           $ref: '#/components/responses/Problem401'
         '404':
-          $ref: '#/components/responses/Problem404'
+          $ref: '#/components/responses/TransferRefused'
       x-albedo-audience: internal-transfer
       x-albedo-recovery: safe-read
-    delete:
-      operationId: cancelTransferImport
-      summary: Cancel an import that is not live yet
-      tags:
-        - transfers
-      description:
-        Removes the rows activation applied, last segment first, then the staged
-        files; poll until cancelled. Refused once the import is installing or
-        active.
-      parameters:
-        - name: transfer_id
-          in: path
-          required: true
-          schema:
-            type: string
-            pattern: ^[0-9a-fA-F-]{8,64}$
-      responses:
-        '202':
-          description: The import, cancelling.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/TransferStatus'
-        '401':
-          $ref: '#/components/responses/Problem401'
-        '404':
-          $ref: '#/components/responses/Problem404'
-        '409':
-          $ref: '#/components/responses/Problem409'
-      x-albedo-audience: internal-transfer
-      x-albedo-recovery: no-automatic-replay
   /transfers/{transfer_id}/import/segments/{index}:
     put:
       operationId: putTransferSegment
@@ -883,48 +747,15 @@ paths:
               schema:
                 $ref: '#/components/schemas/TransferStatus'
         '400':
-          $ref: '#/components/responses/Problem400'
+          $ref: '#/components/responses/TransferRefused'
         '401':
           $ref: '#/components/responses/Problem401'
         '404':
-          $ref: '#/components/responses/Problem404'
+          $ref: '#/components/responses/TransferRefused'
         '409':
-          $ref: '#/components/responses/Problem409'
+          $ref: '#/components/responses/TransferRefused'
         '413':
           $ref: '#/components/responses/Problem413'
-      x-albedo-audience: internal-transfer
-      x-albedo-recovery: no-automatic-replay
-  /transfers/{transfer_id}/import/ready:
-    post:
-      operationId: readyTransfer
-      summary: Verify every staged segment; the import stays inactive
-      tags:
-        - transfers
-      description:
-        A segment that fails its digest or framing is dropped and named, to be
-        sent again.
-      parameters:
-        - name: transfer_id
-          in: path
-          required: true
-          schema:
-            type: string
-            pattern: ^[0-9a-fA-F-]{8,64}$
-      responses:
-        '200':
-          description: The staged transfer.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/TransferStatus'
-        '400':
-          $ref: '#/components/responses/Problem400'
-        '401':
-          $ref: '#/components/responses/Problem401'
-        '404':
-          $ref: '#/components/responses/Problem404'
-        '409':
-          $ref: '#/components/responses/Problem409'
       x-albedo-audience: internal-transfer
       x-albedo-recovery: no-automatic-replay
   /transfers/{transfer_id}/import/occurrences:
@@ -978,89 +809,25 @@ paths:
           $ref: '#/components/responses/Problem409'
       x-albedo-audience: internal-transfer
       x-albedo-recovery: no-automatic-replay
-  /transfers/runs-there:
-    post:
-      operationId: checkTransferProfiles
-      summary: Whether sessions moving here can run on the profiles they name
-      tags:
-        - transfers
-      description:
-        Called by a source through the relay. For each session, ok when this
-        daemon has the profile and it offers the model; otherwise problem says
-        which is missing and alternatives lists the profiles here offering the
-        model.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/TransferRunsThereRequest'
-      responses:
-        '200':
-          description: One answer per session, in order.
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: false
-                required:
-                  - sessions
-                properties:
-                  sessions:
-                    type: array
-                    items:
-                      type: object
-                      additionalProperties: false
-                      required:
-                        - session_id
-                        - ok
-                        - profile
-                        - model
-                        - problem
-                        - alternatives
-                      properties:
-                        session_id:
-                          $ref: '#/components/schemas/ID'
-                        ok:
-                          type: boolean
-                        profile:
-                          type: string
-                        model:
-                          type: string
-                        problem:
-                          type:
-                            - string
-                            - 'null'
-                          enum:
-                            - no_profile
-                            - no_model
-                            - null
-                        alternatives:
-                          type: array
-                          items:
-                            type: string
-        '400':
-          $ref: '#/components/responses/Problem400'
-        '401':
-          $ref: '#/components/responses/Problem401'
-      x-albedo-audience: internal-transfer
-      x-albedo-recovery: no-automatic-replay
   /transfers/check:
     post:
       operationId: checkTransferShape
-      summary: Whether this daemon would stage rows of these shapes
+      summary:
+        Whether this daemon would stage rows of these shapes, and run these
+        sessions
       tags:
         - transfers
       description:
-        Called by a source's preflight through the relay. Runs the owner, table,
-        version and column checks of staging and nothing else. It reads table
-        columns only, and writes no receipt, staging directory or expiry, and
-        checks no free space. A daemon from before this route answers 404 or
-        405, and the source then leaves the decision to staging. The 422
-        problem's code is `transfer_unsupported` for an owner or table this
-        build lacks, `transfer_extension_unavailable` for an extension built in
-        here that failed to load, `transfer_version` for a version or column
-        this daemon lacks, or `transfer_protocol` for another transfer protocol.
+        Called by a source's preflight through the relay, its one call to the
+        target. Runs the protocol, owner, table, version and column checks of
+        staging and nothing else. It reads table columns only, and writes no
+        receipt, staging directory or expiry, and checks no free space. It then
+        answers, for each session named, whether its profile here offers its
+        model. The 422 problem's code is `transfer_unsupported` for an owner or
+        table this build lacks, `transfer_extension_unavailable` for an
+        extension built in here that failed to load, `transfer_version` for a
+        version or column this daemon lacks, or `transfer_protocol` for another
+        transfer protocol.
       requestBody:
         required: true
         content:
@@ -1069,24 +836,35 @@ paths:
               $ref: '#/components/schemas/TransferShape'
       responses:
         '200':
-          description: This daemon would stage rows of these shapes.
+          description:
+            This daemon would stage rows of these shapes; one fit per session,
+            in order.
           content:
             application/json:
               schema:
                 type: object
                 additionalProperties: false
                 required:
-                  - accepted
+                  - protocol
+                  - sessions
                 properties:
-                  accepted:
-                    type: boolean
-                    const: true
+                  protocol:
+                    type: integer
+                    minimum: 3
+                  sessions:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/TransferFit'
         '400':
-          $ref: '#/components/responses/Problem400'
+          $ref: '#/components/responses/TransferRefused'
         '401':
           $ref: '#/components/responses/Problem401'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/TransferRefused'
         '422':
-          $ref: '#/components/responses/Problem422'
+          $ref: '#/components/responses/TransferRefused'
       x-albedo-audience: internal-transfer
       x-albedo-recovery: no-automatic-replay
   /mail/forwarded:
@@ -1203,85 +981,6 @@ paths:
           $ref: '#/components/responses/Problem503'
       x-albedo-audience: internal-transfer
       x-albedo-recovery: no-automatic-replay
-  /transfers/{transfer_id}/import/family:
-    post:
-      operationId: recordTransferFamily
-      summary: Record the relatives the moved sessions left on the source
-      tags:
-        - transfers
-      description:
-        Called by the source as the import goes live. Each stub names a moved
-        session, a relative of it on the source (its parent, a child, or a
-        sibling) and the name it addresses it by, so "parent" and those names
-        keep resolving here to the same session ids. A repeat updates them.
-      parameters:
-        - name: transfer_id
-          in: path
-          required: true
-          schema:
-            type: string
-            pattern: ^[0-9a-fA-F-]{8,64}$
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required:
-                - origin
-                - host
-                - stubs
-              properties:
-                origin:
-                  type: string
-                host:
-                  type: string
-                stubs:
-                  type: array
-                  items:
-                    type: object
-                    additionalProperties: false
-                    required:
-                      - session_id
-                      - member
-                      - relation
-                      - name
-                    properties:
-                      session_id:
-                        $ref: '#/components/schemas/ID'
-                      member:
-                        $ref: '#/components/schemas/ID'
-                      relation:
-                        type: string
-                        enum:
-                          - parent
-                          - child
-                          - sibling
-                      name:
-                        type: string
-      responses:
-        '200':
-          description: How many stubs were recorded.
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: false
-                required:
-                  - recorded
-                properties:
-                  recorded:
-                    type: integer
-                    minimum: 0
-        '400':
-          $ref: '#/components/responses/Problem400'
-        '401':
-          $ref: '#/components/responses/Problem401'
-        '503':
-          $ref: '#/components/responses/Problem503'
-      x-albedo-audience: internal-transfer
-      x-albedo-recovery: no-automatic-replay
   /extensions/agents/sessions/{session_id}/{op}:
     post:
       operationId: runMovedAgentCall
@@ -1334,19 +1033,24 @@ paths:
   /transfers/{transfer_id}/import/activate:
     post:
       operationId: activateTransfer
-      summary: Make a ready import live, in bounded batches
+      summary: Verify a staged import and make it live, in bounded batches
       tags:
         - transfers
       description:
-        Answers at once and goes on in the background; poll the import until its
-        state is active. The sessions stay invisible and inert (stage importing)
-        until one commit makes them live. A repeat answers the status and never
-        applies a row twice. A row whose key this daemon already holds sends the
-        import back to ready with error transfer_collision, nothing applied. A
-        body names what each session runs on here; a ready import with a session
-        that can't is refused with 422 profile_unavailable before anything
-        applies, and the profiles it names are switched in the commit that makes
-        the sessions live.
+        One call carries what activation needs. An import still staging is
+        verified first; a segment that fails its digest or framing is dropped
+        and named (409 `segment_invalid` or `segment_incomplete`), to be sent
+        again. An import not live yet whose sessions can't run on the profiles
+        the body names is refused with 422 `profile_unavailable`, carrying each
+        session's fit, before anything applies. The work goes on in the
+        background; the answer waits up to ten seconds for it, 200 once the
+        import is active and 202 to poll `GET` the import otherwise. The
+        sessions stay invisible and inert (stage importing) until one commit
+        makes them live, switches the profiles the body names and records their
+        relatives on the source. A repeat answers the status and never applies a
+        row twice; only the first activation records the profiles and relatives.
+        A row whose key this daemon already holds sends the import back to ready
+        with error transfer_collision, nothing applied.
       parameters:
         - name: transfer_id
           in: path
@@ -1355,12 +1059,18 @@ paths:
             type: string
             pattern: ^[0-9a-fA-F-]{8,64}$
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/TransferRunsThereRequest'
+              $ref: '#/components/schemas/TransferActivation'
       responses:
+        '200':
+          description: The import, active.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransferStatus'
         '202':
           description: The import, activating.
           content:
@@ -1368,15 +1078,17 @@ paths:
               schema:
                 $ref: '#/components/schemas/TransferStatus'
         '400':
-          $ref: '#/components/responses/Problem400'
+          $ref: '#/components/responses/TransferRefused'
         '401':
           $ref: '#/components/responses/Problem401'
         '404':
-          $ref: '#/components/responses/Problem404'
+          $ref: '#/components/responses/TransferRefused'
         '409':
-          $ref: '#/components/responses/Problem409'
+          $ref: '#/components/responses/TransferRefused'
+        '415':
+          $ref: '#/components/responses/TransferRefused'
         '422':
-          $ref: '#/components/responses/Problem422'
+          $ref: '#/components/responses/TransferRefused'
       x-albedo-audience: internal-transfer
       x-albedo-recovery: no-automatic-replay
   /terminals/{terminal_id}:
@@ -10688,12 +10400,13 @@ components:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
-    Problem507:
-      description: Not enough free space or staging room
+    TransferRefused:
+      description:
+        A transfer route's refusal, naming this daemon's transfer protocol
       content:
         application/problem+json:
           schema:
-            $ref: '#/components/schemas/Problem'
+            $ref: '#/components/schemas/TransferProblem'
     Problem409:
       description: Conflicting intent, busy state or stale catalog
       content:
@@ -11319,7 +11032,7 @@ components:
     TransferPreflight:
       type: object
       additionalProperties: false
-      required: [available, reason, target_daemon, bytes, sessions, runs_there]
+      required: [available, reason, target_daemon, sessions, runs_there]
       properties:
         available: { type: boolean }
         reason:
@@ -11337,9 +11050,6 @@ components:
             `profile_unavailable`. Daemons before this field omit it.
         target_daemon:
           $ref: '#/components/schemas/TransferTargetDaemon'
-        bytes:
-          type: [integer, 'null']
-          description: The move's size, when known before export.
         sessions:
           type: array
           description:
@@ -11419,12 +11129,16 @@ components:
       additionalProperties: false
       required: [protocol, segments]
       description:
-        What a source's export would list, without the data. Each table is a
-        rows segment. An owner that carries files and no tables, but has files
-        to send, is one file segment, whose owner is checked as staging checks a
-        file's owner.
+        What a source's export would list, without the data, and what each
+        session it would move runs on. Each table is a rows segment. An owner
+        that carries files and no tables, but has files to send, is one file
+        segment, whose owner is checked as staging checks a file's owner.
       properties:
         protocol: { type: integer }
+        sessions:
+          type: array
+          items:
+            $ref: '#/components/schemas/TransferSessionProfile'
         segments:
           type: array
           items:
@@ -11439,13 +11153,19 @@ components:
               columns:
                 type: array
                 items: { type: string }
-    TransferRunsThereRequest:
+    TransferActivation:
       type: object
       additionalProperties: false
-      required: [sessions]
+      required: [protocol, sessions]
       properties:
+        protocol:
+          type: integer
+          description:
+            The source's transfer protocol; another is refused with 422
+            `transfer_protocol`.
         sessions:
           type: array
+          description: What each session runs on here.
           items:
             $ref: '#/components/schemas/TransferSessionProfile'
         profiles:
@@ -11454,6 +11174,96 @@ components:
             Sessions to switch to another profile as they go live, session id to
             profile.
           additionalProperties: { type: string }
+        family:
+          $ref: '#/components/schemas/TransferFamily'
+    TransferFamily:
+      type: object
+      additionalProperties: false
+      required: [origin, host, stubs]
+      description:
+        The relatives each moved session left on the source, recorded as the
+        sessions go live, so "parent" and the names it addresses them by keep
+        resolving here to the same session ids.
+      properties:
+        origin:
+          type: string
+          description: The source daemon's identity.
+        host:
+          type: string
+          description: The source daemon's host name.
+        stubs:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [session_id, member, relation, name]
+            properties:
+              session_id:
+                $ref: '#/components/schemas/ID'
+              member:
+                $ref: '#/components/schemas/ID'
+              relation:
+                type: string
+                enum: [parent, child, sibling]
+              name: { type: string }
+    TransferFit:
+      type: object
+      additionalProperties: false
+      required: [session_id, ok, profile, model, problem, alternatives]
+      description:
+        Whether a session can run on this daemon on the profile it names; when
+        not, which is missing, and the profiles here offering its model.
+      properties:
+        session_id:
+          $ref: '#/components/schemas/ID'
+        ok:
+          type: boolean
+        profile:
+          type: string
+        model:
+          type: string
+        problem:
+          type: [string, 'null']
+          enum: [no_profile, no_model, null]
+        alternatives:
+          type: array
+          items:
+            type: string
+    TransferProblem:
+      type: object
+      additionalProperties: false
+      required: [type, title, status, detail, code, protocol]
+      description:
+        A refusal from a transfer route a source's move calls. It names this
+        daemon's transfer protocol, as every answer of those routes does, so a
+        source tells a daemon of another protocol, or one from before this rule,
+        which names none, from other refusals.
+      properties:
+        type:
+          const: about:blank
+        title:
+          type: string
+          maxLength: 256
+        status:
+          type: integer
+          minimum: 400
+          maximum: 599
+        detail:
+          type: string
+          maxLength: 4096
+        code:
+          type: string
+          minLength: 1
+          maxLength: 100
+        protocol:
+          type: integer
+          minimum: 3
+        sessions:
+          type: array
+          description:
+            With `profile_unavailable` from activation, each session's fit here.
+          items:
+            $ref: '#/components/schemas/TransferFit'
     TransferSessionProfile:
       type: object
       additionalProperties: false
@@ -11552,8 +11362,8 @@ components:
         new_url:
           type: [string, 'null']
           description:
-            The webhook url on the target to point senders at; null when the
-            target has none.
+            The webhook url on the target to point senders at, its path joined
+            to the target's intake listener; null when the target has none.
         status:
           type: string
           enum: [pending, disarmed, failed]
@@ -11649,37 +11459,26 @@ components:
               digest: { type: string, description: 'SHA-256, lowercase hex.' }
     TransferStatus:
       type: object
-      required: [state, bytes, received, rows, session_id, home, lost, error]
+      required:
+        [protocol, state, bytes, received, session_id, lost, error, intake_url]
       properties:
+        protocol:
+          type: integer
+          minimum: 3
+          description: This daemon's transfer protocol.
         state:
           type: string
-          enum:
-            [
-              staging,
-              ready,
-              importing,
-              installing,
-              active,
-              cancelling,
-              cancelled,
-            ]
+          enum: [staging, ready, importing, installing, active]
           description: importing and installing are still inert; active is live.
         bytes: { type: integer }
         received:
           type: array
           items: { type: integer }
-        rows:
-          type: object
-          required: [done, total]
-          properties:
-            done: { type: integer }
-            total: { type: integer }
         session_id:
           {
             type: string,
             description: 'The root session, the same id as on the source.',
           }
-        home: { type: string, description: This daemon's home. }
         lost:
           type: array
           items: { type: string }
@@ -11691,6 +11490,12 @@ components:
           properties:
             code: { type: string }
             detail: { type: string }
+        intake_url:
+          type: [string, 'null']
+          description:
+            Once the import is active, the origin of this daemon's intake
+            listener, which a moved binding's path is joined to for its url
+            here; null before then or without a listener.
     TerminalClose:
       type: object
       required:

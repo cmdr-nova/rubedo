@@ -346,20 +346,16 @@ pub fn resume(
   role role: String,
   importing importing: String,
   installing installing: String,
-  cancelling cancelling: String,
   active active: String,
-  cancelled cancelled: String,
 ) -> Result(List(ResumeRow), String) {
   albedo_sqlite.rows(
-    "SELECT id AS id, state AS state FROM transfers WHERE role=@role AND state IN (@importing,@installing,@cancelling,@active,@cancelled)",
+    "SELECT id AS id, state AS state FROM transfers WHERE role=@role AND state IN (@importing,@installing,@active)",
     on: db,
     with: [
       sqlight.text(role),
       sqlight.text(importing),
       sqlight.text(installing),
-      sqlight.text(cancelling),
       sqlight.text(active),
-      sqlight.text(cancelled),
     ],
     expecting: {
       use id <- decode.field(0, decode.string)

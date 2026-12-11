@@ -8,9 +8,8 @@ ALBEDO_HOME set to the home the `hosts` directory names for the target host,
 so the relay the move stages there calls that daemon. The host's login shell
 reads no profile, so the PATH the ssh sets is the host's.
 
-The transfer helpers pump a move by hand, as the move's transport does:
-export on the source, stage on the target, send every segment, ready and
-activate. The move helpers ask the source daemon to drive one instead.
+The move helpers ask the source daemon to drive a move; the daemon-to-daemon
+transfer routes are its driver's alone.
 """
 
 import contextlib
@@ -25,12 +24,12 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from harness import ROOT, operation_id
+from harness import ROOT
 
 # An ssh whose every connection fails, as an unreachable host's does, while
 # the `down` switch exists.
@@ -61,9 +60,6 @@ LOGIN_SHELL = """#!/bin/sh
 [ "$1" = -l ] && shift
 exec /bin/sh "$@"
 """
-
-# The size of the chunks a segment is sent to the target in.
-CHUNK = 524288
 
 MOVE_SETTLED = ("checklist", "active", "failed")
 
@@ -207,15 +203,6 @@ def answer(
     return json.loads(request(daemon, method, path, data, headers=headers))
 
 
-def refusal(call: Callable[[], Any]) -> tuple[int, Any]:
-    """The status and problem body `call` was refused with."""
-    try:
-        call()
-    except Refused as refused:
-        return refused.code, refused.body
-    raise AssertionError("the request was not refused")
-
-
 def idle(
     daemon: Any,
     session: str,
@@ -237,94 +224,6 @@ def idle(
         return None
 
     return wait_for(settled, timeout, message or f"session {session} did not settle")
-
-
-# ---- a transfer pumped by hand ------------------------------------------------
-
-
-def export(source: Any, transfer: str, session: str) -> bytes:
-    """The manifest text of `session`'s export under `transfer`."""
-    return request(
-        source,
-        "POST",
-        f"/transfers/{transfer}/export",
-        json.dumps({"session_id": session}).encode(),
-    )
-
-
-def fetch(source: Any, transfer: str, index: int, size: int) -> bytes:
-    """Segment `index` of an export, `size` bytes, read in the source's chunks."""
-    data = b""
-    while len(data) < size:
-        data += request(
-            source,
-            "GET",
-            f"/transfers/{transfer}/export/segments/{index}?offset={len(data)}",
-        )
-    return data
-
-
-def exported(
-    source: Any, session: str, transfer: str | None = None
-) -> tuple[str, dict[str, Any], list[bytes]]:
-    """Exports `session`: the transfer id, its manifest and every segment's
-    bytes."""
-    transfer = transfer or operation_id()
-    manifest = json.loads(export(source, transfer, session))
-    segments = [
-        fetch(source, transfer, index, segment["bytes"])
-        for index, segment in enumerate(manifest["segments"])
-    ]
-    return transfer, manifest, segments
-
-
-def stage(
-    target: Any, transfer: str, manifest_text: bytes, workspace: str | Path
-) -> Any:
-    """Stages a manifest on the target, to activate into `workspace`."""
-    query = urllib.parse.urlencode({"workspace": str(workspace)})
-    return json.loads(
-        request(target, "PUT", f"/transfers/{transfer}/import?{query}", manifest_text)
-    )
-
-
-def send(target: Any, transfer: str, index: int, data: bytes) -> None:
-    """Sends segment `index`'s bytes to the target in `CHUNK`s."""
-    for offset in range(0, len(data), CHUNK):
-        request(
-            target,
-            "PUT",
-            f"/transfers/{transfer}/import/segments/{index}?offset={offset}",
-            data[offset : offset + CHUNK],
-            "application/octet-stream",
-        )
-
-
-def ready(target: Any, transfer: str) -> Any:
-    return answer(target, "POST", f"/transfers/{transfer}/import/ready")
-
-
-def activate(target: Any, transfer: str) -> Any:
-    return answer(target, "POST", f"/transfers/{transfer}/import/activate")
-
-
-def import_status(target: Any, transfer: str) -> Any:
-    return answer(target, "GET", f"/transfers/{transfer}/import")
-
-
-def deliver(
-    target: Any,
-    transfer: str,
-    manifest_text: bytes,
-    segments: Iterable[bytes],
-    workspace: str | Path,
-) -> Any:
-    """Stages the manifest into `workspace`, sends every segment and asks the
-    target to ready it; answers the target's status after ready."""
-    stage(target, transfer, manifest_text, workspace)
-    for index, data in enumerate(segments):
-        send(target, transfer, index, data)
-    return ready(target, transfer)
 
 
 # ---- a move the source drives -----------------------------------------------

@@ -87,7 +87,7 @@ fn activate(
 }
 
 /// The hooks of `sessions` that still take deliveries here, with their url
-/// here and the route that answers their url on the target.
+/// here and their path on the target's intake listener.
 fn bindings(
   context: transfer.BindingsContext,
 ) -> Result(List(transfer.Binding), String) {
@@ -109,7 +109,7 @@ fn bindings(
           |> option.lazy_unwrap(fn() { webhook_intake.delivery_path(hook.id) }),
         ),
         new_url: None,
-        locate: Some("/extensions/webhooks/hooks/" <> hook.id),
+        locate: Some(webhook_intake.delivery_path(hook.id)),
       )
     }),
   )

@@ -291,35 +291,6 @@ pub fn survey_test() -> Nil {
   Nil
 }
 
-pub fn discard_test() -> Nil {
-  use db, dir <- fixture
-  exec(
-    db,
-    "CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT); CREATE TABLE n (a TEXT, b TEXT)",
-  )
-  exec(
-    db,
-    "INSERT INTO t VALUES (1, 'x'), (2, 'y'); INSERT INTO n VALUES ('p', NULL), ('q', 'r')",
-  )
-  let keyed = albedo_file.join(dir, "keyed")
-  let bare = albedo_file.join(dir, "bare")
-  let assert Ok(t) = export(db, "1", keyed, "t")
-  let assert Ok(n) = export(db, "1", bare, "n")
-  let shift = codec.Changes([#("id", 5)], [], [], "/w", "/w")
-  let same = codec.Changes([], [], [], "/w", "/w")
-  let start = codec.Cursor(0, 0)
-  let assert Ok(_) =
-    codec.insert(db, keyed, t, shift, False, start, 10, 1_048_576)
-  let assert Ok(_) =
-    codec.insert(db, bare, n, same, False, start, 10, 1_048_576)
-  let assert Ok(codec.Cursor(rows: 2, ..)) =
-    codec.discard(db, keyed, t, shift, start, 10, 1_048_576)
-  assert column(db, "SELECT id FROM t ORDER BY id", decode.int) == [1, 2]
-  // Without a key, one row equal in every column, NULLs included, goes.
-  let assert Ok(_) = codec.discard(db, bare, n, same, start, 10, 1_048_576)
-  assert column(db, "SELECT a FROM n ORDER BY a", decode.string) == ["p", "q"]
-}
-
 fn exec(db: sqlight.Connection, sql: String) -> Nil {
   let assert Ok(Nil) = sqlight.exec(sql, db)
   Nil
@@ -343,16 +314,6 @@ fn select_t(
       [],
       row,
     )
-  rows
-}
-
-fn column(
-  db: sqlight.Connection,
-  sql: String,
-  value: decode.Decoder(a),
-) -> List(a) {
-  let assert Ok(rows) =
-    sqlight.query(sql, db, [], decode.field(0, value, decode.success))
   rows
 }
 

@@ -977,37 +977,24 @@ fn daemon_route(
     Get, ["transfers", "protocol"] -> http_moves.protocol()
     Get, ["transfers", "preflight"] ->
       http_moves.preflight(config, registry, req)
-    Post, ["transfers", "check"] -> http_transfers.check(registry, req)
-    Post, ["transfers", "runs-there"] ->
-      http_moves.runs_there(config, registry, req)
+    Post, ["transfers", "check"] -> http_transfers.check(config, registry, req)
     Get, ["transfers", id] -> http_moves.read(registry, id)
     Post, ["transfers", id, "finish"] -> http_moves.finish(registry, id)
     Post, ["mail", "forwarded"] -> http_forwarding.admit(registry, req)
     Post, ["mail", "forwarded", "collect"] ->
       http_forwarding.collect(registry, req)
-    Post, ["transfers", _, "import", "family"] ->
-      http_forwarding.family(registry, req)
     Post, ["transfers", id, "import", "occurrences"] ->
       http_moves.occurrences(registry, id, req)
     Post, ["sessions", id, "move"] ->
       http_moves.start(config, registry, id, req)
-    Post, ["transfers", id, "export"] ->
-      http_transfers.export(config, registry, id, req)
-    Get, ["transfers", id, "export"] -> http_transfers.exported(registry, id)
-    Get, ["transfers", id, "export", "segments", index] ->
-      http_transfers.export_chunk(config, registry, id, index, req)
     Put, ["transfers", id, "import"] ->
       http_transfers.stage(config, registry, id, req)
     Get, ["transfers", id, "import"] ->
       http_transfers.staged(config, registry, id)
     Put, ["transfers", id, "import", "segments", index] ->
       http_transfers.receive(config, registry, id, index, req)
-    Post, ["transfers", id, "import", "ready"] ->
-      http_transfers.ready(config, registry, id, req)
     Post, ["transfers", id, "import", "activate"] ->
       http_transfers.activate(config, registry, id, req)
-    Delete, ["transfers", id, "import"] ->
-      http_transfers.cancel(config, registry, id)
     Get, ["sessions"] -> http_session_collection.read(config, registry, req)
     Put, ["sessions", id] -> http_sessions.create(config, registry, id, req)
     Post, ["sessions", id, "title-generation"] ->

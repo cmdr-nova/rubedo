@@ -948,7 +948,8 @@ fn transfer_status(code: String) -> Int {
     "transfer_version"
     | "transfer_unsupported"
     | "transfer_extension_unavailable"
-    | "transfer_protocol" -> 422
+    | "transfer_protocol"
+    | "profile_unavailable" -> 422
     "transfer_space" | "transfer_quota" -> 507
     "invalid_request" | "invalid_manifest" -> 400
     _ -> 500

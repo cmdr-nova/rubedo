@@ -40,7 +40,7 @@ const chunk_bytes = 524_288
 
 const max_int = 9_223_372_036_854_775_807
 
-/// Where an import or discard of one segment stands: the rows done and the
+/// Where an import of one segment stands: the rows done and the
 /// byte position of the next one.
 pub type Cursor {
   Cursor(rows: Int, bytes: Int)
@@ -786,57 +786,6 @@ pub fn insert(
     }),
   )
   cursor
-}
-
-/// Deletes the rows `insert` added, with the same bounds: by each row's
-/// primary or first unique key, or one row equal in every column.
-pub fn discard(
-  db: sqlight.Connection,
-  path: String,
-  segment: Segment,
-  changes: Changes,
-  from: Cursor,
-  max_rows: Int,
-  max_bytes: Int,
-) -> Result(Cursor, String) {
-  use <- guard
-  let Segment(name:, columns:, rows:, ..) = segment
-  use table <- result.try(sqlite_identifier.parse(name))
-  let target = sqlite_identifier.sql(table)
-  use plan <- result.try(plan(db, name, columns, changes))
-  use keys <- result.try(unique_keys(db, name))
-  let #(key, condition) = case
-    list.filter(keys, fn(key) { list.all(key.1, list.contains(columns, _)) })
-  {
-    [#(_, first), ..] -> #(first, matching(first))
-    // Without a key, one row equal in every column: a copy the target had
-    // before is not this row.
-    [] -> #(
-      columns,
-      codec_sql.row_match(table: target, condition: matching(columns)),
-    )
-  }
-  use statement <- result.try(prepared(
-    db,
-    codec_sql.delete_row(table: target, condition:),
-  ))
-  use indexes <- result.try(list.try_map(key, index_of(_, columns)))
-  use #(cursor, Nil) <- result.map(
-    rows_from(path, from, rows, max_rows, max_bytes, Nil, fn(cells, _) {
-      use changed <- result.try(transform(name, columns, cells, plan))
-      use key_cells <- result.try(list.try_map(indexes, cell_at(_, changed)))
-      write_row(db, statement, name, key_cells)
-    }),
-  )
-  cursor
-}
-
-fn matching(columns: List(String)) -> String {
-  columns
-  |> list.map(fn(column) {
-    codec_sql.same_cell(column: sqlite_identifier.quote(column))
-  })
-  |> string.join(" AND ")
 }
 
 fn rows_from(

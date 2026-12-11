@@ -23,7 +23,7 @@ from schemathesis.core.failures import FailureGroup
 from schemathesis.core.result import Ok
 
 import hypothesis_profiles
-from harness import Albedo, operation_id
+from harness import Albedo
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -240,27 +240,6 @@ def _check_named_regressions(
     checks: list[str],
 ) -> None:
     regressions: list[tuple[str, str, str, dict[str, Any], int]] = [
-        (
-            "import_family_unknown_session",
-            "/transfers/{transfer_id}/import/family",
-            "POST",
-            {
-                "path_parameters": {"transfer_id": operation_id()},
-                "body": {
-                    "origin": "peer-origin",
-                    "host": "peer-host",
-                    "stubs": [
-                        {
-                            "session_id": operation_id(),
-                            "member": operation_id(),
-                            "relation": "parent",
-                            "name": "missing",
-                        }
-                    ],
-                },
-            },
-            400,
-        ),
         (
             "terminal_non_websocket_problem400",
             "/terminals/{terminal_id}",

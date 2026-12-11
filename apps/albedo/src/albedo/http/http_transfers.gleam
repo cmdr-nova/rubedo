@@ -1,19 +1,22 @@
-//// Transfer routes: a source exports, a target stages, verifies and
-//// activates. All answer under the daemon token.
+//// Transfer routes a target answers to a source's move driver: the
+//// preflight check, staging, segments, and activation. All answer under the
+//// daemon token. Each route's work is a function of a `Target`, so a test
+//// can serve a source's relay from an in-process daemon.
 
+import albedo/network/webhook_intake
 import albedo/refusal
 import albedo/runtime
 import albedo/session/child_models
 import albedo/session/registry
 import albedo/transfer/transfer as core_transfer
 import albedo/transfer/transfers
+import albedo_clock
 import albedo_model as types
 import albedo_sdk/http_api as sdk_http_api
 import albedo_sdk/profiles as configuration
 import albedo_sdk/transfer
 import gleam/bit_array
-import gleam/bytes_tree
-import gleam/dict
+import gleam/bool
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
 import gleam/http/request
@@ -21,6 +24,7 @@ import gleam/http/response
 import gleam/int
 import gleam/json
 import gleam/list
+import gleam/option.{type Option, None, Some}
 import gleam/result
 import mist
 
@@ -30,99 +34,114 @@ pub const manifest_limit = 4_194_304
 /// The largest segment chunk a target takes.
 pub const chunk_limit = transfer.chunk_bytes
 
+/// How long an activation answer waits for the import to go live, so a
+/// small move needs no poll.
+const activation_wait_ms = 10_000
+
+const activation_poll_ms = 50
+
 /// Every owner's transfer declarations: the core's, then each installed
 /// extension's.
 pub fn adapters(host: runtime.Runtime) -> List(transfer.Adapter) {
   core_transfer.adapters(host)
 }
 
+/// The daemon a source's move reaches: its runtime and home, which profiles
+/// here offer which models (`child_models.fits`), the origin of its intake
+/// listener, and how a session that went live here is adopted.
+pub type Target {
+  Target(
+    host: runtime.Runtime,
+    home: String,
+    fits: fn(List(#(String, String, String))) -> List(child_models.Fit),
+    intake: fn() -> Option(String),
+    adopt: fn(String) -> Nil,
+  )
+}
+
+/// This daemon as a move's target.
+fn target(
+  host: runtime.Runtime,
+  home: String,
+  adopt: fn(String) -> Nil,
+) -> Target {
+  Target(
+    host:,
+    home:,
+    fits: child_models.fits(host, home, _),
+    intake: fn() { webhook_intake.url("") },
+    adopt:,
+  )
+}
+
+/// A route's answer: its status and JSON body. A 4xx body carries the
+/// problem fields.
+pub type Reply =
+  #(Int, json.Json)
+
 fn failure(error: transfers.Refusal) -> sdk_http_api.Failure {
   refusal.failure(refusal.Transfer(error.code, error.detail))
 }
 
+/// Every answer, a refusal too, names this daemon's transfer protocol, so a
+/// source tells an answer from an older daemon, which names none, from
+/// another refusal.
 fn answer(
-  outcome: Result(response.Response(mist.ResponseData), sdk_http_api.Failure),
+  outcome: Result(Reply, sdk_http_api.Failure),
 ) -> response.Response(mist.ResponseData) {
   case outcome {
-    Ok(reply) -> reply
-    Error(failure) -> sdk_http_api.fail(failure)
+    Ok(#(code, body)) if code >= 400 ->
+      sdk_http_api.reply(code, body)
+      |> response.set_header("content-type", "application/problem+json")
+    Ok(#(code, body)) -> sdk_http_api.reply(code, body)
+    Error(failure) ->
+      sdk_http_api.reply(failure.status, problem(failure))
+      |> response.set_header("content-type", "application/problem+json")
   }
 }
 
-fn host(
-  registry: Subject(registry.Message),
-) -> Result(runtime.Runtime, sdk_http_api.Failure) {
-  registry.host(registry) |> result.map_error(refusal.failure)
+/// A refusal's body as a source reads it: the problem and the protocol.
+pub fn problem(failure: sdk_http_api.Failure) -> json.Json {
+  problem_with(failure, [])
 }
 
-/// `POST /transfers/{id}/export` with `{"session_id": ...}`.
-pub fn export(
+fn problem_with(
+  failure: sdk_http_api.Failure,
+  fields: List(#(String, json.Json)),
+) -> json.Json {
+  json.object(
+    list.flatten([
+      [#("protocol", json.int(transfer.protocol))],
+      fields,
+      sdk_http_api.problem_fields(failure),
+    ]),
+  )
+}
+
+fn reached(
   config: registry.Config,
   registry: Subject(registry.Message),
-  id: String,
+) -> Result(Target, sdk_http_api.Failure) {
+  registry.host(registry)
+  |> result.map(target(_, config.home, registry.adopt(registry, _)))
+  |> result.map_error(refusal.failure)
+}
+
+// ---- routes -----------------------------------------------------------------
+
+/// `POST /transfers/check` with a source's row shapes and the profile and
+/// model each session it would move runs on (`transfers.encode_shape`).
+pub fn check(
+  config: registry.Config,
+  registry: Subject(registry.Message),
   req: request.Request(BitArray),
 ) -> response.Response(mist.ResponseData) {
   answer({
-    use session <- result.try(sdk_http_api.body(
-      req,
-      ["session_id"],
-      decode.field("session_id", decode.string, decode.success),
-    ))
-    use host <- result.try(host(registry))
-    use manifest <- result.try(
-      transfers.export(
-        runtime.ledger(host),
-        config.home,
-        adapters(host),
-        id,
-        session,
-      )
-      |> result.map_error(failure),
-    )
-    Ok(sdk_http_api.raw(200, transfers.encode_manifest(manifest)))
-  })
-}
-
-/// `GET /transfers/{id}/export`: the manifest, as the target must be given it.
-pub fn exported(
-  registry: Subject(registry.Message),
-  id: String,
-) -> response.Response(mist.ResponseData) {
-  answer({
-    use host <- result.try(host(registry))
-    transfers.exported(runtime.ledger(host), id)
-    |> result.map(sdk_http_api.raw(200, _))
-    |> result.map_error(failure)
-  })
-}
-
-/// `GET /transfers/{id}/export/segments/{index}?offset=`: raw segment bytes.
-pub fn export_chunk(
-  config: registry.Config,
-  registry: Subject(registry.Message),
-  id: String,
-  index: String,
-  req: request.Request(BitArray),
-) -> response.Response(mist.ResponseData) {
-  answer({
-    use #(index, offset) <- result.try(position(index, req))
-    use host <- result.try(host(registry))
-    use bytes <- result.try(
-      transfers.export_chunk(
-        runtime.ledger(host),
-        config.home,
-        id,
-        index,
-        offset,
-      )
-      |> result.map_error(failure),
-    )
-    Ok(
-      response.new(200)
-      |> response.set_header("content-type", "application/octet-stream")
-      |> response.set_header("cache-control", "no-store")
-      |> response.set_body(mist.Bytes(bytes_tree.from_bit_array(bytes))),
-    )
+    use _ <- result.try(sdk_http_api.parameters(req, []))
+    use _ <- result.try(sdk_http_api.json_body(req))
+    use text <- result.try(utf8(req, "shape"))
+    use target <- result.try(reached(config, registry))
+    check_shape(target, text)
   })
 }
 
@@ -141,56 +160,10 @@ pub fn stage(
       |> result.replace_error(sdk_http_api.invalid("workspace is required")),
     )
     use _ <- result.try(sdk_http_api.json_body(req))
-    use text <- result.try(
-      bit_array.to_string(req.body)
-      |> result.replace_error(sdk_http_api.invalid("manifest is not UTF-8")),
-    )
-    use host <- result.try(host(registry))
-    transfers.stage(
-      runtime.ledger(host),
-      config.home,
-      adapters(host),
-      quarantined(host),
-      id,
-      text,
-      workspace,
-    )
-    |> result.map(status(config, _))
-    |> result.map_error(failure)
+    use text <- result.try(utf8(req, "manifest"))
+    use target <- result.try(reached(config, registry))
+    stage_import(target, id, workspace, text)
   })
-}
-
-/// `POST /transfers/check` with a source's row shapes
-/// (`transfers.encode_shape`): 200 when this daemon would stage them, else
-/// the refusal staging would give. It reads table columns and nothing else.
-pub fn check(
-  registry: Subject(registry.Message),
-  req: request.Request(BitArray),
-) -> response.Response(mist.ResponseData) {
-  answer({
-    use _ <- result.try(sdk_http_api.parameters(req, []))
-    use _ <- result.try(sdk_http_api.json_body(req))
-    use text <- result.try(
-      bit_array.to_string(req.body)
-      |> result.replace_error(sdk_http_api.invalid("shape is not UTF-8")),
-    )
-    use host <- result.try(host(registry))
-    transfers.check(
-      runtime.ledger(host),
-      adapters(host),
-      quarantined(host),
-      text,
-    )
-    |> result.map(fn(_) {
-      sdk_http_api.reply(200, json.object([#("accepted", json.bool(True))]))
-    })
-    |> result.map_error(failure)
-  })
-}
-
-/// The extensions built in here that failed to load.
-fn quarantined(host: runtime.Runtime) -> List(String) {
-  runtime.quarantined(host) |> list.map(fn(found) { found.name })
 }
 
 /// `GET /transfers/{id}/import`: what has arrived, to resume from.
@@ -200,10 +173,8 @@ pub fn staged(
   id: String,
 ) -> response.Response(mist.ResponseData) {
   answer({
-    use host <- result.try(host(registry))
-    transfers.status(runtime.ledger(host), config.home, id)
-    |> result.map(status(config, _))
-    |> result.map_error(failure)
+    use target <- result.try(reached(config, registry))
+    import_status(target, id)
   })
 }
 
@@ -217,41 +188,12 @@ pub fn receive(
 ) -> response.Response(mist.ResponseData) {
   answer({
     use #(index, offset) <- result.try(position(index, req))
-    use host <- result.try(host(registry))
-    transfers.receive(
-      runtime.ledger(host),
-      config.home,
-      id,
-      index,
-      offset,
-      req.body,
-    )
-    |> result.map(status(config, _))
-    |> result.map_error(failure)
+    use target <- result.try(reached(config, registry))
+    receive_chunk(target, id, index, offset, req.body)
   })
 }
 
-/// `POST /transfers/{id}/import/ready`: verify everything; still inactive.
-pub fn ready(
-  config: registry.Config,
-  registry: Subject(registry.Message),
-  id: String,
-  req: request.Request(BitArray),
-) -> response.Response(mist.ResponseData) {
-  answer({
-    use _ <- result.try(sdk_http_api.empty_body(req))
-    use host <- result.try(host(registry))
-    transfers.ready(runtime.ledger(host), config.home, id)
-    |> result.map(status(config, _))
-    |> result.map_error(failure)
-  })
-}
-
-/// `POST /transfers/{id}/import/activate`: starts or resumes making a ready
-/// import live; 202 with the status to poll. A body names what each session
-/// runs on here (`sessions`) and the ones to switch profile (`profiles`);
-/// a ready import whose sessions can't run here is refused (422
-/// profile_unavailable) before anything applies.
+/// `POST /transfers/{id}/import/activate` with a `transfers.ActivateRequest`.
 pub fn activate(
   config: registry.Config,
   registry: Subject(registry.Message),
@@ -259,113 +201,22 @@ pub fn activate(
   req: request.Request(BitArray),
 ) -> response.Response(mist.ResponseData) {
   answer({
-    use #(wants, mapped) <- result.try(case bit_array.byte_size(req.body) {
-      0 -> Ok(#([], []))
-      _ ->
-        sdk_http_api.body(req, ["sessions", "profiles"], {
-          use wants <- decode.field("sessions", decode.list(want_decoder()))
-          use mapped <- decode.optional_field(
-            "profiles",
-            [],
-            decode.dict(decode.string, decode.string)
-              |> decode.map(dict.to_list),
-          )
-          decode.success(#(wants, mapped))
-        })
-    })
-    use host <- result.try(host(registry))
-    let ledger = runtime.ledger(host)
-    use found <- result.try(
-      transfers.status(ledger, config.home, id) |> result.map_error(failure),
-    )
-    use profiles <- result.try(case found.state {
-      transfers.Ready -> runnable(host, config.home, wants, mapped)
-      _ -> Ok([])
-    })
-    transfers.activate(
-      ledger,
-      config.home,
-      adapters(host),
-      id,
-      profiles,
-      registry.adopt(registry, _),
-    )
-    |> result.map(status_with(config, 202, _))
-    |> result.map_error(failure)
+    use request <- result.try(sdk_http_api.body(
+      req,
+      ["protocol", "sessions", "profiles", "family"],
+      transfers.activate_request_decoder(),
+    ))
+    use target <- result.try(reached(config, registry))
+    activate_import(target, id, request)
   })
 }
 
-fn unavailable(detail: String) -> Result(a, sdk_http_api.Failure) {
-  Error(refusal.failure(refusal.ProfileUnavailable(detail)))
-}
-
-/// One session's (id, profile, model) as a source names it.
-pub fn want_decoder() -> decode.Decoder(#(String, String, String)) {
-  use session <- decode.field("session_id", decode.string)
-  use profile <- decode.field("profile", decode.string)
-  use model <- decode.field("model", decode.string)
-  decode.success(#(session, profile, model))
-}
-
-/// The profile switches to apply, (session, profile, protocol), once every
-/// session in `wants` can run here on the profile it names.
-fn runnable(
-  host: runtime.Runtime,
-  home: String,
-  wants: List(#(String, String, String)),
-  mapped: List(#(String, String)),
-) -> Result(List(#(String, String, String)), sdk_http_api.Failure) {
-  let fits = child_models.fits(host, home, wants)
-  case list.find(fits, fn(fit) { !fit.ok }) {
-    Ok(fit) if fit.has_profile ->
-      unavailable(
-        fit.session
-        <> ": this daemon's "
-        <> fit.profile
-        <> " profile does not list "
-        <> fit.model,
-      )
-    Ok(fit) ->
-      unavailable(
-        fit.session <> ": this daemon has no " <> fit.profile <> " profile",
-      )
-    Error(_) ->
-      list.try_map(mapped, fn(pair) {
-        let #(session, profile) = pair
-        case
-          list.any(wants, fn(want) { want.0 == session && want.1 == profile }),
-          configuration.named(home, profile)
-        {
-          True, Ok(provider) ->
-            Ok(#(session, profile, types.protocol_name(provider.protocol)))
-          _, _ ->
-            unavailable(
-              session <> ": not checked to run on " <> profile <> " here",
-            )
-        }
-      })
-  }
-}
-
-/// `DELETE /transfers/{id}/import`: cancels an import that is not live yet,
-/// removing what it applied; 202 with the status to poll.
-pub fn cancel(
-  config: registry.Config,
-  registry: Subject(registry.Message),
-  id: String,
-) -> response.Response(mist.ResponseData) {
-  answer({
-    use host <- result.try(host(registry))
-    transfers.cancel(
-      runtime.ledger(host),
-      config.home,
-      adapters(host),
-      id,
-      registry.adopt(registry, _),
-    )
-    |> result.map(status_with(config, 202, _))
-    |> result.map_error(failure)
-  })
+fn utf8(
+  req: request.Request(BitArray),
+  what: String,
+) -> Result(String, sdk_http_api.Failure) {
+  bit_array.to_string(req.body)
+  |> result.replace_error(sdk_http_api.invalid(what <> " is not UTF-8"))
 }
 
 fn position(
@@ -385,33 +236,278 @@ fn position(
   }
 }
 
-fn status(
-  config: registry.Config,
-  status: transfers.Status,
-) -> response.Response(mist.ResponseData) {
-  status_with(config, 200, status)
+// ---- what each route does ---------------------------------------------------
+
+/// Whether this daemon would stage what the shape describes, refusing as
+/// staging would (it reads table columns and nothing else), and whether each
+/// session named can run here: 200 with this daemon's protocol and one fit
+/// per session.
+pub fn check_shape(
+  target: Target,
+  text: String,
+) -> Result(Reply, sdk_http_api.Failure) {
+  use wants <- result.try(
+    json.parse(
+      text,
+      decode.optional_field(
+        "sessions",
+        [],
+        decode.list(transfers.want_decoder()),
+        decode.success,
+      ),
+    )
+    |> result.replace_error(sdk_http_api.invalid("the shape does not parse")),
+  )
+  use _ <- result.try(
+    transfers.check(
+      runtime.ledger(target.host),
+      adapters(target.host),
+      quarantined(target.host),
+      text,
+    )
+    |> result.map_error(failure),
+  )
+  Ok(#(
+    200,
+    json.object([
+      #("protocol", json.int(transfer.protocol)),
+      #("sessions", json.array(target.fits(wants), fit_json)),
+    ]),
+  ))
 }
 
-fn status_with(
-  config: registry.Config,
-  code: Int,
-  status: transfers.Status,
-) -> response.Response(mist.ResponseData) {
-  sdk_http_api.reply(
+pub fn stage_import(
+  target: Target,
+  id: String,
+  workspace: String,
+  manifest: String,
+) -> Result(Reply, sdk_http_api.Failure) {
+  transfers.stage(
+    runtime.ledger(target.host),
+    target.home,
+    adapters(target.host),
+    quarantined(target.host),
+    id,
+    manifest,
+    workspace,
+  )
+  |> result.map(status_reply(target, 200, _))
+  |> result.map_error(failure)
+}
+
+pub fn import_status(
+  target: Target,
+  id: String,
+) -> Result(Reply, sdk_http_api.Failure) {
+  transfers.status(runtime.ledger(target.host), target.home, id)
+  |> result.map(status_reply(target, 200, _))
+  |> result.map_error(failure)
+}
+
+pub fn receive_chunk(
+  target: Target,
+  id: String,
+  index: Int,
+  offset: Int,
+  bytes: BitArray,
+) -> Result(Reply, sdk_http_api.Failure) {
+  transfers.receive(
+    runtime.ledger(target.host),
+    target.home,
+    id,
+    index,
+    offset,
+    bytes,
+  )
+  |> result.map(status_reply(target, 200, _))
+  |> result.map_error(failure)
+}
+
+/// Starts or resumes making the import live. An import still staging is
+/// verified first, as `transfers.ready` does; one not live yet whose sessions
+/// can't run here is refused (422 profile_unavailable, with each session's
+/// fit) before anything applies. Answers once the import is live (200) or
+/// after `activation_wait_ms` (202, to poll); a repeat is harmless.
+pub fn activate_import(
+  target: Target,
+  id: String,
+  request: transfers.ActivateRequest,
+) -> Result(Reply, sdk_http_api.Failure) {
+  let ledger = runtime.ledger(target.host)
+  use <- protocol_guard(request.protocol)
+  use found <- result.try(
+    transfers.status(ledger, target.home, id) |> result.map_error(failure),
+  )
+  let fresh = case found.state {
+    transfers.Staging | transfers.Ready -> True
+    _ -> False
+  }
+  let checked = case fresh {
+    True -> runnable(target, request)
+    False -> Ok([])
+  }
+  case checked {
+    Error(refused) -> Ok(refused)
+    Ok(profiles) -> {
+      use _ <- result.try(case found.state {
+        transfers.Staging ->
+          transfers.ready(ledger, target.home, id)
+          |> result.replace(Nil)
+          |> result.map_error(failure)
+        _ -> Ok(Nil)
+      })
+      use _ <- result.try(
+        transfers.activate(
+          ledger,
+          target.home,
+          adapters(target.host),
+          id,
+          profiles,
+          request.family,
+          target.adopt,
+        )
+        |> result.map_error(failure),
+      )
+      use status <- result.map(
+        settled(target, id, albedo_clock.monotonic_ms() + activation_wait_ms)
+        |> result.map_error(failure),
+      )
+      case status.state {
+        transfers.Active -> status_reply(target, 200, status)
+        _ -> status_reply(target, 202, status)
+      }
+    }
+  }
+}
+
+fn protocol_guard(
+  theirs: Int,
+  next: fn() -> Result(Reply, sdk_http_api.Failure),
+) -> Result(Reply, sdk_http_api.Failure) {
+  use <- bool.guard(theirs == transfer.protocol, next())
+  Error(
+    failure(transfers.Refusal(
+      "transfer_protocol",
+      "the source speaks transfer protocol "
+        <> int.to_string(theirs)
+        <> "; this daemon speaks "
+        <> int.to_string(transfer.protocol),
+    )),
+  )
+}
+
+/// The import once it is live, has stopped with an error, or `deadline`
+/// (monotonic ms) passed.
+fn settled(
+  target: Target,
+  id: String,
+  deadline: Int,
+) -> Result(transfers.Status, transfers.Refusal) {
+  use status <- result.try(transfers.status(
+    runtime.ledger(target.host),
+    target.home,
+    id,
+  ))
+  case status.state, status.error {
+    transfers.Importing, None | transfers.Installing, None ->
+      case albedo_clock.monotonic_ms() < deadline {
+        True -> {
+          albedo_clock.sleep(activation_poll_ms)
+          settled(target, id, deadline)
+        }
+        False -> Ok(status)
+      }
+    _, _ -> Ok(status)
+  }
+}
+
+/// The profile switches to apply, (session, profile, protocol), once every
+/// session the request names can run here on the profile it names; else the
+/// 422 that says which can't, with every session's fit.
+fn runnable(
+  target: Target,
+  request: transfers.ActivateRequest,
+) -> Result(List(#(String, String, String)), Reply) {
+  let wants = request.sessions
+  let fits = target.fits(wants)
+  let unavailable = fn(detail) {
+    #(
+      422,
+      problem_with(failure(transfers.Refusal("profile_unavailable", detail)), [
+        #("sessions", json.array(fits, fit_json)),
+      ]),
+    )
+  }
+  case list.find(fits, fn(fit) { !fit.ok }) {
+    Ok(fit) if fit.has_profile ->
+      Error(unavailable(
+        fit.session
+        <> ": this daemon's "
+        <> fit.profile
+        <> " profile does not list "
+        <> fit.model,
+      ))
+    Ok(fit) ->
+      Error(unavailable(
+        fit.session <> ": this daemon has no " <> fit.profile <> " profile",
+      ))
+    Error(_) ->
+      list.try_map(request.profiles, fn(pair) {
+        let #(session, profile) = pair
+        case
+          list.any(wants, fn(want) { want.0 == session && want.1 == profile }),
+          configuration.named(target.home, profile)
+        {
+          True, Ok(provider) ->
+            Ok(#(session, profile, types.protocol_name(provider.protocol)))
+          _, _ ->
+            Error(unavailable(
+              session <> ": not checked to run on " <> profile <> " here",
+            ))
+        }
+      })
+  }
+}
+
+// ---- wire values -------------------------------------------------------------
+
+/// The extensions built in here that failed to load.
+fn quarantined(host: runtime.Runtime) -> List(String) {
+  runtime.quarantined(host) |> list.map(fn(found) { found.name })
+}
+
+fn fit_json(fit: child_models.Fit) -> json.Json {
+  let problem = case fit.ok, fit.has_profile {
+    True, _ -> None
+    False, False -> Some("no_profile")
+    False, True -> Some("no_model")
+  }
+  json.object([
+    #("session_id", json.string(fit.session)),
+    #("ok", json.bool(fit.ok)),
+    #("profile", json.string(fit.profile)),
+    #("model", json.string(fit.model)),
+    #("problem", json.nullable(problem, json.string)),
+    #("alternatives", json.array(fit.alternatives, json.string)),
+  ])
+}
+
+/// An import's status. `intake_url`, the origin of this daemon's intake
+/// listener, is there once the import is live, for the source to name each
+/// binding's url here.
+fn status_reply(target: Target, code: Int, status: transfers.Status) -> Reply {
+  let intake = case status.state {
+    transfers.Active -> target.intake()
+    _ -> None
+  }
+  #(
     code,
     json.object([
+      #("protocol", json.int(transfer.protocol)),
       #("state", json.string(transfers.state_name(status.state))),
       #("bytes", json.int(status.bytes)),
       #("received", json.array(status.received, json.int)),
-      #(
-        "rows",
-        json.object([
-          #("done", json.int(status.rows)),
-          #("total", json.int(status.rows_total)),
-        ]),
-      ),
       #("session_id", json.string(status.session)),
-      #("home", json.string(config.home)),
       #("lost", json.array(status.lost, json.string)),
       #(
         "error",
@@ -422,6 +518,7 @@ fn status_with(
           ])
         }),
       ),
+      #("intake_url", json.nullable(intake, json.string)),
     ]),
   )
 }

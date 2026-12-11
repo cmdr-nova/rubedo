@@ -14,11 +14,6 @@ pub fn copy_scope(sessions sessions: String) -> String {
   <> "), transfer_workspace(path) AS (VALUES (?)), transfer_images(hash) AS (SELECT value FROM json_each(?))"
 }
 
-/// Generated from src/albedo/transfer/codec/sql/delete_row.sql
-pub fn delete_row(table table: String, condition condition: String) -> String {
-  "DELETE FROM " <> table <> " WHERE " <> condition
-}
-
 /// Generated from src/albedo/transfer/codec/sql/disabled_cell.sql
 pub const disabled_cell = "'integer',0"
 
@@ -104,16 +99,6 @@ pub const redacted_cell = "'text','albedo-creds:'||lower(hex(randomblob(32)))"
 
 /// Generated from src/albedo/transfer/codec/sql/redacted_cell_bytes.sql
 pub const redacted_cell_bytes = "82"
-
-/// Generated from src/albedo/transfer/codec/sql/row_match.sql
-pub fn row_match(table table: String, condition condition: String) -> String {
-  "rowid=(SELECT rowid FROM " <> table <> " WHERE " <> condition <> " LIMIT 1)"
-}
-
-/// Generated from src/albedo/transfer/codec/sql/same_cell.sql
-pub fn same_cell(column column: String) -> String {
-  column <> " IS ?"
-}
 
 /// Generated from src/albedo/transfer/codec/sql/session_scope.sql
 pub fn session_scope(bindings bindings: String) -> String {

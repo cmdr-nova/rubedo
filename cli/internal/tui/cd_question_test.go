@@ -96,7 +96,7 @@ func TestCDTypedLocalFolderAsksNothing(t *testing.T) {
 
 func TestCDQuestionPicksATargetProfileForEachSessionThatNeedsOne(t *testing.T) {
 	q := newCDQuestion("a", cdShotTarget, nil)
-	q.checked(cdShotPicks(1, 2), nil)
+	q.checked(cdShotPicks(2), nil)
 	if !q.yes || q.profiles["a"] != "bedrock" || q.profiles["c"] != "opencode-zen" || len(q.profiles) != 2 {
 		t.Fatalf("each pick must default to its first alternative, on yes: %v", q.profiles)
 	}
@@ -126,7 +126,7 @@ func TestCDQuestionPicksATargetProfileForEachSessionThatNeedsOne(t *testing.T) {
 
 func TestCDQuestionWithPicksFitsAShortScreen(t *testing.T) {
 	q := newCDQuestion("a", cdShotTarget, nil)
-	q.checked(cdShotPicks(1, 2), nil)
+	q.checked(cdShotPicks(2), nil)
 	box := q.view(70, 20)
 	text := ansi.Strip(strings.Join(box, "\n"))
 	for _, want := range []string{"no claude profile: sign in there", "vertex", "opencode-zen", "no", "enter move"} {
@@ -187,7 +187,7 @@ func (d *moveDaemon) serve(t *testing.T) *daemon.Connection {
 			if r.URL.Query().Get("target") != cdShotTarget || r.URL.Query().Get("session_id") != "a" {
 				t.Errorf("preflight asked %s", r.URL.RawQuery)
 			}
-			_, _ = io.WriteString(w, cmp.Or(d.preflight, `{"available":true,"reason":null,"target_daemon":{"host":"vassago","protocol":1,"home":"/home/ana/.albedo"},"bytes":1024,"sessions":["a"],"runs_there":[]}`))
+			_, _ = io.WriteString(w, cmp.Or(d.preflight, `{"available":true,"reason":null,"target_daemon":{"host":"vassago","protocol":1,"home":"/home/ana/.albedo"},"sessions":["a"],"runs_there":[]}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/sessions/a/move":
 			var body moveBody
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -272,7 +272,7 @@ func TestCDYesMovesThenShowsAnUnreachableTargetInTheBanner(t *testing.T) {
 }
 
 func TestCDYesSendsTheProfilesPicked(t *testing.T) {
-	fake := &moveDaemon{preflight: `{"available":true,"reason":null,"target_daemon":{"host":"vassago","protocol":1,"home":"/home/ana/.albedo"},"bytes":1024,"sessions":["a","b"],"runs_there":[` +
+	fake := &moveDaemon{preflight: `{"available":true,"reason":null,"target_daemon":{"host":"vassago","protocol":1,"home":"/home/ana/.albedo"},"sessions":["a","b"],"runs_there":[` +
 		`{"session_id":"a","name":"fleet rollout","ok":false,"profile":"claude","model":"claude-opus-5-5","reason":"vassago has no claude profile: sign in there first","alternatives":["bedrock","vertex"]},` +
 		`{"session_id":"b","name":"scout","ok":true,"profile":"codex","model":"gpt-5.6-luna","reason":null,"alternatives":[]}]}`}
 	session := cdShotSession()
@@ -321,7 +321,7 @@ func TestCDAnOlderTargetSaysToUpdateItAndKeepsItsWords(t *testing.T) {
 		}
 	}
 
-	before := open(&moveDaemon{preflight: `{"available":false,"reason":"` + lacks + `","code":"transfer_target_older","target_daemon":{"host":"vassago","protocol":1,"home":"/home/ana/.albedo"},"bytes":null,"sessions":["a"],"runs_there":[]}`})
+	before := open(&moveDaemon{preflight: `{"available":false,"reason":"` + lacks + `","code":"transfer_target_older","target_daemon":{"host":"vassago","protocol":1,"home":"/home/ana/.albedo"},"sessions":["a"],"runs_there":[]}`})
 	if before.cd.canMove() || before.cd.key(keyEnter) != cdChooseNo {
 		t.Fatal("an older target must offer only no")
 	}

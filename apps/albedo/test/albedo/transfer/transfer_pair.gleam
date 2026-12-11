@@ -51,6 +51,9 @@ pub fn start() -> Daemon {
   Daemon(host, ledger, home)
 }
 
+/// An activation that records no relatives.
+pub const no_family = transfers.Family("", "", [])
+
 /// A fresh transfer id.
 pub fn transfer_id() -> String {
   "0000-" <> int.to_base16(unique_integer([positive()])) <> "-0000"
@@ -161,9 +164,15 @@ pub fn moved(
 ) -> String {
   let id = staged(source, target, session, exporting, importing)
   let assert Ok(_) =
-    transfers.activate(target.ledger, target.home, importing, id, [], fn(_) {
-      Nil
-    })
+    transfers.activate(
+      target.ledger,
+      target.home,
+      importing,
+      id,
+      [],
+      no_family,
+      fn(_) { Nil },
+    )
   wait_active(target, id, 2000)
   id
 }
@@ -240,3 +249,11 @@ fn delete_tree(path: String) -> Dynamic
 
 @external(erlang, "os", "getpid")
 fn os_getpid() -> charlist.Charlist
+
+/// The text of a user transcript row's payload.
+pub fn user_text(payload: BitArray) -> String {
+  case transcript_codec.unpack(payload, fn(_) { Error(Nil) }) {
+    Ok(types.User(text)) -> text
+    other -> panic as { "not a user row: " <> string.inspect(other) }
+  }
+}

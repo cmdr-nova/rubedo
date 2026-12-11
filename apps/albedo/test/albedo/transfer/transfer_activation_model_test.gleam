@@ -1,11 +1,10 @@
-//// A ready import goes live through `activate`, or is undone by `cancel`,
-//// and an activation that stopped part way (a failed batch, a restart) is
-//// finished by `resume` or another `activate` without applying anything
-//// twice (robot-docs/workspaces.md, "Moving a session"). A defect here
-//// leaves a half-imported session visible, duplicates or loses rows, or
-//// lets a cancel leave rows behind. The model is the transfer's state and
-//// whether the session is live; the oracle for a live session is its
-//// transcript as the source reads it.
+//// A ready import goes live through `activate`, and an activation that stopped
+//// part way (a failed batch, a restart) is finished by `resume` or another
+//// `activate` without applying anything twice (robot-docs/workspaces.md,
+//// "Moving a session"). A defect here leaves a half-imported session visible,
+//// or duplicates or loses rows. The model is the transfer's state and whether
+//// the session is live; the oracle for a live session is its transcript as
+//// the source reads it.
 ////
 //// Failures are injected the way the end-to-end tests did, with an SQLite
 //// trigger that aborts the k-th transcript insert, so no production seam is
@@ -15,9 +14,7 @@
 import albedo/history/conversation
 import albedo/support/store_fixture
 import albedo/transfer/transfer_pair.{type Daemon}
-import albedo/transfer/transfers.{
-  type Status, Active, Cancelled, Importing, Ready, Refusal,
-}
+import albedo/transfer/transfers.{type Status, Active, Importing, Ready, Refusal}
 import albedo_model as types
 import albedo_property
 import albedo_sdk/store
@@ -33,7 +30,6 @@ import sqlight
 
 type Op {
   Activate
-  Cancel
   /// A restart: the daemon resumes every activation left mid-way.
   Resume
 }
@@ -54,11 +50,10 @@ type State {
   Waiting
   Stopped
   Live
-  Gone
 }
 
 /// Its store writes can outlast eunit's default limit on a loaded CI disk.
-pub fn activation_cancel_and_resume_follow_the_model_test_() -> albedo_property.Timed {
+pub fn activation_and_resume_follow_the_model_test_() -> albedo_property.Timed {
   use <- albedo_property.within(30)
   let source = transfer_pair.start()
   let target = transfer_pair.start()
@@ -147,11 +142,6 @@ fn step(
   fails: Bool,
 ) -> State {
   case op, state {
-    Activate, Gone -> {
-      let assert Error(Refusal(code: "transfer_state", ..)) =
-        activate(target, id)
-      Gone
-    }
     Activate, Live -> {
       let assert Ok(_) = activate(target, id)
       outcome(target, id, Live)
@@ -162,28 +152,6 @@ fn step(
         True -> Stopped
         False -> Live
       })
-    }
-    Cancel, Live -> {
-      let assert Error(Refusal(code: "transfer_state", ..)) =
-        transfers.cancel(
-          target.ledger,
-          target.home,
-          transfer_pair.adapters(target),
-          id,
-          ignore,
-        )
-      Live
-    }
-    Cancel, _ -> {
-      let assert Ok(_) =
-        transfers.cancel(
-          target.ledger,
-          target.home,
-          transfer_pair.adapters(target),
-          id,
-          ignore,
-        )
-      outcome(target, id, Gone)
     }
     Resume, _ -> resume_transfer(target, id, state)
   }
@@ -200,13 +168,13 @@ fn resume_transfer(target: Daemon, id: String, state: State) -> State {
   case state {
     // An activation that stopped on a failure resumes to the end.
     Stopped -> outcome(target, id, Live)
-    Waiting | Live | Gone -> {
+    Waiting | Live -> {
       let assert Ok(status) = transfers.status(target.ledger, target.home, id)
       assert status.state
         == case state {
           Waiting -> Ready
           Live -> Active
-          _ -> Cancelled
+          Stopped -> Active
         }
       state
     }
@@ -215,7 +183,7 @@ fn resume_transfer(target: Daemon, id: String, state: State) -> State {
 
 /// The session is live with exactly the source's rows once the import is
 /// active. A stopped import's session is held at stage `importing`, which
-/// every reader skips; a waiting or cancelled one has no row at all.
+/// every reader skips; a waiting one has no row at all.
 fn check(
   target: Daemon,
   moved: String,
@@ -228,7 +196,7 @@ fn check(
       assert texts(target, moved) == source
     }
     Stopped, [] | Stopped, ["importing"] -> Nil
-    Waiting, [] | Gone, [] -> {
+    Waiting, [] -> {
       assert rows(target, moved) == 0
     }
     _, found ->
@@ -252,9 +220,9 @@ fn stage(daemon: Daemon, session: String) -> List(String) {
   found
 }
 
-/// Waits for the import to reach `expected`: live, cancelled, or stopped
-/// with its failure in the status. A stopped import keeps reporting its last
-/// failure while it resumes, so only the expected state ends the wait.
+/// Waits for the import to reach `expected`: live or stopped with its failure
+/// in the status. A stopped import keeps reporting its last failure while it
+/// resumes, so only the expected state ends the wait.
 fn outcome(target: Daemon, id: String, expected: State) -> State {
   wait(target, id, expected, 4000)
 }
@@ -263,13 +231,6 @@ fn wait(target: Daemon, id: String, expected: State, tries: Int) -> State {
   let assert Ok(status) = transfers.status(target.ledger, target.home, id)
   let reached = case status {
     transfers.Status(state: Active, ..) -> Some(Live)
-    // The worker removes a cancelled import's staged files after it
-    // records the state; a cancel is done once they are gone.
-    transfers.Status(state: Cancelled, ..) ->
-      case is_dir(target.home <> "/transfers/" <> id <> "/import") {
-        True -> None
-        False -> Some(Gone)
-      }
     transfers.Status(state: Importing, error: Some(_), ..)
       if expected == Stopped
     -> Some(Stopped)
@@ -299,6 +260,7 @@ fn activate(target: Daemon, id: String) -> Result(Status, transfers.Refusal) {
     transfer_pair.adapters(target),
     id,
     [],
+    transfer_pair.no_family,
     ignore,
   )
 }
@@ -356,7 +318,6 @@ fn case_() -> Generator(Case) {
     qcheck.map(qcheck.bounded_int(0, 9), fn(n) { "row " <> int.to_string(n) })
   let op =
     qcheck.from_weighted_generators(#(3, qcheck.return(Activate)), [
-      #(2, qcheck.return(Cancel)),
       #(2, qcheck.return(Resume)),
     ])
   use texts <- qcheck.bind(qcheck.generic_list(text, qcheck.bounded_int(0, 5)))
@@ -375,6 +336,3 @@ fn sqlight_text(text: String) -> sqlight.Value {
 fn int_decoder() -> decode.Decoder(Int) {
   decode.field(0, decode.int, decode.success)
 }
-
-@external(erlang, "filelib", "is_dir")
-fn is_dir(path: String) -> Bool

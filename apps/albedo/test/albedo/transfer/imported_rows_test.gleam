@@ -104,6 +104,7 @@ fn calls_cases(source: Daemon, target: Daemon) -> Nil {
       transfer_pair.adapters(target),
       transfer,
       [],
+      transfer_pair.no_family,
       fn(_) { Nil },
     )
   assert usage(target) == before
@@ -380,6 +381,7 @@ fn activate(
     transfer_pair.adapters(target),
     id,
     [],
+    transfer_pair.no_family,
     fn(_) { Nil },
   )
 }

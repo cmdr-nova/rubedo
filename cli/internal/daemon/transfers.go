@@ -12,7 +12,6 @@ import (
 // TransferPreflight says whether a session can move to another daemon, and
 // why not when it cannot.
 type TransferPreflight struct {
-	Bytes  *int64
 	Reason string
 	// Code is the stable code of the refusal behind Reason, such as
 	// TransferTargetOlder; empty when the move is available, the target was
@@ -136,7 +135,7 @@ func PreflightTransfer(ctx context.Context, conn *Connection, id, target string)
 	if err != nil {
 		return TransferPreflight{}, err
 	}
-	preflight := TransferPreflight{Available: w.Available, Reason: value(w.Reason), Code: value(w.Code), Host: w.TargetDaemon.Host, Home: value(w.TargetDaemon.Home), Bytes: w.Bytes, Sessions: w.Sessions}
+	preflight := TransferPreflight{Available: w.Available, Reason: value(w.Reason), Code: value(w.Code), Host: w.TargetDaemon.Host, Home: value(w.TargetDaemon.Home), Sessions: w.Sessions}
 	for _, r := range w.RunsThere {
 		preflight.RunsThere = append(preflight.RunsThere, RunsThere{SessionID: r.SessionID, Name: r.Name, Profile: r.Profile, Model: r.Model, Reason: value(r.Reason), Alternatives: r.Alternatives, OK: r.Ok})
 	}

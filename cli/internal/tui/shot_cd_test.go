@@ -17,12 +17,12 @@ const cdShotTarget = "vassago:/home/ana/fleet"
 
 func init() {
 	bytes := int64(48_600_000)
-	ready := daemon.TransferPreflight{Available: true, Host: "vassago", Home: "/home/ana/.albedo", Bytes: &bytes, Sessions: []string{"a", "b"}}
+	ready := daemon.TransferPreflight{Available: true, Host: "vassago", Home: "/home/ana/.albedo", Sessions: []string{"a", "b"}}
 	refused := daemon.TransferPreflight{Reason: "vassago runs transfer protocol 1, this daemon 2; update albedo on vassago", Host: "vassago"}
 	lacks := "core/sessions here lacks pending_switch_caller, pending_switch_provider, pending_switch_model"
 	older := daemon.TransferPreflight{Reason: lacks, Code: daemon.TransferTargetOlder, Host: "vassago", Home: "/home/ana/.albedo", Sessions: []string{"a"}}
-	pickOne := cdShotPicks(bytes, 1)
-	pickTwo := cdShotPicks(bytes, 2)
+	pickOne := cdShotPicks(1)
+	pickTwo := cdShotPicks(2)
 	noProfile := daemon.TransferPreflight{
 		Reason: "vassago has no claude profile: sign in there first", Host: "vassago", Sessions: []string{"a"},
 		RunsThere: []daemon.RunsThere{{SessionID: "a", Name: "fleet rollout", Profile: "claude", Model: "claude-opus-5-5", Reason: "vassago has no claude profile: sign in there first"}},
@@ -124,8 +124,8 @@ func init() {
 
 // cdShotPicks is an available move of n sessions, each of which vassago can
 // run only on another profile than its own, beside one it runs as it is.
-func cdShotPicks(bytes int64, n int) daemon.TransferPreflight {
-	p := daemon.TransferPreflight{Available: true, Host: "vassago", Home: "/home/ana/.albedo", Bytes: &bytes, Sessions: []string{"a", "b", "c"}}
+func cdShotPicks(n int) daemon.TransferPreflight {
+	p := daemon.TransferPreflight{Available: true, Host: "vassago", Home: "/home/ana/.albedo", Sessions: []string{"a", "b", "c"}}
 	p.RunsThere = []daemon.RunsThere{
 		{SessionID: "a", Name: "fleet rollout", Profile: "claude", Model: "claude-opus-5-5", Reason: "vassago has no claude profile: sign in there first", Alternatives: []string{"bedrock", "vertex"}},
 		{SessionID: "b", Name: "scout", Profile: "codex", Model: "gpt-5.6-luna", OK: true},

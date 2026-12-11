@@ -3,7 +3,9 @@ to another daemon: the model's Python binding reaches its host route from a
 live kernel, the transfer adapter renumbers the moved rows after the target's
 own, and activation posts the moved session a note naming its open items.
 
-The move needs a second daemon. The ledger's rules are checked against a model
+The move needs a second daemon, which the source reaches over the loopback
+ssh e2e/move_test.py describes and moves the session to as /cd does. The
+ledger's rules are checked against a model
 in apps/albedo/test/albedo/composition/checklist_ledger_test.gleam, the stop
 hook in extensions/checklist/test/albedo_ext_checklist_test.gleam, and the
 cleaner by the schema-wide deletion check in
@@ -16,11 +18,11 @@ from pathlib import Path
 from typing import Any
 
 from _transfer_support import (
-    activate,
-    deliver,
-    exported,
+    Loopback,
     idle,
-    import_status,
+    loopback_ssh,
+    settled_move,
+    start_move,
 )
 from harness import (
     Albedo,
@@ -30,7 +32,6 @@ from harness import (
     operation_id,
     python,
     text,
-    wait_until,
 )
 
 REMINDER = "Before you finish, these checklist items are still open"
@@ -63,6 +64,7 @@ class Checklist:
     def __init__(self) -> None:
         self.app: Albedo
         self.provider: Provider
+        self.loopback: Loopback
         # Marker in the user's words -> the cell the model answers with.
         self.cells = {}
 
@@ -164,32 +166,35 @@ class Checklist:
         )
         idle(target, session, 30, f"session {session} did not settle on the target")
 
-    def move(self, target: Daemon, session: str, destination: Path | str) -> None:
-        """Exports `session` here, stages it into `destination` on the
-        target, and activates it there, as the /cd move's transport does."""
-        transfer, manifest, segments = exported(self.app.daemon, session)
-        ready = deliver(
-            target, transfer, json.dumps(manifest).encode(), segments, destination
+    def prepare(self, app: Albedo) -> None:
+        """Puts the loopback ssh on the source daemon's PATH."""
+        self.loopback = loopback_ssh(
+            app, Path(tempfile.mkdtemp(prefix="host-", dir=app.root))
         )
-        assert ready["state"] == "ready", ready
-        activate(target, transfer)
-        seen = {}
 
-        def settled() -> bool:
-            seen.update(import_status(target, transfer))
-            # A refused activation goes back to ready, with its error.
-            return seen["state"] == "active" or seen["error"] is not None
+    def destination(self, target: Daemon) -> Path:
+        """A directory on host `vassago`, which runs `target`, to move to."""
+        (self.loopback.hosts / "vassago").write_text(str(target.home))
+        return Path(tempfile.mkdtemp(prefix="moved-", dir=self.loopback.remote_home))
 
-        wait_until(settled, 120, f"transfer {transfer} did not settle")
-        assert (seen["state"], seen["error"]) == ("active", None)
+    def move(self, session: str, destination: Path) -> None:
+        """Moves `session` to `destination` on vassago; it is live there once
+        the move waits at its checklist."""
+        transfer = operation_id()
+        start_move(self.app, session, transfer, f"vassago:{destination}")
+        move = settled_move(self.app, transfer, 120)
+        assert (move["state"], move["error"]) == ("checklist", None), move
 
 
 def test_items_move_with_their_session() -> None:
     checklist = Checklist()
-    with Provider(checklist) as provider, Albedo(provider, protocol="responses") as app:
+    with (
+        Provider(checklist) as provider,
+        Albedo(provider, protocol="responses", prepare=checklist.prepare) as app,
+    ):
         checklist.app, checklist.provider = app, provider
         target = checklist.target()
-        destination = Path(tempfile.mkdtemp(prefix="moved-", dir=target.root))
+        destination = checklist.destination(target)
         checklist.cells = {
             "travel": (
                 "a = await checklist.add('pack the bags')\n"
@@ -215,7 +220,7 @@ def test_items_move_with_their_session() -> None:
         checklist.say_on(target, neighbour, "neighbour items")
         kept = int(outputs(checklist.history_on(target, neighbour))[-1])
         assert kept > top
-        checklist.move(target, session, destination)
+        checklist.move(session, destination)
 
         checklist.say_on(target, session, "list after the move")
         moved = ast.literal_eval(outputs(checklist.history_on(target, session))[-1])

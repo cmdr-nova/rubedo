@@ -2568,7 +2568,7 @@ type MoveBinding struct {
 	Kind  string  `json:"kind"`
 	Label string  `json:"label"`
 
-	// NewURL The webhook url on the target to point senders at; null when the target has none.
+	// NewURL The webhook url on the target to point senders at, its path joined to the target's intake listener; null when the target has none.
 	NewURL *string `json:"new_url" nullable:"true"`
 
 	// OldURL The webhook url senders post to here.
@@ -4664,6 +4664,51 @@ type TraceContent struct {
 	Trace ToolTrace `json:"trace"`
 }
 
+// TransferActivation defines model for TransferActivation.
+type TransferActivation struct {
+	// Family The relatives each moved session left on the source, recorded as the sessions go live, so "parent" and the names it addresses them by keep resolving here to the same session ids.
+	Family *TransferFamily `json:"family,omitempty"`
+
+	// Profiles Sessions to switch to another profile as they go live, session id to profile.
+	Profiles map[string]string `json:"profiles,omitempty"`
+
+	// Protocol The source's transfer protocol; another is refused with 422 `transfer_protocol`.
+	Protocol int64 `json:"protocol"`
+
+	// Sessions What each session runs on here.
+	Sessions []TransferSessionProfile `json:"sessions"`
+}
+
+// TransferFamily The relatives each moved session left on the source, recorded as the sessions go live, so "parent" and the names it addresses them by keep resolving here to the same session ids.
+type TransferFamily struct {
+	// Host The source daemon's host name.
+	Host string `json:"host"`
+
+	// Origin The source daemon's identity.
+	Origin string `json:"origin"`
+	Stubs  []struct {
+		// Member Opaque identity. Never infer a resource type or route from its contents.
+		Member   ID     `json:"member"`
+		Name     string `json:"name"`
+		Relation string `json:"relation"`
+
+		// SessionID Opaque identity. Never infer a resource type or route from its contents.
+		SessionID ID `json:"session_id"`
+	} `json:"stubs"`
+}
+
+// TransferFit Whether a session can run on this daemon on the profile it names; when not, which is missing, and the profiles here offering its model.
+type TransferFit struct {
+	Alternatives []string `json:"alternatives"`
+	Model        string   `json:"model"`
+	Ok           bool     `json:"ok"`
+	Problem      *string  `json:"problem" nullable:"true"`
+	Profile      string   `json:"profile"`
+
+	// SessionID Opaque identity. Never infer a resource type or route from its contents.
+	SessionID ID `json:"session_id"`
+}
+
 // TransferManifest defines model for TransferManifest.
 type TransferManifest struct {
 	ID string `json:"id"`
@@ -4713,9 +4758,6 @@ type TransferOccurrences struct {
 type TransferPreflight struct {
 	Available bool `json:"available"`
 
-	// Bytes The move's size, when known before export.
-	Bytes *int64 `json:"bytes" nullable:"true"`
-
 	// Code The stable code of the refusal that makes the move unavailable, null when it is available or the target was out of reach. It is the code a move would fail with, such as `transfer_target_older` (a missing extension, table, version or column), `transfer_extension_unavailable` (an extension that failed to load there), `transfer_protocol`, `session_busy`, `session_moved` or `profile_unavailable`. Daemons before this field omit it.
 	Code *string `json:"code,omitempty" nullable:"true"`
 
@@ -4728,6 +4770,19 @@ type TransferPreflight struct {
 	// Sessions The session and its same-workspace descendants, which move together.
 	Sessions     []ID                 `json:"sessions"`
 	TargetDaemon TransferTargetDaemon `json:"target_daemon"`
+}
+
+// TransferProblem A refusal from a transfer route a source's move calls. It names this daemon's transfer protocol, as every answer of those routes does, so a source tells a daemon of another protocol, or one from before this rule, which names none, from other refusals.
+type TransferProblem struct {
+	Code     string `json:"code"`
+	Detail   string `json:"detail"`
+	Protocol int64  `json:"protocol"`
+
+	// Sessions With `profile_unavailable` from activation, each session's fit here.
+	Sessions []TransferFit `json:"sessions,omitempty"`
+	Status   int64         `json:"status"`
+	Title    string        `json:"title"`
+	Type     string        `json:"type"`
 }
 
 // TransferRunsThere defines model for TransferRunsThere.
@@ -4750,13 +4805,6 @@ type TransferRunsThere struct {
 	SessionID ID `json:"session_id"`
 }
 
-// TransferRunsThereRequest defines model for TransferRunsThereRequest.
-type TransferRunsThereRequest struct {
-	// Profiles Sessions to switch to another profile as they go live, session id to profile.
-	Profiles map[string]string        `json:"profiles,omitempty"`
-	Sessions []TransferSessionProfile `json:"sessions"`
-}
-
 // TransferSessionProfile defines model for TransferSessionProfile.
 type TransferSessionProfile struct {
 	Model   string `json:"model"`
@@ -4766,7 +4814,7 @@ type TransferSessionProfile struct {
 	SessionID ID `json:"session_id"`
 }
 
-// TransferShape What a source's export would list, without the data. Each table is a rows segment. An owner that carries files and no tables, but has files to send, is one file segment, whose owner is checked as staging checks a file's owner.
+// TransferShape What a source's export would list, without the data, and what each session it would move runs on. Each table is a rows segment. An owner that carries files and no tables, but has files to send, is one file segment, whose owner is checked as staging checks a file's owner.
 type TransferShape struct {
 	Protocol int64 `json:"protocol"`
 	Segments []struct {
@@ -4776,6 +4824,7 @@ type TransferShape struct {
 		Owner   string   `json:"owner"`
 		Version int64    `json:"version"`
 	} `json:"segments"`
+	Sessions []TransferSessionProfile `json:"sessions,omitempty"`
 }
 
 // TransferStatus defines model for TransferStatus.
@@ -4788,16 +4837,15 @@ type TransferStatus struct {
 		Detail string `json:"detail"`
 	} `json:"error" nullable:"true"`
 
-	// Home This daemon's home.
-	Home string `json:"home"`
+	// IntakeURL Once the import is active, the origin of this daemon's intake listener, which a moved binding's path is joined to for its url here; null before then or without a listener.
+	IntakeURL *string `json:"intake_url" nullable:"true"`
 
 	// Lost What could not be restored, such as "python namespace".
-	Lost     []string `json:"lost"`
-	Received []int64  `json:"received"`
-	Rows     struct {
-		Done  int64 `json:"done"`
-		Total int64 `json:"total"`
-	} `json:"rows"`
+	Lost []string `json:"lost"`
+
+	// Protocol This daemon's transfer protocol.
+	Protocol int64   `json:"protocol"`
+	Received []int64 `json:"received"`
 
 	// SessionID The root session, the same id as on the source.
 	SessionID string `json:"session_id"`
@@ -5249,8 +5297,8 @@ type Problem429 = Problem
 // Problem503 Examples: {"code":"queue_full","decision":{"input":{"acceptance_order":null,"accepted_at":null,"admission":"rejected","blocking_reason":null,"client_id":"draft-1","delivery":null,"http_status":429,"id":"01a0fcea-2b00-7000-8000-000000000002","kind":"message","problem":{"code":"queue_full","detail":"the session's inbox is full","status":429,"title":"Queue full","type":"about:blank"},"session_id":"01a0fcea-2b00-7000-8000-000000000001","transcript_position":null,"turn":null},"kind":"input"},"detail":"the session's inbox is full","status":429,"title":"Queue full","type":"about:blank"}
 type Problem503 = Problem
 
-// Problem507 Examples: {"code":"queue_full","decision":{"input":{"acceptance_order":null,"accepted_at":null,"admission":"rejected","blocking_reason":null,"client_id":"draft-1","delivery":null,"http_status":429,"id":"01a0fcea-2b00-7000-8000-000000000002","kind":"message","problem":{"code":"queue_full","detail":"the session's inbox is full","status":429,"title":"Queue full","type":"about:blank"},"session_id":"01a0fcea-2b00-7000-8000-000000000001","transcript_position":null,"turn":null},"kind":"input"},"detail":"the session's inbox is full","status":429,"title":"Queue full","type":"about:blank"}
-type Problem507 = Problem
+// TransferRefused A refusal from a transfer route a source's move calls. It names this daemon's transfer protocol, as every answer of those routes does, so a source tells a daemon of another protocol, or one from before this rule, which names none, from other refusals.
+type TransferRefused = TransferProblem
 
 // AnswerLoginParams defines parameters for AnswerLogin.
 type AnswerLoginParams struct {
@@ -5858,35 +5906,10 @@ type GetTransferPreflightParams struct {
 	Target    string `form:"target" json:"target"`
 }
 
-// ExportTransferJSONBody defines body for ExportTransfer for application/json ContentType.
-type ExportTransferJSONBody struct {
-	SessionID string `json:"session_id"`
-}
-
-// GetTransferSegmentParams defines parameters for GetTransferSegment.
-type GetTransferSegmentParams struct {
-	Offset *int64 `form:"offset,omitempty" json:"offset,omitempty"`
-}
-
 // StageTransferParams defines parameters for StageTransfer.
 type StageTransferParams struct {
 	// Workspace The absolute path on this host the sessions activate into.
 	Workspace string `form:"workspace" json:"workspace"`
-}
-
-// RecordTransferFamilyJSONBody defines body for RecordTransferFamily for application/json ContentType.
-type RecordTransferFamilyJSONBody struct {
-	Host   string `json:"host"`
-	Origin string `json:"origin"`
-	Stubs  []struct {
-		// Member Opaque identity. Never infer a resource type or route from its contents.
-		Member   ID     `json:"member"`
-		Name     string `json:"name"`
-		Relation string `json:"relation"`
-
-		// SessionID Opaque identity. Never infer a resource type or route from its contents.
-		SessionID ID `json:"session_id"`
-	} `json:"stubs"`
 }
 
 // PutTransferSegmentParams defines parameters for PutTransferSegment.
@@ -6162,20 +6185,11 @@ type PatchUISettingsApplicationMergePatchPlusJSONRequestBody = UISettingsPatch
 // CheckTransferShapeJSONRequestBody defines body for CheckTransferShape for application/json ContentType.
 type CheckTransferShapeJSONRequestBody = TransferShape
 
-// CheckTransferProfilesJSONRequestBody defines body for CheckTransferProfiles for application/json ContentType.
-type CheckTransferProfilesJSONRequestBody = TransferRunsThereRequest
-
-// ExportTransferJSONRequestBody defines body for ExportTransfer for application/json ContentType.
-type ExportTransferJSONRequestBody ExportTransferJSONBody
-
 // StageTransferJSONRequestBody defines body for StageTransfer for application/json ContentType.
 type StageTransferJSONRequestBody = TransferManifest
 
 // ActivateTransferJSONRequestBody defines body for ActivateTransfer for application/json ContentType.
-type ActivateTransferJSONRequestBody = TransferRunsThereRequest
-
-// RecordTransferFamilyJSONRequestBody defines body for RecordTransferFamily for application/json ContentType.
-type RecordTransferFamilyJSONRequestBody RecordTransferFamilyJSONBody
+type ActivateTransferJSONRequestBody = TransferActivation
 
 // RecordTransferOccurrencesJSONRequestBody defines body for RecordTransferOccurrences for application/json ContentType.
 type RecordTransferOccurrencesJSONRequestBody = TransferOccurrences
@@ -8133,18 +8147,18 @@ type ClientInterface interface {
 	// Corresponds with GET /terminals/{terminal_id} (the `AttachTerminal` operationId).
 	AttachTerminal(ctx context.Context, terminalID ID, params *AttachTerminalParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// CheckTransferShapeWithBody Whether this daemon would stage rows of these shapes
+	// CheckTransferShapeWithBody Whether this daemon would stage rows of these shapes, and run these sessions
 	//
-	// Called by a source's preflight through the relay. Runs the owner, table, version and column checks of staging and nothing else. It reads table columns only, and writes no receipt, staging directory or expiry, and checks no free space. A daemon from before this route answers 404 or 405, and the source then leaves the decision to staging. The 422 problem's code is `transfer_unsupported` for an owner or table this build lacks, `transfer_extension_unavailable` for an extension built in here that failed to load, `transfer_version` for a version or column this daemon lacks, or `transfer_protocol` for another transfer protocol.
+	// Called by a source's preflight through the relay, its one call to the target. Runs the protocol, owner, table, version and column checks of staging and nothing else. It reads table columns only, and writes no receipt, staging directory or expiry, and checks no free space. It then answers, for each session named, whether its profile here offers its model. The 422 problem's code is `transfer_unsupported` for an owner or table this build lacks, `transfer_extension_unavailable` for an extension built in here that failed to load, `transfer_version` for a version or column this daemon lacks, or `transfer_protocol` for another transfer protocol.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /transfers/check (the `CheckTransferShape` operationId).
 	CheckTransferShapeWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// CheckTransferShape Whether this daemon would stage rows of these shapes
+	// CheckTransferShape Whether this daemon would stage rows of these shapes, and run these sessions
 	//
-	// Called by a source's preflight through the relay. Runs the owner, table, version and column checks of staging and nothing else. It reads table columns only, and writes no receipt, staging directory or expiry, and checks no free space. A daemon from before this route answers 404 or 405, and the source then leaves the decision to staging. The 422 problem's code is `transfer_unsupported` for an owner or table this build lacks, `transfer_extension_unavailable` for an extension built in here that failed to load, `transfer_version` for a version or column this daemon lacks, or `transfer_protocol` for another transfer protocol.
+	// Called by a source's preflight through the relay, its one call to the target. Runs the protocol, owner, table, version and column checks of staging and nothing else. It reads table columns only, and writes no receipt, staging directory or expiry, and checks no free space. It then answers, for each session named, whether its profile here offers its model. The 422 problem's code is `transfer_unsupported` for an owner or table this build lacks, `transfer_extension_unavailable` for an extension built in here that failed to load, `transfer_version` for a version or column this daemon lacks, or `transfer_protocol` for another transfer protocol.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -8153,70 +8167,22 @@ type ClientInterface interface {
 
 	// GetTransferPreflight Whether a session could move to another daemon now
 	//
-	// Answers within about ten seconds. A target out of reach, a daemon there that speaks another transfer protocol or can't take what the export would send, a session mid-turn or one that already moved is available false with the reason, not an error. The target is asked through its read-only `POST /transfers/check`. A target from before that route is not checked, and its staging refuses what it lacks once the move starts.
+	// Answers within about twenty seconds. A target out of reach, a daemon there that speaks another transfer protocol or can't take what the export would send, a session mid-turn or one that already moved is available false with the reason, not an error. The target is asked in one call to its read-only `POST /transfers/check`, which also says whether each session can run there. A target without that route is from before this transfer protocol and refused as `transfer_protocol`.
 	//
 	// Corresponds with GET /transfers/preflight (the `GetTransferPreflight` operationId).
 	GetTransferPreflight(ctx context.Context, params *GetTransferPreflightParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetTransferProtocol The session transfer protocol this daemon speaks
 	//
-	// A source's preflight reads it through the relay before it exports anything.
+	// A daemon forwarding mail to sessions that moved here reads it through its relay before its first call. A move reads the protocol from every answer of the transfer routes instead.
 	//
 	// Corresponds with GET /transfers/protocol (the `GetTransferProtocol` operationId).
 	GetTransferProtocol(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// CheckTransferProfilesWithBody Whether sessions moving here can run on the profiles they name
-	//
-	// Called by a source through the relay. For each session, ok when this daemon has the profile and it offers the model; otherwise problem says which is missing and alternatives lists the profiles here offering the model.
-	//
-	// Takes any type of body and a specified content type.
-	//
-	// Corresponds with POST /transfers/runs-there (the `CheckTransferProfiles` operationId).
-	CheckTransferProfilesWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// CheckTransferProfiles Whether sessions moving here can run on the profiles they name
-	//
-	// Called by a source through the relay. For each session, ok when this daemon has the profile and it offers the model; otherwise problem says which is missing and alternatives lists the profiles here offering the model.
-	//
-	// Takes a body of the `application/json` content type.
-	//
-	// Corresponds with POST /transfers/runs-there (the `CheckTransferProfiles` operationId).
-	CheckTransferProfiles(ctx context.Context, body CheckTransferProfilesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetTransfer Read a move this daemon drives
 	//
 	// Corresponds with GET /transfers/{transfer_id} (the `GetTransfer` operationId).
 	GetTransfer(ctx context.Context, transferID string, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// GetTransferExport Read an export's manifest
-	//
-	// Corresponds with GET /transfers/{transfer_id}/export (the `GetTransferExport` operationId).
-	GetTransferExport(ctx context.Context, transferID string, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// ExportTransferWithBody Export a session and its same-workspace descendants for a move
-	//
-	// One consistent snapshot per transfer id; a repeat answers the same manifest. Every session in scope must be idle.
-	//
-	// Takes any type of body and a specified content type.
-	//
-	// Corresponds with POST /transfers/{transfer_id}/export (the `ExportTransfer` operationId).
-	ExportTransferWithBody(ctx context.Context, transferID string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// ExportTransfer Export a session and its same-workspace descendants for a move
-	//
-	// One consistent snapshot per transfer id; a repeat answers the same manifest. Every session in scope must be idle.
-	//
-	// Takes a body of the `application/json` content type.
-	//
-	// Corresponds with POST /transfers/{transfer_id}/export (the `ExportTransfer` operationId).
-	ExportTransfer(ctx context.Context, transferID string, body ExportTransferJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// GetTransferSegment Read one chunk of an exported segment
-	//
-	// At most 512 KiB from offset; an empty body past the end.
-	//
-	// Corresponds with GET /transfers/{transfer_id}/export/segments/{index} (the `GetTransferSegment` operationId).
-	GetTransferSegment(ctx context.Context, transferID string, index int64, params *GetTransferSegmentParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// FinishTransfer Disarm the source's bindings and finish a move waiting at its checklist
 	//
@@ -8225,21 +8191,16 @@ type ClientInterface interface {
 	// Corresponds with POST /transfers/{transfer_id}/finish (the `FinishTransfer` operationId).
 	FinishTransfer(ctx context.Context, transferID string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// CancelTransferImport Cancel an import that is not live yet
-	//
-	// Removes the rows activation applied, last segment first, then the staged files; poll until cancelled. Refused once the import is installing or active.
-	//
-	// Corresponds with DELETE /transfers/{transfer_id}/import (the `CancelTransferImport` operationId).
-	CancelTransferImport(ctx context.Context, transferID string, reqEditors ...RequestEditorFn) (*http.Response, error)
-
 	// GetTransferImport Read a staged transfer's progress
+	//
+	// What has arrived, for a source to resume its copy from after a dropped connection or a restart, and how far activation got.
 	//
 	// Corresponds with GET /transfers/{transfer_id}/import (the `GetTransferImport` operationId).
 	GetTransferImport(ctx context.Context, transferID string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// StageTransferWithBody Stage a source's manifest, inactive
 	//
-	// Refuses an unknown owner or table version, a session that already lives here, or too little free space, before any byte arrives. A repeat with the same manifest and workspace answers the status; another workspace is a conflict.
+	// Refuses another transfer protocol, an unknown owner or table version, a session that already lives here, or too little free space, before any byte arrives. A repeat with the same manifest and workspace answers the status; another workspace is a conflict. Like every transfer route a source's move calls, each answer, a refusal too, names this daemon's transfer protocol.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -8248,48 +8209,30 @@ type ClientInterface interface {
 
 	// StageTransfer Stage a source's manifest, inactive
 	//
-	// Refuses an unknown owner or table version, a session that already lives here, or too little free space, before any byte arrives. A repeat with the same manifest and workspace answers the status; another workspace is a conflict.
+	// Refuses another transfer protocol, an unknown owner or table version, a session that already lives here, or too little free space, before any byte arrives. A repeat with the same manifest and workspace answers the status; another workspace is a conflict. Like every transfer route a source's move calls, each answer, a refusal too, names this daemon's transfer protocol.
 	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with PUT /transfers/{transfer_id}/import (the `StageTransfer` operationId).
 	StageTransfer(ctx context.Context, transferID string, params *StageTransferParams, body StageTransferJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ActivateTransferWithBody Make a ready import live, in bounded batches
+	// ActivateTransferWithBody Verify a staged import and make it live, in bounded batches
 	//
-	// Answers at once and goes on in the background; poll the import until its state is active. The sessions stay invisible and inert (stage importing) until one commit makes them live. A repeat answers the status and never applies a row twice. A row whose key this daemon already holds sends the import back to ready with error transfer_collision, nothing applied. A body names what each session runs on here; a ready import with a session that can't is refused with 422 profile_unavailable before anything applies, and the profiles it names are switched in the commit that makes the sessions live.
+	// One call carries what activation needs. An import still staging is verified first; a segment that fails its digest or framing is dropped and named (409 `segment_invalid` or `segment_incomplete`), to be sent again. An import not live yet whose sessions can't run on the profiles the body names is refused with 422 `profile_unavailable`, carrying each session's fit, before anything applies. The work goes on in the background; the answer waits up to ten seconds for it, 200 once the import is active and 202 to poll `GET` the import otherwise. The sessions stay invisible and inert (stage importing) until one commit makes them live, switches the profiles the body names and records their relatives on the source. A repeat answers the status and never applies a row twice; only the first activation records the profiles and relatives. A row whose key this daemon already holds sends the import back to ready with error transfer_collision, nothing applied.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /transfers/{transfer_id}/import/activate (the `ActivateTransfer` operationId).
 	ActivateTransferWithBody(ctx context.Context, transferID string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ActivateTransfer Make a ready import live, in bounded batches
+	// ActivateTransfer Verify a staged import and make it live, in bounded batches
 	//
-	// Answers at once and goes on in the background; poll the import until its state is active. The sessions stay invisible and inert (stage importing) until one commit makes them live. A repeat answers the status and never applies a row twice. A row whose key this daemon already holds sends the import back to ready with error transfer_collision, nothing applied. A body names what each session runs on here; a ready import with a session that can't is refused with 422 profile_unavailable before anything applies, and the profiles it names are switched in the commit that makes the sessions live.
+	// One call carries what activation needs. An import still staging is verified first; a segment that fails its digest or framing is dropped and named (409 `segment_invalid` or `segment_incomplete`), to be sent again. An import not live yet whose sessions can't run on the profiles the body names is refused with 422 `profile_unavailable`, carrying each session's fit, before anything applies. The work goes on in the background; the answer waits up to ten seconds for it, 200 once the import is active and 202 to poll `GET` the import otherwise. The sessions stay invisible and inert (stage importing) until one commit makes them live, switches the profiles the body names and records their relatives on the source. A repeat answers the status and never applies a row twice; only the first activation records the profiles and relatives. A row whose key this daemon already holds sends the import back to ready with error transfer_collision, nothing applied.
 	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with POST /transfers/{transfer_id}/import/activate (the `ActivateTransfer` operationId).
 	ActivateTransfer(ctx context.Context, transferID string, body ActivateTransferJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// RecordTransferFamilyWithBody Record the relatives the moved sessions left on the source
-	//
-	// Called by the source as the import goes live. Each stub names a moved session, a relative of it on the source (its parent, a child, or a sibling) and the name it addresses it by, so "parent" and those names keep resolving here to the same session ids. A repeat updates them.
-	//
-	// Takes any type of body and a specified content type.
-	//
-	// Corresponds with POST /transfers/{transfer_id}/import/family (the `RecordTransferFamily` operationId).
-	RecordTransferFamilyWithBody(ctx context.Context, transferID string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// RecordTransferFamily Record the relatives the moved sessions left on the source
-	//
-	// Called by the source as the import goes live. Each stub names a moved session, a relative of it on the source (its parent, a child, or a sibling) and the name it addresses it by, so "parent" and those names keep resolving here to the same session ids. A repeat updates them.
-	//
-	// Takes a body of the `application/json` content type.
-	//
-	// Corresponds with POST /transfers/{transfer_id}/import/family (the `RecordTransferFamily` operationId).
-	RecordTransferFamily(ctx context.Context, transferID string, body RecordTransferFamilyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// RecordTransferOccurrencesWithBody Record what the source delivered after its export, so this daemon skips it
 	//
@@ -8308,13 +8251,6 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /transfers/{transfer_id}/import/occurrences (the `RecordTransferOccurrences` operationId).
 	RecordTransferOccurrences(ctx context.Context, transferID string, body RecordTransferOccurrencesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// ReadyTransfer Verify every staged segment; the import stays inactive
-	//
-	// A segment that fails its digest or framing is dropped and named, to be sent again.
-	//
-	// Corresponds with POST /transfers/{transfer_id}/import/ready (the `ReadyTransfer` operationId).
-	ReadyTransfer(ctx context.Context, transferID string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// PutTransferSegmentWithBody Write one chunk of a staged segment
 	//
@@ -12663,9 +12599,9 @@ func (c *Client) AttachTerminal(ctx context.Context, terminalID ID, params *Atta
 	return c.Client.Do(req)
 }
 
-// CheckTransferShapeWithBody Whether this daemon would stage rows of these shapes
+// CheckTransferShapeWithBody Whether this daemon would stage rows of these shapes, and run these sessions
 //
-// Called by a source's preflight through the relay. Runs the owner, table, version and column checks of staging and nothing else. It reads table columns only, and writes no receipt, staging directory or expiry, and checks no free space. A daemon from before this route answers 404 or 405, and the source then leaves the decision to staging. The 422 problem's code is `transfer_unsupported` for an owner or table this build lacks, `transfer_extension_unavailable` for an extension built in here that failed to load, `transfer_version` for a version or column this daemon lacks, or `transfer_protocol` for another transfer protocol.
+// Called by a source's preflight through the relay, its one call to the target. Runs the protocol, owner, table, version and column checks of staging and nothing else. It reads table columns only, and writes no receipt, staging directory or expiry, and checks no free space. It then answers, for each session named, whether its profile here offers its model. The 422 problem's code is `transfer_unsupported` for an owner or table this build lacks, `transfer_extension_unavailable` for an extension built in here that failed to load, `transfer_version` for a version or column this daemon lacks, or `transfer_protocol` for another transfer protocol.
 //
 // Takes any type of body and a specified content type.
 //
@@ -12682,9 +12618,9 @@ func (c *Client) CheckTransferShapeWithBody(ctx context.Context, contentType str
 	return c.Client.Do(req)
 }
 
-// CheckTransferShape Whether this daemon would stage rows of these shapes
+// CheckTransferShape Whether this daemon would stage rows of these shapes, and run these sessions
 //
-// Called by a source's preflight through the relay. Runs the owner, table, version and column checks of staging and nothing else. It reads table columns only, and writes no receipt, staging directory or expiry, and checks no free space. A daemon from before this route answers 404 or 405, and the source then leaves the decision to staging. The 422 problem's code is `transfer_unsupported` for an owner or table this build lacks, `transfer_extension_unavailable` for an extension built in here that failed to load, `transfer_version` for a version or column this daemon lacks, or `transfer_protocol` for another transfer protocol.
+// Called by a source's preflight through the relay, its one call to the target. Runs the protocol, owner, table, version and column checks of staging and nothing else. It reads table columns only, and writes no receipt, staging directory or expiry, and checks no free space. It then answers, for each session named, whether its profile here offers its model. The 422 problem's code is `transfer_unsupported` for an owner or table this build lacks, `transfer_extension_unavailable` for an extension built in here that failed to load, `transfer_version` for a version or column this daemon lacks, or `transfer_protocol` for another transfer protocol.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -12703,7 +12639,7 @@ func (c *Client) CheckTransferShape(ctx context.Context, body CheckTransferShape
 
 // GetTransferPreflight Whether a session could move to another daemon now
 //
-// Answers within about ten seconds. A target out of reach, a daemon there that speaks another transfer protocol or can't take what the export would send, a session mid-turn or one that already moved is available false with the reason, not an error. The target is asked through its read-only `POST /transfers/check`. A target from before that route is not checked, and its staging refuses what it lacks once the move starts.
+// Answers within about twenty seconds. A target out of reach, a daemon there that speaks another transfer protocol or can't take what the export would send, a session mid-turn or one that already moved is available false with the reason, not an error. The target is asked in one call to its read-only `POST /transfers/check`, which also says whether each session can run there. A target without that route is from before this transfer protocol and refused as `transfer_protocol`.
 //
 // Corresponds with GET /transfers/preflight (the `GetTransferPreflight` operationId).
 func (c *Client) GetTransferPreflight(ctx context.Context, params *GetTransferPreflightParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -12720,49 +12656,11 @@ func (c *Client) GetTransferPreflight(ctx context.Context, params *GetTransferPr
 
 // GetTransferProtocol The session transfer protocol this daemon speaks
 //
-// A source's preflight reads it through the relay before it exports anything.
+// A daemon forwarding mail to sessions that moved here reads it through its relay before its first call. A move reads the protocol from every answer of the transfer routes instead.
 //
 // Corresponds with GET /transfers/protocol (the `GetTransferProtocol` operationId).
 func (c *Client) GetTransferProtocol(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetTransferProtocolRequest(c.Server)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// CheckTransferProfilesWithBody Whether sessions moving here can run on the profiles they name
-//
-// Called by a source through the relay. For each session, ok when this daemon has the profile and it offers the model; otherwise problem says which is missing and alternatives lists the profiles here offering the model.
-//
-// Takes any type of body and a specified content type.
-//
-// Corresponds with POST /transfers/runs-there (the `CheckTransferProfiles` operationId).
-func (c *Client) CheckTransferProfilesWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewCheckTransferProfilesRequestWithBody(c.Server, contentType, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// CheckTransferProfiles Whether sessions moving here can run on the profiles they name
-//
-// Called by a source through the relay. For each session, ok when this daemon has the profile and it offers the model; otherwise problem says which is missing and alternatives lists the profiles here offering the model.
-//
-// Takes a body of the `application/json` content type.
-//
-// Corresponds with POST /transfers/runs-there (the `CheckTransferProfiles` operationId).
-func (c *Client) CheckTransferProfiles(ctx context.Context, body CheckTransferProfilesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewCheckTransferProfilesRequest(c.Server, body)
 	if err != nil {
 		return nil, err
 	}
@@ -12778,76 +12676,6 @@ func (c *Client) CheckTransferProfiles(ctx context.Context, body CheckTransferPr
 // Corresponds with GET /transfers/{transfer_id} (the `GetTransfer` operationId).
 func (c *Client) GetTransfer(ctx context.Context, transferID string, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetTransferRequest(c.Server, transferID)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// GetTransferExport Read an export's manifest
-//
-// Corresponds with GET /transfers/{transfer_id}/export (the `GetTransferExport` operationId).
-func (c *Client) GetTransferExport(ctx context.Context, transferID string, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewGetTransferExportRequest(c.Server, transferID)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// ExportTransferWithBody Export a session and its same-workspace descendants for a move
-//
-// One consistent snapshot per transfer id; a repeat answers the same manifest. Every session in scope must be idle.
-//
-// Takes any type of body and a specified content type.
-//
-// Corresponds with POST /transfers/{transfer_id}/export (the `ExportTransfer` operationId).
-func (c *Client) ExportTransferWithBody(ctx context.Context, transferID string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewExportTransferRequestWithBody(c.Server, transferID, contentType, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// ExportTransfer Export a session and its same-workspace descendants for a move
-//
-// One consistent snapshot per transfer id; a repeat answers the same manifest. Every session in scope must be idle.
-//
-// Takes a body of the `application/json` content type.
-//
-// Corresponds with POST /transfers/{transfer_id}/export (the `ExportTransfer` operationId).
-func (c *Client) ExportTransfer(ctx context.Context, transferID string, body ExportTransferJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewExportTransferRequest(c.Server, transferID, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// GetTransferSegment Read one chunk of an exported segment
-//
-// At most 512 KiB from offset; an empty body past the end.
-//
-// Corresponds with GET /transfers/{transfer_id}/export/segments/{index} (the `GetTransferSegment` operationId).
-func (c *Client) GetTransferSegment(ctx context.Context, transferID string, index int64, params *GetTransferSegmentParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewGetTransferSegmentRequest(c.Server, transferID, index, params)
 	if err != nil {
 		return nil, err
 	}
@@ -12875,24 +12703,9 @@ func (c *Client) FinishTransfer(ctx context.Context, transferID string, reqEdito
 	return c.Client.Do(req)
 }
 
-// CancelTransferImport Cancel an import that is not live yet
-//
-// Removes the rows activation applied, last segment first, then the staged files; poll until cancelled. Refused once the import is installing or active.
-//
-// Corresponds with DELETE /transfers/{transfer_id}/import (the `CancelTransferImport` operationId).
-func (c *Client) CancelTransferImport(ctx context.Context, transferID string, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewCancelTransferImportRequest(c.Server, transferID)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
 // GetTransferImport Read a staged transfer's progress
+//
+// What has arrived, for a source to resume its copy from after a dropped connection or a restart, and how far activation got.
 //
 // Corresponds with GET /transfers/{transfer_id}/import (the `GetTransferImport` operationId).
 func (c *Client) GetTransferImport(ctx context.Context, transferID string, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -12909,7 +12722,7 @@ func (c *Client) GetTransferImport(ctx context.Context, transferID string, reqEd
 
 // StageTransferWithBody Stage a source's manifest, inactive
 //
-// Refuses an unknown owner or table version, a session that already lives here, or too little free space, before any byte arrives. A repeat with the same manifest and workspace answers the status; another workspace is a conflict.
+// Refuses another transfer protocol, an unknown owner or table version, a session that already lives here, or too little free space, before any byte arrives. A repeat with the same manifest and workspace answers the status; another workspace is a conflict. Like every transfer route a source's move calls, each answer, a refusal too, names this daemon's transfer protocol.
 //
 // Takes any type of body and a specified content type.
 //
@@ -12928,7 +12741,7 @@ func (c *Client) StageTransferWithBody(ctx context.Context, transferID string, p
 
 // StageTransfer Stage a source's manifest, inactive
 //
-// Refuses an unknown owner or table version, a session that already lives here, or too little free space, before any byte arrives. A repeat with the same manifest and workspace answers the status; another workspace is a conflict.
+// Refuses another transfer protocol, an unknown owner or table version, a session that already lives here, or too little free space, before any byte arrives. A repeat with the same manifest and workspace answers the status; another workspace is a conflict. Like every transfer route a source's move calls, each answer, a refusal too, names this daemon's transfer protocol.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -12945,9 +12758,9 @@ func (c *Client) StageTransfer(ctx context.Context, transferID string, params *S
 	return c.Client.Do(req)
 }
 
-// ActivateTransferWithBody Make a ready import live, in bounded batches
+// ActivateTransferWithBody Verify a staged import and make it live, in bounded batches
 //
-// Answers at once and goes on in the background; poll the import until its state is active. The sessions stay invisible and inert (stage importing) until one commit makes them live. A repeat answers the status and never applies a row twice. A row whose key this daemon already holds sends the import back to ready with error transfer_collision, nothing applied. A body names what each session runs on here; a ready import with a session that can't is refused with 422 profile_unavailable before anything applies, and the profiles it names are switched in the commit that makes the sessions live.
+// One call carries what activation needs. An import still staging is verified first; a segment that fails its digest or framing is dropped and named (409 `segment_invalid` or `segment_incomplete`), to be sent again. An import not live yet whose sessions can't run on the profiles the body names is refused with 422 `profile_unavailable`, carrying each session's fit, before anything applies. The work goes on in the background; the answer waits up to ten seconds for it, 200 once the import is active and 202 to poll `GET` the import otherwise. The sessions stay invisible and inert (stage importing) until one commit makes them live, switches the profiles the body names and records their relatives on the source. A repeat answers the status and never applies a row twice; only the first activation records the profiles and relatives. A row whose key this daemon already holds sends the import back to ready with error transfer_collision, nothing applied.
 //
 // Takes any type of body and a specified content type.
 //
@@ -12964,53 +12777,15 @@ func (c *Client) ActivateTransferWithBody(ctx context.Context, transferID string
 	return c.Client.Do(req)
 }
 
-// ActivateTransfer Make a ready import live, in bounded batches
+// ActivateTransfer Verify a staged import and make it live, in bounded batches
 //
-// Answers at once and goes on in the background; poll the import until its state is active. The sessions stay invisible and inert (stage importing) until one commit makes them live. A repeat answers the status and never applies a row twice. A row whose key this daemon already holds sends the import back to ready with error transfer_collision, nothing applied. A body names what each session runs on here; a ready import with a session that can't is refused with 422 profile_unavailable before anything applies, and the profiles it names are switched in the commit that makes the sessions live.
+// One call carries what activation needs. An import still staging is verified first; a segment that fails its digest or framing is dropped and named (409 `segment_invalid` or `segment_incomplete`), to be sent again. An import not live yet whose sessions can't run on the profiles the body names is refused with 422 `profile_unavailable`, carrying each session's fit, before anything applies. The work goes on in the background; the answer waits up to ten seconds for it, 200 once the import is active and 202 to poll `GET` the import otherwise. The sessions stay invisible and inert (stage importing) until one commit makes them live, switches the profiles the body names and records their relatives on the source. A repeat answers the status and never applies a row twice; only the first activation records the profiles and relatives. A row whose key this daemon already holds sends the import back to ready with error transfer_collision, nothing applied.
 //
 // Takes a body of the `application/json` content type.
 //
 // Corresponds with POST /transfers/{transfer_id}/import/activate (the `ActivateTransfer` operationId).
 func (c *Client) ActivateTransfer(ctx context.Context, transferID string, body ActivateTransferJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewActivateTransferRequest(c.Server, transferID, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// RecordTransferFamilyWithBody Record the relatives the moved sessions left on the source
-//
-// Called by the source as the import goes live. Each stub names a moved session, a relative of it on the source (its parent, a child, or a sibling) and the name it addresses it by, so "parent" and those names keep resolving here to the same session ids. A repeat updates them.
-//
-// Takes any type of body and a specified content type.
-//
-// Corresponds with POST /transfers/{transfer_id}/import/family (the `RecordTransferFamily` operationId).
-func (c *Client) RecordTransferFamilyWithBody(ctx context.Context, transferID string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewRecordTransferFamilyRequestWithBody(c.Server, transferID, contentType, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// RecordTransferFamily Record the relatives the moved sessions left on the source
-//
-// Called by the source as the import goes live. Each stub names a moved session, a relative of it on the source (its parent, a child, or a sibling) and the name it addresses it by, so "parent" and those names keep resolving here to the same session ids. A repeat updates them.
-//
-// Takes a body of the `application/json` content type.
-//
-// Corresponds with POST /transfers/{transfer_id}/import/family (the `RecordTransferFamily` operationId).
-func (c *Client) RecordTransferFamily(ctx context.Context, transferID string, body RecordTransferFamilyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewRecordTransferFamilyRequest(c.Server, transferID, body)
 	if err != nil {
 		return nil, err
 	}
@@ -13049,23 +12824,6 @@ func (c *Client) RecordTransferOccurrencesWithBody(ctx context.Context, transfer
 // Corresponds with POST /transfers/{transfer_id}/import/occurrences (the `RecordTransferOccurrences` operationId).
 func (c *Client) RecordTransferOccurrences(ctx context.Context, transferID string, body RecordTransferOccurrencesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRecordTransferOccurrencesRequest(c.Server, transferID, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// ReadyTransfer Verify every staged segment; the import stays inactive
-//
-// A segment that fails its digest or framing is dropped and named, to be sent again.
-//
-// Corresponds with POST /transfers/{transfer_id}/import/ready (the `ReadyTransfer` operationId).
-func (c *Client) ReadyTransfer(ctx context.Context, transferID string, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewReadyTransferRequest(c.Server, transferID)
 	if err != nil {
 		return nil, err
 	}
@@ -22353,46 +22111,6 @@ func NewGetTransferProtocolRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
-// NewCheckTransferProfilesRequest calls the generic CheckTransferProfiles builder with application/json body
-func NewCheckTransferProfilesRequest(server string, body CheckTransferProfilesJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := runtime.JSONMarshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewCheckTransferProfilesRequestWithBody(server, "application/json", bodyReader)
-}
-
-// NewCheckTransferProfilesRequestWithBody constructs an http.Request for the CheckTransferProfiles method, with any body, and a specified content type
-func NewCheckTransferProfilesRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/transfers/runs-there"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	return req, nil
-}
-
 // NewGetTransferRequest constructs an http.Request for the GetTransfer method
 func NewGetTransferRequest(server string, transferID string) (*http.Request, error) {
 	var err error
@@ -22417,155 +22135,6 @@ func NewGetTransferRequest(server string, transferID string) (*http.Request, err
 	queryURL, err := serverURL.Parse(operationPath)
 	if err != nil {
 		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewGetTransferExportRequest constructs an http.Request for the GetTransferExport method
-func NewGetTransferExportRequest(server string, transferID string) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "transfer_id", transferID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/transfers/" + pathParam0 + "/export"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewExportTransferRequest calls the generic ExportTransfer builder with application/json body
-func NewExportTransferRequest(server string, transferID string, body ExportTransferJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := runtime.JSONMarshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewExportTransferRequestWithBody(server, transferID, "application/json", bodyReader)
-}
-
-// NewExportTransferRequestWithBody constructs an http.Request for the ExportTransfer method, with any body, and a specified content type
-func NewExportTransferRequestWithBody(server string, transferID string, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "transfer_id", transferID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/transfers/" + pathParam0 + "/export"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	return req, nil
-}
-
-// NewGetTransferSegmentRequest constructs an http.Request for the GetTransferSegment method
-func NewGetTransferSegmentRequest(server string, transferID string, index int64, params *GetTransferSegmentParams) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "transfer_id", transferID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	var pathParam1 string
-
-	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "index", index, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "integer", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/transfers/" + pathParam0 + "/export/segments/" + pathParam1
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.Offset != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "offset", *params.Offset, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
 	}
 
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
@@ -22603,40 +22172,6 @@ func NewFinishTransferRequest(server string, transferID string) (*http.Request, 
 	}
 
 	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewCancelTransferImportRequest constructs an http.Request for the CancelTransferImport method
-func NewCancelTransferImportRequest(server string, transferID string) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "transfer_id", transferID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/transfers/" + pathParam0 + "/import"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -22795,53 +22330,6 @@ func NewActivateTransferRequestWithBody(server string, transferID string, conten
 	return req, nil
 }
 
-// NewRecordTransferFamilyRequest calls the generic RecordTransferFamily builder with application/json body
-func NewRecordTransferFamilyRequest(server string, transferID string, body RecordTransferFamilyJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := runtime.JSONMarshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewRecordTransferFamilyRequestWithBody(server, transferID, "application/json", bodyReader)
-}
-
-// NewRecordTransferFamilyRequestWithBody constructs an http.Request for the RecordTransferFamily method, with any body, and a specified content type
-func NewRecordTransferFamilyRequestWithBody(server string, transferID string, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "transfer_id", transferID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/transfers/" + pathParam0 + "/import/family"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	return req, nil
-}
-
 // NewRecordTransferOccurrencesRequest calls the generic RecordTransferOccurrences builder with application/json body
 func NewRecordTransferOccurrencesRequest(server string, transferID string, body RecordTransferOccurrencesJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -22885,40 +22373,6 @@ func NewRecordTransferOccurrencesRequestWithBody(server string, transferID strin
 	}
 
 	req.Header.Add("Content-Type", contentType)
-
-	return req, nil
-}
-
-// NewReadyTransferRequest constructs an http.Request for the ReadyTransfer method
-func NewReadyTransferRequest(server string, transferID string) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "transfer_id", transferID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/transfers/" + pathParam0 + "/import/ready"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
 
 	return req, nil
 }

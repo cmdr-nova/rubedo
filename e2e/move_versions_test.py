@@ -368,4 +368,21 @@ class Versions:
 
 def test_a_session_moves_from_the_reference_to_this_daemon() -> None:
     with Versions() as versions:
+        ref_protocol = body(versions.reference, "/transfers/protocol")["protocol"]
+        cur_protocol = body(versions.current, "/transfers/protocol")["protocol"]
+        if ref_protocol != cur_protocol:
+            session = versions.session(
+                versions.reference,
+                Path(tempfile.mkdtemp(prefix="workspace-", dir=versions.root)),
+            )
+            destination = Path(tempfile.mkdtemp(prefix="moved-", dir=versions.root))
+            found = versions.preflight(
+                versions.reference, session, f"current:{destination}"
+            )
+            assert not found["available"], found
+            pytest.skip(
+                f"reference daemon speaks transfer protocol {ref_protocol}, "
+                f"current speaks {cur_protocol}; bump test/reference-daemon.sh "
+                "after merging"
+            )
         versions.moves_and_works(versions.reference, versions.current, "current")

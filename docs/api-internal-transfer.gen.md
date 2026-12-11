@@ -36,33 +36,9 @@ Recovery: `safe-read`.
 
 Recovery: `safe-read`.
 
-## checkTransferProfiles
-
-`POST /transfers/runs-there`
-
-Recovery: `no-automatic-replay`.
-
 ## getTransfer
 
 `GET /transfers/{transfer_id}`
-
-Recovery: `safe-read`.
-
-## getTransferExport
-
-`GET /transfers/{transfer_id}/export`
-
-Recovery: `safe-read`.
-
-## exportTransfer
-
-`POST /transfers/{transfer_id}/export`
-
-Recovery: `no-automatic-replay`.
-
-## getTransferSegment
-
-`GET /transfers/{transfer_id}/export/segments/{index}`
 
 Recovery: `safe-read`.
 
@@ -84,33 +60,15 @@ Recovery: `safe-read`.
 
 Recovery: `no-automatic-replay`.
 
-## cancelTransferImport
-
-`DELETE /transfers/{transfer_id}/import`
-
-Recovery: `no-automatic-replay`.
-
 ## activateTransfer
 
 `POST /transfers/{transfer_id}/import/activate`
 
 Recovery: `no-automatic-replay`.
 
-## recordTransferFamily
-
-`POST /transfers/{transfer_id}/import/family`
-
-Recovery: `no-automatic-replay`.
-
 ## recordTransferOccurrences
 
 `POST /transfers/{transfer_id}/import/occurrences`
-
-Recovery: `no-automatic-replay`.
-
-## readyTransfer
-
-`POST /transfers/{transfer_id}/import/ready`
 
 Recovery: `no-automatic-replay`.
 

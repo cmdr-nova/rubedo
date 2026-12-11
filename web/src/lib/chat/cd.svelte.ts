@@ -134,14 +134,13 @@ export class CdQuestion {
     return '';
   }
 
-  /** What yes moves: the sessions, the bytes, and where it lands. */
+  /** What yes moves: the sessions and where they land. */
   get facts(): string {
     const p = this.preflight!;
     const count = Math.max(1, p.sessions.length);
-    const parts = [`${count} ${count === 1 ? 'session' : 'sessions'}`];
-    if (p.bytes != null) parts.push(size(p.bytes));
+    const sessions = `${count} ${count === 1 ? 'session' : 'sessions'}`;
     const home = p.target_daemon.home ? ` (${p.target_daemon.home})` : '';
-    return `${parts.join(', ')} with memory and work items move to ${this.host}'s daemon${home}; this machine keeps a read-only record.`;
+    return `${sessions} with memory and work items move to ${this.host}'s daemon${home}; this machine keeps a read-only record.`;
   }
 
   /** What the checklist disarms, each with its status once a finish has tried it. */

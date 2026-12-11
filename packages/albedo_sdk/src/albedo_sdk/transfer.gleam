@@ -117,8 +117,9 @@ pub const letter = Letter
 
 /// Something an owner armed here for a session that would still act for it
 /// after it moved. `new_url` is None from the owner; the core fills it from
-/// `locate`, a route on the target answering `{"delivery_url": ...}`, and
-/// hands it back to `disarm`.
+/// `locate`, the binding's path on the target's intake listener, joined to
+/// the origin the target's import status names, and hands it back to
+/// `disarm`.
 pub type Binding {
   Binding(
     kind: TransferKind,
@@ -297,7 +298,7 @@ pub type Segment {
   )
 }
 
-pub const protocol = 2
+pub const protocol = 3
 
 pub const chunk_bytes = 524_288
 

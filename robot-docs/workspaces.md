@@ -180,6 +180,48 @@ bindings or accounting for late occurrences, the source skips an adapter when
 all of its declared tables are absent, whereas an adapter with a present table
 reports any storage error to the move.
 
+### Move phases
+
+The source's driver in [`moves`](../apps/albedo/src/albedo/transfer/moves.gleam)
+records each phase before it leaves it, and a restarted daemon resumes every
+unfinished move from its recorded phase (`moves.resume`). It reaches the target
+through one relay connection and opens it again after a drop. Every call it
+makes there is one the target answers the same way when repeated, so a call lost
+on the way out or back is simply made again. The target's routes are in
+[`http_transfers`](../apps/albedo/src/albedo/http/http_transfers.gleam).
+
+| Phase        | Calls to the target                                                                          | After a dropped connection or a restart                                                                                                                                                                         |
+| ------------ | -------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `checking`   | None; it waits until no session in scope is mid-turn.                                        | Checks again.                                                                                                                                                                                                   |
+| `exporting`  | Exports here once, then `PUT /transfers/{id}/import` with the manifest; continues to copy.   | Export answers the same manifest for the transfer id, and staging the same manifest and workspace answers the status.                                                                                           |
+| `copying`    | `GET /transfers/{id}/import`, then `PUT .../segments/{index}?offset=` for each missing byte. | Resumes from the bytes the target reports. A target that lost the import (its staging expired) answers `transfer_not_found`, and the driver stages the manifest again.                                          |
+| `activating` | One `POST .../activate`, then `GET .../import` only while the import is still activating.    | A repeat is harmless. A segment the target's verification drops (`segment_invalid`, `segment_incomplete`) sends the move back to `copying`. A session that can't run there fails the move with nothing applied. |
+| `checklist`  | None until `finish`, which posts `.../occurrences` over a new connection.                    | `finish` is repeated by the client; see the checklist below.                                                                                                                                                    |
+
+The activation call carries everything activation needs: the source's protocol,
+the profile and model each session runs on, the profile switches the client
+picked, and the relatives each moved session leaves on the source. The target
+verifies a staged import first, checks with `child_models.fits` that each
+session can run there before anything applies, and answers 422
+`profile_unavailable` with each session's fit when one can't. It records the
+profile switches and relatives with the first activation, and applies them in
+the commit that makes the sessions live. The answer waits up to ten seconds for
+the import to go live, so a small move needs no poll.
+
+Once the import is live, its status names the origin of the target's intake
+listener (`intake_url`). A binding's `locate` is its path on that listener, so
+the driver joins the two for the binding's url on the target without another
+call.
+
+A clean move makes one staging call, one call per segment chunk, and one
+activation call; the preflight is one call to `POST /transfers/check`.
+[`move_driver_test`](../apps/albedo/test/albedo/transfer/move_driver_test.gleam)
+drives the phases against an in-process target and drops the connection or stops
+the source at every call.
+
+Do not add a call to a phase without a repeat answering the same, and do not
+make the driver depend on a call's answer it can't read again after a restart.
+
 Deleting a moved session on the source removes the records of its ended moves,
 active or failed, with their occurrences, because they name the host and home
 the session went to. A move still running keeps its record for its driver.
@@ -196,7 +238,11 @@ from overwriting a newer transition.
 
 Moves between daemons of different builds are supported in one direction only,
 from an older daemon to a newer one. Both must speak the same
-`transfer.protocol`. The source checks the target's protocol before it exports.
+`transfer.protocol`. Every answer of the transfer routes a move calls, a refusal
+too, names the target's protocol, and the source refuses one that names another
+or none (`relays.speaking`) as `transfer_protocol`, saying which side to update.
+A daemon from before protocol 3 names none. The target refuses a manifest,
+check, or activation that names another protocol.
 
 A move to an older daemon is unsupported when the carried schema differs. The
 export lists every carried table and every column in the manifest, including
@@ -233,8 +279,8 @@ Because the check knows which extensions are quarantined, the source reads a
 missing extension or table from it as `transfer_target_older`
 (`relays.checked`), while `transfer_extension_unavailable` stays as it is.
 Either code makes the preflight unavailable with that `code` and the target's
-detail. A target from before the route returns 404 or 405, so the preflight
-offers the move and staging refuses whatever that target lacks.
+detail. A target from before the route returns 404 or 405 without a protocol,
+which the preflight refuses as `transfer_protocol`.
 
 Clients read these codes for a person and keep the target's detail as secondary
 text. `transfer_target_older` asks to update albedo on the target.

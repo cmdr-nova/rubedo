@@ -7,6 +7,7 @@
 //// (`sdk/transfer`); this module never names an extension's table.
 
 import albedo/generated/sql/history/conversation_sql
+import albedo/generated/sql/session/family_sql
 import albedo/generated/sql/storage/session_rows_sql
 import albedo/generated/sql/transfer/transfers_sql
 import albedo_sdk/session_info
@@ -28,6 +29,7 @@ import albedo_sdk/transfer.{type Adapter, type Occurrence, type Segment}
 import gleam/bit_array
 import gleam/bool
 import gleam/crypto
+import gleam/dict
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json
@@ -65,20 +67,89 @@ pub type Manifest {
   )
 }
 
-/// A staged import: its state, how many bytes of each segment arrived, how
-/// many rows activation applied of how many, its root session, what could
-/// not be restored and the last error, if any.
+/// A staged import: its state, how many bytes of each segment arrived, its
+/// root session, what could not be restored and the last error, if any.
 pub type Status {
   Status(
     state: TransferState,
     received: List(Int),
     bytes: Int,
-    rows: Int,
-    rows_total: Int,
     session: String,
     lost: List(String),
     error: Option(Refusal),
   )
+}
+
+/// The relatives the moved sessions left on the source, which the import
+/// records as it goes live so "parent" and their names keep resolving here:
+/// the source's identity (`origin`) and host, and one stub per relative.
+pub type Family {
+  Family(origin: String, host: String, stubs: List(Stub))
+}
+
+/// A moved `session`'s relative `member` on the source, its `relation`
+/// (parent, child or sibling) and the name the session addresses it by.
+pub type Stub {
+  Stub(session: String, member: String, relation: String, name: String)
+}
+
+/// What a source asks a target's activation for: its transfer protocol,
+/// what each session runs on there (session, profile, model), the sessions
+/// to switch profile (session, profile) and their relatives on the source.
+pub type ActivateRequest {
+  ActivateRequest(
+    protocol: Int,
+    sessions: List(#(String, String, String)),
+    profiles: List(#(String, String)),
+    family: Family,
+  )
+}
+
+pub fn encode_activate_request(request: ActivateRequest) -> String {
+  json.object([
+    #("protocol", json.int(request.protocol)),
+    #("sessions", json.array(request.sessions, want_json)),
+    #(
+      "profiles",
+      json.object(
+        list.map(request.profiles, fn(pair) { #(pair.0, json.string(pair.1)) }),
+      ),
+    ),
+    #("family", encode_family(request.family)),
+  ])
+  |> json.to_string
+}
+
+pub fn activate_request_decoder() -> decode.Decoder(ActivateRequest) {
+  use protocol <- decode.field("protocol", decode.int)
+  use sessions <- decode.field("sessions", decode.list(want_decoder()))
+  use profiles <- decode.optional_field(
+    "profiles",
+    [],
+    decode.dict(decode.string, decode.string) |> decode.map(dict.to_list),
+  )
+  use family <- decode.optional_field(
+    "family",
+    Family("", "", []),
+    family_decoder(),
+  )
+  decode.success(ActivateRequest(protocol, sessions, profiles, family))
+}
+
+/// One session's (id, profile, model) as a source names it.
+pub fn want_decoder() -> decode.Decoder(#(String, String, String)) {
+  use session <- decode.field("session_id", decode.string)
+  use profile <- decode.field("profile", decode.string)
+  use model <- decode.field("model", decode.string)
+  decode.success(#(session, profile, model))
+}
+
+fn want_json(want: #(String, String, String)) -> json.Json {
+  json.object([
+    #("session_id", json.string(want.0)),
+    #("profile", json.string(want.1)),
+    #("model", json.string(want.2)),
+  ])
 }
 
 /// Which side of a transfer this daemon holds: the export it made or the
@@ -104,17 +175,14 @@ fn parse_role(name: String) -> Result(TransferRole, Nil) {
 }
 
 /// Where a transfer is. An export only ever is `Exported`; an import goes
-/// from staging to ready, then through importing and installing to active,
-/// or through cancelling to cancelled.
+/// from staging to ready, then through importing and installing to active.
 pub type TransferState {
   Exported
   Staging
   Ready
   Importing
   Installing
-  Cancelling
   Active
-  Cancelled
 }
 
 /// The stored and wire spelling of a state.
@@ -125,9 +193,7 @@ pub fn state_name(state: TransferState) -> String {
     Ready -> "ready"
     Importing -> "importing"
     Installing -> "installing"
-    Cancelling -> "cancelling"
     Active -> "active"
-    Cancelled -> "cancelled"
   }
 }
 
@@ -138,9 +204,7 @@ pub fn parse_state(name: String) -> Result(TransferState, Nil) {
     "ready" -> Ok(Ready)
     "importing" -> Ok(Importing)
     "installing" -> Ok(Installing)
-    "cancelling" -> Ok(Cancelling)
     "active" -> Ok(Active)
-    "cancelled" -> Ok(Cancelled)
     _ -> Error(Nil)
   }
 }
@@ -329,10 +393,15 @@ fn file_name(file: transfer.File) -> String {
   }
 }
 
-/// The body of a target's `POST /transfers/check`.
-pub fn encode_shape(entries: List(Entry)) -> String {
+/// The body of a target's `POST /transfers/check`: the shape and the
+/// (session, profile, model) each session would run on there.
+pub fn encode_shape(
+  entries: List(Entry),
+  wants: List(#(String, String, String)),
+) -> String {
   json.object([
     #("protocol", json.int(transfer.protocol)),
+    #("sessions", json.array(wants, want_json)),
     #(
       "segments",
       json.array(entries, fn(entry) {
@@ -960,33 +1029,13 @@ pub fn status(
         _, _ -> entry.segment.bytes
       }
     })
-  let counts =
-    list.map(entries, fn(entry) {
-      case entry.kind {
-        Rows -> entry.segment.rows
-        File -> 0
-      }
-    })
-  let total = int.sum(counts)
-  let activation = found.activation
-  let before = int.sum(list.take(counts, activation.segment))
-  let current =
-    list.drop(counts, activation.segment) |> list.first |> result.unwrap(0)
-  let rows = case found.state {
-    Importing -> before + activation.cursor.rows
-    Installing | Active -> total
-    Cancelling -> before + current - activation.cursor.rows
-    _ -> 0
-  }
   Ok(Status(
     found.state,
     received,
     total_bytes(found.manifest),
-    rows,
-    total,
     found.manifest.root,
-    activation.lost,
-    activation.error,
+    found.activation.lost,
+    found.activation.error,
   ))
 }
 
@@ -1077,6 +1126,8 @@ type Activation {
     error: Option(Refusal),
     /// Sessions to run on another profile here: (session, profile, protocol).
     profiles: List(#(String, String, String)),
+    /// The relatives on the source, recorded as the sessions go live.
+    family: Family,
   )
 }
 
@@ -1090,40 +1141,43 @@ type Imported {
 }
 
 fn fresh() -> Activation {
-  Activation(None, 0, codec.Cursor(0, 0), [], None, [])
+  Activation(None, 0, codec.Cursor(0, 0), [], None, [], Family("", "", []))
 }
 
 /// Starts or resumes making a ready import live. Answers at once; the work
 /// runs in its own process, one per transfer, and `status` follows it.
 /// `adopt` is told each session once it is live. `profiles` (session,
 /// profile, protocol) are the sessions that go live on another profile than
-/// the one they arrived with; only the first activation records them.
+/// the one they arrived with, and `family` their relatives on the source;
+/// only the first activation records them.
 pub fn activate(
   ledger: store.Store,
   home: String,
   adapters: List(Adapter),
   id: String,
   profiles: List(#(String, String, String)),
+  family: Family,
   adopt: fn(String) -> Nil,
 ) -> Result(Status, Refusal) {
   use found <- result.try(imported(ledger, id))
+  use _ <- result.try(case found.state {
+    Ready -> related(found.manifest.sessions, family)
+    _ -> Ok(Nil)
+  })
   use _ <- result.try(case found.state {
     Staging ->
       Error(Refusal(
         "transfer_state",
         "the transfer is still staging; it activates once ready",
       ))
-    Cancelling | Cancelled ->
-      Error(Refusal(
-        "transfer_state",
-        "the transfer is " <> state_name(found.state),
-      ))
     Ready ->
       store.writing(ledger, fn(connection) {
         transfers_sql.change_activation(
           db: connection,
           next_state: state_name(Importing),
-          activation: Some(encode_activation(Activation(..fresh(), profiles:))),
+          activation: Some(encode_activation(
+            Activation(..fresh(), profiles:, family:),
+          )),
           updated_at: albedo_clock.system_ms(),
           id: id,
           role: role_name(Import),
@@ -1137,63 +1191,30 @@ pub fn activate(
   status(ledger, home, id)
 }
 
-/// Stops an import that is not live yet and removes what it applied, last
-/// segment first, then its files. Refused once the import is installing.
-pub fn cancel(
-  ledger: store.Store,
-  home: String,
-  adapters: List(Adapter),
-  id: String,
-  adopt: fn(String) -> Nil,
-) -> Result(Status, Refusal) {
-  use found <- result.try(imported(ledger, id))
-  let now = albedo_clock.system_ms()
-  use _ <- result.try(case found.state, found.activation.offsets {
-    Staging, _ | Ready, _ | Importing, None ->
-      store.writing(ledger, transfers_sql.change_stage(
-        db: _,
-        next_state: state_name(Cancelled),
-        updated_at: now,
-        id: id,
-        role: role_name(Import),
-        expected_state: state_name(found.state),
-      ))
-      |> native
-    Importing, Some(_) ->
-      store.writing(ledger, fn(connection) {
-        transfers_sql.change_activation(
-          db: connection,
-          next_state: state_name(Cancelling),
-          activation: Some(encode_activation(
-            Activation(
-              ..found.activation,
-              segment: list.length(found.manifest.entries) - 1,
-              cursor: codec.Cursor(0, 0),
-              error: None,
-            ),
-          )),
-          updated_at: now,
-          id: id,
-          role: role_name(Import),
-          expected_state: state_name(Importing),
-        )
-      })
-      |> native
-    Cancelling, _ | Cancelled, _ -> Ok(Nil)
-    state, _ ->
-      Error(Refusal(
-        "transfer_state",
-        "the transfer is "
-          <> state_name(state)
-          <> "; a live import is not cancelled",
-      ))
+/// Each stub names a session the import carries and a relation family knows.
+fn related(sessions: List(String), family: Family) -> Result(Nil, Refusal) {
+  list.try_each(family.stubs, fn(stub) {
+    case
+      list.contains(sessions, stub.session),
+      list.contains(["parent", "child", "sibling"], stub.relation)
+    {
+      True, True -> Ok(Nil)
+      False, _ ->
+        Error(Refusal(
+          "invalid_request",
+          "family names session " <> stub.session <> ", which this import lacks",
+        ))
+      True, False ->
+        Error(Refusal(
+          "invalid_request",
+          "invalid stub relation: " <> stub.relation,
+        ))
+    }
   })
-  start(ledger, home, adapters, id, adopt)
-  status(ledger, home, id)
 }
 
-/// After a restart: resumes every activation or cancel left mid-way, and
-/// removes the staged files of imports that finished.
+/// After a restart: resumes every activation left mid-way, and removes the
+/// staged files of imports that finished.
 pub fn resume(
   ledger: store.Store,
   home: String,
@@ -1207,9 +1228,7 @@ pub fn resume(
         role: role_name(Import),
         importing: state_name(Importing),
         installing: state_name(Installing),
-        cancelling: state_name(Cancelling),
         active: state_name(Active),
-        cancelled: state_name(Cancelled),
       )
       |> result.map(
         list.map(_, fn(row) {
@@ -1222,8 +1241,7 @@ pub fn resume(
   )
   list.try_each(rows, fn(row) {
     case row.1 {
-      Ok(Active) | Ok(Cancelled) ->
-        transfer_files.remove_tree(directory(home, row.0, Import))
+      Ok(Active) -> transfer_files.remove_tree(directory(home, row.0, Import))
       _ -> Ok(start(ledger, home, adapters, row.0, adopt))
     }
   })
@@ -1288,11 +1306,7 @@ fn advance(
       list.each(found.manifest.sessions, adopt)
       Ok(more)
     }
-    Cancelling, _ ->
-      transact(ledger, id, Cancelling, fn(db, found) {
-        discard_step(db, home, adapters, id, found)
-      })
-    Active, _ | Cancelled, _ ->
+    Active, _ ->
       native(transfer_files.remove_tree(directory(home, id, Import)))
       |> result.replace(False)
     _, _ -> Ok(False)
@@ -1544,55 +1558,6 @@ fn insert_step(
   }
 }
 
-/// Removes one batch of what the import applied, from the last segment back.
-fn discard_step(
-  db: sqlight.Connection,
-  home: String,
-  adapters: List(Adapter),
-  id: String,
-  found: Imported,
-) -> Result(#(TransferState, Activation), String) {
-  let activation = found.activation
-  use <- bool.guard(
-    when: activation.segment < 0,
-    return: Ok(#(Cancelled, next(activation, 0))),
-  )
-  case list.drop(found.manifest.entries, activation.segment) {
-    [Entry(Rows, segment), ..] ->
-      discard_rows_segment(db, home, adapters, id, found, activation, segment)
-    _ -> Ok(#(Cancelling, next(activation, -1)))
-  }
-}
-
-fn discard_rows_segment(
-  db: sqlight.Connection,
-  home: String,
-  adapters: List(Adapter),
-  id: String,
-  found: Imported,
-  activation: Activation,
-  segment: Segment,
-) -> Result(#(TransferState, Activation), String) {
-  use adapter <- result.try(owner(adapters, segment.owner))
-  use <- bool.guard(
-    when: list.contains(adapter.shared, segment.name),
-    return: Ok(#(Cancelling, next(activation, -1))),
-  )
-  use cursor <- result.try(codec.discard(
-    db,
-    segment_path(home, id, Import, activation.segment, ".seg"),
-    segment,
-    changes(adapter, segment.name, offset(activation), found),
-    activation.cursor,
-    batch_rows,
-    batch_bytes,
-  ))
-  case cursor.rows >= segment.rows {
-    True -> Ok(#(Cancelling, next(activation, -1)))
-    False -> Ok(#(Cancelling, Activation(..activation, cursor: cursor)))
-  }
-}
-
 /// Runs every owner's install for its staged files, still inert, then makes
 /// the sessions live in one commit. An install that fails leaves the import
 /// installing, to be repeated; installs repeat nothing they finished.
@@ -1643,6 +1608,20 @@ fn install(
       sessions_json: sessions_json(current),
       importing_stage: session_info.stage_name(session_info.Importing),
     ))
+    let family = current.activation.family
+    use _ <- result.try(
+      list.try_each(family.stubs, fn(stub) {
+        family_sql.record_stubs(
+          db:,
+          session: stub.session,
+          member: stub.member,
+          relation: stub.relation,
+          name: stub.name,
+          peer: family.origin,
+          host: family.host,
+        )
+      }),
+    )
     use _ <- result.try(
       list.try_each(current.activation.profiles, fn(profile) {
         let #(session, name, protocol) = profile
@@ -2003,8 +1982,44 @@ fn encode_activation(activation: Activation) -> String {
         ])
       }),
     ),
+    #("family", encode_family(activation.family)),
   ])
   |> json.to_string
+}
+
+/// The relatives as an activation stores them and a source sends them.
+fn encode_family(family: Family) -> json.Json {
+  json.object([
+    #("origin", json.string(family.origin)),
+    #("host", json.string(family.host)),
+    #(
+      "stubs",
+      json.array(family.stubs, fn(stub) {
+        json.object([
+          #("session_id", json.string(stub.session)),
+          #("member", json.string(stub.member)),
+          #("relation", json.string(stub.relation)),
+          #("name", json.string(stub.name)),
+        ])
+      }),
+    ),
+  ])
+}
+
+fn family_decoder() -> decode.Decoder(Family) {
+  use origin <- decode.field("origin", decode.string)
+  use host <- decode.field("host", decode.string)
+  use stubs <- decode.field(
+    "stubs",
+    decode.list({
+      use session <- decode.field("session_id", decode.string)
+      use member <- decode.field("member", decode.string)
+      use relation <- decode.field("relation", decode.string)
+      use name <- decode.field("name", decode.string)
+      decode.success(Stub(session, member, relation, name))
+    }),
+  )
+  decode.success(Family(origin, host, stubs))
 }
 
 fn activation_decoder() -> decode.Decoder(Activation) {
@@ -2034,6 +2049,11 @@ fn activation_decoder() -> decode.Decoder(Activation) {
       decode.success(#(session, profile, protocol))
     }),
   )
+  use family <- decode.optional_field(
+    "family",
+    Family("", "", []),
+    family_decoder(),
+  )
   decode.success(Activation(
     offsets,
     segment,
@@ -2041,6 +2061,7 @@ fn activation_decoder() -> decode.Decoder(Activation) {
     lost,
     error,
     profiles,
+    family,
   ))
 }
 
@@ -2226,7 +2247,7 @@ pub fn decode_manifest(text: String) -> Result(Manifest, Refusal) {
     Ok(#(protocol, manifest)) if protocol == transfer.protocol -> Ok(manifest)
     Ok(#(protocol, _)) ->
       Error(Refusal(
-        "transfer_version",
+        "transfer_protocol",
         "the source speaks transfer protocol "
           <> int.to_string(protocol)
           <> "; this daemon speaks "

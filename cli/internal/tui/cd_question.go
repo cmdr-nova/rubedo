@@ -435,14 +435,10 @@ func (q *cdQuestion) pickRows(inner int, gapless bool) []string {
 	return rows
 }
 
-// facts say what yes moves: the sessions, the bytes, and where it lands.
+// facts say what yes moves: the sessions and where it lands.
 func (q *cdQuestion) facts() string {
 	p := q.preflight
-	parts := []string{counted(max(1, len(p.Sessions)), "session")}
-	if p.Bytes != nil {
-		parts = append(parts, sizeText(*p.Bytes))
-	}
-	text := strings.Join(parts, ", ") + " with memory and work items move to " + q.host() + "'s daemon"
+	text := counted(max(1, len(p.Sessions)), "session") + " with memory and work items move to " + q.host() + "'s daemon"
 	if p.Home != "" {
 		text += " (" + p.Home + ")"
 	}

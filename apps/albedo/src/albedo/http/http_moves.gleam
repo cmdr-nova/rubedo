@@ -1,13 +1,13 @@
 //// Move routes on the source daemon: the preflight a client asks before it
-//// offers a move, the move itself (`transfer/moves.gleam` drives it), and the
-//// protocol a target answers to a source's preflight.
+//// offers a move and the move itself (`transfer/moves.gleam` drives it); and
+//// on a target, the protocol a forwarding daemon checks and the occurrences
+//// a source reports as it finishes.
 
 import albedo/http/http_acp
 import albedo/http/http_api
 import albedo/http/http_transfers
 import albedo/refusal
 import albedo/runtime
-import albedo/session/child_models
 import albedo/session/registry
 import albedo/transfer/moves
 import albedo/transfer/transfer as core_transfer
@@ -21,7 +21,7 @@ import gleam/http/request
 import gleam/http/response
 import gleam/json
 import gleam/list
-import gleam/option.{None, Some}
+import gleam/option.{None}
 import gleam/result
 import mist
 
@@ -35,7 +35,8 @@ fn host(
   registry.host(registry) |> result.map_error(refusal.failure)
 }
 
-/// `GET /transfers/protocol`: the transfer protocol this daemon speaks.
+/// `GET /transfers/protocol`: the transfer protocol this daemon speaks, which
+/// a daemon forwarding mail here checks (`relays.reach`).
 pub fn protocol() -> response.Response(mist.ResponseData) {
   sdk_http_api.reply(
     200,
@@ -89,7 +90,6 @@ pub fn preflight(
             #("home", json.nullable(found.home, json.string)),
           ]),
         ),
-        #("bytes", json.null()),
         #("sessions", json.array(found.sessions, json.string)),
         #("runs_there", json.array(found.runs_there, runs_json)),
       ]),
@@ -174,48 +174,6 @@ pub fn finish(
     |> result.map(fn(move) { sdk_http_api.reply(200, moves.encode(move)) })
     |> result.map_error(failure)
   })
-}
-
-/// `POST /transfers/runs-there` on the target: for each session moving here,
-/// whether its profile here offers its model, and which profiles do.
-pub fn runs_there(
-  config: registry.Config,
-  registry: Subject(registry.Message),
-  req: request.Request(BitArray),
-) -> response.Response(mist.ResponseData) {
-  http_api.answer({
-    use wants <- result.try(
-      sdk_http_api.body(req, ["sessions"], {
-        use wants <- decode.field(
-          "sessions",
-          decode.list(http_transfers.want_decoder()),
-        )
-        decode.success(wants)
-      }),
-    )
-    use host <- result.try(host(registry))
-    let fits = child_models.fits(host, config.home, wants)
-    Ok(sdk_http_api.reply(
-      200,
-      json.object([#("sessions", json.array(fits, fit_json))]),
-    ))
-  })
-}
-
-fn fit_json(fit: child_models.Fit) -> json.Json {
-  let problem = case fit.ok, fit.has_profile {
-    True, _ -> None
-    False, False -> Some("no_profile")
-    False, True -> Some("no_model")
-  }
-  json.object([
-    #("session_id", json.string(fit.session)),
-    #("ok", json.bool(fit.ok)),
-    #("profile", json.string(fit.profile)),
-    #("model", json.string(fit.model)),
-    #("problem", json.nullable(problem, json.string)),
-    #("alternatives", json.array(fit.alternatives, json.string)),
-  ])
 }
 
 /// `POST /transfers/{id}/import/occurrences` on the target: what the source

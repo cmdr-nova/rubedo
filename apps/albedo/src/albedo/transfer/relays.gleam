@@ -333,8 +333,9 @@ pub fn checked(refusal: Refusal) -> Refusal {
 }
 
 /// The transfer protocol the target's daemon speaks; 0 for a daemon from
-/// before moves, which has no such route.
-pub fn target_protocol(relay: Relay, timeout_ms: Int) -> Result(Int, Trouble) {
+/// before moves, which has no such route. Forwarding checks it as it
+/// reaches a daemon; a move reads it from each answer (`speaking`).
+fn target_protocol(relay: Relay, timeout_ms: Int) -> Result(Int, Trouble) {
   use answer <- result.try(call(
     relay,
     "GET",
@@ -351,7 +352,7 @@ pub fn target_protocol(relay: Relay, timeout_ms: Int) -> Result(Int, Trouble) {
 
 /// Refuses a target whose protocol is not this daemon's, naming both and
 /// which side to update.
-pub fn compatible(host: String, theirs: Int) -> Result(Nil, Refusal) {
+fn compatible(host: String, theirs: Int) -> Result(Nil, Refusal) {
   let ours = transfer.protocol
   let refuse = fn(side) {
     Error(Refusal(
@@ -370,6 +371,53 @@ pub fn compatible(host: String, theirs: Int) -> Result(Nil, Refusal) {
     order.Lt -> refuse(host)
     order.Gt -> refuse("this machine")
   }
+}
+
+/// An answer from a target's transfer routes, refused as `transfer_protocol`
+/// when the target speaks another protocol. Each answer from a daemon of
+/// protocol 3 on names its protocol, so one that names none, success or
+/// refusal, is from an older daemon. A 5xx and a 413, which the daemon's
+/// listener may answer before any route, are left to the caller.
+pub fn speaking(
+  host: String,
+  answer: #(Int, BitArray),
+) -> Result(#(Int, BitArray), Trouble) {
+  let #(status, bytes) = answer
+  let theirs =
+    bit_array.to_string(bytes)
+    |> result.try(fn(text) {
+      json.parse(
+        text,
+        decode.optional_field(
+          "protocol",
+          None,
+          decode.optional(decode.int),
+          decode.success,
+        ),
+      )
+      |> result.replace_error(Nil)
+    })
+    |> result.unwrap(None)
+  case status >= 500 || status == 413, theirs {
+    True, _ -> Ok(answer)
+    False, None -> Error(Refused(older(host)))
+    False, Some(theirs) ->
+      compatible(host, theirs)
+      |> result.replace(answer)
+      |> result.map_error(Refused)
+  }
+}
+
+/// The refusal of a target whose daemon is from before this protocol.
+fn older(host: String) -> Refusal {
+  Refusal(
+    "transfer_protocol",
+    host
+      <> " runs a transfer protocol older than this daemon's "
+      <> int.to_string(transfer.protocol)
+      <> "; update albedo on "
+      <> host,
+  )
 }
 
 const backoff_limit_ms = 30_000
