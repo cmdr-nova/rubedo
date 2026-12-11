@@ -217,8 +217,7 @@ class Versions:
         results = [
             json.loads(part["value"])
             for entry in self.history(daemon, session)
-            if entry["kind"] == "tool"
-            and entry["tool"]["name"] == "python"
+            if entry["kind"] == "tool" and entry["tool"]["name"] == "python"
             for part in entry["content"]
             if part["kind"] == "json" and part["field"] == "result"
         ]
