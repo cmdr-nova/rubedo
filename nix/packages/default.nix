@@ -13,8 +13,7 @@
     tg = pkgs.callPackage "${inputs.tg}/nix/tg.nix" {};
     daemon = config.packages.albedo-daemon;
     web = pkgs.callPackage ./web.nix {inherit irohWeb;};
-    mkTui = daemon: pkgs.callPackage ./tui.nix {inherit buildGoApplication daemon;};
-    tui = mkTui daemon;
+    tui = pkgs.callPackage ./tui.nix {inherit buildGoApplication;};
     mkServer = daemon: tui:
       pkgs.symlinkJoin {
         name = "albedo-server-${daemon.version}";
@@ -27,7 +26,7 @@
         meta = daemon.meta // {mainProgram = "albedo-server";};
       };
     albedo = pkgs.callPackage ./albedo.nix {
-      inherit mkTui web render usageCore mkServer;
+      inherit tui web render usageCore mkServer;
       baseDaemon = daemon;
       inherit (daemon) extensions;
     };

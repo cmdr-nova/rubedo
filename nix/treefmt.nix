@@ -1,4 +1,4 @@
-{inputs, ...}: {
+_: {
   perSystem = {
     gleam,
     pkgs,
@@ -56,7 +56,13 @@
       prettier = {
         enable = true;
         package = pkgs.callPackage ./packages/format.nix {
-          src = inputs.self + "/tools/format";
+          src = pkgs.lib.fileset.toSource {
+            root = ../tools/format;
+            fileset = pkgs.lib.fileset.unions [
+              ../tools/format/package.json
+              ../tools/format/package-lock.json
+            ];
+          };
         };
         includes = [
           "*.css"

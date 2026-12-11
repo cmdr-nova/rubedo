@@ -3,11 +3,9 @@
   stdenv,
   go_1_27,
   buildGoApplication,
-  python315,
   makeBinaryWrapper,
   wl-clipboard,
   xclip,
-  daemon,
 }: let
   clipboardTools = lib.optionals stdenv.hostPlatform.isLinux [wl-clipboard xclip];
   tuiSource = lib.fileset.toSource {
@@ -18,11 +16,6 @@
       ../../cli/cmd
       ../../cli/internal
       ../../cli/third_party
-      ../../apps/albedo/test/fixtures/build-digest
-      ../../apps/albedo/test/fixtures/search
-      # Fixtures the Go tests share with other languages' tests.
-      ../../test/fixtures/artifact-message-limit.json
-      ../../test/fixtures/pairing-invitations.json
     ];
   };
 in
@@ -35,11 +28,13 @@ in
     go = go_1_27;
     modRoot = "cli";
     subPackages = ["cmd/albedo" "cmd/albedo-acp" "cmd/albedo-server" "cmd/albedo-tui" "cmd/albedo-web"];
+    # Go unit tests (including storage helper tests against a daemon snapshot)
+    # run with -race in tests.yml; skipping checkPhase here keeps albedo-client
+    # decoupled from albedo-daemon so non-CLI changes hit Cachix.
+    doCheck = false;
     disableGoCache = true;
     enableParallelBuilding = true;
-    nativeBuildInputs = [python315 makeBinaryWrapper];
-    ALBEDO_NO_BROWSER = "1";
-    ALBEDO_TEST_DAEMON = "${daemon}/bin/albedo-daemon";
+    nativeBuildInputs = [makeBinaryWrapper];
     postInstall = ''
       # Keep the dispatcher's siblings together. The server package owns the
       # public albedo-server command when both packages share a profile.

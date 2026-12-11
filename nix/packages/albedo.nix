@@ -1,7 +1,7 @@
 {
   symlinkJoin,
   makeBinaryWrapper,
-  mkTui,
+  tui,
   baseDaemon,
   mkServer,
   extensions,
@@ -10,7 +10,6 @@
   usageCore,
 }: let
   daemon = baseDaemon.override {inherit extensions;};
-  tui = mkTui daemon;
   server = mkServer daemon tui;
 in
   symlinkJoin {
