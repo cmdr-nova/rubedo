@@ -45,8 +45,14 @@ exclusive=(web-check go-e2e python-e2e)
 suite_command() {
   case "$1" in
   rust)
-    cargo test --quiet --release --locked --manifest-path native/render/Cargo.toml &&
-      cargo test --quiet --locked --manifest-path native/iroh/Cargo.toml
+    cargo test --quiet --release --locked --manifest-path native/render/Cargo.toml &
+    local render_pid=$!
+    cargo test --quiet --locked --manifest-path native/iroh/Cargo.toml &
+    local iroh_pid=$!
+    local rust_status=0
+    wait "$render_pid" || rust_status=1
+    wait "$iroh_pid" || rust_status=1
+    return "$rust_status"
     ;;
   gleam)
     if command -v flock >/dev/null 2>&1; then
@@ -226,31 +232,82 @@ settle() {
 if $static; then
   test/quick.sh
 fi
-# The Rust tests run before the pairing helper and renderer builds reuse their
-# compiled dependencies.
-if contains rust "${chosen[@]}"; then
-  start rust
-  settle
-fi
-
 wanted=" "
 for name in "${chosen[@]}"; do wanted+="${needs[$name]:-} "; done
 want() { [[ $wanted == *" $1 "* ]]; }
+
+prep_names=()
+prep_pids=()
+prep_command() {
+  case "$1" in
+  web-deps) test -d web/node_modules || npm --prefix web ci --no-audit --no-fund ;;
+  cli) go -C cli build -o bin/ ./cmd/albedo... ;;
+  albedo-build) apps/albedo/priv/bin/albedo-build ;;
+  iroh) test/iroh-helper.sh >"$scratch/iroh-bin" ;;
+  render) native/render/install.sh ;;
+  esac
+}
+start_prep() {
+  prep_command "$1" >"$scratch/prep-$1.log" 2>&1 &
+  prep_names+=("$1")
+  prep_pids+=("$!")
+}
+settle_prep() {
+  ((${#prep_pids[@]})) || return 0
+  local prep_failed=0
+  for i in "${!prep_pids[@]}"; do
+    if ! wait "${prep_pids[$i]}"; then
+      prep_failed=1
+      echo "FAILED  prepare:${prep_names[$i]}"
+      cat "$scratch/prep-${prep_names[$i]}.log"
+    fi
+  done
+  prep_names=()
+  prep_pids=()
+  ((prep_failed == 0)) || exit 1
+}
+
+# Prepare independent prerequisites in parallel. When the Rust test suite runs,
+# run it in wave 1 before iroh/render builds reuse its compiled dependencies;
+# otherwise run iroh/render in wave 1 beside cli, web-deps, and albedo-build.
 if want web-deps; then
-  test -d web/node_modules || npm --prefix web ci --no-audit --no-fund
+  start_prep web-deps
+fi
+if want cli; then
+  # the Python e2e suite drives the CLI through this binary
+  start_prep cli
+fi
+if want snapshot; then
+  # Compile Gleam in parallel with native/Go builds; snapshot-daemon.sh seals
+  # the output once iroh and render are ready.
+  start_prep albedo-build
+fi
+if contains rust "${chosen[@]}"; then
+  start rust
+  settle
+  settle_prep
+  ((failed == 0)) || exit "$failed"
+  if want iroh; then
+    start_prep iroh
+  fi
+  if want render; then
+    start_prep render
+  fi
+  settle_prep
+else
+  if want iroh; then
+    start_prep iroh
+  fi
+  if want render; then
+    start_prep render
+  fi
+  settle_prep
 fi
 if want iroh; then
   # the daemon asks the pairing helper about a relay before it saves one; the
   # snapshot launcher, the e2e daemons, and the contracts all run this build
-  ALBEDO_IROH_BIN="$(test/iroh-helper.sh)"
+  ALBEDO_IROH_BIN="$(cat "$scratch/iroh-bin")"
   export ALBEDO_IROH_BIN
-fi
-if want render; then
-  native/render/install.sh
-fi
-if want cli; then
-  # the Python e2e suite drives the CLI through this binary
-  go -C cli build -o bin/ ./cmd/albedo...
 fi
 if want snapshot; then
   ALBEDO_TEST_DAEMON="$(test/snapshot-daemon.sh "$scratch/daemon")"
