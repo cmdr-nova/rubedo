@@ -7,6 +7,7 @@
 import albedo_ext_hooks/generated/sql/session_sql
 import albedo_ext_hooks/running
 import albedo_ext_hooks/session
+import albedo_ext_hooks/transfer
 import albedo_file
 import albedo_sdk/capability
 import albedo_sdk/extension
@@ -31,6 +32,7 @@ pub fn extension() -> extension.Extension {
     "Claude Code compatible command hooks from $ALBEDO_HOME/hooks.json, and a session's own Python hooks",
     [],
     [
+      extension.TransferPlugin(transfer.adapter()),
       extension.ToolPlugin(
         extension.ToolContribution(
           ..extension.empty_tool_contribution,

@@ -5,6 +5,9 @@
 //// shifted id or transcript sequence still resolves where its owner looks.
 
 import albedo_ext_artifacts/generated/sql/ledger_sql as artifacts_sql
+import albedo_ext_hooks/extension as hooks_extension
+import albedo_ext_hooks/generated/sql/session_sql as hooks_sql
+import albedo_ext_hooks/session as hooks_session
 import albedo_ext_paperclips/generated/sql/ledger_sql as paperclips_sql
 import albedo_ext_schedule/generated/sql/ledger_sql as schedule_sql
 import albedo_ext_work/generated/sql/ledger_sql as work_sql
@@ -653,6 +656,59 @@ fn paperclips_storage(ledger: store.Store) -> storage.Storage {
 
 fn artifacts_storage(ledger: store.Store) -> storage.Storage {
   storage.new(ledger, "artifacts", artifacts.tables)
+}
+
+pub fn session_hooks_move_with_their_session_test() -> Nil {
+  let initialise = fn(ledger) {
+    storage.query(hooks_storage(ledger), hooks_sql.initialise_schema)
+  }
+  let #(source_host, source) =
+    ledger([initialise], [#("moved", source_workspace), #("other", "/x")])
+  let #(target_host, target) =
+    ledger([initialise], [#("resident", destination)])
+  let assert Ok(_) =
+    storage.writing(hooks_storage(source), hooks_sql.set(
+      db: _,
+      session: "moved",
+      name: "guard",
+      event: "PreToolUse",
+      matcher: "Write",
+      source: "def guard(event): return None",
+    ))
+  let assert Ok(_) =
+    storage.writing(hooks_storage(source), hooks_sql.set(
+      db: _,
+      session: "other",
+      name: "stay",
+      event: "PreToolUse",
+      matcher: "",
+      source: "def stay(event): return None",
+    ))
+  let adapters = [
+    core_transfer.adapter(),
+    ..extension.transfers([hooks_extension.extension()])
+  ]
+  carry(source, target, adapters, ["sessions", "session_hooks"])
+
+  hooks_session.for_event(hooks_storage(target), "moved", "PreToolUse")
+  |> should.equal(
+    Ok([
+      hooks_session.Hook(
+        "guard",
+        "PreToolUse",
+        "Write",
+        "def guard(event): return None",
+      ),
+    ]),
+  )
+  hooks_session.for_event(hooks_storage(target), "other", "PreToolUse")
+  |> should.equal(Ok([]))
+  runtime.stop(source_host)
+  runtime.stop(target_host)
+}
+
+fn hooks_storage(ledger: store.Store) -> storage.Storage {
+  storage.new(ledger, "hooks", hooks_session.tables)
 }
 
 fn lcm_storage(ledger: store.Store) -> storage.Storage {

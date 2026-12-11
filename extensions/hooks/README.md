@@ -15,8 +15,8 @@ open.
 - **Requires**: `[]`
 - **Uses**: `[KernelEvents, Sessions]`
 - **Tables**: `["session_hooks"]`
-- **Plugins**: `ToolPlugin` (the `hooks` binding), `StartupPlugin` (returning
-  `StartedHook`)
+- **Plugins**: `TransferPlugin`, `ToolPlugin` (the `hooks` binding),
+  `StartupPlugin` (returning `StartedHook`)
 
 The extension maps SDK turn events (`Prompted`, `Calling`, `Called`, `Stopping`)
 to `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, and `Stop`. It keeps raw
@@ -85,9 +85,11 @@ module-level `def` or `async def` without closures, called as `fn(event)` on
 `Stop`. Its matcher means what a `hooks.json` matcher does for that event. The
 table `session_hooks` ([`session.gleam`](src/albedo_ext_hooks/session.gleam))
 keeps each hook's source, keyed by session and name, until the session is
-deleted. A fork does not copy them. A session keeps at most 64 hooks, each name
-at most 64 bytes and each source at most 16 KiB. A session cannot register a
-command, so text the model reads can never start a host process this way.
+deleted. [`transfer.gleam`](src/albedo_ext_hooks/transfer.gleam) carries those
+rows on session moves. A fork does not copy them. A session keeps at most 64
+hooks, each name at most 64 bytes and each source at most 16 KiB. A session
+cannot register a command, so text the model reads can never start a host
+process this way.
 
 `event` is a record of the fields a `hooks.json` command reads on stdin, plus
 `event`, the event's name. A hook returns `None` or `""` to proceed, a string to
