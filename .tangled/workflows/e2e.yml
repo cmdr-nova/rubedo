@@ -67,4 +67,4 @@ cache:
 
 steps:
   - name: end-to-end suites
-    command: nix develop -c ./test.sh --full e2e
+    command: nix develop .#ci-e2e -c ./test.sh --full e2e

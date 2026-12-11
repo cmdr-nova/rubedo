@@ -28,13 +28,16 @@ cache:
 
 steps:
   - name: check the docs against the tree
-    command: nix develop -c python3 test/docs_drift.py
+    command:
+      nix shell --inputs-from . nixpkgs#python315 -c python3 test/docs_drift.py
   - name: build the site
     command: |
-      nix develop -c npm --prefix site ci --no-audit --no-fund
-      nix develop -c npm --prefix site run docs
+      nix shell --inputs-from . nixpkgs#nodejs -c sh -eu -c '
+        npm --prefix site ci --no-audit --no-fund
+        npm --prefix site run docs
+      '
   - name: deploy to wisp.place
     command: |
       if [ "$TANGLED_REF_NAME" != main ]; then echo "not main: nothing deployed"; exit 0; fi
       if [ -z "${WISPCTL_APP_PASSWORD:-}" ]; then echo "no WISPCTL_APP_PASSWORD secret: nothing deployed"; exit 0; fi
-      nix develop -c npx --yes wispctl@2.1.2 deploy okami.mom --path site --site albedo --yes --password "$WISPCTL_APP_PASSWORD"
+      nix shell --inputs-from . nixpkgs#nodejs -c npx --yes wispctl@2.1.2 deploy okami.mom --path site --site albedo --yes --password "$WISPCTL_APP_PASSWORD"

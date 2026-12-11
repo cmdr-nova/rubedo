@@ -22,9 +22,10 @@ for directory in apps packages extensions tools vendor; do
   ln -s "$root/$directory" "$project/$directory"
 done
 # A dev shell reused after tools/lint changed carries the old rules, so the
-# tree being checked builds its own linter when nix can.
-lint=albedo-lint
-if command -v nix >/dev/null 2>&1 &&
+# tree being checked builds its own linter when nix can. Ephemeral CI shells
+# pre-bind ALBEDO_LINT_BIN from the checked-out flake.
+lint="${ALBEDO_LINT_BIN:-albedo-lint}"
+if [[ -z ${ALBEDO_LINT_BIN:-} ]] && command -v nix >/dev/null 2>&1 &&
   built="$(nix build --no-link --print-out-paths "$root#albedo-lint" 2>/dev/null)"; then
   lint="$built/bin/albedo-lint"
 fi

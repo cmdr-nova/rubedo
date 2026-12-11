@@ -25,7 +25,12 @@ compliance=(python-types python-layers property-wrappers marmot packages api-gen
 # One function per check, named check_<name with - as _>. `--list` prints the body.
 check_format() {
   # treefmt runs every formatter and linter configured in nix/treefmt.nix.
-  nix fmt -- --fail-on-change --no-cache
+  # CI shells pre-bind ALBEDO_TREEFMT to skip a nested flake evaluation.
+  if [[ -n ${ALBEDO_TREEFMT:-} ]]; then
+    "$ALBEDO_TREEFMT" --fail-on-change --no-cache
+  else
+    nix fmt -- --fail-on-change --no-cache
+  fi
 }
 check_docs_links() {
   python3 test/docs_drift.py

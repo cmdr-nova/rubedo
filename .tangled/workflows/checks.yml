@@ -43,9 +43,9 @@ steps:
       if git show-ref --verify --quiet refs/remotes/origin/main \
         && base_sha=$(git merge-base origin/main "$head_sha") \
         && [ "$base_sha" != "$head_sha" ]; then
-        nix develop -c cog check "${base_sha}..${head_sha}"
+        nix shell --inputs-from . nixpkgs#cocogitto -c cog check "${base_sha}..${head_sha}"
       else
-        git log -1 --format=%B "$head_sha" | nix develop -c cog verify --file -
+        git log -1 --format=%B "$head_sha" | nix shell --inputs-from . nixpkgs#cocogitto -c cog verify --file -
       fi
   - name: hygiene checks
-    command: nix develop -c test/quick.sh hygiene
+    command: nix develop .#ci-checks -c test/quick.sh hygiene

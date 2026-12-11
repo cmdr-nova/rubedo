@@ -124,6 +124,8 @@ def schema_sql(database: Path) -> str:
 
 @cache
 def generator() -> Path:
+    if prebuilt := os.environ.get("ALBEDO_MARMOT_BIN"):
+        return Path(prebuilt)
     built = subprocess.run(
         [  # noqa: S607
             "nix",

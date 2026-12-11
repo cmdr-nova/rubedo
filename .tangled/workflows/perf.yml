@@ -40,12 +40,7 @@ cache:
     fallback: true
     when: always
     paths: [/workspace/.cache/go-build, /workspace/.cache/go-mod]
-  - key: cargo
-    hash: [native/render/Cargo.lock, flake.lock]
-    fallback: true
-    when: always
-    paths: [native/render/target, /workspace/.cargo/registry]
 
 steps:
   - name: replay performance gate and report
-    command: nix develop -c python3 perf/report/ci.py
+    command: nix develop .#ci-perf -c python3 perf/report/ci.py

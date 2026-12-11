@@ -33,5 +33,11 @@ steps:
     command: |
       if [ "$TANGLED_PIPELINE_KIND" = push ] && [ "$TANGLED_REF" = refs/heads/main ]; then
         export CACHIX_AUTH_TOKEN="${CACHIX_TOKEN:?Set the CACHIX_TOKEN repository secret}"
+        sys="$(uname -m)-linux"
+        nix build --no-link --print-out-paths \
+          .#albedo-marmot .#workspace-hex \
+          ".#devShells.${sys}.ci-checks" \
+          ".#devShells.${sys}.ci-tests" \
+          ".#devShells.${sys}.ci-e2e" >> /tmp/albedo-store-paths
         nix shell --inputs-from . nixpkgs#cachix -c cachix push albedo < /tmp/albedo-store-paths
       fi

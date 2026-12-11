@@ -58,6 +58,6 @@ cache:
 
 steps:
   - name: compliance checks
-    command: nix develop -c test/quick.sh compliance
+    command: nix develop .#ci-tests -c test/quick.sh compliance
   - name: unit suites
-    command: nix develop -c ./test.sh --full units
+    command: nix develop .#ci-tests -c ./test.sh --full units
