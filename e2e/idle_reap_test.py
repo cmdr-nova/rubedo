@@ -13,8 +13,6 @@ provider would read no cache on every resumed turn.
 """
 
 import json
-import subprocess
-import time
 from pathlib import Path
 from typing import Any
 
@@ -22,35 +20,23 @@ from harness import (
     Albedo,
     Provider,
     Reply,
+    alive,
     before_note,
     latest_user,
     python,
     system_prompt,
     text,
+    wait_until,
 )
 
 # Short enough that the test waits seconds, long enough to outlast a turn.
 IDLE_SECONDS = 2
 
 
-def kernels(home: Path) -> list[int]:
-    """Pids of the kernels whose run directory is under this daemon's home."""
-    listing = subprocess.run(
-        ["ps", "-axo", "pid=,command="],  # noqa: S607
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
-    return [
-        int(line.split(None, 1)[0])
-        for line in listing.splitlines()
-        if "albedo_kernel.py" in line and f"{home}/run/" in line
-    ]
-
-
 def test_a_released_kernel_restores_its_state_and_the_request_extends(
     tmp_path: Path,
 ) -> None:
+    kernel_pid = tmp_path / "kernel-pid"
     modules = str(tmp_path)
     (tmp_path / "reap_helper.py").write_text("VALUE = 'helper'\n")
 
@@ -59,7 +45,9 @@ def test_a_released_kernel_restores_its_state_and_the_request_extends(
             prompt = before_note(latest_user(request))
             if prompt == "remember handles":
                 return python(
-                    "import sys, json\n"
+                    "import sys, json, os\n"
+                    "from pathlib import Path\n"
+                    f"Path({str(kernel_pid)!r}).write_text(str(os.getpid()))\n"
                     f"sys.path.insert(0, {modules!r})\n"
                     "import reap_helper\n"
                     "codec = json\n"
@@ -84,15 +72,12 @@ def test_a_released_kernel_restores_its_state_and_the_request_extends(
             ),
         ) as app,
     ):
-        existing = set(kernels(app.home))
         session = app.session()
         app.prompt(session, "remember handles").close()
         app.idle(session)
         before = len(provider.requests)
-        deadline = time.monotonic() + IDLE_SECONDS * 4
-        while time.monotonic() < deadline and set(kernels(app.home)) - existing:
-            time.sleep(0.1)
-        assert set(kernels(app.home)) - existing == set()
+        pid = int(kernel_pid.read_text())
+        wait_until(lambda: not alive(pid), IDLE_SECONDS * 4, "idle kernel still alive")
         assert (app.home / "kernels" / f"{session}.state").exists()
 
         app.prompt(session, "recall handles").close()
