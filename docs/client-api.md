@@ -1,6 +1,6 @@
 # Client API ownership
 
-The Go [`daemon` package](../cli/internal/daemon) adapts daemon protocol 4.
+The Go [`daemon` package](../cli/internal/daemon) adapts daemon protocol 5.
 Application commands and TUI screens call named operations and receive typed
 results. Generated code constructs routes and queries. The adapter checks
 responses, bounds decoding, and chooses recovery policy. [OpenAPI](openapi.yaml)

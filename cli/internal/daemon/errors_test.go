@@ -35,7 +35,7 @@ func TestHTTPFailuresRetainIdentity(t *testing.T) {
 			conn := NewConnection(ConnectionSnapshot{Port: server.Listener.Addr().(*net.TCPAddr).Port}, nil)
 			_, requestErr := requestBytes(context.Background(), conn, operation{Name: "read failure", Method: http.MethodGet, Path: "/failure", Policy: readRecovery}, responseLimits{bodyBytes: 50 * 1024 * 1024, errorBytes: 64 * 1024})
 			client := NewChatClient(conn, "session")
-			_, chatErr := client.GetStatus(context.Background())
+			_, _, chatErr := client.GetSessionStatus(context.Background())
 			for _, err := range []error{requestErr, chatErr} {
 				err = fmt.Errorf("request context: %w", err)
 				var apiErr *APIError

@@ -7,7 +7,6 @@ import albedo/history/conversation
 import albedo/http/http_acp
 import albedo/http/http_api
 import albedo/http/http_configuration
-import albedo/http/http_session_resource
 import albedo/http/http_wire
 import albedo/observation/bus
 import albedo/refusal.{type Refusal}
@@ -29,11 +28,10 @@ import albedo_sdk/http_api as sdk_http_api
 import albedo_sdk/prompts
 import albedo_sdk/storage
 import albedo_sdk/store
-import gleam/bit_array
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
-import gleam/http.{Get, Patch}
+import gleam/http.{Patch}
 import gleam/http/request
 import gleam/http/response
 import gleam/int
@@ -129,15 +127,13 @@ fn only_compaction_changes(
 }
 
 pub fn patch(
-  config: Config,
   registry: Subject(Message),
   id: String,
   req: request.Request(BitArray),
-  moving: Bool,
 ) -> response.Response(mist.ResponseData) {
   let outcome = {
     use _ <- result.try(http_api.json_parameters(req, []))
-    use change <- result.try(http_configuration.change(req, moving))
+    use change <- result.try(http_configuration.change(req))
     use token <- result.try(http_api.attachment_token(req))
     use host <- result.try(
       registry.host(registry) |> result.map_error(refusal.failure),
@@ -182,43 +178,29 @@ pub fn patch(
       change,
       attachment,
     ))
-    use value <- result.try(case moving {
-      True ->
-        http_session_resource.encode(
-          config.token,
-          runtime.ledger(host),
-          changed.0,
-          100,
-        )
-        |> result.map(fn(value) {
-          json.object([#("session", value), #("move", changed.1)])
-        })
-      False ->
-        Ok(
-          json.object([
-            #("resource", http_configuration.resource(changed.0.configuration)),
-            #(
-              "application",
-              json.object([
-                #(
-                  "desired_revision",
-                  json.string(changed.0.composition.desired_revision),
-                ),
-                #(
-                  "loaded_revision",
-                  json.nullable(
-                    changed.0.composition.loaded_revision,
-                    json.string,
-                  ),
-                ),
-                #("needs_reload", json.bool(changed.0.composition.needs_reload)),
-              ]),
-            ),
-          ]),
-        )
-    })
+    let base = [
+      #("resource", http_configuration.resource(changed.0.configuration)),
+      #(
+        "application",
+        json.object([
+          #(
+            "desired_revision",
+            json.string(changed.0.composition.desired_revision),
+          ),
+          #(
+            "loaded_revision",
+            json.nullable(changed.0.composition.loaded_revision, json.string),
+          ),
+          #("needs_reload", json.bool(changed.0.composition.needs_reload)),
+        ]),
+      ),
+    ]
+    let fields = case change {
+      http_configuration.Move(..) -> list.append(base, [#("move", changed.1)])
+      http_configuration.Edit(..) -> base
+    }
     Ok(
-      sdk_http_api.reply(200, value)
+      sdk_http_api.reply(200, json.object(fields))
       |> response.set_header(
         "etag",
         http_configuration.etag(changed.0.configuration),
@@ -239,21 +221,6 @@ pub fn fast_mode(
       registry.lookup(registry, id) |> result.map_error(refusal.failure),
     )
     case req.method {
-      Get -> {
-        use _ <- result.try(case bit_array.byte_size(req.body) {
-          0 -> Ok(Nil)
-          _ ->
-            Error(sdk_http_api.invalid("GET fast-mode does not accept a body"))
-        })
-        use #(body, configuration) <- result.try(
-          session.read_fast_resource(worker)
-          |> result.map_error(refusal.unavailable),
-        )
-        Ok(
-          sdk_http_api.reply(200, body)
-          |> response.set_header("etag", http_configuration.etag(configuration)),
-        )
-      }
       Patch -> {
         // Fast mode changes how turns run and what they cost, so an ACP
         // session's editor owns it, as it owns the model.
@@ -426,32 +393,6 @@ pub fn delete(
 }
 
 /// The window a session compacts against: its own, else its model's.
-pub fn context_window(
-  registry: Subject(Message),
-  id: String,
-  req: request.Request(BitArray),
-) -> response.Response(mist.ResponseData) {
-  let outcome = {
-    use _ <- result.try(http_api.json_parameters(req, []))
-    use host <- result.try(
-      registry.host(registry) |> result.map_error(refusal.failure),
-    )
-    use _ <- result.try(
-      session_lookup.info(storage.host(runtime.ledger(host)), id)
-      |> result.map_error(refusal.failure),
-    )
-    use worker <- result.try(
-      registry.lookup(registry, id)
-      |> result.map_error(refusal.failure),
-    )
-    use window <- result.try(
-      session.read_compact_at(worker) |> result.map_error(refusal.unavailable),
-    )
-    Ok(sdk_http_api.reply(200, window))
-  }
-  http_api.answer(outcome)
-}
-
 pub fn media(
   registry: Subject(Message),
   id: String,
@@ -801,7 +742,6 @@ pub fn reload(
   registry: Subject(Message),
   id: String,
   req: request.Request(BitArray),
-  reload_personas: fn(String) -> response.Response(mist.ResponseData),
 ) -> response.Response(mist.ResponseData) {
   let outcome = {
     use _ <- result.try(http_api.json_parameters(req, []))
@@ -812,25 +752,18 @@ pub fn reload(
       decode.optional_field("target", "both", decode.string, decode.success),
     ))
     use _ <- result.try(
-      case list.contains(["session", "models", "both", "personas"], target) {
+      case list.contains(["session", "models", "both"], target) {
         True -> Ok(Nil)
         False ->
           Error(sdk_http_api.invalid(
-            "reload target must be session, models, both or personas",
+            "reload target must be session, models or both",
           ))
       },
     )
     use host <- result.try(
       registry.host(registry) |> result.map_error(refusal.failure),
     )
-    use row <- result.try(
-      session_lookup.info(storage.host(runtime.ledger(host)), id)
-      |> result.map_error(refusal.failure),
-    )
-    case target {
-      "personas" -> Ok(reload_personas(row.cwd))
-      _ -> reload_session_and_models(registry, host, id, target)
-    }
+    reload_session_and_models(registry, host, id, target)
   }
   http_api.answer(outcome)
 }

@@ -1186,7 +1186,7 @@ test('chat can reveal and hide automatic Honcho recall from history and the live
   transcript.detach();
 });
 
-test('live stream notes render in place, ignore agent progress, and deduplicate by entry_id', async () => {
+test('live stream notes render in place and ignore agent progress', async () => {
   api.reset(conversation());
   const transcript = new Transcript('session');
   await transcript.load();
@@ -1198,22 +1198,12 @@ test('live stream notes render in place, ignore agent progress, and deduplicate 
       {
         type: 'note',
         sequence: 1,
-        data: { entry_id: 'n-agent', origin: 'agent', text: 'checking files' },
+        data: { origin: 'agent', text: 'checking files' },
       },
       {
         type: 'note',
         sequence: 2,
         data: {
-          entry_id: 'n-1',
-          origin: 'daemon',
-          text: 'python kernel reattached; its variables and jobs carried on',
-        },
-      },
-      {
-        type: 'note',
-        sequence: 3,
-        data: {
-          entry_id: 'n-1',
           origin: 'daemon',
           text: 'python kernel reattached; its variables and jobs carried on',
         },

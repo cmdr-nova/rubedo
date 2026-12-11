@@ -22,7 +22,7 @@ import (
 	"albedo/cli/internal/testutil"
 )
 
-const readyServer = `{"instance_id":"instance-a","protocol":4,"state":"ready","capabilities":{"durable_inputs":1,"session_replay":2,"collection_invalidation":1,"tool_progress":1},"build":"verified-build","digest":"verified-digest","extensions":[],"quota":[],"notices":[]}`
+const readyServer = `{"instance_id":"instance-a","protocol":5,"state":"ready","capabilities":{"durable_inputs":1,"session_replay":2,"collection_invalidation":1,"tool_progress":1},"build":"verified-build","digest":"verified-digest","extensions":[],"notices":[]}`
 
 func writeDiscovery(t *testing.T, home string, snapshot daemon.ConnectionSnapshot) {
 	t.Helper()

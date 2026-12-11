@@ -120,7 +120,6 @@ SEEDED_READ_REQUESTS: tuple[_SeededRequest, ...] = (
     ),
     _SeededRequest("GET", "/sessions/{session_id}/configuration", needs_session=True),
     _SeededRequest("GET", "/sessions/{session_id}/context", needs_session=True),
-    _SeededRequest("GET", "/sessions/{session_id}/context-window", needs_session=True),
     _SeededRequest("GET", "/sessions/{session_id}/history", needs_session=True),
     _SeededRequest("GET", "/sessions/{session_id}/status", needs_session=True),
     _SeededRequest("GET", "/sessions/{session_id}/catalog", needs_session=True),
@@ -130,7 +129,6 @@ SEEDED_READ_REQUESTS: tuple[_SeededRequest, ...] = (
         expected_status=409,
         needs_session=True,
     ),
-    _SeededRequest("GET", "/sessions/{session_id}/fast-mode", needs_session=True),
     _SeededRequest("GET", "/sessions/{session_id}/media", needs_session=True),
     _SeededRequest("GET", "/sessions/{session_id}/requests", needs_session=True),
     _SeededRequest("GET", "/extensions/webhooks/hooks"),
@@ -375,9 +373,11 @@ def test_daemon_operations_conform_to_openapi() -> None:
 
         # 4. Fuzz all non-excluded operations against the live daemon.
         failures: list[str] = []
+        total_operations = 0
         fuzzed = 0
         for result in schema.get_all_operations():
             assert isinstance(result, Ok)
+            total_operations += 1
             operation = result.ok()
             key = (operation.method.upper(), operation.path)
             if key in EXCLUDED_OPERATIONS:
@@ -407,7 +407,8 @@ def test_daemon_operations_conform_to_openapi() -> None:
                 run_operation()
 
         assert checks == []
-        assert fuzzed > 180
+        assert fuzzed > 0
+        assert fuzzed == total_operations - len(EXCLUDED_OPERATIONS)
         assert not failures, f"{len(failures)}/{fuzzed} operations failed:\n\n" + (
             "\n" + "=" * 72 + "\n"
         ).join(failures[:25])

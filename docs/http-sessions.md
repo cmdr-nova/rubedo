@@ -13,7 +13,7 @@ representations.
 projects session reads. [Session ownership](../robot-docs/sessions.md) describes
 the actor behind them.
 
-Protocol 4 uses separate operations for the snapshot at `/sessions/{id}`,
+Protocol 5 uses separate operations for the snapshot at `/sessions/{id}`,
 configuration at `/sessions/{id}/configuration`, live status at
 `/sessions/{id}/status`, and SSE at `/sessions/{id}/events`. The old `view`
 selectors and snapshot-route SSE negotiation are not supported.
@@ -156,7 +156,7 @@ Deleted session reads return `410 session_deleted` with creation provenance. An
 unknown young ID returns `404` and cannot prove that an in-flight `PUT` will
 never commit. Recovery retains the same intent and identity.
 
-`GET /sessions/{session_id}` returns `Session`. `tail`, defaulting to 100 with a
+`GET /sessions/{session_id}` returns `Session`. `tail`, defaulting to 0 with a
 maximum of 200, selects the recent history window, though the byte bound can
 shorten the window. Status, progress, pending ownership, and the cursor share
 one session-actor capture, and history is read through that capture's durable
@@ -171,8 +171,11 @@ parameters.
 preferences, overrides, and revision, with a strong `ETag`. Family membership is
 not configuration. The `family_revision` appears only on the session
 representation and its summary, so a child spawning, closing, or being deleted
-never makes a client's observed configuration stale. The full session read
-embeds the same configuration value and validator for an edit.
+never makes a client's observed configuration stale. The session read and its
+summary carry the configuration validator as `configuration_etag`, so a client
+can edit without reading the configuration first; the session read also carries
+`context_window` and the `effective_selection` that overrides and defaults
+resolve to.
 
 `PATCH /sessions/{session_id}/configuration` accepts `name`, `provider_profile`,
 `model`, `effort`, `preferences`, and `selection`. Model and composition changes
@@ -228,26 +231,25 @@ failure leaves a confirmed session model change visible.
 
 ### Workspace moves
 
-Workspace moves use `POST /sessions/{session_id}/workspace` with `workspace`,
-the observed `family_revision`, and the observed configuration `If-Match`. The
-daemon validates the destination and captures following descendants under the
-family revision. A busy target session returns `409 session_busy` before any
-move, and the UI retains its deferred move intent. An idle parent can move while
-a descendant is busy.
+Workspace moves use `PATCH /sessions/{session_id}/configuration` with
+`workspace`, the observed `family_revision`, and the observed configuration
+`If-Match`. The daemon validates the destination and captures following
+descendants under the family revision. A busy target session returns
+`409 session_busy` before any move, and the UI retains its deferred move intent.
+An idle parent can move while a descendant is busy.
 
 Destination metadata and deferred descendant intents commit in one store
 transaction before kernel cleanup. Busy descendants finish their captured turn
-in the old workspace and apply the new workspace at idle. Their
-`workspace_change` reports desired location, active location, and state
-`deferred` or `applying`. This intent survives client disconnect and daemon
+in the old workspace and apply the new workspace at idle. The move's
+`deferred_ids` names them. This intent survives client disconnect and daemon
 restart.
 
 The move preserves transcript and family addresses, resets affected kernels and
-Python namespaces, and returns `SessionChange` with `session` and `move`. The
-`move` object reports `applied_count`, `deferred_count`, `applied_ids`,
-`deferred_ids`, `truncated`, and cleanup `warnings`. If `move.truncated` is
-true, clients refresh the family rather than repeating a move to discover its
-result.
+Python namespaces, and returns `SessionConfigurationChange` with `resource`,
+`application`, and `move`. The `move` object reports `applied_count`,
+`deferred_count`, `applied_ids`, `deferred_ids`, `truncated`, and cleanup
+`warnings`. If `move.truncated` is true, clients refresh the family rather than
+repeating a move to discover its result.
 
 A cleanup failure never rolls back a committed move, and affected sessions
 cannot begin a new turn in an old kernel after the commit. A later explicit move
@@ -458,12 +460,17 @@ under the same ID and position, and releases the hold. `DELETE …/hold` lets th
 message be read as it was. Both answer `409 input_not_waiting` once the session
 reads the message or cancels it.
 
-`POST /sessions/{session_id}/interrupt` requires `run_id`, nullable, and
-`through_input_order`, taken from the session snapshot. It cancels still-waiting
-inputs at or below that order and requests interruption of exactly that run,
-leaving newer queued inputs accepted. An already ended run is reported as ended,
-and retrying this request never interrupts a later run. Acceptance of an
-interrupt request does not mean all external tools stopped.
+`POST /sessions/{session_id}/interrupt` takes an observed run or none. With
+`through_input_order` and the observed `run_id` (null or omitted when no run was
+seen), it cancels still-waiting inputs at or below that order and requests
+interruption of exactly that run, leaving newer queued inputs accepted. An
+already ended run is reported as ended, and retrying such a request never
+interrupts a later run. A `run_id` sent alone requests interruption of that run
+and cancels no waiting input. With an empty body, the session stops whatever
+runs when it handles the request and every input accepted by then; a client that
+only mirrors a person's stop needs no read first, but a retry of an empty
+request can stop a later run. Acceptance of an interrupt request does not mean
+all external tools stopped.
 
 The result contains `run_id`, `state: "requested"|"already_ended"`,
 `cancelled_input_ids`, and `warnings`. Interruption prevents new inputs from
@@ -499,11 +506,12 @@ and return complete code points. An offset inside a code point or outside the
 captured output is invalid. Reaching the current cutoff does not prove a running
 command has finished.
 
-Output capture is bounded and reports truncation. Direct reads and session
-snapshots use smaller previews than retained output, so clients use the
-output-paging operation for the complete retained prefix rather than assuming a
-preview is complete. The capture strips terminal control sequences, including
-character-set designations, before storage.
+Output capture is bounded and reports truncation. Every envelope, whether from a
+direct read, a session snapshot, or a `shell_command` event, carries only the
+first 4 KiB as `output`, so clients use the output-paging operation for the
+complete retained prefix rather than assuming a preview is complete. The capture
+strips terminal control sequences, including character-set designations, before
+storage.
 
 Session reads, resets, and `shell_command` events carry uncommitted outcomes.
 After idle commitment, a history entry of kind `shell_command` carries the

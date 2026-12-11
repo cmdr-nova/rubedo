@@ -530,45 +530,48 @@ fn selection_in(
   ))
   // UNION ALL emits the legacy rows last, so they still win on a shared key.
   Ok(
-    list.fold(
-      rows,
-      Selection(dict.new(), dict.new(), dict.new(), dict.new()),
-      fn(selection, row) {
-        let enabled = row.enabled != 0
-        case row.kind {
-          "extensions" ->
-            Selection(
-              ..selection,
-              extensions: dict.insert(
-                selection.extensions,
-                row.candidate,
-                enabled,
-              ),
-            )
-          "skills" ->
-            Selection(
-              ..selection,
-              skills: dict.insert(selection.skills, row.candidate, enabled),
-            )
-          "instructions" ->
-            Selection(
-              ..selection,
-              instructions: dict.insert(
-                selection.instructions,
-                row.candidate,
-                enabled,
-              ),
-            )
-          "mcp" ->
-            Selection(
-              ..selection,
-              mcp: dict.insert(selection.mcp, row.candidate, enabled),
-            )
-          _ -> selection
-        }
-      },
-    ),
+    list.fold(rows, empty_selection(), fn(selection, row) {
+      choose(selection, row.kind, row.candidate, row.enabled != 0)
+    }),
   )
+}
+
+/// A selection with no recorded choices.
+pub fn empty_selection() -> Selection {
+  Selection(dict.new(), dict.new(), dict.new(), dict.new())
+}
+
+/// `selection` with one stored choice applied; a later choice for the same
+/// candidate wins. An unknown kind changes nothing.
+pub fn choose(
+  selection: Selection,
+  kind: String,
+  candidate: String,
+  enabled: Bool,
+) -> Selection {
+  case kind {
+    "extensions" ->
+      Selection(
+        ..selection,
+        extensions: dict.insert(selection.extensions, candidate, enabled),
+      )
+    "skills" ->
+      Selection(
+        ..selection,
+        skills: dict.insert(selection.skills, candidate, enabled),
+      )
+    "instructions" ->
+      Selection(
+        ..selection,
+        instructions: dict.insert(selection.instructions, candidate, enabled),
+      )
+    "mcp" ->
+      Selection(
+        ..selection,
+        mcp: dict.insert(selection.mcp, candidate, enabled),
+      )
+    _ -> selection
+  }
 }
 
 pub fn read_in(

@@ -16,6 +16,7 @@ const (
 
 var (
 	canonicalSession   = testwire.Session
+	canonicalConfig    = testwire.Configuration
 	canonicalInput     = testwire.Input
 	canonicalEvent     = testwire.Event
 	canonicalText      = testwire.Text

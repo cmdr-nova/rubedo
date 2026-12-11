@@ -594,7 +594,7 @@ func waitIdle(t *testing.T, session, profile string, wantRequests int) {
 	// starts short and backs off to 100 ms for a slow one.
 	pause := 5 * time.Millisecond
 	for {
-		status, err := daemon.NewChatClient(connection, session).GetStatus(context.Background())
+		status, _, err := daemon.NewChatClient(connection, session).GetSessionStatus(context.Background())
 		if err != nil {
 			t.Fatalf("status of %s: %v", session, err)
 		}

@@ -90,18 +90,18 @@ func TestSessionReadValidatesRequiredAndNullableMembers(t *testing.T) {
 	}
 }
 
-func TestSessionChangeRejectsMissingNestedMembers(t *testing.T) {
+func TestSessionRejectsMissingNestedMembers(t *testing.T) {
 	for _, valid := range []bool{true, false} {
 		session := canonicalSession("s", generationA, 0)
 		if !valid {
 			delete(session["kernel"].(map[string]any), "live_job_count")
 		}
-		payload, err := json.Marshal(map[string]any{"session": session, "move": nil})
+		payload, err := json.Marshal(session)
 		if err != nil {
 			t.Fatal(err)
 		}
-		var change protocol.SessionChange
-		err = decodeRequired(payload, &change)
+		var decoded protocol.Session
+		err = decodeRequired(payload, &decoded)
 		if (err == nil) != valid {
 			t.Fatalf("nested session validation valid=%v: %v", valid, err)
 		}

@@ -180,12 +180,10 @@ func decodeMessageEvent(envelope sessionEventEnvelope, _ int, content *eventCont
 
 func decodeNoteEvent(envelope sessionEventEnvelope, _ int, _ *eventContentReader) (*wireChatEvent, error) {
 	var data struct {
-		Text    string                 `json:"text"`
-		EntryID string                 `json:"entry_id"`
-		Origin  string                 `json:"origin"`
-		Mail    *protocol.MailMetadata `json:"mail"`
+		Text   string `json:"text"`
+		Origin string `json:"origin"`
 	}
-	if err := decodeRequired(envelope.Data, &data, "entry_id", "origin", "text", "mail"); err != nil {
+	if err := decodeRequired(envelope.Data, &data, "origin", "text"); err != nil {
 		return nil, err
 	}
 	return &wireChatEvent{Type: EventType(envelope.Type), Text: data.Text, Origin: data.Origin}, nil

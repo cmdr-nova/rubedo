@@ -29,9 +29,8 @@ pub fn plugin(gateway: manager.Manager) -> extension.Started {
               ))
             }
             ["status"], _ ->
-              Error(api.Failure(
-                405,
-                "method_not_allowed",
+              Ok(api.method_not_allowed(
+                [http.Get],
                 "Photon status requires GET",
               ))
             _, _ ->

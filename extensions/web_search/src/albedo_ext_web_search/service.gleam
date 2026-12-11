@@ -72,12 +72,10 @@ pub fn dispatch(
       )
       Ok(api.reply(200, json.object([#("resource", resource(entry, index))])))
     }
-    _, ["providers"] | _, ["providers", _] ->
-      Error(api.Failure(
-        405,
-        "method_not_allowed",
-        "unsupported web search method",
-      ))
+    _, ["providers"] ->
+      Ok(api.method_not_allowed([Get], "unsupported web search method"))
+    _, ["providers", _] ->
+      Ok(api.method_not_allowed([Post], "unsupported web search method"))
     _, _ ->
       Error(api.Failure(404, "not_found", "web search resource not found"))
   }

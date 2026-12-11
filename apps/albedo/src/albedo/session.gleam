@@ -137,7 +137,6 @@ pub type Capture {
     automatic_name: String,
     configuration: session_configuration.Configuration,
     composition: runtime.CompositionObservation,
-    workspace_change: Option(session_workspace.Pending),
     preview: conversation.Preview,
     active_output: List(active_output.Snapshot),
     side_question: Option(side_question.Exchange),
@@ -271,7 +270,10 @@ pub type Message {
     Option(acp.Digest),
     Subject(Result(Unobserved, Refusal)),
   )
-  InterruptCaptured(Option(String), Int, Subject(Result(Interruption, String)))
+  InterruptCaptured(
+    Option(#(Option(String), Int)),
+    Subject(Result(Interruption, String)),
+  )
   Abort(String)
   DropQueued(List(String), Subject(Result(List(String), String)))
   ArrangeQueue(List(String), Subject(Result(Nil, String)))
@@ -1000,16 +1002,13 @@ pub fn interrupt(session: Session) -> Bool {
 }
 
 /// The observed run and input prefix are the full scope of this request.
+/// Stop the run and inputs a caller observed, or with `None` whatever runs
+/// and every input accepted when the session handles the request.
 pub fn interrupt_captured(
   session: Session,
-  run_id: Option(String),
-  through_input_order: Int,
+  observed: Option(#(Option(String), Int)),
 ) -> Result(Interruption, String) {
-  actor_call.try_call(session, 5000, InterruptCaptured(
-    run_id,
-    through_input_order,
-    _,
-  ))
+  actor_call.try_call(session, 5000, InterruptCaptured(observed, _))
   |> result.replace_error("the session did not answer")
   |> result.flatten
 }
@@ -1822,10 +1821,7 @@ fn capture_in(
     None -> conversation.capture(runtime.ledger(state.host), state.info.id)
   })
   let summary = summary_state(state)
-  let shells =
-    list.map(state.shell_commands, fn(c) {
-      shell_commands.Command(..c, output: shell_commands.prefix(c.output, 4096))
-    })
+  let shells = state.shell_commands
   use active_output <- result.try(active_output.capture(state.active_output))
   let side = state.side_question
   let kernel = session_namespace.kernel_observer(state)
@@ -1856,7 +1852,6 @@ fn capture_in(
       durable.automatic_name,
       durable.configuration,
       composition,
-      durable.workspace_change,
       durable.preview,
       active_output,
       side,
@@ -2210,11 +2205,10 @@ fn handle(
         signals(),
         Abort,
       )
-    InterruptCaptured(run_id, through_order, reply) ->
+    InterruptCaptured(observed, reply) ->
       session_queue.handle_interrupt_captured(
         state,
-        run_id,
-        through_order,
+        observed,
         reply,
         Interruption,
         Abort,
@@ -2386,10 +2380,7 @@ fn handle(
     Read(after, reply) -> handle_read(state, after, reply)
     CatalogLoaded -> session_admission.handle_catalog_loaded(state)
     AgentProgress(text) ->
-      actor.continue(session_state.emit(
-        state,
-        view.Note(mail.new_id(), "agent", text, None),
-      ))
+      actor.continue(session_state.emit(state, view.Note("agent", text)))
     Publish(id, event, reply) ->
       session_worker.handle_publish(state, id, event, reply, signals())
     ToolProgressDelta(id, step, attempt, output_index, name, fragment, reply) ->

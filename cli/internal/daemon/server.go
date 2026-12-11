@@ -16,7 +16,7 @@ import (
 	"albedo/cli/internal/daemon/protocol"
 )
 
-const ProtocolVersion = 4
+const ProtocolVersion = 5
 
 type ServerInfo struct {
 	Capabilities map[string]int64
@@ -54,11 +54,11 @@ type GlobalExtension = protocol.GlobalExtension
 // GlobalExtensions lists installed extensions and their global enablement,
 // independently of any session override.
 func GlobalExtensions(ctx context.Context, conn *Connection) ([]GlobalExtension, error) {
-	var server protocol.Server
+	var settings protocol.ExtensionSettingsRead
 	err := executeRead(ctx, conn, operation{Name: "read global extensions", BuildRequest: func(base string, _ io.Reader) (*http.Request, error) {
-		return protocol.NewGetServerRequest(base, &protocol.GetServerParams{Include: new("extensions")})
-	}, Policy: readRecovery}, func(data []byte) error { return decodeRequired(data, &server) })
-	return server.ExtensionInventory, err
+		return protocol.NewGetExtensionSettingsRequest(base)
+	}, Policy: readRecovery}, func(data []byte) error { return decodeRequired(data, &settings) })
+	return settings.Inventory, err
 }
 
 func ProbeServer(ctx context.Context, conn *Connection) (ServerInfo, error) {
@@ -66,7 +66,7 @@ func ProbeServer(ctx context.Context, conn *Connection) (ServerInfo, error) {
 		return ServerInfo{}, errors.New("not connected to Albedo")
 	}
 	body, err := requestBytes(ctx, conn, operation{Name: "read server", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
-		return protocol.NewGetServerRequest(base, nil)
+		return protocol.NewGetServerRequest(base)
 	}, Policy: noRecovery}, responseLimits{successStatus: 200, bodyBytes: 1048576, errorBytes: 65536})
 	if err != nil {
 		return ServerInfo{}, err

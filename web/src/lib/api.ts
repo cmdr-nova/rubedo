@@ -34,9 +34,7 @@ export type SessionConfiguration =
   components['schemas']['SessionConfiguration'];
 export type SessionConfigurationResource =
   components['schemas']['SessionConfigurationResource'];
-export type Session = components['schemas']['SessionSummary'] & {
-  configuration_resource?: SessionConfigurationResource;
-};
+export type Session = components['schemas']['SessionSummary'];
 export type PreferencePatch = components['schemas']['PreferencePatch'];
 export type SelectionPatch = components['schemas']['SelectionPatch'];
 export type CompactionResult = components['schemas']['CompactionResult'];
@@ -212,7 +210,8 @@ async function requestRaw<T>(
 ): Promise<{ data: T; response: Response }> {
   const result = await apiClient.request(
     method.toLowerCase() as 'get',
-    path as '/server',
+    // Any GET path with query parameters types the untyped call.
+    path as '/usage/quota/history',
     {
       ...(init.query ? { params: { query: init.query } } : {}),
       ...(init.headers ? { headers: init.headers } : {}),
@@ -464,24 +463,9 @@ export async function getSession(
   );
 }
 
-export type ContextWindow = components['schemas']['ContextWindow'];
-
-/** The window the session compacts against, which the context meter measures its share by. */
-export async function getContextWindow(
-  sessionId: string,
-  signal?: AbortSignal,
-): Promise<ContextWindow> {
-  return unwrap(
-    await apiClient.GET('/sessions/{session_id}/context-window', {
-      params: { path: { session_id: sessionId } },
-      signal,
-    }),
-  );
-}
-
 export type ContextSummary = components['schemas']['ContextSummary'];
 
-/** The prepared request's section summary and compaction threshold, without preparing a request. */
+/** The prepared request's section summary, compaction threshold and window, without preparing a request. */
 export async function getContextSummary(
   sessionId: string,
   signal?: AbortSignal,
@@ -666,15 +650,20 @@ export async function changeWebSearchProvider(
 export async function listGlobalExtensions(
   signal?: AbortSignal,
 ): Promise<GlobalExtension[]> {
-  const server = unwrap(
-    await apiClient.GET('/server', {
-      params: { query: { include: 'extensions' } },
-      signal,
-    }),
-  );
-  if (!Array.isArray(server.extension_inventory))
+  return (await readExtensionSettings(signal)).value.inventory;
+}
+
+/** The extension defaults, the installed extensions they resolve to, and the
+ * validator for saving the defaults, from one read. */
+async function readExtensionSettings(signal?: AbortSignal): Promise<{
+  value: components['schemas']['ExtensionSettingsRead'];
+  etag: string;
+}> {
+  const result = await apiClient.GET('/settings/extensions', { signal });
+  const value = unwrap(result);
+  if (!Array.isArray(value.inventory))
     throw new Error('The daemon sent a malformed global extension inventory.');
-  return server.extension_inventory;
+  return { value, etag: result.response.headers.get('etag') ?? '' };
 }
 
 export async function listCompactionExtensions(
@@ -762,15 +751,13 @@ export async function extensionChoices(
         signal,
       }),
     ),
-    readETag(
-      apiClient.GET('/settings/extensions', { parseAs: 'stream', signal }),
-    ),
+    readExtensionSettings(signal),
   ]);
   const candidates = await sessionCatalog(sessionId, signal);
   return {
     candidates,
     sessionETag: configuration ?? '',
-    globalETag: settings ?? '',
+    globalETag: settings.etag,
   };
 }
 
@@ -779,16 +766,13 @@ export async function extensionChoices(
  * candidates with no override. The inventory carries no shelf, summary or
  * tools, so those are borrowed from the first session's catalog when there is
  * one (read-only: the metadata describes the extension, not the session);
- * without a session every row sits on the builtins shelf. The validator is read
- * before the inventory, so a change in between makes the save stale instead of
- * overwriting it. */
+ * without a session every row sits on the builtins shelf. The validator comes
+ * with the inventory it describes. */
 async function globalExtensionChoices(
   signal?: AbortSignal,
 ): Promise<ExtensionChoices> {
-  const settings = await readETag(
-    apiClient.GET('/settings/extensions', { parseAs: 'stream', signal }),
-  );
-  const inventory = await listGlobalExtensions(signal);
+  const settings = await readExtensionSettings(signal);
+  const inventory = settings.value.inventory;
   const [session] = (await listSessions(signal)).items;
   const described = new Map<string, CatalogCandidate['extension']>();
   if (session)
@@ -821,7 +805,7 @@ async function globalExtensionChoices(
   return {
     candidates,
     sessionETag: '',
-    globalETag: settings ?? '',
+    globalETag: settings.etag,
   };
 }
 
@@ -971,22 +955,14 @@ export function uuidv7(): string {
 
 /**
  * Stops the session's running turn and any inputs waiting behind it, and
- * returns the ids of the inputs it cancelled. The run and input order are read
- * fresh, so a stop never reaches a later run.
+ * returns the ids of the inputs it cancelled. The daemon resolves the current
+ * run and inputs when it handles the request.
  */
 export async function interruptSession(sessionId: string): Promise<string[]> {
-  const session = unwrap(
-    await apiClient.GET('/sessions/{session_id}', {
-      params: { path: { session_id: sessionId } },
-    }),
-  );
   const stopped = unwrap(
     await apiClient.POST('/sessions/{session_id}/interrupt', {
       params: { path: { session_id: sessionId } },
-      body: {
-        run_id: session.status.run_id,
-        through_input_order: session.input_order,
-      },
+      body: {},
     }),
   );
   return stopped.cancelled_input_ids;
@@ -1777,11 +1753,12 @@ export async function moveWorkspace(
 ): Promise<void> {
   const session = await getSession(sessionId);
   unwrap(
-    await apiClient.POST('/sessions/{session_id}/workspace', {
+    await apiClient.PATCH('/sessions/{session_id}/configuration', {
       params: {
         path: { session_id: sessionId },
-        header: { 'If-Match': session.configuration_resource!.etag },
+        header: { 'If-Match': session.configuration_etag },
       },
+      headers: { 'Content-Type': 'application/merge-patch+json' },
       body: { workspace, family_revision: session.family_revision },
     }),
   );
@@ -2546,13 +2523,12 @@ export async function getUsage(
 export type Quota = components['schemas']['QuotaObservation'];
 
 /**
- * The latest reading of each limit the daemon polls, which it reports on
- * `/server` beside its state. They belong to the accounts themselves and are
- * not narrowed by any usage filter, and a daemon polling none sends none.
+ * The latest reading of each limit the daemon polls. They belong to the
+ * accounts themselves and are not narrowed by any usage filter, and a daemon
+ * polling none sends none.
  */
 export async function getLimits(signal?: AbortSignal): Promise<Quota[]> {
-  const server = unwrap(await apiClient.GET('/server', { signal }));
-  return server.quota ?? [];
+  return unwrap(await apiClient.GET('/usage/quota', { signal })).items;
 }
 
 export type QueueItem = components['schemas']['QueueItem'];

@@ -421,12 +421,20 @@ pub fn handle_interrupt(
 @internal
 pub fn handle_interrupt_captured(
   state: State(message),
-  run_id: Option(String),
-  through_order: Int,
+  observed: Option(#(Option(String), Int)),
   reply: Subject(Result(interruption, String)),
   make_interruption: fn(Option(String), Bool, List(String)) -> interruption,
   on_abort: fn(String) -> message,
 ) -> actor.Next(State(message), message) {
+  // Without an observation, stop what runs now and every input accepted so
+  // far; the actor handles one message at a time, so nothing lands between.
+  let #(run_id, through_order) = case observed {
+    Some(observed) -> observed
+    None -> #(
+      option.map(session_shared.interruptible_run(state), fn(run) { run.id }),
+      9_007_199_254_740_991,
+    )
+  }
   case
     operations.cancel_through(
       runtime.ledger(state.host),

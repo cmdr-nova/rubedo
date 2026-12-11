@@ -1,8 +1,7 @@
 //// Session listing and its bounded invalidation subscription.
 
-import albedo/history/conversation
+import albedo/http/http_acp
 import albedo/http/http_api
-import albedo/http/http_session_resource
 import albedo/http/http_stream
 import albedo/http/http_wire
 import albedo/observation/bus
@@ -15,6 +14,7 @@ import albedo/transfer/moves
 import albedo/usage/usage
 import albedo_clock
 import albedo_sdk/http_api as sdk_http_api
+import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
 import gleam/http/request
@@ -261,8 +261,13 @@ fn page_collection(
     session_collection.page(runtime.ledger(host), filter, cursor, limit)
     |> result.map_error(refusal.failure),
   )
+  let ids = list.map(page.items, fn(item) { item.info.id })
+  use workers <- result.try(
+    registry.existing_many(registry, ids) |> result.map_error(refusal.failure),
+  )
+  let now = usage.now()
   use items <- result.try(
-    list.try_map(page.items, collection_summary(registry, host, _)),
+    list.try_map(page.items, collection_summary(workers, now, _)),
   )
   let next =
     json.nullable(page.next, fn(key) {
@@ -332,17 +337,13 @@ fn parse_collection_cursor(
 }
 
 fn collection_summary(
-  registry: Subject(Message),
-  host: runtime.Runtime,
-  durable: conversation.CapturedInfo,
+  workers: Dict(String, session.Session),
+  now: Int,
+  durable: session_collection.Item,
 ) -> Result(json.Json, sdk_http_api.Failure) {
-  use live <- result.try(
-    registry.existing(registry, durable.info.id)
-    |> result.map_error(refusal.failure),
-  )
-  use live <- result.try(case live {
-    None -> Ok(None)
-    Some(worker) ->
+  use live <- result.try(case dict.get(workers, durable.info.id) {
+    Error(Nil) -> Ok(None)
+    Ok(worker) ->
       case session.summary(worker) {
         Ok(summary) -> Ok(Some(summary))
         Error(reason) ->
@@ -353,15 +354,12 @@ fn collection_summary(
           }
       }
   })
-  Ok(http_wire.summary(
-    durable,
-    live,
-    usage.now(),
-    list.append(
-      http_session_resource.acp_field(runtime.ledger(host), durable.info.id),
-      moves.moved_field(runtime.ledger(host), durable.info.id),
-    ),
-  ))
+  let acp = case durable.acp {
+    True -> http_acp.state_field(durable.info.id)
+    False -> []
+  }
+  let moved = moves.moved_fields_from(durable.moved, durable.pending_move)
+  Ok(http_wire.summary(durable, live, now, list.append(acp, moved)))
 }
 
 type StreamMessage {

@@ -76,9 +76,10 @@ reading is the provider report, not an independently measured balance. See
 row for each account, provider, and limit. It suppresses an empty-limit error
 row after a newer real limit reading for that account and provider. `history`
 returns newest-first rows with an ID cursor and can filter a provider, account,
-and limit trail. The
-[daemon server](../apps/albedo/src/albedo/lifecycle/server.gleam) exposes these
-queries through its HTTP API.
+and limit trail.
+[`http_resources`](../apps/albedo/src/albedo/http/http_resources.gleam) serves
+them as `GET /usage/quota` and `GET /usage/quota/history`; the `GET /server`
+handshake carries neither.
 
 ## Related pages
 

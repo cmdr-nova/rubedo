@@ -9,12 +9,14 @@
 //// The validation is the Go end-to-end contract's own
 //// (`cli/internal/testwire`), run once per batch in one process.
 
+import albedo/commands/shell_commands
 import albedo/contract/peer.{type Peer}
 import albedo/observation/events
 import albedo/session/session_activity
 import albedo/storage/operations
 import albedo_model as types
 import albedo_property
+import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list
@@ -88,13 +90,15 @@ fn event() -> Generator(events.Event) {
     [
       qcheck.map3(id(), id(), text(), events.Text),
       qcheck.map4(id(), id(), text(), option(count()), events.Thinking),
-      qcheck.map4(id(), count(), text(), count(), events.Retry),
-      qcheck.map3(
+      // A retry counts from its first repeat.
+      qcheck.map4(
         id(),
-        pick(["agent", "hook", "kernel"]),
+        qcheck.from_generators(qcheck.return(1), [qcheck.bounded_int(2, 100)]),
         text(),
-        fn(entry, origin, body) { events.Note(entry, origin, body, None) },
+        count(),
+        events.Retry,
       ),
+      qcheck.map2(pick(["agent", "hook", "kernel"]), text(), events.Note),
       qcheck.map3(money(), money(), money(), fn(charged, counted, listed) {
         events.Usage(None, case charged, counted, listed {
           None, None, None -> None
@@ -147,7 +151,49 @@ fn event() -> Generator(events.Event) {
       qcheck.map2(count(), text(), fn(evicted, summary) {
         events.Compacted(None, evicted, summary)
       }),
+      shell_command(),
     ],
+  )
+}
+
+/// A command whose stored preview can pass the 4 KiB the envelope carries,
+/// with multi-byte characters across that edge.
+fn shell_command() -> Generator(events.Event) {
+  let output =
+    qcheck.map2(text(), pick([0, 1, 1500, 3000]), fn(text, times) {
+      string.repeat(text <> "é€", times)
+    })
+  qcheck.map4(
+    output,
+    pick([
+      shell_commands.Running,
+      shell_commands.Completed,
+      shell_commands.Cancelled,
+      shell_commands.Failed,
+      shell_commands.Interrupted,
+    ]),
+    pick([
+      shell_commands.Pending,
+      shell_commands.Delivered,
+      shell_commands.Detached,
+      shell_commands.Unknown,
+    ]),
+    option(count()),
+    fn(output, status, delivery, exit_code) {
+      events.ShellCommand(shell_commands.Command(
+        id: "01a0fcea-2b00-7000-8000-000000000001",
+        command: "ls",
+        status:,
+        exit_code:,
+        output:,
+        output_bytes: bit_array.byte_size(<<output:utf8>>),
+        truncated: False,
+        error: None,
+        history_seq: None,
+        delivery:,
+        model_text_bytes: 0,
+      ))
+    },
   )
 }
 

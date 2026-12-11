@@ -148,8 +148,8 @@
   const efforts = (name: string) =>
     catalogs
       .get(name)
-      ?.models?.find((model) => model.id === profile(name).model)
-      ?.efforts.map((effort) => effort.id) ?? null;
+      ?.models?.find((model) => model.id === profile(name).model)?.efforts ??
+    null;
 
   async function chooseModel(name: string, model: string) {
     const effort = profile(name).effort;

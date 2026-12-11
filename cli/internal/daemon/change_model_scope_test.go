@@ -36,7 +36,7 @@ func TestChangeModelSavesOnlyTheChosenProfileAndOnlyWhenAsked(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.Method == http.MethodPatch && r.URL.Path == "/sessions/s/configuration":
-			resource := testwire.Session("s", testwire.GenerationA, 0)["configuration_resource"].(map[string]any)
+			resource := testwire.Configuration("s")
 			value := maps.Clone(resource["value"].(map[string]any))
 			maps.Copy(value, map[string]any{"provider_profile": body["provider_profile"], "model": body["model"], "effort": body["effort"]})
 			resource["value"], resource["etag"] = value, `"saved"`

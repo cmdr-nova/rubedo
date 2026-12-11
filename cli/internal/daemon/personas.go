@@ -241,7 +241,7 @@ func SelectSessionPersona(ctx context.Context, conn *Connection, session Session
 	if err != nil {
 		return Session{}, err
 	}
-	session.wire.ConfigurationResource = protocol.SessionConfigurationResource{URL: session.wire.ConfigurationResource.URL, ETag: saved.ETag, Value: saved.Value}
+	session.wire.ConfigurationEtag, session.wire.ContextWindow = saved.ETag, saved.Value.ContextWindow
 	session.wire.Prompts = saved.Value.Prompts
 	session.wire.AssistantName = saved.Value.AssistantName
 	session.wire.ProviderProfile = saved.Value.ProviderProfile

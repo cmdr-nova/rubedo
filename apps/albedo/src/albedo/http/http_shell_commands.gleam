@@ -127,7 +127,7 @@ pub fn output(
       parameters,
       "limit",
       4000,
-      shell_commands.preview_limit,
+      shell_commands.page_limit,
     ))
     use host <- result.try(
       registry.host(registry) |> result.map_error(refusal.failure),

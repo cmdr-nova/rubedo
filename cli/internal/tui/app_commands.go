@@ -330,6 +330,12 @@ func invokeSessionCommand(
 		if target == "" {
 			target = "both"
 		}
+		if target == "personas" {
+			var reloaded daemon.PersonaReloadResult
+			reloaded, err = daemon.ReloadPersonas(ctx, conn, snapshot.Workspace)
+			res.Message = reloaded.Message()
+			break
+		}
 		var reloaded daemon.SessionReloadResult
 		reloaded, err = daemon.ReloadSession(ctx, conn, sessionID, daemon.ReloadRequest{Target: target})
 		res.Message = reloaded.Message()
@@ -364,14 +370,14 @@ func executeRaiseCapCommand(
 	if err != nil {
 		return daemon.CommandResult{}, "", err
 	}
-	capKey := ""
+	listed := ""
 	for _, model := range models {
 		if model.ID == snapshot.Model {
-			capKey = model.CapKey
+			listed = model.ID
 			break
 		}
 	}
-	acknowledgedModelsETag, err := daemon.SetModelContextCap(ctx, conn, daemon.ModelContextCapRequest{CapKey: capKey, ETag: modelsETag, Enabled: enabled})
+	acknowledgedModelsETag, err := daemon.SetModelContextCap(ctx, conn, daemon.ModelContextCapRequest{Model: listed, ETag: modelsETag, Enabled: enabled})
 	return daemon.CommandResult{Message: "Context cap preference saved."}, acknowledgedModelsETag, err
 }
 

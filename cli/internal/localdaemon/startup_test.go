@@ -69,7 +69,7 @@ func publishReadyRecord(home string, port int) {
 		panic(err)
 	}
 	defer func() { _ = root.Close() }()
-	snapshot := fmt.Sprintf(`{"port":%d,"pid":%d,"token":"token","version":4,"build":"verified-build","digest":"verified-digest","instance_id":"instance-a"}`, port, os.Getpid())
+	snapshot := fmt.Sprintf(`{"port":%d,"pid":%d,"token":"token","version":5,"build":"verified-build","digest":"verified-digest","instance_id":"instance-a"}`, port, os.Getpid())
 	if err := root.WriteFile("daemon.json.tmp", []byte(snapshot), 0o600); err != nil {
 		panic(err)
 	}
@@ -255,7 +255,7 @@ func TestLaunchWaitsOutADeadDaemonsRecordWhenItsPortIsReused(t *testing.T) {
 			if mode == "reused-port-same-token" {
 				token = "token"
 			}
-			stale := fmt.Sprintf(`{"port":%d,"pid":%d,"token":%q,"version":4,"build":"verified-build","digest":"verified-digest"}`, port, os.Getpid()+1<<20, token)
+			stale := fmt.Sprintf(`{"port":%d,"pid":%d,"token":%q,"version":5,"build":"verified-build","digest":"verified-digest"}`, port, os.Getpid()+1<<20, token)
 			if err = os.WriteFile(filepath.Join(home, "daemon.json"), []byte(stale), 0o600); err != nil {
 				t.Fatal(err)
 			}

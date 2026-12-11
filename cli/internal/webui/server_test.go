@@ -420,7 +420,7 @@ func TestProxyFollowsADaemonRestartedWithAnotherContract(t *testing.T) {
 	}
 	restarted := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/server" {
-			_, _ = io.WriteString(w, `{"instance_id":"b","protocol":4,"state":"ready","capabilities":{"durable_inputs":1,"session_replay":2,"collection_invalidation":1,"tool_progress":1},"build":"b","digest":"d","extensions":[],"quota":[],"notices":[],"api_digest":"`+strings.Repeat("0", 64)+`"}`)
+			_, _ = io.WriteString(w, `{"instance_id":"b","protocol":5,"state":"ready","capabilities":{"durable_inputs":1,"session_replay":2,"collection_invalidation":1,"tool_progress":1},"build":"b","digest":"d","extensions":[],"notices":[],"api_digest":"`+strings.Repeat("0", 64)+`"}`)
 			return
 		}
 		if r.Header.Get("Authorization") != "Bearer fresh" {

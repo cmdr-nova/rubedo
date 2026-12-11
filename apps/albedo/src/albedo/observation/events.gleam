@@ -13,7 +13,6 @@ import albedo/observation/tool_progress as progress
 import albedo/refusal
 import albedo/session/session_activity
 import albedo/session/side_question
-import albedo/storage/mail
 import albedo/storage/operations
 import albedo/usage/usage
 import albedo_clock
@@ -69,7 +68,7 @@ pub type Event {
     position: Int,
     failed: Bool,
   )
-  Note(entry_id: String, origin: String, text: String, mail: Option(json.Json))
+  Note(origin: String, text: String)
   Retry(run_id: String, attempt: Int, reason: String, delay_ms: Int)
   /// The usage of the session: the measurement of the last call, and the total
   /// cost of every call that it made. Each value can be absent alone: a reload
@@ -149,7 +148,7 @@ pub fn error(message: String) -> Event {
 }
 
 pub fn note(origin: String, text: String) -> Event {
-  Note(mail.new_id(), origin, text, None)
+  Note(origin, text)
 }
 
 pub fn stream_event(
@@ -225,13 +224,11 @@ pub fn encode(session: String, sequence: Int, event: Event) -> json.Json {
       "tool",
       tool(session, call, output, trace, progress_id, position, failed),
     )
-    Note(id, origin, text, letter) -> #(
+    Note(origin, text) -> #(
       "note",
       json.object([
-        #("entry_id", json.string(id)),
         #("origin", json.string(sdk_http_api.scalar_prefix(origin, 256))),
         #("text", json.string(sdk_http_api.scalar_prefix(text, 262_144))),
-        #("mail", json.nullable(letter, fn(value) { value })),
       ]),
     )
     Retry(run_id, attempt, reason, delay_ms) -> #(
@@ -272,8 +269,6 @@ pub fn encode(session: String, sequence: Int, event: Event) -> json.Json {
             json.string,
           ),
         ),
-        #("before_tokens", json.null()),
-        #("after_tokens", json.null()),
         #("evicted_entries", json.int(evicted)),
         #("summary", json.string(sdk_http_api.scalar_prefix(summary, 32_768))),
       ]),
@@ -604,7 +599,6 @@ pub fn progress(value: progress.Snapshot) -> json.Json {
     #("tool_call_id", json.nullable(value.tool_call_id, json.string)),
     #("name", json.string(value.name)),
     #("phase", json.string(progress.phase_name(value.phase))),
-    #("intent", json.string("unknown")),
     #("title", json.nullable(value.title, json.string)),
   ]
   json.object(case value.code {
@@ -745,8 +739,6 @@ pub fn usage(
         #("cache_miss_tokens", json.nullable(missed, json.int)),
         #("cache_drift_tokens", json.nullable(drifted, json.int)),
         #("spent", cost(spent)),
-        #("context_window_tokens", json.null()),
-        #("cache_ttl_seconds", json.null()),
         #("cache_fade", case option.then(metadata, fn(value) { value.cache }) {
           None -> json.array([], fn(value) { value })
           Some(fade) ->
@@ -817,12 +809,12 @@ pub fn observe(
         |> result.unwrap(output)
       session_activity.append(projection, session_activity.ToolLine, text)
     }
-    Note(_, "agent", text, None) ->
+    Note("agent", text) ->
       session_activity.Projection(
         ..projection,
         latest_progress: Some(sdk_http_api.scalar_prefix(text, 512)),
       )
-    Note(_, _, text, _) ->
+    Note(_, text) ->
       session_activity.append(projection, session_activity.NoteLine, text)
     Failure(_, _, text) ->
       session_activity.append(projection, session_activity.ErrorLine, text)

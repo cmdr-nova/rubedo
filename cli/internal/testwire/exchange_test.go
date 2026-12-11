@@ -72,7 +72,7 @@ func TestCheckerRejectsEachPlantedDrift(t *testing.T) {
 	}{
 		{
 			exchange{name: "server", method: "GET", target: "/server", status: 200, reply: Server, replyAs: "application/json"},
-			exchange{name: "server missing protocol", method: "GET", target: "/server", status: 200, reply: strings.Replace(Server, `"protocol":4,`, "", 1), replyAs: "application/json"},
+			exchange{name: "server missing protocol", method: "GET", target: "/server", status: 200, reply: strings.Replace(Server, `"protocol":5,`, "", 1), replyAs: "application/json"},
 		},
 		{
 			exchange{name: "problem", method: "GET", target: "/server", status: 401, reply: problem, replyAs: "application/problem+json"},

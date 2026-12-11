@@ -138,12 +138,9 @@
           max_context_tokens: null,
           max_output_tokens: null,
           input_modalities: [],
-          image_edge: null,
           raised: false,
-          cap_key: `${p.id}/${id}`,
           cache_policy: { ttl_seconds: null, source: null },
           source: 'seed',
-          observed_at: null,
         });
       }
     }
@@ -271,7 +268,7 @@
     if (m.source !== 'seed')
       effort = startingEffort(
         effort,
-        m.efforts.map((o) => o.id),
+        m.efforts,
         m.default_effort,
         m.default_effort_source,
         all.find((item) => item.id === pId)?.effort,
@@ -395,7 +392,7 @@
 
 {#snippet effortFoot()}
   <EffortBar
-    efforts={efforts.map((o) => o.id)}
+    {efforts}
     value={effort}
     defaultEffort={activeModelRecord?.default_effort}
     defaultEffortSource={activeModelRecord?.default_effort_source}

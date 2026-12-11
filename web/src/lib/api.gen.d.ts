@@ -565,7 +565,7 @@ export interface paths {
         };
         /**
          * Read daemon identity and capabilities
-         * @description No startup or replacement. Authentication and protocol failures remain actionable errors. Pagination is valid only with include=quota_history.
+         * @description No startup or replacement. Authentication and protocol failures remain actionable errors.
          */
         get: operations["getServer"];
         put?: never;
@@ -798,10 +798,50 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Read shared settings or one canonical group
+         * Read every shared settings group with each group's validator
          * @description Return aggregate settings with canonical group resources.
          */
         get: operations["getSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/usage/quota": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the latest reading of every polled limit
+         * @description The newest reading of each limit of each account the daemon polls. They belong to the accounts themselves and are not narrowed by any usage filter; a daemon polling none answers an empty list.
+         */
+        get: operations["getQuota"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/usage/quota/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read saved quota readings
+         * @description Readings newest first. Name one limit of one account with quota_provider, quota_account and quota_limit together.
+         */
+        get: operations["getQuotaHistory"];
         put?: never;
         post?: never;
         delete?: never;
@@ -898,8 +938,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** Read fast-mode state and provider capability */
-        get: operations["getFastMode"];
+        get?: never;
         put?: never;
         post?: never;
         delete?: never;
@@ -1356,7 +1395,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read ContextSummary */
+        /**
+         * Read the prepared context and the window it compacts against
+         * @description `window` is answered even while the prepared context is pending; the session's own window outranks the model's. Reads do not prepare a request.
+         */
         get: operations["getContext"];
         put?: never;
         post?: never;
@@ -1378,26 +1420,6 @@ export interface paths {
          * @description Discovery and loaded composition are separate. Reads do not reload. Continuation identifies its section; candidate revision guards discovery-based selection. Requires capability `catalog: 1`.
          */
         get: operations["getCatalog"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/sessions/{session_id}/context-window": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Read the window this session compacts against
-         * @description The session's own window outranks the model's. Reads do not prepare a request, so the answer is available while the prepared context is pending. Requires capability `context: 1`.
-         */
-        get: operations["getContextWindow"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2104,7 +2126,7 @@ export interface paths {
         post?: never;
         /**
          * Delete a paperclips resource
-         * @description Committed deletion remains successful if notification fails. Work items with children cannot be deleted.
+         * @description Committed deletion remains successful if notification fails.
          */
         delete: operations["deletePaperclips"];
         options?: never;
@@ -2213,7 +2235,7 @@ export interface paths {
         post?: never;
         /**
          * Delete a schedule resource
-         * @description Committed deletion remains successful if notification fails. Work items with children cannot be deleted.
+         * @description Committed deletion remains successful if notification fails.
          */
         delete: operations["deleteSchedule"];
         options?: never;
@@ -2821,7 +2843,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read extensions settings */
+        /** Read extension defaults and the installed extensions */
         get: operations["getExtensionSettings"];
         put?: never;
         post?: never;
@@ -2950,23 +2972,6 @@ export interface paths {
         get: operations["watchSession"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/sessions/{session_id}/workspace": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Move a session workspace */
-        post: operations["moveSessionWorkspace"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3308,7 +3313,7 @@ export interface components {
             /** @description Why the move waits, such as a turn still running or the target out of reach. */
             reason: string | null;
             progress: components["schemas"]["MoveProgress"];
-            error: components["schemas"]["MoveError"] | null;
+            error: components["schemas"]["SafeReason"] | null;
             target_session_id: string | null;
             target_home: string | null;
             /** @description What the target could not restore, such as the python namespace. */
@@ -3348,11 +3353,6 @@ export interface components {
         MoveProgress: {
             bytes_done: number;
             bytes_total: number;
-        };
-        MoveError: {
-            /** @description Why the move failed. `transfer_target_older` is a target too old to take a table version or column this daemon sends; moves go only from an older daemon to a newer one. `transfer_unsupported` is a target without an extension or table this daemon sends, because it is older or the extension failed to load there. `transfer_extension_unavailable` is a target whose extension failed to load. The detail is the target's own refusal, naming the first thing it lacks. */
-            code: string;
-            detail: string;
         };
         SessionMovePending: {
             transfer_id: string;
@@ -3528,6 +3528,9 @@ export interface components {
             error: components["schemas"]["SafeReason"] | null;
             observed_at: components["schemas"]["Timestamp"];
         };
+        QuotaLatest: {
+            items: components["schemas"]["QuotaObservation"][];
+        };
         QuotaPage: {
             items: components["schemas"]["QuotaObservation"][];
             next: components["schemas"]["PageToken"] | null;
@@ -3546,7 +3549,7 @@ export interface components {
         /**
          * @example {
          *       "instance_id": "instance-1",
-         *       "protocol": 4,
+         *       "protocol": 5,
          *       "state": "ready",
          *       "capabilities": {
          *         "durable_inputs": 1,
@@ -3563,7 +3566,6 @@ export interface components {
          *           "version": 1
          *         }
          *       ],
-         *       "quota": null,
          *       "notices": []
          *     }
          */
@@ -3572,7 +3574,7 @@ export interface components {
             /** @description OS process id of the daemon VM. Clients check it against daemon.json when present. Absent from daemons that predate this field. */
             pid?: number;
             /** @constant */
-            protocol: 4;
+            protocol: 5;
             /** @enum {string} */
             state: "ready" | "draining";
             capabilities: {
@@ -3587,16 +3589,12 @@ export interface components {
                 name: components["schemas"]["ID"];
                 version: number;
             }[];
-            quota: components["schemas"]["QuotaObservation"][] | null;
             notices: {
                 id: components["schemas"]["ID"];
                 /** @enum {string} */
                 kind: "info" | "warning" | "migration";
                 message: string;
             }[];
-            /** @description Returned only with include=extensions. Includes disabled and quarantined extensions; never prepares a session. */
-            extension_inventory?: components["schemas"]["GlobalExtension"][];
-            quota_history?: components["schemas"]["QuotaPage"];
         };
         ShutdownRequest: {
             instance_id: components["schemas"]["ID"];
@@ -3833,6 +3831,14 @@ export interface components {
                 [key: string]: boolean;
             };
         };
+        /** @description The saved defaults and the installed extensions they resolve to. The ETag covers the defaults. */
+        ExtensionSettingsRead: {
+            defaults: {
+                [key: string]: boolean;
+            };
+            /** @description Every installed extension, disabled and quarantined ones included; never prepares a session. */
+            inventory: components["schemas"]["GlobalExtension"][];
+        };
         ExtensionSettingsPatch: {
             defaults?: {
                 [key: string]: boolean | null;
@@ -3851,12 +3857,6 @@ export interface components {
                 [key: string]: boolean | null;
             };
         };
-        CachePrior: {
-            provider: components["schemas"]["ID"];
-            model: components["schemas"]["ID"] | null;
-            ttl_seconds: number | null;
-            source: string;
-        };
         ModelSettings: {
             raised_caps: {
                 [key: string]: boolean;
@@ -3864,7 +3864,6 @@ export interface components {
             compact_at?: {
                 [key: string]: number;
             };
-            cache_ttl_priors: components["schemas"]["CachePrior"][];
         };
         /** @description Keys are cap_key values from model metadata. For raised_caps, true raises to the advertised maximum; false uses the ordinary limit; null clears the choice. A missing choice defaults to false. For compact_at, a token count sets the compaction window for sessions on that model ID. A known model window caps the saved value. Null clears it. Only raised_caps and compact_at are writable. */
         ModelSettingsPatch: {
@@ -4011,12 +4010,7 @@ export interface components {
                 ui: components["schemas"]["ResourceValidator"];
             };
         };
-        SettingsRead: components["schemas"]["Settings"] | components["schemas"]["ProviderSettings"] | components["schemas"]["MCPSettings"] | components["schemas"]["ExtensionSettings"] | components["schemas"]["DeclaredSettings"] | components["schemas"]["CapabilitySettings"] | components["schemas"]["ModelSettings"] | components["schemas"]["UISettings"];
-        /** @description The group query selects the one applicable patch schema. It is an error to send fields for another group. */
-        SettingsPatch: components["schemas"]["ProviderSettingsPatch"] | components["schemas"]["MCPSettingsPatch"] | components["schemas"]["ExtensionSettingsPatch"] | components["schemas"]["DeclaredSettingsPatch"] | components["schemas"]["CapabilitySettingsPatch"] | components["schemas"]["ModelSettingsPatch"] | components["schemas"]["UISettingsPatch"];
         SettingsApplication: {
-            desired_revision: components["schemas"]["ID"];
-            active_service_revision: components["schemas"]["ID"] | null;
             /** @description Whether this save changed the desired composition, so loaded sessions need a reload to apply it. Always false for providers, extension_settings, models and ui. A concurrent save to another composition group can make it true. GET /sessions?needs_reload=true lists the sessions. */
             composition_changed: boolean;
             /** @enum {string} */
@@ -4065,7 +4059,6 @@ export interface components {
             resource: components["schemas"]["UISettingsResource"];
             application: components["schemas"]["SettingsApplication"];
         };
-        SettingsChange: components["schemas"]["ProviderSettingsChange"] | components["schemas"]["MCPSettingsChange"] | components["schemas"]["ExtensionSettingsChange"] | components["schemas"]["DeclaredSettingsChange"] | components["schemas"]["CapabilitySettingsChange"] | components["schemas"]["ModelSettingsChange"] | components["schemas"]["UISettingsChange"];
         /** @description One day of the client's, with what the provider calls used in it. */
         UsageDay: {
             start: components["schemas"]["Timestamp"];
@@ -4250,7 +4243,6 @@ export interface components {
          *       "tool_call_id": null,
          *       "name": "python",
          *       "phase": "generating",
-         *       "intent": "unknown",
          *       "title": "find which go files label python cells",
          *       "preview": {
          *         "offset_scalars": 0,
@@ -4264,8 +4256,6 @@ export interface components {
             name: string;
             /** @enum {string} */
             phase: "generating" | "running";
-            /** @enum {string} */
-            intent: "read" | "search" | "list" | "run" | "unknown";
             title?: string | null;
             preview?: components["schemas"]["ProgressPreview"];
         };
@@ -4304,7 +4294,7 @@ export interface components {
         };
         /** @description Session live fields and cursor are captured together. ACP attachment metadata is read separately. Extra response fields may be ignored. */
         SessionSummary: {
-            configuration_etag?: components["schemas"]["ETag"];
+            configuration_etag: components["schemas"]["ETag"];
             /** @description Bounded metadata of the immutable prompt values on this session. */
             prompts?: components["schemas"]["PromptMetadata"] | null;
             assistant_name?: components["schemas"]["AssistantName"];
@@ -4316,7 +4306,6 @@ export interface components {
             parent_id: components["schemas"]["ID"] | null;
             root_id: components["schemas"]["ID"];
             role: string;
-            started_by: components["schemas"]["ID"] | null;
             address: string | null;
             depth: number;
             closed: boolean;
@@ -4384,7 +4373,6 @@ export interface components {
          *             "opens": 0
          *           },
          *           "current_progress": [],
-         *           "active_output": [],
          *           "activity": {
          *             "lines": [],
          *             "output_scalars": 0,
@@ -4396,7 +4384,10 @@ export interface components {
          *           "cursor": {
          *             "generation": "J6kYj6IGcXyP3eMIp-WL3A",
          *             "sequence": 0
-         *           }
+         *           },
+         *           "configuration_etag": "\"config-1\"",
+         *           "role": "root",
+         *           "fast": false
          *         }
          *       ],
          *       "next": null
@@ -4439,21 +4430,19 @@ export interface components {
                 [key: string]: boolean | null;
             } | null;
         };
-        SessionSelection: {
-            overrides: components["schemas"]["SelectionOverrides"];
-            effective: {
-                extensions: {
-                    [key: string]: boolean;
-                };
-                skills: {
-                    [key: string]: boolean;
-                };
-                instructions: {
-                    [key: string]: boolean;
-                };
-                mcp: {
-                    [key: string]: boolean;
-                };
+        /** @description Whether each discovered capability is enabled for this session once overrides and defaults are applied. */
+        EffectiveSelection: {
+            extensions: {
+                [key: string]: boolean;
+            };
+            skills: {
+                [key: string]: boolean;
+            };
+            instructions: {
+                [key: string]: boolean;
+            };
+            mcp: {
+                [key: string]: boolean;
             };
         };
         FastMode: {
@@ -4525,7 +4514,7 @@ export interface components {
             value: components["schemas"]["SessionConfiguration"];
         };
         /**
-         * @description Skill and instruction changes require catalog_revision. All fields validate and commit together.
+         * @description Skill and instruction changes require catalog_revision. Moving the workspace takes workspace and family_revision alone. All fields validate and commit together.
          * @example {
          *       "selection": {
          *         "extensions": {
@@ -4560,16 +4549,8 @@ export interface components {
             /** @description Independently replace or clear the assistant display identity. */
             assistant_name?: components["schemas"]["AssistantName"];
             catalog_revision?: components["schemas"]["ID"];
-        };
-        /**
-         * @example {
-         *       "workspace": "/workspace/other-project",
-         *       "family_revision": "family-1"
-         *     }
-         */
-        WorkspaceMoveRequest: {
-            workspace: components["schemas"]["Workspace"];
-            family_revision: components["schemas"]["ID"];
+            workspace?: components["schemas"]["Workspace"];
+            family_revision?: components["schemas"]["ID"];
         };
         /**
          * @example {
@@ -4681,29 +4662,6 @@ export interface components {
             creation: components["schemas"]["Creation"] | null;
             decided_at: components["schemas"]["Timestamp"] | null;
             deleted_at: components["schemas"]["Timestamp"] | null;
-        };
-        WorkspaceChange: {
-            desired: components["schemas"]["Workspace"];
-            active: components["schemas"]["Workspace"];
-            /** @enum {string} */
-            state: "deferred" | "applying";
-            revision: components["schemas"]["ID"];
-        };
-        QuarantineDiagnostic: {
-            id: components["schemas"]["ID"];
-            reason: components["schemas"]["SafeReason"];
-        };
-        Composition: {
-            desired_revision: components["schemas"]["ID"];
-            loaded_revision: components["schemas"]["ID"] | null;
-            needs_reload: boolean;
-            dependencies: {
-                [key: string]: components["schemas"]["ID"][];
-            };
-            quarantine: components["schemas"]["QuarantineDiagnostic"][];
-            availability: {
-                [key: string]: boolean;
-            };
         };
         HonchoSession: {
             status: {
@@ -4877,8 +4835,6 @@ export interface components {
             total_tokens: components["schemas"]["Counter"] | null;
             elapsed_ms: number | null;
             tokens_per_second: number | null;
-            context_window_tokens: components["schemas"]["Counter"] | null;
-            cache_ttl_seconds: components["schemas"]["Counter"] | null;
             /** @description Set when the token counts are a strategy's size for a request no call has measured yet, such as after a compaction, rather than one call's own report; its parts say how much was measured and how much estimated. */
             size?: components["schemas"]["Size"] | null;
             cache_miss_tokens?: components["schemas"]["Counter"] | null;
@@ -4977,55 +4933,7 @@ export interface components {
          *           "effort": null
          *         }
          *       },
-         *       "revision": "config-1",
          *       "family_revision": "family-1",
-         *       "configuration_resource": {
-         *         "url": "/sessions/01a0fcea-2b00-7000-8000-000000000001/configuration",
-         *         "etag": "\"session-config-1\"",
-         *         "value": {
-         *           "id": "01a0fcea-2b00-7000-8000-000000000001",
-         *           "name": "New session",
-         *           "workspace": "/workspace/project",
-         *           "provider_profile": "personal",
-         *           "model": "example-model",
-         *           "effort": null,
-         *           "preferences": {
-         *             "pinned": false,
-         *             "pin_order": null,
-         *             "archived": false
-         *           },
-         *           "selection": {
-         *             "extensions": {},
-         *             "skills": {},
-         *             "instructions": {},
-         *             "mcp": {}
-         *           },
-         *           "revision": "config-1"
-         *         }
-         *       },
-         *       "workspace_change": null,
-         *       "selection": {
-         *         "overrides": {
-         *           "extensions": {},
-         *           "skills": {},
-         *           "instructions": {},
-         *           "mcp": {}
-         *         },
-         *         "effective": {
-         *           "extensions": {},
-         *           "skills": {},
-         *           "instructions": {},
-         *           "mcp": {}
-         *         }
-         *       },
-         *       "composition": {
-         *         "desired_revision": "composition-1",
-         *         "loaded_revision": null,
-         *         "needs_reload": true,
-         *         "dependencies": {},
-         *         "quarantine": [],
-         *         "availability": {}
-         *       },
          *       "kernel": {
          *         "instance_id": null,
          *         "state": "none",
@@ -5048,8 +4956,6 @@ export interface components {
          *         "total_tokens": null,
          *         "elapsed_ms": null,
          *         "tokens_per_second": null,
-         *         "context_window_tokens": null,
-         *         "cache_ttl_seconds": null,
          *         "cache_fade": []
          *       },
          *       "history": {
@@ -5058,18 +4964,26 @@ export interface components {
          *         "newer": null,
          *         "high_water": 0
          *       },
-         *       "glances": []
+         *       "glances": [],
+         *       "effective_selection": {
+         *         "extensions": {},
+         *         "skills": {},
+         *         "instructions": {},
+         *         "mcp": {}
+         *       },
+         *       "context_window": null,
+         *       "configuration_etag": "\"session-config-1\"",
+         *       "role": "root",
+         *       "fast": false
          *     }
          */
         Session: components["schemas"]["SessionSummary"] & {
             /** @description Null only for stored sessions that predate immutable creation provenance. All newly admitted creations have provenance. */
             creation: components["schemas"]["Creation"] | null;
-            revision: components["schemas"]["ID"];
             family_revision: components["schemas"]["ID"];
-            configuration_resource: components["schemas"]["SessionConfigurationResource"];
-            workspace_change: components["schemas"]["WorkspaceChange"] | null;
-            selection: components["schemas"]["SessionSelection"];
-            composition: components["schemas"]["Composition"];
+            /** @description Tokens this session compacts against when it overrides the model's window; null follows the model. */
+            context_window: components["schemas"]["Counter"] | null;
+            effective_selection: components["schemas"]["EffectiveSelection"];
             kernel: components["schemas"]["Kernel"];
             side_question?: components["schemas"]["SideQuestion"] | null;
             shell_commands: components["schemas"]["ShellCommand"][];
@@ -5080,7 +4994,6 @@ export interface components {
             history: components["schemas"]["HistoryPage"];
             glances: components["schemas"]["Glance"][];
         };
-        SessionRead: components["schemas"]["Session"] | components["schemas"]["SessionConfiguration"] | components["schemas"]["SessionStatusRead"];
         /** @description The live facts a watching client keeps current, read from the session's own memory and its kernel, with no configuration, history, or composition read. Kernel job changes and glance changes also arrive on the session stream, so this is a safety read rather than the cadence. */
         SessionStatusRead: {
             id: components["schemas"]["ID"];
@@ -5089,17 +5002,6 @@ export interface components {
             kernel: components["schemas"]["Kernel"];
             usage: components["schemas"]["Usage"];
             glances: components["schemas"]["Glance"][];
-        };
-        SessionChange: {
-            session: components["schemas"]["Session"];
-            move: {
-                applied_count: components["schemas"]["Counter"];
-                deferred_count: components["schemas"]["Counter"];
-                applied_ids: components["schemas"]["ID"][];
-                deferred_ids: components["schemas"]["ID"][];
-                truncated: boolean;
-                warnings: components["schemas"]["Warnings"];
-            } | null;
         };
         Visit: {
             visit_id: components["schemas"]["ID"];
@@ -5397,9 +5299,10 @@ export interface components {
             /** @enum {string} */
             result: "cancelled" | "interrupt_requested" | "shared_running" | "not_pending";
         };
+        /** @description run_id stops that run if it still runs, and through_input_order cancels the waiting inputs accepted up to that order; send both to stop only what the caller observed. Omit both to stop whatever runs when the session handles the request, and every input accepted by then. */
         InterruptRequest: {
-            run_id: components["schemas"]["ID"] | null;
-            through_input_order: components["schemas"]["Counter"];
+            run_id?: components["schemas"]["ID"] | null;
+            through_input_order?: components["schemas"]["Counter"];
         };
         Interruption: {
             run_id: components["schemas"]["ID"] | null;
@@ -5725,10 +5628,10 @@ export interface components {
             provider: components["schemas"]["ID"] | null;
             model: components["schemas"]["ID"] | null;
             protocol: ("responses" | "chat_completions") | null;
-            context_window_tokens: components["schemas"]["Counter"] | null;
             compaction: components["schemas"]["ContextCompaction"];
             sections: components["schemas"]["ContextSection"][];
             media_tokens?: components["schemas"]["ContextMediaTokens"];
+            window: components["schemas"]["ContextWindow"];
             reason: components["schemas"]["SafeReason"] | null;
         } & unknown;
         ContextSectionPage: {
@@ -5854,7 +5757,6 @@ export interface components {
             /** @description More files changed than are listed. */
             truncated: boolean;
         };
-        ContextRead: components["schemas"]["ContextSummary"] | components["schemas"]["ContextSectionPage"] | components["schemas"]["RequestRecordPage"];
         FormField: {
             name: string;
             label: string;
@@ -6066,7 +5968,7 @@ export interface components {
              * @default both
              * @enum {string}
              */
-            target: "session" | "models" | "both" | "personas";
+            target: "session" | "models" | "both";
         };
         ReloadResult: {
             cache_policy: components["schemas"]["CachePolicyReloadOutcome"] | null;
@@ -6112,8 +6014,6 @@ export interface components {
         };
         CompactionObservation: {
             strategy: components["schemas"]["ID"] | null;
-            before_tokens: components["schemas"]["Counter"] | null;
-            after_tokens: components["schemas"]["Counter"] | null;
             evicted_entries: components["schemas"]["Counter"];
             summary: string;
         };
@@ -6134,10 +6034,7 @@ export interface components {
             id: components["schemas"]["ID"];
             /** @description Human-facing catalog name, or the model ID when unavailable. */
             label: string;
-            efforts: {
-                id: string;
-                label: string;
-            }[];
+            efforts: string[];
             /** @enum {string} */
             default_effort_source?: "provider" | "albedo";
             /** @description Known reasoning default or adapter fallback, null when unknown. */
@@ -6147,17 +6044,14 @@ export interface components {
             max_context_tokens: components["schemas"]["Counter"] | null;
             max_output_tokens: components["schemas"]["Counter"] | null;
             input_modalities: string[];
-            image_edge: number | null;
             raised: boolean;
             /** @description The window the user saved for this model, below its own; null or absent follows the model. */
             compact_at?: components["schemas"]["Counter"] | null;
-            cap_key: components["schemas"]["ID"];
             cache_policy: {
                 ttl_seconds: components["schemas"]["Counter"] | null;
                 source: string | null;
             };
             source: string;
-            observed_at: components["schemas"]["Timestamp"] | null;
         };
         CachePolicyEntry: {
             id: components["schemas"]["ID"];
@@ -6504,6 +6398,7 @@ export interface components {
             /** @enum {string} */
             status: "running" | "completed" | "cancelled" | "interrupted" | "failed";
             exit_code: number | null;
+            /** @description The first 4 KiB of the output, cut on a character boundary. Read the rest from the output route; output_bytes says how much there is. */
             output: string;
             output_bytes: number;
             /** @description UTF-8 bytes in the exact model-facing receipt, before timestamping. */
@@ -6605,10 +6500,8 @@ export interface components {
             type: "note";
             sequence: components["schemas"]["Counter"];
             data: {
-                entry_id: components["schemas"]["ID"];
                 origin: string;
                 text: string;
-                mail: components["schemas"]["MailMetadata"] | null;
             };
         };
         SessionRetryEvent: {
@@ -6809,55 +6702,7 @@ export interface components {
          *             "effort": null
          *           }
          *         },
-         *         "revision": "config-1",
          *         "family_revision": "family-1",
-         *         "configuration_resource": {
-         *           "url": "/sessions/01a0fcea-2b00-7000-8000-000000000001/configuration",
-         *           "etag": "\"session-config-1\"",
-         *           "value": {
-         *             "id": "01a0fcea-2b00-7000-8000-000000000001",
-         *             "name": "New session",
-         *             "workspace": "/workspace/project",
-         *             "provider_profile": "personal",
-         *             "model": "example-model",
-         *             "effort": null,
-         *             "preferences": {
-         *               "pinned": false,
-         *               "pin_order": null,
-         *               "archived": false
-         *             },
-         *             "selection": {
-         *               "extensions": {},
-         *               "skills": {},
-         *               "instructions": {},
-         *               "mcp": {}
-         *             },
-         *             "revision": "config-1"
-         *           }
-         *         },
-         *         "workspace_change": null,
-         *         "selection": {
-         *           "overrides": {
-         *             "extensions": {},
-         *             "skills": {},
-         *             "instructions": {},
-         *             "mcp": {}
-         *           },
-         *           "effective": {
-         *             "extensions": {},
-         *             "skills": {},
-         *             "instructions": {},
-         *             "mcp": {}
-         *           }
-         *         },
-         *         "composition": {
-         *           "desired_revision": "composition-1",
-         *           "loaded_revision": null,
-         *           "needs_reload": true,
-         *           "dependencies": {},
-         *           "quarantine": [],
-         *           "availability": {}
-         *         },
          *         "kernel": {
          *           "instance_id": null,
          *           "state": "none",
@@ -6880,8 +6725,6 @@ export interface components {
          *           "total_tokens": null,
          *           "elapsed_ms": null,
          *           "tokens_per_second": null,
-         *           "context_window_tokens": null,
-         *           "cache_ttl_seconds": null,
          *           "cache_fade": []
          *         },
          *         "history": {
@@ -6890,7 +6733,17 @@ export interface components {
          *           "newer": null,
          *           "high_water": 0
          *         },
-         *         "glances": []
+         *         "glances": [],
+         *         "effective_selection": {
+         *           "extensions": {},
+         *           "skills": {},
+         *           "instructions": {},
+         *           "mcp": {}
+         *         },
+         *         "context_window": null,
+         *         "configuration_etag": "\"session-config-1\"",
+         *         "role": "root",
+         *         "fast": false
          *       }
          *     }
          */
@@ -7007,7 +6860,6 @@ export interface components {
          *               "blocking_reason": null
          *             },
          *             "current_progress": [],
-         *             "active_output": [],
          *             "activity": {
          *               "lines": [],
          *               "output_scalars": 0,
@@ -7029,7 +6881,7 @@ export interface components {
         /**
          * @description One parsed SSE event. Decode data as JSON and validate SessionBatch separately; contentSchema is not asserted by ordinary JSON Schema validation. No event, id or retry fields are emitted.
          * @example {
-         *       "data": "{\"generation\":\"J6kYj6IGcXyP3eMIp-WL3A\",\"cursor\":0,\"events\":[{\"type\":\"reset\",\"data\":{\"reason\":\"initial\"}}],\"snapshot\":{\"id\":\"01a0fcea-2b00-7000-8000-000000000001\",\"name\":\"New session\",\"automatic_name\":\"New session\",\"workspace\":\"/workspace/project\",\"location\":{\"host\":null,\"user\":null,\"path\":\"/workspace/project\",\"label\":null},\"parent_id\":null,\"root_id\":\"01a0fcea-2b00-7000-8000-000000000001\",\"address\":null,\"depth\":0,\"closed\":false,\"created_at\":\"2026-10-02T14:00:00Z\",\"activity_at\":\"2026-10-02T14:00:00Z\",\"provider_profile\":\"personal\",\"model\":\"example-model\",\"effort\":null,\"status\":{\"phase\":\"idle\",\"run_id\":null,\"interrupt_requested\":false,\"blocking_reason\":null},\"preview\":{\"text\":\"\",\"transcript_count\":0,\"truncated\":false},\"preferences\":{\"pinned\":false,\"pin_order\":null,\"archived\":false,\"opens\":0},\"current_progress\":[],\"activity\":{\"lines\":[],\"output_scalars\":0,\"output_utf8_bytes\":0,\"observed_at\":\"2026-10-02T14:00:00Z\",\"latest_input\":null,\"latest_answer\":null},\"cursor\":{\"generation\":\"J6kYj6IGcXyP3eMIp-WL3A\",\"sequence\":0},\"creation\":{\"submitted\":{\"kind\":\"new\",\"workspace\":\"/workspace/project\",\"name\":null,\"provider_profile\":null,\"model\":null,\"effort\":null},\"resolved\":{\"workspace\":\"/workspace/project\",\"provider_profile\":\"personal\",\"model\":\"example-model\",\"effort\":null}},\"revision\":\"config-1\",\"family_revision\":\"family-1\",\"configuration_resource\":{\"url\":\"/sessions/01a0fcea-2b00-7000-8000-000000000001/configuration\",\"etag\":\"\\\"session-config-1\\\"\",\"value\":{\"id\":\"01a0fcea-2b00-7000-8000-000000000001\",\"name\":\"New session\",\"workspace\":\"/workspace/project\",\"provider_profile\":\"personal\",\"model\":\"example-model\",\"effort\":null,\"preferences\":{\"pinned\":false,\"pin_order\":null,\"archived\":false},\"selection\":{\"extensions\":{},\"skills\":{},\"instructions\":{},\"mcp\":{}},\"revision\":\"config-1\"}},\"workspace_change\":null,\"selection\":{\"overrides\":{\"extensions\":{},\"skills\":{},\"instructions\":{},\"mcp\":{}},\"effective\":{\"extensions\":{},\"skills\":{},\"instructions\":{},\"mcp\":{}}},\"composition\":{\"desired_revision\":\"composition-1\",\"loaded_revision\":null,\"needs_reload\":true,\"dependencies\":{},\"quarantine\":[],\"availability\":{}},\"kernel\":{\"instance_id\":null,\"state\":\"none\",\"stage\":null,\"build\":null,\"stale\":false,\"staleness_reasons\":[],\"live_job_count\":0,\"running_jobs\":[]},\"pending_inputs\":[],\"input_order\":0,\"usage\":{\"model\":null,\"observed_at\":null,\"prompt_tokens\":null,\"cached_prompt_tokens\":null,\"cache_write_tokens\":null,\"completion_tokens\":null,\"total_tokens\":null,\"elapsed_ms\":null,\"tokens_per_second\":null,\"context_window_tokens\":null,\"cache_ttl_seconds\":null,\"cache_fade\":[]},\"history\":{\"items\":[],\"older\":null,\"newer\":null,\"high_water\":0},\"glances\":[]}}"
+         *       "data": "{\"generation\":\"J6kYj6IGcXyP3eMIp-WL3A\",\"cursor\":0,\"events\":[{\"type\":\"reset\",\"data\":{\"reason\":\"initial\"}}],\"snapshot\":{\"id\":\"01a0fcea-2b00-7000-8000-000000000001\",\"name\":\"New session\",\"automatic_name\":\"New session\",\"workspace\":\"/workspace/project\",\"location\":{\"host\":null,\"user\":null,\"path\":\"/workspace/project\",\"label\":null},\"parent_id\":null,\"root_id\":\"01a0fcea-2b00-7000-8000-000000000001\",\"address\":null,\"depth\":0,\"closed\":false,\"created_at\":\"2026-10-02T14:00:00Z\",\"activity_at\":\"2026-10-02T14:00:00Z\",\"provider_profile\":\"personal\",\"model\":\"example-model\",\"effort\":null,\"status\":{\"phase\":\"idle\",\"run_id\":null,\"interrupt_requested\":false,\"blocking_reason\":null},\"preview\":{\"text\":\"\",\"transcript_count\":0,\"truncated\":false},\"preferences\":{\"pinned\":false,\"pin_order\":null,\"archived\":false,\"opens\":0},\"current_progress\":[],\"activity\":{\"lines\":[],\"output_scalars\":0,\"output_utf8_bytes\":0,\"observed_at\":\"2026-10-02T14:00:00Z\",\"latest_input\":null,\"latest_answer\":null},\"cursor\":{\"generation\":\"J6kYj6IGcXyP3eMIp-WL3A\",\"sequence\":0},\"creation\":{\"submitted\":{\"kind\":\"new\",\"workspace\":\"/workspace/project\",\"name\":null,\"provider_profile\":null,\"model\":null,\"effort\":null},\"resolved\":{\"workspace\":\"/workspace/project\",\"provider_profile\":\"personal\",\"model\":\"example-model\",\"effort\":null}},\"family_revision\":\"family-1\",\"kernel\":{\"instance_id\":null,\"state\":\"none\",\"stage\":null,\"build\":null,\"stale\":false,\"staleness_reasons\":[],\"live_job_count\":0,\"running_jobs\":[]},\"pending_inputs\":[],\"input_order\":0,\"usage\":{\"model\":null,\"observed_at\":null,\"prompt_tokens\":null,\"cached_prompt_tokens\":null,\"cache_write_tokens\":null,\"completion_tokens\":null,\"total_tokens\":null,\"elapsed_ms\":null,\"tokens_per_second\":null,\"cache_fade\":[]},\"history\":{\"items\":[],\"older\":null,\"newer\":null,\"high_water\":0},\"glances\":[],\"effective_selection\":{\"extensions\":{},\"skills\":{},\"instructions\":{},\"mcp\":{}},\"context_window\":null,\"configuration_etag\":\"\\\"session-config-1\\\"\",\"role\":\"root\",\"fast\":false}}"
          *     }
          * @example {
          *       "data": "{\"generation\":\"J6kYj6IGcXyP3eMIp-WL3A\",\"cursor\":1,\"events\":[{\"type\":\"input\",\"sequence\":1,\"data\":{\"input\":{\"id\":\"01a0fcea-2b00-7000-8000-000000000002\",\"session_id\":\"01a0fcea-2b00-7000-8000-000000000001\",\"kind\":\"message\",\"admission\":\"accepted\",\"http_status\":202,\"problem\":null,\"accepted_at\":\"2026-10-02T14:00:00Z\",\"acceptance_order\":1,\"delivery\":\"pending\",\"blocking_reason\":null,\"transcript_position\":null,\"turn\":null,\"client_id\":\"draft-1\"}}}]}"
@@ -7785,6 +7637,14 @@ export interface components {
         SessionConfigurationChange: {
             resource: components["schemas"]["SessionConfigurationResource"];
             application: components["schemas"]["ConfigurationApplication"];
+            move?: {
+                applied_count: components["schemas"]["Counter"];
+                deferred_count: components["schemas"]["Counter"];
+                applied_ids: components["schemas"]["ID"][];
+                deferred_ids: components["schemas"]["ID"][];
+                truncated: boolean;
+                warnings: components["schemas"]["Warnings"];
+            } | null;
         };
         ConfigurationApplication: {
             desired_revision: components["schemas"]["ID"];
@@ -9044,19 +8904,7 @@ export interface operations {
     };
     getServer: {
         parameters: {
-            query?: {
-                include?: "quota_history" | "extensions";
-                limit?: components["parameters"]["Limit"];
-                next?: components["parameters"]["Next"];
-                /** @description Exact provider ID to filter quota history. Requires include=quota_history, quota_account, and quota_limit. */
-                quota_provider?: string;
-                /** @description Exact account label to filter quota history. Requires include=quota_history, quota_provider, and quota_limit. */
-                quota_account?: string;
-                /** @description Exact limit ID to filter quota history. Requires include=quota_history, quota_provider, and quota_account. */
-                quota_limit?: string;
-                /** @description Filter quota history to observations at or after this RFC 3339 UTC timestamp. Requires include=quota_history and the limit filter trio. */
-                quota_since?: components["schemas"]["Timestamp"];
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
@@ -9518,14 +9366,76 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful result. */
+            /** @description Every group, read together under the settings lock; group_resources holds the validator each group's PATCH takes. */
             200: {
                 headers: {
-                    ETag: components["headers"]["ETag"];
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["Settings"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            405: components["responses"]["Problem405"];
+            406: components["responses"]["Problem406"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    getQuota: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuotaLatest"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            405: components["responses"]["Problem405"];
+            406: components["responses"]["Problem406"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    getQuotaHistory: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                next?: components["parameters"]["Next"];
+                /** @description Exact provider ID to filter by. Requires quota_account and quota_limit. */
+                quota_provider?: string;
+                /** @description Exact account label to filter by. Requires quota_provider and quota_limit. */
+                quota_account?: string;
+                /** @description Exact limit ID to filter by. Requires quota_provider and quota_account. */
+                quota_limit?: string;
+                /** @description Filter quota history to observations at or after this RFC 3339 UTC timestamp. Requires the limit filter trio. */
+                quota_since?: components["schemas"]["Timestamp"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuotaPage"];
                 };
             };
             400: components["responses"]["Problem400"];
@@ -9682,31 +9592,6 @@ export interface operations {
             409: components["responses"]["Problem409"];
         };
     };
-    getFastMode: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                session_id: components["schemas"]["ID"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Current setting and capability observation. */
-            200: {
-                headers: {
-                    ETag: components["headers"]["ETag"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["FastMode"];
-                };
-            };
-            401: components["responses"]["Problem401"];
-            404: components["responses"]["Problem404"];
-        };
-    };
     patchFastMode: {
         parameters: {
             query?: never;
@@ -9723,7 +9608,7 @@ export interface operations {
             content: {
                 "application/merge-patch+json": {
                     /** @enum {string} */
-                    state: true | false | "toggle";
+                    state: "on" | "off" | "toggle";
                 };
             };
         };
@@ -9748,6 +9633,7 @@ export interface operations {
     getSession: {
         parameters: {
             query?: {
+                /** @description History entries to include, newest last. */
                 tail?: number;
             };
             header?: never;
@@ -10863,35 +10749,6 @@ export interface operations {
             503: components["responses"]["Problem503"];
         };
     };
-    getContextWindow: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                session_id: components["schemas"]["ID"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful result. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ContextWindow"];
-                };
-            };
-            400: components["responses"]["Problem400"];
-            401: components["responses"]["Problem401"];
-            403: components["responses"]["Problem403"];
-            404: components["responses"]["Problem404"];
-            405: components["responses"]["Problem405"];
-            406: components["responses"]["Problem406"];
-            503: components["responses"]["Problem503"];
-        };
-    };
     getSessionFile: {
         parameters: {
             query: {
@@ -11110,7 +10967,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ReloadResult"] | components["schemas"]["PersonaReloadResult"];
+                    "application/json": components["schemas"]["ReloadResult"];
                 };
             };
             400: components["responses"]["Problem400"];
@@ -14460,7 +14317,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ExtensionSettings"];
+                    "application/json": components["schemas"]["ExtensionSettingsRead"];
                 };
             };
             400: components["responses"]["Problem400"];
@@ -14915,50 +14772,6 @@ export interface operations {
             405: components["responses"]["Problem405"];
             406: components["responses"]["Problem406"];
             410: components["responses"]["Problem410"];
-            503: components["responses"]["Problem503"];
-        };
-    };
-    moveSessionWorkspace: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description Observed canonical representation validator. Wildcards and weak validators are not accepted. */
-                "If-Match": components["parameters"]["IfMatch"];
-                /** @description Required for kind acp creation and for input or scoped cancellation in an ACP session. Also authorizes compaction and scoped execution configuration patches by an ACP attachment holder. Ordinary creation ignores this header. Input, scoped cancellation, compaction for ACP sessions, and configuration patches parse and reject malformed supplied values. Not part of the durable intent. */
-                "Albedo-Attachment-Token"?: components["parameters"]["AttachmentTokenOptional"];
-            };
-            path: {
-                session_id: components["schemas"]["ID"];
-            };
-            cookie?: never;
-        };
-        /** @description UTF-8 JSON; duplicate keys and unknown fields are rejected. */
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["WorkspaceMoveRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful result. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SessionChange"];
-                };
-            };
-            400: components["responses"]["Problem400"];
-            401: components["responses"]["Problem401"];
-            403: components["responses"]["Problem403"];
-            404: components["responses"]["Problem404"];
-            405: components["responses"]["Problem405"];
-            406: components["responses"]["Problem406"];
-            409: components["responses"]["Problem409"];
-            412: components["responses"]["Problem412"];
-            413: components["responses"]["Problem413"];
-            415: components["responses"]["Problem415"];
-            428: components["responses"]["Problem428"];
             503: components["responses"]["Problem503"];
         };
     };

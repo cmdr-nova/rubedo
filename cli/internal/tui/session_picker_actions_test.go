@@ -54,7 +54,7 @@ func (f *pickerActionsDaemon) serve(w http.ResponseWriter, r *http.Request) {
 		}
 	case r.Method == http.MethodGet:
 		session := testwire.Session(id, testwire.GenerationA, 0)
-		session["configuration_resource"] = map[string]any{"url": "/sessions/" + id + "/configuration", "etag": f.etag(id), "value": config}
+		session["configuration_etag"] = f.etag(id)
 		if err := json.NewEncoder(w).Encode(session); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 		}
@@ -136,7 +136,7 @@ func TestSessionPickerChangesListedSessionsWithoutValidators(t *testing.T) {
 	fake := &pickerActionsDaemon{configs: map[string]map[string]any{}, revision: map[string]int{}}
 	var listed []daemon.Session
 	for _, id := range []string{"pinned", "renamed", "archived"} {
-		config := testwire.Session(id, testwire.GenerationA, 0)["configuration_resource"].(map[string]any)["value"].(map[string]any)
+		config := testwire.Configuration(id)["value"].(map[string]any)
 		config["preferences"] = map[string]any{"pinned": false, "pin_order": nil, "archived": false}
 		fake.configs[id] = config
 		listed = append(listed, daemon.Session{ID: id, Title: id, Workspace: "/work"})

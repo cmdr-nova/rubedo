@@ -88,7 +88,6 @@ pub type CapturedInfo {
     continuation_high_water: Int,
     automatic_name: String,
     configuration: session_configuration.Configuration,
-    workspace_change: Option(session_workspace.Pending),
     preview: Preview,
     current_request: Option(mail.Request),
   )
@@ -139,9 +138,6 @@ pub fn capture_in(
   use configuration <- result.try(
     session_configuration.read_in(db, id) |> refusal.storage,
   )
-  use workspace_change <- result.try(
-    session_workspace.pending_in(db, id) |> refusal.storage,
-  )
   use current_request <- result.try(
     mail.parent_request_in(db, id) |> refusal.storage,
   )
@@ -157,7 +153,6 @@ pub fn capture_in(
     metadata.5,
     configuration.automatic_name,
     configuration,
-    workspace_change,
     metadata.6,
     current_request,
   ))

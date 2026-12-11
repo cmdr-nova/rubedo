@@ -57,8 +57,6 @@ fn result(report: turn.CompactionReport) -> json.Json {
               json.string,
             ),
           ),
-          #("before_tokens", json.null()),
-          #("after_tokens", json.null()),
           #("evicted_entries", json.int(value.evicted)),
           #(
             "summary",

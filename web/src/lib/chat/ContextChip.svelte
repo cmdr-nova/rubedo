@@ -7,10 +7,8 @@
     compactSession,
     configureSession,
     getContextSummary,
-    getContextWindow,
     listCompactionExtensions,
     reloadSession,
-    type ContextWindow,
     type Session,
   } from '../api';
   import type { components } from '../api.gen';
@@ -117,7 +115,7 @@
   let windowInfo = $state<{
     model: string | null;
     etag?: string;
-    read: ContextWindow;
+    read: ContextSummary['window'];
   } | null>(null);
   let summary = $state<ContextSummary | null>(null);
   let strategies = $state<string[]>([]);
@@ -147,17 +145,25 @@
     });
   });
 
-  function refreshWindow(signal?: AbortSignal) {
+  // Fetch the prepared context and its window once per (session, model,
+  // configuration) once a turn has run (`usage?.model`), rather than on every
+  // tool step (`observed_at`), because `/sessions/{id}/context` renders the
+  // history section on the daemon.
+  let contextKey: string | null = null;
+  function refreshContext(signal?: AbortSignal) {
     const usedModel = usage?.model ?? shownModel;
     const etag = session.configuration_etag;
-    getContextWindow(session.id, signal)
+    const key = `${session.id}:${usedModel ?? ''}:${etag}`;
+    getContextSummary(session.id, signal)
       .then((read) => {
         if (signal?.aborted) return;
-        windowInfo = { model: usedModel, etag, read };
+        summary = read;
+        contextKey = key;
+        windowInfo = { model: usedModel, etag, read: read.window };
         if (!editingWindow && queue.window === undefined) {
           windowDraft =
-            read.source === 'session' && read.context_window
-              ? shortCount(read.context_window)
+            read.window.source === 'session' && read.window.context_window
+              ? shortCount(read.window.context_window)
               : '';
         }
       })
@@ -166,43 +172,12 @@
 
   $effect(() => {
     const usedModel = usage?.model ?? shownModel;
-    if (!usedModel && !shown && !inline) return;
-    if (
-      windowInfo &&
-      windowInfo.model === usedModel &&
-      windowInfo.etag === session.configuration_etag
-    )
-      return;
-    const controller = new AbortController();
-    refreshWindow(controller.signal);
-    return () => controller.abort();
-  });
-
-  // Fetch the prepared context summary once per (session, model) once a turn has
-  // run (`usage?.model`), rather than on every tool step (`observed_at`), because
-  // `/sessions/{id}/context` renders the history section on the daemon.
-  let summaryKey: string | null = null;
-  function refreshSummary(signal?: AbortSignal) {
-    const usedModel = usage?.model ?? shownModel;
-    const key = `${session.id}:${usedModel ?? ''}`;
-    getContextSummary(session.id, signal)
-      .then((read) => {
-        if (!signal?.aborted) {
-          summary = read;
-          summaryKey = key;
-        }
-      })
-      .catch(() => {});
-  }
-
-  $effect(() => {
-    const usedModel = usage?.model;
-    if (!usedModel && !shown && !inline) return;
+    if (!usage?.model && !shown && !inline) return;
     void working;
-    const key = `${sessionId}:${usedModel ?? shownModel ?? ''}`;
-    if (summaryKey === key && untrack(() => summary?.state) === 'ready') return;
+    const key = `${sessionId}:${usedModel ?? ''}:${session.configuration_etag}`;
+    if (contextKey === key && untrack(() => summary?.state) === 'ready') return;
     const controller = new AbortController();
-    refreshSummary(controller.signal);
+    refreshContext(controller.signal);
     return () => controller.abort();
   });
 
@@ -334,8 +309,7 @@
         patchQueue(sid, { inflight: false });
       }
       if (sid === session.id) {
-        refreshWindow();
-        refreshSummary();
+        refreshContext();
       }
     } catch (error) {
       if (error instanceof ApiError && error.code === 'session_busy') {
@@ -362,8 +336,7 @@
         sid === session.id &&
         !(error instanceof ApiError && error.status === 412)
       ) {
-        refreshWindow();
-        refreshSummary();
+        refreshContext();
       }
     }
   }
@@ -392,16 +365,9 @@
   const tokens = $derived(usage && !unknown ? contextTokens(usage) : null);
   const size = $derived.by(() => {
     if (queue.window !== undefined) {
-      return (
-        queue.window ??
-        windowInfo?.read.model_context_tokens ??
-        (usage && !unknown ? usage.context_window_tokens : null)
-      );
+      return queue.window ?? windowInfo?.read.model_context_tokens ?? null;
     }
-    return (
-      windowInfo?.read.effective_context_tokens ??
-      (usage && !unknown ? usage.context_window_tokens : null)
-    );
+    return windowInfo?.read.effective_context_tokens ?? null;
   });
   const percent = $derived(
     tokens !== null && size ? share(tokens, size) : null,
@@ -478,8 +444,8 @@
     strategies.length ? strategies : DEFAULT_STRATEGIES,
   );
   const effectiveStrategy = $derived.by(() => {
-    const ext = (session as Partial<components['schemas']['Session']>).selection
-      ?.effective?.extensions;
+    const ext = (session as Partial<components['schemas']['Session']>)
+      .effective_selection?.extensions;
     if (!ext) return null;
     return strategyOptions.find((id) => ext[id]) ?? null;
   });

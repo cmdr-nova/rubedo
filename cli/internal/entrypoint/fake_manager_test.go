@@ -504,7 +504,7 @@ func (d *fakeDaemon) serve(w http.ResponseWriter, r *http.Request) {
 		if err := json.NewEncoder(w).Encode(map[string]any{
 			"instance_id": d.instance, "pid": d.pid(), "protocol": daemon.ProtocolVersion, "state": state,
 			"capabilities": map[string]int{"durable_inputs": 1, "session_replay": 2, "collection_invalidation": 1, "tool_progress": 1},
-			"build":        "fake-build", "digest": nil, "extensions": []any{}, "quota": nil, "notices": []any{},
+			"build":        "fake-build", "digest": nil, "extensions": []any{}, "notices": []any{},
 		}); err != nil {
 			d.owner.report("encode server response: %v", err)
 		}

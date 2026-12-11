@@ -9,7 +9,9 @@ import albedo/observation/events
 import albedo/observation/stream_trace
 import albedo/observation/tool_progress
 import albedo/session
+import albedo/session/family
 import albedo/session/session_activity
+import albedo/session/session_collection
 import albedo/session/session_configuration
 import albedo/session/session_namespace
 import albedo/storage/operations
@@ -25,6 +27,7 @@ import albedo_model/size
 import albedo_sdk/http_api as sdk_http_api
 import albedo_sdk/location
 import albedo_sdk/prompts
+import albedo_sdk/session_info
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -50,87 +53,103 @@ fn progress(snapshot: tool_progress.Snapshot) -> json.Json {
   events.progress(snapshot)
 }
 
-pub fn summary_fields(capture: session.Capture) -> List(#(String, json.Json)) {
+/// The fields a session's summary shares between a live capture and a
+/// collection row read from storage.
+fn durable_fields(
+  info: session_info.Info,
+  configuration: session_configuration.Configuration,
+  automatic_name: String,
+  family: family.Facts,
+  created_at: Option(Int),
+  activity_at: Option(Int),
+  preview: conversation.Preview,
+) -> List(#(String, json.Json)) {
   [
-    #("id", json.string(capture.info.id)),
-    #(
-      "configuration_etag",
-      json.string(http_configuration.etag(capture.configuration)),
-    ),
-    #(
-      "name",
-      json.string(session_configuration.display_name(capture.configuration)),
-    ),
-    #("automatic_name", json.string(capture.automatic_name)),
-    #(
-      "prompts",
-      json.nullable(capture.configuration.prompts, prompts.encode_metadata),
-    ),
+    #("id", json.string(info.id)),
+    #("configuration_etag", json.string(http_configuration.etag(configuration))),
+    #("name", json.string(session_configuration.display_name(configuration))),
+    #("automatic_name", json.string(automatic_name)),
+    #("prompts", json.nullable(configuration.prompts, prompts.encode_metadata)),
     #(
       "assistant_name",
-      json.nullable(capture.configuration.assistant_name, json.string),
+      json.nullable(configuration.assistant_name, json.string),
     ),
-    #("workspace", json.string(capture.info.cwd)),
+    #("workspace", json.string(info.cwd)),
     #(
       "location",
-      location.parse(capture.info.cwd)
-        |> result.unwrap(location.Local(capture.info.cwd))
+      location.parse(info.cwd)
+        |> result.unwrap(location.Local(info.cwd))
         |> locations.to_json,
     ),
-    #("root_id", json.string(capture.family.root_id)),
+    #("root_id", json.string(family.root_id)),
     #(
       "parent_id",
       json.nullable(
-        option.map(capture.family.member, fn(member) { member.parent }),
+        option.map(family.member, fn(member) { member.parent }),
         json.string,
       ),
     ),
-    #("role", json.string(capture.family.role)),
-    #("started_by", json.nullable(capture.family.started_by, json.string)),
+    #("role", json.string(family.role)),
     #(
       "address",
       json.nullable(
-        option.map(capture.family.member, fn(member) { member.name }),
+        option.map(family.member, fn(member) { member.name }),
         json.string,
       ),
     ),
     #(
       "depth",
       json.int(
-        option.map(capture.family.member, fn(member) { member.depth })
+        option.map(family.member, fn(member) { member.depth })
         |> option.unwrap(0),
       ),
     ),
     #(
       "closed",
       json.bool(
-        option.map(capture.family.member, fn(member) { member.closed })
-        |> option.unwrap(capture.family.closed),
+        option.map(family.member, fn(member) { member.closed })
+        |> option.unwrap(family.closed),
       ),
     ),
     #(
       "preferences",
-      http_configuration.preferences(capture.configuration.preferences, True),
+      http_configuration.preferences(configuration.preferences, True),
     ),
-    #("created_at", json.nullable(capture.created_at, timestamp)),
-    #("activity_at", json.nullable(capture.activity_at, timestamp)),
-    #("provider_profile", case capture.info.provider {
+    #("created_at", json.nullable(created_at, timestamp)),
+    #("activity_at", json.nullable(activity_at, timestamp)),
+    #("provider_profile", case info.provider {
       "" -> json.null()
       profile -> json.string(profile)
     }),
-    #("model", case capture.info.model {
+    #("model", case info.model {
       "" -> json.null()
       model -> json.string(model)
     }),
-    #("effort", json.nullable(capture.info.effort, json.string)),
-    #("fast", json.bool(capture.info.fast)),
-    #("cyber_access", json.nullable(capture.info.cyber_access, json.string)),
-    #("status", status(capture.status)),
-    #("current_progress", json.array(capture.current_progress, progress)),
-    #("activity", activity(capture.activity)),
-    #("cursor", cursor(capture.cursor)),
-    #("preview", session_preview(capture.preview)),
+    #("effort", json.nullable(info.effort, json.string)),
+    #("fast", json.bool(info.fast)),
+    #("cyber_access", json.nullable(info.cyber_access, json.string)),
+    #("preview", session_preview(preview)),
   ]
+}
+
+pub fn summary_fields(capture: session.Capture) -> List(#(String, json.Json)) {
+  list.append(
+    durable_fields(
+      capture.info,
+      capture.configuration,
+      capture.automatic_name,
+      capture.family,
+      capture.created_at,
+      capture.activity_at,
+      capture.preview,
+    ),
+    [
+      #("status", status(capture.status)),
+      #("current_progress", json.array(capture.current_progress, progress)),
+      #("activity", activity(capture.activity)),
+      #("cursor", cursor(capture.cursor)),
+    ],
+  )
 }
 
 fn session_preview(value: conversation.Preview) -> json.Json {
@@ -144,12 +163,11 @@ fn session_preview(value: conversation.Preview) -> json.Json {
 /// Durable collection metadata remains on the page's read boundary. Only the
 /// live fields come from the actor's joint lightweight summary observation.
 pub fn summary(
-  durable: conversation.CapturedInfo,
+  durable: session_collection.Item,
   live: Option(session.Summary),
   observed_at: Int,
   acp: List(#(String, json.Json)),
 ) -> json.Json {
-  let info = durable.info
   let status_value = summary_status(durable, live)
   let activity_value = case live {
     Some(live) -> live.activity
@@ -159,103 +177,42 @@ pub fn summary(
         durable.current_request,
       )
   }
-  json.object([
-    #("id", json.string(info.id)),
-    #(
-      "configuration_etag",
-      json.string(http_configuration.etag(durable.configuration)),
-    ),
-    #(
-      "name",
-      json.string(session_configuration.display_name(durable.configuration)),
-    ),
-    #("automatic_name", json.string(durable.automatic_name)),
-    #(
-      "prompts",
-      json.nullable(durable.configuration.prompts, prompts.encode_metadata),
-    ),
-    #(
-      "assistant_name",
-      json.nullable(durable.configuration.assistant_name, json.string),
-    ),
-    #("workspace", json.string(info.cwd)),
-    #(
-      "location",
-      location.parse(info.cwd)
-        |> result.unwrap(location.Local(info.cwd))
-        |> locations.to_json,
-    ),
-    #("root_id", json.string(durable.family.root_id)),
-    #(
-      "parent_id",
-      json.nullable(
-        option.map(durable.family.member, fn(member) { member.parent }),
-        json.string,
+  json.object(
+    list.flatten([
+      durable_fields(
+        durable.info,
+        durable.configuration,
+        durable.automatic_name,
+        durable.family,
+        durable.created_at,
+        durable.activity_at,
+        durable.preview,
       ),
-    ),
-    #("role", json.string(durable.family.role)),
-    #("started_by", json.nullable(durable.family.started_by, json.string)),
-    #(
-      "address",
-      json.nullable(
-        option.map(durable.family.member, fn(member) { member.name }),
-        json.string,
-      ),
-    ),
-    #(
-      "depth",
-      json.int(
-        option.map(durable.family.member, fn(member) { member.depth })
-        |> option.unwrap(0),
-      ),
-    ),
-    #(
-      "closed",
-      json.bool(
-        option.map(durable.family.member, fn(member) { member.closed })
-        |> option.unwrap(durable.family.closed),
-      ),
-    ),
-    #(
-      "preferences",
-      http_configuration.preferences(durable.configuration.preferences, True),
-    ),
-    #("created_at", json.nullable(durable.created_at, timestamp)),
-    #("activity_at", json.nullable(durable.activity_at, timestamp)),
-    #("provider_profile", case info.provider {
-      "" -> json.null()
-      profile -> json.string(profile)
-    }),
-    #("model", case info.model {
-      "" -> json.null()
-      model -> json.string(model)
-    }),
-    #("effort", json.nullable(info.effort, json.string)),
-    #("fast", json.bool(info.fast)),
-    #("cyber_access", json.nullable(info.cyber_access, json.string)),
-    #("preview", session_preview(durable.preview)),
-    #("status", status(status_value)),
-    #("activity", activity(activity_value)),
-    #(
-      "current_progress",
-      json.array(
-        case live {
-          None -> []
-          Some(live) -> live.current_progress
-        },
-        progress,
-      ),
-    ),
-    #(
-      "cursor",
-      json.nullable(option.map(live, fn(live) { live.cursor }), cursor),
-    ),
-    ..acp
-  ])
+      [
+        #("status", status(status_value)),
+        #("activity", activity(activity_value)),
+        #(
+          "current_progress",
+          json.array(
+            case live {
+              None -> []
+              Some(live) -> live.current_progress
+            },
+            progress,
+          ),
+        ),
+        #(
+          "cursor",
+          json.nullable(option.map(live, fn(live) { live.cursor }), cursor),
+        ),
+      ],
+      acp,
+    ]),
+  )
 }
 
 fn summary_status(
-  durable: conversation.CapturedInfo,
+  durable: session_collection.Item,
   live: Option(session.Summary),
 ) -> session_activity.Status {
   case live {
@@ -265,10 +222,7 @@ fn summary_status(
         session_activity.Idle,
         None,
         False,
-        option.then(
-          list.first(durable.pending_inputs) |> option.from_result,
-          fn(input) { input.blocking_reason },
-        ),
+        durable.blocking_reason,
         None,
       )
   }
@@ -464,7 +418,10 @@ fn section_preview(section: context_snapshot.Section) -> json.Json {
   ])
 }
 
-pub fn context(snapshot: context_snapshot.Snapshot) -> json.Json {
+pub fn context(
+  snapshot: context_snapshot.Snapshot,
+  window: json.Json,
+) -> json.Json {
   case snapshot {
     context_snapshot.Pending(reason) ->
       json.object([
@@ -474,7 +431,6 @@ pub fn context(snapshot: context_snapshot.Snapshot) -> json.Json {
         #("provider", json.null()),
         #("model", json.null()),
         #("protocol", json.null()),
-        #("context_window_tokens", json.null()),
         #(
           "compaction",
           compaction(context_snapshot.Compaction(
@@ -491,6 +447,7 @@ pub fn context(snapshot: context_snapshot.Snapshot) -> json.Json {
           )),
         ),
         #("sections", json.array([], fn(value) { value })),
+        #("window", window),
         #("reason", sdk_http_api.reason("context_pending", reason)),
       ])
     context_snapshot.Ready(
@@ -499,7 +456,7 @@ pub fn context(snapshot: context_snapshot.Snapshot) -> json.Json {
       provider,
       model,
       protocol,
-      window,
+      _,
       compacted,
       sections,
       media,
@@ -513,7 +470,6 @@ pub fn context(snapshot: context_snapshot.Snapshot) -> json.Json {
         #("provider", json.nullable(provider, json.string)),
         #("model", json.string(model)),
         #("protocol", json.nullable(protocol, json.string)),
-        #("context_window_tokens", json.nullable(window, json.int)),
         #("compaction", compaction(compacted)),
         #(
           "sections",
@@ -537,6 +493,7 @@ pub fn context(snapshot: context_snapshot.Snapshot) -> json.Json {
           }),
         ),
         #("media_tokens", context_snapshot.media_json(media)),
+        #("window", window),
         #("reason", json.null()),
       ])
   }

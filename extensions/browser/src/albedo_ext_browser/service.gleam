@@ -89,7 +89,7 @@ fn not_found() -> response.Response(mist.ResponseData) {
 }
 
 fn method_refused() -> response.Response(mist.ResponseData) {
-  api.fail(api.Failure(405, "method_not_allowed", "method not allowed"))
+  api.method_not_allowed([Get], "method not allowed")
 }
 
 fn list_sessions(

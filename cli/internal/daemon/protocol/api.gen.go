@@ -512,16 +512,6 @@ type CachePolicyReloadOutcome struct {
 	State   string      `json:"state"`
 }
 
-// CachePrior defines model for CachePrior.
-type CachePrior struct {
-	Model *ID `json:"model" nullable:"true"`
-
-	// Provider Opaque identity. Never infer a resource type or route from its contents.
-	Provider   ID     `json:"provider"`
-	Source     string `json:"source"`
-	TTLSeconds *int64 `json:"ttl_seconds" nullable:"true"`
-}
-
 // CapabilitySettings defines model for CapabilitySettings.
 type CapabilitySettings struct {
 	Preferences map[string]bool `json:"preferences"`
@@ -717,7 +707,7 @@ type ChildSessionRequest struct {
 	Task    string     `json:"task"`
 }
 
-// CollectionBatch Examples: {"events":[{"data":{"active_output":[],"activity":{"latest_answer":null,"latest_input":null,"lines":[],"observed_at":"2026-10-02T14:00:00Z","output_scalars":0,"output_utf8_bytes":0},"current_progress":[],"cursor":{"generation":"J6kYj6IGcXyP3eMIp-WL3A","sequence":0},"session_id":"01a0fcea-2b00-7000-8000-000000000001","status":{"blocking_reason":null,"interrupt_requested":false,"phase":"idle","run_id":null}},"type":"activity"}]}
+// CollectionBatch Examples: {"events":[{"data":{"activity":{"latest_answer":null,"latest_input":null,"lines":[],"observed_at":"2026-10-02T14:00:00Z","output_scalars":0,"output_utf8_bytes":0},"current_progress":[],"cursor":{"generation":"J6kYj6IGcXyP3eMIp-WL3A","sequence":0},"session_id":"01a0fcea-2b00-7000-8000-000000000001","status":{"blocking_reason":null,"interrupt_requested":false,"phase":"idle","run_id":null}},"type":"activity"}]}
 type CollectionBatch = json.RawMessage
 
 // CollectionInvalidateEvent defines model for CollectionInvalidateEvent.
@@ -781,11 +771,9 @@ type CommandInputRequest struct {
 
 // CompactionObservation defines model for CompactionObservation.
 type CompactionObservation struct {
-	AfterTokens    *Counter `json:"after_tokens" nullable:"true"`
-	BeforeTokens   *Counter `json:"before_tokens" nullable:"true"`
-	EvictedEntries Counter  `json:"evicted_entries"`
-	Strategy       *ID      `json:"strategy" nullable:"true"`
-	Summary        string   `json:"summary"`
+	EvictedEntries Counter `json:"evicted_entries"`
+	Strategy       *ID     `json:"strategy" nullable:"true"`
+	Summary        string  `json:"summary"`
 }
 
 // CompactionProgress Live progress for the current compaction, not a durable transcript entry. Counts cover the current stage or batch, not the whole compaction.
@@ -828,18 +816,6 @@ type CompactionResult struct {
 	Observation       *CompactionObservation `json:"observation" nullable:"true"`
 	SelectionApplied  bool                   `json:"selection_applied"`
 	State             string                 `json:"state"`
-}
-
-// Composition defines model for Composition.
-type Composition struct {
-	Availability map[string]bool `json:"availability"`
-	Dependencies map[string][]ID `json:"dependencies"`
-
-	// DesiredRevision Opaque identity. Never infer a resource type or route from its contents.
-	DesiredRevision ID                     `json:"desired_revision"`
-	LoadedRevision  *ID                    `json:"loaded_revision" nullable:"true"`
-	NeedsReload     bool                   `json:"needs_reload"`
-	Quarantine      []QuarantineDiagnostic `json:"quarantine"`
 }
 
 // ConfigurationApplication defines model for ConfigurationApplication.
@@ -893,9 +869,6 @@ type ContextMediaTokens struct {
 	Video  Counter `json:"video"`
 }
 
-// ContextRead defines model for ContextRead.
-type ContextRead = json.RawMessage
-
 // ContextSection defines model for ContextSection.
 type ContextSection struct {
 	// ID Opaque identity. Never infer a resource type or route from its contents.
@@ -925,9 +898,8 @@ type ContextSectionPage struct {
 
 // ContextSummary defines model for ContextSummary.
 type ContextSummary struct {
-	CapturedAt          *Timestamp        `json:"captured_at" nullable:"true"`
-	Compaction          ContextCompaction `json:"compaction"`
-	ContextWindowTokens *Counter          `json:"context_window_tokens" nullable:"true"`
+	CapturedAt *Timestamp        `json:"captured_at" nullable:"true"`
+	Compaction ContextCompaction `json:"compaction"`
 
 	// MediaTokens Tokens the prepared request's pictures, audio and video take, priced the way the daemon sizes requests for the session's model before any correction. Clips are priced by how long they play where the model's wire publishes a rate. Sent with a ready snapshot.
 	MediaTokens *ContextMediaTokens `json:"media_tokens,omitempty"`
@@ -938,6 +910,7 @@ type ContextSummary struct {
 	Sections    []ContextSection    `json:"sections"`
 	SnapshotID  *ID                 `json:"snapshot_id" nullable:"true"`
 	State       string              `json:"state"`
+	Window      ContextWindow       `json:"window"`
 }
 
 // ContextWindow defines model for ContextWindow.
@@ -1314,6 +1287,14 @@ type DynamicJSON = json.RawMessage
 // ETag Strong opaque validator for the complete canonical representation.
 type ETag = string
 
+// EffectiveSelection Whether each discovered capability is enabled for this session once overrides and defaults are applied.
+type EffectiveSelection struct {
+	Extensions   map[string]bool `json:"extensions"`
+	Instructions map[string]bool `json:"instructions"`
+	MCP          map[string]bool `json:"mcp"`
+	Skills       map[string]bool `json:"skills"`
+}
+
 // EmptyRequest defines model for EmptyRequest.
 type EmptyRequest = map[string]any
 
@@ -1379,6 +1360,14 @@ type ExtensionSettingsChange struct {
 // ExtensionSettingsPatch defines model for ExtensionSettingsPatch.
 type ExtensionSettingsPatch struct {
 	Defaults PatchField[map[string]*bool] `json:"defaults,omitempty"`
+}
+
+// ExtensionSettingsRead The saved defaults and the installed extensions they resolve to. The ETag covers the defaults.
+type ExtensionSettingsRead struct {
+	Defaults map[string]bool `json:"defaults"`
+
+	// Inventory Every installed extension, disabled and quarantined ones included; never prepares a session.
+	Inventory []GlobalExtension `json:"inventory"`
 }
 
 // ExtensionSettingsResource defines model for ExtensionSettingsResource.
@@ -1905,10 +1894,10 @@ type InputHold struct {
 // InputRequest defines model for InputRequest.
 type InputRequest = json.RawMessage
 
-// InterruptRequest defines model for InterruptRequest.
+// InterruptRequest run_id stops that run if it still runs, and through_input_order cancels the waiting inputs accepted up to that order; send both to stop only what the caller observed. Omit both to stop whatever runs when the session handles the request, and every input accepted by then.
 type InterruptRequest struct {
-	RunID             *ID     `json:"run_id" nullable:"true"`
-	ThroughInputOrder Counter `json:"through_input_order"`
+	RunID             *ID      `json:"run_id,omitempty" nullable:"true"`
+	ThroughInputOrder *Counter `json:"through_input_order,omitempty"`
 }
 
 // Interruption defines model for Interruption.
@@ -2475,9 +2464,6 @@ type Model struct {
 		TTLSeconds *Counter `json:"ttl_seconds" nullable:"true"`
 	} `json:"cache_policy"`
 
-	// CapKey Opaque identity. Never infer a resource type or route from its contents.
-	CapKey ID `json:"cap_key"`
-
 	// CompactAt The window the user saved for this model, below its own; null or absent follows the model.
 	CompactAt   *Counter `json:"compact_at,omitempty" nullable:"true"`
 	CyberAccess *struct {
@@ -2490,23 +2476,18 @@ type Model struct {
 	DefaultEffort          *string  `json:"default_effort,omitempty" nullable:"true"`
 	DefaultEffortSource    *string  `json:"default_effort_source,omitempty"`
 	EffectiveContextTokens *Counter `json:"effective_context_tokens" nullable:"true"`
-	Efforts                []struct {
-		ID    string `json:"id"`
-		Label string `json:"label"`
-	} `json:"efforts"`
+	Efforts                []string `json:"efforts"`
 
 	// ID Opaque identity. Never infer a resource type or route from its contents.
 	ID              ID       `json:"id"`
-	ImageEdge       *int64   `json:"image_edge" nullable:"true"`
 	InputModalities []string `json:"input_modalities"`
 
 	// Label Human-facing catalog name, or the model ID when unavailable.
-	Label            string     `json:"label"`
-	MaxContextTokens *Counter   `json:"max_context_tokens" nullable:"true"`
-	MaxOutputTokens  *Counter   `json:"max_output_tokens" nullable:"true"`
-	ObservedAt       *Timestamp `json:"observed_at" nullable:"true"`
-	Raised           bool       `json:"raised"`
-	Source           string     `json:"source"`
+	Label            string   `json:"label"`
+	MaxContextTokens *Counter `json:"max_context_tokens" nullable:"true"`
+	MaxOutputTokens  *Counter `json:"max_output_tokens" nullable:"true"`
+	Raised           bool     `json:"raised"`
+	Source           string   `json:"source"`
 }
 
 // ModelPage defines model for ModelPage.
@@ -2530,9 +2511,8 @@ type ModelReloadOutcome struct {
 
 // ModelSettings defines model for ModelSettings.
 type ModelSettings struct {
-	CacheTTLPriors []CachePrior     `json:"cache_ttl_priors"`
-	CompactAt      map[string]int64 `json:"compact_at,omitempty"`
-	RaisedCaps     map[string]bool  `json:"raised_caps"`
+	CompactAt  map[string]int64 `json:"compact_at,omitempty"`
+	RaisedCaps map[string]bool  `json:"raised_caps"`
 }
 
 // ModelSettingsChange defines model for ModelSettingsChange.
@@ -2562,7 +2542,7 @@ type ModelSettingsResource struct {
 type Move struct {
 	// Bindings What finish disarms here, listed from checklist on.
 	Bindings []MoveBinding `json:"bindings"`
-	Error    *MoveError    `json:"error" nullable:"true"`
+	Error    *SafeReason   `json:"error" nullable:"true"`
 	ID       string        `json:"id"`
 
 	// Lost What the target could not restore, such as the python namespace.
@@ -2601,13 +2581,6 @@ type MoveBinding struct {
 	// OldURL The webhook url senders post to here.
 	OldURL *string `json:"old_url" nullable:"true"`
 	Status string  `json:"status"`
-}
-
-// MoveError defines model for MoveError.
-type MoveError struct {
-	// Code Why the move failed. `transfer_target_older` is a target too old to take a table version or column this daemon sends; moves go only from an older daemon to a newer one. `transfer_unsupported` is a target without an extension or table this daemon sends, because it is older or the extension failed to load there. `transfer_extension_unavailable` is a target whose extension failed to load. The detail is the target's own refusal, naming the first thing it lacks.
-	Code   string `json:"code"`
-	Detail string `json:"detail"`
 }
 
 // MoveProgress defines model for MoveProgress.
@@ -3336,13 +3309,6 @@ type ProxyUsage struct {
 	TotalTokens Counter `json:"total_tokens"`
 }
 
-// QuarantineDiagnostic defines model for QuarantineDiagnostic.
-type QuarantineDiagnostic struct {
-	// ID Opaque identity. Never infer a resource type or route from its contents.
-	ID     ID         `json:"id"`
-	Reason SafeReason `json:"reason"`
-}
-
 // QuestionAnswerEntry defines model for QuestionAnswerEntry.
 type QuestionAnswerEntry struct {
 	Custom   string          `json:"custom"`
@@ -3469,6 +3435,11 @@ type QueueOrder struct {
 	Ids []ID `json:"ids"`
 }
 
+// QuotaLatest defines model for QuotaLatest.
+type QuotaLatest struct {
+	Items []QuotaObservation `json:"items"`
+}
+
 // QuotaObservation defines model for QuotaObservation.
 type QuotaObservation struct {
 	// AccountID Opaque identity. Never infer a resource type or route from its contents.
@@ -3551,7 +3522,7 @@ type RequestRecordPage struct {
 
 // ResetBatch Leading reset and complete snapshot. Later events, if any, follow the snapshot cursor. Envelope cursor advances through every delivered event.
 //
-// Examples: {"cursor":0,"events":[{"data":{"reason":"initial"},"type":"reset"}],"generation":"J6kYj6IGcXyP3eMIp-WL3A","snapshot":{"active_output":[],"activity":{"latest_answer":null,"latest_input":null,"lines":[],"observed_at":"2026-10-02T14:00:00Z","output_scalars":0,"output_utf8_bytes":0},"activity_at":"2026-10-02T14:00:00Z","address":null,"automatic_name":"New session","closed":false,"composition":{"availability":{},"dependencies":{},"desired_revision":"composition-1","loaded_revision":null,"needs_reload":true,"quarantine":[]},"configuration_resource":{"etag":"\"session-config-1\"","url":"/sessions/01a0fcea-2b00-7000-8000-000000000001/configuration","value":{"effort":null,"id":"01a0fcea-2b00-7000-8000-000000000001","model":"example-model","name":"New session","preferences":{"archived":false,"pin_order":null,"pinned":false},"provider_profile":"personal","revision":"config-1","selection":{"extensions":{},"instructions":{},"mcp":{},"skills":{}},"workspace":"/workspace/project"}},"created_at":"2026-10-02T14:00:00Z","creation":{"resolved":{"effort":null,"model":"example-model","provider_profile":"personal","workspace":"/workspace/project"},"submitted":{"effort":null,"kind":"new","model":null,"name":null,"provider_profile":null,"workspace":"/workspace/project"}},"current_progress":[],"cursor":{"generation":"J6kYj6IGcXyP3eMIp-WL3A","sequence":0},"depth":0,"effort":null,"family_revision":"family-1","glances":[],"history":{"high_water":0,"items":[],"newer":null,"older":null},"id":"01a0fcea-2b00-7000-8000-000000000001","input_order":0,"kernel":{"build":null,"instance_id":null,"live_job_count":0,"running_jobs":[],"stage":null,"stale":false,"staleness_reasons":[],"state":"none"},"location":{"host":null,"label":null,"path":"/workspace/project","user":null},"model":"example-model","name":"New session","parent_id":null,"pending_inputs":[],"preferences":{"archived":false,"opens":0,"pin_order":null,"pinned":false},"preview":{"text":"","transcript_count":0,"truncated":false},"provider_profile":"personal","revision":"config-1","root_id":"01a0fcea-2b00-7000-8000-000000000001","selection":{"effective":{"extensions":{},"instructions":{},"mcp":{},"skills":{}},"overrides":{"extensions":{},"instructions":{},"mcp":{},"skills":{}}},"shell_commands":[],"status":{"blocking_reason":null,"interrupt_requested":false,"phase":"idle","run_id":null},"usage":{"cache_fade":[],"cache_ttl_seconds":null,"cache_write_tokens":null,"cached_prompt_tokens":null,"completion_tokens":null,"context_window_tokens":null,"elapsed_ms":null,"model":null,"observed_at":null,"prompt_tokens":null,"tokens_per_second":null,"total_tokens":null},"workspace":"/workspace/project","workspace_change":null}}
+// Examples: {"cursor":0,"events":[{"data":{"reason":"initial"},"type":"reset"}],"generation":"J6kYj6IGcXyP3eMIp-WL3A","snapshot":{"active_output":[],"activity":{"latest_answer":null,"latest_input":null,"lines":[],"observed_at":"2026-10-02T14:00:00Z","output_scalars":0,"output_utf8_bytes":0},"activity_at":"2026-10-02T14:00:00Z","address":null,"automatic_name":"New session","closed":false,"configuration_etag":"\"session-config-1\"","context_window":null,"created_at":"2026-10-02T14:00:00Z","creation":{"resolved":{"effort":null,"model":"example-model","provider_profile":"personal","workspace":"/workspace/project"},"submitted":{"effort":null,"kind":"new","model":null,"name":null,"provider_profile":null,"workspace":"/workspace/project"}},"current_progress":[],"cursor":{"generation":"J6kYj6IGcXyP3eMIp-WL3A","sequence":0},"depth":0,"effective_selection":{"extensions":{},"instructions":{},"mcp":{},"skills":{}},"effort":null,"family_revision":"family-1","fast":false,"glances":[],"history":{"high_water":0,"items":[],"newer":null,"older":null},"id":"01a0fcea-2b00-7000-8000-000000000001","input_order":0,"kernel":{"build":null,"instance_id":null,"live_job_count":0,"running_jobs":[],"stage":null,"stale":false,"staleness_reasons":[],"state":"none"},"location":{"host":null,"label":null,"path":"/workspace/project","user":null},"model":"example-model","name":"New session","parent_id":null,"pending_inputs":[],"preferences":{"archived":false,"opens":0,"pin_order":null,"pinned":false},"preview":{"text":"","transcript_count":0,"truncated":false},"provider_profile":"personal","role":"root","root_id":"01a0fcea-2b00-7000-8000-000000000001","shell_commands":[],"status":{"blocking_reason":null,"interrupt_requested":false,"phase":"idle","run_id":null},"usage":{"cache_fade":[],"cache_write_tokens":null,"cached_prompt_tokens":null,"completion_tokens":null,"elapsed_ms":null,"model":null,"observed_at":null,"prompt_tokens":null,"tokens_per_second":null,"total_tokens":null},"workspace":"/workspace/project"}}
 type ResetBatch struct {
 	Cursor Counter        `json:"cursor"`
 	Events []SessionEvent `json:"events"`
@@ -3559,7 +3530,7 @@ type ResetBatch struct {
 	// Generation 128 random bits encoded as unpadded base64url; new for each session actor lifetime.
 	Generation Generation `json:"generation"`
 
-	// Snapshot Examples: {"active_output":[],"activity":{"latest_answer":null,"latest_input":null,"lines":[],"observed_at":"2026-10-02T14:00:00Z","output_scalars":0,"output_utf8_bytes":0},"activity_at":"2026-10-02T14:00:00Z","address":null,"automatic_name":"New session","closed":false,"composition":{"availability":{},"dependencies":{},"desired_revision":"composition-1","loaded_revision":null,"needs_reload":true,"quarantine":[]},"configuration_resource":{"etag":"\"session-config-1\"","url":"/sessions/01a0fcea-2b00-7000-8000-000000000001/configuration","value":{"effort":null,"id":"01a0fcea-2b00-7000-8000-000000000001","model":"example-model","name":"New session","preferences":{"archived":false,"pin_order":null,"pinned":false},"provider_profile":"personal","revision":"config-1","selection":{"extensions":{},"instructions":{},"mcp":{},"skills":{}},"workspace":"/workspace/project"}},"created_at":"2026-10-02T14:00:00Z","creation":{"resolved":{"effort":null,"model":"example-model","provider_profile":"personal","workspace":"/workspace/project"},"submitted":{"effort":null,"kind":"new","model":null,"name":null,"provider_profile":null,"workspace":"/workspace/project"}},"current_progress":[],"cursor":{"generation":"J6kYj6IGcXyP3eMIp-WL3A","sequence":0},"depth":0,"effort":null,"family_revision":"family-1","glances":[],"history":{"high_water":0,"items":[],"newer":null,"older":null},"id":"01a0fcea-2b00-7000-8000-000000000001","input_order":0,"kernel":{"build":null,"instance_id":null,"live_job_count":0,"running_jobs":[],"stage":null,"stale":false,"staleness_reasons":[],"state":"none"},"location":{"host":null,"label":null,"path":"/workspace/project","user":null},"model":"example-model","name":"New session","parent_id":null,"pending_inputs":[],"preferences":{"archived":false,"opens":0,"pin_order":null,"pinned":false},"preview":{"text":"","transcript_count":0,"truncated":false},"provider_profile":"personal","revision":"config-1","root_id":"01a0fcea-2b00-7000-8000-000000000001","selection":{"effective":{"extensions":{},"instructions":{},"mcp":{},"skills":{}},"overrides":{"extensions":{},"instructions":{},"mcp":{},"skills":{}}},"shell_commands":[],"status":{"blocking_reason":null,"interrupt_requested":false,"phase":"idle","run_id":null},"usage":{"cache_fade":[],"cache_ttl_seconds":null,"cache_write_tokens":null,"cached_prompt_tokens":null,"completion_tokens":null,"context_window_tokens":null,"elapsed_ms":null,"model":null,"observed_at":null,"prompt_tokens":null,"tokens_per_second":null,"total_tokens":null},"workspace":"/workspace/project","workspace_change":null}
+	// Snapshot Examples: {"active_output":[],"activity":{"latest_answer":null,"latest_input":null,"lines":[],"observed_at":"2026-10-02T14:00:00Z","output_scalars":0,"output_utf8_bytes":0},"activity_at":"2026-10-02T14:00:00Z","address":null,"automatic_name":"New session","closed":false,"configuration_etag":"\"session-config-1\"","context_window":null,"created_at":"2026-10-02T14:00:00Z","creation":{"resolved":{"effort":null,"model":"example-model","provider_profile":"personal","workspace":"/workspace/project"},"submitted":{"effort":null,"kind":"new","model":null,"name":null,"provider_profile":null,"workspace":"/workspace/project"}},"current_progress":[],"cursor":{"generation":"J6kYj6IGcXyP3eMIp-WL3A","sequence":0},"depth":0,"effective_selection":{"extensions":{},"instructions":{},"mcp":{},"skills":{}},"effort":null,"family_revision":"family-1","fast":false,"glances":[],"history":{"high_water":0,"items":[],"newer":null,"older":null},"id":"01a0fcea-2b00-7000-8000-000000000001","input_order":0,"kernel":{"build":null,"instance_id":null,"live_job_count":0,"running_jobs":[],"stage":null,"stale":false,"staleness_reasons":[],"state":"none"},"location":{"host":null,"label":null,"path":"/workspace/project","user":null},"model":"example-model","name":"New session","parent_id":null,"pending_inputs":[],"preferences":{"archived":false,"opens":0,"pin_order":null,"pinned":false},"preview":{"text":"","transcript_count":0,"truncated":false},"provider_profile":"personal","role":"root","root_id":"01a0fcea-2b00-7000-8000-000000000001","shell_commands":[],"status":{"blocking_reason":null,"interrupt_requested":false,"phase":"idle","run_id":null},"usage":{"cache_fade":[],"cache_write_tokens":null,"cached_prompt_tokens":null,"completion_tokens":null,"elapsed_ms":null,"model":null,"observed_at":null,"prompt_tokens":null,"tokens_per_second":null,"total_tokens":null},"workspace":"/workspace/project"}
 	Snapshot Session `json:"snapshot"`
 }
 
@@ -3702,7 +3673,7 @@ type SelectionPatch struct {
 	Skills       NullablePatchField[map[string]*bool] `json:"skills,omitempty" nullable:"true"`
 }
 
-// Server Examples: {"build":"example-build","capabilities":{"collection_invalidation":1,"durable_inputs":1,"session_replay":1,"storage_report":1,"tool_progress":1},"digest":null,"extensions":[{"name":"work","version":1}],"instance_id":"instance-1","notices":[],"protocol":4,"quota":null,"state":"ready"}
+// Server Examples: {"build":"example-build","capabilities":{"collection_invalidation":1,"durable_inputs":1,"session_replay":1,"storage_report":1,"tool_progress":1},"digest":null,"extensions":[{"name":"work","version":1}],"instance_id":"instance-1","notices":[],"protocol":5,"state":"ready"}
 type Server struct {
 	// APIDigest Digest of the HTTP contract this daemon serves (docs/openapi.yaml without prose or examples), as cli/tools/apigen computes it. A client generated from a different digest may reject responses, so it refuses to attach and names the side to rebuild or restart. Absent from daemons that predate it.
 	APIDigest    *string          `json:"api_digest,omitempty"`
@@ -3710,11 +3681,8 @@ type Server struct {
 	Capabilities map[string]int64 `json:"capabilities"`
 
 	// Digest Content digest of the running code tree; update information, not attachment compatibility.
-	Digest *string `json:"digest" nullable:"true"`
-
-	// ExtensionInventory Returned only with include=extensions. Includes disabled and quarantined extensions; never prepares a session.
-	ExtensionInventory []GlobalExtension `json:"extension_inventory,omitempty"`
-	Extensions         []struct {
+	Digest     *string `json:"digest" nullable:"true"`
+	Extensions []struct {
 		// Name Opaque identity. Never infer a resource type or route from its contents.
 		Name    ID    `json:"name"`
 		Version int64 `json:"version"`
@@ -3730,11 +3698,9 @@ type Server struct {
 	} `json:"notices"`
 
 	// Pid OS process id of the daemon VM. Clients check it against daemon.json when present. Absent from daemons that predate this field.
-	Pid          *int64             `json:"pid,omitempty"`
-	Protocol     int64              `json:"protocol"`
-	Quota        []QuotaObservation `json:"quota" nullable:"true"`
-	QuotaHistory *QuotaPage         `json:"quota_history,omitempty"`
-	State        string             `json:"state"`
+	Pid      *int64 `json:"pid,omitempty"`
+	Protocol int64  `json:"protocol"`
+	State    string `json:"state"`
 }
 
 // Session defines model for Session.
@@ -3750,12 +3716,13 @@ type Session struct {
 	AssistantName *AssistantName `json:"assistant_name,omitempty" nullable:"true"`
 	AutomaticName string         `json:"automatic_name"`
 	Closed        bool           `json:"closed"`
-	Composition   Composition    `json:"composition"`
 
 	// ConfigurationEtag Strong opaque validator for the complete canonical representation.
-	ConfigurationEtag     *ETag                        `json:"configuration_etag,omitempty"`
-	ConfigurationResource SessionConfigurationResource `json:"configuration_resource"`
-	CreatedAt             *Timestamp                   `json:"created_at" nullable:"true"`
+	ConfigurationEtag ETag `json:"configuration_etag"`
+
+	// ContextWindow Tokens this session compacts against when it overrides the model's window; null follows the model.
+	ContextWindow *Counter   `json:"context_window" nullable:"true"`
+	CreatedAt     *Timestamp `json:"created_at" nullable:"true"`
 
 	// Creation Null only for stored sessions that predate immutable creation provenance. All newly admitted creations have provenance.
 	Creation        *Creation      `json:"creation" nullable:"true"`
@@ -3763,6 +3730,9 @@ type Session struct {
 	Cursor          *Cursor        `json:"cursor" nullable:"true"`
 	CyberAccess     *string        `json:"cyber_access,omitempty" nullable:"true"`
 	Depth           int64          `json:"depth"`
+
+	// EffectiveSelection Whether each discovered capability is enabled for this session once overrides and defaults are applied.
+	EffectiveSelection EffectiveSelection `json:"effective_selection"`
 
 	// Effort Saved reasoning choice. inherit follows the profile override or model default; default bypasses the profile override. Other strings select an explicit supported level. Null retains legacy unset behavior.
 	Effort *string `json:"effort" nullable:"true"`
@@ -3798,42 +3768,21 @@ type Session struct {
 	// Prompts Bounded metadata of the immutable prompt values on this session.
 	Prompts         *PromptMetadata `json:"prompts,omitempty" nullable:"true"`
 	ProviderProfile *ID             `json:"provider_profile" nullable:"true"`
-
-	// Revision Opaque identity. Never infer a resource type or route from its contents.
-	Revision ID     `json:"revision"`
-	Role     string `json:"role"`
+	Role            string          `json:"role"`
 
 	// RootID Opaque identity. Never infer a resource type or route from its contents.
-	RootID        ID               `json:"root_id"`
-	Selection     SessionSelection `json:"selection"`
-	ShellCommands []ShellCommand   `json:"shell_commands"`
-	SideQuestion  *SideQuestion    `json:"side_question,omitempty" nullable:"true"`
-	StartedBy     *ID              `json:"started_by" nullable:"true"`
-	Status        SessionStatus    `json:"status"`
-	Usage         Usage            `json:"usage"`
+	RootID        ID             `json:"root_id"`
+	ShellCommands []ShellCommand `json:"shell_commands"`
+	SideQuestion  *SideQuestion  `json:"side_question,omitempty" nullable:"true"`
+	Status        SessionStatus  `json:"status"`
+	Usage         Usage          `json:"usage"`
 
 	// Workspace Canonical daemon-host location, local or SSH. Clients do not resolve this path locally.
-	Workspace       Workspace        `json:"workspace"`
-	WorkspaceChange *WorkspaceChange `json:"workspace_change" nullable:"true"`
+	Workspace Workspace `json:"workspace"`
 }
 
 // SessionBatch defines model for SessionBatch.
 type SessionBatch = json.RawMessage
-
-// SessionChange defines model for SessionChange.
-type SessionChange struct {
-	Move *struct {
-		AppliedCount  Counter  `json:"applied_count"`
-		AppliedIDs    []ID     `json:"applied_ids"`
-		DeferredCount Counter  `json:"deferred_count"`
-		DeferredIDs   []ID     `json:"deferred_ids"`
-		Truncated     bool     `json:"truncated"`
-		Warnings      Warnings `json:"warnings"`
-	} `json:"move" nullable:"true"`
-
-	// Session Examples: {"active_output":[],"activity":{"latest_answer":null,"latest_input":null,"lines":[],"observed_at":"2026-10-02T14:00:00Z","output_scalars":0,"output_utf8_bytes":0},"activity_at":"2026-10-02T14:00:00Z","address":null,"automatic_name":"New session","closed":false,"composition":{"availability":{},"dependencies":{},"desired_revision":"composition-1","loaded_revision":null,"needs_reload":true,"quarantine":[]},"configuration_resource":{"etag":"\"session-config-1\"","url":"/sessions/01a0fcea-2b00-7000-8000-000000000001/configuration","value":{"effort":null,"id":"01a0fcea-2b00-7000-8000-000000000001","model":"example-model","name":"New session","preferences":{"archived":false,"pin_order":null,"pinned":false},"provider_profile":"personal","revision":"config-1","selection":{"extensions":{},"instructions":{},"mcp":{},"skills":{}},"workspace":"/workspace/project"}},"created_at":"2026-10-02T14:00:00Z","creation":{"resolved":{"effort":null,"model":"example-model","provider_profile":"personal","workspace":"/workspace/project"},"submitted":{"effort":null,"kind":"new","model":null,"name":null,"provider_profile":null,"workspace":"/workspace/project"}},"current_progress":[],"cursor":{"generation":"J6kYj6IGcXyP3eMIp-WL3A","sequence":0},"depth":0,"effort":null,"family_revision":"family-1","glances":[],"history":{"high_water":0,"items":[],"newer":null,"older":null},"id":"01a0fcea-2b00-7000-8000-000000000001","input_order":0,"kernel":{"build":null,"instance_id":null,"live_job_count":0,"running_jobs":[],"stage":null,"stale":false,"staleness_reasons":[],"state":"none"},"location":{"host":null,"label":null,"path":"/workspace/project","user":null},"model":"example-model","name":"New session","parent_id":null,"pending_inputs":[],"preferences":{"archived":false,"opens":0,"pin_order":null,"pinned":false},"preview":{"text":"","transcript_count":0,"truncated":false},"provider_profile":"personal","revision":"config-1","root_id":"01a0fcea-2b00-7000-8000-000000000001","selection":{"effective":{"extensions":{},"instructions":{},"mcp":{},"skills":{}},"overrides":{"extensions":{},"instructions":{},"mcp":{},"skills":{}}},"shell_commands":[],"status":{"blocking_reason":null,"interrupt_requested":false,"phase":"idle","run_id":null},"usage":{"cache_fade":[],"cache_ttl_seconds":null,"cache_write_tokens":null,"cached_prompt_tokens":null,"completion_tokens":null,"context_window_tokens":null,"elapsed_ms":null,"model":null,"observed_at":null,"prompt_tokens":null,"tokens_per_second":null,"total_tokens":null},"workspace":"/workspace/project","workspace_change":null}
-	Session Session `json:"session"`
-}
 
 // SessionCommittedEvent defines model for SessionCommittedEvent.
 type SessionCommittedEvent struct {
@@ -3898,8 +3847,16 @@ type SessionConfiguration struct {
 
 // SessionConfigurationChange defines model for SessionConfigurationChange.
 type SessionConfigurationChange struct {
-	Application ConfigurationApplication     `json:"application"`
-	Resource    SessionConfigurationResource `json:"resource"`
+	Application ConfigurationApplication `json:"application"`
+	Move        *struct {
+		AppliedCount  Counter  `json:"applied_count"`
+		AppliedIDs    []ID     `json:"applied_ids"`
+		DeferredCount Counter  `json:"deferred_count"`
+		DeferredIDs   []ID     `json:"deferred_ids"`
+		Truncated     bool     `json:"truncated"`
+		Warnings      Warnings `json:"warnings"`
+	} `json:"move,omitempty" nullable:"true"`
+	Resource SessionConfigurationResource `json:"resource"`
 }
 
 // SessionConfigurationResource defines model for SessionConfigurationResource.
@@ -4063,17 +4020,14 @@ type SessionMoved struct {
 // SessionNoteEvent defines model for SessionNoteEvent.
 type SessionNoteEvent struct {
 	Data struct {
-		// EntryID Opaque identity. Never infer a resource type or route from its contents.
-		EntryID ID            `json:"entry_id"`
-		Mail    *MailMetadata `json:"mail" nullable:"true"`
-		Origin  string        `json:"origin"`
-		Text    string        `json:"text"`
+		Origin string `json:"origin"`
+		Text   string `json:"text"`
 	} `json:"data"`
 	Sequence Counter `json:"sequence"`
 	Type     string  `json:"type"`
 }
 
-// SessionPage Examples: {"items":[{"active_output":[],"activity":{"latest_answer":null,"latest_input":null,"lines":[],"observed_at":"2026-10-02T14:00:00Z","output_scalars":0,"output_utf8_bytes":0},"activity_at":"2026-10-02T14:00:00Z","address":null,"automatic_name":"New session","closed":false,"created_at":"2026-10-02T14:00:00Z","current_progress":[],"cursor":{"generation":"J6kYj6IGcXyP3eMIp-WL3A","sequence":0},"depth":0,"effort":null,"id":"01a0fcea-2b00-7000-8000-000000000001","location":{"host":null,"label":null,"path":"/workspace/project","user":null},"model":"example-model","name":"New session","parent_id":null,"preferences":{"archived":false,"opens":0,"pin_order":null,"pinned":false},"preview":{"text":"","transcript_count":0,"truncated":false},"provider_profile":"personal","root_id":"01a0fcea-2b00-7000-8000-000000000001","status":{"blocking_reason":null,"interrupt_requested":false,"phase":"idle","run_id":null},"workspace":"/workspace/project"}],"next":null}
+// SessionPage Examples: {"items":[{"activity":{"latest_answer":null,"latest_input":null,"lines":[],"observed_at":"2026-10-02T14:00:00Z","output_scalars":0,"output_utf8_bytes":0},"activity_at":"2026-10-02T14:00:00Z","address":null,"automatic_name":"New session","closed":false,"configuration_etag":"\"config-1\"","created_at":"2026-10-02T14:00:00Z","current_progress":[],"cursor":{"generation":"J6kYj6IGcXyP3eMIp-WL3A","sequence":0},"depth":0,"effort":null,"fast":false,"id":"01a0fcea-2b00-7000-8000-000000000001","location":{"host":null,"label":null,"path":"/workspace/project","user":null},"model":"example-model","name":"New session","parent_id":null,"preferences":{"archived":false,"opens":0,"pin_order":null,"pinned":false},"preview":{"text":"","transcript_count":0,"truncated":false},"provider_profile":"personal","role":"root","root_id":"01a0fcea-2b00-7000-8000-000000000001","status":{"blocking_reason":null,"interrupt_requested":false,"phase":"idle","run_id":null},"workspace":"/workspace/project"}],"next":null}
 type SessionPage struct {
 	Family *struct {
 		// Revision Opaque identity. Never infer a resource type or route from its contents.
@@ -4086,7 +4040,7 @@ type SessionPage struct {
 	Next  *PageToken       `json:"next" nullable:"true"`
 }
 
-// SessionPatch Skill and instruction changes require catalog_revision. All fields validate and commit together.
+// SessionPatch Skill and instruction changes require catalog_revision. Moving the workspace takes workspace and family_revision alone. All fields validate and commit together.
 //
 // Examples: {"catalog_revision":"discovery-1","selection":{"extensions":{"browser":null},"skills":{"candidate-1":false}}}
 type SessionPatch struct {
@@ -4105,6 +4059,9 @@ type SessionPatch struct {
 	// Effort Saved reasoning choice. inherit follows the profile override or model default; default bypasses the profile override. Other strings select an explicit supported level. Null restores legacy unset behavior. Omission preserves the current choice.
 	Effort NullablePatchField[string] `json:"effort,omitempty" nullable:"true"`
 
+	// FamilyRevision Opaque identity. Never infer a resource type or route from its contents.
+	FamilyRevision PatchField[ID] `json:"family_revision,omitempty"`
+
 	// Fast Enable provider fast mode; enabling requires a supported capability and may affect billing.
 	Fast PatchField[bool] `json:"fast,omitempty"`
 
@@ -4121,6 +4078,9 @@ type SessionPatch struct {
 
 	// Selection Null map entry clears that override. Null entire map clears all overrides of that kind.
 	Selection PatchField[SelectionPatch] `json:"selection,omitempty"`
+
+	// Workspace Canonical daemon-host location, local or SSH. Clients do not resolve this path locally.
+	Workspace PatchField[Workspace] `json:"workspace,omitempty"`
 }
 
 // SessionPreferences defines model for SessionPreferences.
@@ -4130,9 +4090,6 @@ type SessionPreferences struct {
 	PinOrder *Counter `json:"pin_order" nullable:"true"`
 	Pinned   bool     `json:"pinned"`
 }
-
-// SessionRead defines model for SessionRead.
-type SessionRead = json.RawMessage
 
 // SessionReloadOutcome defines model for SessionReloadOutcome.
 type SessionReloadOutcome struct {
@@ -4159,20 +4116,9 @@ type SessionRetryEvent struct {
 
 // SessionSSE One parsed SSE event. Decode data as JSON and validate SessionBatch separately; contentSchema is not asserted by ordinary JSON Schema validation. No event, id or retry fields are emitted.
 //
-// Examples: {"data":"{\"generation\":\"J6kYj6IGcXyP3eMIp-WL3A\",\"cursor\":0,\"events\":[{\"type\":\"reset\",\"data\":{\"reason\":\"initial\"}}],\"snapshot\":{\"id\":\"01a0fcea-2b00-7000-8000-000000000001\",\"name\":\"New session\",\"automatic_name\":\"New session\",\"workspace\":\"/workspace/project\",\"location\":{\"host\":null,\"user\":null,\"path\":\"/workspace/project\",\"label\":null},\"parent_id\":null,\"root_id\":\"01a0fcea-2b00-7000-8000-000000000001\",\"address\":null,\"depth\":0,\"closed\":false,\"created_at\":\"2026-10-02T14:00:00Z\",\"activity_at\":\"2026-10-02T14:00:00Z\",\"provider_profile\":\"personal\",\"model\":\"example-model\",\"effort\":null,\"status\":{\"phase\":\"idle\",\"run_id\":null,\"interrupt_requested\":false,\"blocking_reason\":null},\"preview\":{\"text\":\"\",\"transcript_count\":0,\"truncated\":false},\"preferences\":{\"pinned\":false,\"pin_order\":null,\"archived\":false,\"opens\":0},\"current_progress\":[],\"activity\":{\"lines\":[],\"output_scalars\":0,\"output_utf8_bytes\":0,\"observed_at\":\"2026-10-02T14:00:00Z\",\"latest_input\":null,\"latest_answer\":null},\"cursor\":{\"generation\":\"J6kYj6IGcXyP3eMIp-WL3A\",\"sequence\":0},\"creation\":{\"submitted\":{\"kind\":\"new\",\"workspace\":\"/workspace/project\",\"name\":null,\"provider_profile\":null,\"model\":null,\"effort\":null},\"resolved\":{\"workspace\":\"/workspace/project\",\"provider_profile\":\"personal\",\"model\":\"example-model\",\"effort\":null}},\"revision\":\"config-1\",\"family_revision\":\"family-1\",\"configuration_resource\":{\"url\":\"/sessions/01a0fcea-2b00-7000-8000-000000000001/configuration\",\"etag\":\"\\\"session-config-1\\\"\",\"value\":{\"id\":\"01a0fcea-2b00-7000-8000-000000000001\",\"name\":\"New session\",\"workspace\":\"/workspace/project\",\"provider_profile\":\"personal\",\"model\":\"example-model\",\"effort\":null,\"preferences\":{\"pinned\":false,\"pin_order\":null,\"archived\":false},\"selection\":{\"extensions\":{},\"skills\":{},\"instructions\":{},\"mcp\":{}},\"revision\":\"config-1\"}},\"workspace_change\":null,\"selection\":{\"overrides\":{\"extensions\":{},\"skills\":{},\"instructions\":{},\"mcp\":{}},\"effective\":{\"extensions\":{},\"skills\":{},\"instructions\":{},\"mcp\":{}}},\"composition\":{\"desired_revision\":\"composition-1\",\"loaded_revision\":null,\"needs_reload\":true,\"dependencies\":{},\"quarantine\":[],\"availability\":{}},\"kernel\":{\"instance_id\":null,\"state\":\"none\",\"stage\":null,\"build\":null,\"stale\":false,\"staleness_reasons\":[],\"live_job_count\":0,\"running_jobs\":[]},\"pending_inputs\":[],\"input_order\":0,\"usage\":{\"model\":null,\"observed_at\":null,\"prompt_tokens\":null,\"cached_prompt_tokens\":null,\"cache_write_tokens\":null,\"completion_tokens\":null,\"total_tokens\":null,\"elapsed_ms\":null,\"tokens_per_second\":null,\"context_window_tokens\":null,\"cache_ttl_seconds\":null,\"cache_fade\":[]},\"history\":{\"items\":[],\"older\":null,\"newer\":null,\"high_water\":0},\"glances\":[]}}"}, {"data":"{\"generation\":\"J6kYj6IGcXyP3eMIp-WL3A\",\"cursor\":1,\"events\":[{\"type\":\"input\",\"sequence\":1,\"data\":{\"input\":{\"id\":\"01a0fcea-2b00-7000-8000-000000000002\",\"session_id\":\"01a0fcea-2b00-7000-8000-000000000001\",\"kind\":\"message\",\"admission\":\"accepted\",\"http_status\":202,\"problem\":null,\"accepted_at\":\"2026-10-02T14:00:00Z\",\"acceptance_order\":1,\"delivery\":\"pending\",\"blocking_reason\":null,\"transcript_position\":null,\"turn\":null,\"client_id\":\"draft-1\"}}}]}"}
+// Examples: {"data":"{\"generation\":\"J6kYj6IGcXyP3eMIp-WL3A\",\"cursor\":0,\"events\":[{\"type\":\"reset\",\"data\":{\"reason\":\"initial\"}}],\"snapshot\":{\"id\":\"01a0fcea-2b00-7000-8000-000000000001\",\"name\":\"New session\",\"automatic_name\":\"New session\",\"workspace\":\"/workspace/project\",\"location\":{\"host\":null,\"user\":null,\"path\":\"/workspace/project\",\"label\":null},\"parent_id\":null,\"root_id\":\"01a0fcea-2b00-7000-8000-000000000001\",\"address\":null,\"depth\":0,\"closed\":false,\"created_at\":\"2026-10-02T14:00:00Z\",\"activity_at\":\"2026-10-02T14:00:00Z\",\"provider_profile\":\"personal\",\"model\":\"example-model\",\"effort\":null,\"status\":{\"phase\":\"idle\",\"run_id\":null,\"interrupt_requested\":false,\"blocking_reason\":null},\"preview\":{\"text\":\"\",\"transcript_count\":0,\"truncated\":false},\"preferences\":{\"pinned\":false,\"pin_order\":null,\"archived\":false,\"opens\":0},\"current_progress\":[],\"activity\":{\"lines\":[],\"output_scalars\":0,\"output_utf8_bytes\":0,\"observed_at\":\"2026-10-02T14:00:00Z\",\"latest_input\":null,\"latest_answer\":null},\"cursor\":{\"generation\":\"J6kYj6IGcXyP3eMIp-WL3A\",\"sequence\":0},\"creation\":{\"submitted\":{\"kind\":\"new\",\"workspace\":\"/workspace/project\",\"name\":null,\"provider_profile\":null,\"model\":null,\"effort\":null},\"resolved\":{\"workspace\":\"/workspace/project\",\"provider_profile\":\"personal\",\"model\":\"example-model\",\"effort\":null}},\"family_revision\":\"family-1\",\"kernel\":{\"instance_id\":null,\"state\":\"none\",\"stage\":null,\"build\":null,\"stale\":false,\"staleness_reasons\":[],\"live_job_count\":0,\"running_jobs\":[]},\"pending_inputs\":[],\"input_order\":0,\"usage\":{\"model\":null,\"observed_at\":null,\"prompt_tokens\":null,\"cached_prompt_tokens\":null,\"cache_write_tokens\":null,\"completion_tokens\":null,\"total_tokens\":null,\"elapsed_ms\":null,\"tokens_per_second\":null,\"cache_fade\":[]},\"history\":{\"items\":[],\"older\":null,\"newer\":null,\"high_water\":0},\"glances\":[],\"effective_selection\":{\"extensions\":{},\"skills\":{},\"instructions\":{},\"mcp\":{}},\"context_window\":null,\"configuration_etag\":\"\\\"session-config-1\\\"\",\"role\":\"root\",\"fast\":false}}"}, {"data":"{\"generation\":\"J6kYj6IGcXyP3eMIp-WL3A\",\"cursor\":1,\"events\":[{\"type\":\"input\",\"sequence\":1,\"data\":{\"input\":{\"id\":\"01a0fcea-2b00-7000-8000-000000000002\",\"session_id\":\"01a0fcea-2b00-7000-8000-000000000001\",\"kind\":\"message\",\"admission\":\"accepted\",\"http_status\":202,\"problem\":null,\"accepted_at\":\"2026-10-02T14:00:00Z\",\"acceptance_order\":1,\"delivery\":\"pending\",\"blocking_reason\":null,\"transcript_position\":null,\"turn\":null,\"client_id\":\"draft-1\"}}}]}"}
 type SessionSSE struct {
 	Data string `json:"data"`
-}
-
-// SessionSelection defines model for SessionSelection.
-type SessionSelection struct {
-	Effective struct {
-		Extensions   map[string]bool `json:"extensions"`
-		Instructions map[string]bool `json:"instructions"`
-		MCP          map[string]bool `json:"mcp"`
-		Skills       map[string]bool `json:"skills"`
-	} `json:"effective"`
-	Overrides SelectionOverrides `json:"overrides"`
 }
 
 // SessionShellCommandEvent defines model for SessionShellCommandEvent.
@@ -4233,7 +4179,7 @@ type SessionSummary struct {
 	Closed        bool           `json:"closed"`
 
 	// ConfigurationEtag Strong opaque validator for the complete canonical representation.
-	ConfigurationEtag *ETag          `json:"configuration_etag,omitempty"`
+	ConfigurationEtag ETag           `json:"configuration_etag"`
 	CreatedAt         *Timestamp     `json:"created_at" nullable:"true"`
 	CurrentProgress   []ToolProgress `json:"current_progress"`
 	Cursor            *Cursor        `json:"cursor" nullable:"true"`
@@ -4267,9 +4213,8 @@ type SessionSummary struct {
 	Role            string          `json:"role"`
 
 	// RootID Opaque identity. Never infer a resource type or route from its contents.
-	RootID    ID            `json:"root_id"`
-	StartedBy *ID           `json:"started_by" nullable:"true"`
-	Status    SessionStatus `json:"status"`
+	RootID ID            `json:"root_id"`
+	Status SessionStatus `json:"status"`
 
 	// Workspace Canonical daemon-host location, local or SSH. Clients do not resolve this path locally.
 	Workspace Workspace `json:"workspace"`
@@ -4388,25 +4333,11 @@ type Settings struct {
 
 // SettingsApplication defines model for SettingsApplication.
 type SettingsApplication struct {
-	ActiveServiceRevision *ID `json:"active_service_revision" nullable:"true"`
-
 	// CompositionChanged Whether this save changed the desired composition, so loaded sessions need a reload to apply it. Always false for providers, extension_settings, models and ui. A concurrent save to another composition group can make it true. GET /sessions?needs_reload=true lists the sessions.
-	CompositionChanged bool `json:"composition_changed"`
-
-	// DesiredRevision Opaque identity. Never infer a resource type or route from its contents.
-	DesiredRevision ID       `json:"desired_revision"`
-	Validation      string   `json:"validation"`
-	Warnings        Warnings `json:"warnings"`
+	CompositionChanged bool     `json:"composition_changed"`
+	Validation         string   `json:"validation"`
+	Warnings           Warnings `json:"warnings"`
 }
-
-// SettingsChange defines model for SettingsChange.
-type SettingsChange = json.RawMessage
-
-// SettingsPatch The group query selects the one applicable patch schema. It is an error to send fields for another group.
-type SettingsPatch = json.RawMessage
-
-// SettingsRead defines model for SettingsRead.
-type SettingsRead = json.RawMessage
 
 // ShakeRequest defines model for ShakeRequest.
 type ShakeRequest struct {
@@ -4428,11 +4359,13 @@ type ShellCommand struct {
 	ID UUIDv7 `json:"id"`
 
 	// ModelTextBytes UTF-8 bytes in the exact model-facing receipt, before timestamping.
-	ModelTextBytes int64  `json:"model_text_bytes"`
-	Output         string `json:"output"`
-	OutputBytes    int64  `json:"output_bytes"`
-	Status         string `json:"status"`
-	Truncated      bool   `json:"truncated"`
+	ModelTextBytes int64 `json:"model_text_bytes"`
+
+	// Output The first 4 KiB of the output, cut on a character boundary. Read the rest from the output route; output_bytes says how much there is.
+	Output      string `json:"output"`
+	OutputBytes int64  `json:"output_bytes"`
+	Status      string `json:"status"`
+	Truncated   bool   `json:"truncated"`
 }
 
 // ShellCommandOutput defines model for ShellCommandOutput.
@@ -4718,11 +4651,10 @@ type ToolActivity struct {
 	Title *string `json:"title,omitempty"`
 }
 
-// ToolProgress Examples: {"call_id":"progress-1","intent":"unknown","name":"python","phase":"generating","preview":{"offset_scalars":0,"text":"print(\"hello\")"},"title":"find which go files label python cells","tool_call_id":null}
+// ToolProgress Examples: {"call_id":"progress-1","name":"python","phase":"generating","preview":{"offset_scalars":0,"text":"print(\"hello\")"},"title":"find which go files label python cells","tool_call_id":null}
 type ToolProgress struct {
 	// CallID Opaque identity. Never infer a resource type or route from its contents.
 	CallID     ID               `json:"call_id"`
-	Intent     string           `json:"intent"`
 	Name       string           `json:"name"`
 	Phase      string           `json:"phase"`
 	Preview    *ProgressPreview `json:"preview,omitempty"`
@@ -5015,16 +4947,14 @@ type Usage struct {
 		At           Timestamp `json:"at"`
 		CachedTokens *Counter  `json:"cached_tokens" nullable:"true"`
 	} `json:"cache_fade"`
-	CacheMissTokens     *Counter   `json:"cache_miss_tokens,omitempty" nullable:"true"`
-	CacheTTLSeconds     *Counter   `json:"cache_ttl_seconds" nullable:"true"`
-	CacheWriteTokens    *Counter   `json:"cache_write_tokens" nullable:"true"`
-	CachedPromptTokens  *Counter   `json:"cached_prompt_tokens" nullable:"true"`
-	CompletionTokens    *Counter   `json:"completion_tokens" nullable:"true"`
-	ContextWindowTokens *Counter   `json:"context_window_tokens" nullable:"true"`
-	ElapsedMs           *float64   `json:"elapsed_ms" nullable:"true"`
-	Model               *ID        `json:"model" nullable:"true"`
-	ObservedAt          *Timestamp `json:"observed_at" nullable:"true"`
-	PromptTokens        *Counter   `json:"prompt_tokens" nullable:"true"`
+	CacheMissTokens    *Counter   `json:"cache_miss_tokens,omitempty" nullable:"true"`
+	CacheWriteTokens   *Counter   `json:"cache_write_tokens" nullable:"true"`
+	CachedPromptTokens *Counter   `json:"cached_prompt_tokens" nullable:"true"`
+	CompletionTokens   *Counter   `json:"completion_tokens" nullable:"true"`
+	ElapsedMs          *float64   `json:"elapsed_ms" nullable:"true"`
+	Model              *ID        `json:"model" nullable:"true"`
+	ObservedAt         *Timestamp `json:"observed_at" nullable:"true"`
+	PromptTokens       *Counter   `json:"prompt_tokens" nullable:"true"`
 
 	// Size Set when the token counts are a strategy's size for a request no call has measured yet, such as after a compaction, rather than one call's own report; its parts say how much was measured and how much estimated.
 	Size            *Size    `json:"size,omitempty" nullable:"true"`
@@ -5224,19 +5154,6 @@ type WorkResource struct {
 // Workspace Canonical daemon-host location, local or SSH. Clients do not resolve this path locally.
 type Workspace = string
 
-// WorkspaceChange defines model for WorkspaceChange.
-type WorkspaceChange struct {
-	// Active Canonical daemon-host location, local or SSH. Clients do not resolve this path locally.
-	Active Workspace `json:"active"`
-
-	// Desired Canonical daemon-host location, local or SSH. Clients do not resolve this path locally.
-	Desired Workspace `json:"desired"`
-
-	// Revision Opaque identity. Never infer a resource type or route from its contents.
-	Revision ID     `json:"revision"`
-	State    string `json:"state"`
-}
-
 // WorkspaceDirectory defines model for WorkspaceDirectory.
 type WorkspaceDirectory struct {
 	// Directory Canonical daemon-host location, local or SSH. Clients do not resolve this path locally.
@@ -5264,15 +5181,6 @@ type WorkspaceDirectory struct {
 	Next    *PageToken        `json:"next" nullable:"true"`
 	Parent  *Workspace        `json:"parent" nullable:"true"`
 	Preview *WorkspacePreview `json:"preview,omitempty"`
-}
-
-// WorkspaceMoveRequest Examples: {"family_revision":"family-1","workspace":"/workspace/other-project"}
-type WorkspaceMoveRequest struct {
-	// FamilyRevision Opaque identity. Never infer a resource type or route from its contents.
-	FamilyRevision ID `json:"family_revision"`
-
-	// Workspace Canonical daemon-host location, local or SSH. Clients do not resolve this path locally.
-	Workspace Workspace `json:"workspace"`
 }
 
 // WorkspacePreview defines model for WorkspacePreview.
@@ -5673,25 +5581,6 @@ type ListModelsParams struct {
 	Next     *Next   `form:"next,omitempty" json:"next,omitempty"`
 }
 
-// GetServerParams defines parameters for GetServer.
-type GetServerParams struct {
-	Include *string `form:"include,omitempty" json:"include,omitempty"`
-	Limit   *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
-	Next    *Next   `form:"next,omitempty" json:"next,omitempty"`
-
-	// QuotaProvider Exact provider ID to filter quota history. Requires include=quota_history, quota_account, and quota_limit.
-	QuotaProvider *string `form:"quota_provider,omitempty" json:"quota_provider,omitempty"`
-
-	// QuotaAccount Exact account label to filter quota history. Requires include=quota_history, quota_provider, and quota_limit.
-	QuotaAccount *string `form:"quota_account,omitempty" json:"quota_account,omitempty"`
-
-	// QuotaLimit Exact limit ID to filter quota history. Requires include=quota_history, quota_provider, and quota_account.
-	QuotaLimit *string `form:"quota_limit,omitempty" json:"quota_limit,omitempty"`
-
-	// QuotaSince Filter quota history to observations at or after this RFC 3339 UTC timestamp. Requires include=quota_history and the limit filter trio.
-	QuotaSince *Timestamp `form:"quota_since,omitempty" json:"quota_since,omitempty"`
-}
-
 // ConfigurePairingParams defines parameters for ConfigurePairing.
 type ConfigurePairingParams struct {
 	// IfMatch Observed canonical representation validator. Wildcards and weak validators are not accepted.
@@ -5738,6 +5627,7 @@ type DeleteSessionParams struct {
 
 // GetSessionParams defines parameters for GetSession.
 type GetSessionParams struct {
+	// Tail History entries to include, newest last.
 	Tail *int64 `form:"tail,omitempty" json:"tail,omitempty"`
 }
 
@@ -5913,15 +5803,6 @@ type GetShellCommandOutputParams struct {
 // GenerateSessionTitleJSONBody defines body for GenerateSessionTitle for application/json ContentType.
 type GenerateSessionTitleJSONBody = map[string]any
 
-// MoveSessionWorkspaceParams defines parameters for MoveSessionWorkspace.
-type MoveSessionWorkspaceParams struct {
-	// IfMatch Observed canonical representation validator. Wildcards and weak validators are not accepted.
-	IfMatch IfMatch `json:"If-Match"`
-
-	// AlbedoAttachmentToken Required for kind acp creation and for input or scoped cancellation in an ACP session. Also authorizes compaction and scoped execution configuration patches by an ACP attachment holder. Ordinary creation ignores this header. Input, scoped cancellation, compaction for ACP sessions, and configuration patches parse and reject malformed supplied values. Not part of the durable intent.
-	AlbedoAttachmentToken *AttachmentTokenOptional `json:"Albedo-Attachment-Token,omitempty"`
-}
-
 // PatchCapabilitySettingsParams defines parameters for PatchCapabilitySettings.
 type PatchCapabilitySettingsParams struct {
 	// IfMatch Observed canonical representation validator. Wildcards and weak validators are not accepted.
@@ -6047,6 +5928,24 @@ type GetUsageParams struct {
 
 	// Account Count only this account's rows of `provider`, matched exactly. An empty value is a provider without an account pool. Without `provider` it is refused, because two providers can label accounts the same way.
 	Account *string `form:"account,omitempty" json:"account,omitempty"`
+}
+
+// GetQuotaHistoryParams defines parameters for GetQuotaHistory.
+type GetQuotaHistoryParams struct {
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
+	Next  *Next  `form:"next,omitempty" json:"next,omitempty"`
+
+	// QuotaProvider Exact provider ID to filter by. Requires quota_account and quota_limit.
+	QuotaProvider *string `form:"quota_provider,omitempty" json:"quota_provider,omitempty"`
+
+	// QuotaAccount Exact account label to filter by. Requires quota_provider and quota_limit.
+	QuotaAccount *string `form:"quota_account,omitempty" json:"quota_account,omitempty"`
+
+	// QuotaLimit Exact limit ID to filter by. Requires quota_provider and quota_account.
+	QuotaLimit *string `form:"quota_limit,omitempty" json:"quota_limit,omitempty"`
+
+	// QuotaSince Filter quota history to observations at or after this RFC 3339 UTC timestamp. Requires the limit filter trio.
+	QuotaSince *Timestamp `form:"quota_since,omitempty" json:"quota_since,omitempty"`
 }
 
 // GetWorkspacesParams defines parameters for GetWorkspaces.
@@ -6259,9 +6158,6 @@ type GenerateSessionTitleJSONRequestBody = GenerateSessionTitleJSONBody
 
 // RecordVisitJSONRequestBody defines body for RecordVisit for application/json ContentType.
 type RecordVisitJSONRequestBody = EmptyRequest
-
-// MoveSessionWorkspaceJSONRequestBody defines body for MoveSessionWorkspace for application/json ContentType.
-type MoveSessionWorkspaceJSONRequestBody = WorkspaceMoveRequest
 
 // PatchCapabilitySettingsApplicationMergePatchPlusJSONRequestBody defines body for PatchCapabilitySettings for application/merge-patch+json ContentType.
 type PatchCapabilitySettingsApplicationMergePatchPlusJSONRequestBody = CapabilitySettingsPatch
@@ -6872,7 +6768,7 @@ type ClientInterface interface {
 
 	// DeletePaperclips Delete a paperclips resource
 	//
-	// Committed deletion remains successful if notification fails. Work items with children cannot be deleted.
+	// Committed deletion remains successful if notification fails.
 	//
 	// Corresponds with DELETE /extensions/paperclips/items/{item_id} (the `DeletePaperclips` operationId).
 	DeletePaperclips(ctx context.Context, itemID ID, params *DeletePaperclipsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -7143,7 +7039,7 @@ type ClientInterface interface {
 
 	// DeleteSchedule Delete a schedule resource
 	//
-	// Committed deletion remains successful if notification fails. Work items with children cannot be deleted.
+	// Committed deletion remains successful if notification fails.
 	//
 	// Corresponds with DELETE /extensions/schedule/jobs/{job_id} (the `DeleteSchedule` operationId).
 	DeleteSchedule(ctx context.Context, jobID ID, params *DeleteScheduleParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -7445,10 +7341,10 @@ type ClientInterface interface {
 
 	// GetServer Read daemon identity and capabilities
 	//
-	// No startup or replacement. Authentication and protocol failures remain actionable errors. Pagination is valid only with include=quota_history.
+	// No startup or replacement. Authentication and protocol failures remain actionable errors.
 	//
 	// Corresponds with GET /server (the `GetServer` operationId).
-	GetServer(ctx context.Context, params *GetServerParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+	GetServer(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// DisablePairing Turn pairing off and keep the paired browsers
 	//
@@ -7681,17 +7577,12 @@ type ClientInterface interface {
 	// Corresponds with PATCH /sessions/{session_id}/configuration (the `PatchSession` operationId).
 	PatchSessionWithApplicationMergePatchPlusJSONBody(ctx context.Context, sessionID ID, params *PatchSessionParams, body PatchSessionApplicationMergePatchPlusJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// GetContext Read ContextSummary
+	// GetContext Read the prepared context and the window it compacts against
+	//
+	// `window` is answered even while the prepared context is pending; the session's own window outranks the model's. Reads do not prepare a request.
 	//
 	// Corresponds with GET /sessions/{session_id}/context (the `GetContext` operationId).
 	GetContext(ctx context.Context, sessionID ID, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// GetContextWindow Read the window this session compacts against
-	//
-	// The session's own window outranks the model's. Reads do not prepare a request, so the answer is available while the prepared context is pending. Requires capability `context: 1`.
-	//
-	// Corresponds with GET /sessions/{session_id}/context-window (the `GetContextWindow` operationId).
-	GetContextWindow(ctx context.Context, sessionID ID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetContextSection Read ContextSectionPage
 	//
@@ -7702,11 +7593,6 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /sessions/{session_id}/events (the `WatchSession` operationId).
 	WatchSession(ctx context.Context, sessionID ID, params *WatchSessionParams, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// GetFastMode Read fast-mode state and provider capability
-	//
-	// Corresponds with GET /sessions/{session_id}/fast-mode (the `GetFastMode` operationId).
-	GetFastMode(ctx context.Context, sessionID ID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// PatchFastModeWithBody Change session fast mode
 	//
@@ -8106,21 +7992,7 @@ type ClientInterface interface {
 	// Corresponds with PUT /sessions/{session_id}/visits/{visit_id} (the `RecordVisit` operationId).
 	RecordVisit(ctx context.Context, sessionID ID, visitID UUIDv7, body RecordVisitJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// MoveSessionWorkspaceWithBody Move a session workspace
-	//
-	// Takes any type of body and a specified content type.
-	//
-	// Corresponds with POST /sessions/{session_id}/workspace (the `MoveSessionWorkspace` operationId).
-	MoveSessionWorkspaceWithBody(ctx context.Context, sessionID ID, params *MoveSessionWorkspaceParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// MoveSessionWorkspace Move a session workspace
-	//
-	// Takes a body of the `application/json` content type.
-	//
-	// Corresponds with POST /sessions/{session_id}/workspace (the `MoveSessionWorkspace` operationId).
-	MoveSessionWorkspace(ctx context.Context, sessionID ID, params *MoveSessionWorkspaceParams, body MoveSessionWorkspaceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// GetSettings Read shared settings or one canonical group
+	// GetSettings Read every shared settings group with each group's validator
 	//
 	// Return aggregate settings with canonical group resources.
 	//
@@ -8165,7 +8037,7 @@ type ClientInterface interface {
 	// Corresponds with PATCH /settings/extension_settings (the `PatchDeclaredSettings` operationId).
 	PatchDeclaredSettingsWithApplicationMergePatchPlusJSONBody(ctx context.Context, params *PatchDeclaredSettingsParams, body PatchDeclaredSettingsApplicationMergePatchPlusJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// GetExtensionSettings Read extensions settings
+	// GetExtensionSettings Read extension defaults and the installed extensions
 	//
 	// Corresponds with GET /settings/extensions (the `GetExtensionSettings` operationId).
 	GetExtensionSettings(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -8483,6 +8355,20 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /usage (the `GetUsage` operationId).
 	GetUsage(ctx context.Context, params *GetUsageParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetQuota Read the latest reading of every polled limit
+	//
+	// The newest reading of each limit of each account the daemon polls. They belong to the accounts themselves and are not narrowed by any usage filter; a daemon polling none answers an empty list.
+	//
+	// Corresponds with GET /usage/quota (the `GetQuota` operationId).
+	GetQuota(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetQuotaHistory Read saved quota readings
+	//
+	// Readings newest first. Name one limit of one account with quota_provider, quota_account and quota_limit together.
+	//
+	// Corresponds with GET /usage/quota/history (the `GetQuotaHistory` operationId).
+	GetQuotaHistory(ctx context.Context, params *GetQuotaHistoryParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetWorkspaces Browse recent locations or a directory
 	//
@@ -9595,7 +9481,7 @@ func (c *Client) CreatePaperclips(ctx context.Context, body CreatePaperclipsJSON
 
 // DeletePaperclips Delete a paperclips resource
 //
-// Committed deletion remains successful if notification fails. Work items with children cannot be deleted.
+// Committed deletion remains successful if notification fails.
 //
 // Corresponds with DELETE /extensions/paperclips/items/{item_id} (the `DeletePaperclips` operationId).
 func (c *Client) DeletePaperclips(ctx context.Context, itemID ID, params *DeletePaperclipsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -10216,7 +10102,7 @@ func (c *Client) CreateSchedule(ctx context.Context, body CreateScheduleJSONRequ
 
 // DeleteSchedule Delete a schedule resource
 //
-// Committed deletion remains successful if notification fails. Work items with children cannot be deleted.
+// Committed deletion remains successful if notification fails.
 //
 // Corresponds with DELETE /extensions/schedule/jobs/{job_id} (the `DeleteSchedule` operationId).
 func (c *Client) DeleteSchedule(ctx context.Context, jobID ID, params *DeleteScheduleParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -10898,11 +10784,11 @@ func (c *Client) ListModels(ctx context.Context, params *ListModelsParams, reqEd
 
 // GetServer Read daemon identity and capabilities
 //
-// No startup or replacement. Authentication and protocol failures remain actionable errors. Pagination is valid only with include=quota_history.
+// No startup or replacement. Authentication and protocol failures remain actionable errors.
 //
 // Corresponds with GET /server (the `GetServer` operationId).
-func (c *Client) GetServer(ctx context.Context, params *GetServerParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewGetServerRequest(c.Server, params)
+func (c *Client) GetServer(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetServerRequest(c.Server)
 	if err != nil {
 		return nil, err
 	}
@@ -11454,28 +11340,13 @@ func (c *Client) PatchSessionWithApplicationMergePatchPlusJSONBody(ctx context.C
 	return c.Client.Do(req)
 }
 
-// GetContext Read ContextSummary
+// GetContext Read the prepared context and the window it compacts against
+//
+// `window` is answered even while the prepared context is pending; the session's own window outranks the model's. Reads do not prepare a request.
 //
 // Corresponds with GET /sessions/{session_id}/context (the `GetContext` operationId).
 func (c *Client) GetContext(ctx context.Context, sessionID ID, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetContextRequest(c.Server, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// GetContextWindow Read the window this session compacts against
-//
-// The session's own window outranks the model's. Reads do not prepare a request, so the answer is available while the prepared context is pending. Requires capability `context: 1`.
-//
-// Corresponds with GET /sessions/{session_id}/context-window (the `GetContextWindow` operationId).
-func (c *Client) GetContextWindow(ctx context.Context, sessionID ID, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewGetContextWindowRequest(c.Server, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -11506,21 +11377,6 @@ func (c *Client) GetContextSection(ctx context.Context, sessionID ID, snapshotID
 // Corresponds with GET /sessions/{session_id}/events (the `WatchSession` operationId).
 func (c *Client) WatchSession(ctx context.Context, sessionID ID, params *WatchSessionParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewWatchSessionRequest(c.Server, sessionID, params)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// GetFastMode Read fast-mode state and provider capability
-//
-// Corresponds with GET /sessions/{session_id}/fast-mode (the `GetFastMode` operationId).
-func (c *Client) GetFastMode(ctx context.Context, sessionID ID, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewGetFastModeRequest(c.Server, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -12429,41 +12285,7 @@ func (c *Client) RecordVisit(ctx context.Context, sessionID ID, visitID UUIDv7, 
 	return c.Client.Do(req)
 }
 
-// MoveSessionWorkspaceWithBody Move a session workspace
-//
-// Takes any type of body and a specified content type.
-//
-// Corresponds with POST /sessions/{session_id}/workspace (the `MoveSessionWorkspace` operationId).
-func (c *Client) MoveSessionWorkspaceWithBody(ctx context.Context, sessionID ID, params *MoveSessionWorkspaceParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewMoveSessionWorkspaceRequestWithBody(c.Server, sessionID, params, contentType, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// MoveSessionWorkspace Move a session workspace
-//
-// Takes a body of the `application/json` content type.
-//
-// Corresponds with POST /sessions/{session_id}/workspace (the `MoveSessionWorkspace` operationId).
-func (c *Client) MoveSessionWorkspace(ctx context.Context, sessionID ID, params *MoveSessionWorkspaceParams, body MoveSessionWorkspaceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewMoveSessionWorkspaceRequest(c.Server, sessionID, params, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// GetSettings Read shared settings or one canonical group
+// GetSettings Read every shared settings group with each group's validator
 //
 // Return aggregate settings with canonical group resources.
 //
@@ -12578,7 +12400,7 @@ func (c *Client) PatchDeclaredSettingsWithApplicationMergePatchPlusJSONBody(ctx 
 	return c.Client.Do(req)
 }
 
-// GetExtensionSettings Read extensions settings
+// GetExtensionSettings Read extension defaults and the installed extensions
 //
 // Corresponds with GET /settings/extensions (the `GetExtensionSettings` operationId).
 func (c *Client) GetExtensionSettings(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -13317,6 +13139,40 @@ func (c *Client) PutTransferSegmentWithBody(ctx context.Context, transferID stri
 // Corresponds with GET /usage (the `GetUsage` operationId).
 func (c *Client) GetUsage(ctx context.Context, params *GetUsageParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetUsageRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetQuota Read the latest reading of every polled limit
+//
+// The newest reading of each limit of each account the daemon polls. They belong to the accounts themselves and are not narrowed by any usage filter; a daemon polling none answers an empty list.
+//
+// Corresponds with GET /usage/quota (the `GetQuota` operationId).
+func (c *Client) GetQuota(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetQuotaRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetQuotaHistory Read saved quota readings
+//
+// Readings newest first. Name one limit of one account with quota_provider, quota_account and quota_limit together.
+//
+// Corresponds with GET /usage/quota/history (the `GetQuotaHistory` operationId).
+func (c *Client) GetQuotaHistory(ctx context.Context, params *GetQuotaHistoryParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetQuotaHistoryRequest(c.Server, params)
 	if err != nil {
 		return nil, err
 	}
@@ -18274,7 +18130,7 @@ func NewListModelsRequest(server string, params *ListModelsParams) (*http.Reques
 }
 
 // NewGetServerRequest constructs an http.Request for the GetServer method
-func NewGetServerRequest(server string, params *GetServerParams) (*http.Request, error) {
+func NewGetServerRequest(server string) (*http.Request, error) {
 	var err error
 
 	serverURL, err := url.Parse(server)
@@ -18290,105 +18146,6 @@ func NewGetServerRequest(server string, params *GetServerParams) (*http.Request,
 	queryURL, err := serverURL.Parse(operationPath)
 	if err != nil {
 		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.Include != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "include", *params.Include, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if params.Limit != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if params.Next != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "next", *params.Next, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if params.QuotaProvider != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "quota_provider", *params.QuotaProvider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if params.QuotaAccount != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "quota_account", *params.QuotaAccount, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if params.QuotaLimit != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "quota_limit", *params.QuotaLimit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if params.QuotaSince != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "quota_since", *params.QuotaSince, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "date-time"}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
 	}
 
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
@@ -19809,40 +19566,6 @@ func NewGetContextRequest(server string, sessionID ID) (*http.Request, error) {
 	return req, nil
 }
 
-// NewGetContextWindowRequest constructs an http.Request for the GetContextWindow method
-func NewGetContextWindowRequest(server string, sessionID ID) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "session_id", sessionID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/sessions/" + pathParam0 + "/context-window"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
 // NewGetContextSectionRequest constructs an http.Request for the GetContextSection method
 func NewGetContextSectionRequest(server string, sessionID ID, snapshotID ID, sectionID ID, params *GetContextSectionParams) (*http.Request, error) {
 	var err error
@@ -19989,40 +19712,6 @@ func NewWatchSessionRequest(server string, sessionID ID, params *WatchSessionPar
 			rawQueryFragments = append(rawQueryFragments, encoded)
 		}
 		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewGetFastModeRequest constructs an http.Request for the GetFastMode method
-func NewGetFastModeRequest(server string, sessionID ID) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "session_id", sessionID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/sessions/" + pathParam0 + "/fast-mode"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
 	}
 
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
@@ -21841,77 +21530,6 @@ func NewRecordVisitRequestWithBody(server string, sessionID ID, visitID UUIDv7, 
 	return req, nil
 }
 
-// NewMoveSessionWorkspaceRequest calls the generic MoveSessionWorkspace builder with application/json body
-func NewMoveSessionWorkspaceRequest(server string, sessionID ID, params *MoveSessionWorkspaceParams, body MoveSessionWorkspaceJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := runtime.JSONMarshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewMoveSessionWorkspaceRequestWithBody(server, sessionID, params, "application/json", bodyReader)
-}
-
-// NewMoveSessionWorkspaceRequestWithBody constructs an http.Request for the MoveSessionWorkspace method, with any body, and a specified content type
-func NewMoveSessionWorkspaceRequestWithBody(server string, sessionID ID, params *MoveSessionWorkspaceParams, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "session_id", sessionID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/sessions/" + pathParam0 + "/workspace"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-Match", params.IfMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("If-Match", headerParam0)
-
-		if params.AlbedoAttachmentToken != nil {
-			var headerParam1 string
-
-			headerParam1, err = runtime.StyleParamWithOptions("simple", false, "Albedo-Attachment-Token", *params.AlbedoAttachmentToken, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-			if err != nil {
-				return nil, err
-			}
-
-			req.Header.Set("Albedo-Attachment-Token", headerParam1)
-		}
-
-	}
-
-	return req, nil
-}
-
 // NewGetSettingsRequest constructs an http.Request for the GetSettings method
 func NewGetSettingsRequest(server string) (*http.Request, error) {
 	var err error
@@ -23564,6 +23182,147 @@ func NewGetUsageRequest(server string, params *GetUsageParams) (*http.Request, e
 		if params.Account != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "account", *params.Account, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetQuotaRequest constructs an http.Request for the GetQuota method
+func NewGetQuotaRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/usage/quota"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetQuotaHistoryRequest constructs an http.Request for the GetQuotaHistory method
+func NewGetQuotaHistoryRequest(server string, params *GetQuotaHistoryParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/usage/quota/history"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Limit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Next != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "next", *params.Next, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.QuotaProvider != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "quota_provider", *params.QuotaProvider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.QuotaAccount != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "quota_account", *params.QuotaAccount, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.QuotaLimit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "quota_limit", *params.QuotaLimit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.QuotaSince != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "quota_since", *params.QuotaSince, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "date-time"}); err != nil {
 				return nil, err
 			} else {
 				for _, qp := range strings.Split(queryFrag, "&") {

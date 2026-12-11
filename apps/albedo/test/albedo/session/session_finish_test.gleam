@@ -51,8 +51,7 @@ pub fn an_interrupt_during_the_finish_commit_finds_the_run_ended_test() -> Nil {
       answer,
       session.interrupt_captured(
         harness.session,
-        capture.status.run_id,
-        capture.input_order,
+        option.Some(#(capture.status.run_id, capture.input_order)),
       ),
     )
   })
@@ -73,5 +72,16 @@ pub fn an_input_cancel_during_the_finish_commit_is_not_pending_test() -> Nil {
   assert writer_step.release(gate) == "released"
   assert outcome == Ok(session.NotPending)
   assert completed(harness)
+  h.stop(harness)
+}
+
+pub fn an_interrupt_without_an_observation_stops_the_running_turn_test() -> Nil {
+  let #(harness, release, _, capture) = waiting_turn()
+  let assert Ok(interruption) =
+    session.interrupt_captured(harness.session, option.None)
+  assert interruption.requested
+  assert interruption.run_id == capture.status.run_id
+  process.send(release, Nil)
+  h.idle(harness, 20_000)
   h.stop(harness)
 }

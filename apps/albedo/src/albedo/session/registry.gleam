@@ -139,6 +139,10 @@ pub type Message {
   /// Start an idle session that waits on work, so it can warm again.
   Rewarm(String)
   Existing(String, Subject(Result(Option(session.Session), Refusal)))
+  ExistingMany(
+    List(String),
+    Subject(Result(Dict(String, session.Session), Refusal)),
+  )
   /// Saved profiles were renamed, old name first; sessions on them follow.
   ChatNameChanged
   RenameProfiles(List(#(String, String)))
@@ -248,6 +252,7 @@ fn serve(state: State, message: Message) -> actor.Next(State, a) {
     Adopt(id) -> handle_adopt(state, id)
     Rewarm(id) -> handle_rewarm(state, id)
     Existing(id, reply) -> handle_existing(state, id, reply)
+    ExistingMany(ids, reply) -> handle_existing_many(state, ids, reply)
     Host(reply) -> {
       process.send(reply, Ok(state.host))
       actor.continue(state)
@@ -389,18 +394,35 @@ fn handle_existing(
   id: String,
   reply: Subject(Result(Option(session.Session), Refusal)),
 ) -> actor.Next(State, a) {
-  process.send(
-    reply,
-    Ok(case dict.get(state.sessions, id) {
-      Ok(#(_, Some(worker))) ->
-        case session.alive(worker) {
-          True -> Some(worker)
-          False -> None
-        }
-      _ -> None
-    }),
-  )
+  process.send(reply, Ok(live_worker(state, id)))
   actor.continue(state)
+}
+
+fn handle_existing_many(
+  state: State,
+  ids: List(String),
+  reply: Subject(Result(Dict(String, session.Session), Refusal)),
+) -> actor.Next(State, a) {
+  let found =
+    list.fold(ids, dict.new(), fn(acc, id) {
+      case live_worker(state, id) {
+        Some(worker) -> dict.insert(acc, id, worker)
+        None -> acc
+      }
+    })
+  process.send(reply, Ok(found))
+  actor.continue(state)
+}
+
+fn live_worker(state: State, id: String) -> Option(session.Session) {
+  case dict.get(state.sessions, id) {
+    Ok(#(_, Some(worker))) ->
+      case session.alive(worker) {
+        True -> Some(worker)
+        False -> None
+      }
+    _ -> None
+  }
 }
 
 fn handle_chat_name_changed(state: State) -> actor.Next(State, a) {
@@ -598,6 +620,8 @@ fn refuse(state: State, message: Message) -> Nil {
     Lookup(_, reply) -> process.send(reply, Error(refusal.DaemonShuttingDown))
     Adopt(_) | Rewarm(_) | RenameProfiles(_) | ChatNameChanged -> Nil
     Existing(_, reply) -> process.send(reply, Error(refusal.DaemonShuttingDown))
+    ExistingMany(_, reply) ->
+      process.send(reply, Error(refusal.DaemonShuttingDown))
     AgentOp(_, _, reply) -> process.send(reply, Error(closed))
     HoldAgent(_, _, reply) ->
       process.send(reply, Error(refusal.DaemonShuttingDown))
@@ -1902,6 +1926,13 @@ pub fn existing(
   id: String,
 ) -> Result(Option(session.Session), Refusal) {
   call(registry, Existing(id, _))
+}
+
+pub fn existing_many(
+  registry: Subject(Message),
+  ids: List(String),
+) -> Result(Dict(String, session.Session), Refusal) {
+  call(registry, ExistingMany(ids, _))
 }
 
 /// What the registry decided about a creation before any write.

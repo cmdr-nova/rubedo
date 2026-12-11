@@ -169,13 +169,13 @@ func pickerShot(keys ...tea.Msg) func(int, int) string {
 		m := NewModelPickerModel(nil, pickerProfiles, "gpt-5", "work", "high")
 		m.SetSize(width, height)
 		m, _ = m.Update(modelCatalogLoadedMsg{Generation: m.Generation, Profile: "work", Models: []daemon.Model{
-			{ID: "gpt-4.1", CapKey: "work/gpt-4.1", Context: 1_047_576, Output: 32_768, Input: []string{"text", "image"}},
-			{ID: "gpt-5", Label: "GPT-5", DefaultEffort: "medium", CapKey: "work/gpt-5", Efforts: reasoning, Context: 400_000, Output: 128_000, Input: []string{"text", "image"}},
-			{ID: "o4-mini", CapKey: "work/o4-mini", Efforts: []string{"low", "medium"}, Context: 200_000, CompactAt: 150_000, Output: 100_000, Input: []string{"text"}},
-			{ID: "mystery-1", CapKey: "work/mystery-1"},
+			{ID: "gpt-4.1", Listed: true, Context: 1_047_576, Output: 32_768, Input: []string{"text", "image"}},
+			{ID: "gpt-5", Label: "GPT-5", DefaultEffort: "medium", Listed: true, Efforts: reasoning, Context: 400_000, Output: 128_000, Input: []string{"text", "image"}},
+			{ID: "o4-mini", Listed: true, Efforts: []string{"low", "medium"}, Context: 200_000, CompactAt: 150_000, Output: 100_000, Input: []string{"text"}},
+			{ID: "mystery-1", Listed: true},
 		}})
 		m, _ = m.Update(modelCatalogLoadedMsg{Generation: m.Generation, Profile: "codex", Models: []daemon.Model{
-			{ID: "gpt-5-codex", Label: "GPT-5 Codex", CapKey: "codex/gpt-5-codex", Efforts: []string{"minimal", "low", "medium", "high"}, Context: 272_000, MaxContext: 872_000},
+			{ID: "gpt-5-codex", Label: "GPT-5 Codex", Listed: true, Efforts: []string{"minimal", "low", "medium", "high"}, Context: 272_000, MaxContext: 872_000},
 		}})
 		for _, k := range keys {
 			if set, ok := k.(pickerSet); ok {

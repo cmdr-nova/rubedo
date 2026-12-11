@@ -1042,17 +1042,14 @@ export class Transcript {
   }
 
   #pushNote({
-    entry_id: id,
     origin,
     text,
   }: components['schemas']['SessionNoteEvent']['data']) {
     if (origin === 'agent' || !text.trim()) return;
-    if (id && (this.#ids.has(id) || this.#notes.some((note) => note.id === id)))
-      return;
     this.#notes = [
       ...this.#notes,
       {
-        id: id || `note:${this.#notes.length}`,
+        id: `note:${this.#notes.length}`,
         origin,
         text,
         after: this.loading ? null : (this.entries.at(-1)?.position ?? 0),

@@ -7,7 +7,6 @@ import albedo/http/http_acp
 import albedo/http/http_active_output
 import albedo/http/http_api
 import albedo/http/http_auth
-import albedo/http/http_catalog
 import albedo/http/http_coding
 import albedo/http/http_events
 import albedo/http/http_forwarding
@@ -22,7 +21,6 @@ import albedo/http/http_terminals
 import albedo/http/http_transcript
 import albedo/http/http_transfers
 import albedo/http/http_uploads
-import albedo/http/http_wire
 import albedo/http/listener
 import albedo/http/request_guard
 import albedo/kernel/jobs
@@ -935,47 +933,6 @@ fn daemon(
   )
 }
 
-fn reload_personas(
-  config: Config,
-  registry: Subject(Message),
-  workspace: String,
-  req: request.Request(BitArray),
-  live: request.Request(mist.Connection),
-) -> response.Response(mist.ResponseData) {
-  let outcome = {
-    use host <- result.try(registry.host(registry))
-    use enabled <- result.try(runtime.global(host) |> refusal.storage)
-    use service <- result.try(
-      extension.service(enabled, "personas")
-      |> result.replace_error(refusal.Unavailable(
-        "personas extension is unavailable",
-      )),
-    )
-    let forwarded =
-      request.Request(
-        ..req,
-        path: "/extensions/personas/reload",
-        query: None,
-        body: json.object([#("workspace", json.string(workspace))])
-          |> json.to_string
-          |> bit_array.from_string,
-      )
-    Ok(service.handle(
-      daemon(config, registry, host),
-      ["reload"],
-      forwarded,
-      live,
-    ))
-  }
-  case outcome {
-    Ok(reply) -> reply
-    Error(reason) ->
-      sdk_http_api.fail(
-        refusal.failure(refusal.ReloadUnavailable(refusal.explain(reason))),
-      )
-  }
-}
-
 fn daemon_route(
   config: Config,
   registry: Subject(Message),
@@ -1007,6 +964,9 @@ fn daemon_route(
 
     Get, ["storage"] -> http_resources.storage(config, registry, req)
     Get, ["usage"] -> http_resources.usage_summary(registry, req)
+    Get, ["usage", "quota"] -> http_resources.quota_latest(registry, req)
+    Get, ["usage", "quota", "history"] ->
+      http_resources.quota_history(config, registry, req)
     Get, ["models"] -> http_resources.models(config, registry, req)
     Get, ["workspaces"] -> http_resources.workspaces(config, registry, req)
     Get, ["hosts"] -> http_resources.hosts(config, registry, req)
@@ -1053,8 +1013,6 @@ fn daemon_route(
     Put, ["sessions", id] -> http_sessions.create(config, registry, id, req)
     Post, ["sessions", id, "title-generation"] ->
       http_sessions.retitle(registry, id, req)
-    Get, ["sessions", id, "fast-mode"] ->
-      http_sessions.fast_mode(registry, id, req)
     Patch, ["sessions", id, "fast-mode"] ->
       http_sessions.fast_mode(registry, id, req)
     Get, ["sessions", id] ->
@@ -1067,9 +1025,7 @@ fn daemon_route(
         http_sessions.Snapshot,
       )
     Patch, ["sessions", id, "configuration"] ->
-      http_sessions.patch(config, registry, id, req, False)
-    Post, ["sessions", id, "workspace"] ->
-      http_sessions.patch(config, registry, id, req, True)
+      http_sessions.patch(registry, id, req)
     Get, ["sessions", id, "configuration"] ->
       http_sessions.read(
         config,
@@ -1176,15 +1132,10 @@ fn daemon_route(
       )
     Get, ["sessions", id, "catalog"] ->
       http_sessions.catalog(config, registry, id, req)
-    Get, ["sessions", id, "context-window"] ->
-      http_sessions.context_window(registry, id, req)
     Get, ["sessions", id, "files"] -> http_resources.file(registry, id, req)
     Get, ["sessions", id, "changes"] ->
       http_resources.changes(registry, id, req)
-    Post, ["sessions", id, "reload"] ->
-      http_sessions.reload(registry, id, req, fn(workspace) {
-        reload_personas(config, registry, workspace, req, live)
-      })
+    Post, ["sessions", id, "reload"] -> http_sessions.reload(registry, id, req)
     Post, ["sessions", id, "rewind"] -> http_sessions.rewind(registry, id, req)
     Get, ["sessions", id, "media"] -> http_sessions.media(registry, id, req)
     Post, ["sessions", id, "media", "shake"] ->
@@ -1337,6 +1288,8 @@ fn protocol_method(path: List(String)) -> response.Response(mist.ResponseData) {
     ["server"]
     | ["storage"]
     | ["usage"]
+    | ["usage", "quota"]
+    | ["usage", "quota", "history"]
     | ["models"]
     | ["workspaces"]
     | ["hosts"]
@@ -1354,12 +1307,15 @@ fn protocol_method(path: List(String)) -> response.Response(mist.ResponseData) {
     | ["settings", "ui"] -> Some("GET, PATCH")
     ["sessions", _] -> Some("GET, PUT, DELETE")
     ["sessions", _, "configuration"] -> Some("GET, PATCH")
-    ["sessions", _, "workspace"] -> Some("POST")
+    ["sessions", _, "fast-mode"] -> Some("PATCH")
     ["sessions", _, "compactions", _] -> Some("GET, PUT")
     ["sessions", _, "status"]
     | ["sessions", _, "events"]
     | ["sessions", _, "requests"]
+    | ["sessions", _, "media"]
+    | ["sessions", _, "acp-plan"]
     | ["sessions", _, "context", _, "sections", _] -> Some("GET")
+    ["sessions", _, "acp-attachment"] -> Some("PUT, DELETE")
     ["sessions", _, "side-questions", _] -> Some("PUT, PATCH")
     ["sessions", _, "side-questions", _, "cancel"] -> Some("POST")
     ["sessions", _, "shell-commands", _] -> Some("GET, PUT")
@@ -1369,25 +1325,40 @@ fn protocol_method(path: List(String)) -> response.Response(mist.ResponseData) {
     ["sessions", _, "uploads", _] -> Some("PUT")
     ["sessions", _, "inputs", _, "hold"] -> Some("POST, DELETE")
     ["sessions", _, "visits", _] -> Some("PUT")
+    ["transfers", "check"]
+    | ["server", "shutdown"]
+    | ["hosts", _, "probe"]
+    | ["sessions", _, "interrupt"]
+    | ["sessions", _, "title-generation"]
+    | ["sessions", _, "media", "shake"]
+    | ["sessions", _, "rewind"]
+    | ["sessions", _, "move"]
+    | ["sessions", _, "acp-attachment", "renew"]
+    | ["sessions", _, "inputs", _, "cancel"]
+    | ["sessions", _, "inputs", _, "edit"]
+    | ["sessions", _, "reload"]
+    | ["sessions", _, "kernel", "upgrade"]
+    | ["sessions", _, "kernel", "restart"]
+    | ["transfers", _, "finish"]
+    | ["transfers", _, "import", "occurrences"]
+    | ["transfers", _, "import", "activate"]
+    | ["mail", "forwarded"]
+    | ["mail", "forwarded", "collect"] -> Some("POST")
     ["sessions", _, "history"]
     | ["sessions", _, "history", _]
     | ["sessions", _, "history", _, _]
     | ["sessions", _, "active-output", _]
     | ["sessions", _, "context"]
-    | ["sessions", _, "context-window"]
     | ["sessions", _, "files"]
     | ["sessions", _, "changes"]
-    | ["sessions", _, "catalog"] -> Some("GET")
-    ["server", "shutdown"]
-    | ["hosts", _, "probe"]
-    | ["sessions", _, "interrupt"]
-    | ["sessions", _, "inputs", _, "cancel"]
-    | ["sessions", _, "inputs", _, "edit"]
-    | ["sessions", _, "reload"]
-    | ["sessions", _, "kernel", "upgrade"]
-    | ["sessions", _, "kernel", "restart"] -> Some("POST")
+    | ["sessions", _, "catalog"]
+    | ["transfers", "protocol"]
+    | ["transfers", "preflight"]
+    | ["transfers", _] -> Some("GET")
+    ["transfers", _, "import"] -> Some("GET, PUT")
+    ["transfers", _, "import", "segments", _] -> Some("PUT")
     ["auth", "logins", _] -> Some("GET, PUT, PATCH, DELETE")
-    ["auth", "accounts", _] -> Some("DELETE")
+    ["auth", "accounts", _] | ["auth", "keys", _] -> Some("DELETE")
     _ -> None
   }
   case methods {
@@ -1459,35 +1430,14 @@ fn protocol_server(
   req: request.Request(BitArray),
 ) -> response.Response(mist.ResponseData) {
   let outcome = {
-    use parameters <- result.try(
-      http_api.json_parameters(req, [
-        "include",
-        "limit",
-        "next",
-        "quota_provider",
-        "quota_account",
-        "quota_limit",
-        "quota_since",
-      ]),
-    )
-    use _ <- result.try(validate_server_include(parameters))
+    use _ <- result.try(http_api.json_parameters(req, []))
     use host <- result.try(
       registry.host(registry)
       |> result.replace_error(refusal.failure(refusal.DaemonShuttingDown)),
     )
-    // Clients find a live daemon through this answer, so a reading or notice
-    // list that a slow disk or a held settings lock delays is left out of it
-    // rather than making the daemon look dead.
-    use readings <- result.try(
-      case
-        within.run(handshake_extras_ms, fn() {
-          quota.latest(runtime.ledger(host))
-        })
-      {
-        Ok(found) -> result.map_error(found, refusal.unavailable)
-        Error(Nil) -> Ok([])
-      },
-    )
+    // Clients find a live daemon through this answer, so a notice list that a
+    // slow disk or a held settings lock delays is left out of it rather than
+    // making the daemon look dead.
     use dismissed <- result.try(
       case
         within.run(handshake_extras_ms, fn() { dismissed_notices(config.home) })
@@ -1506,51 +1456,7 @@ fn protocol_server(
           Error(_) -> Error(Nil)
         }
       })
-    let quota = json.array(list.take(readings, 200), http_wire.quota)
-    let fields = server_fields(instance_id, service_names, quota, dismissed)
-    let fields = case list.key_find(parameters, "include") {
-      Ok("extensions") ->
-        Ok(
-          list.append(fields, [
-            #(
-              "extension_inventory",
-              http_catalog.global_extensions(host, enabled),
-            ),
-          ]),
-        )
-      Ok("quota_history") -> {
-        use limit <- result.try(http_api.limit_parameter(parameters, 50))
-        use before <- result.try(http_api.page_offset(
-          config.token,
-          req,
-          parameters,
-          "",
-          0,
-        ))
-        use filter <- result.try(
-          quota.filter_from(parameters)
-          |> result.map_error(sdk_http_api.invalid),
-        )
-        use samples <- result.try(
-          quota.history(runtime.ledger(host), filter, before, limit + 1)
-          |> result.map_error(refusal.unavailable),
-        )
-        let shown = list.take(samples, limit)
-        let next = case list.length(samples) > limit, list.last(shown) {
-          True, Ok(last) ->
-            http_api.continuation(config.token, req, parameters, "", last.id)
-          _, _ -> json.null()
-        }
-        let page =
-          json.object([
-            #("items", json.array(shown, http_wire.quota)),
-            #("next", next),
-          ])
-        Ok([#("quota_history", page), ..fields])
-      }
-      _ -> Ok(fields)
-    }
-    use fields <- result.try(fields)
+    let fields = server_fields(instance_id, service_names, dismissed)
     Ok(sdk_http_api.reply(200, json.object(fields)))
   }
   http_api.answer(outcome)
@@ -1559,13 +1465,12 @@ fn protocol_server(
 fn server_fields(
   instance_id: String,
   service_names: List(String),
-  quota: json.Json,
   dismissed: List(String),
 ) -> List(#(String, json.Json)) {
   [
     #("instance_id", json.string(instance_id)),
     #("pid", json.int(lifecycle.os_pid())),
-    #("protocol", json.int(4)),
+    #("protocol", json.int(5)),
     #("api_digest", json.string(api_digest.digest)),
     #("state", json.string("ready")),
     #(
@@ -1622,7 +1527,6 @@ fn server_fields(
         ])
       }),
     ),
-    #("quota", quota),
     #(
       "notices",
       json.array(
@@ -1638,18 +1542,6 @@ fn server_fields(
       ),
     ),
   ]
-}
-
-fn validate_server_include(
-  parameters: List(#(String, String)),
-) -> Result(Nil, sdk_http_api.Failure) {
-  case list.key_find(parameters, "include") {
-    Error(_) if parameters == [] -> Ok(Nil)
-    Ok("quota_history") -> Ok(Nil)
-    Ok("extensions") if parameters == [#("include", "extensions")] -> Ok(Nil)
-    _ ->
-      Error(sdk_http_api.invalid("pagination requires include=quota_history"))
-  }
 }
 
 fn protocol_shutdown(

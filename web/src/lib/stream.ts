@@ -134,8 +134,6 @@ function usage(value: unknown) {
     value.cache_write_tokens,
     value.completion_tokens,
     value.total_tokens,
-    value.context_window_tokens,
-    value.cache_ttl_seconds,
     value.cache_miss_tokens,
     value.cache_drift_tokens,
   ];
@@ -250,8 +248,7 @@ const sessionPayloads = {
     optional(data.high_water, counter) &&
     optional(data.replaces_all_live, boolean) &&
     optional(data.replaces_live_ids, strings),
-  note: (data) =>
-    string(data.entry_id) && string(data.origin) && string(data.text),
+  note: (data) => string(data.origin) && string(data.text),
   // The transcript uses a message as a signal to reread durable history.
   message: (data) => record(data.entry),
 } satisfies Partial<Record<Schema['SessionEvent']['type'], PayloadCheck>>;

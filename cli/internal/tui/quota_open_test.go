@@ -11,11 +11,15 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// /quota reads the daemon's /server answer. A daemon with no accounts to poll
-// answers no readings (null), which the screen must take as settled rather
-// than a failure, and esc must return to the chat.
+// /quota reads the daemon's /usage/quota answer. A daemon with no accounts to
+// poll answers no readings, which the screen must take as settled rather than
+// a failure, and esc must return to the chat.
 func TestQuotaOpensOnADaemonWithoutReadingsAndLeaves(t *testing.T) {
 	conn := commandTestConnection(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/usage/quota" {
+			_, _ = w.Write([]byte(`{"items":[]}`))
+			return
+		}
 		testwire.WriteProblem(w, http.StatusNotFound, "not_found", r.URL.Path)
 	})
 	session := daemon.Session{ID: "s", Workspace: "/work"}

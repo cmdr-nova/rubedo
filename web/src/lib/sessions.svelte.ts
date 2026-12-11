@@ -104,7 +104,6 @@ class Sessions {
       session.id === saved.id
         ? {
             ...session,
-            configuration_resource: resource,
             configuration_etag: resource.etag,
             prompts:
               saved.prompts === undefined ? session.prompts : saved.prompts,

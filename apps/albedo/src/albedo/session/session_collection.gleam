@@ -6,11 +6,18 @@ import albedo/generated/sql/session/session_collection_sql
 import albedo/history/conversation
 import albedo/refusal.{type Refusal}
 import albedo/session/family
+import albedo/session/session_configuration
 import albedo/session/session_lookup
+import albedo/storage/mail
+import albedo/storage/session_prompts
 import albedo/workspace/worktree
+import albedo_model as types
+import albedo_sdk/prompts
+import albedo_sdk/session_identity as identity
 import albedo_sdk/session_info
 import albedo_sdk/store
 import albedo_sqlite/template.{type Predicate}
+import gleam/dict.{type Dict}
 import gleam/int
 import gleam/json
 import gleam/list
@@ -45,12 +52,25 @@ pub fn key(id id: String, opens opens: Int, activity activity: Int) -> Key {
   session_collection_sql.CollectionPageRow(id:, opens:, activity:)
 }
 
-pub type Page {
-  Page(
-    items: List(conversation.CapturedInfo),
-    next: Option(Key),
-    family: Option(family.Facts),
+pub type Item {
+  Item(
+    info: session_info.Info,
+    configuration: session_configuration.Configuration,
+    automatic_name: String,
+    family: family.Facts,
+    created_at: Option(Int),
+    activity_at: Option(Int),
+    preview: conversation.Preview,
+    blocking_reason: Option(String),
+    current_request: Option(mail.Request),
+    acp: Bool,
+    moved: Option(String),
+    pending_move: Option(#(String, String)),
   )
+}
+
+pub type Page {
+  Page(items: List(Item), next: Option(Key), family: Option(family.Facts))
 }
 
 fn value_clause(
@@ -75,9 +95,7 @@ pub fn page(
     let #(rows, group) = selected
     let limit = int.clamp(limit, 1, 200)
     let shown = list.take(rows, limit)
-    use items <- result.try(
-      list.try_map(shown, fn(key) { conversation.capture_in(db, key.id) }),
-    )
+    use items <- result.try(load_items_in(db, shown))
     Ok(Page(
       items,
       case list.length(rows) > limit {
@@ -87,6 +105,247 @@ pub fn page(
       group,
     ))
   })
+}
+
+fn load_items_in(
+  db: sqlight.Connection,
+  shown: List(Key),
+) -> Result(List(Item), Refusal) {
+  case shown {
+    [] -> Ok([])
+    _ -> {
+      let ids =
+        json.to_string(json.array(shown, fn(key) { json.string(key.id) }))
+      use rows <- result.try(
+        session_collection_sql.page_rows(db:, ids:) |> refusal.storage,
+      )
+      use selection_rows <- result.try(
+        session_collection_sql.page_selection(db:, ids:) |> refusal.storage,
+      )
+      use blocking_rows <- result.try(
+        session_collection_sql.page_blocking(db:, ids:) |> refusal.storage,
+      )
+      use move_rows <- result.try(
+        session_collection_sql.page_pending_moves(
+          db:,
+          checklist_state: "checklist",
+          ids:,
+        )
+        |> refusal.storage,
+      )
+      let child_ids =
+        list.filter_map(rows, fn(row) {
+          case row.parent {
+            Some(_) -> Ok(row.id)
+            None -> Error(Nil)
+          }
+        })
+      use #(roots, requests) <- result.try(load_child_extras_in(db, child_ids))
+      let selections = group_selections(selection_rows)
+      let blocking = group_blocking(blocking_rows)
+      let pending_moves = group_pending_moves(move_rows)
+      list.try_map(rows, fn(row) {
+        build_item(row, selections, blocking, pending_moves, roots, requests)
+      })
+    }
+  }
+}
+
+fn load_child_extras_in(
+  db: sqlight.Connection,
+  child_ids: List(String),
+) -> Result(
+  #(Dict(String, #(String, Int)), Dict(String, mail.Request)),
+  Refusal,
+) {
+  case child_ids {
+    [] -> Ok(#(dict.new(), dict.new()))
+    _ -> {
+      let ids = json.to_string(json.array(child_ids, json.string))
+      use root_rows <- result.try(
+        session_collection_sql.page_roots(db:, ids:) |> refusal.storage,
+      )
+      use request_rows <- result.try(
+        session_collection_sql.page_parent_requests(db:, ids:)
+        |> refusal.storage,
+      )
+      let roots =
+        list.fold(root_rows, dict.new(), fn(acc, row) {
+          dict.insert(acc, row.session, #(row.root_id, row.family_revision))
+        })
+      let requests =
+        list.fold(request_rows, dict.new(), fn(acc, row) {
+          dict.insert(acc, row.session, mail.Request(row.id, row.preview))
+        })
+      Ok(#(roots, requests))
+    }
+  }
+}
+
+fn group_selections(
+  rows: List(session_collection_sql.PageSelectionRow),
+) -> Dict(String, session_configuration.Selection) {
+  // Legacy rows come last, so they still win on a shared key.
+  list.fold(rows, dict.new(), fn(acc, row) {
+    let current =
+      dict.get(acc, row.session)
+      |> result.lazy_unwrap(session_configuration.empty_selection)
+    dict.insert(
+      acc,
+      row.session,
+      session_configuration.choose(
+        current,
+        row.kind,
+        row.candidate,
+        row.enabled != 0,
+      ),
+    )
+  })
+}
+
+fn group_blocking(
+  rows: List(session_collection_sql.PageBlockingRow),
+) -> Dict(String, String) {
+  list.fold(rows, dict.new(), fn(acc, row) {
+    case row.blocking_reason {
+      Some(reason) -> dict.insert(acc, row.session, reason)
+      None -> acc
+    }
+  })
+}
+
+fn group_pending_moves(
+  rows: List(session_collection_sql.PagePendingMoveRow),
+) -> Dict(String, #(String, String)) {
+  list.fold(rows, dict.new(), fn(acc, row) {
+    case dict.has_key(acc, row.session) {
+      True -> acc
+      False -> dict.insert(acc, row.session, #(row.id, row.target))
+    }
+  })
+}
+
+fn build_item(
+  row: session_collection_sql.PageSessionRow,
+  selections: Dict(String, session_configuration.Selection),
+  blocking: Dict(String, String),
+  pending_moves: Dict(String, #(String, String)),
+  roots: Dict(String, #(String, Int)),
+  requests: Dict(String, mail.Request),
+) -> Result(Item, Refusal) {
+  use metadata <- result.try(
+    session_prompts.decode_metadata_with_legacy(
+      row.persona_metadata,
+      row.has_legacy_compaction != 0,
+    )
+    |> refusal.storage,
+  )
+  let selected_prompts = option.then(metadata, fn(value) { value.prompts })
+  let assistant_name = option.then(metadata, fn(value) { value.assistant_name })
+  let info = row_info(row, selected_prompts, assistant_name)
+  let family_facts = row_family(row, roots)
+  let selection =
+    dict.get(selections, row.id)
+    |> result.lazy_unwrap(session_configuration.empty_selection)
+  let automatic_name =
+    session_configuration.clean_name(row.automatic_name) |> option.unwrap("")
+  let configuration =
+    session_configuration.Configuration(
+      row.id,
+      option.then(row.name, session_configuration.clean_name),
+      automatic_name,
+      row.workspace,
+      row.provider,
+      row.model,
+      row.effort,
+      row.fast != 0,
+      row.cyber_access,
+      row.context_window,
+      row.revision,
+      family_facts,
+      session_configuration.Preferences(
+        row.pinned != 0,
+        row.pin_order,
+        row.archived != 0,
+        row.opens,
+      ),
+      selection,
+      selected_prompts,
+      assistant_name,
+    )
+  let preview =
+    conversation.Preview(
+      row.preview_text,
+      row.transcript_count,
+      row.preview_truncated != 0,
+    )
+  Ok(Item(
+    info:,
+    configuration:,
+    automatic_name:,
+    family: family_facts,
+    created_at: row.created,
+    activity_at: row.activity,
+    preview:,
+    blocking_reason: dict.get(blocking, row.id) |> option.from_result,
+    current_request: dict.get(requests, row.id) |> option.from_result,
+    acp: row.acp == 1,
+    moved: row.moved,
+    pending_move: dict.get(pending_moves, row.id) |> option.from_result,
+  ))
+}
+
+fn row_info(
+  row: session_collection_sql.PageSessionRow,
+  prompts: Option(prompts.Metadata),
+  assistant_name: Option(String),
+) -> session_info.Info {
+  session_info.Info(
+    row.id,
+    row.info_title,
+    row.cwd,
+    row.provider,
+    row.model,
+    case row.protocol {
+      "responses" -> types.Responses
+      _ -> types.ChatCompletions
+    },
+    session_info.parse_stage(row.stage)
+      |> result.unwrap(session_info.Interrupted),
+    row.last_assistant_at,
+    row.effort,
+    row.fast != 0,
+    row.cyber_access,
+    prompts,
+    assistant_name,
+  )
+}
+
+fn row_family(
+  row: session_collection_sql.PageSessionRow,
+  roots: Dict(String, #(String, Int)),
+) -> family.Facts {
+  let #(root_id, revision) =
+    dict.get(roots, row.id) |> result.unwrap(#(row.id, row.family_revision))
+  let member = case row.parent, row.family_name, row.family_depth {
+    Some(parent), Some(name), Some(depth) ->
+      Some(identity.Member(
+        row.id,
+        parent,
+        name,
+        depth,
+        row.family_closed_at != None,
+      ))
+    _, _, _ -> None
+  }
+  family.Facts(
+    root_id,
+    member,
+    revision,
+    row.role,
+    row.started_by,
+    row.peer_closed_at != None,
+  )
 }
 
 /// Membership is one query in one snapshot, never pages across mutable ranks.

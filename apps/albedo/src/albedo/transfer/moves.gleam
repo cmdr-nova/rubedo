@@ -191,6 +191,17 @@ pub fn initialise(ledger: store.Store) -> Result(Nil, String) {
 
 // ---- records ----------------------------------------------------------------
 
+fn parse_moved(text: String) -> Result(Moved, String) {
+  json.parse(text, {
+    use host <- decode.field("host", decode.string)
+    use workspace <- decode.field("workspace", decode.string)
+    use transfer_id <- decode.field("transfer_id", decode.string)
+    use at <- decode.field("at", decode.int)
+    decode.success(Moved(host, workspace, transfer_id, at))
+  })
+  |> result.replace_error("the session's moved record does not parse")
+}
+
 /// The moved record of a session, or None while it lives here.
 pub fn moved(
   ledger: store.Store,
@@ -203,17 +214,18 @@ pub fn moved(
   )
   case rows {
     [] -> Ok(None)
-    [text, ..] ->
-      json.parse(text, {
-        use host <- decode.field("host", decode.string)
-        use workspace <- decode.field("workspace", decode.string)
-        use transfer_id <- decode.field("transfer_id", decode.string)
-        use at <- decode.field("at", decode.int)
-        decode.success(Moved(host, workspace, transfer_id, at))
-      })
-      |> result.map(Some)
-      |> result.replace_error("the session's moved record does not parse")
+    [text, ..] -> parse_moved(text) |> result.map(Some)
   }
+}
+
+/// The `moved` and `move_pending` fields from already-fetched collection columns.
+pub fn moved_fields_from(
+  moved_json: Option(String),
+  pending: Option(#(String, String)),
+) -> List(#(String, json.Json)) {
+  let record =
+    option.then(moved_json, fn(text) { parse_moved(text) |> option.from_result })
+  encode_moved_fields(record, pending)
 }
 
 /// The `moved` and `move_pending` fields of a session's representation.
@@ -231,6 +243,14 @@ pub fn moved_field(
     |> result.unwrap([])
     |> list.first
     |> option.from_result
+    |> option.map(fn(pending) { #(pending.id, pending.target) })
+  encode_moved_fields(record, pending)
+}
+
+fn encode_moved_fields(
+  record: Option(Moved),
+  pending: Option(#(String, String)),
+) -> List(#(String, json.Json)) {
   [
     #(
       "moved",
@@ -247,8 +267,8 @@ pub fn moved_field(
       "move_pending",
       json.nullable(pending, fn(pending) {
         json.object([
-          #("transfer_id", json.string(pending.id)),
-          #("host", json.string(relays.target_host(pending.target))),
+          #("transfer_id", json.string(pending.0)),
+          #("host", json.string(relays.target_host(pending.1))),
         ])
       }),
     ),

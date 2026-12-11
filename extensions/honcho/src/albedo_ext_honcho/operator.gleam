@@ -87,8 +87,13 @@ pub fn service(
         Error(api.Failure(404, "not_found", "Unknown session")),
       )
       let access = ledger.Access(daemon.storage, attachment)
-      use _ <- result.try(case req.method {
-        http.Get -> api.empty_body(req)
+      case req.method {
+        http.Get -> {
+          use _ <- result.try(api.empty_body(req))
+          status(access, session)
+          |> result.map(api.reply(200, _))
+          |> result.map_error(api.Failure(503, "storage_unavailable", _))
+        }
         http.Post -> {
           use action <- result.try(api.body(
             req,
@@ -99,17 +104,18 @@ pub fn service(
             !list.contains(actions, action),
             Error(api.Failure(400, "invalid_action", "Unknown Honcho action")),
           )
-          use _ <- result.map(
+          use _ <- result.try(
             change(manager, access, session, action)
             |> result.map_error(api.Failure(409, "honcho_conflict", _)),
           )
           daemon.invalidate([session_url(session)], [session], False)
+          status(access, session)
+          |> result.map(api.reply(200, _))
+          |> result.map_error(api.Failure(503, "storage_unavailable", _))
         }
-        _ -> Error(api.Failure(405, "method_not_allowed", "Use GET or POST"))
-      })
-      status(access, session)
-      |> result.map(api.reply(200, _))
-      |> result.map_error(api.Failure(503, "storage_unavailable", _))
+        _ ->
+          Ok(api.method_not_allowed([http.Get, http.Post], "Use GET or POST"))
+      }
     }),
   )
 }

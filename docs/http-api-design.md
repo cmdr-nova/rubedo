@@ -1,7 +1,7 @@
 # HTTP API behavior
 
 This guide describes ordering, retries, recovery, and caller obligations for
-daemon protocol 4. [OpenAPI](openapi.yaml) owns exact routes, methods, request
+daemon protocol 5. [OpenAPI](openapi.yaml) owns exact routes, methods, request
 fields, response fields, variants, and limits. Its document-format version is
 separate from the daemon protocol version.
 
@@ -316,8 +316,9 @@ optional operations check their advertised capability before invocation.
 connection boundary.
 
 Quota readings retain their account, observation time, source, and safe failure
-details. An unknown percentage remains unknown, and the optional history view is
-paged. See [quota observations](../robot-docs/quota.md) and the parameters on
+details. An unknown percentage remains unknown. `GET /usage/quota` answers the
+latest reading of each limit, and `GET /usage/quota/history` pages saved
+readings. See [quota observations](../robot-docs/quota.md) and the parameters on
 the OpenAPI operation.
 
 Reading a notice does not dismiss it. Dismissal is a shared UI setting.
@@ -369,10 +370,10 @@ explicitly affects new sessions, and removing the selected default requires a
 replacement or an explicit removal in the same patch.
 
 Per-model raised-cap and compact-at choices affect subsequent prepared requests.
-Clients use the returned `cap_key` rather than constructing one. A compact-at
-choice supplies the compaction window when the model has no known window, while
-a known model window caps the saved value. Existing requests retain their
-captured settings.
+Both are keyed by the model `id` the catalog returns. A compact-at choice
+supplies the compaction window when the model has no known window, while a known
+model window caps the saved value. Existing requests retain their captured
+settings.
 
 Capability selection uses candidate IDs and the observed catalog revision. The
 daemon resolves IDs to persisted preference keys, which prevents stale discovery
@@ -499,9 +500,11 @@ content keep using the single-entry route.
 `GET /sessions/{session_id}/context` describes the latest actual prepared
 request and never prepares a new one. The summary has
 `state: "pending"|"ready"`, nullable `snapshot_id`, capture time, provider,
-model, protocol, context-window tokens, compaction observations, and sections.
-Each section contains ID, label, kind, source, item count, UTF-8 byte count,
-page count, and bounded preview. Pending state contains a reason.
+model, protocol, compaction observations, sections, and `window`. Each section
+contains ID, label, kind, source, item count, UTF-8 byte count, page count, and
+bounded preview. Pending state contains a reason. `window` names the session's
+own window, the model's, the effective one compaction measures against, and its
+source. It is answered in both states, because it needs no prepared request.
 
 `GET /sessions/{session_id}/context/{snapshot_id}/sections/{section_id}`
 requires a zero-based `page` query parameter. A page has `text`, omitted-content

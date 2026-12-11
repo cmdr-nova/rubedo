@@ -35,7 +35,7 @@ func (fake *promptSelectionDaemon) serve(w http.ResponseWriter, r *http.Request)
 	if r.Method != http.MethodGet {
 		fake.writes = append(fake.writes, r.Method+" "+r.URL.Path)
 	}
-	configuration := testwire.Session(id, testwire.GenerationA, 0)["configuration_resource"].(map[string]any)
+	configuration := testwire.Configuration(id)
 	switch {
 	case r.URL.Path == "/server":
 		_, _ = io.WriteString(w, testwire.Server)

@@ -229,9 +229,11 @@ and the web client in the same change as a route's shape. See
 [HTTP services](plugins.md#http-services).
 
 A daemon route that clients use to find a live daemon must not wait unboundedly
-on such work. `GET /server` omits quota readings and the dismissed-notice filter
-when they take longer than 1.5 seconds, while still failing immediately on a
-real error. The workspace routes refuse a local folder read after 30 seconds.
+on such work. `GET /server` omits the dismissed-notice filter when it takes
+longer than 1.5 seconds, while still failing immediately on a real error. Keep
+slow reads such as quota readings on their own routes (`GET /usage/quota`), not
+on the handshake. The workspace routes refuse a local folder read after 30
+seconds.
 
 ## Preserve extension lifecycle boundaries
 

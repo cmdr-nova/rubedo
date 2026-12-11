@@ -33,7 +33,7 @@ func TestConfigurationEditsConsumeNarrowResponseWithoutAnotherRead(t *testing.T)
 	for _, name := range []string{"rename", "effort", "window", "acp-window"} {
 		t.Run(name, func(t *testing.T) {
 			var requests []string
-			configuration := canonicalSession("s", generationA, 0)["configuration_resource"].(map[string]any)
+			configuration := canonicalConfig("s")
 			configuration["etag"] = `"seen"`
 			conn := controlledConnection(t, func(w http.ResponseWriter, r *http.Request) {
 				requests = append(requests, r.Method)

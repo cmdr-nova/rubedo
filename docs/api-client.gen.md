@@ -330,12 +330,6 @@ Documented HTTP problem codes:
 
 Recovery: `safe-read`.
 
-## getContextWindow
-
-`GET /sessions/{session_id}/context-window`
-
-Recovery: `safe-read`.
-
 ## getContextSection
 
 `GET /sessions/{session_id}/context/{snapshot_id}/sections/{section_id}`
@@ -345,12 +339,6 @@ Recovery: `safe-read`.
 ## watchSession
 
 `GET /sessions/{session_id}/events`
-
-Recovery: `safe-read`.
-
-## getFastMode
-
-`GET /sessions/{session_id}/fast-mode`
 
 Recovery: `safe-read`.
 
@@ -650,27 +638,6 @@ Recovery: `no-automatic-replay`.
 
 ACP sessions: any client.
 
-## moveSessionWorkspace
-
-`POST /sessions/{session_id}/workspace`
-
-Recovery: `no-automatic-replay`.
-
-ACP sessions: only the editor that holds the attachment.
-
-Documented HTTP problem codes:
-
-- `invalid_request`
-- `precondition_required`
-- `precondition_failed`
-- `configuration_changed`
-- `family_changed`
-- `workspace_invalid`
-- `workspace_unavailable`
-- `session_busy`
-- `session_not_found`
-- `request_unavailable`
-
 ## getSettings
 
 `GET /settings`
@@ -852,6 +819,18 @@ Recovery: `no-automatic-replay`.
 ## getUsage
 
 `GET /usage`
+
+Recovery: `safe-read`.
+
+## getQuota
+
+`GET /usage/quota`
+
+Recovery: `safe-read`.
+
+## getQuotaHistory
+
+`GET /usage/quota/history`
 
 Recovery: `safe-read`.
 

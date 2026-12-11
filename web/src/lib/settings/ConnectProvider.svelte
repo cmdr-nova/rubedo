@@ -63,9 +63,7 @@
       : undefined,
   );
   const efforts = $derived(
-    flow.list
-      ?.find((model) => model.id === flow.pick.model)
-      ?.efforts.map((effort) => effort.id) ?? [],
+    flow.list?.find((model) => model.id === flow.pick.model)?.efforts ?? [],
   );
   const keyNeeded = $derived(
     !!flow.option &&

@@ -194,8 +194,8 @@ func TestFailedCompactionIsReportedInTheTurn(t *testing.T) {
 	s.prompt(request{ID: json.RawMessage("9")}, []json.RawMessage{json.RawMessage(`{"type":"text","text":"/compact"}`)})
 	<-b.called
 	messages := writtenUpdates(t, s, backend)
-	// The writer can deliver the failed update before enqueueing the response.
-	if len(messages) == 1 && messages[0]["method"] == "session/update" {
+	// The writer can deliver failed updates before enqueueing the response.
+	if len(messages) == 0 || messages[len(messages)-1]["method"] == "session/update" {
 		messages = append(messages, readResponse(t, backend.written, 9))
 	}
 	last := messages[len(messages)-1]

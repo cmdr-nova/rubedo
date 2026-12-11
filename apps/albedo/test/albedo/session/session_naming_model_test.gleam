@@ -589,8 +589,7 @@ pub fn a_stop_cancels_the_title_only_within_its_boundary_test_() -> albedo_prope
     let assert Ok(_) =
       session.interrupt_captured(
         harness.session,
-        current.status.run_id,
-        boundary,
+        Some(#(current.status.run_id, boundary)),
       )
     process.send(release, Nil)
     let want = case stale {

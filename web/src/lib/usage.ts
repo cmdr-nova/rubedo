@@ -2,7 +2,7 @@ import type { Quota, UsageSummary } from './api';
 import type { UsageDays } from './usageWatch';
 
 // What the daemon says was used (`GET /usage`) and what the providers say is
-// left (the quota readings on `GET /server`), made ready to draw: short counts,
+// left (the quota readings on `GET /usage/quota`), made ready to draw: short counts,
 // day names in the client's own days, bars as exact shares, and the standing of
 // each limit. The usage window and the top-bar menu both draw from this.
 

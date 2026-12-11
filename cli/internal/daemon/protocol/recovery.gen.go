@@ -267,13 +267,9 @@ func OperationRecovery(operation string) RecoveryPolicy {
 		return RecoveryPolicy("refresh-before-edit")
 	case "getContext":
 		return RecoveryPolicy("safe-read")
-	case "getContextWindow":
-		return RecoveryPolicy("safe-read")
 	case "getContextSection":
 		return RecoveryPolicy("safe-read")
 	case "watchSession":
-		return RecoveryPolicy("safe-read")
-	case "getFastMode":
 		return RecoveryPolicy("safe-read")
 	case "patchFastMode":
 		return RecoveryPolicy("refresh-before-edit")
@@ -338,8 +334,6 @@ func OperationRecovery(operation string) RecoveryPolicy {
 	case "putUpload":
 		return RecoveryPolicy("repeat-identical-intent")
 	case "recordVisit":
-		return RecoveryPolicy("no-automatic-replay")
-	case "moveSessionWorkspace":
 		return RecoveryPolicy("no-automatic-replay")
 	case "getSettings":
 		return RecoveryPolicy("safe-read")
@@ -413,6 +407,10 @@ func OperationRecovery(operation string) RecoveryPolicy {
 		return RecoveryPolicy("no-automatic-replay")
 	case "getUsage":
 		return RecoveryPolicy("safe-read")
+	case "getQuota":
+		return RecoveryPolicy("safe-read")
+	case "getQuotaHistory":
+		return RecoveryPolicy("safe-read")
 	case "getWorkspaces":
 		return RecoveryPolicy("safe-read")
 	default:
@@ -428,7 +426,6 @@ const (
 	ProblemCompactionUnknown     = "compaction_unknown"
 	ProblemConfigurationChanged  = "configuration_changed"
 	ProblemContinuationExpired   = "continuation_expired"
-	ProblemFamilyChanged         = "family_changed"
 	ProblemIdConflict            = "id_conflict"
 	ProblemIdentityExpired       = "identity_expired"
 	ProblemIdentityInvalid       = "identity_invalid"
@@ -454,8 +451,6 @@ const (
 	ProblemShakeRefused          = "shake_refused"
 	ProblemUnsupportedMediaType  = "unsupported_media_type"
 	ProblemUploadsFull           = "uploads_full"
-	ProblemWorkspaceInvalid      = "workspace_invalid"
-	ProblemWorkspaceUnavailable  = "workspace_unavailable"
 )
 
 // Failed reports a domain failure after admission, independently of HTTP status.

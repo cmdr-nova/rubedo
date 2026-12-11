@@ -270,7 +270,7 @@ func (m *ModelPickerModel) effort(r modelRow) string {
 func (m *ModelPickerModel) unsupported(r modelRow, choice string) bool {
 	effective := reasoningEffort(choice, r.model.DefaultEffort, m.rowProfileEffort(r))
 	usesAdapterDefault := r.model.DefaultEffortSource == "albedo" && (choice == "default" || choice == "inherit" && !profileEffort(m.rowProfileEffort(r)))
-	return effective != "" && r.model.CapKey != "" && !slices.Contains(r.model.Efforts, effective) && !usesAdapterDefault
+	return effective != "" && r.model.Listed && !slices.Contains(r.model.Efforts, effective) && !usesAdapterDefault
 }
 
 func (m *ModelPickerModel) defaultLevel(r modelRow) string {
@@ -438,11 +438,11 @@ func raisable(model daemon.Model) bool {
 
 // Wait for the catalog before resolving unlisted IDs individually.
 func (m *ModelPickerModel) compactable(r modelRow) bool {
-	return r.model.CapKey != "" || (m.Conn != nil && !m.catalog(r.profile).loading)
+	return r.model.Listed || (m.Conn != nil && !m.catalog(r.profile).loading)
 }
 
 func (m *ModelPickerModel) editWindow(r modelRow) (ModelPickerModel, tea.Cmd) {
-	if r.model.CapKey == "" {
+	if !r.model.Listed {
 		ctx, conn, sessionID, generation := m.readCtx, m.Conn, m.SessionID, m.Generation
 		return *m, func() tea.Msg {
 			model, err := daemon.SessionProfileModel(ctx, conn, sessionID, r.profile, r.model.ID)
@@ -488,7 +488,7 @@ func (m *ModelPickerModel) Update(msg tea.Msg) (ModelPickerModel, tea.Cmd) {
 
 func (m *ModelPickerModel) handleWindowLoaded(msg modelWindowLoadedMsg) (ModelPickerModel, tea.Cmd) {
 	r, ok := m.highlighted()
-	if msg.generation != m.Generation || !ok || msg.profile != r.profile || msg.id != r.model.ID || r.model.CapKey != "" || m.confirm.Asking() {
+	if msg.generation != m.Generation || !ok || msg.profile != r.profile || msg.id != r.model.ID || r.model.Listed || m.confirm.Asking() {
 		return *m, nil
 	}
 	if msg.err != nil {
@@ -590,7 +590,7 @@ func (m *ModelPickerModel) toggleCapRaise() (ModelPickerModel, tea.Cmd, bool) {
 	if !ok || !raisable(r.model) {
 		return *m, nil, false
 	}
-	next, cmd := m.saveCaps(daemon.ModelCapsRequest{CapKey: r.model.CapKey, Raise: new(!r.model.Raised)})
+	next, cmd := m.saveCaps(daemon.ModelCapsRequest{Model: r.model.ID, Raise: new(!r.model.Raised)})
 	return next, cmd, true
 }
 
@@ -681,7 +681,7 @@ func (m *ModelPickerModel) updateEdit(msg tea.KeyPressMsg) (ModelPickerModel, te
 		}
 		m.editing = false
 		if tokens != r.model.CompactAt {
-			return m.saveCaps(daemon.ModelCapsRequest{CapKey: r.model.CapKey, CompactAt: &tokens})
+			return m.saveCaps(daemon.ModelCapsRequest{Model: r.model.ID, CompactAt: &tokens})
 		}
 	default:
 		var cmd tea.Cmd
@@ -725,7 +725,7 @@ func (m *ModelPickerModel) applyCaps(caps daemon.ModelCapsRequest) {
 		c := &m.catalogs[i]
 		c.models = slices.Clone(c.models)
 		for j := range c.models {
-			if c.models[j].CapKey != caps.CapKey {
+			if c.models[j].ID != caps.Model {
 				continue
 			}
 			if caps.Raise != nil {

@@ -67,7 +67,7 @@ kill the kernel processes prevent reconnection.
 A protocol 2 daemon has no `/server` resource. When that route returns 404 and
 `daemon.json` reports a different protocol, discovery reports incompatibility.
 It preserves the record and does not authorize attachment, shutdown, or launch.
-Stop that daemon with its matching client, then launch the protocol 4 client.
+Stop that daemon with its matching client, then launch the protocol 5 client.
 The current client does not call older API routes.
 
 ## Pairing process
@@ -529,7 +529,7 @@ no rediscovery callback when the endpoint is fixed. A local client can supply
 recovery uses the supplied callback and validates the new endpoint before
 installing it. It does not know the client's home directory or executable.
 
-Attachment requires protocol 4 and the `durable_inputs`, `session_replay`,
+Attachment requires protocol 5 and the `durable_inputs`, `session_replay`,
 `collection_invalidation`, and `tool_progress` capabilities. `session_replay`
 requires version 2. The other required capabilities use version 1. Optional
 features check their own capabilities. Authentication, malformed server

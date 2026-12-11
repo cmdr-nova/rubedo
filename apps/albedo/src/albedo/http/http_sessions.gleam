@@ -582,10 +582,16 @@ fn get_snapshot_or_events(
   watching: Bool,
   live: request.Request(mist.Connection),
 ) -> Result(response.Response(mist.ResponseData), sdk_http_api.Failure) {
+  // A snapshot read is for its live state, so it carries history only when
+  // asked; a follow replays the recent tail by default.
+  let default_tail = case watching {
+    True -> 100
+    False -> 0
+  }
   use tail <- result.try(sdk_http_api.integer_parameter(
     parameters,
     "tail",
-    100,
+    default_tail,
     200,
   ))
   use after <- result.try(http_session_stream.cursor(parameters, watching))
@@ -1112,18 +1118,21 @@ fn context_summary_or_section(
       )
       Ok(sdk_http_api.reply(200, http_wire.context_page(section)))
     }
-    _ -> Ok(sdk_http_api.reply(200, http_wire.context(snapshot)))
+    _ -> {
+      use window <- result.try(
+        session.read_compact_at(worker) |> result.map_error(refusal.unavailable),
+      )
+      Ok(sdk_http_api.reply(200, http_wire.context(snapshot, window)))
+    }
   }
 }
 
 pub fn patch(
-  config: Config,
   registry: Subject(Message),
   id: String,
   req: request.Request(BitArray),
-  moving: Bool,
 ) -> response.Response(mist.ResponseData) {
-  http_session_actions.patch(config, registry, id, req, moving)
+  http_session_actions.patch(registry, id, req)
 }
 
 pub fn fast_mode(
@@ -1144,14 +1153,6 @@ pub fn delete(
 }
 
 /// The window a session compacts against: its own, else its model's.
-pub fn context_window(
-  registry: Subject(Message),
-  id: String,
-  req: request.Request(BitArray),
-) -> response.Response(mist.ResponseData) {
-  http_session_actions.context_window(registry, id, req)
-}
-
 pub fn media(
   registry: Subject(Message),
   id: String,
@@ -1209,9 +1210,8 @@ pub fn reload(
   registry: Subject(Message),
   id: String,
   req: request.Request(BitArray),
-  reload_personas: fn(String) -> response.Response(mist.ResponseData),
 ) -> response.Response(mist.ResponseData) {
-  http_session_actions.reload(registry, id, req, reload_personas)
+  http_session_actions.reload(registry, id, req)
 }
 
 pub fn retitle(

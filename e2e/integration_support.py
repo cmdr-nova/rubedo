@@ -19,15 +19,10 @@ def change(app: Albedo, session: str, fields: dict[str, Any]) -> Any:
         etag = response.headers["ETag"]
     if "workspace" in fields:
         fields = {**fields, "family_revision": app.family_revision(session)}
-    route = (
-        f"/sessions/{session}/workspace"
-        if "workspace" in fields
-        else f"/sessions/{session}/configuration"
-    )
     with app.api(
-        route,
+        f"/sessions/{session}/configuration",
         fields,
-        method="POST" if "workspace" in fields else "PATCH",
+        method="PATCH",
         headers={"If-Match": etag},
     ) as response:
         return json.load(response)

@@ -177,13 +177,12 @@ def test_a_settings_save_reaches_sessions() -> None:
         # A default every session inherits changes the inventory and the
         # desired composition, and lists the sessions behind it when asked,
         # but prepares or reconfigures none of them.
-        assert "extension_inventory" not in settings.read("/server")
         extensions = settings.patch("extensions", {"defaults": {"view": True}})
         assert extensions["application"]["composition_changed"]
-        inventory = settings.read("/server?include=extensions")["extension_inventory"]
+        inventory = settings.read("/settings/extensions")["inventory"]
         assert next(item for item in inventory if item["id"] == "view")["enabled"]
         after = settings.read(f"/sessions/{settings.session}")
-        assert before["configuration_resource"] == after["configuration_resource"]
+        assert before["configuration_etag"] == after["configuration_etag"]
         assert before["kernel"] == after["kernel"]
         assert pending() == set(sessions)
         # A reload brings one session up to date; the rest stay listed.

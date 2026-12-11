@@ -122,6 +122,10 @@ pub fn dispatch(
       notify(daemon, settled.session)
       Ok(api.reply(200, types.set_to_json(settled)))
     }
+    _, ["sessions", _] | _, ["sets", _] ->
+      Ok(api.method_not_allowed([Get], "unsupported questions method"))
+    _, ["sets", _, "answer"] | _, ["sets", _, "dismiss"] ->
+      Ok(api.method_not_allowed([Post], "unsupported questions method"))
     _, _ -> Error(api.Failure(404, "not_found", "unknown questions endpoint"))
   }
 }

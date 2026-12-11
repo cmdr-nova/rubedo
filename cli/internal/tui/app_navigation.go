@@ -170,8 +170,7 @@ func (m *Workspace) moved(msg FolderMovedMsg) tea.Cmd {
 		return m.refusedConfigurationCmd(msg.Err)
 	}
 	if msg.Session != nil && msg.Session.ETag != "" {
-		captured := *msg.Session
-		m.ActiveSession = &captured
+		m.ActiveSession.ETag = msg.Session.ETag
 	}
 	m.ActiveSession.Workspace, m.ActiveSession.Location, m.Workspace = msg.Workspace, msg.Location, msg.Workspace
 	m.updateSession(*m.ActiveSession)

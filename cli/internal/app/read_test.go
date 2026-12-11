@@ -20,10 +20,14 @@ func TestReadFlattensHistoryPagesInChronologicalOrder(t *testing.T) {
 		switch r.URL.Path {
 		case "/sessions":
 			_ = json.NewEncoder(w).Encode(map[string]any{"items": []any{testwire.Session("s", testwire.GenerationA, 0)}, "next": nil})
-		case "/sessions/s":
+		case "/sessions/s/status":
 			session := testwire.Session("s", testwire.GenerationA, 0)
 			session["status"].(map[string]any)["phase"] = "preparing"
-			_ = json.NewEncoder(w).Encode(session)
+			read := map[string]any{"glances": []any{}}
+			for _, field := range []string{"id", "cursor", "status", "kernel", "usage"} {
+				read[field] = session[field]
+			}
+			_ = json.NewEncoder(w).Encode(read)
 		case "/sessions/s/history":
 			cursor := r.URL.Query().Get("before")
 			cursors = append(cursors, cursor)

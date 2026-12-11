@@ -477,7 +477,7 @@ func Launch(parent context.Context, options LocalOptions) (*daemon.Connection, e
 	return launchLocal(parent, options, nil)
 }
 
-// Upgrade stops only the exact authenticated protocol 4 daemon approved by the caller.
+// Upgrade stops only the exact authenticated protocol 5 daemon approved by the caller.
 func Upgrade(parent context.Context, options LocalOptions, approved daemon.ConnectionSnapshot) (*daemon.Connection, error) {
 	return launchLocal(parent, options, &approved)
 }

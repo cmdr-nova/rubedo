@@ -104,7 +104,7 @@ test('an account without its provider is not asked for', async (t) => {
   assert.equal(query.has('account'), false);
 });
 
-test('limits come from the server read, and a daemon that polls none sends null', async (t) => {
+test('limits come from the quota read, and a daemon that polls none sends none', async (t) => {
   const limit = {
     provider: 'anthropic',
     account_id: 'me@example.com',
@@ -112,10 +112,10 @@ test('limits come from the server read, and a daemon that polls none sends null'
     label: '5 hour',
     used_percent: 40,
   };
-  let asked = stub(t, { quota: [limit] });
+  const asked = stub(t, { items: [limit] });
   assert.deepEqual(await api.getLimits(), [limit]);
-  assert.equal(read(asked).path, '/api/server');
+  assert.equal(read(asked).path, '/api/usage/quota');
 
-  asked = stub(t, { quota: null });
+  stub(t, { items: [] });
   assert.deepEqual(await api.getLimits(), []);
 });

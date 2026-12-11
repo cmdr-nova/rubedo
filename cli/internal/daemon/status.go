@@ -76,16 +76,6 @@ func (status *AgentStatus) ApplyKernel(kernel protocol.Kernel) {
 	status.KernelInstanceID = kernel.InstanceID
 }
 
-func (c *ChatClient) GetStatus(ctx context.Context) (*AgentStatus, error) {
-	session, err := c.GetSession(ctx)
-	if err != nil {
-		return nil, err
-	}
-	status := session.Status
-	status.InputOrder = session.wire.InputOrder
-	return &status, nil
-}
-
 func (c *ChatClient) GetSession(ctx context.Context) (Session, error) {
 	return GetSession(ctx, c.conn, c.agentID)
 }

@@ -200,18 +200,23 @@ func MoveSession(ctx context.Context, conn *Connection, id, workspace string, co
 	if err != nil {
 		return result, err
 	}
-	headers.Set("Content-Type", "application/json")
+	headers.Set("Content-Type", "application/merge-patch+json")
+	body := protocol.SessionPatch{
+		Workspace:      protocol.SetPatch(workspace),
+		FamilyRevision: protocol.SetPatch(condition.FamilyRevision),
+	}
 	err = executeMutation(ctx, conn, operation{Name: "move session workspace", Headers: headers, BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
-		return protocol.NewMoveSessionWorkspaceRequestWithBody(base, id, &protocol.MoveSessionWorkspaceParams{IfMatch: condition.ETag}, "application/json", body)
-	}, Body: protocol.WorkspaceMoveRequest{Workspace: workspace, FamilyRevision: condition.FamilyRevision}, Policy: noRecovery}, []int{200}, func(data []byte, _ int) error {
-		var change protocol.SessionChange
+		return protocol.NewPatchSessionRequestWithBody(base, id, &protocol.PatchSessionParams{IfMatch: condition.ETag}, "application/merge-patch+json", body)
+	}, Body: body, Policy: noRecovery}, []int{200}, func(data []byte, _ int) error {
+		var change protocol.SessionConfigurationChange
 		if decodeErr := decodeRequired(data, &change); decodeErr != nil {
 			return decodeErr
 		}
-		if validateErr := validateSession(change.Session); validateErr != nil {
-			return validateErr
+		result = Session{
+			ID:        change.Resource.Value.ID,
+			ETag:      change.Resource.ETag,
+			Workspace: change.Resource.Value.Workspace,
 		}
-		result = sessionValue(change.Session)
 		return nil
 	})
 	return result, err

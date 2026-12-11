@@ -121,8 +121,7 @@
     const targetWorkspace = session.workspace ?? '';
     const selectedValue = value;
     const useDefaults = applyDefaults;
-    const observedEtag =
-      session.configuration_etag ?? session.configuration_resource?.etag ?? '';
+    const observedEtag = session.configuration_etag;
     const choice = choices.find((persona) => persona.id === selectedValue);
     const request = ++applyRequest;
     const isCurrent = () =>

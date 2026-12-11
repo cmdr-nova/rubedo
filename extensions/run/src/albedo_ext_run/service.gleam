@@ -137,8 +137,10 @@ pub fn dispatch(
     }
     _, ["sessions", _, "jobs"], _
     | _, ["sessions", _, "jobs", "recent"], _
-    | _, _, Ok(_)
-    -> Error(api.Failure(405, "method_not_allowed", "unsupported job method"))
+    | _, _, Ok(#(_, _, "output"))
+    -> Ok(api.method_not_allowed([Get], "unsupported job method"))
+    _, _, Ok(#(_, _, "stop")) ->
+      Ok(api.method_not_allowed([Post], "unsupported job method"))
     _, _, _ -> Error(api.Failure(404, "not_found", "job resource not found"))
   }
 }

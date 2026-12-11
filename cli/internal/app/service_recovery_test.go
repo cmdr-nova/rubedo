@@ -27,7 +27,7 @@ func TestStopDaemonDoesNotRecoverAuthenticationRefusal(t *testing.T) {
 			testwire.WriteProblem(writer, http.StatusForbidden, "authentication_required", "invalid bearer")
 		case "/server":
 			healthProbes.Add(1)
-			_, _ = writer.Write([]byte(`{"instance_id":"replacement","protocol":4,"state":"ready","capabilities":{"durable_inputs":1,"session_replay":2,"collection_invalidation":1,"tool_progress":1},"build":null,"digest":null,"extensions":[],"quota":[],"notices":[]}`))
+			_, _ = writer.Write([]byte(`{"instance_id":"replacement","protocol":5,"state":"ready","capabilities":{"durable_inputs":1,"session_replay":2,"collection_invalidation":1,"tool_progress":1},"build":null,"digest":null,"extensions":[],"notices":[]}`))
 		default:
 			t.Errorf("unexpected request %s", request.URL.Path)
 			writer.WriteHeader(http.StatusNotFound)

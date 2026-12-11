@@ -36,7 +36,7 @@ pub fn dispatch(
       ))
     }
     _, ["loads"] ->
-      Error(api.Failure(405, "method_not_allowed", "skill loads are read-only"))
+      Ok(api.method_not_allowed([Get], "skill loads are read-only"))
     _, _ -> Error(api.Failure(404, "not_found", "skills resource not found"))
   }
 }

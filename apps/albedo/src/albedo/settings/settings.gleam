@@ -1517,31 +1517,18 @@ fn group_etag(
     |> result.replace_error(invalid()),
   )
   use _ <- result.try(ensure(revision >= 0, invalid()))
-  use observed <- result.try(observed(name, value))
   Ok(
     etag.strong(
       encode(
         dynamic_of(
           dict.from_list([
-            #("value", observed),
+            #("value", value),
             #("revision", dynamic.int(revision)),
           ]),
         ),
       ),
     ),
   )
-}
-
-/// The cache priors list every profile's model, so a model switch would stale
-/// a cap edit made against the models group it did not touch.
-fn observed(name: String, value: Dynamic) -> Result(Dynamic, Refusal) {
-  case name {
-    "models" -> {
-      use fields <- result.try(object_or_invalid(value))
-      Ok(dynamic_of(dict.delete(fields, "cache_ttl_priors")))
-    }
-    _ -> Ok(value)
-  }
 }
 
 /// Run `run` under the settings lock. A busy lock or an incomplete recovery

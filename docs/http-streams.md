@@ -156,8 +156,9 @@ marker, and clients replace provisional chunks together with that publication.
 storage failure. Generation, model step, and attempt separate live identities.
 Model retry can end an attempt without creating another user input.
 
-Family mail events are durable notes with nullable
-`mail: { "mail_id": ..., "sender_session_id": ..., "receiver_session_id": ..., "kind": ..., "bytes": ... }`.
+Session `note` events carry only `origin` and `text`. Family mail identities
+travel on collection `mail` events as
+`{ "mail_id": ..., "sender_session_id": ..., "receiver_session_id": ..., "kind": ..., "bytes": ... }`.
 `sender_session_id` is null for external senders. `kind` is `task`, `request`,
 `message`, `result`, `unreviewed`, `webhook`, or `event`.
 
@@ -257,7 +258,7 @@ Status, current progress, activity, and cursor are captured together and replace
 the row's live state together. The cursor matches the summary cursor, so
 separate updates cannot share a cursor while replacing only one of those fields.
 
-Collection `mail` events carry the same mail metadata as session notes, without
+Collection `mail` events carry the mail metadata described above, without
 message text. Peer labels come from session summaries, and unknown peer IDs
 trigger a metadata read. These animation events have no replay guarantee. Scope
 filters cover both entry and removal, including a workspace change moving a row

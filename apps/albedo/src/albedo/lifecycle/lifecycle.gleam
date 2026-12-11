@@ -174,7 +174,7 @@ pub fn ready(
     #("port", json.int(port)),
     #("webhook_port", json.int(webhook_port)),
     #("token", json.string(token)),
-    #("version", json.int(4)),
+    #("version", json.int(5)),
     ..list.append(build, digest)
   ]
   |> json.object

@@ -135,7 +135,7 @@
 
   const knownEfforts = $derived(
     (shownModel && modelEfforts?.profile === shownProfile
-      ? modelEfforts.byModel.get(shownModel)?.efforts.map((e) => e.id)
+      ? modelEfforts.byModel.get(shownModel)?.efforts
       : undefined) ?? [],
   );
 

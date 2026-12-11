@@ -1,9 +1,9 @@
-# Daemon protocol 4. See http-api-design.md for behavioral semantics.
+# Daemon protocol 5. See http-api-design.md for behavioral semantics.
 openapi: 3.2.1
 info:
   title: Albedo daemon API
-  version: 4.0.0
-  summary: 'Protocol 4: typed HTTP resources and SSE.'
+  version: 5.0.0
+  summary: 'Protocol 5: typed HTTP resources and SSE.'
   description:
     This file owns daemon request and response shapes. http-api-design.md owns
     ordering, atomicity, retry and recovery behavior. Server and clients switch
@@ -1605,7 +1605,6 @@ paths:
                     extensions:
                       - name: work
                         version: 1
-                    quota: null
                     notices: []
         '400':
           $ref: '#/components/responses/Problem400'
@@ -1621,50 +1620,8 @@ paths:
           $ref: '#/components/responses/Problem503'
       description:
         No startup or replacement. Authentication and protocol failures remain
-        actionable errors. Pagination is valid only with include=quota_history.
-      parameters:
-        - name: include
-          in: query
-          required: false
-          schema:
-            type: string
-            enum:
-              - quota_history
-              - extensions
-        - $ref: '#/components/parameters/Limit'
-        - $ref: '#/components/parameters/Next'
-        - name: quota_provider
-          in: query
-          required: false
-          description:
-            Exact provider ID to filter quota history. Requires
-            include=quota_history, quota_account, and quota_limit.
-          schema:
-            type: string
-        - name: quota_account
-          in: query
-          required: false
-          description:
-            Exact account label to filter quota history. Requires
-            include=quota_history, quota_provider, and quota_limit.
-          schema:
-            type: string
-        - name: quota_limit
-          in: query
-          required: false
-          description:
-            Exact limit ID to filter quota history. Requires
-            include=quota_history, quota_provider, and quota_account.
-          schema:
-            type: string
-        - name: quota_since
-          in: query
-          required: false
-          description:
-            Filter quota history to observations at or after this RFC 3339 UTC
-            timestamp. Requires include=quota_history and the limit filter trio.
-          schema:
-            $ref: '#/components/schemas/Timestamp'
+        actionable errors.
+      parameters: []
       x-albedo-audience: client
       x-albedo-recovery: safe-read
   /server/shutdown:
@@ -2233,15 +2190,14 @@ paths:
   /settings:
     get:
       operationId: getSettings
-      summary: Read shared settings or one canonical group
+      summary: Read every shared settings group with each group's validator
       tags:
         - settings
       responses:
         '200':
-          description: Successful result.
-          headers:
-            ETag:
-              $ref: '#/components/headers/ETag'
+          description:
+            Every group, read together under the settings lock; group_resources
+            holds the validator each group's PATCH takes.
           content:
             application/json:
               schema:
@@ -2260,6 +2216,103 @@ paths:
           $ref: '#/components/responses/Problem503'
       description: Return aggregate settings with canonical group resources.
       parameters: []
+      x-albedo-audience: client
+      x-albedo-recovery: safe-read
+  /usage/quota:
+    get:
+      operationId: getQuota
+      summary: Read the latest reading of every polled limit
+      tags:
+        - usage
+      responses:
+        '200':
+          description: Successful result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QuotaLatest'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '406':
+          $ref: '#/components/responses/Problem406'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      description:
+        The newest reading of each limit of each account the daemon polls. They
+        belong to the accounts themselves and are not narrowed by any usage
+        filter; a daemon polling none answers an empty list.
+      parameters: []
+      x-albedo-audience: client
+      x-albedo-recovery: safe-read
+  /usage/quota/history:
+    get:
+      operationId: getQuotaHistory
+      summary: Read saved quota readings
+      tags:
+        - usage
+      responses:
+        '200':
+          description: Successful result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QuotaPage'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '406':
+          $ref: '#/components/responses/Problem406'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      description:
+        Readings newest first. Name one limit of one account with
+        quota_provider, quota_account and quota_limit together.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Next'
+        - name: quota_provider
+          in: query
+          required: false
+          description:
+            Exact provider ID to filter by. Requires quota_account and
+            quota_limit.
+          schema:
+            type: string
+        - name: quota_account
+          in: query
+          required: false
+          description:
+            Exact account label to filter by. Requires quota_provider and
+            quota_limit.
+          schema:
+            type: string
+        - name: quota_limit
+          in: query
+          required: false
+          description:
+            Exact limit ID to filter by. Requires quota_provider and
+            quota_account.
+          schema:
+            type: string
+        - name: quota_since
+          in: query
+          required: false
+          description:
+            Filter quota history to observations at or after this RFC 3339 UTC
+            timestamp. Requires the limit filter trio.
+          schema:
+            $ref: '#/components/schemas/Timestamp'
       x-albedo-audience: client
       x-albedo-recovery: safe-read
   /usage:
@@ -2684,27 +2737,6 @@ paths:
         required: true
         schema:
           $ref: '#/components/schemas/ID'
-    get:
-      operationId: getFastMode
-      summary: Read fast-mode state and provider capability
-      tags:
-        - sessions
-      responses:
-        '200':
-          description: Current setting and capability observation.
-          headers:
-            ETag:
-              $ref: '#/components/headers/ETag'
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/FastMode'
-        '401':
-          $ref: '#/components/responses/Problem401'
-        '404':
-          $ref: '#/components/responses/Problem404'
-      x-albedo-audience: client
-      x-albedo-recovery: safe-read
     patch:
       operationId: patchFastMode
       summary: Change session fast mode
@@ -2746,8 +2778,8 @@ paths:
                 state:
                   type: string
                   enum:
-                    - true
-                    - false
+                    - 'on'
+                    - 'off'
                     - toggle
       responses:
         '200':
@@ -2815,11 +2847,12 @@ paths:
         - name: tail
           in: query
           required: false
+          description: History entries to include, newest last.
           schema:
             type: integer
             minimum: 0
             maximum: 200
-            default: 100
+            default: 0
       x-albedo-audience: client
       x-albedo-recovery: safe-read
     put:
@@ -2963,8 +2996,6 @@ paths:
                       total_tokens: null
                       elapsed_ms: null
                       tokens_per_second: null
-                      context_window_tokens: null
-                      cache_ttl_seconds: null
                       cache_fade: []
                     history:
                       items: []
@@ -4683,7 +4714,11 @@ paths:
   /sessions/{session_id}/context:
     get:
       operationId: getContext
-      summary: Read ContextSummary
+      summary: Read the prepared context and the window it compacts against
+      description:
+        "`window` is answered even while the prepared context is pending; the
+        session's own window outranks the model's. Reads do not prepare a
+        request."
       tags:
         - sessions
       responses:
@@ -4767,45 +4802,6 @@ paths:
               - commands
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Next'
-      x-albedo-audience: client
-      x-albedo-recovery: safe-read
-  /sessions/{session_id}/context-window:
-    get:
-      operationId: getContextWindow
-      summary: Read the window this session compacts against
-      tags:
-        - sessions
-      responses:
-        '200':
-          description: Successful result.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ContextWindow'
-        '400':
-          $ref: '#/components/responses/Problem400'
-        '401':
-          $ref: '#/components/responses/Problem401'
-        '403':
-          $ref: '#/components/responses/Problem403'
-        '405':
-          $ref: '#/components/responses/Problem405'
-        '406':
-          $ref: '#/components/responses/Problem406'
-        '503':
-          $ref: '#/components/responses/Problem503'
-        '404':
-          $ref: '#/components/responses/Problem404'
-      description:
-        "The session's own window outranks the model's. Reads do not prepare a
-        request, so the answer is available while the prepared context is
-        pending. Requires capability `context: 1`."
-      parameters:
-        - name: session_id
-          in: path
-          required: true
-          schema:
-            $ref: '#/components/schemas/ID'
       x-albedo-audience: client
       x-albedo-recovery: safe-read
   /sessions/{session_id}/files:
@@ -5164,9 +5160,7 @@ paths:
           content:
             application/json:
               schema:
-                oneOf:
-                  - $ref: '#/components/schemas/ReloadResult'
-                  - $ref: '#/components/schemas/PersonaReloadResult'
+                $ref: '#/components/schemas/ReloadResult'
         '400':
           $ref: '#/components/responses/Problem400'
         '401':
@@ -7231,9 +7225,7 @@ paths:
           $ref: '#/components/responses/Problem412'
         '428':
           $ref: '#/components/responses/Problem428'
-      description:
-        Committed deletion remains successful if notification fails. Work items
-        with children cannot be deleted.
+      description: Committed deletion remains successful if notification fails.
       parameters:
         - name: item_id
           in: path
@@ -7567,9 +7559,7 @@ paths:
           $ref: '#/components/responses/Problem412'
         '428':
           $ref: '#/components/responses/Problem428'
-      description:
-        Committed deletion remains successful if notification fails. Work items
-        with children cannot be deleted.
+      description: Committed deletion remains successful if notification fails.
       parameters:
         - name: job_id
           in: path
@@ -9738,7 +9728,7 @@ paths:
   /settings/extensions:
     get:
       operationId: getExtensionSettings
-      summary: Read extensions settings
+      summary: Read extension defaults and the installed extensions
       tags:
         - settings
       responses:
@@ -9750,7 +9740,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ExtensionSettings'
+                $ref: '#/components/schemas/ExtensionSettingsRead'
         '400':
           $ref: '#/components/responses/Problem400'
         '401':
@@ -10356,72 +10346,6 @@ paths:
             $ref: '#/components/schemas/Counter'
       x-albedo-audience: client
       x-albedo-recovery: safe-read
-  /sessions/{session_id}/workspace:
-    post:
-      operationId: moveSessionWorkspace
-      summary: Move a session workspace
-      tags:
-        - sessions
-      responses:
-        '200':
-          description: Successful result.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SessionChange'
-        '400':
-          $ref: '#/components/responses/Problem400'
-        '401':
-          $ref: '#/components/responses/Problem401'
-        '403':
-          $ref: '#/components/responses/Problem403'
-        '405':
-          $ref: '#/components/responses/Problem405'
-        '406':
-          $ref: '#/components/responses/Problem406'
-        '503':
-          $ref: '#/components/responses/Problem503'
-        '413':
-          $ref: '#/components/responses/Problem413'
-        '415':
-          $ref: '#/components/responses/Problem415'
-        '404':
-          $ref: '#/components/responses/Problem404'
-        '409':
-          $ref: '#/components/responses/Problem409'
-        '412':
-          $ref: '#/components/responses/Problem412'
-        '428':
-          $ref: '#/components/responses/Problem428'
-      parameters:
-        - name: session_id
-          in: path
-          required: true
-          schema:
-            $ref: '#/components/schemas/ID'
-        - $ref: '#/components/parameters/IfMatch'
-        - $ref: '#/components/parameters/AttachmentTokenOptional'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/WorkspaceMoveRequest'
-        description: UTF-8 JSON; duplicate keys and unknown fields are rejected.
-      x-albedo-audience: client
-      x-albedo-recovery: no-automatic-replay
-      x-albedo-acp-other-clients: refused
-      x-albedo-problem-codes:
-        - invalid_request
-        - precondition_required
-        - precondition_failed
-        - configuration_changed
-        - family_changed
-        - workspace_invalid
-        - workspace_unavailable
-        - session_busy
-        - session_not_found
-        - request_unavailable
   /sessions/{session_id}/requests:
     get:
       operationId: getSessionRequests
@@ -11660,7 +11584,7 @@ components:
           $ref: '#/components/schemas/MoveProgress'
         error:
           anyOf:
-            - $ref: '#/components/schemas/MoveError'
+            - $ref: '#/components/schemas/SafeReason'
             - type: 'null'
         target_session_id: { type: [string, 'null'] }
         target_home: { type: [string, 'null'] }
@@ -11739,23 +11663,6 @@ components:
       properties:
         bytes_done: { type: integer, minimum: 0 }
         bytes_total: { type: integer, minimum: 0 }
-    MoveError:
-      type: object
-      additionalProperties: false
-      required: [code, detail]
-      properties:
-        code:
-          type: string
-          description:
-            Why the move failed. `transfer_target_older` is a target too old to
-            take a table version or column this daemon sends; moves go only from
-            an older daemon to a newer one. `transfer_unsupported` is a target
-            without an extension or table this daemon sends, because it is older
-            or the extension failed to load there.
-            `transfer_extension_unavailable` is a target whose extension failed
-            to load. The detail is the target's own refusal, naming the first
-            thing it lacks.
-        detail: { type: string }
     SessionMovePending:
       type: object
       additionalProperties: false
@@ -12124,6 +12031,16 @@ components:
         - error
         - observed_at
       additionalProperties: false
+    QuotaLatest:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/QuotaObservation'
+          maxItems: 200
+      required: [items]
+      additionalProperties: false
     QuotaPage:
       type: object
       properties:
@@ -12179,7 +12096,7 @@ components:
             OS process id of the daemon VM. Clients check it against daemon.json
             when present. Absent from daemons that predate this field.
         protocol:
-          const: 4
+          const: 5
         state:
           type: string
           enum:
@@ -12229,13 +12146,6 @@ components:
               - version
             additionalProperties: false
           maxItems: 200
-        quota:
-          anyOf:
-            - type: array
-              items:
-                $ref: '#/components/schemas/QuotaObservation'
-              maxItems: 200
-            - type: 'null'
         notices:
           type: array
           items:
@@ -12258,15 +12168,6 @@ components:
               - message
             additionalProperties: false
           maxItems: 100
-        extension_inventory:
-          type: array
-          description:
-            Returned only with include=extensions. Includes disabled and
-            quarantined extensions; never prepares a session.
-          items:
-            $ref: '#/components/schemas/GlobalExtension'
-        quota_history:
-          $ref: '#/components/schemas/QuotaPage'
       required:
         - instance_id
         - protocol
@@ -12275,12 +12176,11 @@ components:
         - build
         - digest
         - extensions
-        - quota
         - notices
       additionalProperties: false
       examples:
         - instance_id: instance-1
-          protocol: 4
+          protocol: 5
           state: ready
           capabilities:
             durable_inputs: 1
@@ -12293,7 +12193,6 @@ components:
           extensions:
             - name: work
               version: 1
-          quota: null
           notices: []
     ShutdownRequest:
       type: object
@@ -12949,6 +12848,25 @@ components:
             type: boolean
       required: [defaults]
       additionalProperties: false
+    ExtensionSettingsRead:
+      description:
+        The saved defaults and the installed extensions they resolve to. The
+        ETag covers the defaults.
+      type: object
+      properties:
+        defaults:
+          type: object
+          additionalProperties:
+            type: boolean
+        inventory:
+          description:
+            Every installed extension, disabled and quarantined ones included;
+            never prepares a session.
+          type: array
+          items:
+            $ref: '#/components/schemas/GlobalExtension'
+      required: [defaults, inventory]
+      additionalProperties: false
     ExtensionSettingsPatch:
       type: object
       properties:
@@ -12986,26 +12904,6 @@ components:
         catalog revision.
       required: [catalog_session_id, catalog_revision, choices]
       additionalProperties: false
-    CachePrior:
-      type: object
-      properties:
-        provider:
-          $ref: '#/components/schemas/ID'
-        model:
-          anyOf:
-            - $ref: '#/components/schemas/ID'
-            - type: 'null'
-        ttl_seconds:
-          anyOf:
-            - type: integer
-              minimum: 0
-              maximum: 9007199254740991
-            - type: 'null'
-        source:
-          type: string
-          maxLength: 256
-      required: [provider, model, ttl_seconds, source]
-      additionalProperties: false
     ModelSettings:
       type: object
       properties:
@@ -13019,12 +12917,7 @@ components:
             type: integer
             minimum: 1
             maximum: 100000000
-        cache_ttl_priors:
-          type: array
-          items:
-            $ref: '#/components/schemas/CachePrior'
-          maxItems: 200
-      required: [raised_caps, cache_ttl_priors]
+      required: [raised_caps]
       additionalProperties: false
     ModelSettingsPatch:
       type: object
@@ -13460,37 +13353,9 @@ components:
           group_resources,
         ]
       additionalProperties: false
-    SettingsRead:
-      oneOf:
-        - $ref: '#/components/schemas/Settings'
-        - $ref: '#/components/schemas/ProviderSettings'
-        - $ref: '#/components/schemas/MCPSettings'
-        - $ref: '#/components/schemas/ExtensionSettings'
-        - $ref: '#/components/schemas/DeclaredSettings'
-        - $ref: '#/components/schemas/CapabilitySettings'
-        - $ref: '#/components/schemas/ModelSettings'
-        - $ref: '#/components/schemas/UISettings'
-    SettingsPatch:
-      anyOf:
-        - $ref: '#/components/schemas/ProviderSettingsPatch'
-        - $ref: '#/components/schemas/MCPSettingsPatch'
-        - $ref: '#/components/schemas/ExtensionSettingsPatch'
-        - $ref: '#/components/schemas/DeclaredSettingsPatch'
-        - $ref: '#/components/schemas/CapabilitySettingsPatch'
-        - $ref: '#/components/schemas/ModelSettingsPatch'
-        - $ref: '#/components/schemas/UISettingsPatch'
-      description:
-        The group query selects the one applicable patch schema. It is an error
-        to send fields for another group.
     SettingsApplication:
       type: object
       properties:
-        desired_revision:
-          $ref: '#/components/schemas/ID'
-        active_service_revision:
-          anyOf:
-            - $ref: '#/components/schemas/ID'
-            - type: 'null'
         composition_changed:
           type: boolean
           description:
@@ -13504,14 +13369,7 @@ components:
           enum: [passed, skipped, not_applicable]
         warnings:
           $ref: '#/components/schemas/Warnings'
-      required:
-        [
-          desired_revision,
-          active_service_revision,
-          composition_changed,
-          validation,
-          warnings,
-        ]
+      required: [composition_changed, validation, warnings]
       additionalProperties: false
     ProviderSettingsChange:
       type: object
@@ -13590,15 +13448,6 @@ components:
           $ref: '#/components/schemas/SettingsApplication'
       required: [group, resource, application]
       additionalProperties: false
-    SettingsChange:
-      oneOf:
-        - $ref: '#/components/schemas/ProviderSettingsChange'
-        - $ref: '#/components/schemas/MCPSettingsChange'
-        - $ref: '#/components/schemas/ExtensionSettingsChange'
-        - $ref: '#/components/schemas/DeclaredSettingsChange'
-        - $ref: '#/components/schemas/CapabilitySettingsChange'
-        - $ref: '#/components/schemas/ModelSettingsChange'
-        - $ref: '#/components/schemas/UISettingsChange'
     UsageDay:
       type: object
       description:
@@ -14067,9 +13916,6 @@ components:
         phase:
           type: string
           enum: [generating, running]
-        intent:
-          type: string
-          enum: [read, search, list, run, unknown]
         title:
           anyOf:
             - type: string
@@ -14080,14 +13926,13 @@ components:
         preview:
           $ref: '#/components/schemas/ProgressPreview'
       x-max-encoded-bytes: 8192
-      required: [call_id, tool_call_id, name, phase, intent]
+      required: [call_id, tool_call_id, name, phase]
       additionalProperties: false
       examples:
         - call_id: progress-1
           tool_call_id: null
           name: python
           phase: generating
-          intent: unknown
           title: 'find which go files label python cells'
           preview:
             offset_scalars: 0
@@ -14231,10 +14076,6 @@ components:
         role:
           type: string
           maxLength: 512
-        started_by:
-          anyOf:
-            - $ref: '#/components/schemas/ID'
-            - type: 'null'
         address:
           anyOf:
             - type: string
@@ -14319,6 +14160,7 @@ components:
       required:
         [
           id,
+          configuration_etag,
           name,
           automatic_name,
           workspace,
@@ -14331,7 +14173,6 @@ components:
           created_at,
           activity_at,
           role,
-          started_by,
           provider_profile,
           model,
           effort,
@@ -14402,7 +14243,6 @@ components:
                 archived: false
                 opens: 0
               current_progress: []
-              active_output: []
               activity:
                 lines: []
                 output_scalars: 0
@@ -14413,6 +14253,9 @@ components:
               cursor:
                 generation: J6kYj6IGcXyP3eMIp-WL3A
                 sequence: 0
+              configuration_etag: '"config-1"'
+              role: root
+              fast: false
           next: null
     SelectionOverrides:
       type: object
@@ -14482,33 +14325,29 @@ components:
         Null map entry clears that override. Null entire map clears all
         overrides of that kind.
       additionalProperties: false
-    SessionSelection:
+    EffectiveSelection:
+      description:
+        Whether each discovered capability is enabled for this session once
+        overrides and defaults are applied.
       type: object
       properties:
-        overrides:
-          $ref: '#/components/schemas/SelectionOverrides'
-        effective:
+        extensions:
           type: object
-          properties:
-            extensions:
-              type: object
-              additionalProperties:
-                type: boolean
-            skills:
-              type: object
-              additionalProperties:
-                type: boolean
-            instructions:
-              type: object
-              additionalProperties:
-                type: boolean
-            mcp:
-              type: object
-              additionalProperties:
-                type: boolean
-          required: [extensions, skills, instructions, mcp]
-          additionalProperties: false
-      required: [overrides, effective]
+          additionalProperties:
+            type: boolean
+        skills:
+          type: object
+          additionalProperties:
+            type: boolean
+        instructions:
+          type: object
+          additionalProperties:
+            type: boolean
+        mcp:
+          type: object
+          additionalProperties:
+            type: boolean
+      required: [extensions, skills, instructions, mcp]
       additionalProperties: false
     FastMode:
       type: object
@@ -14714,9 +14553,14 @@ components:
             Independently replace or clear the assistant display identity.
         catalog_revision:
           $ref: '#/components/schemas/ID'
+        workspace:
+          $ref: '#/components/schemas/Workspace'
+        family_revision:
+          $ref: '#/components/schemas/ID'
       description: >-
-        Skill and instruction changes require catalog_revision. All fields
-        validate and commit together.
+        Skill and instruction changes require catalog_revision. Moving the
+        workspace takes workspace and family_revision alone. All fields validate
+        and commit together.
       additionalProperties: false
       examples:
         - selection:
@@ -14725,18 +14569,6 @@ components:
             skills:
               candidate-1: false
           catalog_revision: discovery-1
-    WorkspaceMoveRequest:
-      type: object
-      properties:
-        workspace:
-          $ref: '#/components/schemas/Workspace'
-        family_revision:
-          $ref: '#/components/schemas/ID'
-      required: [workspace, family_revision]
-      additionalProperties: false
-      examples:
-        - workspace: /workspace/other-project
-          family_revision: family-1
     NewSessionRequest:
       type: object
       properties:
@@ -15045,66 +14877,6 @@ components:
           creation,
           decided_at,
           deleted_at,
-        ]
-      additionalProperties: false
-    WorkspaceChange:
-      type: object
-      properties:
-        desired:
-          $ref: '#/components/schemas/Workspace'
-        active:
-          $ref: '#/components/schemas/Workspace'
-        state:
-          type: string
-          enum: [deferred, applying]
-        revision:
-          $ref: '#/components/schemas/ID'
-      required: [desired, active, state, revision]
-      additionalProperties: false
-    QuarantineDiagnostic:
-      type: object
-      properties:
-        id:
-          $ref: '#/components/schemas/ID'
-        reason:
-          $ref: '#/components/schemas/SafeReason'
-      required: [id, reason]
-      additionalProperties: false
-    Composition:
-      type: object
-      properties:
-        desired_revision:
-          $ref: '#/components/schemas/ID'
-        loaded_revision:
-          anyOf:
-            - $ref: '#/components/schemas/ID'
-            - type: 'null'
-        needs_reload:
-          type: boolean
-        dependencies:
-          type: object
-          additionalProperties:
-            type: array
-            items:
-              $ref: '#/components/schemas/ID'
-            maxItems: 200
-        quarantine:
-          type: array
-          items:
-            $ref: '#/components/schemas/QuarantineDiagnostic'
-          maxItems: 200
-        availability:
-          type: object
-          additionalProperties:
-            type: boolean
-      required:
-        [
-          desired_revision,
-          loaded_revision,
-          needs_reload,
-          dependencies,
-          quarantine,
-          availability,
         ]
       additionalProperties: false
     HonchoSession:
@@ -15577,14 +15349,6 @@ components:
             - type: number
               minimum: 0
             - type: 'null'
-        context_window_tokens:
-          anyOf:
-            - $ref: '#/components/schemas/Counter'
-            - type: 'null'
-        cache_ttl_seconds:
-          anyOf:
-            - $ref: '#/components/schemas/Counter'
-            - type: 'null'
         size:
           description: >-
             Set when the token counts are a strategy's size for a request no
@@ -15631,8 +15395,6 @@ components:
           total_tokens,
           elapsed_ms,
           tokens_per_second,
-          context_window_tokens,
-          cache_ttl_seconds,
           cache_fade,
         ]
       additionalProperties: false
@@ -15699,20 +15461,17 @@ components:
               anyOf:
                 - $ref: '#/components/schemas/Creation'
                 - type: 'null'
-            revision:
-              $ref: '#/components/schemas/ID'
             family_revision:
               $ref: '#/components/schemas/ID'
-            configuration_resource:
-              $ref: '#/components/schemas/SessionConfigurationResource'
-            workspace_change:
+            context_window:
+              description:
+                Tokens this session compacts against when it overrides the
+                model's window; null follows the model.
               anyOf:
-                - $ref: '#/components/schemas/WorkspaceChange'
+                - $ref: '#/components/schemas/Counter'
                 - type: 'null'
-            selection:
-              $ref: '#/components/schemas/SessionSelection'
-            composition:
-              $ref: '#/components/schemas/Composition'
+            effective_selection:
+              $ref: '#/components/schemas/EffectiveSelection'
             kernel:
               $ref: '#/components/schemas/Kernel'
             side_question:
@@ -15748,12 +15507,9 @@ components:
           required:
             [
               creation,
-              revision,
               family_revision,
-              configuration_resource,
-              workspace_change,
-              selection,
-              composition,
+              context_window,
+              effective_selection,
               kernel,
               pending_inputs,
               input_order,
@@ -15825,47 +15581,7 @@ components:
               provider_profile: personal
               model: example-model
               effort: null
-          revision: config-1
           family_revision: family-1
-          configuration_resource:
-            url: /sessions/01a0fcea-2b00-7000-8000-000000000001/configuration
-            etag: '"session-config-1"'
-            value:
-              id: 01a0fcea-2b00-7000-8000-000000000001
-              name: New session
-              workspace: /workspace/project
-              provider_profile: personal
-              model: example-model
-              effort: null
-              preferences:
-                pinned: false
-                pin_order: null
-                archived: false
-              selection:
-                extensions: {}
-                skills: {}
-                instructions: {}
-                mcp: {}
-              revision: config-1
-          workspace_change: null
-          selection:
-            overrides:
-              extensions: {}
-              skills: {}
-              instructions: {}
-              mcp: {}
-            effective:
-              extensions: {}
-              skills: {}
-              instructions: {}
-              mcp: {}
-          composition:
-            desired_revision: composition-1
-            loaded_revision: null
-            needs_reload: true
-            dependencies: {}
-            quarantine: []
-            availability: {}
           kernel:
             instance_id: null
             state: none
@@ -15887,8 +15603,6 @@ components:
             total_tokens: null
             elapsed_ms: null
             tokens_per_second: null
-            context_window_tokens: null
-            cache_ttl_seconds: null
             cache_fade: []
           history:
             items: []
@@ -15896,11 +15610,15 @@ components:
             newer: null
             high_water: 0
           glances: []
-    SessionRead:
-      oneOf:
-        - $ref: '#/components/schemas/Session'
-        - $ref: '#/components/schemas/SessionConfiguration'
-        - $ref: '#/components/schemas/SessionStatusRead'
+          effective_selection:
+            extensions: {}
+            skills: {}
+            instructions: {}
+            mcp: {}
+          context_window: null
+          configuration_etag: '"session-config-1"'
+          role: root
+          fast: false
     SessionStatusRead:
       type: object
       properties:
@@ -15925,46 +15643,6 @@ components:
         composition read. Kernel job changes and glance changes also arrive on
         the session stream, so this is a safety read rather than the cadence.
       required: [id, cursor, status, kernel, usage, glances]
-      additionalProperties: false
-    SessionChange:
-      type: object
-      properties:
-        session:
-          $ref: '#/components/schemas/Session'
-        move:
-          anyOf:
-            - type: object
-              properties:
-                applied_count:
-                  $ref: '#/components/schemas/Counter'
-                deferred_count:
-                  $ref: '#/components/schemas/Counter'
-                applied_ids:
-                  type: array
-                  items:
-                    $ref: '#/components/schemas/ID'
-                  maxItems: 200
-                deferred_ids:
-                  type: array
-                  items:
-                    $ref: '#/components/schemas/ID'
-                  maxItems: 200
-                truncated:
-                  type: boolean
-                warnings:
-                  $ref: '#/components/schemas/Warnings'
-              required:
-                [
-                  applied_count,
-                  deferred_count,
-                  applied_ids,
-                  deferred_ids,
-                  truncated,
-                  warnings,
-                ]
-              additionalProperties: false
-            - type: 'null'
-      required: [session, move]
       additionalProperties: false
     Visit:
       type: object
@@ -16837,6 +16515,11 @@ components:
       additionalProperties: false
     InterruptRequest:
       type: object
+      description:
+        run_id stops that run if it still runs, and through_input_order cancels
+        the waiting inputs accepted up to that order; send both to stop only
+        what the caller observed. Omit both to stop whatever runs when the
+        session handles the request, and every input accepted by then.
       properties:
         run_id:
           anyOf:
@@ -16844,7 +16527,6 @@ components:
             - type: 'null'
         through_input_order:
           $ref: '#/components/schemas/Counter'
-      required: [run_id, through_input_order]
       additionalProperties: false
     Interruption:
       type: object
@@ -17712,10 +17394,6 @@ components:
             - type: string
               enum: [responses, chat_completions]
             - type: 'null'
-        context_window_tokens:
-          anyOf:
-            - $ref: '#/components/schemas/Counter'
-            - type: 'null'
         compaction:
           $ref: '#/components/schemas/ContextCompaction'
         sections:
@@ -17725,6 +17403,8 @@ components:
           maxItems: 1000
         media_tokens:
           $ref: '#/components/schemas/ContextMediaTokens'
+        window:
+          $ref: '#/components/schemas/ContextWindow'
         reason:
           anyOf:
             - $ref: '#/components/schemas/SafeReason'
@@ -17737,9 +17417,9 @@ components:
           provider,
           model,
           protocol,
-          context_window_tokens,
           compaction,
           sections,
+          window,
           reason,
         ]
       additionalProperties: false
@@ -18151,11 +17831,6 @@ components:
           description: More files changed than are listed.
       required: [checkout, base, files, truncated]
       additionalProperties: false
-    ContextRead:
-      oneOf:
-        - $ref: '#/components/schemas/ContextSummary'
-        - $ref: '#/components/schemas/ContextSectionPage'
-        - $ref: '#/components/schemas/RequestRecordPage'
     FormField:
       type: object
       properties:
@@ -18796,7 +18471,6 @@ components:
             - session
             - models
             - both
-            - personas
           default: both
       additionalProperties: false
     ReloadResult:
@@ -18947,21 +18621,12 @@ components:
           anyOf:
             - $ref: '#/components/schemas/ID'
             - type: 'null'
-        before_tokens:
-          anyOf:
-            - $ref: '#/components/schemas/Counter'
-            - type: 'null'
-        after_tokens:
-          anyOf:
-            - $ref: '#/components/schemas/Counter'
-            - type: 'null'
         evicted_entries:
           $ref: '#/components/schemas/Counter'
         summary:
           type: string
           maxLength: 32768
-      required:
-        [strategy, before_tokens, after_tokens, evicted_entries, summary]
+      required: [strategy, evicted_entries, summary]
       additionalProperties: false
     CompactionResult:
       type: object
@@ -19009,16 +18674,8 @@ components:
         efforts:
           type: array
           items:
-            type: object
-            properties:
-              id:
-                type: string
-                maxLength: 100
-              label:
-                type: string
-                maxLength: 256
-            required: [id, label]
-            additionalProperties: false
+            type: string
+            maxLength: 100
           maxItems: 100
         default_effort_source:
           type: string
@@ -19053,12 +18710,6 @@ components:
             minLength: 1
             maxLength: 100
           maxItems: 32
-        image_edge:
-          anyOf:
-            - type: integer
-              minimum: 1
-              maximum: 65536
-            - type: 'null'
         raised:
           type: boolean
         compact_at:
@@ -19068,8 +18719,6 @@ components:
           description:
             The window the user saved for this model, below its own; null or
             absent follows the model.
-        cap_key:
-          $ref: '#/components/schemas/ID'
         cache_policy:
           type: object
           properties:
@@ -19087,10 +18736,6 @@ components:
         source:
           type: string
           maxLength: 256
-        observed_at:
-          anyOf:
-            - $ref: '#/components/schemas/Timestamp'
-            - type: 'null'
       required:
         [
           id,
@@ -19101,12 +18746,9 @@ components:
           max_context_tokens,
           max_output_tokens,
           input_modalities,
-          image_edge,
           raised,
-          cap_key,
           cache_policy,
           source,
-          observed_at,
         ]
       additionalProperties: false
     CachePolicyEntry:
@@ -20194,9 +19836,12 @@ components:
         exit_code:
           type: [integer, 'null']
         output:
+          description:
+            The first 4 KiB of the output, cut on a character boundary. Read the
+            rest from the output route; output_bytes says how much there is.
           type: string
-          maxLength: 65536
-          x-max-utf8-bytes: 65536
+          maxLength: 4096
+          x-max-utf8-bytes: 4096
         output_bytes:
           type: integer
           minimum: 0
@@ -20445,19 +20090,13 @@ components:
         data:
           type: object
           properties:
-            entry_id:
-              $ref: '#/components/schemas/ID'
             origin:
               type: string
               maxLength: 256
             text:
               type: string
               maxLength: 262144
-            mail:
-              anyOf:
-                - $ref: '#/components/schemas/MailMetadata'
-                - type: 'null'
-          required: [entry_id, origin, text, mail]
+          required: [origin, text]
           additionalProperties: false
       required: [type, sequence, data]
       additionalProperties: false
@@ -20774,47 +20413,7 @@ components:
                 provider_profile: personal
                 model: example-model
                 effort: null
-            revision: config-1
             family_revision: family-1
-            configuration_resource:
-              url: /sessions/01a0fcea-2b00-7000-8000-000000000001/configuration
-              etag: '"session-config-1"'
-              value:
-                id: 01a0fcea-2b00-7000-8000-000000000001
-                name: New session
-                workspace: /workspace/project
-                provider_profile: personal
-                model: example-model
-                effort: null
-                preferences:
-                  pinned: false
-                  pin_order: null
-                  archived: false
-                selection:
-                  extensions: {}
-                  skills: {}
-                  instructions: {}
-                  mcp: {}
-                revision: config-1
-            workspace_change: null
-            selection:
-              overrides:
-                extensions: {}
-                skills: {}
-                instructions: {}
-                mcp: {}
-              effective:
-                extensions: {}
-                skills: {}
-                instructions: {}
-                mcp: {}
-            composition:
-              desired_revision: composition-1
-              loaded_revision: null
-              needs_reload: true
-              dependencies: {}
-              quarantine: []
-              availability: {}
             kernel:
               instance_id: null
               state: none
@@ -20836,8 +20435,6 @@ components:
               total_tokens: null
               elapsed_ms: null
               tokens_per_second: null
-              context_window_tokens: null
-              cache_ttl_seconds: null
               cache_fade: []
             history:
               items: []
@@ -20845,6 +20442,15 @@ components:
               newer: null
               high_water: 0
             glances: []
+            effective_selection:
+              extensions: {}
+              skills: {}
+              instructions: {}
+              mcp: {}
+            context_window: null
+            configuration_etag: '"session-config-1"'
+            role: root
+            fast: false
     FailureBatch:
       type: object
       properties:
@@ -21027,7 +20633,6 @@ components:
                   interrupt_requested: false
                   blocking_reason: null
                 current_progress: []
-                active_output: []
                 activity:
                   lines: []
                   output_scalars: 0
@@ -21053,8 +20658,7 @@ components:
         - data:
             '{"generation":"J6kYj6IGcXyP3eMIp-WL3A","cursor":0,"events":[{"type":"reset","data":{"reason":"initial"}}],"snapshot":{"id":"01a0fcea-2b00-7000-8000-000000000001","name":"New
             session","automatic_name":"New
-            session","workspace":"/workspace/project","location":{"host":null,"user":null,"path":"/workspace/project","label":null},"parent_id":null,"root_id":"01a0fcea-2b00-7000-8000-000000000001","address":null,"depth":0,"closed":false,"created_at":"2026-10-02T14:00:00Z","activity_at":"2026-10-02T14:00:00Z","provider_profile":"personal","model":"example-model","effort":null,"status":{"phase":"idle","run_id":null,"interrupt_requested":false,"blocking_reason":null},"preview":{"text":"","transcript_count":0,"truncated":false},"preferences":{"pinned":false,"pin_order":null,"archived":false,"opens":0},"current_progress":[],"activity":{"lines":[],"output_scalars":0,"output_utf8_bytes":0,"observed_at":"2026-10-02T14:00:00Z","latest_input":null,"latest_answer":null},"cursor":{"generation":"J6kYj6IGcXyP3eMIp-WL3A","sequence":0},"creation":{"submitted":{"kind":"new","workspace":"/workspace/project","name":null,"provider_profile":null,"model":null,"effort":null},"resolved":{"workspace":"/workspace/project","provider_profile":"personal","model":"example-model","effort":null}},"revision":"config-1","family_revision":"family-1","configuration_resource":{"url":"/sessions/01a0fcea-2b00-7000-8000-000000000001/configuration","etag":"\"session-config-1\"","value":{"id":"01a0fcea-2b00-7000-8000-000000000001","name":"New
-            session","workspace":"/workspace/project","provider_profile":"personal","model":"example-model","effort":null,"preferences":{"pinned":false,"pin_order":null,"archived":false},"selection":{"extensions":{},"skills":{},"instructions":{},"mcp":{}},"revision":"config-1"}},"workspace_change":null,"selection":{"overrides":{"extensions":{},"skills":{},"instructions":{},"mcp":{}},"effective":{"extensions":{},"skills":{},"instructions":{},"mcp":{}}},"composition":{"desired_revision":"composition-1","loaded_revision":null,"needs_reload":true,"dependencies":{},"quarantine":[],"availability":{}},"kernel":{"instance_id":null,"state":"none","stage":null,"build":null,"stale":false,"staleness_reasons":[],"live_job_count":0,"running_jobs":[]},"pending_inputs":[],"input_order":0,"usage":{"model":null,"observed_at":null,"prompt_tokens":null,"cached_prompt_tokens":null,"cache_write_tokens":null,"completion_tokens":null,"total_tokens":null,"elapsed_ms":null,"tokens_per_second":null,"context_window_tokens":null,"cache_ttl_seconds":null,"cache_fade":[]},"history":{"items":[],"older":null,"newer":null,"high_water":0},"glances":[]}}'
+            session","workspace":"/workspace/project","location":{"host":null,"user":null,"path":"/workspace/project","label":null},"parent_id":null,"root_id":"01a0fcea-2b00-7000-8000-000000000001","address":null,"depth":0,"closed":false,"created_at":"2026-10-02T14:00:00Z","activity_at":"2026-10-02T14:00:00Z","provider_profile":"personal","model":"example-model","effort":null,"status":{"phase":"idle","run_id":null,"interrupt_requested":false,"blocking_reason":null},"preview":{"text":"","transcript_count":0,"truncated":false},"preferences":{"pinned":false,"pin_order":null,"archived":false,"opens":0},"current_progress":[],"activity":{"lines":[],"output_scalars":0,"output_utf8_bytes":0,"observed_at":"2026-10-02T14:00:00Z","latest_input":null,"latest_answer":null},"cursor":{"generation":"J6kYj6IGcXyP3eMIp-WL3A","sequence":0},"creation":{"submitted":{"kind":"new","workspace":"/workspace/project","name":null,"provider_profile":null,"model":null,"effort":null},"resolved":{"workspace":"/workspace/project","provider_profile":"personal","model":"example-model","effort":null}},"family_revision":"family-1","kernel":{"instance_id":null,"state":"none","stage":null,"build":null,"stale":false,"staleness_reasons":[],"live_job_count":0,"running_jobs":[]},"pending_inputs":[],"input_order":0,"usage":{"model":null,"observed_at":null,"prompt_tokens":null,"cached_prompt_tokens":null,"cache_write_tokens":null,"completion_tokens":null,"total_tokens":null,"elapsed_ms":null,"tokens_per_second":null,"cache_fade":[]},"history":{"items":[],"older":null,"newer":null,"high_water":0},"glances":[],"effective_selection":{"extensions":{},"skills":{},"instructions":{},"mcp":{}},"context_window":null,"configuration_etag":"\"session-config-1\"","role":"root","fast":false}}'
         - data: '{"generation":"J6kYj6IGcXyP3eMIp-WL3A","cursor":1,"events":[{"type":"input","sequence":1,"data":{"input":{"id":"01a0fcea-2b00-7000-8000-000000000002","session_id":"01a0fcea-2b00-7000-8000-000000000001","kind":"message","admission":"accepted","http_status":202,"problem":null,"accepted_at":"2026-10-02T14:00:00Z","acceptance_order":1,"delivery":"pending","blocking_reason":null,"transcript_position":null,"turn":null,"client_id":"draft-1"}}}]}'
     CollectionSSE:
       type: object
@@ -22978,6 +22582,39 @@ components:
           $ref: '#/components/schemas/SessionConfigurationResource'
         application:
           $ref: '#/components/schemas/ConfigurationApplication'
+        move:
+          anyOf:
+            - type: object
+              properties:
+                applied_count:
+                  $ref: '#/components/schemas/Counter'
+                deferred_count:
+                  $ref: '#/components/schemas/Counter'
+                applied_ids:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/ID'
+                  maxItems: 200
+                deferred_ids:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/ID'
+                  maxItems: 200
+                truncated:
+                  type: boolean
+                warnings:
+                  $ref: '#/components/schemas/Warnings'
+              required:
+                [
+                  applied_count,
+                  deferred_count,
+                  applied_ids,
+                  deferred_ids,
+                  truncated,
+                  warnings,
+                ]
+              additionalProperties: false
+            - type: 'null'
       required:
         - resource
         - application

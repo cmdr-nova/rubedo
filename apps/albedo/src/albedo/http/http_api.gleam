@@ -82,8 +82,11 @@ pub type AcpAttach {
   AcpAttach(workspace: String, servers: List(editor_mcp.McpServer))
 }
 
+/// What an interrupt stops: the run and inputs a caller observed, or
+/// whatever runs and waits when the session handles the request.
 pub type Interrupt {
-  Interrupt(run_id: Option(String), through_input_order: Int)
+  Observed(run_id: Option(String), through_input_order: Int)
+  Current
 }
 
 /// 16 random bytes as lowercase hex. The listener captures this identity
@@ -1093,20 +1096,28 @@ pub fn interrupt(
   req: request.Request(BitArray),
 ) -> Result(Interrupt, sdk_http_api.Failure) {
   sdk_http_api.body(req, ["run_id", "through_input_order"], {
-    use run_id <- decode.field(
+    use run_id <- decode.optional_field(
       "run_id",
-      decode.optional(sdk_http_api.bounded_string(512, True)),
+      None,
+      decode.optional(sdk_http_api.bounded_string(512, True))
+        |> decode.map(Some),
     )
-    use through <- decode.field("through_input_order", decode.int)
-    decode.success(Interrupt(run_id, through))
+    use through <- decode.optional_field(
+      "through_input_order",
+      None,
+      decode.int |> decode.map(Some),
+    )
+    decode.success(#(run_id, through))
   })
-  |> result.try(fn(interrupt) {
-    case
-      interrupt.through_input_order >= 0
-      && interrupt.through_input_order <= 9_007_199_254_740_991
-    {
-      True -> Ok(interrupt)
-      False ->
+  |> result.try(fn(fields) {
+    case fields {
+      #(None, None) -> Ok(Current)
+      // A run named alone is stopped; no waiting input is cancelled.
+      #(Some(run_id), None) -> Ok(Observed(run_id, 0))
+      #(run_id, Some(through))
+        if through >= 0 && through <= 9_007_199_254_740_991
+      -> Ok(Observed(option.flatten(run_id), through))
+      #(_, Some(_)) ->
         Error(sdk_http_api.invalid("input order is outside its allowed range"))
     }
   })

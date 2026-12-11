@@ -95,8 +95,8 @@ func TestServiceObservationLeavesCompatibilityDecisionsToConnector(t *testing.T)
 		name, response string
 		protocol       int
 	}{
-		{"missing capability", strings.Replace(readyServer, `"session_replay":2`, `"session_replay":0`, 1), 4},
-		{"other protocol", strings.Replace(readyServer, `"protocol":4`, `"protocol":5`, 1), 5},
+		{"missing capability", strings.Replace(readyServer, `"session_replay":2`, `"session_replay":0`, 1), daemon.ProtocolVersion},
+		{"other protocol", strings.Replace(readyServer, `"protocol":5`, `"protocol":6`, 1), 6},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprint(w, test.response) }))

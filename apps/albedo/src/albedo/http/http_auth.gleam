@@ -4,6 +4,7 @@ import albedo/composition/capability_catalog
 import albedo/composition/selection
 import albedo/history/conversation
 import albedo/http/http_api
+import albedo/http/http_catalog
 import albedo/observation/bus
 import albedo/refusal
 import albedo/runtime
@@ -70,7 +71,11 @@ pub fn settings(
           )
           |> result.map_error(http_api.native_failure),
         )
-        let response = sdk_http_api.raw(200, observed.value)
+        use body <- result.try(case group {
+          "extensions" -> extension_settings(host, observed.value)
+          _ -> Ok(observed.value)
+        })
+        let response = sdk_http_api.raw(200, body)
         Ok(case observed.etag {
           None -> response
           Some(etag) -> response |> response.set_header("etag", etag)
@@ -80,6 +85,28 @@ pub fn settings(
     }
   }
   http_api.answer(outcome)
+}
+
+/// The saved defaults beside the installed extensions they resolve to, so a
+/// client reads the rows and the validator for saving them in one answer.
+fn extension_settings(
+  host: runtime.Runtime,
+  value: String,
+) -> Result(String, sdk_http_api.Failure) {
+  use enabled <- result.try(
+    runtime.global(host) |> result.map_error(refusal.unavailable),
+  )
+  use defaults <- result.try(
+    json.parse(value, decode.at(["defaults"], decode.dynamic))
+    |> result.replace_error(refusal.unavailable("extension settings")),
+  )
+  Ok(
+    json.object([
+      #("defaults", albedo_json.to_json(defaults)),
+      #("inventory", http_catalog.global_extensions(host, enabled)),
+    ])
+    |> json.to_string,
+  )
 }
 
 fn patch_settings_group(
@@ -115,29 +142,18 @@ fn patch_settings_group(
     "providers" -> follow_renames(registry, host, patch)
     _ -> []
   }
-  use revision <- result.try(
-    composition.composition_revision(config.home)
-    |> result.map_error(refusal.unavailable),
-  )
-  use enabled <- result.try(
-    runtime.global(host) |> result.map_error(refusal.unavailable),
-  )
-  let service_names =
-    list.filter_map(enabled, fn(item) {
-      case extension.service(enabled, item.name) {
-        Ok(_) -> Ok(item.name)
-        Error(_) -> Error(Nil)
-      }
-    })
-  let service_revision =
-    etag.strong(json.array(service_names, json.string) |> json.to_string)
+  use after <- result.try(case composes {
+    True ->
+      composition.composition_revision(config.home)
+      |> result.map(Some)
+      |> result.map_error(refusal.unavailable)
+    False -> Ok(None)
+  })
   let application =
     json.object([
-      #("desired_revision", json.string(revision)),
-      #("active_service_revision", json.string(service_revision)),
       // Which sessions are behind is asked separately, through
       // GET /sessions?needs_reload=true: it observes every loaded one.
-      #("composition_changed", json.bool(composes && before != Some(revision))),
+      #("composition_changed", json.bool(composes && before != after)),
       #(
         "validation",
         list.key_find(fields, "validation")

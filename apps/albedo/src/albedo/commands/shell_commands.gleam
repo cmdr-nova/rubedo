@@ -35,7 +35,14 @@ import sqlight
 
 pub const output_limit = 16_777_216
 
-pub const preview_limit = 65_536
+/// The stored head of a command's output: what its receipt tells the model.
+const preview_limit = 16_384
+
+/// The head of the stored preview that clients receive; they page the rest.
+const wire_preview_limit = 4096
+
+/// The most one read of the retained output answers.
+pub const page_limit = 65_536
 
 const chunk_limit = 65_536
 
@@ -666,7 +673,7 @@ pub fn output(
         offset >= 0
         && offset <= c.output_bytes
         && limit >= 4
-        && limit <= preview_limit
+        && limit <= page_limit
       {
         True -> Ok(Nil)
         False -> Error(refusal.InvalidShellOutputRange)
@@ -736,7 +743,7 @@ pub fn encode(c: Command) -> json.Json {
     #("command", json.string(c.command)),
     #("status", json.string(status_name(c.status))),
     #("exit_code", json.nullable(c.exit_code, json.int)),
-    #("output", json.string(c.output)),
+    #("output", json.string(prefix(c.output, wire_preview_limit))),
     #("output_bytes", json.int(c.output_bytes)),
     #("model_text_bytes", json.int(c.model_text_bytes)),
     #("truncated", json.bool(c.truncated)),
@@ -780,7 +787,7 @@ pub fn model_text(session: String, c: Command) -> String {
     None -> ""
   }
   <> "\n"
-  <> prefix(c.output, 16_384)
+  <> prefix(c.output, preview_limit)
   <> "\nRead full retained output with await output.read_shell(\""
   <> c.id
   <> "\", offset=0, limit=4000). Continue with next_offset (UTF-8 bytes). Resource: /sessions/"

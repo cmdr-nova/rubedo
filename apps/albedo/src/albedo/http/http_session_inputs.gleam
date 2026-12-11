@@ -765,11 +765,10 @@ pub fn interrupt(
       |> result.map_error(refusal.failure),
     )
     use result <- result.try(
-      session.interrupt_captured(
-        worker,
-        captured.run_id,
-        captured.through_input_order,
-      )
+      session.interrupt_captured(worker, case captured {
+        http_api.Observed(run_id, through) -> Some(#(run_id, through))
+        http_api.Current -> None
+      })
       |> result.map_error(refusal.unavailable),
     )
     Ok(sdk_http_api.reply(

@@ -88,7 +88,7 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 	}
 }
 
-const fakeServer = `{"instance_id":"instance-a","protocol":4,"state":"ready","capabilities":{"durable_inputs":1,"session_replay":2,"collection_invalidation":1,"tool_progress":1,"context":1,"catalog":1,"acp_attachment":3},"build":null,"digest":null,"extensions":[],"quota":null,"notices":[]}`
+const fakeServer = `{"instance_id":"instance-a","protocol":5,"state":"ready","capabilities":{"durable_inputs":1,"session_replay":2,"collection_invalidation":1,"tool_progress":1,"context":1,"catalog":1,"acp_attachment":3},"build":null,"digest":null,"extensions":[],"notices":[]}`
 
 func (d *fakeDaemon) serve(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)

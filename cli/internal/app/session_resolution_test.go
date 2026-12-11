@@ -130,8 +130,7 @@ func TestSessionResolutionReadsFullIDsAndListsOnlyPrefixes(t *testing.T) {
 					_ = json.NewEncoder(w).Encode(map[string]any{"items": items, "next": nil})
 					return
 				}
-				session := testwire.Session(id, testwire.GenerationA, 0)
-				resource := session["configuration_resource"].(map[string]any)
+				resource := testwire.Configuration(id)
 				w.Header().Set("ETag", resource["etag"].(string))
 				_ = json.NewEncoder(w).Encode(resource["value"])
 			}))

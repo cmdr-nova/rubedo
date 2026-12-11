@@ -3,7 +3,6 @@
 
 import albedo_clock
 import albedo_model as types
-import albedo_sdk/cache_ttl
 import albedo_sdk/credential_store
 import albedo_sdk/profiles as configuration
 import albedo_sdk/settings/declared
@@ -15,7 +14,6 @@ import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
 import gleam/string
-import gleam/uri
 
 pub type Error {
   InvalidSection
@@ -211,11 +209,6 @@ pub fn groups(
         ),
       ),
     ])
-  let priors =
-    profiles
-    |> list.sort(fn(first, second) { string.compare(first.0, second.0) })
-    |> list.take(200)
-    |> list.map(fn(entry) { cache_prior(entry.0, entry.1.saved) })
   Ok(
     object(
       list.append(dict.to_list(composition), [
@@ -225,7 +218,6 @@ pub fn groups(
           object([
             #("raised_caps", object(dict.to_list(raised))),
             #("compact_at", object(dict.to_list(compact_at))),
-            #("cache_ttl_priors", dynamic.list(priors)),
           ]),
         ),
         #("extension_settings", declared.project(declarations, extensions)),
@@ -537,33 +529,6 @@ fn sorted_names(fields: Dict(String, Dynamic)) -> Dynamic {
   |> list.sort(string.compare)
   |> list.map(dynamic.string)
   |> dynamic.list
-}
-
-fn cache_prior(name: String, profile: configuration.SavedProfile) -> Dynamic {
-  let host =
-    uri.parse(profile.endpoint)
-    |> result.map(fn(uri) { uri.host })
-    |> result.unwrap(None)
-    |> option.unwrap("")
-  let entry = cache_ttl.lookup(profile.extension, host, profile.model)
-  let seconds =
-    option.then(entry, cache_ttl.clock_tier)
-    |> option.map(fn(tier) { tier.seconds })
-  object([
-    #("provider", dynamic.string(name)),
-    #("model", dynamic.string(profile.model)),
-    #("ttl_seconds", case seconds {
-      Some(seconds) -> dynamic.int(seconds)
-      None -> null()
-    }),
-    #(
-      "source",
-      dynamic.string(case entry {
-        Some(entry) -> entry.source
-        None -> "unknown"
-      }),
-    ),
-  ])
 }
 
 pub fn mcp_fields() -> List(#(String, String)) {

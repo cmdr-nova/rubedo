@@ -65,6 +65,7 @@ pub fn dispatch(
       }
     }
     Post, ["sessions", id, "queue", item, "first"] -> {
+      use _ <- result.try(api.empty_body(req))
       use item <- result.try(segment(item))
       use _ <- result.try(arrange(daemon, id, [item]))
       page(daemon, id)

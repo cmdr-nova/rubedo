@@ -59,22 +59,24 @@ func SubmitOperation(ctx context.Context, conn *Connection, handle *OperationHan
 	})
 }
 
+// InterruptSession stops whatever runs when the daemon handles the request,
+// with every input accepted by then.
 func InterruptSession(ctx context.Context, conn *Connection, id string) (bool, error) {
-	session, err := GetSession(ctx, conn, id)
-	if err != nil {
-		return false, err
-	}
-	interrupted, _, err := interruptCaptured(ctx, conn, id, session.wire.Status.RunID, session.wire.InputOrder)
+	interrupted, _, err := interrupt(ctx, conn, id, protocol.InterruptRequest{})
 	return interrupted, err
 }
 
-// interruptCaptured also returns the ids of the queued inputs the daemon
-// cancelled with the run.
+// interruptCaptured stops only the run and inputs the caller observed, and
+// also returns the ids of the queued inputs the daemon cancelled with the run.
 func interruptCaptured(ctx context.Context, conn *Connection, id string, runID *string, inputOrder int64) (bool, []string, error) {
+	return interrupt(ctx, conn, id, protocol.InterruptRequest{RunID: runID, ThroughInputOrder: &inputOrder})
+}
+
+func interrupt(ctx context.Context, conn *Connection, id string, request protocol.InterruptRequest) (bool, []string, error) {
 	var result protocol.Interruption
 	err := executeMutation(ctx, conn, operation{Name: "interrupt session", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
 		return protocol.NewInterruptSessionRequestWithBody(base, id, "application/json", body)
-	}, Body: protocol.InterruptRequest{RunID: runID, ThroughInputOrder: inputOrder}, Policy: noRecovery}, []int{200}, func(data []byte, _ int) error {
+	}, Body: request, Policy: noRecovery}, []int{200}, func(data []byte, _ int) error {
 		if err := decodeRequired(data, &result); err != nil {
 			return err
 		}

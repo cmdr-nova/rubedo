@@ -73,7 +73,11 @@ class Session:
         return self.get(f"/sessions/{self.sid}?tail=0")
 
     def extensions(self) -> dict[str, Any]:
-        return self.snapshot()["selection"]["effective"]["extensions"]
+        return self.snapshot()["effective_selection"]["extensions"]
+
+    def needs_reload(self) -> bool:
+        rows = self.get("/sessions?scope=all&needs_reload=true")["items"]
+        return any(row["id"] == self.sid for row in rows)
 
     def probe(self, prompt: str) -> str:
         before = len(self.provider.requests)
@@ -113,13 +117,11 @@ def test_discord_binding_is_discoverable_and_follows_reloads() -> None:
         # Saving the choice is desired state only; nothing is loaded yet.
         s.change({"selection": {"extensions": {"discord": True}}})
         assert s.extensions()["discord"]
-        pending = s.snapshot()["composition"]
-        assert not pending["availability"]["discord"], pending
-        assert pending["loaded_revision"] is None, pending
+        catalog = s.get(f"/sessions/{s.sid}/catalog?kind=extensions&limit=200")
+        assert catalog["loaded"]["revision"] is None
 
         assert s.reload()["session"]["state"] == "applied"
-        applied = s.snapshot()["composition"]
-        assert applied["availability"]["discord"], applied
+        assert not s.needs_reload()
 
         # No bot is configured for this session, so the routed call refuses
         # through the binding as DiscordError with the no-bot error code.
@@ -128,7 +130,7 @@ def test_discord_binding_is_discoverable_and_follows_reloads() -> None:
         # Disabling is likewise saved first and applied only by the reload.
         s.change({"selection": {"extensions": {"discord": False}}})
         assert not s.extensions()["discord"]
-        assert s.snapshot()["composition"]["availability"]["discord"]
+        assert s.needs_reload()
         assert s.reload()["session"]["state"] == "applied"
-        assert not s.snapshot()["composition"]["availability"]["discord"]
+        assert not s.needs_reload()
         assert "DISCORD_BINDING_ABSENT_OK" in s.probe("discord binding absence probe")

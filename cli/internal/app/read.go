@@ -30,7 +30,7 @@ func (s *Service) Read(ctx context.Context, id string, turns int) (SessionTurns,
 		return SessionTurns{}, err
 	}
 	client := daemon.NewChatClient(conn, id)
-	status, err := client.GetStatus(ctx)
+	status, _, err := client.GetSessionStatus(ctx)
 	if err != nil {
 		return SessionTurns{}, err
 	}

@@ -456,7 +456,7 @@
       profile,
       model,
       label: entry?.label || model,
-      efforts: entry ? entry.efforts.map((e) => e.id) : null,
+      efforts: entry ? entry.efforts : null,
       defaultEffort: entry?.default_effort ?? null,
       defaultEffortSource: entry?.default_effort_source ?? null,
       cyberAccess: blue ? 'daybreak_blue' : null,

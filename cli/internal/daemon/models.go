@@ -14,10 +14,13 @@ import (
 )
 
 type Model struct {
-	ID, Label, CapKey, CyberStatus, CyberDetail, DefaultEffort, DefaultEffortSource string
-	Efforts, Input                                                                  []string
-	Context, MaxContext, Output                                                     int
-	Raised                                                                          bool
+	ID, Label, CyberStatus, CyberDetail, DefaultEffort, DefaultEffortSource string
+	Efforts, Input                                                          []string
+	Context, MaxContext, Output                                             int
+	Raised                                                                  bool
+	// Listed is set on models the daemon's catalog returned, as opposed to
+	// IDs a client only knows by name.
+	Listed bool
 	// CompactAt is the tokens every session compacts this model at; zero
 	// follows the model's window.
 	CompactAt int
@@ -44,17 +47,17 @@ type ModelChangeRequest struct {
 	MakeDefault                                bool
 }
 type ModelContextCapRequest struct {
-	CapKey, ETag string
-	Enabled      bool
+	Model, ETag string
+	Enabled     bool
 }
 
 // ModelCapsRequest changes what is saved for one model in one write: raise its
 // cap, set the window it compacts at, or clear that window with zero. A nil
 // field is left as it is.
 type ModelCapsRequest struct {
-	CapKey, ETag string
-	Raise        *bool
-	CompactAt    *int
+	Model, ETag string
+	Raise       *bool
+	CompactAt   *int
 }
 
 // PatchSessionEffort changes only the saved reasoning choice for one session.
@@ -164,15 +167,12 @@ func listModels(ctx context.Context, conn *Connection, params protocol.ListModel
 			return fieldError("models")
 		}
 		for _, row := range page.Items {
-			if row.ID == "" || row.CapKey == "" || row.Efforts == nil {
+			if row.ID == "" || row.Efforts == nil {
 				return fieldError("model")
 			}
-			model := Model{DefaultEffortSource: value(row.DefaultEffortSource), DefaultEffort: value(row.DefaultEffort), ID: row.ID, Label: row.Label, CapKey: row.CapKey, Input: row.InputModalities, Context: int(value(row.DefaultContextTokens)), MaxContext: int(value(row.MaxContextTokens)), Output: int(value(row.MaxOutputTokens)), Raised: row.Raised, CompactAt: int(value(row.CompactAt))}
+			model := Model{DefaultEffortSource: value(row.DefaultEffortSource), DefaultEffort: value(row.DefaultEffort), ID: row.ID, Label: row.Label, Listed: true, Efforts: row.Efforts, Input: row.InputModalities, Context: int(value(row.DefaultContextTokens)), MaxContext: int(value(row.MaxContextTokens)), Output: int(value(row.MaxOutputTokens)), Raised: row.Raised, CompactAt: int(value(row.CompactAt))}
 			if row.CyberAccess != nil {
 				model.CyberStatus, model.CyberDetail = row.CyberAccess.Status, value(row.CyberAccess.Detail)
-			}
-			for _, effort := range row.Efforts {
-				model.Efforts = append(model.Efforts, effort.ID)
 			}
 			result = append(result, model)
 		}
@@ -235,20 +235,20 @@ func ChangeModel(ctx context.Context, conn *Connection, id string, request Model
 }
 
 func SetModelContextCap(ctx context.Context, conn *Connection, request ModelContextCapRequest) (string, error) {
-	return SetModelCaps(ctx, conn, ModelCapsRequest{CapKey: request.CapKey, ETag: request.ETag, Raise: &request.Enabled})
+	return SetModelCaps(ctx, conn, ModelCapsRequest{Model: request.Model, ETag: request.ETag, Raise: &request.Enabled})
 }
 
 // SetModelCaps saves the changes in request and returns the settings' new ETag.
 func SetModelCaps(ctx context.Context, conn *Connection, request ModelCapsRequest) (string, error) {
-	if request.CapKey == "" {
-		return "", fieldError("model cap key")
+	if request.Model == "" {
+		return "", fieldError("model")
 	}
 	patch := map[string]any{}
 	if request.Raise != nil {
-		patch["raised_caps"] = map[string]bool{request.CapKey: *request.Raise}
+		patch["raised_caps"] = map[string]bool{request.Model: *request.Raise}
 	}
 	if request.CompactAt != nil {
-		patch["compact_at"] = map[string]any{request.CapKey: optionalWindow(*request.CompactAt)}
+		patch["compact_at"] = map[string]any{request.Model: optionalWindow(*request.CompactAt)}
 	}
 	var change protocol.ModelSettingsChange
 	err := patchSettingsGroup(ctx, conn, "models", request.ETag, patch, &change)
@@ -353,14 +353,8 @@ func invalidTokenWindowError(raw string) error {
 // ReadCompactAt reports the window the session compacts against, in the
 // daemon's words.
 func ReadCompactAt(ctx context.Context, conn *Connection, session Session) (CompactAtResult, error) {
-	var window protocol.ContextWindow
-	err := executeRead(ctx, conn, operation{Capability: "context", Name: "read context window", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
-		return protocol.NewGetContextWindowRequest(base, session.ID)
-	}, Policy: readRecovery}, func(data []byte) error { return decodeRequired(data, &window) })
-	if err != nil {
-		return CompactAtResult{}, err
-	}
-	return CompactAtResult{ContextWindow: window.ContextWindow, Message: window.Message}, nil
+	snapshot, err := GetContextSnapshot(ctx, conn, session.ID)
+	return snapshot.Window, err
 }
 
 // SelectCompactAt sets or clears the session's context window override.

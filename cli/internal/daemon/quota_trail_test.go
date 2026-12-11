@@ -17,7 +17,7 @@ import (
 func quotaConnection(t *testing.T, handler http.HandlerFunc) *Connection {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/server" && r.URL.Query().Get("include") != "quota_history" {
+		if r.URL.Path == "/server" {
 			_, _ = w.Write([]byte(testwire.Server))
 			return
 		}
@@ -55,8 +55,8 @@ func TestGetQuotaTrailPagingAndFiltering(t *testing.T) {
 
 	conn := quotaConnection(t, func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		if q.Get("include") != "quota_history" {
-			t.Errorf("expected include=quota_history, got %q", q.Get("include"))
+		if r.URL.Path != "/usage/quota/history" {
+			t.Errorf("expected /usage/quota/history, got %q", r.URL.Path)
 		}
 		if q.Get("limit") != "200" {
 			t.Errorf("expected limit=200, got %q", q.Get("limit"))
@@ -105,9 +105,7 @@ func TestGetQuotaTrailPagingAndFiltering(t *testing.T) {
 			t.Fatalf("unexpected request number %d", reqNum)
 		}
 
-		var resp map[string]any
-		_ = json.Unmarshal([]byte(testwire.Server), &resp)
-		resp["quota_history"] = page
+		resp := page
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(resp)
 	})
@@ -151,9 +149,7 @@ func TestGetQuotaTrailCapsAtFivePages(t *testing.T) {
 			Next: &nextCursor,
 		}
 
-		var resp map[string]any
-		_ = json.Unmarshal([]byte(testwire.Server), &resp)
-		resp["quota_history"] = page
+		resp := page
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(resp)
 	})
@@ -189,9 +185,7 @@ func TestGetQuotaTrailWithoutSinceSendsNoBound(t *testing.T) {
 		if r.URL.Query().Has("quota_since") {
 			t.Errorf("a zero Since must not be sent, got quota_since=%q", r.URL.Query().Get("quota_since"))
 		}
-		var resp map[string]any
-		_ = json.Unmarshal([]byte(testwire.Server), &resp)
-		resp["quota_history"] = protocol.QuotaPage{Items: []QuotaObservation{}}
+		resp := protocol.QuotaPage{Items: []QuotaObservation{}}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(resp)
 	})

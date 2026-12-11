@@ -38,8 +38,9 @@ identified input recovery, stream reconnection, and history reconciliation.
 4. On `412`, show that the observation changed and refresh it. Do not silently
    reapply the edit with a newer validator.
 
-Move a workspace separately with `POST /sessions/{session_id}/workspace`, the
-observed configuration validator, and the observed family revision.
+Move a workspace with the same `PATCH /sessions/{session_id}/configuration`
+route by sending `workspace` and `family_revision` alongside the observed
+configuration validator.
 
 ## Recover an uncertain input or action
 

@@ -1,6 +1,7 @@
 //// Daemon catalogs, workspace browsing, host observations, storage reports,
 //// and usage totals.
 
+import albedo/accounts/quota
 import albedo/composition/selection
 import albedo/http/http_api
 import albedo/http/http_wire
@@ -107,6 +108,80 @@ pub fn hosts(
 /// `scopes`, so a client still learns what it could show. An empty `account` is
 /// a provider without an account pool, and an account needs the provider it
 /// belongs to.
+/// The newest reading of every limit of every account the daemon polls.
+pub fn quota_latest(
+  registry: Subject(Message),
+  req: request.Request(BitArray),
+) -> response.Response(mist.ResponseData) {
+  http_api.answer({
+    use _ <- result.try(http_api.json_parameters(req, []))
+    use host <- result.try(
+      registry.host(registry) |> result.map_error(refusal.failure),
+    )
+    use readings <- result.try(
+      quota.latest(runtime.ledger(host))
+      |> result.map_error(refusal.unavailable),
+    )
+    Ok(sdk_http_api.reply(
+      200,
+      json.object([
+        #("items", json.array(list.take(readings, 200), http_wire.quota)),
+      ]),
+    ))
+  })
+}
+
+/// Saved readings newest first, optionally of one limit of one account.
+pub fn quota_history(
+  config: Config,
+  registry: Subject(Message),
+  req: request.Request(BitArray),
+) -> response.Response(mist.ResponseData) {
+  http_api.answer({
+    use parameters <- result.try(
+      http_api.json_parameters(req, [
+        "limit",
+        "next",
+        "quota_provider",
+        "quota_account",
+        "quota_limit",
+        "quota_since",
+      ]),
+    )
+    use host <- result.try(
+      registry.host(registry) |> result.map_error(refusal.failure),
+    )
+    use limit <- result.try(http_api.limit_parameter(parameters, 50))
+    use before <- result.try(http_api.page_offset(
+      config.token,
+      req,
+      parameters,
+      "",
+      0,
+    ))
+    use filter <- result.try(
+      quota.filter_from(parameters) |> result.map_error(sdk_http_api.invalid),
+    )
+    use samples <- result.try(
+      quota.history(runtime.ledger(host), filter, before, limit + 1)
+      |> result.map_error(refusal.unavailable),
+    )
+    let shown = list.take(samples, limit)
+    let next = case list.length(samples) > limit, list.last(shown) {
+      True, Ok(last) ->
+        http_api.continuation(config.token, req, parameters, "", last.id)
+      _, _ -> json.null()
+    }
+    Ok(sdk_http_api.reply(
+      200,
+      json.object([
+        #("items", json.array(shown, http_wire.quota)),
+        #("next", next),
+      ]),
+    ))
+  })
+}
+
 pub fn usage_summary(
   registry: Subject(Message),
   req: request.Request(BitArray),
@@ -1014,8 +1089,7 @@ fn model_json(
     #(
       "efforts",
       json.array(model.efforts, fn(effort) {
-        let name = types.effort_name(effort)
-        json.object([#("id", json.string(name)), #("label", json.string(name))])
+        json.string(types.effort_name(effort))
       }),
     ),
     #(
@@ -1042,10 +1116,8 @@ fn model_json(
         json.string,
       ),
     ),
-    #("image_edge", json.null()),
     #("raised", json.bool(list.contains(selection.raised_caps(), model.id))),
     #("compact_at", json.nullable(selection.compact_at(model.id), json.int)),
-    #("cap_key", json.string(model.id)),
     #("cache_policy", model_cache_policy(provider, endpoint, model)),
     #(
       "source",
@@ -1054,7 +1126,6 @@ fn model_json(
         |> option.unwrap("unknown"),
       ),
     ),
-    #("observed_at", json.null()),
   ])
 }
 

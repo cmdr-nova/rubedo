@@ -192,11 +192,7 @@ def test_other_clients_read_but_cannot_drive_an_acp_session() -> None:
         )
         bodies = [json.dumps(created), json.dumps(again)]
         snapshot = session_read(app, session_id)
-        etag = snapshot["configuration_resource"]["etag"]
-        VALID_BODY["moveSessionWorkspace"] = {
-            "workspace": str(app.workspace),
-            "family_revision": snapshot["family_revision"],
-        }
+        etag = snapshot["configuration_etag"]
         swept = []
         for operation, method, template, refused_here in session_mutations():
             if not refused_here:

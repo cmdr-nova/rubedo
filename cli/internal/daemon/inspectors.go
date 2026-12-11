@@ -63,11 +63,11 @@ func GetRequestRecords(ctx context.Context, conn *Connection, session, next stri
 
 // GetLatestQuota is the newest reading of every limit of every account.
 func GetLatestQuota(ctx context.Context, conn *Connection) ([]QuotaObservation, error) {
-	var result protocol.Server
+	var result protocol.QuotaLatest
 	err := executeRead(ctx, conn, operation{Name: "read latest quota", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
-		return protocol.NewGetServerRequest(base, nil)
+		return protocol.NewGetQuotaRequest(base)
 	}, Policy: readRecovery}, func(data []byte) error { return decodeRequired(data, &result) })
-	return result.Quota, err
+	return result.Items, err
 }
 
 // QuotaTrailQuery names one limit of one account, and optionally how far back to read.
@@ -86,8 +86,7 @@ func GetQuotaTrail(ctx context.Context, conn *Connection, q QuotaTrailQuery) ([]
 	next := ""
 	seen := map[string]bool{}
 	for range 5 {
-		params := protocol.GetServerParams{
-			Include:       new("quota_history"),
+		params := protocol.GetQuotaHistoryParams{
 			Limit:         new(int64(200)),
 			QuotaProvider: &q.Provider,
 			QuotaAccount:  &q.Account,
@@ -100,18 +99,15 @@ func GetQuotaTrail(ctx context.Context, conn *Connection, q QuotaTrailQuery) ([]
 		if next != "" {
 			params.Next = &next
 		}
-		var result protocol.Server
+		var result protocol.QuotaPage
 		err := executeRead(ctx, conn, operation{Name: "inspect quota trail", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
-			return protocol.NewGetServerRequest(base, &params)
-		}, Policy: readRecovery}, func(data []byte) error { return decodeRequired(data, &result, "quota_history") })
+			return protocol.NewGetQuotaHistoryRequest(base, &params)
+		}, Policy: readRecovery}, func(data []byte) error { return decodeRequired(data, &result) })
 		if err != nil {
 			return nil, err
 		}
-		if result.QuotaHistory == nil {
-			return nil, fieldError("quota history")
-		}
-		observations = append(observations, result.QuotaHistory.Items...)
-		next = value(result.QuotaHistory.Next)
+		observations = append(observations, result.Items...)
+		next = value(result.Next)
 		if next == "" {
 			break
 		}
