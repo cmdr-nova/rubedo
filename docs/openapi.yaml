@@ -22788,6 +22788,23 @@ components:
           type: array
           items:
             type: string
+        architecture:
+          description:
+            What the model reads and writes, as OpenRouter lists it. Present
+            only when a catalog lists the model's input modalities.
+          type: object
+          properties:
+            input_modalities:
+              type: array
+              minItems: 1
+              items:
+                type: string
+            output_modalities:
+              type: array
+              items:
+                const: text
+          required: [input_modalities, output_modalities]
+          additionalProperties: false
       required: [id, object, created, owned_by, efforts]
       additionalProperties: false
     AdmissionProblem:

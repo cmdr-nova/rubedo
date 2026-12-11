@@ -3252,6 +3252,11 @@ type ProxyMessage struct {
 
 // ProxyModel defines model for ProxyModel.
 type ProxyModel struct {
+	// Architecture What the model reads and writes, as OpenRouter lists it. Present only when a catalog lists the model's input modalities.
+	Architecture *struct {
+		InputModalities  []string `json:"input_modalities"`
+		OutputModalities []string `json:"output_modalities"`
+	} `json:"architecture,omitempty"`
 	Created Counter `json:"created"`
 
 	// Efforts Nonstandard. Reasoning efforts the model takes; empty when it takes none.

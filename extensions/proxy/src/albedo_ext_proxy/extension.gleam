@@ -141,8 +141,10 @@ fn handle_completions(
 ///
 /// Listing only helps clients choose: any `<profile>/<model>` is requested
 /// as given. Each entry names the efforts its model takes under a
-/// nonstandard `efforts` field. Profiles that cannot be used are named under a nonstandard
-/// `errors` field, which clients ignore, instead of failing the list.
+/// nonstandard `efforts` field, and the input modalities a catalog lists for
+/// it under OpenRouter's `architecture`. Profiles that cannot be used are named
+/// under a nonstandard `errors` field, which clients ignore, instead of failing
+/// the list.
 fn models(daemon: extension.Daemon) -> Result(Json, String) {
   use #(available, saved) <- result.try(
     configuration.profiles_with_settings(daemon.home)
@@ -154,6 +156,7 @@ fn models(daemon: extension.Daemon) -> Result(Json, String) {
     list.take(list.reverse(broken), 200),
   )
   let efforts = daemon.efforts(option.Some(saved))
+  let info = daemon.model_info(option.Some(saved))
   let ids =
     list.flat_map(profiles, fn(profile) {
       let endpoint =
@@ -175,7 +178,7 @@ fn models(daemon: extension.Daemon) -> Result(Json, String) {
         [] -> [profile.model]
         models -> models
       }
-      |> list.map(entry(efforts, profile, _))
+      |> list.map(entry(efforts, info, profile, _))
     })
   let fields = [
     #("object", json.string("list")),
@@ -215,18 +218,26 @@ fn lookup(daemon: extension.Daemon, id: String) -> Result(Json, String) {
     configuration.named(daemon.home, name)
     |> result.replace_error("unknown model " <> id),
   )
-  entry(daemon.efforts(option.None), profile, case model {
-    "" -> profile.model
-    model -> model
-  })
+  entry(
+    daemon.efforts(option.None),
+    daemon.model_info(option.None),
+    profile,
+    case model {
+      "" -> profile.model
+      model -> model
+    },
+  )
 }
 
+/// Leaves out `architecture` for a model no catalog lists modalities for, so
+/// clients keep their own fallback.
 fn entry(
   efforts: fn(String, String) -> List(types.Effort),
+  info: fn(String, String) -> option.Option(extension.ModelInfo),
   profile: configuration.Provider,
   model: String,
 ) -> Json {
-  json.object([
+  let fields = [
     #("id", json.string(profile.name <> "/" <> model)),
     #("object", json.string("model")),
     #("created", json.int(0)),
@@ -237,7 +248,20 @@ fn entry(
         json.string(types.effort_name(effort))
       }),
     ),
-  ])
+  ]
+  json.object(case info(profile.name, model) {
+    option.Some(extension.ModelInfo(input_modalities: [_, ..] as inputs, ..)) ->
+      list.append(fields, [
+        #(
+          "architecture",
+          json.object([
+            #("input_modalities", json.array(inputs, json.string)),
+            #("output_modalities", json.array(["text"], json.string)),
+          ]),
+        ),
+      ])
+    _ -> fields
+  })
 }
 
 fn complete(

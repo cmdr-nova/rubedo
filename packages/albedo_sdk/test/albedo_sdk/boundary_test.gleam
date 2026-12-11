@@ -579,6 +579,7 @@ fn dummy_daemon(declared: storage.Storage) -> extension.Daemon {
     fn(_, _, _) { Error("unused") },
     empty_catalog,
     fn(_) { empty_catalog },
+    fn(_) { fn(_, _) { None } },
     fn() { [] },
     fn() { Ok([]) },
     fn(_, _, _) { Nil },

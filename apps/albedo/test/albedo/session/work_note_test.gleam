@@ -41,6 +41,7 @@ fn daemon(harness: h.Harness) -> extension.Daemon {
     fn(_, _, _) { Error("no upstream") },
     empty_list,
     fn(_) { empty_list },
+    fn(_) { fn(_, _) { None } },
     fn() { [] },
     fn() { Ok([]) },
     fn(_, _, _) { Nil },

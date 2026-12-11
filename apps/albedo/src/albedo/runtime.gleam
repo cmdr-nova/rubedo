@@ -1484,11 +1484,22 @@ fn model_efforts(
   model: String,
   endpoint: Option(String),
 ) -> List(types.Effort) {
+  catalog_info(runtime, provider, model, endpoint)
+  |> option.map(fn(info) { info.efforts })
+  |> option.unwrap([])
+}
+
+/// What the enabled catalogs know of a model the extension named `provider`
+/// serves at `endpoint`.
+fn catalog_info(
+  runtime: Runtime,
+  provider: String,
+  model: String,
+  endpoint: Option(String),
+) -> Option(extension.ModelInfo) {
   global(runtime)
   |> result.unwrap([])
   |> extension.model_info(provider, model, endpoint)
-  |> option.map(fn(info) { info.efforts })
-  |> option.unwrap([])
 }
 
 /// Provider/account-specific fast capability, without preparing a session kernel.
@@ -1614,7 +1625,38 @@ pub fn profile_efforts_reader(
   home: String,
   snapshot: Option(Dict(String, decode.Dynamic)),
 ) -> fn(String, String) -> List(types.Effort) {
-  let saved = case snapshot {
+  let saved = saved_snapshot(home, snapshot)
+  fn(profile, model) {
+    let settings = dict.get(saved, profile) |> result.replace_error("")
+    efforts_for(runtime, profile, settings_extension(settings), settings, model)
+  }
+}
+
+/// Bind one saved-settings snapshot to the catalog facts of each profile's
+/// model, looked up at the profile's saved endpoint.
+pub fn profile_model_info_reader(
+  runtime: Runtime,
+  home: String,
+  snapshot: Option(Dict(String, decode.Dynamic)),
+) -> fn(String, String) -> Option(extension.ModelInfo) {
+  let saved = saved_snapshot(home, snapshot)
+  fn(profile, model) {
+    let settings = dict.get(saved, profile) |> result.replace_error("")
+    catalog_info(
+      runtime,
+      settings_extension(settings),
+      model,
+      settings_endpoint(settings),
+    )
+  }
+}
+
+/// `snapshot`, or every saved profile's settings read once without it.
+fn saved_snapshot(
+  home: String,
+  snapshot: Option(Dict(String, decode.Dynamic)),
+) -> Dict(String, decode.Dynamic) {
+  case snapshot {
     Some(saved) -> saved
     None ->
       configuration.every_settings(home, decode.dynamic)
@@ -1625,14 +1667,21 @@ pub fn profile_efforts_reader(
       })
       |> dict.from_list
   }
-  fn(profile, model) {
-    let settings = dict.get(saved, profile) |> result.replace_error("")
-    let provider =
-      settings
-      |> result.map(saved_extension)
-      |> result.unwrap(configuration.default_extension())
-    efforts_for(runtime, profile, provider, settings, model)
-  }
+}
+
+fn settings_extension(settings: Result(decode.Dynamic, String)) -> String {
+  settings
+  |> result.map(saved_extension)
+  |> result.unwrap(configuration.default_extension())
+}
+
+fn settings_endpoint(
+  settings: Result(decode.Dynamic, String),
+) -> Option(String) {
+  settings
+  |> result.map(saved_endpoint)
+  |> result.unwrap("")
+  |> extension.clean_endpoint
 }
 
 fn efforts_for(
@@ -1644,16 +1693,7 @@ fn efforts_for(
 ) -> List(types.Effort) {
   case effort_override(runtime, profile, provider, settings, model) {
     Some(efforts) -> efforts
-    None ->
-      model_efforts(
-        runtime,
-        provider,
-        model,
-        settings
-          |> result.map(saved_endpoint)
-          |> result.unwrap("")
-          |> extension.clean_endpoint,
-      )
+    None -> model_efforts(runtime, provider, model, settings_endpoint(settings))
   }
 }
 
@@ -1686,11 +1726,7 @@ pub fn profile_effort_override(
   model: String,
 ) -> option.Option(List(types.Effort)) {
   let saved = configuration.settings(home, profile, decode.dynamic)
-  let provider =
-    saved
-    |> result.map(saved_extension)
-    |> result.unwrap(configuration.default_extension())
-  effort_override(runtime, profile, provider, saved, model)
+  effort_override(runtime, profile, settings_extension(saved), saved, model)
 }
 
 fn effort_override(

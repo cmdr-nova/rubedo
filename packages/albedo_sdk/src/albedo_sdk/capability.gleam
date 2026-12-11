@@ -62,8 +62,9 @@ pub type Capability {
   /// `Daemon.upstream`: resolve a saved profile's upstream and send requests
   /// on it.
   Upstream
-  /// `Daemon.models` and `Daemon.efforts`: the catalogs' model ids and a
-  /// profile's reasoning efforts.
+  /// `Daemon.models`, `Daemon.efforts`, and `Daemon.model_info`: the
+  /// catalogs' model ids, a profile's reasoning efforts, and what the catalogs
+  /// know of its model.
   Models
   /// `searches` and `imagegens` on `host.Context`, and `Daemon.searches`:
   /// other extensions' providers.
@@ -127,6 +128,7 @@ pub const fields = [
   #("extension.Daemon", "upstream", Upstream),
   #("extension.Daemon", "models", Models),
   #("extension.Daemon", "efforts", Models),
+  #("extension.Daemon", "model_info", Models),
   #("extension.Daemon", "sessions", Sessions),
   #("extension.Daemon", "linked_summaries", Sessions),
   #("extension.Daemon", "searches", Providers),

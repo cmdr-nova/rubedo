@@ -905,6 +905,9 @@ fn daemon(
     },
     fn(provider, endpoint) { runtime.model_names(host, provider, endpoint) },
     fn(snapshot) { runtime.profile_efforts_reader(host, config.home, snapshot) },
+    fn(snapshot) {
+      runtime.profile_model_info_reader(host, config.home, snapshot)
+    },
     fn() { registry.list(registry) |> result.unwrap([]) },
     fn() {
       runtime.global(host)

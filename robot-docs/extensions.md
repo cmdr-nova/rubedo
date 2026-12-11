@@ -1102,7 +1102,7 @@ constructor. A record update such as
 | `Intake`          | `intake_port` on `Daemon`, `Preparation`, `host.Context` and `command.Invocation`, and `transfer.BindingsContext.intake_url`         |
 | `ShellOutput`     | `host.Context.read_shell_output`                                                                                                     |
 | `Upstream`        | `Daemon.upstream`                                                                                                                    |
-| `Models`          | `Daemon.models` and `Daemon.efforts`                                                                                                 |
+| `Models`          | `Daemon.models`, `Daemon.efforts`, and `Daemon.model_info`                                                                           |
 | `Providers`       | `searches`, `imagegens`, and `peers` on `host.Context`, `Daemon.searches`, and `Startup.peers`                                       |
 | `Worktrees`       | `worktrees` on `host.Context` and `Preparation`, with `Sessions`                                                                     |
 | `Invalidate`      | `invalidate` on `Startup` and `Daemon`                                                                                               |
@@ -1163,7 +1163,8 @@ with a stand-in of the same type:
   the selection's `raised_caps` return an empty list, while `session_allows`,
   `enabled_by_default`, `session_enabled`, `session_enabled_in`, `deliverable`,
   and `deliverable_in` return `False`. `invalidate` and `tell_refused` do
-  nothing. Both `moved_host` and `intake_url` return `None`.
+  nothing. `moved_host`, `intake_url`, and the reader `Daemon.model_info`
+  returns answer `None`.
 - On `host.Context`, a denied `Providers` capability passes empty lists for
   `searches` and `imagegens` without logging because reading a list calls
   nothing. On `Startup.peers` and `host.Context.peers`, a denied `Providers`

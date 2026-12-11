@@ -632,6 +632,7 @@ fn routing_daemon(home: String, ledger: store.Store) -> extension.Daemon {
     fn(_, _, _) { Error("no upstream") },
     empty_catalog,
     fn(_) { empty_catalog },
+    fn(_) { fn(_, _) { None } },
     fn() { [] },
     fn() { Ok([]) },
     ignore_invalidation,

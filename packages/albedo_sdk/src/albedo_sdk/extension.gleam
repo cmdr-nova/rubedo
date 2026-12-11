@@ -1034,6 +1034,11 @@ pub type Daemon {
     /// once when the caller has no snapshot.
     efforts: fn(Option(Dict(String, Dynamic))) ->
       fn(String, String) -> List(types.Effort),
+    /// A reader of what the cached catalogs know of each saved profile's
+    /// model, taking settings the way `efforts` does. `None` when no catalog
+    /// knows the model.
+    model_info: fn(Option(Dict(String, Dynamic))) ->
+      fn(String, String) -> Option(ModelInfo),
     sessions: fn() -> List(session_info.Info),
     searches: fn() -> Result(List(web_search.Provider), String),
     /// Announce committed changes to clients. This does not write feature state.
@@ -1464,7 +1469,7 @@ fn refused_three(refusal: fn() -> String) -> fn(a, b, c) -> Result(d, String) {
 /// `daemon` with every capability `extension` does not declare replaced by
 /// a denying stand-in. `models`, `efforts`, `sessions`, and
 /// `linked_summaries` answer an empty list. `invalidate` and `tell_refused` do
-/// nothing. `moved_host` answers `None`. Each logs the refusal.
+/// nothing. `model_info` and `moved_host` answer `None`. Each logs the refusal.
 pub fn gate_daemon(daemon: Daemon, extension: Extension) -> Daemon {
   Daemon(
     ..daemon,
@@ -1483,6 +1488,15 @@ pub fn gate_daemon(daemon: Daemon, extension: Extension) -> Daemon {
       }
     },
     efforts: gated_daemon_efforts(extension, daemon),
+    model_info: {
+      use refusal <- gate(extension, capability.Models, daemon.model_info)
+      fn(_) {
+        fn(_, _) {
+          let _logged = refusal()
+          None
+        }
+      }
+    },
     sessions: gated_daemon_sessions(extension, daemon),
     searches: {
       use refusal <- gate(extension, capability.Providers, daemon.searches)

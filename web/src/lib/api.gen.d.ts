@@ -7725,6 +7725,11 @@ export interface components {
             owned_by: string;
             /** @description Nonstandard. Reasoning efforts the model takes; empty when it takes none. */
             efforts: string[];
+            /** @description What the model reads and writes, as OpenRouter lists it. Present only when a catalog lists the model's input modalities. */
+            architecture?: {
+                input_modalities: string[];
+                output_modalities: "text"[];
+            };
         };
         AdmissionProblem: {
             /** @constant */

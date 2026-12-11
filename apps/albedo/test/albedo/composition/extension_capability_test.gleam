@@ -558,6 +558,7 @@ fn daemon(world: World) -> extension.Daemon {
     fn(_, _, _) { Error("host upstream") },
     fixture_models,
     fn(_) { fn(_, _) { [coerce(1)] } },
+    fn(_) { fn(_, model) { Some(extension.blank_model(model, "fixture")) } },
     fn() { [coerce(1)] },
     fn() { Ok([]) },
     fn(_, _, _) { process.send(world.heard, "invalidate") },
@@ -676,10 +677,10 @@ fn contexts(
     #(
       "extension.Daemon",
       [
-        "home", "inbox", "upstream", "models", "efforts", "sessions", "searches",
-        "invalidate", "tell_refused", "moved_host", "session_state", "control",
-        "intake_port", "kernel_jobs", "hosts", "origins", "linked_summaries",
-        "storage",
+        "home", "inbox", "upstream", "models", "efforts", "model_info",
+        "sessions", "searches", "invalidate", "tell_refused", "moved_host",
+        "session_state", "control", "intake_port", "kernel_jobs", "hosts",
+        "origins", "linked_summaries", "storage",
       ],
       record_values(daemon(world)),
       fn(fixture) {
@@ -916,6 +917,9 @@ fn daemon_catalog_fields(world: World) -> List(Call) {
     }),
     on_daemon(world, "efforts", [capability.Models], fn(d) {
       present(d.efforts(option.None)("profile", "model") != [])
+    }),
+    on_daemon(world, "model_info", [capability.Models], fn(d) {
+      present(d.model_info(option.None)("profile", "model") != None)
     }),
     on_daemon(world, "sessions", [capability.Sessions], fn(d) {
       present(d.sessions() != [])

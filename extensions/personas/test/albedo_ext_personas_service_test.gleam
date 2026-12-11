@@ -750,6 +750,7 @@ fn test_daemon(
     unused_upstream,
     fn(_, _) { [] },
     no_efforts,
+    fn(_) { fn(_, _) { None } },
     fn() { [] },
     fn() { Ok([]) },
     fn(_, _, _) { Nil },

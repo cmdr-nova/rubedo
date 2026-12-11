@@ -24,9 +24,14 @@ Default admission requires the daemon token. Setting
 `GET /v1/models` returns `<profile>/<model>` entries (the saved model for custom
 endpoints, or the provider catalogue when available) with nonstandard `errors`
 and `efforts` fields. Listing reads `Daemon.efforts` and `every_settings` once
-to avoid per-entry quadratic settings reads. `GET /v1/models/{id}` resolves
-`<profile>/<model>` (with a literal slash or `%2F`) or a bare profile name (its
-saved model), returning 404 only for unknown profiles.
+to avoid per-entry quadratic settings reads. An entry whose model the cached
+catalogs (`Daemon.model_info`) list input modalities for also carries
+`architecture.input_modalities` and `architecture.output_modalities: ["text"]`,
+the shape the generic OpenAI-compatible extension reads; without them the entry
+has no `architecture`, and clients fall back to their own lookup.
+`GET /v1/models/{id}` resolves `<profile>/<model>` (with a literal slash or
+`%2F`) or a bare profile name (its saved model), returning 404 only for unknown
+profiles.
 
 ## Translation
 

@@ -279,7 +279,10 @@ in `openai-modalities-<hash>.json` per endpoint, and its catalog lookup combines
 them with models.dev. A model that reports only text input gets its images
 projected out instead of sent to a server that would refuse them. A model reads
 audio or video clips only when its modalities list `audio` or `video` (see
-[audio and video input](media.md)).
+[audio and video input](media.md)). The [proxy](../extensions/proxy/README.md)
+lists its `<profile>/<model>` entries in the same shape, with the input
+modalities from its own cached catalog, so another daemon reaching Claude
+through the proxy still sends images.
 
 Each successful refresh replaces the saved input modalities for that endpoint,
 while an omitted field falls back to the usual catalog lookup. The extension's
