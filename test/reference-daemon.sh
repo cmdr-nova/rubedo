@@ -14,7 +14,7 @@
 # and build with their own snapshot script and the current dev shell's tools.
 set -euo pipefail
 
-REFERENCE=5016e9802369aa430c182a3cdcae1cb61062aef2
+REFERENCE=2313d2017fd75eaab4f23b459c164bc2457bb738
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cache="${ALBEDO_REFERENCE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/albedo-reference}"
@@ -41,7 +41,7 @@ if ! git -C "$root" cat-file -e "$REFERENCE^{commit}" 2>/dev/null; then
 fi
 git -C "$root" archive "$REFERENCE" | tar -x -C "$out/src"
 "$out/src/test/snapshot-daemon.sh" "$out/daemon" >/dev/null
-go -C "$out/src/cli" build -o "$out/albedo" ./cmd/albedo >&2
+go -C "$out/src/cli" build -o "$out/" ./cmd/albedo... >&2
 # The sources stay: the launcher runs their apps/albedo/priv/bin/albedo-daemon. Their
 # build tree is only an intermediate.
 rm -rf "$out/src/build"

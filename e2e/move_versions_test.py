@@ -217,7 +217,7 @@ class Versions:
         results = [
             json.loads(part["value"])
             for entry in self.history(daemon, session)
-            if entry["kind"] in ("tool", "tool_result")
+            if entry["kind"] == "tool"
             and entry["tool"]["name"] == "python"
             for part in entry["content"]
             if part["kind"] == "json" and part["field"] == "result"
@@ -254,13 +254,12 @@ class Versions:
         other = Path(tempfile.mkdtemp(prefix="linked-", dir=self.root))
         session = self.session(daemon, workspace)
         self.say(daemon, session, "hello from the source")
-        vent = "vent" if daemon is self.reference else "paperclips.vent"
         self.cell(
             daemon,
             session,
             f"memory.append({NOTE!r})\n"
             f"await work.create({WORK!r})\n"
-            f"await {vent}('harness', 'moved mid-copy', title={VENT!r})\n"
+            f"await paperclips.vent('harness', 'moved mid-copy', title={VENT!r})\n"
             "print('cell ran on the source')",
         )
         job = {
