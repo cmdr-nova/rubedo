@@ -4163,11 +4163,11 @@ paths:
         '503':
           $ref: '#/components/responses/Problem503'
       description:
-        The same parts and byte offsets as the single-entry route, for up to 200
-        entries, in the order `entries` names them. Follow next until null,
-        repeating entries. One page stays inside the common encoded response
-        bound, so a page whose entries are mostly references costs one request
-        per byte budget instead of one request per entry.
+        Read full UTF-8 content in bounded pieces for up to 200 entries or
+        `entry_id:field` pairs, in the order `entries` names them. Follow next
+        until null, repeating entries. Pieces end at character boundaries, image
+        fields are excluded, and continuation pages resume from the next unread
+        entry without re-projecting earlier ones.
       parameters:
         - name: session_id
           in: path
@@ -4178,57 +4178,12 @@ paths:
           in: query
           required: true
           description:
-            Comma separated history entry ids, in display order, at most 200 of
-            them, each at most 128 characters.
+            Comma separated `entry_id` or `entry_id:field` selectors, in display
+            order, at most 200 of them, each part at most 128 characters.
           schema:
             type: string
             minLength: 1
-            maxLength: 26000
-        - $ref: '#/components/parameters/Next'
-      x-albedo-audience: client
-      x-albedo-recovery: safe-read
-  /sessions/{session_id}/history/{entry_id}:
-    get:
-      operationId: getHistoryContent
-      summary: Read full content in bounded pieces
-      tags:
-        - sessions
-      responses:
-        '200':
-          description: Successful result.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/EntryContentPage'
-        '400':
-          $ref: '#/components/responses/Problem400'
-        '401':
-          $ref: '#/components/responses/Problem401'
-        '403':
-          $ref: '#/components/responses/Problem403'
-        '405':
-          $ref: '#/components/responses/Problem405'
-        '406':
-          $ref: '#/components/responses/Problem406'
-        '503':
-          $ref: '#/components/responses/Problem503'
-        '404':
-          $ref: '#/components/responses/Problem404'
-      description:
-        Follow next until null. UTF-8 pieces end at character boundaries.
-        Reconstruct stored content, not shortened previews. Image fields are not
-        paged here; their references name the image resource.
-      parameters:
-        - name: entry_id
-          in: path
-          required: true
-          schema:
-            $ref: '#/components/schemas/ID'
-        - name: session_id
-          in: path
-          required: true
-          schema:
-            $ref: '#/components/schemas/ID'
+            maxLength: 52000
         - $ref: '#/components/parameters/Next'
       x-albedo-audience: client
       x-albedo-recovery: safe-read
@@ -4241,6 +4196,13 @@ paths:
       responses:
         '200':
           description: The decoded image or clip, typed by its MIME type.
+          headers:
+            ETag:
+              description:
+                Strong validator derived from the stored content hash and edge.
+              required: true
+              schema:
+                $ref: '#/components/schemas/ETag'
           content:
             image/png:
               schema:
@@ -4290,9 +4252,15 @@ paths:
           description:
             The one byte range a `Range` header asked for. A header that asks
             for more than one range, names another unit, is not valid RFC 9110
-            syntax, or comes with an `If-Range`, gets the whole body with 200,
-            as does a fitted picture.
+            syntax, or comes with an `If-Range` that does not match the strong
+            `ETag`, gets the whole body with 200, as does a fitted picture.
           headers:
+            ETag:
+              description:
+                Strong validator derived from the stored content hash and edge.
+              required: true
+              schema:
+                $ref: '#/components/schemas/ETag'
             Content-Range:
               description: '`bytes <first>-<last>/<length>`, both inclusive.'
               required: true
@@ -4343,6 +4311,13 @@ paths:
               schema:
                 type: string
                 contentMediaType: video/webm
+        '304':
+          description: Stored media matches `If-None-Match`.
+          headers:
+            ETag:
+              required: true
+              schema:
+                $ref: '#/components/schemas/ETag'
         '416':
           description:
             The one range a `Range` header asked for starts at or past the end,
@@ -4372,8 +4347,10 @@ paths:
         edge equals `edge` and encoded as lossy WebP; smaller images are
         returned untouched. An audio or video clip is always returned untouched.
         Ranges follow RFC 9110 section 14 for one range at a time. The response
-        carries no validator, so any `If-Range` fails to match and the whole
-        body is returned.
+        carries a strong `ETag` derived from the content hash; matching
+        `If-None-Match` returns 304 and matching `If-Range` serves the range.
+        When `v` matches the stored content hash, `Cache-Control` allows private
+        immutable caching.
       parameters:
         - name: session_id
           in: path
@@ -4401,6 +4378,20 @@ paths:
           schema:
             type: integer
             enum: [256, 512, 1024]
+        - name: v
+          in: query
+          required: false
+          description:
+            Content hash carried by history references to enable private
+            immutable caching.
+          schema:
+            type: string
+            maxLength: 128
+        - name: If-None-Match
+          in: header
+          required: false
+          schema:
+            type: string
         - name: Range
           in: header
           required: false
@@ -16807,8 +16798,7 @@ components:
               user,
               assistant,
               thinking,
-              tool_call,
-              tool_result,
+              tool,
               note,
               continuation,
               compaction,
@@ -16870,11 +16860,15 @@ components:
                     - type: 'null'
                 status:
                   type: string
-                  enum: [completed, failed]
+                  enum: [running, completed, failed]
                   description:
-                    Outcome of the whole call, derived from the stored result
-                    exactly as the live tool event's status, so rows recorded
-                    before this field have it too.
+                    Whether the call is still running or settled with a
+                    completed or failed outcome.
+                started_at:
+                  anyOf:
+                    - $ref: '#/components/schemas/Timestamp'
+                    - type: 'null'
+                  description: When the tool call was issued, when recorded.
               required: [name, tool_call_id, progress_call_id, status]
               additionalProperties: false
             - type: 'null'
@@ -16936,6 +16930,13 @@ components:
             - type: 'null'
         high_water:
           $ref: '#/components/schemas/Counter'
+        turn_outcomes:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/SafeReason'
+          description:
+            Recorded failure outcomes for failed turns whose entries appear on
+            this page, keyed by run ID.
       x-max-content-bytes: 262144
       required: [items, older, newer, high_water]
       additionalProperties: false
@@ -16979,6 +16980,13 @@ components:
             - type: 'null'
         high_water:
           $ref: '#/components/schemas/Counter'
+        turn_outcomes:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/SafeReason'
+          description:
+            Recorded failure outcomes for failed turns whose entries appear on
+            this page, keyed by run ID.
       required: [items, older, newer, high_water]
       additionalProperties: false
     HistoryRead:
@@ -19719,9 +19727,26 @@ components:
           $ref: '#/components/schemas/Counter'
         data:
           type: object
+          description:
+            Notice that a durable history entry landed. Clients read the
+            authoritative entry from GET /sessions/{id}/history.
           properties:
-            entry:
-              $ref: '#/components/schemas/HistoryEntry'
+            entry_id:
+              $ref: '#/components/schemas/ID'
+            position:
+              $ref: '#/components/schemas/Counter'
+            kind:
+              type: string
+              enum:
+                - user
+                - assistant
+                - thinking
+                - tool
+                - note
+                - compaction
+                - continuation
+                - image_fit
+                - shell_command
             replaces_live_ids:
               type: array
               description:
@@ -19732,7 +19757,7 @@ components:
               items:
                 $ref: '#/components/schemas/ID'
               maxItems: 256
-          required: [entry]
+          required: [entry_id, position, kind, replaces_live_ids]
           additionalProperties: false
       required: [type, sequence, data]
       additionalProperties: false
@@ -19764,57 +19789,27 @@ components:
           $ref: '#/components/schemas/Counter'
         data:
           type: object
+          description:
+            Notice that a tool call completed and its durable entry landed.
+            Clients read arguments, result and trace from GET
+            /sessions/{id}/history.
           properties:
+            entry_id:
+              $ref: '#/components/schemas/ID'
+            position:
+              $ref: '#/components/schemas/Counter'
             tool_call_id:
               $ref: '#/components/schemas/ID'
             progress_call_id:
               $ref: '#/components/schemas/ID'
-            name:
-              type: string
-              maxLength: 100
-            title:
-              anyOf:
-                - type: string
-                  maxLength: 160
-                - type: 'null'
-            arguments:
-              $ref: '#/components/schemas/DynamicJSON'
-            result:
-              $ref: '#/components/schemas/DynamicJSON'
-            trace:
-              anyOf:
-                - $ref: '#/components/schemas/ToolTrace'
-                - type: 'null'
-            content_complete:
-              type: boolean
-              description: >-
-                False when the arguments exceed 64 KiB or the encoded arguments,
-                result and trace exceed 64 KiB plus the trace's snapshots
-                (counted up to 256 KiB). Arguments, result and trace are then
-                null; read the call from history through reference.
-            reference:
-              anyOf:
-                - $ref: '#/components/schemas/ContentReference'
-                - type: 'null'
             status:
               type: string
               enum: [completed, failed]
               description:
                 Outcome of the whole call. progress_call_id equals the call_id
                 of any progress for this call, is unique within the session, and
-                exists even when no progress was sent. Always sent by daemons
-                with capability acp_attachment.
-          required:
-            [
-              tool_call_id,
-              progress_call_id,
-              name,
-              arguments,
-              result,
-              trace,
-              content_complete,
-              reference,
-            ]
+                exists even when no progress was sent.
+          required: [entry_id, position, tool_call_id, progress_call_id, status]
           additionalProperties: false
       required: [type, sequence, data]
       additionalProperties: false
@@ -19921,6 +19916,10 @@ components:
               $ref: '#/components/schemas/Counter'
             truncated:
               type: boolean
+            outcome:
+              anyOf:
+                - $ref: '#/components/schemas/SafeReason'
+                - type: 'null'
           required: [run_id, state, input_ids, input_count, truncated]
           additionalProperties: false
       required: [type, sequence, data]
@@ -19972,7 +19971,7 @@ components:
           properties:
             kind:
               type: string
-              enum: [session, settings, catalog, context, extension]
+              enum: [session, settings, catalog, context, extension, compaction]
             url:
               $ref: '#/components/schemas/ResourceURL'
           required: [kind, url]

@@ -2,7 +2,8 @@
 SELECT CAST(wanted.position AS INTEGER) AS result_position!, c.call_id, c.name,
   c.seq AS call_position!, c.arguments_bytes, c.call_index,
   body.payload AS payload?,
-  r.progress_call_id AS progress_call_id?, r.tool_title AS tool_title?, COALESCE(r.tool_failed,0) AS failed!
+  r.progress_call_id AS progress_call_id?, r.tool_title AS tool_title?, COALESCE(r.tool_failed,0) AS failed!,
+  t.timestamp AS started_at?
 FROM (
   SELECT json_extract(value,'$[0]') AS position, json_extract(value,'$[1]') AS call_id FROM json_each(@wanted)
 ) wanted

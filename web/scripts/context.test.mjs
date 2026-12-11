@@ -49,7 +49,7 @@ const receipt = (
   ],
 });
 const tool = (text = 'tool result') => ({
-  kind: 'tool_result',
+  kind: 'tool',
   id: `tool-${++historyId}`,
   content: [{ kind: 'text', text }],
 });

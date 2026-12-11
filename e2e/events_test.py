@@ -14,6 +14,7 @@ and apps/albedo/test/albedo/lifecycle/iroh_actor_test.gleam.
 import base64
 import binascii
 import contextlib
+import json
 import re
 import socket
 import sys
@@ -312,12 +313,24 @@ class WebSocket(WebSocketClient):
         return self.receive_json()
 
 
-def user_texts(batch: dict[str, Any]) -> list[str]:
+def user_texts(app: Albedo, session: str, batch: dict[str, Any]) -> list[str]:
+    notices = [
+        event["data"]
+        for event in batch["events"]
+        if event["type"] == "message" and event["data"]["kind"] == "user"
+    ]
+    if not notices:
+        return []
+    min_pos = min(notice["position"] for notice in notices)
+    with app.api(
+        f"/sessions/{session}/history?after={min_pos - 1}&limit=200"
+    ) as response:
+        items = json.load(response)["items"]
+    fetched = {entry["id"]: entry for entry in items}
     return [
         part["text"]
-        for event in batch["events"]
-        if event["type"] == "message" and event["data"]["entry"]["kind"] == "user"
-        for part in event["data"]["entry"]["content"]
+        for notice in notices
+        for part in fetched[notice["entry_id"]]["content"]
         if part["kind"] == "text"
     ]
 
@@ -339,6 +352,7 @@ def until(
 
 
 def _record_multiplex_reply(
+    app: Albedo,
     reply: dict[str, Any],
     sessions: dict[str, str],
     observed: dict[str, list[str]],
@@ -348,7 +362,7 @@ def _record_multiplex_reply(
     key = reply["key"]
     if key in sessions:
         batch = reply["batch"]
-        observed[key].extend(user_texts(batch))
+        observed[key].extend(user_texts(app, sessions[key], batch))
         if any(e["type"] == "turn_completed" for e in batch["events"]):
             completed.add(key)
     elif key == "roots":
@@ -391,7 +405,7 @@ def test_multiplexes_sessions_and_list_and_ends_only_the_deleted_subscription() 
         until(
             connection,
             lambda reply: _record_multiplex_reply(
-                reply, sessions, observed, completed, listed
+                app, reply, sessions, observed, completed, listed
             ),
         )
         assert observed == {key: [f"question for {key}"] for key in sessions}
@@ -407,7 +421,8 @@ def test_multiplexes_sessions_and_list_and_ends_only_the_deleted_subscription() 
             connection,
             lambda reply: (
                 reply.get("key") == "right"
-                and "right remains subscribed" in user_texts(reply["batch"])
+                and "right remains subscribed"
+                in user_texts(app, sessions["right"], reply["batch"])
             ),
             reject=("left",),
         )

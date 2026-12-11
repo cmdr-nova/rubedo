@@ -362,12 +362,6 @@ Recovery: `safe-read`.
 
 Recovery: `safe-read`.
 
-## getHistoryContent
-
-`GET /sessions/{session_id}/history/{entry_id}`
-
-Recovery: `safe-read`.
-
 ## getHistoryImage
 
 `GET /sessions/{session_id}/history/{entry_id}/{field}`

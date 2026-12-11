@@ -400,12 +400,13 @@ class Crashes:
             ids = [entry["id"] for entry in entries]
             assert len(ids) == len(set(ids)), f"an entry repeats: {ids}"
             after = {entry["id"]: entry for entry in entries}
+            after_tools = {
+                entry["tool"]["tool_call_id"]: entry
+                for entry in entries
+                if entry["kind"] == "tool" and entry.get("tool")
+            }
             for ident, entry in model.seen[session].items():
-                assert ident in after, f"acknowledged entry lost: {entry}"
-                if entry.get("content_complete"):
-                    assert json.dumps(entry["content"], sort_keys=True) == json.dumps(
-                        after[ident]["content"], sort_keys=True
-                    ), f"acknowledged entry changed: {ident}"
+                self._check_seen_entry(ident, entry, after, after_tools)
             self.paired(entries)
         for ident, (path, _) in model.sent.items():
             with app.api(path) as response:
@@ -419,14 +420,48 @@ class Crashes:
         self.effects(case, name, history, model)
         self.verify(name, main, before, peer is not None)
 
+    def _check_seen_entry(
+        self,
+        ident: str,
+        entry: dict[str, Any],
+        after: dict[str, dict[str, Any]],
+        after_tools: dict[str, dict[str, Any]],
+    ) -> None:
+        tool = entry.get("tool")
+        if entry["kind"] == "tool" and tool and tool.get("status") == "running":
+            call_id = tool["tool_call_id"]
+            assert call_id in after_tools, f"acknowledged tool lost: {entry}"
+            settled = after_tools[call_id]
+            assert settled["tool"]["status"] == "completed", settled
+            if entry.get("content_complete"):
+                before_args = [
+                    part
+                    for part in entry["content"]
+                    if part.get("field") == "arguments"
+                ]
+                after_args = [
+                    part
+                    for part in settled["content"]
+                    if part.get("field") == "arguments"
+                ]
+                assert json.dumps(before_args, sort_keys=True) == json.dumps(
+                    after_args, sort_keys=True
+                ), f"acknowledged tool arguments changed: {call_id}"
+            return
+        assert ident in after, f"acknowledged entry lost: {entry}"
+        if entry.get("content_complete"):
+            assert json.dumps(entry["content"], sort_keys=True) == json.dumps(
+                after[ident]["content"], sort_keys=True
+            ), f"acknowledged entry changed: {ident}"
+
     def paired(self, entries: list[dict[str, Any]]) -> None:
-        """Every call has exactly one result, and every result a call."""
-        calls = [e["tool"]["tool_call_id"] for e in entries if e["kind"] == "tool_call"]
-        results = [
-            e["tool"]["tool_call_id"] for e in entries if e["kind"] == "tool_result"
-        ]
-        assert sorted(calls) == sorted(set(calls)), "a call repeats"
-        assert sorted(calls) == sorted(results), "calls and results differ"
+        """Every settled tool call has one completed merged entry."""
+        tools = [e for e in entries if e["kind"] == "tool"]
+        ids = [e["tool"]["tool_call_id"] for e in tools]
+        assert sorted(ids) == sorted(set(ids)), "a tool call repeats"
+        assert all(e["tool"]["status"] == "completed" for e in tools), (
+            "uncompleted tool call after idle"
+        )
 
     def _check_cell_effects(
         self,
@@ -526,7 +561,7 @@ def results(entries: list[dict[str, Any]]) -> list[tuple[str, dict[str, Any]]]:
     its first line gives."""
     found = []
     for entry in entries:
-        if entry["kind"] != "tool_result":
+        if entry["kind"] != "tool":
             continue
         parts = {part.get("field"): part.get("value") for part in entry["content"]}
         named = re.match(

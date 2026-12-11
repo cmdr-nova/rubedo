@@ -1597,6 +1597,7 @@ pub type ToolResultAssociationsRow {
     progress_call_id: Option(String),
     tool_title: Option(String),
     failed: Int,
+    started_at: Option(Int),
   )
 }
 
@@ -1608,7 +1609,7 @@ pub fn tool_result_associations(
   max_inline_bytes max_inline_bytes: Int,
 ) -> Result(List(ToolResultAssociationsRow), String) {
   albedo_sqlite.rows(
-    "SELECT CAST(wanted.position AS INTEGER) AS result_position, c.call_id, c.name, c.seq AS call_position, c.arguments_bytes, c.call_index, body.payload AS payload, r.progress_call_id AS progress_call_id, r.tool_title AS tool_title, COALESCE(r.tool_failed,0) AS failed FROM ( SELECT json_extract(value,'$[0]') AS position, json_extract(value,'$[1]') AS call_id FROM json_each(@wanted) ) wanted LEFT JOIN transcript r ON r.seq=wanted.position JOIN transcript_calls c ON c.session=@session AND c.call_id=wanted.call_id AND c.seq=(SELECT MAX(seq) FROM transcript_calls WHERE session=c.session AND call_id=c.call_id AND seq<wanted.position) JOIN transcript t ON t.seq=c.seq LEFT JOIN transcript body ON body.seq=t.seq AND length(t.payload)<=@max_inline_bytes ORDER BY wanted.position",
+    "SELECT CAST(wanted.position AS INTEGER) AS result_position, c.call_id, c.name, c.seq AS call_position, c.arguments_bytes, c.call_index, body.payload AS payload, r.progress_call_id AS progress_call_id, r.tool_title AS tool_title, COALESCE(r.tool_failed,0) AS failed, t.timestamp AS started_at FROM ( SELECT json_extract(value,'$[0]') AS position, json_extract(value,'$[1]') AS call_id FROM json_each(@wanted) ) wanted LEFT JOIN transcript r ON r.seq=wanted.position JOIN transcript_calls c ON c.session=@session AND c.call_id=wanted.call_id AND c.seq=(SELECT MAX(seq) FROM transcript_calls WHERE session=c.session AND call_id=c.call_id AND seq<wanted.position) JOIN transcript t ON t.seq=c.seq LEFT JOIN transcript body ON body.seq=t.seq AND length(t.payload)<=@max_inline_bytes ORDER BY wanted.position",
     on: db,
     with: [
       sqlight.text(wanted),
@@ -1626,6 +1627,7 @@ pub fn tool_result_associations(
       use progress_call_id <- decode.field(7, decode.optional(decode.string))
       use tool_title <- decode.field(8, decode.optional(decode.string))
       use failed <- decode.field(9, decode.int)
+      use started_at <- decode.field(10, decode.optional(decode.int))
       decode.success(ToolResultAssociationsRow(
         result_position:,
         call_id:,
@@ -1637,6 +1639,7 @@ pub fn tool_result_associations(
         progress_call_id:,
         tool_title:,
         failed:,
+        started_at:,
       ))
     },
   )

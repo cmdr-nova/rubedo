@@ -86,7 +86,7 @@ pub type TurnHooks(message) {
       turn.Run,
       Result(Nil, String),
       Result(Int, String),
-    ) -> Nil,
+    ) -> State(message),
     on_background_finished: fn(String, Int, Result(compaction.Answer, String)) ->
       message,
   )
@@ -704,12 +704,17 @@ fn finish_turn(
   let state = session_shake.release(state)
   let state = salvage_failed_turn(state, run, outcome)
   let ledger = runtime.ledger(state.host)
+  let turn_outcome = case run.cancelled, outcome {
+    False, Error(error) -> Some(#("turn_failed", error))
+    _, _ -> None
+  }
   let completion =
     conversation.RunCompletion(
       state.info.id,
       run.id,
       turn.final_stage(run, outcome),
       turn_state(run, outcome),
+      turn_outcome,
     )
   let record_answer = external_answer_recorder(state, run, failure)
   let state = case run.work, run.cancelled, state.closing, failure {
@@ -877,16 +882,21 @@ fn finished_turn(
     }
     _, _, _, _ -> state
   }
-  hooks.on_report_compaction(state, run, outcome, persisted)
+  let state = hooks.on_report_compaction(state, run, outcome, persisted)
   let state = case run.work, persisted {
     turn.Turn(..), Ok(_) -> {
       let ids = turn.operations(state.active_submissions)
+      let turn_outcome = case run.cancelled, outcome {
+        False, Error(error) -> Some(#("turn_failed", error))
+        _, _ -> None
+      }
       state
       |> session_submission.refresh_ids(ids)
       |> session_state.emit(view.TurnCompleted(
         run.id,
         turn_state(run, outcome),
         ids,
+        turn_outcome,
       ))
     }
     _, _ -> state

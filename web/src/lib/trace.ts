@@ -410,44 +410,60 @@ function modelStep(lane: string, row: RequestRecord, now: number): Step {
   };
 }
 
-/** Tool calls from a call's entry to its result's; one still running ends now. */
+/** Tool calls from their start time to their completion; one still running ends now. */
 function toolSteps(lane: string, entries: HistoryEntry[], now: number): Step[] {
-  const results = new Map(
+  const settled = new Set(
     entries
-      .filter((entry) => entry.kind === 'tool_result' && entry.tool)
-      .map((entry) => [entry.tool!.tool_call_id, entry]),
+      .filter(
+        (entry) =>
+          entry.kind === 'tool' &&
+          entry.tool &&
+          entry.tool.status !== 'running',
+      )
+      .map((entry) => entry.tool!.tool_call_id),
   );
   const starts = new Map<string, number>();
   for (const entry of entries)
     if (entry.turn_id && !starts.has(entry.turn_id))
       starts.set(entry.turn_id, entry.position);
   return entries
-    .filter((entry) => entry.kind === 'tool_call' && entry.tool)
-    .map((call) => {
-      const result = results.get(call.tool!.tool_call_id);
-      const input = inputOf(call.tool?.title, jsonField(call, 'arguments'));
-      const did = result?.content.find((part) => part.kind === 'trace');
-      const traced = result?.content.some(
-        (part) => part.kind === 'reference' && part.reference.field === 'trace',
-      );
+    .filter(
+      (entry) =>
+        entry.kind === 'tool' &&
+        entry.tool &&
+        (entry.tool.status !== 'running' ||
+          !settled.has(entry.tool.tool_call_id)),
+    )
+    .map((entry) => {
+      const done = entry.tool!.status !== 'running';
+      const input = inputOf(entry.tool?.title, jsonField(entry, 'arguments'));
+      const did = done
+        ? entry.content.find((part) => part.kind === 'trace')
+        : undefined;
+      const traced =
+        done &&
+        entry.content.some(
+          (part) =>
+            part.kind === 'reference' && part.reference.field === 'trace',
+        );
       return {
-        id: `${lane}:tool:${call.tool!.tool_call_id}`,
+        id: `${lane}:tool:${entry.tool!.tool_call_id}`,
         lane,
         kind: 'tool' as const,
-        start: at(call.created_at),
-        end: result ? at(result.created_at) : now,
-        name: call.tool!.name,
+        start: at(entry.tool!.started_at ?? entry.created_at),
+        end: done ? at(entry.created_at) : now,
+        name: entry.tool!.name,
         detail: input?.line ?? '',
         source: input?.source,
-        failed: !!result && failedTool(result),
-        open: !result,
-        entry: input ? undefined : call.id,
-        call: call.id,
-        result: result?.id,
+        failed: done && (entry.tool!.status === 'failed' || failedTool(entry)),
+        open: !done,
+        entry: input ? undefined : entry.id,
+        call: entry.id,
+        result: done ? entry.id : undefined,
         did: did?.kind === 'trace' ? did.trace : undefined,
-        traced: traced ? result!.id : undefined,
-        turn: call.turn_id
-          ? { id: call.turn_id, from: starts.get(call.turn_id)! }
+        traced: traced ? entry.id : undefined,
+        turn: entry.turn_id
+          ? { id: entry.turn_id, from: starts.get(entry.turn_id)! }
           : undefined,
       };
     })
@@ -958,10 +974,12 @@ export async function details(
       );
       for (let index = 0; index < wanted.length; index += 100) {
         const batch = wanted.slice(index, index + 100);
-        const ids = batch.flatMap((step) =>
-          [step.entry, step.traced].filter((id): id is string => !!id),
-        );
-        const fields = await readContentBatch(lane.id, ids, signal);
+        // A settled call is one entry, so each field is named on its own.
+        const specs = batch.flatMap((step) => [
+          ...(step.entry ? [`${step.entry}:arguments`] : []),
+          ...(step.traced ? [`${step.traced}:trace`] : []),
+        ]);
+        const fields = await readContentBatch(lane.id, specs, signal);
         for (const step of batch) {
           const input = parsed(step.entry && fields.get(step.entry)?.arguments);
           const did = parsed(step.traced && fields.get(step.traced)?.trace);

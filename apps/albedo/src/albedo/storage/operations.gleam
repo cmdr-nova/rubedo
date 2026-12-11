@@ -213,6 +213,7 @@ pub type TurnOutcome {
     state: TurnState,
     started_at: Int,
     ended_at: Option(Int),
+    outcome: Option(#(String, String)),
   )
 }
 
@@ -231,6 +232,7 @@ pub fn initialise(db: sqlight.Connection) -> Result(Nil, String) {
   use _ <- result.try(operations_sql.upgrade_continuation_markers(db: db))
   use _ <- result.try(scope_display_metadata(db))
   use _ <- result.try(operations_sql.create_input_turns(db:))
+  use _ <- result.try(operations_sql.upgrade_input_turns(db:))
   // Pending rows retained their original admission ordering before protocol 3.
   use _ <- result.try(operations_sql.backfill_acceptance_order(db:))
   operations_sql.backfill_session_input_order(db:)
@@ -293,12 +295,7 @@ pub fn input_outcome(
           |> albedo_sqlite.first(missing: "input decision disappeared"),
         )
         use rows <- result.try(operations_sql.turn_outcome(db:, id:))
-        use turns <- result.try(
-          list.try_map(rows, fn(row) {
-            use state <- result.map(parse_turn_state(row.state))
-            TurnOutcome(row.id, state, row.started_at, row.ended_at)
-          }),
-        )
+        use turns <- result.try(list.try_map(rows, decode_turn_outcome))
         Ok(
           Some(InputOutcome(
             receipt,
@@ -309,6 +306,17 @@ pub fn input_outcome(
       }
     }
   })
+}
+
+fn decode_turn_outcome(
+  row: operations_sql.TurnOutcomeRow,
+) -> Result(TurnOutcome, String) {
+  use state <- result.map(parse_turn_state(row.state))
+  let outcome = case row.outcome_code, row.outcome_detail {
+    Some(code), Some(detail) -> Some(#(code, detail))
+    _, _ -> None
+  }
+  TurnOutcome(row.id, state, row.started_at, row.ended_at, outcome)
 }
 
 /// Original upload metadata; the transcript and image store own its content.
@@ -938,19 +946,42 @@ pub fn finish_turn_in(
   db: sqlight.Connection,
   id: String,
   state: TurnState,
+  outcome: Option(#(String, String)),
   now: Int,
 ) -> Result(Nil, String) {
   use _ <- result.try(case state {
     Running -> Error("invalid terminal turn state")
     _ -> Ok(Nil)
   })
+  let #(outcome_code, outcome_detail) = case outcome {
+    Some(#(code, detail)) -> #(
+      Some(http_api.scalar_prefix(code, 100)),
+      Some(http_api.scalar_prefix(detail, 4096)),
+    )
+    None -> #(None, None)
+  }
   use _ <- result.try(operations_sql.finish_turn(
     db:,
     state: turn_state_name(state),
     ended_at: Some(now),
+    outcome_code:,
+    outcome_detail:,
     id:,
   ))
   operations_sql.finish_turn_operations(db:, turn_id: Some(id))
+}
+
+/// Failed turns of `session` that recorded an outcome, keyed by run id.
+pub fn failed_turns(
+  ledger: store.Store,
+  session: String,
+) -> Result(List(#(String, #(String, String))), String) {
+  store.reading(ledger, fn(db) {
+    use rows <- result.map(operations_sql.failed_turns(db:, session:))
+    list.map(rows, fn(row) {
+      #(row.id, #(row.outcome_code, row.outcome_detail))
+    })
+  })
 }
 
 /// Startup records the lost run's outcome before another run can resume work.
@@ -958,7 +989,7 @@ pub fn abandon_unfinished(db: sqlight.Connection) -> Result(Nil, String) {
   let now = usage.now()
   use runs <- result.try(operations_sql.running_turns(db:))
   store.transaction(db, fn() {
-    list.try_each(runs, finish_turn_in(db, _, Abandoned, now))
+    list.try_each(runs, finish_turn_in(db, _, Abandoned, None, now))
   })
 }
 
@@ -1034,7 +1065,7 @@ pub fn finish_deleted_session_in(
 ) -> Result(Nil, String) {
   use _ <- result.try(interrupt_compactions_in(db, session))
   use runs <- result.try(operations_sql.session_turns(db:, session:))
-  list.try_each(runs, finish_turn_in(db, _, Interrupted, usage.now()))
+  list.try_each(runs, finish_turn_in(db, _, Interrupted, None, usage.now()))
 }
 
 /// Cancel pending inputs for exactly the claimed deletion membership.

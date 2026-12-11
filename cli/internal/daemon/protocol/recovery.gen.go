@@ -277,8 +277,6 @@ func OperationRecovery(operation string) RecoveryPolicy {
 		return RecoveryPolicy("safe-read")
 	case "getHistoryContentBatch":
 		return RecoveryPolicy("safe-read")
-	case "getHistoryContent":
-		return RecoveryPolicy("safe-read")
 	case "getHistoryImage":
 		return RecoveryPolicy("safe-read")
 	case "getInput":

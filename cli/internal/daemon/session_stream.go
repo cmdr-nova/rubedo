@@ -279,6 +279,7 @@ func decodeSnapshotProgress(items []protocol.ToolProgress) ([]ToolProgress, []wi
 }
 
 func (c *ChatClient) decodeBatchEvents(ctx context.Context, batch streamBatch, reset bool, sequence int64, events []wireChatEvent) (int64, []wireChatEvent, error) {
+	start := len(events)
 	for index, raw := range batch.Events {
 		var envelope sessionEventEnvelope
 		if err := decodeRequired(raw, &envelope, "type", "data"); err != nil {
@@ -296,7 +297,7 @@ func (c *ChatClient) decodeBatchEvents(ctx context.Context, batch streamBatch, r
 			return 0, nil, streamFailure(StreamProtocol, errors.New("stream events are not contiguous"))
 		}
 		sequence = *envelope.Sequence
-		event, keep, err := c.decodeStreamEnvelope(ctx, envelope, len(raw))
+		event, keep, err := c.decodeStreamEnvelope(envelope, len(raw))
 		if err != nil {
 			return 0, nil, err
 		}
@@ -304,7 +305,115 @@ func (c *ChatClient) decodeBatchEvents(ctx context.Context, batch streamBatch, r
 			events = append(events, *event)
 		}
 	}
+	events, err := c.resolveBatchNotices(ctx, events, start)
+	if err != nil {
+		return 0, nil, err
+	}
 	return sequence, events, nil
+}
+
+// resolveBatchNotices replaces each notice in events[start:] with the history
+// entry it names, read in one walk over the positions the notices span.
+func (c *ChatClient) resolveBatchNotices(ctx context.Context, events []wireChatEvent, start int) ([]wireChatEvent, error) {
+	needed := map[string]bool{}
+	var first, last int64
+	for _, event := range events[start:] {
+		if !event.Notice {
+			continue
+		}
+		needed[event.EntryID] = true
+		if first == 0 || event.Position < first {
+			first = event.Position
+		}
+		last = max(last, event.Position)
+	}
+	if len(needed) == 0 {
+		return events, nil
+	}
+	resolved, err := c.fetchNoticeEntries(ctx, needed, first, last)
+	if err != nil {
+		return nil, err
+	}
+	return c.applyBatchNotices(events, start, resolved)
+}
+
+func (c *ChatClient) fetchNoticeEntries(ctx context.Context, needed map[string]bool, minPos, maxPos int64) (map[string]historyEntry, error) {
+	matched := make([]historyEntry, 0, len(needed))
+	seen := make(map[string]bool, len(needed))
+	params := protocol.GetHistoryParams{After: new(minPos - 1), Limit: new(int64(200))}
+	err := walkPages(func(next *string) (protocol.HistoryPage, *string, error) {
+		if len(seen) == len(needed) {
+			return protocol.HistoryPage{}, nil, nil
+		}
+		if next != nil {
+			params = protocol.GetHistoryParams{Next: next, Limit: new(int64(200))}
+		}
+		page, err := readHistory(ctx, c.conn, c.agentID, params)
+		if err != nil {
+			return page, nil, err
+		}
+		if len(page.Items) > 0 && page.Items[len(page.Items)-1].Position > maxPos {
+			return page, nil, nil
+		}
+		return page, page.Newer, nil
+	}, func(page protocol.HistoryPage) error {
+		entries, err := decodeHistoryEntries(page.Items)
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			if needed[entry.wire.ID] && !seen[entry.wire.ID] {
+				seen[entry.wire.ID] = true
+				matched = append(matched, entry)
+			}
+		}
+		return nil
+	}, "repeated history page")
+	if err != nil {
+		return nil, classifyStreamFailure(err)
+	}
+	hydrated, err := hydrateHistory(ctx, c.conn, c.agentID, matched)
+	if err != nil {
+		return nil, classifyStreamFailure(err)
+	}
+	byID := make(map[string]historyEntry, len(hydrated))
+	for _, entry := range hydrated {
+		byID[entry.wire.ID] = entry
+	}
+	return byID, nil
+}
+
+// applyBatchNotices rewrites events[start:] in place, never writing past the
+// event it reads.
+func (c *ChatClient) applyBatchNotices(events []wireChatEvent, start int, resolved map[string]historyEntry) ([]wireChatEvent, error) {
+	out := events[:start]
+	for _, event := range events[start:] {
+		if !event.Notice {
+			out = append(out, event)
+			continue
+		}
+		entry, ok := resolved[event.EntryID]
+		if !ok {
+			c.ResetStream()
+			return nil, streamFailure(StreamTransient, errors.New("history entry unavailable for stream notice"))
+		}
+		materialized, err := historyEntryEvent(entry)
+		if err != nil {
+			return nil, streamFailure(StreamProtocol, err)
+		}
+		if materialized.Type == "" {
+			continue
+		}
+		materialized.Sequence = event.Sequence
+		if event.Type == EventTool {
+			materialized.ProgressCallID = event.ProgressCallID
+			materialized.ToolStatus = event.ToolStatus
+		} else {
+			materialized.ReplacesLiveIDs = event.ReplacesLiveIDs
+		}
+		out = append(out, wireChatEvent{StreamEvent: materialized, CallID: event.CallID})
+	}
+	return out, nil
 }
 
 func decodeResetEnvelope(raw json.RawMessage) (ResetReason, error) {
@@ -318,8 +427,8 @@ func decodeResetEnvelope(raw json.RawMessage) (ResetReason, error) {
 	return decoded.Reset, nil
 }
 
-func (c *ChatClient) decodeStreamEnvelope(ctx context.Context, envelope sessionEventEnvelope, rawLen int) (*wireChatEvent, bool, error) {
-	event, keep, err := decodeChatEnvelope(envelope, rawLen, &eventContentReader{ctx: ctx, conn: c.conn, session: c.agentID})
+func (c *ChatClient) decodeStreamEnvelope(envelope sessionEventEnvelope, rawLen int) (*wireChatEvent, bool, error) {
+	event, keep, err := decodeChatEnvelope(envelope, rawLen)
 	if err == nil {
 		return event, keep, nil
 	}

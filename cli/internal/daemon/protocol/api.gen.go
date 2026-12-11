@@ -657,6 +657,9 @@ type CheckpointPage struct {
 	Items     []Checkpoint `json:"items"`
 	Newer     *PageToken   `json:"newer" nullable:"true"`
 	Older     *PageToken   `json:"older" nullable:"true"`
+
+	// TurnOutcomes Recorded failure outcomes for failed turns whose entries appear on this page, keyed by run ID.
+	TurnOutcomes map[string]SafeReason `json:"turn_outcomes,omitempty"`
 }
 
 // ChildSessionIntent defines model for ChildSessionIntent.
@@ -1601,7 +1604,10 @@ type HistoryEntry struct {
 		Name           string `json:"name"`
 		ProgressCallID *ID    `json:"progress_call_id" nullable:"true"`
 
-		// Status Outcome of the whole call, derived from the stored result exactly as the live tool event's status, so rows recorded before this field have it too.
+		// StartedAt When the tool call was issued, when recorded.
+		StartedAt *Timestamp `json:"started_at,omitempty" nullable:"true"`
+
+		// Status Whether the call is still running or settled with a completed or failed outcome.
 		Status string  `json:"status"`
 		Title  *string `json:"title,omitempty" nullable:"true"`
 
@@ -1633,6 +1639,9 @@ type HistoryPage struct {
 	Items     []HistoryEntry `json:"items"`
 	Newer     *PageToken     `json:"newer" nullable:"true"`
 	Older     *PageToken     `json:"older" nullable:"true"`
+
+	// TurnOutcomes Recorded failure outcomes for failed turns whose entries appear on this page, keyed by run ID.
+	TurnOutcomes map[string]SafeReason `json:"turn_outcomes,omitempty"`
 }
 
 // HistoryRead The requested view determines the item type. Empty pages are valid for either view.
@@ -3983,11 +3992,15 @@ type SessionMediaItem struct {
 
 // SessionMessageEvent defines model for SessionMessageEvent.
 type SessionMessageEvent struct {
+	// Data Notice that a durable history entry landed. Clients read the authoritative entry from GET /sessions/{id}/history.
 	Data struct {
-		Entry HistoryEntry `json:"entry"`
+		// EntryID Opaque identity. Never infer a resource type or route from its contents.
+		EntryID  ID      `json:"entry_id"`
+		Kind     string  `json:"kind"`
+		Position Counter `json:"position"`
 
 		// ReplacesLiveIDs Live message IDs whose streamed text this durable entry represents, in order, as an exact prefix. Empty when nothing of this entry streamed live. Always sent by daemons with capability acp_attachment.
-		ReplacesLiveIDs []ID `json:"replaces_live_ids,omitempty"`
+		ReplacesLiveIDs []ID `json:"replaces_live_ids"`
 	} `json:"data"`
 	Sequence Counter `json:"sequence"`
 	Type     string  `json:"type"`
@@ -4239,28 +4252,20 @@ type SessionThinkingEvent struct {
 
 // SessionToolEvent defines model for SessionToolEvent.
 type SessionToolEvent struct {
+	// Data Notice that a tool call completed and its durable entry landed. Clients read arguments, result and trace from GET /sessions/{id}/history.
 	Data struct {
-		// Arguments Explicit domain payload: tool arguments, tool results, provider-private state, or extension data. JSON values of any type are allowed; no core resource uses this as its envelope.
-		Arguments DynamicJSON `json:"arguments"`
-
-		// ContentComplete False when the arguments exceed 64 KiB or the encoded arguments, result and trace exceed 64 KiB plus the trace's snapshots (counted up to 256 KiB). Arguments, result and trace are then null; read the call from history through reference.
-		ContentComplete bool   `json:"content_complete"`
-		Name            string `json:"name"`
+		// EntryID Opaque identity. Never infer a resource type or route from its contents.
+		EntryID  ID      `json:"entry_id"`
+		Position Counter `json:"position"`
 
 		// ProgressCallID Opaque identity. Never infer a resource type or route from its contents.
-		ProgressCallID ID                `json:"progress_call_id"`
-		Reference      *ContentReference `json:"reference" nullable:"true"`
+		ProgressCallID ID `json:"progress_call_id"`
 
-		// Result Explicit domain payload: tool arguments, tool results, provider-private state, or extension data. JSON values of any type are allowed; no core resource uses this as its envelope.
-		Result DynamicJSON `json:"result"`
-
-		// Status Outcome of the whole call. progress_call_id equals the call_id of any progress for this call, is unique within the session, and exists even when no progress was sent. Always sent by daemons with capability acp_attachment.
-		Status *string `json:"status,omitempty"`
-		Title  *string `json:"title,omitempty" nullable:"true"`
+		// Status Outcome of the whole call. progress_call_id equals the call_id of any progress for this call, is unique within the session, and exists even when no progress was sent.
+		Status string `json:"status"`
 
 		// ToolCallID Opaque identity. Never infer a resource type or route from its contents.
-		ToolCallID ID         `json:"tool_call_id"`
-		Trace      *ToolTrace `json:"trace" nullable:"true"`
+		ToolCallID ID `json:"tool_call_id"`
 	} `json:"data"`
 	Sequence Counter `json:"sequence"`
 	Type     string  `json:"type"`
@@ -4278,8 +4283,9 @@ type SessionToolProgressEvent struct {
 // SessionTurnCompletedEvent defines model for SessionTurnCompletedEvent.
 type SessionTurnCompletedEvent struct {
 	Data struct {
-		InputCount Counter `json:"input_count"`
-		InputIDs   []ID    `json:"input_ids"`
+		InputCount Counter     `json:"input_count"`
+		InputIDs   []ID        `json:"input_ids"`
+		Outcome    *SafeReason `json:"outcome,omitempty" nullable:"true"`
 
 		// RunID Opaque identity. Never infer a resource type or route from its contents.
 		RunID     ID     `json:"run_id"`
@@ -5767,20 +5773,19 @@ type GetHistoryParams struct {
 
 // GetHistoryContentBatchParams defines parameters for GetHistoryContentBatch.
 type GetHistoryContentBatchParams struct {
-	// Entries Comma separated history entry ids, in display order, at most 200 of them, each at most 128 characters.
+	// Entries Comma separated `entry_id` or `entry_id:field` selectors, in display order, at most 200 of them, each part at most 128 characters.
 	Entries string `form:"entries" json:"entries"`
 	Next    *Next  `form:"next,omitempty" json:"next,omitempty"`
-}
-
-// GetHistoryContentParams defines parameters for GetHistoryContent.
-type GetHistoryContentParams struct {
-	Next *Next `form:"next,omitempty" json:"next,omitempty"`
 }
 
 // GetHistoryImageParams defines parameters for GetHistoryImage.
 type GetHistoryImageParams struct {
 	// Edge Optional longer-edge pixel bound for thumbnail previews. Images already within this bound are returned unchanged.
 	Edge *int64 `form:"edge,omitempty" json:"edge,omitempty"`
+
+	// V Content hash carried by history references to enable private immutable caching.
+	V           *string `form:"v,omitempty" json:"v,omitempty"`
+	IfNoneMatch *string `json:"If-None-Match,omitempty"`
 
 	// Range One byte range, such as `bytes=0-499`, `bytes=500-`, or `bytes=-500`. Ignored for a picture fitted to `edge`.
 	Range *string `json:"Range,omitempty"`
@@ -7632,21 +7637,14 @@ type ClientInterface interface {
 
 	// GetHistoryContentBatch Read several entries' full content in one walk
 	//
-	// The same parts and byte offsets as the single-entry route, for up to 200 entries, in the order `entries` names them. Follow next until null, repeating entries. One page stays inside the common encoded response bound, so a page whose entries are mostly references costs one request per byte budget instead of one request per entry.
+	// Read full UTF-8 content in bounded pieces for up to 200 entries or `entry_id:field` pairs, in the order `entries` names them. Follow next until null, repeating entries. Pieces end at character boundaries, image fields are excluded, and continuation pages resume from the next unread entry without re-projecting earlier ones.
 	//
 	// Corresponds with GET /sessions/{session_id}/history/content (the `GetHistoryContentBatch` operationId).
 	GetHistoryContentBatch(ctx context.Context, sessionID ID, params *GetHistoryContentBatchParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// GetHistoryContent Read full content in bounded pieces
-	//
-	// Follow next until null. UTF-8 pieces end at character boundaries. Reconstruct stored content, not shortened previews. Image fields are not paged here; their references name the image resource.
-	//
-	// Corresponds with GET /sessions/{session_id}/history/{entry_id} (the `GetHistoryContent` operationId).
-	GetHistoryContent(ctx context.Context, sessionID ID, entryID ID, params *GetHistoryContentParams, reqEditors ...RequestEditorFn) (*http.Response, error)
-
 	// GetHistoryImage Read one image field as its own bytes
 	//
-	// Image references in history point here. The body is the stored image itself, not base64, and is never content-coded. When `edge` is given and either dimension exceeds it, the response is scaled down so its longer edge equals `edge` and encoded as lossy WebP; smaller images are returned untouched. An audio or video clip is always returned untouched. Ranges follow RFC 9110 section 14 for one range at a time. The response carries no validator, so any `If-Range` fails to match and the whole body is returned.
+	// Image references in history point here. The body is the stored image itself, not base64, and is never content-coded. When `edge` is given and either dimension exceeds it, the response is scaled down so its longer edge equals `edge` and encoded as lossy WebP; smaller images are returned untouched. An audio or video clip is always returned untouched. Ranges follow RFC 9110 section 14 for one range at a time. The response carries a strong `ETag` derived from the content hash; matching `If-None-Match` returns 304 and matching `If-Range` serves the range. When `v` matches the stored content hash, `Cache-Control` allows private immutable caching.
 	//
 	// Corresponds with GET /sessions/{session_id}/history/{entry_id}/{field} (the `GetHistoryImage` operationId).
 	GetHistoryImage(ctx context.Context, sessionID ID, entryID ID, field string, params *GetHistoryImageParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -11374,7 +11372,7 @@ func (c *Client) GetHistory(ctx context.Context, sessionID ID, params *GetHistor
 
 // GetHistoryContentBatch Read several entries' full content in one walk
 //
-// The same parts and byte offsets as the single-entry route, for up to 200 entries, in the order `entries` names them. Follow next until null, repeating entries. One page stays inside the common encoded response bound, so a page whose entries are mostly references costs one request per byte budget instead of one request per entry.
+// Read full UTF-8 content in bounded pieces for up to 200 entries or `entry_id:field` pairs, in the order `entries` names them. Follow next until null, repeating entries. Pieces end at character boundaries, image fields are excluded, and continuation pages resume from the next unread entry without re-projecting earlier ones.
 //
 // Corresponds with GET /sessions/{session_id}/history/content (the `GetHistoryContentBatch` operationId).
 func (c *Client) GetHistoryContentBatch(ctx context.Context, sessionID ID, params *GetHistoryContentBatchParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -11389,26 +11387,9 @@ func (c *Client) GetHistoryContentBatch(ctx context.Context, sessionID ID, param
 	return c.Client.Do(req)
 }
 
-// GetHistoryContent Read full content in bounded pieces
-//
-// Follow next until null. UTF-8 pieces end at character boundaries. Reconstruct stored content, not shortened previews. Image fields are not paged here; their references name the image resource.
-//
-// Corresponds with GET /sessions/{session_id}/history/{entry_id} (the `GetHistoryContent` operationId).
-func (c *Client) GetHistoryContent(ctx context.Context, sessionID ID, entryID ID, params *GetHistoryContentParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewGetHistoryContentRequest(c.Server, sessionID, entryID, params)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
 // GetHistoryImage Read one image field as its own bytes
 //
-// Image references in history point here. The body is the stored image itself, not base64, and is never content-coded. When `edge` is given and either dimension exceeds it, the response is scaled down so its longer edge equals `edge` and encoded as lossy WebP; smaller images are returned untouched. An audio or video clip is always returned untouched. Ranges follow RFC 9110 section 14 for one range at a time. The response carries no validator, so any `If-Range` fails to match and the whole body is returned.
+// Image references in history point here. The body is the stored image itself, not base64, and is never content-coded. When `edge` is given and either dimension exceeds it, the response is scaled down so its longer edge equals `edge` and encoded as lossy WebP; smaller images are returned untouched. An audio or video clip is always returned untouched. Ranges follow RFC 9110 section 14 for one range at a time. The response carries a strong `ETag` derived from the content hash; matching `If-None-Match` returns 304 and matching `If-Range` serves the range. When `v` matches the stored content hash, `Cache-Control` allows private immutable caching.
 //
 // Corresponds with GET /sessions/{session_id}/history/{entry_id}/{field} (the `GetHistoryImage` operationId).
 func (c *Client) GetHistoryImage(ctx context.Context, sessionID ID, entryID ID, field string, params *GetHistoryImageParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -19653,74 +19634,6 @@ func NewGetHistoryContentBatchRequest(server string, sessionID ID, params *GetHi
 	return req, nil
 }
 
-// NewGetHistoryContentRequest constructs an http.Request for the GetHistoryContent method
-func NewGetHistoryContentRequest(server string, sessionID ID, entryID ID, params *GetHistoryContentParams) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "session_id", sessionID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	var pathParam1 string
-
-	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "entry_id", entryID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/sessions/" + pathParam0 + "/history/" + pathParam1
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.Next != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "next", *params.Next, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
 // NewGetHistoryImageRequest constructs an http.Request for the GetHistoryImage method
 func NewGetHistoryImageRequest(server string, sessionID ID, entryID ID, field string, params *GetHistoryImageParams) (*http.Request, error) {
 	var err error
@@ -19782,6 +19695,18 @@ func NewGetHistoryImageRequest(server string, sessionID ID, entryID ID, field st
 
 		}
 
+		if params.V != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "v", *params.V, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
 		if encoded := queryValues.Encode(); encoded != "" {
 			rawQueryFragments = append(rawQueryFragments, encoded)
 		}
@@ -19795,26 +19720,37 @@ func NewGetHistoryImageRequest(server string, sessionID ID, entryID ID, field st
 
 	if params != nil {
 
-		if params.Range != nil {
+		if params.IfNoneMatch != nil {
 			var headerParam0 string
 
-			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Range", *params.Range, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-None-Match", *params.IfNoneMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
 			if err != nil {
 				return nil, err
 			}
 
-			req.Header.Set("Range", headerParam0)
+			req.Header.Set("If-None-Match", headerParam0)
+		}
+
+		if params.Range != nil {
+			var headerParam1 string
+
+			headerParam1, err = runtime.StyleParamWithOptions("simple", false, "Range", *params.Range, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Range", headerParam1)
 		}
 
 		if params.IfRange != nil {
-			var headerParam1 string
+			var headerParam2 string
 
-			headerParam1, err = runtime.StyleParamWithOptions("simple", false, "If-Range", *params.IfRange, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			headerParam2, err = runtime.StyleParamWithOptions("simple", false, "If-Range", *params.IfRange, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
 			if err != nil {
 				return nil, err
 			}
 
-			req.Header.Set("If-Range", headerParam1)
+			req.Header.Set("If-Range", headerParam2)
 		}
 
 	}

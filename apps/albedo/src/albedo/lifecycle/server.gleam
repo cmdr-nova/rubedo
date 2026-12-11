@@ -1072,14 +1072,6 @@ fn daemon_route(
         field,
         req,
       )
-    Get, ["sessions", id, "history", entry_id] ->
-      http_transcript.content(
-        config.token,
-        registry.host(registry) |> result.map(runtime.ledger),
-        id,
-        entry_id,
-        req,
-      )
     Get, ["sessions", id, "active-output", content_id] ->
       http_active_output.content(
         config,
@@ -1314,7 +1306,7 @@ fn protocol_method(path: List(String)) -> response.Response(mist.ResponseData) {
     | ["mail", "forwarded"]
     | ["mail", "forwarded", "collect"] -> Some("POST")
     ["sessions", _, "history"]
-    | ["sessions", _, "history", _]
+    | ["sessions", _, "history", "content"]
     | ["sessions", _, "history", _, _]
     | ["sessions", _, "active-output", _]
     | ["sessions", _, "context"]

@@ -93,14 +93,14 @@ class Images:
         self.pending_cell = True
         session = session or self.session
         before = sum(
-            item["kind"] == "tool_result" for item in self.app.history(session)["items"]
+            item["kind"] == "tool" for item in self.app.history(session)["items"]
         )
         self.app.prompt(session, "run image cell").close()
         self.app.idle(session)
         tools = [
             item
             for item in self.app.history(session)["items"]
-            if item["kind"] == "tool_result"
+            if item["kind"] == "tool"
         ]
         assert len(tools) == before + 1, "script did not execute exactly one new cell"
         tool = tools[-1]

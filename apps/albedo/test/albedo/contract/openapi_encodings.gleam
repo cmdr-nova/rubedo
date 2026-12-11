@@ -11,6 +11,7 @@
 
 import albedo/commands/shell_commands
 import albedo/contract/peer.{type Peer}
+import albedo/history/projection as history_projection
 import albedo/observation/events
 import albedo/session/session_activity
 import albedo/storage/operations
@@ -111,7 +112,7 @@ fn event() -> Generator(events.Event) {
         qcheck.bool(),
         events.Committed,
       ),
-      qcheck.map3(
+      qcheck.map4(
         id(),
         pick([
           operations.Completed,
@@ -120,6 +121,9 @@ fn event() -> Generator(events.Event) {
           operations.Abandoned,
         ]),
         qcheck.generic_list(id(), qcheck.bounded_int(0, 3)),
+        option(
+          qcheck.map2(qcheck.return("turn_failed"), text(), fn(a, b) { #(a, b) }),
+        ),
         events.TurnCompleted,
       ),
       qcheck.map3(
@@ -142,6 +146,7 @@ fn event() -> Generator(events.Event) {
           events.StaleSettings,
           events.StaleCatalog,
           events.StaleExtension,
+          events.StaleCompaction,
         ]),
         pick(["/sessions/s", "/sessions/s/context", "/settings/ui"]),
         events.Invalidate,
@@ -151,8 +156,72 @@ fn event() -> Generator(events.Event) {
       qcheck.map2(count(), text(), fn(evicted, summary) {
         events.Compacted(None, evicted, summary)
       }),
+      message(),
+      tool_event(),
       shell_command(),
     ],
+  )
+}
+
+fn message() -> Generator(events.Event) {
+  qcheck.map4(
+    id(),
+    qcheck.bounded_int(1, 1000),
+    pick([
+      "user",
+      "assistant",
+      "thinking",
+      "tool",
+      "note",
+      "compaction",
+      "continuation",
+      "image_fit",
+      "shell_command",
+    ]),
+    qcheck.generic_list(id(), qcheck.bounded_int(0, 3)),
+    fn(entry_id, position, kind, replaces) {
+      events.Message(
+        history_projection.Entry(
+          id: entry_id,
+          position:,
+          kind:,
+          turn_id: None,
+          input_id: None,
+          timestamp: None,
+          parts: [],
+          checkpoint: None,
+          tool: None,
+          progress_call_id: None,
+          tool_title: None,
+          tool_status: history_projection.ToolCompleted,
+          tool_started_at: None,
+          thinking_ms: None,
+          turn_type: "user",
+          letter: None,
+          phase: None,
+          files: [],
+        ),
+        replaces,
+      )
+    },
+  )
+}
+
+fn tool_event() -> Generator(events.Event) {
+  qcheck.map4(
+    id(),
+    id(),
+    qcheck.bounded_int(1, 1000),
+    qcheck.bool(),
+    fn(call_id, progress_id, position, failed) {
+      events.Tool(
+        types.ToolCall(call_id, "python", "{}"),
+        "ok",
+        progress_id,
+        position,
+        failed,
+      )
+    },
   )
 }
 
@@ -208,7 +277,7 @@ pub fn session_events_match_their_schema(peer: Peer) -> Nil {
   let encoded =
     list.map(batch, fn(item) {
       let #(event, sequence) = item
-      events.encode("session", sequence, event)
+      events.encode(sequence, event)
     })
   let results =
     peer.call(

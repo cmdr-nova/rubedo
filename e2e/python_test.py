@@ -29,7 +29,7 @@ def results(app: Albedo, session: str, tool: str) -> list[dict[str, Any]]:
     return [
         json.loads(part["value"])
         for entry in app.history(session)["items"]
-        if entry["kind"] == "tool_result" and entry["tool"]["name"] == tool
+        if entry["kind"] == "tool" and entry["tool"]["name"] == tool
         for part in entry["content"]
         if part["kind"] == "json" and part["field"] == "result"
     ]

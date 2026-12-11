@@ -4,6 +4,52 @@ import type { BrowserHandle } from './browser-view';
 import { sessionListQuery, type SessionFilter } from './session-filter';
 import { apiFetch } from './transport';
 
+const activeSessionFollows = new Map<string, number>();
+const compactionWaiters = new Map<
+  string,
+  Set<{ url: string; wake: () => void }>
+>();
+
+export function setSessionFollowActive(
+  sessionId: string,
+  connected: boolean,
+): void {
+  const count = activeSessionFollows.get(sessionId) ?? 0;
+  const next = connected ? count + 1 : Math.max(0, count - 1);
+  if (next === 0) activeSessionFollows.delete(sessionId);
+  else activeSessionFollows.set(sessionId, next);
+}
+
+export function reportCompactionSettled(sessionId: string, url?: string): void {
+  const waiters = compactionWaiters.get(sessionId);
+  if (!waiters) return;
+  for (const waiter of waiters) {
+    if (!url || waiter.url === url) waiter.wake();
+  }
+}
+
+function hasSessionFollow(sessionId: string): boolean {
+  return (activeSessionFollows.get(sessionId) ?? 0) > 0;
+}
+
+function onCompactionSettled(
+  sessionId: string,
+  url: string,
+  wake: () => void,
+): () => void {
+  let waiters = compactionWaiters.get(sessionId);
+  if (!waiters) {
+    waiters = new Set();
+    compactionWaiters.set(sessionId, waiters);
+  }
+  const entry = { url, wake };
+  waiters.add(entry);
+  return () => {
+    waiters.delete(entry);
+    if (waiters.size === 0) compactionWaiters.delete(sessionId);
+  };
+}
+
 type SettingsRevisionObserver = (group: string, etag: string) => void;
 const settingsRevisionObservers = new Set<SettingsRevisionObserver>();
 
@@ -486,6 +532,8 @@ interface PendingCompaction {
   observing?: Promise<CompactionResult>;
 }
 const pendingCompactions = new Map<string, PendingCompaction>();
+/** How often a compaction a followed session will announce is read anyway. */
+const FOLLOWED_COMPACTION_POLL = 10_000;
 
 export async function readCompaction(
   sessionId: string,
@@ -552,53 +600,81 @@ async function observeCompaction(
       return readCompaction(sessionId, action.id);
     }
   }
-  let receipt: CompactionReceipt;
-  if (resumed) {
-    try {
-      receipt = await readCompaction(sessionId, action.id);
-    } catch (error) {
-      if (!(
-        error instanceof ApiError &&
-        error.status === 404 &&
-        error.code === 'compaction_unknown'
-      ))
-        throw error;
+  const url = `/sessions/${sessionId}/compactions/${action.id}`;
+  let wake = () => {};
+  let notified = false;
+  const stopListening = onCompactionSettled(sessionId, url, () => {
+    notified = true;
+    wake();
+  });
+  try {
+    let receipt: CompactionReceipt;
+    if (resumed) {
+      try {
+        receipt = await readCompaction(sessionId, action.id);
+      } catch (error) {
+        if (!(
+          error instanceof ApiError &&
+          error.status === 404 &&
+          error.code === 'compaction_unknown'
+        ))
+          throw error;
+        receipt = await submit();
+      }
+    } else {
       receipt = await submit();
     }
-  } else {
-    receipt = await submit();
-  }
-  function validateReceipt(value: CompactionReceipt) {
-    if (
-      value.id !== action.id ||
-      value.session_id !== sessionId ||
-      !['running', 'completed', 'interrupted'].includes(value.state) ||
-      (value.state === 'completed') !== !!value.result
-    )
-      throw new Error(
-        'Invalid compaction receipt. Retry to resolve the same action.',
-      );
-  }
-  validateReceipt(receipt);
-  const deadline = Date.now() + 200_000;
-  let delay = 200;
-  while (receipt.state === 'running') {
-    if (Date.now() >= deadline)
-      throw new Error(
-        `Compaction ${action.id} is still unresolved. Retry to read the same action.`,
-      );
-    await new Promise((resolve) => setTimeout(resolve, delay));
-    delay = Math.min(2000, delay * 2);
-    receipt = await readCompaction(sessionId, action.id);
+    function validateReceipt(value: CompactionReceipt) {
+      if (
+        value.id !== action.id ||
+        value.session_id !== sessionId ||
+        !['running', 'completed', 'interrupted'].includes(value.state) ||
+        (value.state === 'completed') !== !!value.result
+      )
+        throw new Error(
+          'Invalid compaction receipt. Retry to resolve the same action.',
+        );
+    }
     validateReceipt(receipt);
+    const deadline = Date.now() + 200_000;
+    let delay = 200;
+    while (receipt.state === 'running') {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0)
+        throw new Error(
+          `Compaction ${action.id} is still unresolved. Retry to read the same action.`,
+        );
+      if (!notified) {
+        // A followed session announces the settled action. A slow poll still
+        // catches an interruption that sends no notice, such as when the
+        // session's owner stops.
+        const followed = hasSessionFollow(sessionId);
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(
+            resolve,
+            Math.min(followed ? FOLLOWED_COMPACTION_POLL : delay, remaining),
+          );
+          wake = () => {
+            clearTimeout(timer);
+            resolve();
+          };
+        });
+        if (!followed) delay = Math.min(2000, delay * 2);
+      }
+      notified = false;
+      receipt = await readCompaction(sessionId, action.id);
+      validateReceipt(receipt);
+    }
+    if (pendingCompactions.get(sessionId) === action)
+      pendingCompactions.delete(sessionId);
+    if (receipt.state === 'interrupted' || !receipt.result)
+      throw new Error(
+        `Compaction ${action.id} was interrupted. Inspect context before starting another action.`,
+      );
+    return receipt.result;
+  } finally {
+    stopListening();
   }
-  if (pendingCompactions.get(sessionId) === action)
-    pendingCompactions.delete(sessionId);
-  if (receipt.state === 'interrupted' || !receipt.result)
-    throw new Error(
-      `Compaction ${action.id} was interrupted. Inspect context before starting another action.`,
-    );
-  return receipt.result;
 }
 
 /** Reloads a session's active extension composition so saved selection changes take effect. */
@@ -864,36 +940,18 @@ export async function listFamily(
   return page.items;
 }
 
-type ContentPage = components['schemas']['EntryContentPage'];
-
 /**
- * Every stored field of one entry in full, for content a history page only
- * referenced. `url` is the reference's own, which may name another entry.
- */
-export async function readEntryContent(
-  url: string,
-): Promise<Record<string, string>> {
-  const fields: Record<string, string> = {};
-  let next: string | null = null;
-  do {
-    const query: string = next ? `?next=${encodeURIComponent(next)}` : '';
-    const page = (await sendRaw('GET', `${url}${query}`)) as ContentPage;
-    for (const part of page.parts)
-      fields[part.field] = (fields[part.field] ?? '') + part.text;
-    next = page.next;
-  } while (next);
-  return fields;
-}
-
-/**
- * Several entries' stored fields in full, in one walk: one request per byte
- * budget rather than per entry. `ids` are at most 200 entry ids.
+ * Stored content fields of one or more entries (`id` or `id:field`), in one
+ * walk: one request per byte budget rather than per entry. The route answers
+ * a repeated selector twice, which would double its fields, so each is asked
+ * for once.
  */
 export async function readContentBatch(
   sessionId: string,
-  ids: string[],
+  specs: string[],
   signal?: AbortSignal,
 ): Promise<Map<string, Record<string, string>>> {
+  const entries = [...new Set(specs)].join(',');
   const fields = new Map<string, Record<string, string>>();
   let next: string | null = null;
   do {
@@ -902,7 +960,7 @@ export async function readContentBatch(
         params: {
           path: { session_id: sessionId },
           query: {
-            entries: ids.join(','),
+            entries,
             ...(next ? { next } : {}),
           },
         },

@@ -46,7 +46,7 @@ class Links:
         results = [
             json.loads(part["value"])
             for entry in self.app.history(session)["items"]
-            if entry["kind"] == "tool_result" and entry["tool"]["name"] == "python"
+            if entry["kind"] == "tool" and entry["tool"]["name"] == "python"
             for part in entry["content"]
             if part["kind"] == "json" and part["field"] == "result"
         ]

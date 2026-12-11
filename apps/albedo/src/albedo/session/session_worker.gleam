@@ -610,13 +610,14 @@ pub fn handle_compact(
   use <- bool.lazy_guard(
     when: state.closing || session_shared.busy(state, signals),
     return: fn() {
-      finish_compaction(
-        state,
-        action_id,
-        reply,
-        Error(refusal.Busy("session must be idle to compact")),
-        on_persist,
-      )
+      let state =
+        finish_compaction(
+          state,
+          action_id,
+          reply,
+          Error(refusal.Busy("session must be idle to compact")),
+          on_persist,
+        )
       actor.continue(state)
     },
   )
@@ -690,13 +691,14 @@ fn compact(
   }
   case prepared {
     Error(error) -> {
-      finish_compaction(
-        state,
-        action_id,
-        reply,
-        Ok(turn.CompactionReport(..report, failure: Some(error))),
-        on_persist,
-      )
+      let state =
+        finish_compaction(
+          state,
+          action_id,
+          reply,
+          Ok(turn.CompactionReport(..report, failure: Some(error))),
+          on_persist,
+        )
       actor.continue(state)
     }
     Ok(#(state, kernel, client, strategy, history, run_id)) ->
@@ -797,7 +799,7 @@ pub fn report_finished_compaction(
   outcome: Result(Nil, String),
   persisted: Result(Int, String),
   on_persist: fn(String, String) -> message,
-) -> Nil {
+) -> State(message) {
   case run.work {
     turn.Compaction(action_id, reply, report) -> {
       let failure = case persisted, run.cancelled, outcome {
@@ -824,7 +826,7 @@ pub fn report_finished_compaction(
         on_persist,
       )
     }
-    _ -> Nil
+    _ -> state
   }
 }
 
@@ -835,9 +837,12 @@ pub fn finish_compaction(
   reply: Subject(Result(turn.CompactionReport, Refusal)),
   outcome: Result(turn.CompactionReport, Refusal),
   on_persist: fn(String, String) -> message,
-) -> Nil {
+) -> State(message) {
   case action_id {
-    None -> process.send(reply, outcome)
+    None -> {
+      process.send(reply, outcome)
+      state
+    }
     Some(id) -> {
       let #(status, report) = case outcome {
         Ok(report) -> #("completed", Some(report))
@@ -870,17 +875,24 @@ pub fn persist_compaction(
   id: String,
   response: String,
   on_persist: fn(String, String) -> message,
-) -> Nil {
+) -> State(message) {
   case
     store.query(runtime.ledger(state.host), fn(db) {
       operations.finish_compaction_in(db, id, response)
     })
   {
-    Ok(_) -> Nil
+    Ok(_) ->
+      session_state.emit(
+        state,
+        view.Invalidate(
+          view.StaleCompaction,
+          "/sessions/" <> state.info.id <> "/compactions/" <> id,
+        ),
+      )
     Error(_) -> {
       let _timer =
         albedo_clock.send_after(state.self, 1000, on_persist(id, response))
-      Nil
+      state
     }
   }
 }

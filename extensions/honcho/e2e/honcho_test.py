@@ -105,7 +105,7 @@ def test_committed_conversation_survives_restart_and_informs_another_session() -
             tool_results = [
                 entry
                 for entry in app.history(second)["items"]
-                if entry["kind"] == "tool_result"
+                if entry["kind"] == "tool"
             ]
             assert "Prefers narrow diffs." in json.dumps(tool_results)
             honcho.chat_delay = 0
@@ -124,7 +124,7 @@ def test_committed_conversation_survives_restart_and_informs_another_session() -
             tool_results = [
                 entry
                 for entry in app.history(second)["items"]
-                if entry["kind"] == "tool_result"
+                if entry["kind"] == "tool"
             ]
             assert "'workspace': 'fixture'" in json.dumps(tool_results)
             assert "'enrolled': True" in json.dumps(tool_results)

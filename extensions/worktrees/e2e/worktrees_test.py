@@ -83,7 +83,7 @@ class Worktrees:
         result = [
             entry
             for entry in self.app.history(session)["items"]
-            if entry["kind"] == "tool_result"
+            if entry["kind"] == "tool"
         ][-1]
         execution = next(
             json.loads(part["value"])

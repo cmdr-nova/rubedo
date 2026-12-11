@@ -1,9 +1,9 @@
 // The browser reads usage and limits through two thin helpers, and the query
 // they build is the whole of its side of the contract with `GET /usage` and
-// `/server`. A filter that drops its empty account asks for every account of a
-// provider instead of the one that has none, and a limits read that trusted an
-// absent `quota` would show a failed poll as "no limits" — both silent, both
-// invisible to a daemon E2E that never sees the client's query.
+// `GET /usage/quota`. A filter that drops its empty account asks for every
+// account of a provider instead of the one that has none, and a limits read
+// from the wrong route would show a failed poll as "no limits" — both silent,
+// both invisible to a daemon E2E that never sees the client's query.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { stripTypeScriptTypes } from 'node:module';

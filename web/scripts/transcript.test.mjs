@@ -21,14 +21,20 @@ const apiURL = moduleURL(`
   export function answerHistory(read) { history = read; }
   export async function getShellCommand(session, id, signal) { shellReads.push({ id, signal }); if (!shells.has(id)) throw new Error("missing test receipt"); return shells.get(id); }
   export async function readHistory(session, at) { return history ? history(at) : page; }
-  export async function readEntryContent(url) { reads.push(url); return fields[url]; }
-  export async function readContentBatch(session, ids) {
+  export async function readContentBatch(session, specs) {
     batches++;
     const found = new Map();
-    for (const id of ids) {
-      const url = '/sessions/' + session + '/history/' + id;
+    for (const spec of specs) {
+      const [id, field] = spec.split(':');
+      const url = '/sessions/' + session + '/history/content?entries=' + spec;
       reads.push(url);
-      if (fields[url]) found.set(id, fields[url]);
+      const entry = fields[url] ?? fields['/sessions/' + session + '/history/content?entries=' + id];
+      if (entry) {
+        const merged = found.get(id) ?? {};
+        if (field && field in entry) merged[field] = entry[field];
+        else Object.assign(merged, entry);
+        found.set(id, merged);
+      }
     }
     return found;
   }
@@ -37,6 +43,8 @@ const apiURL = moduleURL(`
   export function arrangeQueue() {}
   export function clearQueue() {}
   export function moveQueuedFirst() {}
+  export function setSessionFollowActive() {}
+  export function reportCompactionSettled() {}
   export async function sendContinue(session, id) { continues.push({ session, id }); }
   export async function sendMessage(session, id, text, images, files, observedAnswer) {
     inputs.push({ session, id, text, images, files, ...(observedAnswer === undefined ? {} : { observedAnswer }) });
@@ -417,8 +425,8 @@ test('collapsed traces follow the daemon labels over position', () => {
 test('a turn signs off below its answer once the live text commits', () => {
   const transcript = new Transcript('session');
   const ran = {
-    ...entry('tool_result', 2, 3),
-    tool: { tool_call_id: 'call', name: 'python' },
+    ...entry('tool', 2, 3),
+    tool: { tool_call_id: 'call', name: 'python', status: 'completed' },
   };
   transcript.entries = [message('user', 1, 1, 'hello'), ran];
   transcript.live = [{ id: 'm', kind: 'text', text: 'the answer' }];
@@ -458,8 +466,8 @@ test('referenced shell receipts hydrate on load without fetching unrelated tool 
   const receipt = shell(3, 120);
   receipt.content[0].value.output = 'x'.repeat(64 * 1024);
   receipt.content[0].value.output_bytes = 128 * 1024;
-  const url = '/sessions/session/history/3';
-  const toolURL = '/sessions/session/history/4';
+  const url = '/sessions/session/history/content?entries=3:shell_command';
+  const toolURL = '/sessions/session/history/content?entries=4:result';
   const referenced = {
     ...receipt,
     content_complete: false,
@@ -471,7 +479,8 @@ test('referenced shell receipts hydrate on load without fetching unrelated tool 
     ],
   };
   const tool = {
-    ...entry('tool_result', 4, 121, null),
+    ...entry('tool', 4, 121, null),
+    tool: { tool_call_id: 'call-4', name: 'python', status: 'completed' },
     content_complete: false,
     content: [
       {
@@ -505,7 +514,7 @@ test("a page's referenced messages load in one batch read", async () => {
       {
         kind: 'reference',
         reference: {
-          url: `/sessions/session/history/${position}`,
+          url: `/sessions/session/history/content?entries=${position}:text`,
           field: 'text',
           bytes: 70000,
         },
@@ -513,8 +522,8 @@ test("a page's referenced messages load in one batch read", async () => {
     ],
   });
   api.reset([message('user', 1, 1, 'hello'), long(2), long(3)], {
-    '/sessions/session/history/2': { text: 'first' },
-    '/sessions/session/history/3': { text: 'second' },
+    '/sessions/session/history/content?entries=2:text': { text: 'first' },
+    '/sessions/session/history/content?entries=3:text': { text: 'second' },
   });
   const transcript = new Transcript('session');
   await transcript.load();
@@ -924,21 +933,23 @@ test('display activities surface on live poll, summarize in bursts, and parse ma
   });
 
   const tool = {
-    ...entry('tool_result', 3, 3, 'model-one', [
+    ...entry('tool', 3, 3, 'model-one', [
       {
         kind: 'reference',
         reference: {
-          url: '/sessions/session/history/3',
+          url: '/sessions/session/history/content?entries=3:trace',
           field: 'trace',
           bytes: 500,
         },
       },
     ]),
     content_complete: false,
-    tool: { tool_call_id: 'call-1', name: 'python' },
+    tool: { tool_call_id: 'call-1', name: 'python', status: 'completed' },
   };
   api.reset(conversation(), {
-    '/sessions/session/history/3': { trace: JSON.stringify(trace) },
+    '/sessions/session/history/content?entries=3:trace': {
+      trace: JSON.stringify(trace),
+    },
   });
   const transcript = new Transcript('session');
   await transcript.load();

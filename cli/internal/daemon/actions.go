@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -217,6 +218,13 @@ func shouldClearPendingCompaction(submitted bool, err error) bool {
 }
 
 func waitForCompactionReceipt(ctx context.Context, conn *Connection, handle *OperationHandle, receipt protocol.CompactionReceipt) (protocol.CompactionReceipt, error) {
+	if receipt.State != "running" {
+		return receipt, nil
+	}
+	receipt, err := waitForCompactionOverEvents(ctx, conn, handle, receipt)
+	if err != nil {
+		return protocol.CompactionReceipt{}, err
+	}
 	for delay := 200 * time.Millisecond; receipt.State == "running"; delay = min(2*time.Second, delay*2) {
 		timer := time.NewTimer(delay)
 		select {
@@ -225,13 +233,66 @@ func waitForCompactionReceipt(ctx context.Context, conn *Connection, handle *Ope
 			return protocol.CompactionReceipt{}, uncertainOperation(handle.operation, ctx.Err())
 		case <-timer.C:
 		}
-		var err error
 		receipt, err = ReadCompaction(ctx, conn, handle)
 		if err != nil {
 			return protocol.CompactionReceipt{}, uncertainOperation(handle.operation, err)
 		}
 	}
 	return receipt, nil
+}
+
+var errCompactionSettled = errors.New("compaction settled")
+
+// waitForCompactionOverEvents rereads the receipt whenever the session's
+// follow says the compaction may have changed. It returns the receipt as it
+// stands when the follow cannot start or ends, and polling takes over.
+func waitForCompactionOverEvents(ctx context.Context, conn *Connection, handle *OperationHandle, receipt protocol.CompactionReceipt) (protocol.CompactionReceipt, error) {
+	targetURL := "/sessions/" + handle.sessionID + "/compactions/" + handle.id
+	var readErr error
+	_ = followEvents(ctx, conn, followCommand{Type: "session", SessionID: handle.sessionID, Tail: new(int64(0))}, nil, func(batch []byte) error {
+		if !batchSignalsCompaction(batch, targetURL) {
+			return nil
+		}
+		if receipt, readErr = ReadCompaction(ctx, conn, handle); readErr != nil {
+			return readErr
+		}
+		if receipt.State != "running" {
+			return errCompactionSettled
+		}
+		return nil
+	})
+	if readErr != nil {
+		return protocol.CompactionReceipt{}, uncertainOperation(handle.operation, readErr)
+	}
+	return receipt, nil
+}
+
+func batchSignalsCompaction(raw []byte, targetURL string) bool {
+	var wire struct {
+		Events []struct {
+			Type string          `json:"type"`
+			Data json.RawMessage `json:"data"`
+		} `json:"events"`
+	}
+	if json.Unmarshal(raw, &wire) != nil {
+		return false
+	}
+	for _, event := range wire.Events {
+		if event.Type == "reset" || event.Type == "failure" {
+			return true
+		}
+		if event.Type != "invalidate" {
+			continue
+		}
+		var data struct {
+			Kind string `json:"kind"`
+			URL  string `json:"url"`
+		}
+		if json.Unmarshal(event.Data, &data) == nil && data.Kind == "compaction" && data.URL == targetURL {
+			return true
+		}
+	}
+	return false
 }
 
 // NewCompaction freezes an identity and intent that can be retained across an

@@ -853,7 +853,7 @@ fn publish_entry(
       }
     })
   case entry.kind {
-    "tool_call" | "tool_result" -> #(state, live)
+    "tool" -> #(state, live)
     _ -> #(
       session_state.emit(
         state,

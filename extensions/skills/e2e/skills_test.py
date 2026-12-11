@@ -65,7 +65,7 @@ class Skills:
         return [
             part["trace"]
             for entry in self.app.history(self.session)["items"]
-            if entry["kind"] == "tool_result"
+            if entry["kind"] == "tool"
             for part in entry["content"]
             if part["kind"] == "trace"
         ]

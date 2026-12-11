@@ -1072,15 +1072,7 @@ fn run_tool(
         conversation.no_follow,
       ))
       let saved = saved_trace(state, output)
-      publish_tool_output(
-        state,
-        call,
-        output,
-        saved,
-        progress_id,
-        position,
-        failed,
-      )
+      publish_tool_output(state, call, output, progress_id, position, failed)
       case halt {
         Some(reason) -> Error("stopped by a hook: " <> reason)
         None ->
@@ -1311,24 +1303,15 @@ fn publish_tool_output(
   state: Loop,
   call: types.ToolCall,
   output: types.Input,
-  saved: Option(Dynamic),
   progress_id: String,
   position: Option(Int),
   failed: Bool,
 ) -> Nil {
   let _published = case output {
     types.ToolOutput(_, body, _) -> {
-      let trace = option.map(saved, types.encode_value)
       case position {
         Some(position) ->
-          state.publish(view.Tool(
-            call,
-            body,
-            trace,
-            progress_id,
-            position,
-            failed,
-          ))
+          state.publish(view.Tool(call, body, progress_id, position, failed))
         None ->
           state.publish(view.Failure(
             Some(state.run_id),

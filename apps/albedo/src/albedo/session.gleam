@@ -2338,10 +2338,13 @@ fn handle(
         RefreshRequested(reason),
         boot_messages(),
       )
-    PersistCompaction(id, response) -> {
-      session_worker.persist_compaction(state, id, response, PersistCompaction)
-      actor.continue(state)
-    }
+    PersistCompaction(id, response) ->
+      actor.continue(session_worker.persist_compaction(
+        state,
+        id,
+        response,
+        PersistCompaction,
+      ))
     AdmitCompaction(id, strategy, reply) ->
       session_worker.handle_admit_compaction(
         state,

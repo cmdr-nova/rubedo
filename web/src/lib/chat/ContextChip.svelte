@@ -113,7 +113,6 @@
 
   // Context fill, prepared sections summary, and cache fade.
   let windowInfo = $state<{
-    model: string | null;
     etag?: string;
     read: ContextSummary['window'];
   } | null>(null);
@@ -151,15 +150,14 @@
   // history section on the daemon.
   let contextKey: string | null = null;
   function refreshContext(signal?: AbortSignal) {
-    const usedModel = usage?.model ?? shownModel;
     const etag = session.configuration_etag;
-    const key = `${session.id}:${usedModel ?? ''}:${etag}`;
+    const key = `${session.id}:${usage?.model ?? shownModel ?? ''}:${etag}`;
     getContextSummary(session.id, signal)
       .then((read) => {
         if (signal?.aborted) return;
         summary = read;
         contextKey = key;
-        windowInfo = { model: usedModel, etag, read: read.window };
+        windowInfo = { etag, read: read.window };
         if (!editingWindow && queue.window === undefined) {
           windowDraft =
             read.window.source === 'session' && read.window.context_window

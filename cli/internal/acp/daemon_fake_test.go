@@ -361,13 +361,26 @@ func (d *fakeDaemon) startTurn(current *fakeSession, id, run string) {
 	d.publish(current, map[string]any{"type": "input", "data": map[string]any{"input": input}})
 }
 
+// messageNotice builds the slim stream notice for a committed history entry.
+func messageNotice(entry map[string]any) map[string]any {
+	return map[string]any{
+		"type": "message",
+		"data": map[string]any{
+			"entry_id":          entry["id"],
+			"position":          entry["position"],
+			"kind":              entry["kind"],
+			"replaces_live_ids": []string{},
+		},
+	}
+}
+
 // finishTurn commits the prompt and the answer and completes the turn.
 func (d *fakeDaemon) finishTurn(current *fakeSession, id, run, prompt, answer, state string) {
 	user := d.commit(current, "user", prompt)
 	reply := d.commit(current, "assistant", answer)
 	d.publish(current,
-		map[string]any{"type": "message", "data": map[string]any{"entry": user}},
-		map[string]any{"type": "message", "data": map[string]any{"entry": reply}},
+		messageNotice(user),
+		messageNotice(reply),
 		map[string]any{"type": "turn_completed", "data": map[string]any{"run_id": run, "state": state, "input_ids": []string{id}, "input_count": 1, "truncated": false}},
 	)
 }
@@ -388,11 +401,24 @@ func (d *fakeDaemon) servePages(current *fakeSession, w http.ResponseWriter, r *
 	d.mu.Lock()
 	rows := slices.Clone(current.rows)
 	d.mu.Unlock()
+	if afterRaw := r.URL.Query().Get("after"); afterRaw != "" {
+		after, _ := strconv.ParseInt(afterRaw, 10, 64)
+		filtered := make([]map[string]any, 0, len(rows))
+		for _, row := range rows {
+			if pos, ok := row["position"].(int64); ok && pos > after {
+				filtered = append(filtered, row)
+			}
+		}
+		rows = filtered
+	}
 	start := 0
 	if next := r.URL.Query().Get("next"); next != "" {
 		start, _ = strconv.Atoi(next)
 	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	if limit <= 0 {
+		limit = len(rows)
+	}
 	end := min(len(rows), start+limit)
 	writeJSON(w, 200, historyPage(rows[start:end], end, len(rows)))
 }

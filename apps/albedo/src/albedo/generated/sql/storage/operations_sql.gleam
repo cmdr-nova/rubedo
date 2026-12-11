@@ -193,7 +193,7 @@ pub fn create_input_turns(db db: sqlight.Connection) -> Result(Nil, String) {
   albedo_sqlite.exec(
     marmot_script.source(
       "src/albedo/storage/operations/sql/create_input_turns.sql",
-      "CREATE TABLE IF NOT EXISTS input_turns(id TEXT PRIMARY KEY,session TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN ('running','completed','interrupted','failed','abandoned')),started_at INTEGER NOT NULL,ended_at INTEGER); CREATE INDEX IF NOT EXISTS input_turns_session ON input_turns(session); CREATE INDEX IF NOT EXISTS input_turns_expiry ON input_turns(ended_at) WHERE ended_at IS NOT NULL; CREATE INDEX IF NOT EXISTS operations_turn ON operations(turn_id) WHERE turn_id IS NOT NULL;",
+      "CREATE TABLE IF NOT EXISTS input_turns(id TEXT PRIMARY KEY,session TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN ('running','completed','interrupted','failed','abandoned')),started_at INTEGER NOT NULL,ended_at INTEGER,outcome_code TEXT,outcome_detail TEXT); CREATE INDEX IF NOT EXISTS input_turns_session ON input_turns(session); CREATE INDEX IF NOT EXISTS input_turns_expiry ON input_turns(ended_at) WHERE ended_at IS NOT NULL; CREATE INDEX IF NOT EXISTS operations_turn ON operations(turn_id) WHERE turn_id IS NOT NULL;",
     ),
     on: db,
   )
@@ -247,6 +247,29 @@ pub fn drop_cancelled_mail(
   )
 }
 
+/// Generated from src/albedo/storage/operations/sql/failed_turns.sql
+pub type FailedTurnsRow {
+  FailedTurnsRow(id: String, outcome_code: String, outcome_detail: String)
+}
+
+/// Generated from src/albedo/storage/operations/sql/failed_turns.sql
+pub fn failed_turns(
+  db db: sqlight.Connection,
+  session session: String,
+) -> Result(List(FailedTurnsRow), String) {
+  albedo_sqlite.rows(
+    "SELECT id AS id, outcome_code AS outcome_code, outcome_detail AS outcome_detail FROM input_turns WHERE session = @session AND state = 'failed' AND outcome_code IS NOT NULL AND outcome_detail IS NOT NULL",
+    on: db,
+    with: [sqlight.text(session)],
+    expecting: {
+      use id <- decode.field(0, decode.string)
+      use outcome_code <- decode.field(1, decode.string)
+      use outcome_detail <- decode.field(2, decode.string)
+      decode.success(FailedTurnsRow(id:, outcome_code:, outcome_detail:))
+    },
+  )
+}
+
 /// Generated from src/albedo/storage/operations/sql/finish_compaction.sql
 pub fn finish_compaction(
   db db: sqlight.Connection,
@@ -270,14 +293,18 @@ pub fn finish_turn(
   db db: sqlight.Connection,
   state state: String,
   ended_at ended_at: Option(Int),
+  outcome_code outcome_code: Option(String),
+  outcome_detail outcome_detail: Option(String),
   id id: String,
 ) -> Result(Nil, String) {
   albedo_sqlite.run(
-    "UPDATE input_turns SET state=@state,ended_at=@ended_at WHERE id=@id AND state='running'",
+    "UPDATE input_turns SET state=@state,ended_at=@ended_at,outcome_code=@outcome_code,outcome_detail=@outcome_detail WHERE id=@id AND state='running'",
     on: db,
     with: [
       sqlight.text(state),
       sqlight.nullable(sqlight.int, ended_at),
+      sqlight.nullable(sqlight.text, outcome_code),
+      sqlight.nullable(sqlight.text, outcome_detail),
       sqlight.text(id),
     ],
   )
@@ -728,6 +755,8 @@ pub type TurnOutcomeRow {
     state: String,
     started_at: Int,
     ended_at: Option(Int),
+    outcome_code: Option(String),
+    outcome_detail: Option(String),
   )
 }
 
@@ -737,7 +766,7 @@ pub fn turn_outcome(
   id id: String,
 ) -> Result(List(TurnOutcomeRow), String) {
   albedo_sqlite.rows(
-    "SELECT t.id AS id, t.state, t.started_at, t.ended_at FROM input_turns t JOIN operations o ON o.turn_id = t.id WHERE o.id = @id",
+    "SELECT t.id AS id, t.state, t.started_at, t.ended_at, t.outcome_code, t.outcome_detail FROM input_turns t JOIN operations o ON o.turn_id = t.id WHERE o.id = @id",
     on: db,
     with: [sqlight.text(id)],
     expecting: {
@@ -745,7 +774,16 @@ pub fn turn_outcome(
       use state <- decode.field(1, decode.string)
       use started_at <- decode.field(2, decode.int)
       use ended_at <- decode.field(3, decode.optional(decode.int))
-      decode.success(TurnOutcomeRow(id:, state:, started_at:, ended_at:))
+      use outcome_code <- decode.field(4, decode.optional(decode.string))
+      use outcome_detail <- decode.field(5, decode.optional(decode.string))
+      decode.success(TurnOutcomeRow(
+        id:,
+        state:,
+        started_at:,
+        ended_at:,
+        outcome_code:,
+        outcome_detail:,
+      ))
     },
   )
 }
@@ -765,6 +803,27 @@ pub fn upgrade_continuation_markers(
         #(
           "turn_id",
           "ALTER TABLE continuation_markers ADD COLUMN turn_id TEXT;",
+        ),
+      ]),
+    )
+  schema.add_columns(on: db, table:, additions:)
+}
+
+/// Generated from src/albedo/storage/operations/sql/upgrade_input_turns.sql
+pub fn upgrade_input_turns(
+  db db: sqlight.Connection,
+) -> Result(List(String), String) {
+  let #(table, additions) =
+    marmot_script.additions(
+      "src/albedo/storage/operations/sql/upgrade_input_turns.sql",
+      #("input_turns", [
+        #(
+          "outcome_code",
+          "ALTER TABLE input_turns ADD COLUMN outcome_code TEXT;",
+        ),
+        #(
+          "outcome_detail",
+          "ALTER TABLE input_turns ADD COLUMN outcome_detail TEXT;",
         ),
       ]),
     )

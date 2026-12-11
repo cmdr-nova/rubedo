@@ -22,7 +22,6 @@ import albedo_sdk/compaction
 import albedo_sdk/http_api as sdk_http_api
 import albedo_sdk/kernel as sdk_kernel
 import albedo_sdk/page
-import albedo_sdk/transcript
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json
@@ -63,7 +62,6 @@ pub type Event {
   Tool(
     call: types.ToolCall,
     output: String,
-    trace: Option(json.Json),
     progress_id: String,
     position: Int,
     failed: Bool,
@@ -84,6 +82,7 @@ pub type Event {
     run_id: String,
     state: operations.TurnState,
     input_ids: List(String),
+    outcome: Option(#(String, String)),
   )
   Compacted(
     observation: Option(compaction.Observation),
@@ -131,6 +130,7 @@ pub type InvalidateKind {
   StaleSettings
   StaleCatalog
   StaleExtension
+  StaleCompaction
 }
 
 fn invalidate_kind_name(kind: InvalidateKind) -> String {
@@ -140,6 +140,7 @@ fn invalidate_kind_name(kind: InvalidateKind) -> String {
     StaleSettings -> "settings"
     StaleCatalog -> "catalog"
     StaleExtension -> "extension"
+    StaleCompaction -> "compaction"
   }
 }
 
@@ -189,7 +190,7 @@ pub fn clear_tool_progress() -> Event {
   ToolProgress(None)
 }
 
-pub fn encode(session: String, sequence: Int, event: Event) -> json.Json {
+pub fn encode(sequence: Int, event: Event) -> json.Json {
   let #(kind, data) = case event {
     Status(value) -> #("status", status(value))
     Input(value, _) -> #("input", json.object([#("input", input(value))]))
@@ -212,7 +213,9 @@ pub fn encode(session: String, sequence: Int, event: Event) -> json.Json {
     Message(entry, replaces) -> #(
       "message",
       json.object([
-        #("entry", history_projection.encode(session, entry, 65_536)),
+        #("entry_id", json.string(entry.id)),
+        #("position", json.int(entry.position)),
+        #("kind", json.string(entry.kind)),
         #("replaces_live_ids", json.array(replaces, json.string)),
       ]),
     )
@@ -220,9 +223,9 @@ pub fn encode(session: String, sequence: Int, event: Event) -> json.Json {
       "tool_progress",
       json.object([#("progress", json.nullable(value, progress))]),
     )
-    Tool(call, output, trace, progress_id, position, failed) -> #(
+    Tool(call, _, progress_id, position, failed) -> #(
       "tool",
-      tool(session, call, output, trace, progress_id, position, failed),
+      tool_notice(call, progress_id, position, failed),
     )
     Note(origin, text) -> #(
       "note",
@@ -249,7 +252,7 @@ pub fn encode(session: String, sequence: Int, event: Event) -> json.Json {
         #("replaces_all_live", json.bool(replaces_all_live)),
       ]),
     )
-    TurnCompleted(run_id, state, ids) -> #(
+    TurnCompleted(run_id, state, ids, outcome) -> #(
       "turn_completed",
       json.object([
         #("run_id", json.string(run_id)),
@@ -257,6 +260,12 @@ pub fn encode(session: String, sequence: Int, event: Event) -> json.Json {
         #("input_ids", json.array(list.take(ids, 200), json.string)),
         #("input_count", json.int(list.length(ids))),
         #("truncated", json.bool(list.length(ids) > 200)),
+        #(
+          "outcome",
+          json.nullable(outcome, fn(reason) {
+            sdk_http_api.reason(reason.0, reason.1)
+          }),
+        ),
       ]),
     )
     Compacted(observation, evicted, summary) -> #(
@@ -319,51 +328,17 @@ fn delta(
   })
 }
 
-fn tool(
-  session: String,
+fn tool_notice(
   call: types.ToolCall,
-  output: String,
-  trace: Option(json.Json),
   progress_id: String,
   position: Int,
   failed: Bool,
 ) -> json.Json {
-  // A large completed argument document is fetched from its durable entry;
-  // live publication never parses it merely to discard the value.
-  let arguments = case string.code_unit_size(call.arguments) <= 65_536 {
-    True -> transcript.argument_json(call.arguments)
-    False -> json.null()
-  }
-  let result = json.string(output)
-  let result_bytes = sdk_http_api.encoded_size(result)
-  let size =
-    sdk_http_api.encoded_size(arguments)
-    + result_bytes
-    + { option.map(trace, sdk_http_api.encoded_size) |> option.unwrap(0) }
-  // ACP snapshots have their own bounded allowance; a one-line edit should
-  // not force clients to fetch the same result again from history.
-  let snapshot_bytes = option.map(trace, snapshot_size) |> option.unwrap(0)
-  let complete =
-    string.code_unit_size(call.arguments) <= 65_536
-    && size <= 65_536 + int.min(snapshot_bytes, 262_144)
   json.object([
+    #("entry_id", json.string(int.to_string(position))),
+    #("position", json.int(position)),
     #("tool_call_id", json.string(call.id)),
     #("progress_call_id", json.string(progress_id)),
-    #("name", json.string(call.name)),
-    #("title", json.nullable(progress.call_title(call), json.string)),
-    #("arguments", case complete {
-      True -> arguments
-      False -> json.null()
-    }),
-    #("result", case complete {
-      True -> result
-      False -> json.null()
-    }),
-    #("trace", case complete {
-      True -> json.nullable(trace, fn(value) { value })
-      False -> json.null()
-    }),
-    #("content_complete", json.bool(complete)),
     #(
       "status",
       json.string(case failed {
@@ -371,41 +346,7 @@ fn tool(
         False -> "completed"
       }),
     ),
-    #("reference", case complete {
-      True -> json.null()
-      False ->
-        json.object([
-          #(
-            "url",
-            json.string(
-              "/sessions/" <> session <> "/history/" <> int.to_string(position),
-            ),
-          ),
-          #("field", json.string("result")),
-          #("bytes", json.int(result_bytes)),
-        ])
-    }),
   ])
-}
-
-fn snapshot_size(trace: json.Json) -> Int {
-  let text_size =
-    decode.map(decode.optional(decode.string), fn(text) {
-      json.nullable(text, json.string) |> sdk_http_api.encoded_size
-    })
-  let change = {
-    use old <- decode.optional_field("old_text", 0, text_size)
-    use new <- decode.optional_field("new_text", 0, text_size)
-    decode.success(old + new)
-  }
-  json.parse(
-    json.to_string(trace),
-    decode.field("changes", decode.list(change), decode.success),
-  )
-  |> result.map(fn(sizes) {
-    list.fold(sizes, 0, fn(total, size) { total + size })
-  })
-  |> result.unwrap(0)
 }
 
 pub fn kernel(facts: KernelFacts) -> json.Json {
@@ -666,7 +607,12 @@ pub fn input(value: operations.InputOutcome) -> json.Json {
           #("state", json.string(operations.turn_state_name(turn.state))),
           #("started_at", timestamp(turn.started_at)),
           #("ended_at", json.nullable(turn.ended_at, timestamp)),
-          #("outcome", json.null()),
+          #(
+            "outcome",
+            json.nullable(turn.outcome, fn(reason) {
+              sdk_http_api.reason(reason.0, reason.1)
+            }),
+          ),
         ])
       }),
     ),
@@ -800,7 +746,7 @@ pub fn observe(
       session_activity.output(projection, session_activity.ThinkingLine, text)
     Input(outcome, Some(display)) -> observe_input(projection, outcome, display)
     Message(entry, _) -> observe_message(projection, entry)
-    Tool(_, output, _, _, _, _) -> {
+    Tool(_, output, _, _, _) -> {
       let text =
         json.parse(
           output,

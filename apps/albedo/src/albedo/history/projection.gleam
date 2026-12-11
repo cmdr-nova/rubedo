@@ -18,6 +18,7 @@ import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
+import gleam/set.{type Set}
 import gleam/string
 
 pub type Part {
@@ -26,6 +27,12 @@ pub type Part {
   Image(field: String, image: types.Image)
   Trace(field: String, trace: json.Json)
   Reference(field: String, entry_id: String, bytes: Int)
+}
+
+pub type ToolStatus {
+  ToolRunning
+  ToolCompleted
+  ToolFailed
 }
 
 pub type Entry {
@@ -42,7 +49,8 @@ pub type Entry {
     /// How the call's live events named it, when recorded with the result.
     progress_call_id: Option(String),
     tool_title: Option(String),
-    tool_failed: Bool,
+    tool_status: ToolStatus,
+    tool_started_at: Option(Int),
     thinking_ms: Option(Int),
     turn_type: String,
     letter: Option(mail_value.Letter),
@@ -53,6 +61,16 @@ pub type Entry {
 }
 
 pub fn project(page: conversation.SourcePage) -> List(Entry) {
+  let answered =
+    page.entries
+    |> list.filter_map(fn(row) {
+      case row.entry.input {
+        types.ToolOutput(call_id, _, _) -> Ok(call_id)
+        _ -> Error(Nil)
+      }
+    })
+    |> list.append(list.map(page.tools, fn(tool) { tool.call_id }))
+    |> set.from_list
   let entries =
     list.flat_map(page.entries, fn(row) {
       let ownership =
@@ -78,7 +96,8 @@ pub fn project(page: conversation.SourcePage) -> List(Entry) {
             turn_id: ownership.turn_id,
           ),
         ]
-        Error(_) -> project_row(row, ownership, page.tools, page.traces)
+        Error(_) ->
+          project_row(row, ownership, page.tools, page.traces, answered)
       }
     })
   let continuations =
@@ -95,7 +114,8 @@ pub fn project(page: conversation.SourcePage) -> List(Entry) {
         None,
         None,
         None,
-        False,
+        ToolCompleted,
+        None,
         None,
         "continue",
         None,
@@ -124,7 +144,8 @@ pub fn shell_entry(
     None,
     None,
     None,
-    False,
+    ToolCompleted,
+    None,
     None,
     "user",
     None,
@@ -138,6 +159,7 @@ fn project_row(
   ownership: conversation.TranscriptOwnership,
   tools: List(conversation.ToolAssociation),
   traces: List(#(String, json.Json)),
+  answered: Set(String),
 ) -> List(Entry) {
   let item = source.entry
   let id = int.to_string(source.source.seq)
@@ -192,7 +214,14 @@ fn project_row(
           )
         }
         types.Replay(replay) -> {
-          project_replay(item.input, replay, id, entry)
+          project_replay(
+            item.input,
+            replay,
+            id,
+            item.timestamp,
+            answered,
+            entry,
+          )
         }
       }
   }
@@ -238,7 +267,8 @@ fn entry_builder(
       tool,
       None,
       None,
-      False,
+      ToolCompleted,
+      None,
       item.thought_ms,
       turn_type,
       case kind {
@@ -296,15 +326,19 @@ fn project_tool_result(
     Some(trace) -> list.append(parts, [Trace("trace", trace)])
     None -> parts
   }
+  let status = case option.map(association, fn(tool) { tool.failed }) {
+    Some(True) -> ToolFailed
+    _ -> ToolCompleted
+  }
   [
     Entry(
-      ..entry("", "tool_result", parts, None, Some(call)),
+      ..entry("", "tool", parts, None, Some(call)),
       progress_call_id: option.then(association, fn(tool) {
         tool.progress_call_id
       }),
       tool_title: option.then(association, fn(tool) { tool.title }),
-      tool_failed: option.map(association, fn(tool) { tool.failed })
-        |> option.unwrap(False),
+      tool_status: status,
+      tool_started_at: option.then(association, fn(tool) { tool.started_at }),
     ),
   ]
 }
@@ -313,6 +347,8 @@ fn project_replay(
   input: types.Input,
   replay: types.ReplayItem,
   id: String,
+  timestamp: Option(Int),
+  answered: Set(String),
   entry: fn(String, String, List(Part), Option(String), Option(types.ToolCall)) ->
     Entry,
 ) -> List(Entry) {
@@ -326,14 +362,27 @@ fn project_replay(
     ]
   }
   let tools =
-    list.index_map(tool_calls, fn(call, index) {
-      entry(
-        "-call-" <> int.to_string(index),
-        "tool_call",
-        [Value("arguments", transcript.argument_json(call.arguments))],
-        Some(id),
-        Some(call),
-      )
+    tool_calls
+    |> list.index_map(fn(call, index) { #(call, index) })
+    |> list.filter_map(fn(pair) {
+      let #(call, index) = pair
+      case set.contains(answered, call.id) {
+        True -> Error(Nil)
+        False ->
+          Ok(
+            Entry(
+              ..entry(
+                "-call-" <> int.to_string(index),
+                "tool",
+                [Value("arguments", transcript.argument_json(call.arguments))],
+                Some(id),
+                Some(call),
+              ),
+              tool_status: ToolRunning,
+              tool_started_at: timestamp,
+            ),
+          )
+      }
     })
   let assistant = case answer {
     "" -> []
@@ -490,9 +539,16 @@ pub fn encode(session_id: String, entry: Entry, byte_budget: Int) -> json.Json {
           #("name", json.string(call.name)),
           #(
             "status",
-            json.string(case entry.tool_failed {
-              True -> "failed"
-              False -> "completed"
+            json.string(case entry.tool_status {
+              ToolRunning -> "running"
+              ToolCompleted -> "completed"
+              ToolFailed -> "failed"
+            }),
+          ),
+          #(
+            "started_at",
+            json.nullable(entry.tool_started_at, fn(at) {
+              json.string(albedo_clock.format_rfc3339(at))
             }),
           ),
           #("tool_call_id", json.string(call.id)),
@@ -536,7 +592,17 @@ fn reference(
   bytes: Int,
 ) -> json.Json {
   json.object([
-    #("url", json.string("/sessions/" <> session <> "/history/" <> id)),
+    #(
+      "url",
+      json.string(
+        "/sessions/"
+        <> session
+        <> "/history/content?entries="
+        <> id
+        <> ":"
+        <> field,
+      ),
+    ),
     #("field", json.string(field)),
     #("bytes", json.int(bytes)),
   ])
@@ -549,10 +615,10 @@ fn encode_part(
   budget: Int,
 ) -> #(json.Json, Bool) {
   case part {
-    Reference(field, entry_id, bytes) -> #(
+    Reference(field, _, bytes) -> #(
       json.object([
         #("kind", json.string("reference")),
-        #("reference", reference(session, entry_id, field, bytes)),
+        #("reference", reference(session, id, field, bytes)),
       ]),
       False,
     )
@@ -595,6 +661,10 @@ fn encode_part(
     }
     Image(field, image) -> {
       let #(mime, width, height, bytes) = types.image_meta(image)
+      let version = case types.image_data(image) {
+        types.StoredData(hash:, ..) -> "?v=" <> hash
+        types.InlineData(_) -> ""
+      }
       #(
         json.object([
           #("kind", json.string("image")),
@@ -616,7 +686,8 @@ fn encode_part(
                       <> "/history/"
                       <> id
                       <> "/"
-                      <> field,
+                      <> field
+                      <> version,
                     ),
                   ),
                   #("field", json.string(field)),

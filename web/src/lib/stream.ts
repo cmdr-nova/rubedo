@@ -1,16 +1,13 @@
-import { openApiSocket, type ApiSocket } from './transport';
 // A tab multiplexes its live follows over one WebSocket, and each follow
 // resumes after its last fully handled batch.
-
 import type { components } from './api.gen';
+import { openApiSocket, type ApiSocket } from './transport';
 
 type Schema = components['schemas'];
-type SessionEvent =
-  | Extract<
-      Schema['SessionEvent'],
-      { type: Exclude<keyof typeof sessionPayloads, 'message'> }
-    >
-  | Pick<Schema['SessionMessageEvent'], 'type' | 'sequence'>;
+type SessionEvent = Extract<
+  Schema['SessionEvent'],
+  { type: keyof typeof sessionPayloads }
+>;
 export type CollectionEvent = Schema['CollectionBatch']['events'][number];
 
 type Snapshot = Partial<
@@ -235,14 +232,17 @@ const sessionPayloads = {
   shell_command: (data) => 'shell_command' in data,
   side_question: (data) => 'side_question' in data,
   tool_progress: (data) => optional(data.progress, progress),
-  tool: (data) => optional(data.progress_call_id, string),
+  tool: (data) => string(data.progress_call_id),
   committed: (data) =>
     optional(data.high_water, counter) &&
     optional(data.replaces_all_live, boolean) &&
     optional(data.replaces_live_ids, strings),
+  turn_completed: (data) =>
+    string(data.run_id) &&
+    optional(data.outcome, (value) => record(value) && string(value.detail)),
   note: (data) => string(data.origin) && string(data.text),
-  // The transcript uses a message as a signal to reread durable history.
-  message: (data) => record(data.entry),
+  // The transcript reads only that a message committed, then rereads history.
+  message: () => true,
 } satisfies Partial<Record<Schema['SessionEvent']['type'], PayloadCheck>>;
 
 const collectionPayloads: Record<CollectionEvent['type'], PayloadCheck> = {
@@ -454,11 +454,11 @@ function sendFollow(follow: Follow) {
 }
 
 function consume(follow: Follow, value: unknown) {
-  if (!follows.has(follow) || !active(follow)) return false;
+  if (!follows.has(follow) || !active(follow)) return;
   if (!record(value) || !Array.isArray(value.events))
     throw new Error('invalid stream batch');
   const first: unknown = value.events[0];
-  if (record(first) && first.type === 'failure') return false;
+  if (record(first) && first.type === 'failure') return;
   if (follow.kind === 'session') {
     const batch = sessionBatchOf(value, value.events);
     follow.onBatch(batch);
@@ -473,7 +473,6 @@ function consume(follow: Follow, value: unknown) {
   }
   follow.delay = RETRY.first;
   if (follows.has(follow)) follow.onState(true);
-  return true;
 }
 
 function receive(raw: string) {

@@ -24,10 +24,15 @@ func TestDynamicIntegerChoicesAndToolArgumentsRemainExact(t *testing.T) {
 		t.Fatal("an undeclared adjacent integer choice was accepted")
 	}
 	conn := controlledEventsConnection(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/sessions/test/history" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprint(w, `{"items":[{"id":"1","kind":"tool","phase":null,"position":1,"created_at":null,"input_id":null,"turn_id":null,"checkpoint_id":null,"content_complete":true,"content":[{"kind":"json","field":"arguments","value":{"version":9007199254740993}},{"kind":"json","field":"result","value":"ok"}],"tool":{"name":"python","tool_call_id":"call-1","progress_call_id":"progress-1","status":"completed"}}],"older":null,"newer":null,"high_water":1}`)
+			return
+		}
 		http.NotFound(w, r)
 	}, func(_ context.Context, _ testwire.FollowCommand, stream *testwire.FollowStream) {
 		stream.Initial("chat")
-		stream.RawBatch(fmt.Appendf(nil, `{"generation":%q,"cursor":2,"events":[{"type":"tool","sequence":2,"data":{"tool_call_id":"call-1","progress_call_id":"progress-1","name":"python","arguments":{"version":9007199254740993},"result":"ok","trace":null,"content_complete":true,"reference":null}}]}`, generationA))
+		stream.RawBatch(fmt.Appendf(nil, `{"generation":%q,"cursor":2,"events":[{"type":"tool","sequence":2,"data":{"entry_id":"1","position":1,"tool_call_id":"call-1","progress_call_id":"progress-1","status":"completed"}}]}`, generationA))
 	})
 	var version any
 	if err := NewChatClient(conn, "test").Stream(t.Context(), 0, func(event StreamEvent) error {

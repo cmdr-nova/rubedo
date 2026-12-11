@@ -5,13 +5,13 @@ import {
   getShellCommand,
   holdInput,
   readContentBatch,
-  readEntryContent,
   readHistory,
   readQueue,
-  readRequests,
   releaseInput,
+  reportCompactionSettled,
   sendContinue,
   sendMessage,
+  setSessionFollowActive,
   uploadMedia,
   uuidv7,
   type CompactionProgress,
@@ -294,11 +294,12 @@ export function thumbnailSource(picture: Picture): {
       ? Math.max(picture.width, picture.height)
       : undefined;
   if (edge !== undefined && edge <= 256) return { src: picture.src };
-  const small = `${picture.src}?edge=256`;
+  const sep = picture.src.includes('?') ? '&' : '?';
+  const small = `${picture.src}${sep}edge=256`;
   if (edge !== undefined && edge <= 512) {
     return { src: small, srcset: `${small} 1x, ${picture.src} 2x` };
   }
-  return { src: small, srcset: `${small} 1x, ${picture.src}?edge=512 2x` };
+  return { src: small, srcset: `${small} 1x, ${picture.src}${sep}edge=512 2x` };
 }
 
 interface Pending {
@@ -481,7 +482,9 @@ function referenced(entry: HistoryEntry): boolean {
 async function surfacedBy(
   entries: HistoryEntry[],
 ): Promise<{ made: Made[]; displayed: Displayed[] }> {
-  const results = entries.filter((entry) => entry.kind === 'tool_result');
+  const results = entries.filter(
+    (entry) => entry.kind === 'tool' && entry.tool?.status !== 'running',
+  );
   const referencing = results.filter((entry) =>
     entry.content.some(
       (part) => part.kind === 'reference' && part.reference.field === 'trace',
@@ -500,9 +503,19 @@ async function surfacedBy(
   };
 }
 
-/** The batch content route takes at most this many entries a read. */
+/** The batch content route takes at most this many selectors a read. */
 const BATCH = 200;
-const named = /^\/sessions\/([^/]+)\/history\/([^/?]+)$/;
+const contentRoute = /^\/sessions\/([^/]+)\/history\/content\?entries=([^&]+)$/;
+
+/** A reference's session and its `id:field` selector on the batch content route. */
+function contentRef(
+  url: string,
+): { session: string; entryId: string; spec: string } | null {
+  const match = contentRoute.exec(url);
+  if (!match) return null;
+  const spec = decodeURIComponent(match[2]);
+  return { session: match[1], entryId: spec.split(':')[0], spec };
+}
 
 /**
  * A stored JSON field as its part, or as its text when it does not parse (a
@@ -522,46 +535,43 @@ function stored(field: string, raw: string): ContentPart {
 
 /**
  * Replaces the entries' references with the content they name, in order:
- * every reference is read through the batch content route, one walk per session and 200 entries, rather than one
- * request per entry. A reference the route cannot name is read on its own.
+ * every reference is read through the batch content route by `(entry_id, field)`,
+ * one walk per session and 200 selectors.
  */
 export async function hydrateAll(
   entries: HistoryEntry[],
 ): Promise<HistoryEntry[]> {
-  const urls = new Set(
-    entries.flatMap((entry) =>
-      referenced(entry)
-        ? entry.content.flatMap((part) =>
-            part.kind === 'reference' &&
-            !part.reference.field.startsWith('image-')
-              ? [part.reference.url]
-              : [],
-          )
-        : [],
-    ),
-  );
-  const bySession = new Map<string, string[]>();
-  const alone: string[] = [];
-  for (const url of urls) {
-    const match = named.exec(url);
-    if (!match) alone.push(url);
-    else if (bySession.has(match[1])) bySession.get(match[1])!.push(match[2]);
-    else bySession.set(match[1], [match[2]]);
+  const bySession = new Map<string, Set<string>>();
+  for (const entry of entries) {
+    if (!referenced(entry)) continue;
+    for (const part of entry.content) {
+      if (
+        part.kind !== 'reference' ||
+        part.reference.field.startsWith('image-')
+      )
+        continue;
+      const parsed = contentRef(part.reference.url);
+      if (!parsed) continue;
+      let specs = bySession.get(parsed.session);
+      if (!specs) {
+        specs = new Set();
+        bySession.set(parsed.session, specs);
+      }
+      specs.add(parsed.spec);
+    }
   }
   const loaded = new Map<string, Record<string, string>>();
-  const reads: Promise<void>[] = alone.map(
-    async (url) => void loaded.set(url, await readEntryContent(url)),
-  );
-  for (const [session, ids] of bySession) {
-    for (let start = 0; start < ids.length; start += BATCH) {
-      const chunk = ids.slice(start, start + BATCH);
+  const reads: Promise<void>[] = [];
+  for (const [session, specSet] of bySession) {
+    const specs = [...specSet];
+    for (let start = 0; start < specs.length; start += BATCH) {
+      const chunk = specs.slice(start, start + BATCH);
       reads.push(
         readContentBatch(session, chunk).then((fields) => {
-          for (const id of chunk)
-            loaded.set(
-              `/sessions/${session}/history/${id}`,
-              fields.get(id) ?? {},
-            );
+          for (const [entryId, entryFields] of fields) {
+            const key = `${session}:${entryId}`;
+            loaded.set(key, { ...(loaded.get(key) ?? {}), ...entryFields });
+          }
         }),
       );
     }
@@ -576,7 +586,10 @@ export async function hydrateAll(
       )
         return part;
       const { url, field } = part.reference;
-      const raw = loaded.get(url)?.[field] ?? '';
+      const parsed = contentRef(url);
+      const raw = parsed
+        ? (loaded.get(`${parsed.session}:${parsed.entryId}`)?.[field] ?? '')
+        : '';
       return field === 'text'
         ? { kind: 'text', text: raw }
         : stored(field, raw);
@@ -641,17 +654,8 @@ export class Transcript {
   /** Blocks shown with `display()` since the chat opened, oldest first; history read on opening never adds. */
   displayed = $state.raw<Displayed[]>([]);
 
-  /** Why turns failed, by run id: the stream's error, then the failed model call's own record. */
+  /** Why turns failed, by run id: from history turn outcomes and stream events. */
   failures = $state.raw<Record<string, Failure>>({});
-  /**
-   * Whether each run's last model call read so far failed. A later call
-   * clears only a failure a call set: one the stream reported after a call
-   * that succeeded stays.
-   */
-  #calls = new Map<string, boolean>();
-  /** The first and last model calls read. */
-  #requestsFrom = Infinity;
-  #requestsAfter = 0;
 
   /** The newest request's usage, from the stream's snapshot and its usage events; null before the first. */
   usage = $state.raw<Usage | null>(null);
@@ -738,6 +742,7 @@ export class Transcript {
     try {
       const page = await readHistory(this.sessionId);
       this.#merge(await this.#hydrateText(page.items));
+      this.#mergeOutcomes(page.turn_outcomes);
       this.more = page.older !== null;
       this.error = null;
     } catch (error) {
@@ -751,7 +756,6 @@ export class Transcript {
       }
       this.loading = false;
     }
-    this.#readFailures().catch(() => {});
   }
 
   async loadOlder() {
@@ -763,8 +767,19 @@ export class Transcript {
         page.items.filter((entry) => !this.#ids.has(entry.id)),
       ),
     );
+    this.#mergeOutcomes(page.turn_outcomes);
     this.more = page.older !== null;
-    this.#readFailures(true).catch(() => {});
+  }
+
+  #mergeOutcomes(
+    outcomes?: Record<string, components['schemas']['SafeReason']>,
+  ) {
+    const entries = Object.entries(outcomes ?? {});
+    if (!entries.length) return;
+    const failures = { ...this.failures };
+    for (const [run, reason] of entries)
+      failures[run] = failureOf(reason.detail);
+    this.failures = failures;
   }
 
   /**
@@ -780,10 +795,6 @@ export class Transcript {
     for (const entry of added) this.#ids.add(entry.id);
     if (added.length) {
       this.entries = joined(this.entries, added);
-      const addedIds = new Set(added.map((entry) => entry.id));
-      if (this.#notes.some((note) => addedIds.has(note.id))) {
-        this.#notes = this.#notes.filter((note) => !addedIds.has(note.id));
-      }
     }
     // Initial hydration may finish after a reset that had no loaded rows yet.
     if (this.#stop && added.some((entry) => entry.kind === 'shell_command'))
@@ -822,6 +833,7 @@ export class Transcript {
           last ? { after: last.position } : {},
         );
         const fresh = page.items.filter((entry) => !this.#ids.has(entry.id));
+        this.#mergeOutcomes(page.turn_outcomes);
         if (fresh.length) {
           const hydrated = await this.#hydrateText(fresh);
           const surfaced = opened
@@ -858,13 +870,24 @@ export class Transcript {
     this.#stop ??= follow(
       this.sessionId,
       (batch) => this.#apply(batch),
-      (connected) => (this.streaming = connected),
+      (connected) => {
+        if (this.streaming !== connected) {
+          this.streaming = connected;
+          setSessionFollowActive(this.sessionId, connected);
+          if (!connected) reportCompactionSettled(this.sessionId);
+        }
+      },
     );
   }
 
   detach() {
     this.#stop?.();
     this.#stop = null;
+    if (this.streaming) {
+      this.streaming = false;
+      setSessionFollowActive(this.sessionId, false);
+      reportCompactionSettled(this.sessionId);
+    }
     clearTimeout(this.#settle);
     this.#shellRefresh?.abort();
     this.#editAbandoned = true;
@@ -944,10 +967,15 @@ export class Transcript {
   }
 
   #apply(batch: SessionBatch) {
-    if (batch.kind === 'reset') this.#applyReset(batch.snapshot);
+    if (batch.kind === 'reset') {
+      this.#applyReset(batch.snapshot);
+      reportCompactionSettled(this.sessionId);
+    }
     for (const event of batch.events) {
       switch (event.type) {
         case 'invalidate':
+          if (event.data.kind === 'compaction')
+            reportCompactionSettled(this.sessionId, event.data.url);
           if (
             event.data.kind === 'extension' &&
             event.data.url?.endsWith('/queue')
@@ -972,6 +1000,10 @@ export class Transcript {
               ...this.failures,
               [event.data.run_id]: failureOf(event.data.message ?? ''),
             };
+          break;
+        case 'turn_completed':
+          if (event.data.outcome)
+            this.#mergeOutcomes({ [event.data.run_id]: event.data.outcome });
           break;
         case 'text':
         case 'thinking': {
@@ -1081,56 +1113,8 @@ export class Transcript {
       }
       if (this.phase === 'idle') {
         this.progress = [];
-        await this.#readFailures().catch(() => {});
       }
     }, 60);
-  }
-
-  /**
-   * Reads which turns failed from the session's model calls since the oldest
-   * loaded entry: a turn whose last call failed. The stream says so as it
-   * happens; this is what a chat opened later has. Reads on from the last
-   * call read, or, for an `older` page, the calls before the first one read.
-   */
-  async #readFailures(older = false) {
-    const since = this.entries[0]?.created_at;
-    if (this.loading || !since) return;
-    const last = new Map<string, string | null>();
-    const until = this.#requestsFrom;
-    let after = older ? 0 : this.#requestsAfter;
-    reading: for (;;) {
-      const page = await readRequests(
-        this.sessionId,
-        after,
-        200,
-        undefined,
-        after ? undefined : Date.parse(since),
-      );
-      for (const request of page.items) {
-        if (older && request.sequence >= until) break reading;
-        if (request.run_id)
-          last.set(
-            request.run_id,
-            request.outcome === 'failed'
-              ? (request.failure?.detail ?? '')
-              : null,
-          );
-        this.#requestsFrom = Math.min(this.#requestsFrom, request.sequence);
-        after = request.sequence;
-      }
-      if (!page.next || !page.items.length) break;
-    }
-    if (!older) this.#requestsAfter = Math.max(this.#requestsAfter, after);
-    if (!last.size) return;
-    const failures = { ...this.failures };
-    for (const [run, detail] of last) {
-      // A later page already read how an older run ended.
-      if (older && this.#calls.has(run)) continue;
-      if (detail !== null) failures[run] = failureOf(detail);
-      else if (this.#calls.get(run)) delete failures[run];
-      this.#calls.set(run, detail !== null);
-    }
-    this.failures = failures;
   }
 
   #dropLive(committed: Set<string>) {
@@ -1550,7 +1534,7 @@ export class Transcript {
   #read(): Read {
     const results = new Set(
       this.entries.flatMap((entry) =>
-        entry.kind === 'tool_result' && entry.tool
+        entry.kind === 'tool' && entry.tool && entry.tool.status !== 'running'
           ? [entry.tool.tool_call_id]
           : [],
       ),
@@ -1699,20 +1683,21 @@ export class Transcript {
               ms: entry.thinking_duration_ms ?? null,
             });
           break;
-        case 'tool_call':
-          // A call shows until its result replaces it.
-          if (entry.tool && !results.has(entry.tool.tool_call_id))
-            blocks.push({
-              kind: 'tool',
-              key: entry.id,
-              name: entry.tool.name,
-              entry,
-              done: false,
-              failed: false,
-            });
-          break;
-        case 'tool_result':
+        case 'tool':
           if (!entry.tool) break;
+          if (entry.tool.status === 'running') {
+            // An in-flight call shows until its settled entry replaces it.
+            if (!results.has(entry.tool.tool_call_id))
+              blocks.push({
+                kind: 'tool',
+                key: entry.id,
+                name: entry.tool.name,
+                entry,
+                done: false,
+                failed: false,
+              });
+            break;
+          }
           turn.tools++;
           for (const change of traceOf(entry)?.changes ?? []) {
             turn.files.add(change.path);
@@ -1728,7 +1713,7 @@ export class Transcript {
             entry,
             done: true,
             trace: traceOf(entry),
-            failed: failedTool(entry),
+            failed: entry.tool.status === 'failed' || failedTool(entry),
           });
           break;
         case 'note':
@@ -1744,9 +1729,7 @@ export class Transcript {
     }
     const called = new Set(
       this.entries.flatMap((entry) =>
-        entry.kind === 'tool_call' && entry.tool
-          ? [entry.tool.tool_call_id]
-          : [],
+        entry.kind === 'tool' && entry.tool ? [entry.tool.tool_call_id] : [],
       ),
     );
     const durable = new Set(

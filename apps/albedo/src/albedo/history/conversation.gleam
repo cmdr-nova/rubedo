@@ -68,6 +68,7 @@ pub type RunCompletion {
     run_id: String,
     stage: Stage,
     state: operations.TurnState,
+    outcome: Option(#(String, String)),
   )
 }
 
@@ -460,6 +461,7 @@ pub fn finish_turn(
         db,
         completion.run_id,
         completion.state,
+        completion.outcome,
         now,
       ))
       use _ <- result.try(record_answer(db))
@@ -1519,6 +1521,7 @@ pub type ToolAssociation {
     progress_call_id: Option(String),
     title: Option(String),
     failed: Bool,
+    started_at: Option(Int),
   )
 }
 
@@ -1567,6 +1570,7 @@ fn tool_associations_in(
           row.progress_call_id,
           row.tool_title,
           row.failed != 0,
+          row.started_at,
         ))
       })
     }

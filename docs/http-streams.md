@@ -184,7 +184,7 @@ and `unreviewed` is an answer forwarded after a child ended without replying.
 400 UTF-8 bytes. The agent view animates these identities without interpreting
 note text.
 
-### Tool call progress and inline results
+### Tool call progress and durable notices
 
 Progress identifies the call, its generating or running phase, and an intent
 derived from declared metadata or execution evidence. Unknown intent remains
@@ -210,13 +210,11 @@ delivery. Full tool arguments and results remain durable. Clients require
 capability `tool_progress: 1` and do not reconstruct tool arguments on their
 own.
 
-A completed call's `tool` event carries its arguments and result inline when the
-arguments are at most 64 KiB and the encoded arguments, result, and trace fit in
-64 KiB plus the trace's file snapshots, counted up to 256 KiB. As a result, ACP
-edits arrive with their snapshots instead of forcing a history fetch. Otherwise
-the event sets `arguments`, `result`, and `trace` to `null` and
-`content_complete` to `false`, and its `reference` names where to read the call
-from history. See
+Both `message` and `tool` events carry only lightweight pointers (`entry_id`,
+`position`, and identity/status metadata) rather than repeating full history
+bodies on the live stream. Clients clear live progress using `progress_call_id`
+or `replaces_live_ids` and read authoritative durable entries from
+`GET /sessions/{id}/history`. See
 [`events.gleam`](../apps/albedo/src/albedo/observation/events.gleam).
 
 ## Collection watch and overload

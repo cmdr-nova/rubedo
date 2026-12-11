@@ -326,8 +326,8 @@ const (
 )
 
 type ResourceInvalidation struct {
-	URL                                            string
-	Session, Settings, Catalog, Context, Extension bool
+	URL                                                        string
+	Session, Settings, Catalog, Context, Extension, Compaction bool
 }
 
 // decodeToolProgress validates the normalized progress object before delivery.

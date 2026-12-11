@@ -95,7 +95,7 @@
     loading = true;
     problem = '';
     loadedDetail = null;
-    readContentBatch(sid, [eid], abort.signal)
+    readContentBatch(sid, [`${eid}:trace`], abort.signal)
       .then((fields) => {
         if (abort.signal.aborted) return;
         const raw = fields.get(eid)?.trace;

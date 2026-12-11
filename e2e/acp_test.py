@@ -446,7 +446,7 @@ class AcpTurns(AcpSessionCase):
         failure = next(
             row
             for row in self.app.history(session)["items"]
-            if row["kind"] == "tool_result" and row["tool"]["status"] == "failed"
+            if row["kind"] == "tool" and row["tool"]["status"] == "failed"
         )
         assert any(
             part["kind"] == "reference" and part["reference"]["field"] == "result"

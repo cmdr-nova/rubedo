@@ -12,11 +12,49 @@ export function mediaUrl(path: string): string | undefined {
   return pairedMedia(path) ? undefined : path;
 }
 
+const MEDIA_CACHE_LIMIT = 64;
+/**
+ * Object URLs of paired images, least recently used first, so an image that
+ * scrolls back into view shows without another read. Audio and video keep
+ * their own URL until they unmount, since revoking it would stop a player
+ * that still reads from it.
+ */
+const images = new Map<string, string>();
+
+function cachedImage(path: string): string | undefined {
+  const url = images.get(path);
+  if (url) {
+    images.delete(path);
+    images.set(path, url);
+  }
+  return url;
+}
+
+/** The cached URL for `path`, made from `blob` when no other load made one first. */
+function cacheImage(path: string, blob: Blob): string {
+  const known = cachedImage(path);
+  if (known) return known;
+  const url = URL.createObjectURL(blob);
+  images.set(path, url);
+  for (const [oldest, evicted] of images) {
+    if (images.size <= MEDIA_CACHE_LIMIT) break;
+    images.delete(oldest);
+    URL.revokeObjectURL(evicted);
+  }
+  return url;
+}
+
 export function daemonMedia(
   path: string,
 ): Attachment<HTMLImageElement | HTMLMediaElement> {
   return (element) => {
     if (!pairedMedia(path)) return;
+    const image = element instanceof HTMLImageElement;
+    const cached = image ? cachedImage(path) : undefined;
+    if (cached) {
+      element.src = cached;
+      return;
+    }
     let active: AbortController | undefined;
     let url: string | undefined;
     let visible = false;
@@ -28,7 +66,7 @@ export function daemonMedia(
       try {
         const blob = await mediaBlob(path, controller.signal);
         if (controller.signal.aborted) return;
-        url = URL.createObjectURL(blob);
+        url = image ? cacheImage(path, blob) : URL.createObjectURL(blob);
         element.src = url;
         observer.disconnect();
         stopReconnect();
@@ -53,7 +91,7 @@ export function daemonMedia(
       observer.disconnect();
       stopReconnect();
       active?.abort();
-      if (url) URL.revokeObjectURL(url);
+      if (url && !image) URL.revokeObjectURL(url);
     };
   };
 }

@@ -347,9 +347,15 @@ class Replay:
         assert [event["sequence"] for event in events] == list(
             range(start + 1, sequence + 1)
         ), "incremental events do not continue the cursor"
-        client.entries += [
-            event["data"]["entry"] for event in events if event["type"] == "message"
-        ]
+        notices = [event["data"] for event in events if event["type"] == "message"]
+        if notices:
+            min_pos = min(notice["position"] for notice in notices)
+            with self.app.api(
+                f"/sessions/{self.session}/history?after={min_pos - 1}&limit=200"
+            ) as response:
+                fetched = json.load(response)["items"]
+            by_id = {entry["id"]: entry for entry in fetched}
+            client.entries += [by_id[notice["entry_id"]] for notice in notices]
         client.cursor = Cursor(generation, sequence, self.epoch)
         client.checkpoints.append(Checkpoint(client.cursor, list(client.entries)))
 

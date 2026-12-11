@@ -459,7 +459,7 @@ def test_stored_clips_answer_byte_ranges_as_rfc_9110_says() -> None:
                 headers["Range"] = case.header
             if case.if_range is not None:
                 headers["If-Range"] = case.if_range
-            url = urls[case.clip] + ("?edge=256" if case.edge else "")
+            url = _with_edge(urls[case.clip], case.edge)
             try:
                 with app.api(url, headers=headers) as response:
                     status, fields, body = (
@@ -489,12 +489,33 @@ def test_stored_clips_answer_byte_ranges_as_rfc_9110_says() -> None:
                 assert body == b""
 
         served()
+        _check_media_caching(app, urls[0], clips[0])
         if hypothesis_profiles.PROFILE == "gate":
             # the gate's seed must reach every answer, clip, and edge query.
             for index, values in enumerate(
                 ({200, 206, 416}, set(range(len(clips))), {False, True})
             ):
                 assert {key[index] for key in reached} == values
+
+
+def _with_edge(url: str, edge: bool) -> str:
+    if not edge:
+        return url
+    sep = "&" if "?" in url else "?"
+    return f"{url}{sep}edge=256"
+
+
+def _check_media_caching(app: Albedo, url: str, clip: bytes) -> None:
+    with app.api(url) as first:
+        tag = first.headers["etag"]
+        assert tag and tag.startswith('"') and tag.endswith('"')
+        assert "immutable" in first.headers["cache-control"]
+    with app.api(url, headers={"If-None-Match": tag}) as cached:
+        assert cached.status == 304
+        assert cached.read() == b""
+    with app.api(url, headers={"Range": "bytes=0-3", "If-Range": tag}) as ranged:
+        assert ranged.status == 206
+        assert ranged.read() == clip[:4]
 
 
 def test_a_clip_a_cell_shows_while_albedo_is_down_survives_its_recovery() -> None:
@@ -533,9 +554,7 @@ def test_a_clip_a_cell_shows_while_albedo_is_down_survives_its_recovery() -> Non
         app.idle(session)
 
         [entry] = [
-            entry
-            for entry in app.history(session)["items"]
-            if entry["kind"] == "tool_result"
+            entry for entry in app.history(session)["items"] if entry["kind"] == "tool"
         ]
         result = cell_result(
             next(part["value"] for part in entry["content"] if part["kind"] == "json")

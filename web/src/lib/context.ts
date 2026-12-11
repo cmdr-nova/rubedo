@@ -252,7 +252,7 @@ function measureEntry(entry: HistoryEntry): EntryCost {
   let msgBytes = 0;
   let toolBytes = 0;
   const media: MediaTokens = { images: 0, audio: 0, video: 0 };
-  const isTool = entry.kind === 'tool_call' || entry.kind === 'tool_result';
+  const isTool = entry.kind === 'tool';
   const isMsg =
     entry.kind === 'user' ||
     entry.kind === 'assistant' ||

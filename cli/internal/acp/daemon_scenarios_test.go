@@ -264,10 +264,14 @@ func TestLoadReplaysEveryEntryOnceWhereverPagesEndAndCommitsLand(t *testing.T) {
 	land := func(current *fakeSession, plan *script, rows []replayRow) {
 		for _, row := range rows {
 			entry := d.commitAt(current, row.kind, row.text, row.position, plan.run)
-			d.publish(current, map[string]any{"type": "message", "data": map[string]any{"entry": entry}})
+			d.publish(current, messageNotice(entry))
 		}
 	}
 	d.history = func(current *fakeSession, w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("after") != "" {
+			d.servePages(current, w, r)
+			return
+		}
 		mu.Lock()
 		plan := scripts[current.id]
 		mu.Unlock()

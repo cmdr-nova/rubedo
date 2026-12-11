@@ -60,6 +60,13 @@ func TestPromptFollowsCombinedSubmissionThroughRetryAndCompletion(t *testing.T) 
 			submitted <- id
 			w.WriteHeader(http.StatusAccepted)
 			_ = json.NewEncoder(w).Encode(testwire.Input("test", id, "message", "pending"))
+		case r.Method == http.MethodGet && r.URL.Path == "/sessions/test/history":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"items":      []any{promptEntry("m1", "before retry", "combined", 1), promptEntry("m2", "combined final answer", "combined", 2)},
+				"older":      nil,
+				"newer":      nil,
+				"high_water": 2,
+			})
 		default:
 			t.Errorf("unexpected %s %s", r.Method, r.URL)
 			w.WriteHeader(http.StatusNotFound)
@@ -76,10 +83,10 @@ func TestPromptFollowsCombinedSubmissionThroughRetryAndCompletion(t *testing.T) 
 		input["turn"] = map[string]any{"id": "combined", "state": "running", "started_at": "2026-10-03T00:00:00Z", "ended_at": nil, "outcome": nil}
 		events := []any{
 			testwire.Event("input", 1, map[string]any{"input": input}),
-			testwire.Event("message", 2, map[string]any{"entry": promptEntry("m1", "before retry", "combined", 1)}),
+			testwire.Event("message", 2, map[string]any{"entry_id": "m1", "position": 1, "kind": "assistant", "replaces_live_ids": []string{}}),
 			testwire.Event("error", 3, map[string]any{"run_id": "combined", "code": "temporary", "message": "temporary failure"}),
 			testwire.Event("retry", 4, map[string]any{"run_id": "combined", "attempt": 2, "reason": map[string]any{"code": "retry", "detail": "retrying"}, "delay_ms": 0}),
-			testwire.Event("message", 5, map[string]any{"entry": promptEntry("m2", "combined final answer", "combined", 2)}),
+			testwire.Event("message", 5, map[string]any{"entry_id": "m2", "position": 2, "kind": "assistant", "replaces_live_ids": []string{}}),
 			testwire.Event("turn_completed", 6, map[string]any{"run_id": "combined", "state": "completed", "input_ids": []string{id, "other"}, "input_count": 2, "truncated": false}),
 		}
 		stream.Batch(map[string]any{"generation": testwire.GenerationA, "cursor": 6, "events": events})

@@ -639,8 +639,8 @@
       return;
     bodies.set(step.id, 'loading');
     readContentBatch(step.lane, [
-      step.call,
-      ...(step.result ? [step.result] : []),
+      `${step.call}:arguments`,
+      ...(step.result ? [`${step.result}:result`] : []),
     ])
       .then((fields) => {
         const args = parse(fields.get(step.call!)?.arguments);

@@ -535,7 +535,7 @@ pub fn current_status(state: State(message)) -> session_activity.Status {
 
 fn publish(state: State(message), event: view.Event) -> State(message) {
   let seq = state.sequence + 1
-  let encoded = view.encode(state.info.id, seq, event)
+  let encoded = view.encode(seq, event)
   let events = event_buffer.push(state.events, seq, encoded)
   let watchers =
     list.map(state.watchers, fn(watcher) {

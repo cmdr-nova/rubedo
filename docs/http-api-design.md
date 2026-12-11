@@ -268,9 +268,12 @@ the common envelope.
 | 429    | Admission or rate limit. Includes `Retry-After` where a later new intent can succeed |
 | 503    | Owner, storage, or upstream preparation is unavailable                               |
 
-All authenticated data responses use `Cache-Control: no-store`. Clients may keep
-in-memory resource state and validators. A follow that fails after it starts
-uses the stream failure contract rather than an HTTP status.
+Authenticated JSON responses use `Cache-Control: no-store`. Content-addressed
+media responses carry a strong `ETag`, honor `If-None-Match` (`304`) and
+`If-Range`, and send `Cache-Control: private, max-age=31536000, immutable` when
+requested with their content hash `v`. Clients may keep in-memory resource state
+and validators. A follow that fails after it starts uses the stream failure
+contract rather than an HTTP status.
 
 ### Retries and cancellation
 
@@ -457,32 +460,23 @@ truncation is explicit and never changes the stored content. Checkpoint view
 contains position, valid checkpoint ID, title, turn type, and bounded preview.
 It provides the TUI tree and fork picker without a separate tree route.
 
-`GET /sessions/{session_id}/history/{entry_id}` returns the full entry content
-as pages of `parts`, each with `field`, `offset_bytes`, `text`, and `complete`.
-Text and JSON fields use their exact stored UTF-8 encoding. Offsets are bytes,
-and pieces end on UTF-8 boundaries. Opaque `next` identifies the next piece. The
-decoded content budget is 256 KiB per page, and the daemon shortens a page
-further when JSON escaping would reach the common encoded response bound.
+`GET /sessions/{session_id}/history/content?entries=a:text,b:result,c` returns
+full UTF-8 entry content as pages of `parts`, each with `entry_id`, `field`,
+`offset_bytes`, `text`, and `complete`, for up to 200 `entry_id` or
+`entry_id:field` selectors in order. Text and JSON fields use their exact stored
+UTF-8 encoding. Offsets are bytes, and pieces end on UTF-8 boundaries. Opaque
+`next` identifies the next unread entry or piece, bound to that request's path
+and exact selectors, so continuation pages do not re-project earlier entries.
+The decoded piece budget is 256 KiB and the batch page budget stays within the
+common encoded response bound.
 
 Image fields are not paged. An image's metadata gives its MIME type, dimensions,
 byte count, and a reference to
-`GET /sessions/{session_id}/history/{entry_id}/{field}`. That route returns the
-stored bytes with the image's own `Content-Type`, or returns a daemon-fitted
-lossy WebP copy when `?edge=256|512|1024` is requested and either image
-dimension exceeds that bound. Clients can reconstruct full arguments, results,
-and images without filesystem access.
-
-`GET /sessions/{session_id}/history/content?entries=a,b,c` reads those parts for
-up to 200 entries in one walk, in the order `entries` names them. When most
-entries are references, paging by byte budget costs one request per budget
-instead of one per entry.
-
-Each part carries the `entry_id` it belongs to because a page can stop in the
-middle of an entry. Offsets, per-piece and per-page budgets, and image-field
-exclusions match the single-entry route. A `next` continuation is bound to that
-request's path and its exact set of entries, so it cannot be replayed against
-another set. Entry IDs are at most 128 characters. Clients that need one entry's
-content keep using the single-entry route.
+`GET /sessions/{session_id}/history/{entry_id}/{field}?v=<hash>`. That route
+returns the stored bytes with the image's own `Content-Type`, or returns a
+daemon-fitted lossy WebP copy when `?edge=256|512|1024` is requested and either
+image dimension exceeds that bound. Clients can reconstruct full arguments,
+results, and images without filesystem access.
 
 ### Prepared context and request records
 

@@ -21,7 +21,7 @@ func historyEntryFixture(id, kind string, position int, tool map[string]any, con
 
 func referencePart(entry, field string, bytes int) map[string]any {
 	return map[string]any{"kind": "reference", "reference": map[string]any{
-		"url": "/sessions/s/history/" + entry, "field": field, "bytes": bytes,
+		"url": "/sessions/s/history/content?entries=" + entry + ":" + field, "field": field, "bytes": bytes,
 	}}
 }
 
@@ -43,7 +43,7 @@ func batchedConnection(t *testing.T, content http.HandlerFunc) *Connection {
 				"items": []any{
 					historyEntryFixture("u", "user", 1, nil, textPart("inspect this image"), map[string]any{"kind": "image", "image": image}),
 					historyEntryFixture("a", "assistant", 2, nil, referencePart("a", "text", 6)),
-					historyEntryFixture("b", "tool_result", 3, map[string]any{"name": "python", "tool_call_id": "c1", "progress_call_id": nil, "status": "completed"}, map[string]any{"kind": "json", "field": "result", "value": `{"status":"ok"}`}, referencePart("b", "arguments", 15)),
+					historyEntryFixture("b", "tool", 3, map[string]any{"name": "python", "tool_call_id": "c1", "progress_call_id": nil, "status": "completed"}, map[string]any{"kind": "json", "field": "result", "value": `{"status":"ok"}`}, referencePart("b", "arguments", 15)),
 				},
 				"older": nil, "newer": nil, "high_water": 3,
 			})
@@ -116,8 +116,8 @@ func TestBatchedContentWalkReconstructsAWholePage(t *testing.T) {
 	requests := 0
 	conn := batchedConnection(t, func(w http.ResponseWriter, r *http.Request) {
 		requests++
-		if got := r.URL.Query().Get("entries"); got != "a,b" {
-			t.Errorf("content request named %q, want the page's referenced entries in order", got)
+		if got := r.URL.Query().Get("entries"); got != "a:text,b:arguments" {
+			t.Errorf("content request named %q, want the page's referenced entry:field selectors in order", got)
 		}
 		next := "piece-two"
 		switch r.URL.Query().Get("next") {

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -126,14 +125,9 @@ func decodeHistoryParts(raw []json.RawMessage) ([]historyPart, error) {
 
 func historyEvents(entries []historyEntry) ([]StreamEvent, error) {
 	events := make([]StreamEvent, 0, len(entries))
-	arguments := map[string][]historyPart{}
 	for _, entry := range entries {
-		if entry.wire.Kind == "tool_call" && entry.wire.Tool != nil {
-			arguments[entry.wire.Tool.ToolCallID] = entry.parts
+		if entry.wire.Kind == "tool" && entry.wire.Tool != nil && entry.wire.Tool.Status == "running" {
 			continue
-		}
-		if entry.wire.Kind == "tool_result" && entry.wire.Tool != nil {
-			entry.parts = slices.Concat(arguments[entry.wire.Tool.ToolCallID], entry.parts)
 		}
 		event, err := historyEntryEvent(entry)
 		if err != nil {
@@ -273,9 +267,10 @@ func applyHistoryEntryKind(event *StreamEvent, wire protocol.HistoryEntry) (bool
 		event.Type = EventMessage
 	case "thinking":
 		applyHistoryThinkingKind(event, wire.ThinkingDurationMs)
-	case "tool_call":
-		return false, nil
-	case "tool_result":
+	case "tool":
+		if wire.Tool != nil && wire.Tool.Status == "running" {
+			return false, nil
+		}
 		if err := applyHistoryToolResultKind(event, wire); err != nil {
 			return false, err
 		}
@@ -342,15 +337,6 @@ func historyTurnSource(turnType string) InputSource {
 	}
 }
 
-// ReadEntryContent reconstructs complete stored fields with verified byte offsets.
-func ReadEntryContent(ctx context.Context, conn *Connection, session, entry string) (map[string][]byte, error) {
-	fields, err := readEntryContents(ctx, conn, session, []string{entry})
-	if err != nil {
-		return nil, err
-	}
-	return fields[entry], nil
-}
-
 // The batched content route names at most 200 entries of at most 128
 // characters each; a history page never comes close.
 const (
@@ -388,17 +374,20 @@ func normalizeContentEntries(entries []string) ([]string, map[string]bool, error
 	if len(entries) > contentBatchEntries {
 		return nil, nil, fieldError("content entries")
 	}
+	seen := make(map[string]bool, len(entries))
 	requested := make(map[string]bool, len(entries))
 	names := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		if entry == "" || len(entry) > contentEntryIDBytes {
+	for _, spec := range entries {
+		entryID, field, hasField := strings.Cut(spec, ":")
+		if entryID == "" || len(entryID) > contentEntryIDBytes || (hasField && (field == "" || len(field) > contentEntryIDBytes)) {
 			return nil, nil, fieldError("content entries")
 		}
-		if requested[entry] {
+		if seen[spec] {
 			continue
 		}
-		requested[entry] = true
-		names = append(names, entry)
+		seen[spec] = true
+		requested[entryID] = true
+		names = append(names, spec)
 	}
 	return names, requested, nil
 }
@@ -503,7 +492,9 @@ func collectHistoryReferences(entries []historyEntry) ([]string, map[string][]st
 		if len(names) == 0 {
 			continue
 		}
-		needed = append(needed, entry.wire.ID)
+		for _, name := range names {
+			needed = append(needed, entry.wire.ID+":"+name)
+		}
 		references[entry.wire.ID] = names
 	}
 	return needed, references
@@ -565,89 +556,4 @@ func expandReference(part historyPart, fields map[string][]byte) (historyPart, e
 		}
 		return historyPart{Kind: "json", Field: part.Reference.Field, Value: content}, nil
 	}
-}
-
-// Live summaries read the same durable content resources as history pages.
-type eventContentReader struct {
-	ctx     context.Context
-	conn    *Connection
-	session string
-}
-
-func (reader *eventContentReader) hydrateTool(data *toolEventData) error {
-	reference := data.Reference
-	if reference == nil {
-		if !data.ContentComplete {
-			return fieldError("incomplete tool content")
-		}
-		return nil
-	}
-	entry, err := parseToolContentReference(reader.session, reference.URL)
-	if err != nil {
-		return err
-	}
-	fields, err := ReadEntryContent(reader.ctx, reader.conn, reader.session, entry)
-	if err != nil {
-		return err
-	}
-	if err := validateReferencedToolContent(reference, fields); err != nil {
-		return err
-	}
-	if err := applyHydratedToolFields(data, fields); err != nil {
-		return err
-	}
-	data.Reference = nil
-	data.ContentComplete = true
-	return nil
-}
-
-func parseToolContentReference(session, referenceURL string) (string, error) {
-	parsed, err := url.Parse(referenceURL)
-	if err != nil {
-		return "", err
-	}
-	prefix := "/sessions/" + url.PathEscape(session) + "/history/"
-	if parsed.IsAbs() || parsed.RawQuery != "" || !strings.HasPrefix(parsed.Path, prefix) {
-		return "", fieldError("tool content reference")
-	}
-	entry := strings.TrimPrefix(parsed.Path, prefix)
-	if entry == "" || strings.Contains(entry, "/") {
-		return "", fieldError("tool content reference")
-	}
-	return entry, nil
-}
-
-func validateReferencedToolContent(reference *protocol.ContentReference, fields map[string][]byte) error {
-	content, ok := fields[reference.Field]
-	if !ok || int64(len(content)) != reference.Bytes {
-		return fieldError("tool content size")
-	}
-	if reference.Field != "arguments" && reference.Field != "result" && reference.Field != "trace" {
-		return fieldError("tool content field")
-	}
-	if !json.Valid(content) {
-		return fieldError("tool content JSON")
-	}
-	return nil
-}
-
-func applyHydratedToolFields(data *toolEventData, fields map[string][]byte) error {
-	for _, field := range []string{"arguments", "result", "trace"} {
-		full, present := fields[field]
-		if !present {
-			continue
-		}
-		if !json.Valid(full) {
-			return fieldError("tool content JSON")
-		}
-		switch field {
-		case "arguments":
-			data.Arguments = json.RawMessage(full)
-		case "result":
-			data.Result = json.RawMessage(full)
-		case "trace":
-			data.Trace = json.RawMessage(full)
-		}
-	}
-	return nil
 }

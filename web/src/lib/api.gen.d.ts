@@ -1237,29 +1237,9 @@ export interface paths {
         };
         /**
          * Read several entries' full content in one walk
-         * @description The same parts and byte offsets as the single-entry route, for up to 200 entries, in the order `entries` names them. Follow next until null, repeating entries. One page stays inside the common encoded response bound, so a page whose entries are mostly references costs one request per byte budget instead of one request per entry.
+         * @description Read full UTF-8 content in bounded pieces for up to 200 entries or `entry_id:field` pairs, in the order `entries` names them. Follow next until null, repeating entries. Pieces end at character boundaries, image fields are excluded, and continuation pages resume from the next unread entry without re-projecting earlier ones.
          */
         get: operations["getHistoryContentBatch"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/sessions/{session_id}/history/{entry_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Read full content in bounded pieces
-         * @description Follow next until null. UTF-8 pieces end at character boundaries. Reconstruct stored content, not shortened previews. Image fields are not paged here; their references name the image resource.
-         */
-        get: operations["getHistoryContent"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1277,7 +1257,7 @@ export interface paths {
         };
         /**
          * Read one image field as its own bytes
-         * @description Image references in history point here. The body is the stored image itself, not base64, and is never content-coded. When `edge` is given and either dimension exceeds it, the response is scaled down so its longer edge equals `edge` and encoded as lossy WebP; smaller images are returned untouched. An audio or video clip is always returned untouched. Ranges follow RFC 9110 section 14 for one range at a time. The response carries no validator, so any `If-Range` fails to match and the whole body is returned.
+         * @description Image references in history point here. The body is the stored image itself, not base64, and is never content-coded. When `edge` is given and either dimension exceeds it, the response is scaled down so its longer edge equals `edge` and encoded as lossy WebP; smaller images are returned untouched. An audio or video clip is always returned untouched. Ranges follow RFC 9110 section 14 for one range at a time. The response carries a strong `ETag` derived from the content hash; matching `If-None-Match` returns 304 and matching `If-Range` serves the range. When `v` matches the stored content hash, `Cache-Control` allows private immutable caching.
          */
         get: operations["getHistoryImage"];
         put?: never;
@@ -5437,7 +5417,7 @@ export interface components {
             id: components["schemas"]["ID"];
             position: components["schemas"]["Counter"];
             /** @enum {string} */
-            kind: "user" | "assistant" | "thinking" | "tool_call" | "tool_result" | "note" | "continuation" | "compaction" | "image_fit" | "shell_command";
+            kind: "user" | "assistant" | "thinking" | "tool" | "note" | "continuation" | "compaction" | "image_fit" | "shell_command";
             /** @enum {string} */
             turn_type?: "user" | "agent" | "webhook" | "event" | "scheduled" | "continue";
             mail?: components["schemas"]["HistoryMail"] | null;
@@ -5453,10 +5433,12 @@ export interface components {
                 progress_call_id: components["schemas"]["ID"] | null;
                 title?: string | null;
                 /**
-                 * @description Outcome of the whole call, derived from the stored result exactly as the live tool event's status, so rows recorded before this field have it too.
+                 * @description Whether the call is still running or settled with a completed or failed outcome.
                  * @enum {string}
                  */
-                status: "completed" | "failed";
+                status: "running" | "completed" | "failed";
+                /** @description When the tool call was issued, when recorded. */
+                started_at?: components["schemas"]["Timestamp"] | null;
             } | null;
             /** @description Assistant response phase. Null for legacy rows, unfinished responses, and non-assistant entries. */
             phase: ("commentary" | "final") | null;
@@ -5478,6 +5460,10 @@ export interface components {
             older: components["schemas"]["PageToken"] | null;
             newer: components["schemas"]["PageToken"] | null;
             high_water: components["schemas"]["Counter"];
+            /** @description Recorded failure outcomes for failed turns whose entries appear on this page, keyed by run ID. */
+            turn_outcomes?: {
+                [key: string]: components["schemas"]["SafeReason"];
+            };
         };
         Checkpoint: {
             position: components["schemas"]["Counter"];
@@ -5492,6 +5478,10 @@ export interface components {
             older: components["schemas"]["PageToken"] | null;
             newer: components["schemas"]["PageToken"] | null;
             high_water: components["schemas"]["Counter"];
+            /** @description Recorded failure outcomes for failed turns whose entries appear on this page, keyed by run ID. */
+            turn_outcomes?: {
+                [key: string]: components["schemas"]["SafeReason"];
+            };
         };
         /** @description The requested view determines the item type. Empty pages are valid for either view. */
         HistoryRead: components["schemas"]["HistoryPage"] | components["schemas"]["CheckpointPage"];
@@ -6379,10 +6369,14 @@ export interface components {
             /** @constant */
             type: "message";
             sequence: components["schemas"]["Counter"];
+            /** @description Notice that a durable history entry landed. Clients read the authoritative entry from GET /sessions/{id}/history. */
             data: {
-                entry: components["schemas"]["HistoryEntry"];
+                entry_id: components["schemas"]["ID"];
+                position: components["schemas"]["Counter"];
+                /** @enum {string} */
+                kind: "user" | "assistant" | "thinking" | "tool" | "note" | "compaction" | "continuation" | "image_fit" | "shell_command";
                 /** @description Live message IDs whose streamed text this durable entry represents, in order, as an exact prefix. Empty when nothing of this entry streamed live. Always sent by daemons with capability acp_attachment. */
-                replaces_live_ids?: components["schemas"]["ID"][];
+                replaces_live_ids: components["schemas"]["ID"][];
             };
         };
         SessionToolProgressEvent: {
@@ -6397,22 +6391,17 @@ export interface components {
             /** @constant */
             type: "tool";
             sequence: components["schemas"]["Counter"];
+            /** @description Notice that a tool call completed and its durable entry landed. Clients read arguments, result and trace from GET /sessions/{id}/history. */
             data: {
+                entry_id: components["schemas"]["ID"];
+                position: components["schemas"]["Counter"];
                 tool_call_id: components["schemas"]["ID"];
                 progress_call_id: components["schemas"]["ID"];
-                name: string;
-                title?: string | null;
-                arguments: components["schemas"]["DynamicJSON"];
-                result: components["schemas"]["DynamicJSON"];
-                trace: components["schemas"]["ToolTrace"] | null;
-                /** @description False when the arguments exceed 64 KiB or the encoded arguments, result and trace exceed 64 KiB plus the trace's snapshots (counted up to 256 KiB). Arguments, result and trace are then null; read the call from history through reference. */
-                content_complete: boolean;
-                reference: components["schemas"]["ContentReference"] | null;
                 /**
-                 * @description Outcome of the whole call. progress_call_id equals the call_id of any progress for this call, is unique within the session, and exists even when no progress was sent. Always sent by daemons with capability acp_attachment.
+                 * @description Outcome of the whole call. progress_call_id equals the call_id of any progress for this call, is unique within the session, and exists even when no progress was sent.
                  * @enum {string}
                  */
-                status?: "completed" | "failed";
+                status: "completed" | "failed";
             };
         };
         SessionNoteEvent: {
@@ -6463,6 +6452,7 @@ export interface components {
                 input_ids: components["schemas"]["ID"][];
                 input_count: components["schemas"]["Counter"];
                 truncated: boolean;
+                outcome?: components["schemas"]["SafeReason"] | null;
             };
         };
         SessionCompactedEvent: {
@@ -6487,7 +6477,7 @@ export interface components {
             sequence: components["schemas"]["Counter"];
             data: {
                 /** @enum {string} */
-                kind: "session" | "settings" | "catalog" | "context" | "extension";
+                kind: "session" | "settings" | "catalog" | "context" | "extension" | "compaction";
                 url: components["schemas"]["ResourceURL"];
             };
         };
@@ -10241,7 +10231,7 @@ export interface operations {
     getHistoryContentBatch: {
         parameters: {
             query: {
-                /** @description Comma separated history entry ids, in display order, at most 200 of them, each at most 128 characters. */
+                /** @description Comma separated `entry_id` or `entry_id:field` selectors, in display order, at most 200 of them, each part at most 128 characters. */
                 entries: string;
                 next?: components["parameters"]["Next"];
             };
@@ -10271,45 +10261,16 @@ export interface operations {
             503: components["responses"]["Problem503"];
         };
     };
-    getHistoryContent: {
-        parameters: {
-            query?: {
-                next?: components["parameters"]["Next"];
-            };
-            header?: never;
-            path: {
-                entry_id: components["schemas"]["ID"];
-                session_id: components["schemas"]["ID"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful result. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EntryContentPage"];
-                };
-            };
-            400: components["responses"]["Problem400"];
-            401: components["responses"]["Problem401"];
-            403: components["responses"]["Problem403"];
-            404: components["responses"]["Problem404"];
-            405: components["responses"]["Problem405"];
-            406: components["responses"]["Problem406"];
-            503: components["responses"]["Problem503"];
-        };
-    };
     getHistoryImage: {
         parameters: {
             query?: {
                 /** @description Optional longer-edge pixel bound for thumbnail previews. Images already within this bound are returned unchanged. */
                 edge?: 256 | 512 | 1024;
+                /** @description Content hash carried by history references to enable private immutable caching. */
+                v?: string;
             };
             header?: {
+                "If-None-Match"?: string;
                 /** @description One byte range, such as `bytes=0-499`, `bytes=500-`, or `bytes=-500`. Ignored for a picture fitted to `edge`. */
                 Range?: string;
                 /** @description Never matches, so the `Range` is ignored. */
@@ -10327,6 +10288,8 @@ export interface operations {
             /** @description The decoded image or clip, typed by its MIME type. */
             200: {
                 headers: {
+                    /** @description Strong validator derived from the stored content hash and edge. */
+                    ETag: components["schemas"]["ETag"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -10343,9 +10306,11 @@ export interface operations {
                     "video/webm": string;
                 };
             };
-            /** @description The one byte range a `Range` header asked for. A header that asks for more than one range, names another unit, is not valid RFC 9110 syntax, or comes with an `If-Range`, gets the whole body with 200, as does a fitted picture. */
+            /** @description The one byte range a `Range` header asked for. A header that asks for more than one range, names another unit, is not valid RFC 9110 syntax, or comes with an `If-Range` that does not match the strong `ETag`, gets the whole body with 200, as does a fitted picture. */
             206: {
                 headers: {
+                    /** @description Strong validator derived from the stored content hash and edge. */
+                    ETag: components["schemas"]["ETag"];
                     /** @description `bytes <first>-<last>/<length>`, both inclusive. */
                     "Content-Range": string;
                     [name: string]: unknown;
@@ -10363,6 +10328,14 @@ export interface operations {
                     "video/mp4": string;
                     "video/webm": string;
                 };
+            };
+            /** @description Stored media matches `If-None-Match`. */
+            304: {
+                headers: {
+                    ETag: components["schemas"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             400: components["responses"]["Problem400"];
             401: components["responses"]["Problem401"];

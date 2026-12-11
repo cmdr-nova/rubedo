@@ -116,7 +116,7 @@ def test_a_paired_browser_shows_an_artifact_with_its_files() -> None:
             tool = [
                 entry
                 for entry in app.history(session)["items"]
-                if entry["kind"] == "tool_result"
+                if entry["kind"] == "tool"
             ][-1]
             result = next(
                 json.loads(part["value"])

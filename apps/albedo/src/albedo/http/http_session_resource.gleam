@@ -159,6 +159,7 @@ pub fn encode(
             },
           ),
           #("newer", json.null()),
+          #("turn_outcomes", json.object([])),
         ]),
       )
     _ ->

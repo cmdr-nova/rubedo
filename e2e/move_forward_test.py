@@ -145,7 +145,7 @@ class Forwarding:
             self.provider.script = answer
         with daemon.api(f"/sessions/{session}/history") as response:
             items = json.load(response)["items"]
-        [cell] = [item for item in items if item["kind"] == "tool_result"][-1:]
+        [cell] = [item for item in items if item["kind"] == "tool"][-1:]
         return json.dumps(cell)
 
     def arrived(self, home: Path | str, recipient: str, body: str) -> list[Any]:

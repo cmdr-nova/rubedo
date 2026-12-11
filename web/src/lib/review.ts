@@ -54,7 +54,9 @@ export async function turnChanges(
   entries: HistoryEntry[],
   read = new Map<string, HistoryEntry>(),
 ): Promise<FileChanges[]> {
-  const tools = entries.filter((entry) => entry.kind === 'tool_result');
+  const tools = entries.filter(
+    (entry) => entry.kind === 'tool' && entry.tool?.status !== 'running',
+  );
   for (const full of await hydrateAll(
     tools.filter((entry) => !read.has(entry.id)),
   ))

@@ -9,11 +9,13 @@ import albedo/http/http_api
 import albedo/refusal.{type Refusal}
 import albedo/session/session_lookup
 import albedo/storage/images as stored_images
+import albedo/storage/operations
 import albedo_bytes/scalars
 import albedo_model as types
 import albedo_sdk/history
 import albedo_sdk/http_api as sdk_http_api
 import albedo_sdk/images
+import albedo_sdk/message_content as events
 import albedo_sdk/renderer
 import albedo_sdk/store
 import albedo_web/byte_range
@@ -28,6 +30,7 @@ import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
+import gleam/set
 import gleam/string
 import mist
 
@@ -186,14 +189,48 @@ pub fn project(
         262_144 / int.max(1, list.length(shown)),
       ))
   }
-  Ok(
-    json.object([
-      #("items", items),
-      #("older", older),
-      #("newer", newer),
-      #("high_water", json.int(cursor.upper)),
-    ]),
-  )
+  case view {
+    "checkpoints" ->
+      Ok(
+        json.object([
+          #("items", items),
+          #("older", older),
+          #("newer", newer),
+          #("high_water", json.int(cursor.upper)),
+        ]),
+      )
+    _ -> {
+      let run_ids =
+        list.filter_map(shown, fn(entry) {
+          option.to_result(entry.turn_id, Nil)
+        })
+        |> set.from_list
+      use failed <- result.try(case set.is_empty(run_ids) {
+        True -> Ok([])
+        False ->
+          operations.failed_turns(ledger, id)
+          |> result.map_error(refusal.unavailable)
+      })
+      let outcomes =
+        list.filter(failed, fn(pair) { set.contains(run_ids, pair.0) })
+      Ok(
+        json.object([
+          #("items", items),
+          #("older", older),
+          #("newer", newer),
+          #("high_water", json.int(cursor.upper)),
+          #(
+            "turn_outcomes",
+            json.object(
+              list.map(outcomes, fn(pair) {
+                #(pair.0, sdk_http_api.reason(pair.1.0, pair.1.1))
+              }),
+            ),
+          ),
+        ]),
+      )
+    }
+  }
 }
 
 fn projected_entries(
@@ -399,22 +436,20 @@ pub fn history(
           history.snapshot(storage.host(ledger), id)
           |> result.map_error(refusal.unavailable),
         )
+        let direction = case list.key_find(parameters, "after") {
+          Ok(_) -> "after"
+          _ -> "before"
+        }
         use position <- result.try(sdk_http_api.integer_parameter(
           parameters,
-          case list.key_find(parameters, "after") {
-            Ok(_) -> "after"
-            _ -> "before"
-          },
+          direction,
           snapshot.upper + 1,
           9_007_199_254_740_991,
         ))
         Ok(Cursor(
           snapshot.upper,
           snapshot.continuation_upper,
-          case list.key_find(parameters, "after") {
-            Ok(_) -> "after"
-            _ -> "before"
-          },
+          direction,
           position,
           0,
           0,
@@ -430,126 +465,6 @@ pub fn history(
   http_api.answer(outcome)
 }
 
-pub fn content(
-  secret: String,
-  storage: Result(store.Store, Refusal),
-  id: String,
-  entry_id: String,
-  req: request.Request(BitArray),
-) -> response.Response(mist.ResponseData) {
-  let outcome = {
-    use parameters <- result.try(http_api.json_parameters(req, ["next"]))
-    use ledger <- result.try(storage |> result.map_error(refusal.failure))
-    use entry <- result.try(history_entry(ledger, id, entry_id))
-    let revision = etag.strong(entry_id)
-    use cursor <- result.try(content_cursor(
-      secret,
-      req.path,
-      entry_id,
-      revision,
-      parameters,
-    ))
-    // Image fields are served whole by `image`, never as pages here.
-    let parts =
-      list.filter(entry.parts, fn(part) {
-        case part {
-          history_projection.Image(..) -> False
-          _ -> True
-        }
-      })
-    use page <- result.try(case list.drop(parts, cursor.0), cursor {
-      [], #(0, 0) -> Ok(None)
-      [], _ ->
-        Error(
-          refusal.failure(refusal.ContentUnknown("entry content was not found")),
-        )
-      [part, ..], _ -> {
-        use #(field, text) <- result.try(stored_text(ledger, id, part))
-        use sliced <- result.try(
-          text
-          |> result.try(sdk_http_api.content_slice(_, cursor.1, 262_144))
-          |> result.replace_error(
-            refusal.failure(refusal.ContentUnavailable(
-              "entry content is unavailable",
-            )),
-          ),
-        )
-        Ok(Some(#(field, sliced)))
-      }
-    })
-    let parts_json = case page {
-      None -> []
-      Some(#(field, sliced)) -> [
-        json.object([
-          #("field", json.string(field)),
-          #("offset_bytes", json.int(cursor.1)),
-          #("encoding", json.string("utf8")),
-          #("text", json.string(sliced.0)),
-          #("complete", json.bool(sliced.2)),
-        ]),
-      ]
-    }
-    let next_state = case page {
-      Some(#(_, #(_, offset, False))) -> #(cursor.0, offset)
-      _ -> #(cursor.0 + 1, 0)
-    }
-    let next = case next_state.0 < list.length(parts) {
-      False -> json.null()
-      True ->
-        json.string(sdk_http_api.page_token(
-          secret,
-          req.path <> revision,
-          json.object([
-            #("part", json.int(next_state.0)),
-            #("offset", json.int(next_state.1)),
-          ])
-            |> json.to_string,
-        ))
-    }
-    Ok(sdk_http_api.reply(
-      200,
-      json.object([
-        #("entry_id", json.string(entry_id)),
-        #("parts", json.array(parts_json, fn(value) { value })),
-        #("next", next),
-      ]),
-    ))
-  }
-  http_api.answer(outcome)
-}
-
-fn content_cursor(
-  secret: String,
-  path: String,
-  entry_id: String,
-  revision: String,
-  parameters: List(#(String, String)),
-) -> Result(#(Int, Int), sdk_http_api.Failure) {
-  case list.key_find(parameters, "next") {
-    Error(_) -> Ok(#(0, 0))
-    Ok(token) -> {
-      use state <- result.try(
-        sdk_http_api.page_state(secret, path <> revision, token)
-        |> result.lazy_or(fn() {
-          let legacy = etag.strong(json.to_string(json.string(entry_id)))
-          sdk_http_api.page_state(secret, path <> legacy, token)
-        })
-        |> result.replace_error(sdk_http_api.invalid(
-          "content continuation does not belong to this entry",
-        )),
-      )
-      json.parse(state, {
-        use part <- decode.field("part", decode.int)
-        use offset <- decode.field("offset", decode.int)
-        decode.success(#(part, offset))
-      })
-      |> result.replace_error(sdk_http_api.invalid(
-        "invalid content continuation",
-      ))
-    }
-  }
-}
-
 /// The most entries one batched content read may name.
 const content_batch_entries = 200
 
@@ -562,6 +477,10 @@ pub type ContentCursor {
   ContentCursor(entry: Int, part: Int, offset: Int)
 }
 
+type ContentSpec {
+  ContentSpec(entry_id: String, field: Option(String))
+}
+
 fn content_cursor_decoder() -> decode.Decoder(ContentCursor) {
   use entry <- decode.field("entry", decode.int)
   use part <- decode.field("part", decode.int)
@@ -569,10 +488,10 @@ fn content_cursor_decoder() -> decode.Decoder(ContentCursor) {
   decode.success(ContentCursor(entry, part, offset))
 }
 
-/// The stored text of several entries' content fields in one walk: a history
-/// page whose entries are mostly references costs one request per byte
-/// budget instead of one per entry. `entries` is comma separated, in the order
-/// the page names them; image fields stay out, as in the single-entry route.
+/// The stored text of one or more history entries or `(entry_id, field)` pairs
+/// in one walk. `entries` is comma separated (`id` or `id:field`), in the order
+/// requested; image fields stay out. Continuation pages resume at `cursor.entry`
+/// without re-projecting earlier entries.
 pub fn contents(
   secret: String,
   storage: Result(store.Store, Refusal),
@@ -584,13 +503,26 @@ pub fn contents(
       http_api.json_parameters(req, ["entries", "next"]),
     )
     use ledger <- result.try(storage |> result.map_error(refusal.failure))
+    use snapshot <- result.try(
+      history.snapshot(storage.host(ledger), id)
+      |> result.map_error(refusal.unavailable),
+    )
     use _ <- result.try(
       session_lookup.info(storage.host(ledger), id)
       |> result.map_error(refusal.failure),
     )
-    use ids <- result.try(content_entry_ids(parameters))
-    // One continuation belongs to one set of entries.
-    let binding = req.path <> etag.strong(string.join(ids, ","))
+    use specs <- result.try(content_entry_specs(parameters))
+    let raw_key =
+      specs
+      |> list.map(fn(spec) {
+        case spec.field {
+          None -> spec.entry_id
+          Some(field) -> spec.entry_id <> ":" <> field
+        }
+      })
+      |> string.join(",")
+    // One continuation belongs to one set of entries and fields.
+    let binding = req.path <> etag.strong(raw_key)
     use cursor <- result.try(case list.key_find(parameters, "next") {
       Error(_) -> Ok(ContentCursor(0, 0, 0))
       Ok(token) -> {
@@ -606,16 +538,12 @@ pub fn contents(
         ))
       }
     })
-    use entries <- result.try(
-      list.try_map(ids, fn(entry_id) {
-        use entry <- result.try(history_entry(ledger, id, entry_id))
-        Ok(#(entry_id, text_parts(entry.parts)))
-      }),
-    )
     use #(parts, next) <- result.try(content_walk(
       ledger,
+      snapshot,
       id,
-      entries,
+      list.drop(specs, cursor.entry),
+      None,
       cursor,
       [],
       0,
@@ -645,61 +573,97 @@ pub fn contents(
   http_api.answer(outcome)
 }
 
-fn content_entry_ids(
+fn content_entry_specs(
   parameters: List(#(String, String)),
-) -> Result(List(String), sdk_http_api.Failure) {
+) -> Result(List(ContentSpec), sdk_http_api.Failure) {
   let invalid =
     sdk_http_api.invalid(
-      "entries names the history entries to read, comma separated",
+      "entries names history entries (id or id:field), comma separated",
     )
   use raw <- result.try(
     list.key_find(parameters, "entries")
     |> result.replace_error(invalid),
   )
-  let ids = string.split(raw, ",")
-  case list.length(ids) <= content_batch_entries {
+  let items = string.split(raw, ",")
+  case list.length(items) <= content_batch_entries {
     False -> Error(invalid)
     True ->
+      list.try_map(items, parse_content_spec(_, invalid))
+      |> result.map(list.unique)
+  }
+}
+
+fn parse_content_spec(
+  item: String,
+  invalid: sdk_http_api.Failure,
+) -> Result(ContentSpec, sdk_http_api.Failure) {
+  case string.split_once(item, ":") {
+    Error(Nil) ->
+      case item == "" || scalars.length(item) > 128 {
+        True -> Error(invalid)
+        False -> Ok(ContentSpec(item, None))
+      }
+    Ok(#(entry_id, field)) ->
       case
-        list.any(ids, fn(entry_id) {
-          entry_id == "" || scalars.length(entry_id) > 128
-        })
+        entry_id == ""
+        || scalars.length(entry_id) > 128
+        || field == ""
+        || scalars.length(field) > 128
       {
         True -> Error(invalid)
-        False -> Ok(ids)
+        False -> Ok(ContentSpec(entry_id, Some(field)))
       }
   }
 }
 
 fn text_parts(
   parts: List(history_projection.Part),
+  wanted_field: Option(String),
 ) -> List(history_projection.Part) {
   list.filter(parts, fn(part) {
-    case part {
-      history_projection.Image(..) -> False
-      _ -> True
+    case part, wanted_field {
+      history_projection.Image(..), _ -> False
+      _, None -> True
+      _, Some(field) -> part.field == field
     }
   })
 }
 
-/// Serve parts in entry order from `cursor` until the byte budget is spent.
+/// Serve parts in requested order from `cursor` until the byte budget is spent,
+/// loading each entry lazily only when the walk reaches it.
 fn content_walk(
   ledger: store.Store,
+  snapshot: transcript.Snapshot,
   id: String,
-  entries: List(#(String, List(history_projection.Part))),
+  remaining: List(ContentSpec),
+  loaded: Option(#(String, List(history_projection.Part))),
   cursor: ContentCursor,
   kept: List(json.Json),
   used: Int,
 ) -> Result(#(List(json.Json), Option(ContentCursor)), sdk_http_api.Failure) {
-  case list.drop(entries, cursor.entry) {
+  case remaining {
     [] -> Ok(#(list.reverse(kept), None))
-    [#(entry_id, parts), ..] ->
+    [spec, ..rest] -> {
+      use parts <- result.try(case loaded {
+        Some(#(loaded_id, parts)) if loaded_id == spec.entry_id -> Ok(parts)
+        _ -> {
+          use entry <- result.map(history_entry_in(
+            ledger,
+            snapshot,
+            id,
+            spec.entry_id,
+          ))
+          text_parts(entry.parts, spec.field)
+        }
+      })
       case list.drop(parts, cursor.part) {
         [] ->
           content_walk(
             ledger,
+            snapshot,
             id,
-            entries,
+            rest,
+            None,
             ContentCursor(cursor.entry + 1, 0, 0),
             kept,
             used,
@@ -707,29 +671,32 @@ fn content_walk(
         [part, ..] ->
           content_walk_part(
             ledger,
+            snapshot,
             id,
-            entries,
-            entry_id,
+            remaining,
+            #(spec.entry_id, parts),
             part,
             cursor,
             kept,
             used,
           )
       }
+    }
   }
 }
 
 fn content_walk_part(
   ledger: store.Store,
+  snapshot: transcript.Snapshot,
   id: String,
-  entries: List(#(String, List(history_projection.Part))),
-  entry_id: String,
+  remaining: List(ContentSpec),
+  current: #(String, List(history_projection.Part)),
   part: history_projection.Part,
   cursor: ContentCursor,
   kept: List(json.Json),
   used: Int,
 ) -> Result(#(List(json.Json), Option(ContentCursor)), sdk_http_api.Failure) {
-  use #(field, text) <- result.try(stored_text(ledger, id, part))
+  use #(field, text) <- result.try(stored_text(ledger, snapshot, id, part))
   use #(piece, next_offset, complete) <- result.try(
     text
     |> result.try(sdk_http_api.content_slice(_, cursor.offset, 262_144))
@@ -739,7 +706,7 @@ fn content_walk_part(
   )
   let encoded =
     json.object([
-      #("entry_id", json.string(entry_id)),
+      #("entry_id", json.string(current.0)),
       #("field", json.string(field)),
       #("offset_bytes", json.int(cursor.offset)),
       #("encoding", json.string("utf8")),
@@ -760,8 +727,10 @@ fn content_walk_part(
       }
       content_walk(
         ledger,
+        snapshot,
         id,
-        entries,
+        remaining,
+        Some(current),
         following,
         [encoded, ..kept],
         used + size,
@@ -774,12 +743,16 @@ fn content_walk_part(
 /// names. Images and unresolved references have no text.
 fn stored_text(
   ledger: store.Store,
+  snapshot: transcript.Snapshot,
   id: String,
   part: history_projection.Part,
 ) -> Result(#(String, Result(String, String)), sdk_http_api.Failure) {
   case part {
+    history_projection.Reference("arguments", source_id, _) ->
+      replay_call_arguments(ledger, snapshot, source_id)
+      |> result.map(fn(text) { #("arguments", Ok(text)) })
     history_projection.Reference(field, source_id, _) -> {
-      use source <- result.try(history_entry(ledger, id, source_id))
+      use source <- result.try(history_entry_in(ledger, snapshot, id, source_id))
       list.find(source.parts, fn(part) { part.field == field })
       |> result.map(fn(part) { #(field, part_text(part)) })
       |> result.replace_error(
@@ -790,6 +763,45 @@ fn stored_text(
     }
     _ -> Ok(#(part.field, part_text(part)))
   }
+}
+
+fn replay_call_arguments(
+  ledger: store.Store,
+  snapshot: transcript.Snapshot,
+  source_id: String,
+) -> Result(String, sdk_http_api.Failure) {
+  let unavailable =
+    refusal.failure(refusal.ContentUnavailable(
+      "associated tool content is unavailable",
+    ))
+  use #(pos_text, idx_text) <- result.try(
+    string.split_once(source_id, "-call-")
+    |> result.replace_error(unavailable),
+  )
+  use position <- result.try(
+    int.parse(pos_text) |> result.replace_error(unavailable),
+  )
+  use index <- result.try(
+    int.parse(idx_text) |> result.replace_error(unavailable),
+  )
+  use source <- result.try(
+    conversation.read_range(
+      ledger,
+      conversation.Range(snapshot, conversation.After(position - 1), 1, 0),
+    )
+    |> result.map_error(refusal.unavailable),
+  )
+  use row <- result.try(
+    list.find(source.entries, fn(entry) { entry.source.seq == position })
+    |> result.replace_error(unavailable),
+  )
+  use call <- result.try(
+    events.calls(row.entry.input)
+    |> list.drop(index)
+    |> list.first
+    |> result.replace_error(unavailable),
+  )
+  Ok(json.to_string(transcript.argument_json(call.arguments)))
 }
 
 fn part_text(part: history_projection.Part) -> Result(String, String) {
@@ -876,8 +888,9 @@ pub fn image(
   req: request.Request(BitArray),
 ) -> response.Response(mist.ResponseData) {
   let outcome = {
-    use fields <- result.try(sdk_http_api.parameters(req, ["edge"]))
+    use fields <- result.try(sdk_http_api.parameters(req, ["edge", "v"]))
     use edge <- result.try(edge_parameter(fields))
+    let requested_version = list.key_find(fields, "v") |> option.from_result
     use ledger <- result.try(storage |> result.map_error(refusal.failure))
     use entry <- result.try(history_entry(ledger, id, entry_id))
     use image <- result.try(
@@ -891,60 +904,144 @@ pub fn image(
         refusal.failure(refusal.ContentUnknown("entry image was not found")),
       ),
     )
-    use bytes <- result.try(
-      images.bytes(storage.host(ledger), image)
-      |> result.replace_error(
-        refusal.failure(refusal.ContentUnavailable("entry image is unavailable")),
-      ),
-    )
-    let #(mime, body) = fitted_image(ledger, image, bytes, edge)
-    // a fitted picture is a rendering. a range would index the wrong bytes.
-    let selection = case edge, types.media_kind(image) {
-      Some(_), types.Picture -> byte_range.Whole
-      _, _ -> ranged(req, bit_array.byte_size(body))
+    let stored_hash = case types.image_data(image) {
+      types.StoredData(hash:, ..) -> Some(hash)
+      types.InlineData(_) -> None
     }
-    let size = int.to_string(bit_array.byte_size(body))
-    let response = case selection {
-      byte_range.Whole ->
-        response.new(200)
-        |> response.set_header("content-type", mime)
-        |> response.set_body(body)
-      byte_range.Part(first:, last:) ->
-        response.new(206)
-        |> response.set_header("content-type", mime)
-        |> response.set_header(
-          "content-range",
-          "bytes "
-            <> int.to_string(first)
-            <> "-"
-            <> int.to_string(last)
-            <> "/"
-            <> size,
-        )
-        |> response.set_body(
-          bit_array.slice(body, first, last - first + 1) |> result.unwrap(<<>>),
-        )
-      byte_range.Unsatisfiable ->
-        response.new(416)
-        |> response.set_header("content-range", "bytes */" <> size)
-        |> response.set_body(<<>>)
+    let cache_control = case stored_hash, requested_version {
+      Some(hash), Some(version) if hash == version ->
+        "private, max-age=31536000, immutable"
+      _, _ -> "private, no-cache"
     }
-    Ok(
-      response
-      |> response.set_header("cache-control", "no-store")
-      |> response.set_header("accept-ranges", "bytes")
-      |> response.map(fn(body) { mist.Bytes(bytes_tree.from_bit_array(body)) }),
-    )
+    let stored_tag =
+      option.map(stored_hash, fn(hash) { image_etag(hash, image, edge) })
+    case stored_tag {
+      Some(tag) ->
+        case matches_none_match(req, tag) {
+          True ->
+            Ok(
+              response.new(304)
+              |> response.set_header("etag", tag)
+              |> response.set_header("cache-control", cache_control)
+              |> response.set_header("accept-ranges", "bytes")
+              |> response.set_body(mist.Bytes(bytes_tree.new())),
+            )
+          False ->
+            serve_image(ledger, image, edge, req, Some(tag), cache_control)
+        }
+      None -> serve_image(ledger, image, edge, req, None, cache_control)
+    }
   }
   http_api.answer(outcome)
 }
 
-/// safari only plays video from a server that answers byte ranges. this
-/// response carries no validator, so no `If-Range` matches it, and RFC 9110
-/// then has the range ignored.
-fn ranged(req: request.Request(BitArray), size: Int) -> byte_range.Selection {
+fn serve_image(
+  ledger: store.Store,
+  image: types.Image,
+  edge: Option(Int),
+  req: request.Request(BitArray),
+  known_tag: Option(String),
+  cache_control: String,
+) -> Result(response.Response(mist.ResponseData), sdk_http_api.Failure) {
+  use bytes <- result.try(
+    images.bytes(storage.host(ledger), image)
+    |> result.replace_error(
+      refusal.failure(refusal.ContentUnavailable("entry image is unavailable")),
+    ),
+  )
+  let #(mime, body) = fitted_image(ledger, image, bytes, edge)
+  let tag = option.lazy_unwrap(known_tag, fn() { etag.strong_bytes(body) })
+  case known_tag == None && matches_none_match(req, tag) {
+    True ->
+      Ok(
+        response.new(304)
+        |> response.set_header("etag", tag)
+        |> response.set_header("cache-control", cache_control)
+        |> response.set_header("accept-ranges", "bytes")
+        |> response.set_body(mist.Bytes(bytes_tree.new())),
+      )
+    False -> {
+      // a fitted picture is a rendering. a range would index the wrong bytes.
+      let selection = case edge, types.media_kind(image) {
+        Some(_), types.Picture -> byte_range.Whole
+        _, _ -> ranged(req, bit_array.byte_size(body), tag)
+      }
+      let size = int.to_string(bit_array.byte_size(body))
+      let response = case selection {
+        byte_range.Whole ->
+          response.new(200)
+          |> response.set_header("content-type", mime)
+          |> response.set_body(body)
+        byte_range.Part(first:, last:) ->
+          response.new(206)
+          |> response.set_header("content-type", mime)
+          |> response.set_header(
+            "content-range",
+            "bytes "
+              <> int.to_string(first)
+              <> "-"
+              <> int.to_string(last)
+              <> "/"
+              <> size,
+          )
+          |> response.set_body(
+            bit_array.slice(body, first, last - first + 1)
+            |> result.unwrap(<<>>),
+          )
+        byte_range.Unsatisfiable ->
+          response.new(416)
+          |> response.set_header("content-range", "bytes */" <> size)
+          |> response.set_body(<<>>)
+      }
+      Ok(
+        response
+        |> response.set_header("etag", tag)
+        |> response.set_header("cache-control", cache_control)
+        |> response.set_header("accept-ranges", "bytes")
+        |> response.map(fn(body) { mist.Bytes(bytes_tree.from_bit_array(body)) }),
+      )
+    }
+  }
+}
+
+fn image_etag(hash: String, image: types.Image, edge: Option(Int)) -> String {
+  let #(_, width, height, _) = types.image_meta(image)
+  case edge, types.media_kind(image) {
+    Some(bound), types.Picture if width > bound || height > bound ->
+      "\"" <> hash <> "-edge-" <> int.to_string(bound) <> "\""
+    _, _ -> "\"" <> hash <> "\""
+  }
+}
+
+fn matches_none_match(req: request.Request(BitArray), tag: String) -> Bool {
+  case request.get_header(req, "if-none-match") {
+    Error(_) -> False
+    Ok(header) -> {
+      let trimmed = string.trim(header)
+      trimmed == "*"
+      || list.any(string.split(trimmed, ","), fn(item) {
+        let candidate = string.trim(item)
+        candidate == tag || candidate == "W/" <> tag
+      })
+    }
+  }
+}
+
+/// Safari only plays video from a server that answers byte ranges. An
+/// `If-Range` matches only this representation's strong `ETag`; RFC 9110
+/// ignores the range on any mismatch.
+fn ranged(
+  req: request.Request(BitArray),
+  size: Int,
+  tag: String,
+) -> byte_range.Selection {
   case request.get_header(req, "range"), request.get_header(req, "if-range") {
     Ok(range), Error(Nil) -> byte_range.select(range, size)
+    Ok(range), Ok(if_range) ->
+      case string.trim(if_range) == tag {
+        True -> byte_range.select(range, size)
+        False -> byte_range.Whole
+      }
     _, _ -> byte_range.Whole
   }
 }
@@ -962,6 +1059,15 @@ fn history_entry(
     session_lookup.info(storage.host(ledger), id)
     |> result.map_error(refusal.failure),
   )
+  history_entry_in(ledger, snapshot, id, entry_id)
+}
+
+fn history_entry_in(
+  ledger: store.Store,
+  snapshot: transcript.Snapshot,
+  id: String,
+  entry_id: String,
+) -> Result(history_projection.Entry, sdk_http_api.Failure) {
   case entry_id {
     "continue-" <> input_id -> {
       use marker <- result.try(
@@ -985,7 +1091,8 @@ fn history_entry(
           None,
           None,
           None,
-          False,
+          history_projection.ToolCompleted,
+          None,
           None,
           "continue",
           None,
