@@ -61,9 +61,11 @@ import albedo_sdk/profiles as configuration
 import albedo_sdk/startup
 import albedo_sdk/usage_feed
 import albedo_sqlite
+import albedo_wire/server as wire_server
 import gleam/bit_array
 import gleam/bool
 import gleam/bytes_tree
+import gleam/dict
 import gleam/dynamic/decode
 import gleam/erlang/atom
 import gleam/erlang/process.{type Subject}
@@ -1333,13 +1335,13 @@ fn protocol_method(path: List(String)) -> response.Response(mist.ResponseData) {
 /// Notices as #(id, kind, message). A removed runtime is named per instance,
 /// so dismissing it for one daemon leaves it visible for the next one in the
 /// same state.
-fn server_notices(instance_id: String) -> List(#(String, String, String)) {
+fn server_notices(instance_id: String) -> List(wire_server.ServerNoticesItem) {
   let removed = case boot_code.runtime_removed() {
     True -> [
-      #(
-        "runtime-removed-" <> instance_id,
-        "warning",
-        "The Erlang install this daemon started from was removed, probably by a package upgrade. Restart the daemon (albedo daemon --stop) to run on the current one.",
+      wire_server.ServerNoticesItem(
+        id: "runtime-removed-" <> instance_id,
+        kind: wire_server.ServerNoticesItemKindWarning,
+        message: "The Erlang install this daemon started from was removed, probably by a package upgrade. Restart the daemon (albedo daemon --stop) to run on the current one.",
       ),
     ]
     False -> []
@@ -1348,10 +1350,10 @@ fn server_notices(instance_id: String) -> List(#(String, String, String)) {
     credentials.migrated()
     |> list.take(100)
     |> list.map(fn(file) {
-      #(
-        "credentials-migrated-" <> file,
-        "migration",
-        "Credentials from "
+      wire_server.ServerNoticesItem(
+        id: "credentials-migrated-" <> file,
+        kind: wire_server.ServerNoticesItemKindMigration,
+        message: "Credentials from "
           <> file
           <> " were moved; the original file is in backups.",
       )
@@ -1417,92 +1419,72 @@ fn protocol_server(
           Error(_) -> Error(Nil)
         }
       })
-    let fields = server_fields(instance_id, service_names, dismissed)
-    Ok(sdk_http_api.reply(200, json.object(fields)))
+    Ok(sdk_http_api.reply(
+      200,
+      wire_server.encode_server(server_payload(
+        instance_id,
+        service_names,
+        dismissed,
+      )),
+    ))
   }
   http_api.answer(outcome)
 }
 
-fn server_fields(
+fn server_payload(
   instance_id: String,
   service_names: List(String),
   dismissed: List(String),
-) -> List(#(String, json.Json)) {
-  [
-    #("instance_id", json.string(instance_id)),
-    #("pid", json.int(lifecycle.os_pid())),
-    #("protocol", json.int(5)),
-    #("api_digest", json.string(api_digest.digest)),
-    #("state", json.string("ready")),
-    #(
-      "capabilities",
-      json.object(
-        list.map(
-          [
-            "side_questions",
-            "durable_inputs",
-            "session_replay",
-            "collection_invalidation",
-            "tool_progress",
-            "storage_report",
-            "usage_summary",
-            "context",
-            "catalog",
-            "settings",
-            "workspace_browsing",
-            "file_reading",
-            "checkout_changes",
-            "host_probes",
-            "provider_auth",
-            "history_rewind",
-            "zstd_requests",
-            "acp_attachment",
-          ],
-          fn(name) {
-            #(
-              name,
-              json.int(case name {
-                "side_questions" | "session_replay" -> 2
-                "acp_attachment" -> 3
-                _ -> 1
-              }),
-            )
-          },
-        ),
-      ),
-    ),
-    #("build", case albedo_env.get("ALBEDO_BUILD") {
-      "" -> json.null()
-      build -> json.string(build)
+) -> wire_server.Server {
+  let capabilities =
+    [
+      "side_questions",
+      "durable_inputs",
+      "session_replay",
+      "collection_invalidation",
+      "tool_progress",
+      "storage_report",
+      "usage_summary",
+      "context",
+      "catalog",
+      "settings",
+      "workspace_browsing",
+      "file_reading",
+      "checkout_changes",
+      "host_probes",
+      "provider_auth",
+      "history_rewind",
+      "zstd_requests",
+      "acp_attachment",
+    ]
+    |> list.map(fn(name) {
+      #(name, case name {
+        "side_questions" | "session_replay" -> 2
+        "acp_attachment" -> 3
+        _ -> 1
+      })
+    })
+    |> dict.from_list
+  wire_server.Server(
+    instance_id:,
+    pid: Some(lifecycle.os_pid()),
+    state: wire_server.ServerStateReady,
+    capabilities:,
+    build: case albedo_env.get("ALBEDO_BUILD") {
+      "" -> None
+      build -> Some(build)
+    },
+    digest: case build_identity.build_digest() {
+      "" -> None
+      digest -> Some(digest)
+    },
+    api_digest: Some(api_digest.digest),
+    extensions: list.map(service_names, fn(name) {
+      wire_server.ServerExtensionsItem(name:, version: 1)
     }),
-    #("digest", case build_identity.build_digest() {
-      "" -> json.null()
-      digest -> json.string(digest)
-    }),
-    #(
-      "extensions",
-      json.array(service_names, fn(name) {
-        json.object([
-          #("name", json.string(name)),
-          #("version", json.int(1)),
-        ])
-      }),
-    ),
-    #(
-      "notices",
-      json.array(
-        server_notices(instance_id)
-          |> list.filter(fn(notice) { !list.contains(dismissed, notice.0) }),
-        fn(notice) {
-          json.object([
-            #("id", json.string(notice.0)),
-            #("kind", json.string(notice.1)),
-            #("message", json.string(notice.2)),
-          ])
-        },
-      ),
-    ),
-  ]
+    notices: server_notices(instance_id)
+      |> list.filter(fn(notice) { !list.contains(dismissed, notice.id) }),
+  )
 }
 
 fn protocol_shutdown(
@@ -1534,10 +1516,7 @@ fn protocol_shutdown(
       albedo_clock.send_after(registry, 100, Shutdown(supplied.2, supplied.1))
     Ok(sdk_http_api.reply(
       202,
-      json.object([
-        #("instance_id", json.string(instance_id)),
-        #("state", json.string("draining")),
-      ]),
+      wire_server.encode_shutdown(wire_server.Shutdown(instance_id:)),
     ))
   }
   http_api.answer(outcome)

@@ -8,6 +8,7 @@ import albedo/refusal
 import albedo/storage/iroh_grants
 import albedo_clock
 import albedo_sdk/http_api
+import albedo_wire/server as wire_server
 import gleam/bit_array
 import gleam/bool
 import gleam/dynamic/decode
@@ -15,7 +16,6 @@ import gleam/erlang/process.{type Subject}
 import gleam/http.{type Method, Delete, Get, Patch, Post}
 import gleam/http/request.{type Request}
 import gleam/http/response.{type Response}
-import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
@@ -311,21 +311,17 @@ fn invite_browser(
   )
   Ok(http_api.reply(
     201,
-    json.object(
-      list.flatten([
-        case invite.name {
-          "" -> []
-          name -> [#("name", json.string(name))]
-        },
-        [
-          #("code", json.string(invite.code)),
-          #("expires_at", json.int(invite.expires_at)),
-          #("endpoint_id", json.string(invite.endpoint.id)),
-          #("relay", json.string(invite.endpoint.relay)),
-          #("web_url", json.string(option.unwrap(web_url, invite.web_url))),
-        ],
-      ]),
-    ),
+    wire_server.encode_iroh_invitation(wire_server.IrohInvitation(
+      code: invite.code,
+      endpoint_id: invite.endpoint.id,
+      relay: invite.endpoint.relay,
+      web_url: option.unwrap(web_url, invite.web_url),
+      name: case invite.name {
+        "" -> None
+        name -> Some(name)
+      },
+      expires_at: invite.expires_at,
+    )),
   ))
 }
 
@@ -339,18 +335,22 @@ fn browser_listing(
   Ok(
     http_api.reply(
       200,
-      json.object([
-        #("enabled", json.bool(listing.enabled)),
-        #("measures_relay", json.bool(listing.measures)),
-        #("browsers", json.array(listing.browsers, iroh_grants.browser_json)),
-        ..list.append(
-          addresses_json(listing.addresses),
-          case listing.addresses.default_relay {
-            Some(relay) -> [#("default_relay", json.string(relay))]
-            None -> []
-          },
-        )
-      ]),
+      wire_server.encode_iroh_browsers(wire_server.IrohBrowsers(
+        web_url: listing.addresses.web_url,
+        relay: listing.addresses.relay,
+        relay_source: wire_relay_source(listing.addresses.source),
+        default_relay: listing.addresses.default_relay,
+        enabled: listing.enabled,
+        measures_relay: listing.measures,
+        browsers: list.map(listing.browsers, fn(browser: iroh_grants.Browser) {
+          wire_server.IrohBrowser(
+            id: browser.id,
+            name: browser.name,
+            paired_at: browser.paired_at,
+            last_connected_at: browser.last_connected_at,
+          )
+        }),
+      )),
     )
     |> response.set_header("etag", pairing.addresses_tag(listing.addresses)),
   )
@@ -419,11 +419,11 @@ fn prepare_relay_move(
     iroh.Prepared(token:, relay:, expires_in:) ->
       Ok(http_api.reply(
         202,
-        json.object([
-          #("move", json.string(token)),
-          #("relay", json.string(relay)),
-          #("expires_in", json.int(expires_in)),
-        ]),
+        wire_server.encode_iroh_move(wire_server.IrohMove(
+          move: token,
+          relay:,
+          expires_in:,
+        )),
       ))
   }
 }
@@ -498,16 +498,26 @@ fn validate_id(id: String) -> Result(Nil, http_api.Failure) {
 
 /// The addresses in effect, tagged for the next change's `If-Match`.
 fn addresses_reply(addresses: pairing.Addresses) -> Response(ResponseData) {
-  http_api.reply(200, json.object(addresses_json(addresses)))
+  http_api.reply(
+    200,
+    wire_server.encode_iroh_addresses(wire_server.IrohAddresses(
+      web_url: addresses.web_url,
+      relay: addresses.relay,
+      relay_source: wire_relay_source(addresses.source),
+    )),
+  )
   |> response.set_header("etag", pairing.addresses_tag(addresses))
 }
 
-fn addresses_json(addresses: pairing.Addresses) -> List(#(String, json.Json)) {
-  [
-    #("web_url", json.string(addresses.web_url)),
-    #("relay", json.string(addresses.relay)),
-    #("relay_source", json.string(pairing.source_name(addresses.source))),
-  ]
+fn wire_relay_source(
+  source: pairing.RelaySource,
+) -> wire_server.IrohRelaySource {
+  case source {
+    pairing.SavedRelay -> wire_server.IrohRelaySourceSaved
+    pairing.EnvironmentRelay -> wire_server.IrohRelaySourceEnvironment
+    pairing.AutomaticRelay -> wire_server.IrohRelaySourceAutomatic
+    pairing.UnchosenRelay -> wire_server.IrohRelaySourceUnchosen
+  }
 }
 
 /// JSON null returns an address to its default.

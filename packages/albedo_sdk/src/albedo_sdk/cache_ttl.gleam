@@ -285,7 +285,7 @@ pub fn table_json(table: Table) -> Json {
   ])
 }
 
-pub fn entry_json(entry: Entry) -> Json {
+fn entry_json(entry: Entry) -> Json {
   json.object([
     #("id", json.string(entry.id)),
     #("layer", json.string(entry.layer)),

@@ -127,7 +127,7 @@ fn chosen(key: String, value: Option(String)) -> List(#(String, json.Json)) {
   }
 }
 
-pub fn browser_json(browser: Browser) -> json.Json {
+fn browser_json(browser: Browser) -> json.Json {
   json.object([
     #("id", json.string(browser.id)),
     #("name", json.string(browser.name)),

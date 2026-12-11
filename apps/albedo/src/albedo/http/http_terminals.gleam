@@ -8,6 +8,7 @@ import albedo_clock
 import albedo_sdk/history
 import albedo_sdk/http_api as sdk_http_api
 import albedo_sdk/storage
+import albedo_wire/terminals as wire_terminals
 import gleam/bit_array
 import gleam/bool
 import gleam/dynamic/decode
@@ -173,7 +174,12 @@ pub fn delete(
     use _ <- result.try(http_api.json_parameters(req, []))
     use _ <- result.try(sdk_http_api.empty_body(req))
     terminals.close(id)
-    Ok(sdk_http_api.reply(200, json.object([#("closed", json.string(id))])))
+    Ok(sdk_http_api.reply(
+      200,
+      wire_terminals.encode_terminal_close(wire_terminals.TerminalClose(
+        closed: id,
+      )),
+    ))
   }
   http_api.answer(outcome)
 }

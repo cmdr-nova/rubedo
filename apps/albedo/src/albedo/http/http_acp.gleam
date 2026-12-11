@@ -9,7 +9,6 @@ import albedo/acp/acp_attachments
 import albedo/acp/acp_session
 import albedo/composition/extensions
 import albedo/http/http_api
-import albedo/http/http_wire
 import albedo/refusal
 import albedo/runtime
 import albedo/session
@@ -25,6 +24,7 @@ import albedo_sdk/http_api as sdk_http_api
 import albedo_sdk/location
 import albedo_sdk/storage
 import albedo_sdk/store
+import albedo_wire/sessions as wire_sessions
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
 import gleam/http/request
@@ -154,15 +154,12 @@ pub fn state_field(id: String) -> List(#(String, json.Json)) {
 
 fn state(id: String) -> json.Json {
   let #(view, _) = acp_attachments.read(id)
-  json.object([
-    #(
-      "attachment",
-      json.string(case view.attached {
-        True -> "attached"
-        False -> "detached"
-      }),
-    ),
-  ])
+  wire_sessions.encode_acp_state(
+    wire_sessions.ACPState(attachment: case view.attached {
+      True -> wire_sessions.ACPStateAttachmentAttached
+      False -> wire_sessions.ACPStateAttachmentDetached
+    }),
+  )
 }
 
 /// Remove an attachment this request created when installing it failed, so
@@ -184,13 +181,6 @@ pub fn abandon_on_error(
     }
     _, _ -> outcome
   }
-}
-
-fn lease_json(lease: acp_attachments.Lease) -> json.Json {
-  json.object([
-    #("heartbeat_ms", json.int(lease.heartbeat_ms)),
-    #("lease_ms", json.int(lease.lease_ms)),
-  ])
 }
 
 /// The identities an ACP session requires, or the reason it cannot be
@@ -384,19 +374,17 @@ pub fn attach(
     )
     Ok(sdk_http_api.reply(
       200,
-      encode_attachment(capture, [
-        #("session_id", json.string(id)),
-        #("lease", lease_json(lease)),
-        #("active_turn", active_turn),
-      ]),
+      encode_attachment(id, lease, active_turn, capture),
     ))
   }
   http_api.answer(outcome)
 }
 
 fn encode_attachment(
+  id: String,
+  lease: acp_attachments.Lease,
+  active_turn: Option(wire_sessions.ACPActiveTurn),
   capture: session.Capture,
-  fields: List(#(String, json.Json)),
 ) -> json.Json {
   let pending =
     list.filter_map(capture.pending_inputs, fn(input) {
@@ -405,22 +393,26 @@ fn encode_attachment(
         _ -> Error(Nil)
       }
     })
-  json.object(
-    list.append(fields, [
-      #("history_cutoff", json.int(capture.history_high_water)),
-      #("cursor", http_wire.cursor(capture.cursor)),
-      #("pending_input_ids", json.array(pending, json.string)),
-      #(
-        "output_boundaries",
-        json.array(capture.active_output, fn(output) {
-          json.object([
-            #("live_id", json.string(output.message_id)),
-            #("utf8_bytes", json.int(output.bytes)),
-          ])
-        }),
-      ),
-    ]),
-  )
+  wire_sessions.encode_acp_attachment(wire_sessions.ACPAttachment(
+    session_id: id,
+    lease: wire_sessions.ACPLease(
+      heartbeat_ms: lease.heartbeat_ms,
+      lease_ms: lease.lease_ms,
+    ),
+    cursor: wire_sessions.Cursor(
+      generation: capture.cursor.generation,
+      sequence: capture.cursor.sequence,
+    ),
+    active_turn:,
+    pending_input_ids: pending,
+    output_boundaries: list.map(capture.active_output, fn(output) {
+      wire_sessions.ACPOutputBoundary(
+        live_id: output.message_id,
+        utf8_bytes: output.bytes,
+      )
+    }),
+    history_cutoff: capture.history_high_water,
+  ))
 }
 
 /// Preparation and key access finish before publication; the actor keeps the
@@ -452,9 +444,9 @@ fn publish_overlay_and_reload(
 fn active_turn(
   ledger: store.Store,
   capture: session.Capture,
-) -> Result(json.Json, sdk_http_api.Failure) {
+) -> Result(Option(wire_sessions.ACPActiveTurn), sdk_http_api.Failure) {
   case capture.status.run_id {
-    None -> Ok(json.null())
+    None -> Ok(None)
     Some(run_id) -> {
       use members <- result.try(
         operations.turn_inputs(ledger, run_id)
@@ -469,10 +461,10 @@ fn active_turn(
         })
         |> option.from_result
       Ok(
-        json.object([
-          #("turn_id", json.string(run_id)),
-          #("acp_input_id", json.nullable(acp_input, json.string)),
-        ]),
+        Some(wire_sessions.ACPActiveTurn(
+          turn_id: run_id,
+          acp_input_id: acp_input,
+        )),
       )
     }
   }

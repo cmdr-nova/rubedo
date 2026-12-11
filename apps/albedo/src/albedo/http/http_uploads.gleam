@@ -3,7 +3,6 @@
 import albedo/attachments/media_uploads
 import albedo/http/http_acp
 import albedo/http/http_api
-import albedo/http/http_wire
 import albedo/refusal
 import albedo/session/registry.{type Config, type Message}
 import albedo/storage/operations
@@ -11,10 +10,10 @@ import albedo/usage/usage
 import albedo_clock
 import albedo_model as types
 import albedo_sdk/http_api as sdk_http_api
+import albedo_wire/sessions as wire_sessions
 import gleam/erlang/process.{type Subject}
 import gleam/http/request
 import gleam/http/response
-import gleam/json
 import gleam/list
 import gleam/result
 import gleam/string
@@ -55,19 +54,17 @@ pub fn put(
     let #(mime_type, width, height, bytes) = types.image_meta(upload.image)
     Ok(sdk_http_api.reply(
       200,
-      json.object([
-        #("id", json.string(upload_id)),
-        #("mime_type", json.string(mime_type)),
-        #("width", json.int(width)),
-        #("height", json.int(height)),
-        #("size", json.int(bytes)),
-        #(
-          "expires_at",
-          http_wire.timestamp(
-            { upload.written_seconds + media_uploads.retention_seconds } * 1000,
-          ),
+      wire_sessions.encode_upload(wire_sessions.Upload(
+        id: upload_id,
+        mime_type: wire_sessions.upload_mime_type_from_string(mime_type)
+          |> result.unwrap(wire_sessions.UploadMimeTypeImagePng),
+        width:,
+        height:,
+        size: bytes,
+        expires_at: albedo_clock.format_rfc3339(
+          { upload.written_seconds + media_uploads.retention_seconds } * 1000,
         ),
-      ]),
+      )),
     ))
   }
   http_api.answer(outcome)

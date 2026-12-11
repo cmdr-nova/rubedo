@@ -1283,11 +1283,23 @@ pub fn continuation(
   binding: String,
   state: Int,
 ) -> json.Json {
-  json.string(sdk_http_api.page_token(
+  json.string(continuation_token(secret, req, parameters, binding, state))
+}
+
+/// The page token `continuation` encodes, for a response built from
+/// generated `albedo_wire` records.
+pub fn continuation_token(
+  secret: String,
+  req: request.Request(a),
+  parameters: List(#(String, String)),
+  binding: String,
+  state: Int,
+) -> String {
+  sdk_http_api.page_token(
     secret,
     page_binding(req, parameters) <> binding,
     int.to_string(state),
-  ))
+  )
 }
 
 pub fn boolean_parameter(

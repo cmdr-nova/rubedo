@@ -377,7 +377,7 @@ pub fn addresses(grants: Grants, environment_relay: String) -> Addresses {
 }
 
 /// The name of `source` in the API and in the ETag.
-pub fn source_name(source: RelaySource) -> String {
+fn source_name(source: RelaySource) -> String {
   case source {
     SavedRelay -> "saved"
     EnvironmentRelay -> "environment"

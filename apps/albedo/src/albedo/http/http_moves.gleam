@@ -14,6 +14,7 @@ import albedo/transfer/transfer as core_transfer
 import albedo/transfer/transfers
 import albedo_sdk/http_api as sdk_http_api
 import albedo_sdk/transfer
+import albedo_wire/transfers as wire_transfers
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
@@ -78,35 +79,30 @@ pub fn preflight(
     )
     Ok(sdk_http_api.reply(
       200,
-      json.object([
-        #("available", json.bool(found.available)),
-        #("reason", json.nullable(found.reason, json.string)),
-        #("code", json.nullable(found.code, json.string)),
-        #(
-          "target_daemon",
-          json.object([
-            #("host", json.string(found.host)),
-            #("protocol", json.nullable(found.protocol, json.int)),
-            #("home", json.nullable(found.home, json.string)),
-          ]),
+      wire_transfers.encode_transfer_preflight(wire_transfers.TransferPreflight(
+        available: found.available,
+        reason: found.reason,
+        code: found.code,
+        target_daemon: wire_transfers.TransferTargetDaemon(
+          host: found.host,
+          protocol: found.protocol,
+          home: found.home,
         ),
-        #("sessions", json.array(found.sessions, json.string)),
-        #("runs_there", json.array(found.runs_there, runs_json)),
-      ]),
+        sessions: found.sessions,
+        runs_there: list.map(found.runs_there, fn(run) {
+          wire_transfers.TransferRunsThere(
+            session_id: run.session,
+            name: run.name,
+            ok: run.ok,
+            profile: run.profile,
+            model: run.model,
+            reason: run.reason,
+            alternatives: run.alternatives,
+          )
+        }),
+      )),
     ))
   })
-}
-
-fn runs_json(run: moves.RunsThere) -> json.Json {
-  json.object([
-    #("session_id", json.string(run.session)),
-    #("name", json.string(run.name)),
-    #("ok", json.bool(run.ok)),
-    #("profile", json.string(run.profile)),
-    #("model", json.string(run.model)),
-    #("reason", json.nullable(run.reason, json.string)),
-    #("alternatives", json.array(run.alternatives, json.string)),
-  ])
 }
 
 /// `POST /sessions/{id}/move` with `{"transfer_id", "target"}` and optional
