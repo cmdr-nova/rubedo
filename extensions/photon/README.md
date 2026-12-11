@@ -89,6 +89,14 @@ resolves the recipient's direct chat.
 using the first replay to establish the starting sequence and subsequent replays
 to admit incoming texts from the paired sender and chat.
 
+Messages can split one send into an Apple URL balloon followed by its caption.
+The helper holds a URL balloon through the next replay poll (normally two
+seconds). If the next incoming message references that balloon in Apple's raw
+reply field, was created within one second, and is outside a reply thread, the
+helper posts the URL and caption together under the caption's GUID. A standalone
+link keeps its own GUID. The durable checkpoint stays behind the held link until
+delivery, so a helper restart can replay both parts.
+
 The manager's `start` command sends the helper the daemon's limits, so the
 helper follows them rather than copies:
 

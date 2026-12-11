@@ -389,10 +389,8 @@ async def _collect_attachments(
 
 
 async def incoming(
-    client: Client, event: Message, chat: str, recipient: str
+    client: Client, change: Message, msg: Message, chat: str, recipient: str
 ) -> Incoming | None:
-    change = event.nested(10)
-    msg = change.nested(10).nested(1)
     if not _is_direct_incoming(change, msg, chat, recipient):
         return None
     content = msg.nested(2)

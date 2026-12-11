@@ -7,6 +7,7 @@ import os
 import sys
 from collections.abc import AsyncIterator, Mapping
 from contextlib import aclosing
+from dataclasses import dataclass
 from pathlib import Path
 
 from photon.content import Incoming, dump, event_frame, format_message, incoming
@@ -81,11 +82,33 @@ async def _next_replay_event(events: AsyncIterator[Message]) -> Message:
     return event
 
 
+def _created_ns(msg: Message) -> int:
+    stamp = msg.nested(10)
+    return stamp.number(1) * 1_000_000_000 + stamp.number(2)
+
+
+@dataclass
+class PendingLink:
+    sequence: int
+    message: Incoming
+    created_ns: int
+
+    def matches(self, msg: Message) -> bool:
+        # Apple's raw reply_to_guid can also point to an unrelated earlier row.
+        return (
+            self.created_ns > 0
+            and 0 <= _created_ns(msg) - self.created_ns <= 1_000_000_000
+            and msg.text(73) == self.message["guid"]
+            and not msg.text(74)
+        )
+
+
 class Session:
     def __init__(self, client: Client, chat: str, limits: dict[str, int]) -> None:
         self.client = client
         self.chat = chat
         self.limits = limits
+        self.link: PendingLink | None = None
         self.waiting: int | None = None
         self.ack = asyncio.Event()
         self.actions: asyncio.Queue[dict[str, object] | None] = asyncio.Queue()
@@ -97,17 +120,49 @@ class Session:
         await asyncio.wait_for(self.ack.wait(), 300)
         self.waiting = None
 
+    async def _receive(self, seq: int, event: Message, recipient: str) -> None:
+        change = event.nested(10)
+        msg = change.nested(10).nested(1)
+        text = await incoming(self.client, change, msg, self.chat, recipient)
+        if self.link is not None:
+            if text is None:
+                return  # Keep the durable checkpoint before the pending link.
+            link = self.link
+            self.link = None
+            if link.matches(msg):
+                text["text"] = link.message["text"] + "\n" + text["text"]
+                await self.publish(seq, text)
+                return
+            await self.publish(link.sequence, link.message)
+        if (
+            text is not None
+            and not text["images"]
+            and msg.nested(2).text(5) == "com.apple.messages.URLBalloonProvider"
+        ):
+            self.link = PendingLink(seq, text, _created_ns(msg))
+        else:
+            await self.publish(seq, text)
+
     async def _finish_catch_up(
-        self, event: Message, cursor: int | None, previous: int | None
+        self,
+        event: Message,
+        cursor: int | None,
+        previous: int | None,
+        prior_link: PendingLink | None,
     ) -> int:
         head = event.nested(20).number(1)
         if not sequence(head) or head < (previous or 0):
             raise ValueError("invalid replay head")
-        if cursor is None or previous != head:
+        if self.link is not None:
+            if self.link is prior_link:
+                await self.publish(head, self.link.message)
+                self.link = None
+        elif cursor is None or previous != head:
             await self.publish(head, None)
         return head
 
     async def _catch_up_once(self, recipient: str, cursor: int | None) -> int:
+        prior_link = self.link
         previous = cursor
         request = b"" if cursor is None else field(1, cursor)
         async with aclosing(
@@ -116,16 +171,15 @@ class Session:
             while True:
                 event = await _next_replay_event(events)
                 if 20 in event.fields:
-                    return await self._finish_catch_up(event, cursor, previous)
+                    return await self._finish_catch_up(
+                        event, cursor, previous, prior_link
+                    )
                 seq = event.number(1, -1)
                 if not sequence(seq) or (previous is not None and seq <= previous):
                     raise ValueError("invalid replay order")
                 previous = seq
                 if cursor is not None:
-                    await self.publish(
-                        seq,
-                        await incoming(self.client, event, self.chat, recipient),
-                    )
+                    await self._receive(seq, event, recipient)
 
     async def replay(
         self, recipient: str, cursor: int | None, assigned: str | None
