@@ -124,13 +124,86 @@ async fn serve_http(
         for (name, value) in headers {
             write!(head, "{name}: {value}\r\n").unwrap();
         }
-        if status != 204 {
+        if status != 204 && status != 101 {
             write!(head, "content-length: {}\r\n", body.len()).unwrap();
         }
         head.push_str("\r\n");
         write.write_all(head.as_bytes()).await?;
         write.write_all(&body).await?;
+        if status == 101 {
+            // An accepted socket stays open, silent, until the test ends.
+            std::future::pending::<()>().await;
+        }
     }
+}
+
+/// The headers that accept a WebSocket upgrade carrying `key`.
+pub fn upgrade(key: &str) -> Vec<(String, String)> {
+    use base64::Engine as _;
+    let digest = sha1(format!("{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11").as_bytes());
+    vec![
+        ("upgrade".into(), "websocket".into()),
+        ("connection".into(), "Upgrade".into()),
+        (
+            "sec-websocket-accept".into(),
+            base64::engine::general_purpose::STANDARD.encode(digest),
+        ),
+    ]
+}
+
+/// SHA-1, which the WebSocket handshake needs and no dependency of the
+/// tests exposes.
+fn sha1(data: &[u8]) -> [u8; 20] {
+    let mut state: [u32; 5] = [
+        0x6745_2301,
+        0xEFCD_AB89,
+        0x98BA_DCFE,
+        0x1032_5476,
+        0xC3D2_E1F0,
+    ];
+    let mut message = data.to_vec();
+    message.push(0x80);
+    while message.len() % 64 != 56 {
+        message.push(0);
+    }
+    message.extend_from_slice(&(data.len() as u64 * 8).to_be_bytes());
+    for block in message.chunks_exact(64) {
+        let mut words = [0u32; 80];
+        for (n, word) in block.chunks_exact(4).enumerate() {
+            words[n] = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
+        }
+        for n in 16..80 {
+            words[n] = (words[n - 3] ^ words[n - 8] ^ words[n - 14] ^ words[n - 16]).rotate_left(1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e] = state;
+        for (n, word) in words.iter().enumerate() {
+            let (f, k) = match n {
+                0..20 => ((b & c) | (!b & d), 0x5A82_7999),
+                20..40 => (b ^ c ^ d, 0x6ED9_EBA1),
+                40..60 => ((b & c) | (b & d) | (c & d), 0x8F1B_BCDC),
+                _ => (b ^ c ^ d, 0xCA62_C1D6),
+            };
+            let next = a
+                .rotate_left(5)
+                .wrapping_add(f)
+                .wrapping_add(e)
+                .wrapping_add(k)
+                .wrapping_add(*word);
+            e = d;
+            d = c;
+            c = b.rotate_left(30);
+            b = a;
+            a = next;
+        }
+        for (value, add) in state.iter_mut().zip([a, b, c, d, e]) {
+            *value = value.wrapping_add(add);
+        }
+    }
+    let mut digest = [0u8; 20];
+    for (n, value) in state.iter().enumerate() {
+        digest[n * 4..n * 4 + 4].copy_from_slice(&value.to_be_bytes());
+    }
+    digest
 }
 
 /// Answers the companion's membership polls as paired, and everything else
@@ -287,21 +360,15 @@ pub async fn exchange(
     Ok((response, body))
 }
 
-/// Opens an event stream and sends its request, leaving the response to
-/// the caller.
-pub async fn event_stream(
+/// Opens a socket and sends its request, leaving the response to the
+/// caller. The send side stays open, since finishing it closes the socket.
+pub async fn socket(
     connection: Connection,
     path: &str,
 ) -> Result<(iroh::endpoint::SendStream, iroh::endpoint::RecvStream)> {
     let (mut send, recv) = connection.open_bi().await?;
-    let request = Request::Http(HttpRequest {
-        method: "GET".into(),
-        path: path.into(),
-        headers: vec![("accept".into(), "text/event-stream".into())],
-        body_bytes: 0,
-    });
+    let request = Request::Socket { path: path.into() };
     write_json(&mut send, &request).await?;
-    send.finish()?;
     Ok((send, recv))
 }
 
@@ -652,11 +719,12 @@ async fn a_forged_or_replayed_proof_is_denied_before_the_daemon_hears_of_it() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn long_lived_streams_never_take_the_handlers_short_requests_need() {
-    // The daemon never answers an event stream, so each one keeps its
-    // handler for the whole test, as an open event stream does.
+    // The daemon accepts each socket and keeps it open, so each one keeps
+    // its handler for the whole test.
     let daemon = FakeDaemon::start(handler(|seen: Seen| async move {
         if seen.path.starts_with("/events/") {
-            std::future::pending::<()>().await;
+            let key = seen.headers.get("sec-websocket-key").cloned();
+            return (101, upgrade(&key.unwrap_or_default()), vec![]);
         }
         (200, vec![], seen.path.into_bytes())
     }))
@@ -666,16 +734,14 @@ async fn long_lived_streams_never_take_the_handlers_short_requests_need() {
     let mut held = Vec::new();
     for n in 0..MAX_LONG_STREAMS_PER_CONNECTION {
         held.push(
-            event_stream(connection.clone(), &format!("/events/{n}"))
+            socket(connection.clone(), &format!("/events/{n}"))
                 .await
                 .unwrap(),
         );
     }
     eventually(|| daemon.paths().len() == MAX_LONG_STREAMS_PER_CONNECTION).await;
     // One more long-lived stream is refused at once instead of waiting.
-    let (_send, mut recv) = event_stream(connection.clone(), "/events/over")
-        .await
-        .unwrap();
+    let (_send, mut recv) = socket(connection.clone(), "/events/over").await.unwrap();
     let refused: Response = time::timeout(Duration::from_secs(10), read_json(&mut recv))
         .await
         .expect("the stream past the budget was not answered")
@@ -694,7 +760,7 @@ async fn long_lived_streams_never_take_the_handlers_short_requests_need() {
     for (n, request) in short.into_iter().enumerate() {
         let (response, body) = time::timeout(Duration::from_secs(10), request)
             .await
-            .expect("a short request waited behind the event streams")
+            .expect("a short request waited behind the sockets")
             .unwrap()
             .unwrap();
         assert_eq!(response.status, 200);
@@ -713,9 +779,7 @@ async fn retiring_cancels_every_stream_but_the_one_it_drains() {
     // Streams in flight on both connections when the retirement comes.
     let held = tokio::spawn(exchange(peer.connection.clone(), "GET", "/held", b""));
     let elsewhere = tokio::spawn(exchange(other.connection.clone(), "GET", "/held", b""));
-    let socket = event_stream(peer.connection.clone(), "/held")
-        .await
-        .unwrap();
+    let held_socket = socket(peer.connection.clone(), "/held").await.unwrap();
     eventually(|| {
         daemon
             .paths()
@@ -742,10 +806,11 @@ async fn retiring_cancels_every_stream_but_the_one_it_drains() {
             .unwrap();
         assert!(outcome.is_err(), "{outcome:?}");
     }
-    let (_send, mut socket) = socket;
-    let read: Result<Response> = time::timeout(Duration::from_secs(10), read_json(&mut socket))
-        .await
-        .expect("the event stream outlived the retirement");
+    let (_send, mut held_socket) = held_socket;
+    let read: Result<Response> =
+        time::timeout(Duration::from_secs(10), read_json(&mut held_socket))
+            .await
+            .expect("the socket outlived the retirement");
     assert!(read.is_err());
     time::timeout(Duration::from_secs(10), other.connection.closed())
         .await
@@ -910,22 +975,6 @@ async fn a_zstd_answer_crosses_the_companion_coded_and_decodes() {
         body.len(),
         json.len()
     );
-
-    // An event stream is asked for as identity, so each event the daemon
-    // flushes reaches the page as it arrives.
-    let (mut send, mut recv) = peer.connection.open_bi().await.unwrap();
-    write_json(&mut send, &request("/events", "text/event-stream"))
-        .await
-        .unwrap();
-    send.finish().unwrap();
-    let mut response: Response = read_json(&mut recv).await.unwrap();
-    let mut reader = coding::Body::new(&mut response.headers);
-    let mut wire = Wire::new(&mut recv);
-    let mut body = Vec::new();
-    while let Some(bytes) = reader.read(&mut wire).await.unwrap() {
-        body.extend_from_slice(&bytes);
-    }
-    assert_eq!(body, b"identity");
     let seen = daemon.seen.lock().unwrap().clone();
     let asked = |path: &str| {
         seen.iter()
@@ -933,7 +982,6 @@ async fn a_zstd_answer_crosses_the_companion_coded_and_decodes() {
             .map(|seen| seen.headers.get("accept-encoding").cloned())
     };
     assert_eq!(asked("/settings"), Some(Some("zstd".into())));
-    assert_eq!(asked("/events"), Some(None));
 }
 
 /// Whether a client offering `alpn` sees `protocol_refused` from a companion

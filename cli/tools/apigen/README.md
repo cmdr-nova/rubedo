@@ -36,7 +36,7 @@ the web client calls. The marker does not change the API digest, the reference
 pages, or the recovery table.
 
 The generator adapts schemas for Go code generation, while the daemon adapter
-owns response decoding and SSE framing.
+owns response decoding and event socket framing.
 
 See [the testing reference](../../../robot-docs/testing.md) and
 [Change the HTTP API](../../../docs/contributing-api.md) for the contract

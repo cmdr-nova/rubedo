@@ -4,32 +4,56 @@ A real daemon normally sends both. Use authored frames to verify that a
 same-length replacement or a clean EOF cannot satisfy the assertions.
 """
 
-import io
-import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, cast
-from unittest.mock import Mock
+from typing import Any, Self, cast
+from unittest.mock import Mock, patch
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "e2e"))
+import active_output_test
 from active_output_test import PausedOutput
+
+
+def authored(batches: list[dict[str, Any]]) -> type:
+    """An event socket class that answers its one follow with `batches`, then
+    ends."""
+
+    class AuthoredSocket:
+        def __init__(self, _app: object) -> None:
+            self.pending = list(batches)
+
+        def __enter__(self) -> Self:
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            pass
+
+        def follow_session(self, _key: str, _session: str) -> None:
+            pass
+
+        def next_batch(self, _key: str) -> dict[str, Any] | None:
+            return self.pending.pop(0) if self.pending else None
+
+    return AuthoredSocket
 
 
 def collect(prefix: str) -> PausedOutput:
     app = Mock()
     app.session.return_value = "session"
-    stream = b"".join(
-        b"data: " + json.dumps({"events": [event]}).encode() + b"\n\n"
-        for event in [
-            {"type": "reset"},
-            {"type": "text", "data": {"text": prefix}},
+    socket = authored(
+        [
+            {"events": [event]}
+            for event in [
+                {"type": "reset"},
+                {"type": "text", "data": {"text": prefix}},
+            ]
         ]
     )
-    app.api.side_effect = [io.BytesIO(stream), io.BytesIO()]
-    return PausedOutput(app, cast("Any", SimpleNamespace()), ["expected"])
+    with patch.object(active_output_test, "EventSocket", socket):
+        return PausedOutput(app, cast("Any", SimpleNamespace()), ["expected"])
 
 
 def test_rejects_replaced_prefix_of_the_same_length() -> None:

@@ -25,9 +25,9 @@ Test through the narrowest interface that exposes the failure:
    model, and compare after each step. Inject the clock, the provider, and
    failures.
 3. **Contracts across a language or wire boundary.** Values between Gleam and
-   Python, SSE, ACP, and the HTTP API. Generate many values, pass the whole
-   batch through each side once, and compare. Start each process once per batch,
-   not once per case. See
+   Python, ACP, and the HTTP API and its event socket. Generate many values,
+   pass the whole batch through each side once, and compare. Start each process
+   once per batch, not once per case. See
    [cross-language contracts](testing.md#cross-language-contracts).
 4. **The real daemon end to end** ([e2e](../e2e/README.md)). Wiring that exists
    only in the assembled system. The next section decides whether a test belongs

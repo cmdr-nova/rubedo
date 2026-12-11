@@ -71,7 +71,7 @@ func New(dist string, upstream Upstream, noAuth bool) (*Server, error) {
 	}
 	s.proxy = &httputil.ReverseProxy{
 		Rewrite:        s.rewrite,
-		FlushInterval:  -1, // session streams are server-sent events
+		FlushInterval:  -1, // a streamed body reaches the page as it is written
 		ModifyResponse: s.observe,
 		ErrorHandler:   s.unreachable,
 	}

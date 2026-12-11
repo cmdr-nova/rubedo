@@ -6,23 +6,19 @@
 -module(albedo_http_api).
 -export([
     zstd_compress/1,
-    zstd_stream/0,
-    zstd_flush/2,
-    zstd_end/1,
     zstd_decompress/2,
     stream_socket/1,
     body_source/1
 ]).
 
-%% The window a frame declares is the memory its decoder must hold: a client
-%% keeps one decoder open for the life of a session stream, and klauspost's
-%% decoder allocates twice the window below 2 MiB. 64 KiB keeps a client's
-%% stream decoder near 200 KiB (down from 1.2 MiB at level 1's 512 KiB) and
-%% costs about 2% more bytes on a real session stream.
+%% The window a frame declares is the memory its decoder must hold, and
+%% klauspost's decoder allocates twice the window below 2 MiB. 64 KiB keeps a
+%% client's decoder near 200 KiB (down from 1.2 MiB at level 1's 512 KiB) at
+%% the cost of about 2% more bytes.
 -define(zstd_window_log, 16).
 
-%% A stalled reader can occupy only its own stream owner, for at most one
-%% second per write. The subscriber's owner death releases its bounded queue.
+%% A stalled WebSocket reader can occupy only its own socket process, for at
+%% most one second per write. Closing the socket releases its bounded follows.
 stream_socket({connection, _, Socket, Transport, _}) ->
     Options = [{send_timeout, 1000}, {send_timeout_close, true}],
     Result =
@@ -47,27 +43,7 @@ body_source(_) ->
 
 zstd_compress(Data) -> zstd:compress(Data, zstd_params()).
 
-zstd_stream() ->
-    {ok, Context} = zstd:context(compress, zstd_params()),
-    Context.
-
 zstd_params() -> #{compressionLevel => 1, windowLog => ?zstd_window_log}.
-
-%% Everything written so far, decodable by a reader without waiting for more.
-zstd_flush(Context, Data) ->
-    Buffered = zstd_feed(Context, Data),
-    {continue, Flushed} = zstd:flush(Context),
-    [Buffered, Flushed].
-
-zstd_feed(Context, Data) ->
-    case zstd:stream(Context, Data) of
-        {continue, Rest, Out} -> [Out | zstd_feed(Context, Rest)];
-        {continue, Out} -> [Out]
-    end.
-
-zstd_end(Context) ->
-    {done, Tail} = zstd:finish(Context, <<>>),
-    Tail.
 
 %% One frame that declares its decoded size, at most Limit bytes. Output is
 %% produced in bounded steps, so a frame that lies about its size cannot

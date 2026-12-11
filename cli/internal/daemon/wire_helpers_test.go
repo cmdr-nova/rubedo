@@ -15,14 +15,12 @@ const (
 )
 
 var (
-	canonicalSession   = testwire.Session
-	canonicalConfig    = testwire.Configuration
-	canonicalInput     = testwire.Input
-	canonicalEvent     = testwire.Event
-	canonicalText      = testwire.Text
-	writeBatch         = testwire.WriteBatch
-	writeInitialStream = testwire.InitialStream
-	canonicalProgress  = testwire.Progress
+	canonicalSession  = testwire.Session
+	canonicalConfig   = testwire.Configuration
+	canonicalInput    = testwire.Input
+	canonicalEvent    = testwire.Event
+	canonicalText     = testwire.Text
+	canonicalProgress = testwire.Progress
 )
 
 // controlledConnection attaches to a fake daemon whose exchanges are checked
@@ -32,12 +30,31 @@ func controlledConnection(t *testing.T, handler http.HandlerFunc) *Connection {
 	return attachFake(t, testwire.NewDaemon(t, serverResource(handler)))
 }
 
+// controlledEventsConnection attaches to a checked fake daemon that serves
+// both HTTP routes and native WebSocket follows on GET /events.
+func controlledEventsConnection(t *testing.T, handler http.HandlerFunc, follow testwire.FollowHandler) *Connection {
+	t.Helper()
+	if handler == nil {
+		handler = http.NotFound
+	}
+	return attachFake(t, testwire.NewDaemonWithEvents(t, serverResource(handler), follow))
+}
+
 // uncheckedConnection attaches to a fake that answers what no daemon sends on
 // purpose: a broken batch, an unknown event or state, or an extension route the
 // contract leaves to its declaration.
 func uncheckedConnection(t *testing.T, handler http.HandlerFunc) *Connection {
 	t.Helper()
-	server := httptest.NewServer(serverResource(handler))
+	server := httptest.NewServer(testwire.Events(serverResource(handler), nil))
+	t.Cleanup(server.Close)
+	return attachFake(t, server)
+}
+
+// uncheckedEventsConnection attaches to an unchecked fake serving native
+// WebSocket follows on GET /events.
+func uncheckedEventsConnection(t *testing.T, follow testwire.FollowHandler) *Connection {
+	t.Helper()
+	server := httptest.NewServer(testwire.Events(serverResource(http.NotFound), follow))
 	t.Cleanup(server.Close)
 	return attachFake(t, server)
 }

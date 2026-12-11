@@ -61,7 +61,6 @@ import tempfile
 import threading
 import time
 import urllib.error
-import urllib.parse
 import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -72,6 +71,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "test"))
 
 import fake_provider
 import scratch
+from _ws_support import session_batch
 from fake_provider import Reply as Reply
 from fake_provider import error as error
 from fake_provider import python as python
@@ -179,19 +179,14 @@ class _Connection(http.client.HTTPConnection):
 
 class _Response(http.client.HTTPResponse):
     """Closing drains a short unread body so the connection can be reused;
-    an event stream or a long body gives the connection up instead."""
+    a body of unknown or long length gives the connection up instead."""
 
     connection: _Connection | None = None
 
     def _drain_for_reuse(self, connection: _Connection) -> None:
-        streaming = (self.getheader("content-type", "") or "").startswith(
-            "text/event-stream"
-        )
-        if streaming:
-            connection.reusable = False
         if self.isclosed():
             return
-        if streaming or self.length is None or self.length > 1 << 20:
+        if self.length is None or self.length > 1 << 20:
             connection.reusable = False
             return
         try:
@@ -1170,23 +1165,10 @@ class Albedo:
         *,
         tail: int | None = None,
     ) -> dict[str, Any]:
-        query: dict[str, Any] = {}
-        if after is not None:
-            query = {
-                "after_generation": after["generation"],
-                "after_seq": after["cursor"],
-            }
-        if tail is not None:
-            query["tail"] = tail
-        suffix = "?" + urllib.parse.urlencode(query) if query else ""
-        with self.api(
-            f"/sessions/{session_id}/events{suffix}",
-            headers={"Accept": "text/event-stream"},
-        ) as response:
-            for line in response:
-                if line.startswith(b"data: "):
-                    return json.loads(line[6:])
-        return self._fail("stream closed before its first batch")
+        """The first batch of a session follow on ``GET /events``, resuming
+        after the cursor of the batch ``after``."""
+        cursor = None if after is None else (after["generation"], after["cursor"])
+        return session_batch(self, session_id, after=cursor, tail=tail)
 
     def history(self, session_id: str) -> dict[str, Any]:
         with self.api(f"/sessions/{session_id}/history") as response:

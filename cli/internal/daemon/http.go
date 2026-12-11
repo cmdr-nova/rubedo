@@ -1,14 +1,12 @@
 package daemon
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"mime"
 	"net"
 	"net/http"
 	"slices"
@@ -283,94 +281,6 @@ func readOperationResponse(res *http.Response, operation operation, limits respo
 		return nil, false, invalidResponse(operation, "status", fmt.Errorf("unexpected HTTP status %d", res.StatusCode))
 	}
 	return nil, false, readHTTPError(res, limits.errorBytes)
-}
-
-type streamLimits struct {
-	requireSSE bool
-	lineBytes  int
-	errorBytes int64
-}
-
-// Recovery ends as soon as a successful stream is accepted; events are never replayed here.
-func scanEventStream(ctx context.Context, conn *Connection, operation operation, limits streamLimits, consume func(*bufio.Scanner) error) error {
-	for attempt := range 2 {
-		req, snapshot, err := prepareStreamRequest(ctx, conn, operation)
-		if err != nil {
-			return err
-		}
-		operation.Method = req.Method
-		res, err := conn.HTTPClient().Do(req)
-		if err != nil {
-			recovered, retryErr := retryOrJoinCanceled(ctx, conn, operation, snapshot, err, attempt)
-			if recovered {
-				continue
-			}
-			return retryErr
-		}
-		if res.StatusCode != http.StatusOK {
-			err = readStreamHTTPError(res, limits.errorBytes)
-			_ = res.Body.Close()
-			recovered, retryErr := retryOrJoinCanceled(ctx, conn, operation, snapshot, err, attempt)
-			if recovered {
-				continue
-			}
-			return retryErr
-		}
-		if err := validateStreamContentType(res, limits.requireSSE); err != nil {
-			_ = res.Body.Close()
-			return err
-		}
-		return scanResponseBody(res.Body, limits.lineBytes, consume)
-	}
-	panic("unreachable retry budget")
-}
-
-func prepareStreamRequest(ctx context.Context, conn *Connection, operation operation) (*http.Request, ConnectionSnapshot, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, ConnectionSnapshot{}, err
-	}
-	snapshot, err := conn.operationEndpoint(operation)
-	if err != nil {
-		return nil, ConnectionSnapshot{}, err
-	}
-	req, err := operationRequest(ctx, snapshot, operation, nil)
-	if err != nil {
-		return nil, ConnectionSnapshot{}, err
-	}
-	req.Header.Set("Accept", "text/event-stream")
-	return req, snapshot, nil
-}
-
-func readStreamHTTPError(res *http.Response, errorBytes int64) error {
-	if errorBytes != 0 {
-		return readHTTPError(res, errorBytes)
-	}
-	apiError := &APIError{StatusCode: res.StatusCode}
-	if res.StatusCode == http.StatusUnauthorized && strings.HasPrefix(res.Header.Get("WWW-Authenticate"), "Bearer") {
-		apiError.Code = "authentication_required"
-	}
-	return apiError
-}
-
-func validateStreamContentType(res *http.Response, requireSSE bool) error {
-	if !requireSSE {
-		return nil
-	}
-	mediaType, _, err := mime.ParseMediaType(res.Header.Get("Content-Type"))
-	if err != nil || mediaType != "text/event-stream" {
-		return streamFailure(StreamProtocol, fmt.Errorf("invalid stream content type %q", res.Header.Get("Content-Type")))
-	}
-	return nil
-}
-
-func scanResponseBody(body io.ReadCloser, lineBytes int, consume func(*bufio.Scanner) error) error {
-	defer func() { _ = body.Close() }()
-	scanner := bufio.NewScanner(body)
-	scanner.Buffer(make([]byte, 64*1024), lineBytes)
-	if err := consume(scanner); err != nil {
-		return err
-	}
-	return scanner.Err()
 }
 
 func readHTTPError(res *http.Response, limit int64) error {

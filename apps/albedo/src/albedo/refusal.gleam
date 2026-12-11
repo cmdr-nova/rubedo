@@ -64,7 +64,6 @@ pub type Refusal {
   ActiveOutputStalled
   SignInUnavailable(detail: String)
   FollowLimit(most: Int)
-  StreamUnavailable
   SnapshotTooLarge
   SideQuestionInvalid
   SideQuestionConflict
@@ -435,12 +434,6 @@ pub fn failure(refusal: Refusal) -> sdk_http_api.Failure {
         429,
         "follow_limit",
         "socket follow limit is " <> int.to_string(most),
-      )
-    StreamUnavailable ->
-      sdk_http_api.Failure(
-        503,
-        "stream_unavailable",
-        "stream socket could not be configured",
       )
     SnapshotTooLarge ->
       sdk_http_api.Failure(

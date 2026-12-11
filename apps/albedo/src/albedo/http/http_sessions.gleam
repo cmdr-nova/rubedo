@@ -11,7 +11,6 @@ import albedo/http/http_configuration
 import albedo/http/http_session_actions
 import albedo/http/http_session_inputs
 import albedo/http/http_session_resource
-import albedo/http/http_session_stream
 import albedo/http/http_side_questions
 import albedo/http/http_wire
 import albedo/observation/bus
@@ -483,7 +482,6 @@ pub type Representation {
   Snapshot
   Configuration
   Status
-  Events
 }
 
 pub fn read(
@@ -491,21 +489,15 @@ pub fn read(
   registry: Subject(Message),
   id: String,
   req: request.Request(BitArray),
-  live: request.Request(mist.Connection),
   representation: Representation,
 ) -> response.Response(mist.ResponseData) {
   let outcome = {
     let allowed = case representation {
       Snapshot -> ["tail"]
-      Events -> ["tail", "after_generation", "after_seq"]
       Configuration | Status -> []
     }
     use parameters <- result.try(sdk_http_api.parameters(req, allowed))
-    let watching = representation == Events
-    use _ <- result.try(case watching {
-      True -> sdk_http_api.accepts_events(req)
-      False -> sdk_http_api.accepts_json(req)
-    })
+    use _ <- result.try(sdk_http_api.accepts_json(req))
     use host <- result.try(
       registry.host(registry) |> result.map_error(refusal.failure),
     )
@@ -529,16 +521,7 @@ pub fn read(
         }
       }
       Status -> get_status(config, registry, host, id)
-      Snapshot | Events ->
-        get_snapshot_or_events(
-          config,
-          registry,
-          host,
-          id,
-          parameters,
-          watching,
-          live,
-        )
+      Snapshot -> get_snapshot(config, registry, host, id, parameters)
     }
   }
   http_api.answer(outcome)
@@ -573,56 +556,37 @@ fn get_status(
   }
 }
 
-fn get_snapshot_or_events(
+fn get_snapshot(
   config: Config,
   registry: Subject(Message),
   host: runtime.Runtime,
   id: String,
   parameters: List(#(String, String)),
-  watching: Bool,
-  live: request.Request(mist.Connection),
 ) -> Result(response.Response(mist.ResponseData), sdk_http_api.Failure) {
   // A snapshot read is for its live state, so it carries history only when
-  // asked; a follow replays the recent tail by default.
-  let default_tail = case watching {
-    True -> 100
-    False -> 0
-  }
+  // asked; an `/events` follow replays the recent tail by default.
   use tail <- result.try(sdk_http_api.integer_parameter(
     parameters,
     "tail",
-    default_tail,
+    0,
     200,
   ))
-  use after <- result.try(http_session_stream.cursor(parameters, watching))
   case registry.lookup(registry, id) {
     Error(refusal.SessionNotFound) ->
       missing_session_decision(runtime.ledger(host), id)
     Error(reason) -> Error(refusal.failure(reason))
-    Ok(worker) ->
-      case watching {
-        True ->
-          http_session_stream.attach(
-            config.token,
-            runtime.ledger(host),
-            worker,
-            tail,
-            after,
-            live,
-          )
-        False -> {
-          use captured <- result.try(
-            session.capture(worker) |> result.map_error(refusal.failure),
-          )
-          use value <- result.try(http_session_resource.encode(
-            config.token,
-            runtime.ledger(host),
-            captured,
-            tail,
-          ))
-          Ok(sdk_http_api.reply(200, value))
-        }
-      }
+    Ok(worker) -> {
+      use captured <- result.try(
+        session.capture(worker) |> result.map_error(refusal.failure),
+      )
+      use value <- result.try(http_session_resource.encode(
+        config.token,
+        runtime.ledger(host),
+        captured,
+        tail,
+      ))
+      Ok(sdk_http_api.reply(200, value))
+    }
   }
 }
 

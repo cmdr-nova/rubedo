@@ -46,7 +46,7 @@ func (b *setupBackend) Resume(_ context.Context, id, cwd string, _ []protocol.AC
 	if cwd == "/blocked" {
 		cutoff = 1
 	}
-	return protocol.ACPAttachment{SessionID: id, HistoryCutoff: cutoff}, nil
+	return protocol.ACPAttachment{SessionID: id, Cursor: protocol.Cursor{Generation: testwire.GenerationA}, HistoryCutoff: cutoff}, nil
 }
 
 func (b *setupBackend) New(ctx context.Context, cwd string, servers []protocol.ACPMCPServer) (protocol.ACPAttachment, error) {
@@ -73,21 +73,19 @@ func (b *setupBackend) History(ctx context.Context, _ string, _ daemon.ACPHistor
 
 func TestBlockedLoadAllowsOtherSessionsAndOrdersReplacement(t *testing.T) {
 	s, wire := testSession(t)
-	server := testwire.NewDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case strings.HasSuffix(r.URL.Path, "/acp-plan"):
+	server := testwire.NewDaemonWithEvents(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/acp-plan") {
 			// What the daemon answers for a session it holds no ACP marker for.
 			testwire.WriteProblem(w, http.StatusConflict, "not_acp_session", "this session was not created over ACP")
 			return
-		case !strings.HasSuffix(r.URL.Path, "/events"):
-			testwire.WriteProblem(w, http.StatusNotFound, "session_not_found", "no such session")
-			return
 		}
-		w.Header().Set("Content-Type", "text/event-stream")
-		w.WriteHeader(http.StatusOK)
-		w.(http.Flusher).Flush()
-		<-r.Context().Done()
-	}))
+		testwire.WriteProblem(w, http.StatusNotFound, "session_not_found", "no such session")
+	}), func(ctx context.Context, _ testwire.FollowCommand, stream *testwire.FollowStream) {
+		// The daemon accepts a follow from the attachment's cursor with an
+		// empty catch-up batch; the attachment stands in for the reset.
+		stream.Batch(map[string]any{"generation": testwire.GenerationA, "cursor": 0, "events": []any{}})
+		<-ctx.Done()
+	})
 	t.Cleanup(server.Close)
 	b := &setupBackend{conn: daemon.NewConnection(daemon.ConnectionSnapshot{Port: server.Listener.Addr().(*net.TCPAddr).Port}, nil), entered: make(chan struct{}), unblock: make(chan struct{}), calls: make(chan string, 8)}
 	a := s.adapter

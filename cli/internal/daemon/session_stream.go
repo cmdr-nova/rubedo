@@ -1,16 +1,13 @@
 package daemon
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"net"
 	"net/http"
-	"strings"
 	"sync"
-	"unicode/utf8"
 
 	"albedo/cli/internal/daemon/protocol"
 )
@@ -48,9 +45,6 @@ func classifyStreamFailure(err error) error {
 		}
 		return streamFailure(kind, err)
 	}
-	if errors.Is(err, bufio.ErrTooLong) {
-		return streamFailure(StreamProtocol, err)
-	}
 	if _, ok := errors.AsType[net.Error](err); ok {
 		return streamFailure(StreamTransient, err)
 	}
@@ -68,8 +62,8 @@ func (c *ChatClient) StreamWithProgress(ctx context.Context, tail int, onEvent f
 	return c.streamSubscribed(ctx, tail, onEvent, onBatchConsumed, nil)
 }
 
-// StreamSubscribed calls subscribed after the response is accepted and before
-// it consumes stream events.
+// StreamSubscribed calls subscribed once the daemon accepts the follow, when
+// its first batch arrives and before that batch is consumed.
 func (c *ChatClient) StreamSubscribed(ctx context.Context, onEvent func(StreamEvent) error, subscribed func()) error {
 	return c.streamSubscribed(ctx, 0, onEvent, nil, subscribed)
 }
@@ -88,82 +82,15 @@ func (c *ChatClient) streamSubscribed(ctx context.Context, tail int, onEvent fun
 	c.mu.Lock()
 	after, generation := c.afterSeq, c.afterGeneration
 	c.mu.Unlock()
-	params := protocol.WatchSessionParams{Tail: new(int64(min(200, max(0, tail))))}
+	command := followCommand{Type: "session", SessionID: c.agentID, Tail: new(int64(min(200, max(0, tail))))}
 	if generation != "" {
-		params.AfterGeneration = &generation
-		params.AfterSeq = &after
+		command.AfterGeneration = &generation
+		command.AfterSeq = &after
 	}
-	err := scanEventStream(ctx, c.conn, operation{Name: "watch session", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
-		return protocol.NewWatchSessionRequest(base, c.agentID, &params)
-	}, Policy: readRecovery}, streamLimits{requireSSE: true, lineBytes: 1048577, errorBytes: 65536}, func(scanner *bufio.Scanner) error {
-		if subscribed != nil {
-			subscribed()
-		}
-		return c.readStream(ctx, scanner, onBatchConsumed, onEvent)
-	})
-	return classifyStreamFailure(err)
-}
-
-// SSE framing is independent of network fragmentation and supports multiline data.
-func scanSSEFrames(ctx context.Context, scanner *bufio.Scanner, consume func([]byte) error) error {
-	var data strings.Builder
-	for scanner.Scan() {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		line := scanner.Text()
-		if line == "" {
-			if err := flushSSEFrame(&data, consume); err != nil {
-				return err
-			}
-			continue
-		}
-		if err := appendSSEDataLine(&data, line); err != nil {
-			return err
-		}
-	}
-	if err := scanner.Err(); err != nil {
-		return err
-	}
-	if data.Len() != 0 {
-		return io.ErrUnexpectedEOF
-	}
-	return nil
-}
-
-func flushSSEFrame(data *strings.Builder, consume func([]byte) error) error {
-	if data.Len() == 0 {
-		return nil
-	}
-	payload := strings.TrimSuffix(data.String(), "\n")
-	if !utf8.ValidString(payload) {
-		return streamFailure(StreamProtocol, errors.New("SSE data is not UTF-8"))
-	}
-	if err := consume([]byte(payload)); err != nil {
-		return err
-	}
-	data.Reset()
-	return nil
-}
-
-func appendSSEDataLine(data *strings.Builder, line string) error {
-	after, ok := strings.CutPrefix(line, "data:")
-	if !ok {
-		return nil
-	}
-	fragment := strings.TrimPrefix(after, " ")
-	if data.Len()+len(fragment)+1 > 1048577 {
-		return streamFailure(StreamProtocol, errors.New("SSE frame exceeds the byte limit"))
-	}
-	data.WriteString(fragment)
-	data.WriteByte('\n')
-	return nil
-}
-
-func (c *ChatClient) readStream(ctx context.Context, scanner *bufio.Scanner, onBatchConsumed func(), onEvent func(StreamEvent) error) error {
-	return scanSSEFrames(ctx, scanner, func(payload []byte) error {
+	err := followEvents(ctx, c.conn, command, subscribed, func(payload []byte) error {
 		return c.handleStreamBatch(ctx, payload, onBatchConsumed, onEvent)
 	})
+	return classifyStreamFailure(err)
 }
 
 func (c *ChatClient) handleStreamBatch(ctx context.Context, payload []byte, onBatchConsumed func(), onEvent func(StreamEvent) error) error {

@@ -50,6 +50,9 @@ type State {
   )
 }
 
+@external(erlang, "albedo_http_api", "stream_socket")
+fn bounded_socket(connection: mist.Connection) -> Result(Nil, String)
+
 pub fn attach(
   config: Config,
   registry: Subject(Message),
@@ -58,24 +61,31 @@ pub fn attach(
   case registry.host(registry) {
     Error(reason) -> sdk_http_api.fail(refusal.failure(reason))
     Ok(host) ->
-      mist.websocket(
-        req,
-        handle,
-        fn(_) {
-          let subject = process.new_subject()
-          let _timer = albedo_clock.send_after(subject, 15_000, Tick)
-          #(
-            State(config, registry, host, subject, dict.new(), 0),
-            Some(
-              process.new_selector()
-              |> process.select(subject),
-            ),
+      case bounded_socket(req.body) {
+        Error(_) ->
+          sdk_http_api.fail(
+            refusal.failure(refusal.Unavailable("event socket unavailable")),
           )
-        },
-        fn(state) {
-          list.each(dict.values(state.follows), fn(entry) { close(entry.1) })
-        },
-      )
+        Ok(Nil) ->
+          mist.websocket(
+            req,
+            handle,
+            fn(_) {
+              let subject = process.new_subject()
+              let _timer = albedo_clock.send_after(subject, 15_000, Tick)
+              #(
+                State(config, registry, host, subject, dict.new(), 0),
+                Some(
+                  process.new_selector()
+                  |> process.select(subject),
+                ),
+              )
+            },
+            fn(state) {
+              list.each(dict.values(state.follows), fn(entry) { close(entry.1) })
+            },
+          )
+      }
   }
 }
 
@@ -229,7 +239,7 @@ fn open(
         100,
         200,
       ))
-      use after <- result.try(stream.cursor(parameters, True))
+      use after <- result.try(stream.cursor(parameters))
       use worker <- result.try(
         registry.lookup(state.registry, id)
         |> result.map_error(refusal.failure),
@@ -259,7 +269,7 @@ fn open(
       }
     }
     event_command.CollectionTarget -> {
-      // The collection's own filter checks the scope, as on the event stream.
+      // The collection's own filter checks the scope, as on a JSON read.
       use follow <- result.try(collection.open(
         state.config,
         state.host,

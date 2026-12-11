@@ -1,11 +1,6 @@
-import {
-  apiFetch,
-  openApiSocket,
-  pairedTransport,
-  type ApiSocket,
-} from './transport';
-// A tab multiplexes its live follows over one WebSocket. Older daemons fall
-// back to SSE; each transport resumes after the last fully handled batch.
+import { openApiSocket, type ApiSocket } from './transport';
+// A tab multiplexes its live follows over one WebSocket, and each follow
+// resumes after its last fully handled batch.
 
 import type { components } from './api.gen';
 
@@ -48,7 +43,6 @@ type FollowState = {
   onState: (connected: boolean) => void;
   delay: number;
   retry?: ReturnType<typeof setTimeout>;
-  fallback?: () => void;
 };
 
 type Subscription =
@@ -56,7 +50,7 @@ type Subscription =
       kind: 'session';
       sessionId: string;
       onBatch: (batch: SessionBatch) => void;
-      after: Record<string, string>;
+      after?: { after_generation: string; after_seq: number };
     }
   | { kind: 'list'; onEvents: (events: CollectionEvent[]) => void };
 type Follow = FollowState & Subscription;
@@ -159,8 +153,6 @@ function usage(value: unknown) {
 }
 
 function snapshotOf(value: unknown): Snapshot {
-  // Older SSE peers omitted snapshot sections that had no state to restore.
-  if (value == null) return {};
   if (
     !record(value) ||
     !optional(value.status, status) ||
@@ -339,7 +331,6 @@ let nextKey = 0;
 let socket: ApiSocket | null = null;
 let socketDelay = RETRY.first;
 let reconnect: ReturnType<typeof setTimeout> | undefined;
-let websocketUnavailable = false;
 const follows = new Set<Follow>();
 const attachments = new Map<string, Follow>();
 
@@ -388,24 +379,12 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
-function startFallback(follow: Follow) {
-  if (follow.fallback) return;
-  follow.fallback = sseSubscribe(follow);
-}
-
 function ensureSocket() {
-  if (!hasActive()) return;
-  if (websocketUnavailable) {
-    for (const follow of follows.values())
-      if (active(follow)) startFallback(follow);
-    return;
-  }
-  if (socket) return;
+  if (!hasActive() || socket) return;
   clearTimeout(reconnect);
   reconnect = undefined;
   const ws = openApiSocket('/events');
   socket = ws;
-  let opened = false;
   let lastMessage = Date.now();
   let heartbeat: ReturnType<typeof setInterval> | undefined;
   const timeout = setTimeout(() => ws.close(), 5000);
@@ -416,7 +395,6 @@ function ensureSocket() {
       ws.close();
       return;
     }
-    opened = true;
     socketDelay = RETRY.first;
     heartbeat = setInterval(() => {
       if (Date.now() - lastMessage > 45000) ws.close();
@@ -441,10 +419,7 @@ function ensureSocket() {
     if (socket !== ws) return;
     socket = null;
     for (const follow of follows.values()) disconnected(follow);
-    if (!opened && !pairedTransport()) {
-      websocketUnavailable = true;
-      ensureSocket();
-    } else if (hasActive()) {
+    if (hasActive()) {
       const wait = socketDelay;
       socketDelay = Math.min(RETRY.most, socketDelay * 2);
       reconnect = setTimeout(ensureSocket, wait);
@@ -489,7 +464,7 @@ function consume(follow: Follow, value: unknown) {
     follow.onBatch(batch);
     follow.after = {
       after_generation: batch.generation,
-      after_seq: String(batch.cursor),
+      after_seq: batch.cursor,
     };
   } else {
     follow.onEvents(
@@ -547,7 +522,6 @@ function subscribe(
     const key = follow.key;
     forgetAttachment(follow);
     clearTimeout(follow.retry);
-    follow.fallback?.();
     if (key && socket?.readyState === WebSocket.OPEN) {
       socket.send(JSON.stringify({ key, type: 'stop' }));
     }
@@ -560,7 +534,7 @@ export function follow(
   onBatch: (batch: SessionBatch) => void,
   onState: (connected: boolean) => void,
 ): () => void {
-  return subscribe({ kind: 'session', sessionId, onBatch, after: {} }, onState);
+  return subscribe({ kind: 'session', sessionId, onBatch }, onState);
 }
 
 export function followSessions(
@@ -569,145 +543,4 @@ export function followSessions(
   background = false,
 ): () => void {
   return subscribe({ kind: 'list', onEvents }, onState, background);
-}
-
-/**
- * Streams a tab holds at once. A browser keeps at most six connections to
- * the daemon, shared by every tab, and a stream holds one for as long as it
- * runs; past this many, a stream waits for one to end, and what it would
- * have carried is polled meanwhile (a chat reads its history every few
- * seconds while it is not streaming). Half are left for ordinary reads.
- */
-const MOST_STREAMS = 3;
-let streams = 0;
-const queued: (() => void)[] = [];
-
-/** Waits for a stream's turn to connect; false when it was stopped first. */
-function take(signal: AbortSignal): Promise<boolean> {
-  if (streams < MOST_STREAMS) {
-    streams += 1;
-    return Promise.resolve(true);
-  }
-  return new Promise((resolve) => {
-    const turn = () => {
-      signal.removeEventListener('abort', stop);
-      resolve(true);
-    };
-    const stop = () => {
-      queued.splice(queued.indexOf(turn), 1);
-      resolve(false);
-    };
-    queued.push(turn);
-    signal.addEventListener('abort', stop, { once: true });
-  });
-}
-
-/** Hands a stream's connection to the next one waiting. */
-function release() {
-  const next = queued.shift();
-  if (next) next();
-  else streams -= 1;
-}
-
-/** Reads a follow over SSE until stopped, resuming after each handled batch. */
-function sseSubscribe(follow: Follow): () => void {
-  const controller = new AbortController();
-  const path =
-    follow.kind === 'list'
-      ? '/sessions?scope=all'
-      : `/sessions/${follow.sessionId}/events?tail=0`;
-  const [base, given] = path.split('?');
-  let delay = RETRY.first;
-
-  const run = async () => {
-    while (!controller.signal.aborted) {
-      if (!active(follow)) {
-        await shown(controller.signal);
-        continue;
-      }
-      const pause = new AbortController();
-      const signal = AbortSignal.any([controller.signal, pause.signal]);
-      const hide = () => {
-        if (!active(follow)) pause.abort();
-      };
-      document.addEventListener('visibilitychange', hide);
-      let acquired = false;
-      try {
-        acquired = await take(signal);
-        if (!acquired || signal.aborted) continue;
-        const query = new URLSearchParams(given);
-        if (follow.kind === 'session') {
-          for (const [key, value] of Object.entries(follow.after))
-            query.set(key, value);
-        }
-        const response = await apiFetch(`/api${base}?${query}`, {
-          headers: { accept: 'text/event-stream' },
-          signal,
-        });
-        if (signal.aborted) continue;
-        if (!response.ok || !response.body)
-          throw new Error(`stream answered ${response.status}`);
-        for await (const data of frames(response.body)) {
-          if (signal.aborted || !consume(follow, JSON.parse(data))) break;
-          delay = RETRY.first;
-        }
-      } catch {
-        // A failed connection or batch is retried from the last consumed cursor.
-      } finally {
-        document.removeEventListener('visibilitychange', hide);
-        pause.abort();
-        if (acquired) release();
-      }
-      if (controller.signal.aborted) return;
-      follow.onState(false);
-      if (!active(follow)) continue;
-      await new Promise((resolve) => setTimeout(resolve, delay));
-      delay = Math.min(RETRY.most, delay * 2);
-    }
-  };
-  run();
-  return () => controller.abort();
-}
-
-/** Resolves once the tab shows, or the stream is stopped. */
-function shown(signal: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    const done = () => {
-      if (document.hidden && !signal.aborted) return;
-      document.removeEventListener('visibilitychange', done);
-      signal.removeEventListener('abort', done);
-      resolve();
-    };
-    document.addEventListener('visibilitychange', done);
-    signal.addEventListener('abort', done, { once: true });
-  });
-}
-
-/** The data of each server-sent event in a body: lines after `data:`, joined, up to a blank line. */
-async function* frames(
-  body: ReadableStream<Uint8Array>,
-): AsyncGenerator<string> {
-  const reader = body.getReader();
-  const decoder = new TextDecoder();
-  let pending = '';
-  let data: string[] = [];
-  try {
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) return;
-      pending += decoder.decode(value, { stream: true });
-      let end: number;
-      while ((end = pending.indexOf('\n')) >= 0) {
-        const line = pending.slice(0, end).replace(/\r$/, '');
-        pending = pending.slice(end + 1);
-        if (line === '') {
-          if (data.length) yield data.join('\n');
-          data = [];
-        } else if (line.startsWith('data:'))
-          data.push(line.slice(line.startsWith('data: ') ? 6 : 5));
-      }
-    }
-  } finally {
-    await reader.cancel().catch(() => {});
-  }
 }

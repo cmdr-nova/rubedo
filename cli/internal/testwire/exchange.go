@@ -91,17 +91,24 @@ func (checker *Checker) record(method, path string, err error) {
 	checker.failures = append(checker.failures, fmt.Errorf("%s %s: %w", method, path, err))
 }
 
-// NewDaemon starts an httptest server whose every exchange is checked, and
+// NewDaemon starts an httptest server whose every HTTP exchange is checked, and
 // fails tb at cleanup, after the server has closed, for each drift. Requests
 // the daemon would refuse (an undocumented route, query parameter, or body)
 // fail as well as responses a daemon could not send.
 func NewDaemon(tb testing.TB, handler http.Handler) *httptest.Server {
 	tb.Helper()
+	return NewDaemonWithEvents(tb, handler, nil)
+}
+
+// NewDaemonWithEvents is [NewDaemon] with a native WebSocket follow handler on
+// GET /events whose batches are checked against SessionBatch / CollectionBatch.
+func NewDaemonWithEvents(tb testing.TB, handler http.Handler, follow FollowHandler) *httptest.Server {
+	tb.Helper()
 	checker, err := NewChecker()
 	if err != nil {
 		tb.Fatal(err)
 	}
-	server := httptest.NewServer(checker.Handler(handler))
+	server := httptest.NewServer(checker.Events(handler, follow))
 	tb.Cleanup(func() {
 		for _, failure := range checker.Failures() {
 			tb.Errorf("OpenAPI: %v", failure)

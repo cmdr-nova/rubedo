@@ -20,102 +20,15 @@ const FRAME_MAGIC: u32 = 0xFD2F_B528;
 const BLOCK_HEADER: usize = 3;
 const CHECKSUM: usize = 4;
 
-/// The longest `Accept` value the daemon parses; it refuses a longer one.
-const MAX_ACCEPT: usize = 8192;
-
 /// Adds `accept-encoding: zstd` to a request's headers unless the caller set
-/// that header or the daemon could answer with an event stream. The decoder
-/// releases the last window of a frame only when the frame ends, so a coded
-/// event stream would hold its newest events back.
-///
-/// The daemon picks an event stream only when `Accept` gives
-/// `text/event-stream` a quality above zero, through that type, `text/*`, or
-/// `*/*` (`negotiate_accept` and `accepts_media` in the SDK's `http_api`).
-/// Which routes can stream is the daemon's business, so any such `Accept`
-/// is asked for as identity, and so is one the daemon would refuse. A request
-/// with no `Accept` asks for zstd: the page names `text/event-stream` on every
-/// event stream it opens.
+/// that header. The daemon codes only whole bodies, never one it streams, so
+/// asking cannot hold a streamed response back.
 pub fn ask(headers: &mut Vec<(String, String)>) {
-    let mut accepts = headers
-        .iter()
-        .filter(|(name, _)| name.eq_ignore_ascii_case("accept"));
-    let identity = headers
+    if !headers
         .iter()
         .any(|(name, _)| name.eq_ignore_ascii_case("accept-encoding"))
-        || accepts.any(|(_, value)| events_quality(value).is_none_or(|quality| quality > 0));
-    if !identity {
+    {
         headers.push(("accept-encoding".into(), "zstd".into()));
-    }
-}
-
-/// The quality, in thousandths, that an `Accept` value gives
-/// `text/event-stream`, read as the daemon's `albedo_web/accept` reads it:
-/// the best quality among the most specific matching ranges. `None` when the
-/// daemon would refuse the value as malformed.
-fn events_quality(value: &str) -> Option<u16> {
-    if value.len() > MAX_ACCEPT {
-        return None;
-    }
-    let mut best = None::<(u8, u16)>;
-    for element in value.split(',').map(str::trim).filter(|e| !e.is_empty()) {
-        let (name, quality) = media_range(element)?;
-        let specificity = match name.as_str() {
-            "text/event-stream" => 2,
-            "text/*" => 1,
-            "*/*" => 0,
-            _ => continue,
-        };
-        best = match best {
-            Some((found, _)) if found > specificity => best,
-            Some((found, q)) if found == specificity => Some((found, q.max(quality))),
-            _ => Some((specificity, quality)),
-        };
-    }
-    Some(best.map_or(0, |(_, quality)| quality))
-}
-
-/// One element of an `Accept` value: its lowercase range and its quality.
-/// Only a `q` parameter is read; a second one, an empty range, or a quality
-/// that is not `0` to `1` with at most three decimals refuses the element.
-fn media_range(element: &str) -> Option<(String, u16)> {
-    // ASCII case folding names the same three ranges as Unicode folding.
-    let element = element.to_ascii_lowercase();
-    let mut parts = element.split(';');
-    let name = parts.next().unwrap_or_default().trim().to_owned();
-    let mut qualities = parts.filter_map(|parameter| match parameter.trim().split_once('=') {
-        Some(("q", value)) => Some(value.trim()),
-        _ => None,
-    });
-    let quality = match (qualities.next(), qualities.next()) {
-        (None, _) => 1000,
-        (Some(value), None) => quality(value)?,
-        (Some(_), Some(_)) => return None,
-    };
-    (!name.is_empty()).then_some((name, quality))
-}
-
-fn quality(value: &str) -> Option<u16> {
-    match value {
-        "1" => Some(1000),
-        "0" => Some(0),
-        _ => {
-            if let Some(zeros) = value.strip_prefix("1.") {
-                (zeros.len() <= 3 && zeros.bytes().all(|b| b == b'0')).then_some(1000)
-            } else {
-                let digits = value.strip_prefix("0.")?;
-                if digits.is_empty()
-                    || digits.len() > 3
-                    || !digits.bytes().all(|b| b.is_ascii_digit())
-                {
-                    return None;
-                }
-                // Thousandths: "0.5" is 500.
-                Some((0..3).fold(0, |quality, at| {
-                    let digit = digits.as_bytes().get(at).map_or(0, |b| b - b'0');
-                    quality * 10 + u16::from(digit)
-                }))
-            }
-        }
     }
 }
 
@@ -718,65 +631,6 @@ mod tests {
     }
 
     #[derive(Clone, Debug)]
-    struct AcceptElement {
-        name: &'static str,
-        upper_mask: u16,
-        charset: bool,
-        quality: u16,
-        explicit_q: bool,
-        q_space: &'static str,
-        short_q: bool,
-        q_variant: usize,
-    }
-
-    fn accept_element() -> impl Strategy<Value = AcceptElement> {
-        let names = &[
-            "text/event-stream",
-            "text/*",
-            "*/*",
-            "application/json",
-            "text/html",
-            "image/*",
-            "application/problem+json",
-        ];
-        let qualities = &[0u16, 1, 10, 100, 500, 999, 1000];
-        (
-            prop::sample::select(names),
-            any::<u16>(),
-            prop_oneof![2 => Just(false), 1 => Just(true)],
-            prop::sample::select(qualities),
-            prop_oneof![2 => Just(false), 1 => Just(true)],
-            prop::sample::select(&["", " "]),
-            any::<bool>(),
-            any::<usize>(),
-        )
-            .prop_map(
-                |(name, upper_mask, charset, quality, explicit_q, q_space, short_q, q_variant)| {
-                    AcceptElement {
-                        name,
-                        upper_mask,
-                        charset,
-                        quality,
-                        explicit_q,
-                        q_space,
-                        short_q,
-                        q_variant,
-                    }
-                },
-            )
-    }
-
-    /// `quality` thousandths as an `Accept` writes it, in one of its forms.
-    fn written_quality(quality: u16, short_q: bool, variant: usize) -> String {
-        match quality {
-            1000 => ["1", "1.", "1.0", "1.000"][variant % 4].to_owned(),
-            0 => ["0", "0.0", "0.000"][variant % 3].to_owned(),
-            q if q % 100 == 0 && short_q => format!("0.{}", q / 100),
-            q => format!("0.{q:03}"),
-        }
-    }
-
-    #[derive(Clone, Debug)]
     struct CodingPart {
         name: &'static str,
         upper_mask: u8,
@@ -810,21 +664,6 @@ mod tests {
                     }
                 },
             )
-    }
-
-    /// The quality a list of `(range, quality)` gives `text/event-stream`:
-    /// the best among the most specific ranges that match it.
-    fn model_quality(ranges: &[(&str, u16)]) -> u16 {
-        ["text/event-stream", "text/*", "*/*"]
-            .iter()
-            .find_map(|wanted| {
-                ranges
-                    .iter()
-                    .filter(|(name, _)| name == wanted)
-                    .map(|(_, quality)| *quality)
-                    .max()
-            })
-            .unwrap_or(0)
     }
 
     /// Chunks handed out one per receive, and a cancel switch.
@@ -1217,68 +1056,29 @@ mod tests {
         #![proptest_config(crate::property::config(1000))]
 
         #[test]
-        fn requests_ask_for_zstd_only_when_no_event_stream_can_answer(
-            raw_elements in prop::collection::vec(accept_element(), 0..5),
-            empty_insert in prop_oneof![3 => Just(None), 1 => any::<usize>().prop_map(Some)],
-            joiner in prop::sample::select(&[",", ", ", " ,"]),
-            broken in prop_oneof![
-                4 => Just(None),
-                1 => prop::sample::select(&["q=2", "q=0.1234", "q=.5", "q=1.5", "q=0.5;q=0.5"])
-                    .prop_map(Some),
-            ],
-            named in prop_oneof![5 => Just(false), 1 => Just(true)],
+        fn requests_ask_for_zstd_unless_they_name_a_coding(
+            headers in prop::collection::vec(
+                (
+                    prop::sample::select(&["Accept", "accept-encoding", "Accept-Encoding", "x-other"]),
+                    prop::sample::select(&["identity", "zstd", "text/event-stream", ""]),
+                ),
+                0..4,
+            ),
         ) {
-            let ranges: Vec<(&str, u16)> = raw_elements
+            let before: Vec<(String, String)> = headers
                 .iter()
-                .map(|el| (el.name, el.quality))
+                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
                 .collect();
-            let mut elements = Vec::new();
-            for el in &raw_elements {
-                let mut element: String = el
-                    .name
-                    .chars()
-                    .enumerate()
-                    .map(|(i, c)| {
-                        if i < 16 && ((el.upper_mask >> i) & 1) != 0 {
-                            c.to_ascii_uppercase()
-                        } else {
-                            c
-                        }
-                    })
-                    .collect();
-                if el.charset {
-                    element.push_str(" ; charset=utf-8");
-                }
-                if el.quality != 1000 || el.explicit_q {
-                    element.push_str(&format!(
-                        ";{}q={}",
-                        el.q_space,
-                        written_quality(el.quality, el.short_q, el.q_variant)
-                    ));
-                }
-                elements.push(element);
-            }
-            if let Some(at) = empty_insert {
-                let at = at % (elements.len() + 1);
-                elements.insert(at, String::new());
-            }
-            let value = elements.join(joiner);
-            let mut headers = vec![("Accept".to_owned(), value.clone())];
-            // A malformed element makes the daemon refuse the header.
-            if let Some(broken) = broken {
-                headers[0].1 = format!("{value},text/plain;{broken}");
-            }
-            if named {
-                headers.push(("Accept-Encoding".to_owned(), "identity".to_owned()));
-            }
-            let before = headers.clone();
-            ask(&mut headers);
-            let asked = !named && broken.is_none() && model_quality(&ranges) == 0;
+            let mut asked = before.clone();
+            ask(&mut asked);
+            let named = before
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case("accept-encoding"));
             let mut expected = before.clone();
-            if asked {
+            if !named {
                 expected.push(("accept-encoding".to_owned(), "zstd".to_owned()));
             }
-            prop_assert_eq!(headers, expected, "{:?}", before);
+            prop_assert_eq!(asked, expected);
         }
     }
 
@@ -1356,19 +1156,5 @@ mod tests {
         };
         let (empty, _) = flushed_frame(&plan, &[], 0, Some(0));
         assert_eq!(decode(&chunks, &empty, |_| 0, &[]).unwrap(), b"");
-    }
-
-    #[test]
-    fn missing_or_oversized_accept_matches_zstd_policy() {
-        // No Accept at all asks for zstd; an oversized one does not.
-        let mut plain = vec![];
-        ask(&mut plain);
-        assert_eq!(
-            plain,
-            vec![("accept-encoding".to_owned(), "zstd".to_owned())]
-        );
-        let mut long = vec![("accept".to_owned(), "application/json,".repeat(500))];
-        ask(&mut long);
-        assert_eq!(long.len(), 1);
     }
 }

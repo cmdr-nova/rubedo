@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -76,11 +75,7 @@ type AgentsSnapshot struct {
 
 func StreamAgents(ctx context.Context, conn *Connection, onBatch func([]AgentEvent) error) error {
 	consumer := &agentStreamConsumer{first: true, onBatch: onBatch}
-	err := scanEventStream(ctx, conn, operation{Name: "watch sessions", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
-		return protocol.NewListSessionsRequest(base, nil)
-	}, Policy: readRecovery}, streamLimits{requireSSE: true, lineBytes: 1048577}, func(scanner *bufio.Scanner) error {
-		return scanSSEFrames(ctx, scanner, consumer.consumePayload)
-	})
+	err := followEvents(ctx, conn, followCommand{Type: "sessions", Scope: "all"}, nil, consumer.consumePayload)
 	return classifyStreamFailure(err)
 }
 

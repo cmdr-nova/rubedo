@@ -336,12 +336,6 @@ Recovery: `safe-read`.
 
 Recovery: `safe-read`.
 
-## watchSession
-
-`GET /sessions/{session_id}/events`
-
-Recovery: `safe-read`.
-
 ## patchFastMode
 
 `PATCH /sessions/{session_id}/fast-mode`

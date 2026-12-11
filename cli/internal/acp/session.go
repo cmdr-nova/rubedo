@@ -19,7 +19,7 @@ import (
 )
 
 // streamFunc subscribes to one session's events and calls subscribed once the
-// response is accepted.
+// daemon accepts the follow.
 type streamFunc func(context.Context, func(daemon.StreamEvent) error, func()) error
 
 type session struct {

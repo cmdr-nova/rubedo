@@ -269,8 +269,6 @@ func OperationRecovery(operation string) RecoveryPolicy {
 		return RecoveryPolicy("safe-read")
 	case "getContextSection":
 		return RecoveryPolicy("safe-read")
-	case "watchSession":
-		return RecoveryPolicy("safe-read")
 	case "patchFastMode":
 		return RecoveryPolicy("refresh-before-edit")
 	case "getSessionFile":

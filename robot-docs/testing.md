@@ -31,9 +31,20 @@ runs:
 daemon for a Go unit test and checks every exchange against
 [`docs/openapi.yaml`](../docs/openapi.yaml). That validation checks the route,
 query and required header parameters, request body, status, and JSON, problem,
-or SSE response. Any drift fails the test at cleanup, so a client request the
-daemon would refuse fails in the unit test and fixtures cannot drift from what
-the daemon sends.
+or streamed response. Any drift fails the test at cleanup, so a client request
+the daemon would refuse fails in the unit test and fixtures cannot drift from
+what the daemon sends.
+
+A fake that serves live streams uses
+[`testwire.NewDaemonWithEvents`](../cli/internal/testwire/exchange.go) with a
+[`FollowHandler`](../cli/internal/testwire/events.go). Each follow receives a
+[`FollowCommand`](../cli/internal/testwire/events.go) and writes WebSocket
+batches directly through [`FollowStream`](../cli/internal/testwire/events.go),
+while [`Checker.Events`](../cli/internal/testwire/events.go) validates every
+written batch against `SessionBatch` or `CollectionBatch`. Use
+[`testwire.Events`](../cli/internal/testwire/events.go) on a plain `httptest`
+fake when a test needs to skip schema checks, and call `FollowStream.Abort` to
+drop the socket abruptly.
 
 Return refusals with `testwire.WriteProblem`. The Go end-to-end suite checks its
 requests to the real daemon with the same validator through `Checker.Transport`.

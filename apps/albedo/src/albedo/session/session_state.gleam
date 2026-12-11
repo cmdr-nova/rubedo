@@ -225,7 +225,7 @@ const draft_ms = 1000
 /// first, so the stream keeps its order.
 pub fn emit(state: State(message), event: view.Event) -> State(message) {
   case event {
-    // Internal worker signals never receive public SSE sequence numbers.
+    // Internal worker signals never receive public stream sequence numbers.
     view.Checkpoint | view.ProviderStarted | view.Responding -> state
     view.Text(..) | view.Thinking(..) -> hold(state, event)
     view.Status(status) ->
@@ -464,8 +464,8 @@ pub fn announce_glances(
 const glance_ms = 10_000
 
 /// Keep asking for sidebar reads while a client watches the stream. A timer
-/// already pending is left alone: a stream acknowledges every frame it
-/// delivers, and rearming here would push the read past every keepalive.
+/// already pending is left alone: a follow acknowledges every batch it
+/// delivers, and rearming here would push the read past every batch.
 pub fn watch_glances(state: State(message)) -> State(message) {
   case state.watchers, state.glance_timer {
     [], _ -> unwatch_glances(state)

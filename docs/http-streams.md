@@ -4,21 +4,36 @@ This reference describes session replay and collection invalidations.
 [OpenAPI](openapi.yaml) defines event variants and payload bounds.
 [HTTP API behavior](http-api-design.md) defines common HTTP rules.
 
+## Event socket
+
+Clients follow live state over one transport, the multiplexed `GET /events`
+WebSocket.
+[`http_events.gleam`](../apps/albedo/src/albedo/http/http_events.gleam) owns the
+socket and its follows, and
+[`event_command.gleam`](../apps/albedo/src/albedo/http/event_command.gleam)
+parses the commands a client sends. [OpenAPI](openapi.yaml) `getEvents` defines
+the frames. The daemon has no other live stream route.
+
+A client subscribes each follow under its own key. A `session` follow watches
+one session, and a `sessions` follow watches the session list. The daemon
+answers each batch as `{key,batch}`, ends a follow with `{key,end:true}`, and
+refuses a command with `{key,failure}`. One socket holds at most 64 follows.
+
 ## Session watch
 
 [`http_session_stream.gleam`](../apps/albedo/src/albedo/http/http_session_stream.gleam)
-owns HTTP attachment. The
+reads a session follow's batches and acknowledges delivery. The
 [session actor](../apps/albedo/src/albedo/session.gleam) captures live state and
 replay position.
 
-`GET /sessions/{session_id}/events` with `Accept: text/event-stream` watches one
-session. Initial attachment omits `after_generation` and `after_seq`, while
-reconnect sends both from the last fully consumed batch. `tail` applies when a
-snapshot is needed. JSON reads on `GET /sessions/{session_id}` return the same
-cursor pair for subsequent attachment. A successfully installed JSON session
-snapshot counts as the initial reset, so its cursor can seed the SSE watch after
-the snapshot callback succeeds. Without an installed snapshot, the client omits
-the cursor and requires a reset.
+A `session` follow names `session_id`. Initial attachment omits
+`after_generation` and `after_seq`, while reconnect sends both from the last
+fully consumed batch. `after_seq` and `tail` are JSON integers. `tail` applies
+when a snapshot is needed. JSON reads on `GET /sessions/{session_id}` return the
+same cursor pair for subsequent attachment. A successfully installed JSON
+session snapshot counts as the initial reset, so its cursor can seed the follow
+after the snapshot callback succeeds. Without an installed snapshot, the client
+omits the cursor and requires a reset.
 
 A batch uses this envelope. `snapshot` appears only with a leading reset.
 
@@ -41,17 +56,17 @@ A batch uses this envelope. `snapshot` appears only with a leading reset.
 The example shows the relevant snapshot fields. A real snapshot is the complete
 `Session` representation defined in [OpenAPI](openapi.yaml). `generation` is a
 nonempty base64url 128-bit random identity created by the session actor
-initializer, and `sequence` is a nonnegative integer in that generation. Empty
-keepalive batches carry both values and an empty `events` array. Keepalives do
-not advance the event sequence. The `data:` JSON is authoritative. This protocol
-does not use SSE `id` or automatic `Last-Event-ID` recovery.
+initializer, and `sequence` is a nonnegative integer in that generation. An
+empty batch carries both values and an empty `events` array, and does not
+advance the event sequence. The batch JSON is authoritative, and the batch
+cursor is the only resume position.
 
 The session checks generation equality before consulting numeric replay bounds.
 Missing or different generation, or an unavailable sequence, requires a durable
-snapshot reset. Malformed cursor components return `400` before headers, while a
-well-formed future or evicted cursor resets. The replay buffer retains at most
-256 events or 992 KiB, whichever bound is reached first. The daemon represents
-an oversized event by bounded history references.
+snapshot reset. A malformed cursor component refuses the follow with
+`invalid_request`, while a well-formed future or evicted cursor resets. The
+replay buffer retains at most 256 events or 992 KiB, whichever bound is reached
+first. The daemon represents an oversized event by bounded history references.
 
 ### Reset capture and active output
 
@@ -107,11 +122,11 @@ creation or input handles, reconciling them only by matching identities.
 
 Each event has `type` and `data`, its typed body. A published session event also
 has `sequence`, its position in the generation. Control events (`reset` and
-`failure`) have no sequence. Session identity is implicit in the subscribed URL.
-Events within a batch are ordered, while streams belonging to different sessions
-carry no cross-stream ordering guarantee. A failure control event appears alone,
-without a snapshot, and terminates the stream even before attachment succeeds.
-Clients never treat a failure control event as a successful reset.
+`failure`) have no sequence. Session identity is implicit in the follow. Events
+within a batch are ordered, while follows of different sessions carry no
+cross-follow ordering guarantee. A failure control event appears alone, without
+a snapshot, and ends the follow even before attachment succeeds. Clients never
+treat a failure control event as a successful reset.
 
 For example, an incremental batch appends text:
 
@@ -210,16 +225,17 @@ from history. See
 subscribes through the bounded
 [bus](../apps/albedo/src/albedo/observation/bus.gleam).
 
-`GET /sessions` with `Accept: text/event-stream` uses the same scope filters as
-the JSON collection, excluding pagination and sort. It sends invalidations, not
-transcripts or duplicate full argument payloads. Its first batch contains
-`ready` and `reset`, requiring an authoritative collection read. No cursor or
-replay promise applies to this stream.
+A `sessions` follow watches the session list. It takes `scope` as `roots` or
+`all` and defaults to `roots`. It checks the scope with the same filter as the
+JSON collection, so `all` includes child sessions and any other scope is refused
+with `invalid_request`. It sends invalidations, not transcripts or duplicate
+full argument payloads. Its first batch contains `ready` and `reset`, requiring
+an authoritative collection read. No cursor or replay promise applies to this
+follow.
 
-A `sessions` follow on the `/events` socket takes `scope` as `roots` or `all`
-and defaults to `roots`. It checks the scope with the same filter as the event
-stream, so `all` includes child sessions and any other scope is refused with
-`invalid_request`.
+The web client and the [Go client](client-api.md#live-follows) both follow over
+the socket. A client that cannot keep up with one follow ends that follow and
+resumes it from its last fully consumed cursor, as after a daemon overflow.
 
 ```json
 {
@@ -275,24 +291,26 @@ Reconnect always repeats the readiness and refresh flow.
 
 The bus queue holds at most 256 events and 1 MiB per subscriber. Mailboxes carry
 at most one outstanding wake, never full payloads. Publication uses bounded
-nonblocking admission. Session streams read the existing replay buffer rather
+nonblocking admission. Session follows read the existing replay buffer rather
 than maintaining additional payload queues. Flushes coalesce over 100 ms, and
 progress and display events have independent payload bounds.
 
-At overflow, the collection stream emits `overflow` and closes if the socket can
-still accept the signal. Closure alone also requires a refresh, because delivery
-of the final marker cannot be guaranteed to a stalled reader. The client
-refreshes by resubscribing, waiting for `ready`, and reading the authoritative
-tree, status, progress, and glances rather than appending new state to an
-obsolete graph. Disconnect and failed writes release the subscription and its
-queue.
+At overflow, the `sessions` follow sends an `overflow` batch, then its end
+frame. The end of the follow or of the socket alone also requires a refresh,
+because delivery of the final marker cannot be guaranteed to a stalled reader.
+The client refreshes by resubscribing, waiting for `ready`, and reading the
+authoritative tree, status, progress, and glances rather than appending new
+state to an obsolete graph. Disconnect and failed writes release the
+subscription and its queue.
 
-Both stream kinds send keepalives at least every five seconds when quiet.
-Sockets have bounded write waits, and publication never awaits subscriber socket
-writes. A stalled reader cannot retain an unbounded mailbox or force another
-subscriber's writes to wait behind its own. Reverse proxies must pass streaming
-responses without buffering. History, images, and large extension results remain
-bounded HTTP reads, not unsolicited stream data.
+The socket sends a `{"type":"pong"}` keepalive every 15 seconds, and answers
+each client ping the same way. A write to a stalled socket fails after a
+1-second send timeout, which closes that socket. Publication never awaits
+subscriber socket writes. Each socket writes from its own process, so a stalled
+reader cannot retain an unbounded mailbox or force another socket's writes to
+wait behind its own. Reverse proxies must pass WebSocket upgrades. History,
+images, and large extension results remain bounded HTTP reads, not unsolicited
+stream data.
 
 ## Related guides
 

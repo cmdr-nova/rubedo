@@ -1,8 +1,9 @@
 """An ordinary HTTP client can recover identified chat without CLI or private APIs.
 
-The one journey of a third-party client over the daemon's real HTTP and SSE:
-create a session, send an input and resolve a lost acknowledgement, follow the
-event stream, reconnect with the saved cursor, and read the durable history.
+The one journey of a third-party client over the daemon's real HTTP and its
+event socket: create a session, send an input and resolve a lost
+acknowledgement, follow the session on GET /events, reconnect with the saved
+cursor, and read the durable history.
 The documented routes, statuses and representations are fuzzed against
 docs/openapi.yaml by openapi_fuzz_test.py.
 """
@@ -16,6 +17,7 @@ from typing import Any
 
 import pytest
 
+from _ws_support import EventSocket
 from harness import Albedo, Provider, Reply, operation_id, text
 
 
@@ -94,69 +96,35 @@ def test_identified_chat_reconnects_and_reconciles_durable_history() -> None:
         assert duplicate_response.status == 202
         assert read_json(duplicate_response)["id"] == input_id
 
-        query = urllib.parse.urlencode(
-            {
-                "after_generation": cursor["generation"],
-                "after_seq": cursor["sequence"],
-            }
-        )
-        stream = http.client.HTTPConnection(address.hostname, address.port, timeout=20)
-        cleanup.callback(stream.close)
-        stream.request(
-            "GET",
-            resource + "/events?" + query,
-            headers={**headers, "Accept": "text/event-stream"},
-        )
-        response = stream.getresponse()
-        assert response.status == 200
-        content_type = (response.getheader("Content-Type") or "").split(";", 1)[0]
-        assert content_type == "text/event-stream"
-        release.set()
-        consumed = cursor["sequence"]
-        finished = False
-        for line in response:
-            if not line.startswith(b"data: "):
-                continue
-            assert len(line[6:].rstrip(b"\r\n")) <= 1048576
-            batch = json.loads(line[6:])
-            assert batch["generation"] == cursor["generation"]
-            sequences = [event["sequence"] for event in batch["events"]]
-            assert sequences == list(range(consumed + 1, consumed + 1 + len(sequences)))
-            assert batch["cursor"] == (sequences[-1] if sequences else consumed)
-            consumed = batch["cursor"]
-            if any(event["type"] == "turn_completed" for event in batch["events"]):
-                finished = True
-                break
-        assert finished, "watch closed without turn outcome"
-        response.close()
-        stream.close()
-
-        # Reconnect with the saved pair, never an SSE transport ID.
-        reconnect = http.client.HTTPConnection(
-            address.hostname, address.port, timeout=20
-        )
-        cleanup.callback(reconnect.close)
-        query = urllib.parse.urlencode(
-            {"after_generation": cursor["generation"], "after_seq": consumed}
-        )
-        reconnect.request(
-            "GET",
-            resource + "/events?" + query,
-            headers={**headers, "Accept": "text/event-stream"},
-        )
-        resumed = reconnect.getresponse()
-        for line in resumed:
-            if line.startswith(b"data: "):
-                assert len(line[6:].rstrip(b"\r\n")) <= 1048576
-                batch = json.loads(line[6:])
+        with EventSocket(app) as events:
+            events.follow_session(
+                "chat", session_id, after=(cursor["generation"], cursor["sequence"])
+            )
+            release.set()
+            consumed = cursor["sequence"]
+            finished = False
+            while (batch := events.next_batch("chat")) is not None:
                 assert batch["generation"] == cursor["generation"]
-                assert not any(event["type"] == "reset" for event in batch["events"])
-                assert all(event["sequence"] > consumed for event in batch["events"])
-                break
-        else:
-            pytest.fail("reconnect closed without a batch")
-        resumed.close()
-        reconnect.close()
+                sequences = [event["sequence"] for event in batch["events"]]
+                assert sequences == list(
+                    range(consumed + 1, consumed + 1 + len(sequences))
+                )
+                assert batch["cursor"] == (sequences[-1] if sequences else consumed)
+                consumed = batch["cursor"]
+                if any(event["type"] == "turn_completed" for event in batch["events"]):
+                    finished = True
+                    break
+            assert finished, "follow ended without turn outcome"
+
+        # Reconnect with the saved pair.
+        with EventSocket(app) as events:
+            events.follow_session(
+                "chat", session_id, after=(cursor["generation"], consumed)
+            )
+            batch = events.batch("chat")
+            assert batch["generation"] == cursor["generation"]
+            assert not any(event["type"] == "reset" for event in batch["events"])
+            assert all(event["sequence"] > consumed for event in batch["events"])
 
         connection.request("GET", resource + "/history", headers=headers)
         history = read_json(connection.getresponse())

@@ -3,24 +3,25 @@
 package daemon
 
 import (
-	"net/http"
+	"context"
 	"strconv"
 	"testing"
+
+	"albedo/cli/internal/testwire"
 )
 
 func TestCollectionReadyOverflowAndAtomicValidation(t *testing.T) {
 	for _, bad := range []bool{false, true} {
 		t.Run(strconv.FormatBool(bad), func(t *testing.T) {
-			conn := uncheckedConnection(t, func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path != "/sessions" || r.Header.Get("Accept") != "text/event-stream" {
-					t.Errorf("wrong collection route %s", r.URL)
+			conn := uncheckedEventsConnection(t, func(_ context.Context, cmd testwire.FollowCommand, stream *testwire.FollowStream) {
+				if cmd.Type != "sessions" {
+					t.Errorf("wrong collection follow type %q", cmd.Type)
 				}
-				w.Header().Set("Content-Type", "text/event-stream")
-				writeInitialStream(w, "agents")
+				stream.Initial("agents")
 				if bad {
-					writeBatch(w, map[string]any{"events": []any{map[string]any{"type": "mail", "data": map[string]any{"mail_id": "m", "sender_session_id": nil, "sender_label": nil, "receiver_session_id": "s", "kind": "message", "external": false, "answer": false, "notifies": true, "bytes": 1}}, map[string]any{"type": "invalidate", "data": map[string]any{"urls": []any{}, "session_ids": []any{}, "scope_dirty": "false"}}}})
+					stream.Batch(map[string]any{"events": []any{map[string]any{"type": "mail", "data": map[string]any{"mail_id": "m", "sender_session_id": nil, "sender_label": nil, "receiver_session_id": "s", "kind": "message", "external": false, "answer": false, "notifies": true, "bytes": 1}}, map[string]any{"type": "invalidate", "data": map[string]any{"urls": []any{}, "session_ids": []any{}, "scope_dirty": "false"}}}})
 				} else {
-					writeBatch(w, map[string]any{"events": []any{map[string]any{"type": "overflow", "data": map[string]any{}}}})
+					stream.Batch(map[string]any{"events": []any{map[string]any{"type": "overflow", "data": map[string]any{}}}})
 				}
 			})
 			batches := 0

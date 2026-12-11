@@ -1,8 +1,8 @@
-//// Session listing and its bounded invalidation subscription.
+//// Session listing and the bounded invalidation follow the `/events` socket
+//// opens.
 
 import albedo/http/http_acp
 import albedo/http/http_api
-import albedo/http/http_stream
 import albedo/http/http_wire
 import albedo/observation/bus
 import albedo/refusal
@@ -12,7 +12,6 @@ import albedo/session/registry.{type Config, type Message}
 import albedo/session/session_collection
 import albedo/transfer/moves
 import albedo/usage/usage
-import albedo_clock
 import albedo_sdk/http_api as sdk_http_api
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
@@ -158,7 +157,6 @@ pub fn read(
   config: Config,
   registry: Subject(Message),
   req: request.Request(BitArray),
-  live: request.Request(mist.Connection),
 ) -> response.Response(mist.ResponseData) {
   let outcome = {
     use parameters <- result.try(
@@ -180,66 +178,14 @@ pub fn read(
         "next",
       ]),
     )
-    use watching <- result.try(sdk_http_api.wants_events(req))
-    use _ <- result.try(
-      case
-        watching
-        && list.any(parameters, fn(parameter) {
-          list.contains(["sort", "limit", "next"], parameter.0)
-        })
-      {
-        True ->
-          Error(sdk_http_api.invalid(
-            "collection watch accepts scope filters without sort or pagination",
-          ))
-        False -> Ok(Nil)
-      },
-    )
+    use _ <- result.try(sdk_http_api.accepts_json(req))
     use host <- result.try(
       registry.host(registry) |> result.map_error(refusal.failure),
     )
     use filter <- result.try(collection_filter(config, host, parameters))
-    case watching {
-      True -> watch_collection(config, host, parameters, live, filter)
-      False -> page_collection(config, registry, host, req, parameters, filter)
-    }
+    page_collection(config, registry, host, req, parameters, filter)
   }
   http_api.answer(outcome)
-}
-
-fn watch_collection(
-  config: Config,
-  host: runtime.Runtime,
-  parameters: List(#(String, String)),
-  live: request.Request(mist.Connection),
-  filter: session_collection.Filter,
-) -> Result(response.Response(mist.ResponseData), sdk_http_api.Failure) {
-  use _ <- result.try(
-    session_collection.page(runtime.ledger(host), filter, None, 1)
-    |> result.map_error(refusal.failure),
-  )
-  use _ <- result.try(http_stream.configure(live.body))
-  let coded = http_stream.coded(live)
-  Ok(mist.chunked(
-    live,
-    http_stream.response(live, coded),
-    fn(subject) {
-      process.send(subject, StreamWake)
-      let _timer = albedo_clock.send_after(subject, 5000, StreamTick)
-      CollectionStream(
-        None,
-        fn() {
-          open(config, host, parameters, fn() {
-            process.send(subject, StreamWake)
-          })
-        },
-        subject,
-        http_stream.writer(live, coded),
-        True,
-      )
-    },
-    collection_stream_loop,
-  ))
 }
 
 fn page_collection(
@@ -362,23 +308,6 @@ fn collection_summary(
   Ok(http_wire.summary(durable, live, now, list.append(acp, moved)))
 }
 
-type StreamMessage {
-  StreamWake
-  StreamTick
-}
-
-type CollectionStream {
-  CollectionStream(
-    /// None until the first message: opening reads every session in scope,
-    /// which can outlast the second mist gives a chunked response to start.
-    follow: Option(Result(Follow, sdk_http_api.Failure)),
-    open: fn() -> Result(Follow, sdk_http_api.Failure),
-    subject: Subject(StreamMessage),
-    writer: http_stream.Writer,
-    initial: Bool,
-  )
-}
-
 pub fn overflow_batch() -> String {
   json.object([
     #(
@@ -395,12 +324,6 @@ pub fn overflow_batch() -> String {
     ),
   ])
   |> json.to_string
-}
-
-fn collection_overflow(writer: http_stream.Writer) -> mist.ChunkNext(a) {
-  let _sent = http_stream.send(writer, overflow_batch())
-  http_stream.close(writer)
-  mist.ChunkStop
 }
 
 /// A collection subscription owned by the process that opens it.
@@ -505,60 +428,4 @@ pub fn ack(follow: Follow, wake_consumed: Bool) -> Nil {
 
 pub fn close(follow: Follow) -> Nil {
   bus.unsubscribe(follow.subscription)
-}
-
-fn collection_stream_loop(
-  state: CollectionStream,
-  message: StreamMessage,
-  _connection: mist.Connection,
-) -> mist.ChunkNext(CollectionStream) {
-  let opened = option.lazy_unwrap(state.follow, state.open)
-  let state = CollectionStream(..state, follow: Some(opened))
-  let batch = {
-    use follow <- result.try(opened)
-    next(follow, state.initial)
-  }
-  case batch {
-    Error(_) -> {
-      let _closed = result.map(opened, close)
-      collection_overflow(state.writer)
-    }
-    Ok(batch) -> {
-      let sent = case batch, message {
-        Some(encoded), _ -> http_stream.send(state.writer, encoded)
-        None, StreamWake -> Ok(Nil)
-        None, StreamTick -> http_stream.keepalive(state.writer)
-      }
-      case sent {
-        Error(_) -> {
-          let _closed = result.map(opened, close)
-          mist.ChunkStop
-        }
-        Ok(_) -> {
-          finish_collection_step(state, opened, message)
-          mist.ChunkContinue(CollectionStream(..state, initial: False))
-        }
-      }
-    }
-  }
-}
-
-fn finish_collection_step(
-  state: CollectionStream,
-  opened: Result(Follow, sdk_http_api.Failure),
-  message: StreamMessage,
-) -> Nil {
-  case state.initial {
-    True -> process.send(state.subject, StreamWake)
-    False -> {
-      let _acked = result.map(opened, ack(_, message == StreamWake))
-      case message {
-        StreamWake -> Nil
-        StreamTick -> {
-          let _timer = albedo_clock.send_after(state.subject, 5000, StreamTick)
-          Nil
-        }
-      }
-    }
-  }
 }

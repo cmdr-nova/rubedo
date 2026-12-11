@@ -5,12 +5,14 @@
 package tui
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -57,24 +59,29 @@ func TestChatStreamRecoversOnceFromAProtocolFailureThenStops(t *testing.T) {
 	const poison = `{"generation":"` + testwire.GenerationB + `","cursor":10,"events":[{"type":"text","sequence":10,"data":{"run_id":"run-a","message_id":"message-a","text":"poison"}}]}`
 	var mu sync.Mutex
 	var cursors []string
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(testwire.Events(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/server" {
 			_, _ = io.WriteString(w, testwire.Server)
 			return
 		}
+		http.NotFound(w, r)
+	}), func(_ context.Context, cmd testwire.FollowCommand, stream *testwire.FollowStream) {
+		after := ""
+		if cmd.AfterSeq != nil {
+			after = strconv.FormatInt(*cmd.AfterSeq, 10)
+		}
 		mu.Lock()
-		cursors = append(cursors, r.URL.Query().Get("after_seq"))
+		cursors = append(cursors, after)
 		count := len(cursors)
 		mu.Unlock()
-		w.Header().Set("Content-Type", "text/event-stream")
 		if count == 1 || count == 3 {
 			// A whole history after a reset; the stream then ends as a
 			// stopping daemon's would.
 			text := map[int]string{1: "first", 3: "durable"}[count]
-			testwire.WriteBatch(w, map[string]any{"generation": testwire.GenerationA, "cursor": 1, "events": []any{map[string]any{"type": "reset", "data": map[string]any{"reason": "initial"}}, testwire.Text(1, text)}, "snapshot": testwire.Session("test", testwire.GenerationA, 0)})
+			stream.Batch(map[string]any{"generation": testwire.GenerationA, "cursor": 1, "events": []any{map[string]any{"type": "reset", "data": map[string]any{"reason": "initial"}}, testwire.Text(1, text)}, "snapshot": testwire.Session("test", testwire.GenerationA, 0)})
 			return
 		}
-		_, _ = io.WriteString(w, "data: "+poison+"\n\n")
+		stream.RawBatch([]byte(poison))
 	}))
 	t.Cleanup(server.Close)
 	m, next := streamPolicyChat(t, streamPolicyAttach(t, server))
@@ -125,10 +132,16 @@ func TestChatStreamRecoversOnceFromAProtocolFailureThenStops(t *testing.T) {
 }
 
 func TestChatStreamStopsForADeletedSession(t *testing.T) {
-	conn := commandTestConnection(t, func(w http.ResponseWriter, _ *http.Request) {
-		testwire.WriteProblem(w, http.StatusGone, "session_deleted", "the session was deleted")
+	server := testwire.NewDaemonWithEvents(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/server" {
+			_, _ = io.WriteString(w, testwire.Server)
+			return
+		}
+		http.NotFound(w, r)
+	}), func(_ context.Context, _ testwire.FollowCommand, stream *testwire.FollowStream) {
+		stream.Fail("session_deleted", "the session was deleted")
 	})
-	m, next := streamPolicyChat(t, conn)
+	m, next := streamPolicyChat(t, streamPolicyAttach(t, server))
 	result, ok := next().(ChatStreamResultMsg)
 	if !ok || result.Recovering {
 		t.Fatalf("a deleted session delivered %+v, want a final result", result)

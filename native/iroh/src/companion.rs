@@ -102,8 +102,7 @@ const CLOSE_REPLACED: u32 = 1;
 /// a burst waits only briefly.
 const MAX_STREAMS_PER_CONNECTION: usize = 32;
 /// Handlers for long-lived streams, which hold theirs until they close: the
-/// page keeps one event socket and one socket per open terminal, and falls
-/// back to one event stream per followed session only when sockets fail.
+/// page keeps one event socket and one socket per open terminal.
 /// They have their own budget so they can never take every handler and
 /// leave a short request waiting forever. Sixteen covers the event socket
 /// and fifteen terminals in one page. A long-lived stream past it is
@@ -1044,19 +1043,10 @@ struct Handlers {
     long: Arc<Semaphore>,
 }
 
-/// Whether a request holds its stream open until one side closes it: a
-/// socket, or an event stream.
+/// Whether a request holds its stream open until one side closes it, as a
+/// socket does.
 fn long_lived(request: &Request) -> bool {
-    match request {
-        Request::Socket { .. } => true,
-        Request::Http(request) => {
-            request.method.eq_ignore_ascii_case("GET")
-                && request.headers.iter().any(|(name, value)| {
-                    name.eq_ignore_ascii_case("accept")
-                        && value.to_ascii_lowercase().contains("text/event-stream")
-                })
-        }
-    }
+    matches!(request, Request::Socket { .. })
 }
 
 /// Which signer's request a stream carries, through which relay, and the
@@ -1092,7 +1082,7 @@ async fn serve_stream(
                         send,
                         503,
                         "iroh_streams_busy",
-                        "Too many sockets and event streams are open on this connection.",
+                        "Too many sockets are open on this connection.",
                     )
                     .await?;
                     send.finish()?;

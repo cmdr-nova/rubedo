@@ -66,7 +66,7 @@ func newFakeDaemon(t *testing.T) *fakeDaemon {
 
 // start serves the fake and returns a connector for the adapter.
 func (d *fakeDaemon) start() Connector {
-	server := testwire.NewDaemon(d.t, http.HandlerFunc(d.serve))
+	server := testwire.NewDaemonWithEvents(d.t, http.HandlerFunc(d.serve), d.follow)
 	// Attach as the CLI does, so optional APIs such as the catalog have the
 	// server's capabilities.
 	conn, err := daemon.Attach(d.t.Context(), daemon.ConnectionSnapshot{Port: server.Listener.Addr().(*net.TCPAddr).Port, Token: "fixture-token"}, nil)
@@ -189,8 +189,6 @@ func (d *fakeDaemon) serveSession(w http.ResponseWriter, r *http.Request, id str
 		}
 		d.mu.Unlock()
 		w.WriteHeader(http.StatusNoContent)
-	case route == "GET events":
-		d.stream(w, r, current)
 	case route == "GET history":
 		if d.history != nil {
 			d.history(current, w, r)
@@ -252,31 +250,36 @@ func highWater(rows []map[string]any) int64 {
 	return rows[len(rows)-1]["position"].(int64)
 }
 
-// stream serves the session's events until the stream ends or the client
-// goes away.
-func (d *fakeDaemon) stream(w http.ResponseWriter, r *http.Request, current *fakeSession) {
+// follow serves one GET /events WebSocket follow for a session.
+func (d *fakeDaemon) follow(ctx context.Context, cmd testwire.FollowCommand, stream *testwire.FollowStream) {
+	if cmd.Type != "session" {
+		stream.Fail("invalid_request", "fake daemon serves only session follows")
+		return
+	}
+	current := d.session(cmd.SessionID)
+	if current == nil {
+		stream.Fail("session_not_found", "session was not found")
+		return
+	}
 	events := make(chan []map[string]any, 64)
 	d.mu.Lock()
 	current.subscribers = append(current.subscribers, events)
 	ended, generation := current.ended, current.generation
 	first := map[string]any{"generation": generation, "cursor": current.sequence, "events": []any{}}
 	d.mu.Unlock()
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.WriteHeader(http.StatusOK)
-	testwire.WriteBatch(w, first)
-	w.(http.Flusher).Flush()
+	stream.Batch(first)
 	for {
 		select {
 		case batch := <-events:
 			d.mu.Lock()
 			last := batch[len(batch)-1]["sequence"]
 			d.mu.Unlock()
-			testwire.WriteBatch(w, map[string]any{"generation": generation, "cursor": last, "events": batch})
-			w.(http.Flusher).Flush()
+			stream.Batch(map[string]any{"generation": generation, "cursor": last, "events": batch})
 		case <-ended:
 			// A daemon that stops drops the connection mid-stream.
-			panic(http.ErrAbortHandler)
-		case <-r.Context().Done():
+			stream.Abort()
+			return
+		case <-ctx.Done():
 			return
 		}
 	}

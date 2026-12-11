@@ -43,7 +43,7 @@ The Go adapter keeps transport, decoding, and receipt recovery private to the
 - Bounded response reads.
 - Semantic validation.
 - Authentication recovery.
-- SSE framing and replay.
+- The `/events` WebSocket and replay.
 
 Session stream parsing stays separate from chat operations, and
 extension-specific result bodies remain explicit `json.RawMessage` values.
@@ -60,6 +60,33 @@ overrides.
 operations. [`session_stream.go`](../cli/internal/daemon/session_stream.go) and
 [`session_events.go`](../cli/internal/daemon/session_events.go) own session
 delivery and decoding.
+[`event_socket.go`](../cli/internal/daemon/event_socket.go) owns the live
+transport beneath them, and the
+[`websocket`](../cli/internal/daemon/websocket/websocket.go) package holds the
+hand-written RFC 6455 framing it uses.
+
+### Live follows
+
+The Go client follows sessions and the session collection over the daemon's
+multiplexed `GET /events` WebSocket. One `Connection` holds at most one socket,
+dialed with the connection's bearer token on its first follow and closed when
+its last follow leaves. The dial recovers a refused token or a lost daemon once,
+as a read does. `ChatClient.Stream` and `StreamAgents` keep their signatures:
+each call is one keyed follow, and a follow ends when the daemon sends `end`
+(the call returns nil), a `failure` (an `APIError` carrying its code), or the
+socket fails.
+
+One reader goroutine routes frames by key into a per-follow queue of at most 64
+batches and 4 MiB, and each caller decodes its own batches. A caller that falls
+behind that bound does not stall other follows: the client stops that follow,
+the caller consumes what was already queued, and the call returns a transient
+`StreamError`. As after the daemon's own overflow, the caller resumes from the
+last batch it fully consumed. Losing the socket, or 45 seconds without a frame
+(three missed keepalives), ends every follow the same way, and each resumes on a
+new socket. A malformed frame ends every follow on the socket as a protocol
+failure. Failure codes the daemon refuses with HTTP 429 or 503, such as
+`follow_limit` and `daemon_unavailable`, are transient, and other codes are
+terminal.
 
 ### Configuration and retries
 
@@ -75,10 +102,10 @@ turn, or stop a shared daemon.
 
 ### Streams, history, and tool progress
 
-Session SSE uses an actor generation and sequence. The client saves both only
+Session follows use an actor generation and sequence. The client saves both only
 after delivery succeeds. A reset replaces visible history and live progress,
-while older durable history remains available through paging. Collection SSE
-carries invalidations, and both initial reset and overflow require an
+while older durable history remains available through paging. Collection follows
+carry invalidations, and both initial reset and overflow require an
 authoritative refresh.
 
 History entries retain their durable `id` and `position`. Clients merge repeated

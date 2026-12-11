@@ -16,6 +16,7 @@ import urllib.parse
 from collections.abc import Iterator
 from typing import Any
 
+from _ws_support import EventSocket
 from harness import (
     ROOT,
     Albedo,
@@ -164,16 +165,10 @@ class PausedOutput:
     def _observe(self) -> None:
         text_chars = 0
         try:
-            with self.app.api(
-                f"/sessions/{self.session}/events",
-                headers={"Accept": "text/event-stream"},
-            ) as stream:
-                for line in stream:
-                    if not line.startswith(b"data: "):
-                        continue
-                    text_chars, done = self._consume_batch(
-                        json.loads(line[6:]), text_chars
-                    )
+            with EventSocket(self.app) as events:
+                events.follow_session("session", self.session)
+                while (batch := events.next_batch("session")) is not None:
+                    text_chars, done = self._consume_batch(batch, text_chars)
                     if done:
                         return
         except Exception as error:  # noqa: BLE001

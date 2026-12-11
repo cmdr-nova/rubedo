@@ -1008,37 +1008,20 @@ fn daemon_route(
       http_transfers.activate(config, registry, id, req)
     Delete, ["transfers", id, "import"] ->
       http_transfers.cancel(config, registry, id)
-    Get, ["sessions"] ->
-      http_session_collection.read(config, registry, req, live)
+    Get, ["sessions"] -> http_session_collection.read(config, registry, req)
     Put, ["sessions", id] -> http_sessions.create(config, registry, id, req)
     Post, ["sessions", id, "title-generation"] ->
       http_sessions.retitle(registry, id, req)
     Patch, ["sessions", id, "fast-mode"] ->
       http_sessions.fast_mode(registry, id, req)
     Get, ["sessions", id] ->
-      http_sessions.read(
-        config,
-        registry,
-        id,
-        req,
-        live,
-        http_sessions.Snapshot,
-      )
+      http_sessions.read(config, registry, id, req, http_sessions.Snapshot)
     Patch, ["sessions", id, "configuration"] ->
       http_sessions.patch(registry, id, req)
     Get, ["sessions", id, "configuration"] ->
-      http_sessions.read(
-        config,
-        registry,
-        id,
-        req,
-        live,
-        http_sessions.Configuration,
-      )
+      http_sessions.read(config, registry, id, req, http_sessions.Configuration)
     Get, ["sessions", id, "status"] ->
-      http_sessions.read(config, registry, id, req, live, http_sessions.Status)
-    Get, ["sessions", id, "events"] ->
-      http_sessions.read(config, registry, id, req, live, http_sessions.Events)
+      http_sessions.read(config, registry, id, req, http_sessions.Status)
 
     Delete, ["sessions", id] -> http_sessions.delete(config, registry, id, req)
     Put, ["sessions", id, "side-questions", question_id] ->
@@ -1310,7 +1293,6 @@ fn protocol_method(path: List(String)) -> response.Response(mist.ResponseData) {
     ["sessions", _, "fast-mode"] -> Some("PATCH")
     ["sessions", _, "compactions", _] -> Some("GET, PUT")
     ["sessions", _, "status"]
-    | ["sessions", _, "events"]
     | ["sessions", _, "requests"]
     | ["sessions", _, "media"]
     | ["sessions", _, "acp-plan"]

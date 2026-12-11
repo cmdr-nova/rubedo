@@ -1,4 +1,5 @@
-"""Shared RFC 6455 stdlib WebSocket test client for daemon end-to-end suites."""
+"""Shared RFC 6455 stdlib WebSocket test client for daemon end-to-end suites,
+and a client of the daemon's ``GET /events`` socket built on it."""
 
 import base64
 import contextlib
@@ -10,10 +11,14 @@ import struct
 import urllib.parse
 from collections.abc import Mapping
 from types import TracebackType
-from typing import Any
+from typing import Any, Self
 
 _WEBSOCKET_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 DEFAULT_MAX_BYTES = 1048576
+
+
+class SocketClosed(AssertionError):
+    """The WebSocket closed: a close frame, or the connection's end."""
 
 
 def accept_key(key: str) -> str:
@@ -33,15 +38,23 @@ class WebSocketClient:
         *,
         timeout: float = 20,
         params: Mapping[str, object] | None = None,
+        receive_buffer: int | None = None,
     ) -> None:
         address = urllib.parse.urlsplit(app.base)
         assert address.hostname is not None and address.port is not None, (
             f"missing host or port in base URL: {app.base!r}"
         )
         self._closed = False
-        self.socket = socket.create_connection(
-            (address.hostname, address.port), timeout
-        )
+        self.socket = socket.socket()
+        if receive_buffer is not None:
+            # Set before connecting, so the window the peer sees is small.
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, receive_buffer)
+        self.socket.settimeout(timeout)
+        try:
+            self.socket.connect((address.hostname, address.port))
+        except BaseException:
+            self.socket.close()
+            raise
         self.reader = self.socket.makefile("rb")
         target = path
         if params:
@@ -86,7 +99,7 @@ class WebSocketClient:
         client.reader = reader
         return client
 
-    def __enter__(self) -> WebSocketClient:
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(
@@ -138,9 +151,12 @@ class WebSocketClient:
         self.frame(2, data)
 
     def read_exact(self, size: int) -> bytes:
-        value = self.reader.read(size)
+        try:
+            value = self.reader.read(size)
+        except ConnectionResetError as reset:
+            raise SocketClosed("WebSocket reset") from reset
         if len(value) != size:
-            raise AssertionError("WebSocket closed before a complete frame")
+            raise SocketClosed("WebSocket closed before a complete frame")
         return value
 
     def _read_frame(
@@ -193,7 +209,7 @@ class WebSocketClient:
                 timeout=timeout, max_frame_bytes=max_message_bytes
             )
             if opcode == 8:
-                raise AssertionError(f"WebSocket closed: {payload!r}")
+                raise SocketClosed(f"WebSocket closed: {payload!r}")
             if (
                 opcode not in (0, 1)
                 or (started and opcode != 0)
@@ -208,3 +224,74 @@ class WebSocketClient:
             if fin:
                 return json.loads(message)
             started = True
+
+
+class EventSocket(WebSocketClient):
+    """The daemon's multiplexed ``GET /events`` socket (docs/openapi.yaml
+    ``getEvents``): keyed session and session-list follows."""
+
+    def __init__(
+        self, app: Any, *, timeout: float = 20, receive_buffer: int | None = None
+    ) -> None:
+        super().__init__(app, "/events", timeout=timeout, receive_buffer=receive_buffer)
+
+    def follow_session(
+        self,
+        key: str,
+        session_id: str,
+        *,
+        after: tuple[str, int] | None = None,
+        tail: int | None = None,
+    ) -> None:
+        """Follow one session, resuming after ``(generation, sequence)``."""
+        command: dict[str, object] = {
+            "key": key,
+            "type": "session",
+            "session_id": session_id,
+        }
+        if after is not None:
+            command["after_generation"], command["after_seq"] = after
+        if tail is not None:
+            command["tail"] = tail
+        self.send_json(**command)
+
+    def follow_sessions(self, key: str, scope: str = "all") -> None:
+        """Follow the session list."""
+        self.send_json(key=key, type="sessions", scope=scope)
+
+    def next_batch(self, key: str, timeout: float | None = None) -> Any:
+        """The next batch for ``key``, or None once its follow ends or the
+        socket closes. A refused follow raises; frames for other keys and
+        keepalives are skipped."""
+        while True:
+            try:
+                reply = self.receive_json(timeout=timeout)
+            except SocketClosed:
+                return None
+            if reply.get("key") != key:
+                continue
+            if "failure" in reply:
+                raise AssertionError(f"follow {key} refused: {reply['failure']}")
+            if reply.get("end"):
+                return None
+            return reply["batch"]
+
+    def batch(self, key: str, timeout: float | None = None) -> Any:
+        """The next batch for ``key``; the follow must still be open."""
+        batch = self.next_batch(key, timeout)
+        if batch is None:
+            raise AssertionError(f"follow {key} ended while the client waited")
+        return batch
+
+
+def session_batch(
+    app: Any,
+    session_id: str,
+    *,
+    after: tuple[str, int] | None = None,
+    tail: int | None = None,
+) -> Any:
+    """The first batch of a new follow of one session."""
+    with EventSocket(app) as events:
+        events.follow_session("session", session_id, after=after, tail=tail)
+        return events.batch("session")

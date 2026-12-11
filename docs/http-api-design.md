@@ -13,10 +13,9 @@ adding an operation.
 ## Contract boundaries
 
 Resources group domain operations rather than matching individual screens.
-Session snapshots and collection reads return JSON, while SSE endpoints such as
-`/sessions/{session_id}/events` and `/sessions` (with
-`Accept: text/event-stream`) deliver live updates. Ordinary HTTP requests
-perform changes.
+Session snapshots and collection reads return JSON, while the `GET /events`
+WebSocket delivers live updates for sessions and the session list. Ordinary HTTP
+requests perform changes.
 
 An input ID identifies submitted intent across retries. A stream cursor
 identifies an actor lifetime and position. A transcript checkpoint identifies
@@ -38,11 +37,8 @@ provider-private or extension-specific data inside typed envelopes. A client may
 ignore unknown response fields, but it must validate required fields and known
 variants.
 
-An SSE event's `data` is a string containing JSON. Decode it before validating
-the declared `contentSchema`, because validating the outer string does not
-validate its contents. OpenAPI's byte-limit annotations also require runtime
-checks, since JSON Schema `maxLength` counts Unicode code points rather than
-encoded bytes.
+OpenAPI's byte-limit annotations require runtime checks, since JSON Schema
+`maxLength` counts Unicode code points rather than encoded bytes.
 
 The [contribution guide](contributing-api.md) separates required validation work
 from the [existing verification evidence](#verification).
@@ -82,7 +78,7 @@ enum lists.
 3. Read the selected session. Install its history, pending inputs, status,
    progress, and cursor together. Record a deliberate opening with one
    identified visit. Background reads do not count.
-4. Watch `/sessions/{session_id}/events` as SSE, passing the installed cursor
+4. Follow the session on the `GET /events` socket, passing the installed cursor
    pair. Apply subsequent events, or replace the daemon-derived view on reset.
 5. Send a message with an identified input `PUT`. Keep its local handle until
    the returned decision or matching stream event resolves it. Cancellation
@@ -100,7 +96,7 @@ read the protected discovery record, while other clients receive both values
 through explicit connection setup. No API method reads client installation
 files, launches a daemon, or replaces one.
 
-Every platform request, including SSE, uses
+Every platform request, including the event socket's upgrade, uses
 `Authorization: Bearer <daemon-token>`. The token grants operator access to this
 daemon. This protocol has no user accounts, tenant isolation, or session ACLs,
 and provider OAuth accounts are model-provider credentials rather than daemon
@@ -115,11 +111,6 @@ nothing.
 The default listener remains loopback. Connections across an untrusted network
 require HTTPS or an encrypted tunnel. Tokens never appear in URLs, response
 bodies, diagnostic logs, or stream events.
-
-Browser clients use `fetch` for JSON and SSE so they can send the authorization
-header, because native `EventSource` does not expose arbitrary request headers.
-[The SSE specification](https://html.spec.whatwg.org/multipage/server-sent-events.html#the-eventsource-interface)
-defines its constructor and stream format.
 
 Browser access uses an operator-configured list of exact allowed origins, which
 the daemon reads at startup from the comma-separated `ALBEDO_HTTP_ORIGINS`. An
@@ -182,7 +173,7 @@ limit declared on an OpenAPI operation:
 - Input admission allows up to 100,200,000 bytes, leaving room for ten encoded
   images and 20 MiB of decoded generic files.
 - Raw media uploads allow up to 20 MiB.
-- JSON responses and SSE data frames allow up to 1 MiB.
+- JSON responses and event socket frames allow up to 1 MiB.
 
 HTTP body framing accepts valid fixed-length and chunked requests and enforces
 the route's byte limit while reading. Ambiguous framing, unsupported content
@@ -192,23 +183,21 @@ daemon answers that request with `Connection: close` and discards the trailing
 bytes unread so the client resends them on a new connection.
 
 `zstd` is the only supported content coding. The daemon compresses JSON or text
-responses of at least 1 KiB when `Accept-Encoding` admits `zstd`, and also
-compresses session and collection event streams, flushing after every frame.
-Limits and `ETag` values describe the decoded representation, and compressed
-responses add `Vary: Accept-Encoding`. Image resources are never compressed.
+responses of at least 1 KiB when `Accept-Encoding` admits `zstd`. It never
+compresses a streamed body. Limits and `ETag` values describe the decoded
+representation, and compressed responses add `Vary: Accept-Encoding`. Image
+resources are never compressed.
 
-The daemon requires OTP 29, whose `zstd` can flush a stream between frames.
 Frames use a 64 KiB window (`windowLog 16` in `albedo_http_api`) instead of
 level 1's 512 KiB default. That window size bounds the memory a client's decoder
-must hold, because an event stream keeps one decoder for the client's whole
-life.
+must hold.
 
 When `GET /server` lists the `zstd_requests` capability, a request body may use
 `Content-Encoding: zstd`. The body must be a single frame that declares its
 decoded size, and that size must fit the route's limit. Any other `zstd` request
 returns `400`. The CLI compresses bodies of 16 KiB or more, and a paired
-browser's bindings request `zstd` responses other than event streams and decode
-them. See [Paired browser](../robot-docs/web.md#paired-browser).
+browser's bindings request `zstd` responses and decode them. See
+[Paired browser](../robot-docs/web.md#paired-browser).
 
 Lists return `{ "items": [], "next": null }`. `next` is an opaque continuation
 token tied to the query and representation, including `limit`. Follow-up
@@ -280,8 +269,8 @@ the common envelope.
 | 503    | Owner, storage, or upstream preparation is unavailable                               |
 
 All authenticated data responses use `Cache-Control: no-store`. Clients may keep
-in-memory resource state and validators. Errors after SSE headers use the stream
-failure contract rather than pretending to change the HTTP status.
+in-memory resource state and validators. A follow that fails after it starts
+uses the stream failure contract rather than an HTTP status.
 
 ### Retries and cancellation
 
@@ -781,7 +770,7 @@ immutable-intent comparison and removes it when the record expires.
 OAuth callbacks stay on provider-required daemon-owned loopback listeners and
 validate provider state and PKCE where the provider supports it. Manual callback
 input preserves remote-client usability. Secrets and callback codes stay out of
-logs and SSE. Selecting an account updates a provider profile through
+logs and stream events. Selecting an account updates a provider profile through
 `/settings`. `DELETE /auth/accounts/{account_id}` refuses removal while a saved
 profile still references it, and never interrupts a running request using
 captured credentials.

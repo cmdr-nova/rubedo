@@ -186,8 +186,8 @@ or byte bound.
 A hook targets one session, and its target is immutable. Editable configuration
 has a separate validator from changing delivery observations. Creation and
 rotation return a secret only in that operation response. Stored secrets do not
-appear in ordinary reads, logs, or SSE. Rotation and configuration changes use
-the observed `If-Match`.
+appear in ordinary reads, logs, or stream events. Rotation and configuration
+changes use the observed `If-Match`.
 
 OpenAPI defines configuration fields, input bounds, and secret-generation
 requests. [Webhooks](../extensions/webhooks/README.md) links the signature and

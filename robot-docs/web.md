@@ -485,12 +485,11 @@ unaccepted, and lets further requests wait in the browser until a stream
 finishes. Do not reset a stream for exceeding that budget because the page
 caches a failed artifact file as missing.
 
-Sockets and event streams hold their stream until closing, so they use a
-separate budget of 16 per connection (one event socket and fifteen terminals). A
-long-lived stream past that limit receives an immediate 503 problem with code
-`iroh_streams_busy`, because waiting would block short request handlers. Do not
-let long-lived streams share the short budget, or one event socket and 31
-terminals would stall every short request.
+Sockets hold their stream until closing, so they use a separate budget of 16 per
+connection (one event socket and fifteen terminals). A socket past that limit
+receives an immediate 503 problem with code `iroh_streams_busy`, because waiting
+would block short request handlers. Do not let sockets share the short budget,
+or one event socket and 31 terminals would stall every short request.
 
 The [transport test](../native/iroh/src/transport_test.rs) exercises the serving
 loop over a local iroh connection against a stand-in daemon. When the binding
@@ -521,17 +520,9 @@ response headers, reporting those two timeouts as distinct HTTP problems.
 
 Paired responses cross the relay compressed. `IrohClient::request` in the
 [bindings](../native/iroh/src/browser.rs) adds `accept-encoding: zstd` unless
-the request specifies its own `accept-encoding` or the daemon could answer with
-an event stream. The daemon streams only when `Accept` gives `text/event-stream`
-a quality above zero by name, through `text/*`, or through `*/*`.
-
-Using the daemon's rules in
-[`accept.gleam`](../packages/albedo_web/src/albedo_web/accept.gleam), the
-bindings omit `zstd` when any `Accept` field could select an event stream or
-when the daemon would refuse the field. A request with no `Accept` header asks
-for `zstd`, because the page names `text/event-stream` on every event stream it
-opens. `albedo-iroh` forwards `accept-encoding` and `content-encoding`
-unchanged, and the daemon compresses JSON and text replies per
+the request specifies its own `accept-encoding`. `albedo-iroh` forwards
+`accept-encoding` and `content-encoding` unchanged, and the daemon compresses
+JSON and text replies per
 [encoding rules](../docs/http-api-design.md#encoding-limits-and-pagination).
 
 The bindings parse every `content-encoding` header field in order as one list.
@@ -569,11 +560,10 @@ The decoder processes one block at a time with bounded memory:
   or refused body fails only that request with an `IrohTransportError`.
 
 Because `ruzstd` holds back a frame's newest window until the frame finishes, a
-flushed server-sent event would wait for later output. Requests that could
-receive an event stream therefore request identity encoding (though paired pages
-follow sessions over the event socket today and never fall back to an event
-stream). Do not request `zstd` on any stream that must deliver chunks as they
-arrive. Request bodies and socket messages are not compressed.
+coded stream would hold back its newest output. The daemon codes only whole
+bodies, and live follows travel on the event socket, whose messages are not
+compressed. Do not request `zstd` on any stream that must deliver chunks as they
+arrive. Request bodies are not compressed.
 
 ### Paired operations, retirement, and relay moves
 
@@ -1174,15 +1164,16 @@ Deletion removes every version. If the request fails, the dialog can refresh the
 list so the user can check whether the artifact still exists.
 
 [`stream.ts`](../web/src/lib/stream.ts) validates batches for session and
-collection follows on both transports. A session reset applies its snapshot
-before any events that follow it in the batch. The client ignores event types it
-does not consume and still advances the session cursor after handling the batch.
+collection follows, which travel on one event socket. A session reset applies
+its snapshot before any events that follow it in the batch. The client ignores
+event types it does not consume and still advances the session cursor after
+handling the batch.
 
 Each WebSocket attachment has its own key. On resume, the browser keeps the last
 consumed cursor and ignores frames for the stopped attachment, including its end
-acknowledgement. Terminal failure batches leave that cursor intact. With SSE
-fallback, hiding the tab cancels foreground follows waiting for a connection
-slot as well as open connections.
+acknowledgement. Terminal failure batches leave that cursor intact. A socket
+that closes, including one that never opened, reconnects with capped backoff
+while any follow is active. The client has no other transport.
 
 ### Artifact frames and inline displays
 

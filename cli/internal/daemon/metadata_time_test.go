@@ -4,27 +4,23 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"testing"
 	"time"
 
 	"albedo/cli/internal/presentation"
+	"albedo/cli/internal/testwire"
 )
 
 func TestMetadataDatesProduceCorrectAges(t *testing.T) {
 	activity := time.Date(2026, 9, 20, 12, 30, 0, 123456789, time.UTC)
-	conn := controlledConnection(t, func(w http.ResponseWriter, r *http.Request) {
+	conn := controlledEventsConnection(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/sessions/s", "/sessions/s/events":
+		case "/sessions/s":
 			session := canonicalSession("s", generationA, 0)
 			session["activity_at"] = activity.Format(time.RFC3339Nano)
-			if r.Header.Get("Accept") == "text/event-stream" {
-				session["usage"].(map[string]any)["observed_at"] = activity.Format(time.RFC3339Nano)
-				w.Header().Set("Content-Type", "text/event-stream")
-				writeBatch(w, map[string]any{"generation": generationA, "cursor": 0, "snapshot": session, "events": []any{map[string]any{"type": "reset", "data": map[string]any{"reason": "initial"}}}})
-				return
-			}
 			_ = json.NewEncoder(w).Encode(session)
 		case "/workspaces":
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -38,6 +34,11 @@ func TestMetadataDatesProduceCorrectAges(t *testing.T) {
 		default:
 			t.Errorf("unexpected request: %s", r.URL)
 		}
+	}, func(_ context.Context, _ testwire.FollowCommand, stream *testwire.FollowStream) {
+		session := canonicalSession("s", generationA, 0)
+		session["activity_at"] = activity.Format(time.RFC3339Nano)
+		session["usage"].(map[string]any)["observed_at"] = activity.Format(time.RFC3339Nano)
+		stream.Batch(map[string]any{"generation": generationA, "cursor": 0, "snapshot": session, "events": []any{map[string]any{"type": "reset", "data": map[string]any{"reason": "initial"}}}})
 	})
 	session, err := GetSession(t.Context(), conn, "s")
 	if err != nil {

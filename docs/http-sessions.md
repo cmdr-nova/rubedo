@@ -14,9 +14,10 @@ projects session reads. [Session ownership](../robot-docs/sessions.md) describes
 the actor behind them.
 
 Protocol 5 uses separate operations for the snapshot at `/sessions/{id}`,
-configuration at `/sessions/{id}/configuration`, live status at
-`/sessions/{id}/status`, and SSE at `/sessions/{id}/events`. The old `view`
-selectors and snapshot-route SSE negotiation are not supported.
+configuration at `/sessions/{id}/configuration`, and live status at
+`/sessions/{id}/status`. Live events arrive on a session follow of the
+[event socket](http-streams.md#event-socket). The old `view` selectors are not
+supported.
 
 Each summary captures its live status, progress, activity, and cursor together.
 A family address stays stable when a display name changes. Configuration has a
@@ -87,7 +88,7 @@ clients retain that validator when queuing a change. A family query also returns
 `parent_id`, `address`, and `depth`, with no second agent identity or graph
 endpoint. Clients can traverse all pages.
 
-`Accept: text/event-stream` selects the
+A `sessions` follow on the event socket is the
 [collection watch](http-streams.md#collection-watch-and-overload).
 
 ## Creation, forks, and children

@@ -41,15 +41,20 @@ fn key() -> Generator(String) {
   ])
 }
 
-/// A count sent as a JSON integer or as its decimal string.
+/// A count sent as a JSON integer.
 fn count(name: String) -> Generator(Option(#(Field, #(String, String)))) {
   qcheck.option_from(
-    qcheck.map2(qcheck.bounded_int(0, 300), qcheck.bool(), fn(n, as_text) {
-      let value = case as_text {
-        True -> json.string(int.to_string(n))
-        False -> json.int(n)
-      }
-      #(#(name, value), #(name, int.to_string(n)))
+    qcheck.map(qcheck.bounded_int(0, 300), fn(n) {
+      #(#(name, json.int(n)), #(name, int.to_string(n)))
+    }),
+  )
+}
+
+/// A replay generation, which is a string.
+fn generation() -> Generator(Option(#(Field, #(String, String)))) {
+  qcheck.option_from(
+    qcheck.map(qcheck.string(), fn(text) {
+      #(#("after_generation", json.string(text)), #("after_generation", text))
     }),
   )
 }
@@ -86,7 +91,7 @@ fn valid() -> Generator(Valid) {
         key(),
         qcheck.string(),
         count("tail"),
-        count("after_generation"),
+        generation(),
         count("after_seq"),
         fn(key, id, tail, generation, sequence) {
           let optional = option.values([tail, generation, sequence])
@@ -246,4 +251,28 @@ pub fn arbitrary_text_never_crashes_the_parser_test() -> Nil {
     False -> Nil
   }
   assert string.code_unit_size(event_command.error_key(text)) <= 128
+}
+
+/// `tail` and `after_seq` are JSON integers: one sent as its decimal string
+/// is refused rather than read.
+pub fn a_count_sent_as_text_is_refused_test() -> Nil {
+  use #(name, n) <- albedo_property.run(
+    50,
+    qcheck.tuple2(
+      qcheck.from_generators(qcheck.constant("tail"), [
+        qcheck.constant("after_seq"),
+      ]),
+      qcheck.bounded_int(0, 300),
+    ),
+  )
+  let text =
+    json.object([
+      #("type", json.string("session")),
+      #("key", json.string("k")),
+      #("session_id", json.string("s")),
+      #(name, json.string(int.to_string(n))),
+    ])
+    |> json.to_string
+  let assert Error(_) = event_command.parse(text)
+  Nil
 }

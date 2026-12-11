@@ -34,7 +34,7 @@ fn compress(data: BytesTree) -> BytesTree
 pub fn decompress(data: BitArray, limit: Int) -> Result(BitArray, Nil)
 
 /// Whether the request's Accept-Encoding admits zstd.
-pub fn accepts(req: Request(a)) -> Bool {
+fn accepts(req: Request(a)) -> Bool {
   request.get_header(req, "accept-encoding")
   |> result.map(accepts_zstd)
   |> result.unwrap(False)
@@ -79,44 +79,4 @@ fn vary(reply: Response(a)) -> Response(a) {
     Error(_) -> "Accept-Encoding"
   }
   response.set_header(reply, "vary", value)
-}
-
-/// The coding of one event stream, owned by the process that writes it.
-pub opaque type Stream {
-  Identity
-  Zstd(context: Context)
-}
-
-type Context
-
-@external(erlang, "albedo_http_api", "zstd_stream")
-fn context() -> Context
-
-@external(erlang, "albedo_http_api", "zstd_flush")
-fn flush(context: Context, data: BitArray) -> BytesTree
-
-@external(erlang, "albedo_http_api", "zstd_end")
-fn finish(context: Context) -> BytesTree
-
-/// Starts a stream's coding. A zstd context works only in the process that
-/// created it, so the stream process itself must call this.
-pub fn start(coded: Bool) -> Stream {
-  use <- bool.guard(when: !coded, return: Identity)
-  Zstd(context())
-}
-
-/// One chunk, flushed so the client can decode it without waiting.
-pub fn chunk(coding: Stream, data: BitArray) -> BitArray {
-  case coding {
-    Identity -> data
-    Zstd(context) -> bytes_tree.to_bit_array(flush(context, data))
-  }
-}
-
-/// The bytes that close the stream's frame; identity has none.
-pub fn close(coding: Stream) -> Result(BitArray, Nil) {
-  case coding {
-    Identity -> Error(Nil)
-    Zstd(context) -> Ok(bytes_tree.to_bit_array(finish(context)))
-  }
 }

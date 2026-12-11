@@ -33,9 +33,11 @@ fn follow_key() -> decode.Decoder(String) {
   }
 }
 
-fn parameter(name: String) -> decode.Decoder(Option(#(String, String))) {
-  let value =
-    decode.one_of(decode.string, [decode.map(decode.int, int.to_string)])
+/// An optional command field as the query parameter its follow validates.
+fn parameter(
+  name: String,
+  value: decode.Decoder(String),
+) -> decode.Decoder(Option(#(String, String))) {
   decode.optional_field(
     name,
     None,
@@ -86,9 +88,13 @@ fn command() -> decode.Decoder(Command) {
         {
           use key <- decode.field("key", follow_key())
           use id <- decode.field("session_id", decode.string)
-          use tail <- decode.then(parameter("tail"))
-          use generation <- decode.then(parameter("after_generation"))
-          use sequence <- decode.then(parameter("after_seq"))
+          let integer = decode.map(decode.int, int.to_string)
+          use tail <- decode.then(parameter("tail", integer))
+          use generation <- decode.then(parameter(
+            "after_generation",
+            decode.string,
+          ))
+          use sequence <- decode.then(parameter("after_seq", integer))
           let parameters =
             list.filter_map([tail, generation, sequence], option.to_result(
               _,

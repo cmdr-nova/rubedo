@@ -37,8 +37,8 @@ changing a wire contract.
 
 Edit the OpenAPI operation and shared schemas. Define required, optional, and
 nullable fields explicitly, and declare byte limits as well as character limits
-where needed. For SSE, validate the JSON inside `data`, not just the outer
-string.
+where needed. For a streamed response, such as the proxy's, validate the JSON
+inside each `data` field, not just the outer string.
 
 A change under `/sessions/{session_id}` also sets `x-albedo-acp-other-clients`
 to `refused` when only the editor holding an ACP session's attachment may make

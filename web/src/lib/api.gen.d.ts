@@ -526,26 +526,28 @@ export interface paths {
         /**
          * Upgrade to multiplexed live session events
          * @description WebSocket upgrade endpoint, authenticated by the same bearer token and origin
-         *     policy as other daemon routes. A socket owns at most 64 keyed follows.
-         *     Client text frames are JSON objects: {key,type:"session",session_id,tail:0,
-         *     after_generation?,after_seq?}, {key,type:"sessions",scope:"roots" or "all"},
-         *     {key,type:"stop"}, or {type:"ping"}. Keys contain 1 to 128 UTF-8 bytes.
-         *     Session replay and tail validation match GET /sessions/{session_id} SSE.
-         *     Subscribing an existing key releases that follow first, so a refused
-         *     replacement leaves the key without one. after_seq accepts an
-         *     integer or its decimal string; tail defaults to 100 and is at most 200.
-         *     Server text frames are {key,batch:<unchanged SSE batch>}: session batches
-         *     carry generation,cursor,events and optional snapshot; collection batches
-         *     carry events. A successful send acknowledges its session cursor. A follow
-         *     ending (including stop, deletion, failure or overflow) sends {key,end:true}.
-         *     Invalid commands and admission refusals send {key,failure:{code,detail}}, which ends
-         *     the key like an end frame;
-         *     malformed commands without a usable key use an empty key. Session failures
-         *     and collection overflow retain their SSE batch before the end frame.
-         *     Ping replies and 15-second keepalives are {type:"pong"}. Commands are at
-         *     most 4096 UTF-8 bytes; response frames are at most 1 MiB. Unsubscribe and
-         *     socket closure release watches. Clients reconnect a follow with its last
-         *     fully consumed cursor. Existing SSE routes remain available.
+         *     policy as other daemon routes. It is the only live stream: clients follow
+         *     sessions and the session collection here. A socket owns at most 64 keyed
+         *     follows. Client text frames are JSON objects:
+         *     {key,type:"session",session_id,tail?,after_generation?,after_seq?},
+         *     {key,type:"sessions",scope:"roots" or "all"}, {key,type:"stop"}, or
+         *     {type:"ping"}. Keys contain 1 to 128 UTF-8 bytes. tail and after_seq are
+         *     JSON integers; tail defaults to 100 and is at most 200. A session follow
+         *     sends after_generation and after_seq together, from the last fully
+         *     consumed batch, to resume; a malformed cursor is refused, and a future
+         *     or evicted one resets. Subscribing an existing key releases that follow
+         *     first, so a refused replacement leaves the key without one.
+         *     Server text frames are {key,batch}: a SessionBatch for a session follow
+         *     and a CollectionBatch for a sessions follow. A successful send
+         *     acknowledges its session cursor. A follow ending (including stop,
+         *     deletion, failure or overflow) sends {key,end:true}. Invalid commands
+         *     and admission refusals send {key,failure:{code,detail}}, which ends the
+         *     key like an end frame; malformed commands without a usable key use an
+         *     empty key. A session failure batch or a collection overflow batch
+         *     precedes its end frame. Ping replies and 15-second keepalives are
+         *     {type:"pong"}. Commands are at most 4096 UTF-8 bytes; response frames
+         *     are at most 1 MiB. Unsubscribe and socket closure release watches.
+         *     Clients reconnect a follow with its last fully consumed cursor.
          */
         get: operations["getEvents"];
         put?: never;
@@ -899,7 +901,7 @@ export interface paths {
         };
         /**
          * Browse sessions or watch collection changes
-         * @description JSON defaults to roots, or all with parent/family. Parent and family are exclusive. Explicit roots with either is invalid. `children` lists child sessions, which needs scope all. `search` matches a title, an id prefix, or the last segment of the working directory. SSE accepts the same scope filters, excluding sort/limit/next; no cursor or replay. Subscribe, wait for ready, then read pages. Closure or overflow repeats this flow.
+         * @description JSON defaults to roots, or all with parent/family. Parent and family are exclusive. Explicit roots with either is invalid. `children` lists child sessions, which needs scope all. `search` matches a title, an id prefix, or the last segment of the working directory. A `sessions` follow on GET /events watches the list. Subscribe, wait for ready, then read pages. Closure or overflow repeats this flow.
          */
         get: operations["listSessions"];
         put?: never;
@@ -2953,23 +2955,6 @@ export interface paths {
         };
         /** Read session status */
         get: operations["getSessionStatus"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/sessions/{session_id}/events": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Read session events */
-        get: operations["watchSession"];
         put?: never;
         post?: never;
         delete?: never;
@@ -6878,30 +6863,6 @@ export interface components {
         } | {
             events: components["schemas"]["CollectionOverflowEvent"][];
         };
-        /**
-         * @description One parsed SSE event. Decode data as JSON and validate SessionBatch separately; contentSchema is not asserted by ordinary JSON Schema validation. No event, id or retry fields are emitted.
-         * @example {
-         *       "data": "{\"generation\":\"J6kYj6IGcXyP3eMIp-WL3A\",\"cursor\":0,\"events\":[{\"type\":\"reset\",\"data\":{\"reason\":\"initial\"}}],\"snapshot\":{\"id\":\"01a0fcea-2b00-7000-8000-000000000001\",\"name\":\"New session\",\"automatic_name\":\"New session\",\"workspace\":\"/workspace/project\",\"location\":{\"host\":null,\"user\":null,\"path\":\"/workspace/project\",\"label\":null},\"parent_id\":null,\"root_id\":\"01a0fcea-2b00-7000-8000-000000000001\",\"address\":null,\"depth\":0,\"closed\":false,\"created_at\":\"2026-10-02T14:00:00Z\",\"activity_at\":\"2026-10-02T14:00:00Z\",\"provider_profile\":\"personal\",\"model\":\"example-model\",\"effort\":null,\"status\":{\"phase\":\"idle\",\"run_id\":null,\"interrupt_requested\":false,\"blocking_reason\":null},\"preview\":{\"text\":\"\",\"transcript_count\":0,\"truncated\":false},\"preferences\":{\"pinned\":false,\"pin_order\":null,\"archived\":false,\"opens\":0},\"current_progress\":[],\"activity\":{\"lines\":[],\"output_scalars\":0,\"output_utf8_bytes\":0,\"observed_at\":\"2026-10-02T14:00:00Z\",\"latest_input\":null,\"latest_answer\":null},\"cursor\":{\"generation\":\"J6kYj6IGcXyP3eMIp-WL3A\",\"sequence\":0},\"creation\":{\"submitted\":{\"kind\":\"new\",\"workspace\":\"/workspace/project\",\"name\":null,\"provider_profile\":null,\"model\":null,\"effort\":null},\"resolved\":{\"workspace\":\"/workspace/project\",\"provider_profile\":\"personal\",\"model\":\"example-model\",\"effort\":null}},\"family_revision\":\"family-1\",\"kernel\":{\"instance_id\":null,\"state\":\"none\",\"stage\":null,\"build\":null,\"stale\":false,\"staleness_reasons\":[],\"live_job_count\":0,\"running_jobs\":[]},\"pending_inputs\":[],\"input_order\":0,\"usage\":{\"model\":null,\"observed_at\":null,\"prompt_tokens\":null,\"cached_prompt_tokens\":null,\"cache_write_tokens\":null,\"completion_tokens\":null,\"total_tokens\":null,\"elapsed_ms\":null,\"tokens_per_second\":null,\"cache_fade\":[]},\"history\":{\"items\":[],\"older\":null,\"newer\":null,\"high_water\":0},\"glances\":[],\"effective_selection\":{\"extensions\":{},\"skills\":{},\"instructions\":{},\"mcp\":{}},\"context_window\":null,\"configuration_etag\":\"\\\"session-config-1\\\"\",\"role\":\"root\",\"fast\":false}}"
-         *     }
-         * @example {
-         *       "data": "{\"generation\":\"J6kYj6IGcXyP3eMIp-WL3A\",\"cursor\":1,\"events\":[{\"type\":\"input\",\"sequence\":1,\"data\":{\"input\":{\"id\":\"01a0fcea-2b00-7000-8000-000000000002\",\"session_id\":\"01a0fcea-2b00-7000-8000-000000000001\",\"kind\":\"message\",\"admission\":\"accepted\",\"http_status\":202,\"problem\":null,\"accepted_at\":\"2026-10-02T14:00:00Z\",\"acceptance_order\":1,\"delivery\":\"pending\",\"blocking_reason\":null,\"transcript_position\":null,\"turn\":null,\"client_id\":\"draft-1\"}}}]}"
-         *     }
-         */
-        SessionSSE: {
-            data: string;
-        };
-        /**
-         * @description One parsed SSE event. Decode data as JSON and validate CollectionBatch separately; contentSchema is not asserted by ordinary JSON Schema validation. No event, id or retry fields are emitted.
-         * @example {
-         *       "data": "{\"events\":[{\"type\":\"ready\",\"data\":{}},{\"type\":\"reset\",\"data\":{\"reason\":\"initial\"}}]}"
-         *     }
-         * @example {
-         *       "data": "{\"events\":[{\"type\":\"activity\",\"data\":{\"session_id\":\"01a0fcea-2b00-7000-8000-000000000001\",\"cursor\":{\"generation\":\"J6kYj6IGcXyP3eMIp-WL3A\",\"sequence\":0},\"status\":{\"phase\":\"idle\",\"run_id\":null,\"interrupt_requested\":false,\"blocking_reason\":null},\"current_progress\":[],\"activity\":{\"lines\":[],\"output_scalars\":0,\"output_utf8_bytes\":0,\"observed_at\":\"2026-10-02T14:00:00Z\",\"latest_input\":null,\"latest_answer\":null}}}]}"
-         *     }
-         */
-        CollectionSSE: {
-            data: string;
-        };
         WorkItem: {
             id: components["schemas"]["ID"];
             workspace: components["schemas"]["Workspace"];
@@ -9549,7 +9510,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionPage"];
-                    "text/event-stream": unknown;
                 };
             };
             400: components["responses"]["Problem400"];
@@ -14727,42 +14687,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionStatusRead"];
-                };
-            };
-            400: components["responses"]["Problem400"];
-            401: components["responses"]["Problem401"];
-            403: components["responses"]["Problem403"];
-            404: components["responses"]["Problem404"];
-            405: components["responses"]["Problem405"];
-            406: components["responses"]["Problem406"];
-            410: components["responses"]["Problem410"];
-            503: components["responses"]["Problem503"];
-        };
-    };
-    watchSession: {
-        parameters: {
-            query?: {
-                tail?: number;
-                after_generation?: components["schemas"]["Generation"];
-                after_seq?: components["schemas"]["Counter"];
-            };
-            header?: never;
-            path: {
-                session_id: components["schemas"]["ID"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful result. */
-            200: {
-                headers: {
-                    ETag: components["headers"]["ETag"];
-                    Vary: components["headers"]["Vary"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/event-stream": unknown;
                 };
             };
             400: components["responses"]["Problem400"];

@@ -15,7 +15,7 @@ access control. Regenerate them with `go -C cli generate ./internal/daemon`.
 2. Generate a separate UUIDv7 for the input. Send
    `PUT /sessions/{session_id}/inputs/{input_id}` with `kind: "message"` and
    `text`. Acceptance does not mean the turn finished.
-3. Read `GET /sessions/{session_id}/events` with `Accept: text/event-stream`.
+3. Open the `GET /events` WebSocket and send a `session` follow for the session.
    Apply a complete reset snapshot before later events. On reconnect, send the
    last delivered generation and sequence as `after_generation` and `after_seq`.
    A reset replaces the old cursor. Never advance a cursor past a rejected

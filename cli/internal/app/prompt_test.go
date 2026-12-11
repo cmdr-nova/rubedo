@@ -53,34 +53,38 @@ func promptEntry(id, text, run string, position int64) map[string]any {
 
 func TestPromptFollowsCombinedSubmissionThroughRetryAndCompletion(t *testing.T) {
 	submitted := make(chan string, 1)
-	server := testwire.NewDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := testwire.NewDaemonWithEvents(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/sessions/test/inputs/"):
 			id := strings.TrimPrefix(r.URL.Path, "/sessions/test/inputs/")
 			submitted <- id
 			w.WriteHeader(http.StatusAccepted)
 			_ = json.NewEncoder(w).Encode(testwire.Input("test", id, "message", "pending"))
-		case r.URL.Path == "/sessions/test" || r.URL.Path == "/sessions/test/events":
-			w.Header().Set("Content-Type", "text/event-stream")
-			testwire.WriteBatch(w, map[string]any{"generation": testwire.GenerationA, "cursor": 0, "snapshot": testwire.Session("test", testwire.GenerationA, 0), "events": []any{map[string]any{"type": "reset", "data": map[string]any{"reason": "initial"}}}})
-			w.(http.Flusher).Flush()
-			var id string
-			select {
-			case id = <-submitted:
-			case <-r.Context().Done():
-				return
-			}
-			input := testwire.Input("test", id, "message", "committed")
-			input["turn"] = map[string]any{"id": "combined", "state": "running", "started_at": "2026-10-03T00:00:00Z", "ended_at": nil, "outcome": nil}
-			events := []any{testwire.Event("input", 1, map[string]any{"input": input}), testwire.Event("message", 2, map[string]any{"entry": promptEntry("m1", "before retry", "combined", 1)}), testwire.Event("error", 3, map[string]any{"run_id": "combined", "code": "temporary", "message": "temporary failure"}), testwire.Event("retry", 4, map[string]any{"run_id": "combined", "attempt": 2, "reason": map[string]any{"code": "retry", "detail": "retrying"}, "delay_ms": 0}), testwire.Event("message", 5, map[string]any{"entry": promptEntry("m2", "combined final answer", "combined", 2)}), testwire.Event("turn_completed", 6, map[string]any{"run_id": "combined", "state": "completed", "input_ids": []string{id, "other"}, "input_count": 2, "truncated": false})}
-			testwire.WriteBatch(w, map[string]any{"generation": testwire.GenerationA, "cursor": 6, "events": events})
-			w.(http.Flusher).Flush()
-			<-r.Context().Done()
 		default:
 			t.Errorf("unexpected %s %s", r.Method, r.URL)
 			w.WriteHeader(http.StatusNotFound)
 		}
-	}))
+	}), func(ctx context.Context, _ testwire.FollowCommand, stream *testwire.FollowStream) {
+		stream.Batch(map[string]any{"generation": testwire.GenerationA, "cursor": 0, "snapshot": testwire.Session("test", testwire.GenerationA, 0), "events": []any{map[string]any{"type": "reset", "data": map[string]any{"reason": "initial"}}}})
+		var id string
+		select {
+		case id = <-submitted:
+		case <-ctx.Done():
+			return
+		}
+		input := testwire.Input("test", id, "message", "committed")
+		input["turn"] = map[string]any{"id": "combined", "state": "running", "started_at": "2026-10-03T00:00:00Z", "ended_at": nil, "outcome": nil}
+		events := []any{
+			testwire.Event("input", 1, map[string]any{"input": input}),
+			testwire.Event("message", 2, map[string]any{"entry": promptEntry("m1", "before retry", "combined", 1)}),
+			testwire.Event("error", 3, map[string]any{"run_id": "combined", "code": "temporary", "message": "temporary failure"}),
+			testwire.Event("retry", 4, map[string]any{"run_id": "combined", "attempt": 2, "reason": map[string]any{"code": "retry", "detail": "retrying"}, "delay_ms": 0}),
+			testwire.Event("message", 5, map[string]any{"entry": promptEntry("m2", "combined final answer", "combined", 2)}),
+			testwire.Event("turn_completed", 6, map[string]any{"run_id": "combined", "state": "completed", "input_ids": []string{id, "other"}, "input_count": 2, "truncated": false}),
+		}
+		stream.Batch(map[string]any{"generation": testwire.GenerationA, "cursor": 6, "events": events})
+		<-ctx.Done()
+	})
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
@@ -92,26 +96,13 @@ func TestPromptFollowsCombinedSubmissionThroughRetryAndCompletion(t *testing.T) 
 
 func TestPromptStopsWhenWaitingInputsAreBlocked(t *testing.T) {
 	submitted, cancelled := make(chan string, 1), make(chan struct{})
-	server := testwire.NewDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := testwire.NewDaemonWithEvents(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/sessions/test/inputs/"):
 			id := strings.TrimPrefix(r.URL.Path, "/sessions/test/inputs/")
 			submitted <- id
 			w.WriteHeader(http.StatusAccepted)
 			_ = json.NewEncoder(w).Encode(testwire.Input("test", id, "message", "pending"))
-		case r.URL.Path == "/sessions/test" || r.URL.Path == "/sessions/test/events":
-			w.Header().Set("Content-Type", "text/event-stream")
-			testwire.WriteBatch(w, map[string]any{"generation": testwire.GenerationA, "cursor": 0, "snapshot": testwire.Session("test", testwire.GenerationA, 0), "events": []any{map[string]any{"type": "reset", "data": map[string]any{"reason": "initial"}}}})
-			w.(http.Flusher).Flush()
-			select {
-			case <-submitted:
-			case <-r.Context().Done():
-				return
-			}
-			blocked := testwire.Event("error", 1, map[string]any{"run_id": nil, "code": "session_error", "message": "waiting inputs are blocked: Claude is not authenticated"})
-			testwire.WriteBatch(w, map[string]any{"generation": testwire.GenerationA, "cursor": 1, "events": []any{blocked}})
-			w.(http.Flusher).Flush()
-			<-r.Context().Done()
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/cancel"):
 			id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/sessions/test/inputs/"), "/cancel")
 			_ = json.NewEncoder(w).Encode(map[string]any{"input": testwire.Input("test", id, "message", "committed"), "result": "cancelled"})
@@ -120,7 +111,17 @@ func TestPromptStopsWhenWaitingInputsAreBlocked(t *testing.T) {
 			t.Errorf("unexpected %s %s", r.Method, r.URL)
 			w.WriteHeader(http.StatusNotFound)
 		}
-	}))
+	}), func(ctx context.Context, _ testwire.FollowCommand, stream *testwire.FollowStream) {
+		stream.Batch(map[string]any{"generation": testwire.GenerationA, "cursor": 0, "snapshot": testwire.Session("test", testwire.GenerationA, 0), "events": []any{map[string]any{"type": "reset", "data": map[string]any{"reason": "initial"}}}})
+		select {
+		case <-submitted:
+		case <-ctx.Done():
+			return
+		}
+		blocked := testwire.Event("error", 1, map[string]any{"run_id": nil, "code": "session_error", "message": "waiting inputs are blocked: Claude is not authenticated"})
+		stream.Batch(map[string]any{"generation": testwire.GenerationA, "cursor": 1, "events": []any{blocked}})
+		<-ctx.Done()
+	})
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
@@ -140,13 +141,8 @@ func TestPromptCancellationReportsSharedWorkAndCleanupFailure(t *testing.T) {
 			submitted, cancelled := make(chan struct{}), make(chan struct{})
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			server := testwire.NewDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := testwire.NewDaemonWithEvents(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch {
-				case r.URL.Path == "/sessions/test" || r.URL.Path == "/sessions/test/events":
-					w.Header().Set("Content-Type", "text/event-stream")
-					testwire.WriteBatch(w, map[string]any{"generation": testwire.GenerationA, "cursor": 0, "snapshot": testwire.Session("test", testwire.GenerationA, 0), "events": []any{map[string]any{"type": "reset", "data": map[string]any{"reason": "initial"}}}})
-					w.(http.Flusher).Flush()
-					<-r.Context().Done()
 				case r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/sessions/test/inputs/"):
 					id := strings.TrimPrefix(r.URL.Path, "/sessions/test/inputs/")
 					w.WriteHeader(http.StatusAccepted)
@@ -167,7 +163,10 @@ func TestPromptCancellationReportsSharedWorkAndCleanupFailure(t *testing.T) {
 					t.Errorf("unexpected operation %s %s", r.Method, r.URL)
 					w.WriteHeader(http.StatusNotFound)
 				}
-			}))
+			}), func(ctx context.Context, _ testwire.FollowCommand, stream *testwire.FollowStream) {
+				stream.Batch(map[string]any{"generation": testwire.GenerationA, "cursor": 0, "snapshot": testwire.Session("test", testwire.GenerationA, 0), "events": []any{map[string]any{"type": "reset", "data": map[string]any{"reason": "initial"}}}})
+				<-ctx.Done()
+			})
 			defer server.Close()
 			go func() { <-submitted; cancel() }()
 			_, err := awaitReply(ctx, daemon.NewChatClient(promptTestConnection(server), "test"), "hello")

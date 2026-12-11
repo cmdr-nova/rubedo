@@ -3,8 +3,6 @@ package testwire
 
 import (
 	"encoding/json"
-	"fmt"
-	"io"
 	"net/http"
 )
 
@@ -49,22 +47,6 @@ func Event(kind string, sequence int64, data any) map[string]any {
 
 func Text(sequence int64, text string) map[string]any {
 	return Event("text", sequence, map[string]any{"run_id": "run-a", "message_id": "message-a", "text": text})
-}
-
-func WriteBatch(w io.Writer, batch any) {
-	encoded, err := json.Marshal(batch)
-	if err != nil {
-		panic(err)
-	}
-	_, _ = fmt.Fprintf(w, "data: %s\n\n", encoded)
-}
-
-func InitialStream(w io.Writer, kind string) {
-	if kind == "agents" {
-		WriteBatch(w, map[string]any{"events": []any{map[string]any{"type": "ready", "data": map[string]any{}}, map[string]any{"type": "reset", "data": map[string]any{"reason": "initial"}}}})
-		return
-	}
-	WriteBatch(w, map[string]any{"generation": GenerationA, "cursor": 1, "events": []any{map[string]any{"type": "reset", "data": map[string]any{"reason": "initial"}}, Text(1, "hello")}, "snapshot": Session("test", GenerationA, 0)})
 }
 
 func Progress(id string) map[string]any {

@@ -26,6 +26,7 @@ type Connection struct {
 	httpClient  *http.Client
 	refreshGate chan struct{}
 	rediscover  Rediscovery
+	events      eventHub
 	httpOnce    sync.Once
 	refreshOnce sync.Once
 }

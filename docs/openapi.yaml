@@ -3,20 +3,20 @@ openapi: 3.2.1
 info:
   title: Albedo daemon API
   version: 5.0.0
-  summary: 'Protocol 5: typed HTTP resources and SSE.'
+  summary: 'Protocol 5: typed HTTP resources and a live event socket.'
   description:
     This file owns daemon request and response shapes. http-api-design.md owns
     ordering, atomicity, retry and recovery behavior. Server and clients switch
     together; there are no legacy route aliases. Unknown request fields and
     duplicate JSON keys are errors. Unknown response fields may be ignored by
-    clients. No operation starts or replaces a daemon. JSON and SSE frames are
-    at most 1 MiB unless an extension explicitly overrides that limit. Ordinary
-    request bodies are at most 64 KiB, input bodies 100,200,000 bytes and proxy
-    bodies 32,000,000 bytes. UTF-8 and encoded-byte limits are described with
-    x-max-utf8-bytes/x-max-encoded-bytes; standard schema validation alone does
-    not assert them. Examples use synthetic secrets only. JSON and text
-    responses of at least 1 KiB, and session event streams, use Content-Encoding
-    zstd when Accept-Encoding admits it; limits and ETags apply to the decoded
+    clients. No operation starts or replaces a daemon. JSON bodies and event
+    socket frames are at most 1 MiB unless an extension explicitly overrides
+    that limit. Ordinary request bodies are at most 64 KiB, input bodies
+    100,200,000 bytes and proxy bodies 32,000,000 bytes. UTF-8 and encoded-byte
+    limits are described with x-max-utf8-bytes/x-max-encoded-bytes; standard
+    schema validation alone does not assert them. Examples use synthetic secrets
+    only. JSON and text responses of at least 1 KiB use Content-Encoding zstd
+    when Accept-Encoding admits it; limits and ETags apply to the decoded
     representation. When capabilities include zstd_requests, a request body may
     use Content-Encoding zstd as one frame that declares its decoded size.
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
@@ -1511,53 +1511,50 @@ paths:
       description: 'WebSocket upgrade endpoint, authenticated by the same bearer
         token and origin
 
-        policy as other daemon routes. A socket owns at most 64 keyed follows.
-
-        Client text frames are JSON objects:
-        {key,type:"session",session_id,tail:0,
-
-        after_generation?,after_seq?}, {key,type:"sessions",scope:"roots" or
-        "all"},
-
-        {key,type:"stop"}, or {type:"ping"}. Keys contain 1 to 128 UTF-8 bytes.
-
-        Session replay and tail validation match GET /sessions/{session_id} SSE.
-
-        Subscribing an existing key releases that follow first, so a refused
-
-        replacement leaves the key without one. after_seq accepts an
-
-        integer or its decimal string; tail defaults to 100 and is at most 200.
-
-        Server text frames are {key,batch:<unchanged SSE batch>}: session
-        batches
-
-        carry generation,cursor,events and optional snapshot; collection batches
-
-        carry events. A successful send acknowledges its session cursor. A
+        policy as other daemon routes. It is the only live stream: clients
         follow
 
-        ending (including stop, deletion, failure or overflow) sends
-        {key,end:true}.
+        sessions and the session collection here. A socket owns at most 64 keyed
 
-        Invalid commands and admission refusals send
-        {key,failure:{code,detail}}, which ends
+        follows. Client text frames are JSON objects:
 
-        the key like an end frame;
+        {key,type:"session",session_id,tail?,after_generation?,after_seq?},
 
-        malformed commands without a usable key use an empty key. Session
-        failures
+        {key,type:"sessions",scope:"roots" or "all"}, {key,type:"stop"}, or
 
-        and collection overflow retain their SSE batch before the end frame.
+        {type:"ping"}. Keys contain 1 to 128 UTF-8 bytes. tail and after_seq are
 
-        Ping replies and 15-second keepalives are {type:"pong"}. Commands are at
+        JSON integers; tail defaults to 100 and is at most 200. A session follow
 
-        most 4096 UTF-8 bytes; response frames are at most 1 MiB. Unsubscribe
-        and
+        sends after_generation and after_seq together, from the last fully
 
-        socket closure release watches. Clients reconnect a follow with its last
+        consumed batch, to resume; a malformed cursor is refused, and a future
 
-        fully consumed cursor. Existing SSE routes remain available.
+        or evicted one resets. Subscribing an existing key releases that follow
+
+        first, so a refused replacement leaves the key without one.
+
+        Server text frames are {key,batch}: a SessionBatch for a session follow
+
+        and a CollectionBatch for a sessions follow. A successful send
+
+        acknowledges its session cursor. A follow ending (including stop,
+
+        deletion, failure or overflow) sends {key,end:true}. Invalid commands
+
+        and admission refusals send {key,failure:{code,detail}}, which ends the
+
+        key like an end frame; malformed commands without a usable key use an
+
+        empty key. A session failure batch or a collection overflow batch
+
+        precedes its end frame. Ping replies and 15-second keepalives are
+
+        {type:"pong"}. Commands are at most 4096 UTF-8 bytes; response frames
+
+        are at most 1 MiB. Unsubscribe and socket closure release watches.
+
+        Clients reconnect a follow with its last fully consumed cursor.
 
         '
       responses:
@@ -2569,9 +2566,6 @@ paths:
                           generation: J6kYj6IGcXyP3eMIp-WL3A
                           sequence: 0
                     next: null
-            text/event-stream:
-              itemSchema:
-                $ref: '#/components/schemas/CollectionSSE'
           headers:
             Vary:
               $ref: '#/components/headers/Vary'
@@ -2593,9 +2587,9 @@ paths:
         JSON defaults to roots, or all with parent/family. Parent and family are
         exclusive. Explicit roots with either is invalid. `children` lists child
         sessions, which needs scope all. `search` matches a title, an id prefix,
-        or the last segment of the working directory. SSE accepts the same scope
-        filters, excluding sort/limit/next; no cursor or replay. Subscribe, wait
-        for ready, then read pages. Closure or overflow repeats this flow.
+        or the last segment of the working directory. A `sessions` follow on GET
+        /events watches the list. Subscribe, wait for ready, then read pages.
+        Closure or overflow repeats this flow.
       parameters:
         - name: scope
           in: query
@@ -10286,66 +10280,6 @@ paths:
             $ref: '#/components/schemas/ID'
       x-albedo-audience: client
       x-albedo-recovery: safe-read
-  /sessions/{session_id}/events:
-    get:
-      operationId: watchSession
-      summary: Read session events
-      tags:
-        - sessions
-      responses:
-        '200':
-          description: Successful result.
-          headers:
-            ETag:
-              $ref: '#/components/headers/ETag'
-            Vary:
-              $ref: '#/components/headers/Vary'
-          content:
-            text/event-stream:
-              itemSchema:
-                $ref: '#/components/schemas/SessionSSE'
-        '400':
-          $ref: '#/components/responses/Problem400'
-        '401':
-          $ref: '#/components/responses/Problem401'
-        '403':
-          $ref: '#/components/responses/Problem403'
-        '405':
-          $ref: '#/components/responses/Problem405'
-        '406':
-          $ref: '#/components/responses/Problem406'
-        '503':
-          $ref: '#/components/responses/Problem503'
-        '404':
-          $ref: '#/components/responses/Problem404'
-        '410':
-          $ref: '#/components/responses/Problem410'
-      parameters:
-        - name: session_id
-          in: path
-          required: true
-          schema:
-            $ref: '#/components/schemas/ID'
-        - name: tail
-          in: query
-          required: false
-          schema:
-            type: integer
-            minimum: 0
-            maximum: 200
-            default: 100
-        - name: after_generation
-          in: query
-          required: false
-          schema:
-            $ref: '#/components/schemas/Generation'
-        - name: after_seq
-          in: query
-          required: false
-          schema:
-            $ref: '#/components/schemas/Counter'
-      x-albedo-audience: client
-      x-albedo-recovery: safe-read
   /sessions/{session_id}/requests:
     get:
       operationId: getSessionRequests
@@ -10585,9 +10519,8 @@ components:
       type: http
       scheme: bearer
       description:
-        Daemon operator token, supplied out of band. Browser clients use fetch
-        for authenticated JSON and SSE. No query tokens or authentication
-        cookies.
+        Daemon operator token, supplied out of band. No query tokens or
+        authentication cookies.
     IrohCompanionBearer:
       type: http
       scheme: bearer
@@ -20640,43 +20573,6 @@ components:
                   observed_at: '2026-10-02T14:00:00Z'
                   latest_input: null
                   latest_answer: null
-    SessionSSE:
-      type: object
-      properties:
-        data:
-          type: string
-          contentMediaType: application/json
-          contentSchema:
-            $ref: '#/components/schemas/SessionBatch'
-      description:
-        One parsed SSE event. Decode data as JSON and validate SessionBatch
-        separately; contentSchema is not asserted by ordinary JSON Schema
-        validation. No event, id or retry fields are emitted.
-      required: [data]
-      additionalProperties: false
-      examples:
-        - data:
-            '{"generation":"J6kYj6IGcXyP3eMIp-WL3A","cursor":0,"events":[{"type":"reset","data":{"reason":"initial"}}],"snapshot":{"id":"01a0fcea-2b00-7000-8000-000000000001","name":"New
-            session","automatic_name":"New
-            session","workspace":"/workspace/project","location":{"host":null,"user":null,"path":"/workspace/project","label":null},"parent_id":null,"root_id":"01a0fcea-2b00-7000-8000-000000000001","address":null,"depth":0,"closed":false,"created_at":"2026-10-02T14:00:00Z","activity_at":"2026-10-02T14:00:00Z","provider_profile":"personal","model":"example-model","effort":null,"status":{"phase":"idle","run_id":null,"interrupt_requested":false,"blocking_reason":null},"preview":{"text":"","transcript_count":0,"truncated":false},"preferences":{"pinned":false,"pin_order":null,"archived":false,"opens":0},"current_progress":[],"activity":{"lines":[],"output_scalars":0,"output_utf8_bytes":0,"observed_at":"2026-10-02T14:00:00Z","latest_input":null,"latest_answer":null},"cursor":{"generation":"J6kYj6IGcXyP3eMIp-WL3A","sequence":0},"creation":{"submitted":{"kind":"new","workspace":"/workspace/project","name":null,"provider_profile":null,"model":null,"effort":null},"resolved":{"workspace":"/workspace/project","provider_profile":"personal","model":"example-model","effort":null}},"family_revision":"family-1","kernel":{"instance_id":null,"state":"none","stage":null,"build":null,"stale":false,"staleness_reasons":[],"live_job_count":0,"running_jobs":[]},"pending_inputs":[],"input_order":0,"usage":{"model":null,"observed_at":null,"prompt_tokens":null,"cached_prompt_tokens":null,"cache_write_tokens":null,"completion_tokens":null,"total_tokens":null,"elapsed_ms":null,"tokens_per_second":null,"cache_fade":[]},"history":{"items":[],"older":null,"newer":null,"high_water":0},"glances":[],"effective_selection":{"extensions":{},"skills":{},"instructions":{},"mcp":{}},"context_window":null,"configuration_etag":"\"session-config-1\"","role":"root","fast":false}}'
-        - data: '{"generation":"J6kYj6IGcXyP3eMIp-WL3A","cursor":1,"events":[{"type":"input","sequence":1,"data":{"input":{"id":"01a0fcea-2b00-7000-8000-000000000002","session_id":"01a0fcea-2b00-7000-8000-000000000001","kind":"message","admission":"accepted","http_status":202,"problem":null,"accepted_at":"2026-10-02T14:00:00Z","acceptance_order":1,"delivery":"pending","blocking_reason":null,"transcript_position":null,"turn":null,"client_id":"draft-1"}}}]}'
-    CollectionSSE:
-      type: object
-      properties:
-        data:
-          type: string
-          contentMediaType: application/json
-          contentSchema:
-            $ref: '#/components/schemas/CollectionBatch'
-      description:
-        One parsed SSE event. Decode data as JSON and validate CollectionBatch
-        separately; contentSchema is not asserted by ordinary JSON Schema
-        validation. No event, id or retry fields are emitted.
-      required: [data]
-      additionalProperties: false
-      examples:
-        - data: '{"events":[{"type":"ready","data":{}},{"type":"reset","data":{"reason":"initial"}}]}'
-        - data: '{"events":[{"type":"activity","data":{"session_id":"01a0fcea-2b00-7000-8000-000000000001","cursor":{"generation":"J6kYj6IGcXyP3eMIp-WL3A","sequence":0},"status":{"phase":"idle","run_id":null,"interrupt_requested":false,"blocking_reason":null},"current_progress":[],"activity":{"lines":[],"output_scalars":0,"output_utf8_bytes":0,"observed_at":"2026-10-02T14:00:00Z","latest_input":null,"latest_answer":null}}}]}'
     WorkItem:
       type: object
       properties:

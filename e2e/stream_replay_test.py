@@ -19,7 +19,6 @@ listener shows what a reconnecting client receives on the socket.
 
 import json
 import sys
-import urllib.parse
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -30,6 +29,7 @@ from hypothesis import strategies as st
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "test"))
 
 import hypothesis_profiles
+from _ws_support import EventSocket
 from harness import Albedo, Provider, latest_user, text
 
 BASE64URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
@@ -128,37 +128,29 @@ def project(entries: list[dict[str, Any]]) -> list[tuple[str, str]]:
 
 
 class Reader:
-    """One open session stream, read batch by batch."""
+    """One session follow on its own event socket, read batch by batch."""
 
     def __init__(self, app: Albedo, session: str, after: Cursor | None) -> None:
-        query = (
-            ""
-            if after is None
-            else "?"
-            + urllib.parse.urlencode(
-                {"after_generation": after.generation, "after_seq": after.sequence}
+        self.socket = EventSocket(app)
+        try:
+            self.socket.follow_session(
+                "session",
+                session,
+                after=None if after is None else (after.generation, after.sequence),
             )
-        )
-        self.response = app.api(
-            f"/sessions/{session}/events{query}",
-            headers={"Accept": "text/event-stream"},
-        )
+        except BaseException:
+            self.socket.close()
+            raise
 
     def batch(self) -> dict[str, Any]:
-        batch = self.next()
-        if batch is None:
-            raise AssertionError("session stream closed while the client waited")
-        return batch
+        return self.socket.batch("session")
 
     def next(self) -> dict[str, Any] | None:
-        """The next batch, or None once the daemon has closed the stream."""
-        for line in self.response:
-            if line.startswith(b"data: "):
-                return json.loads(line[6:])
-        return None
+        """The next batch, or None once the daemon has ended the follow."""
+        return self.socket.next_batch("session")
 
     def close(self) -> None:
-        self.response.close()
+        self.socket.close()
 
 
 @dataclass
@@ -272,7 +264,7 @@ class Replay:
                 self.app.restart(crash=crash)
                 if client.reader is not None:
                     # A live reader sees whatever the old process sent before
-                    # it went, then the end of the stream, not a hang.
+                    # it went, then the end of the socket, not a hang.
                     while (batch := client.reader.next()) is not None:
                         self.apply(batch)
                     self.disconnect()

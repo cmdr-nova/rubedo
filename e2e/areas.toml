@@ -334,6 +334,30 @@
   "integration_test.py",
   "lifecycle_test.py",
 ]
+"apps/albedo/src/albedo/http/http_events.gleam" = [
+  "events_test.py",
+  "stream_pressure_test.py",
+  "stream_replay_test.py",
+  "http_consumer_test.py",
+  "active_output_test.py",
+  "openapi_fuzz_test.py",
+]
+"apps/albedo/src/albedo/http/event_command.gleam" = [
+  "events_test.py",
+  "stream_pressure_test.py",
+  "stream_replay_test.py",
+  "http_consumer_test.py",
+  "active_output_test.py",
+  "openapi_fuzz_test.py",
+]
+"apps/albedo/src/albedo/http/http_session_stream.gleam" = [
+  "events_test.py",
+  "stream_pressure_test.py",
+  "stream_replay_test.py",
+  "http_consumer_test.py",
+  "active_output_test.py",
+  "openapi_fuzz_test.py",
+]
 "apps/albedo/src/albedo/http/*" = [
   "daemon_test.py",
   "integration_test.py",
@@ -341,6 +365,13 @@
   "openapi_fuzz_test.py",
 ]
 "apps/albedo/src/albedo/acp/*" = ["acp_test.py", "acp_daemon_test.py"]
+"e2e/_ws_support.py" = [
+  "events_test.py",
+  "stream_pressure_test.py",
+  "stream_replay_test.py",
+  "http_consumer_test.py",
+  "active_output_test.py",
+]
 
 "e2e/network_support.py" = ["network_test.py", "discord_test.py"]
 "e2e/memory_support.py" = ["links_test.py", "remote_kernels_test.py"]

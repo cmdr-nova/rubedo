@@ -62,8 +62,8 @@ func generate(check bool) error {
 }
 
 func loadProjectedSpec(document map[string]any) (*openapi3.T, []string, error) {
-	// oapi-codegen supports 3.1. SSE item schemas stay in the canonical 3.2
-	// document; the adapter owns framing, delivery and cursor recovery.
+	// oapi-codegen supports 3.1. Streamed item schemas stay in the canonical
+	// 3.2 document; the adapter owns framing, delivery and cursor recovery.
 	document["openapi"] = "3.1.0"
 	components := mustMap(document["components"], "components")
 	schemas := mustMap(components["schemas"], "components.schemas")

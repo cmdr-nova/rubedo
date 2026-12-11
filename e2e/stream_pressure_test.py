@@ -2,10 +2,11 @@
 
 The bounded queues and wake rule behind this are checked exactly in
 apps/albedo/test/albedo/observation/bus_queues_test.gleam. What only the
-assembled daemon shows is the socket: a client that stops reading a session
-stream and the collection stream while a long answer streams must not block
-the session's turn or a responsive collection reader, and a reconnect from the
-stalled cursor resets onto durable history rather than replaying a gap.
+assembled daemon shows is the socket: a client whose event socket follows a
+session and the session list, then stops reading while a long answer streams,
+must not block the session's turn or another socket's responsive list follow,
+and a reconnect from the stalled cursor resets onto durable history rather
+than replaying a gap.
 """
 
 import json
@@ -13,8 +14,8 @@ import threading
 from contextlib import ExitStack
 from typing import Any
 
+from _ws_support import EventSocket
 from harness import Albedo, Provider, Reply, latest_user, text
-from stream_support import unread_stream
 
 LONG_ANSWER = "session pressure " * 250000
 SHORT_ANSWER = "model completed under pressure"
@@ -32,23 +33,22 @@ def test_stalled_readers_block_neither_the_turn_nor_a_responsive_reader() -> Non
     with reply as provider, Albedo(provider) as app, ExitStack() as cleanup:
         loud, quiet = app.session(), app.session()
         before = app.stream_page(loud)
-        for stalled in (
-            unread_stream(app, f"/sessions/{loud}/events"),
-            unread_stream(app, "/sessions?scope=all"),
-        ):
-            cleanup.callback(stalled.close)
+        # Read only the first batch of each follow, then leave all later
+        # socket data unread.
+        stalled = cleanup.enter_context(EventSocket(app, receive_buffer=1024))
+        stalled.follow_session("loud", loud)
+        stalled.batch("loud")
+        stalled.follow_sessions("list")
+        stalled.batch("list")
         ready = threading.Event()
         completed = threading.Event()
 
         def consume() -> None:
-            with app.api(
-                "/sessions?scope=all", headers={"Accept": "text/event-stream"}
-            ) as response:
-                for line in response:
-                    if not line.startswith(b"data: "):
-                        continue
+            with EventSocket(app) as events:
+                events.follow_sessions("list")
+                while (batch := events.next_batch("list")) is not None:
                     ready.set()
-                    for event in json.loads(line[6:])["events"]:
+                    for event in batch["events"]:
                         if (
                             event["type"] == "activity"
                             and event["data"]["session_id"] == quiet

@@ -6,11 +6,16 @@
 package testwire
 
 import (
+	"bufio"
+	"context"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"albedo/cli/internal/daemon/websocket"
 )
 
 type exchange struct {
@@ -65,7 +70,6 @@ const problem = `{"type":"about:blank","title":"Unauthorized","status":401,"code
 
 func TestCheckerRejectsEachPlantedDrift(t *testing.T) {
 	historyPage := `{"items":[],"older":null,"newer":null,"high_water":0}`
-	batch := "data: {\"generation\":\"" + GenerationA + "\",\"cursor\":0,\"events\":[]}\n\n"
 	cases := []struct {
 		faithful exchange
 		drifted  exchange
@@ -102,10 +106,6 @@ func TestCheckerRejectsEachPlantedDrift(t *testing.T) {
 			exchange{name: "get without body", method: "GET", target: "/server", status: 200, reply: Server, replyAs: "application/json"},
 			exchange{name: "get with body", method: "GET", target: "/server", body: `{}`, media: "application/json", status: 200, reply: Server, replyAs: "application/json"},
 		},
-		{
-			exchange{name: "stream batch", method: "GET", target: "/sessions/s1/events", status: 200, reply: batch, replyAs: "text/event-stream"},
-			exchange{name: "stream batch without cursor", method: "GET", target: "/sessions/s1/events", status: 200, reply: strings.Replace(batch, `"cursor":0,`, "", 1), replyAs: "text/event-stream"},
-		},
 	}
 	for _, pair := range cases {
 		if failures := run(t, pair.faithful); len(failures) != 0 {
@@ -114,5 +114,63 @@ func TestCheckerRejectsEachPlantedDrift(t *testing.T) {
 		if failures := run(t, pair.drifted); len(failures) == 0 {
 			t.Errorf("%s: drift accepted", pair.drifted.name)
 		}
+	}
+}
+
+// follow subscribes one session over a checked GET /events socket whose fake
+// answers the follow with raw batch JSON, and returns the drifts recorded.
+func follow(t *testing.T, reply string) []error {
+	t.Helper()
+	checker, err := NewChecker()
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(checker.Events(http.NotFoundHandler(), func(_ context.Context, _ FollowCommand, stream *FollowStream) {
+		stream.RawBatch([]byte(reply))
+	}))
+	defer server.Close()
+	var dialer net.Dialer
+	conn, err := dialer.DialContext(t.Context(), "tcp", strings.TrimPrefix(server.URL, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	key, err := websocket.NewKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = io.WriteString(conn, "GET /events HTTP/1.1\r\nHost: daemon\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: "+key+"\r\n\r\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := bufio.NewReader(conn)
+	response, err := http.ReadResponse(reader, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("upgrade answered %d", response.StatusCode)
+	}
+	socket := websocket.NewConn(conn, reader, true)
+	if err := socket.WriteText([]byte(`{"key":"k","type":"session","session_id":"s1"}`)); err != nil {
+		t.Fatal(err)
+	}
+	// The batch, then the end of the follow.
+	for range 2 {
+		if _, err := socket.ReadMessage(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return checker.Failures()
+}
+
+func TestCheckerRejectsAFollowBatchOffItsSchema(t *testing.T) {
+	batch := `{"generation":"` + GenerationA + `","cursor":0,"events":[]}`
+	if failures := follow(t, batch); len(failures) != 0 {
+		t.Errorf("faithful batch rejected: %v", failures)
+	}
+	if failures := follow(t, strings.Replace(batch, `"cursor":0,`, "", 1)); len(failures) == 0 {
+		t.Error("batch without cursor accepted")
 	}
 }

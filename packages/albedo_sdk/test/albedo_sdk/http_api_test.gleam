@@ -6,8 +6,8 @@ import albedo_clock
 import albedo_property
 import albedo_sdk/http_api.{
   AnyRepresentation, ContinuationExpired, ContinuationInvalid, EmptyBody,
-  EventRepresentation, Failure, JsonBody, JsonOrEvents, JsonRepresentation, Lit,
-  Matched, Param, RawBody, Rest, Route,
+  Failure, JsonBody, JsonRepresentation, Lit, Matched, Param, RawBody, Rest,
+  Route,
 }
 import gleam/bit_array
 import gleam/bytes_tree
@@ -175,23 +175,17 @@ pub fn dispatch_validates_representation_query_and_body_test() -> Nil {
       Route(
         http.Get,
         [Lit("items"), Param],
-        JsonOrEvents,
+        JsonRepresentation,
         http_api.Query(["limit"]),
         EmptyBody,
         fn(_, _, matched) {
-          let assert Matched(
-            params: [id],
-            query: query,
-            body: None,
-            wants_events: events,
-          ) = matched
+          let assert Matched(params: [id], query: query, body: None) = matched
           assert id == item_id
           // The query reaches the handler as validated, so the reply names
           // it for the request to compare.
           Ok(http_api.reply(
             200,
             json.object([
-              #("events", json.bool(events)),
               #(
                 "query",
                 json.array(query, fn(pair) {
@@ -236,31 +230,8 @@ pub fn dispatch_validates_representation_query_and_body_test() -> Nil {
         http_api.Query([]),
         RawBody,
         fn(_, req, matched) {
-          assert !matched.wants_events
           assert matched.body == None
           Ok(http_api.reply(200, json.int(bit_array.byte_size(req.body))))
-        },
-      ),
-      Route(
-        http.Get,
-        [Lit("stream")],
-        EventRepresentation,
-        http_api.Query([]),
-        EmptyBody,
-        fn(_, _, matched) {
-          assert matched.wants_events
-          Ok(http_api.reply(200, json.bool(True)))
-        },
-      ),
-      Route(
-        http.Get,
-        [Lit("json"), Param],
-        JsonRepresentation,
-        http_api.Query([]),
-        EmptyBody,
-        fn(_, _, matched) {
-          assert !matched.wants_events
-          Ok(http_api.reply(200, json.bool(False)))
         },
       ),
     ]
@@ -275,42 +246,17 @@ pub fn dispatch_validates_representation_query_and_body_test() -> Nil {
     let json_resp = http_api.dispatch(routes, Nil, ["items", item_id], json_req)
     assert json_resp.status == 200
     assert body_text(json_resp)
-      == "{\"events\":false,\"query\":[\"limit="
-      <> int.to_string(count)
-      <> "\"]}"
+      == "{\"query\":[\"limit=" <> int.to_string(count) <> "\"]}"
 
-    let prefers_sse =
-      make_request(http.Get)
-      |> request.set_header(
-        "accept",
-        "text/event-stream, application/json;q=0.5",
-      )
-    let prefers_sse_resp =
-      http_api.dispatch(routes, Nil, ["items", item_id], prefers_sse)
-    assert prefers_sse_resp.status == 200
-    assert body_text(prefers_sse_resp) == "{\"events\":true,\"query\":[]}"
-
-    let json_only_resp =
-      http_api.dispatch(routes, Nil, ["json", item_id], prefers_sse)
-    assert json_only_resp.status == 200
-    assert body_text(json_only_resp) == "false"
-
-    let sse_req =
-      make_request(http.Get)
-      |> request.set_header("accept", "text/event-stream")
-    let sse_resp = http_api.dispatch(routes, Nil, ["items", item_id], sse_req)
-    assert sse_resp.status == 200
-    assert string.contains(body_text(sse_resp), "true")
-
-    let stream_rejected =
+    let json_refused =
       http_api.dispatch(
         routes,
         Nil,
-        ["stream"],
+        ["items", item_id],
         make_request(http.Get)
-          |> request.set_header("accept", "application/json"),
+          |> request.set_header("accept", "text/event-stream"),
       )
-    assert stream_rejected.status == 406
+    assert json_refused.status == 406
 
     let bad_query =
       http_api.dispatch(
@@ -397,7 +343,6 @@ pub fn accepts_json_respects_media_type_preferences_test() -> Nil {
       make_request(http.Get)
       |> request.set_header("accept", "text/event-stream")
     let assert Error(Failure(406, _, _)) = http_api.accepts_json(sse_only)
-    assert http_api.accepts_events(sse_only) == Ok(Nil)
 
     let json_zero =
       make_request(http.Get)

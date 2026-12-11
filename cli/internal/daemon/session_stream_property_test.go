@@ -1,15 +1,15 @@
 package daemon
 
 import (
+	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"slices"
-	"strconv"
 	"sync"
 	"testing"
 
 	"albedo/cli/internal/property"
+	"albedo/cli/internal/testwire"
 
 	"pgregory.net/rapid"
 )
@@ -83,26 +83,24 @@ func TestSessionStreamCommitsOnlyWholeValidBatches(t *testing.T) {
 		var mu sync.Mutex
 		var problems []string
 		requests := 0
-		conn := uncheckedConnection(t, func(w http.ResponseWriter, req *http.Request) {
-			w.Header().Set("Content-Type", "text/event-stream")
+		conn := uncheckedEventsConnection(t, func(_ context.Context, cmd testwire.FollowCommand, stream *testwire.FollowStream) {
 			mu.Lock()
 			requests++
 			request := requests
 			mu.Unlock()
 			switch request {
 			case 1:
-				writeInitialStream(w, "chat")
+				stream.Initial("chat")
 				for _, batch := range batches {
-					writeBatch(w, batch)
+					stream.Batch(batch)
 				}
 			default:
-				query := req.URL.Query()
-				if query.Get("after_seq") != strconv.FormatInt(committed, 10) || query.Get("after_generation") != generationA {
+				if cmd.AfterSeq == nil || *cmd.AfterSeq != committed || cmd.AfterGeneration != generationA {
 					mu.Lock()
-					problems = append(problems, fmt.Sprintf("resumed from %s, want %d", req.URL.RawQuery, committed))
+					problems = append(problems, fmt.Sprintf("resumed from %+v, want %d", cmd, committed))
 					mu.Unlock()
 				}
-				writeBatch(w, map[string]any{"generation": generationA, "cursor": committed + 1, "events": []any{canonicalText(committed+1, "replayed")}})
+				stream.Batch(map[string]any{"generation": generationA, "cursor": committed + 1, "events": []any{canonicalText(committed+1, "replayed")}})
 			}
 		})
 		client := NewChatClient(conn, "test")

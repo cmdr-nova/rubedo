@@ -3,15 +3,15 @@
 package daemon
 
 import (
-	"bufio"
 	"context"
 	"errors"
-	"net/http"
 	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"albedo/cli/internal/testwire"
 )
 
 func TestSessionReplayRejectsWholeBatchAndRetainsCursor(t *testing.T) {
@@ -19,17 +19,16 @@ func TestSessionReplayRejectsWholeBatchAndRetainsCursor(t *testing.T) {
 		t.Run(failure, func(t *testing.T) {
 			var requests atomic.Int32
 			callbackCause := errors.New("consumer stopped")
-			conn := uncheckedConnection(t, func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path != "/sessions/test/events" || r.Header.Get("Accept") != "text/event-stream" {
-					t.Errorf("wrong subscription %s %s", r.URL, r.Header.Get("Accept"))
+			conn := uncheckedEventsConnection(t, func(_ context.Context, cmd testwire.FollowCommand, stream *testwire.FollowStream) {
+				if cmd.Type != "session" || cmd.SessionID != "test" {
+					t.Errorf("wrong subscription %+v", cmd)
 				}
-				w.Header().Set("Content-Type", "text/event-stream")
 				switch requests.Add(1) {
 				case 1:
-					writeInitialStream(w, "chat")
+					stream.Initial("chat")
 				case 2:
-					if r.URL.Query().Get("after_seq") != "1" || r.URL.Query().Get("after_generation") != generationA {
-						t.Errorf("lost resume cursor %s", r.URL)
+					if cmd.AfterSeq == nil || *cmd.AfterSeq != 1 || cmd.AfterGeneration != generationA {
+						t.Errorf("lost resume cursor %+v", cmd)
 					}
 					generation := generationA
 					cursor := int64(2)
@@ -53,12 +52,12 @@ func TestSessionReplayRejectsWholeBatchAndRetainsCursor(t *testing.T) {
 					case "malformed generation":
 						generation = "short"
 					}
-					writeBatch(w, map[string]any{"generation": generation, "cursor": cursor, "events": events})
+					stream.Batch(map[string]any{"generation": generation, "cursor": cursor, "events": events})
 				case 3:
-					if r.URL.Query().Get("after_seq") != "1" {
-						t.Errorf("rejected batch committed cursor %s", r.URL)
+					if cmd.AfterSeq == nil || *cmd.AfterSeq != 1 {
+						t.Errorf("rejected batch committed cursor %+v", cmd)
 					}
-					writeBatch(w, map[string]any{"generation": generationA, "cursor": 2, "events": []any{canonicalText(2, "replayed")}})
+					stream.Batch(map[string]any{"generation": generationA, "cursor": 2, "events": []any{canonicalText(2, "replayed")}})
 				}
 			})
 			client := NewChatClient(conn, "test")
@@ -94,22 +93,21 @@ func TestSessionReplayRejectsWholeBatchAndRetainsCursor(t *testing.T) {
 
 func TestSessionUnknownEventsAdvanceCursorAndCancellationClearsIt(t *testing.T) {
 	var requests atomic.Int32
-	conn := uncheckedConnection(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
+	conn := uncheckedEventsConnection(t, func(_ context.Context, cmd testwire.FollowCommand, stream *testwire.FollowStream) {
 		switch requests.Add(1) {
 		case 1:
-			writeInitialStream(w, "chat")
-			writeBatch(w, map[string]any{"generation": generationA, "cursor": 2, "events": []any{canonicalEvent("future", 2, map[string]any{})}})
+			stream.Initial("chat")
+			stream.Batch(map[string]any{"generation": generationA, "cursor": 2, "events": []any{canonicalEvent("future", 2, map[string]any{})}})
 		case 2:
-			if r.URL.Query().Get("after_seq") != "2" {
-				t.Errorf("unknown event cursor lost: %s", r.URL)
+			if cmd.AfterSeq == nil || *cmd.AfterSeq != 2 {
+				t.Errorf("unknown event cursor lost: %+v", cmd)
 			}
-			writeBatch(w, map[string]any{"generation": generationA, "cursor": 3, "events": []any{canonicalText(3, "cancel")}})
+			stream.Batch(map[string]any{"generation": generationA, "cursor": 3, "events": []any{canonicalText(3, "cancel")}})
 		case 3:
-			if r.URL.Query().Has("after_seq") {
-				t.Errorf("cancelled lifetime resumed: %s", r.URL)
+			if cmd.AfterSeq != nil {
+				t.Errorf("cancelled lifetime resumed: %+v", cmd)
 			}
-			writeInitialStream(w, "chat")
+			stream.Initial("chat")
 		}
 	})
 	client := NewChatClient(conn, "test")
@@ -133,9 +131,8 @@ func TestSessionResetPrecedesLiveUpdates(t *testing.T) {
 	snapshot := canonicalSession("test", generationA, 0)
 	snapshot["status"] = status("provider disabled")
 	snapshot["current_progress"] = []any{canonicalProgress("progress-a")}
-	conn := uncheckedConnection(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
-		writeBatch(w, map[string]any{"generation": generationA, "cursor": 2, "snapshot": snapshot, "events": []any{
+	conn := uncheckedEventsConnection(t, func(_ context.Context, _ testwire.FollowCommand, stream *testwire.FollowStream) {
+		stream.Batch(map[string]any{"generation": generationA, "cursor": 2, "snapshot": snapshot, "events": []any{
 			map[string]any{"type": "reset", "data": map[string]any{"reason": "initial"}},
 			canonicalEvent("tool_progress", 1, map[string]any{"progress": nil}),
 			canonicalEvent("status", 2, status("workspace unavailable")),
@@ -175,14 +172,13 @@ func TestSessionResetPrecedesLiveUpdates(t *testing.T) {
 }
 
 func TestProgressOverflowIsRejectedBeforeCallbacks(t *testing.T) {
-	conn := uncheckedConnection(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
+	conn := uncheckedEventsConnection(t, func(_ context.Context, _ testwire.FollowCommand, stream *testwire.FollowStream) {
 		events := []any{map[string]any{"type": "reset", "data": map[string]any{"reason": "initial"}}}
 		for i := range 33 {
 			events = append(events, canonicalEvent("tool_progress", int64(i+1), map[string]any{"progress": canonicalProgress(strconv.Itoa(i))}))
 		}
 		events = append(events, canonicalEvent("tool_progress", 34, map[string]any{"progress": nil}))
-		writeBatch(w, map[string]any{"generation": generationA, "cursor": 34, "snapshot": canonicalSession("test", generationA, 0), "events": events})
+		stream.Batch(map[string]any{"generation": generationA, "cursor": 34, "snapshot": canonicalSession("test", generationA, 0), "events": events})
 	})
 	calls := 0
 	err := NewChatClient(conn, "test").Stream(t.Context(), 0, func(StreamEvent) error { calls++; return nil })
@@ -202,8 +198,8 @@ func TestFailureBatchFromStoppingDaemonIsTransient(t *testing.T) {
 		"history_unavailable": StreamTerminal,
 	} {
 		client := NewChatClient(NewConnection(ConnectionSnapshot{Port: 1}, nil), "s")
-		wire := `data: {"generation":"abcdefghijklmnopqrstuv","cursor":3,"events":[{"type":"failure","data":{"code":"` + code + `","detail":"gone"}}]}` + "\n\n"
-		err := client.readStream(context.Background(), bufio.NewScanner(strings.NewReader(wire)), nil, func(StreamEvent) error { return nil })
+		wire := `{"generation":"abcdefghijklmnopqrstuv","cursor":3,"events":[{"type":"failure","data":{"code":"` + code + `","detail":"gone"}}]}`
+		err := client.handleStreamBatch(context.Background(), []byte(wire), nil, func(StreamEvent) error { return nil })
 		var failure *StreamError
 		if !errors.As(err, &failure) || failure.Kind != want {
 			t.Errorf("%s failure batch: %v, want kind %d", code, err, want)

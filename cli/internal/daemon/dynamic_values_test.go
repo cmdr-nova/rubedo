@@ -3,10 +3,13 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"testing"
+
+	"albedo/cli/internal/testwire"
 )
 
 func TestDynamicIntegerChoicesAndToolArgumentsRemainExact(t *testing.T) {
@@ -20,10 +23,11 @@ func TestDynamicIntegerChoicesAndToolArgumentsRemainExact(t *testing.T) {
 	if err := validateFormValue(field, json.RawMessage(`9007199254740994`)); err == nil {
 		t.Fatal("an undeclared adjacent integer choice was accepted")
 	}
-	conn := controlledConnection(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
-		writeInitialStream(w, "chat")
-		_, _ = fmt.Fprintf(w, `data: {"generation":%q,"cursor":2,"events":[{"type":"tool","sequence":2,"data":{"tool_call_id":"call-1","progress_call_id":"progress-1","name":"python","arguments":{"version":9007199254740993},"result":"ok","trace":null,"content_complete":true,"reference":null}}]}`+"\n\n", generationA)
+	conn := controlledEventsConnection(t, func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	}, func(_ context.Context, _ testwire.FollowCommand, stream *testwire.FollowStream) {
+		stream.Initial("chat")
+		stream.RawBatch(fmt.Appendf(nil, `{"generation":%q,"cursor":2,"events":[{"type":"tool","sequence":2,"data":{"tool_call_id":"call-1","progress_call_id":"progress-1","name":"python","arguments":{"version":9007199254740993},"result":"ok","trace":null,"content_complete":true,"reference":null}}]}`, generationA))
 	})
 	var version any
 	if err := NewChatClient(conn, "test").Stream(t.Context(), 0, func(event StreamEvent) error {

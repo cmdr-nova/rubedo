@@ -1,40 +1,18 @@
-//// Session SSE ownership: replay cursors, durable resets, and delivery acknowledgement.
+//// Session follow batches for the `/events` socket: replay cursors, durable
+//// resets, and delivery acknowledgement.
 
 import albedo/http/http_session_resource
-import albedo/http/http_stream
 import albedo/refusal
 import albedo/session
-import albedo_clock
 import albedo_protect
 import albedo_sdk/http_api as sdk_http_api
 import albedo_sdk/store
-import gleam/erlang/process.{type Subject}
-import gleam/http/request
-import gleam/http/response
+import gleam/erlang/process
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
-import mist
-
-type StreamMessage {
-  StreamWake
-  StreamTick
-}
-
-type State {
-  State(
-    secret: String,
-    ledger: store.Store,
-    worker: session.Session,
-    subject: Subject(StreamMessage),
-    cursor: session.Cursor,
-    initial: Option(String),
-    tail: Int,
-    writer: http_stream.Writer,
-  )
-}
 
 fn session_batch(
   secret: String,
@@ -125,43 +103,6 @@ pub fn close(worker: session.Session, key: String) -> Nil {
   session.unwatch(worker, process.self(), key)
 }
 
-pub fn attach(
-  secret: String,
-  ledger: store.Store,
-  worker: session.Session,
-  tail: Int,
-  after: Option(session.Cursor),
-  req: request.Request(mist.Connection),
-) -> Result(response.Response(mist.ResponseData), sdk_http_api.Failure) {
-  use _ <- result.try(http_stream.configure(req.body))
-  use first <- result.try(read_batch(secret, ledger, worker, after, tail))
-  use #(page, initial) <- result.try(option.to_result(
-    first,
-    refusal.unavailable("session stopped"),
-  ))
-  let coded = http_stream.coded(req)
-  Ok(mist.chunked(
-    req,
-    http_stream.response(req, coded),
-    fn(subject) {
-      watch(worker, "", fn() { process.send(subject, StreamWake) })
-      process.send(subject, StreamWake)
-      let _timer = albedo_clock.send_after(subject, 5000, StreamTick)
-      State(
-        secret,
-        ledger,
-        worker,
-        subject,
-        page.cursor,
-        Some(initial),
-        tail,
-        http_stream.writer(req, coded),
-      )
-    },
-    session_stream_loop,
-  ))
-}
-
 pub fn failure_batch(
   cursor: session.Cursor,
   failure: sdk_http_api.Failure,
@@ -185,96 +126,15 @@ pub fn failure_batch(
   |> json.to_string
 }
 
-fn stream_failure(
-  writer: http_stream.Writer,
-  cursor: session.Cursor,
-  failure: sdk_http_api.Failure,
-) -> mist.ChunkNext(a) {
-  let _sent = http_stream.send(writer, failure_batch(cursor, failure))
-  http_stream.close(writer)
-  mist.ChunkStop
-}
-
-fn session_stream_loop(
-  state: State,
-  message: StreamMessage,
-  _connection: mist.Connection,
-) -> mist.ChunkNext(State) {
-  case state.initial {
-    Some(batch) ->
-      case http_stream.send(state.writer, batch) {
-        Error(_) -> mist.ChunkStop
-        Ok(_) -> {
-          acknowledge(state.worker, "", state.cursor, message == StreamWake)
-          process.send(state.subject, StreamWake)
-          mist.ChunkContinue(State(..state, initial: None))
-        }
-      }
-    None -> next_batch(state, message)
-  }
-}
-
-fn next_batch(state: State, message: StreamMessage) -> mist.ChunkNext(State) {
-  case
-    read_batch(
-      state.secret,
-      state.ledger,
-      state.worker,
-      Some(state.cursor),
-      state.tail,
-    )
-  {
-    Error(failure) -> stream_failure(state.writer, state.cursor, failure)
-    Ok(None) -> {
-      http_stream.close(state.writer)
-      mist.ChunkStop
-    }
-    Ok(Some(#(page, batch))) -> {
-      let sent = case
-        page.snapshot == None
-        && list.is_empty(page.events)
-        && message == StreamTick
-      {
-        True -> http_stream.keepalive(state.writer)
-        False -> http_stream.send(state.writer, batch)
-      }
-      case sent {
-        Error(_) -> mist.ChunkStop
-        Ok(_) -> {
-          acknowledge(state.worker, "", page.cursor, message == StreamWake)
-          schedule_next_tick(state.subject, message)
-          mist.ChunkContinue(State(..state, cursor: page.cursor))
-        }
-      }
-    }
-  }
-}
-
-fn schedule_next_tick(
-  subject: Subject(StreamMessage),
-  message: StreamMessage,
-) -> Nil {
-  case message {
-    StreamTick -> {
-      let _timer = albedo_clock.send_after(subject, 5000, StreamTick)
-      Nil
-    }
-    StreamWake -> Nil
-  }
-}
-
 pub fn cursor(
   parameters: List(#(String, String)),
-  watching: Bool,
 ) -> Result(Option(session.Cursor), sdk_http_api.Failure) {
   case
-    watching,
     list.key_find(parameters, "after_generation"),
     list.key_find(parameters, "after_seq")
   {
-    _, Error(_), Error(_) -> Ok(None)
-    False, _, _ -> Error(sdk_http_api.invalid("replay parameters require SSE"))
-    True, Ok(generation), Ok(_) -> {
+    Error(_), Error(_) -> Ok(None)
+    Ok(generation), Ok(_) -> {
       use sequence <- result.try(sdk_http_api.integer_parameter(
         parameters,
         "after_seq",
@@ -297,7 +157,7 @@ pub fn cursor(
       )
       Ok(Some(session.Cursor(generation, sequence)))
     }
-    True, Error(_), Ok(_) -> {
+    Error(_), Ok(_) -> {
       use _ <- result.try(sdk_http_api.integer_parameter(
         parameters,
         "after_seq",
@@ -306,7 +166,7 @@ pub fn cursor(
       ))
       Ok(None)
     }
-    _, _, _ ->
+    Ok(_), Error(_) ->
       Error(sdk_http_api.invalid("after_generation requires after_seq"))
   }
 }

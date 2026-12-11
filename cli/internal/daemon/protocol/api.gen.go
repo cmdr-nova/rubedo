@@ -751,13 +751,6 @@ type CollectionResetEvent struct {
 	Type string `json:"type"`
 }
 
-// CollectionSSE One parsed SSE event. Decode data as JSON and validate CollectionBatch separately; contentSchema is not asserted by ordinary JSON Schema validation. No event, id or retry fields are emitted.
-//
-// Examples: {"data":"{\"events\":[{\"type\":\"ready\",\"data\":{}},{\"type\":\"reset\",\"data\":{\"reason\":\"initial\"}}]}"}, {"data":"{\"events\":[{\"type\":\"activity\",\"data\":{\"session_id\":\"01a0fcea-2b00-7000-8000-000000000001\",\"cursor\":{\"generation\":\"J6kYj6IGcXyP3eMIp-WL3A\",\"sequence\":0},\"status\":{\"phase\":\"idle\",\"run_id\":null,\"interrupt_requested\":false,\"blocking_reason\":null},\"current_progress\":[],\"activity\":{\"lines\":[],\"output_scalars\":0,\"output_utf8_bytes\":0,\"observed_at\":\"2026-10-02T14:00:00Z\",\"latest_input\":null,\"latest_answer\":null}}}]}"}
-type CollectionSSE struct {
-	Data string `json:"data"`
-}
-
 // CommandInputRequest defines model for CommandInputRequest.
 type CommandInputRequest struct {
 	// Arguments Explicit domain payload: tool arguments, tool results, provider-private state, or extension data. JSON values of any type are allowed; no core resource uses this as its envelope.
@@ -4114,13 +4107,6 @@ type SessionRetryEvent struct {
 	Type     string  `json:"type"`
 }
 
-// SessionSSE One parsed SSE event. Decode data as JSON and validate SessionBatch separately; contentSchema is not asserted by ordinary JSON Schema validation. No event, id or retry fields are emitted.
-//
-// Examples: {"data":"{\"generation\":\"J6kYj6IGcXyP3eMIp-WL3A\",\"cursor\":0,\"events\":[{\"type\":\"reset\",\"data\":{\"reason\":\"initial\"}}],\"snapshot\":{\"id\":\"01a0fcea-2b00-7000-8000-000000000001\",\"name\":\"New session\",\"automatic_name\":\"New session\",\"workspace\":\"/workspace/project\",\"location\":{\"host\":null,\"user\":null,\"path\":\"/workspace/project\",\"label\":null},\"parent_id\":null,\"root_id\":\"01a0fcea-2b00-7000-8000-000000000001\",\"address\":null,\"depth\":0,\"closed\":false,\"created_at\":\"2026-10-02T14:00:00Z\",\"activity_at\":\"2026-10-02T14:00:00Z\",\"provider_profile\":\"personal\",\"model\":\"example-model\",\"effort\":null,\"status\":{\"phase\":\"idle\",\"run_id\":null,\"interrupt_requested\":false,\"blocking_reason\":null},\"preview\":{\"text\":\"\",\"transcript_count\":0,\"truncated\":false},\"preferences\":{\"pinned\":false,\"pin_order\":null,\"archived\":false,\"opens\":0},\"current_progress\":[],\"activity\":{\"lines\":[],\"output_scalars\":0,\"output_utf8_bytes\":0,\"observed_at\":\"2026-10-02T14:00:00Z\",\"latest_input\":null,\"latest_answer\":null},\"cursor\":{\"generation\":\"J6kYj6IGcXyP3eMIp-WL3A\",\"sequence\":0},\"creation\":{\"submitted\":{\"kind\":\"new\",\"workspace\":\"/workspace/project\",\"name\":null,\"provider_profile\":null,\"model\":null,\"effort\":null},\"resolved\":{\"workspace\":\"/workspace/project\",\"provider_profile\":\"personal\",\"model\":\"example-model\",\"effort\":null}},\"family_revision\":\"family-1\",\"kernel\":{\"instance_id\":null,\"state\":\"none\",\"stage\":null,\"build\":null,\"stale\":false,\"staleness_reasons\":[],\"live_job_count\":0,\"running_jobs\":[]},\"pending_inputs\":[],\"input_order\":0,\"usage\":{\"model\":null,\"observed_at\":null,\"prompt_tokens\":null,\"cached_prompt_tokens\":null,\"cache_write_tokens\":null,\"completion_tokens\":null,\"total_tokens\":null,\"elapsed_ms\":null,\"tokens_per_second\":null,\"cache_fade\":[]},\"history\":{\"items\":[],\"older\":null,\"newer\":null,\"high_water\":0},\"glances\":[],\"effective_selection\":{\"extensions\":{},\"skills\":{},\"instructions\":{},\"mcp\":{}},\"context_window\":null,\"configuration_etag\":\"\\\"session-config-1\\\"\",\"role\":\"root\",\"fast\":false}}"}, {"data":"{\"generation\":\"J6kYj6IGcXyP3eMIp-WL3A\",\"cursor\":1,\"events\":[{\"type\":\"input\",\"sequence\":1,\"data\":{\"input\":{\"id\":\"01a0fcea-2b00-7000-8000-000000000002\",\"session_id\":\"01a0fcea-2b00-7000-8000-000000000001\",\"kind\":\"message\",\"admission\":\"accepted\",\"http_status\":202,\"problem\":null,\"accepted_at\":\"2026-10-02T14:00:00Z\",\"acceptance_order\":1,\"delivery\":\"pending\",\"blocking_reason\":null,\"transcript_position\":null,\"turn\":null,\"client_id\":\"draft-1\"}}}]}"}
-type SessionSSE struct {
-	Data string `json:"data"`
-}
-
 // SessionShellCommandEvent defines model for SessionShellCommandEvent.
 type SessionShellCommandEvent struct {
 	Data     ShellCommandResponse `json:"data"`
@@ -5705,13 +5691,6 @@ type GetContextSectionParams struct {
 	Page Counter `form:"page" json:"page"`
 }
 
-// WatchSessionParams defines parameters for WatchSession.
-type WatchSessionParams struct {
-	Tail            *int64      `form:"tail,omitempty" json:"tail,omitempty"`
-	AfterGeneration *Generation `form:"after_generation,omitempty" json:"after_generation,omitempty"`
-	AfterSeq        *Counter    `form:"after_seq,omitempty" json:"after_seq,omitempty"`
-}
-
 // PatchFastModeApplicationMergePatchPlusJSONBody defines body for PatchFastMode for application/merge-patch+json ContentType.
 type PatchFastModeApplicationMergePatchPlusJSONBody struct {
 	State string `json:"state"`
@@ -6378,26 +6357,28 @@ type ClientInterface interface {
 	// GetEvents Upgrade to multiplexed live session events
 	//
 	// WebSocket upgrade endpoint, authenticated by the same bearer token and origin
-	// policy as other daemon routes. A socket owns at most 64 keyed follows.
-	// Client text frames are JSON objects: {key,type:"session",session_id,tail:0,
-	// after_generation?,after_seq?}, {key,type:"sessions",scope:"roots" or "all"},
-	// {key,type:"stop"}, or {type:"ping"}. Keys contain 1 to 128 UTF-8 bytes.
-	// Session replay and tail validation match GET /sessions/{session_id} SSE.
-	// Subscribing an existing key releases that follow first, so a refused
-	// replacement leaves the key without one. after_seq accepts an
-	// integer or its decimal string; tail defaults to 100 and is at most 200.
-	// Server text frames are {key,batch:<unchanged SSE batch>}: session batches
-	// carry generation,cursor,events and optional snapshot; collection batches
-	// carry events. A successful send acknowledges its session cursor. A follow
-	// ending (including stop, deletion, failure or overflow) sends {key,end:true}.
-	// Invalid commands and admission refusals send {key,failure:{code,detail}}, which ends
-	// the key like an end frame;
-	// malformed commands without a usable key use an empty key. Session failures
-	// and collection overflow retain their SSE batch before the end frame.
-	// Ping replies and 15-second keepalives are {type:"pong"}. Commands are at
-	// most 4096 UTF-8 bytes; response frames are at most 1 MiB. Unsubscribe and
-	// socket closure release watches. Clients reconnect a follow with its last
-	// fully consumed cursor. Existing SSE routes remain available.
+	// policy as other daemon routes. It is the only live stream: clients follow
+	// sessions and the session collection here. A socket owns at most 64 keyed
+	// follows. Client text frames are JSON objects:
+	// {key,type:"session",session_id,tail?,after_generation?,after_seq?},
+	// {key,type:"sessions",scope:"roots" or "all"}, {key,type:"stop"}, or
+	// {type:"ping"}. Keys contain 1 to 128 UTF-8 bytes. tail and after_seq are
+	// JSON integers; tail defaults to 100 and is at most 200. A session follow
+	// sends after_generation and after_seq together, from the last fully
+	// consumed batch, to resume; a malformed cursor is refused, and a future
+	// or evicted one resets. Subscribing an existing key releases that follow
+	// first, so a refused replacement leaves the key without one.
+	// Server text frames are {key,batch}: a SessionBatch for a session follow
+	// and a CollectionBatch for a sessions follow. A successful send
+	// acknowledges its session cursor. A follow ending (including stop,
+	// deletion, failure or overflow) sends {key,end:true}. Invalid commands
+	// and admission refusals send {key,failure:{code,detail}}, which ends the
+	// key like an end frame; malformed commands without a usable key use an
+	// empty key. A session failure batch or a collection overflow batch
+	// precedes its end frame. Ping replies and 15-second keepalives are
+	// {type:"pong"}. Commands are at most 4096 UTF-8 bytes; response frames
+	// are at most 1 MiB. Unsubscribe and socket closure release watches.
+	// Clients reconnect a follow with its last fully consumed cursor.
 	//
 	// Corresponds with GET /events (the `GetEvents` operationId).
 	GetEvents(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -7433,7 +7414,7 @@ type ClientInterface interface {
 
 	// ListSessions Browse sessions or watch collection changes
 	//
-	// JSON defaults to roots, or all with parent/family. Parent and family are exclusive. Explicit roots with either is invalid. `children` lists child sessions, which needs scope all. `search` matches a title, an id prefix, or the last segment of the working directory. SSE accepts the same scope filters, excluding sort/limit/next; no cursor or replay. Subscribe, wait for ready, then read pages. Closure or overflow repeats this flow.
+	// JSON defaults to roots, or all with parent/family. Parent and family are exclusive. Explicit roots with either is invalid. `children` lists child sessions, which needs scope all. `search` matches a title, an id prefix, or the last segment of the working directory. A `sessions` follow on GET /events watches the list. Subscribe, wait for ready, then read pages. Closure or overflow repeats this flow.
 	//
 	// Corresponds with GET /sessions (the `ListSessions` operationId).
 	ListSessions(ctx context.Context, params *ListSessionsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -7588,11 +7569,6 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /sessions/{session_id}/context/{snapshot_id}/sections/{section_id} (the `GetContextSection` operationId).
 	GetContextSection(ctx context.Context, sessionID ID, snapshotID ID, sectionID ID, params *GetContextSectionParams, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// WatchSession Read session events
-	//
-	// Corresponds with GET /sessions/{session_id}/events (the `WatchSession` operationId).
-	WatchSession(ctx context.Context, sessionID ID, params *WatchSessionParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// PatchFastModeWithBody Change session fast mode
 	//
@@ -8601,26 +8577,28 @@ func (c *Client) CreateLogin(ctx context.Context, loginID UUIDv7, body CreateLog
 // GetEvents Upgrade to multiplexed live session events
 //
 // WebSocket upgrade endpoint, authenticated by the same bearer token and origin
-// policy as other daemon routes. A socket owns at most 64 keyed follows.
-// Client text frames are JSON objects: {key,type:"session",session_id,tail:0,
-// after_generation?,after_seq?}, {key,type:"sessions",scope:"roots" or "all"},
-// {key,type:"stop"}, or {type:"ping"}. Keys contain 1 to 128 UTF-8 bytes.
-// Session replay and tail validation match GET /sessions/{session_id} SSE.
-// Subscribing an existing key releases that follow first, so a refused
-// replacement leaves the key without one. after_seq accepts an
-// integer or its decimal string; tail defaults to 100 and is at most 200.
-// Server text frames are {key,batch:<unchanged SSE batch>}: session batches
-// carry generation,cursor,events and optional snapshot; collection batches
-// carry events. A successful send acknowledges its session cursor. A follow
-// ending (including stop, deletion, failure or overflow) sends {key,end:true}.
-// Invalid commands and admission refusals send {key,failure:{code,detail}}, which ends
-// the key like an end frame;
-// malformed commands without a usable key use an empty key. Session failures
-// and collection overflow retain their SSE batch before the end frame.
-// Ping replies and 15-second keepalives are {type:"pong"}. Commands are at
-// most 4096 UTF-8 bytes; response frames are at most 1 MiB. Unsubscribe and
-// socket closure release watches. Clients reconnect a follow with its last
-// fully consumed cursor. Existing SSE routes remain available.
+// policy as other daemon routes. It is the only live stream: clients follow
+// sessions and the session collection here. A socket owns at most 64 keyed
+// follows. Client text frames are JSON objects:
+// {key,type:"session",session_id,tail?,after_generation?,after_seq?},
+// {key,type:"sessions",scope:"roots" or "all"}, {key,type:"stop"}, or
+// {type:"ping"}. Keys contain 1 to 128 UTF-8 bytes. tail and after_seq are
+// JSON integers; tail defaults to 100 and is at most 200. A session follow
+// sends after_generation and after_seq together, from the last fully
+// consumed batch, to resume; a malformed cursor is refused, and a future
+// or evicted one resets. Subscribing an existing key releases that follow
+// first, so a refused replacement leaves the key without one.
+// Server text frames are {key,batch}: a SessionBatch for a session follow
+// and a CollectionBatch for a sessions follow. A successful send
+// acknowledges its session cursor. A follow ending (including stop,
+// deletion, failure or overflow) sends {key,end:true}. Invalid commands
+// and admission refusals send {key,failure:{code,detail}}, which ends the
+// key like an end frame; malformed commands without a usable key use an
+// empty key. A session failure batch or a collection overflow batch
+// precedes its end frame. Ping replies and 15-second keepalives are
+// {type:"pong"}. Commands are at most 4096 UTF-8 bytes; response frames
+// are at most 1 MiB. Unsubscribe and socket closure release watches.
+// Clients reconnect a follow with its last fully consumed cursor.
 //
 // Corresponds with GET /events (the `GetEvents` operationId).
 func (c *Client) GetEvents(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -10996,7 +10974,7 @@ func (c *Client) ShutdownServer(ctx context.Context, body ShutdownServerJSONRequ
 
 // ListSessions Browse sessions or watch collection changes
 //
-// JSON defaults to roots, or all with parent/family. Parent and family are exclusive. Explicit roots with either is invalid. `children` lists child sessions, which needs scope all. `search` matches a title, an id prefix, or the last segment of the working directory. SSE accepts the same scope filters, excluding sort/limit/next; no cursor or replay. Subscribe, wait for ready, then read pages. Closure or overflow repeats this flow.
+// JSON defaults to roots, or all with parent/family. Parent and family are exclusive. Explicit roots with either is invalid. `children` lists child sessions, which needs scope all. `search` matches a title, an id prefix, or the last segment of the working directory. A `sessions` follow on GET /events watches the list. Subscribe, wait for ready, then read pages. Closure or overflow repeats this flow.
 //
 // Corresponds with GET /sessions (the `ListSessions` operationId).
 func (c *Client) ListSessions(ctx context.Context, params *ListSessionsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -11362,21 +11340,6 @@ func (c *Client) GetContext(ctx context.Context, sessionID ID, reqEditors ...Req
 // Corresponds with GET /sessions/{session_id}/context/{snapshot_id}/sections/{section_id} (the `GetContextSection` operationId).
 func (c *Client) GetContextSection(ctx context.Context, sessionID ID, snapshotID ID, sectionID ID, params *GetContextSectionParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetContextSectionRequest(c.Server, sessionID, snapshotID, sectionID, params)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// WatchSession Read session events
-//
-// Corresponds with GET /sessions/{session_id}/events (the `WatchSession` operationId).
-func (c *Client) WatchSession(ctx context.Context, sessionID ID, params *WatchSessionParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewWatchSessionRequest(c.Server, sessionID, params)
 	if err != nil {
 		return nil, err
 	}
@@ -19621,91 +19584,6 @@ func NewGetContextSectionRequest(server string, sessionID ID, snapshotID ID, sec
 			for _, qp := range strings.Split(queryFrag, "&") {
 				rawQueryFragments = append(rawQueryFragments, qp)
 			}
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewWatchSessionRequest constructs an http.Request for the WatchSession method
-func NewWatchSessionRequest(server string, sessionID ID, params *WatchSessionParams) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "session_id", sessionID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/sessions/" + pathParam0 + "/events"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.Tail != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "tail", *params.Tail, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if params.AfterGeneration != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "after_generation", *params.AfterGeneration, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if params.AfterSeq != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "after_seq", *params.AfterSeq, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
 		}
 
 		if encoded := queryValues.Encode(); encoded != "" {

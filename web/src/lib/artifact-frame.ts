@@ -88,7 +88,7 @@ type Ask =
 
 /**
  * How much one preview may hold at once. The connection to the daemon carries
- * 32 streams, which the event stream and terminals share, and several
+ * 32 streams, which the event socket and terminals share, and several
  * previews can be open on a board, so each runs a few requests at a time.
  * A version holds up to 2,000 files of up to 16 MiB and 64 MiB in all
  * (extensions/artifacts/src/albedo_ext_artifacts/ledger.gleam), so a page

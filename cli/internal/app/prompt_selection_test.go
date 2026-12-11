@@ -68,13 +68,6 @@ func (fake *promptSelectionDaemon) serve(w http.ResponseWriter, r *http.Request)
 		if err := json.NewEncoder(w).Encode(map[string]any{"resource": map[string]any{"url": configuration["url"], "etag": `"revision-b"`, "value": configuration["value"]}, "application": map[string]any{"desired_revision": "composition-a", "loaded_revision": nil, "needs_reload": false}}); err != nil {
 			return
 		}
-	case r.URL.Path == "/sessions/"+id || r.URL.Path == "/sessions/"+id+"/events":
-		w.Header().Set("Content-Type", "text/event-stream")
-		testwire.WriteBatch(w, map[string]any{"generation": testwire.GenerationA, "cursor": 0, "snapshot": testwire.Session(id, testwire.GenerationA, 0), "events": []any{map[string]any{"type": "reset", "data": map[string]any{"reason": "initial"}}}})
-		w.(http.Flusher).Flush()
-		fake.mu.Unlock()
-		<-r.Context().Done()
-		fake.mu.Lock()
 	case r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/sessions/"+id+"/inputs/"):
 		fake.inputs++
 		testwire.WriteProblem(w, http.StatusBadRequest, "fixture_blocked", "the fixture runs no turns")
@@ -91,7 +84,10 @@ const promptSelectionSession = "019c1234-5678-7000-8000-0000000000aa"
 // default profile is never touched.
 func TestPromptSelectsAnExistingSessionsModelInOneWrite(t *testing.T) {
 	fake := &promptSelectionDaemon{}
-	server := testwire.NewDaemon(t, http.HandlerFunc(fake.serve))
+	server := testwire.NewDaemonWithEvents(t, http.HandlerFunc(fake.serve), func(ctx context.Context, _ testwire.FollowCommand, stream *testwire.FollowStream) {
+		stream.Batch(map[string]any{"generation": testwire.GenerationA, "cursor": 0, "snapshot": testwire.Session(promptSelectionSession, testwire.GenerationA, 0), "events": []any{map[string]any{"type": "reset", "data": map[string]any{"reason": "initial"}}}})
+		<-ctx.Done()
+	})
 	service := Service{Connect: func(ctx context.Context) (*daemon.Connection, error) {
 		return daemon.Attach(ctx, daemon.ConnectionSnapshot{Port: server.Listener.Addr().(*net.TCPAddr).Port, Token: "token"}, nil)
 	}}

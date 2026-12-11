@@ -427,8 +427,7 @@ checks them in this order before the handler runs:
 2. The `Accept` header must allow the route's representation.
    `JsonRepresentation` serves JSON whenever the client accepts it at any
    quality, as core routes do, and refuses with `406` only a client that does
-   not accept JSON. `JsonOrEvents` reports the client's preferred one in
-   `Matched.wants_events`.
+   not accept JSON. `AnyRepresentation` skips the check.
 3. An unknown or repeated query parameter returns `400`.
 4. `JsonBody` decodes a strict JSON body, and `EmptyBody` refuses any body.
 

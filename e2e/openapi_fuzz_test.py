@@ -72,8 +72,8 @@ EXCLUDED_OPERATIONS: dict[tuple[str, str], str] = {
 
 CONTRACT_CONFIG = SchemathesisConfig.from_dict(
     {
-        # Stop SSE endpoints right after their initial event so infinite event
-        # streams never block the test suite.
+        # Stop a streamed response, such as the proxy's chat completions,
+        # right after its first event.
         "max-stream-events": 1,
         "request-timeout": 5,
     }
@@ -85,7 +85,6 @@ class _SeededRequest:
     method: str
     path: str
     expected_status: int = 200
-    headers: dict[str, str] | None = None
     needs_session: bool = False
     query_session: bool = False
     query_workspace: bool = False
@@ -110,14 +109,7 @@ SEEDED_READ_REQUESTS: tuple[_SeededRequest, ...] = (
     _SeededRequest("GET", "/settings/ui"),
     _SeededRequest("GET", "/transfers/protocol"),
     _SeededRequest("GET", "/sessions"),
-    _SeededRequest("GET", "/sessions", headers={"Accept": "text/event-stream"}),
     _SeededRequest("GET", "/sessions/{session_id}", needs_session=True),
-    _SeededRequest(
-        "GET",
-        "/sessions/{session_id}/events",
-        headers={"Accept": "text/event-stream"},
-        needs_session=True,
-    ),
     _SeededRequest("GET", "/sessions/{session_id}/configuration", needs_session=True),
     _SeededRequest("GET", "/sessions/{session_id}/context", needs_session=True),
     _SeededRequest("GET", "/sessions/{session_id}/history", needs_session=True),
@@ -168,17 +160,6 @@ SEEDED_READ_REQUESTS: tuple[_SeededRequest, ...] = (
 
 def _load_schema() -> Any:
     raw = yaml.safe_load(OPENAPI_PATH.read_text())
-    # WHATWG / OpenAPI 3.2 SSE parsers synthesize `event: "message"` when no
-    # `event:` line is sent on the wire. docs/openapi.yaml sets
-    # `additionalProperties: false` on SessionSSE and CollectionSSE without an
-    # `event` property, so allow the default `"message"` event name in-memory
-    # while still validating `data` and rejecting any other SSE fields.
-    schemas = raw.get("components", {}).get("schemas", {})
-    for name in ("SessionSSE", "CollectionSSE"):
-        sse_schema = schemas.get(name)
-        if isinstance(sse_schema, dict):
-            props = sse_schema.setdefault("properties", {})
-            props.setdefault("event", {"type": "string", "const": "message"})
     return schemathesis.openapi.from_dict(raw, config=CONTRACT_CONFIG)
 
 
@@ -235,7 +216,6 @@ def _check_seeded_reads(
             query["workspace"] = str(app.workspace)
         if seeded.query_profile and app.profile is not None:
             query["provider_profile"] = app.profile
-        headers = {**auth_headers, **(seeded.headers or {})}
         case = operation.Case(
             path_parameters=path_params,
             query=query or None,
@@ -244,7 +224,7 @@ def _check_seeded_reads(
             response = case.call_and_validate(
                 base_url=app.base,
                 session=http_session,
-                headers=headers,
+                headers=auth_headers,
                 excluded_checks=EXCLUDED_CHECKS,
             )
             assert response.status_code == seeded.expected_status, (
@@ -353,7 +333,7 @@ def test_daemon_operations_conform_to_openapi() -> None:
         auth_headers = {"Authorization": f"Bearer {app.connection['token']}"}
         session_id = app.session(name="contract-fuzz")
 
-        # 1. Validate 200 JSON and SSE responses on real seeded resources.
+        # 1. Validate 200 JSON responses on real seeded resources.
         _check_seeded_reads(schema, app, http_session, auth_headers, session_id, checks)
 
         # 2. Named regressions for bugs discovered by contract fuzzing.

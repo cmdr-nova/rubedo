@@ -3,6 +3,7 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -14,12 +15,11 @@ import (
 )
 
 func TestACPSeededCursorNeedsNoSnapshot(t *testing.T) {
-	conn := controlledConnection(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("after_seq") != "41" || r.URL.Query().Get("after_generation") != generationA {
-			t.Errorf("lost attachment cursor: %s", r.URL)
+	conn := controlledEventsConnection(t, nil, func(_ context.Context, cmd testwire.FollowCommand, stream *testwire.FollowStream) {
+		if cmd.AfterSeq == nil || *cmd.AfterSeq != 41 || cmd.AfterGeneration != generationA {
+			t.Errorf("lost attachment cursor: %+v", cmd)
 		}
-		w.Header().Set("Content-Type", "text/event-stream")
-		writeBatch(w, map[string]any{"generation": generationA, "cursor": 42, "events": []any{canonicalText(42, "future")}})
+		stream.Batch(map[string]any{"generation": generationA, "cursor": 42, "events": []any{canonicalText(42, "future")}})
 	})
 	client := NewChatClient(conn, "s")
 	client.SeedCursor(protocol.Cursor{Sequence: 41, Generation: generationA})

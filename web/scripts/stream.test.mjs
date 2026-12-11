@@ -80,7 +80,7 @@ test('a resumed follow ignores buffered frames from its stopped attachment', asy
   tab.dispatchEvent(new Event('visibilitychange'));
   const resumed = socket.sent.at(-1);
   assert.equal(resumed.after_generation, 'actor');
-  assert.equal(resumed.after_seq, '4');
+  assert.equal(resumed.after_seq, 4);
 
   batch(original, 5);
   socket.receive({ key: original, end: true });
@@ -117,53 +117,7 @@ test('a terminal failure batch leaves the last delivered resume cursor intact', 
   socket.receive({ key, end: true });
   t.mock.timers.tick(500);
   assert.deepEqual(received, [4]);
-  assert.equal(socket.sent.at(-1).after_seq, '4');
-});
-
-test('a queued SSE chat leaves the connection slot free while hidden', async (t) => {
-  const { tab, sockets, follow, followSessions } = await browser(t, 'sse');
-  const requests = [];
-  t.mock.method(globalThis, 'fetch', (url, { signal }) => {
-    requests.push(url);
-    return new Promise((resolve, reject) => {
-      signal.addEventListener('abort', () => reject(signal.reason), {
-        once: true,
-      });
-    });
-  });
-  const stops = Array.from({ length: 3 }, () =>
-    followSessions(
-      () => {},
-      () => {},
-      true,
-    ),
-  );
-  stops.push(
-    follow(
-      'chat',
-      () => {},
-      () => {},
-    ),
-  );
-  const stopBackground = followSessions(
-    () => {},
-    () => {},
-    true,
-  );
-  t.after(() => {
-    stops.forEach((stop) => stop());
-    stopBackground();
-  });
-  const settle = () => new Promise(setImmediate);
-  sockets[0].close(); // An upgrade failure selects SSE fallback.
-  await settle();
-  assert.deepEqual(requests, Array(3).fill('/api/sessions?scope=all'));
-
-  tab.hidden = true;
-  tab.dispatchEvent(new Event('visibilitychange'));
-  stops[0]();
-  await settle();
-  assert.deepEqual(requests, Array(4).fill('/api/sessions?scope=all'));
+  assert.equal(socket.sent.at(-1).after_seq, 4);
 });
 
 test('a reset supplies a snapshot before its replay, including new event types', async (t) => {
@@ -228,7 +182,7 @@ test('a reset supplies a snapshot before its replay, including new event types',
 
   socket.receive({ key: chat, end: true });
   t.mock.timers.tick(500);
-  assert.equal(socket.sent.at(-1).after_seq, '9');
+  assert.equal(socket.sent.at(-1).after_seq, 9);
 });
 
 test('a malformed known event rejects its whole batch before advancing the cursor', async (t) => {
@@ -266,54 +220,39 @@ test('a malformed known event rejects its whole batch before advancing the curso
   assert.deepEqual(received, [4]);
   t.mock.timers.tick(500);
   sockets[1].open();
-  assert.equal(sockets[1].sent[0].after_seq, '4');
+  assert.equal(sockets[1].sent[0].after_seq, 4);
 });
 
-test(
-  'SSE resets accept omitted snapshot sections and nullable event data',
-  { timeout: 10000 },
-  async (t) => {
-    const { sockets, follow } = await browser(t, 'older-sse');
-    const progress = {
-      type: 'tool_progress',
-      sequence: 1,
-      data: { progress: null },
-    };
-    const batch = {
-      generation: 'actor',
-      cursor: 1,
-      snapshot: { status: { phase: 'idle' } },
-      events: [{ type: 'reset', data: { reason: 'initial' } }, progress],
-    };
-    t.mock.method(globalThis, 'fetch', (_, { signal }) =>
-      Promise.resolve(
-        new Response(
-          new ReadableStream({
-            start(stream) {
-              stream.enqueue(
-                new TextEncoder().encode(
-                  'data: ' + JSON.stringify(batch) + '\n\n',
-                ),
-              );
-              signal.addEventListener('abort', () => stream.close(), {
-                once: true,
-              });
-            },
-          }),
-        ),
-      ),
-    );
-    const delivered = new Promise((resolve) => {
-      const stop = follow('chat', resolve, () => {});
-      t.after(stop);
-      sockets[0].close();
-    });
-    assert.deepEqual(await delivered, {
+test('a reset accepts nullable event data', async (t) => {
+  const { sockets, follow } = await browser(t, 'nullable');
+  const progress = {
+    type: 'tool_progress',
+    sequence: 1,
+    data: { progress: null },
+  };
+  const batch = {
+    generation: 'actor',
+    cursor: 1,
+    snapshot: { status: { phase: 'idle' } },
+    events: [{ type: 'reset', data: { reason: 'initial' } }, progress],
+  };
+  const received = [];
+  const stop = follow(
+    'chat',
+    (value) => received.push(value),
+    () => {},
+  );
+  t.after(stop);
+  const socket = sockets[0];
+  socket.open();
+  socket.receive({ key: socket.sent[0].key, batch });
+  assert.deepEqual(received, [
+    {
       kind: 'reset',
       generation: 'actor',
       cursor: 1,
       snapshot: batch.snapshot,
       events: [progress],
-    });
-  },
-);
+    },
+  ]);
+});

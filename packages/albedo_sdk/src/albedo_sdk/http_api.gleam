@@ -794,30 +794,6 @@ pub fn require_creation(req: request.Request(a)) -> Result(Nil, Failure) {
   }
 }
 
-/// Rank supported representations while respecting a specific q=0
-/// exclusion over a less specific wildcard. JSON wins a tie so `*/*` never
-/// starts a stream.
-fn negotiate_accept(header: String, live: Bool) -> Result(Bool, String) {
-  let ranges = case string.code_unit_size(header) <= 8192 {
-    True -> accept.parse(header)
-    False -> Error(Nil)
-  }
-  case ranges {
-    Error(Nil) -> Error("Invalid Accept header")
-    Ok(ranges) -> {
-      let json_quality = accept.media_quality(ranges, "application/json")
-      let events_quality = case live {
-        True -> accept.media_quality(ranges, "text/event-stream")
-        False -> 0
-      }
-      case json_quality, events_quality {
-        0, 0 -> Error("Unsupported response media type")
-        _, _ -> Ok(events_quality > json_quality)
-      }
-    }
-  }
-}
-
 @external(erlang, "binary", "part")
 fn binary_part(text: String, start: Int, length: Int) -> String
 
@@ -826,10 +802,6 @@ fn byte_at(text: String, position: Int) -> Int
 
 pub fn accepts_json(req: request.Request(a)) -> Result(Nil, Failure) {
   accepts_media(req, "application/json")
-}
-
-pub fn accepts_events(req: request.Request(a)) -> Result(Nil, Failure) {
-  accepts_media(req, "text/event-stream")
 }
 
 fn accepts_media(
@@ -861,19 +833,6 @@ fn accepts_media(
   }
 }
 
-pub fn wants_events(req: request.Request(a)) -> Result(Bool, Failure) {
-  negotiate(req, True)
-}
-
-fn negotiate(req: request.Request(a), live: Bool) -> Result(Bool, Failure) {
-  case request.get_header(req, "accept") {
-    Error(_) -> Ok(False)
-    Ok(header) ->
-      negotiate_accept(header, live)
-      |> result.map_error(fn(detail) { Failure(406, "not_acceptable", detail) })
-  }
-}
-
 pub fn scalar_prefix(text: String, limit: Int) -> String {
   scalars.take(text, limit)
 }
@@ -892,8 +851,6 @@ pub type Segment {
 /// Which response media types a declarative route serves.
 pub type Representation {
   JsonRepresentation
-  EventRepresentation
-  JsonOrEvents
   AnyRepresentation
 }
 
@@ -919,7 +876,6 @@ pub type Matched {
     params: List(String),
     query: List(#(String, String)),
     body: Option(Dynamic),
-    wants_events: Bool,
   )
 }
 
@@ -1031,11 +987,9 @@ fn run_route(
   req: request.Request(BitArray),
   params: List(String),
 ) -> Result(response.Response(mist.ResponseData), Failure) {
-  use events <- result.try(case route.representation {
-    JsonRepresentation -> accepts_json(req) |> result.replace(False)
-    EventRepresentation -> accepts_events(req) |> result.replace(True)
-    JsonOrEvents -> wants_events(req)
-    AnyRepresentation -> Ok(False)
+  use _ <- result.try(case route.representation {
+    JsonRepresentation -> accepts_json(req)
+    AnyRepresentation -> Ok(Nil)
   })
   use query <- result.try(case route.query {
     Query(allowed) -> parameters(req, allowed)
@@ -1046,7 +1000,7 @@ fn run_route(
     EmptyBody -> empty_body(req) |> result.replace(None)
     RawBody -> Ok(None)
   })
-  route.handle(ctx, req, Matched(params, query, body, events))
+  route.handle(ctx, req, Matched(params, query, body))
 }
 
 /// The matches whose patterns rank highest, in their declared order.

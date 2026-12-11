@@ -40,10 +40,11 @@ slow kernel starts cannot occupy every read slot.
 
 ### Transport choice
 
-Core live updates flow from the daemon to clients, so SSE carries them while
-reads and mutations use ordinary HTTP. Session watches retain the existing
-replay and bounded delivery design. The [stream contract](http-streams.md)
-defines caller-visible reset and overflow behavior.
+Core live updates flow from the daemon to clients over one multiplexed
+`GET /events` WebSocket, while reads and mutations use ordinary HTTP. One socket
+carries every follow a client holds. Session follows retain the replay and
+bounded delivery design. The [stream contract](http-streams.md) defines
+caller-visible reset and overflow behavior.
 
 ### Settings crash recovery
 
