@@ -13,6 +13,7 @@
 
 import albedo_clock
 import albedo_ext_mcp/channels_wire
+import albedo_ext_mcp/client_notices.{type Notices}
 import albedo_ext_mcp/client_progress.{type Reporting, Reporting}
 import albedo_ext_mcp/client_protocol.{
   type Channel, type Era, type Frames, Closed, Exited, Frames, Legacy, Line,
@@ -62,10 +63,6 @@ pub const events_extension = protocol.events_extension
 
 /// How long closing an HTTP session waits for its DELETE.
 const delete_ms = 1500
-
-/// Channel events a client holds for a listener that has not registered yet.
-/// A full backlog loses its oldest event.
-const channel_backlog = 32
 
 /// Reconnections in a row that may hear nothing before the server's stream
 /// is given up, and the longest wait between them.
@@ -284,15 +281,8 @@ type State {
     opening: Option(Opening),
     era: Option(Era),
     capabilities: Dynamic,
-    /// Called when the server says a list changed.
-    changed: Option(fn() -> Nil),
-    /// Called when the server says its event types changed.
-    events_changed: Option(fn() -> Nil),
-    /// Called with each channel event the server pushes.
-    channel: Option(fn(channels_wire.Event) -> Nil),
-    /// Channel events pushed before `on_channel` registered, oldest first,
-    /// never more than `channel_backlog` of them.
-    channel_backlog: List(channels_wire.Event),
+    /// Who hears list changes, event-type changes and channel events.
+    notices: Notices,
     listener: Listener,
     /// The last event the server's stream delivered, "" before any.
     last_event: String,
@@ -715,10 +705,7 @@ fn run(
           opening: Some(Opening(started, None, Unsent, None)),
           era: None,
           capabilities: dynamic.properties([]),
-          changed: None,
-          events_changed: None,
-          channel: None,
-          channel_backlog: [],
+          notices: client_notices.new(),
           listener: Silent,
           last_event: "",
           subscriptions: client_subscriptions.new(
@@ -904,12 +891,24 @@ fn handle(state: State, message: Message) -> Result(State, String) {
     StreamEnded(id, end) -> held_ended(state, id, end)
     CancelCall(key) -> cancel_keyed(state, key)
     Flush(id) -> Ok(flush(state, id))
-    Watch(changed) -> Ok(State(..state, changed: Some(changed)))
-    WatchEvents(changed) -> Ok(State(..state, events_changed: Some(changed)))
-    WatchChannel(notify) -> {
-      list.each(state.channel_backlog, notify)
-      Ok(State(..state, channel: Some(notify), channel_backlog: []))
+    Watch(changed) ->
+      Ok(
+        State(
+          ..state,
+          notices: client_notices.on_change(state.notices, changed),
+        ),
+      )
+    WatchEvents(changed) -> {
+      let notices = client_notices.on_events_change(state.notices, changed)
+      Ok(State(..state, notices:))
     }
+    WatchChannel(notify) ->
+      Ok(
+        State(
+          ..state,
+          notices: client_notices.on_channel(state.notices, notify),
+        ),
+      )
     Transfer(new_owner, reply) -> transfer_owner(state, new_owner, reply)
     OwnerDown -> Error("the MCP client owner exited")
     Close -> Error("the MCP connection closed")
@@ -1401,12 +1400,6 @@ fn receive(
         [],
         10_000,
       )
-    jsonrpc.Notification("notifications/tools/list_changed", _)
-    | jsonrpc.Notification("notifications/resources/list_changed", _)
-    | jsonrpc.Notification("notifications/prompts/list_changed", _) ->
-      Ok(notify_list_changed(state))
-    jsonrpc.Notification("notifications/events/list_changed", _) ->
-      Ok(notify_events_changed(state))
     jsonrpc.Notification("notifications/subscriptions/acknowledged", params) ->
       advance(state, client_subscriptions.acknowledged(subscriptions, params))
     jsonrpc.Notification("notifications/cancelled", params) ->
@@ -1415,14 +1408,24 @@ fn receive(
       client_subscriptions.updated(subscriptions, params)
       Ok(state)
     }
-    // The Claude Code channel contract: a server pushes one message per
-    // notification. Its params are untrusted, so only the bounded event
-    // leaves this process.
-    jsonrpc.Notification("notifications/claude/channel", params) ->
-      Ok(receive_channel(state, params))
     jsonrpc.Notification("notifications/progress", params) ->
       Ok(progressed(state, params))
-    jsonrpc.Notification(method, params) -> tagged(state, method, params, size)
+    jsonrpc.Notification(method, params) -> heard(state, method, params, size)
+  }
+}
+
+/// Hands a notification to the listener registered for its method, else to
+/// the held request it is tagged with.
+fn heard(
+  state: State,
+  method: String,
+  params: Dynamic,
+  size: Int,
+) -> Result(State, String) {
+  let capabilities = state.capabilities
+  case client_notices.heard(state.notices, capabilities, method, params) {
+    Ok(notices) -> Ok(State(..state, notices:))
+    Error(Nil) -> tagged(state, method, params, size)
   }
 }
 
@@ -1474,54 +1477,6 @@ fn receive_response(
     }
     Ok(Pending(Opener, _)) -> opened(forget(state, id), id, outcome)
   }
-}
-
-fn notify_list_changed(state: State) -> State {
-  case state.changed {
-    Some(changed) -> changed()
-    None -> Nil
-  }
-  state
-}
-
-fn notify_events_changed(state: State) -> State {
-  case state.events_changed {
-    Some(changed) -> {
-      changed()
-      State(..state, events_changed: None)
-    }
-    None -> state
-  }
-}
-
-fn receive_channel(state: State, params: Dynamic) -> State {
-  case channels_wire.event(params) {
-    Ok(event) -> channel_notification(state, event)
-    Error(Nil) -> state
-  }
-}
-
-/// Hands a channel notification to the listener, or holds it for the one that
-/// registers next: a server may push as soon as the connection opens, a
-/// message hop before the listener registers. A server that declared no
-/// channel capability has its notification dropped either way.
-fn channel_notification(state: State, event: channels_wire.Event) -> State {
-  case protocol.declares_channel(state.capabilities), state.channel {
-    False, _ -> state
-    True, Some(notify) -> {
-      notify(event)
-      state
-    }
-    True, None -> hold_channel(state, event)
-  }
-}
-
-/// Holds one event for the listener, oldest first, dropping the oldest once
-/// the backlog is full.
-fn hold_channel(state: State, event: channels_wire.Event) -> State {
-  let held = list.append(state.channel_backlog, [event])
-  let extra = int.max(list.length(held) - channel_backlog, 0)
-  State(..state, channel_backlog: list.drop(held, extra))
 }
 
 /// A request's answer. Albedo declares only the extensions it understands and
