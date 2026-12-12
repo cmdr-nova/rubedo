@@ -559,7 +559,7 @@
       />
     </svg>
     tools, timeouts{draft.transport === 'http' && draft.signIn === 'oauth'
-      ? ' and sign-in client'
+      ? ', protocol version and sign-in client'
       : ''}
   </button>
 
@@ -655,6 +655,49 @@
         </div>
       </div>
       {#if draft.transport === 'http' && draft.signIn === 'oauth'}
+        <div class="field">
+          <span class="label" id={at('protocol')}>protocol version</span>
+          <div class="control">
+            <div
+              class="segmented"
+              role="radiogroup"
+              aria-labelledby={at('protocol')}
+            >
+              <label>
+                <input
+                  type="radio"
+                  name="{uid}-protocol"
+                  value=""
+                  bind:group={draft.protocolVersion}
+                />
+                <span>detect</span>
+              </label>
+              <label>
+                <input
+                  type="radio"
+                  name="{uid}-protocol"
+                  value="2025-03-26"
+                  bind:group={draft.protocolVersion}
+                />
+                <span>2025-03-26</span>
+              </label>
+              <label>
+                <input
+                  type="radio"
+                  name="{uid}-protocol"
+                  value="2024-11-05"
+                  bind:group={draft.protocolVersion}
+                />
+                <span>2024-11-05</span>
+              </label>
+            </div>
+            <span class="hint">
+              Only for a server older than MCP 2025-06-18 whose sign-in fails
+              for want of resource metadata: albedo then signs in at the
+              server's own address.
+            </span>
+          </div>
+        </div>
         <div class="field">
           <span class="label">sign-in client <em>optional</em></span>
           <div class="control">

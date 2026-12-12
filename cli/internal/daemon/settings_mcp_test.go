@@ -34,6 +34,7 @@ func serveSettings(t *testing.T, w http.ResponseWriter, ceiling any) {
 			"startup_timeout_ms":   20000,
 			"call_timeout_ms":      60000,
 			"max_call_timeout_ms":  ceiling,
+			"protocol_version":     nil,
 			"secret_presence":      map[string]any{"bearer_token": false, "environment": []string{}, "headers": []string{}},
 			"auth":                 map[string]any{"state": "none", "account": nil, "expires_at": nil, "scope": nil, "step_up": nil, "reason": nil, "client": nil},
 		}

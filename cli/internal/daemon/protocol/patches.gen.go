@@ -153,6 +153,9 @@ func (p MCPDefinitionPatch) MarshalJSON() ([]byte, error) {
 	if p.Oauth.present {
 		fields["oauth"] = p.Oauth
 	}
+	if p.ProtocolVersion.present {
+		fields["protocol_version"] = p.ProtocolVersion
+	}
 	if p.Secrets.present {
 		fields["secrets"] = p.Secrets
 	}

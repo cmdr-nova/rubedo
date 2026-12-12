@@ -281,6 +281,7 @@ export type Draft = {
   clientId: string;
   clientSecret: string;
   clientStored: 'configured' | 'registered' | null;
+  protocolVersion: '' | '2025-03-26' | '2024-11-05';
   forgetClient: boolean;
   more: boolean;
 };
@@ -311,6 +312,7 @@ export function draftFor(s?: McpServer): Draft {
       clientId: '',
       clientSecret: '',
       clientStored: null,
+      protocolVersion: '',
       forgetClient: false,
       more: false,
     };
@@ -377,6 +379,7 @@ export function draftFor(s?: McpServer): Draft {
     clientId: '',
     clientSecret: '',
     clientStored: s.auth.client,
+    protocolVersion: s.protocol_version ?? '',
     forgetClient: false,
     more:
       !!s.enabled_tools?.length ||
@@ -384,7 +387,8 @@ export function draftFor(s?: McpServer): Draft {
       s.startup_timeout_ms !== DEFAULT_STARTUP_MS ||
       s.call_timeout_ms !== DEFAULT_CALL_MS ||
       s.max_call_timeout_ms !== null ||
-      s.auth.client === 'configured',
+      s.auth.client === 'configured' ||
+      !!s.protocol_version,
   };
 }
 
@@ -684,6 +688,7 @@ export function patchFor(d: Draft, editing?: McpServer): McpDefinitionPatch {
       DEFAULT_CALL_MS,
     ),
     ...ceiling(d.maxCallSeconds, editing?.max_call_timeout_ms),
+    ...pin(d, http, editing),
   };
   if (Object.keys(secrets).length) patch.secrets = secrets;
   // the saved sign-in belongs to the old address, or OAuth was turned off;
@@ -697,6 +702,21 @@ export function patchFor(d: Draft, editing?: McpServer): McpDefinitionPatch {
   )
     patch.secrets = { ...patch.secrets, oauth: null };
   return patch;
+}
+
+/**
+ * The pinned protocol version's contribution to the patch: nothing while it
+ * is unchanged, so saving a server never writes one it did not have. A pin
+ * only matters to an OAuth sign-in, so leaving OAuth removes it.
+ */
+function pin(
+  d: Draft,
+  http: boolean,
+  editing: McpServer | undefined,
+): { protocol_version?: '2025-03-26' | '2024-11-05' | null } {
+  const chosen = http && d.signIn === 'oauth' ? d.protocolVersion : '';
+  if (chosen === (editing?.protocol_version ?? '')) return {};
+  return { protocol_version: chosen || null };
 }
 
 /**

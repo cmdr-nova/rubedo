@@ -31,6 +31,13 @@ const max_body = 1_048_576
 pub type Object =
   Dict(String, Dynamic)
 
+/// Why a step stopped: a reason the user sees, or a value albedo could not
+/// use, which each entrypoint reports in its own words.
+pub type Failure {
+  Failed(String)
+  Broken
+}
+
 pub type TokenAnswer {
   Tokens(Object)
   /// The authorization server answered with an OAuth error.
@@ -215,6 +222,8 @@ pub fn url_allowed(url: String) -> Bool {
     )) ->
       host != ""
       && {
+        let scheme = string.lowercase(scheme)
+        let url = string.lowercase(url)
         scheme == "https"
         && string.starts_with(url, "https:")
         || scheme == "http"

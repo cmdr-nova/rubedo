@@ -8,6 +8,7 @@ import albedo_bytes/term
 import albedo_env
 import albedo_ext_mcp/client
 import albedo_ext_mcp/oauth
+import albedo_ext_mcp/oauth_discovery
 import albedo_ext_mcp/sign_in
 import albedo_file
 import albedo_model as types
@@ -151,6 +152,31 @@ pub fn candidate_challenge_records_sign_in_before_server_is_saved_test() -> Nil 
   assert challenged(401, "Bearer") == "the server asks you to sign in"
   assert oauth.access(home, "web", "https://new.example/mcp", None)
     == Error("the server asks you to sign in")
+}
+
+/// The 2025-03-26 default endpoints are used over https, and over plain http
+/// only at a loopback address.
+pub fn default_endpoints_need_https_or_loopback_test() -> Nil {
+  list.each(
+    [
+      "https://mcp.example/mcp", "http://127.0.0.1:8080/mcp",
+      "http://127.9.0.1/mcp", "http://localhost:1/mcp", "http://LOCALHOST/mcp",
+      "http://[::1]:8080/mcp",
+    ],
+    fn(url) {
+      assert oauth_discovery.default_endpoints_allowed(url)
+    },
+  )
+  list.each(
+    [
+      "http://mcp.example/mcp", "http://10.0.0.1/mcp", "http://0.0.0.0/mcp",
+      "http://127.example.com/mcp", "http://127.0.0.256/mcp", "http://[::2]/mcp",
+      "ftp://127.0.0.1/mcp", "not a url",
+    ],
+    fn(url) {
+      assert !oauth_discovery.default_endpoints_allowed(url)
+    },
+  )
 }
 
 pub fn only_bearer_tokens_are_sent_test() -> Nil {

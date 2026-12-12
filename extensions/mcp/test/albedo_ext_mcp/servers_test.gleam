@@ -195,6 +195,39 @@ pub fn oauth_validation_and_transport_auth_test() -> Nil {
   Nil
 }
 
+/// A server's settings may pin only a protocol version whose servers sign
+/// in at their origin; any other value is refused.
+pub fn only_an_origin_sign_in_version_can_be_pinned_test() -> Nil {
+  let pinned = fn(version) {
+    servers.validate_settings(
+      "web",
+      Some(
+        obj([
+          #("type", dynamic.string("http")),
+          #("url", dynamic.string("https://mcp.example/mcp")),
+          #("protocolVersion", version),
+        ]),
+      ),
+      obj([]),
+    )
+    == Ok(Nil)
+  }
+  assert pinned(dynamic.string("2025-03-26"))
+  assert pinned(dynamic.string("2024-11-05"))
+  assert pinned(term.json_null())
+  list.each(
+    [
+      dynamic.string("2026-07-28"),
+      dynamic.string("2025-11-25"),
+      dynamic.string(""),
+      dynamic.int(20_250_326),
+    ],
+    fn(version) {
+      assert !pinned(version)
+    },
+  )
+}
+
 /// A socket server names a path instead of a program or a URL.
 pub fn mcp_socket_server_is_valid_and_builds_a_socket_transport_test() -> Nil {
   let server = config("{\"type\":\"socket\",\"socket\":\"/tmp/albedo.sock\"}")
@@ -256,6 +289,28 @@ pub fn mcp_fingerprint_changes_with_the_socket_path_test() -> Nil {
 fn config(text: String) -> Dynamic {
   let assert Ok(config) = json.parse(text, decode.dynamic)
   config
+}
+
+/// The protocol version pin only chooses where a sign-in looks; the client
+/// offers its own versions whatever it says, so setting, changing or clearing
+/// it keeps the saved catalogue.
+pub fn the_protocol_version_pin_is_left_out_of_the_fingerprint_test() -> Nil {
+  let entry = fn(pin) {
+    input(
+      "{\"type\":\"http\",\"url\":\"https://example.com/mcp\"" <> pin <> "}",
+    )
+  }
+  let plain = servers.fingerprint(entry(""), input("{}"))
+  assert servers.fingerprint(
+      entry(",\"protocolVersion\":\"2025-03-26\""),
+      input("{}"),
+    )
+    == plain
+  assert servers.fingerprint(
+      entry(",\"protocolVersion\":\"2024-11-05\""),
+      input("{}"),
+    )
+    == plain
 }
 
 /// The channel flag asks for a listener that keeps a connection of its own,

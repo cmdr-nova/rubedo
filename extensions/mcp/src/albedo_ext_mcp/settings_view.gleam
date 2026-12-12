@@ -62,6 +62,7 @@ pub fn server(raw: Dynamic, secret: Dynamic) -> Result(Dynamic, Error) {
       #("startup_timeout_ms", dynamic.int(20_000)),
       #("call_timeout_ms", dynamic.int(60_000)),
       #("max_call_timeout_ms", view.null()),
+      #("protocol_version", view.null()),
     ])
   let public =
     list.fold(mcp_fields(), defaults, fn(public, name) {
@@ -213,5 +214,6 @@ pub fn mcp_fields() -> List(#(String, String)) {
     #("startup_timeout_ms", "startupTimeoutMs"),
     #("call_timeout_ms", "callTimeoutMs"),
     #("max_call_timeout_ms", "maxCallTimeoutMs"),
+    #("protocol_version", "protocolVersion"),
   ]
 }

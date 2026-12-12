@@ -82,7 +82,7 @@ fn run() -> Result(Nil, String) {
   use context <- result.try(context())
   let scenario =
     albedo_env.lookup("MCP_CONFORMANCE_SCENARIO") |> option.unwrap("")
-  use config <- result.try(configure(home, url, context))
+  use config <- result.try(configure(home, url, context, scenario))
   use secrets <- result.try(secrets.server_at(home, server))
   let session = Some(client.identity(uuid_v7(), server))
   use #(opened, catalogue) <- result.try(
@@ -134,13 +134,24 @@ fn context() -> Result(Dynamic, String) {
 
 /// Saves the server as a user configures one, with the client the
 /// scenario pre-registered, and reads its definition back as the daemon does.
+/// A 2025-03-26 scenario's server publishes no resource metadata, so its
+/// version is pinned, as the user of such a server pins it.
 fn configure(
   home: String,
   url: String,
   context: Dynamic,
+  scenario: String,
 ) -> Result(Dynamic, String) {
+  let pin = case string.starts_with(scenario, "auth/2025-03-26-") {
+    True -> [#("protocolVersion", json.string("2025-03-26"))]
+    False -> []
+  }
   let definition =
-    json.object([#("type", json.string("http")), #("url", json.string(url))])
+    json.object([
+      #("type", json.string("http")),
+      #("url", json.string(url)),
+      ..pin
+    ])
   use _ <- result.try(write(
     home,
     "extensions.json",

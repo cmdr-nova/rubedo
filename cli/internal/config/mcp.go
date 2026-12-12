@@ -18,4 +18,5 @@ type MCPServer struct {
 	StartupTimeoutMs  int                          `json:"startupTimeoutMs,omitempty"`
 	CallTimeoutMs     int                          `json:"callTimeoutMs,omitempty"`
 	MaxCallTimeoutMs  int                          `json:"maxCallTimeoutMs,omitempty"`
+	ProtocolVersion   string                       `json:"protocolVersion,omitempty"`
 }

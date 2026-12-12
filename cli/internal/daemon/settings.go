@@ -69,7 +69,7 @@ func GetSettings(ctx context.Context, conn *Connection) (Settings, error) {
 	for name, server := range wire.MCP.Definitions {
 		enabled := server.Enabled
 		oauth := server.Oauth
-		result.MCP[name] = config.MCPServer{Enabled: &enabled, OAuth: &oauth, Type: server.Transport, Socket: value(server.Socket), Channel: server.Channel, URL: value(server.URL), Command: value(server.Command), Args: server.Arguments, CWD: value(server.Cwd), BearerTokenEnvVar: value(server.BearerTokenEnvVar), Env: sourceValues(server.Environment), Headers: sourceValues(server.Headers), EnabledTools: server.EnabledTools, DisabledTools: server.DisabledTools, StartupTimeoutMs: int(server.StartupTimeoutMs), CallTimeoutMs: int(server.CallTimeoutMs), MaxCallTimeoutMs: int(value(server.MaxCallTimeoutMs))}
+		result.MCP[name] = config.MCPServer{Enabled: &enabled, OAuth: &oauth, Type: server.Transport, Socket: value(server.Socket), Channel: server.Channel, URL: value(server.URL), Command: value(server.Command), Args: server.Arguments, CWD: value(server.Cwd), BearerTokenEnvVar: value(server.BearerTokenEnvVar), Env: sourceValues(server.Environment), Headers: sourceValues(server.Headers), EnabledTools: server.EnabledTools, DisabledTools: server.DisabledTools, StartupTimeoutMs: int(server.StartupTimeoutMs), CallTimeoutMs: int(server.CallTimeoutMs), MaxCallTimeoutMs: int(value(server.MaxCallTimeoutMs)), ProtocolVersion: value(server.ProtocolVersion)}
 		result.Credentials.MCP[name] = MCPSecretNames{BearerToken: server.SecretPresence.BearerToken, Headers: server.SecretPresence.Headers, Env: server.SecretPresence.Environment, Auth: mcpAuth(server.Auth)}
 	}
 	result.Capabilities = config.CapabilityPrefs{Global: map[string]map[string]bool{"mcp": {}}, Sessions: map[string]map[string]map[string]bool{}}
@@ -291,7 +291,7 @@ func SaveMCP(ctx context.Context, conn *Connection, session string, request MCPU
 			Environment: protocol.SetNullablePatch(mcpValueSources(server.Env)), Headers: protocol.SetNullablePatch(mcpValueSources(server.Headers)),
 			BearerTokenEnvVar: nullablePatch(optionalText(server.BearerTokenEnvVar)),
 			EnabledTools:      protocol.ClearPatch[[]string](), DisabledTools: protocol.SetPatch(nonNil(server.DisabledTools)),
-			Secrets: protocol.SetPatch(secretPatch),
+			Secrets: protocol.SetPatch(secretPatch), ProtocolVersion: keptPatch(server.ProtocolVersion),
 		}
 		if len(server.EnabledTools) > 0 {
 			definition.EnabledTools = protocol.SetNullablePatch(server.EnabledTools)
@@ -697,6 +697,15 @@ func nullablePatch[T any](value *T) protocol.NullablePatchField[T] {
 		return protocol.ClearPatch[T]()
 	}
 	return protocol.SetNullablePatch(*value)
+}
+
+// keptPatch sets a field only when value is not empty, so a save that does not
+// name one leaves the saved value alone.
+func keptPatch(value string) protocol.NullablePatchField[string] {
+	if value == "" {
+		return protocol.NullablePatchField[string]{}
+	}
+	return protocol.SetNullablePatch(value)
 }
 
 func nullableSlicePatch[T any](value []T) protocol.NullablePatchField[[]T] {

@@ -49,6 +49,7 @@ const server = (over = {}) => ({
   startup_timeout_ms: 20000,
   call_timeout_ms: 60000,
   max_call_timeout_ms: null,
+  protocol_version: null,
   secret_presence: { bearer_token: false, environment: [], headers: [] },
   auth: {
     state: 'none',
@@ -727,6 +728,36 @@ test('patchFor: a client id typed and then hidden (not oauth) is not sent', () =
   assert.equal(
     patchFor({ ...d, signIn: 'bearer', token: 't' }).secrets.oauth_client,
     undefined,
+  );
+});
+
+test('patchFor: a pinned protocol version is sent only when it changes', () => {
+  const pinned = server({ protocol_version: '2025-03-26' });
+  const d = draftFor(pinned);
+  assert.equal(d.protocolVersion, '2025-03-26');
+  assert.equal(d.more, true);
+  // unchanged, it is not sent, so no save writes a pin a server lacked
+  assert.equal('protocol_version' in patchFor(d, pinned), false);
+  assert.equal(
+    'protocol_version' in patchFor(draftFor(server()), server()),
+    false,
+  );
+  assert.equal(
+    patchFor({ ...d, protocolVersion: '2024-11-05' }, pinned).protocol_version,
+    '2024-11-05',
+  );
+  assert.equal(
+    patchFor({ ...d, protocolVersion: '' }, pinned).protocol_version,
+    null,
+  );
+  assert.equal(
+    patchFor({ ...d, signIn: 'bearer', token: 't' }, pinned).protocol_version,
+    null,
+  );
+  const fresh = { ...draftFor(), name: 'old', url: 'https://old.example/mcp' };
+  assert.equal(
+    patchFor({ ...fresh, protocolVersion: '2025-03-26' }).protocol_version,
+    '2025-03-26',
   );
 });
 

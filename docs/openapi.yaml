@@ -12763,6 +12763,16 @@ components:
             least call_timeout_ms, which is how long a call may go without an
             answer or progress. Null when the saved server names none, which
             runs calls for at most 3600000.
+        protocol_version:
+          anyOf:
+            - type: string
+              enum: ['2025-03-26', '2024-11-05']
+            - type: 'null'
+          description:
+            The protocol version the settings pin for an older server that
+            publishes no protected resource metadata, so its sign-in may use the
+            authorization server at its origin. Null when the settings pin none;
+            the connection finds the version itself either way.
         secret_presence:
           $ref: '#/components/schemas/SecretPresence'
         auth:
@@ -12786,6 +12796,7 @@ components:
           startup_timeout_ms,
           call_timeout_ms,
           max_call_timeout_ms,
+          protocol_version,
           secret_presence,
           auth,
         ]
@@ -12943,6 +12954,14 @@ components:
             The longest a call may run while the server reports progress. A
             value below the server's call_timeout_ms is refused; null removes
             the server's own, leaving the default 3600000.
+        protocol_version:
+          anyOf:
+            - type: string
+              enum: ['2025-03-26', '2024-11-05']
+            - type: 'null'
+          description:
+            Pins the protocol version of an older server that publishes no
+            protected resource metadata; null removes the pin.
         secrets:
           $ref: '#/components/schemas/MCPSecretsPatch'
       description:

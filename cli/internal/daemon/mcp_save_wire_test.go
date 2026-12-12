@@ -1,8 +1,9 @@
 // SaveMCP turns a typed secret patch and a server's tool allowlist into the
 // settings merge patch. An omitted field must keep what is saved, a nil entry
-// must remove only its name, a clear must name every stored entry, and a
-// server with no allowlist must send null, because an empty list allows no
-// tool at all.
+// must remove only its name, a clear must name every stored entry, a server
+// with no allowlist must send null, because an empty list allows no tool at
+// all, and a server without a protocol version pin must not send one, so a pin
+// saved elsewhere is kept.
 package daemon
 
 import (
@@ -82,7 +83,8 @@ func TestSaveMCPSendsTheSecretAndAllowlistPatch(t *testing.T) {
 		patch.Env, env = drawMCPSecretMap(rt, "env")
 		patch.ClearEnv = env == mcpSecretClear
 		tools := rapid.SampledFrom([][]string{nil, {}, {"echo"}, {"echo", "read"}}).Draw(rt, "enabled tools")
-		server := config.MCPServer{Type: "http", URL: "http://127.0.0.1:1/mcp", Enabled: new(false), EnabledTools: tools}
+		pin := rapid.SampledFrom([]string{"", "2025-03-26", "2024-11-05"}).Draw(rt, "protocol version")
+		server := config.MCPServer{Type: "http", URL: "http://127.0.0.1:1/mcp", Enabled: new(false), EnabledTools: tools, ProtocolVersion: pin}
 
 		if _, err := SaveMCP(t.Context(), conn, "s", MCPUpdateRequest{Name: "server", ETag: `"mcp-a"`, Server: &server, Secrets: patch, StoredSecrets: stored}); err != nil {
 			rt.Fatal(err)
@@ -108,7 +110,15 @@ func TestSaveMCPSendsTheSecretAndAllowlistPatch(t *testing.T) {
 		}
 		checkMCPSecretMap(rt, "headers", secrets, "headers", patch.Headers, headers, stored.Headers)
 		checkMCPSecretMap(rt, "environment", secrets, "environment", patch.Env, env, stored.Env)
+		checkMCPPin(rt, definition, pin)
 	})
+}
+
+func checkMCPPin(rt *rapid.T, definition map[string]any, pin string) {
+	sent, present := definition["protocol_version"]
+	if present != (pin != "") || (present && sent != pin) {
+		rt.Fatalf("protocol version %q sent as %v (present %v)", pin, sent, present)
+	}
 }
 
 func checkMCPSecretMap(rt *rapid.T, label string, secrets map[string]any, key string, edit map[string]*string, choice mcpSecretChoice, stored []string) {

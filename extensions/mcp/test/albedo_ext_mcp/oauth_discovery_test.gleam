@@ -1,0 +1,557 @@
+//// Where a sign-in goes, over every answer a server's well-known locations
+//// can give: to the authorization server its protected resource metadata
+//// names; for a server that publishes none (every location answers 404), as
+//// a 2025-03-26 server does not, to the metadata at its origin, else to the
+//// default endpoints there; and nowhere when no location holds a usable
+//// document and one answered anything but 404, or when the metadata a 401
+//// named is not there. A document that fails its check does not end the
+//// search. Defects: a fallback that goes around a modern server's metadata,
+//// none for a 2025-03-26 server, or a later location never tried. The
+//// decision rests on what each fetch returned, so each case is a real
+//// discovery against a loopback server, and the cases are every combination
+//// of a small set of answers.
+
+import albedo_bytes/ids
+import albedo_env
+import albedo_ext_mcp/client
+import albedo_ext_mcp/oauth
+import albedo_file
+import albedo_http/route
+import albedo_model as types
+import albedo_ports
+import albedo_property
+import albedo_protect
+import albedo_sdk/network_context
+import albedo_sdk/oauth as sdk_oauth
+import gleam/bit_array
+import gleam/dynamic.{type Dynamic}
+import gleam/dynamic/decode
+import gleam/erlang/port.{type Port}
+import gleam/erlang/process
+import gleam/json.{type Json}
+import gleam/list
+import gleam/option.{type Option, None, Some}
+import gleam/string
+import gleam/uri
+
+/// What one well-known location answers.
+type Answer {
+  Missing
+  /// 401 Unauthorized, as a server that refuses every request without a
+  /// token sends.
+  Denied
+  /// A 200 page that is not JSON, as a server with a catch-all route sends.
+  Page
+  Failing
+  /// Protected resource metadata naming the authorization server at
+  /// `<origin>/as`.
+  Resource
+  /// A JSON object that names no authorization server.
+  Unnamed
+  /// Authorization server metadata for the origin, with its endpoints under
+  /// `<origin>/oauth`.
+  Metadata
+  /// Authorization server metadata for another issuer.
+  Stranger
+}
+
+/// Where the sign-in went.
+type Outcome {
+  Named
+  OriginMetadata
+  Defaults
+  Refused
+}
+
+pub fn a_sign_in_goes_where_the_well_known_answers_send_it_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(120)
+  use server <- with_server
+  let resource_answers = [Missing, Denied, Page, Resource, Unnamed]
+  let cases = {
+    use path <- list.flat_map(resource_answers)
+    use root <- list.flat_map(resource_answers)
+    use origin <- list.flat_map([Missing, Failing, Metadata, Stranger])
+    use openid <- list.map([Missing, Metadata])
+    #(path, root, origin, openid)
+  }
+  let mismatches =
+    list.filter_map(cases, fn(case_) {
+      let #(path, root, origin, openid) = case_
+      let wanted = expected([path, root], [origin, openid])
+      let got =
+        sign_in(server, [
+          #(resource_path, answer(server, path)),
+          #(resource_root, answer(server, root)),
+          #(origin_metadata, answer(server, origin)),
+          #(origin_openid, answer(server, openid)),
+        ])
+      case got == wanted {
+        True -> Error(Nil)
+        False -> Ok(#(case_, wanted, got))
+      }
+    })
+  assert mismatches == []
+}
+
+/// Metadata a 401 named is the only place looked: when it is not usable
+/// there, the sign-in stops even though the well-known locations hold
+/// nothing, which would otherwise send it to the origin.
+pub fn named_metadata_that_is_not_there_is_never_fallen_back_from_test() -> Nil {
+  use server <- with_server
+  let outcomes =
+    list.map([Missing, Denied, Page, Failing, Unnamed, Resource], fn(named) {
+      sign_in_named(server, [#(named_path, answer(server, named))])
+    })
+  assert outcomes == [Refused, Refused, Refused, Refused, Refused, Named]
+}
+
+/// Only a server whose settings pin 2025-03-26 or 2024-11-05 signs in at
+/// its origin; for any other, protected resource metadata is required, and
+/// the refusal says how to pin an older server's version.
+pub fn only_a_pinned_server_signs_in_at_its_origin_test() -> Nil {
+  use server <- with_server
+  let answers = [#(origin_metadata, answer(server, Metadata))]
+  assert sign_in_as(server, None, answers) == Refused
+  assert sign_in_as(server, Some("2025-03-26"), answers) == OriginMetadata
+  assert sign_in_as(server, Some("2024-11-05"), answers) == OriginMetadata
+
+  use home <- with_home(server, [])
+  serve(server, answers)
+  assert oauth.discover(home, "web")
+    == Error(
+      "the server publishes no protected resource metadata; an MCP server older than 2025-06-18 needs its protocol version set to 2025-03-26 in its settings",
+    )
+}
+
+/// The version a server opens with is its own claim: one that refuses the
+/// modern probe with anything but -32022, answers `initialize` as 2025-03-26
+/// and then refuses for want of a sign-in gets no sign-in at its origin
+/// unless its settings pin that version.
+pub fn a_server_that_claims_2025_03_26_needs_the_pin_test() -> Nil {
+  use server <- with_server
+  let answers = [#(origin_metadata, answer(server, Metadata))]
+  let after = fn(pinned) {
+    use home <- with_home_at(server, pin(pinned), [])
+    serve(server, answers)
+    refused(server, home)
+    discover(server, home, answers)
+  }
+  assert after(None) == Refused
+  assert after(Some("2025-03-26")) == OriginMetadata
+}
+
+/// Opens `web` with a client that signs in through `oauth.auth`, as the
+/// daemon's does, and lists its tools, which the server refuses for want of
+/// a sign-in.
+fn refused(server: Server, home: String) -> Nil {
+  let url = server.origin <> "/mcp"
+  let auth = Some(oauth.auth(home, "web", url))
+  let assert Ok(connection) =
+    client.start(client.Http(url, [], auth), 5000, process.self())
+  let assert Error(client.Unauthorized(_)) =
+    client.list(connection, "tools/list", "tools", 5000)
+  client.close(connection)
+}
+
+/// The default endpoints inherit the server's scheme, so a plain-http
+/// server off loopback gets none: discovery reaches them, every location
+/// answering 404, and refuses. The fake stands in for `mcp.example` as the
+/// HTTP proxy every request goes through.
+pub fn a_plain_http_server_off_loopback_gets_no_default_endpoints_test() -> Nil {
+  use server <- with_server
+  let assert Ok(uri.Uri(port: Some(port), ..)) = uri.parse(server.origin)
+  let proxy = route.Proxy(route.HttpConnect, "127.0.0.1", port)
+  let remote = Server(..server, origin: "http://mcp.example")
+  use home <- with_home_at(remote, pin(Some("2025-03-26")), [])
+  serve(server, [])
+  let _ = requested(server)
+  assert network_context.with_route(proxy, fn() { oauth.discover(home, "web") })
+    == Error(
+      "the server publishes no authorization server metadata, and albedo signs in at its default endpoints only over https",
+    )
+  assert list.key_find(requested(server), origin_openid)
+    == Ok(Some("2025-03-26"))
+}
+
+/// A server URL's query is not part of its origin (2025-03-26
+/// basic/authorization, "Authorization Base URL"): a pinned server at
+/// `/mcp?tenant=a` signs in at the metadata, else the default endpoints, at
+/// its bare origin. Its protected resource metadata is asked for with the
+/// query first (RFC 9728 section 3.1).
+pub fn a_server_url_query_is_not_part_of_its_origin_test() -> Nil {
+  use server <- with_server
+  let outcome = fn(answers) {
+    let url = server.origin <> "/mcp?tenant=a"
+    use home <- with_url_home(url, pin(Some("2025-03-26")), [])
+    discover(server, home, answers)
+  }
+  assert outcome([#(origin_metadata, answer(server, Metadata))])
+    == OriginMetadata
+  assert outcome([]) == Defaults
+  let assert [#(first, _), ..] = requested(server)
+  assert first == "/.well-known/oauth-protected-resource/mcp?tenant=a"
+}
+
+/// Metadata discovery at a 2025-03-26 server's origin names the server's
+/// protocol version (2025-03-26 basic/authorization, "Server Metadata
+/// Discovery Headers"); the protected resource metadata requests, made
+/// before the version matters, do not.
+pub fn origin_metadata_discovery_names_the_protocol_version_test() -> Nil {
+  use server <- with_server
+  let _ = requested(server)
+  let answers = [#(origin_metadata, answer(server, Metadata))]
+  assert sign_in_as(server, Some("2024-11-05"), answers) == OriginMetadata
+  let requests = requested(server)
+  assert list.key_find(requests, origin_metadata) == Ok(Some("2024-11-05"))
+  assert list.key_find(requests, resource_root) == Ok(None)
+}
+
+/// Each GET the server answered since the last ask, by path, with the
+/// protocol version it named.
+fn requested(server: Server) -> List(#(String, Option(String))) {
+  albedo_ports.command(server.port, <<"\"seen\"\n":utf8>>)
+  let request = {
+    use path <- decode.field(0, decode.string)
+    use version <- decode.field(1, decode.optional(decode.string))
+    decode.success(#(path, version))
+  }
+  let assert Ok(requests) =
+    json.parse(read_line(server.port), decode.list(request))
+  requests
+}
+
+/// The model: usable resource metadata at either location wins; otherwise
+/// any answer but 404 stops the sign-in; with every location at 404, the
+/// origin's metadata at either of its locations, else, when those answer
+/// 404 too, its default endpoints.
+fn expected(resource: List(Answer), origin: List(Answer)) -> Outcome {
+  case list.contains(resource, Resource), list.all(resource, missing) {
+    True, _ -> Named
+    False, False -> Refused
+    False, True ->
+      case list.contains(origin, Metadata), list.all(origin, missing) {
+        True, _ -> OriginMetadata
+        False, True -> Defaults
+        False, False -> Refused
+      }
+  }
+}
+
+fn missing(answer: Answer) -> Bool {
+  answer == Missing
+}
+
+const resource_path = "/.well-known/oauth-protected-resource/mcp"
+
+const resource_root = "/.well-known/oauth-protected-resource"
+
+const origin_metadata = "/.well-known/oauth-authorization-server"
+
+const origin_openid = "/.well-known/openid-configuration"
+
+const named_path = "/named-resource"
+
+type Server {
+  Server(port: Port, origin: String)
+}
+
+/// The JSON `[status, body]` the server sends for `answer`; a string body
+/// goes out as an HTML page.
+fn answer(server: Server, answer: Answer) -> Json {
+  let origin = server.origin
+  let #(status, body) = case answer {
+    Missing -> #(404, json.string("not found"))
+    Denied -> #(401, json.string("unauthorized"))
+    Page -> #(200, json.string("<html>sign in</html>"))
+    Failing -> #(500, json.string("unavailable"))
+    Resource -> #(
+      200,
+      json.object([
+        #("resource", json.string(origin <> "/mcp")),
+        #("authorization_servers", json.array([origin <> "/as"], json.string)),
+      ]),
+    )
+    Unnamed -> #(
+      200,
+      json.object([#("resource", json.string(origin <> "/mcp"))]),
+    )
+    Metadata -> #(200, metadata(origin, origin <> "/oauth"))
+    Stranger -> #(200, metadata("https://stranger.example", origin <> "/oauth"))
+  }
+  json.preprocessed_array([json.int(status), body])
+}
+
+fn metadata(issuer: String, endpoints: String) -> Json {
+  json.object([
+    #("issuer", json.string(issuer)),
+    #("authorization_endpoint", json.string(endpoints <> "/authorize")),
+    #("token_endpoint", json.string(endpoints <> "/token")),
+    #("registration_endpoint", json.string(endpoints <> "/register")),
+    #("code_challenge_methods_supported", json.array(["S256"], json.string)),
+  ])
+}
+
+/// A sign-in to a server whose settings pin 2025-03-26.
+fn sign_in(server: Server, answers: List(#(String, Json))) -> Outcome {
+  sign_in_as(server, Some("2025-03-26"), answers)
+}
+
+/// A sign-in to a server whose settings pin `pinned`.
+fn sign_in_as(
+  server: Server,
+  pinned: Option(String),
+  answers: List(#(String, Json)),
+) -> Outcome {
+  use home <- with_home_at(server, pin(pinned), [])
+  discover(server, home, answers)
+}
+
+/// The settings entry that pins `pinned`, if any.
+fn pin(pinned: Option(String)) -> List(#(String, Dynamic)) {
+  case pinned {
+    Some(version) -> [#("protocolVersion", dynamic.string(version))]
+    None -> []
+  }
+}
+
+fn sign_in_named(server: Server, answers: List(#(String, Json))) -> Outcome {
+  let record =
+    object([
+      #("resource", dynamic.string(server.origin <> "/mcp")),
+      #("state", dynamic.string("needs_sign_in")),
+      #("resourceMetadata", dynamic.string(server.origin <> named_path)),
+    ])
+  let pinned = [#("protocolVersion", dynamic.string("2025-03-26"))]
+  use home <- with_home_at(server, pinned, [#("oauth", record)])
+  discover(server, home, answers)
+}
+
+/// Discovers `web` with the server answering `answers`, and when that finds
+/// an authorization server, starts the sign-in there.
+fn discover(
+  server: Server,
+  home: String,
+  answers: List(#(String, Json)),
+) -> Outcome {
+  serve(server, answers)
+  case oauth.discover(home, "web") {
+    Error(_) -> Refused
+    Ok(plan) -> {
+      let assert Ok(url) = oauth.authorize(plan, grant())
+      reached(server.origin, url)
+    }
+  }
+}
+
+/// Has the server answer `answers` and every other path with 404, while it
+/// always publishes metadata for the authorization server at `<origin>/as`.
+fn serve(server: Server, answers: List(#(String, Json))) -> Nil {
+  let named_server = #(
+    "/.well-known/oauth-authorization-server/as",
+    json.preprocessed_array([
+      json.int(200),
+      metadata(server.origin <> "/as", server.origin <> "/as"),
+    ]),
+  )
+  let table = json.object([named_server, ..answers]) |> json.to_string
+  albedo_ports.command(server.port, <<table:utf8, "\n">>)
+  let assert "ok" = read_line(server.port)
+  Nil
+}
+
+fn grant() -> sdk_oauth.Grant {
+  sdk_oauth.Grant(
+    redirect: "http://127.0.0.1:1/callback",
+    state: "state",
+    verifier: "verifier",
+    challenge: "challenge",
+    issuer: None,
+  )
+}
+
+fn reached(origin: String, url: String) -> Outcome {
+  let at = fn(path) { string.starts_with(url, origin <> path <> "?") }
+  case at("/as/authorize"), at("/oauth/authorize"), at("/authorize") {
+    True, _, _ -> Named
+    _, True, _ -> OriginMetadata
+    _, _, True -> Defaults
+    _, _, _ -> panic as { "the sign-in went to " <> url }
+  }
+}
+
+/// A home naming `web` at the server's `/mcp`, with `secrets` as its saved
+/// secrets when there are any.
+fn with_home(
+  server: Server,
+  secrets: List(#(String, Dynamic)),
+  body: fn(String) -> a,
+) -> a {
+  with_home_at(server, [], secrets, body)
+}
+
+/// `with_home` with `entry` added to the server's settings.
+fn with_home_at(
+  server: Server,
+  entry: List(#(String, Dynamic)),
+  secrets: List(#(String, Dynamic)),
+  body: fn(String) -> a,
+) -> a {
+  with_url_home(server.origin <> "/mcp", entry, secrets, body)
+}
+
+/// `with_home_at` naming `web` at `url`.
+fn with_url_home(
+  url: String,
+  entry: List(#(String, Dynamic)),
+  secrets: List(#(String, Dynamic)),
+  body: fn(String) -> a,
+) -> a {
+  let tmp = albedo_env.lookup("TMPDIR") |> option.unwrap("/tmp")
+  let home = albedo_file.join(tmp, "mcp_oauth_discovery_" <> ids.random_hex(8))
+  let assert Ok(Nil) = albedo_file.make_directory(home)
+  let server_entry =
+    object([
+      #("type", dynamic.string("http")),
+      #("url", dynamic.string(url)),
+      ..entry
+    ])
+  write(
+    home,
+    "extensions.json",
+    object([#("mcp", object([#("servers", object([#("web", server_entry)]))]))]),
+  )
+  case secrets {
+    [] -> Nil
+    _ -> write_secrets(home, secrets)
+  }
+  albedo_protect.finally(fn() { body(home) }, fn() {
+    let _ = albedo_file.delete_tree(home)
+    Nil
+  })
+}
+
+fn write_secrets(home: String, secrets: List(#(String, Dynamic))) -> Nil {
+  write(
+    home,
+    "creds.json",
+    object([#("mcp", object([#("web", object(secrets))]))]),
+  )
+}
+
+fn object(fields: List(#(String, Dynamic))) -> Dynamic {
+  fields
+  |> list.map(fn(entry) { #(dynamic.string(entry.0), entry.1) })
+  |> dynamic.properties
+}
+
+fn write(home: String, name: String, document: Dynamic) -> Nil {
+  let text = types.encode_value(document) |> json.to_string
+  let assert Ok(Nil) =
+    albedo_file.write_private(
+      albedo_file.join(home, name),
+      bit_array.from_string(text),
+    )
+  Nil
+}
+
+fn with_server(body: fn(Server) -> a) -> a {
+  let assert Ok(python) = albedo_ports.find_executable("python3")
+  let port =
+    albedo_ports.open(python, [
+      albedo_ports.Args(["-u", "-c", script()]),
+      albedo_ports.Line(65_536),
+      albedo_ports.UseStdio,
+      albedo_ports.Binary,
+      albedo_ports.ExitStatus,
+      albedo_ports.Hide,
+    ])
+  let assert Ok(origin) = json.parse(read_line(port), decode.string)
+  albedo_protect.finally(fn() { body(Server(port, origin)) }, fn() {
+    albedo_ports.close(port)
+  })
+}
+
+fn read_line(port: Port) -> String {
+  case albedo_ports.next(port, 20_000) {
+    Ok(albedo_ports.LineData(bytes, True)) -> {
+      let assert Ok(text) = bit_array.to_string(bytes)
+      text
+    }
+    other ->
+      panic as { "the fake server did not answer: " <> string.inspect(other) }
+  }
+}
+
+/// An HTTP server that prints its origin, answers each GET from the table
+/// the last line on stdin set (a path to `[status, body]`, 404 for any
+/// other), registers a client for every POST to a path ending in
+/// `/register`, and acknowledges each table with "ok". The line "seen" asks for
+/// the path and `MCP-Protocol-Version` of every GET since the last ask.
+/// POSTs to `/mcp` meet an MCP server that refuses the 2026-07-28 probe with
+/// a plain 400, opens with `initialize` as 2025-03-26 and refuses every
+/// request after that with 401; GETs there answer 405. A CONNECT is answered
+/// with 200 and its tunnel served the same way, so the server stands in for
+/// any host as an HTTP proxy.
+fn script() -> String {
+  [
+    "import json, sys, threading",
+    "from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer",
+    "answers = {}",
+    "seen = []",
+    "class Handler(BaseHTTPRequestHandler):",
+    "    def log_message(self, *args):",
+    "        pass",
+    "    def send(self, status, body):",
+    "        text = isinstance(body, str)",
+    "        data = body.encode() if text else json.dumps(body).encode()",
+    "        self.send_response(status)",
+    "        self.send_header('content-type', 'text/html' if text else 'application/json')",
+    "        self.send_header('content-length', str(len(data)))",
+    "        self.end_headers()",
+    "        self.wfile.write(data)",
+    "    def refuse(self):",
+    "        self.send_response(401)",
+    "        self.send_header('www-authenticate', 'Bearer')",
+    "        self.send_header('content-length', '0')",
+    "        self.end_headers()",
+    "    def mcp(self, message):",
+    "        method = message.get('method')",
+    "        if 'id' not in message:",
+    "            return self.send(202, '')",
+    "        if method == 'server/discover':",
+    "            return self.send(400, 'bad request')",
+    "        if method != 'initialize':",
+    "            return self.refuse()",
+    "        result = {'protocolVersion': '2025-03-26', 'capabilities': {'tools': {}}, 'serverInfo': {'name': 'fake', 'version': '1'}}",
+    "        self.send(200, {'jsonrpc': '2.0', 'id': message['id'], 'result': result})",
+    "    def do_CONNECT(self):",
+    "        self.send_response(200)",
+    "        self.end_headers()",
+    "        self.close_connection = False",
+    "    def do_GET(self):",
+    "        if self.path == '/mcp':",
+    "            return self.send(405, '')",
+    "        seen.append([self.path, self.headers.get('mcp-protocol-version')])",
+    "        self.send(*answers.get(self.path, [404, 'not found']))",
+    "    def do_POST(self):",
+    "        body = self.rfile.read(int(self.headers.get('content-length') or 0))",
+    "        if self.path == '/mcp':",
+    "            return self.mcp(json.loads(body))",
+    "        if self.path.endswith('/register'):",
+    "            self.send(201, {'client_id': 'albedo-test'})",
+    "        else:",
+    "            self.send(404, 'not found')",
+    "server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)",
+    "threading.Thread(target=server.serve_forever, daemon=True).start()",
+    "print(json.dumps('http://127.0.0.1:%d' % server.server_address[1]), flush=True)",
+    "for line in sys.stdin:",
+    "    command = json.loads(line)",
+    "    if command == 'seen':",
+    "        print(json.dumps(seen), flush=True)",
+    "        seen.clear()",
+    "    else:",
+    "        answers = command",
+    "        print('ok', flush=True)",
+  ]
+  |> string.join("\n")
+}

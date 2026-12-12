@@ -88,6 +88,15 @@ sign-in through `/mcp`:
 }
 ```
 
+A server older than MCP 2025-06-18 (revision 2025-03-26) publishes no protected
+resource metadata, and most such servers refuse every request until you sign in,
+so albedo cannot tell its version before the sign-in. Set
+`"protocolVersion": "2025-03-26"` on it (the web settings' **protocol version**
+choice); the sign-in then uses the authorization server at the server's own
+address. Without the setting, the sign-in stops and says so, even when the
+server answered as 2025-03-26 while connecting: that answer is the server's own
+claim, so only your setting opens the older sign-in.
+
 Set `"oauth": false` on a server that needs no sign-in at all (the web settings'
 **none** choice). Albedo then never starts an OAuth sign-in for it: a server
 that answers 401 fails to connect instead of asking you to sign in.

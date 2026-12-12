@@ -10,6 +10,7 @@ import albedo_bytes/term_codec
 import albedo_env
 import albedo_ext_mcp/client
 import albedo_ext_mcp/oauth
+import albedo_ext_mcp/oauth_discovery
 import albedo_file
 import albedo_http
 import albedo_ports/subprocess
@@ -116,9 +117,10 @@ pub fn socket_allowed(path: String) -> Bool {
 /// Names one server's configuration and credentials, so a saved catalogue
 /// is only trusted for the setup that produced it. A sign-in's tokens change
 /// on every refresh, so they are left out, and so are the `tools` class,
-/// which changes how a catalogue is shown, not what it is, and `channel`,
-/// which asks for a listener that keeps a server's own connection, not for a
-/// different catalogue.
+/// which changes how a catalogue is shown, not what it is, `channel`, which
+/// asks for a listener that keeps a server's own connection, not for a
+/// different catalogue, and the `protocolVersion` pin, which only chooses
+/// where a sign-in looks: the client offers its own versions either way.
 pub fn fingerprint(
   config: Dynamic,
   secrets: Dynamic,
@@ -135,6 +137,7 @@ pub fn fingerprint(
     config
     |> dict.delete(dynamic.string("tools"))
     |> dict.delete(dynamic.string("channel"))
+    |> dict.delete(dynamic.string("protocolVersion"))
     |> from_map
   let stable = dict.delete(secrets, dynamic.string("oauth")) |> from_map
   term_codec.encode_deterministic(#(server, stable))
@@ -202,6 +205,7 @@ fn validate_server(config: Dynamic) -> Result(Nil, Nil) {
   )
   use _ <- result.try(validate_transport(fields, oauth))
   use _ <- result.try(validate_references(get))
+  use _ <- result.try(validate_pin(get("protocolVersion", term.json_null())))
   let variable = get("bearerTokenEnvVar", term.json_null())
   case variable == term.json_null() {
     True -> Ok(Nil)
@@ -219,6 +223,9 @@ fn validate_transport(
   let get = fn(key, default) { dict.get(fields, key) |> result.unwrap(default) }
   case text(get("type", term.json_null())) {
     Ok("http") -> {
+      use <- check(
+        oauth || get("protocolVersion", term.json_null()) == term.json_null(),
+      )
       use url <- result.try(text(get("url", term.json_null())))
       check(url_allowed(url), fn() {
         unreferenced(fields, ["command", "socket"])
@@ -226,11 +233,13 @@ fn validate_transport(
     }
     Ok("stdio") -> {
       use <- check(oauth)
+      use <- check(get("protocolVersion", term.json_null()) == term.json_null())
       use command <- result.try(text(get("command", term.json_null())))
       check(command != "", fn() { unreferenced(fields, ["url", "socket"]) })
     }
     Ok("socket") -> {
       use <- check(oauth)
+      use <- check(get("protocolVersion", term.json_null()) == term.json_null())
       use path <- result.try(text(get("socket", term.json_null())))
       check(socket_allowed(path), fn() {
         unreferenced(fields, ["command", "url"])
@@ -238,6 +247,16 @@ fn validate_transport(
     }
     _ -> Error(Nil)
   }
+}
+
+/// The protocol version a server's settings pin, for a server whose sign-in
+/// cannot learn it: only one that signs in at its origin.
+fn validate_pin(pinned: Dynamic) -> Result(Nil, Nil) {
+  use <- bool.guard(when: pinned == term.json_null(), return: Ok(Nil))
+  use pinned <- result.try(text(pinned))
+  check(list.contains(oauth_discovery.origin_sign_in_versions, pinned), fn() {
+    Ok(Nil)
+  })
 }
 
 fn validate_references(

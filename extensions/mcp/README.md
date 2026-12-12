@@ -25,9 +25,14 @@ The `mcp` settings section in
 module):
 
 - `stdio` servers require `command` and accept `args`, `cwd`, and `env`.
-- `http` servers require `url` and accept `headers`, `bearerTokenEnvVar`, and
-  `oauth`. `oauth` defaults to true; false keeps the transport from ever signing
-  in, and stdio servers refuse `false`.
+- `http` servers require `url` and accept `headers`, `bearerTokenEnvVar`,
+  `oauth`, and `protocolVersion`. `oauth` defaults to true; false keeps the
+  transport from ever signing in, and stdio servers refuse `false`. A non-null
+  `protocolVersion` is accepted only for an OAuth-capable HTTP server; stdio and
+  socket servers never use it. `protocolVersion` is `2025-03-26` or `2024-11-05`
+  for an older server that publishes no protected resource metadata; only the
+  sign-in reads it, and the connection still finds the version itself. It is not
+  part of the catalogue fingerprint, so setting it keeps a saved catalogue.
 - Environment and header values can be literal strings or `{"env": "VAR"}`
   references.
 - Servers default to enabled. `channel` defaults to false and is a setting only;
@@ -76,8 +81,30 @@ HTTP OAuth sign-in uses `sign_in.resolve` and `sign_in.keep` (see
 `creds.json` and preserves the prior client registration, and the exchange
 checks the grant's `issuer` against the authorization server.
 
-[`oauth.gleam`](src/albedo_ext_mcp/oauth.gleam) owns discovery, client
-registration, token exchange, and request tokens. It reads server definitions
+Discovery reads the protected resource metadata a 401 named, else the well-known
+locations in order, and signs in at the authorization server it names. A
+document that fails its check is passed over for the next location. Without
+protected resource metadata there is no sign-in, except for a server whose
+settings pin `protocolVersion` to 2025-03-26 or 2024-11-05
+(`oauth_discovery.origin_sign_in_versions`). The version a server opens a
+connection with does not count: it is the server's own claim, and a modern
+server that refuses the modern probe and answers `initialize` as 2025-03-26
+would otherwise open this path. Such a server, when its well-known locations all
+answer 404 Not Found, signs in at its own origin: its RFC 8414 metadata there,
+else the 2025-03-26 default endpoints `/authorize`, `/token`, and `/register`.
+Any other answer where no location holds a usable document (another status, a
+body that is not a JSON object, a document that fails its check, no answer)
+stops the sign-in, and so does metadata a 401 named that is not usable. The
+default endpoints inherit the server's scheme, so they are used over https, and
+over plain http only at a loopback address (`localhost`, `127.0.0.0/8`, `::1`)
+where a local server is tested; any other plain-http server without metadata is
+refused. The metadata requests at the origin carry `MCP-Protocol-Version` with
+the pinned version (2025-03-26 "Server Metadata Discovery Headers").
+
+[`oauth_discovery.gleam`](src/albedo_ext_mcp/oauth_discovery.gleam) owns
+discovery: where a sign-in goes and the metadata it uses.
+[`oauth.gleam`](src/albedo_ext_mcp/oauth.gleam) owns client registration, token
+exchange, and request tokens, and calls discovery. It reads server definitions
 through `settings.read_extension_section` in
 [`albedo_sdk/settings`](../../packages/albedo_sdk/src/albedo_sdk/settings.gleam)
 and reads saved secrets through `credentials.mcp_secrets` in

@@ -24,13 +24,6 @@ client:
   # declares no elicitation capability and refuses elicitation/create.
   - elicitation-sep1034-client-defaults
 
-  # albedo violates spec (2025-03-26 basic/authorization 2.3.2 and 2.3.3,
-  # clients MUST use RFC 8414 metadata at the authorization base URL and fall
-  # back to the default endpoints): oauth.discover requires protected resource
-  # metadata, which 2025-03-26 servers do not publish.
-  - auth/2025-03-26-oauth-metadata-backcompat
-  - auth/2025-03-26-oauth-endpoint-fallback
-
   # not applicable, an optional extension albedo does not implement (the suite
   # runs these unscored): OAuth client credentials, enterprise-managed
   # authorization, DPoP, and workload identity federation.

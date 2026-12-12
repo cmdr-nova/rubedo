@@ -7,6 +7,7 @@ import albedo/settings/settings
 import albedo_env
 import albedo_ext_mcp
 import albedo_ext_mcp/servers
+import albedo_file
 import albedo_sdk/extension
 import albedo_sdk/key_environment
 import gleam/bit_array
@@ -341,6 +342,58 @@ fn fingerprint(server: Dynamic) -> String {
   let assert Ok(fingerprint) =
     servers.fingerprint(server, dynamic.properties([]))
   fingerprint
+}
+
+/// A pinned protocol version is saved as given and shown, an edit that
+/// leaves it alone keeps it, and null removes the key rather than saving a
+/// null.
+pub fn a_pinned_protocol_version_is_saved_shown_and_removed_test() -> Nil {
+  use home <- with_home
+  let shown = fn() {
+    let assert Ok(settings.GroupSnapshot(value, _)) =
+      settings.observe_group(home, "mcp", [], Some(servers(home)))
+    json.parse(
+      value,
+      decode.at(
+        ["definitions", "web", "protocol_version"],
+        decode.optional(decode.string),
+      ),
+    )
+  }
+  let saved = fn() {
+    let assert Ok(bytes) = albedo_file.read(home <> "/extensions.json")
+    let assert Ok(web) =
+      json.parse_bits(
+        bytes,
+        decode.at(
+          ["mcp", "servers", "web"],
+          decode.dict(decode.string, decode.dynamic),
+        ),
+      )
+    dict.has_key(web, "protocolVersion")
+  }
+  assert shown() == Ok(None)
+  edit_web(home, "{\"protocol_version\": \"2025-03-26\"}")
+  assert shown() == Ok(Some("2025-03-26"))
+  edit_web(home, "{\"channel\": true}")
+  assert shown() == Ok(Some("2025-03-26"))
+  edit_web(home, "{\"protocol_version\": null}")
+  assert shown() == Ok(None)
+  assert !saved()
+}
+
+fn edit_web(home: String, fields: String) -> Nil {
+  let assert Ok(etag) = etag(home, "mcp")
+  let assert Ok(_) =
+    patch(
+      home,
+      "mcp",
+      etag,
+      "{\"definitions\": {\"web\": "
+        <> fields
+        <> "}, \"validate_connection\": false}",
+    )
+  Nil
 }
 
 pub fn preconditions_and_store_failures_answer_their_refusal_test() -> Nil {

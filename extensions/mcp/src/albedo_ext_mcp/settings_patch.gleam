@@ -31,6 +31,12 @@ pub fn server(
     True -> dict.delete(public, "maxCallTimeoutMs")
     False -> public
   }
+  // A server without a pinned protocol version leaves it out, so a null one
+  // removes it.
+  let public = case dict.get(public, "protocolVersion") == Ok(patch.null()) {
+    True -> dict.delete(public, "protocolVersion")
+    False -> public
+  }
   use secret_patch <- result.try(patch.section(change, "secrets"))
   use _ <- result.try(
     patch.fields(secret_patch, [
@@ -124,8 +130,16 @@ fn validate_mcp_transport(
     use found <- result.try(patch.section(fields, name))
     patch.ensure(dict.is_empty(found), patch.invalid())
   }
+  let oauth = case dict.get(public, "oauth") {
+    Ok(value) -> decode.run(value, decode.bool) |> result.unwrap(True)
+    Error(Nil) -> True
+  }
   case dict.get(public, "type") |> result.map(patch.text_of) {
     Ok(Ok("http")) -> {
+      use _ <- result.try(patch.ensure(
+        oauth || absent(public, "protocolVersion"),
+        patch.invalid(),
+      ))
       use _ <- result.try(patch.ensure(
         absent(public, "command"),
         patch.invalid(),
@@ -142,6 +156,10 @@ fn validate_mcp_transport(
       none(public, "env")
     }
     Ok(Ok("stdio")) -> {
+      use _ <- result.try(patch.ensure(
+        absent(public, "protocolVersion"),
+        patch.invalid(),
+      ))
       use _ <- result.try(patch.ensure(absent(public, "url"), patch.invalid()))
       use _ <- result.try(patch.ensure(
         absent(public, "socket"),
@@ -156,6 +174,10 @@ fn validate_mcp_transport(
       patch.ensure(absent(secrets, "bearerToken"), patch.invalid())
     }
     Ok(Ok("socket")) -> {
+      use _ <- result.try(patch.ensure(
+        absent(public, "protocolVersion"),
+        patch.invalid(),
+      ))
       use _ <- result.try(patch.ensure(
         absent(public, "command"),
         patch.invalid(),

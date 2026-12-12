@@ -708,6 +708,9 @@ func (m *CapabilityPageModel) serverDetails(item capabilityItem, asked string, w
 	if server.BearerTokenEnvVar != "" {
 		lines = append(lines, factRows("token env", server.BearerTokenEnvVar, width)...)
 	}
+	if server.ProtocolVersion != "" {
+		lines = append(lines, factRows("protocol", server.ProtocolVersion, width)...)
+	}
 	lines = append(lines, factRows("secrets", storedLabel(item.Secrets), width)...)
 	return append(append(lines, ""), paneNote("ctrl+e edits this server. Changes apply when the session reloads.", width)...)
 }

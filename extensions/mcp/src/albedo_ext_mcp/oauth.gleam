@@ -4,8 +4,10 @@
 //// OpenID Connect discovery, in the spec's order), a configured client or
 //// Dynamic Client Registration (RFC 7591), the authorization code flow with
 //// PKCE S256 and the resource parameter (RFC 8707), refresh, and step-up on
-//// insufficient_scope. The sign-in service (oauth_flows) runs the browser
-//// half: its loopback listener, state check and paste race.
+//// insufficient_scope. `oauth_discovery` finds where a sign-in goes, the own
+//// origin of a server whose settings pin 2025-03-26 included. The sign-in
+//// service (oauth_flows) runs the browser half: its loopback listener, state
+//// check and paste race.
 ////
 //// Each server's sign-in lives in creds.json under mcp.<server>.oauth, never
 //// in extension settings. Its `state` is needs_sign_in, signed_in or
@@ -15,8 +17,10 @@
 import albedo_bytes/term
 import albedo_clock
 import albedo_ext_mcp/client
+import albedo_ext_mcp/oauth_discovery as discovery
 import albedo_ext_mcp/oauth_protocol.{
-  type Object, MetadataInvalid, Refused, Tokens, Unasked,
+  type Failure, type Object, Broken, Failed, MetadataInvalid, Refused, Tokens,
+  Unasked,
 } as protocol
 import albedo_file
 import albedo_http/buffered
@@ -25,7 +29,6 @@ import albedo_sdk/credentials
 import albedo_sdk/oauth
 import albedo_sdk/settings
 import gleam/bit_array
-import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -37,13 +40,6 @@ import gleam/string
 const skew_ms = 60_000
 
 const refresh_wait_ms = 30_000
-
-/// Why a step stopped: a reason the user sees, or a value albedo could not
-/// use, which each entrypoint reports in its own words.
-type Failure {
-  Failed(String)
-  Broken
-}
 
 /// What discovery found for one server, everything a sign-in needs before
 /// the browser opens.
@@ -376,48 +372,20 @@ fn reason(saved: Object) -> String {
 /// scope to ask for and how albedo is known to that server.
 pub fn discover(home: String, name: String) -> Result(Plan, String) {
   answer("could not prepare the sign-in", fn() {
-    use url <- result.try(server_url(home, name))
+    use #(url, pinned) <- result.try(server_url(home, name))
     let saved = record(home, name, url) |> option.unwrap(dict.new())
     let named = protocol.field(saved, "resourceMetadata")
-    use resource <- result.try(protected_resource(url, named))
+    use found <- result.try(discovery.protected_resource(url, named))
+    let resource = option.unwrap(found, dict.new())
     use parameter <- result.try(resource_parameter(
       url,
       protocol.field(resource, "resource"),
     ))
-    use issuer <- result.try(
-      case
-        protocol.decode_field(
-          resource,
-          "authorization_servers",
-          decode.list(decode.dynamic),
-        )
-      {
-        Ok([first, ..]) ->
-          decode.run(first, decode.string)
-          |> result.replace_error(Failed(
-            "the server names no authorization server",
-          ))
-        _ -> Error(Failed("the server names no authorization server"))
-      },
-    )
-    use _ <- result.try(allowed_endpoint(url, issuer))
-    use metadata <- result.try(authorization_server(url, issuer))
-    use _ <- result.try(
-      case
-        protocol.decode_field(
-          metadata,
-          "code_challenge_methods_supported",
-          decode.list(decode.dynamic),
-        )
-      {
-        Ok(methods) ->
-          case list.contains(methods, dynamic.string("S256")) {
-            True -> Ok(Nil)
-            False -> Error(no_pkce)
-          }
-        Error(Nil) -> Error(no_pkce)
-      },
-    )
+    use #(issuer, metadata) <- result.try(discovery.authorization_server(
+      url,
+      found,
+      pinned,
+    ))
     use source <- result.try(client_source(home, name, metadata))
     use scope <- result.try(scope(saved, resource, metadata))
     Ok(Plan(
@@ -434,10 +402,11 @@ pub fn discover(home: String, name: String) -> Result(Plan, String) {
   })
 }
 
-const no_pkce =
-  Failed("the authorization server does not support PKCE with S256")
-
-fn server_url(home: String, name: String) -> Result(String, Failure) {
+/// A server's URL and the protocol version its settings pin, if any.
+fn server_url(
+  home: String,
+  name: String,
+) -> Result(#(String, Option(String)), Failure) {
   use mcp <- result.try(
     settings.read_extension_section(home, "mcp")
     |> result.replace_error(Broken),
@@ -455,8 +424,8 @@ fn server_url(home: String, name: String) -> Result(String, Failure) {
         True -> Error(Failed("no MCP server is named " <> name))
         False ->
           case decode.run(server, http_server_decoder()) {
-            Ok(#(url, True)) -> Ok(url)
-            Ok(#(_, False)) ->
+            Ok(#(url, True, pinned)) -> Ok(#(url, pinned))
+            Ok(#(_, False, _)) ->
               Error(Failed("OAuth sign-in is disabled for this server"))
             Error(_) -> Error(Failed("only HTTP MCP servers sign in"))
           }
@@ -464,37 +433,19 @@ fn server_url(home: String, name: String) -> Result(String, Failure) {
   }
 }
 
-fn http_server_decoder() -> decode.Decoder(#(String, Bool)) {
+fn http_server_decoder() -> decode.Decoder(#(String, Bool, Option(String))) {
   use kind <- decode.field("type", decode.string)
   use url <- decode.field("url", decode.string)
   use oauth <- decode.optional_field("oauth", True, decode.bool)
+  use pinned <- decode.optional_field(
+    "protocolVersion",
+    None,
+    decode.optional(decode.string),
+  )
   case kind {
-    "http" -> decode.success(#(url, oauth))
-    _ -> decode.failure(#(url, oauth), "HTTP server")
+    "http" -> decode.success(#(url, oauth, pinned))
+    _ -> decode.failure(#(url, oauth, pinned), "HTTP server")
   }
-}
-
-/// The resource metadata the 401 named, else the well-known locations in the
-/// spec's order.
-fn protected_resource(url: String, named: Dynamic) -> Result(Object, Failure) {
-  use well_known <- result.try(
-    protocol.resource_metadata_locations(url) |> result.replace_error(Broken),
-  )
-  use candidates <- result.try(case decode.run(named, decode.string) {
-    Ok(value) -> allowed_endpoint(url, value) |> result.replace([value])
-    Error(_) -> Ok(well_known)
-  })
-  first_document(
-    candidates,
-    fn(document) {
-      result.is_ok(protocol.decode_field(
-        document,
-        "authorization_servers",
-        decode.list(decode.dynamic),
-      ))
-    },
-    "the server publishes no protected resource metadata",
-  )
 }
 
 /// The resource parameter: the metadata's `resource` when the server URL is
@@ -520,95 +471,6 @@ fn resource_parameter(
     _, Error(_) ->
       Error(Failed("the server's metadata names no valid resource"))
   }
-}
-
-/// RFC 8414 metadata, then OpenID Connect discovery, as the spec orders them
-/// for an issuer with and without a path. A document whose `issuer` is not
-/// the one asked for is not used.
-fn authorization_server(
-  url: String,
-  issuer: String,
-) -> Result(Object, Failure) {
-  use #(origin, path, _) <- result.try(
-    protocol.located(issuer) |> result.replace_error(Broken),
-  )
-  let candidates = case path {
-    "" -> [
-      origin <> "/.well-known/oauth-authorization-server",
-      origin <> "/.well-known/openid-configuration",
-    ]
-    _ -> [
-      origin <> "/.well-known/oauth-authorization-server" <> path,
-      origin <> "/.well-known/openid-configuration" <> path,
-      origin <> path <> "/.well-known/openid-configuration",
-    ]
-  }
-  use metadata <- result.try(first_document(
-    candidates,
-    fn(document) {
-      protocol.field(document, "issuer") == dynamic.string(issuer)
-    },
-    "the authorization server publishes no metadata for its issuer",
-  ))
-  use _ <- result.try(
-    list.try_each(
-      ["authorization_endpoint", "token_endpoint", "registration_endpoint"],
-      fn(key) {
-        let value = protocol.field(metadata, key)
-        case decode.run(value, decode.string) {
-          Ok(endpoint) -> allowed_endpoint(url, endpoint)
-          Error(_) ->
-            case key == "registration_endpoint" && value == term.json_null() {
-              True -> Ok(Nil)
-              False ->
-                Error(Failed("the authorization server metadata has no " <> key))
-            }
-        }
-      },
-    ),
-  )
-  Ok(metadata)
-}
-
-fn first_document(
-  candidates: List(String),
-  valid: fn(Object) -> Bool,
-  reason: String,
-) -> Result(Object, Failure) {
-  case candidates {
-    [] -> Error(Failed(reason))
-    [candidate, ..rest] -> {
-      let document = case protocol.fetch_json("get", candidate, [], None) {
-        Ok(#(200, Some(document))) ->
-          decode.run(document, protocol.object_decoder()) |> option.from_result
-        _ -> None
-      }
-      case document {
-        Some(document) ->
-          case valid(document) {
-            True -> Ok(document)
-            False -> first_document(rest, valid, reason)
-          }
-        None -> first_document(rest, valid, reason)
-      }
-    }
-  }
-}
-
-/// Authorization server endpoints must use https (2025-11-25
-/// basic/authorization, "Communication Security"). A server the user reaches
-/// over plain http on a network they trust may name plain http ones too.
-fn allowed_endpoint(url: String, endpoint: String) -> Result(Nil, Failure) {
-  use <- bool.guard(
-    when: !url_allowed(endpoint),
-    return: Error(Failed("the authorization server named an invalid URL")),
-  )
-  use <- bool.guard(
-    when: string.starts_with(endpoint, "https://")
-      || string.starts_with(url, "http://"),
-    return: Ok(Nil),
-  )
-  Error(Failed("the authorization server must use https"))
 }
 
 /// Whether `url` is an http or https URL with a host, and with neither user
@@ -1101,7 +963,7 @@ fn still_configured(
   url: String,
 ) -> Result(Nil, String) {
   case server_url(home, name) {
-    Ok(configured) if configured == url -> Ok(Nil)
+    Ok(#(configured, _)) if configured == url -> Ok(Nil)
     Ok(_) ->
       Error(
         "MCP server configuration changed; reload before updating its sign-in",

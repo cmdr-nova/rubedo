@@ -2344,7 +2344,10 @@ type MCPDefinition struct {
 	MaxCallTimeoutMs *int64 `json:"max_call_timeout_ms" nullable:"true"`
 
 	// Oauth False never signs in with OAuth, so an HTTP server that asks for authorization fails to connect. Stdio and socket servers keep it true.
-	Oauth            bool           `json:"oauth"`
+	Oauth bool `json:"oauth"`
+
+	// ProtocolVersion The protocol version the settings pin for an older server that publishes no protected resource metadata, so its sign-in may use the authorization server at its origin. Null when the settings pin none; the connection finds the version itself either way.
+	ProtocolVersion  *string        `json:"protocol_version" nullable:"true"`
 	SecretPresence   SecretPresence `json:"secret_presence"`
 	Socket           *string        `json:"socket" nullable:"true"`
 	StartupTimeoutMs int64          `json:"startup_timeout_ms"`
@@ -2372,7 +2375,10 @@ type MCPDefinitionPatch struct {
 	MaxCallTimeoutMs NullablePatchField[int64] `json:"max_call_timeout_ms,omitempty" nullable:"true"`
 
 	// Oauth False never signs in with OAuth, so an HTTP server that asks for authorization fails to connect. Stdio and socket servers keep it true.
-	Oauth            PatchField[bool]            `json:"oauth,omitempty"`
+	Oauth PatchField[bool] `json:"oauth,omitempty"`
+
+	// ProtocolVersion Pins the protocol version of an older server that publishes no protected resource metadata; null removes the pin.
+	ProtocolVersion  NullablePatchField[string]  `json:"protocol_version,omitempty" nullable:"true"`
 	Secrets          PatchField[MCPSecretsPatch] `json:"secrets,omitempty"`
 	Socket           NullablePatchField[string]  `json:"socket,omitempty" nullable:"true"`
 	StartupTimeoutMs PatchField[int64]           `json:"startup_timeout_ms,omitempty"`

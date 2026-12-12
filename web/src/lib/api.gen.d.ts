@@ -3721,6 +3721,8 @@ export interface components {
             call_timeout_ms: number;
             /** @description The longest a call may run while the server reports progress; at least call_timeout_ms, which is how long a call may go without an answer or progress. Null when the saved server names none, which runs calls for at most 3600000. */
             max_call_timeout_ms: number | null;
+            /** @description The protocol version the settings pin for an older server that publishes no protected resource metadata, so its sign-in may use the authorization server at its origin. Null when the settings pin none; the connection finds the version itself either way. */
+            protocol_version: ("2025-03-26" | "2024-11-05") | null;
             secret_presence: components["schemas"]["SecretPresence"];
             auth: components["schemas"]["MCPAuth"];
         };
@@ -3770,6 +3772,8 @@ export interface components {
             call_timeout_ms?: number;
             /** @description The longest a call may run while the server reports progress. A value below the server's call_timeout_ms is refused; null removes the server's own, leaving the default 3600000. */
             max_call_timeout_ms?: number | null;
+            /** @description Pins the protocol version of an older server that publishes no protected resource metadata; null removes the pin. */
+            protocol_version?: ("2025-03-26" | "2024-11-05") | null;
             secrets?: components["schemas"]["MCPSecretsPatch"];
         };
         MCPSettings: {
