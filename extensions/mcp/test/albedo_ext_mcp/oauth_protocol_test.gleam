@@ -41,3 +41,19 @@ pub fn a_resource_with_a_query_covers_only_that_query_test() -> Nil {
   assert !within("https://mcp.example/mcp", resource)
   assert !within("https://mcp.example/mcp/v2?tenant=a", resource)
 }
+
+pub fn resource_metadata_is_asked_for_with_the_query_first_test() -> Nil {
+  let root = "https://mcp.example/.well-known/oauth-protected-resource"
+  assert oauth_protocol.resource_metadata_locations(
+      "https://mcp.example/mcp?tenant=a",
+    )
+    == Ok([root <> "/mcp?tenant=a", root <> "/mcp", root])
+  assert oauth_protocol.resource_metadata_locations("https://mcp.example/mcp/")
+    == Ok([root <> "/mcp", root])
+  assert oauth_protocol.resource_metadata_locations("https://mcp.example?a=1")
+    == Ok([root <> "?a=1", root])
+  assert oauth_protocol.resource_metadata_locations("https://mcp.example")
+    == Ok([root])
+  assert oauth_protocol.resource_metadata_locations("mcp.example/mcp")
+    == Error(Nil)
+}

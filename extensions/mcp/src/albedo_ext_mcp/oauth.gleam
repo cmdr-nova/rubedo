@@ -475,17 +475,11 @@ fn http_server_decoder() -> decode.Decoder(#(String, Bool)) {
 }
 
 /// The resource metadata the 401 named, else the well-known locations in the
-/// spec's order: under the endpoint's path, then at the root.
+/// spec's order.
 fn protected_resource(url: String, named: Dynamic) -> Result(Object, Failure) {
-  use parsed <- result.try(
-    protocol.located(url) |> result.replace_error(Broken),
+  use well_known <- result.try(
+    protocol.resource_metadata_locations(url) |> result.replace_error(Broken),
   )
-  let #(origin, path, _) = parsed
-  let root = origin <> "/.well-known/oauth-protected-resource"
-  let well_known = case path {
-    "" -> [root]
-    _ -> [root <> path, root]
-  }
   use candidates <- result.try(case decode.run(named, decode.string) {
     Ok(value) -> allowed_endpoint(url, value) |> result.replace([value])
     Error(_) -> Ok(well_known)

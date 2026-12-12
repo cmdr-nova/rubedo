@@ -155,6 +155,19 @@ pub fn within(server: String, resource: String) -> Bool {
   || string.starts_with(path, resource <> "/")
 }
 
+/// Where the server at `url` may publish its protected resource metadata, in
+/// the order to ask: the well-known segment put before the path and query
+/// (RFC 9728 section 3.1), then before the path alone, then at the root.
+pub fn resource_metadata_locations(url: String) -> Result(List(String), Nil) {
+  use #(origin, path, parsed) <- result.map(located(url))
+  let root = origin <> "/.well-known/oauth-protected-resource"
+  let with_query = case parsed.query {
+    Some(query) -> [root <> path <> "?" <> query]
+    None -> []
+  }
+  list.unique(list.flatten([with_query, [root <> path, root]]))
+}
+
 /// A URL's origin, its path without trailing slashes, and the parsed URL.
 pub fn located(url: String) -> Result(#(String, String, uri.Uri), Nil) {
   case uri.parse(url) {
