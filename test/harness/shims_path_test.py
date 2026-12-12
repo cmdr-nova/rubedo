@@ -12,7 +12,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
 from albedo_plugins.nix.plugin import NIX
-from albedo_shims import Shim, prepend
+from albedo_plugins.run_shims import Shim, prepend
 
 
 class Fallbacks:

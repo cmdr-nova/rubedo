@@ -339,6 +339,7 @@ layers = [
   "colab | view | discord",
   "remote | files | direnv | nix | mbx",
   "run | questions",
+  "run_shims",
 ]
 
 [[tool.importlinter.contracts]]
@@ -408,6 +409,7 @@ forbidden_modules = [
   "albedo_plugins.questions",
   "albedo_plugins.remote",
   "albedo_plugins.run",
+  "albedo_plugins.run_shims",
   "albedo_plugins.view",
 ]
 
@@ -442,6 +444,7 @@ forbidden_modules = [
   "albedo_plugins.questions",
   "albedo_plugins.remote",
   "albedo_plugins.run",
+  "albedo_plugins.run_shims",
   "albedo_plugins.skills",
   "albedo_plugins.transcript",
   "albedo_plugins.view",
@@ -482,6 +485,7 @@ forbidden_modules = [
   "albedo_plugins.questions",
   "albedo_plugins.remote",
   "albedo_plugins.run",
+  "albedo_plugins.run_shims",
   "albedo_plugins.skills",
   "albedo_plugins.transcript",
   "albedo_plugins.view",
@@ -504,6 +508,7 @@ source_modules = [
   "albedo_plugins.questions",
   "albedo_plugins.remote",
   "albedo_plugins.run",
+  "albedo_plugins.run_shims",
   "albedo_plugins.view",
 ]
 forbidden_modules = [

@@ -24,10 +24,41 @@ class Shim:
     env: tuple[tuple[str, str], ...] = ()
 
 
-# Older kernels prepended these directories without recording their owners.
-# Even a session with no wrappers must strip them from an inherited PATH.
-_LEGACY = frozenset({"nix", "mbx"})
 _written: set[Path] = set()
+
+
+def _root() -> Path:
+    home = os.environ.get("ALBEDO_HOME") or "~/.albedo"
+    return Path(home).expanduser() / "shims"
+
+
+def _inherited(entry: str) -> bool:
+    """Drop Albedo wrappers even when their plugin is absent in this session."""
+    if "shims" not in entry:
+        return False
+    directory = Path(entry)
+    if directory.parent.name != "shims":
+        return False
+    if directory.parent == _root():
+        return True
+    # Another home, including an older kernel, may have supplied the wrapper.
+    # A third-party tool manager can use the same directory names.
+    try:
+        with os.scandir(directory) as files:
+            return any(_is_wrapper(file) for file in files)
+    except OSError:
+        return False
+
+
+def _is_wrapper(file: os.DirEntry[str]) -> bool:
+    if not file.is_file(follow_symlinks=False) or not os.access(file.path, os.X_OK):
+        return False
+    header = f"#!/bin/sh\n# albedo's {file.name}:".encode()
+    try:
+        with Path(file.path).open("rb") as script:
+            return script.read(len(header)) == header
+    except OSError:
+        return False
 
 
 def _with_fallbacks(entries: list[str], shims: Sequence[Shim]) -> str:
@@ -45,8 +76,7 @@ def _with_fallbacks(entries: list[str], shims: Sequence[Shim]) -> str:
 
 def _directory(wrapper: Shim) -> Path:
     """The directory of one wrapper, written once per kernel."""
-    home = os.environ.get("ALBEDO_HOME") or str(Path("~/.albedo").expanduser())
-    directory = Path(home, "shims", wrapper.needs)
+    directory = _root() / wrapper.needs
     if directory not in _written:
         name, script = wrapper.name, wrapper.script
         directory.mkdir(parents=True, exist_ok=True)
@@ -78,12 +108,7 @@ def prepend(
     """Resolve each tool on the job's unwrapped PATH before installing any shim."""
     base = environment or os.environ
     original = base.get("PATH", "")
-    owned = _LEGACY.union(shim.needs for shim in shims)
-    entries = [
-        entry
-        for entry in original.split(os.pathsep)
-        if not (Path(entry).name in owned and Path(entry).parent.name == "shims")
-    ]
+    entries = [entry for entry in original.split(os.pathsep) if not _inherited(entry)]
     path = _with_fallbacks(entries, shims)
     active = [shim for shim in shims if shutil.which(shim.needs, path=path)]
     if not active and path == original:

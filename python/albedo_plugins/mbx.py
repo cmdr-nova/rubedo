@@ -7,7 +7,7 @@ and let mbx wrap the default C and C++ compilers. Keep custom compilers.
 
 from albedo_api import PythonApi
 from albedo_plugins import run
-from albedo_shims import Shim
+from albedo_plugins.run_shims import Shim
 
 CARGO = r"""#!/bin/sh
 # albedo's cargo: mbx when it is installed, else the next

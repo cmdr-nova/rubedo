@@ -5,7 +5,7 @@ from pathlib import Path
 
 from albedo_api import PythonApi
 from albedo_plugins import run
-from albedo_shims import Shim
+from albedo_plugins.run_shims import Shim
 
 NIX = r"""#!/bin/sh
 # albedo's nix: albedo_nix.py with the kernel's Python, else the next nix on PATH.

@@ -44,7 +44,6 @@ import albedo_notices
 import albedo_proc
 import albedo_resources
 import albedo_shell
-import albedo_shims
 import albedo_trace
 from albedo_api import (
     OUTPUT_PREVIEW,
@@ -57,6 +56,7 @@ from albedo_api import (
     check_timeout,
 )
 from albedo_output import JobOutput, plain, read_window
+from albedo_plugins import run_shims
 
 
 @dataclass
@@ -64,7 +64,7 @@ class _State:
     announcer: asyncio.Task[None] | None = None
     current_cell: Callable[[], str | None] | None = None
     environment_hooks: list[Callable[[], None]] = field(default_factory=list)
-    shims: list[albedo_shims.Shim] = field(default_factory=list)
+    shims: list[run_shims.Shim] = field(default_factory=list)
 
 
 _STATE = _State()
@@ -1322,7 +1322,7 @@ def on_prepare_environment(refresh: Callable[[], None]) -> None:
     _STATE.environment_hooks.append(refresh)
 
 
-def register_shim(shim: albedo_shims.Shim) -> None:
+def register_shim(shim: run_shims.Shim) -> None:
     """Register a wrapper during plugin setup. Jobs resolve it after merging env."""
     _STATE.shims.append(shim)
 
@@ -1372,7 +1372,7 @@ def run(
         raise albedo_shell.refusal(f"`{Path(argv[0]).name} -c`", script=script)
     for refresh in _STATE.environment_hooks:
         refresh()
-    environment = albedo_shims.prepend(
+    environment = run_shims.prepend(
         None
         if env is None
         else {**os.environ, **{str(k): str(v) for k, v in env.items()}},

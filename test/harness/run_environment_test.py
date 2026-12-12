@@ -132,20 +132,22 @@ def test_jobs_load_only_the_envrc_direnv_allows() -> None:
 
 def test_only_selected_shims_wrap_the_jobs_own_path() -> None:
     with tempfile.TemporaryDirectory() as directory:
-        home = Path(directory).resolve()
-        tools = home / "bin"
-        tools.mkdir()
+        root = Path(directory).resolve()
+        # A tool manager can use the same directory layout as Albedo.
+        tools = root / "tools" / "shims" / "nix"
+        tools.mkdir(parents=True)
         for name in ("nix", "cargo", "mbx"):
             (tools / name).write_text("#!/bin/sh\n")
             (tools / name).chmod(0o755)
         probe = tools / "probe"
         probe.write_text("#!/bin/sh\ncommand -v nix\ncommand -v cargo\n")
         probe.chmod(0o755)
-        # The first session writes both wrappers. Later jobs inherit its PATH.
+        # Jobs can inherit wrappers from a different Albedo home.
+        first = root / "first"
         inherited = os.pathsep.join(
-            [str(home / "shims" / "nix"), str(home / "shims" / "mbx"), str(tools)]
+            [str(first / "shims" / "nix"), str(first / "shims" / "mbx"), str(tools)]
         )
-        path = str(tools)
+        home, path = first, str(tools)
         for plugins in (("nix", "mbx"), ("nix",), ("mbx",), ()):
             with contextlib.ExitStack() as stack:
                 kernel = Kernel(stack, {"ALBEDO_HOME": str(home)}, *plugins)
@@ -158,7 +160,7 @@ def test_only_selected_shims_wrap_the_jobs_own_path() -> None:
                     str((home / "shims" / owner if owner in plugins else tools) / name)
                     for owner, name in (("nix", "nix"), ("mbx", "cargo"))
                 ]
-                path = inherited
+                home, path = root / "second", inherited
 
 
 def test_cargo_runs_through_mbx_without_what_keeps_builds_apart() -> None:
