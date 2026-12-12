@@ -117,8 +117,12 @@ func (m *ChatModel) handleBannerKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		id := m.SessionID
 		return func() tea.Msg { return ChatChecklistMsg{SessionID: id} }, true
 	}
-	if m.direnvAsk != "" && emptyComposer {
-		return m.answerDirenv(msg)
+	if m.localPrompt.Pending() && emptyComposer {
+		cmd, handled := m.localPrompt.Answer(msg)
+		if !m.localPrompt.Pending() {
+			m.syncLayout()
+		}
+		return cmd, handled
 	}
 	return nil, false
 }

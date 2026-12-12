@@ -106,7 +106,7 @@ func (m *Workspace) applySessionFacts(msg sessionFactsMsg) tea.Cmd {
 	} else if windowChanged {
 		m.Chat.window, m.Chat.windowModel = nil, nil
 	}
-	return m.Chat.setDirenvEnabled(read.ExtensionEnabled("direnv"))
+	return m.Chat.syncLocalPrompt(read.ExtensionEnabled)
 }
 
 // refusedConfigurationCmd refreshes what a refused conditional change was

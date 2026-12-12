@@ -145,7 +145,7 @@ func (m *ChatModel) chatLayout() chatLayout {
 		l.inputRows = len(m.questions.dockRows(m.chatWidth(), m.Height))
 	default:
 		width := m.chatWidth()
-		extras = m.chipHeight() + len(m.questions.stowedRows(width)) + len(m.direnvRows(width)) + len(m.movedRows(width)) + len(m.editRows(width))
+		extras = m.chipHeight() + len(m.questions.stowedRows(width)) + len(m.localPrompt.Rows(width)) + len(m.movedRows(width)) + len(m.editRows(width))
 		l.editorHeight = m.promptHeight()
 		menu := min(4, len(m.CommandMenu.Matches(m.TextArea.Value(), m.composerCursor())))
 		l.inputRows = extras + l.editorHeight + menu

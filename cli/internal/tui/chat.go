@@ -12,6 +12,7 @@ import (
 	"albedo/cli/internal/daemon"
 
 	"albedo/cli/internal/tui/chrome"
+	"albedo/cli/internal/tui/localprompt"
 
 	"charm.land/bubbles/v2/textarea"
 	tea "charm.land/bubbletea/v2"
@@ -89,10 +90,9 @@ type burstRowsKey struct {
 // liveRowsKey is what the cached rows of the reply streaming in were
 // rendered for: the same transcript end as a burst, and the reply itself.
 type liveRowsKey struct {
-	burstRowsKey
-
-	text string
-	kind EntryKind
+	text         string
+	kind         EntryKind
+	burstRowsKey burstRowsKey
 }
 
 // liveFrame is the shortest wait between two renderings of a growing reply.
@@ -171,10 +171,8 @@ type ChatModel struct {
 	effortDefaultSource string
 	effortDefaultChoice string
 	effortProfile       string
-	// direnvAsk is the blocked .envrc the question above the composer offers
-	// to allow; empty when nothing asks.
-	direnvAsk string
-	movedNote string
+	localPrompt         localprompt.Model
+	movedNote           string
 	// moveStatus is a move to another daemon whose box was put away.
 	moveStatus    string
 	progressOrder []string
@@ -213,7 +211,6 @@ type ChatModel struct {
 	effortSelected     int
 	Generation         int64
 	copyStatusRevision uint64
-	direnvRevision     int
 	burstEpoch         int
 	ProgressFrame      int
 	progressAt         int64 // Unix milliseconds at the most recent animation tick.
@@ -235,7 +232,6 @@ type ChatModel struct {
 	settledOffset   int
 	streamStopped   bool
 	shellSubmitting bool
-	direnvEnabled   bool
 	Fast            bool
 	liveDue         bool
 	// queueHold is set while a hold on a queued message is in flight, so a
@@ -420,8 +416,8 @@ func (m *ChatModel) handleSessionEventMsg(msg tea.Msg) (tea.Cmd, bool) {
 		return nil, true
 	case ChatQuestionsSettledMsg:
 		return m.handleQuestionsSettledMsg(msg), true
-	case ChatDirenvMsg:
-		return m.direnvAnswered(msg), true
+	case localprompt.Result:
+		return m.promptAnswered(msg), true
 	case ChatHostMsg:
 		if m.isCurrentSession(msg.SessionID, msg.Generation) && msg.Workspace == m.Workspace && msg.Err == nil {
 			_, m.hostHome = daemon.SplitLocation(msg.Status.Home)
@@ -577,7 +573,7 @@ func (m *ChatModel) streamReconcileCmds(evt daemon.StreamEvent) []tea.Cmd {
 	if evt.Type == daemon.EventReset {
 		reconcile = append(reconcile, m.loadQuestionsCmd(false))
 		if evt.Snapshot != nil {
-			reconcile = append(reconcile, m.setDirenvEnabled(evt.Snapshot.ExtensionEnabled("direnv")))
+			reconcile = append(reconcile, m.syncLocalPrompt(evt.Snapshot.ExtensionEnabled))
 		}
 		for _, pending := range m.pendingUsers {
 			if pending.Handle != nil && !pending.Expired {

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/tui/localprompt"
 
 	tea "charm.land/bubbletea/v2"
 	uv "github.com/charmbracelet/ultraviolet"
@@ -97,8 +98,8 @@ func chatStreamAndOpSessionID(msg tea.Msg) (string, bool) {
 		return sm.SessionID, true
 	case ChatOperationResolvedMsg:
 		return sm.SessionID, true
-	case ChatDirenvMsg:
-		return sm.SessionID, true
+	case localprompt.Result:
+		return sm.Context.SessionID, true
 	case ChatTurnSentMsg:
 		return sm.SessionID, true
 	}

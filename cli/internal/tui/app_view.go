@@ -172,7 +172,7 @@ func (m *Workspace) PaneActivity() PaneActivity {
 	case m.State == AppStateLogin:
 		activity.State = "blocked"
 	case m.ActiveSession == nil:
-	case chat.terms != nil || chat.direnvAsk != "" || chat.hostAuth != nil:
+	case chat.terms != nil || chat.localPrompt.Pending() || chat.hostAuth != nil:
 		activity.State = "blocked"
 	case chat.streamStopped || chat.connecting():
 		activity.State = "unknown"

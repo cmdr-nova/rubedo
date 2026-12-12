@@ -1,4 +1,5 @@
-package tui
+// Package localprompt handles extension questions that require local user consent.
+package localprompt
 
 import (
 	"context"
@@ -9,57 +10,67 @@ import (
 	"time"
 
 	"albedo/cli/internal/daemon"
-
 	"albedo/cli/internal/tui/chrome"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
-// ChatDirenvMsg answers whether the session's folder has a .envrc direnv
-// blocks, or, with Allow, how allowing it went.
-type ChatDirenvMsg struct {
-	Err        error
+// Context identifies the session and the machine on which it runs.
+type Context struct {
 	SessionID  string
 	Workspace  string
-	Envrc      string
-	Allow      bool
 	Generation int64
-	Revision   int
+	Local      bool
 }
 
-// Repeated session snapshots must not bring back a dismissed question.
-func (m *ChatModel) setDirenvEnabled(enabled bool) tea.Cmd {
-	if m.direnvEnabled == enabled {
-		return nil
-	}
-	m.direnvEnabled = enabled
-	if !enabled {
-		m.direnvAsk = ""
-		m.syncLayout()
-		return nil
-	}
-	return m.direnvCmd()
+// Result is a status or approval reply for a particular request.
+type Result struct {
+	Err      error
+	Envrc    string
+	Context  Context
+	Allow    bool
+	revision int
 }
 
-func (m *ChatModel) direnvRequest() ChatDirenvMsg {
-	return ChatDirenvMsg{SessionID: m.SessionID, Generation: m.Generation, Workspace: m.Workspace, Revision: m.direnvRevision}
+type Model struct {
+	file     string
+	context  Context
+	revision int
+	enabled  bool
 }
 
-// direnvCmd asks direnv whether the folder has a .envrc it blocks, when the
-// chat opens and after a move. `direnv allow` is the person's own act on
-// their own machine, so it asks only when the daemon and the workspace are
-// both on this one.
-func (m *ChatModel) direnvCmd() tea.Cmd {
-	if host, _ := daemon.SplitLocation(m.Workspace); !m.direnvEnabled || m.client == nil || host != "" || !m.client.LocalDaemon() {
+func (m *Model) Pending() bool { return m.file != "" }
+
+// Sync starts a probe on enablement or a move. Repeated session snapshots
+// must not bring back a dismissed question.
+func (m *Model) Sync(ctx Context, selected func(string) bool) tea.Cmd {
+	enabled := selected("direnv")
+	if enabled == m.enabled && ctx == m.context {
 		return nil
 	}
-	m.direnvRevision++
-	request := m.direnvRequest()
+	m.enabled = enabled
+	return m.Moved(ctx)
+}
+
+func (m *Model) Moved(ctx Context) tea.Cmd {
+	m.context = ctx
+	m.revision++
+	m.file = ""
+	// Approval belongs to the person on this machine. Both the daemon
+	// and the workspace must be local, even for the status probe.
+	if host, _ := daemon.SplitLocation(ctx.Workspace); !m.enabled || !ctx.Local || host != "" {
+		return nil
+	}
+	request := m.Request()
 	return func() tea.Msg {
-		request.Envrc, request.Err = blockedEnvrc(request.Workspace)
+		request.Envrc, request.Err = blockedEnvrc(request.Context.Workspace)
 		return request
 	}
+}
+
+func (m *Model) Request() Result {
+	return Result{Context: m.context, revision: m.revision}
 }
 
 // blockedEnvrc is the .envrc direnv would load for dir but blocks until it is
@@ -94,18 +105,18 @@ func blockedEnvrc(dir string) (string, error) {
 	return "", nil
 }
 
-// answerDirenv handles a key while the question is open over an empty
+// Answer handles a key while the question is open over an empty
 // composer: y runs `direnv allow`, n (or esc) puts the question away until
 // the chat opens again, as direnv asks again at the next cd. Other typing is
 // held back, so the first letter of a prompt never answers by accident; keys
 // that type nothing pass on.
-func (m *ChatModel) answerDirenv(msg tea.KeyPressMsg) (tea.Cmd, bool) {
+func (m *Model) Answer(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	switch {
 	case strings.EqualFold(msg.Text, "y"):
 		return m.allowEnvrc(), true
 	case strings.EqualFold(msg.Text, "n"), msg.String() == "esc":
-		m.direnvAsk = ""
-		m.syncLayout()
+		m.file = ""
+
 		return nil, true
 	case msg.Text != "":
 		return nil, true
@@ -113,11 +124,11 @@ func (m *ChatModel) answerDirenv(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	return nil, false
 }
 
-func (m *ChatModel) allowEnvrc() tea.Cmd {
-	request := m.direnvRequest()
-	request.Allow, request.Envrc = true, m.direnvAsk
-	m.direnvAsk = ""
-	m.syncLayout()
+func (m *Model) allowEnvrc() tea.Cmd {
+	request := m.Request()
+	request.Allow, request.Envrc = true, m.file
+	m.file = ""
+
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -131,28 +142,27 @@ func (m *ChatModel) allowEnvrc() tea.Cmd {
 	}
 }
 
-func (m *ChatModel) direnvAnswered(msg ChatDirenvMsg) tea.Cmd {
-	if !m.direnvEnabled || msg.Revision != m.direnvRevision || msg.SessionID != m.SessionID || msg.Generation != m.Generation || msg.Workspace != m.Workspace {
-		return nil
+// Update returns a transient confirmation or a failure for the chat to display.
+func (m *Model) Update(ctx Context, msg Result) (string, error) {
+	if !m.enabled || msg.revision != m.revision || msg.Context != ctx || ctx != m.context {
+		return "", nil
 	}
-	switch {
-	case msg.Allow && msg.Err == nil:
-		m.CopyStatus = "allowed " + msg.Envrc + " · jobs load it from the next run()"
-		m.copyStatusRevision++
-		return m.clearCopyStatusCmd()
-	case msg.Allow:
-		m.Notices.Add("direnv allow "+msg.Envrc+" failed: "+msg.Err.Error(), true)
-	case msg.Err == nil:
-		m.direnvAsk = msg.Envrc
+	if msg.Allow {
+		if msg.Err != nil {
+			return "", errors.New("direnv allow " + msg.Envrc + " failed: " + msg.Err.Error())
+		}
+		return "allowed " + msg.Envrc + " · jobs load it from the next run()", nil
 	}
-	m.syncLayout()
-	return nil
+	if msg.Err == nil {
+		m.file = msg.Envrc
+	}
+	return "", nil
 }
 
-// direnvRows is the question above the composer: one row, or two when the
+// Rows is the question above the composer: one row, or two when the
 // keys do not fit beside it.
-func (m *ChatModel) direnvRows(width int) []string {
-	if m.direnvAsk == "" {
+func (m *Model) Rows(width int) []string {
+	if m.file == "" {
 		return nil
 	}
 	question := "this folder's .envrc is blocked · direnv allow it for run() jobs?"

@@ -500,7 +500,7 @@ func (m *ChatModel) populatePageInput(page *terminalui.Conversation, width int) 
 	default:
 		page.Accessories = append(page.Accessories, m.chipStrip(width)...)
 		page.Accessories = append(page.Accessories, m.questions.stowedRows(width)...)
-		page.Accessories = append(page.Accessories, m.direnvRows(width)...)
+		page.Accessories = append(page.Accessories, m.localPrompt.Rows(width)...)
 		page.Accessories = append(page.Accessories, m.movedRows(width)...)
 		page.Input = append(page.Input, m.editRows(width)...)
 		page.Input = append(page.Input, m.composer()...)
