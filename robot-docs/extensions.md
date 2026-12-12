@@ -1088,10 +1088,11 @@ constant to the constructor as `uses:`, `uses: editor_uses`, or
 `uses: module.uses`. An extension that uses no capability passes `uses: []`.
 Each constructor has its own declaration, even where several extensions share a
 directory and its [`tables`](#extension-storage). `editor-mcp` passes
-`editor_uses` (`[EditorOverlay]`), `mcp` passes `uses` (`[Inbox, Selection]`),
-and an extension with no capabilities passes `uses: []`. Set `uses` only in the
-constructor. A record update such as
-`extension.Extension(..bundled, plugins: ...)` keeps its record's declaration.
+`editor_uses` (`[EditorOverlay, KernelEvents, Sessions]`), `mcp` passes `uses`
+(`[Inbox, KernelEvents, Selection, Sessions]`), and an extension with no
+capabilities passes `uses: []`. Set `uses` only in the constructor. A record
+update such as `extension.Extension(..bundled, plugins: ...)` keeps its record's
+declaration.
 
 | Capability        | Context fields                                                                                                                       |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------ |

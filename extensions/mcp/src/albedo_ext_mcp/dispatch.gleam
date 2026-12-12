@@ -4,8 +4,8 @@
 
 import albedo_ext_mcp/catalogue
 import albedo_ext_mcp/client
+import albedo_ext_mcp/client_progress
 import albedo_ext_mcp/param_headers
-import albedo_ext_mcp/progress
 import albedo_model as types
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
@@ -18,15 +18,13 @@ const max_result_bytes = 4_194_304
 
 /// Sends `operation` with `arguments` to its server's client: a tool call,
 /// a resource read by `uri`, or a prompt by `name` with its `arguments`.
-/// Each asks for progress, which goes to `report`, so its timeout is the
-/// longest it may wait without hearing any, and `ceiling` the longest it may
-/// run in all. `report` runs in the client's process and must not block.
+/// Each asks for progress as `reporting` says, so its timeout is the longest
+/// it may wait without hearing any.
 pub fn dispatch(
   operation: catalogue.Operation,
   connection: client.Client,
   arguments: Dynamic,
-  ceiling: Int,
-  report: fn(progress.Progress) -> Nil,
+  reporting: client_progress.Reporting,
 ) -> Result(Dynamic, client.Failure) {
   case operation.kind {
     catalogue.Tool ->
@@ -41,8 +39,7 @@ pub fn dispatch(
         ),
         param_headers.values(operation.headers, arguments),
         operation.timeout,
-        ceiling,
-        report,
+        reporting,
       )
     catalogue.Resource ->
       case decode.run(arguments, decode.at(["uri"], decode.string)) {
@@ -52,8 +49,7 @@ pub fn dispatch(
             "resources/read",
             [#("uri", dynamic.string(uri))],
             operation,
-            ceiling,
-            report,
+            reporting,
           )
         Error(_) -> Error(invalid_arguments)
       }
@@ -68,8 +64,7 @@ pub fn dispatch(
               #("arguments", prompt_arguments),
             ],
             operation,
-            ceiling,
-            report,
+            reporting,
           )
         Error(_) -> Error(invalid_arguments)
       }
@@ -98,8 +93,7 @@ fn request(
   method: String,
   params: List(#(String, Dynamic)),
   operation: catalogue.Operation,
-  ceiling: Int,
-  report: fn(progress.Progress) -> Nil,
+  reporting: client_progress.Reporting,
 ) -> Result(Dynamic, client.Failure) {
   client.request_with_progress(
     connection,
@@ -107,8 +101,7 @@ fn request(
     encode(object(params)),
     [],
     operation.timeout,
-    ceiling,
-    report,
+    reporting,
   )
 }
 

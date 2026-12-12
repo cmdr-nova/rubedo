@@ -51,6 +51,8 @@ pub type Dial {
 pub type Message {
   /// A call's request for the client.
   Request(reply: Subject(Answer))
+  /// A lookup that never starts a dial.
+  Current(reply: Subject(Option(Endpoint)))
   /// A dial attempt's result. The attempt holds its client until
   /// `accepted` hears that the connector owns it.
   Dialled(attempt: Reference, result: Dial, accepted: Subject(Nil))
@@ -189,6 +191,12 @@ pub fn request(link: Link) -> Answer {
   |> result.unwrap(Unavailable)
 }
 
+/// The connected endpoint, or `None` without starting a dial.
+pub fn current(link: Link) -> Option(Endpoint) {
+  actor_call.try_call(link.inbox, link.wait, Current)
+  |> result.unwrap(None)
+}
+
 /// The client moves to the calling connector. A crash counts as a refusal:
 /// a transfer that may have happened before its reply was lost leaves the
 /// caller to close the client.
@@ -261,6 +269,13 @@ fn connection_selector(
 fn handle_message(state: State, message: Message) -> State {
   let policy = state.policy
   case message {
+    Current(reply) -> {
+      process.send(
+        reply,
+        option.map(connector.connection(policy), fn(pair) { pair.0 }),
+      )
+      state
+    }
     Request(reply) -> {
       let #(next, action) = connector.request(policy, reply)
       let state = State(..state, policy: next)

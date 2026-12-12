@@ -16,22 +16,18 @@
 //// own wiring of an HTTP server, through its sign-in, stays in
 //// extensions/mcp/e2e/mcp_oauth_test.py.
 
+import albedo/composition/mcp_owner_support
 import albedo/generated/sql/composition/selection_sql
 import albedo/history/conversation
-import albedo/kernel/resources
-import albedo/session/command_state
-import albedo/session/family as daemon_family
 import albedo/session/inbox
-import albedo/session/session_control
 import albedo/storage/core_store
-import albedo/storage/mail
 import albedo/support/store_fixture
 import albedo/transfer/moves
 import albedo/transfer/transfers
-import albedo/workspace/worktree
 import albedo_bytes/term
 import albedo_clock
 import albedo_ext_mcp/client
+import albedo_ext_mcp/client_progress
 import albedo_ext_mcp/client_subscriptions
 import albedo_ext_mcp/endpoint
 import albedo_ext_mcp/events_config
@@ -47,9 +43,7 @@ import albedo_ext_mcp/resources_rpc
 import albedo_model
 import albedo_ports
 import albedo_sdk/generated/sql/extension_sql
-import albedo_sdk/host
 import albedo_sdk/kernel as sdk_kernel
-import albedo_sdk/peers
 import albedo_sdk/selection
 import albedo_sdk/session_info
 import albedo_sdk/storage
@@ -1591,7 +1585,7 @@ pub fn the_resource_routes_keep_to_the_calling_session_test() -> Nil {
     resources_ledger.subscribe(scope, "route-owner", "docs", "file:///a")
   let assert Ok(_) =
     resources_ledger.subscribe(scope, "route-other", "docs", "file:///b")
-  let context = route_context(db, scope, "route-owner")
+  let context = mcp_owner_support.route_context(db, scope, "route-owner")
   let answer = fn(method: String, fields: List(#(String, json.Json))) {
     resources_rpc.handle(context, method, args(json.object(fields)))
     |> result.map(fn(value) { args(value) })
@@ -2008,38 +2002,6 @@ pub fn event_list_change_bursts_are_coalesced_until_rearmed_test() -> Nil {
 
 // --- Filter routes and the daemon's frame posting ---------------------------
 
-/// The context the daemon hands an extension's routes, with everything this
-/// test does not exercise left inert.
-fn route_context(
-  ledger: store.Store,
-  scope: storage.Storage,
-  owner: String,
-) -> host.Context {
-  host.Context(
-    inbox.extension_inbox(),
-    mail.letters(),
-    owner,
-    "/tmp",
-    [],
-    worktree.capability([], []),
-    [],
-    fn(_) { Nil },
-    fn(_, _, _) { Error("no shell output") },
-    fn(_, _, _) { Error("no mail") },
-    fn(_, _, _) { Ok(None) },
-    daemon_family.correspondents(ledger),
-    command_state.context(owner),
-    session_control.call,
-    fn(_, _) { Error("no cell media") },
-    resources.capability(),
-    worktree.origins(),
-    peers.empty(),
-    fn(_, _, _) { Nil },
-    scope,
-    fn() { Error(Nil) },
-  )
-}
-
 /// A route's arguments, as the kernel sends them.
 fn args(value: json.Json) -> Dynamic {
   json_input(json.to_string(value))
@@ -2070,7 +2032,7 @@ fn frame_events(payload: json.Json) -> List(String) {
 pub fn the_filter_routes_carry_a_subscription_through_its_decisions_test() -> Nil {
   let #(db, scope) = events_store(["route-owner"])
   let sub = events_subscribe(scope, "route-owner", "route")
-  let context = route_context(db, scope, "route-owner")
+  let context = mcp_owner_support.route_context(db, scope, "route-owner")
   let route =
     events_rpc.handler(inbox.extension_inbox(), fn(connection, session) {
       selection.deliverable_in(scope, connection, session, "mcp")
@@ -3108,8 +3070,10 @@ fn call_with_progress(
       params,
       [#("Mcp-Param-Message", message)],
       idle,
-      ceiling,
-      process.send(reports, _),
+      client_progress.Reporting(ceiling:, key: message, report: process.send(
+        reports,
+        _,
+      )),
     )
   let took = albedo_clock.monotonic_ms() - started
   #(result.map(outcome, echoed_by), drain(reports, []), took)
@@ -3159,8 +3123,12 @@ pub fn progress_keeps_a_call_alive_past_its_idle_wait_test() -> Nil {
     call_with_progress(opened, "progress", 1000, 30_000)
   let assert Ok(echoed) = outcome
   assert field(echoed, "echoed", decode.string) == "progress"
-  assert list.map(reported, fn(update) { update.progress })
-    == [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0]
+  // The steps reach the caller at most once a report gap (the stdio burst
+  // test times it), each newer than the last.
+  let steps = list.map(reported, fn(update) { update.progress })
+  assert steps != []
+  assert list.window_by_2(steps) |> list.all(fn(pair) { pair.0 <. pair.1 })
+  assert list.all(steps, fn(step) { step >=. 1.0 && step <=. 10.0 })
   assert list.all(reported, fn(update) { update.total == Some(10.0) })
   let assert [first, ..] = reported
   assert first.message == Some("step 1 of 10")
@@ -3236,11 +3204,41 @@ pub fn progress_does_not_hold_a_call_past_its_ceiling_test() -> Nil {
   assert outcome == Error(client.Timeout)
   assert took >= 3000
   assert took < 8000
-  assert list.length(reported) > 5
+  assert list.length(reported) >= 2
   let id = call_id(fake)
   await(
     fn() { cancelled_call(fake, id, modern) },
     "the endless call was not cancelled",
+    10_000,
+  )
+  client.close(opened)
+  stop(fake)
+}
+
+pub fn a_call_cancelled_by_its_key_is_cancelled_on_the_server_test() -> Nil {
+  use #(flags, modern) <- list.each(progress_eras)
+  let fake = fake(flags)
+  let opened = open(fake)
+  let caller = process.new_subject()
+  // An idle wait longer than the test, so only the cancel can end the call;
+  // progress_keeps_a_call_alive_past_its_idle_wait_test covers keeping it alive.
+  process.spawn(fn() {
+    process.send(caller, call_with_progress(opened, "endless", 20_000, 30_000))
+  })
+  await(
+    fn() { requests(fake, "tools/call") != [] },
+    "the endless call was not sent",
+    10_000,
+  )
+  client.cancel_call(opened, "someone else's call")
+  client.cancel_call(opened, "endless")
+  let assert Ok(#(outcome, _, took)) = process.receive(caller, 10_000)
+  assert outcome == Error(client.Lost("the call was cancelled"))
+  assert took < 10_000
+  let id = call_id(fake)
+  await(
+    fn() { cancelled_call(fake, id, modern) },
+    "the cancelled call was not cancelled on the server",
     10_000,
   )
   client.close(opened)

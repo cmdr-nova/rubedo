@@ -8,6 +8,7 @@ import albedo_bytes/scalars
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/int
+import gleam/json.{type Json}
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -46,6 +47,17 @@ pub fn notification(params: Dynamic) -> Result(#(Int, Progress), Nil) {
       }
     })
   #(token, Progress(progress, total, message))
+}
+
+/// The `mcp_progress` event frame's payload: one update for the call its
+/// caller made with `key`.
+pub fn to_json(key: String, update: Progress) -> Json {
+  json.object([
+    #("key", json.string(key)),
+    #("progress", json.float(update.progress)),
+    #("total", json.nullable(update.total, json.float)),
+    #("message", json.nullable(update.message, json.string)),
+  ])
 }
 
 /// Whether `next` moves past `last`, the progress accepted before it (None

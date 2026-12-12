@@ -1,8 +1,20 @@
 //// Owners for the MCP lifecycle tests: a runtime process that runs jobs
 //// the test hands it, so adoption comes from the real runtime, and waits for
-//// a process's end.
+//// a process's end. Also the context the daemon hands MCP routes.
 
+import albedo/kernel/resources
+import albedo/session/command_state
+import albedo/session/family as daemon_family
+import albedo/session/inbox
+import albedo/session/session_control
+import albedo/storage/mail
+import albedo/workspace/worktree
+import albedo_sdk/host
+import albedo_sdk/peers
+import albedo_sdk/storage
+import albedo_sdk/store
 import gleam/erlang/process.{type Pid, type Subject}
+import gleam/option.{None}
 
 pub type Runtime {
   Runtime(pid: Pid, jobs: Subject(fn() -> Nil))
@@ -55,4 +67,36 @@ pub fn kill_wait(pid: Pid) -> Nil {
   process.kill(pid)
   let _ = down(monitor)
   Nil
+}
+
+/// The context the daemon hands an extension's routes, with everything these
+/// tests do not exercise left inert.
+pub fn route_context(
+  ledger: store.Store,
+  scope: storage.Storage,
+  owner: String,
+) -> host.Context {
+  host.Context(
+    inbox.extension_inbox(),
+    mail.letters(),
+    owner,
+    "/tmp",
+    [],
+    worktree.capability([], []),
+    [],
+    fn(_) { Nil },
+    fn(_, _, _) { Error("no shell output") },
+    fn(_, _, _) { Error("no mail") },
+    fn(_, _, _) { Ok(None) },
+    daemon_family.correspondents(ledger),
+    command_state.context(owner),
+    session_control.call,
+    fn(_, _) { Error("no cell media") },
+    resources.capability(),
+    worktree.origins(),
+    peers.empty(),
+    fn(_, _, _) { Nil },
+    scope,
+    fn() { Error(Nil) },
+  )
 }

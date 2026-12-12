@@ -113,6 +113,26 @@ Each server entry supports these filtering and timeout options:
 - `retryMs` (default `30000`). Set the initial backoff before re-probing a
   server that was down when the session prepared.
 
+## Watch long calls
+
+A server may report progress while a call runs. Albedo asks for it on every
+call, and each report restarts the call's `callTimeoutMs`, up to its
+`maxCallTimeoutMs`. Once a call has run five seconds, the cell prints what the
+server reports as `[mcp progress reported by the server]` lines, further apart
+as the call goes on. Pass `on_progress=False` to `mcp.call` to keep them out of
+the output, or a function to receive the updates yourself. It runs in a thread
+of its own, so a slow function never holds up the call; it skips to the newest
+update when it falls behind:
+
+```python
+updates = []
+await mcp.call("builder/build", {"target": "all"}, on_progress=updates.append)
+```
+
+Cancelling the cell, or the turn, cancels the call on the server. An editor's
+servers behave the same way, with the default `callTimeoutMs` and
+`maxCallTimeoutMs`.
+
 ## Filter noisy event subscriptions
 
 Use a filter when a subscription contains events the agent does not need:

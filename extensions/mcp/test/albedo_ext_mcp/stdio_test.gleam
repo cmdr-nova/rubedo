@@ -8,6 +8,8 @@
 
 import albedo_clock
 import albedo_ext_mcp/client
+import albedo_ext_mcp/client_progress
+import albedo_ext_mcp/progress
 import albedo_file
 import albedo_ports
 import albedo_ports/subprocess
@@ -15,6 +17,7 @@ import gleam/dynamic/decode
 import gleam/erlang/atom
 import gleam/erlang/process
 import gleam/int
+import gleam/list
 import gleam/string
 import gleeunit/should
 
@@ -212,8 +215,9 @@ pub fn progress_cannot_keep_a_stdio_call_past_its_ceiling_test() -> Nil {
       "{\"name\":\"endless\",\"arguments\":{}}",
       [],
       500,
-      1500,
-      fn(_) { Nil },
+      client_progress.Reporting(ceiling: 1500, key: "endless", report: fn(_) {
+        Nil
+      }),
     )
   let took = albedo_clock.monotonic_ms() - started
   outcome |> should.equal(Error(client.Timeout))
@@ -231,18 +235,68 @@ pub fn progress_cannot_keep_a_stdio_call_past_its_ceiling_test() -> Nil {
   await_end(client.pid(connection))
 }
 
+/// A server that floods progress reaches the caller at most once a
+/// `report_gap_ms`, and the newest update still arrives once the flood ends.
+pub fn a_burst_of_progress_is_reported_at_most_once_a_gap_test() -> Nil {
+  let assert Ok(python) = albedo_ports.find_executable("python3")
+  let assert Ok(connection) =
+    client.start(
+      client.Stdio(
+        python,
+        ["-c", progress_server()],
+        subprocess.exact_environment([], ["PATH", "HOME", "TMPDIR"]),
+      ),
+      startup_ms,
+      process.self(),
+    )
+  let reports = process.new_subject()
+  let report = fn(update: progress.Progress) {
+    process.send(reports, #(albedo_clock.monotonic_ms(), update.progress))
+  }
+  let assert Ok(_) =
+    client.request_with_progress(
+      connection,
+      "tools/call",
+      "{\"name\":\"burst\",\"arguments\":{}}",
+      [],
+      call_ms,
+      client_progress.Reporting(ceiling: 30_000, key: "burst", report:),
+    )
+  let reported = received(reports, [])
+  let assert Ok(#(_, newest)) = list.last(reported)
+  newest |> should.equal(400.0)
+  list.window_by_2(reported)
+  |> list.all(fn(pair) { pair.1.0 - pair.0.0 >= client_progress.report_gap_ms })
+  |> should.be_true
+  client.close(connection)
+  await_end(client.pid(connection))
+}
+
+fn received(subject: process.Subject(a), held: List(a)) -> List(a) {
+  case process.receive(subject, 0) {
+    Ok(item) -> received(subject, [item, ..held])
+    Error(Nil) -> list.reverse(held)
+  }
+}
+
 /// A 2025-11-25 server whose `endless` tool reports progress every 100 ms
-/// under its call's token until the client cancels it, and whose `cancelled`
+/// under its call's token until the client cancels it, whose `burst` tool
+/// reports 400 steps at once and answers 1.5 s later, and whose `cancelled`
 /// tool answers how many calls the client cancelled.
 fn progress_server() -> String {
   [
-    "import json, sys, threading",
+    "import json, sys, threading, time",
     "lock = threading.Lock()",
     "stops = {}",
     "def send(o):",
     "    with lock:",
     "        sys.stdout.write(json.dumps(o) + '\\n')",
     "        sys.stdout.flush()",
+    "def burst(i, token):",
+    "    for step in range(1, 401):",
+    "        send({'jsonrpc': '2.0', 'method': 'notifications/progress', 'params': {'progressToken': token, 'progress': step}})",
+    "    time.sleep(1.5)",
+    "    send({'jsonrpc': '2.0', 'id': i, 'result': {'sent': 400}})",
     "def report(token, stop):",
     "    step = 0",
     "    while not stop.wait(0.1):",
@@ -260,6 +314,8 @@ fn progress_server() -> String {
     "    elif method == 'tools/call' and params['name'] == 'endless':",
     "        stops[i] = threading.Event()",
     "        threading.Thread(target=report, args=(params['_meta']['progressToken'], stops[i]), daemon=True).start()",
+    "    elif method == 'tools/call' and params['name'] == 'burst':",
+    "        threading.Thread(target=burst, args=(i, params['_meta']['progressToken']), daemon=True).start()",
     "    elif method == 'tools/call':",
     "        done = sum(stop.is_set() for stop in stops.values())",
     "        send({'jsonrpc': '2.0', 'id': i, 'result': {'cancelled': done}})",

@@ -6,6 +6,7 @@
 import albedo_clock
 import albedo_ext_mcp/catalogue
 import albedo_ext_mcp/client
+import albedo_ext_mcp/client_progress
 import albedo_ext_mcp/connection.{type Link}
 import albedo_ext_mcp/dispatch
 import albedo_ext_mcp/endpoint.{type Seams}
@@ -27,7 +28,7 @@ import gleam/erlang/process
 import gleam/int
 import gleam/json
 import gleam/list
-import gleam/option.{type Option, None}
+import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 
@@ -530,39 +531,68 @@ pub fn close(closer: Closer) -> Nil {
 }
 
 /// Calls one advertised operation with `arguments`, a JSON object's text,
-/// and answers the server's result as JSON.
+/// and answers the server's result as JSON. `key` lets the caller `cancel`
+/// the call while it runs, and the progress its server reports goes to
+/// `forward`, at most once a second (`client_progress.report_gap_ms`).
 pub fn call(
   bundle: Bundle,
   advertised: String,
   arguments: String,
+  key: String,
+  forward: fn(progress.Progress) -> Nil,
 ) -> Result(String, String) {
-  let found = {
-    use operation <- result.try(catalogue.find(
-      bundle.definitions.operations,
-      advertised,
-    ))
-    use link <- result.map(
-      list.find(bundle.links, fn(link) {
-        connection.name(link) == operation.server
-      }),
-    )
-    #(operation, link)
-  }
-  case found {
+  case operation_link(bundle, advertised) {
     Error(Nil) ->
       Error(
         "This MCP tool is unavailable in the current session. The request did not run.",
       )
     Ok(#(operation, link)) ->
-      albedo_protect.attempt(fn() { call_link(link, operation, arguments) })
+      albedo_protect.attempt(fn() {
+        call_link(link, operation, arguments, key, forward)
+      })
       |> result.unwrap(Error("MCP request failed before dispatch"))
   }
+}
+
+/// Cancels the running call to `advertised` made with `key`: the server is
+/// told, and the call answers that it failed. False when the operation's
+/// server is not connected; a call that already ended is left alone.
+pub fn cancel(bundle: Bundle, advertised: String, key: String) -> Bool {
+  case operation_link(bundle, advertised) |> result.map(fn(found) { found.1 }) {
+    Ok(link) ->
+      case connection.current(link) {
+        Some(server) -> {
+          client.cancel_call(server.client, key)
+          True
+        }
+        None -> False
+      }
+    Error(Nil) -> False
+  }
+}
+
+fn operation_link(
+  bundle: Bundle,
+  advertised: String,
+) -> Result(#(catalogue.Operation, Link), Nil) {
+  use operation <- result.try(catalogue.find(
+    bundle.definitions.operations,
+    advertised,
+  ))
+  use link <- result.map(
+    list.find(bundle.links, fn(link) {
+      connection.name(link) == operation.server
+    }),
+  )
+  #(operation, link)
 }
 
 fn call_link(
   link: Link,
   operation: catalogue.Operation,
   arguments: String,
+  key: String,
+  forward: fn(progress.Progress) -> Nil,
 ) -> Result(String, String) {
   let name = connection.name(link)
   let decoded =
@@ -578,7 +608,7 @@ fn call_link(
     Ok(arguments) ->
       case connection.request(link) {
         connection.Available(server) ->
-          case timed_dispatch(operation, server, arguments) {
+          case timed_dispatch(operation, server, arguments, key, forward) {
             Ok(value) -> dispatch.encode_result(value)
             Error(client.Timeout) ->
               Error(
@@ -633,15 +663,18 @@ fn timed_dispatch(
   operation: catalogue.Operation,
   server: endpoint.Endpoint,
   arguments: Dynamic,
+  key: String,
+  forward: fn(progress.Progress) -> Nil,
 ) -> Result(Dynamic, client.Failure) {
   let ceiling = int.max(operation.timeout, servers.call_ceiling(server.config))
   let results = process.new_subject()
   let progressed = process.new_subject()
   let report = process.send(progressed, _)
+  let reporting = client_progress.Reporting(ceiling:, key:, report:)
   let worker =
     network_context.spawn_unlinked(fn() {
       albedo_protect.attempt(fn() {
-        dispatch.dispatch(operation, server.client, arguments, ceiling, report)
+        dispatch.dispatch(operation, server.client, arguments, reporting)
       })
       |> result.unwrap(Error(lost))
       |> process.send(results, _)
@@ -652,10 +685,16 @@ fn timed_dispatch(
     |> process.select_map(results, Finished)
     |> process.select_map(progressed, Progressed)
     |> process.select_specific_monitor(monitor, fn(_) { WorkerDown })
-  let idle = albedo_clock.delay_ms(operation.timeout + 250)
+  // Reports come at most a gap apart however often the server reports, so
+  // the wait between them is never shorter than one.
+  let idle =
+    albedo_clock.delay_ms(
+      int.max(operation.timeout, client_progress.report_gap_ms) + 250,
+    )
   let deadline =
     albedo_clock.monotonic_ms() + albedo_clock.delay_ms(ceiling + 250)
-  case await_dispatch(selector, idle, deadline) {
+  let waiting = Waiting(selector, idle, deadline, forward)
+  case await_dispatch(waiting) {
     Ok(result) -> {
       process.demonitor_process(monitor)
       result
@@ -674,17 +713,31 @@ fn timed_dispatch(
   }
 }
 
+/// What a dispatching caller waits on: the worker's messages, how long it may
+/// go without one, the monotonic time it gives up at in all, and where the
+/// progress it hears goes.
+type Waiting {
+  Waiting(
+    selector: process.Selector(Heard),
+    idle: Int,
+    deadline: Int,
+    forward: fn(progress.Progress) -> Nil,
+  )
+}
+
 /// The dispatched call's result, waiting `idle` ms again after each progress
-/// report and never past `deadline`, a monotonic time. Error when the wait
+/// report, which it forwards, and never past `deadline`. Error when the wait
 /// runs out.
 fn await_dispatch(
-  selector: process.Selector(Heard),
-  idle: Int,
-  deadline: Int,
+  waiting: Waiting,
 ) -> Result(Result(Dynamic, client.Failure), Nil) {
-  let left = deadline - albedo_clock.monotonic_ms()
-  case process.selector_receive(selector, int.max(int.min(idle, left), 0)) {
-    Ok(Progressed(_)) -> await_dispatch(selector, idle, deadline)
+  let left = waiting.deadline - albedo_clock.monotonic_ms()
+  let wait = int.max(int.min(waiting.idle, left), 0)
+  case process.selector_receive(waiting.selector, wait) {
+    Ok(Progressed(update)) -> {
+      waiting.forward(update)
+      await_dispatch(waiting)
+    }
     Ok(Finished(result)) -> Ok(result)
     Ok(WorkerDown) -> Ok(Error(lost))
     Error(Nil) -> Error(Nil)

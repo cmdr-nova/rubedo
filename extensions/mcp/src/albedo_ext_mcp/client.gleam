@@ -24,7 +24,6 @@ import albedo_ext_mcp/client_subscriptions.{
 import albedo_ext_mcp/held_requests
 import albedo_ext_mcp/http
 import albedo_ext_mcp/jsonrpc.{type Incoming, type Rejection}
-import albedo_ext_mcp/progress
 import albedo_http/buffered
 import albedo_http/route
 import albedo_ports
@@ -162,6 +161,10 @@ type Message {
     reply: Subject(Result(Dynamic, Failure)),
   )
   Expired(id: Int)
+  /// The gap after request `id`'s last progress report has ended.
+  Flush(id: Int)
+  /// The caller gave up on the request it asked for with this key.
+  CancelCall(key: String)
   Watch(changed: fn() -> Nil)
   /// The server said its event types changed, or which they are.
   WatchEvents(changed: fn() -> Nil)
@@ -532,20 +535,27 @@ pub fn request_with(
 /// `request_with`, asking the server to report progress under a token of the
 /// client's own (2026-07-28 basic/patterns/progress). `timeout` becomes an
 /// idle wait: each notification that moves the request forward goes to
-/// `report` and restarts it, and none keeps the request waiting past
-/// `ceiling` ms in all. `report` runs in the client's process, so it must not
-/// block: send what it is given to a process of the caller's.
+/// `reporting.report` and restarts it, and none keeps the request waiting
+/// past `reporting.ceiling` in all.
 pub fn request_with_progress(
   client: Client,
   method: String,
   params: String,
   parameters: List(#(String, String)),
   timeout: Int,
-  ceiling: Int,
-  report: fn(progress.Progress) -> Nil,
+  reporting: Reporting,
 ) -> Result(Dynamic, Failure) {
-  let reporting = Reporting(int.max(ceiling, timeout), report)
+  let ceiling = int.max(reporting.ceiling, timeout)
+  let reporting = Reporting(..reporting, ceiling:)
   send_call(client, method, params, parameters, [], timeout, Some(reporting))
+}
+
+/// Gives up on the pending request asked for with `key`, as a timeout does:
+/// its caller hears it was cancelled and the server is told
+/// (2026-07-28 basic/patterns/cancellation). Nothing happens when no such
+/// request is pending, as when it was answered first.
+pub fn cancel_call(client: Client, key: String) -> Nil {
+  process.send(client.subject, CancelCall(key))
 }
 
 /// `request_with` for a request that declares the client understands
@@ -892,6 +902,8 @@ fn handle(state: State, message: Message) -> Result(State, String) {
       state
     }
     StreamEnded(id, end) -> held_ended(state, id, end)
+    CancelCall(key) -> cancel_keyed(state, key)
+    Flush(id) -> Ok(flush(state, id))
     Watch(changed) -> Ok(State(..state, changed: Some(changed)))
     WatchEvents(changed) -> Ok(State(..state, events_changed: Some(changed)))
     WatchChannel(notify) -> {
@@ -1017,7 +1029,8 @@ fn send_request(
   era: Option(Era),
 ) -> Result(State, String) {
   let id = state.next_id
-  // Read before the timer starts: a timer that fires on time is past `due`.
+  // Read before the timers start, so one that fires on time finds its wait
+  // has run.
   let now = albedo_clock.monotonic_ms()
   let timer = albedo_clock.send_after(state.subject, timeout, Expired(id))
   let watched =
@@ -1139,10 +1152,25 @@ fn notify(
 
 fn expire(state: State, id: Int) -> Result(State, String) {
   let now = albedo_clock.monotonic_ms()
-  use <- bool.guard(
-    client_progress.restarted(state.watched, id, now),
-    Ok(state),
-  )
+  case client_progress.still_heard(state.watched, id, now) {
+    Some(remaining) -> Ok(wait_again(state, id, remaining))
+    None -> expired(state, id)
+  }
+}
+
+/// Starts request `id`'s wait over for the `remaining` monotonic ms.
+fn wait_again(state: State, id: Int, remaining: Int) -> State {
+  case dict.get(state.pending, id) {
+    Ok(pending) -> {
+      let timer = send_in(state.subject, remaining, Expired(id))
+      let pending = dict.insert(state.pending, id, Pending(..pending, timer:))
+      State(..state, pending:)
+    }
+    Error(Nil) -> state
+  }
+}
+
+fn expired(state: State, id: Int) -> Result(State, String) {
   case dict.get(state.pending, id), state.opening {
     Error(Nil), _ -> Ok(state)
     // A stdio server left the probe unanswered: try `initialize` too.
@@ -1152,10 +1180,34 @@ fn expire(state: State, id: Int) -> Result(State, String) {
     -> handshake(state)
     Ok(Pending(Opener, _)), _ ->
       Error("the MCP server did not initialize in time")
-    Ok(Pending(Caller(reply), _)), _ -> {
-      process.send(reply, Error(Timeout))
-      cancel(abandon(forget(state, id), id), id, "timed out")
-    }
+    Ok(Pending(Caller(reply), _)), _ ->
+      give_up(state, id, reply, Timeout, "timed out")
+  }
+}
+
+/// Answers a caller's request with `failure`, stops waiting for it, and
+/// tells the server it is cancelled for `reason`.
+fn give_up(
+  state: State,
+  id: Int,
+  reply: Subject(Result(Dynamic, Failure)),
+  failure: Failure,
+  reason: String,
+) -> Result(State, String) {
+  process.send(reply, Error(failure))
+  cancel(abandon(forget(state, id), id), id, reason)
+}
+
+/// Gives up on the pending request its caller asked for with `key`.
+fn cancel_keyed(state: State, key: String) -> Result(State, String) {
+  case client_progress.keyed(state.watched, key) {
+    Ok(id) ->
+      case dict.get(state.pending, id) {
+        Ok(Pending(Caller(reply), _)) ->
+          give_up(state, id, reply, Lost("the call was cancelled"), "cancelled")
+        _ -> Ok(state)
+      }
+    Error(Nil) -> Ok(state)
   }
 }
 
@@ -1374,29 +1426,35 @@ fn receive(
   }
 }
 
-/// Restarts the wait of the request a progress notification names, when the
-/// notification moves that request forward. One for a request that did not
-/// ask for progress, or that does not advance, changes nothing.
+/// Accepts a progress notification for the request it names, and asks for
+/// a `Flush` once the report gap ends when it held the update.
 fn progressed(state: State, params: Dynamic) -> State {
   let now = albedo_clock.monotonic_ms()
-  let found = {
-    use #(watched, id, wait) <- result.try(client_progress.progressed(
-      state.watched,
-      params,
-      now,
-    ))
-    use pending <- result.map(dict.get(state.pending, id))
-    #(watched, id, wait, pending)
-  }
-  case found {
-    Ok(#(watched, id, wait, pending)) -> {
-      process.cancel_timer(pending.timer)
-      let timer = albedo_clock.send_after(state.subject, wait, Expired(id))
-      let pending = dict.insert(state.pending, id, Pending(..pending, timer:))
-      State(..state, pending:, watched:)
+  let #(watched, flush) = client_progress.progressed(state.watched, params, now)
+  case flush {
+    Some(#(id, after)) -> {
+      send_in(state.subject, after, Flush(id))
+      Nil
     }
-    Error(Nil) -> state
+    None -> Nil
   }
+  State(..state, watched:)
+}
+
+/// Reports the update request `id` holds, if it still runs.
+fn flush(state: State, id: Int) -> State {
+  let now = albedo_clock.monotonic_ms()
+  State(..state, watched: client_progress.flush(state.watched, id, now))
+}
+
+/// Sends `message` once `remaining` monotonic milliseconds have passed, at
+/// whatever scale `albedo_clock` runs timers.
+fn send_in(
+  subject: Subject(Message),
+  remaining: Int,
+  message: Message,
+) -> process.Timer {
+  albedo_clock.send_after(subject, remaining * albedo_clock.scale(), message)
 }
 
 fn receive_response(

@@ -37,9 +37,17 @@ subscription and notifies the agent; `set_filter(id, fn)` then `resume(id)`
 continues from the saved cursor.
 """
 
+import asyncio
 import builtins
+import contextlib
+import contextvars
+import inspect
+import json
 import keyword
 import re
+import secrets
+import threading
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Protocol
@@ -88,6 +96,18 @@ _STATE = _State()
 _FILTERS: dict[str, Callable[[object], object]] = {}
 # Batch nonces being decided now, so a resent batch decides nothing twice.
 _INFLIGHT: set[str] = set()
+# A call prints the progress its server reports only once it has run this
+# long, in seconds, so a quick call's output stays its own.
+QUIET_S = 5.0
+# Printed progress lines are a fifth of the call's age apart, from one second
+# up to a minute: a call that runs an hour prints tens of lines.
+MIN_GAP_S, MAX_GAP_S = 1.0, 60.0
+# How long a cancelled call waits for the daemon to pass the cancellation on.
+CANCEL_TIMEOUT_S = 5.0
+# Where each running call's progress goes, by the key it gave the daemon.
+_PROGRESS: dict[str, _Progress] = {}
+# A callback that is still running when a call ends gets this much to finish.
+PROGRESS_END_WAIT_S = 1.0
 
 
 def _as_record(value: object, method: str) -> Record:
@@ -207,6 +227,141 @@ async def _handle_batch(message: dict[str, object]) -> None:
     await mcp_filters.decide(host, message)
 
 
+async def _handle_progress(message: dict[str, object]) -> None:  # noqa: RUF029 — on_event awaits its handlers
+    """Hand one `mcp_progress` frame to the running call it names; the call
+    may have finished since the daemon posted it."""
+    payload = message.get("payload")
+    if not isinstance(payload, dict):
+        return
+    key = payload.get("key")
+    progress = _PROGRESS.get(key) if isinstance(key, str) else None
+    if progress is not None:
+        progress.report(payload)
+
+
+def _number(value: object) -> str:
+    """An amount from an `mcp_progress` frame, which the daemon writes as a
+    JSON number; a whole one is written without a fraction."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise TypeError(
+            f"expected a number in mcp_progress, got {type(value).__name__}"
+        )
+    number = float(value)
+    return (
+        str(int(number))
+        if number.is_integer() and abs(number) < 1e15
+        else f"{number:g}"
+    )
+
+
+class _Progress:
+    """Where one call's server-reported progress goes. By default it prints
+    spaced lines into the calling cell once the call has run QUIET_S; False
+    drops it. A function is given a Record of each update in a thread of its
+    own, off the kernel's loop, so a slow or blocking one delays only its own
+    updates, never the call's result or its cancellation: an update that
+    arrives while it runs replaces any already waiting, and the newest one
+    waiting when the call ends is still given. Lines and the function both run
+    in the calling cell's context, so what they print is that cell's output.
+    Call shutdown waits briefly for a callback already running; an uncooperative
+    callback may outlive the call after that bound."""
+
+    def __init__(
+        self, name: str, *, target: Callable[[Record], object] | bool | None
+    ) -> None:
+        self.name = name
+        self.target = target
+        self.context = contextvars.copy_context()
+        self.started = time.monotonic()
+        self.printed: float | None = None
+        self.ready = threading.Condition()
+        self.waiting: dict[str, object] | None = None
+        self.ended = False
+        self.worker: threading.Thread | None = None
+
+    def report(self, update: dict[str, object]) -> None:
+        with self.ready:
+            target = self.target
+        if target is False:
+            return
+        if callable(target):
+            self.hand(update)
+            return
+        now = time.monotonic()
+        if self.due(now):
+            self.printed = now
+            self.context.run(print, self.line(update, now - self.started))
+
+    def hand(self, update: dict[str, object]) -> None:
+        """Leaves `update` for the function's thread, starting it once."""
+        with self.ready:
+            self.waiting = update
+            self.ready.notify()
+            if self.worker is None:
+                self.worker = threading.Thread(
+                    target=self.context.run,
+                    args=(self.deliver,),
+                    name=f"mcp progress {self.name}",
+                    daemon=True,
+                )
+                self.worker.start()
+
+    async def end(self) -> None:
+        """End delivery, waiting briefly for a callback already running."""
+        with self.ready:
+            self.ended = True
+            worker = self.worker
+            self.ready.notify()
+        if worker is not None:
+            await asyncio.to_thread(worker.join, PROGRESS_END_WAIT_S)
+
+    def deliver(self) -> None:
+        while True:
+            with self.ready:
+                self.ready.wait_for(lambda: self.waiting is not None or self.ended)
+                update, self.waiting = self.waiting, None
+                target = self.target
+            if update is None or not callable(target):
+                return
+            self.give(target, update)
+
+    def give(
+        self, target: Callable[[Record], object], update: dict[str, object]
+    ) -> None:
+        record = Record(
+            {key: update.get(key) for key in ("progress", "total", "message")}
+        )
+        try:
+            target(record)
+        except Exception as error:  # noqa: BLE001
+            with self.ready:
+                self.target = False
+            print(
+                f"[the progress function for {self.name} raised {error!r}; "
+                "it gets no more updates]"
+            )
+
+    def due(self, now: float) -> bool:
+        age = now - self.started
+        if age < QUIET_S:
+            return False
+        gap = min(max(age / 5, MIN_GAP_S), MAX_GAP_S)
+        return self.printed is None or now - self.printed >= gap
+
+    def line(self, update: dict[str, object], age: float) -> str:
+        """One progress line, labelled as the server's word: the message is
+        untrusted text, quoted, which the daemon already cut and kept to one
+        line."""
+        amount = _number(update["progress"])
+        if update.get("total") is not None:
+            amount += f"/{_number(update['total'])}"
+        line = (
+            f"[mcp progress reported by the server] {self.name} {amount} at {age:.0f}s"
+        )
+        message = update.get("message")
+        return f"{line}: {json.dumps(message, ensure_ascii=False)}" if message else line
+
+
 class Mcp:
     """Session MCP servers. Results are records of the server's
     CallToolResult: untrusted data, with a tool-reported failure in `isError`
@@ -227,6 +382,12 @@ class Mcp:
         for source in SOURCES:
             try:
                 return await self._host(f"{source}.{method}", given)
+            # An interrupt's SIGINT that lands before the call awaits raises
+            # KeyboardInterrupt here instead of cancelling it.
+            except KeyboardInterrupt, asyncio.CancelledError:
+                if method == "call":
+                    await self._cancel(source, given)
+                raise
             except self._error as error:
                 code = getattr(error, "code", None)
                 if code not in ("unavailable", "not_found", "unknown"):
@@ -236,6 +397,16 @@ class Mcp:
         if failure is None:
             raise RuntimeError("no MCP sources configured")
         raise failure
+
+    async def _cancel(self, source: str, given: dict[str, object]) -> None:
+        """Ask the daemon to cancel the call a cancelled cell leaves running.
+        It may have finished meanwhile; a daemon that does not answer in time
+        leaves the call to its timeout."""
+        asked = {"name": given["name"], "progress": given["progress"]}
+        with contextlib.suppress(self._error, TimeoutError, asyncio.CancelledError):
+            await asyncio.wait_for(
+                self._host(f"{source}.cancel", asked), CANCEL_TIMEOUT_S
+            )
 
     async def _operations(self) -> list[Operation]:
         return await _list_operations(self._host, self._error)
@@ -297,23 +468,48 @@ class Mcp:
         return Record(found[0])
 
     async def call(
-        self, name: str, arguments: dict[str, object] | None = None, **kwargs: object
+        self,
+        name: str,
+        arguments: dict[str, object] | None = None,
+        *,
+        on_progress: Callable[[Record], object] | bool | None = None,
+        **kwargs: object,
     ) -> Record:
         """Call one operation by advertised name or `server/tool`; keyword
-        arguments join `arguments`."""
+        arguments join `arguments`, so pass a tool argument named `on_progress`
+        in `arguments`. Progress the server reports is untrusted and printed as
+        spaced lines once the call has run five seconds; `on_progress=False`
+        keeps it quiet, and a function instead receives a
+        Record(progress, total, message) in a thread of its own, off the
+        kernel's loop: it may be slow, missing the updates that arrive while it
+        runs but never the newest, and runs beside the cell. Cancelling the
+        cell cancels the call on the server."""
+        if not (
+            on_progress is None
+            or isinstance(on_progress, bool)
+            or callable(on_progress)
+        ):
+            raise TypeError("on_progress is None, a bool, or a function of one Record")
+        if inspect.iscoroutinefunction(on_progress):
+            raise TypeError("on_progress must be a plain function: it is not awaited")
         merged = {**(arguments or {}), **kwargs}
+        key = secrets.token_hex(8)
+        _PROGRESS[key] = _Progress(name, target=on_progress)
 
         async def call(given: dict[str, object]) -> Record:
-            result = await self._call(given)
+            result = await self._call({**given, "progress": key})
             return _as_record(result, "mcp.call")
 
-        return await albedo_trace.noted(
-            "mcp",
-            name,
-            hook.around("mcp.call", {"name": name, "arguments": merged}, call),
-            lambda result: (not getattr(result, "isError", False), ""),
-            str(merged)[:512],
-        )
+        try:
+            return await albedo_trace.noted(
+                "mcp",
+                name,
+                hook.around("mcp.call", {"name": name, "arguments": merged}, call),
+                lambda result: (not getattr(result, "isError", False), ""),
+                str(merged)[:512],
+            )
+        finally:
+            await _PROGRESS.pop(key).end()
 
 
 class Events:
@@ -585,6 +781,7 @@ async def setup(api: PythonApi) -> dict[str, object]:
     _STATE.namespace = getattr(api, "namespace", None)
     if api.on_event is not None:
         api.on_event("mcp_event_batch", _handle_batch)
+        api.on_event("mcp_progress", _handle_progress)
     if api.owns_resources is not None:
         # An installed filter lives only in this kernel, so releasing an idle
         # kernel would lose it and pause its subscription.

@@ -42,6 +42,9 @@ TOOLS = [
 # capabilities.experimental["claude/channel"], and every connection pushes
 # one notifications/claude/channel for each `push-*` file that appears, with
 # the file's JSON as its params.
+# A tools/call whose message is "endless" reports progress every 200 ms under
+# its `progressToken` until the client cancels it; "progress N S" reports N
+# steps S seconds apart, then echoes.
 CONTROL = Path(os.environ.get("FAKE_MCP_CONTROL") or "/nonexistent")
 MODERN = "2026-07-28"
 
@@ -215,6 +218,69 @@ def _dispatch_request(message: dict[str, Any]) -> tuple[Any, Any] | None:
     return None, {"code": -32601, "message": "method not found"}
 
 
+def progressing(
+    pattern: list[str],
+    token: Any,
+    stopped: threading.Event,
+    write: Callable[[dict[str, Any]], None],
+    done: Callable[[], None],
+) -> None:
+    """Report one call's progress as its `pattern` asks, then call `done`,
+    unless the call is cancelled first."""
+    steps, gap = (int(pattern[1]), float(pattern[2])) if len(pattern) == 3 else (0, 0.2)
+    step = 0
+    while not stopped.wait(gap):
+        step += 1
+        if steps and step > steps:
+            done()
+            return
+        params: dict[str, Any] = {"progressToken": token, "progress": step}
+        if steps:
+            params.update(total=steps, message=f"step {step} of {steps}")
+        write({"jsonrpc": "2.0", "method": "notifications/progress", "params": params})
+
+
+class Progressing:
+    """One connection's tools/calls that report progress, by request id."""
+
+    def __init__(
+        self,
+        write: Callable[[dict[str, Any]], None],
+        reply: Callable[[Any, Any], None],
+    ) -> None:
+        self.write = write
+        self.reply = reply
+        self.running: dict[Any, threading.Event] = {}
+
+    def start(self, message: dict[str, Any]) -> bool:
+        """Report a tools/call's progress in a thread of its own when its
+        message asks for it, then answer it; False for any other request."""
+        if message.get("method") != "tools/call":
+            return False
+        params = message["params"]
+        pattern = str(params.get("arguments", {}).get("message")).split()
+        if pattern[:1] not in (["endless"], ["progress"]):
+            return False
+        id = message["id"]
+        self.running[id] = threading.Event()
+        token = (params.get("_meta") or {}).get("progressToken")
+        threading.Thread(
+            target=progressing,
+            args=(pattern, token, self.running[id], self.write, lambda: self.done(id)),
+            daemon=True,
+        ).start()
+        return True
+
+    def done(self, id: Any) -> None:
+        self.reply(id, {"content": [{"type": "text", "text": "done"}]})
+
+    def stop(self, message: dict[str, Any]) -> None:
+        """Stop the call a `notifications/cancelled` names, if it still runs."""
+        stopped = self.running.pop((message.get("params") or {}).get("requestId"), None)
+        if stopped is not None:
+            stopped.set()
+
+
 def serve(lines: Iterable[str], out: TextIO) -> None:
     """Answer one connection's requests, read from `lines` and written to `out`."""
     lock = threading.Lock()
@@ -229,13 +295,16 @@ def serve(lines: Iterable[str], out: TextIO) -> None:
         body["error" if error else "result"] = error or result
         write(body)
 
+    running = Progressing(write, reply)
     if control("channel") is not None:
         threading.Thread(target=pushes, args=(write,), daemon=True).start()
     for line in lines:
         message = json.loads(line) if line.strip() else {}
         method, id = message.get("method"), message.get("id")
         record(method)
-        if id is None:
+        if method == "notifications/cancelled":
+            running.stop(message)
+        if id is None or running.start(message):
             continue
         outcome = _dispatch_request(message)
         if outcome is not None:

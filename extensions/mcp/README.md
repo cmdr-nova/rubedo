@@ -15,7 +15,7 @@ and ACP editor-supplied servers use separate host routes and share the
   `channels_sql.initialise_schema`, and `resources_sql.initialise_schema`.
 - `"editor-mcp"` (`editor_extension`, on by default) has no extension
   dependencies (`requires: []`), creates no tables (`tables: []`), and declares
-  `uses: [capability.EditorOverlay]`.
+  `uses: [capability.EditorOverlay, capability.KernelEvents, capability.Sessions]`.
 
 ## Configure servers
 
@@ -92,9 +92,9 @@ settings lock through `credentials.update_section` in
 
 ## Tools and lifecycle
 
-`"mcp"` prepares an owned-managed contribution, which its startup returns
-(`StartedOwnedManaged`) so the prepared routes hold what startup built, and
-caches the last catalogue by server name and configuration fingerprint.
+Both extensions prepare an owned-managed contribution, which their startups
+return (`StartedOwnedManaged`) so the prepared routes hold what startup built.
+`"mcp"` caches the last catalogue by server name and configuration fingerprint.
 Unavailable servers warn rather than failing preparation, and sessions refresh
 when catalogues change. Cold clients monitor both the preparer and runtime
 before opening their transport through discovery and caching, then transfer
@@ -113,19 +113,38 @@ retrying. Tool-reported errors set `isError`, while host failures raise
 `McpError`. [`dispatch.gleam`](src/albedo_ext_mcp/dispatch.gleam) builds
 requests and rejects responses over 4 MiB.
 
+Session-owned clients (configured bundles, editor overlays, offline-recovery
+probes, Events workers and RPCs, and channel listeners) identify their session
+in `_meta["sh.albedo/session"]` (`{"id", "name"}`) on every outgoing request,
+notification, and `ping` result across both 2026-07-28 and legacy revisions.
+[`identity.gleam`](src/albedo_ext_mcp/identity.gleam) resolves the session's
+current label through `sessions.label` when a client opens; sessionless probes
+(`check_candidate`, `probe_overlay`) and the resource listeners, whose client
+serves every session watching a server, omit the entry.
+
 ### Progress and timeouts
 
 Every operation call (`tools/call`, `resources/read`, `prompts/get`) asks for
 progress with `_meta.progressToken` set to its own JSON-RPC id
 ([2026-07-28 basic/patterns/progress](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/progress)),
-merged into the per-request `_meta` of a 2026-07-28 server. A call's
-`callTimeoutMs` is therefore an idle wait, as the revision's cancellation page
-allows ("Timeouts"): each `notifications/progress` that names a pending call and
-raises its `progress` restarts the wait. A call never waits past its server's
-`maxCallTimeoutMs` from when it was sent, however much progress arrives. When
-either wait ends, the client cancels the call as any timeout does:
-`notifications/cancelled` over stdio, a socket, or a 2025 session, and closing
-the call's stream on a 2026-07-28 HTTP server.
+in the request's one `_meta`, beside the session's identity and a 2026-07-28
+server's per-request fields (`client_protocol.framed`). A call's `callTimeoutMs`
+is therefore an idle wait, as the revision's cancellation page allows
+("Timeouts"): each `notifications/progress` that names a pending call and raises
+its `progress` restarts the wait.
+[`client_progress.gleam`](src/albedo_ext_mcp/client_progress.gleam) keeps the
+calls that asked, and the client only runs their timers. Progress is
+rate-limited where the client receives it (2026-07-28 basic/patterns/progress:
+"Both parties SHOULD implement rate limiting to prevent flooding"): an update
+only records when it was heard, and the wait's one timer checks that time when
+it fires (`client_progress.still_heard`), so a flood starts no timer per update;
+updates reach the caller at most once per `client_progress.report_gap_ms` (one
+second), the newest one held until the gap ends (`client_progress.progressed`,
+`Flush`). A call never waits past its server's `maxCallTimeoutMs` from when it
+was sent, however much progress arrives. When either wait ends, the client
+cancels the call as any timeout does: `notifications/cancelled` over stdio, a
+socket, or a 2025 session, and closing the call's stream on a 2026-07-28 HTTP
+server.
 
 Notifications are untrusted.
 [`progress.gleam`](src/albedo_ext_mcp/progress.gleam) keeps an integer token, a
@@ -138,23 +157,31 @@ pending call sent, or one that does not raise its call's progress, is dropped.
 Over HTTP a notification counts only on the response stream of the call its
 token names, a 2025 session's resumed stream included, never on another call's
 stream or the server's own GET or `subscriptions/listen` stream
-(`client.related`): a 2026-07-28 server's request-scoped notifications "MUST
-relate to the originating client request" and do not travel on the listen stream
-(basic/transports/streamable-http), and a 2025-11-25 server's SHOULD.
+(`client_progress.related`): a 2026-07-28 server's request-scoped notifications
+"MUST relate to the originating client request" and do not travel on the listen
+stream (basic/transports/streamable-http), and a 2025-11-25 server's SHOULD.
 
 `bundle.call` runs each call in a worker. It kills the worker 250 ms after the
 client should have answered, restarting that guard on each progress the client
-reports, and closes the client: an unanswered request leaves the connection in
-an unknown state.
+reports and never waiting less than a report gap between them, and closes the
+client: an unanswered request leaves the connection in an unknown state.
 
-Session-owned clients (configured bundles, editor overlays, offline-recovery
-probes, Events workers and RPCs, and channel listeners) identify their session
-in `_meta["sh.albedo/session"]` (`{"id", "name"}`) on every outgoing request,
-notification, and `ping` result across both 2026-07-28 and legacy revisions.
-[`identity.gleam`](src/albedo_ext_mcp/identity.gleam) resolves the session's
-current label through `sessions.label` when a client opens; sessionless probes
-(`check_candidate`, `probe_overlay`) and the resource listeners, whose client
-serves every session watching a server, omit the entry.
+The kernel names each `mcp.call` with a random `progress` key (1 to 64 bytes).
+For a configured server and an editor's alike, `bundle.call` forwards the
+progress it hears to the calling session's kernel as an `mcp_progress` event
+frame (`key`, `progress`, `total`, `message`; `progress.to_json`) through the
+`kernel_events` capability: one per client report, so at most one a second per
+call, because each frame is stored in the kernel's outbox until the kernel reads
+it. That is why both extensions build their preparation at startup
+(`StartedOwnedManaged`) and declare `KernelEvents` with `Sessions`: their routes
+need `Startup.kernel_events`, whose `post` names any session. A frame that
+cannot be posted is dropped and the call goes on.
+
+`<route>.cancel` with the call's name and key cancels a running call: the client
+answers it as failed and tells the server, as a timeout does
+(`client.cancel_call`). The kernel sends it when the cell awaiting the call is
+cancelled, which a cancelled cell or turn does; a kernel that dies first leaves
+the call to its idle wait and ceiling.
 
 ### List changes
 
@@ -704,8 +731,20 @@ newer catalogue.
 `await mcp.tools(server=None)` lists operations,
 `await mcp.search(query, server=None, limit=10)` ranks them,
 `await mcp.describe(name)` returns one schema, and
-`await mcp.call(name, arguments=None, **kwargs)` calls an advertised name or
-`server/tool`. Boot-time catalogues also mint
+`await mcp.call(name, arguments=None, *, on_progress=None, **kwargs)` calls an
+advertised name or `server/tool`. Once a call has run five seconds (`QUIET_S`),
+the binding prints the progress its server reports into the calling cell as
+lines labelled `[mcp progress reported by the server]`, a fifth of the call's
+age apart (one second to a minute), so an hour's call prints tens of lines.
+`on_progress=False` prints nothing, and a function receives a
+`Record(progress, total, message)` instead, in a thread of its own
+(`_Progress.deliver`), so a slow or blocking one cannot hold up the kernel's
+loop, the call's result, or its cancellation: an update that arrives while it
+runs replaces any already waiting, and the newest one waiting when the call ends
+is still given. Lines and the function run in the calling cell's context. The
+hook is named `on_progress` so that every ordinary tool argument name,
+`progress` included, stays a keyword argument of the tool; a tool argument named
+`on_progress` itself goes in `arguments`. Boot-time catalogues also mint
 `await mcp.<server>.<tool>(**args)`. `mcp.events` holds the session's
 [Events subscriptions](#upstream-events) and their filters, `mcp.channels` its
 [channel subscriptions](#channel-notifications), and `mcp.resources` its
