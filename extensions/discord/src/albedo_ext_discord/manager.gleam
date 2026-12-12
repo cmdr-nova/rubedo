@@ -1,7 +1,8 @@
 //// The daemon's Discord gateway owner: one bot process per enabled bot while
 //// the discord extension is deliverable for its session. It keeps each bot's
-//// live state, restarts a crashed process with backoff, never restarts one
-//// that reported a fatal failure until its token or enabled flag changes, and
+//// live state, restarts a crashed process with backoff, kills and restarts
+//// one that stops writing the lines it promised, never restarts one that
+//// reported a fatal failure until its token or enabled flag changes, and
 //// turns the messages a process reports into letters.
 ////
 //// Startup creates the `Manager` handle and passes it to the routes, service,
@@ -67,9 +68,11 @@ pub opaque type Manager {
 }
 
 pub opaque type Message {
-  Tick
+  /// `fired` is when the timer was due, on the monotonic clock.
+  Tick(fired: Int)
   Reconcile(reply: Subject(Nil))
-  Line(bot: String, generation: Int, line: String)
+  /// `at` is when the line arrived from the process.
+  Line(bot: String, generation: Int, line: String, at: Int)
   Down(process.Down)
   MemoryReply(
     session: String,
@@ -103,6 +106,10 @@ type Live {
     fatal: Bool,
     session: String,
     typing: typing.Typing,
+    /// When the process last wrote a line.
+    heard_at: Int,
+    /// How often the process promised to write, once it has said.
+    alive_every: Option(Int),
   )
 }
 
@@ -128,6 +135,10 @@ type State {
 
 /// How often the manager rereads bots and selection.
 const tick_ms = 2000
+
+/// How many of its promised lines a bot process may miss before the manager
+/// takes it for stuck and restarts it.
+const silent_intervals = 8
 
 /// The longest restart pause after repeated crashes.
 const backoff_limit_ms = 60_000
@@ -193,7 +204,7 @@ pub fn start_with(
   memory: Option(memory.Hooks),
 ) -> Result(actor.Started(Subject(Message)), actor.StartError) {
   actor.new_with_initialiser(5000, fn(self) {
-    process.send(self, Tick)
+    process.send(self, Tick(albedo_clock.monotonic_ms()))
     Ok(
       actor.initialised(State(
         db,
@@ -344,9 +355,13 @@ pub fn memory_reply(
 
 fn handle(state: State, message: Message) -> actor.Next(State, Message) {
   case message {
-    Tick -> {
-      albedo_clock.send_after(state.self, tick_ms, Tick)
-      let state = reconciled(state)
+    Tick(fired) -> {
+      albedo_clock.send_after(
+        state.self,
+        tick_ms,
+        Tick(albedo_clock.monotonic_ms() + tick_ms),
+      )
+      let state = reconciled(restart_silent(state, fired))
       sweep_cards(state)
       actor.continue(dict.fold(state.bots, state, show_typing))
     }
@@ -371,8 +386,8 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
       )
       actor.continue(state)
     }
-    Line(bot, generation, line) ->
-      actor.continue(bot_line(state, bot, generation, line))
+    Line(bot, generation, line, at) ->
+      actor.continue(bot_line(state, bot, generation, line, at))
     Down(process.ProcessDown(pid: pid, ..)) -> bot_process_down(state, pid)
     Down(process.PortDown(..)) -> actor.continue(state)
   }
@@ -445,12 +460,49 @@ fn permit_memory_reply(
 }
 
 /// A line from the bot's current process; one from a stopped one is dropped.
-fn bot_line(state: State, bot: String, generation: Int, line: String) -> State {
+fn bot_line(
+  state: State,
+  bot: String,
+  generation: Int,
+  line: String,
+  at: Int,
+) -> State {
   case dict.get(state.bots, bot) {
-    Ok(live) if live.generation == generation ->
-      line_from(state, bot, live, line)
+    Ok(live) if live.generation == generation -> {
+      let live = Live(..live, heard_at: at)
+      line_from(
+        State(..state, bots: dict.insert(state.bots, bot, live)),
+        bot,
+        live,
+        line,
+      )
+    }
     _ -> state
   }
+}
+
+/// Kills each bot process that promised a line every `alive_every` ms and
+/// sent none for `silent_intervals` of them by `fired`, and restarts it after
+/// the crash pause. The lines that arrived before the tick are handled before
+/// it, so a manager held up by its store does not take a healthy process for
+/// a stuck one.
+fn restart_silent(state: State, fired: Int) -> State {
+  dict.fold(state.bots, state, fn(state, bot, live) {
+    case live.bot, live.alive_every {
+      Some(helper), Some(every) -> {
+        let silent = fired - live.heard_at
+        use <- bool.guard(silent <= every * silent_intervals, state)
+        let reason =
+          "the bot process sent nothing for "
+          <> int.to_string(silent / 1000)
+          <> "s"
+        log.warning("discord: bot " <> bot <> ": " <> reason <> "; killing it")
+        port.kill(helper)
+        put(state, bot, failed(Live(..live, generation: 0), reason))
+      }
+      _, _ -> state
+    }
+  })
 }
 
 fn retype(state: State, retyping: Retyping) -> State {
@@ -714,6 +766,8 @@ fn fresh(token: String, route: Result(route.Route, String)) -> Live {
     False,
     "",
     typing.new(),
+    now,
+    None,
   )
 }
 
@@ -744,7 +798,12 @@ fn launch(state: State, bot: String, live: Live, route: route.Route) -> State {
         #("ALBEDO_DISCORD_TOKEN", live.token),
         #("ALBEDO_OUTBOUND_PROXY", json.to_string(network.encode(route))),
       ],
-      fn(line) { process.send(self, Line(bot, generation, line)) },
+      fn(line) {
+        process.send(
+          self,
+          Line(bot, generation, line, albedo_clock.monotonic_ms()),
+        )
+      },
     )
   {
     Ok(helper) -> {
@@ -757,6 +816,8 @@ fn launch(state: State, bot: String, live: Live, route: route.Route) -> State {
           bot: Some(helper),
           generation: generation,
           status: Status(..live.status, state: "connecting", detail: None),
+          heard_at: albedo_clock.monotonic_ms(),
+          alive_every: None,
         ),
       )
     }
@@ -796,6 +857,7 @@ type Event {
   Typing(channel: String, author: String)
   Reacted(ingest.Reaction)
   Exited(Int)
+  Alive(every_ms: Int)
 }
 
 fn event_decoder() -> decode.Decoder(Event) {
@@ -849,6 +911,10 @@ fn event_decoder() -> decode.Decoder(Event) {
       use status <- decode.field("status", decode.int)
       decode.success(Exited(status))
     }
+    "alive" -> {
+      use every <- decode.field("every_ms", decode.int)
+      decode.success(Alive(every))
+    }
     _ -> decode.failure(Exited(-1), "event")
   }
 }
@@ -867,19 +933,7 @@ fn line_from(state: State, bot: String, live: Live, line: String) -> State {
           status: Status(..live.status, state: "failed", detail: Some(detail)),
         ),
       )
-    Ok(Exited(code)) ->
-      case live.fatal {
-        True -> put(state, bot, Live(..live, bot: None))
-        False ->
-          put(
-            state,
-            bot,
-            failed(
-              live,
-              "the bot process exited with status " <> int.to_string(code),
-            ),
-          )
-      }
+    Ok(Exited(code)) -> put(state, bot, exited(live, code))
     Ok(Seen(message)) -> ingest_message(state, bot, live, message)
     Ok(Interacted(interaction)) -> {
       case live.bot {
@@ -891,6 +945,17 @@ fn line_from(state: State, bot: String, live: Live, line: String) -> State {
     Ok(Typing(channel, author)) ->
       ingest_typing(state, bot, live, channel, author)
     Ok(Reacted(reaction)) -> record_reaction(state, bot, live, reaction)
+    Ok(Alive(every)) -> put(state, bot, Live(..live, alive_every: Some(every)))
+  }
+}
+
+/// A process that exited after reporting a fatal failure stays down; any
+/// other comes back after the crash pause.
+fn exited(live: Live, code: Int) -> Live {
+  case live.fatal {
+    True -> Live(..live, bot: None)
+    False ->
+      failed(live, "the bot process exited with status " <> int.to_string(code))
   }
 }
 

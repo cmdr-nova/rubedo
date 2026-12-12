@@ -238,6 +238,20 @@ with a 15-second request timeout and a 60-second catch-up timeout). It runs bots
 only while `sdk_selection.deliverable` holds for their session and a non-empty
 token resolves through `ledger.resolve_token`, and starts none until the memory
 peer settles (see [peer discovery](#peer-discovery)).
+
+The helper reconnects to the gateway with backoff, and every wait in an attempt
+has a bound: 15 seconds to connect, 30 for `HELLO`, 60 more for `READY` or
+`RESUMED`, two heartbeat intervals plus 10 seconds between messages once live
+(Discord acks each heartbeat), and 5 to close. A watchdog cancels an attempt
+that has heard nothing for 300 seconds, whatever it waits on, and any error ends
+only the attempt. Each failure is logged and reported as a `reconnecting` status
+whose detail names it, such as `gateway stalled: no HELLO within 30s`. The
+helper also writes `{"type": "alive", "every_ms": 15000}` every 15 seconds. Once
+a process has sent one, the manager kills it when no line has arrived for eight
+of those intervals, logs why, and restarts it after the crash pause. Do not add
+a gateway wait without a bound: a socket that goes quiet after the upgrade once
+kept a bot offline until the daemon restarted.
+
 [`transfer.gleam`](src/albedo_ext_discord/transfer.gleam) redacts
 `discord_bots.token` and `token_ref` and rewrites `token` to
 `credentials.unusable()`, so an imported enabled bot stays `disabled` with

@@ -32,6 +32,7 @@ type Command {
   Cancel(reply: Subject(Outcome))
   Notify(List(#(String, json.Json)))
   Close
+  Kill
 }
 
 type Event {
@@ -181,6 +182,10 @@ fn read(selector: process.Selector(Event), reader: Reader) -> Nil {
   albedo_process.collect_over(idle_words)
   case process.selector_receive_forever(selector) {
     OwnerDown | Commanded(Close) -> shut(reader)
+    Commanded(Kill) -> {
+      albedo_ports.kill(reader.port)
+      fail_pending(reader)
+    }
     Commanded(Notify(fields)) -> {
       case command(reader.port, json.to_string(json.object(fields)) <> "\n") {
         Ok(Nil) -> read(selector, reader)
@@ -410,9 +415,19 @@ pub fn call(
 /// Asks the helper to close and waits until its reader process and port exit.
 /// Idempotent when already closed.
 pub fn close(helper: Helper) -> Nil {
+  stop(helper, Close)
+}
+
+/// Like `close`, but sends the helper's program KILL first, for one too stuck
+/// to exit when its stdin closes.
+pub fn kill(helper: Helper) -> Nil {
+  stop(helper, Kill)
+}
+
+fn stop(helper: Helper, command: Command) -> Nil {
   use <- bool.guard(when: !process.is_alive(helper.pid), return: Nil)
   let monitor = process.monitor(helper.pid)
-  process.send(helper.commands, Close)
+  process.send(helper.commands, command)
   let selector =
     process.new_selector()
     |> process.select_specific_monitor(monitor, fn(_) { Nil })

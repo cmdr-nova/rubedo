@@ -1,5 +1,6 @@
 //// Tests for `albedo_sdk/helper_port`: pre-handshake crash handling, bounded
-//// incomplete line accumulation and recovery, and synchronous `close`.
+//// incomplete line accumulation and recovery, synchronous `close`, and a
+//// `kill` that ends a helper too stuck to exit on its own.
 
 import albedo_clock
 import albedo_ports/subprocess
@@ -8,6 +9,7 @@ import albedo_sdk/helper_port
 import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/erlang/process
+import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
@@ -123,4 +125,38 @@ pub fn oversized_pipe_line_and_sync_close_recover_cleanly_test() -> Nil {
   assert !process.is_alive(pid)
   // Repeated close is idempotent.
   helper_port.close(helper)
+}
+
+pub fn kill_ends_a_helper_that_ignores_stdin_test() -> Nil {
+  let assert Ok(python) = subprocess.on_path("python3")
+  let assert Ok(kill) = subprocess.on_path("kill")
+  let lines = process.new_subject()
+  // Never reads stdin, so closing the port alone would leave it running.
+  let script =
+    "import json, os, time\nprint(json.dumps({'type': 'pid', 'pid': os.getpid()}), flush=True)\nwhile True:\n    time.sleep(1)\n"
+  let assert Ok(helper) =
+    helper_port.open_command(python, ["-u", "-c", script], 65_536, fn(line) {
+      process.send(lines, line)
+    })
+  let assert Ok(line) = process.receive(lines, 10_000)
+  let assert Ok(pid) = json.parse(line, decode.at(["pid"], decode.int))
+  let alive = fn() {
+    subprocess.execute(kill, ["-0", int.to_string(pid)], None, Some(2000)).0
+    == 0
+  }
+  assert alive()
+  helper_port.kill(helper)
+  assert !process.is_alive(helper_port.pid(helper))
+  assert eventually(fn() { !alive() }, 50)
+}
+
+fn eventually(check: fn() -> Bool, tries: Int) -> Bool {
+  case check(), tries {
+    True, _ -> True
+    False, 0 -> False
+    False, _ -> {
+      process.sleep(100)
+      eventually(check, tries - 1)
+    }
+  }
 }

@@ -273,7 +273,8 @@ fn fake_opener(launches: Subject(Launch)) -> port.Opener {
         _ -> Error("fake")
       }
     }
-    Ok(port.Bot(pid, call, fn() { process.kill(pid) }))
+    let stop = fn() { process.kill(pid) }
+    Ok(port.Bot(pid, call, stop, stop))
   }
 }
 

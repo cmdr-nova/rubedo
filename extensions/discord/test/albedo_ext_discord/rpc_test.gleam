@@ -201,7 +201,8 @@ fn with_fixture(
         _ -> Error("unexpected op in rpc_test")
       }
     }
-    Ok(port.Bot(pid, call, fn() { process.kill(pid) }))
+    let stop = fn() { process.kill(pid) }
+    Ok(port.Bot(pid, call, stop, stop))
   }
   let gateway = manager.new()
   let assert Ok(_) =

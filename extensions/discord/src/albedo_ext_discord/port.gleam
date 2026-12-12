@@ -11,12 +11,13 @@ import gleam/json
 import gleam/result
 
 /// A running bot process: its pid (monitored by the manager), a request
-/// to it, and how to close it.
+/// to it, how to close it, and how to kill one too stuck to close.
 pub type Bot {
   Bot(
     pid: process.Pid,
     call: fn(List(#(String, json.Json)), Int) -> Result(dynamic.Dynamic, String),
     close: fn() -> Nil,
+    kill: fn() -> Nil,
   )
 }
 
@@ -39,6 +40,7 @@ pub fn open(
       helper_port.pid(helper),
       fn(fields, timeout) { helper_port.call(helper, fields, timeout) },
       fn() { helper_port.close(helper) },
+      fn() { helper_port.kill(helper) },
     )
   })
 }
@@ -57,4 +59,8 @@ pub fn call(
 
 pub fn close(bot: Bot) -> Nil {
   bot.close()
+}
+
+pub fn kill(bot: Bot) -> Nil {
+  bot.kill()
 }

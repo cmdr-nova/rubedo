@@ -9,7 +9,9 @@
 //// connecting or reconnecting. These replaced the fatal-close and
 //// line-in-flight cases of extensions/discord/e2e/discord_test.py, which needed a real bot
 //// against a fake gateway, a three-second sleep, and an inspection probe
-//// that held the reader. A bot started before startup settles delivers
+//// that held the reader. A bot process that stops writing the lines it
+//// promised is stuck, and left running it keeps the bot offline until the
+//// daemon restarts. A bot started before startup settles delivers
 //// messages the memory peer never captures, and one started by a Discord
 //// extension the host quarantined injects messages it should not, so none
 //// starts until startup settles with Discord active.
@@ -38,19 +40,19 @@ import gleam/option.{type Option, None, Some}
 
 const bot = "bot-1"
 
-/// One launch: the token it was given and its line callback.
+/// One launch: the token it was given, its line callback, and the process
+/// standing in for it.
 type Launch {
-  Launch(token: String, line: fn(String) -> Nil)
+  Launch(token: String, line: fn(String) -> Nil, pid: process.Pid)
 }
 
 fn opener(launches: Subject(Launch)) -> port.Opener {
   fn(env, on_line) {
     let assert Ok(token) = list.key_find(env, "ALBEDO_DISCORD_TOKEN")
     let pid = process.spawn_unlinked(fn() { process.sleep_forever() })
-    process.send(launches, Launch(token, on_line))
-    Ok(
-      port.Bot(pid, fn(_, _) { Error("fake bot") }, fn() { process.kill(pid) }),
-    )
+    process.send(launches, Launch(token, on_line, pid))
+    let stop = fn() { process.kill(pid) }
+    Ok(port.Bot(pid, fn(_, _) { Error("fake bot") }, stop, stop))
   }
 }
 
@@ -115,6 +117,18 @@ fn write(db: store.Store, sql: String) -> Nil {
 fn launched(launches: Subject(Launch)) -> Launch {
   let assert Ok(launch) = process.receive(launches, 5000)
   launch
+}
+
+/// `line` written every 20 ms for `count` times.
+fn repeat(line: fn(String) -> Nil, text: String, count: Int) -> Nil {
+  case count {
+    0 -> Nil
+    _ -> {
+      line(text)
+      process.sleep(20)
+      repeat(line, text, count - 1)
+    }
+  }
 }
 
 /// No launch happened: reconciliation launches synchronously, so after
@@ -182,6 +196,21 @@ pub fn a_line_from_before_a_disable_cannot_undo_it_test() -> Nil {
   manager.reconcile(gateway)
   assert state(gateway) == "disabled"
   none_launched(launches)
+  stop(gateway, home)
+}
+
+pub fn a_bot_process_that_stops_writing_is_killed_and_restarted_test() -> Nil {
+  let #(_db, home, gateway, launches) = start()
+  let first = launched(launches)
+  first.line("{\"type\":\"status\",\"state\":\"online\"}")
+  // It promises a line every 50 ms and keeps that up past a tick.
+  repeat(first.line, "{\"type\":\"alive\",\"every_ms\":50}", 150)
+  none_launched(launches)
+  assert process.is_alive(first.pid)
+  // Then it goes quiet, as a helper whose event loop is stuck would.
+  let assert Ok(second) = process.receive(launches, 10_000)
+  assert !process.is_alive(first.pid)
+  assert second.token == "token-a"
   stop(gateway, home)
 }
 
