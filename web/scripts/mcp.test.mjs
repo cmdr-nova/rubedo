@@ -59,6 +59,7 @@ const server = (over = {}) => ({
     step_up: null,
     reason: null,
     client: null,
+    client_issuer: null,
   },
   ...over,
 });
@@ -759,6 +760,29 @@ test('patchFor: a pinned protocol version is sent only when it changes', () => {
     patchFor({ ...fresh, protocolVersion: '2025-03-26' }).protocol_version,
     '2025-03-26',
   );
+});
+
+test('patchFor: a client keeps the issuer it is bound to unless it is cleared', () => {
+  const issuer = 'https://auth.example';
+  const base = server({
+    auth: { ...server().auth, client: 'configured', client_issuer: issuer },
+  });
+  const d = draftFor(base);
+  assert.equal(d.clientIssuer, issuer);
+  // an edit that leaves the client alone sends no client, so no issuer
+  assert.equal(
+    patchFor({ ...d, callSeconds: '120' }, base).secrets?.oauth_client,
+    undefined,
+  );
+  const again = { ...d, clientId: 'cid' };
+  assert.equal(patchFor(again, base).secrets.oauth_client.issuer, issuer);
+  const unbound = patchFor({ ...again, clientIssuer: ' ' }, base);
+  assert.equal('issuer' in unbound.secrets.oauth_client, false);
+  assert.equal(
+    problems({ ...again, clientIssuer: 'auth.example' }, [], base).clientIssuer,
+    'Enter an address starting with http:// or https://',
+  );
+  assert.equal(problems(again, [], base).clientIssuer, undefined);
 });
 
 test('patchFor: none turns oauth off, drops a stored token, and round-trips', () => {

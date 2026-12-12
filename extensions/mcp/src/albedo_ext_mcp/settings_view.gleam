@@ -102,8 +102,9 @@ pub fn server(raw: Dynamic, secret: Dynamic) -> Result(Dynamic, Error) {
 
 /// A server's OAuth sign-in as clients show it: `none` until the server asks
 /// for one, then `needs_sign_in`, `signed_in` or `signed_out`. A signed-in
-/// server that asked for a wider scope also names it in `step_up`. Tokens
-/// and client secrets never appear.
+/// server that asked for a wider scope also names it in `step_up`, and a
+/// configured client bound to an authorization server names its issuer in
+/// `client_issuer`. Tokens and client secrets never appear.
 fn auth_view(secret: Dict(String, Dynamic)) -> Dynamic {
   let text = fn(record, key) {
     decode.run(record, decode.at([key], decode.string))
@@ -121,6 +122,10 @@ fn auth_view(secret: Dict(String, Dynamic)) -> Dynamic {
     False, Ok(_) -> dynamic.string("registered")
     False, Error(_) -> view.null()
   }
+  let client_issuer = case dict.get(secret, "oauthClient") {
+    Ok(configured) -> text(configured, "issuer")
+    Error(Nil) -> view.null()
+  }
   case dict.get(secret, "oauth") {
     Error(_) ->
       view.object([
@@ -131,6 +136,7 @@ fn auth_view(secret: Dict(String, Dynamic)) -> Dynamic {
         #("step_up", view.null()),
         #("reason", view.null()),
         #("client", client),
+        #("client_issuer", client_issuer),
       ])
     Ok(record) -> {
       let state =
@@ -154,6 +160,7 @@ fn auth_view(secret: Dict(String, Dynamic)) -> Dynamic {
         #("step_up", text(record, "stepUp")),
         #("reason", text(record, "reason")),
         #("client", client),
+        #("client_issuer", client_issuer),
       ])
     }
   }

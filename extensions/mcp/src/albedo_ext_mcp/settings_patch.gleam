@@ -204,7 +204,8 @@ fn validate_mcp_transport(
 /// `oauth: null` signs the server out, keeping what it asked for. A sign-in
 /// itself only comes from the daemon's sign-in flow. `oauth_client` is a
 /// client id and secret the user registered with the server's authorization
-/// server, or null to forget it.
+/// server, and the issuer of that server when the user names it, or null to
+/// forget it. A client saved without an issuer has none written for it.
 fn oauth_choices(
   secrets: Object,
   secret_patch: Object,
@@ -229,7 +230,7 @@ fn oauth_choices(
     Ok(Null) -> Ok(dict.delete(signed, "oauthClient"))
     Ok(Present(client)) -> {
       use client <- result.try(
-        patch.fields_of(client, ["client_id", "client_secret"]),
+        patch.fields_of(client, ["client_id", "client_secret", "issuer"]),
       )
       use id <- result.try(
         dict.get(client, "client_id") |> result.replace_error(patch.invalid()),
@@ -237,12 +238,17 @@ fn oauth_choices(
       use _ <- result.try(patch.text(id, 1, 1024))
       let secret = patch.get_or(client, "client_secret", patch.null())
       use _ <- result.try(patch.nullable_text(secret, 4096))
+      let issuer = patch.get_or(client, "issuer", patch.null())
+      use _ <- result.try(patch.nullable_text(issuer, 2048))
+      let saved = [#("clientId", id), #("clientSecret", secret)]
+      let saved = case issuer == patch.null() {
+        True -> saved
+        False -> [#("issuer", issuer), ..saved]
+      }
       Ok(dict.insert(
         signed,
         "oauthClient",
-        patch.dynamic_of(
-          dict.from_list([#("clientId", id), #("clientSecret", secret)]),
-        ),
+        patch.dynamic_of(dict.from_list(saved)),
       ))
     }
   }

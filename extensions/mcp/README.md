@@ -52,8 +52,9 @@ The daemon saves server definitions in `extensions.json` and secrets in
 `creds.json`, reaching extension checks through `McpServersPlugin`
 ([plugins](../../robot-docs/plugins.md#mcp-settings-and-editor-probes)).
 [`servers.gleam`](src/albedo_ext_mcp/servers.gleam) owns `validate_settings`,
-server names, the URL rule, and client transports. Validation never resolves
-environment references. Instead, the transport resolves them when it starts.
+server names, the URL rule (HTTP schemes are case-insensitive), and client
+transports. Validation never resolves environment references. Instead, the
+transport resolves them when it starts.
 [`secrets.gleam`](src/albedo_ext_mcp/secrets.gleam) reads a server's
 `creds.json` entry through `credentials.mcp_secrets` in
 [`albedo_sdk/credentials`](../../packages/albedo_sdk/src/albedo_sdk/credentials.gleam)
@@ -100,6 +101,31 @@ over plain http only at a loopback address (`localhost`, `127.0.0.0/8`, `::1`)
 where a local server is tested; any other plain-http server without metadata is
 refused. The metadata requests at the origin carry `MCP-Protocol-Version` with
 the pinned version (2025-03-26 "Server Metadata Discovery Headers").
+
+A client the user configured (`oauthClient` in `creds.json`, the settings
+patch's `oauth_client`) is bound to one authorization server by its `issuer`
+(2026-07-28 client-registration, "Authorization Server Binding"). The user may
+name the issuer; a client saved without one is offered to the authorization
+server discovery finds, and `signed_in` writes that issuer into `oauthClient` in
+the same settings-locked write that stores the sign-in. A bound client is
+offered to no other issuer: discovery refuses the sign-in, authorize and
+exchange read the client again so a binding made meanwhile also holds and refuse
+a sign-in whose server the settings moved to another URL meanwhile, and
+`signed_in` keeps a sign-in only if it used the configured client id as it is
+when the sign-in is stored, at the issuer it is bound to. A sign-in that ran
+while the client id was changed or a client added, or that registered a client
+of its own, or that a sign-in stored meanwhile bound to another issuer, is
+refused and stores nothing. The client secret is not compared: a secret rotated
+under the same id takes effect at the next sign-in, and until then a refresh
+sends the secret the sign-in stored. A sign-in from another issuer than the
+bound one is never used for the server and never stored: `access` asks for a
+sign-in instead and drops its tokens, and a refresh stores its answer only if
+the sign-in's issuer is still the binding at that moment, checked under the
+settings lock of the write. That lock is not held across the token request, so a
+refresh already in flight when the binding changes still goes to the issuer its
+sign-in came from; its answer is discarded. So the client and the saved
+credential always name one issuer. The binding is left out of the server's
+fingerprint, so binding a client does not discard its saved catalogue.
 
 [`oauth_discovery.gleam`](src/albedo_ext_mcp/oauth_discovery.gleam) owns
 discovery: where a sign-in goes and the metadata it uses.

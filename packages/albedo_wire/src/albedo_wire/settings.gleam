@@ -601,6 +601,7 @@ pub type MCPAuth {
     step_up: option.Option(String),
     reason: option.Option(String),
     client: option.Option(MCPAuthClient),
+    client_issuer: option.Option(String),
   )
 }
 
@@ -618,6 +619,10 @@ pub fn encode_mcp_auth(value: MCPAuth) -> json.Json {
     albedo_wire.required(
       "client",
       json.nullable(value.client, encode_mcp_auth_client),
+    ),
+    albedo_wire.required(
+      "client_issuer",
+      json.nullable(value.client_issuer, json.string),
     ),
   ])
 }
@@ -902,13 +907,14 @@ pub type MCPSecretsPatchOauthClient {
   MCPSecretsPatchOauthClient(
     client_id: String,
     client_secret: albedo_wire.Patch(String),
+    issuer: albedo_wire.Patch(String),
   )
 }
 
 pub fn mcp_secrets_patch_oauth_client_decoder() -> decode.Decoder(
   MCPSecretsPatchOauthClient,
 ) {
-  albedo_wire.closed(["client_id", "client_secret"], {
+  albedo_wire.closed(["client_id", "client_secret", "issuer"], {
     use client_id <- decode.field(
       "client_id",
       albedo_wire.text(
@@ -923,9 +929,20 @@ pub fn mcp_secrets_patch_oauth_client_decoder() -> decode.Decoder(
       albedo_wire.Keep,
       albedo_wire.patch_decoder(albedo_wire.text_max(4096)),
     )
+    use issuer <- decode.optional_field(
+      "issuer",
+      albedo_wire.Keep,
+      albedo_wire.patch_decoder(albedo_wire.text(
+        min_length: 1,
+        max_length: option.Some(2048),
+        min_bytes: 0,
+        max_bytes: option.None,
+      )),
+    )
     decode.success(MCPSecretsPatchOauthClient(
       client_id: client_id,
       client_secret: client_secret,
+      issuer: issuer,
     ))
   })
 }

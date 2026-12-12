@@ -187,6 +187,19 @@ pub fn update_section(
   section: String,
   change: fn(Dict(String, Dynamic)) -> Result(Dict(String, Dynamic), String),
 ) -> Result(Nil, String) {
+  update_section_with(home, section, fn(current) {
+    change(current) |> result.map(fn(next) { #(next, Nil) })
+  })
+}
+
+/// Like `update_section`, returning an outcome produced with the committed
+/// section. The outcome is returned only after the document write succeeds.
+pub fn update_section_with(
+  home: String,
+  section: String,
+  change: fn(Dict(String, Dynamic)) ->
+    Result(#(Dict(String, Dynamic), a), String),
+) -> Result(a, String) {
   use <- bool.guard(
     !list.contains(extension_sections, section),
     Error("credential section " <> section <> " is not extension-owned"),
@@ -199,9 +212,9 @@ pub fn update_section(
   settings_documents.with_lock(home, fn() {
     use <- marking(key)
     use #(_, current) <- result.try(read_section(home, section))
-    use next <- result.try(change(current))
+    use #(next, outcome) <- result.try(change(current))
     case next == current {
-      True -> Ok(Nil)
+      True -> Ok(outcome)
       False -> {
         use #(document, latest) <- result.try(read_section(home, section))
         use <- bool.guard(
@@ -212,10 +225,11 @@ pub fn update_section(
           True -> dict.delete(document, section)
           False -> dict.insert(document, section, dyn(next))
         }
-        settings_documents.commit_group(
+        use _ <- result.try(settings_documents.commit_group(
           home,
           dict.from_list([#("creds.json", dyn(updated))]),
-        )
+        ))
+        Ok(outcome)
       }
     }
   })

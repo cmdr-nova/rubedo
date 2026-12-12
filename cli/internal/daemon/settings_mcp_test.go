@@ -36,12 +36,14 @@ func serveSettings(t *testing.T, w http.ResponseWriter, ceiling any) {
 			"max_call_timeout_ms":  ceiling,
 			"protocol_version":     nil,
 			"secret_presence":      map[string]any{"bearer_token": false, "environment": []string{}, "headers": []string{}},
-			"auth":                 map[string]any{"state": "none", "account": nil, "expires_at": nil, "scope": nil, "step_up": nil, "reason": nil, "client": nil},
+			"auth":                 map[string]any{"state": "none", "account": nil, "expires_at": nil, "scope": nil, "step_up": nil, "reason": nil, "client": nil, "client_issuer": nil},
 		}
 	}
+	hosted := def("https://hosted.example/mcp", true)
+	hosted["auth"].(map[string]any)["client_issuer"] = "https://auth.example"
 	err := json.NewEncoder(w).Encode(map[string]any{
 		"providers":          map[string]any{"default_profile": nil, "profiles": map[string]any{}},
-		"mcp":                map[string]any{"definitions": map[string]any{"plain": def("https://plain.example/mcp", false), "hosted": def("https://hosted.example/mcp", true)}},
+		"mcp":                map[string]any{"definitions": map[string]any{"plain": def("https://plain.example/mcp", false), "hosted": hosted}},
 		"extensions":         map[string]any{"defaults": map[string]bool{}},
 		"extension_settings": map[string]any{"sections": []any{}},
 		"capabilities":       map[string]any{"preferences": map[string]bool{}},
@@ -68,6 +70,9 @@ func TestGetSettingsPropagatesMCPOAuth(t *testing.T) {
 	}
 	if settings.MCP["hosted"].OAuth == nil || !*settings.MCP["hosted"].OAuth {
 		t.Fatalf("expected hosted.OAuth=true, got %v", settings.MCP["hosted"].OAuth)
+	}
+	if got := settings.Credentials.MCP["hosted"].Auth.ClientIssuer; got != "https://auth.example" {
+		t.Fatalf("expected hosted client issuer, got %q", got)
 	}
 }
 

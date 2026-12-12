@@ -179,6 +179,9 @@ func (p MCPSecretsPatchOauthClient) MarshalJSON() ([]byte, error) {
 	if p.ClientSecret.present {
 		fields["client_secret"] = p.ClientSecret
 	}
+	if p.Issuer.present {
+		fields["issuer"] = p.Issuer
+	}
 	return json.Marshal(fields)
 }
 func (p MCPSecretsPatch) MarshalJSON() ([]byte, error) {

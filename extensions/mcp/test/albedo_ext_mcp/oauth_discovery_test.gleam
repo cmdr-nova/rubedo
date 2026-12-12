@@ -24,6 +24,7 @@ import albedo_protect
 import albedo_sdk/network_context
 import albedo_sdk/oauth as sdk_oauth
 import gleam/bit_array
+import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/port.{type Port}
@@ -220,6 +221,65 @@ fn requested(server: Server) -> List(#(String, Option(String))) {
   requests
 }
 
+/// A configured client is bound to the authorization server it first signs
+/// in at (2026-07-28 client-registration, "Authorization Server Binding").
+/// Once bound, a server whose resource metadata names another one is refused
+/// before the client is offered there, and so is a sign-in that discovered
+/// the other one before the binding and would offer the client there after.
+pub fn a_bound_client_is_offered_only_to_its_authorization_server_test() -> Nil {
+  use server <- with_server
+  let unbound = unbound_client()
+  use home <- with_home(server, unbound)
+  let trusted = server.origin <> "/as"
+  let other = server.origin <> "/other"
+  let names = names_issuer(server, _)
+
+  names(trusted)
+  let assert Ok(plan) = oauth.discover(home, "web")
+  let assert Ok(url) = oauth.authorize(plan, grant())
+  assert string.contains(url, "client_id=configured")
+  let assert Ok(credential) =
+    oauth.exchange(plan, grant(), "code", Some(trusted))
+  keep(home, credential)
+
+  names(other)
+  assert oauth.discover(home, "web")
+    == Error(
+      "the configured OAuth client belongs to "
+      <> trusted
+      <> ", but this server now signs in at "
+      <> other
+      <> "; update or remove the client",
+    )
+
+  write_secrets(home, unbound)
+  let assert Ok(late) = oauth.discover(home, "web")
+  write_secrets(home, [
+    #(
+      "oauthClient",
+      object([
+        #("clientId", dynamic.string("changed")),
+        #("clientSecret", dynamic.string("secret")),
+      ]),
+    ),
+  ])
+  let assert Error(_) = oauth.authorize(late, grant())
+  write_secrets(home, unbound)
+  keep(home, credential)
+  let assert Error(_) = oauth.authorize(late, grant())
+  let assert Error(_) = oauth.exchange(late, grant(), "code", Some(other))
+  Nil
+}
+
+/// Stores a finished sign-in's credential as the sign-in service does.
+fn keep(home: String, credential: dict.Dict(String, Dynamic)) -> Nil {
+  let assert Ok(bytes) = albedo_file.read(albedo_file.join(home, "creds.json"))
+  let assert Ok(creds) = json.parse_bits(bytes, decode.dynamic)
+  let assert Ok(creds) =
+    oauth.signed_in(creds, "web", object(dict.to_list(credential)))
+  write(home, "creds.json", creds)
+}
+
 /// The model: usable resource metadata at either location wins; otherwise
 /// any answer but 404 stops the sign-in; with every location at 404, the
 /// origin's metadata at either of its locations, else, when those answer
@@ -306,7 +366,87 @@ fn sign_in_as(
   discover(server, home, answers)
 }
 
+pub fn a_sign_in_for_a_moved_server_binds_nothing_test() -> Nil {
+  use server <- with_server
+  use home <- with_home(server, unbound_client())
+  names_issuer(server, server.origin <> "/as")
+  let assert Ok(plan) = oauth.discover(home, "web")
+  let moved =
+    object([
+      #("type", dynamic.string("http")),
+      #("url", dynamic.string(server.origin <> "/moved")),
+    ])
+  write(
+    home,
+    "extensions.json",
+    object([#("mcp", object([#("servers", object([#("web", moved)]))]))]),
+  )
+  let refusal =
+    "MCP server configuration changed; reload before updating its sign-in"
+  assert oauth.authorize(plan, grant()) == Error(refusal)
+  assert oauth.exchange(plan, grant(), "code", None) == Error(refusal)
+}
+
+/// Adding a configured client after discovery must not silently fall back to
+/// Dynamic Client Registration at the old authorization server.
+pub fn a_client_added_after_discovery_is_not_registered_test() -> Nil {
+  use server <- with_server
+  use home <- with_home(server, [])
+  names_issuer(server, server.origin <> "/as")
+  let assert Ok(plan) = oauth.discover(home, "web")
+  write_secrets(home, [
+    #(
+      "oauthClient",
+      object([
+        #("clientId", dynamic.string("configured")),
+        #("clientSecret", dynamic.string("secret")),
+      ]),
+    ),
+  ])
+  let assert Error(_) = oauth.authorize(plan, grant())
+  Nil
+}
+
+/// A configured client bound to no authorization server yet.
+fn unbound_client() -> List(#(String, Dynamic)) {
+  [
+    #(
+      "oauthClient",
+      object([
+        #("clientId", dynamic.string("configured")),
+        #("clientSecret", dynamic.string("secret")),
+      ]),
+    ),
+  ]
+}
+
+/// Has the server publish resource metadata naming `issuer`, and metadata
+/// for the authorization server at `<origin>/other`.
+fn names_issuer(server: Server, issuer: String) -> Nil {
+  let other = server.origin <> "/other"
+  serve(server, [
+    #(
+      resource_path,
+      json.preprocessed_array([
+        json.int(200),
+        json.object([
+          #("resource", json.string(server.origin <> "/mcp")),
+          #("authorization_servers", json.array([issuer], json.string)),
+        ]),
+      ]),
+    ),
+    #(
+      "/.well-known/oauth-authorization-server/other",
+      json.preprocessed_array([json.int(200), metadata(other, other)]),
+    ),
+  ])
+}
+
 /// The settings entry that pins `pinned`, if any.
+/// A sign-in that started before the server's settings moved it to another
+/// URL can neither authorize nor finish, so it never binds the configured
+/// client: like every write of a sign-in, it needs the server still
+/// configured at the sign-in's URL.
 fn pin(pinned: Option(String)) -> List(#(String, Dynamic)) {
   case pinned {
     Some(version) -> [#("protocolVersion", dynamic.string(version))]
@@ -485,8 +625,9 @@ fn read_line(port: Port) -> String {
 /// An HTTP server that prints its origin, answers each GET from the table
 /// the last line on stdin set (a path to `[status, body]`, 404 for any
 /// other), registers a client for every POST to a path ending in
-/// `/register`, and acknowledges each table with "ok". The line "seen" asks for
-/// the path and `MCP-Protocol-Version` of every GET since the last ask.
+/// `/register` and hands out a token for every POST to one ending in
+/// `/token`, and acknowledges each table with "ok". The line "seen" asks
+/// for the path and `MCP-Protocol-Version` of every GET since the last ask.
 /// POSTs to `/mcp` meet an MCP server that refuses the 2026-07-28 probe with
 /// a plain 400, opens with `initialize` as 2025-03-26 and refuses every
 /// request after that with 401; GETs there answer 405. A CONNECT is answered
@@ -539,6 +680,8 @@ fn script() -> String {
     "            return self.mcp(json.loads(body))",
     "        if self.path.endswith('/register'):",
     "            self.send(201, {'client_id': 'albedo-test'})",
+    "        elif self.path.endswith('/token'):",
+    "            self.send(200, {'access_token': 'token', 'token_type': 'Bearer'})",
     "        else:",
     "            self.send(404, 'not found')",
     "server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)",

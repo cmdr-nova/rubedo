@@ -3691,6 +3691,8 @@ export interface components {
             reason: string | null;
             /** @description configured when the user set a client id, registered when albedo registered itself. */
             client: ("configured" | "registered") | null;
+            /** @description The authorization server issuer a configured client is bound to; null until its first sign-in binds it, and a bound client is offered to no other. */
+            client_issuer: string | null;
         };
         MCPDefinition: {
             enabled: boolean;
@@ -3740,6 +3742,8 @@ export interface components {
             oauth_client?: {
                 client_id: string;
                 client_secret?: string | null;
+                /** @description The issuer of the authorization server the client was registered with. Without one, the client's first sign-in binds it. */
+                issuer?: string | null;
             } | null;
         };
         /** @description Partial merge patch. Public and secret sources cannot overlap. HTTP, stdio and socket fields are validated against transport on the complete candidate. Public environment/header entries accept null removal; a null whole map clears it. Switching credential sources removes the former source in the same patch. */

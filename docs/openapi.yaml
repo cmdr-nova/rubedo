@@ -12666,7 +12666,26 @@ components:
           description:
             configured when the user set a client id, registered when albedo
             registered itself.
-      required: [state, account, expires_at, scope, step_up, reason, client]
+        client_issuer:
+          anyOf:
+            - type: string
+              maxLength: 2048
+            - type: 'null'
+          description:
+            The authorization server issuer a configured client is bound to;
+            null until its first sign-in binds it, and a bound client is offered
+            to no other.
+      required:
+        [
+          state,
+          account,
+          expires_at,
+          scope,
+          step_up,
+          reason,
+          client,
+          client_issuer,
+        ]
       additionalProperties: false
     MCPDefinition:
       type: object
@@ -12844,6 +12863,16 @@ components:
                       writeOnly: true
                       maxLength: 4096
                     - type: 'null'
+                issuer:
+                  anyOf:
+                    - type: string
+                      minLength: 1
+                      maxLength: 2048
+                    - type: 'null'
+                  description:
+                    The issuer of the authorization server the client was
+                    registered with. Without one, the client's first sign-in
+                    binds it.
               required: [client_id]
               additionalProperties: false
             - type: 'null'

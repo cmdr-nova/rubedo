@@ -1,26 +1,34 @@
 //// OAuth token selection and credential-store boundaries: only bearer tokens are
-//// sent, `signed_in` keeps prior client registration and rejects malformed
-//// credential stores instead of panicking, and `access` rejects malformed
-//// refresh/client metadata with typed errors.
+//// sent, `signed_in` keeps prior client registration, binds a configured
+//// client to its first issuer, never moves a bound one and keeps only
+//// sign-ins that used the client id as it is now, and rejects malformed
+//// credential stores instead of panicking, and `access` neither uses nor,
+//// after a refresh, stores a sign-in from another issuer than the bound one
+//// and rejects malformed refresh/client metadata with typed errors.
 
 import albedo_bytes/ids
 import albedo_bytes/term
+import albedo_clock
 import albedo_env
 import albedo_ext_mcp/client
 import albedo_ext_mcp/oauth
 import albedo_ext_mcp/oauth_discovery
+import albedo_ext_mcp/servers
 import albedo_ext_mcp/sign_in
 import albedo_file
 import albedo_model as types
+import albedo_ports
 import albedo_property
 import albedo_protect
+import albedo_sdk/credentials
 import gleam/bit_array
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list
-import gleam/option.{None, Some}
+import gleam/option.{type Option, None, Some}
+import gleam/string
 import qcheck
 
 fn tokens(token_type: List(Dynamic)) -> dict.Dict(String, Dynamic) {
@@ -159,8 +167,9 @@ pub fn candidate_challenge_records_sign_in_before_server_is_saved_test() -> Nil 
 pub fn default_endpoints_need_https_or_loopback_test() -> Nil {
   list.each(
     [
-      "https://mcp.example/mcp", "http://127.0.0.1:8080/mcp",
-      "http://127.9.0.1/mcp", "http://localhost:1/mcp", "http://LOCALHOST/mcp",
+      "https://mcp.example/mcp", "HTTPS://mcp.example/mcp",
+      "http://127.0.0.1:8080/mcp", "http://127.9.0.1/mcp",
+      "HTTP://127.0.0.1/mcp", "http://localhost:1/mcp", "http://LOCALHOST/mcp",
       "http://[::1]:8080/mcp",
     ],
     fn(url) {
@@ -271,6 +280,341 @@ pub fn signed_in_and_keep_preserve_registration_and_reject_malformed_stores_test
     == Error("invalid MCP credential store")
   assert sign_in.keep(bad, "mcp:docs", credential)
     == Error("invalid MCP credential store")
+}
+
+/// Every configured client a sign-in can meet, against a model: the first
+/// sign-in it completes binds it to that sign-in's issuer, a credential from
+/// it at another issuer once it is bound is refused and stored nowhere, so is
+/// one that did not use it (the client changed, or was added, while the
+/// sign-in ran), a sign-in with no client configured is kept as it is, and
+/// the binding never changes the server's fingerprint, so its saved
+/// catalogue stays trusted.
+pub fn a_sign_in_binds_only_an_unbound_configured_client_test() -> Nil {
+  let issuers = ["https://one.example", "https://two.example"]
+  let clients = [
+    None,
+    ..{
+      use id <- list.flat_map(["a", "b"])
+      use issuer <- list.map([None, ..list.map(issuers, Some)])
+      Some(#(id, issuer))
+    }
+  ]
+  let config =
+    obj([
+      #("type", dynamic.string("http")),
+      #("url", dynamic.string("https://mcp.example/mcp")),
+    ])
+  use client <- list.each(clients)
+  use id <- list.each(["a", "b"])
+  use issuer <- list.each(issuers)
+  let before = server_secrets(client)
+  let credential =
+    obj([
+      #("clientId", dynamic.string(id)),
+      #("issuer", dynamic.string(issuer)),
+      #("state", dynamic.string("signed_in")),
+    ])
+  let stored =
+    oauth.signed_in(
+      obj([#("mcp", obj([#("docs", before)]))]),
+      "docs",
+      credential,
+    )
+  let refused = case client {
+    Some(#(saved, _)) if saved != id -> True
+    Some(#(_, Some(bound))) if bound != issuer -> True
+    _ -> False
+  }
+  case refused {
+    True -> {
+      let assert Error(_) = stored
+      Nil
+    }
+    False -> {
+      let assert Ok(creds) = stored
+      let assert Ok(after) =
+        decode.run(creds, decode.at(["mcp", "docs"], decode.dynamic))
+      let wanted = case client {
+        Some(#(saved, None)) -> Some(#(saved, Some(issuer)))
+        _ -> client
+      }
+      assert saved_client(after) == wanted
+      assert servers.fingerprint(config, after)
+        == servers.fingerprint(config, before)
+    }
+  }
+}
+
+/// Two sign-ins began while the configured client was unbound and finished
+/// at different issuers. Whichever is stored first binds the client, and the
+/// other is refused, so the saved credential and the binding name one
+/// issuer, in either order.
+pub fn the_first_sign_in_stored_binds_and_the_other_is_refused_test() -> Nil {
+  let unbound =
+    obj([#("mcp", obj([#("docs", server_secrets(Some(#("a", None))))]))])
+  let at = fn(issuer) {
+    obj([
+      #("clientId", dynamic.string("a")),
+      #("issuer", dynamic.string(issuer)),
+      #("access", dynamic.string("token from " <> issuer)),
+      #("state", dynamic.string("signed_in")),
+    ])
+  }
+  use #(first, second) <- list.each([
+    #("https://one.example", "https://two.example"),
+    #("https://two.example", "https://one.example"),
+  ])
+  let assert Ok(creds) = oauth.signed_in(unbound, "docs", at(first))
+  let assert Error(_) = oauth.signed_in(creds, "docs", at(second))
+  let assert Ok(secrets) =
+    decode.run(creds, decode.at(["mcp", "docs"], decode.dynamic))
+  assert saved_client(secrets) == Some(#("a", Some(first)))
+  assert decode.run(secrets, decode.at(["oauth", "access"], decode.string))
+    == Ok("token from " <> first)
+}
+
+/// One server's secrets holding `client` as its configured client.
+/// A sign-in that began before the configured client changed, or one that
+/// registered a client of its own before a client was configured, finishes
+/// with a credential from another client. Whether or not the configured
+/// client is bound, and whatever the issuer, it is refused and stores
+/// nothing; with no client configured, a registered client's sign-in is kept.
+pub fn a_sign_in_without_the_configured_client_is_refused_test() -> Nil {
+  let at = fn(id, issuer) {
+    obj([
+      #("clientId", dynamic.string(id)),
+      #("issuer", dynamic.string(issuer)),
+      #("state", dynamic.string("signed_in")),
+    ])
+  }
+  let creds = fn(client) {
+    obj([#("mcp", obj([#("docs", server_secrets(client))]))])
+  }
+  // The client changed from "a" to "b" while a sign-in with "a" ran.
+  assert oauth.signed_in(
+      creds(Some(#("b", None))),
+      "docs",
+      at("a", "https://one.example"),
+    )
+    == Error(
+      "the configured OAuth client changed while this sign-in ran; sign in again",
+    )
+  // A registered client's sign-in finished after "a", bound to one.example,
+  // was configured.
+  use issuer <- list.each(["https://one.example", "https://two.example"])
+  let bound = creds(Some(#("a", Some("https://one.example"))))
+  let assert Error(_) =
+    oauth.signed_in(bound, "docs", at("registered-1", issuer))
+  let assert Ok(kept) =
+    oauth.signed_in(creds(None), "docs", at("registered-1", issuer))
+  assert decode.run(
+      kept,
+      decode.at(["mcp", "docs", "oauth", "clientId"], decode.string),
+    )
+    == Ok("registered-1")
+}
+
+/// A saved sign-in from another issuer than the one the configured client is
+/// bound to is never sent or refreshed, fresh or expired: the server asks for
+/// a sign-in instead and the record loses its tokens. One from the bound
+/// issuer is sent as before.
+pub fn a_saved_sign_in_from_another_issuer_is_not_used_test() -> Nil {
+  let url = "https://mcp.example/mcp"
+  use home <- with_temp_home("bound_refresh")
+  let refusal =
+    "the saved sign-in is not from https://one.example, which the configured OAuth client is bound to; sign in again"
+  let later = albedo_clock.system_ms() + 3_600_000
+  list.each([later, 0], fn(expires) {
+    write_bound_sign_in(home, url, "https://two.example", expires, unreachable)
+    assert oauth.access(home, "docs", url, None) == Error(refusal)
+    assert saved_tokens(home) == #(Some("needs_sign_in"), None, None)
+  })
+  write_bound_sign_in(home, url, "https://one.example", later, unreachable)
+  assert oauth.access(home, "docs", url, None) == Ok(Some("token"))
+}
+
+/// A refresh keeps its answer only if the sign-in's issuer is still the
+/// configured client's binding when the answer is stored. The token endpoint
+/// here binds the client to another issuer before it answers, as a settings
+/// update made while the request was out would: nothing from the refresh is
+/// stored, the record loses its tokens, and the new binding stays. Without
+/// that move the refreshed tokens are stored and sent.
+pub fn a_refresh_answered_after_the_binding_moved_is_discarded_test() -> Nil {
+  let url = "https://mcp.example/mcp"
+  {
+    use home <- with_temp_home("refresh_kept")
+    use endpoint <- with_token_endpoint(home, "keep")
+    write_bound_sign_in(home, url, "https://one.example", 0, endpoint)
+    assert oauth.access(home, "docs", url, None) == Ok(Some("fresh"))
+    assert saved_tokens(home)
+      == #(Some("signed_in"), Some("fresh"), Some("fresher"))
+  }
+  use home <- with_temp_home("refresh_rebound")
+  use endpoint <- with_token_endpoint(home, "rebind")
+  write_bound_sign_in(home, url, "https://one.example", 0, endpoint)
+  assert oauth.access(home, "docs", url, None)
+    == Error(
+      "the saved sign-in is not from https://two.example, which the configured OAuth client is bound to; sign in again",
+    )
+  assert saved_tokens(home) == #(Some("needs_sign_in"), None, None)
+  let assert Ok(servers) = credentials.mcp_secrets(home)
+  let assert Ok(secrets) = dict.get(servers, "docs")
+  assert saved_client(secrets) == Some(#("a", Some("https://two.example")))
+}
+
+/// A token endpoint no request reaches.
+const unreachable = "http://127.0.0.1:1/token"
+
+/// Configures `docs` at `url` and saves it with client `a` bound to
+/// https://one.example and a sign-in at `issuer` that expires at `expires`
+/// and refreshes at `endpoint`.
+fn write_bound_sign_in(
+  home: String,
+  url: String,
+  issuer: String,
+  expires: Int,
+  endpoint: String,
+) -> Nil {
+  let assert Ok(client) =
+    decode.run(
+      server_secrets(Some(#("a", Some("https://one.example")))),
+      decode.at(["oauthClient"], decode.dynamic),
+    )
+  let record =
+    obj([
+      #("resource", dynamic.string(url)),
+      #("state", dynamic.string("signed_in")),
+      #("issuer", dynamic.string(issuer)),
+      #("access", dynamic.string("token")),
+      #("expires", dynamic.int(expires)),
+      #("refresh", dynamic.string("refresh")),
+      #("tokenEndpoint", dynamic.string(endpoint)),
+      #("clientId", dynamic.string("a")),
+    ])
+  let docs = obj([#("oauthClient", client), #("oauth", record)])
+  write_creds(home, obj([#("mcp", obj([#("docs", docs)]))]))
+  configure_docs(home, url)
+}
+
+/// The state, access token and refresh token of `docs`'s saved sign-in.
+fn saved_tokens(
+  home: String,
+) -> #(Option(String), Option(String), Option(String)) {
+  let assert Ok(servers) = credentials.mcp_secrets(home)
+  let assert Ok(secrets) = dict.get(servers, "docs")
+  let field = fn(key) {
+    decode.run(secrets, decode.at(["oauth", key], decode.string))
+    |> option.from_result
+  }
+  #(field("state"), field("access"), field("refresh"))
+}
+
+/// Runs `body` with the URL of a loopback token endpoint that answers every
+/// POST with the access token "fresh" and refresh token "fresher". In mode
+/// "rebind" it first binds `docs`'s configured client in `home`'s creds.json
+/// to https://two.example.
+fn with_token_endpoint(
+  home: String,
+  mode: String,
+  body: fn(String) -> Nil,
+) -> Nil {
+  let assert Ok(python) = albedo_ports.find_executable("python3")
+  let creds = albedo_file.join(home, "creds.json")
+  let port =
+    albedo_ports.open(python, [
+      albedo_ports.Args(["-u", "-c", token_script(), creds, mode]),
+      albedo_ports.Line(4096),
+      albedo_ports.UseStdio,
+      albedo_ports.Binary,
+      albedo_ports.ExitStatus,
+      albedo_ports.Hide,
+    ])
+  let assert Ok(albedo_ports.LineData(line, True)) =
+    albedo_ports.next(port, 20_000)
+  let assert Ok(origin) = json.parse_bits(line, decode.string)
+  albedo_protect.finally(fn() { body(origin <> "/token") }, fn() {
+    albedo_ports.close(port)
+  })
+}
+
+fn token_script() -> String {
+  [
+    "import json, sys, threading",
+    "from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer",
+    "creds, mode = sys.argv[1], sys.argv[2]",
+    "class Handler(BaseHTTPRequestHandler):",
+    "    def log_message(self, *args):",
+    "        pass",
+    "    def do_POST(self):",
+    "        self.rfile.read(int(self.headers.get('content-length') or 0))",
+    "        if mode == 'rebind':",
+    "            with open(creds) as f:",
+    "                document = json.load(f)",
+    "            document['mcp']['docs']['oauthClient']['issuer'] = 'https://two.example'",
+    "            with open(creds, 'w') as f:",
+    "                json.dump(document, f)",
+    "        tokens = {'access_token': 'fresh', 'token_type': 'Bearer', 'refresh_token': 'fresher', 'expires_in': 3600}",
+    "        data = json.dumps(tokens).encode()",
+    "        self.send_response(200)",
+    "        self.send_header('content-type', 'application/json')",
+    "        self.send_header('content-length', str(len(data)))",
+    "        self.end_headers()",
+    "        self.wfile.write(data)",
+    "server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)",
+    "threading.Thread(target=server.serve_forever, daemon=True).start()",
+    "print(json.dumps('http://127.0.0.1:%d' % server.server_address[1]), flush=True)",
+    "for line in sys.stdin:",
+    "    pass",
+  ]
+  |> string.join("\n")
+}
+
+/// Configures `docs` as an HTTP server at `url`, as a server whose sign-in
+/// is written must be.
+fn configure_docs(home: String, url: String) -> Nil {
+  let docs =
+    obj([#("type", dynamic.string("http")), #("url", dynamic.string(url))])
+  write_extensions(
+    home,
+    obj([#("mcp", obj([#("servers", obj([#("docs", docs)]))]))]),
+  )
+}
+
+fn server_secrets(client: Option(#(String, Option(String)))) -> Dynamic {
+  case client {
+    None -> obj([])
+    Some(#(id, issuer)) -> {
+      let bound = case issuer {
+        Some(issuer) -> [#("issuer", dynamic.string(issuer))]
+        None -> []
+      }
+      obj([
+        #(
+          "oauthClient",
+          obj([
+            #("clientId", dynamic.string(id)),
+            #("clientSecret", dynamic.string("secret")),
+            ..bound
+          ]),
+        ),
+      ])
+    }
+  }
+}
+
+fn saved_client(secrets: Dynamic) -> Option(#(String, Option(String))) {
+  let decoder = {
+    use id <- decode.field("clientId", decode.string)
+    use _ <- decode.field("clientSecret", decode.string)
+    use issuer <- decode.optional_field(
+      "issuer",
+      None,
+      decode.map(decode.string, Some),
+    )
+    decode.success(#(id, issuer))
+  }
+  decode.run(secrets, decode.at(["oauthClient"], decoder))
+  |> option.from_result
 }
 
 /// Saved client metadata no refresh can use refuses access whether or not

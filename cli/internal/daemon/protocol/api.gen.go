@@ -2311,11 +2311,14 @@ type MCPAuth struct {
 	Account *string `json:"account" nullable:"true"`
 
 	// Client configured when the user set a client id, registered when albedo registered itself.
-	Client    *string `json:"client" nullable:"true"`
-	ExpiresAt *string `json:"expires_at" nullable:"true"`
-	Reason    *string `json:"reason" nullable:"true"`
-	Scope     *string `json:"scope" nullable:"true"`
-	State     string  `json:"state"`
+	Client *string `json:"client" nullable:"true"`
+
+	// ClientIssuer The authorization server issuer a configured client is bound to; null until its first sign-in binds it, and a bound client is offered to no other.
+	ClientIssuer *string `json:"client_issuer" nullable:"true"`
+	ExpiresAt    *string `json:"expires_at" nullable:"true"`
+	Reason       *string `json:"reason" nullable:"true"`
+	Scope        *string `json:"scope" nullable:"true"`
+	State        string  `json:"state"`
 
 	// StepUp The wider scope a signed-in server asked for; signing in again grants it.
 	StepUp *string `json:"step_up" nullable:"true"`
@@ -2396,7 +2399,8 @@ type MCPSecretsPatch struct {
 	Oauth NullablePatchField[any] `json:"oauth,omitempty" nullable:"true"`
 
 	// OauthClient A client the user registered with the server's authorization server, used instead of registering albedo; null forgets it.
-	OauthClient NullablePatchField[MCPSecretsPatchOauthClient] `json:"oauth_client,omitempty" nullable:"true"`
+	OauthClient NullablePatchField[MCPSecretsPatchOauthClient] `json:"oauth_client,omitempty" nullable:"true"` // Issuer The issuer of the authorization server the client was registered with. Without one, the client's first sign-in binds it.
+
 }
 
 // MCPSettings defines model for MCPSettings.
@@ -16478,4 +16482,6 @@ type
 MCPSecretsPatchOauthClient struct {
 	ClientID     string                     `json:"client_id"`
 	ClientSecret NullablePatchField[string] `json:"client_secret,omitempty" nullable:"true"`
+
+	Issuer NullablePatchField[string] `json:"issuer,omitempty" nullable:"true"`
 }

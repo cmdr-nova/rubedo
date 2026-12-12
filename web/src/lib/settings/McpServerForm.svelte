@@ -703,7 +703,10 @@
           <div class="control">
             {#if draft.clientStored === 'configured' && !draft.forgetClient}
               <span class="hint">
-                A client id is saved. <button
+                A client id is saved{#if draft.clientIssuer}, for <code>
+                    {draft.clientIssuer}
+                  </code>{/if}.
+                <button
                   class="link"
                   type="button"
                   onclick={() => (draft.forgetClient = true)}
@@ -739,10 +742,20 @@
                   aria-label="client secret"
                 />
               </div>
+              <input
+                bind:value={draft.clientIssuer}
+                placeholder="authorization server issuer (optional)"
+                autocomplete="off"
+                spellcheck="false"
+                aria-label="authorization server issuer"
+              />
+              {@render issue('clientIssuer')}
               <span class="hint">
                 Only if the server won't let albedo register itself. Register
                 this redirect address with it:
-                <code>http://127.0.0.1:33418/callback</code>
+                <code>http://127.0.0.1:33418/callback</code>. The client is used
+                only with the authorization server it is for: the issuer you
+                name, or else the one it first signs in at.
               </span>
             {/if}
           </div>

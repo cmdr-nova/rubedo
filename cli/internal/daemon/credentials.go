@@ -32,8 +32,8 @@ type MCPSecretNames struct {
 // "signed_in" or "signed_out"; StepUp names a wider scope a signed-in
 // server asked for. Tokens never reach the client.
 type MCPAuth struct {
-	State, Account, Scope, StepUp, Reason, Client string
-	ExpiresAt                                     time.Time
+	State, Account, Scope, StepUp, Reason, Client, ClientIssuer string
+	ExpiresAt                                                   time.Time
 }
 
 // SignInNeeded reports whether the server asks the user to sign in, or to

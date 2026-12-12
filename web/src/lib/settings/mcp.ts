@@ -280,6 +280,7 @@ export type Draft = {
   maxCallSeconds: string;
   clientId: string;
   clientSecret: string;
+  clientIssuer: string;
   clientStored: 'configured' | 'registered' | null;
   protocolVersion: '' | '2025-03-26' | '2024-11-05';
   forgetClient: boolean;
@@ -311,6 +312,7 @@ export function draftFor(s?: McpServer): Draft {
       maxCallSeconds: '',
       clientId: '',
       clientSecret: '',
+      clientIssuer: '',
       clientStored: null,
       protocolVersion: '',
       forgetClient: false,
@@ -378,6 +380,7 @@ export function draftFor(s?: McpServer): Draft {
         : String(Math.round(s.max_call_timeout_ms / 1000)),
     clientId: '',
     clientSecret: '',
+    clientIssuer: s.auth.client_issuer ?? '',
     clientStored: s.auth.client,
     protocolVersion: s.protocol_version ?? '',
     forgetClient: false,
@@ -441,6 +444,11 @@ export function problems(
     }
     if (d.signIn === 'bearer' && !d.tokenStored && !d.removeToken && !d.token)
       out.token = 'Enter the token, or remove the saved one first';
+    const issuer = d.clientIssuer.trim();
+    if (d.signIn === 'oauth' && d.clientId.trim() && issuer) {
+      const problem = addressProblem(issuer);
+      if (problem) out.clientIssuer = problem;
+    }
   } else if (d.transport === 'socket') {
     const raw = d.socket.trim();
     if (
@@ -658,6 +666,7 @@ export function patchFor(d: Draft, editing?: McpServer): McpDefinitionPatch {
     secrets.oauth_client = {
       client_id: d.clientId.trim(),
       ...(d.clientSecret ? { client_secret: d.clientSecret } : {}),
+      ...(d.clientIssuer.trim() ? { issuer: d.clientIssuer.trim() } : {}),
     };
   const patch: McpDefinitionPatch = {
     enabled: editing?.enabled ?? true,

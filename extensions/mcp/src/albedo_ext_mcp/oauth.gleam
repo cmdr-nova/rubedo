@@ -57,9 +57,11 @@ pub opaque type Plan {
   )
 }
 
-/// How albedo is known to the authorization server.
+/// How albedo is known to the authorization server. A configured client's
+/// `issuer` is the authorization server it is bound to, None until its first
+/// sign-in binds it.
 type ClientSource {
-  Configured(id: String, secret: Dynamic)
+  Configured(id: String, secret: Dynamic, issuer: Option(String))
   Register(endpoint: String)
 }
 
@@ -126,7 +128,8 @@ fn access_with(
   rejected: Option(String),
   guard: UpdateGuard,
 ) -> Result(Option(String), String) {
-  case record(home, name, url) {
+  use saved <- result.try(current(home, name, url, guard))
+  case saved {
     None -> Ok(None)
     Some(saved) ->
       case usable(saved, rejected) {
@@ -135,6 +138,73 @@ fn access_with(
         Error(reason) -> Error(reason)
       }
   }
+}
+
+/// This server's sign-in record for a request, read with its configured
+/// client. A sign-in at another issuer than the one that client is bound to
+/// is never used: the server asks for a sign-in instead and the record loses
+/// its tokens.
+fn current(
+  home: String,
+  name: String,
+  url: String,
+  guard: UpdateGuard,
+) -> Result(Option(Object), String) {
+  let found = {
+    use secrets <- result.try(secrets_of(home, name))
+    use saved <- result.map(owned(secrets, url))
+    #(secrets, saved)
+  }
+  case found {
+    Error(Nil) -> Ok(None)
+    Ok(#(secrets, saved)) ->
+      case from_binding(secrets, saved) {
+        Ok(Nil) -> Ok(Some(saved))
+        Error(reason) -> refused_elsewhere(home, name, url, guard, reason)
+      }
+  }
+}
+
+/// Error with the reason when `record` is a sign-in at another issuer than
+/// the one the client configured in `secrets` is bound to.
+fn from_binding(secrets: Dynamic, record: Object) -> Result(Nil, String) {
+  case configured_in(secrets) {
+    Some(Configured(issuer: Some(bound), ..)) ->
+      case
+        protocol.text(record, "state") == Some("signed_in")
+        && protocol.text(record, "issuer") != Some(bound)
+      {
+        True ->
+          Error(
+            "the saved sign-in is not from "
+            <> bound
+            <> ", which the configured OAuth client is bound to; sign in again",
+          )
+        False -> Ok(Nil)
+      }
+    _ -> Ok(Nil)
+  }
+}
+
+/// Error(reason), after dropping the tokens of this server's record when,
+/// under the settings lock, it is a sign-in from another issuer than the
+/// configured client's binding.
+fn refused_elsewhere(
+  home: String,
+  name: String,
+  url: String,
+  guard: UpdateGuard,
+  reason: String,
+) -> Result(a, String) {
+  use _ <- result.try(
+    update_checked(home, name, url, guard, fn(secrets, record) {
+      case from_binding(secrets, record) {
+        Ok(Nil) -> Ok(record)
+        Error(dropped) -> Ok(needs_sign_in(record, dropped))
+      }
+    }),
+  )
+  Error(reason)
 }
 
 /// Ok(Some(token)) for a token worth sending, Ok(None) for one to refresh.
@@ -166,7 +236,8 @@ fn refreshed(
   guard: UpdateGuard,
 ) -> Result(Option(String), String) {
   let run = fn() {
-    case record(home, name, url) {
+    use saved <- result.try(current(home, name, url, guard))
+    case saved {
       None -> Ok(None)
       Some(saved) ->
         case usable(saved, rejected) {
@@ -211,6 +282,11 @@ fn refresh(
   }
 }
 
+/// Refreshes `saved` at the token endpoint it signed in at. The settings lock
+/// is not held across the request, so the binding is checked again when the
+/// answer is stored, under that lock: a refresh in flight when the configured
+/// client is bound to another issuer still goes to the issuer `saved` came
+/// from, and its answer is discarded and the record loses its tokens.
 fn refresh_with_token(
   home: String,
   name: String,
@@ -236,8 +312,17 @@ fn refresh_with_token(
     Tokens(tokens) -> {
       let next =
         protocol.with_tokens(saved, tokens, protocol.field(saved, "scope"))
-      use _ <- result.try(update_with(home, name, url, guard, fn(_) { next }))
-      Ok(protocol.text(next, "access"))
+      let checked = fn(secrets, _) {
+        case from_binding(secrets, next) {
+          Ok(Nil) -> Ok(#(next, None))
+          Error(reason) -> Ok(#(needs_sign_in(next, reason), Some(reason)))
+        }
+      }
+      case update_checked_with(home, name, url, guard, checked) {
+        Ok(Some(reason)) -> Error(reason)
+        Ok(None) -> Ok(protocol.text(next, "access"))
+        Error(reason) -> Error(reason)
+      }
     }
     Refused(_) -> {
       let reason = "the saved sign-in expired; sign in again"
@@ -387,6 +472,7 @@ pub fn discover(home: String, name: String) -> Result(Plan, String) {
       pinned,
     ))
     use source <- result.try(client_source(home, name, metadata))
+    use _ <- result.try(bound(source, issuer))
     use scope <- result.try(scope(saved, resource, metadata))
     Ok(Plan(
       home:,
@@ -547,26 +633,41 @@ fn client_source(
 }
 
 fn configured_client(home: String, name: String) -> Option(ClientSource) {
+  secrets_of(home, name) |> option.from_result |> option.then(configured_in)
+}
+
+/// The client configured in one server's `secrets`, if any.
+fn configured_in(secrets: Dynamic) -> Option(ClientSource) {
   let configured = {
-    use servers <- result.try(
-      credentials.mcp_secrets(home) |> result.replace_error(Nil),
-    )
-    use secrets <- result.try(dict.get(servers, name))
     use configured <- result.try(
       decode.run(secrets, decode.at(["oauthClient"], protocol.object_decoder()))
       |> result.replace_error(Nil),
     )
-    case protocol.text(configured, "clientId") {
-      Some(id) if id != "" ->
-        Ok(Configured(
-          id,
-          dict.get(configured, "clientSecret")
-            |> result.unwrap(term.json_null()),
-        ))
-      _ -> Error(Nil)
-    }
+    use id <- result.try(option.to_result(client_id(configured), Nil))
+    Ok(Configured(
+      id,
+      dict.get(configured, "clientSecret") |> result.unwrap(term.json_null()),
+      protocol.text(configured, "issuer"),
+    ))
   }
   option.from_result(configured)
+}
+
+/// Refuses a configured client bound to another authorization server
+/// (2026-07-28 basic/authorization/client-registration, "Authorization Server
+/// Binding"). An unbound one is offered, and its first sign-in binds it.
+fn bound(source: ClientSource, issuer: String) -> Result(Nil, Failure) {
+  case source {
+    Configured(issuer: Some(owner), ..) if owner != issuer ->
+      Error(Failed(
+        "the configured OAuth client belongs to "
+        <> owner
+        <> ", but this server now signs in at "
+        <> issuer
+        <> "; update or remove the client",
+      ))
+    _ -> Ok(Nil)
+  }
 }
 
 /// The authorize URL for one grant, registering albedo first when the
@@ -611,7 +712,27 @@ pub fn authorize(plan: Plan, grant: oauth.Grant) -> Result(String, String) {
 /// authorization server never sees it.
 fn registered(plan: Plan, redirect: String) -> Result(Registered, Failure) {
   case plan.client {
-    Configured(id, secret) ->
+    Configured(id, secret, _) -> {
+      // A sign-in for an earlier configuration of the server must not bind
+      // the client its current one uses.
+      use _ <- result.try(
+        still_configured(plan.home, plan.name, plan.url)
+        |> result.map_error(Failed),
+      )
+      // Read again: a sign-in that finished since discovery may have bound
+      // the client to another authorization server.
+      use current <- result.try(
+        configured_client(plan.home, plan.name)
+        |> option.to_result(Failed(
+          "the configured OAuth client was removed; sign in again",
+        )),
+      )
+      use _ <- result.try(case current {
+        Configured(current_id, _, _) if current_id != id ->
+          Error(Failed("the configured OAuth client changed; sign in again"))
+        _ -> Ok(Nil)
+      })
+      use _ <- result.try(bound(current, plan.issuer))
       Ok(Registered(
         id,
         secret,
@@ -620,7 +741,17 @@ fn registered(plan: Plan, redirect: String) -> Result(Registered, Failure) {
           False -> "client_secret_basic"
         }),
       ))
+    }
     Register(endpoint) -> {
+      use _ <- result.try(
+        still_configured(plan.home, plan.name, plan.url)
+        |> result.map_error(Failed),
+      )
+      use _ <- result.try(case configured_client(plan.home, plan.name) {
+        Some(_) ->
+          Error(Failed("a configured OAuth client was added; sign in again"))
+        None -> Ok(Nil)
+      })
       let saved =
         record(plan.home, plan.name, plan.url)
         |> option.then(fn(saved) {
@@ -825,8 +956,11 @@ pub fn account(name: String, credential: Dynamic) -> oauth.Account {
 }
 
 /// Creds with this server's signed-in credential in place, keeping the
-/// registration an earlier sign-in made. The sign-in service calls it under
-/// the settings lock.
+/// registration an earlier sign-in made, and with the configured client bound
+/// to the credential's issuer when it is not bound yet. A credential that did
+/// not use the configured client id as it is now, or used it at another
+/// issuer than the one it is bound to, is refused. The sign-in service calls
+/// it under the settings lock, so the check and the write are one step.
 pub fn signed_in(
   creds: Dynamic,
   name: String,
@@ -860,6 +994,7 @@ pub fn signed_in(
     |> result.replace_error(invalid),
   )
   let kept = dict.take(previous, ["registration", "challengeScope"])
+  use secrets <- result.try(bind_client(secrets, credential))
   let secrets =
     dict.insert(
       secrets,
@@ -873,6 +1008,58 @@ pub fn signed_in(
   )
 }
 
+/// The secrets with `credential` checked against the configured client id as
+/// it is now, under the lock of the write. Without a configured client a
+/// sign-in is kept as it is. With one, the sign-in must have used that client
+/// id at the issuer it is bound to, and binds it the first time; any other is
+/// refused, so a client and the saved credential never name two issuers. The
+/// client secret is not compared: the credential keeps the one its sign-in
+/// used, and refreshes send that one.
+fn bind_client(secrets: Object, credential: Object) -> Result(Object, String) {
+  let configured =
+    dict.get(secrets, "oauthClient")
+    |> result.try(fn(value) {
+      decode.run(value, protocol.object_decoder()) |> result.replace_error(Nil)
+    })
+  case configured |> result.map(fn(client) { #(client, client_id(client)) }) {
+    Ok(#(client, Some(id))) ->
+      case
+        protocol.text(credential, "clientId") == Some(id),
+        protocol.text(client, "issuer"),
+        protocol.text(credential, "issuer")
+      {
+        False, _, _ ->
+          Error(
+            "the configured OAuth client changed while this sign-in ran; sign in again",
+          )
+        True, None, Some(issuer) -> {
+          let client = dict.insert(client, "issuer", dynamic.string(issuer))
+          Ok(dict.insert(secrets, "oauthClient", protocol.to_dynamic(client)))
+        }
+        True, Some(bound), Some(issuer) if bound == issuer -> Ok(secrets)
+        True, Some(bound), Some(issuer) ->
+          Error(
+            "the configured OAuth client was bound to "
+            <> bound
+            <> " while this sign-in at "
+            <> issuer
+            <> " ran; sign in again",
+          )
+        True, _, None ->
+          Error("the sign-in did not name its authorization server")
+      }
+    _ -> Ok(secrets)
+  }
+}
+
+/// A configured client's id, None when it has none.
+fn client_id(client: Object) -> Option(String) {
+  case protocol.text(client, "clientId") {
+    Some(id) if id != "" -> Some(id)
+    _ -> None
+  }
+}
+
 /// Whether a token response's fields describe a token albedo can send: a
 /// bearer token, in any case, or one with no `token_type` at all.
 pub fn sendable(tokens: Dict(String, Dynamic)) -> Bool {
@@ -883,14 +1070,15 @@ pub fn sendable(tokens: Dict(String, Dynamic)) -> Bool {
 
 /// This server's sign-in record when it belongs to `url`.
 fn record(home: String, name: String, url: String) -> Option(Object) {
-  {
-    use servers <- result.try(
-      credentials.mcp_secrets(home) |> result.replace_error(Nil),
-    )
-    use secrets <- result.try(dict.get(servers, name))
-    owned(secrets, url)
-  }
-  |> option.from_result
+  secrets_of(home, name) |> result.try(owned(_, url)) |> option.from_result
+}
+
+/// One server's saved secrets in `home`.
+fn secrets_of(home: String, name: String) -> Result(Dynamic, Nil) {
+  use servers <- result.try(
+    credentials.mcp_secrets(home) |> result.replace_error(Nil),
+  )
+  dict.get(servers, name)
 }
 
 /// The `oauth` record in one server's secrets when it belongs to `url`.
@@ -923,12 +1111,36 @@ fn update_with(
   guard: UpdateGuard,
   change: fn(Object) -> Object,
 ) -> Result(Nil, String) {
-  credentials.update_section(home, "mcp", fn(servers) {
+  update_checked(home, name, url, guard, fn(_, current) { Ok(change(current)) })
+}
+
+/// `update_with` whose `change` also reads the server's secrets as they are
+/// under the lock, and writes nothing when it returns an Error.
+fn update_checked(
+  home: String,
+  name: String,
+  url: String,
+  guard: UpdateGuard,
+  change: fn(Dynamic, Object) -> Result(Object, String),
+) -> Result(Nil, String) {
+  update_checked_with(home, name, url, guard, fn(secrets, current) {
+    change(secrets, current) |> result.map(fn(next) { #(next, Nil) })
+  })
+}
+
+fn update_checked_with(
+  home: String,
+  name: String,
+  url: String,
+  guard: UpdateGuard,
+  change: fn(Dynamic, Object) -> Result(#(Object, a), String),
+) -> Result(a, String) {
+  credentials.update_section_with(home, "mcp", fn(servers) {
     use _ <- result.try(case guard {
       RequireConfigured -> still_configured(home, name, url)
       Candidate -> Ok(Nil)
     })
-    use secrets <- result.map(
+    use secrets <- result.try(
       dict.get(servers, name)
       |> result.unwrap(protocol.to_dynamic(dict.new()))
       |> decode.run(protocol.object_decoder())
@@ -942,12 +1154,15 @@ fn update_with(
           #("state", dynamic.string("needs_sign_in")),
         ])
     }
-    let next = change(current)
+    use #(next, outcome) <- result.try(change(
+      protocol.to_dynamic(secrets),
+      current,
+    ))
     case next == current {
-      True -> servers
+      True -> Ok(#(servers, outcome))
       False -> {
         let secrets = dict.insert(secrets, "oauth", protocol.to_dynamic(next))
-        dict.insert(servers, name, protocol.to_dynamic(secrets))
+        Ok(#(dict.insert(servers, name, protocol.to_dynamic(secrets)), outcome))
       }
     }
   })
@@ -955,7 +1170,7 @@ fn update_with(
 
 /// Ok while `name` is still configured with `url`. A connection built for an
 /// earlier configuration must not write the sign-in of the current one, so
-/// `update` asks this under the settings lock that also guards
+/// `update_checked` asks this under the settings lock that also guards
 /// `extensions.json`.
 fn still_configured(
   home: String,

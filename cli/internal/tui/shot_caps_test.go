@@ -121,7 +121,7 @@ func init() {
 			m, _ = m.Update(mcpSignInStartedMsg{Server: "docs", Started: daemon.StartedSignIn{ID: "login-1", URL: "https://auth.docs.example/authorize?response_type=code&client_id=client-1&resource=https%3A%2F%2Fdocs.example%2Fmcp"}})
 			return m.View()
 		}},
-		tuishots.State{Name: "mcp-signed-in", View: capsShot("mcp", capsOAuthServers(daemon.MCPAuth{State: "signed_in", Account: "ana@example.com", Scope: "read offline_access", Client: "registered", ExpiresAt: capsExpiry}), true, nil)},
+		tuishots.State{Name: "mcp-signed-in", View: capsShot("mcp", capsOAuthServers(daemon.MCPAuth{State: "signed_in", Account: "ana@example.com", Scope: "read offline_access", Client: "registered", ClientIssuer: "https://auth.docs.example", ExpiresAt: capsExpiry}), true, nil)},
 		tuishots.State{Name: "mcp-oauth-off", View: capsShot("mcp", capsOAuthOffServers(), true, nil)},
 		tuishots.State{Name: "mcp-step-up", View: capsShot("mcp", capsOAuthServers(daemon.MCPAuth{State: "signed_in", Account: "ana@example.com", StepUp: "read offline_access admin", ExpiresAt: capsExpiry}), true, nil)},
 		tuishots.State{Name: "mcp-confirm-sign-out", View: capsShot("mcp", capsOAuthServers(daemon.MCPAuth{State: "signed_in", Account: "ana@example.com", ExpiresAt: capsExpiry}), true, nil, chord('u'))},

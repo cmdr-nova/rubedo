@@ -156,6 +156,9 @@ func (m *CapabilityPageModel) signInRows(item capabilityItem, width int) []strin
 		return nil
 	}
 	lines := factRows("sign-in", text, width)
+	if item.Secrets.Auth.ClientIssuer != "" {
+		lines = append(lines, factRows("issuer", item.Secrets.Auth.ClientIssuer, width)...)
+	}
 	if item.Secrets.Auth.StepUp != "" {
 		lines = append(lines, factRows("needs", "wider access: "+item.Secrets.Auth.StepUp, width)...)
 	}

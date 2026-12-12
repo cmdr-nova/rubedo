@@ -33,6 +33,7 @@ pub fn mcp_http_trusted_network_test() -> Nil {
   allowed("http://100.64.0.19:8787/mcp") |> should.be_true
   allowed("http://nas.lan:8787/mcp") |> should.be_true
   allowed("https://mcp.example.com/mcp") |> should.be_true
+  allowed("HTTPS://mcp.example.com/mcp") |> should.be_true
   allowed("http://127.0.0.1:8787/mcp") |> should.be_true
 }
 
@@ -224,6 +225,44 @@ pub fn only_an_origin_sign_in_version_can_be_pinned_test() -> Nil {
     ],
     fn(version) {
       assert !pinned(version)
+    },
+  )
+}
+
+/// A configured client's issuer, when saved, is an http(s) URL with a host,
+/// the only kind an authorization server's issuer can be.
+pub fn a_configured_client_issuer_must_be_a_url_test() -> Nil {
+  let http =
+    obj([
+      #("type", dynamic.string("http")),
+      #("url", dynamic.string("https://mcp.example/mcp")),
+    ])
+  let client = fn(issuer) {
+    let bound = case issuer {
+      Some(issuer) -> [#("issuer", issuer)]
+      None -> []
+    }
+    obj([
+      #("oauthClient", obj([#("clientId", dynamic.string("cid")), ..bound])),
+    ])
+  }
+  let accepted = fn(issuer) {
+    servers.validate_settings("web", Some(http), client(issuer)) == Ok(Nil)
+  }
+  assert accepted(None)
+  assert accepted(Some(dynamic.string("https://auth.example")))
+  assert accepted(Some(dynamic.string("http://auth.lan/tenant")))
+  list.each(
+    [
+      dynamic.string(""),
+      dynamic.string("auth.example"),
+      dynamic.string("file:///issuer"),
+      dynamic.string("https://user:secret@auth.example"),
+      term.json_null(),
+      dynamic.int(1),
+    ],
+    fn(issuer) {
+      assert !accepted(Some(issuer))
     },
   )
 }

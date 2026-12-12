@@ -336,7 +336,7 @@ func StartMCPSignIn(ctx context.Context, conn *Connection, name string) (Started
 }
 
 func mcpAuth(wire protocol.MCPAuth) MCPAuth {
-	auth := MCPAuth{State: wire.State, Account: value(wire.Account), Scope: value(wire.Scope), StepUp: value(wire.StepUp), Reason: value(wire.Reason), Client: value(wire.Client)}
+	auth := MCPAuth{State: wire.State, Account: value(wire.Account), Scope: value(wire.Scope), StepUp: value(wire.StepUp), Reason: value(wire.Reason), Client: value(wire.Client), ClientIssuer: value(wire.ClientIssuer)}
 	if at := value(wire.ExpiresAt); at != "" {
 		auth.ExpiresAt, _ = time.Parse(time.RFC3339, at)
 	}

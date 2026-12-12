@@ -29,7 +29,8 @@ pub fn resolve(
 }
 
 /// creds.json with a completed sign-in's credential for `provider`'s server
-/// in place, keeping the registration an earlier sign-in made.
+/// in place, keeping the registration an earlier sign-in made and binding a
+/// configured client to the issuer it first signed in at.
 pub fn keep(
   creds: Dynamic,
   provider: String,

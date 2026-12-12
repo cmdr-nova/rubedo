@@ -19,6 +19,7 @@ import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/result
 import gleam/string
 import gleeunit/should
 
@@ -261,6 +262,25 @@ pub fn socket_servers_round_trip_and_switch_transports_test() -> Nil {
   Nil
 }
 
+pub fn protocol_pins_are_refused_for_non_oauth_transports_test() -> Nil {
+  use home <- with_home
+  let assert Ok(etag) = etag(home, "mcp")
+  patch(
+    home,
+    "mcp",
+    etag,
+    "{\"definitions\": {\"local\": {\"protocol_version\": \"2025-03-26\"}}, \"validate_connection\": false}",
+  )
+  |> should_equal(Error(invalid))
+  patch(
+    home,
+    "mcp",
+    etag,
+    "{\"definitions\": {\"web\": {\"oauth\": false, \"protocol_version\": \"2025-03-26\"}}, \"validate_connection\": false}",
+  )
+  |> should_equal(Error(invalid))
+}
+
 pub fn missing_mcp_owner_leaves_malformed_server_settings_opaque_test() -> Nil {
   use home <- with_home
   let assert Ok(before) = composition.composition_revision(home, None)
@@ -382,6 +402,57 @@ pub fn a_pinned_protocol_version_is_saved_shown_and_removed_test() -> Nil {
   assert !saved()
 }
 
+/// A configured client saved before clients named an issuer keeps its exact
+/// shape through edits that leave it alone, so no issuer appears, and an
+/// edit the fingerprint ignores leaves the server's fingerprint as it was. A
+/// client saved with an issuer keeps it and the view names it; one saved
+/// without gets no issuer key at all.
+pub fn a_configured_client_keeps_its_shape_through_other_edits_test() -> Nil {
+  use home <- with_home
+  write(
+    home,
+    "creds.json",
+    string.replace(
+      creds,
+      "{\"bearerToken\": \"secret\"}",
+      "{\"oauthClient\": {\"clientId\": \"cid\", \"clientSecret\": \"s\"}}",
+    ),
+  )
+  let written = web_secrets(home)
+  edit_web(home, "{\"channel\": false}")
+  let before = web_secrets(home)
+  let fingerprint = servers.fingerprint(web_config(home), before)
+  edit_web(home, "{\"channel\": true}")
+  let after = web_secrets(home)
+  assert client_keys(after) == ["clientId", "clientSecret"]
+  assert client(after) == client(written)
+  assert servers.fingerprint(web_config(home), after) == fingerprint
+
+  let issuer = "https://auth.example"
+  set_client(home, "{\"client_id\": \"cid\", \"issuer\": \"" <> issuer <> "\"}")
+  assert client_field(web_secrets(home), "issuer") == Ok(issuer)
+  let assert Ok(settings.GroupSnapshot(value, _)) =
+    settings.observe_group(home, "mcp", [], Some(servers(home)))
+  assert json.parse(
+      value,
+      decode.at(["definitions", "web", "auth", "client_issuer"], decode.string),
+    )
+    == Ok(issuer)
+
+  set_client(home, "{\"client_id\": \"other\"}")
+  assert client_field(web_secrets(home), "clientId") == Ok("other")
+  assert client_keys(web_secrets(home)) == ["clientId", "clientSecret"]
+}
+
+fn client_keys(secrets: Dynamic) -> List(String) {
+  let assert Ok(fields) =
+    decode.run(
+      secrets,
+      decode.at(["oauthClient"], decode.dict(decode.string, decode.dynamic)),
+    )
+  dict.keys(fields) |> list.sort(string.compare)
+}
+
 fn edit_web(home: String, fields: String) -> Nil {
   let assert Ok(etag) = etag(home, "mcp")
   let assert Ok(_) =
@@ -394,6 +465,34 @@ fn edit_web(home: String, fields: String) -> Nil {
         <> "}, \"validate_connection\": false}",
     )
   Nil
+}
+
+fn client(secrets: Dynamic) -> Result(Dynamic, Nil) {
+  decode.run(secrets, decode.at(["oauthClient"], decode.dynamic))
+  |> result.replace_error(Nil)
+}
+
+fn set_client(home: String, client: String) -> Nil {
+  edit_web(home, "{\"secrets\": {\"oauth_client\": " <> client <> "}}")
+}
+
+fn web_secrets(home: String) -> Dynamic {
+  saved(home, "creds.json", ["mcp", "web"])
+}
+
+fn web_config(home: String) -> Dynamic {
+  saved(home, "extensions.json", ["mcp", "servers", "web"])
+}
+
+fn saved(home: String, file: String, path: List(String)) -> Dynamic {
+  let assert Ok(bytes) = albedo_file.read(home <> "/" <> file)
+  let assert Ok(value) = json.parse_bits(bytes, decode.at(path, decode.dynamic))
+  value
+}
+
+fn client_field(secrets: Dynamic, key: String) -> Result(String, Nil) {
+  decode.run(secrets, decode.at(["oauthClient", key], decode.string))
+  |> result.replace_error(Nil)
 }
 
 pub fn preconditions_and_store_failures_answer_their_refusal_test() -> Nil {

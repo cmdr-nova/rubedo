@@ -97,6 +97,13 @@ address. Without the setting, the sign-in stops and says so, even when the
 server answered as 2025-03-26 while connecting: that answer is the server's own
 claim, so only your setting opens the older sign-in.
 
+When the server's authorization server does not let albedo register itself,
+enter a client id (and secret) you registered with it in the web settings'
+**sign-in client** field. Albedo uses that client only with one authorization
+server: the issuer you enter beside it, or else the one it first signs in at. If
+the server later sends you to another authorization server, the sign-in stops
+and asks you to update or remove the client.
+
 Set `"oauth": false` on a server that needs no sign-in at all (the web settings'
 **none** choice). Albedo then never starts an OAuth sign-in for it: a server
 that answers 401 fails to connect instead of asking you to sign in.

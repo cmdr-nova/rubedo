@@ -115,12 +115,14 @@ pub fn socket_allowed(path: String) -> Bool {
 }
 
 /// Names one server's configuration and credentials, so a saved catalogue
-/// is only trusted for the setup that produced it. A sign-in's tokens change
-/// on every refresh, so they are left out, and so are the `tools` class,
-/// which changes how a catalogue is shown, not what it is, `channel`, which
-/// asks for a listener that keeps a server's own connection, not for a
-/// different catalogue, and the `protocolVersion` pin, which only chooses
-/// where a sign-in looks: the client offers its own versions either way.
+/// is only trusted for the setup that produced it. Left out are a sign-in's
+/// tokens, which change on every refresh; the issuer a configured client's
+/// first sign-in binds it to, which says where the client is used; the
+/// `tools` class, which changes how a catalogue is shown, not what it is;
+/// `channel`, which asks for a listener that keeps a server's own
+/// connection, not for a different catalogue; and the `protocolVersion`
+/// pin, which only chooses where a sign-in looks: the client offers its own
+/// versions either way.
 pub fn fingerprint(
   config: Dynamic,
   secrets: Dynamic,
@@ -139,11 +141,34 @@ pub fn fingerprint(
     |> dict.delete(dynamic.string("channel"))
     |> dict.delete(dynamic.string("protocolVersion"))
     |> from_map
-  let stable = dict.delete(secrets, dynamic.string("oauth")) |> from_map
+  let stable =
+    dict.delete(secrets, dynamic.string("oauth"))
+    |> without_binding
+    |> from_map
   term_codec.encode_deterministic(#(server, stable))
   |> digest.sha256
   |> digest.hex
   |> Ok
+}
+
+/// Secrets without their configured client's issuer. A client without one
+/// is left as it is, so its fingerprint is the one it had before clients
+/// were bound.
+fn without_binding(secrets: Dict(Dynamic, Dynamic)) -> Dict(Dynamic, Dynamic) {
+  let key = dynamic.string("oauthClient")
+  let issuer = dynamic.string("issuer")
+  case dict.get(secrets, key) |> result.try(client_fields) {
+    Ok(client) ->
+      case dict.has_key(client, issuer) {
+        True -> dict.insert(secrets, key, from_map(dict.delete(client, issuer)))
+        False -> secrets
+      }
+    Error(Nil) -> secrets
+  }
+}
+
+fn client_fields(client: Dynamic) -> Result(Dict(Dynamic, Dynamic), Nil) {
+  decode.run(client, native_map()) |> result.replace_error(Nil)
 }
 
 /// Checks saved transport references and a secrets patch without resolving
@@ -278,6 +303,22 @@ fn validate_references(
   })
 }
 
+/// A configured client: a text id, and an issuer, when saved, that is an
+/// http(s) URL with a host.
+fn validate_client(value: Dynamic) -> Result(Nil, Nil) {
+  use client <- result.try(object(value))
+  use id <- result.try(dict.get(client, "clientId"))
+  use id <- result.try(text(id))
+  use <- check(id != "")
+  case dict.get(client, "issuer") {
+    Ok(issuer) -> {
+      use issuer <- result.try(text(issuer))
+      check(url_allowed(issuer), fn() { Ok(Nil) })
+    }
+    Error(Nil) -> Ok(Nil)
+  }
+}
+
 fn validate_secret(field: String, value: Dynamic) -> Result(Nil, Nil) {
   let null = value == term.json_null()
   case field {
@@ -287,11 +328,7 @@ fn validate_secret(field: String, value: Dynamic) -> Result(Nil, Nil) {
       check(!has_newline(token), fn() { Ok(Nil) })
     }
     "oauth" -> object(value) |> result.replace(Nil)
-    "oauthClient" -> {
-      use client <- result.try(object(value))
-      use id <- result.try(dict.get(client, "clientId"))
-      text(id) |> result.replace(Nil)
-    }
+    "oauthClient" -> validate_client(value)
     "headers" | "env" if null -> Ok(Nil)
     "headers" | "env" -> validate_secret_entries(field, value)
     _ -> Error(Nil)
