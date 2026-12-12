@@ -22,6 +22,7 @@ import albedo_sdk/extension
 import albedo_sdk/hook
 import albedo_sdk/selection
 import albedo_sdk/settings
+import albedo_sdk/skills/catalog as skills
 import albedo_sdk/storage
 import albedo_sdk/store
 import albedo_sdk/worktree as sdk_worktree
@@ -83,6 +84,10 @@ pub fn compose(
   let empty = Composition(selected, [], [], [], [], ledger, selection)
   let candidates = dependency_order([harness, ..selected])
   let names = list.map(candidates, fn(item) { item.name })
+  let offerings =
+    list.flat_map(selected, fn(item) {
+      skills.offerings(item.name, list.map(item.plugins, extension.plugin_kind))
+    })
   let composed =
     list.fold(candidates, empty, fn(composed, candidate) {
       let unmet = unmet_requirements(composed, candidate, names)
@@ -99,6 +104,7 @@ pub fn compose(
         [] ->
           split(prepare(
             [candidate],
+            offerings,
             owner,
             ledger,
             session,
@@ -711,6 +717,7 @@ pub fn routes(composition: Composition) -> List(extension.Route) {
 /// resources it started itself.
 fn prepare(
   installed: List(extension.Extension),
+  offerings: List(String),
   owner: extension.PreparationOwner,
   ledger: store.Store,
   session: String,
@@ -724,6 +731,7 @@ fn prepare(
       extension.gate_preparation(
         extension.Preparation(
           owner,
+          offerings,
           mail.letters(),
           session,
           workspace,

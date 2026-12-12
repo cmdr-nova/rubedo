@@ -435,6 +435,7 @@ fn dummy_preparation(
 ) -> extension.Preparation {
   extension.Preparation(
     extension.preparation_owner(process.self()),
+    [],
     preparation_letters(),
     session,
     "/work",

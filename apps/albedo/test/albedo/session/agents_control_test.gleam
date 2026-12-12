@@ -627,6 +627,7 @@ fn verifier_hook(
   let assert Ok(managed) =
     prepare(extension.Preparation(
       extension.preparation_owner(process.self()),
+      [],
       mail.letters(),
       session,
       workspace,

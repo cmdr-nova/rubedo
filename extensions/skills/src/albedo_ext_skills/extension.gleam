@@ -85,10 +85,18 @@ fn prepare(
         capabilities.Skills,
         skill.name,
       ))
-      Ok(case enabled {
-        True -> [skill.name, ..acc]
-        False -> acc
-      })
+      Ok(
+        case
+          enabled
+          && catalog.available(
+            skill.requirements,
+            preparation.skill_capabilities,
+          )
+        {
+          True -> [skill.name, ..acc]
+          False -> acc
+        },
+      )
     }),
   )
   let snapshot = catalog.only(discovered, names)

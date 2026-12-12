@@ -16,7 +16,12 @@ import gleam/option.{type Option, None, Some}
 import gleam/result
 
 pub type Extensions {
-  Extensions(skills: Bool, instructions: Bool, fingerprint: String)
+  Extensions(
+    skills: Bool,
+    instructions: Bool,
+    offerings: List(String),
+    fingerprint: String,
+  )
 }
 
 pub type CandidateKind {
@@ -72,14 +77,20 @@ pub fn extension_state(summaries: List(extension.Summary)) -> Extensions {
   let enabled = fn(name) {
     list.any(relevant, fn(item) { item.name == name && item.enabled })
   }
+  let offerings =
+    summaries
+    |> list.filter(fn(item) { item.enabled })
+    |> list.flat_map(fn(item) { skills.offerings(item.name, item.plugins) })
   Extensions(
     enabled("skills"),
     enabled("instructions"),
-    fingerprint(
+    offerings,
+    fingerprint(#(
+      offerings,
       list.map(relevant, fn(item) {
         #(item.name, item.enabled, item.overridden, item.global_enabled)
       }),
-    ),
+    )),
   )
 }
 
@@ -125,7 +136,10 @@ pub fn inspect(
         global,
         override,
         effective,
-        skill.eligible && effective && extensions.skills,
+        skill.eligible
+          && effective
+          && extensions.skills
+          && skills.available(skill.requirements, extensions.offerings),
       ))
     }),
   )

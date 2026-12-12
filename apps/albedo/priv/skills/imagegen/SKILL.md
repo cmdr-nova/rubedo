@@ -1,5 +1,6 @@
 ---
 name: imagegen
+albedo-requires: imagegen plugin:imagegen
 description: Generate or edit photos, illustrations, game assets, textures, and image variants with art direction, references, and visual review. Prefer SVG or code for exact text, data, or diagrams.
 license: Apache-2.0
 compatibility: Requires Albedo's imagegen extension and an enabled image-generation driver. All calls run inside Python cells.

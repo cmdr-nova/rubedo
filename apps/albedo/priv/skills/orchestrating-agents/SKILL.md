@@ -1,5 +1,6 @@
 ---
 name: orchestrating-agents
+albedo-requires: agents
 description: Plan, brief, supervise, and verify subagents. Use when delegating work, writing task briefs, coordinating a shared checkout, handling child reports, or checking a combined result before reporting completion.
 ---
 

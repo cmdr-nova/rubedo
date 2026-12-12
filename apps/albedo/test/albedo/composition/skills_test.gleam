@@ -145,6 +145,13 @@ pub fn every_shipped_skill_is_in_the_catalog_test() -> Nil {
     list.map(found.skills, fn(skill) { skill.name })
     |> list.sort(string.compare)
   assert names == shipped
+  let assert Ok(images) =
+    list.find(found.skills, fn(skill) { skill.name == "imagegen" })
+  let binding = catalog.offerings("imagegen", ["tool"])
+  let driver = catalog.offerings("provider", ["imagegen"])
+  assert !catalog.available(images.requirements, binding)
+  assert !catalog.available(images.requirements, driver)
+  assert catalog.available(images.requirements, list.append(binding, driver))
   list.each(found.skills, fn(skill) {
     assert skill.scope == catalog.BuiltIn
     assert string.trim(skill.description) != ""

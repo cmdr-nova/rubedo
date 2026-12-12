@@ -17,12 +17,12 @@ const max_frontmatter_bytes = 65_536
 pub fn read(
   path: String,
   directory_name: String,
-) -> Result(#(String, String), String) {
+) -> Result(#(String, String, List(String)), String) {
   use bytes <- result.try(
     albedo_file.read_prefix(path, max_frontmatter_bytes + 1)
     |> result.replace_error("SKILL.md cannot be read"),
   )
-  parse(bytes, directory_name)
+  details(bytes, directory_name)
 }
 
 /// Parse an already bounded prefix. The body need not be UTF-8, and is never
@@ -31,6 +31,14 @@ pub fn parse(
   bytes: BitArray,
   directory_name: String,
 ) -> Result(#(String, String), String) {
+  details(bytes, directory_name)
+  |> result.map(fn(found) { #(found.0, found.1) })
+}
+
+fn details(
+  bytes: BitArray,
+  directory_name: String,
+) -> Result(#(String, String, List(String)), String) {
   use raw_yaml <- result.try(extract(bytes))
   use yaml_text <- result.try(
     bit_array.to_string(raw_yaml)
@@ -110,7 +118,7 @@ fn find_end(
 fn metadata(
   document: List(yaml.Node),
   directory_name: String,
-) -> Result(#(String, String), String) {
+) -> Result(#(String, String, List(String)), String) {
   use fields <- result.try(
     list.try_map(document, fn(node) {
       case node {
@@ -119,6 +127,12 @@ fn metadata(
       }
     }),
   )
+  use requirements <- result.try(case values(fields, "albedo-requires") {
+    [] -> Ok([])
+    [yaml.Text(text)] ->
+      Ok(string.split(text, " ") |> list.filter(fn(item) { item != "" }))
+    _ -> Error("albedo-requires must be a space-separated string")
+  })
   let names = values(fields, "name")
   let descriptions = values(fields, "description")
   use #(name, description) <- result.try(case names, descriptions {
@@ -128,10 +142,10 @@ fn metadata(
     _, _ -> Error("frontmatter has duplicate name or description fields")
   })
   case name {
-    Some(name) -> Ok(#(name, description))
+    Some(name) -> Ok(#(name, description, requirements))
     None ->
       case valid_name(directory_name) {
-        True -> Ok(#(directory_name, description))
+        True -> Ok(#(directory_name, description, requirements))
         False -> Error("directory name is not a valid skill name")
       }
   }

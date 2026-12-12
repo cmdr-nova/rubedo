@@ -51,6 +51,7 @@ pub type Skill {
     resolved_directory: String,
     resolved_source: String,
     selection_identity: String,
+    requirements: List(String),
     /// Where the skill was discovered: "workspace", "user", or "built-in".
     scope: SkillScope,
   )
@@ -169,6 +170,7 @@ pub fn scan_at(
         v.resolved_directory,
         v.resolved_source,
         v.selection_identity,
+        v.requirements,
         scope(v.source, project, builtin),
       )
     }),
@@ -403,6 +405,7 @@ fn recorded(skill: Skill) -> files.Recorded {
     skill.resolved_directory,
     skill.resolved_source,
     skill.selection_identity,
+    skill.requirements,
   )
 }
 
@@ -446,4 +449,14 @@ fn is_xml_char(scalar: Int) -> Bool {
 
 fn in_range(value: Int, low: Int, high: Int) -> Bool {
   value >= low && value <= high
+}
+
+/// A named extension and the kinds of plugins it supplies.
+pub fn offerings(name: String, kinds: List(String)) -> List(String) {
+  [name, ..list.map(kinds, fn(kind) { "plugin:" <> kind })]
+}
+
+/// Both session preparation and management discovery use the same rule.
+pub fn available(requirements: List(String), offerings: List(String)) -> Bool {
+  list.all(requirements, list.contains(offerings, _))
 }

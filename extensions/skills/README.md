@@ -29,7 +29,14 @@ reads project skills through `Preparation.project_files`, bound in core to
 [`project_files.readable`](../../apps/albedo/src/albedo/workspace/project_files.gleam)
 (recording a diagnostic and skipping project skills if a remote mirror is
 unavailable). Session preparation filters discovered skills through
-`capabilities.Skills` preferences.
+`capabilities.Skills` preferences and the optional `albedo-requires` frontmatter
+field. List required extension names and `plugin:<kind>` entries in one
+space-separated string. All must be selected. For example,
+[imagegen](../../apps/albedo/priv/skills/imagegen/SKILL.md) needs both the
+imagegen binding and a provider with the imagegen plugin. A user's own
+same-named skill has its own requirements. The
+[management catalogue](../../apps/albedo/src/albedo/composition/capability_catalog.gleam)
+applies the same requirements when reporting eligibility.
 
 [`files.gleam`](../../packages/albedo_sdk/src/albedo_sdk/skills/files.gleam)
 checks immediate subdirectories under these roots in precedence order:

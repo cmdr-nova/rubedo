@@ -51,6 +51,7 @@ pub type Candidate {
     diagnostic: Option(String),
     eligible: Bool,
     shadowed_by: Option(String),
+    requirements: List(String),
   )
 }
 
@@ -74,6 +75,7 @@ pub type Selected {
     resolved_directory: String,
     resolved_source: String,
     selection_identity: String,
+    requirements: List(String),
   )
 }
 
@@ -93,6 +95,7 @@ pub type Recorded {
     directory: String,
     instruction: String,
     identity: String,
+    requirements: List(String),
   )
 }
 
@@ -154,7 +157,13 @@ pub fn select(
           eligible: True,
           ..,
         ) ->
-          selected(name, description, candidate.source, resolved)
+          selected(
+            name,
+            description,
+            candidate.source,
+            resolved,
+            candidate.requirements,
+          )
           |> result.map(fn(skill) { [skill, ..acc] })
         _ -> Ok(acc)
       }
@@ -177,12 +186,21 @@ fn selected(
   description: String,
   source: String,
   resolved: String,
+  requirements: List(String),
 ) -> Result(Selected, Nil) {
   use directory <- result.try(
     paths.realpath(albedo_file.dirname(source)) |> result.replace_error(Nil),
   )
   use identity <- result.map(selection_identity(directory, resolved))
-  Selected(name, description, source, directory, resolved, identity)
+  Selected(
+    name,
+    description,
+    source,
+    directory,
+    resolved,
+    identity,
+    requirements,
+  )
 }
 
 type Scanned =
@@ -394,14 +412,23 @@ fn scan_entry(root: String, entry: String, pass: Pass) -> Pass {
             Some(message),
             False,
             None,
+            [],
           ),
           ..pass.candidates
         ],
         diagnostics: [diagnostic(path, message), ..pass.diagnostics],
         count: pass.count + 1,
       )
-    Found(name, description, skill_file) ->
-      record_found_skill(pass, id, source, name, description, skill_file)
+    Found(name, description, skill_file, requirements) ->
+      record_found_skill(
+        pass,
+        id,
+        source,
+        name,
+        description,
+        skill_file,
+        requirements,
+      )
   }
 }
 
@@ -412,6 +439,7 @@ fn record_found_skill(
   name: String,
   description: String,
   skill_file: String,
+  requirements: List(String),
 ) -> Pass {
   let found =
     Candidate(
@@ -424,6 +452,7 @@ fn record_found_skill(
       None,
       False,
       None,
+      requirements,
     )
   let #(winners, diagnostics) = case dict.get(pass.winners, name) {
     Error(Nil) -> #(
@@ -454,7 +483,12 @@ type Entry {
   Invalid(message: String)
   /// A skill: its frontmatter name and description, and its resolved
   /// `SKILL.md`.
-  Found(name: String, description: String, skill_file: String)
+  Found(
+    name: String,
+    description: String,
+    skill_file: String,
+    requirements: List(String),
+  )
 }
 
 fn candidate(path: String, entry: String) -> Entry {
@@ -484,8 +518,8 @@ fn parse_skill(path: String, entry: String) -> Entry {
         -> Invalid("SKILL.md exceeds 1048576 bytes")
         Ok(file_info.Info(kind: file_info.Regular, ..)) ->
           case frontmatter.read(skill_file, entry) {
-            Ok(#(name, description)) if name == entry ->
-              Found(name, description, skill_file)
+            Ok(#(name, description, requirements)) if name == entry ->
+              Found(name, description, skill_file, requirements)
             Ok(_) -> Invalid("frontmatter name must match directory name")
             Error(message) -> Invalid(message)
           }
@@ -767,8 +801,10 @@ fn check_selected_frontmatter(
     -> Error("SKILL.md exceeds 1048576 bytes")
     Ok(file_info.Info(kind: file_info.Regular, ..)) ->
       case frontmatter.read(canonical, skill.name) {
-        Ok(#(name, description))
-          if name == skill.name && description == skill.description
+        Ok(#(name, description, requirements))
+          if name == skill.name
+          && description == skill.description
+          && requirements == skill.requirements
         -> Ok(#(canonical, directory))
         Ok(_) ->
           Error(

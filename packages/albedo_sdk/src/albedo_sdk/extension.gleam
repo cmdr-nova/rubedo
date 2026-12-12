@@ -229,6 +229,8 @@ pub fn runtime_owner(owner: PreparationOwner) -> process.Pid {
 pub type Preparation {
   Preparation(
     owner: PreparationOwner,
+    /// Extension names and plugin kinds selected for skill eligibility.
+    skill_capabilities: List(String),
     /// The daemon's reads over agents' letters (`sdk/mail`).
     letters: mail.Letters,
     session: String,
@@ -3524,4 +3526,47 @@ pub fn module_clash(contributions: List(Prepared)) -> Option(String) {
 /// occurrence's spelling.
 pub fn unique_python_modules(modules: List(String)) -> List(String) {
   conflicts.unique_python_modules(modules)
+}
+
+/// The public kind used in extension summaries and skill requirements.
+pub fn plugin_kind(plugin: Plugin) -> String {
+  case plugin {
+    ContextPlugin(_) -> "context"
+    ToolPlugin(_) -> "tool"
+    PythonPreloadPlugin(_) -> "python_preload"
+    OwnedManagedPlugin(_) | ManagedPlugin(_) -> "managed"
+    CommandPlugin(_) -> "commands"
+    HookPlugin(..) -> "hook"
+    ExternalAnswerPlugin(_) -> "external_answer"
+    CompactionPlugin(_) -> "compaction"
+    NotesPlugin(_) -> "notes"
+    FoldPlugin(_) -> "folds"
+    ModelsPlugin(_) -> "models"
+    ModelProviderPlugin(_) -> "model_provider"
+    CyberAccessPlugin(_) -> "cyber_access"
+    CyberCatalogPlugin(_) -> "cyber_access"
+    LoginPlugin(_) -> "login"
+    LoginResolverPlugin(..) -> "login"
+    ServicePlugin(_) -> "service"
+    StartupPlugin(_) -> "startup"
+    GlancePlugin(..) -> "glance"
+    ClientPlugin(_) -> "client"
+    MigrationPlugin(_) -> "migration"
+    CleanPlugin(_) -> "clean"
+    SearchPlugin(_) -> "search"
+    WorktreePlugin(_) -> "worktree"
+    ImagegenPlugin(_) -> "imagegen"
+    SettingsPlugin(_) -> "settings"
+    TransferPlugin(_) -> "transfer"
+    QuotaPlugin(_) -> "quota"
+    ProfileModelPlugin(_) -> "profile_model"
+    KeyEnvironmentPlugin(_) -> "key_environment"
+    FollowPlugin(_) -> "follow"
+    SchedulePlugin(_) -> "schedule"
+    McpServersPlugin(_) -> "mcp_servers"
+    EditorMcpPlugin(_) -> "editor_mcp"
+    FeaturePlugin(_) -> "feature"
+    LinkedSummaryPlugin(_) -> "linked_summary"
+    PlatformPlugin(_) -> "platform"
+  }
 }

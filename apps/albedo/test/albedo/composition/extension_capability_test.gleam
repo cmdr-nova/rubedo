@@ -588,6 +588,7 @@ fn fixture_models(_: String, _: Option(String)) -> List(String) {
 fn preparation(world: World) -> extension.Preparation {
   extension.Preparation(
     extension.preparation_owner(process.self()),
+    [],
     mail.letters(),
     own,
     "/work",
@@ -690,9 +691,9 @@ fn contexts(
     #(
       "extension.Preparation",
       [
-        "owner", "letters", "session", "workspace", "editor_overlay",
-        "intake_port", "preferences", "project_files", "instructions", "hosts",
-        "worktrees", "origins", "storage",
+        "owner", "skill_capabilities", "letters", "session", "workspace",
+        "editor_overlay", "intake_port", "preferences", "project_files",
+        "instructions", "hosts", "worktrees", "origins", "storage",
       ],
       record_values(preparation(world)),
       fn(fixture) {
