@@ -1548,24 +1548,38 @@ pub fn cyber_catalog(
   profile: String,
   provider: String,
   protocol: types.Protocol,
-) -> Result(List(#(String, Option(Bool))), String) {
-  use selected <- result.try(enabled_for(runtime, session))
-  extension.cyber_catalog(
-    selected,
-    extension.ModelContext(
-      home,
-      session,
-      profile,
-      provider,
-      "",
-      protocol,
-      None,
-      False,
-      None,
-      key_environment(runtime),
-      extension.unscoped(ledger(runtime)),
-    ),
+) -> Option(Result(List(#(String, Option(Bool))), String)) {
+  use owner <- option.then(
+    extension.named(installed(runtime), provider) |> option.from_result,
   )
+  use <- bool.guard(
+    !list.any(owner.plugins, fn(plugin) {
+      case plugin {
+        extension.CyberCatalogPlugin(_) -> True
+        _ -> False
+      }
+    }),
+    None,
+  )
+  Some({
+    use selected <- result.try(enabled_for(runtime, session))
+    extension.cyber_catalog(
+      selected,
+      extension.ModelContext(
+        home,
+        session,
+        profile,
+        provider,
+        "",
+        protocol,
+        None,
+        False,
+        None,
+        key_environment(runtime),
+        extension.unscoped(ledger(runtime)),
+      ),
+    )
+  })
 }
 
 /// Check account-specific Blue advertisement without starting a kernel.

@@ -3379,8 +3379,6 @@ pub fn cyber_access(
     context.storage,
     "extension.cyber_access",
   ))
-  use route <- result.try(model_route(context))
-  use <- network_context.with_route(route)
   installed
   |> list.find_map(fn(item) {
     case item.name == context.provider {
@@ -3389,11 +3387,16 @@ pub fn cyber_access(
         item.plugins
         |> list.find_map(fn(plugin) {
           case plugin {
-            CyberAccessPlugin(check) -> Ok(check(scope_model(context, item)))
+            CyberAccessPlugin(check) -> Ok(#(item, check))
             _ -> Error(Nil)
           }
         })
     }
+  })
+  |> result.map(fn(callback) {
+    use route <- result.try(model_route(context))
+    use <- network_context.with_route(route)
+    callback.1(scope_model(context, callback.0))
   })
   |> result.unwrap(Ok(False))
 }

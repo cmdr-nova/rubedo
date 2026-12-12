@@ -1033,16 +1033,16 @@ fn models_catalogue(
   ))
   // Resolve the selected account/bearer once: legacy rows trigger at
   // most one unconditional refresh for this page, not one per model.
-  let catalog = case profile, provider.0 {
-    Some(profile_name), "codex" ->
-      Some(runtime.cyber_catalog(
+  let catalog = case profile, provider.2 {
+    Some(profile_name), Some(protocol) ->
+      runtime.cyber_catalog(
         host,
         session,
         config.home,
         profile_name,
         provider.0,
-        types.Responses,
-      ))
+        protocol,
+      )
     _, _ -> None
   }
   let catalog =
@@ -1086,7 +1086,7 @@ fn models_catalogue(
 fn catalogue_models(
   host: runtime.Runtime,
   config: Config,
-  provider: #(String, Option(String)),
+  provider: #(String, Option(String), Option(types.Protocol)),
   parameters: List(#(String, String)),
   profile: Option(String),
 ) -> List(runtime.ListedModel) {
@@ -1125,7 +1125,10 @@ fn catalogue_models(
 fn catalogue_provider(
   home: String,
   parameters: List(#(String, String)),
-) -> Result(#(String, Option(String)), sdk_http_api.Failure) {
+) -> Result(
+  #(String, Option(String), Option(types.Protocol)),
+  sdk_http_api.Failure,
+) {
   case
     list.key_find(parameters, "provider_profile"),
     list.key_find(parameters, "provider"),
@@ -1137,13 +1140,14 @@ fn catalogue_provider(
         #(
           profile.extension,
           session_provider.profile_endpoint(home, profile.name),
+          Some(profile.protocol),
         )
       })
       |> result.map_error(fn(why) {
         refusal.failure(refusal.ProviderUnconfigured(why))
       })
     Error(_), Ok(provider), endpoint ->
-      Ok(#(provider, option.from_result(endpoint)))
+      Ok(#(provider, option.from_result(endpoint), None))
     _, _, _ ->
       Error(sdk_http_api.invalid(
         "choose exactly one of provider_profile or provider; endpoint requires provider",
@@ -1191,9 +1195,7 @@ fn model_cyber_access(
         Error(_) -> Ok(False)
         Ok(Some(available)) -> Ok(available)
         Ok(None) ->
-          Error(
-            "ChatGPT account catalog does not advertise cyber-access metadata",
-          )
+          Error("account catalog does not advertise cyber-access metadata")
       })
   }
 }

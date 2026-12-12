@@ -594,25 +594,21 @@ fn filter_daybreak_model(
     child_models.resolve(host, home, info, choice)
     |> result.map_error(refusal.explain),
   )
-  case provider.extension {
-    "codex" ->
-      case
-        runtime.cyber_access(
-          host,
-          info.id,
-          home,
-          provider.name,
-          provider.extension,
-          model,
-          provider.protocol,
-        )
-      {
-        Ok(True) -> Ok([choice, ..found])
-        Ok(False) -> Ok(found)
-        Error(reason) ->
-          Error("cannot verify Daybreak Blue for " <> choice <> ": " <> reason)
-      }
-    _ -> Ok(found)
+  case
+    runtime.cyber_access(
+      host,
+      info.id,
+      home,
+      provider.name,
+      provider.extension,
+      model,
+      provider.protocol,
+    )
+  {
+    Ok(True) -> Ok([choice, ..found])
+    Ok(False) -> Ok(found)
+    Error(reason) ->
+      Error("cannot verify Daybreak Blue for " <> choice <> ": " <> reason)
   }
 }
 

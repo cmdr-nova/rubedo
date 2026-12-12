@@ -762,7 +762,10 @@ tables. The host replaces it before an extension's callback runs:
   about 0.3 KB per idle session). See [hook context](hooks.md#hook-context).
 - `extension.service` scopes the `Daemon` its handler receives.
 - `extension.upstream`, `fast_mode`, `cyber_catalog`, and `cyber_access` scope
-  the `ModelContext` for the provider they ask.
+  the `ModelContext` for the provider they ask. Profile listings use the saved
+  protocol and request access facts only from a provider that declares
+  `CyberCatalogPlugin`. Child model filtering asks `CyberAccessPlugin` and
+  excludes models without a matching callback.
 - `extension.compaction` and `extension.notes` scope the `compaction.Context`.
 - `extension.searches` scopes each provider's `web_search.Query`, while
   `extension.session_searches` scopes kernel web search callbacks to the bound
