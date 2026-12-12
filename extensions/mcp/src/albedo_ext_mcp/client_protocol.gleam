@@ -192,7 +192,8 @@ pub fn decode_page(
   }
 }
 
-/// A request's params and the HTTP headers its revision asks for.
+/// A request's params and the HTTP headers its revision asks for. A `token`
+/// asks for progress under it (2026-07-28 basic/patterns/progress).
 pub fn framed(
   era: Option(Era),
   method: String,
@@ -200,9 +201,10 @@ pub fn framed(
   parameters: List(#(String, String)),
   extensions: List(String),
   session: Option(Identity),
+  token: Option(Int),
 ) -> #(String, List(#(String, String))) {
   case era {
-    None | Some(Legacy(_)) -> #(with_session(params, session), [])
+    None | Some(Legacy(_)) -> #(with_session(params, session, token), [])
     Some(Modern(version)) -> {
       let headers = [
         #("mcp-protocol-version", version),
@@ -215,18 +217,20 @@ pub fn framed(
         Some(name) -> [#("mcp-name", header_value(name)), ..headers]
         None -> headers
       }
-      #(jsonrpc.with_meta(params, meta(version, extensions, session)), headers)
+      let meta = meta(version, extensions, session, token)
+      #(jsonrpc.with_meta(params, meta), headers)
     }
   }
 }
 
 /// The per-request `_meta` of the 2026-07-28 revision (basic/index, "_meta").
 /// Each extension in `extensions` is declared with empty settings, which says
-/// the client understands it.
+/// the client understands it, and a `token` asks for progress.
 fn meta(
   version: String,
   extensions: List(String),
   session: Option(Identity),
+  token: Option(Int),
 ) -> json.Json {
   let capabilities = case extensions {
     [] -> json.object([])
@@ -252,8 +256,16 @@ fn meta(
       ]),
     ),
     #("io.modelcontextprotocol/clientCapabilities", capabilities),
-    ..session_entries(session)
+    ..list.append(session_entries(session), token_entries(token))
   ])
+}
+
+/// The `_meta` member asking for progress under `token`, none without one.
+fn token_entries(token: Option(Int)) -> List(#(String, json.Json)) {
+  case token {
+    None -> []
+    Some(token) -> [#("progressToken", json.int(token))]
+  }
 }
 
 /// The `_meta` member naming the session, none for a client with no session.
@@ -286,9 +298,14 @@ pub fn result_meta(session: Option(Identity)) -> json.Json {
   notification_params([], session)
 }
 
-/// `params` (a JSON object's text) with the session's `_meta` added.
-fn with_session(params: String, session: Option(Identity)) -> String {
-  case session_entries(session) {
+/// `params` (a JSON object's text) with the session's `_meta` added, and a
+/// progress `token`.
+fn with_session(
+  params: String,
+  session: Option(Identity),
+  token: Option(Int),
+) -> String {
+  case list.append(session_entries(session), token_entries(token)) {
     [] -> params
     entries -> jsonrpc.with_meta(params, json.object(entries))
   }
@@ -653,7 +670,7 @@ fn listen_request(
     json.object([#("notifications", json.object(filter))])
     |> json.to_string
   let #(params, headers) =
-    framed(era, "subscriptions/listen", params, [], extensions, session)
+    framed(era, "subscriptions/listen", params, [], extensions, session, None)
   #(jsonrpc.request(id, "subscriptions/listen", params), headers)
 }
 

@@ -105,7 +105,9 @@ Each server entry supports these filtering and timeout options:
   server contributes up to 256 selected tools, and the combined session
   catalogue allows up to 512 operations.
 - `startupTimeoutMs` (default `20000`) and `callTimeoutMs` (default `60000`).
-  Set timeouts in whole milliseconds from `1` to `3600000`.
+  Set timeouts in whole milliseconds from `1` to `3600000`. `callTimeoutMs` is
+  how long a call may go without an answer or a progress report: a server that
+  keeps reporting progress keeps its call running, for at most an hour.
 - `retryMs` (default `30000`). Set the initial backoff before re-probing a
   server that was down when the session prepared.
 

@@ -4,7 +4,8 @@
 //// whitespace-padded params; dropping `sh.albedo/session` or existing
 //// `io.modelcontextprotocol/*` metadata on modern requests or subscriptions;
 //// leaking `_meta` onto sessionless legacy requests, notifications, or `ping`
-//// results; or losing original params or notification fields.
+//// results; losing original params or notification fields; or asking for
+//// progress in a second `_meta` that hides the first, or not at all.
 
 import albedo_ext_mcp/client_protocol as protocol
 import albedo_ext_mcp/http
@@ -99,6 +100,7 @@ pub fn framed_requests_carry_session_identity_and_preserve_params_test() -> Nil 
       [],
       extensions,
       item.session,
+      None,
     )
   let assert Ok(decoded) = json.parse(framed_params, decode.dynamic)
   case item.params_empty {
@@ -128,6 +130,26 @@ pub fn framed_requests_carry_session_identity_and_preserve_params_test() -> Nil 
       assert framed_params == raw_params
     }
   }
+}
+
+pub fn a_progress_token_rides_in_the_requests_one_meta_test() -> Nil {
+  let generator =
+    qcheck.map3(
+      era_gen(),
+      identity_gen(),
+      qcheck.bounded_int(0, 1_000_000),
+      fn(era, session, token) { #(era, session, token) },
+    )
+  use #(era, session, token) <- albedo_property.run(120, generator)
+  let params = json.object([#("value", json.int(token))]) |> json.to_string
+  let #(framed_params, _) =
+    protocol.framed(era, "tools/call", params, [], [], session, Some(token))
+  let assert Ok(decoded) = json.parse(framed_params, decode.dynamic)
+  assert decode.run(decoded, decode.at(["value"], decode.int)) == Ok(token)
+  let assert Ok(meta) =
+    decode.run(decoded, decode.at(["_meta"], decode.dynamic))
+  assert decode.run(meta, decode.at(["progressToken"], decode.int)) == Ok(token)
+  assert_session_meta(meta, session)
 }
 
 pub fn notifications_subscriptions_and_ping_results_carry_session_identity_test() -> Nil {

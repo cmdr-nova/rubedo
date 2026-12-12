@@ -40,6 +40,7 @@ import albedo_ext_mcp/events_manager
 import albedo_ext_mcp/events_rpc
 import albedo_ext_mcp/events_wire
 import albedo_ext_mcp/held_requests
+import albedo_ext_mcp/progress
 import albedo_ext_mcp/resources_ledger
 import albedo_ext_mcp/resources_listing
 import albedo_ext_mcp/resources_rpc
@@ -59,6 +60,7 @@ import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/port.{type Port}
 import gleam/erlang/process.{type Subject}
+import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -224,21 +226,19 @@ fn call_echo(
       #("arguments", json.object([#("message", json.string(message))])),
     ])
     |> json.to_string
-  case client.request_with(opened, "tools/call", params, headers, timeout) {
-    Error(failure) -> Error(failure)
-    Ok(result) -> {
-      let assert Ok(text) =
-        decode.run(
-          result,
-          decode.at(
-            ["content"],
-            decode.at([0], decode.at(["text"], decode.string)),
-          ),
-        )
-      let assert Ok(echoed) = json.parse(text, decode.dynamic)
-      Ok(echoed)
-    }
-  }
+  client.request_with(opened, "tools/call", params, headers, timeout)
+  |> result.map(echoed_by)
+}
+
+/// What the fake echoed in a tool call's result.
+fn echoed_by(result: Dynamic) -> Dynamic {
+  let assert Ok(text) =
+    decode.run(
+      result,
+      decode.at(["content"], decode.at([0], decode.at(["text"], decode.string))),
+    )
+  let assert Ok(echoed) = json.parse(text, decode.dynamic)
+  echoed
 }
 
 fn field(value: Dynamic, key: String, decoder: decode.Decoder(a)) -> a {
@@ -3066,5 +3066,183 @@ pub fn a_held_request_told_its_session_is_gone_ends_the_connection_test() -> Nil
     process.new_selector()
     |> process.select_specific_monitor(down, fn(_) { Nil })
     |> process.selector_receive(10_000)
+  stop(fake)
+}
+
+// ---------------------------------------------------------------------------
+// Progress (2026-07-28 basic/patterns/progress and basic/patterns/cancellation
+// "Timeouts"; 2025-11-25 basic/utilities/progress), on a session server and a
+// stateless one.
+//
+// Defects these catch: a call asking for progress without a
+// `_meta.progressToken`, or with one that is not its own; progress that does
+// not restart the call's idle wait or reach its reporter; a repeated value,
+// progress for a token no request sent, or progress heard on another call's
+// stream or the server's own, keeping a call alive; a call that keeps
+// reporting held past its ceiling, or not cancelled when it ends.
+
+/// Each era's fake flags, and whether it is a 2026-07-28 server.
+const progress_eras = [#([], False), #(["--modern"], True)]
+
+/// Calls echo with `message`, asking for progress, with an `idle` timeout and
+/// a `ceiling`: what the fake echoed, the progress the client reported (oldest
+/// first), and how long the call took in milliseconds.
+fn call_with_progress(
+  opened: client.Client,
+  message: String,
+  idle: Int,
+  ceiling: Int,
+) -> #(Result(Dynamic, client.Failure), List(progress.Progress), Int) {
+  let params =
+    json.object([
+      #("name", json.string("echo")),
+      #("arguments", json.object([#("message", json.string(message))])),
+    ])
+    |> json.to_string
+  let reports = process.new_subject()
+  let started = albedo_clock.monotonic_ms()
+  let outcome =
+    client.request_with_progress(
+      opened,
+      "tools/call",
+      params,
+      [#("Mcp-Param-Message", message)],
+      idle,
+      ceiling,
+      process.send(reports, _),
+    )
+  let took = albedo_clock.monotonic_ms() - started
+  #(result.map(outcome, echoed_by), drain(reports, []), took)
+}
+
+fn drain(reports: Subject(a), held: List(a)) -> List(a) {
+  case process.receive(reports, 0) {
+    Ok(report) -> drain(reports, [report, ..held])
+    Error(Nil) -> list.reverse(held)
+  }
+}
+
+/// The id the fake's one `tools/call` request carried.
+fn call_id(fake: Fake) -> Int {
+  let assert [call] = requests(fake, "tools/call")
+  let assert Some(message) = call.message
+  field(message, "id", decode.int)
+}
+
+/// Whether the client cancelled the call with `id` as its era asks: a
+/// 2026-07-28 server has the call's stream closed, and a session server is
+/// sent `notifications/cancelled` naming it.
+fn cancelled_call(fake: Fake, id: Int, modern: Bool) -> Bool {
+  case modern {
+    True ->
+      list.any(seen(fake), fn(entry) {
+        entry.verb == "CLOSED"
+        && option.map(entry.message, field(_, "id", decode.int)) == Some(id)
+      })
+    False ->
+      list.any(requests(fake, "notifications/cancelled"), fn(entry) {
+        option.map(entry.message, field(
+          _,
+          "params",
+          decode.at(["requestId"], decode.int),
+        ))
+        == Some(id)
+      })
+  }
+}
+
+pub fn progress_keeps_a_call_alive_past_its_idle_wait_test() -> Nil {
+  use #(flags, _) <- list.each(progress_eras)
+  let fake = fake(flags)
+  let opened = open(fake)
+  let #(outcome, reported, _) =
+    call_with_progress(opened, "progress", 1000, 30_000)
+  let assert Ok(echoed) = outcome
+  assert field(echoed, "echoed", decode.string) == "progress"
+  assert list.map(reported, fn(update) { update.progress })
+    == [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0]
+  assert list.all(reported, fn(update) { update.total == Some(10.0) })
+  let assert [first, ..] = reported
+  assert first.message == Some("step 1 of 10")
+  let assert [call] = requests(fake, "tools/call")
+  let assert Some(message) = call.message
+  let meta = field(message, "params", decode.at(["_meta"], decode.dynamic))
+  assert field(meta, "progressToken", decode.int) == call_id(fake)
+  client.close(opened)
+  stop(fake)
+}
+
+pub fn progress_that_does_not_advance_lets_a_call_time_out_test() -> Nil {
+  use #(flags, modern) <- list.each(progress_eras)
+  let fake = fake(flags)
+  let opened = open(fake)
+  let #(outcome, reported, took) =
+    call_with_progress(opened, "stalled", 1000, 30_000)
+  assert outcome == Error(client.Timeout)
+  // The first repeat of the call's own token counts once, and the token no
+  // request sent never does.
+  assert list.map(reported, fn(update) { update.progress }) == [1.0]
+  assert took < 5000
+  let id = call_id(fake)
+  await(
+    fn() { cancelled_call(fake, id, modern) },
+    "the stalled call was not cancelled",
+    10_000,
+  )
+  client.close(opened)
+  stop(fake)
+}
+
+pub fn progress_heard_on_another_stream_does_not_keep_a_call_alive_test() -> Nil {
+  use #(flags, _) <- list.each(progress_eras)
+  let fake = fake(flags)
+  let opened = open(fake)
+  let _ = watched(opened)
+  let assert Ok(True) =
+    decode.run(ask(fake, json.object([#("streams", json.null())])), decode.bool)
+  let caller = process.new_subject()
+  process.spawn(fn() {
+    process.send(caller, call_with_progress(opened, "silent", 1500, 30_000))
+  })
+  await(
+    fn() { requests(fake, "tools/call") != [] },
+    "the silent call was not sent",
+    10_000,
+  )
+  // Another call reports the silent one's progress for four seconds, on its
+  // own stream and on the server's.
+  let misdirected = "for:" <> int.to_string(call_id(fake))
+  let assert Ok(_) =
+    call_echo(
+      opened,
+      misdirected,
+      [#("Mcp-Param-Message", misdirected)],
+      10_000,
+    )
+  let assert Ok(#(outcome, reported, took)) = process.receive(caller, 10_000)
+  assert outcome == Error(client.Timeout)
+  assert reported == []
+  assert took < 3000
+  client.close(opened)
+  stop(fake)
+}
+
+pub fn progress_does_not_hold_a_call_past_its_ceiling_test() -> Nil {
+  use #(flags, modern) <- list.each(progress_eras)
+  let fake = fake(flags)
+  let opened = open(fake)
+  let #(outcome, reported, took) =
+    call_with_progress(opened, "endless", 1000, 3000)
+  assert outcome == Error(client.Timeout)
+  assert took >= 3000
+  assert took < 8000
+  assert list.length(reported) > 5
+  let id = call_id(fake)
+  await(
+    fn() { cancelled_call(fake, id, modern) },
+    "the endless call was not cancelled",
+    10_000,
+  )
+  client.close(opened)
   stop(fake)
 }

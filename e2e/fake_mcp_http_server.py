@@ -479,6 +479,8 @@ class Handler(BaseHTTPRequestHandler):
         return {"tools": tools[1:] if cursor else tools}
 
     def call(self, id: Any, params: dict[str, Any]) -> None:
+        if self.progressed(id, params, {}):
+            return
         self.start_events()
         message = params["arguments"].get("message")
         if message == "hang":
@@ -499,6 +501,66 @@ class Handler(BaseHTTPRequestHandler):
         self.event({"jsonrpc": "2.0", "id": asked, "method": "roots/list"})
         answer = self.mcp_server.answer(asked) or {}
         self.event(reply(id, echoed(params, answer.get("error", {}).get("code"))))
+
+    def progressed(
+        self, id: Any, params: dict[str, Any], result: dict[str, Any]
+    ) -> bool:
+        """Answers a call whose message names a progress pattern, on its own
+        SSE stream with notifications 200 ms apart under the call's
+        `progressToken`. "progress" reports ten steps of ten, then echoes with
+        `result`'s fields; "stalled" repeats one value for the call's token
+        and advances a token no request sent; "endless" advances the call's
+        token; "silent" reports nothing, writing an SSE comment instead. The
+        last three go on until the client cancels the call or closes its
+        stream, which is recorded as a CLOSED entry naming the call's id. A
+        message "for:N" reports request N's progress instead (`misdirected`).
+        False for any other message."""
+        pattern = params["arguments"].get("message")
+        if isinstance(pattern, str) and pattern.startswith("for:"):
+            self.misdirected(id, params, int(pattern.removeprefix("for:")))
+            return True
+        if pattern not in ("progress", "stalled", "endless", "silent"):
+            return False
+        token = (params.get("_meta") or {}).get("progressToken")
+        self.start_events()
+        step = 0
+        try:
+            while not self.cancelled(id):
+                if pattern == "progress" and step == 10:
+                    self.event(reply(id, {**result, **echoed(params)}))
+                    return True
+                step += 1
+                if pattern == "silent":
+                    self.wfile.write(b": waiting\n\n")
+                    self.wfile.flush()
+                elif token is not None:
+                    for update in progress_updates(pattern, token, step):
+                        self.event(update)
+                time.sleep(0.2)
+        except OSError:
+            pass
+        self.mcp_server.seen.append({"verb": "CLOSED", "message": {"id": id}})
+        return True
+
+    def misdirected(self, id: Any, params: dict[str, Any], token: int) -> None:
+        """Reports progress for request `token` for four seconds, 200 ms apart,
+        both on this call's own stream and on the server's own stream, then
+        echoes."""
+        self.start_events()
+        for step in range(1, 21):
+            update = {
+                "jsonrpc": "2.0",
+                "method": "notifications/progress",
+                "params": {"progressToken": token, "progress": step},
+            }
+            self.event(update)
+            self.mcp_server.push(update)
+            time.sleep(0.2)
+        self.event(reply(id, echoed(params)))
+
+    def cancelled(self, id: Any) -> bool:
+        with self.mcp_server.answered:
+            return ("cancelled", id) in self.mcp_server.answers
 
     def drop(self, id: Any, params: dict[str, Any]) -> None:
         """Primes the stream, sends a progress event, then closes the
@@ -555,6 +617,18 @@ class Handler(BaseHTTPRequestHandler):
                 id, error={"code": -32002, "message": "resource not found"}
             )
         return self.json(id, {"contents": [{"uri": uri, "text": resources[uri]}]})
+
+    def _modern_tools_call(self, id: Any, params: dict[str, Any]) -> None:
+        """Echo a tool call whose `Mcp-Param-Message` header mirrors its
+        message, or report its progress pattern."""
+        if self.headers.get("mcp-param-message") != params["arguments"].get("message"):
+            self.json(
+                id,
+                error={"code": -32020, "message": "Mcp-Param-Message"},
+                status=400,
+            )
+        elif not self.progressed(id, params, {"resultType": "complete"}):
+            self.json(id, {"resultType": "complete", **echoed(params)})
 
     def _modern_subscriptions_listen(self, id: Any, params: dict[str, Any]) -> None:
         self.start_events()
@@ -619,15 +693,7 @@ class Handler(BaseHTTPRequestHandler):
             page.update(resultType="complete", ttlMs=0, cacheScope="private")
             return self.json(id, page)
         if method == "tools/call":
-            if self.headers.get("mcp-param-message") != params["arguments"].get(
-                "message"
-            ):
-                return self.json(
-                    id,
-                    error={"code": -32020, "message": "Mcp-Param-Message"},
-                    status=400,
-                )
-            return self.json(id, {"resultType": "complete", **echoed(params)})
+            return self._modern_tools_call(id, params)
         if method == "subscriptions/listen":
             return self._modern_subscriptions_listen(id, params)
         return self.json(
@@ -1058,6 +1124,20 @@ def timestamp_ms(occurrence: dict[str, Any]) -> int:
         )
     except ValueError:
         return 0
+
+
+def progress_updates(pattern: str, token: Any, step: int) -> list[dict[str, Any]]:
+    """The notifications one step of a progress pattern sends."""
+
+    def update(token: Any, progress: int, **extra: Any) -> dict[str, Any]:
+        params = {"progressToken": token, "progress": progress, **extra}
+        return {"jsonrpc": "2.0", "method": "notifications/progress", "params": params}
+
+    if pattern == "progress":
+        return [update(token, step, total=10, message=f"step {step} of 10")]
+    if pattern == "stalled":
+        return [update(token, 1), update(token + 1000, step)]
+    return [update(token, step)]
 
 
 def echoed(params: dict[str, Any], roots: Any = None) -> dict[str, Any]:

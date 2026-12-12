@@ -13,6 +13,7 @@
 
 import albedo_clock
 import albedo_ext_mcp/channels_wire
+import albedo_ext_mcp/client_progress.{type Reporting, Reporting}
 import albedo_ext_mcp/client_protocol.{
   type Channel, type Era, type Frames, Closed, Exited, Frames, Legacy, Line,
   Modern, Other,
@@ -23,6 +24,7 @@ import albedo_ext_mcp/client_subscriptions.{
 import albedo_ext_mcp/held_requests
 import albedo_ext_mcp/http
 import albedo_ext_mcp/jsonrpc.{type Incoming, type Rejection}
+import albedo_ext_mcp/progress
 import albedo_http/buffered
 import albedo_http/route
 import albedo_ports
@@ -156,6 +158,7 @@ type Message {
     headers: List(#(String, String)),
     extensions: List(String),
     timeout: Int,
+    progress: Option(Reporting),
     reply: Subject(Result(Dynamic, Failure)),
   )
   Expired(id: Int)
@@ -186,8 +189,10 @@ type Message {
   FromChannel(Channel)
   /// The session id an HTTP response assigned.
   Session(id: String)
-  /// The messages of one frame, and its size in bytes.
-  Received(messages: List(Incoming), size: Int)
+  /// The messages of one frame of `size` bytes that an HTTP worker heard on
+  /// the response stream of `request`, or with None on any other stream: the
+  /// server's own, or a POST that carried no request.
+  Received(request: Option(Int), messages: List(Incoming), size: Int)
   /// A worker finished its POST; `id` is the request it carried, if any.
   Posted(worker: Pid, id: Option(Int), outcome: http.Outcome)
   /// A worker's POST was refused for want of a sign-in.
@@ -271,6 +276,8 @@ type State {
     startup_ms: Int,
     next_id: Int,
     pending: Dict(Int, Pending),
+    /// The pending requests that asked for progress.
+    watched: client_progress.Watches,
     opening: Option(Opening),
     era: Option(Era),
     capabilities: Dynamic,
@@ -519,7 +526,26 @@ pub fn request_with(
   parameters: List(#(String, String)),
   timeout: Int,
 ) -> Result(Dynamic, Failure) {
-  send_call(client, method, params, parameters, [], timeout)
+  send_call(client, method, params, parameters, [], timeout, None)
+}
+
+/// `request_with`, asking the server to report progress under a token of the
+/// client's own (2026-07-28 basic/patterns/progress). `timeout` becomes an
+/// idle wait: each notification that moves the request forward goes to
+/// `report` and restarts it, and none keeps the request waiting past
+/// `ceiling` ms in all. `report` runs in the client's process, so it must not
+/// block: send what it is given to a process of the caller's.
+pub fn request_with_progress(
+  client: Client,
+  method: String,
+  params: String,
+  parameters: List(#(String, String)),
+  timeout: Int,
+  ceiling: Int,
+  report: fn(progress.Progress) -> Nil,
+) -> Result(Dynamic, Failure) {
+  let reporting = Reporting(int.max(ceiling, timeout), report)
+  send_call(client, method, params, parameters, [], timeout, Some(reporting))
 }
 
 /// `request_with` for a request that declares the client understands
@@ -535,7 +561,7 @@ pub fn request_with_extensions(
   extensions: List(String),
   timeout: Int,
 ) -> Result(Dynamic, Failure) {
-  send_call(client, method, params, parameters, extensions, timeout)
+  send_call(client, method, params, parameters, extensions, timeout, None)
 }
 
 fn send_call(
@@ -545,11 +571,13 @@ fn send_call(
   parameters: List(#(String, String)),
   extensions: List(String),
   timeout: Int,
+  progress: Option(Reporting),
 ) -> Result(Dynamic, Failure) {
-  let wait = albedo_clock.delay_ms(timeout) + 1000
+  let longest = option.map(progress, fn(asked) { asked.ceiling })
+  let wait = albedo_clock.delay_ms(option.unwrap(longest, timeout)) + 1000
   case
     actor_call.try_call(client.subject, wait, fn(reply) {
-      Call(method, params, parameters, extensions, timeout, reply)
+      Call(method, params, parameters, extensions, timeout, progress, reply)
     })
   {
     Ok(outcome) -> outcome
@@ -673,6 +701,7 @@ fn run(
           startup_ms:,
           next_id: 0,
           pending: dict.new(),
+          watched: client_progress.new(),
           opening: Some(Opening(started, None, Unsent, None)),
           era: None,
           capabilities: dynamic.properties([]),
@@ -722,6 +751,7 @@ fn probe(state: State) -> Result(State, String) {
     [],
     [],
     wait,
+    None,
     Some(Modern(protocol.newest_modern_version)),
   ))
   update_opening(state, fn(opening) { Opening(..opening, probe: Some(id)) })
@@ -830,7 +860,7 @@ fn denied(state: State, id: Option(Int), reason: String) -> Result(State, Nil) {
 /// Handles one message; an Error ends the connection for that reason.
 fn handle(state: State, message: Message) -> Result(State, String) {
   case message {
-    Call(method, params, headers, extensions, timeout, reply) ->
+    Call(method, params, headers, extensions, timeout, progress, reply) ->
       send_request(
         state,
         Caller(reply),
@@ -839,6 +869,7 @@ fn handle(state: State, message: Message) -> Result(State, String) {
         headers,
         extensions,
         timeout,
+        progress,
         state.era,
       )
     Expired(id) -> expire(state, id)
@@ -876,7 +907,9 @@ fn handle(state: State, message: Message) -> Result(State, String) {
     FromChannel(Closed) -> Error("the MCP server closed the connection")
     FromChannel(Other) -> Ok(state)
     Session(id) -> Ok(apply_session(state, id))
-    Received(messages, size) -> received(state, messages, size)
+    Received(request, messages, size) ->
+      list.filter(messages, client_progress.related(_, request))
+      |> received(state, _, size)
     Posted(worker, id, outcome) ->
       posted(retire_post(state, worker, id), id, outcome)
     // `loop` answers these itself, since one can end the connection.
@@ -969,7 +1002,9 @@ fn step(state: State, next: Step) -> Result(State, String) {
   }
 }
 
-/// Sends one request framed for `era`: none for `initialize`.
+/// Sends one request framed for `era`: none for `initialize`. With
+/// `progress`, its ceiling and where to report, it asks for progress under
+/// its own id as the token.
 fn send_request(
   state: State,
   waiter: Waiter,
@@ -978,19 +1013,38 @@ fn send_request(
   parameters: List(#(String, String)),
   extensions: List(String),
   timeout: Int,
+  progress: Option(Reporting),
   era: Option(Era),
 ) -> Result(State, String) {
   let id = state.next_id
+  // Read before the timer starts: a timer that fires on time is past `due`.
+  let now = albedo_clock.monotonic_ms()
   let timer = albedo_clock.send_after(state.subject, timeout, Expired(id))
+  let watched =
+    client_progress.watch(state.watched, id, timeout, progress, now, fn(ms) {
+      albedo_clock.send_after(state.subject, ms, Expired(id))
+    })
   let state =
     State(
       ..state,
       next_id: id + 1,
       pending: dict.insert(state.pending, id, Pending(waiter, timer)),
+      watched:,
     )
+  let token = option.map(progress, fn(_) { id })
   let #(params, headers) =
-    protocol.framed(era, method, params, parameters, extensions, state.session)
-  send(state, Some(id), jsonrpc.request(id, method, params), headers, timeout)
+    protocol.framed(
+      era,
+      method,
+      params,
+      parameters,
+      extensions,
+      state.session,
+      token,
+    )
+  let frame = jsonrpc.request(id, method, params)
+  let longest = option.map(progress, fn(asked) { asked.ceiling })
+  send(state, Some(id), frame, headers, option.unwrap(longest, timeout))
 }
 
 /// Sends one frame. Over HTTP a worker posts it; `id` is the request it
@@ -1015,7 +1069,7 @@ fn send(
         _ -> False
       }
       let in_session = session != None
-      let sink = sink(owner)
+      let sink = sink(owner, id)
       let auth_callbacks =
         option.map(auth, fn(auth) { #(auth.token, auth.challenged) })
       let worker =
@@ -1065,10 +1119,10 @@ fn current_token(auth: Option(Auth)) -> Option(String) {
   })
 }
 
-fn sink(owner: Subject(Message)) -> http.Sink {
+fn sink(owner: Subject(Message), request: Option(Int)) -> http.Sink {
   http.Sink(
     received: fn(messages, size) {
-      process.send(owner, Received(messages, size))
+      process.send(owner, Received(request, messages, size))
     },
     session: fn(id) { process.send(owner, Session(id)) },
   )
@@ -1084,6 +1138,11 @@ fn notify(
 }
 
 fn expire(state: State, id: Int) -> Result(State, String) {
+  let now = albedo_clock.monotonic_ms()
+  use <- bool.guard(
+    client_progress.restarted(state.watched, id, now),
+    Ok(state),
+  )
   case dict.get(state.pending, id), state.opening {
     Error(Nil), _ -> Ok(state)
     // A stdio server left the probe unanswered: try `initialize` too.
@@ -1124,7 +1183,11 @@ fn forget(state: State, id: Int) -> State {
     }
     Error(Nil) -> Nil
   }
-  State(..state, pending: dict.delete(state.pending, id))
+  State(
+    ..state,
+    pending: dict.delete(state.pending, id),
+    watched: client_progress.forget(state.watched, id),
+  )
 }
 
 /// Stops the HTTP worker still waiting on a request that timed out.
@@ -1166,6 +1229,7 @@ fn hold_request(
       parameters,
       extensions,
       state.session,
+      None,
     )
   let frame = jsonrpc.request(id, method, params)
   let state = State(..state, next_id: id + 1)
@@ -1304,7 +1368,34 @@ fn receive(
     // leaves this process.
     jsonrpc.Notification("notifications/claude/channel", params) ->
       Ok(receive_channel(state, params))
+    jsonrpc.Notification("notifications/progress", params) ->
+      Ok(progressed(state, params))
     jsonrpc.Notification(method, params) -> tagged(state, method, params, size)
+  }
+}
+
+/// Restarts the wait of the request a progress notification names, when the
+/// notification moves that request forward. One for a request that did not
+/// ask for progress, or that does not advance, changes nothing.
+fn progressed(state: State, params: Dynamic) -> State {
+  let now = albedo_clock.monotonic_ms()
+  let found = {
+    use #(watched, id, wait) <- result.try(client_progress.progressed(
+      state.watched,
+      params,
+      now,
+    ))
+    use pending <- result.map(dict.get(state.pending, id))
+    #(watched, id, wait, pending)
+  }
+  case found {
+    Ok(#(watched, id, wait, pending)) -> {
+      process.cancel_timer(pending.timer)
+      let timer = albedo_clock.send_after(state.subject, wait, Expired(id))
+      let pending = dict.insert(state.pending, id, Pending(..pending, timer:))
+      State(..state, pending:, watched:)
+    }
+    Error(Nil) -> state
   }
 }
 
@@ -1436,6 +1527,7 @@ fn handshake(state: State) -> Result(State, String) {
         [],
         [],
         state.startup_ms,
+        None,
         None,
       ))
       update_opening(state, fn(opening) {
@@ -1627,7 +1719,7 @@ fn stream(
       let headers = protocol.post_headers(base, session, state.era, headers)
       let in_session = session != None
       let owner = state.subject
-      let sink = sink(owner)
+      let sink = sink(owner, None)
       Some(
         spawn_routed(fn() {
           let auth_callbacks =

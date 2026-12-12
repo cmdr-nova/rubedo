@@ -188,3 +188,81 @@ fn legacy_server() -> String {
   ]
   |> string.join("\n")
 }
+
+/// A server that keeps reporting progress is cancelled by the client at the
+/// call's ceiling. Over stdio nothing else bounds the call: an HTTP worker's
+/// own deadline would hide a client that forgot its ceiling.
+pub fn progress_cannot_keep_a_stdio_call_past_its_ceiling_test() -> Nil {
+  let assert Ok(python) = albedo_ports.find_executable("python3")
+  let assert Ok(connection) =
+    client.start(
+      client.Stdio(
+        python,
+        ["-c", progress_server()],
+        subprocess.exact_environment([], ["PATH", "HOME", "TMPDIR"]),
+      ),
+      startup_ms,
+      process.self(),
+    )
+  let started = albedo_clock.monotonic_ms()
+  let outcome =
+    client.request_with_progress(
+      connection,
+      "tools/call",
+      "{\"name\":\"endless\",\"arguments\":{}}",
+      [],
+      500,
+      1500,
+      fn(_) { Nil },
+    )
+  let took = albedo_clock.monotonic_ms() - started
+  outcome |> should.equal(Error(client.Timeout))
+  { took >= 1500 } |> should.be_true
+  let assert Ok(cancelled) =
+    client.request(
+      connection,
+      "tools/call",
+      "{\"name\":\"cancelled\",\"arguments\":{}}",
+      call_ms,
+    )
+  decode.run(cancelled, decode.at(["cancelled"], decode.int))
+  |> should.equal(Ok(1))
+  client.close(connection)
+  await_end(client.pid(connection))
+}
+
+/// A 2025-11-25 server whose `endless` tool reports progress every 100 ms
+/// under its call's token until the client cancels it, and whose `cancelled`
+/// tool answers how many calls the client cancelled.
+fn progress_server() -> String {
+  [
+    "import json, sys, threading",
+    "lock = threading.Lock()",
+    "stops = {}",
+    "def send(o):",
+    "    with lock:",
+    "        sys.stdout.write(json.dumps(o) + '\\n')",
+    "        sys.stdout.flush()",
+    "def report(token, stop):",
+    "    step = 0",
+    "    while not stop.wait(0.1):",
+    "        step += 1",
+    "        send({'jsonrpc': '2.0', 'method': 'notifications/progress', 'params': {'progressToken': token, 'progress': step}})",
+    "for line in sys.stdin:",
+    "    m = json.loads(line)",
+    "    i, method, params = m.get('id'), m.get('method'), m.get('params') or {}",
+    "    if method == 'server/discover':",
+    "        send({'jsonrpc': '2.0', 'id': i, 'error': {'code': -32601, 'message': 'Method not found'}})",
+    "    elif method == 'initialize':",
+    "        send({'jsonrpc': '2.0', 'id': i, 'result': {'protocolVersion': '2025-11-25', 'capabilities': {'tools': {}}, 'serverInfo': {'name': 'fake', 'version': '1'}}})",
+    "    elif method == 'notifications/cancelled':",
+    "        stops[params['requestId']].set()",
+    "    elif method == 'tools/call' and params['name'] == 'endless':",
+    "        stops[i] = threading.Event()",
+    "        threading.Thread(target=report, args=(params['_meta']['progressToken'], stops[i]), daemon=True).start()",
+    "    elif method == 'tools/call':",
+    "        done = sum(stop.is_set() for stop in stops.values())",
+    "        send({'jsonrpc': '2.0', 'id': i, 'result': {'cancelled': done}})",
+  ]
+  |> string.join("\n")
+}

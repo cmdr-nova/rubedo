@@ -105,9 +105,41 @@ Server names, descriptions, and results are untrusted data. An interrupted or
 failed call may still have caused external effects, so inspect state before
 retrying. Tool-reported errors set `isError`, while host failures raise
 `McpError`. [`dispatch.gleam`](src/albedo_ext_mcp/dispatch.gleam) builds
-requests and rejects responses over 4 MiB. `bundle.call` kills timed-out workers
-250 ms after the operation timeout and closes that client because an unanswered
-request leaves the connection in an unknown state.
+requests and rejects responses over 4 MiB.
+
+### Progress and timeouts
+
+Every operation call (`tools/call`, `resources/read`, `prompts/get`) asks for
+progress with `_meta.progressToken` set to its own JSON-RPC id
+([2026-07-28 basic/patterns/progress](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/progress)),
+merged into the per-request `_meta` of a 2026-07-28 server. A call's
+`callTimeoutMs` is therefore an idle wait, as the revision's cancellation page
+allows ("Timeouts"): each `notifications/progress` that names a pending call and
+raises its `progress` restarts the wait. A call never waits past its ceiling,
+`dispatch.ceiling_ms` (one hour) from when it was sent, however much progress
+arrives. When either wait ends, the client cancels the call as any timeout does:
+`notifications/cancelled` over stdio, a socket, or a 2025 session, and closing
+the call's stream on a 2026-07-28 HTTP server.
+
+Notifications are untrusted.
+[`progress.gleam`](src/albedo_ext_mcp/progress.gleam) keeps an integer token, a
+`progress` and `total` a float holds exactly, and a `message` cut at 256
+scalars. Terminal escape sequences (ECMA-48 control sequences and strings) are
+dropped whole, so no `[31m` survives as text, and every control character (Cc),
+line or paragraph separator, and bidirectional control (Bidi_Control, including
+U+061C, U+200E and U+200F) becomes a space. A notification for a token no
+pending call sent, or one that does not raise its call's progress, is dropped.
+Over HTTP a notification counts only on the response stream of the call its
+token names, a 2025 session's resumed stream included, never on another call's
+stream or the server's own GET or `subscriptions/listen` stream
+(`client.related`): a 2026-07-28 server's request-scoped notifications "MUST
+relate to the originating client request" and do not travel on the listen stream
+(basic/transports/streamable-http), and a 2025-11-25 server's SHOULD.
+
+`bundle.call` runs each call in a worker. It kills the worker 250 ms after the
+client should have answered, restarting that guard on each progress the client
+reports, and closes the client: an unanswered request leaves the connection in
+an unknown state.
 
 Session-owned clients (configured bundles, editor overlays, offline-recovery
 probes, Events workers and RPCs, and channel listeners) identify their session

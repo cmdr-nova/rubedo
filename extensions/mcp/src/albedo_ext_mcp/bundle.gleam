@@ -10,6 +10,7 @@ import albedo_ext_mcp/connection.{type Link}
 import albedo_ext_mcp/dispatch
 import albedo_ext_mcp/endpoint.{type Seams}
 import albedo_ext_mcp/preparation.{type Joined}
+import albedo_ext_mcp/progress
 import albedo_ext_mcp/secrets
 import albedo_ext_mcp/servers
 import albedo_ext_mcp/watcher.{type Watcher}
@@ -23,6 +24,7 @@ import albedo_sdk/worker
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/process
+import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None}
@@ -615,35 +617,51 @@ pub fn server(
   }
 }
 
-/// Runs the call in a worker this caller kills at the operation's deadline,
-/// closing the server's client with it: a request the server never answered
-/// leaves its connection in an unknown state.
+/// What the caller of a dispatched call hears while it waits.
+type Heard {
+  Finished(Result(Dynamic, client.Failure))
+  Progressed(progress.Progress)
+  WorkerDown
+}
+
+/// Runs the call in a worker this caller kills, closing the server's client
+/// with it, once the worker has gone the operation's timeout without an
+/// answer or progress, or past its deadline: a request the server never
+/// answered leaves its connection in an unknown state. The client expires the
+/// request itself just before, so this stops a client that stopped answering.
 fn timed_dispatch(
   operation: catalogue.Operation,
   server: endpoint.Endpoint,
   arguments: Dynamic,
 ) -> Result(Dynamic, client.Failure) {
   let results = process.new_subject()
+  let progressed = process.new_subject()
   let worker =
     network_context.spawn_unlinked(fn() {
       albedo_protect.attempt(fn() {
-        dispatch.dispatch(operation, server.client, arguments)
+        dispatch.dispatch(operation, server.client, arguments, process.send(
+          progressed,
+          _,
+        ))
       })
       |> result.unwrap(Error(lost))
       |> process.send(results, _)
     })
   let monitor = process.monitor(worker)
-  let outcome =
+  let selector =
     process.new_selector()
-    |> process.select_map(results, Ok)
-    |> process.select_specific_monitor(monitor, fn(_) { Error(Nil) })
-    |> process.selector_receive(albedo_clock.delay_ms(operation.timeout + 250))
-  case outcome {
-    Ok(Ok(result)) -> {
+    |> process.select_map(results, Finished)
+    |> process.select_map(progressed, Progressed)
+    |> process.select_specific_monitor(monitor, fn(_) { WorkerDown })
+  let idle = albedo_clock.delay_ms(operation.timeout + 250)
+  let deadline =
+    albedo_clock.monotonic_ms()
+    + albedo_clock.delay_ms(dispatch.deadline(operation) + 250)
+  case await_dispatch(selector, idle, deadline) {
+    Ok(result) -> {
       process.demonitor_process(monitor)
       result
     }
-    Ok(Error(Nil)) -> Error(lost)
     Error(Nil) -> {
       process.kill(worker)
       let _down =
@@ -655,6 +673,23 @@ fn timed_dispatch(
       endpoint.close(server)
       Error(client.Timeout)
     }
+  }
+}
+
+/// The dispatched call's result, waiting `idle` ms again after each progress
+/// report and never past `deadline`, a monotonic time. Error when the wait
+/// runs out.
+fn await_dispatch(
+  selector: process.Selector(Heard),
+  idle: Int,
+  deadline: Int,
+) -> Result(Result(Dynamic, client.Failure), Nil) {
+  let left = deadline - albedo_clock.monotonic_ms()
+  case process.selector_receive(selector, int.max(int.min(idle, left), 0)) {
+    Ok(Progressed(_)) -> await_dispatch(selector, idle, deadline)
+    Ok(Finished(result)) -> Ok(result)
+    Ok(WorkerDown) -> Ok(Error(lost))
+    Error(Nil) -> Error(Nil)
   }
 }
 

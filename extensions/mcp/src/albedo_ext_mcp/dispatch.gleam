@@ -5,26 +5,42 @@
 import albedo_ext_mcp/catalogue
 import albedo_ext_mcp/client
 import albedo_ext_mcp/param_headers
+import albedo_ext_mcp/progress
 import albedo_model as types
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/int
 import gleam/json
 import gleam/list
 import gleam/string
 
 const max_result_bytes = 4_194_304
 
+/// The longest an operation may run while its server keeps reporting
+/// progress, counted from when it was sent.
+pub const ceiling_ms = 3_600_000
+
+/// How long a call to `operation` may wait in all: its own timeout when that
+/// is longer than the ceiling.
+pub fn deadline(operation: catalogue.Operation) -> Int {
+  int.max(operation.timeout, ceiling_ms)
+}
+
 /// Sends `operation` with `arguments` to its server's client: a tool call,
 /// a resource read by `uri`, or a prompt by `name` with its `arguments`.
+/// Each asks for progress, which goes to `report`, so its timeout is the
+/// longest it may wait without hearing any, up to its `deadline`. `report`
+/// runs in the client's process and must not block.
 pub fn dispatch(
   operation: catalogue.Operation,
   connection: client.Client,
   arguments: Dynamic,
+  report: fn(progress.Progress) -> Nil,
 ) -> Result(Dynamic, client.Failure) {
   case operation.kind {
     catalogue.Tool ->
-      client.request_with(
+      client.request_with_progress(
         connection,
         "tools/call",
         encode(
@@ -35,6 +51,8 @@ pub fn dispatch(
         ),
         param_headers.values(operation.headers, arguments),
         operation.timeout,
+        deadline(operation),
+        report,
       )
     catalogue.Resource ->
       case decode.run(arguments, decode.at(["uri"], decode.string)) {
@@ -43,7 +61,8 @@ pub fn dispatch(
             connection,
             "resources/read",
             [#("uri", dynamic.string(uri))],
-            operation.timeout,
+            operation,
+            report,
           )
         Error(_) -> Error(invalid_arguments)
       }
@@ -57,7 +76,8 @@ pub fn dispatch(
               #("name", dynamic.string(name)),
               #("arguments", prompt_arguments),
             ],
-            operation.timeout,
+            operation,
+            report,
           )
         Error(_) -> Error(invalid_arguments)
       }
@@ -85,9 +105,18 @@ fn request(
   connection: client.Client,
   method: String,
   params: List(#(String, Dynamic)),
-  timeout: Int,
+  operation: catalogue.Operation,
+  report: fn(progress.Progress) -> Nil,
 ) -> Result(Dynamic, client.Failure) {
-  client.request(connection, method, encode(object(params)), timeout)
+  client.request_with_progress(
+    connection,
+    method,
+    encode(object(params)),
+    [],
+    operation.timeout,
+    deadline(operation),
+    report,
+  )
 }
 
 /// A server's result as JSON, when it is within the safe output limit.
