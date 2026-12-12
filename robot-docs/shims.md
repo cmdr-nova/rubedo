@@ -30,4 +30,4 @@ flags as described in the wrapper. See `CARGO` in
 - [All topics](README.md)
 - [Change guidance](contributing.md)
 - [The detached kernel](kernel.md)
-- [Direnv](direnv.md)
+- [Direnv](../extensions/direnv/README.md)

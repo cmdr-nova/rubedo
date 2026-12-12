@@ -56,7 +56,7 @@ follow [wiki authoring instructions](AGENTS.md) and
 - [Image generation](../extensions/imagegen/README.md): drivers, references,
   output, and recovery.
 - [Command shims](shims.md): Nix and Cargo wrappers on job `PATH`.
-- [Direnv](direnv.md): workspace environment updates.
+- [Direnv](../extensions/direnv/README.md): workspace environment updates.
 
 ## Extensions and commands
 

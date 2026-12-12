@@ -1,15 +1,9 @@
-"""direnv for the model's jobs: before each `run()`, the kernel's environment
-catches up with the .envrc direnv would load for the kernel's folder, as
-direnv's shell hook does before each prompt (robot-docs/direnv.md). The kernel
-is the shell: os.chdir into another project loads that one's .envrc, and
-leaving it unloads it.
+"""Refresh the kernel's environment for its current directory before run().
 
-direnv decides what loads: a file the person allowed loads, a blocked or
-denied one does not. `direnv export json` answers only what changed since the
-last call (the DIRENV_* variables it leaves in the environment say what it
-loaded), so an unchanged .envrc costs a few milliseconds and an edited one
-reloads by itself. Jobs inherit os.environ, so every program the kernel starts
-afterwards sees the same environment."""
+direnv tracks what it loaded in DIRENV_* variables. Keeping those in
+os.environ lets the next export reload an edited .envrc or unload it
+after os.chdir leaves the project. See extensions/direnv/README.md.
+"""
 
 import json
 import os
@@ -21,6 +15,8 @@ lazy import shutil
 lazy import tempfile
 
 import albedo_trace
+from albedo_api import PythonApi
+from albedo_plugins import run
 
 # seconds a first evaluation may take: a `use flake` .envrc builds a dev shell
 TIMEOUT = 600
@@ -38,6 +34,11 @@ class _State:
 
 
 _STATE = _State()
+
+
+def setup(_api: PythonApi) -> dict[str, object]:
+    run.on_prepare_environment(refresh)
+    return {}
 
 
 def _decode_export(stdout: str) -> dict[str, object]:

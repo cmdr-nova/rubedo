@@ -23,6 +23,7 @@ packages = [
   { name = "albedo_ext_colab", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_sdk", "gleam_json", "gleam_stdlib"], source = "local", path = "../../extensions/colab" },
   { name = "albedo_ext_commands", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_sdk", "gleam_http", "gleam_json", "gleam_stdlib"], source = "local", path = "../../extensions/commands" },
   { name = "albedo_ext_cua", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_sdk", "gleam_stdlib"], source = "local", path = "../../extensions/cua" },
+  { name = "albedo_ext_direnv", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_sdk", "gleam_stdlib"], source = "local", path = "../../extensions/direnv" },
   { name = "albedo_ext_discord", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_bytes", "albedo_clock", "albedo_http", "albedo_json", "albedo_ports", "albedo_process", "albedo_protect", "albedo_questions", "albedo_sdk", "albedo_sqlite", "gleam_erlang", "gleam_http", "gleam_json", "gleam_otp", "gleam_stdlib", "mist", "sqlight"], source = "local", path = "../../extensions/discord" },
   { name = "albedo_ext_exa", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_bytes", "albedo_http", "albedo_sdk", "gleam_json", "gleam_stdlib"], source = "local", path = "../../extensions/exa" },
   { name = "albedo_ext_files", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_sdk", "gleam_json", "gleam_stdlib"], source = "local", path = "../../extensions/files" },
@@ -133,6 +134,7 @@ albedo_ext_codex = { path = "../../extensions/codex" }
 albedo_ext_colab = { path = "../../extensions/colab" }
 albedo_ext_commands = { path = "../../extensions/commands" }
 albedo_ext_cua = { path = "../../extensions/cua" }
+albedo_ext_direnv = { path = "../../extensions/direnv" }
 albedo_ext_discord = { path = "../../extensions/discord" }
 albedo_ext_exa = { path = "../../extensions/exa" }
 albedo_ext_files = { path = "../../extensions/files" }

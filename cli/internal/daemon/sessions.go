@@ -117,6 +117,12 @@ func SplitLocation(workspace string) (host, path string) {
 	return workspace[:i], workspace[i+1:]
 }
 
+// ExtensionEnabled reads the effective selection in a full session snapshot.
+// List rows do not carry that selection.
+func (s Session) ExtensionEnabled(name string) bool {
+	return s.wire.EffectiveSelection.Extensions[name]
+}
+
 // LastUsage is what the provider reported for the session's latest call. It
 // is nil for a session read from a list row, which carries no usage, and for
 // one that has made no call.

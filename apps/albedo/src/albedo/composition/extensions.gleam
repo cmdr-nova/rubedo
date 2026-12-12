@@ -11,6 +11,7 @@ import albedo_ext_codex
 import albedo_ext_colab
 import albedo_ext_commands
 import albedo_ext_cua
+import albedo_ext_direnv
 import albedo_ext_discord
 import albedo_ext_exa
 import albedo_ext_files
@@ -78,6 +79,7 @@ pub fn defaults() -> Config {
 pub fn declared() -> Config {
   let installed: List(extension.Extension) = [
     albedo_ext_run.extension(),
+    albedo_ext_direnv.extension(),
     albedo_ext_work.extension(),
     albedo_ext_mail.extension(),
     albedo_ext_jj.extension(),
@@ -151,12 +153,12 @@ pub fn declared() -> Config {
     // Packaged extension constructors.
   ]
   let defaults = [
-    "run", "work", "mail", "jj", "git", "worktrees", "agents", "personas",
-    "schedule", "files", "memory", "links", "instructions", "commands", "skills",
-    "paperclips", "questions", "artifacts", "models", "openai", "codex",
-    "opencode-go", "opencode-zen", "bedrock", "claude", "vertex",
-    "google-ai-studio", "rolling", "snapcompact-memory", "lcm-memory", "notes",
-    "remote", "browser", "warm", "exa", "perplexity", "mistral",
+    "run", "direnv", "work", "mail", "jj", "git", "worktrees", "agents",
+    "personas", "schedule", "files", "memory", "links", "instructions",
+    "commands", "skills", "paperclips", "questions", "artifacts", "models",
+    "openai", "codex", "opencode-go", "opencode-zen", "bedrock", "claude",
+    "vertex", "google-ai-studio", "rolling", "snapcompact-memory", "lcm-memory",
+    "notes", "remote", "browser", "warm", "exa", "perplexity", "mistral",
     "github-copilot", "web-search", "editor-mcp", "anthropic-api",
   ]
   let names = list.map(installed, fn(item) { item.name })

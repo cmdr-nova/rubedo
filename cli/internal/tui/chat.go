@@ -213,6 +213,7 @@ type ChatModel struct {
 	effortSelected     int
 	Generation         int64
 	copyStatusRevision uint64
+	direnvRevision     int
 	burstEpoch         int
 	ProgressFrame      int
 	progressAt         int64 // Unix milliseconds at the most recent animation tick.
@@ -234,6 +235,7 @@ type ChatModel struct {
 	settledOffset   int
 	streamStopped   bool
 	shellSubmitting bool
+	direnvEnabled   bool
 	Fast            bool
 	liveDue         bool
 	// queueHold is set while a hold on a queued message is in flight, so a
@@ -574,6 +576,9 @@ func (m *ChatModel) streamReconcileCmds(evt daemon.StreamEvent) []tea.Cmd {
 	}
 	if evt.Type == daemon.EventReset {
 		reconcile = append(reconcile, m.loadQuestionsCmd(false))
+		if evt.Snapshot != nil {
+			reconcile = append(reconcile, m.setDirenvEnabled(evt.Snapshot.ExtensionEnabled("direnv")))
+		}
 		for _, pending := range m.pendingUsers {
 			if pending.Handle != nil && !pending.Expired {
 				reconcile = append(reconcile, m.queryOperationCmd(pending.Handle))

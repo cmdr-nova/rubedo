@@ -97,6 +97,8 @@ func chatStreamAndOpSessionID(msg tea.Msg) (string, bool) {
 		return sm.SessionID, true
 	case ChatOperationResolvedMsg:
 		return sm.SessionID, true
+	case ChatDirenvMsg:
+		return sm.SessionID, true
 	case ChatTurnSentMsg:
 		return sm.SessionID, true
 	}

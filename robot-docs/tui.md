@@ -398,6 +398,7 @@ is too short. It measures model updates before terminal output.
 - [All topics](README.md)
 - [Change guidance](contributing.md)
 - [Web client](web.md)
+- [Direnv approval prompt](../extensions/direnv/README.md#in-the-tui)
 - [Questions](questions.md)
 - [Session attachment](sessions.md)
 - [Workspaces](workspaces.md)

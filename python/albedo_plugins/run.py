@@ -32,14 +32,13 @@ import sys
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Coroutine, Generator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NoReturn, NotRequired, TypedDict, TypeIs, override
 lazy import shutil
 lazy import tempfile
 
 import albedo_capture
-import albedo_direnv
 import albedo_hook as hook
 import albedo_notices
 import albedo_proc
@@ -64,6 +63,7 @@ from albedo_output import JobOutput, plain, read_window
 class _State:
     announcer: asyncio.Task[None] | None = None
     current_cell: Callable[[], str | None] | None = None
+    environment_hooks: list[Callable[[], None]] = field(default_factory=list)
 
 
 _STATE = _State()
@@ -1316,6 +1316,11 @@ def notice(facts: list[dict[str, object]]) -> dict[str, object]:
     return {"display": display, "text": text, "jobs": facts}
 
 
+def on_prepare_environment(refresh: Callable[[], None]) -> None:
+    """Register during plugin setup, before run() merges env or looks up PATH."""
+    _STATE.environment_hooks.append(refresh)
+
+
 def run(
     program: object,
     *args: object,
@@ -1364,7 +1369,8 @@ def run(
     script = albedo_shell.shell_script(argv)
     if script is not None:
         raise albedo_shell.refusal(f"`{Path(argv[0]).name} -c`", script=script)
-    albedo_direnv.refresh()
+    for refresh in _STATE.environment_hooks:
+        refresh()
     environment = albedo_shims.prepend(
         None
         if env is None

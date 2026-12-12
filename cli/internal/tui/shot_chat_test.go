@@ -353,7 +353,10 @@ func renderDirenvChatShot(width, height int) string {
 	session := &daemon.Session{ID: "s", Workspace: "/Users/dawn/proj/albedo", Model: "claude-opus-5-5", Provider: "claude"}
 	m := NewChatModel(session, daemon.NewChatClient(conn, session.ID))
 	m.SetSize(width, height)
-	m, _ = m.Update(ChatDirenvMsg{SessionID: session.ID, Generation: m.Generation, Workspace: session.Workspace, Envrc: session.Workspace + "/.envrc"})
+	m.setDirenvEnabled(true)
+	blocked := m.direnvRequest()
+	blocked.Envrc = session.Workspace + "/.envrc"
+	m, _ = m.Update(blocked)
 	m.refreshViewportContent()
 	return m.View()
 }

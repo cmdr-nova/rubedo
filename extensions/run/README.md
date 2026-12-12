@@ -13,6 +13,12 @@ kernels without shell expansion.
 
 [`run.py`](../../python/albedo_plugins/run.py) provides `run(...)` and job
 handles for piping, polling output, waiting on completion, and stopping jobs.
+Plugins can call `run.on_prepare_environment` during setup to register a
+synchronous callback. Each `run()` calls these callbacks in registration order
+before applying job overrides and resolving the program. The
+[direnv extension](../direnv/README.md) uses this to refresh the environment.
+Internal jobs that call `start` directly skip these callbacks.
+
 [`service.gleam`](src/albedo_ext_run/service.gleam) serves job inspection and
 control routes while core owns the job book:
 

@@ -927,6 +927,7 @@ checks that every declared and preloaded name is a shipped module.
 - [All topics](README.md)
 - [Change guidance](contributing.md)
 - [Python kernel state](kernel-state.md)
+- [Direnv extension](../extensions/direnv/README.md)
 - [Files extension](../extensions/files/README.md)
 - [Image generation](../extensions/imagegen/README.md)
 - [Harness runtime](runtime.md)

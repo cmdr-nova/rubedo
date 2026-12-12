@@ -1,0 +1,10 @@
+name = "albedo_ext_direnv"
+version = "0.1.0"
+description = "Load allowed workspace environments for run() with direnv"
+licences = ["AGPL-3.0-only"]
+gleam = ">= 1.19.0"
+target = "erlang"
+
+[dependencies]
+gleam_stdlib = ">= 1.0.0 and < 2.0.0"
+albedo_sdk = { path = "../../packages/albedo_sdk" }

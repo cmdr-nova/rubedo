@@ -82,9 +82,9 @@ func (m *Workspace) refreshSessionFactsCmd() tea.Cmd {
 
 // applySessionFacts takes what the daemon reported for the active session: the
 // validators its next change has to match, and the values it shows.
-func (m *Workspace) applySessionFacts(msg sessionFactsMsg) {
+func (m *Workspace) applySessionFacts(msg sessionFactsMsg) tea.Cmd {
 	if msg.Err != nil || m.ActiveSession == nil || m.ActiveSession.ID != msg.SessionID {
-		return
+		return nil
 	}
 	read := msg.Session
 	session := *m.ActiveSession
@@ -106,6 +106,7 @@ func (m *Workspace) applySessionFacts(msg sessionFactsMsg) {
 	} else if windowChanged {
 		m.Chat.window, m.Chat.windowModel = nil, nil
 	}
+	return m.Chat.setDirenvEnabled(read.ExtensionEnabled("direnv"))
 }
 
 // refusedConfigurationCmd refreshes what a refused conditional change was

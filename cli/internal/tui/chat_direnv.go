@@ -25,6 +25,25 @@ type ChatDirenvMsg struct {
 	Envrc      string
 	Allow      bool
 	Generation int64
+	Revision   int
+}
+
+// Repeated session snapshots must not bring back a dismissed question.
+func (m *ChatModel) setDirenvEnabled(enabled bool) tea.Cmd {
+	if m.direnvEnabled == enabled {
+		return nil
+	}
+	m.direnvEnabled = enabled
+	if !enabled {
+		m.direnvAsk = ""
+		m.syncLayout()
+		return nil
+	}
+	return m.direnvCmd()
+}
+
+func (m *ChatModel) direnvRequest() ChatDirenvMsg {
+	return ChatDirenvMsg{SessionID: m.SessionID, Generation: m.Generation, Workspace: m.Workspace, Revision: m.direnvRevision}
 }
 
 // direnvCmd asks direnv whether the folder has a .envrc it blocks, when the
@@ -32,13 +51,14 @@ type ChatDirenvMsg struct {
 // their own machine, so it asks only when the daemon and the workspace are
 // both on this one.
 func (m *ChatModel) direnvCmd() tea.Cmd {
-	if host, _ := daemon.SplitLocation(m.Workspace); m.client == nil || host != "" || !m.client.LocalDaemon() {
+	if host, _ := daemon.SplitLocation(m.Workspace); !m.direnvEnabled || m.client == nil || host != "" || !m.client.LocalDaemon() {
 		return nil
 	}
-	id, generation, workspace := m.SessionID, m.Generation, m.Workspace
+	m.direnvRevision++
+	request := m.direnvRequest()
 	return func() tea.Msg {
-		envrc, err := blockedEnvrc(workspace)
-		return ChatDirenvMsg{SessionID: id, Generation: generation, Workspace: workspace, Envrc: envrc, Err: err}
+		request.Envrc, request.Err = blockedEnvrc(request.Workspace)
+		return request
 	}
 }
 
@@ -94,23 +114,25 @@ func (m *ChatModel) answerDirenv(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 }
 
 func (m *ChatModel) allowEnvrc() tea.Cmd {
-	envrc, id, generation, workspace := m.direnvAsk, m.SessionID, m.Generation, m.Workspace
+	request := m.direnvRequest()
+	request.Allow, request.Envrc = true, m.direnvAsk
 	m.direnvAsk = ""
 	m.syncLayout()
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		//nolint:gosec // G204: runs fixed direnv allow command on the user-approved workspace .envrc path
-		out, err := exec.CommandContext(ctx, "direnv", "allow", envrc).CombinedOutput()
+		out, err := exec.CommandContext(ctx, "direnv", "allow", request.Envrc).CombinedOutput()
 		if said := strings.TrimSpace(string(out)); err != nil && said != "" {
 			err = errors.New(said)
 		}
-		return ChatDirenvMsg{SessionID: id, Generation: generation, Workspace: workspace, Envrc: envrc, Allow: true, Err: err}
+		request.Err = err
+		return request
 	}
 }
 
 func (m *ChatModel) direnvAnswered(msg ChatDirenvMsg) tea.Cmd {
-	if msg.SessionID != m.SessionID || msg.Generation != m.Generation || msg.Workspace != m.Workspace {
+	if !m.direnvEnabled || msg.Revision != m.direnvRevision || msg.SessionID != m.SessionID || msg.Generation != m.Generation || msg.Workspace != m.Workspace {
 		return nil
 	}
 	switch {

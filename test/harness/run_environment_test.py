@@ -4,7 +4,7 @@ kernel's folder, and the cargo shim that sends builds through mbx.
 direnv loads only a file the person allowed, as in their shell: a blocked
 file does not load, an edit blocks it again, leaving the folder unloads it,
 and a denied file stays out. Runs the real direnv, with its allow list in the
-test's own XDG directories. See robot-docs/direnv.md."""
+test's own XDG directories. See extensions/direnv/README.md."""
 
 import ast
 import contextlib
@@ -32,8 +32,10 @@ mode=$MBX_CARGO_SHIM_MODE flags=$HOST_CFLAGS"
 class Kernel:
     """One kernel with the run plugin, driven a cell at a time."""
 
-    def __init__(self, stack: contextlib.ExitStack, env: dict[str, str]) -> None:
-        self.owner = Owner(["run"], env)
+    def __init__(
+        self, stack: contextlib.ExitStack, env: dict[str, str], *plugins: str
+    ) -> None:
+        self.owner = Owner(["run", *plugins], env)
         stack.callback(self.owner.close)
         self.owner.wait_for(lambda f: f.get("type") == "ready")
         self.workspace = Path(self.owner.workspace)
@@ -69,7 +71,7 @@ class Direnv:
                 name: str(xdg / name.lower())
                 for name in ("XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME")
             }
-            self.kernel = Kernel(self.stack, self.env)
+            self.kernel = Kernel(self.stack, self.env, "direnv")
         except BaseException:
             self.stack.close()
             raise
@@ -103,6 +105,10 @@ def test_jobs_load_only_the_envrc_direnv_allows() -> None:
 
         # allowed: loaded, PATH_add included, and quiet while unchanged
         case.direnv("allow", str(envrc))
+        # A spare can import the plugin even when its session omits it.
+        plain = Kernel(case.stack, case.env)
+        plain.value("import albedo_plugins.direnv\nTrue")
+        assert plain.job(str(probe), project) == "probe:unset"
         assert case.kernel.job("probe", project).endswith("probe:from-envrc")
         assert case.kernel.job("probe", project) == "probe:from-envrc"
 

@@ -451,7 +451,8 @@ directory:
 - **Model providers.** `anthropic_api`, `antigravity`, `bedrock`, `claude`,
   `codex`, `github_copilot`, `google_ai_studio`, `mistral`, `models`, `openai`,
   `opencode_go`, `opencode_zen`, `perplexity`, and `vertex`.
-- **Features.** `agents`, `artifacts`, `commands`, `discord`,
+- **Features.** `agents`, `artifacts`, `commands`,
+  [`direnv`](../extensions/direnv/README.md), `discord`,
   [`honcho`](../extensions/honcho/README.md), `imagegen`, `links`,
   [`macos_messages`](../extensions/macos_messages/README.md), `mail`, `mcp`,
   `memory`, `notes`, `paperclips`, `personas`, `photon`, `proxy`,
