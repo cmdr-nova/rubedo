@@ -1,0 +1,55 @@
+# Known failures of albedo's MCP client in the conformance suite's client
+# scenarios (@modelcontextprotocol/conformance 0.2.0-alpha.12), in the suite's
+# --expected-failures format. test/manual/mcp_conformance.py passes it to every
+# scenario: a failure listed here is known, one not listed fails the run, and a
+# listed entry that passes fails the run too, so remove it in the change that
+# fixes it. Each entry's comment gives its classification and reason.
+
+client:
+  # albedo violates spec (2026-07-28 basic/versioning, SHOULD select a mutually
+  # supported version and retry): client_protocol.evaluate_discover gives up
+  # when an UnsupportedProtocolVersionError lists only 2026-07-28, the version
+  # it sent.
+  - request-metadata:sep-2575-client-retry-supported-version
+
+  # albedo omits a SHOULD (2026-07-28 and 2025-11-25 authorization
+  # client-registration, clients SHOULD support Client ID Metadata Documents):
+  # a local daemon has no https URL to host one, so it registers with DCR.
+  - auth/basic-cimd:cimd-client-id-used
+
+  # adapter limit: one dial. A 401 during discovery fails it as "discovery
+  # failed" (catalogue.discover drops the Unauthorized), so this dial never
+  # asks for a sign-in; the daemon's next probe does, and a second dial
+  # re-registers with the new authorization server and passes every SEP-2352
+  # check.
+  - auth/authorization-server-migration:sep-2352-reregister-on-as-change
+
+  # suite disagrees with spec (2026-07-28 basic/patterns/mrtr, servers MUST NOT
+  # send inputRequests the client has not declared): albedo declares no
+  # elicitation and never retries an InputRequiredResult, yet the fixture asks
+  # it to elicit and only scores clients that retry.
+  - sep-2322-client-request-state:sep-2322-client-jsonrpc-id-different
+  - sep-2322-client-request-state:sep-2322-client-no-state-omitted
+  - sep-2322-client-request-state:sep-2322-client-request-state-echoed
+
+  # suite disagrees with spec (2025-11-25 client/elicitation, servers MUST NOT
+  # send elicitation requests in modes the client does not support): albedo
+  # declares no elicitation capability and refuses elicitation/create.
+  - elicitation-sep1034-client-defaults
+
+  # albedo violates spec (2025-03-26 basic/authorization 2.3.2 and 2.3.3,
+  # clients MUST use RFC 8414 metadata at the authorization base URL and fall
+  # back to the default endpoints): oauth.discover requires protected resource
+  # metadata, which 2025-03-26 servers do not publish.
+  - auth/2025-03-26-oauth-metadata-backcompat
+  - auth/2025-03-26-oauth-endpoint-fallback
+
+  # not applicable, an optional extension albedo does not implement (the suite
+  # runs these unscored): OAuth client credentials, enterprise-managed
+  # authorization, DPoP, and workload identity federation.
+  - auth/client-credentials-jwt
+  - auth/client-credentials-basic
+  - auth/enterprise-managed-authorization
+  - auth/dpop
+  - auth/dpop-nonce
+  - auth/wif-jwt-bearer
