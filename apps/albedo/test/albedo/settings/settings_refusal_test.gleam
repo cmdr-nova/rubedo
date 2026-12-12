@@ -2,8 +2,10 @@
 //// a fixed order, so these cases also pin which fault a patch with several
 //// reports. Each case runs on its own disposable home, with no daemon.
 
+import albedo/settings/composition
 import albedo/settings/settings
 import albedo_env
+import albedo_ext_mcp
 import albedo_sdk/extension
 import albedo_sdk/key_environment
 import gleam/dict
@@ -203,7 +205,7 @@ pub fn socket_servers_round_trip_and_switch_transports_test() -> Nil {
     )
   created |> should.be_ok
   let assert Ok(settings.GroupSnapshot(value, Some(next_etag))) =
-    settings.observe_group(home, "mcp", [])
+    settings.observe_group(home, "mcp", [], Some(servers(home)))
   json.parse(
     value,
     decode.at(["definitions", "sock", "transport"], decode.string),
@@ -222,7 +224,7 @@ pub fn socket_servers_round_trip_and_switch_transports_test() -> Nil {
   )
   |> should.be_ok
   let assert Ok(settings.GroupSnapshot(value, Some(next_etag))) =
-    settings.observe_group(home, "mcp", [])
+    settings.observe_group(home, "mcp", [], Some(servers(home)))
   json.parse(value, decode.at(["definitions", "sock", "enabled"], decode.bool))
   |> should.equal(Ok(False))
 
@@ -234,7 +236,7 @@ pub fn socket_servers_round_trip_and_switch_transports_test() -> Nil {
       "{\"definitions\": {\"sock\": {\"transport\": \"http\", \"socket\": null, \"url\": \"https://example.test/mcp\"}}, \"validate_connection\": false}",
     )
   let assert Ok(settings.GroupSnapshot(_, Some(next_etag))) =
-    settings.observe_group(home, "mcp", [])
+    settings.observe_group(home, "mcp", [], Some(servers(home)))
   let assert Ok(_) =
     patch(
       home,
@@ -245,7 +247,7 @@ pub fn socket_servers_round_trip_and_switch_transports_test() -> Nil {
   // Back to a socket, as a form does: it clears the command and sends the
   // empty argument list it has.
   let assert Ok(settings.GroupSnapshot(_, Some(next_etag))) =
-    settings.observe_group(home, "mcp", [])
+    settings.observe_group(home, "mcp", [], Some(servers(home)))
   let assert Ok(_) =
     patch(
       home,
@@ -253,6 +255,24 @@ pub fn socket_servers_round_trip_and_switch_transports_test() -> Nil {
       next_etag,
       "{\"definitions\": {\"sock\": {\"transport\": \"socket\", \"socket\": \"/tmp/mcp.sock\", \"command\": null, \"arguments\": []}}, \"validate_connection\": false}",
     )
+  Nil
+}
+
+pub fn missing_mcp_owner_leaves_malformed_server_settings_opaque_test() -> Nil {
+  use home <- with_home
+  let assert Ok(before) = composition.composition_revision(home, None)
+  let assert Ok(settings.GroupSnapshot(_, Some(tag))) =
+    settings.observe_group(home, "capabilities", [], None)
+  let broken =
+    string.replace(extensions, "\"type\": \"http\"", "\"enabled\": \"oops\"")
+  write(home, "extensions.json", broken)
+  let assert Error(_) =
+    composition.composition_revision(home, Some(servers(home)))
+  composition.composition_revision(home, None) |> should.equal(Ok(before))
+  let assert Ok(_) = patch_with(home, "capabilities", tag, "{}", None)
+  let assert Ok(_) = settings.observe_group(home, "extensions", [], None)
+  let assert Error(_) =
+    composition.composition_revision(home, Some(servers(home)))
   Nil
 }
 
@@ -274,7 +294,8 @@ pub fn preconditions_and_store_failures_answer_their_refusal_test() -> Nil {
       "These settings changed since you loaded them. Reload this settings group before applying your edits again.",
     )),
   )
-  let assert Ok(etag) = etag(home, "mcp")
+  let assert Ok(settings.GroupSnapshot(_, Some(etag))) =
+    settings.observe_group(home, "mcp", [], None)
   patch_with(
     home,
     "mcp",
@@ -297,7 +318,7 @@ pub fn preconditions_and_store_failures_answer_their_refusal_test() -> Nil {
 }
 
 fn etag(home: String, group: String) -> Result(String, settings.Refusal) {
-  case settings.observe_group(home, group, []) {
+  case settings.observe_group(home, group, [], Some(servers(home))) {
     Ok(settings.GroupSnapshot(_, Some(etag))) -> Ok(etag)
     Ok(_) -> Error(#(0, "", "no etag"))
     Error(refusal) -> Error(refusal)
@@ -350,7 +371,10 @@ fn keep_refusal(
 /// MCP checks that refuse `invalid`, fail to reach `down`, and change the
 /// saved secrets of `mutate` while it is probed outside the lock.
 fn servers(home: String) -> extension.McpServers {
+  let assert Some(owner) =
+    extension.mcp_servers([albedo_ext_mcp.configured_extension()])
   extension.McpServers(
+    ..owner,
     names: fn() { Ok([]) },
     validate: fn(name, _, _) {
       case name {
@@ -376,7 +400,6 @@ fn servers(home: String) -> extension.McpServers {
         _ -> Ok(Nil)
       }
     },
-    signed_out: fn(record) { record },
   )
 }
 

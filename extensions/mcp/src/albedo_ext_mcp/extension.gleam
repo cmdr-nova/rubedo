@@ -13,6 +13,8 @@ import albedo_ext_mcp/generated/sql/events_sql
 import albedo_ext_mcp/generated/sql/extension_sql
 import albedo_ext_mcp/identity
 import albedo_ext_mcp/servers
+import albedo_ext_mcp/settings_patch
+import albedo_ext_mcp/settings_view
 import albedo_ext_mcp/sign_in
 import albedo_ext_mcp/transfer
 import albedo_ext_mcp/watcher
@@ -211,14 +213,20 @@ pub fn configured_extension() -> extension.Extension {
       extension.StartupPlugin(start_listeners),
       extension.SettingsPlugin(settings.declaration(config_section())),
       extension.LoginResolverPlugin(sign_in.resolve, sign_in.keep),
-      extension.McpServersPlugin(extension.McpServers(
-        configured_names,
-        fn(name, definition, secret) {
-          servers.validate_settings(name, Some(definition), secret)
-        },
-        bundle.check_candidate,
-        sign_in.signed_out,
-      )),
+      extension.McpServersPlugin(
+        extension.McpServers(
+          configured_names,
+          fn(name, definition, secret) {
+            servers.validate_settings(name, Some(definition), secret)
+          },
+          bundle.check_candidate,
+          settings_view.definitions,
+          settings_view.server,
+          fn(change, prior, secret) {
+            settings_patch.server(change, prior, secret, sign_in.signed_out)
+          },
+        ),
+      ),
       extension.OwnedManagedPlugin(fn(preparation) {
         use config <- result.try(settings.load_section(config_section()))
         prepare(preparation, config)

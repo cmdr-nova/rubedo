@@ -259,7 +259,7 @@ fn aws(group: Dynamic, field: String) -> Dynamic {
 
 fn observe(home: String) -> #(Dynamic, String) {
   let assert Ok(settings.GroupSnapshot(value, Some(tag))) =
-    settings.observe_group(home, "providers", [])
+    settings.observe_group(home, "providers", [], None)
   let assert Ok(group) = json.parse(value, decode.dynamic)
   #(group, tag)
 }

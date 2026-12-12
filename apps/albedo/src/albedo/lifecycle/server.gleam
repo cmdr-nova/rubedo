@@ -1402,7 +1402,7 @@ fn dismissed_notices(
   home: String,
 ) -> Result(List(String), sdk_http_api.Failure) {
   use ui <- result.try(
-    settings.observe_group(home, "ui", [])
+    settings.observe_group(home, "ui", [], None)
     |> result.map_error(http_api.native_failure),
   )
   json.parse(

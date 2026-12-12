@@ -371,10 +371,11 @@ multi-document mutations retain specialized owners.
 the daemon's `mcp` settings group and for ACP overlays. `names` lists configured
 server names, and `validate` checks one server's saved definition and secrets
 without resolving environment references or starting anything. `check` starts an
-enabled server once and closes it, and `signed_out` drops the tokens from a
-saved OAuth record. `EditorMcpPlugin` contributes `probe`, which starts an
-editor's candidate servers once and returns their catalogues without publishing
-them.
+enabled server once and closes it. `definitions` supplies names and enabled
+flags for discovery. `view` redacts saved data and `patch` merges one server's
+changes before validation. `EditorMcpPlugin` contributes `probe`, which starts
+an editor's candidate servers once and returns their catalogues without
+publishing them.
 
 The daemon looks these up with `extension.mcp_servers` and
 `extension.editor_mcp_probe` over the installed extensions, so a disabled MCP

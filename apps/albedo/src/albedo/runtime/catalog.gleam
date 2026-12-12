@@ -148,6 +148,7 @@ pub fn inputs(
       project_files.observed(choices.0) |> option.unwrap(""),
       instruction_files.home(),
       skills.native_builtin(),
+      option.is_some(extension.mcp_servers(inventory.installed)),
       case choices.3 {
         Some(value) -> !value.has_system
         None -> True
@@ -268,6 +269,7 @@ fn walk_sources(
   workspace: String,
   sources_home: String,
   builtin: String,
+  has_mcp: Bool,
   legacy_prompts: Bool,
 ) -> Result(#(String, String), String) {
   use saved <- result.try(saved_documents(home))
@@ -284,12 +286,12 @@ fn walk_sources(
     }
     // Effective extension names are captured separately by preparation.
     // Provider credentials and unrelated defaults are not loaded plugins.
-    let basis = #(
-      files,
-      section("extensions.json", "mcp"),
-      section("capabilities.json", "global"),
-      section("creds.json", "mcp"),
-    )
+    let servers = case has_mcp {
+      True ->
+        Some(#(section("extensions.json", "mcp"), section("creds.json", "mcp")))
+      False -> None
+    }
+    let basis = #(files, servers, section("capabilities.json", "global"))
     #(term_fingerprint(#(saved, files)), term_fingerprint(basis))
   })
   |> result.replace_error(unavailable)
@@ -357,7 +359,11 @@ fn read_snapshot(
     capability_catalog.extension_state(summaries),
     inventory.ledger,
   ))
-  use definitions <- result.try(composition.mcp_definitions(home))
+  let mcp = extension.mcp_servers(inventory.installed)
+  use definitions <- result.try(case mcp {
+    Some(owner) -> owner.definitions(home)
+    None -> Ok([])
+  })
   use preferences <- result.try(capability_preferences.load(
     home,
     Some(#(storage.host(inventory.ledger), id)),
@@ -447,7 +453,10 @@ fn read_snapshot(
     }),
   )
   let candidates = list.append(extensions, files) |> list.append(servers)
-  use settings_revision <- result.try(composition.composition_revision(home))
+  use settings_revision <- result.try(composition.composition_revision(
+    home,
+    mcp,
+  ))
   let revision =
     fingerprint_term(#(
       captured.info.cwd,

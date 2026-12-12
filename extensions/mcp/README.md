@@ -54,10 +54,14 @@ server definitions through `settings.read_extension_section` in
 [`albedo_sdk/settings`](../../packages/albedo_sdk/src/albedo_sdk/settings.gleam).
 
 [`settings.gleam`](../../apps/albedo/src/albedo/settings/settings.gleam) calls
-`validate` for each changed server, `check` when `validate_connection` is true,
-and `signed_out` when a patch sets `oauth` to null, even while `mcp` is
-disabled. If no extension contributes `McpServersPlugin`, saving a server fails
-with `503 mcp_unavailable`, while removing a server still works.
+the [patch callback](src/albedo_ext_mcp/settings_patch.gleam) to merge each
+change, `validate` to check it, and `check` when `validate_connection` is true.
+The patch signs out when `oauth` is null.
+[Server views](src/albedo_ext_mcp/settings_view.gleam) redact credentials and
+supply the names and enabled flags for discovery. These callbacks remain
+available when a session disables MCP. Without an installed owner the group
+shows no definitions, unrelated writes leave saved servers alone, and saving a
+server fails with `503 mcp_unavailable`. Explicit deletion by name still works.
 
 ### HTTP OAuth
 

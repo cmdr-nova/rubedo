@@ -40,6 +40,7 @@ import albedo_sdk/session_control
 import albedo_sdk/session_info
 import albedo_sdk/settings
 import albedo_sdk/settings/declared as declared_settings
+import albedo_sdk/settings/view as settings_view
 import albedo_sdk/startup
 import albedo_sdk/storage
 import albedo_sdk/store
@@ -966,9 +967,16 @@ pub type McpServers {
     /// Starts an enabled server once and closes it. A disabled server, or
     /// one that asks for a sign-in, passes.
     check: fn(String, Dynamic, Dynamic) -> Result(Nil, String),
-    /// A saved OAuth record with its tokens dropped. What the server asked
-    /// for and the client it registered stay for the next sign-in.
-    signed_out: fn(Dynamic) -> Dynamic,
+    /// Read names and enabled flags from this home for composition discovery.
+    definitions: fn(String) -> Result(List(#(String, Bool)), String),
+    /// Redact one saved definition and its secrets for the settings group.
+    view: fn(Dynamic, Dynamic) -> Result(Dynamic, settings_view.Error),
+    /// Merge a patch into the prior definition and secrets, without I/O.
+    patch: fn(Dynamic, Dynamic, Dynamic) ->
+      Result(
+        #(Dict(String, Dynamic), Dict(String, Dynamic)),
+        declared_settings.Refusal,
+      ),
   )
 }
 

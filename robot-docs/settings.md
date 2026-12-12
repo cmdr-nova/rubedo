@@ -20,7 +20,9 @@ the changed documents with the group's next revision. A group's ETag covers its
 value and that revision. Conditional patches require `If-Match`. A missing
 precondition returns `428 precondition_required`, and a stale one returns
 `412 precondition_failed`. The `mcp` group checks servers through the installed
-`McpServersPlugin`. See [MCP](../extensions/mcp/README.md#configure-servers).
+`McpServersPlugin`. If no owner is installed, the group shows empty definitions
+and composition revisions skip MCP. Other settings writes preserve saved servers
+and credentials. See [MCP](../extensions/mcp/README.md#configure-servers).
 
 Saved documents and patches stay native JSON terms. Each patch value is checked
 where the candidate uses it, in a fixed order, so a patch with several faults

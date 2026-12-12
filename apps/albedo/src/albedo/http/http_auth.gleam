@@ -68,6 +68,7 @@ pub fn settings(
             config.home,
             group,
             core_settings.all(runtime.installed(host)),
+            extension.mcp_servers(runtime.installed(host)),
           )
           |> result.map_error(http_api.native_failure),
         )
@@ -128,7 +129,10 @@ fn patch_settings_group(
     |> result.unwrap(False)
   use before <- result.try(case composes {
     True ->
-      composition.composition_revision(config.home)
+      composition.composition_revision(
+        config.home,
+        extension.mcp_servers(runtime.installed(host)),
+      )
       |> result.map(Some)
       |> result.map_error(refusal.unavailable)
     False -> Ok(None)
@@ -144,7 +148,10 @@ fn patch_settings_group(
   }
   use after <- result.try(case composes {
     True ->
-      composition.composition_revision(config.home)
+      composition.composition_revision(
+        config.home,
+        extension.mcp_servers(runtime.installed(host)),
+      )
       |> result.map(Some)
       |> result.map_error(refusal.unavailable)
     False -> Ok(None)
