@@ -153,6 +153,14 @@ class Discord:
             {"channel": channel, "limit": limit, "before": written(before)},
         )
 
+    async def reveal(self, channel: str, message: str | int) -> Record:
+        """Read one message with spoilers visible, without changing later history."""
+        return Record(
+            await _host_dict(
+                "discord.reveal", {"channel": channel, "message": written(message)}
+            )
+        )
+
     async def show_media(self, ref: str, *, fps: float | None = None) -> Text:
         """Attach one Discord media ref to the running cell's result, without
         downloading it into Python. Use a ref from a Discord event or history,

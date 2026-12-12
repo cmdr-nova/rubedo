@@ -147,3 +147,87 @@ def test_a_bot_carries_dms_both_ways_before_and_after_a_restart() -> None:
             assert [item["id"] for item in listed] == [bot["id"]]
             assert discord.fake.token not in json.dumps(listed)
             discord.ping(1)
+
+
+# Only the assembled daemon crosses the gateway, stored excerpt, inbox and
+# kernel in one trip. Reveal must not replace the excerpt a reaction quotes.
+SPOILER_CELL = """
+rows = await discord.history('c1')
+row = rows[0]
+assert row.content == 'before [spoiler] after', row
+assert row.attachments == [{'filename': '[spoiler]', 'ref': None}], row
+assert not row.emotes, row
+shown = await discord.reveal('c1', row.number)
+assert shown.number == row.number and 'swordfish' in shown.content, shown
+assert shown.attachments[0]['filename'] == 'SPOILER_map.png', shown
+assert await discord.fetch_media(shown.attachments[0]['ref']) == b'map bytes'
+assert (await discord.history('c1'))[0].content == row.content
+try:
+    await discord.reveal('c1', 999)
+except DiscordError as refused:
+    assert 'no message 999' in str(refused), refused
+    print('reveal checked')
+"""
+
+
+def test_spoilers_stay_masked_until_a_reveal() -> None:
+    def script(request: dict[str, Any]) -> Reply:
+        last = request["input"][-1]
+        if last.get("type") == "function_call_output" or "reacted" in visible(last):
+            return text("done")
+        return python(SPOILER_CELL)
+
+    with FakeDiscord() as fake:
+        discord = Bot(fake)
+        with (
+            Provider(script) as provider,
+            Albedo(provider, protocol="responses", prepare=discord.prepare) as app,
+        ):
+            discord.provider, discord.app = provider, app
+            discord.session = app.session()
+            discord.create_bot()
+            channel = fake.dm_channel(OWNER)
+            # The closing delimiter lies beyond the reaction preview limit.
+            message = fake.post(
+                channel,
+                "before ||"
+                + "swordfish " * 12
+                + "<:hidden:100000000000000011>|| after",
+                author={"id": OWNER, "username": "ana"},
+                attachments=[
+                    {
+                        "id": "100000000000000055",
+                        "filename": "SPOILER_map.png",
+                        "url": fake.add_asset("/attachments/map.png", b"map bytes"),
+                        "content_type": "image/png",
+                        "size": 9,
+                    }
+                ],
+            )
+
+            def wait_for_input(marker: str) -> str:
+                deadline = time.monotonic() + 45
+                while time.monotonic() < deadline:
+                    for request in discord.requests():
+                        last = visible(request["input"][-1])
+                        if (
+                            marker == "reveal checked"
+                            and "function_call_output" in last
+                        ):
+                            assert marker in last, last
+                        if marker in last:
+                            return last
+                    time.sleep(0.1)
+                raise AssertionError(
+                    f"missing {marker}: {visible(discord.requests())[-1500:]}"
+                )
+
+            event = wait_for_input("before ")
+            assert "before [spoiler] after" in event, event
+            assert "attachment: [spoiler]" in event and "discord-media." not in event
+            assert "swordfish" not in event and "SPOILER_map" not in event
+            wait_for_input("reveal checked")
+            app.idle(discord.session, timeout=40)
+            fake.react(channel, message, OWNER)
+            reaction = wait_for_input("reacted")
+            assert "before [spoiler] after" in reaction and "swordfish" not in reaction

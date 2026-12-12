@@ -1285,6 +1285,14 @@ class Bot:
             )
         return {"late": True}
 
+    async def op_reveal(self, req: dict[str, object]) -> dict[str, object]:
+        channel = media_id(req["channel_id"])
+        message = media_id(req["message_id"])
+        raw = await self.rest.call("GET", f"/channels/{channel}/messages/{message}")
+        if not is_conversational(raw) or recall_address(_str(raw.get("content"))):
+            raise ValueError("message unavailable")
+        return self.normalize(raw)
+
     async def op_history(self, req: dict[str, object]) -> list[dict[str, object]]:
         raw_limit = req.get("limit")
         limit = max(
@@ -1417,6 +1425,7 @@ class Bot:
             "edit_card": self.op_edit_card,
             "interaction_reply": self.op_interaction_reply,
             "history": self.op_history,
+            "reveal": self.op_reveal,
             "media": self.op_media,
             "react": self.op_react,
             "typing": self.op_typing,

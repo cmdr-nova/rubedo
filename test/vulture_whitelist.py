@@ -128,6 +128,7 @@ def _framework_and_api_symbols(
         discord.Discord.dm,
         discord.Discord.history,
         discord.Discord.fetch_media,
+        discord.Discord.reveal,
         discord.Discord.react,
         files.Files.cat,
         files.Files.ls,

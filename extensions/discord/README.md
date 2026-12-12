@@ -204,6 +204,21 @@ without running
 [its limit properties](test/albedo_ext_discord/cards_test.gleam): Discord
 refuses the whole message when one limit is passed, and the person sees nothing.
 
+### Spoilers
+
+[`ingest.gleam`](src/albedo_ext_discord/ingest.gleam) masks paired `||` spans as
+`[spoiler]` before inbox delivery, memory capture, and reaction preview
+clipping. It replaces `SPOILER_` attachment filenames with the same marker and
+withholds their refs. History derives custom emoji refs only from visible text.
+
+`await discord.reveal(channel, number)` reads one current message from Discord
+and returns the same record shape as a history row, including the original
+spoiler delimiters and attachment refs. It uses the session bot's channel and
+history visibility checks, including private recall filtering. Deleted or
+inaccessible messages can fail. A reveal does not unmask future reads or
+reaction previews. Masking is a presentation choice, not access control; it does
+not rewrite old transcript entries.
+
 ### Media previews
 
 `await discord.show_media(ref, fps=None)` fetches attachments, stickers, or

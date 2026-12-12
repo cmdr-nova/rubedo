@@ -195,6 +195,7 @@ fn dispatch(
     "discord.send" -> rpc_send(db, args, gateway, bot)
     "discord.dm" -> rpc_dm(db, args, gateway, bot)
     "discord.history" -> rpc_history(db, args, gateway, bot)
+    "discord.reveal" -> rpc_reveal(db, args, gateway, bot)
     "discord.react" -> {
       use #(channel, message, emoji) <- result.try(
         parse(args, ["channel", "message", "emoji"], {
@@ -330,6 +331,57 @@ fn rpc_dm(
     ],
     content,
   )
+}
+
+fn rpc_reveal(
+  db: storage.Storage,
+  args: dynamic.Dynamic,
+  gateway: manager.Manager,
+  bot: ledger.Bot,
+) -> Result(json.Json, Error) {
+  use #(channel, number) <- result.try(
+    parse(args, ["channel", "message"], {
+      use channel <- text("channel")
+      use message <- text("message")
+      decode.success(#(channel, message))
+    }),
+  )
+  use channel <- result.try(visible_channel(db, bot, channel))
+  use id <- result.try(message_id(db, bot, channel, number))
+  use answer <- result.try(
+    ask(gateway, bot, [
+      #("op", json.string("reveal")),
+      #("channel_id", json.string(channel)),
+      #("message_id", json.string(id)),
+    ]),
+  )
+  use message <- result.try(
+    decode.run(answer, ingest.decoder())
+    |> result.replace_error(Refused("discord", unexpected)),
+  )
+  use <- bool.guard(
+    message.channel_id != channel || message.id != id,
+    Error(Refused("discord", unexpected)),
+  )
+  use row <- result.try(
+    storage.query(db, fn(connection) {
+      storage.transaction(connection, fn() {
+        use target <- result.try(refs.channel(
+          connection,
+          bot.id,
+          channel,
+          None,
+          None,
+        ))
+        visible_history_row(connection, bot, target.ref, message, True)
+      })
+    })
+    |> stored_text,
+  )
+  case row {
+    Some(value) -> Ok(value)
+    None -> Error(Refused("not_found", "message unavailable"))
+  }
 }
 
 fn rpc_history(
@@ -758,6 +810,7 @@ fn history(
           bot,
           channel.ref,
           _,
+          False,
         )),
       )
       option.values(rows)
@@ -772,7 +825,17 @@ fn visible_history_row(
   bot: ledger.Bot,
   channel_ref: Int,
   message: ingest.Message,
+  reveal: Bool,
 ) -> Result(Option(json.Json), String) {
+  let render = fn() {
+    let masked = ingest.masked(message)
+    let shown = case reveal {
+      True -> message
+      False -> masked
+    }
+    history_row(connection, bot.id, channel_ref, shown, ingest.excerpt(masked))
+    |> result.map(Some)
+  }
   case
     ingest.recall_question(
       message.content,
@@ -790,14 +853,11 @@ fn visible_history_row(
         author: message.author.id,
       ))
       case hidden {
-        [] ->
-          history_row(connection, bot.id, channel_ref, message)
-          |> result.map(Some)
+        [] -> render()
         _ -> Ok(None)
       }
     }
-    _, _, _ ->
-      history_row(connection, bot.id, channel_ref, message) |> result.map(Some)
+    _, _, _ -> render()
   }
 }
 
@@ -806,6 +866,7 @@ fn history_row(
   bot: String,
   channel: Int,
   message: ingest.Message,
+  excerpt: Option(String),
 ) -> Result(json.Json, String) {
   // History carries no server nicknames, so it never overwrites the name a
   // live event recorded.
@@ -816,7 +877,7 @@ fn history_row(
     message.id,
     Some(message.author.id),
     None,
-    ingest.excerpt(message),
+    excerpt,
   ))
   let location = media_refs.Location(bot, channel, met.number)
   let name = option.unwrap(met.author, ingest.author_name(message))

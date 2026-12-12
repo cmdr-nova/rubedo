@@ -12,6 +12,7 @@ import albedo_ext_discord/ledger
 import albedo_ext_discord/media_refs
 import albedo_ext_discord/memory
 import albedo_ext_discord/refs
+import albedo_ext_discord/spoilers
 import albedo_protect
 import albedo_sdk/credentials
 import albedo_sdk/input
@@ -496,6 +497,7 @@ fn ingest_for_recipient(
   )
   let self_id = option.or(self_id, stored_self)
   let own = Some(message.author.id) == self_id
+  let message = masked(message)
   let question = recall_question(message.content, self_id)
   use posted <- result.map(case message.is_dm {
     True ->
@@ -977,7 +979,15 @@ fn reaction_body(
     False, None -> "message"
   }
   let quoted = case target.excerpt {
-    Some(text) -> ": \"" <> text <> "\""
+    Some(text) -> {
+      // Older excerpts may have been clipped inside a spoiler before masking.
+      case
+        string.contains(text, "||") || string.starts_with(text, "[SPOILER_")
+      {
+        True -> ": [spoiler]"
+        False -> ": \"" <> text <> "\""
+      }
+    }
     None -> ""
   }
   place(True, in_guild, reaction.channel_name, reaction.guild_name, channel)
@@ -1144,6 +1154,10 @@ const excerpt_limit = 80
 /// A line of at most `excerpt_limit` scalars standing for `text`; None when
 /// there is nothing to show.
 pub fn preview(text: String) -> Option(String) {
+  preview_visible(spoilers.hide(text))
+}
+
+fn preview_visible(text: String) -> Option(String) {
   let line =
     text
     |> string.replace("\n", " ")
@@ -1162,8 +1176,27 @@ pub fn preview(text: String) -> Option(String) {
   }
 }
 
+/// Project only what is visible before truncation, memory capture, and media
+/// reference generation. Do not change the source message used for reveal.
+pub fn masked(message: Message) -> Message {
+  Message(
+    ..message,
+    content: spoilers.hide(message.content),
+    attachments: list.map(message.attachments, fn(item) {
+      case string.starts_with(item.filename, "SPOILER_") {
+        True -> Attachment("[spoiler]", None)
+        False -> item
+      }
+    }),
+  )
+}
+
 pub fn excerpt(message: Message) -> Option(String) {
-  case preview(message.content), message.attachments, message.sticker_items {
+  case
+    preview_visible(message.content),
+    message.attachments,
+    message.sticker_items
+  {
     None, [first, ..], _ -> Some("[" <> first.filename <> "]")
     None, [], [first, ..] -> Some("[sticker: " <> first.name <> "]")
     shown, _, _ -> shown

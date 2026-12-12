@@ -78,6 +78,11 @@ Each message arrives with its channel, author, and timestamp, and reactions name
 who reacted to which message. The agent can reply in the channel, react, read
 earlier channel history, DM allowed users, attach files, or stay silent.
 
+Discord spoiler text and spoiler attachment names appear as `[spoiler]`. The
+agent can choose to reveal a single message with
+`discord.reveal(channel, number)`. That returns all its spoilers, including
+attachment references, but leaves later history reads masked.
+
 ![A Discord direct message with an agent named bunny. Ana writes one line, and bunny, marked APP, replies to it with a plan in numbered points and inline code. Ana answers yes.](discord-dm.png)
 
 Tell the agent how you want it to participate in the bot's session:
