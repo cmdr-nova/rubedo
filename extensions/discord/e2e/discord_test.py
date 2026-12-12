@@ -97,6 +97,18 @@ class Bot:
     def requests(self) -> list[dict[str, Any]]:
         return [entry["request"] for entry in self.provider.requests]
 
+    def wait_for_input(self, marker: str) -> str:
+        deadline = time.monotonic() + 45
+        while time.monotonic() < deadline:
+            for request in self.requests():
+                last = visible(request["input"][-1])
+                if marker == "reveal checked" and "function_call_output" in last:
+                    assert marker in last, last
+                if marker in last:
+                    return last
+            time.sleep(0.1)
+        raise AssertionError(f"missing {marker}: {visible(self.requests())[-1500:]}")
+
     def ping(self, sent_before: int) -> None:
         """The owner's DM wakes the session, and its cell's reply, with a file,
         reaches Discord through the bot process."""
@@ -205,29 +217,12 @@ def test_spoilers_stay_masked_until_a_reveal() -> None:
                 ],
             )
 
-            def wait_for_input(marker: str) -> str:
-                deadline = time.monotonic() + 45
-                while time.monotonic() < deadline:
-                    for request in discord.requests():
-                        last = visible(request["input"][-1])
-                        if (
-                            marker == "reveal checked"
-                            and "function_call_output" in last
-                        ):
-                            assert marker in last, last
-                        if marker in last:
-                            return last
-                    time.sleep(0.1)
-                raise AssertionError(
-                    f"missing {marker}: {visible(discord.requests())[-1500:]}"
-                )
-
-            event = wait_for_input("before ")
+            event = discord.wait_for_input("before ")
             assert "before [spoiler] after" in event, event
             assert "attachment: [spoiler]" in event and "discord-media." not in event
             assert "swordfish" not in event and "SPOILER_map" not in event
-            wait_for_input("reveal checked")
+            discord.wait_for_input("reveal checked")
             app.idle(discord.session, timeout=40)
             fake.react(channel, message, OWNER)
-            reaction = wait_for_input("reacted")
+            reaction = discord.wait_for_input("reacted")
             assert "before [spoiler] after" in reaction and "swordfish" not in reaction
