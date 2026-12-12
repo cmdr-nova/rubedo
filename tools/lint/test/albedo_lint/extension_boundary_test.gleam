@@ -78,6 +78,31 @@ pub fn run(root: String) -> Nil {
     "import albedo_ext_run/extension",
     1,
   )
+  // The former checklist plan reader used an otherwise legal top-level
+  // import. Only the installed list may call the extension directly.
+  let registry = "src/albedo/composition/extensions.gleam"
+  let declarations =
+    "import albedo_ext_demo\npub fn declared() {\n  let installed: List(extension.Extension) = [albedo_ext_demo.primary(), albedo_ext_demo.secondary()]\n  installed\n}\n"
+  check_at(root, core_extension_import.rule, registry, declarations, 0)
+  list.each(
+    [
+      declarations <> "pub fn plan(session) { albedo_ext_demo.plan(session) }",
+      declarations <> "pub fn callback() { albedo_ext_demo.plan }",
+      declarations <> "pub fn extra() { albedo_ext_demo.primary() }",
+      string.replace(declarations, "primary()", "primary(session)"),
+      string.replace(
+        declarations,
+        "albedo_ext_demo.primary()",
+        "wrap(albedo_ext_demo.primary())",
+      ),
+      "import albedo_ext_demo.{plan as read_plan}",
+      "import albedo_ext_demo as demo",
+      "@external(erlang, \"albedo_ext_demo@plan\", \"read\")\npub fn plan() -> Nil",
+    ],
+    fn(source) {
+      check_at(root, core_extension_import.rule, registry, source, 1)
+    },
+  )
   check_at(
     root,
     core_extension_import.rule,
@@ -235,6 +260,6 @@ fn check_at(
   use indexed <- index.scoped(root)
   let assert Ok(module) = glance.module(source)
   let errors = rule.run_on_module(make_rule(indexed), module, source)
-  let assert True = list.length(errors) == count
+  assert list.length(errors) == count as source
   Nil
 }

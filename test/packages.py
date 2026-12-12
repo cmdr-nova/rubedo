@@ -26,7 +26,8 @@ Static checks, run before any build:
 - Dependency direction: a package never depends on albedo, nor on an extension
   package (`albedo_ext_*`), and a path dependency is a workspace package or a
   patched copy under vendor/. Each extension package is a path dependency of
-  albedo and imported by the extension registry.
+  albedo and imported by the extension registry. Albedo imports each direct
+  production library from its own src/.
 
 Builds run in dependency order, several at once. A dependency's compiled
 artefacts are reused from a cache under build/package-artefacts/ only under a
@@ -519,6 +520,31 @@ def _check_extension_registration(workspace: Workspace, errors: list[str]) -> No
             )
 
 
+def _check_daemon_libraries(workspace: Workspace, errors: list[str]) -> None:
+    """A direct dependency ships even when every extension is omitted."""
+    imports = {
+        module
+        for source in (workspace.root.dir / "src").rglob("*.gleam")
+        for module in re.findall(
+            r"^import ([a-z][a-z0-9_/]*)", source.read_text(), re.M
+        )
+    }
+    for requirement in workspace.root.requirements("dependencies"):
+        name = requirement.name
+        if name.startswith(EXTENSION_PREFIX) or name not in workspace.packages:
+            continue
+        src = workspace.packages[name].dir / "src"
+        if not any(
+            path.relative_to(src).with_suffix("").as_posix() in imports
+            for path in src.rglob("*.gleam")
+        ):
+            errors.append(
+                f"{rel(workspace.root.dir)}/gleam.toml: no import of {name} in src/."
+                " Move test-only uses to [dev_dependencies] or declare the library"
+                " in the package that imports it."
+            )
+
+
 def check_direction(workspace: Workspace, errors: list[str]) -> None:
     workspace_dirs = {p.dir: p for p in workspace.packages.values()}
     for package in workspace.packages.values():
@@ -529,6 +555,7 @@ def check_direction(workspace: Workspace, errors: list[str]) -> None:
                     workspace, where, requirement, workspace_dirs, errors
                 )
     _check_extension_registration(workspace, errors)
+    _check_daemon_libraries(workspace, errors)
 
 
 def dependency_order(workspace: Workspace, errors: list[str]) -> list[str]:

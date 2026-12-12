@@ -122,8 +122,9 @@
       '';
       python-layers = pkgs.runCommand "albedo-python-layers" {} ''
         export HOME=$(mktemp -d)
+        export PATH="${pkgs.ruff}/bin:${photonTestEnv}/bin:$PATH"
         cd ${pythonSrc}
-        PYTHONPATH="$PWD/python" ${photonTestEnv}/bin/lint-imports --no-cache
+        bash ${../test/python-layers.sh}
         touch "$out"
       '';
       python-dead-code = pkgs.runCommand "albedo-python-dead-code" {} ''

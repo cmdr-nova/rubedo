@@ -537,9 +537,10 @@ profiles:
 - `albedo_core_extension_import` checks every Gleam module in Albedo's own
   `src/`. Only the registry
   [`extensions.gleam`](../apps/albedo/src/albedo/composition/extensions.gleam)
-  may import an extension, and only its top module `albedo_ext_<dir>`. It
-  rejects internal extension imports even in the registry, and it rejects
-  bindings to extension-owned Erlang modules from any core module.
+  may import an extension's top module `albedo_ext_<dir>` to call its
+  constructors. The [rule](gleam-lint.md#extension-boundary-review) rejects
+  internal extension imports and bindings to extension-owned Erlang modules even
+  in the registry.
 
 The SDK also builds independently of Albedo and extensions.
 [`albedo_package_external`](gleam-lint.md#package-bindings) refuses SDK bindings
@@ -1719,6 +1720,10 @@ an interface to its host routes, not a separate permission grant. Its module is
 `python/albedo_plugins/<module>.py`, listed in `python_modules` or
 `shared_python_modules` on `ToolContribution` or `Managed`. See
 [add a Python binding](../docs/extensions.md#add-a-python-binding).
+
+Keep static imports of `albedo_plugins` out of the kernel. The
+[`python-layers` check](testing.md#static-checks) enforces this so the kernel
+can run with any subset of the [packaged bindings](workspace-packages.md#nix).
 
 Use `python_modules` for modules owned by one contribution and
 `shared_python_modules` for modules intentionally shared across contributions or

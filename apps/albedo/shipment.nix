@@ -21,6 +21,12 @@
   inherit (beamPackages) erlang;
   selected = lib.attrValues (lib.intersectAttrs byName resources);
   files = owners: lib.fileset.unions (lib.concatMap (owner: owner.files or []) owners);
+  declaredFiles = files (lib.attrValues resources);
+  pluginInit = ../../python/albedo_plugins/__init__.py;
+  # Check all owners even when the shipment selects only a subset.
+  unownedPlugins = lib.fileset.toList (lib.fileset.difference
+    (lib.fileset.fileFilter (file: file.hasExt "py") ../../python/albedo_plugins)
+    (lib.fileset.unions [pluginInit declaredFiles]));
   binaries = lib.concatMap (owner: owner.bin or []) selected;
   environment = lib.concatMap (owner:
     lib.concatLists (lib.mapAttrsToList (name: value: ["--set" name value]) (owner.env or {})))
@@ -34,9 +40,9 @@
         ../../python/package.nix
         (lib.fileset.maybeMissing ../../python/.venv)
         ../../python/albedo_plugins
-        (files (lib.attrValues resources))
+        declaredFiles
       ]))
-    ../../python/albedo_plugins/__init__.py
+    pluginInit
     (files selected)
   ];
   daemonSource = lib.fileset.toSource {
@@ -120,6 +126,8 @@
     done
   '';
 in
+  assert lib.assertMsg (unownedPlugins == [])
+  "Declare these Python plugins in an extension's runtime.files: ${lib.concatMapStringsSep ", " (lib.removePrefix "${toString ../..}/") (map toString unownedPlugins)}";
   assert lib.assertMsg (lib.length extensions == lib.length (lib.unique (map entryModule extensions))) "Duplicate Albedo extension package";
     stdenv.mkDerivation {
       pname = "albedo-daemon";

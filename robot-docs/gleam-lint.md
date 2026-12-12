@@ -750,10 +750,15 @@ native module belongs to that extension. It refuses OTP and another package's
 Erlang modules too. Import the package's Gleam API instead.
 
 `albedo_core_extension_import` checks every module under albedo's own `src/`.
-Only the extension registry may import extension modules, and only their top
-modules, `albedo_ext_<dir>`. The registry may not import an extension's internal
-modules or bind its Erlang modules, and other core modules may do neither. The
-rule has no baseline, so fix a finding with a plugin contract or shared code
+Only the [registry](../apps/albedo/src/albedo/composition/extensions.gleam) may
+import extension modules. Use a plain `import albedo_ext_<dir>` and call each
+zero-argument constructor directly in the `List(extension.Extension)` literal in
+`declared()`. The [package builder](../apps/albedo/registry.awk) removes imports
+and calls for omitted extensions by module name. The rule rejects other value
+references, including callbacks, and forbids core bindings to both native and
+compiled Gleam modules owned by extensions.
+
+The rule has no baseline. Fix a finding with a plugin contract or shared code
 instead of an exemption. The SDK and other workspace packages cannot declare
 extension dependencies, and [`albedo_package_external`](#package-bindings)
 checks their native bindings.

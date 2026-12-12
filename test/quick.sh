@@ -67,7 +67,7 @@ check_python_types() {
   ty check ${ALBEDO_PHOTON_TEST_PYTHON:+--python "$ALBEDO_PHOTON_TEST_PYTHON"}
 }
 check_python_layers() {
-  PYTHONPATH=python lint-imports --no-cache
+  test/python-layers.sh
 }
 check_property_wrappers() {
   test/property_wrappers.py

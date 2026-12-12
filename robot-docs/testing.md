@@ -279,10 +279,10 @@ groups:
   `python-dead-code`, `python-complexity` (complexipy), `uv-lock`,
   `gomod2nix-lock`, `gleam-lint`, `go-lint`, and `go-deadcode`.
 - `compliance` checks the code against its contracts and policies:
-  `python-types` (ty), `python-layers` (import-linter), `property-wrappers`,
-  `marmot` (bindings against fresh production storage), `packages` (each
-  [workspace package](workspace-packages.md) built with warnings as errors),
-  `api-generated`, and `web-generated`.
+  `python-types` (ty), `python-layers` (Ruff and import-linter),
+  `property-wrappers`, `marmot` (bindings against fresh production storage),
+  `packages` (each [workspace package](workspace-packages.md) built with
+  warnings as errors), `api-generated`, and `web-generated`.
 
 Run `test/quick.sh` for every check, `test/quick.sh hygiene` or
 `test/quick.sh compliance` for one group, or name checks, as in

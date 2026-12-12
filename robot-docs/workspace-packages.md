@@ -582,6 +582,9 @@ direction:
   either).
 - A path dependency outside `packages/`, `extensions/`, and `vendor/`.
 - A cycle among workspace packages.
+- A direct library dependency in the daemon's `[dependencies]` from `packages/`
+  with no corresponding Gleam import under `apps/albedo/src/`. The dependency
+  would ship even with all extensions omitted.
 - An extension package that albedo's `gleam.toml` does not name as a path
   dependency, or that the
   [extension registry](../apps/albedo/src/albedo/composition/extensions.gleam)
@@ -816,7 +819,8 @@ See the [package override](../docs/home-manager.md#build-with-extra-extensions).
 Declare a bundled extension's Python modules, helpers and private assets in
 `runtime.files` in its `package.nix`. List a shared helper under each owner. The
 [daemon package](../apps/albedo/package.nix) includes the union of the selected
-owners' files. It excludes undeclared modules in `albedo_plugins`. Use
+owners' files. Nix evaluation fails if no bundled extension claims a `.py` file
+under `python/albedo_plugins/`, except the root `__init__.py`. Use
 [`runtime.bin`](../extensions/browser/package.nix) for programs on the daemon's
 search path and [`runtime.env`](../extensions/photon/package.nix) for
 environment variables. Keep extension libraries in their callers' runtime

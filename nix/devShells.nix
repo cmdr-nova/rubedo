@@ -156,6 +156,7 @@ _: {
               go_1_27
               uv
               python315
+              ruff
               nodejs
               ripgrep
               jujutsu
