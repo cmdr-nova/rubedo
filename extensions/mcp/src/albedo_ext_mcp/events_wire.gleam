@@ -1,9 +1,12 @@
-//// Poll-only wire for the MCP Events extension (identifier
+//// Wire for the MCP Events extension (identifier
 //// `io.modelcontextprotocol/events`, protocol 2026-07-28 and later), pinned
 //// to the beta specification in
 //// modelcontextprotocol/ext-events `specification/beta/events/events.mdx`
-//// (c77b843). A descriptor is read with `events/list` and one subscription is
-//// polled with `events/poll`; push streams and webhooks are out of scope.
+//// (c77b843). A descriptor is read with `events/list`, and one subscription
+//// is delivered by push, a held `events/stream` whose notifications carry
+//// its request id in `_meta["io.modelcontextprotocol/subscriptionId"]`, when
+//// its event type offers that, else polled with `events/poll`. Webhooks are
+//// out of scope.
 ////
 //// Types stay typed inside the extension: JSON is decoded at this boundary
 //// only, every list of text the server sends is bounded before it is kept, and
@@ -14,11 +17,13 @@ import albedo_bytes/scalars
 import albedo_clock
 import albedo_env/log
 import albedo_ext_mcp/client
+import albedo_ext_mcp/held_requests
 import albedo_ext_mcp/param_headers
 import albedo_model
 import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/erlang/process.{type Subject}
 import gleam/int
 import gleam/json
 import gleam/list
@@ -53,6 +58,28 @@ const max_cursor_bytes = 4096
 const max_timestamp_bytes = 128
 
 const poll_mode = "poll"
+
+const push_mode = "push"
+
+/// A granted heartbeat below this is waited for as if it were this long, so a
+/// server cannot make a stream count as dead between two messages it sends at
+/// once.
+const min_heartbeat_ms = 1000
+
+/// The longest grant kept as granted, which the extension makes
+/// authoritative: three intervals past now still fit the 64-bit integers a
+/// subscription's next time is stored in.
+const max_heartbeat_ms = 3_000_000_000_000_000_000
+
+/// How far the reader of a stream may fall behind before the stream is
+/// cancelled as overrun: 256 unread messages or 1 MiB of them, and 256 KiB
+/// for any one, the most an `events/poll` result may take.
+pub const stream_intake =
+  held_requests.Intake(
+    notices: 256,
+    bytes: 1_048_576,
+    notice_bytes: max_response_bytes,
+  )
 
 const default_poll_ms = 30_000
 
@@ -355,29 +382,60 @@ pub fn pollable(descriptor: Descriptor) -> Bool {
   list.contains(descriptor.delivery, poll_mode)
 }
 
-/// One `events/poll` for `descriptor`: the first with `cursor` None
-/// bootstraps the subscription, and each later one passes the cursor the
-/// previous batch returned. `max_age_ms` bounds replay. A descriptor that
-/// does not offer poll, or whose arguments do not fit its `inputSchema`'s
-/// mirrored headers, is refused before the request is sent.
-pub fn poll(
+/// How a subscription's occurrences arrive.
+pub type Delivery {
+  /// One held `events/stream` delivers each occurrence as it happens.
+  Push
+  /// `events/poll` asks again at the interval the server recommends.
+  Poll
+}
+
+/// The mode a subscription to `descriptor` uses: push when the server lists
+/// it, because a held stream delivers as occurrences happen, else poll.
+/// Error when it lists neither, as a webhook-only type does.
+pub fn delivery(descriptor: Descriptor) -> Result(Delivery, Nil) {
+  case list.contains(descriptor.delivery, push_mode), pollable(descriptor) {
+    True, _ -> Ok(Push)
+    False, True -> Ok(Poll)
+    False, False -> Error(Nil)
+  }
+}
+
+pub fn delivery_name(delivery: Delivery) -> String {
+  case delivery {
+    Push -> push_mode
+    Poll -> poll_mode
+  }
+}
+
+/// The params one subscription's `events/poll` or `events/stream` carries,
+/// and the headers its arguments mirror. A descriptor that does not offer
+/// `mode`, or whose arguments do not fit its `inputSchema`'s mirrored
+/// headers, is refused before anything is sent.
+fn subscription(
   connection: client.Client,
   descriptor: Descriptor,
+  mode: String,
   arguments: Dynamic,
   cursor: Option(String),
   max_age_ms: Option(Int),
-  timeout: Int,
-) -> Result(Batch, client.Failure) {
+) -> Result(
+  #(List(#(String, json.Json)), List(#(String, String))),
+  client.Failure,
+) {
   use _ <- result.try(support(connection))
   use _ <- result.try(
     case
-      pollable(descriptor)
+      list.contains(descriptor.delivery, mode)
       && string.code_unit_size(descriptor.name) <= max_name_bytes
     {
       True -> Ok(Nil)
       False ->
         Error(client.Invalid(
-          "the event type cannot be polled: " <> descriptor.name,
+          "the event type does not offer "
+          <> mode
+          <> " delivery: "
+          <> descriptor.name,
         ))
     },
   )
@@ -400,13 +458,38 @@ pub fn poll(
       None -> json.null()
       Some(cursor) -> json.string(cursor)
     }),
-    #("maxEvents", json.int(max_events)),
   ]
   let fields = case max_age_ms {
     None -> fields
     Some(age) -> list.append(fields, [#("maxAgeMs", json.int(int.max(age, 0)))])
   }
-  let params = json.object(fields) |> json.to_string
+  Ok(#(fields, headers))
+}
+
+/// One `events/poll` for `descriptor`: the first with `cursor` None
+/// bootstraps the subscription, and each later one passes the cursor the
+/// previous batch returned. `max_age_ms` bounds replay. A descriptor that
+/// does not offer poll, or whose arguments do not fit its `inputSchema`'s
+/// mirrored headers, is refused before the request is sent.
+pub fn poll(
+  connection: client.Client,
+  descriptor: Descriptor,
+  arguments: Dynamic,
+  cursor: Option(String),
+  max_age_ms: Option(Int),
+  timeout: Int,
+) -> Result(Batch, client.Failure) {
+  use #(fields, headers) <- result.try(subscription(
+    connection,
+    descriptor,
+    poll_mode,
+    arguments,
+    cursor,
+    max_age_ms,
+  ))
+  let params =
+    json.object(list.append(fields, [#("maxEvents", json.int(max_events))]))
+    |> json.to_string
   use answer <- result.try(client.request_with_extensions(
     connection,
     "events/poll",
@@ -455,7 +538,7 @@ fn batch(answer: Dynamic) -> Result(Batch, client.Failure) {
   )
   use occurrences <- result.try(case list.length(page.0) > max_events {
     True -> Error(client.Invalid("events/poll returned more than 50 events"))
-    False -> list.try_map(page.0, occurrence)
+    False -> list.try_map(page.0, occurrence("events/poll", _))
   })
   use next <- result.try(case page.1 {
     None -> Ok(None)
@@ -470,9 +553,13 @@ fn batch(answer: Dynamic) -> Result(Batch, client.Failure) {
   ))
 }
 
-/// One occurrence: `eventId`, `name`, `timestamp` and `data` are required, and
-/// `data` is an object, as the extension's occurrence table says.
-fn occurrence(value: Dynamic) -> Result(Occurrence, client.Failure) {
+/// One occurrence `method` returned: `eventId`, `name`, `timestamp` and
+/// `data` are required, and `data` is an object, as the extension's
+/// occurrence table says.
+fn occurrence(
+  method: String,
+  value: Dynamic,
+) -> Result(Occurrence, client.Failure) {
   let decoder = {
     use event_id <- decode.field("eventId", decode.string)
     use name <- decode.field("name", decode.string)
@@ -482,7 +569,7 @@ fn occurrence(value: Dynamic) -> Result(Occurrence, client.Failure) {
   }
   case decode.run(value, decoder) {
     Error(_) ->
-      Error(client.Invalid("events/poll returned a malformed occurrence"))
+      Error(client.Invalid(method <> " returned a malformed occurrence"))
     Ok(#(event_id, name, timestamp, data)) -> {
       use _ <- result.try(
         case
@@ -491,14 +578,14 @@ fn occurrence(value: Dynamic) -> Result(Occurrence, client.Failure) {
         {
           True -> Ok(Nil)
           False ->
-            Error(client.Invalid("events/poll returned an unusable eventId"))
+            Error(client.Invalid(method <> " returned an unusable eventId"))
         },
       )
       use _ <- result.try(
         case name != "" && string.code_unit_size(name) <= max_name_bytes {
           True -> Ok(Nil)
           False ->
-            Error(client.Invalid("events/poll returned an unusable event name"))
+            Error(client.Invalid(method <> " returned an unusable event name"))
         },
       )
       use _ <- result.try(
@@ -509,18 +596,369 @@ fn occurrence(value: Dynamic) -> Result(Occurrence, client.Failure) {
         {
           True -> Ok(Nil)
           False ->
-            Error(client.Invalid("events/poll returned an unusable timestamp"))
+            Error(client.Invalid(method <> " returned an unusable timestamp"))
         },
       )
       use _ <- result.try(case is_object(data) {
         True -> Ok(Nil)
         False ->
           Error(client.Invalid(
-            "events/poll returned occurrence data that is not an object",
+            method <> " returned occurrence data that is not an object",
           ))
       })
       Ok(Occurrence(event_id:, name:, timestamp:, data:))
     }
+  }
+}
+
+/// An open `events/stream` (push delivery) for event type `name`: the
+/// request held on `connection`, the subject its messages arrive on, a
+/// monitor that ends it with its connection's process, and the heartbeat
+/// interval the server granted.
+pub type Stream {
+  Stream(
+    connection: client.Client,
+    id: Int,
+    name: String,
+    messages: Subject(client.Streamed),
+    down: process.Monitor,
+    heartbeat_ms: Int,
+  )
+}
+
+/// What one message of an open stream says.
+pub type Notice {
+  /// `notifications/events/active`: delivery continues from `cursor`, after
+  /// skipped history when `truncated`, with the heartbeat interval the
+  /// server granted.
+  Active(cursor: Option(String), truncated: Bool, heartbeat_ms: Int)
+  /// `notifications/events/event`: one occurrence and the position after it.
+  Occurred(event: Occurrence, cursor: Option(String))
+  /// `notifications/events/heartbeat`: the position the server has checked
+  /// up to.
+  Heartbeat(cursor: Option(String))
+  /// A message that moves nothing but shows the stream is alive:
+  /// `notifications/events/error`, which the server retries by itself, or a
+  /// notification this client does not know, ignored for forward
+  /// compatibility.
+  Alive
+  /// The stream is over: Ok when the server closed it with its result, else
+  /// why. `notifications/events/terminated` keeps the server's error.
+  Over(Result(Nil, client.Failure))
+}
+
+/// Opens one `events/stream` for `descriptor` from `cursor` and waits up to
+/// `timeout` for the `notifications/events/active` that confirms it. Returns
+/// the open stream and that confirmation as a batch with no occurrences,
+/// due again once the stream would count as dead. An error answer keeps the
+/// server's code; a stream that says anything else first, or nothing in
+/// time, is cancelled.
+pub fn stream(
+  connection: client.Client,
+  descriptor: Descriptor,
+  arguments: Dynamic,
+  cursor: Option(String),
+  max_age_ms: Option(Int),
+  timeout: Int,
+) -> Result(#(Stream, Batch), client.Failure) {
+  use #(fields, headers) <- result.try(subscription(
+    connection,
+    descriptor,
+    push_mode,
+    arguments,
+    cursor,
+    max_age_ms,
+  ))
+  let messages = process.new_subject()
+  let down = process.monitor(client.pid(connection))
+  let held =
+    client.hold(
+      connection,
+      "events/stream",
+      json.object(fields) |> json.to_string,
+      headers,
+      [identifier],
+      stream_intake,
+      process.send(messages, _),
+    )
+  case held {
+    Error(failure) -> {
+      process.demonitor_process(down)
+      Error(failure)
+    }
+    Ok(id) -> {
+      let opened =
+        Stream(
+          connection,
+          id,
+          descriptor.name,
+          messages,
+          down,
+          min_heartbeat_ms,
+        )
+      confirmed(opened, timeout)
+    }
+  }
+}
+
+/// Waits up to `timeout` for the `notifications/events/active` that confirms
+/// `opened`, cancelling a stream that says anything else first.
+fn confirmed(
+  opened: Stream,
+  timeout: Int,
+) -> Result(#(Stream, Batch), client.Failure) {
+  let first =
+    receive(opened, albedo_clock.delay_ms(timeout))
+    |> result.map(take(opened, _))
+  case first {
+    Ok(Active(cursor, truncated, heartbeat_ms)) -> {
+      let batch = Batch([], cursor, truncated, False, quiet_ms(heartbeat_ms))
+      Ok(#(Stream(..opened, heartbeat_ms:), batch))
+    }
+    Ok(Over(Error(failure))) -> {
+      close(opened, "the stream failed before it was confirmed")
+      Error(failure)
+    }
+    Ok(_) -> {
+      close(opened, "the stream was not confirmed first")
+      Error(client.Invalid(
+        "events/stream did not start with notifications/events/active",
+      ))
+    }
+    Error(Nil) -> {
+      close(opened, "the stream was not confirmed in time")
+      Error(client.Timeout)
+    }
+  }
+}
+
+/// How long a stream granted `heartbeat_ms` may stay silent before it counts
+/// as dead: three intervals, as the extension's Lifecycle section says.
+pub fn quiet_ms(heartbeat_ms: Int) -> Int {
+  3 * heartbeat_ms
+}
+
+/// Cancels a stream and drops the messages it had already sent. A stream
+/// that already ended is not cancelled again.
+pub fn close(stream: Stream, reason: String) -> Nil {
+  client.cancel_hold(stream.connection, stream.id, reason)
+  discard(stream)
+}
+
+/// Drops a stream's undelivered messages and its monitor, once its
+/// connection has closed or cancelled it and can send no more.
+pub fn discard(stream: Stream) -> Nil {
+  process.demonitor_process(stream.down)
+  drain(stream.messages)
+}
+
+fn drain(messages: Subject(client.Streamed)) -> Nil {
+  case process.receive(messages, 0) {
+    Ok(_) -> drain(messages)
+    Error(Nil) -> Nil
+  }
+}
+
+/// Adds what `stream` sends to `selector`: its messages, and an end when its
+/// connection's process goes away without saying so.
+pub fn select(
+  selector: process.Selector(a),
+  stream: Stream,
+  mapping: fn(client.Streamed) -> a,
+) -> process.Selector(a) {
+  selector
+  |> process.select_map(stream.messages, mapping)
+  |> process.select_specific_monitor(stream.down, fn(_) {
+    mapping(held_requests.Ended(Error(client.Lost("the MCP connection ended"))))
+  })
+}
+
+/// The next message `stream` sends, waiting up to `timeout` ms.
+pub fn receive(stream: Stream, timeout: Int) -> Result(client.Streamed, Nil) {
+  process.new_selector()
+  |> select(stream, fn(message) { message })
+  |> process.selector_receive(timeout)
+}
+
+/// What a message taken from `stream` says. Taking it makes room for
+/// another, so the reader stays within `stream_intake`.
+pub fn take(stream: Stream, message: client.Streamed) -> Notice {
+  case message {
+    held_requests.Notified(size:, ..) ->
+      client.taken(stream.connection, stream.id, size)
+    held_requests.Ended(_) -> Nil
+  }
+  notice(message, stream.name)
+}
+
+/// What one message of a stream for event type `name` says. Each is
+/// untrusted: a malformed one ends the stream as an unusable answer, and so
+/// does an occurrence of another type, since a stream carries one
+/// subscription. The client bounded its size before it arrived.
+pub fn notice(message: client.Streamed, name: String) -> Notice {
+  case message {
+    held_requests.Ended(Ok(_)) -> Over(Ok(Nil))
+    held_requests.Ended(Error(failure)) -> Over(Error(failure))
+    held_requests.Notified(method, params, _) -> notified(method, params, name)
+  }
+}
+
+fn notified(method: String, params: Dynamic, name: String) -> Notice {
+  let read = case method {
+    "notifications/events/active" -> active(params)
+    "notifications/events/event" -> pushed(params, name)
+    "notifications/events/heartbeat" ->
+      stream_cursor(params) |> result.map(Heartbeat)
+    "notifications/events/error" -> recoverable(params)
+    "notifications/events/terminated" -> terminated(params)
+    _ -> Ok(Alive)
+  }
+  case read {
+    Ok(notice) -> notice
+    Error(failure) -> Over(Error(failure))
+  }
+}
+
+fn active(params: Dynamic) -> Result(Notice, client.Failure) {
+  let decoder = {
+    use truncated <- decode.optional_field("truncated", False, decode.bool)
+    use heartbeat_ms <- decode.field("heartbeatMs", decode.int)
+    decode.success(#(truncated, heartbeat_ms))
+  }
+  use #(truncated, heartbeat_ms) <- result.try(
+    decode.run(params, decoder)
+    |> result.replace_error(client.Invalid(
+      "events/stream sent a malformed notifications/events/active",
+    )),
+  )
+  use cursor <- result.try(stream_cursor(params))
+  case heartbeat_ms >= 1 {
+    True ->
+      Ok(Active(
+        cursor,
+        truncated,
+        int.clamp(heartbeat_ms, min_heartbeat_ms, max_heartbeat_ms),
+      ))
+    False ->
+      Error(client.Invalid("events/stream granted an unusable heartbeatMs"))
+  }
+}
+
+fn pushed(params: Dynamic, name: String) -> Result(Notice, client.Failure) {
+  use event <- result.try(occurrence("events/stream", params))
+  use cursor <- result.try(stream_cursor(params))
+  case event.name == name {
+    True -> Ok(Occurred(event, cursor))
+    False ->
+      Error(client.Invalid(
+        "events/stream sent an occurrence of another event type",
+      ))
+  }
+}
+
+/// The `cursor` a stream message carries; absent is the same as null.
+fn stream_cursor(params: Dynamic) -> Result(Option(String), client.Failure) {
+  let decoder =
+    decode.optional_field(
+      "cursor",
+      None,
+      decode.optional(decode.string),
+      decode.success,
+    )
+  case decode.run(params, decoder) {
+    Ok(None) -> Ok(None)
+    Ok(Some(cursor)) -> cursor_value("events/stream cursor", cursor)
+    Error(_) -> Error(client.Invalid("events/stream sent a malformed cursor"))
+  }
+}
+
+/// A recoverable failure the server retries by itself. Its `error` is a
+/// JSON-RPC error object, as on `terminated`.
+fn recoverable(params: Dynamic) -> Result(Notice, client.Failure) {
+  error_object(params, "notifications/events/error")
+  |> result.replace(Alive)
+}
+
+fn terminated(params: Dynamic) -> Result(Notice, client.Failure) {
+  error_object(params, "notifications/events/terminated")
+  |> result.map(fn(failure) { Over(Error(failure)) })
+}
+
+/// The `error` object `method` carries, as the server's refusal.
+fn error_object(
+  params: Dynamic,
+  method: String,
+) -> Result(client.Failure, client.Failure) {
+  let decoder = {
+    use code <- decode.subfield(["error", "code"], decode.int)
+    use message <- decode.subfield(["error", "message"], decode.string)
+    decode.success(client.Rejected(code, message))
+  }
+  decode.run(params, decoder)
+  |> result.replace_error(client.Invalid(
+    "events/stream sent a malformed " <> method,
+  ))
+}
+
+/// What a run of notices from one stream adds up to.
+pub type Gathered {
+  Gathered(
+    /// The batch to settle, when a notice gave a position: occurrences in
+    /// order, the last position given, and `truncated` when any `active`
+    /// reported skipped history.
+    batch: Option(Batch),
+    /// The heartbeat interval the last `active` granted.
+    heartbeat_ms: Int,
+    /// How the stream ended, when it did.
+    over: Option(Result(Nil, client.Failure)),
+  )
+}
+
+/// Folds `notices`, oldest first, from a stream granted `heartbeat_ms` into
+/// what they add up to. A notice after the one that ends the stream is
+/// ignored.
+pub fn gather(heartbeat_ms: Int, notices: List(Notice)) -> Gathered {
+  let start = Gathered(None, heartbeat_ms, None)
+  let gathered =
+    list.fold(notices, start, fn(gathered, notice) {
+      case gathered.over {
+        Some(_) -> gathered
+        None -> gathered_with(gathered, notice)
+      }
+    })
+  let batch =
+    option.map(gathered.batch, fn(batch) {
+      Batch(
+        ..batch,
+        events: list.reverse(batch.events),
+        next_poll_ms: quiet_ms(gathered.heartbeat_ms),
+      )
+    })
+  Gathered(..gathered, batch:)
+}
+
+/// One notice added to a gathered run, whose occurrences are kept newest
+/// first until `gather` reverses them.
+fn gathered_with(gathered: Gathered, notice: Notice) -> Gathered {
+  let moved = fn(cursor, events, truncated) {
+    let before = option.unwrap(gathered.batch, Batch([], None, False, False, 0))
+    Some(
+      Batch(
+        ..before,
+        events: list.append(events, before.events),
+        cursor:,
+        truncated: before.truncated || truncated,
+      ),
+    )
+  }
+  case notice {
+    Active(cursor, truncated, heartbeat_ms) ->
+      Gathered(..gathered, batch: moved(cursor, [], truncated), heartbeat_ms:)
+    Occurred(event, cursor) ->
+      Gathered(..gathered, batch: moved(cursor, [event], False))
+    Heartbeat(cursor) -> Gathered(..gathered, batch: moved(cursor, [], False))
+    Alive -> gathered
+    Over(end) -> Gathered(..gathered, over: Some(end))
   }
 }
 
