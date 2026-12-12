@@ -38,6 +38,7 @@ from hypothesis import strategies as st
 import hypothesis_profiles
 from albedo_api import HostError, PythonApi, saved_source, scoped_host
 from albedo_plugins import mcp as binding
+from albedo_plugins import mcp_schema
 
 PYTHON = Path(__file__).resolve().parents[2] / "python"
 
@@ -67,6 +68,10 @@ class Api:
         None
     ) = None
     owns_resources: Callable[[Callable[[], bool]], None] | None = None
+    cleanups: list[Callable[[], object]] = field(default_factory=list)
+
+    def on_shutdown(self, cleanup: Callable[[], object]) -> None:
+        self.cleanups.append(cleanup)
 
 
 def api(stub: Stub) -> PythonApi:
@@ -692,7 +697,8 @@ def test_minting_skips_a_catalogue_that_keeps_changing() -> None:
 def test_tool_metadata_reaches_python_as_the_daemon_sends_it() -> None:
     # The routes carry a tool's title, annotations and outputSchema (their
     # JSON is tested in the mcp package); a binding that dropped or renamed
-    # them, or changed a call's structuredContent, would answer otherwise.
+    # them, changed a call's structuredContent, or did not check it against
+    # the outputSchema the call route answers would answer otherwise.
     hints = {"readOnlyHint": True, "openWorldHint": False}
     schema = {"type": "array", "items": {"type": "string"}}
     listed = {**found("fake", "echo", 2), "title": "Echo it", "annotations": hints}
@@ -707,7 +713,10 @@ def test_tool_metadata_reaches_python_as_the_daemon_sends_it() -> None:
                 "parameters": {"type": "object"},
                 "outputSchema": schema,
             },
-            "mcp.call": {"content": [], "structuredContent": ["a", "b"]},
+            "mcp.call": {
+                "result": {"content": [], "structuredContent": ["a", "b"]},
+                "outputSchema": schema,
+            },
         }
     )
     mcp = binding.Mcp(stub, HostError)
@@ -721,8 +730,29 @@ def test_tool_metadata_reaches_python_as_the_daemon_sends_it() -> None:
     assert [row.title, row.annotations] == ["Echo it", hints]
     hit = run(mcp.search("echo it", server="fake"))[0]
     assert [hit.title, hit.annotations.readOnlyHint] == ["Echo it", True]
-    called = run(mcp.call("fake/echo", message="hi"))
-    assert called.structuredContent == ["a", "b"]
+
+    async def calls() -> tuple[Any, Any]:
+        # One loop for both, so they share one checker process.
+        mcp_schema._HELPER = mcp_schema.Helper()
+        try:
+            matching = await mcp.call("fake/echo", message="hi")
+            stub.answers["mcp.call"] = {
+                "result": {"content": [], "structuredContent": [1]},
+                "outputSchema": schema,
+            }
+            return matching, await mcp.call("fake/echo", message="hi")
+        finally:
+            process = mcp_schema._HELPER.process
+            mcp_schema._HELPER.discard()
+            if process is not None:
+                await process.wait()
+
+    matching, wrong = run(calls())
+    assert matching.structuredContent == ["a", "b"]
+    assert [matching.structuredContentValid, wrong.structuredContentValid] == [
+        True,
+        False,
+    ]
 
 
 NOT_FOUND = HostError("not_found", "unknown MCP operation; mcp.tools() lists them")

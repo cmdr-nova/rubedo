@@ -4,6 +4,7 @@ version = "0.1.0"
 requires-python = ">=3.15"
 dependencies = [
   "dill @ https://github.com/uqfoundation/dill/archive/2308ffb0d0c605b9c050fa4c9fd5793d65c67022.tar.gz",
+  "jsonschema>=4.18,<5",
   "pydantic>=2,<3",
 ]
 

@@ -29,9 +29,11 @@ import albedo_ports/subprocess
 import albedo_property
 import albedo_sdk/extension
 import albedo_sdk/worker
+import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
+import gleam/erlang/port.{type Port}
 import gleam/erlang/process
 import gleam/int
 import gleam/json
@@ -387,8 +389,8 @@ pub fn a_page_filled_by_one_server_continues_at_the_next_test() -> Nil {
   assert short.bytes <= bytes - 1
 }
 
-/// A 2025-11-25 stdio server that only opens: the connector's client. Its
-/// catalogue comes from the discovery seam.
+/// A 2025-11-25 stdio server that opens and answers a call: the connector's
+/// client. Its catalogue comes from the discovery seam.
 fn opening_server() -> String {
   [
     "import json, sys",
@@ -403,6 +405,8 @@ fn opening_server() -> String {
     "        send({'jsonrpc': '2.0', 'id': i, 'error': {'code': -32601, 'message': 'Method not found'}})",
     "    elif method == 'initialize':",
     "        send({'jsonrpc': '2.0', 'id': i, 'result': {'protocolVersion': '2025-11-25', 'capabilities': {'tools': {}}, 'serverInfo': {'name': 'fake', 'version': '1'}}})",
+    "    elif method == 'tools/call':",
+    "        send({'jsonrpc': '2.0', 'id': i, 'result': {'content': [], 'structuredContent': 1}})",
   ]
   |> string.join("\n")
 }
@@ -589,4 +593,141 @@ pub fn a_connector_holds_its_catalogue_within_the_budget_test_() -> albedo_prope
   )
   assert catalogue.kept_bytes(kept) <= catalogue.discovery_bytes
   assert memory <= catalogue.discovery_bytes + 1_048_576
+}
+
+/// A call says whether its server speaks a revision before 2026-07-28, so
+/// the kernel can hold its `structuredContent` to a JSON object.
+pub fn a_call_says_its_server_is_legacy_test() -> Nil {
+  let owner = extension.preparation_owner(process.self())
+  let assert Ok(watching) = watcher.start(owner, [], 30_000, None)
+  let tools = sized("alpha", [10])
+  let #(link, _) = refreshing(tools, tools, watching)
+  let assert [tool] = tools
+  let called =
+    bundle.call(bundle.test_servers([link]), tool.advertised, "{}", "", fn(_) {
+      Nil
+    })
+  worker.close_all(
+    [watcher.handle(watching), connection.handle(link)],
+    endpoint.close_ms,
+  )
+  let assert Ok(called) = called
+  assert called.legacy
+  assert called.operation == tool
+  assert json.parse(called.result, decode.at(["structuredContent"], decode.int))
+    == Ok(1)
+}
+
+/// A cancel for a server whose connection dropped answers False and dials
+/// nothing: no call of the caller's can be running there.
+pub fn a_cancel_for_a_disconnected_server_dials_nothing_test() -> Nil {
+  let assert Ok(python) = albedo_ports.find_executable("python3")
+  let server =
+    albedo_ports.open(python, [
+      albedo_ports.Args(["-u", "-c", counting_server()]),
+      albedo_ports.Line(4096),
+      albedo_ports.UseStdio,
+      albedo_ports.Binary,
+      albedo_ports.ExitStatus,
+      albedo_ports.Hide,
+    ])
+  let assert Ok(albedo_ports.LineData(port, True)) =
+    albedo_ports.next(server, 20_000)
+  let assert Ok(port) = bit_array.to_string(port)
+  let config =
+    dynamic.properties([
+      #(dynamic.string("type"), dynamic.string("http")),
+      #(dynamic.string("url"), dynamic.string("http://127.0.0.1:" <> port)),
+      #(dynamic.string("oauth"), dynamic.bool(False)),
+    ])
+  let owner = extension.preparation_owner(process.self())
+  let assert Ok(watching) = watcher.start(owner, [], 30_000, None)
+  // The confirming dial finds the server's one tool.
+  let found = #([], catalogue.Summary("", [], [], []))
+  let assert Ok(link) =
+    connection.start(
+      "fake",
+      config,
+      dynamic.properties([]),
+      found,
+      10,
+      preparation.Check(found, "fingerprint", fn(_, _, _) { Nil }),
+      watching,
+      owner,
+      None,
+      endpoint.seams(),
+    )
+  let assert Ok(Nil) = worker.adopt_handle(connection.handle(link))
+  let assert Some(opened) = until_current(link, True, 100)
+  endpoint.close(opened)
+  let assert None = until_current(link, False, 100)
+  drain(server)
+  assert !bundle.cancel(bundle.test_servers([link]), "fake/tool", "k1")
+  assert albedo_ports.next(server, 0) == Error(Nil)
+  worker.close_all(
+    [connection.handle(link), watcher.handle(watching)],
+    endpoint.close_ms,
+  )
+  albedo_ports.close(server)
+}
+
+/// The connector's endpoint once it is connected, or once it is not.
+fn until_current(
+  link: connection.Link,
+  connected: Bool,
+  left: Int,
+) -> Option(endpoint.Endpoint) {
+  let current = connection.current(link)
+  case option.is_some(current) == connected, left {
+    True, _ -> current
+    False, 0 -> panic as "the connector never changed"
+    False, _ -> {
+      process.sleep(50)
+      until_current(link, connected, left - 1)
+    }
+  }
+}
+
+/// Every line the server has printed so far.
+fn drain(server: Port) -> Nil {
+  case albedo_ports.next(server, 200) {
+    Ok(_) -> drain(server)
+    Error(_) -> Nil
+  }
+}
+
+/// A streamable HTTP server for a 2026-07-28 client with one tool, which
+/// prints its port and then one line per request it receives.
+fn counting_server() -> String {
+  [
+    "import json, sys, threading",
+    "from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer",
+    "class Handler(BaseHTTPRequestHandler):",
+    "    def log_message(self, *args):",
+    "        pass",
+    "    def answer(self, status, body=b''):",
+    "        self.send_response(status)",
+    "        self.send_header('content-type', 'application/json')",
+    "        self.send_header('content-length', str(len(body)))",
+    "        self.end_headers()",
+    "        self.wfile.write(body)",
+    "    def do_GET(self):",
+    "        self.answer(405)",
+    "    do_DELETE = do_GET",
+    "    def do_POST(self):",
+    "        message = json.loads(self.rfile.read(int(self.headers['content-length'])))",
+    "        print(message.get('method'), flush=True)",
+    "        if 'id' not in message:",
+    "            return self.answer(202)",
+    "        if message.get('method') == 'server/discover':",
+    "            result = {'resultType': 'complete', 'supportedVersions': ['2026-07-28'], 'capabilities': {'tools': {}}, 'serverInfo': {'name': 'fake', 'version': '1'}}",
+    "        else:",
+    "            result = {'resultType': 'complete', 'tools': [{'name': 'tool', 'inputSchema': {'type': 'object'}}]}",
+    "        self.answer(200, json.dumps({'jsonrpc': '2.0', 'id': message['id'], 'result': result}).encode())",
+    "server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)",
+    "threading.Thread(target=server.serve_forever, daemon=True).start()",
+    "print(server.server_address[1], flush=True)",
+    "sys.stdin.read()",
+  ]
+  |> string.join("\n")
 }

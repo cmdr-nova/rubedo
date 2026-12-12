@@ -85,6 +85,7 @@ fn call(
       key,
       process.send(forwarded, _),
     )
+    |> result.map(fn(called) { called.result })
     |> result.map_error(fn(error) { error.1 })
   #(answer, drain(forwarded, []), albedo_clock.monotonic_ms() - started)
 }

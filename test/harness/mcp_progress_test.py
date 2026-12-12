@@ -50,7 +50,7 @@ class Host:
         if route == "mcp.call":
             self.called.set()
             await self.release.wait()
-            return {"content": [], "isError": False}
+            return {"result": {"content": [], "isError": False}}
         return True
 
     def key(self) -> str:
@@ -326,7 +326,7 @@ def test_a_progress_frame_reaches_the_running_calls_cell() -> None:
                 "payload": payload,
             }
         )
-        result = {"content": [], "isError": False}
+        result = {"result": {"content": [], "isError": False}}
         cell.kernel.send(
             {"type": "reply", "id": call["id"], "value": {"ok": True, "value": result}}
         )

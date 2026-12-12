@@ -46,6 +46,7 @@ import json
 import keyword
 import re
 import secrets
+import sys
 import threading
 import time
 from collections.abc import Awaitable, Callable
@@ -56,7 +57,7 @@ import albedo_hook as hook
 import albedo_trace
 from albedo_api import Host, HostError, PythonApi, Record, saved_source, scoped_host
 from albedo_api import nested_record as _record
-lazy from albedo_plugins import mcp_filters
+lazy from albedo_plugins import mcp_filters, mcp_schema
 
 Operation = dict[str, object]
 
@@ -213,6 +214,13 @@ def _score(item: Operation) -> int:
     """A search result's score, which the daemon sends as an integer."""
     score = item.get("score")
     return score if isinstance(score, int) and not isinstance(score, bool) else 0
+
+
+async def _close_checker() -> None:
+    """Stop the structured-result checker, if a result ever started it."""
+    schema = sys.modules.get("albedo_plugins.mcp_schema")
+    if schema is not None:
+        await schema.close()
 
 
 async def _boot_catalogue(host: Host) -> list[Operation]:
@@ -534,8 +542,15 @@ class Mcp:
         keeps it quiet, and a function instead receives a
         Record(progress, total, message) in a thread of its own, off the
         kernel's loop: it may be slow, missing the updates that arrive while it
-        runs but never the newest, and runs beside the cell. Cancelling the
-        cell cancels the call on the server."""
+        runs but never the newest, and runs beside the cell. Call shutdown waits
+        briefly for a callback already running; an uncooperative callback may
+        outlive the call after that bound. Cancelling the
+        cell cancels the call on the server. A tool's result also carries
+        `structuredContentValid`: whether its `structuredContent` matches the
+        tool's `outputSchema` (and, from a server speaking 2025-11-25 or
+        earlier, is a JSON object), or None when there is no schema or it
+        could not be checked, with `structuredContentError` saying why it is
+        not True."""
         if not (
             on_progress is None
             or isinstance(on_progress, bool)
@@ -549,7 +564,16 @@ class Mcp:
         _PROGRESS[key] = _Progress(name, target=on_progress)
 
         async def call(given: dict[str, object]) -> Record:
-            result = await self._first("call", {**given, "progress": key})
+            answer = _as_record(
+                await self._first("call", {**given, "progress": key}), "mcp.call"
+            )
+            result = answer.get("result")
+            if not isinstance(result, dict):
+                raise TypeError("expected a result from mcp.call")
+            if "outputSchema" in answer:
+                result = await mcp_schema.checked(
+                    result, answer["outputSchema"], legacy=answer.get("legacy") is True
+                )
             return _as_record(result, "mcp.call")
 
         try:
@@ -827,6 +851,7 @@ async def setup(api: PythonApi) -> dict[str, object]:
     if api.on_event is not None:
         api.on_event("mcp_event_batch", _handle_batch)
         api.on_event("mcp_progress", _handle_progress)
+    api.on_shutdown(_close_checker)
     if api.owns_resources is not None:
         # An installed filter lives only in this kernel, so releasing an idle
         # kernel would lose it and pause its subscription.

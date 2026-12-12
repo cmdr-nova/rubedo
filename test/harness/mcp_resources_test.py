@@ -133,6 +133,8 @@ def test_a_server_named_resources_does_not_shadow_the_binding() -> None:
             "editor_mcp.list": {"operations": [], "next": None},
         }
     )
-    namespace = SimpleNamespace(host=stub, on_event=None, owns_resources=None)
+    namespace = SimpleNamespace(
+        host=stub, on_event=None, on_shutdown=lambda _: None, owns_resources=None
+    )
     mcp = run(binding.setup(cast("PythonApi", namespace)))["mcp"]
     assert isinstance(mcp.resources, binding.Resources)

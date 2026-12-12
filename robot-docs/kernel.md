@@ -24,13 +24,17 @@ checkout virtual environment when its recorded Python version is below the
 project minimum. Run the sync command to rebuild that environment. The daemon
 does not update it on startup.
 
-The project owns every package a cell may rely on, including `dill` and Pydantic
-v2 (`pydantic>=2,<3`, along with `pydantic-core`, `annotated-types`,
-`typing-extensions`, and `typing-inspection`), so agent cells can
-`import pydantic` and use `BaseModel`, validation, and serialization without
-installing anything or relying on host site-packages. Do not add a cell
-dependency anywhere else or vendor it. Instead, change `python/pyproject.toml`,
-re-lock with `uv lock --project python`, and let both launch paths pick it up.
+The project owns every package a cell may rely on, including `dill`, Pydantic v2
+(`pydantic>=2,<3`, along with `pydantic-core`, `annotated-types`,
+`typing-extensions`, and `typing-inspection`), and `jsonschema` (with
+`referencing`, `rpds-py`, `attrs`, and `jsonschema-specifications`), so agent
+cells can `import pydantic` and use `BaseModel`, validation, and serialization
+without installing anything or relying on host site-packages. The `mcp` binding
+checks tool results against their output schemas with `jsonschema`, in a helper
+process ([`albedo_schema_check.py`](../python/albedo_schema_check.py)) the
+kernel starts with its own interpreter. Do not add a cell dependency anywhere
+else or vendor it. Instead, change `python/pyproject.toml`, re-lock with
+`uv lock --project python`, and let both launch paths pick it up.
 
 The [Nix package](../python/package.nix) builds the same locked set as a virtual
 environment (with Python 3.15) and exposes its wheels as `testWheels` for
@@ -50,10 +54,10 @@ hosts try realizing `nixpkgs#python3` with `nix` or `nix-build` first (avoiding
 installs Python at the project's minimum major and minor version.
 
 [Environment preparation](../python/albedo_remote_env.py) runs
-`uv sync --locked` for either interpreter, and its startup check requires both
-`dill` and `pydantic` to load from the prepared environment so a stale or partly
-installed environment is rebuilt rather than reused. A prepared environment can
-be reused without checking for a newer `uv`. See
+`uv sync --locked` for either interpreter, and its startup check requires
+`dill`, `jsonschema`, and `pydantic` to load from the prepared environment so a
+stale or partly installed environment is rebuilt rather than reused. A prepared
+environment can be reused without checking for a newer `uv`. See
 [Remote kernels](../docs/remote-kernels.md) for host requirements. Real-cell
 coverage for the bundled Pydantic lives in
 [`python_test.py`](../e2e/python_test.py) locally and in

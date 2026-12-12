@@ -844,6 +844,48 @@ and runs a filter is
 imports on the first `set_filter` or batch. Every kernel loads `mcp.py`, so keep
 filter-only code out of it.
 
+### Structured results
+
+`<route>.call` answers `{"result": ..., "outputSchema": ..., "legacy": ...}`,
+with `outputSchema` (null when the tool declares none) and `legacy` only for a
+tool. `legacy` says the server speaks 2025-11-25 or earlier, whose
+server/tools#structured-content returns `structuredContent` as a JSON object,
+where 2026-07-28 allows any JSON value. A tool's result then gains
+`structuredContentValid` and `structuredContentError`, and keeps everything the
+server sent unchanged: server/tools#output-schema says clients SHOULD validate
+structured results against the schema.
+
+- `True`: `structuredContent` matches the schema.
+- `False`: it does not, a tool with an `outputSchema` returned no
+  `structuredContent` (servers MUST provide one that conforms), or a legacy
+  server returned one that is not an object, with or without a schema. The error
+  names the most relevant failure and where, cut to 500 characters.
+- `None`: not checked, with the reason as the error, when the tool declares no
+  schema (no error then), the result has `isError: true` (a justified exception
+  to the SHOULD: the schema describes the tool's success, and a failed call's
+  content is its error report), the schema's `$schema` names a dialect not
+  listed below, the schema is not valid in its dialect, it refers to a document
+  by `$ref` that is never fetched, or the check passed its bounds.
+
+A schema without `$schema` is JSON Schema 2020-12; 2019-09, draft-07, draft-06
+and draft-04 are also checked (basic#json-schema-usage: implementations MUST
+support 2020-12 and SHOULD document the others). The check never dereferences a
+`$ref` outside the schema. It runs in
+[`albedo_schema_check.py`](../../python/albedo_schema_check.py), a helper
+process [`mcp_schema.py`](../../python/albedo_plugins/mcp_schema.py) starts with
+the kernel's interpreter (`-I`) on the first result to check and keeps, so the
+kernel never imports `jsonschema` and a hostile schema never holds its event
+loop. A `structuredContent` over 1 MiB of JSON is not checked and never sent to
+the helper. The helper skips a schema or result nested deeper than 64 levels or
+with more than 10,000 objects, and an interval timer ends a check after 2 s,
+which also interrupts a backtracking `pattern`. The helper limits itself too: a
+check that spends 4 s of CPU kills it (`RLIMIT_CPU`), and on Linux it may map at
+most 1 GiB (`RLIMIT_AS`); macOS refuses an address-space limit, so there the 1
+MiB input bound and the CPU limit hold. A helper that does not answer within 10
+s, or a check cancelled while it runs, is killed and reaped; the next check
+starts another. The binding's shutdown cleanup (`api.on_shutdown`) kills and
+reaps it with the kernel.
+
 ## Outbound routing
 
 The `mcp` [outbound route](../../robot-docs/network.md) applies to remote HTTP

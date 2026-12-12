@@ -668,28 +668,38 @@ pub fn close(closer: Closer) -> Nil {
   worker.close_all(handles(closer), endpoint.close_ms + close_slack_ms)
 }
 
-/// Calls the operation `name` means with `arguments`, a JSON object's text,
-/// and answers the server's result as JSON. `key` lets the caller `cancel`
-/// the call while it runs, and the progress its server reports goes to
-/// `forward`, at most once a second (`client_progress.report_gap_ms`).
+/// A call's answer: the server's result as JSON, the operation called, and
+/// whether the server speaks a revision before 2026-07-28, which returns
+/// `structuredContent` as a JSON object (2025-11-25
+/// server/tools#structured-content).
+pub type Called {
+  Called(result: String, operation: catalogue.Operation, legacy: Bool)
+}
+
+/// Calls the operation `name` means with `arguments`, a JSON object's text.
+/// `key` lets the caller `cancel` the call while it runs, and the progress its
+/// server reports goes to `forward`, at most once a second
+/// (`client_progress.report_gap_ms`).
 pub fn call(
   served: Servers,
   name: String,
   arguments: String,
   key: String,
   forward: fn(progress.Progress) -> Nil,
-) -> Result(String, #(String, String)) {
+) -> Result(Called, #(String, String)) {
   use #(operation, link) <- result.try(resolve(served, name))
   albedo_protect.attempt(fn() {
     call_link(link, operation, arguments, key, forward)
   })
   |> result.unwrap(Error("MCP request failed before dispatch"))
+  |> result.map(fn(answer) { Called(answer.0, operation, answer.1) })
   |> result.map_error(fn(message) { #("mcp", message) })
 }
 
-/// Cancels the running call to the operation `name` means made with `key`: the server is
-/// told, and the call answers that it failed. False when the operation's
-/// server is not connected; a call that already ended is left alone.
+/// Cancels the running call to the operation `name` means, made with `key`:
+/// the server is told, and the call answers that it failed. False when the
+/// operation's server is not connected; a call that already ended is left
+/// alone.
 pub fn cancel(served: Servers, name: String, key: String) -> Bool {
   case resolve(served, name) {
     Ok(#(_, link)) ->
@@ -704,13 +714,14 @@ pub fn cancel(served: Servers, name: String, key: String) -> Bool {
   }
 }
 
+/// The server's result as JSON, and whether the server is legacy (`Called`).
 fn call_link(
   link: Link,
   operation: catalogue.Operation,
   arguments: String,
   key: String,
   forward: fn(progress.Progress) -> Nil,
-) -> Result(String, String) {
+) -> Result(#(String, Bool), String) {
   let name = connection.name(link)
   let decoded =
     json.parse(arguments, decode.dynamic)
@@ -726,7 +737,9 @@ fn call_link(
       case connection.request(link) {
         connection.Available(server) ->
           case timed_dispatch(operation, server, arguments, key, forward) {
-            Ok(value) -> dispatch.encode_result(value)
+            Ok(value) ->
+              dispatch.encode_result(value)
+              |> result.map(fn(text) { #(text, !client.modern(server.client)) })
             Error(client.Timeout) ->
               Error(
                 "MCP request timed out; outcome unknown. Inspect effects before any retry.",

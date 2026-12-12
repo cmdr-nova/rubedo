@@ -593,8 +593,10 @@ host, or when the reference falls back past a transfer protocol change:
 
 [`reference_support.py`](../e2e/reference_support.py) builds the reference on
 first use. Its `run_reference` points a test daemon's next boot at the reference
-daemon and CLI. [`downgrade_test.py`](../e2e/downgrade_test.py) uses it to
-restart a home this checkout upgraded on the reference build, and checks that
+daemon and CLI, and its kernels at the current `ALBEDO_KERNEL_PYTHON`: a cached
+build names the interpreter it was built with, which a change to the kernel's
+dependencies replaces. [`downgrade_test.py`](../e2e/downgrade_test.py) uses it
+to restart a home this checkout upgraded on the reference build, and checks that
 the reference reads a session this checkout wrote. A rollback across a breaking
 migration is not supported, so bump the pin past each new breaking migration.
 See [downgrades](migrations.md#downgrades).

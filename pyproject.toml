@@ -321,6 +321,7 @@ forbidden_modules = [
   "albedo_macos_messages",
   "albedo_photon",
   "albedo_pty",
+  "albedo_schema_check",
   "albedo_spare",
   "albedo_spill",
   "albedo_state",
@@ -405,6 +406,7 @@ forbidden_modules = [
   "albedo_plugins.mbx",
   "albedo_plugins.mcp",
   "albedo_plugins.mcp_filters",
+  "albedo_plugins.mcp_schema",
   "albedo_plugins.nix",
   "albedo_plugins.questions",
   "albedo_plugins.remote",
@@ -436,6 +438,7 @@ forbidden_modules = [
   "albedo_plugins.mbx",
   "albedo_plugins.mcp",
   "albedo_plugins.mcp_filters",
+  "albedo_plugins.mcp_schema",
   "albedo_plugins.memory",
   "albedo_plugins.nix",
   "albedo_plugins.paperclips",
@@ -459,7 +462,11 @@ forbidden_modules = [
 [[tool.importlinter.contracts]]
 name = "MCP plugins do not import other plugins"
 type = "forbidden"
-source_modules = ["albedo_plugins.mcp", "albedo_plugins.mcp_filters"]
+source_modules = [
+  "albedo_plugins.mcp",
+  "albedo_plugins.mcp_filters",
+  "albedo_plugins.mcp_schema",
+]
 forbidden_modules = [
   "albedo_plugins.agents",
   "albedo_plugins.artifacts",
@@ -530,6 +537,7 @@ forbidden_modules = [
   "albedo_plugins.mail",
   "albedo_plugins.mcp",
   "albedo_plugins.mcp_filters",
+  "albedo_plugins.mcp_schema",
   "albedo_plugins.memory",
   "albedo_plugins.paperclips",
   "albedo_plugins.personas",
