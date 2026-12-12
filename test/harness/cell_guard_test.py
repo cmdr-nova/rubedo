@@ -16,7 +16,7 @@ from albedo_cells import compile_cell
 
 GUIDANCE = (
     "open(path, 'w') truncates the file before evaluating .write(...) arguments; "
-    "read the file into a variable first, or use files.edit(path, old, new)"
+    "read the file into a variable before opening it for writing"
 )
 
 REFUSED = [

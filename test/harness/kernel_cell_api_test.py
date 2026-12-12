@@ -20,6 +20,21 @@ def execute(kernel: Kernel, code: str) -> str:
     return done["output"]
 
 
+def test_process_guard_suggests_only_available_bindings() -> None:
+    for modules in ((), ("run",)):
+        with closing(Kernel(modules)) as kernel:
+            refused = kernel.execute("import subprocess\nsubprocess.run(['pwd'])")
+            assert refused["status"] == "error"
+            assert "Refused" in refused["output"]
+            assert ("await run('pwd')" in refused["output"]) == bool(modules)
+            sleep = kernel.execute("time.sleep(2)")
+            assert sleep["status"] == "error"
+            assert ("run()" in sleep["output"]) == bool(modules)
+            broken = kernel.execute("x = '\x00'")
+            assert broken["status"] == "error"
+            assert "files." not in broken["output"]
+
+
 def test_text_returns_plain_output_and_raises_with_the_last_lines() -> None:
     with closing(Kernel(["run", "files"])) as kernel:
         program = (

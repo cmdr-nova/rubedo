@@ -362,10 +362,12 @@ arguments separately and use `cwd` for the working directory. For captured text,
 `await run("git", "status").text()` waits for completion and checks the exit
 status.
 
-The [shell translator](../python/albedo_shell.py) suggests `run()` calls for
-simple shell commands. It falls back to general `run()` guidance when a pipeline
-has a missing command or when nested shell commands or multiple directory
-changes would make it lose the working directory.
+The [cell guard](../python/albedo_shell.py) refuses direct process launches even
+without a process binding. The run binding registers its
+[shell translator](../python/albedo_plugins/run_shell.py) during setup. It
+suggests `run()` calls for simple shell commands. It falls back to general
+`run()` guidance when a pipeline has a missing command or when nested shell
+commands or multiple directory changes would make it lose the working directory.
 
 Bind a job before awaiting it when later calls need its handle. Start
 independent jobs before waiting for their results. Read bounded previews with

@@ -49,6 +49,7 @@ from albedo_api import (
 from albedo_capture import MAX_CLIP_BYTES
 from albedo_file_values import refuse_listing
 from albedo_output import JobOutput, plain, read_window
+from albedo_plugins import run_shell
 from albedo_plugins.run import (
     NOTICE_RETRY,
     RETAINED_LIMIT,
@@ -1653,10 +1654,10 @@ class RemoteConnection:
             check_timeout(timeout)
             if not (stdin is None or isinstance(stdin, (str, bytes))):
                 raise TypeError("in ssh command mode stdin is text or bytes")
-            argv = albedo_shell.words((program, *args))
+            argv = run_shell.words((program, *args))
             script = albedo_shell.shell_script(argv)
             if script is not None:
-                raise albedo_shell.refusal(f"`{Path(argv[0]).name} -c`", script=script)
+                raise run_shell.refusal(f"`{Path(argv[0]).name} -c`", script=script)
             line = shlex.join(argv)
             hooked = hook.before("run", {"command": line, "host": self.host})
             command = str(hooked.arguments.get("command", line))

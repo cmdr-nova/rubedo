@@ -845,9 +845,7 @@ async def parallel(*items: object, return_exceptions: bool = False) -> list[obje
     """Await several awaitables at once and return their results in order.
 
     Pass job handles and calls together as they are created, or one iterable of
-    them: `await parallel(run("a"), run("b"))`,
-    `await parallel(files.find(...), files.find(...))`,
-    `await parallel([job1, job2])`. Results come back in argument order; the
+    them. Results come back in argument order. The
     first failure raises unless `return_exceptions=True`, which keeps the
     successes in their place."""
     calls: list[Awaitable[object]] = []
@@ -1323,7 +1321,7 @@ def _open_read_target(node: ast.AST) -> str | None:
 
 TRUNCATION_GUIDANCE = (
     "open(path, 'w') truncates the file before evaluating .write(...) arguments; "
-    "read the file into a variable first, or use files.edit(path, old, new)"
+    "read the file into a variable before opening it for writing"
 )
 
 
@@ -3344,8 +3342,7 @@ def _record_cell_error(
                 f"contains corrupted output ({reason}). "
                 "Do not repair this cell in place or patch string literals "
                 "with regexes inside the cell; write a new, short cell "
-                "(<40 lines) using files.write(path, content) "
-                "or files.edit(path, old, new).]\n"
+                "(<40 lines) and verify the result.]\n"
             )
     return failed
 

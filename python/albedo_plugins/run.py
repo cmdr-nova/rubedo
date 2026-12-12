@@ -56,7 +56,7 @@ from albedo_api import (
     check_timeout,
 )
 from albedo_output import JobOutput, plain, read_window
-from albedo_plugins import run_shims
+from albedo_plugins import run_shell, run_shims
 
 
 @dataclass
@@ -1366,10 +1366,10 @@ def run(
             "stdin is text, bytes, a path, or a job on this kernel, "
             f"not {type(stdin).__name__}"
         )
-    argv = albedo_shell.words((program, *args))
+    argv = run_shell.words((program, *args))
     script = albedo_shell.shell_script(argv)
     if script is not None:
-        raise albedo_shell.refusal(f"`{Path(argv[0]).name} -c`", script=script)
+        raise run_shell.refusal(f"`{Path(argv[0]).name} -c`", script=script)
     for refresh in _STATE.environment_hooks:
         refresh()
     environment = run_shims.prepend(
@@ -1383,7 +1383,7 @@ def run(
         found = shutil.which(argv[0], path=(environment or os.environ).get("PATH"))
         if found is None:
             if any(char.isspace() for char in argv[0]):
-                raise albedo_shell.refusal(
+                raise run_shell.refusal(
                     "a whole command line as the program", script=argv[0]
                 )
             raise FileNotFoundError(f"{argv[0]}: no such program on PATH")
@@ -1488,6 +1488,9 @@ def setup(api: PythonApi) -> dict[str, object]:
         api.send,
     )
     host, watch_output, forget_output = api.host, api.watch_output, api.forget_output
+    albedo_shell.on_spawn_refused(
+        run_shell.refusal, sleep_hint="run() for programs or "
+    )
     _STATE.current_cell = api.cell
 
     async def stop_local_job(job_id: str) -> dict[str, object] | None:
