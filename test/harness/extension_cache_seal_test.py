@@ -115,6 +115,25 @@ def test_a_sealed_build_boots_from_its_cache_and_its_functions_run(
     )
 
 
+def test_a_sealed_build_installs_every_cached_extension(tmp_path: Path) -> None:
+    # The daemon installs the cached declarations before it loads most of
+    # their modules, so a closure's code may not be loaded yet when install
+    # inspects or runs it. Constructing the declarations first would load
+    # every extension's module and hide that, as `gleam test` does.
+    out = tree(tmp_path)
+    seal(out)
+    home = out / "home"
+    home.mkdir()
+    vm(
+        out,
+        f'true = os:putenv("ALBEDO_HOME", {json.dumps(str(home))}),'
+        " {ok, Config} = 'albedo@composition@extension_cache':load(),"
+        " {ok, Runtime} = 'albedo@runtime':start_with_config(<<\":memory:\">>, Config),"
+        " [] = 'albedo@runtime':quarantined(Runtime),"
+        " nil = 'albedo@runtime':stop(Runtime),",
+    )
+
+
 def test_a_sealed_build_boots_from_its_cache_through_the_code_snapshot(
     tmp_path: Path,
 ) -> None:

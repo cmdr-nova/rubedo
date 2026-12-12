@@ -9,6 +9,7 @@ import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}
 import gleam/erlang/charlist.{type Charlist}
 import gleam/erlang/process
+import gleam/int
 import gleam/list
 import gleam/otp/actor
 import gleam/result
@@ -22,10 +23,15 @@ pub fn label(kind: Atom, id: id) -> Nil {
 
 /// `module:name` of a callback. Only its function metadata is read: a
 /// closure's environment is never printed, since it may hold secrets.
+/// A closure whose module is not loaded yet, such as one the sealed extension
+/// cache decoded, has no name until it runs, so it reads `module:fun/Arity`.
 pub fn callback_name(callback: callback) -> String {
-  let module = fun_info(callback, Module)
-  let name = fun_info(callback, Name)
-  atom.to_string(module.1) <> ":" <> atom.to_string(name.1)
+  let module: Atom = fun_info(callback, Module).1
+  let name = case decode.run(fun_info(callback, Name).1, atom.decoder()) {
+    Ok(name) -> atom.to_string(name)
+    Error(_) -> "fun/" <> int.to_string(fun_info(callback, Arity).1)
+  }
+  atom.to_string(module) <> ":" <> name
 }
 
 /// Collects the calling process's garbage once its heap and the off-heap
@@ -81,6 +87,7 @@ fn held_words() -> Int {
 }
 
 type FunctionInfoItem {
+  Arity
   Module
   Name
 }
@@ -93,7 +100,7 @@ type ProcessInfoItem {
 fn set_label(label: #(Atom, id)) -> Atom
 
 @external(erlang, "erlang", "fun_info")
-fn fun_info(callback: callback, item: FunctionInfoItem) -> #(Atom, Atom)
+fn fun_info(callback: callback, item: FunctionInfoItem) -> #(Atom, value)
 
 @external(erlang, "erlang", "self")
 fn self() -> Dynamic
