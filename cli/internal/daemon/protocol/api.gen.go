@@ -3124,6 +3124,25 @@ type ProviderSettingsResource struct {
 	Value ProviderSettings `json:"value"`
 }
 
+// ProxyAnthropicMessage defines model for ProxyAnthropicMessage.
+type ProxyAnthropicMessage struct {
+	Content []struct {
+		Type any `json:"type"`
+	} `json:"content"`
+	ID           string `json:"id"`
+	Model        string `json:"model"`
+	Role         string `json:"role"`
+	StopReason   any    `json:"stop_reason"`
+	StopSequence any    `json:"stop_sequence" nullable:"true"`
+	Type         string `json:"type"`
+	Usage        struct {
+		CacheCreationInputTokens Counter `json:"cache_creation_input_tokens"`
+		CacheReadInputTokens     Counter `json:"cache_read_input_tokens"`
+		InputTokens              Counter `json:"input_tokens"`
+		OutputTokens             Counter `json:"output_tokens"`
+	} `json:"usage"`
+}
+
 // ProxyAudioPart defines model for ProxyAudioPart.
 type ProxyAudioPart struct {
 	InputAudio struct {
@@ -3206,6 +3225,32 @@ type ProxyError struct {
 		Param   *string `json:"param" nullable:"true"`
 		Type    string  `json:"type"`
 	} `json:"error"`
+	Type *string `json:"type,omitempty"`
+}
+
+// ProxyFile defines model for ProxyFile.
+type ProxyFile struct {
+	CreatedAt    string  `json:"created_at"`
+	Downloadable bool    `json:"downloadable"`
+	Filename     string  `json:"filename"`
+	ID           string  `json:"id"`
+	MimeType     string  `json:"mime_type"`
+	SizeBytes    Counter `json:"size_bytes"`
+	Type         string  `json:"type"`
+}
+
+// ProxyFileDeleted defines model for ProxyFileDeleted.
+type ProxyFileDeleted struct {
+	ID   string `json:"id"`
+	Type string `json:"type"`
+}
+
+// ProxyFiles defines model for ProxyFiles.
+type ProxyFiles struct {
+	Data    []ProxyFile `json:"data"`
+	FirstID *string     `json:"first_id" nullable:"true"`
+	HasMore bool        `json:"has_more"`
+	LastID  *string     `json:"last_id" nullable:"true"`
 }
 
 // ProxyImagePart defines model for ProxyImagePart.
@@ -3225,6 +3270,32 @@ type ProxyMessage struct {
 	Role             string          `json:"role"`
 	ToolCallID       *string         `json:"tool_call_id,omitempty"`
 	ToolCalls        []ProxyToolCall `json:"tool_calls,omitempty"`
+}
+
+// ProxyMessagesError defines model for ProxyMessagesError.
+type ProxyMessagesError struct {
+	Error struct {
+		Message string `json:"message"`
+		Type    string `json:"type"`
+	} `json:"error"`
+	Type string `json:"type"`
+}
+
+// ProxyMessagesRequest defines model for ProxyMessagesRequest.
+type ProxyMessagesRequest struct {
+	MaxTokens *int64 `json:"max_tokens,omitempty"`
+	Messages  []struct {
+		Content json.RawMessage `json:"content"`
+		Role    any             `json:"role"`
+	} `json:"messages"`
+	Model  string `json:"model"`
+	Stream *bool  `json:"stream,omitempty"`
+}
+
+// ProxyMessagesSSE Anthropic Messages stream events; each data object's `type` repeats its event name.
+type ProxyMessagesSSE struct {
+	Data  string `json:"data"`
+	Event any    `json:"event"`
 }
 
 // ProxyModel defines model for ProxyModel.
@@ -5443,6 +5514,45 @@ type PreviewPersonaParams struct {
 	IfMatch *ETag `json:"If-Match,omitempty"`
 }
 
+// ListProxyFilesParams defines parameters for ListProxyFiles.
+type ListProxyFilesParams struct {
+	// Beta Accepted and ignored, as Anthropic's SDKs send it.
+	Beta  *string `form:"beta,omitempty" json:"beta,omitempty"`
+	Limit *int64  `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// UploadProxyFileMultipartBody defines body for UploadProxyFile for multipart/form-data ContentType.
+type UploadProxyFileMultipartBody struct {
+	File string `json:"file"`
+}
+
+// UploadProxyFileParams defines parameters for UploadProxyFile.
+type UploadProxyFileParams struct {
+	// Beta Accepted and ignored, as Anthropic's SDKs send it.
+	Beta *string `form:"beta,omitempty" json:"beta,omitempty"`
+
+	// XAlbedoProfile The profile to upload through; required only when several saved profiles keep files.
+	XAlbedoProfile *string `json:"x-albedo-profile,omitempty"`
+}
+
+// DeleteProxyFileParams defines parameters for DeleteProxyFile.
+type DeleteProxyFileParams struct {
+	// Beta Accepted and ignored, as Anthropic's SDKs send it.
+	Beta *string `form:"beta,omitempty" json:"beta,omitempty"`
+}
+
+// GetProxyFileParams defines parameters for GetProxyFile.
+type GetProxyFileParams struct {
+	// Beta Accepted and ignored, as Anthropic's SDKs send it.
+	Beta *string `form:"beta,omitempty" json:"beta,omitempty"`
+}
+
+// CreateProxyMessageParams defines parameters for CreateProxyMessage.
+type CreateProxyMessageParams struct {
+	// Beta Accepted and ignored, as Anthropic's SDKs send it.
+	Beta *string `form:"beta,omitempty" json:"beta,omitempty"`
+}
+
 // ListSessionQuestionsParams defines parameters for ListSessionQuestions.
 type ListSessionQuestionsParams struct {
 	Status *string `form:"status,omitempty" json:"status,omitempty"`
@@ -6041,6 +6151,12 @@ type ReloadPersonasJSONRequestBody = PersonaReloadRequest
 
 // CreateProxyCompletionJSONRequestBody defines body for CreateProxyCompletion for application/json ContentType.
 type CreateProxyCompletionJSONRequestBody = ProxyCompletionRequest
+
+// UploadProxyFileMultipartRequestBody defines body for UploadProxyFile for multipart/form-data ContentType.
+type UploadProxyFileMultipartRequestBody UploadProxyFileMultipartBody
+
+// CreateProxyMessageJSONRequestBody defines body for CreateProxyMessage for application/json ContentType.
+type CreateProxyMessageJSONRequestBody = ProxyMessagesRequest
 
 // AnswerQuestionSetJSONRequestBody defines body for AnswerQuestionSet for application/json ContentType.
 type AnswerQuestionSetJSONRequestBody = QuestionAnswerRequest
@@ -8896,6 +9012,332 @@ func NewCreateProxyCompletionRequestWithBody(server string, contentType string, 
 	queryURL, err := serverURL.Parse(operationPath)
 	if err != nil {
 		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewListProxyFilesRequest constructs an http.Request for the ListProxyFiles method
+func NewListProxyFilesRequest(server string, params *ListProxyFilesParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/extensions/proxy/v1/files"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Beta != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "beta", *params.Beta, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Limit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewUploadProxyFileRequestWithBody constructs an http.Request for the UploadProxyFile method, with any body, and a specified content type
+func NewUploadProxyFileRequestWithBody(server string, params *UploadProxyFileParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/extensions/proxy/v1/files"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Beta != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "beta", *params.Beta, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.XAlbedoProfile != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "x-albedo-profile", *params.XAlbedoProfile, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("x-albedo-profile", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewDeleteProxyFileRequest constructs an http.Request for the DeleteProxyFile method
+func NewDeleteProxyFileRequest(server string, id string, params *DeleteProxyFileParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/extensions/proxy/v1/files/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Beta != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "beta", *params.Beta, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetProxyFileRequest constructs an http.Request for the GetProxyFile method
+func NewGetProxyFileRequest(server string, id string, params *GetProxyFileParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/extensions/proxy/v1/files/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Beta != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "beta", *params.Beta, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewCreateProxyMessageRequest calls the generic CreateProxyMessage builder with application/json body
+func NewCreateProxyMessageRequest(server string, params *CreateProxyMessageParams, body CreateProxyMessageJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateProxyMessageRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewCreateProxyMessageRequestWithBody constructs an http.Request for the CreateProxyMessage method, with any body, and a specified content type
+func NewCreateProxyMessageRequestWithBody(server string, params *CreateProxyMessageParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/extensions/proxy/v1/messages"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Beta != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "beta", *params.Beta, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
 	}
 
 	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)

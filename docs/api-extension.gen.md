@@ -307,6 +307,36 @@ Recovery: `safe-read`.
 
 Recovery: `no-automatic-replay`.
 
+## listProxyFiles
+
+`GET /extensions/proxy/v1/files`
+
+Recovery: `safe-read`.
+
+## uploadProxyFile
+
+`POST /extensions/proxy/v1/files`
+
+Recovery: `no-automatic-replay`.
+
+## getProxyFile
+
+`GET /extensions/proxy/v1/files/{id}`
+
+Recovery: `safe-read`.
+
+## deleteProxyFile
+
+`DELETE /extensions/proxy/v1/files/{id}`
+
+Recovery: `repeat-identical-intent`.
+
+## createProxyMessage
+
+`POST /extensions/proxy/v1/messages`
+
+Recovery: `no-automatic-replay`.
+
 ## listProxyModels
 
 `GET /extensions/proxy/v1/models`

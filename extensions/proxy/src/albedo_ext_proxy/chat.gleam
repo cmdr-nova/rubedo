@@ -557,7 +557,7 @@ fn inputs(
   let seed =
     list.find_map(groups, fn(group) {
       case group {
-        #("user", Portable([entry])) -> Ok(user_seed(entry.input))
+        #("user", read) -> seed(read)
         _ -> Error(Nil)
       }
     })
@@ -571,41 +571,45 @@ fn system(role: String) -> Bool {
 
 fn input(message: Message) -> Result(Read, String) {
   let Message(role, parts, calls, call_id, thinking) = message
-  let entries = fn(inputs) {
-    list.map(inputs, transcript.Entry(_, None, None, None, None, None, False))
-  }
-  let portable = fn(inputs) { Portable(entries(inputs)) }
   case role {
     "user" -> user(parts) |> result.map(portable)
     "system" | "developer" ->
       Ok(portable([types.User("<system>\n" <> text(parts) <> "\n</system>")]))
     "tool" ->
       Ok(portable([types.ToolOutput(original(call_id), text(parts), [])]))
-    "assistant" -> assistant_input(parts, calls, thinking)
+    "assistant" -> assistant_read(text(parts), thinking, calls)
     other -> Error("unsupported message role " <> other)
   }
 }
 
-fn assistant_input(
-  parts: List(Part),
-  calls: List(types.ToolCall),
+/// A message whose inputs replay the same to every profile.
+pub fn portable(inputs: List(types.Input)) -> Read {
+  Portable(entries(inputs))
+}
+
+fn entries(inputs: List(types.Input)) -> List(transcript.Entry) {
+  list.map(inputs, transcript.Entry(_, None, None, None, None, None, False))
+}
+
+/// An assistant turn as the client echoes it. A tool-calling turn whose
+/// first carried call id names a saved turn replays that turn's own output
+/// to the profile that produced it.
+pub fn assistant_read(
+  content: String,
   thinking: String,
+  calls: List(types.ToolCall),
 ) -> Result(Read, String) {
-  let entries = fn(inputs) {
-    list.map(inputs, transcript.Entry(_, None, None, None, None, None, False))
-  }
-  let portable = fn(inputs) { Portable(entries(inputs)) }
   case calls {
     [] ->
       case thinking {
-        "" -> Ok(portable([types.Assistant(text(parts))]))
+        "" -> Ok(portable([types.Assistant(content)]))
         _ ->
-          assistant(text(parts), thinking, [])
+          assistant(content, thinking, [])
           |> result.map(fn(item) { portable([item]) })
       }
     calls -> {
       use item <- result.map(assistant(
-        text(parts),
+        content,
         thinking,
         list.map(calls, fn(call) {
           types.ToolCall(..call, id: original(call.id))
@@ -617,6 +621,16 @@ fn assistant_input(
       }
     }
   }
+}
+
+/// A tool's output for the call the client names, without the token a
+/// carried call id holds.
+pub fn tool_output(
+  call_id: String,
+  output: String,
+  images: List(types.Image),
+) -> types.Input {
+  types.ToolOutput(original(call_id), output, images)
 }
 
 // ---- provider state in tool-call ids ---------------------------------------
@@ -894,13 +908,17 @@ fn text(parts: List(Part)) -> String {
   |> string.join("\n")
 }
 
-fn user_seed(input: types.Input) -> String {
-  case input {
-    types.User(text) -> text
-    types.UserImage(text, images) ->
-      json.array([text, ..list.map(images, media_hash)], json.string)
-      |> json.to_string
-    _ -> ""
+/// What a user message seeds its conversation's id with: its text and the
+/// hashes of its media. Only a message of one plain input seeds one.
+pub fn seed(read: Read) -> Result(String, Nil) {
+  case read {
+    Portable([transcript.Entry(input: types.User(text), ..)]) -> Ok(text)
+    Portable([transcript.Entry(input: types.UserImage(text, images), ..)]) ->
+      Ok(
+        json.array([text, ..list.map(images, media_hash)], json.string)
+        |> json.to_string,
+      )
+    _ -> Error(Nil)
   }
 }
 
@@ -911,6 +929,7 @@ fn media_hash(image: types.Image) -> String {
       |> result.map(fn(bytes) { digest.hex(digest.sha256(bytes)) })
       |> result.lazy_unwrap(fn() { types.image_identity(image) })
     types.StoredData(hash, ..) -> hash
+    types.HeldData(file) -> file
   }
 }
 
@@ -1093,32 +1112,47 @@ pub fn closing(
 /// The first call to go out carries the reply's token.
 fn sent_id(calls: Calls, id: String) -> String {
   case calls.count {
-    0 -> id <> marker <> calls.token
+    0 -> carried_id(id, calls.token)
     _ -> id
   }
 }
 
-/// What a sent call's arguments still lack. A provider that settled its
-/// arguments to something other than what streamed (an empty input becoming
-/// `{}`) sends the rest; one that rewrote them cannot take back what the
-/// client has.
+/// A call's id with `token` riding on it, naming its reply's saved turn.
+pub fn carried_id(id: String, token: String) -> String {
+  id <> marker <> token
+}
+
 fn remainder(sent: Sent, call: types.ToolCall) -> List(Json) {
-  let streamed = string.concat(list.reverse(sent.arguments))
+  case unsent(sent.id, string.concat(list.reverse(sent.arguments)), call) {
+    Some(rest) -> [arguments_json(sent.index, rest)]
+    None -> []
+  }
+}
+
+/// What a call's settled arguments add to the `streamed` part the client
+/// has, as `sent_id` was told. A provider that settled its arguments to
+/// something other than what streamed (an empty input becoming `{}`) sends
+/// the rest; one that rewrote them cannot take back what the client has.
+pub fn unsent(
+  sent_id: String,
+  streamed: String,
+  call: types.ToolCall,
+) -> Option(String) {
   let size = string.code_unit_size(streamed)
   let rest =
     bit_array.from_string(call.arguments)
     |> bit_array.slice(size, string.code_unit_size(call.arguments) - size)
     |> result.try(bit_array.to_string)
   case string.starts_with(call.arguments, streamed), rest {
-    True, Ok("") -> []
-    True, Ok(rest) -> [arguments_json(sent.index, rest)]
+    True, Ok("") -> None
+    True, Ok(rest) -> Some(rest)
     _, _ -> {
       log.warning(
         "proxy streamed arguments for call "
-        <> sent.id
+        <> sent_id
         <> " that its turn then replaced",
       )
-      []
+      None
     }
   }
 }

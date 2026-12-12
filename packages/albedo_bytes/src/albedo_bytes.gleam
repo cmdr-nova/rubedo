@@ -21,6 +21,21 @@ pub fn compact(bytes: BitArray) -> BitArray {
   }
 }
 
+/// The bytes before and after the first `separator` in `bytes`, found by the
+/// runtime's binary search.
+pub fn split_once(
+  bytes: BitArray,
+  separator: BitArray,
+) -> Result(#(BitArray, BitArray), Nil) {
+  case binary_split(bytes, separator) {
+    [before, after] -> Ok(#(before, after))
+    _ -> Error(Nil)
+  }
+}
+
+@external(erlang, "binary", "split")
+fn binary_split(bytes: BitArray, pattern: BitArray) -> List(BitArray)
+
 /// Validate UTF-8 with the runtime, returning the same bytes as a String.
 /// This is `bit_array.to_string`'s contract, checked in one runtime call
 /// instead of one codepoint per Gleam call. `characters_to_binary` returns a

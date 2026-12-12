@@ -2522,6 +2522,76 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/extensions/proxy/v1/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run a stateless Anthropic Messages request
+         * @description Caller supplies full history, as for chat completions; the first tool_use id carries opaque provider state and must be echoed exactly. An image may name a file this proxy issued through the same profile; any other file id is refused with 400 before the provider is called. Bearer or x-api-key required unless anonymous loopback policy explicitly enabled. No automatic replay after request admission.
+         */
+        post: operations["createProxyMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/extensions/proxy/v1/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the files this proxy issued, newest first
+         * @description Anthropic Files API listing of the proxy's records; the bytes live only with the provider.
+         */
+        get: operations["listProxyFiles"];
+        put?: never;
+        /**
+         * Upload a file to the provider of the profile that keeps files
+         * @description Passes the multipart `file` part to the provider and records the id it answers; the proxy keeps no copy. A file unused for 30 days is deleted upstream.
+         */
+        post: operations["uploadProxyFile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/extensions/proxy/v1/files/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Read one issued file's metadata
+         * @description Anthropic file metadata from the proxy's record.
+         */
+        get: operations["getProxyFile"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete an issued file upstream, then forget it
+         * @description A file the provider no longer has counts as deleted, so repeating the request is safe.
+         */
+        delete: operations["deleteProxyFile"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/extensions/run/sessions/{session_id}/jobs": {
         parameters: {
             query?: never;
@@ -7362,7 +7432,70 @@ export interface components {
             completion_tokens: components["schemas"]["Counter"];
             total_tokens: components["schemas"]["Counter"];
         };
+        ProxyMessagesError: {
+            /** @constant */
+            type: "error";
+            error: {
+                type: string;
+                message: string;
+            };
+        };
+        ProxyMessagesRequest: {
+            model: string;
+            messages: {
+                /** @enum {unknown} */
+                role: "user" | "assistant";
+                content: string | Record<string, never>[];
+            }[];
+            max_tokens?: number;
+            stream?: boolean;
+        };
+        ProxyAnthropicMessage: {
+            id: string;
+            /** @constant */
+            type: "message";
+            /** @constant */
+            role: "assistant";
+            model: string;
+            content: {
+                /** @enum {unknown} */
+                type: "text" | "thinking" | "tool_use";
+            }[];
+            /** @enum {unknown} */
+            stop_reason: "end_turn" | "tool_use" | "max_tokens" | "refusal";
+            stop_sequence: null;
+            usage: {
+                input_tokens: components["schemas"]["Counter"];
+                output_tokens: components["schemas"]["Counter"];
+                cache_read_input_tokens: components["schemas"]["Counter"];
+                cache_creation_input_tokens: components["schemas"]["Counter"];
+            };
+        };
+        ProxyFile: {
+            id: string;
+            /** @constant */
+            type: "file";
+            filename: string;
+            mime_type: string;
+            size_bytes: components["schemas"]["Counter"];
+            /** Format: date-time */
+            created_at: string;
+            downloadable: boolean;
+        };
+        ProxyFiles: {
+            data: components["schemas"]["ProxyFile"][];
+            first_id: string | null;
+            last_id: string | null;
+            has_more: boolean;
+        };
+        ProxyFileDeleted: {
+            id: string;
+            /** @constant */
+            type: "file_deleted";
+        };
         ProxyError: {
+            /** @constant */
+            type?: "error";
             error: {
                 message: string;
                 type: string;
@@ -7441,6 +7574,12 @@ export interface components {
                 finish_reason: ("stop" | "length" | "tool_calls" | "content_filter") | null;
             }[];
             usage?: components["schemas"]["ProxyUsage"] | null;
+        };
+        /** @description Anthropic Messages stream events; each data object's `type` repeats its event name. */
+        ProxyMessagesSSE: {
+            /** @enum {unknown} */
+            event: "message_start" | "content_block_start" | "content_block_delta" | "content_block_stop" | "message_delta" | "message_stop" | "error";
+            data: string;
         };
         /** @description Data is a JSON chunk or error, followed by literal [DONE]. Validate decoded JSON explicitly. */
         ProxySSE: {
@@ -13532,6 +13671,438 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProxyError"];
+                };
+            };
+        };
+    };
+    createProxyMessage: {
+        parameters: {
+            query?: {
+                /** @description Accepted and ignored, as Anthropic's SDKs send it. */
+                beta?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description UTF-8 JSON; unknown top-level fields are ignored. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProxyMessagesRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyAnthropicMessage"];
+                    "text/event-stream": unknown;
+                };
+            };
+            /** @description Anthropic proxy error. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyMessagesError"];
+                };
+            };
+            /** @description Anthropic proxy error. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyMessagesError"];
+                };
+            };
+            /** @description Anthropic proxy error. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyMessagesError"];
+                };
+            };
+            /** @description Anthropic proxy error. */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyMessagesError"];
+                };
+            };
+            /** @description Anthropic proxy error. */
+            406: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyMessagesError"];
+                };
+            };
+            /** @description Anthropic proxy error. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyMessagesError"];
+                };
+            };
+            /** @description Anthropic proxy error. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyMessagesError"];
+                };
+            };
+            /** @description Anthropic proxy error. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyMessagesError"];
+                };
+            };
+            /** @description Anthropic proxy error. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyMessagesError"];
+                };
+            };
+        };
+    };
+    listProxyFiles: {
+        parameters: {
+            query?: {
+                /** @description Accepted and ignored, as Anthropic's SDKs send it. */
+                beta?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyFiles"];
+                };
+            };
+            /** @description Anthropic proxy error. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyMessagesError"];
+                };
+            };
+            /** @description Anthropic proxy error. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyMessagesError"];
+                };
+            };
+            /** @description Anthropic proxy error. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyMessagesError"];
+                };
+            };
+            /** @description Anthropic proxy error. */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyMessagesError"];
+                };
+            };
+            /** @description Anthropic proxy error. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyMessagesError"];
+                };
+            };
+        };
+    };
+    uploadProxyFile: {
+        parameters: {
+            query?: {
+                /** @description Accepted and ignored, as Anthropic's SDKs send it. */
+                beta?: string;
+            };
+            header?: {
+                /** @description The profile to upload through; required only when several saved profiles keep files. */
+                "x-albedo-profile"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    file: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyFile"];
+                };
+            };
+            /** @description Anthropic proxy error. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyMessagesError"];
+                };
+            };
+            /** @description Anthropic proxy error. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyMessagesError"];
+                };
+            };
+            /** @description Anthropic proxy error. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyMessagesError"];
+                };
+            };
+            /** @description Anthropic proxy error. */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyMessagesError"];
+                };
+            };
+            /** @description Anthropic proxy error. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyMessagesError"];
+                };
+            };
+            /** @description Anthropic proxy error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyMessagesError"];
+                };
+            };
+            /** @description Anthropic proxy error. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyMessagesError"];
+                };
+            };
+        };
+    };
+    getProxyFile: {
+        parameters: {
+            query?: {
+                /** @description Accepted and ignored, as Anthropic's SDKs send it. */
+                beta?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyFile"];
+                };
+            };
+            /** @description Anthropic proxy error. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyMessagesError"];
+                };
+            };
+            /** @description Anthropic proxy error. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyMessagesError"];
+                };
+            };
+            /** @description Anthropic proxy error. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyMessagesError"];
+                };
+            };
+            /** @description Anthropic proxy error. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyMessagesError"];
+                };
+            };
+            /** @description Anthropic proxy error. */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyMessagesError"];
+                };
+            };
+        };
+    };
+    deleteProxyFile: {
+        parameters: {
+            query?: {
+                /** @description Accepted and ignored, as Anthropic's SDKs send it. */
+                beta?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyFileDeleted"];
+                };
+            };
+            /** @description Anthropic proxy error. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyMessagesError"];
+                };
+            };
+            /** @description Anthropic proxy error. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyMessagesError"];
+                };
+            };
+            /** @description Anthropic proxy error. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyMessagesError"];
+                };
+            };
+            /** @description Anthropic proxy error. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyMessagesError"];
+                };
+            };
+            /** @description Anthropic proxy error. */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyMessagesError"];
+                };
+            };
+            /** @description Anthropic proxy error. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyMessagesError"];
+                };
+            };
+            /** @description Anthropic proxy error. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyMessagesError"];
                 };
             };
         };

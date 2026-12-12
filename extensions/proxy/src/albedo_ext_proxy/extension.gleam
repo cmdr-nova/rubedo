@@ -11,7 +11,10 @@ import albedo_bytes/ids
 import albedo_env
 import albedo_env/log
 import albedo_ext_proxy/chat
+import albedo_ext_proxy/files
+import albedo_ext_proxy/generated/sql/files_sql
 import albedo_ext_proxy/generated/sql/turns_sql
+import albedo_ext_proxy/messages
 import albedo_ext_proxy/transfer
 import albedo_ext_proxy/turns
 import albedo_model as types
@@ -23,13 +26,15 @@ import albedo_sdk/network_context
 import albedo_sdk/profiles as configuration
 import albedo_sdk/projection
 import albedo_sdk/python_repair
+import gleam/bool
 import gleam/bytes_tree
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/erlang/process
-import gleam/http.{type Method, Get, Post}
+import gleam/http.{type Method, Delete, Get, Post}
 import gleam/http/request
 import gleam/http/response
+import gleam/int
 import gleam/json.{type Json}
 import gleam/list
 import gleam/option
@@ -43,14 +48,17 @@ import mist
 pub fn extension() -> extension.Extension {
   extension.Extension(
     "proxy",
-    "OpenAI-compatible Chat Completions at /extensions/proxy/v1 for every saved provider profile",
+    "OpenAI Chat Completions and Anthropic Messages at /extensions/proxy/v1 for every saved provider profile",
     [],
     [
       extension.ServicePlugin(extension.Service(admission, handle)),
       extension.TransferPlugin(transfer.adapter()),
     ],
-    extension.schema_initialise(turns_sql.initialise_schema),
-    tables: turns.tables,
+    extension.schema_initialise(fn(db) {
+      use _ <- result.try(turns_sql.initialise_schema(db))
+      files_sql.initialise_schema(db)
+    }),
+    tables: list.append(turns.tables, files.tables),
     uses:,
   )
 }
@@ -61,12 +69,21 @@ fn admission(path: List(String), method: Method) -> extension.Admission {
     False -> extension.DaemonToken
   }
   case method, path {
-    Get, ["v1", "models", ..] -> extension.RelayAdmission(authorization, 65_536)
-    Post, ["v1", "chat", "completions"] ->
-      extension.RelayAdmission(authorization, 32_000_000)
+    Get, ["v1", "models", ..]
+    | Get, ["v1", "files"]
+    | Get, ["v1", "files", _]
+    | Delete, ["v1", "files", _]
+    -> extension.RelayAdmission(authorization, 65_536)
+    Post, ["v1", "chat", "completions"]
+    | Post, ["v1", "messages"]
+    | Post, ["v1", "files"]
+    -> extension.RelayAdmission(authorization, body_limit)
     _, _ -> extension.Admission(extension.DaemonToken, 65_536)
   }
 }
+
+/// The largest request body the proxy reads, as the Go front enforces it.
+const body_limit = 32_000_000
 
 fn allow_anonymous() -> Bool {
   albedo_env.get("ALBEDO_PROXY_ALLOW_ANONYMOUS") == "1"
@@ -78,9 +95,17 @@ fn handle(
   req: request.Request(BitArray),
   live: request.Request(mist.Connection),
 ) -> response.Response(mist.ResponseData) {
-  case http_api.parameters(req, []) {
-    Error(failure) -> respond(failure.status, chat.error(failure.detail))
-    Ok(_) -> dispatch(daemon, path, req, live)
+  // Anthropic's SDKs add `beta=true` to the routes they call through `beta`.
+  let allowed = case path {
+    ["v1", "messages"] | ["v1", "files", _] -> ["beta"]
+    ["v1", "files"] -> ["beta", "limit"]
+    _ -> []
+  }
+  case http_api.parameters(req, allowed), path {
+    Error(failure), ["v1", "messages"] | Error(failure), ["v1", "files", ..] ->
+      respond(failure.status, messages.error(failure.status, failure.detail))
+    Error(failure), _ -> respond(failure.status, chat.error(failure.detail))
+    Ok(parameters), _ -> dispatch(daemon, path, req, live, parameters)
   }
 }
 
@@ -89,6 +114,7 @@ fn dispatch(
   path: List(String),
   req: request.Request(BitArray),
   live: request.Request(mist.Connection),
+  parameters: List(#(String, String)),
 ) -> response.Response(mist.ResponseData) {
   case req.method, path {
     Get, ["v1", "models"] ->
@@ -102,9 +128,31 @@ fn dispatch(
         Error(message) -> respond(404, chat.error(message))
       }
     Post, ["v1", "chat", "completions"] -> handle_completions(daemon, req, live)
+    _, ["v1", "messages"] | _, ["v1", "files", ..] ->
+      dispatch_anthropic(daemon, path, req, live, parameters)
     _, ["v1", "models", ..] | _, ["v1", "chat", "completions"] ->
       respond(405, chat.error("method not allowed"))
     _, _ -> respond(404, chat.error("no such proxy route"))
+  }
+}
+
+/// The Messages and Files routes, which answer in Anthropic's shapes.
+fn dispatch_anthropic(
+  daemon: extension.Daemon,
+  path: List(String),
+  req: request.Request(BitArray),
+  live: request.Request(mist.Connection),
+  parameters: List(#(String, String)),
+) -> response.Response(mist.ResponseData) {
+  case req.method, path {
+    Post, ["v1", "messages"] -> handle_messages(daemon, req, live)
+    Post, ["v1", "files"] -> upload(daemon, req)
+    Get, ["v1", "files"] -> list_files(daemon, parameters)
+    Get, ["v1", "files", id] -> file(daemon, id)
+    Delete, ["v1", "files", id] -> delete_file(daemon, id)
+    _, ["v1", "messages"] | _, ["v1", "files"] | _, ["v1", "files", _] ->
+      respond(405, messages.error(405, "method not allowed"))
+    _, _ -> respond(404, messages.error(404, "no such proxy route"))
   }
 }
 
@@ -130,9 +178,287 @@ fn handle_completions(
     Ok(fields) ->
       case chat.from_fields(fields) {
         Error(message) -> respond(400, chat.error(message))
-        Ok(completion) -> complete(daemon, live, completion)
+        Ok(completion) ->
+          complete(daemon, live, completion, chat_wire(completion))
       }
   }
+}
+
+/// A Messages request. Every file it names must be one this proxy issued
+/// through the requested profile: anything else is refused here, before
+/// the upstream hears of it.
+fn handle_messages(
+  daemon: extension.Daemon,
+  req: request.Request(BitArray),
+  live: request.Request(mist.Connection),
+) -> response.Response(mist.ResponseData) {
+  let completion = {
+    use raw <- result.try(
+      http_api.json_body(req)
+      |> result.map_error(fn(failure) { failure.detail }),
+    )
+    use request <- result.try(messages.parse(raw))
+    use held <- result.try(held_pictures(daemon, request))
+    messages.completion(request, held)
+  }
+  case completion {
+    Error(message) -> respond(400, messages.error(400, message))
+    Ok(completion) -> complete(daemon, live, completion, messages_wire())
+  }
+}
+
+/// The pictures `request` names by file id, each one this proxy issued
+/// through the profile the request goes to.
+fn held_pictures(
+  daemon: extension.Daemon,
+  request: messages.Request,
+) -> Result(dict.Dict(String, types.Image), String) {
+  let ids = messages.files(request)
+  use <- bool.guard(ids == [], Ok(dict.new()))
+  let profile = messages.profile(request)
+  use found <- result.try(
+    files.named(daemon.storage, ids, albedo_clock.system_seconds())
+    |> result.map_error(fn(reason) { "uploaded files unavailable: " <> reason }),
+  )
+  list.try_map(ids, fn(id) {
+    case dict.get(found, id) {
+      Error(Nil) ->
+        Error("file_id " <> id <> " was not uploaded through this proxy")
+      Ok(held) if held.profile != profile ->
+        Error(
+          "file_id "
+          <> id
+          <> " was uploaded through profile "
+          <> held.profile
+          <> ", not "
+          <> profile,
+        )
+      Ok(held) -> files.picture(held) |> result.map(fn(image) { #(id, image) })
+    }
+  })
+  |> result.map(dict.from_list)
+}
+
+// ---- files -----------------------------------------------------------------
+
+/// Passes an upload to the provider of the profile that keeps files, and
+/// records the id it answers. The bytes are not kept.
+fn upload(
+  daemon: extension.Daemon,
+  req: request.Request(BitArray),
+) -> response.Response(mist.ResponseData) {
+  let uploaded = {
+    use upload <- result.try(
+      request.get_header(req, "content-type")
+      |> result.unwrap("")
+      |> files.upload(req.body)
+      |> result.map_error(fn(message) { #(400, message) }),
+    )
+    use #(profile, store) <- result.try(
+      files_profile(daemon, request.get_header(req, "x-albedo-profile"))
+      |> result.map_error(fn(message) { #(400, message) }),
+    )
+    use id <- result.try(
+      store.upload(upload.filename, upload.mime_type, upload.bytes)
+      |> result.map_error(failed_file),
+    )
+    let held = files.held(upload, id, profile, albedo_clock.system_seconds())
+    use _ <- result.map(
+      files.record(daemon.storage, held)
+      |> result.map_error(fn(reason) {
+        log.warning(
+          "proxy could not record uploaded file " <> id <> ": " <> reason,
+        )
+        #(500, "the upload could not be recorded")
+      }),
+    )
+    held
+  }
+  case uploaded {
+    Ok(held) -> {
+      sweep(daemon)
+      respond(200, files.metadata(held))
+    }
+    Error(#(status, message)) ->
+      respond(status, messages.error(status, message))
+  }
+}
+
+/// The status and words for a provider's refusal of a file call: its own
+/// 4xx status, otherwise 502.
+fn failed_file(failure: extension.FileFailure) -> #(Int, String) {
+  case failure.status {
+    option.Some(status) if status >= 400 && status < 500 -> #(
+      status,
+      failure.detail,
+    )
+    _ -> #(502, failure.detail)
+  }
+}
+
+/// The profile uploads go to and its file store: the one `named`, else the
+/// only saved profile whose provider keeps files.
+fn files_profile(
+  daemon: extension.Daemon,
+  named: Result(String, Nil),
+) -> Result(#(String, extension.Files), String) {
+  case named {
+    Ok(name) ->
+      profile_files(daemon, name) |> result.map(fn(store) { #(name, store) })
+    Error(Nil) -> {
+      use profiles <- result.try(
+        configuration.profiles(daemon.home)
+        |> result.map_error(configuration.explain),
+      )
+      let keeping =
+        list.filter_map(profiles, fn(profile) {
+          use profile <- result.try(profile |> result.replace_error(Nil))
+          profile_files(daemon, profile.name)
+          |> result.map(fn(store) { #(profile.name, store) })
+          |> result.replace_error(Nil)
+        })
+      case keeping {
+        [only] -> Ok(only)
+        [] -> Error("no saved profile's provider keeps uploaded files")
+        several ->
+          Error(
+            "several profiles keep uploaded files ("
+            <> string.join(list.map(several, fn(pair) { pair.0 }), ", ")
+            <> "); name one in the x-albedo-profile header",
+          )
+      }
+    }
+  }
+}
+
+/// The file store of the provider `profile` resolves to with its saved model.
+fn profile_files(
+  daemon: extension.Daemon,
+  profile: String,
+) -> Result(extension.Files, String) {
+  use saved <- result.try(
+    configuration.named(daemon.home, profile)
+    |> result.replace_error("unknown profile " <> profile),
+  )
+  use upstream <- result.try(daemon.upstream(
+    profile,
+    saved.model,
+    conversation("files"),
+  ))
+  option.to_result(
+    upstream.files,
+    "profile " <> profile <> "'s provider keeps no uploaded files",
+  )
+}
+
+fn list_files(
+  daemon: extension.Daemon,
+  parameters: List(#(String, String)),
+) -> response.Response(mist.ResponseData) {
+  let limit =
+    list.key_find(parameters, "limit")
+    |> result.try(int.parse)
+    |> result.unwrap(20)
+  use <- bool.lazy_guard(limit < 1 || limit > 1000, fn() {
+    respond(400, messages.error(400, "limit must be between 1 and 1000"))
+  })
+  case files.newest(daemon.storage, limit + 1) {
+    Error(reason) -> respond(503, messages.error(503, reason))
+    Ok(found) -> {
+      let page = list.take(found, limit)
+      let edge = fn(held: Result(files.Held, Nil)) {
+        json.nullable(
+          held |> option.from_result |> option.map(fn(held) { held.id }),
+          json.string,
+        )
+      }
+      respond(
+        200,
+        json.object([
+          #("data", json.array(page, files.metadata)),
+          #("first_id", edge(list.first(page))),
+          #("last_id", edge(list.last(page))),
+          #("has_more", json.bool(list.length(found) > limit)),
+        ]),
+      )
+    }
+  }
+}
+
+fn file(
+  daemon: extension.Daemon,
+  id: String,
+) -> response.Response(mist.ResponseData) {
+  case files.find(daemon.storage, id) {
+    Ok(held) -> respond(200, files.metadata(held))
+    Error(message) -> respond(404, messages.error(404, message))
+  }
+}
+
+/// Deletes a file upstream, then forgets it.
+fn delete_file(
+  daemon: extension.Daemon,
+  id: String,
+) -> response.Response(mist.ResponseData) {
+  let deleted = {
+    use held <- result.try(
+      files.find(daemon.storage, id)
+      |> result.map_error(fn(message) { #(404, message) }),
+    )
+    use _ <- result.try(delete_upstream(daemon, held))
+    files.forget(daemon.storage, id)
+    |> result.map_error(fn(reason) { #(503, reason) })
+  }
+  case deleted {
+    Ok(Nil) ->
+      respond(
+        200,
+        json.object([
+          #("id", json.string(id)),
+          #("type", json.string("file_deleted")),
+        ]),
+      )
+    Error(#(status, message)) ->
+      respond(status, messages.error(status, message))
+  }
+}
+
+/// Deletes `held` from the provider of the profile that uploaded it.
+fn delete_upstream(
+  daemon: extension.Daemon,
+  held: files.Held,
+) -> Result(Nil, #(Int, String)) {
+  use store <- result.try(
+    profile_files(daemon, held.profile)
+    |> result.map_error(fn(message) { #(502, message) }),
+  )
+  store.delete(held.id) |> result.map_error(failed_file)
+}
+
+/// Deletes upstream the files nobody named for `files.kept_seconds`, in the
+/// background.
+fn sweep(daemon: extension.Daemon) -> Nil {
+  let _sweeper =
+    network_context.spawn_unlinked(fn() {
+      let swept =
+        files.sweep(daemon.storage, albedo_clock.system_seconds(), fn(held) {
+          delete_upstream(daemon, held)
+          |> result.map_error(fn(failure) {
+            log.warning(
+              "proxy could not delete unused file "
+              <> held.id
+              <> ": "
+              <> failure.1,
+            )
+            failure.1
+          })
+        })
+      case swept {
+        Ok(_) -> Nil
+        Error(reason) -> log.warning("proxy file sweep failed: " <> reason)
+      }
+    })
+  Nil
 }
 
 /// A profile with its own endpoint lists only its saved model: models.dev
@@ -297,10 +623,87 @@ fn carried(inputs: List(String), limits: types.ImageLimits) -> List(String) {
   })
 }
 
+/// How a client wire answers: its error bodies, a whole reply, and the
+/// server-sent events of a streamed one, keeping `state` between them.
+type Wire(state) {
+  Wire(
+    reply_id: fn() -> String,
+    error: fn(Int, String) -> Json,
+    whole: fn(chat.Reply, types.Turn) -> Json,
+    start: fn(String) -> state,
+    opening: fn(chat.Reply) -> List(Sse),
+    delta: fn(chat.Reply, state, types.Event) -> #(state, List(Sse)),
+    closing: fn(chat.Reply, state, types.Turn) -> #(state, List(Sse)),
+    carries: fn(state) -> Bool,
+    failed: fn(String) -> List(Sse),
+    done: List(Sse),
+  )
+}
+
+/// One server-sent event, named or not.
+type Sse {
+  Sse(name: option.Option(String), data: string_tree.StringTree)
+}
+
+fn unnamed(value: Json) -> Sse {
+  Sse(option.None, json.to_string_tree(value))
+}
+
+fn named(event: messages.Event) -> Sse {
+  Sse(option.Some(event.name), json.to_string_tree(event.data))
+}
+
+fn chat_wire(completion: chat.Completion) -> Wire(chat.Calls) {
+  Wire(
+    reply_id: fn() { chat.id(ids.unique_int()) },
+    error: fn(_, message) { chat.error(message) },
+    whole: chat.completion,
+    start: chat.calls,
+    opening: fn(reply) { [unnamed(chat.opening(reply))] },
+    delta: fn(reply, calls, event) {
+      let #(calls, chunk) = chat.delta(reply, calls, event)
+      case chunk {
+        option.Some(chunk) -> #(calls, [unnamed(chunk)])
+        option.None -> #(calls, [])
+      }
+    },
+    closing: fn(reply, calls, turn) {
+      let #(calls, chunks) =
+        chat.closing(reply, calls, turn, completion.include_usage)
+      #(calls, list.map(chunks, unnamed))
+    },
+    carries: chat.carries,
+    failed: fn(message) { [unnamed(chat.error(message))] },
+    done: [Sse(option.None, string_tree.from_string("[DONE]"))],
+  )
+}
+
+fn messages_wire() -> Wire(messages.Stream) {
+  Wire(
+    reply_id: messages.id,
+    error: messages.error,
+    whole: messages.message,
+    start: messages.stream,
+    opening: fn(reply) { [named(messages.opening(reply))] },
+    delta: fn(_, stream, event) {
+      let #(stream, events) = messages.delta(stream, event)
+      #(stream, list.map(events, named))
+    },
+    closing: fn(_, stream, turn) {
+      let #(stream, events) = messages.closing(stream, turn)
+      #(stream, list.map(events, named))
+    },
+    carries: messages.carries,
+    failed: fn(message) { [named(messages.failed(message))] },
+    done: [],
+  )
+}
+
 fn complete(
   daemon: extension.Daemon,
   req: request.Request(mist.Connection),
   completion: chat.Completion,
+  wire: Wire(state),
 ) -> response.Response(mist.ResponseData) {
   let resolved = {
     use profiles <- result.try(
@@ -344,7 +747,7 @@ fn complete(
     list.each(lost, fn(lost) {
       log.warning("proxy replays a turn portably: " <> chat.describe_lost(lost))
     })
-    use input <- result.map(
+    use input <- result.try(
       history
       |> list.reverse
       |> projection.for_model(
@@ -354,6 +757,7 @@ fn complete(
       )
       |> result.map(list.reverse),
     )
+    use _ <- result.map(carried_files(input, upstream))
     #(
       profile.name,
       upstream,
@@ -362,13 +766,13 @@ fn complete(
   }
   let reply =
     chat.Reply(
-      chat.id(ids.unique_int()),
+      wire.reply_id(),
       albedo_clock.system_seconds(),
       completion.requested,
     )
   let token = chat.token()
   case resolved, completion.stream {
-    Error(message), _ -> respond(400, chat.error(message))
+    Error(message), _ -> respond(400, wire.error(400, message))
     Ok(#(profile, upstream, request)), False ->
       case upstream.stream(request, fn(_) { types.Continue }) {
         Ok(turn) -> {
@@ -376,17 +780,45 @@ fn complete(
             [] -> Nil
             _ -> save(daemon, token, turn, profile, upstream.protocol)
           }
-          respond(200, chat.completion(reply, chat.carrying(turn, token)))
+          respond(200, wire.whole(reply, chat.carrying(turn, token)))
         }
-        Error(error) -> respond(502, chat.error(describe(upstream, error)))
+        Error(error) -> respond(502, wire.error(502, describe(upstream, error)))
       }
     Ok(#(profile, upstream, request)), True ->
       stream(
         daemon,
         req,
-        Streaming(profile, upstream, reply, token, completion.include_usage),
+        Streaming(profile, upstream, reply, token, wire),
         request,
       )
+  }
+}
+
+/// Refuses a request naming an uploaded file when the route's provider
+/// keeps none: the picture has no bytes to send in its place.
+fn carried_files(
+  input: List(types.Input),
+  upstream: extension.Upstream,
+) -> Result(Nil, String) {
+  let held =
+    list.any(input, fn(input) {
+      case input {
+        types.UserImage(_, images) | types.ToolOutput(_, _, images) ->
+          list.any(images, fn(image) {
+            case types.image_data(image) {
+              types.HeldData(_) -> True
+              types.InlineData(_) | types.StoredData(..) -> False
+            }
+          })
+        _ -> False
+      }
+    })
+  case held, upstream.files {
+    True, option.None ->
+      Error(
+        "this route's provider keeps no uploaded files; send the picture inline",
+      )
+    _, _ -> Ok(Nil)
   }
 }
 
@@ -407,41 +839,41 @@ fn save(
 }
 
 /// What a streamed reply answers with, and how.
-type Streaming {
+type Streaming(state) {
   Streaming(
     profile: String,
     upstream: extension.Upstream,
     reply: chat.Reply,
     token: String,
-    include_usage: Bool,
+    wire: Wire(state),
   )
 }
 
 type Out {
-  Chunk(Json)
+  Opened
   Streamed(types.Event)
   Finished(types.Turn)
-  Failed(Json)
+  Failed(String)
 }
 
 /// The worker streams the upstream's events to the connection's actor, which
-/// keeps what the reply has sent of its calls and settles the turn.
+/// keeps what the reply has sent and settles the turn.
 fn stream(
   daemon: extension.Daemon,
   req: request.Request(mist.Connection),
-  streaming: Streaming,
+  streaming: Streaming(state),
   request: types.Request,
 ) -> response.Response(mist.ResponseData) {
-  let Streaming(_, upstream, reply, token, _) = streaming
+  let Streaming(upstream:, token:, wire:, ..) = streaming
   mist.server_sent_events(
     req,
     response.new(200) |> response.set_header("cache-control", "no-cache"),
     fn(self) {
-      start_stream(self, upstream, reply, request)
-      chat.calls(token)
+      start_stream(self, upstream, request)
+      wire.start(token)
     },
-    fn(calls, message, connection) {
-      stream_message(daemon, streaming, calls, message, connection)
+    fn(state, message, connection) {
+      stream_message(daemon, streaming, state, message, connection)
     },
   )
 }
@@ -449,13 +881,12 @@ fn stream(
 fn start_stream(
   self: process.Subject(Out),
   upstream: extension.Upstream,
-  reply: chat.Reply,
   request: types.Request,
 ) -> process.Pid {
   let sink = process.self()
   let worker =
     network_context.spawn(fn() {
-      process.send(self, Chunk(chat.opening(reply)))
+      process.send(self, Opened)
       let outcome =
         upstream.stream(request, fn(event) {
           process.send(self, Streamed(event))
@@ -463,8 +894,7 @@ fn start_stream(
         })
       case outcome {
         Ok(turn) -> process.send(self, Finished(turn))
-        Error(error) ->
-          process.send(self, Failed(chat.error(describe(upstream, error))))
+        Error(error) -> process.send(self, Failed(describe(upstream, error)))
       }
     })
   network_context.spawn_unlinked(fn() {
@@ -483,54 +913,56 @@ fn start_stream(
 
 fn stream_message(
   daemon: extension.Daemon,
-  streaming: Streaming,
-  calls: chat.Calls,
+  streaming: Streaming(state),
+  state: state,
   message: Out,
   connection: mist.SSEConnection,
-) -> actor.Next(chat.Calls, Out) {
-  let Streaming(profile, upstream, reply, token, include_usage) = streaming
+) -> actor.Next(state, Out) {
+  let Streaming(profile, upstream, reply, token, wire) = streaming
   case message {
-    Chunk(value) -> emit(connection, [value], fn() { actor.continue(calls) })
+    Opened ->
+      emit(connection, wire.opening(reply), fn() { actor.continue(state) })
     Streamed(event) ->
-      case chat.delta(reply, calls, event) {
-        #(calls, option.Some(value)) ->
-          emit(connection, [value], fn() { actor.continue(calls) })
-        #(calls, option.None) -> actor.continue(calls)
+      case wire.delta(reply, state, event) {
+        #(state, []) -> actor.continue(state)
+        #(state, events) ->
+          emit(connection, events, fn() { actor.continue(state) })
       }
     Finished(turn) -> {
-      let #(calls, chunks) = chat.closing(reply, calls, turn, include_usage)
-      case chat.carries(calls) {
+      let #(state, events) = wire.closing(reply, state, turn)
+      case wire.carries(state) {
         True -> save(daemon, token, turn, profile, upstream.protocol)
         False -> Nil
       }
-      emit(connection, chunks, fn() { done(connection) })
+      emit(connection, list.append(events, wire.done), fn() { actor.stop() })
     }
-    Failed(value) -> emit(connection, [value], fn() { done(connection) })
+    Failed(message) ->
+      emit(connection, list.append(wire.failed(message), wire.done), fn() {
+        actor.stop()
+      })
   }
 }
 
-/// Sends `values` in order, then goes on as `next` says, or stops at the
+/// Sends `events` in order, then goes on as `next` says, or stops at the
 /// first the client did not take.
 fn emit(
   connection: mist.SSEConnection,
-  values: List(Json),
+  events: List(Sse),
   next: fn() -> actor.Next(state, message),
 ) -> actor.Next(state, message) {
   case
-    list.try_each(values, fn(value) {
-      mist.send_event(connection, mist.event(json.to_string_tree(value)))
+    list.try_each(events, fn(event) {
+      let sent = mist.event(event.data)
+      let sent = case event.name {
+        option.Some(name) -> mist.event_name(sent, name)
+        option.None -> sent
+      }
+      mist.send_event(connection, sent)
     })
   {
     Ok(Nil) -> next()
     Error(_) -> actor.stop()
   }
-}
-
-/// Ends the stream with `[DONE]`.
-fn done(connection: mist.SSEConnection) -> actor.Next(state, message) {
-  let _sent =
-    mist.send_event(connection, mist.event(string_tree.from_string("[DONE]")))
-  actor.stop()
 }
 
 fn describe(upstream: extension.Upstream, error: types.Error) -> String {

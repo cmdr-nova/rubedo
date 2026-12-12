@@ -1,9 +1,9 @@
 //// Who daemon ingress admits to the proxy, before it reads a body. Only the
-//// model listing and chat completions may be opened to local callers
-//// without the daemon's token, and only when the operator sets
-//// ALBEDO_PROXY_ALLOW_ANONYMOUS=1. The defects: an anonymous route by
-//// default, an opt-in that opens the proxy's other routes, or a chat body
-//// limit that refuses a request carrying images.
+//// public routes (models, chat completions, Messages and files) may be
+//// opened to local callers without the daemon's token, and only when the
+//// operator sets ALBEDO_PROXY_ALLOW_ANONYMOUS=1. The defects: an anonymous
+//// route by default, an opt-in that opens the proxy's other routes, or a
+//// body limit that refuses a request carrying images or an upload.
 
 import albedo_env
 import albedo_ext_proxy
@@ -30,13 +30,19 @@ fn admissions() -> List(extension.Admission) {
     admit(["v1", "models"], Get),
     admit(["v1", "models", "profile", "model"], Get),
     admit(["v1", "chat", "completions"], Post),
+    admit(["v1", "messages"], Post),
+    admit(["v1", "files"], Post),
+    admit(["v1", "files"], Get),
+    admit(["v1", "files", "file_1"], Get),
+    admit(["v1", "files", "file_1"], Delete),
+    admit(["v1", "files", "file_1", "content"], Get),
     admit(["v1", "missing"], Get),
     admit(["v1", "missing"], Post),
     admit(["v1", "chat", "completions"], Delete),
   ]
 }
 
-pub fn only_the_openai_routes_open_and_only_on_opt_in_test() -> Nil {
+pub fn only_the_public_routes_open_and_only_on_opt_in_test() -> Nil {
   let previous = albedo_env.lookup(anonymous)
   albedo_env.unset(anonymous)
   let closed = admissions()
@@ -53,6 +59,12 @@ pub fn only_the_openai_routes_open_and_only_on_opt_in_test() -> Nil {
       RelayAdmission(authorization, 65_536),
       RelayAdmission(authorization, 65_536),
       RelayAdmission(authorization, 32_000_000),
+      RelayAdmission(authorization, 32_000_000),
+      RelayAdmission(authorization, 32_000_000),
+      RelayAdmission(authorization, 65_536),
+      RelayAdmission(authorization, 65_536),
+      RelayAdmission(authorization, 65_536),
+      Admission(DaemonToken, 65_536),
       Admission(DaemonToken, 65_536),
       Admission(DaemonToken, 65_536),
       Admission(DaemonToken, 65_536),

@@ -8856,6 +8856,381 @@ paths:
         description: UTF-8 JSON; duplicate keys and unknown fields are rejected.
       x-albedo-audience: extension
       x-albedo-recovery: no-automatic-replay
+  /extensions/proxy/v1/messages:
+    post:
+      operationId: createProxyMessage
+      summary: Run a stateless Anthropic Messages request
+      tags:
+        - proxy
+      parameters:
+        - name: beta
+          in: query
+          required: false
+          description: Accepted and ignored, as Anthropic's SDKs send it.
+          schema:
+            type: string
+            maxLength: 16
+      responses:
+        '200':
+          description: Successful result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyAnthropicMessage'
+            text/event-stream:
+              itemSchema:
+                $ref: '#/components/schemas/ProxyMessagesSSE'
+        '400':
+          description: Anthropic proxy error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyMessagesError'
+        '401':
+          description: Anthropic proxy error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyMessagesError'
+        '403':
+          description: Anthropic proxy error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyMessagesError'
+        '405':
+          description: Anthropic proxy error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyMessagesError'
+        '406':
+          description: Anthropic proxy error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyMessagesError'
+        '413':
+          description: Anthropic proxy error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyMessagesError'
+        '415':
+          description: Anthropic proxy error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyMessagesError'
+        '502':
+          description: Anthropic proxy error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyMessagesError'
+        '503':
+          description: Anthropic proxy error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyMessagesError'
+      description:
+        Caller supplies full history, as for chat completions; the first
+        tool_use id carries opaque provider state and must be echoed exactly. An
+        image may name a file this proxy issued through the same profile; any
+        other file id is refused with 400 before the provider is called. Bearer
+        or x-api-key required unless anonymous loopback policy explicitly
+        enabled. No automatic replay after request admission.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProxyMessagesRequest'
+        description: UTF-8 JSON; unknown top-level fields are ignored.
+      x-albedo-audience: extension
+      x-albedo-recovery: no-automatic-replay
+  /extensions/proxy/v1/files:
+    get:
+      operationId: listProxyFiles
+      summary: List the files this proxy issued, newest first
+      tags:
+        - proxy
+      parameters:
+        - name: beta
+          in: query
+          required: false
+          description: Accepted and ignored, as Anthropic's SDKs send it.
+          schema:
+            type: string
+            maxLength: 16
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000
+      responses:
+        '200':
+          description: Successful result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyFiles'
+        '400':
+          description: Anthropic proxy error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyMessagesError'
+        '401':
+          description: Anthropic proxy error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyMessagesError'
+        '403':
+          description: Anthropic proxy error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyMessagesError'
+        '405':
+          description: Anthropic proxy error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyMessagesError'
+        '503':
+          description: Anthropic proxy error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyMessagesError'
+      description:
+        Anthropic Files API listing of the proxy's records; the bytes live only
+        with the provider.
+      x-albedo-audience: extension
+      x-albedo-recovery: safe-read
+    post:
+      operationId: uploadProxyFile
+      summary: Upload a file to the provider of the profile that keeps files
+      tags:
+        - proxy
+      parameters:
+        - name: beta
+          in: query
+          required: false
+          description: Accepted and ignored, as Anthropic's SDKs send it.
+          schema:
+            type: string
+            maxLength: 16
+        - name: x-albedo-profile
+          in: header
+          required: false
+          description:
+            The profile to upload through; required only when several saved
+            profiles keep files.
+          schema:
+            type: string
+            maxLength: 256
+      responses:
+        '200':
+          description: Successful result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyFile'
+        '400':
+          description: Anthropic proxy error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyMessagesError'
+        '401':
+          description: Anthropic proxy error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyMessagesError'
+        '403':
+          description: Anthropic proxy error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyMessagesError'
+        '405':
+          description: Anthropic proxy error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyMessagesError'
+        '413':
+          description: Anthropic proxy error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyMessagesError'
+        '500':
+          description: Anthropic proxy error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyMessagesError'
+        '502':
+          description: Anthropic proxy error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyMessagesError'
+      description:
+        Passes the multipart `file` part to the provider and records the id it
+        answers; the proxy keeps no copy. A file unused for 30 days is deleted
+        upstream.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  contentMediaType: application/octet-stream
+              required: [file]
+      x-albedo-audience: extension
+      x-albedo-recovery: no-automatic-replay
+  /extensions/proxy/v1/files/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 256
+          pattern: '^[A-Za-z0-9_-]+$'
+    get:
+      operationId: getProxyFile
+      summary: Read one issued file's metadata
+      tags:
+        - proxy
+      parameters:
+        - name: beta
+          in: query
+          required: false
+          description: Accepted and ignored, as Anthropic's SDKs send it.
+          schema:
+            type: string
+            maxLength: 16
+      responses:
+        '200':
+          description: Successful result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyFile'
+        '400':
+          description: Anthropic proxy error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyMessagesError'
+        '401':
+          description: Anthropic proxy error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyMessagesError'
+        '403':
+          description: Anthropic proxy error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyMessagesError'
+        '404':
+          description: Anthropic proxy error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyMessagesError'
+        '405':
+          description: Anthropic proxy error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyMessagesError'
+      description: Anthropic file metadata from the proxy's record.
+      x-albedo-audience: extension
+      x-albedo-recovery: safe-read
+    delete:
+      operationId: deleteProxyFile
+      summary: Delete an issued file upstream, then forget it
+      tags:
+        - proxy
+      parameters:
+        - name: beta
+          in: query
+          required: false
+          description: Accepted and ignored, as Anthropic's SDKs send it.
+          schema:
+            type: string
+            maxLength: 16
+      responses:
+        '200':
+          description: Successful result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyFileDeleted'
+        '400':
+          description: Anthropic proxy error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyMessagesError'
+        '401':
+          description: Anthropic proxy error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyMessagesError'
+        '403':
+          description: Anthropic proxy error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyMessagesError'
+        '404':
+          description: Anthropic proxy error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyMessagesError'
+        '405':
+          description: Anthropic proxy error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyMessagesError'
+        '502':
+          description: Anthropic proxy error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyMessagesError'
+        '503':
+          description: Anthropic proxy error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyMessagesError'
+      description:
+        A file the provider no longer has counts as deleted, so repeating the
+        request is safe.
+      x-albedo-audience: extension
+      x-albedo-recovery: repeat-identical-intent
   /extensions/run/sessions/{session_id}/jobs:
     get:
       operationId: listJobs
@@ -21884,9 +22259,148 @@ components:
           $ref: '#/components/schemas/Counter'
       required: [prompt_tokens, completion_tokens, total_tokens]
       additionalProperties: false
+    ProxyMessagesError:
+      type: object
+      properties:
+        type:
+          const: error
+        error:
+          type: object
+          properties:
+            type:
+              type: string
+              maxLength: 100
+            message:
+              type: string
+              maxLength: 4096
+          required: [type, message]
+          additionalProperties: false
+      required: [type, error]
+      additionalProperties: false
+    ProxyMessagesRequest:
+      type: object
+      properties:
+        model:
+          type: string
+          minLength: 1
+          maxLength: 577
+        messages:
+          type: array
+          items:
+            type: object
+            properties:
+              role:
+                enum: [user, assistant]
+              content:
+                anyOf:
+                  - type: string
+                  - type: array
+                    items:
+                      type: object
+            required: [role, content]
+        max_tokens:
+          type: integer
+          minimum: 1
+        stream:
+          type: boolean
+      required: [model, messages]
+    ProxyAnthropicMessage:
+      type: object
+      properties:
+        id:
+          type: string
+        type:
+          const: message
+        role:
+          const: assistant
+        model:
+          type: string
+          maxLength: 577
+        content:
+          type: array
+          items:
+            type: object
+            properties:
+              type:
+                enum: [text, thinking, tool_use]
+            required: [type]
+        stop_reason:
+          enum: [end_turn, tool_use, max_tokens, refusal]
+        stop_sequence:
+          type: 'null'
+        usage:
+          type: object
+          properties:
+            input_tokens:
+              $ref: '#/components/schemas/Counter'
+            output_tokens:
+              $ref: '#/components/schemas/Counter'
+            cache_read_input_tokens:
+              $ref: '#/components/schemas/Counter'
+            cache_creation_input_tokens:
+              $ref: '#/components/schemas/Counter'
+          required:
+            - input_tokens
+            - output_tokens
+            - cache_read_input_tokens
+            - cache_creation_input_tokens
+      required:
+        [id, type, role, model, content, stop_reason, stop_sequence, usage]
+    ProxyFile:
+      type: object
+      properties:
+        id:
+          type: string
+          maxLength: 256
+        type:
+          const: file
+        filename:
+          type: string
+        mime_type:
+          type: string
+        size_bytes:
+          $ref: '#/components/schemas/Counter'
+        created_at:
+          type: string
+          format: date-time
+        downloadable:
+          type: boolean
+      required:
+        [id, type, filename, mime_type, size_bytes, created_at, downloadable]
+      additionalProperties: false
+    ProxyFiles:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProxyFile'
+        first_id:
+          anyOf:
+            - type: string
+            - type: 'null'
+        last_id:
+          anyOf:
+            - type: string
+            - type: 'null'
+        has_more:
+          type: boolean
+      required: [data, first_id, last_id, has_more]
+      additionalProperties: false
+    ProxyFileDeleted:
+      type: object
+      properties:
+        id:
+          type: string
+        type:
+          const: file_deleted
+      required: [id, type]
+      additionalProperties: false
     ProxyError:
       type: object
       properties:
+        type:
+          const: error
         error:
           type: object
           properties:
@@ -22048,6 +22562,25 @@ components:
             - type: 'null'
       required: [id, object, created, model, choices]
       additionalProperties: false
+    ProxyMessagesSSE:
+      type: object
+      properties:
+        event:
+          enum:
+            - message_start
+            - content_block_start
+            - content_block_delta
+            - content_block_stop
+            - message_delta
+            - message_stop
+            - error
+        data:
+          type: string
+          contentMediaType: application/json
+      required: [event, data]
+      description:
+        Anthropic Messages stream events; each data object's `type` repeats its
+        event name.
     ProxySSE:
       type: object
       properties:

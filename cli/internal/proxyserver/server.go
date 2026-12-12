@@ -17,6 +17,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -25,6 +26,17 @@ import (
 )
 
 func KeyPath() string { return filepath.Join(config.HomeDir(), "proxy-key") }
+
+const (
+	// bodyLimit is the largest request body the front forwards; the daemon
+	// admits the proxy's POST routes with the same limit.
+	bodyLimit int64 = 32_000_000
+	// An oversized body is read and discarded, up to drainLimit bytes and for
+	// at most drainTimeout, before the 413 goes out: clients that write their
+	// whole body before reading would otherwise see a reset, not the answer.
+	drainLimit   int64 = 128_000_000
+	drainTimeout       = 30 * time.Second
+)
 
 // LoadKey creates or reads the home's private proxy key; rotate replaces it atomically.
 func LoadKey(rotate bool) (string, error) {
@@ -84,13 +96,14 @@ func readKey() (string, error) {
 type Server struct {
 	*webui.Access
 
-	upstream webui.Upstream
-	proxy    *httputil.ReverseProxy
-	logger   *log.Logger
+	upstream  webui.Upstream
+	proxy     *httputil.ReverseProxy
+	logger    *log.Logger
+	bodyLimit int64
 }
 
 func New(upstream webui.Upstream, output io.Writer) *Server {
-	s := &Server{Access: webui.NewAccess(), upstream: upstream}
+	s := &Server{Access: webui.NewAccess(), upstream: upstream, bodyLimit: bodyLimit}
 	if output != nil {
 		s.logger = log.New(output, "", 0)
 	}
@@ -101,7 +114,7 @@ func New(upstream webui.Upstream, output io.Writer) *Server {
 			pr.Out.Host = pr.Out.URL.Host
 			pr.Out.URL.Path = "/extensions/proxy" + pr.In.URL.Path
 			pr.Out.URL.RawPath = ""
-			for _, header := range []string{"Origin", "Cookie", "Referer", "Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto"} {
+			for _, header := range []string{"Origin", "Cookie", "Referer", "Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Api-Key"} {
 				pr.Out.Header.Del(header)
 			}
 			pr.Out.Header.Set("Authorization", "Bearer "+endpoint.Token)
@@ -120,11 +133,7 @@ func New(upstream webui.Upstream, output io.Writer) *Server {
 				return
 			}
 			s.refresh(r.Context())
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusServiceUnavailable)
-			if err := json.NewEncoder(w).Encode(map[string]map[string]string{"error": {"message": "the albedo daemon isn't running on this machine. start it by running albedo there, then retry.", "type": "service_unavailable"}}); err != nil {
-				return
-			}
+			writeError(w, http.StatusServiceUnavailable, "api_error", "the albedo daemon isn't running on this machine. start it by running albedo there, then retry.")
 		},
 	}
 	return s
@@ -146,59 +155,140 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}()
 	}
 	if !s.Accept(r) {
-		http.Error(response, "host, origin or network is not allowed", http.StatusForbidden)
+		writeError(response, http.StatusForbidden, "permission_error", "host, origin or network is not allowed")
 		return
 	}
-	if r.URL.EscapedPath() != r.URL.Path || !public(r.URL.Path) {
+	if r.URL.EscapedPath() != r.URL.Path {
 		http.NotFound(response, r)
 		return
 	}
-	method := http.MethodGet
-	if r.URL.Path == "/v1/chat/completions" {
-		method = http.MethodPost
+	known, methods := route(r.URL.Path)
+	if !known {
+		http.NotFound(response, r)
+		return
 	}
-	if r.Method != method {
-		response.Header().Set("Allow", method)
+	if !slices.Contains(methods, r.Method) {
+		response.Header().Set("Allow", strings.Join(methods, ", "))
 		response.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
 	key, err := readKey()
-	if err != nil || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+key)) != 1 {
+	if err != nil || !validProxyKey(r, key) {
 		response.Header().Set("WWW-Authenticate", "Bearer")
-		http.Error(response, "proxy API key required", http.StatusUnauthorized)
+		writeError(response, http.StatusUnauthorized, "authentication_error", "proxy API key required")
 		return
 	}
-	if r.Method == http.MethodPost && s.logger != nil {
-		body, err := io.ReadAll(http.MaxBytesReader(response, r.Body, 32_000_000))
-		if err != nil {
-			code := http.StatusBadRequest
-			if _, oversized := errors.AsType[*http.MaxBytesError](err); oversized {
-				code = http.StatusRequestEntityTooLarge
-			}
-			http.Error(response, "could not read request body", code)
+	if r.Method == http.MethodPost {
+		named, ok := s.admitBody(response, r)
+		if !ok {
 			return
 		}
-		var request struct {
-			Model string `json:"model"`
-		}
-		if json.Unmarshal(body, &request) == nil {
-			model = request.Model[:min(len(request.Model), 256)]
-		}
-		r.Body = io.NopCloser(bytes.NewReader(body))
+		model = named
 	}
 	s.proxy.ServeHTTP(response, r)
 }
 
-// public reports whether a path is the model list, one model's entry, or chat
-// completions; a model id may contain slashes but no dot segments.
-func public(route string) bool {
-	switch {
-	case route == "/v1/models", route == "/v1/chat/completions":
-		return true
-	case strings.HasPrefix(route, "/v1/models/"):
-		return path.Clean(route) == route
+// admitBody refuses a body over the limit, and reads whole one of unknown
+// length or one the request log names the model of. Any other streams through
+// to the daemon. It answers the model the body names, or "-".
+func (s *Server) admitBody(w http.ResponseWriter, r *http.Request) (string, bool) {
+	if r.ContentLength > s.bodyLimit {
+		s.refuseOversized(w, r)
+		return "", false
 	}
-	return false
+	if s.logger == nil && r.ContentLength >= 0 {
+		return "-", true
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, s.bodyLimit+1))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request_error", "could not read request body")
+		return "", false
+	}
+	if int64(len(body)) > s.bodyLimit {
+		s.refuseOversized(w, r)
+		return "", false
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	var request struct {
+		Model string `json:"model"`
+	}
+	if json.Unmarshal(body, &request) != nil {
+		return "-", true
+	}
+	return request.Model[:min(len(request.Model), 256)], true
+}
+
+// validProxyKey reports whether the request carries the proxy key as a bearer
+// token or, as Anthropic's clients send it, in x-api-key.
+func validProxyKey(r *http.Request, key string) bool {
+	bearer := subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+key))
+	apiKey := subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Api-Key")), []byte(key))
+	return bearer|apiKey == 1
+}
+
+// refuseOversized answers 413 once the rest of the body is discarded, within
+// drainLimit and drainTimeout.
+func (s *Server) refuseOversized(w http.ResponseWriter, r *http.Request) {
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(drainTimeout))
+	_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, min(4*s.bodyLimit, drainLimit)))
+	w.Header().Set("Connection", "close")
+	writeError(w, http.StatusRequestEntityTooLarge, "request_too_large", fmt.Sprintf("request body exceeds %d bytes", s.bodyLimit))
+}
+
+// route reports whether a path is one the proxy serves, and which methods it
+// takes: the model list or one model's entry (a model id may contain slashes
+// but no dot segments), chat completions, Messages, and the files.
+func route(route string) (bool, []string) {
+	switch {
+	case route == "/v1/models":
+		return true, []string{http.MethodGet}
+	case strings.HasPrefix(route, "/v1/models/") && path.Clean(route) == route:
+		return true, []string{http.MethodGet}
+	case route == "/v1/chat/completions", route == "/v1/messages":
+		return true, []string{http.MethodPost}
+	case route == "/v1/files":
+		return true, []string{http.MethodGet, http.MethodPost}
+	case strings.HasPrefix(route, "/v1/files/") && fileID(strings.TrimPrefix(route, "/v1/files/")):
+		return true, []string{http.MethodGet, http.MethodDelete}
+	}
+	return false, nil
+}
+
+// fileID reports whether id is one path segment of letters, digits, _ and -.
+func fileID(id string) bool {
+	return id != "" && strings.IndexFunc(id, func(char rune) bool {
+		return !idChar(char)
+	}) < 0
+}
+
+func idChar(char rune) bool {
+	return char >= 'A' && char <= 'Z' || char >= 'a' && char <= 'z' || char >= '0' && char <= '9' || char == '_' || char == '-'
+}
+
+// apiError is an error body both OpenAI clients (error.message) and
+// Anthropic clients (type, error.type) read.
+type apiError struct {
+	Type  string `json:"type"`
+	Error struct {
+		Type    string  `json:"type"`
+		Message string  `json:"message"`
+		Code    *string `json:"code"`
+		Param   *string `json:"param"`
+	} `json:"error"`
+}
+
+func writeError(w http.ResponseWriter, status int, kind, message string) {
+	body := apiError{Type: "error"}
+	body.Error.Type = kind
+	body.Error.Message = message
+	encoded, err := json.Marshal(body)
+	if err != nil {
+		http.Error(w, message, status)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, _ = w.Write(append(encoded, '\n'))
 }
 
 type statusWriter struct {

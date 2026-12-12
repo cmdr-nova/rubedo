@@ -4,6 +4,8 @@
 
 import albedo_wire
 import albedo_wire/common
+import gleam/dict
+import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/json
 import gleam/option
@@ -914,6 +916,372 @@ pub fn encode_proxy_usage_completion_tokens_details(
   ])
 }
 
+/// The `ProxyMessagesError` schema.
+pub type ProxyMessagesError {
+  ProxyMessagesError(error: ProxyMessagesErrorError)
+}
+
+pub fn encode_proxy_messages_error(value: ProxyMessagesError) -> json.Json {
+  albedo_wire.object([
+    albedo_wire.required("type", json.string("error")),
+    albedo_wire.required(
+      "error",
+      encode_proxy_messages_error_error(value.error),
+    ),
+  ])
+}
+
+pub type ProxyMessagesErrorError {
+  ProxyMessagesErrorError(type_: String, message: String)
+}
+
+pub fn encode_proxy_messages_error_error(
+  value: ProxyMessagesErrorError,
+) -> json.Json {
+  albedo_wire.object([
+    albedo_wire.required("type", json.string(value.type_)),
+    albedo_wire.required("message", json.string(value.message)),
+  ])
+}
+
+/// The `ProxyMessagesRequest` schema.
+pub type ProxyMessagesRequest {
+  ProxyMessagesRequest(
+    model: String,
+    messages: List(ProxyMessagesRequestMessagesItem),
+    max_tokens: option.Option(Int),
+    stream: option.Option(Bool),
+  )
+}
+
+pub fn proxy_messages_request_decoder() -> decode.Decoder(ProxyMessagesRequest) {
+  {
+    use model <- decode.field(
+      "model",
+      albedo_wire.text(
+        min_length: 1,
+        max_length: option.Some(577),
+        min_bytes: 0,
+        max_bytes: option.None,
+      ),
+    )
+    use messages <- decode.field(
+      "messages",
+      decode.list(proxy_messages_request_messages_item_decoder()),
+    )
+    use max_tokens <- decode.optional_field(
+      "max_tokens",
+      option.None,
+      decode.map(
+        albedo_wire.integer(minimum: option.Some(1), maximum: option.None),
+        option.Some,
+      ),
+    )
+    use stream <- decode.optional_field(
+      "stream",
+      option.None,
+      decode.map(decode.bool, option.Some),
+    )
+    decode.success(ProxyMessagesRequest(
+      model: model,
+      messages: messages,
+      max_tokens: max_tokens,
+      stream: stream,
+    ))
+  }
+}
+
+pub type ProxyMessagesRequestMessagesItemRole {
+  ProxyMessagesRequestMessagesItemRoleUser
+  ProxyMessagesRequestMessagesItemRoleAssistant
+}
+
+pub fn proxy_messages_request_messages_item_role_to_string(
+  value: ProxyMessagesRequestMessagesItemRole,
+) -> String {
+  case value {
+    ProxyMessagesRequestMessagesItemRoleUser -> "user"
+    ProxyMessagesRequestMessagesItemRoleAssistant -> "assistant"
+  }
+}
+
+pub fn proxy_messages_request_messages_item_role_from_string(
+  value: String,
+) -> Result(ProxyMessagesRequestMessagesItemRole, Nil) {
+  case value {
+    "user" -> Ok(ProxyMessagesRequestMessagesItemRoleUser)
+    "assistant" -> Ok(ProxyMessagesRequestMessagesItemRoleAssistant)
+    _ -> Error(Nil)
+  }
+}
+
+pub fn proxy_messages_request_messages_item_role_decoder() -> decode.Decoder(
+  ProxyMessagesRequestMessagesItemRole,
+) {
+  use value <- decode.then(decode.string)
+  case proxy_messages_request_messages_item_role_from_string(value) {
+    Ok(found) -> decode.success(found)
+    Error(Nil) ->
+      decode.failure(
+        ProxyMessagesRequestMessagesItemRoleUser,
+        "ProxyMessagesRequestMessagesItemRole",
+      )
+  }
+}
+
+pub type ProxyMessagesRequestMessagesItemContent {
+  ProxyMessagesRequestMessagesItemContentString(String)
+  ProxyMessagesRequestMessagesItemContentList(
+    List(dict.Dict(String, dynamic.Dynamic)),
+  )
+}
+
+pub fn proxy_messages_request_messages_item_content_decoder() -> decode.Decoder(
+  ProxyMessagesRequestMessagesItemContent,
+) {
+  decode.one_of(
+    decode.map(decode.string, ProxyMessagesRequestMessagesItemContentString),
+    [
+      decode.map(
+        decode.list(decode.dict(decode.string, decode.dynamic)),
+        ProxyMessagesRequestMessagesItemContentList,
+      ),
+    ],
+  )
+}
+
+pub type ProxyMessagesRequestMessagesItem {
+  ProxyMessagesRequestMessagesItem(
+    role: ProxyMessagesRequestMessagesItemRole,
+    content: ProxyMessagesRequestMessagesItemContent,
+  )
+}
+
+pub fn proxy_messages_request_messages_item_decoder() -> decode.Decoder(
+  ProxyMessagesRequestMessagesItem,
+) {
+  {
+    use role <- decode.field(
+      "role",
+      proxy_messages_request_messages_item_role_decoder(),
+    )
+    use content <- decode.field(
+      "content",
+      proxy_messages_request_messages_item_content_decoder(),
+    )
+    decode.success(ProxyMessagesRequestMessagesItem(
+      role: role,
+      content: content,
+    ))
+  }
+}
+
+/// The `ProxyAnthropicMessage` schema.
+pub type ProxyAnthropicMessage {
+  ProxyAnthropicMessage(
+    id: String,
+    model: String,
+    content: List(ProxyAnthropicMessageContentItem),
+    stop_reason: ProxyAnthropicMessageStopReason,
+    usage: ProxyAnthropicMessageUsage,
+  )
+}
+
+pub fn encode_proxy_anthropic_message(
+  value: ProxyAnthropicMessage,
+) -> json.Json {
+  albedo_wire.object([
+    albedo_wire.required("id", json.string(value.id)),
+    albedo_wire.required("type", json.string("message")),
+    albedo_wire.required("role", json.string("assistant")),
+    albedo_wire.required("model", json.string(value.model)),
+    albedo_wire.required(
+      "content",
+      json.array(value.content, encode_proxy_anthropic_message_content_item),
+    ),
+    albedo_wire.required(
+      "stop_reason",
+      encode_proxy_anthropic_message_stop_reason(value.stop_reason),
+    ),
+    albedo_wire.required("stop_sequence", json.null()),
+    albedo_wire.required(
+      "usage",
+      encode_proxy_anthropic_message_usage(value.usage),
+    ),
+  ])
+}
+
+pub type ProxyAnthropicMessageContentItemType {
+  ProxyAnthropicMessageContentItemTypeText
+  ProxyAnthropicMessageContentItemTypeThinking
+  ProxyAnthropicMessageContentItemTypeToolUse
+}
+
+pub fn proxy_anthropic_message_content_item_type_to_string(
+  value: ProxyAnthropicMessageContentItemType,
+) -> String {
+  case value {
+    ProxyAnthropicMessageContentItemTypeText -> "text"
+    ProxyAnthropicMessageContentItemTypeThinking -> "thinking"
+    ProxyAnthropicMessageContentItemTypeToolUse -> "tool_use"
+  }
+}
+
+pub fn proxy_anthropic_message_content_item_type_from_string(
+  value: String,
+) -> Result(ProxyAnthropicMessageContentItemType, Nil) {
+  case value {
+    "text" -> Ok(ProxyAnthropicMessageContentItemTypeText)
+    "thinking" -> Ok(ProxyAnthropicMessageContentItemTypeThinking)
+    "tool_use" -> Ok(ProxyAnthropicMessageContentItemTypeToolUse)
+    _ -> Error(Nil)
+  }
+}
+
+pub fn encode_proxy_anthropic_message_content_item_type(
+  value: ProxyAnthropicMessageContentItemType,
+) -> json.Json {
+  json.string(proxy_anthropic_message_content_item_type_to_string(value))
+}
+
+pub type ProxyAnthropicMessageContentItem {
+  ProxyAnthropicMessageContentItem(type_: ProxyAnthropicMessageContentItemType)
+}
+
+pub fn encode_proxy_anthropic_message_content_item(
+  value: ProxyAnthropicMessageContentItem,
+) -> json.Json {
+  albedo_wire.object([
+    albedo_wire.required(
+      "type",
+      encode_proxy_anthropic_message_content_item_type(value.type_),
+    ),
+  ])
+}
+
+pub type ProxyAnthropicMessageStopReason {
+  ProxyAnthropicMessageStopReasonEndTurn
+  ProxyAnthropicMessageStopReasonToolUse
+  ProxyAnthropicMessageStopReasonMaxTokens
+  ProxyAnthropicMessageStopReasonRefusal
+}
+
+pub fn proxy_anthropic_message_stop_reason_to_string(
+  value: ProxyAnthropicMessageStopReason,
+) -> String {
+  case value {
+    ProxyAnthropicMessageStopReasonEndTurn -> "end_turn"
+    ProxyAnthropicMessageStopReasonToolUse -> "tool_use"
+    ProxyAnthropicMessageStopReasonMaxTokens -> "max_tokens"
+    ProxyAnthropicMessageStopReasonRefusal -> "refusal"
+  }
+}
+
+pub fn proxy_anthropic_message_stop_reason_from_string(
+  value: String,
+) -> Result(ProxyAnthropicMessageStopReason, Nil) {
+  case value {
+    "end_turn" -> Ok(ProxyAnthropicMessageStopReasonEndTurn)
+    "tool_use" -> Ok(ProxyAnthropicMessageStopReasonToolUse)
+    "max_tokens" -> Ok(ProxyAnthropicMessageStopReasonMaxTokens)
+    "refusal" -> Ok(ProxyAnthropicMessageStopReasonRefusal)
+    _ -> Error(Nil)
+  }
+}
+
+pub fn encode_proxy_anthropic_message_stop_reason(
+  value: ProxyAnthropicMessageStopReason,
+) -> json.Json {
+  json.string(proxy_anthropic_message_stop_reason_to_string(value))
+}
+
+pub type ProxyAnthropicMessageUsage {
+  ProxyAnthropicMessageUsage(
+    input_tokens: common.Counter,
+    output_tokens: common.Counter,
+    cache_read_input_tokens: common.Counter,
+    cache_creation_input_tokens: common.Counter,
+  )
+}
+
+pub fn encode_proxy_anthropic_message_usage(
+  value: ProxyAnthropicMessageUsage,
+) -> json.Json {
+  albedo_wire.object([
+    albedo_wire.required(
+      "input_tokens",
+      common.encode_counter(value.input_tokens),
+    ),
+    albedo_wire.required(
+      "output_tokens",
+      common.encode_counter(value.output_tokens),
+    ),
+    albedo_wire.required(
+      "cache_read_input_tokens",
+      common.encode_counter(value.cache_read_input_tokens),
+    ),
+    albedo_wire.required(
+      "cache_creation_input_tokens",
+      common.encode_counter(value.cache_creation_input_tokens),
+    ),
+  ])
+}
+
+/// The `ProxyFile` schema.
+pub type ProxyFile {
+  ProxyFile(
+    id: String,
+    filename: String,
+    mime_type: String,
+    size_bytes: common.Counter,
+    created_at: String,
+    downloadable: Bool,
+  )
+}
+
+pub fn encode_proxy_file(value: ProxyFile) -> json.Json {
+  albedo_wire.object([
+    albedo_wire.required("id", json.string(value.id)),
+    albedo_wire.required("type", json.string("file")),
+    albedo_wire.required("filename", json.string(value.filename)),
+    albedo_wire.required("mime_type", json.string(value.mime_type)),
+    albedo_wire.required("size_bytes", common.encode_counter(value.size_bytes)),
+    albedo_wire.required("created_at", json.string(value.created_at)),
+    albedo_wire.required("downloadable", json.bool(value.downloadable)),
+  ])
+}
+
+/// The `ProxyFiles` schema.
+pub type ProxyFiles {
+  ProxyFiles(
+    data: List(ProxyFile),
+    first_id: option.Option(String),
+    last_id: option.Option(String),
+    has_more: Bool,
+  )
+}
+
+pub fn encode_proxy_files(value: ProxyFiles) -> json.Json {
+  albedo_wire.object([
+    albedo_wire.required("data", json.array(value.data, encode_proxy_file)),
+    albedo_wire.required("first_id", json.nullable(value.first_id, json.string)),
+    albedo_wire.required("last_id", json.nullable(value.last_id, json.string)),
+    albedo_wire.required("has_more", json.bool(value.has_more)),
+  ])
+}
+
+/// The `ProxyFileDeleted` schema.
+pub type ProxyFileDeleted {
+  ProxyFileDeleted(id: String)
+}
+
+pub fn encode_proxy_file_deleted(value: ProxyFileDeleted) -> json.Json {
+  albedo_wire.object([
+    albedo_wire.required("id", json.string(value.id)),
+    albedo_wire.required("type", json.string("file_deleted")),
+  ])
+}
+
 /// The `ProxyError` schema.
 pub type ProxyError {
   ProxyError(error: ProxyErrorError)
@@ -921,6 +1289,7 @@ pub type ProxyError {
 
 pub fn encode_proxy_error(value: ProxyError) -> json.Json {
   albedo_wire.object([
+    albedo_wire.required("type", json.string("error")),
     albedo_wire.required("error", encode_proxy_error_error(value.error)),
   ])
 }
@@ -1202,6 +1571,65 @@ pub fn encode_proxy_chunk_choices_item(
       ),
     ),
   ])
+}
+
+/// Anthropic Messages stream events; each data object's `type` repeats its event name.
+///
+/// The `ProxyMessagesSSE` schema.
+pub type ProxyMessagesSSE {
+  ProxyMessagesSSE(event: ProxyMessagesSSEEvent, data: String)
+}
+
+pub fn encode_proxy_messages_sse(value: ProxyMessagesSSE) -> json.Json {
+  albedo_wire.object([
+    albedo_wire.required("event", encode_proxy_messages_sse_event(value.event)),
+    albedo_wire.required("data", json.string(value.data)),
+  ])
+}
+
+pub type ProxyMessagesSSEEvent {
+  ProxyMessagesSSEEventMessageStart
+  ProxyMessagesSSEEventContentBlockStart
+  ProxyMessagesSSEEventContentBlockDelta
+  ProxyMessagesSSEEventContentBlockStop
+  ProxyMessagesSSEEventMessageDelta
+  ProxyMessagesSSEEventMessageStop
+  ProxyMessagesSSEEventError
+}
+
+pub fn proxy_messages_sse_event_to_string(
+  value: ProxyMessagesSSEEvent,
+) -> String {
+  case value {
+    ProxyMessagesSSEEventMessageStart -> "message_start"
+    ProxyMessagesSSEEventContentBlockStart -> "content_block_start"
+    ProxyMessagesSSEEventContentBlockDelta -> "content_block_delta"
+    ProxyMessagesSSEEventContentBlockStop -> "content_block_stop"
+    ProxyMessagesSSEEventMessageDelta -> "message_delta"
+    ProxyMessagesSSEEventMessageStop -> "message_stop"
+    ProxyMessagesSSEEventError -> "error"
+  }
+}
+
+pub fn proxy_messages_sse_event_from_string(
+  value: String,
+) -> Result(ProxyMessagesSSEEvent, Nil) {
+  case value {
+    "message_start" -> Ok(ProxyMessagesSSEEventMessageStart)
+    "content_block_start" -> Ok(ProxyMessagesSSEEventContentBlockStart)
+    "content_block_delta" -> Ok(ProxyMessagesSSEEventContentBlockDelta)
+    "content_block_stop" -> Ok(ProxyMessagesSSEEventContentBlockStop)
+    "message_delta" -> Ok(ProxyMessagesSSEEventMessageDelta)
+    "message_stop" -> Ok(ProxyMessagesSSEEventMessageStop)
+    "error" -> Ok(ProxyMessagesSSEEventError)
+    _ -> Error(Nil)
+  }
+}
+
+pub fn encode_proxy_messages_sse_event(
+  value: ProxyMessagesSSEEvent,
+) -> json.Json {
+  json.string(proxy_messages_sse_event_to_string(value))
 }
 
 /// Data is a JSON chunk or error, followed by literal [DONE]. Validate decoded JSON explicitly.

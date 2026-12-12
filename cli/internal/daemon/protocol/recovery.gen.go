@@ -127,6 +127,16 @@ func OperationRecovery(operation string) RecoveryPolicy {
 		return RecoveryPolicy("safe-read")
 	case "createProxyCompletion":
 		return RecoveryPolicy("no-automatic-replay")
+	case "listProxyFiles":
+		return RecoveryPolicy("safe-read")
+	case "uploadProxyFile":
+		return RecoveryPolicy("no-automatic-replay")
+	case "getProxyFile":
+		return RecoveryPolicy("safe-read")
+	case "deleteProxyFile":
+		return RecoveryPolicy("repeat-identical-intent")
+	case "createProxyMessage":
+		return RecoveryPolicy("no-automatic-replay")
 	case "listProxyModels":
 		return RecoveryPolicy("safe-read")
 	case "getProxyModel":
