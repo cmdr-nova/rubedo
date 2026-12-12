@@ -27,10 +27,12 @@ import albedo_ext_lcm
 import albedo_ext_links
 import albedo_ext_macos_messages
 import albedo_ext_mail
+import albedo_ext_mbx
 import albedo_ext_mcp
 import albedo_ext_memory
 import albedo_ext_mistral
 import albedo_ext_models
+import albedo_ext_nix
 import albedo_ext_notes
 import albedo_ext_openai
 import albedo_ext_opencode_go
@@ -80,6 +82,8 @@ pub fn declared() -> Config {
   let installed: List(extension.Extension) = [
     albedo_ext_run.extension(),
     albedo_ext_direnv.extension(),
+    albedo_ext_nix.extension(),
+    albedo_ext_mbx.extension(),
     albedo_ext_work.extension(),
     albedo_ext_mail.extension(),
     albedo_ext_jj.extension(),
@@ -153,8 +157,8 @@ pub fn declared() -> Config {
     // Packaged extension constructors.
   ]
   let defaults = [
-    "run", "direnv", "work", "mail", "jj", "git", "worktrees", "agents",
-    "personas", "schedule", "files", "memory", "links", "instructions",
+    "run", "direnv", "nix", "mbx", "work", "mail", "jj", "git", "worktrees",
+    "agents", "personas", "schedule", "files", "memory", "links", "instructions",
     "commands", "skills", "paperclips", "questions", "artifacts", "models",
     "openai", "codex", "opencode-go", "opencode-zen", "bedrock", "claude",
     "vertex", "google-ai-studio", "rolling", "snapcompact-memory", "lcm-memory",

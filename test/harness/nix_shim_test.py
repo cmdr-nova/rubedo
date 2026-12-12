@@ -24,8 +24,8 @@ from unittest import mock
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
-import albedo_nix
-import albedo_shims
+from albedo_plugins.nix import albedo_nix
+from albedo_plugins.nix.plugin import NIX
 
 needs_nix = pytest.mark.skipif(
     shutil.which("nix") is None, reason="needs nix for its flag table"
@@ -191,7 +191,7 @@ def test_symlinked_home_and_second_shim_reach_real_nix_once() -> None:
         )
         for directory in (first, second):
             directory.mkdir(parents=True)
-            (directory / "nix").write_text(albedo_shims.NIX)
+            (directory / "nix").write_text(NIX)
             (directory / "nix").chmod(0o755)
         alias = root / "home-link"
         alias.symlink_to(root / "first", target_is_directory=True)

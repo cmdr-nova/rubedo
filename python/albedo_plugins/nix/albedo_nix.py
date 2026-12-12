@@ -1,5 +1,4 @@
-"""albedo's nix: the program behind the `nix` shim (albedo_shims.py) that
-the model's jobs find first on PATH.
+"""The standalone program behind the nix extension's command shim.
 
 `nix` in a jj workspace that has no .git hands nix a plain path, and nix
 copies that whole directory into the store, build and target dirs included,
@@ -40,7 +39,7 @@ lazy import subprocess
 lazy import tempfile
 lazy from urllib.parse import quote
 
-# the first line albedo_shims.NIX writes after its shebang, in every generation
+# the first line the nix wrapper writes after its shebang, in every generation
 SHIM_HEADER = b"# albedo's nix: albedo_nix.py"
 FEATURES = ["--extra-experimental-features", "nix-command flakes"]
 # What a dev shell is made of; an edit anywhere else keeps the cached shell.
@@ -56,7 +55,7 @@ STEP_TIMEOUT = 600  # seconds for one jj or git call, or a shellHook
 # Set by sourcing the shell script, meaningless outside the bash that did it.
 VOLATILE = {"NIX_BUILD_TOP", "TMP", "TMPDIR", "TEMP", "TEMPDIR"}
 VOLATILE |= {"PWD", "OLDPWD", "SHLVL", "_"}
-# the nix compiler wrapper's inputs, which no build cache key covers (albedo_shims)
+# Compiler wrapper inputs included in the mbx cache key through ALBEDO_NIX_ENV.
 WRAPPER = ("NIX_CFLAGS", "NIX_LDFLAGS", "NIX_CC", "NIX_HARDENING_ENABLE")
 # develop flags a cached shell honours: they change what nix prints, not the shell
 QUIET = {"verbose", "quiet", "print-build-logs", "log-format", "show-trace"}

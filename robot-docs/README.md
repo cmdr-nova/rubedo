@@ -55,7 +55,8 @@ follow [wiki authoring instructions](AGENTS.md) and
   client, and input driven from it.
 - [Image generation](../extensions/imagegen/README.md): drivers, references,
   output, and recovery.
-- [Command shims](shims.md): Nix and Cargo wrappers on job `PATH`.
+- [Command shims](shims.md) for [Nix](../extensions/nix/README.md) and
+  [Cargo through mbx](../extensions/mbx/README.md) on job `PATH`.
 - [Direnv](../extensions/direnv/README.md): workspace environment updates.
 
 ## Extensions and commands

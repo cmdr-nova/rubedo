@@ -454,10 +454,11 @@ directory:
 - **Features.** `agents`, `artifacts`, `commands`,
   [`direnv`](../extensions/direnv/README.md), `discord`,
   [`honcho`](../extensions/honcho/README.md), `imagegen`, `links`,
-  [`macos_messages`](../extensions/macos_messages/README.md), `mail`, `mcp`,
-  `memory`, `notes`, `paperclips`, `personas`, `photon`, `proxy`,
-  [`questions`](questions.md), `run`, `schedule`, `skills`, `warm`,
-  `web_search`, `webhooks`, and `work`.
+  [`macos_messages`](../extensions/macos_messages/README.md), `mail`,
+  [`mbx`](../extensions/mbx/README.md), `mcp`, `memory`,
+  [`nix`](../extensions/nix/README.md), `notes`, `paperclips`, `personas`,
+  `photon`, `proxy`, [`questions`](questions.md), `run`, `schedule`, `skills`,
+  `warm`, `web_search`, `webhooks`, and `work`.
 - **Compaction extensions.** `lcm`, `persistent_agent`, `rolling`, and
   `snapcompact`.
 

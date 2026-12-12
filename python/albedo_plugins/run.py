@@ -64,6 +64,7 @@ class _State:
     announcer: asyncio.Task[None] | None = None
     current_cell: Callable[[], str | None] | None = None
     environment_hooks: list[Callable[[], None]] = field(default_factory=list)
+    shims: list[albedo_shims.Shim] = field(default_factory=list)
 
 
 _STATE = _State()
@@ -1321,6 +1322,11 @@ def on_prepare_environment(refresh: Callable[[], None]) -> None:
     _STATE.environment_hooks.append(refresh)
 
 
+def register_shim(shim: albedo_shims.Shim) -> None:
+    """Register a wrapper during plugin setup. Jobs resolve it after merging env."""
+    _STATE.shims.append(shim)
+
+
 def run(
     program: object,
     *args: object,
@@ -1350,11 +1356,6 @@ def run(
     cell, and the wake names the job when it lands. Awaiting the job, reading
     its result, or stopping it first means no wake.
 
-    `nix` never copies a jj workspace into the store (a flake there is read
-    from its commit), and `nix develop -c program ...` reuses a cached dev
-    shell. `cargo` runs through mbx when it is installed, so every checkout
-    shares compiled work; env={"ALBEDO_NO_MBX": "1"} runs plain cargo.
-
     Pass service=True for a program that is meant to keep running (a dev
     server, a file watcher): you are not waiting for it to finish, so it
     does not keep your prompt cache warm while you are idle.
@@ -1374,7 +1375,8 @@ def run(
     environment = albedo_shims.prepend(
         None
         if env is None
-        else {**os.environ, **{str(k): str(v) for k, v in env.items()}}
+        else {**os.environ, **{str(k): str(v) for k, v in env.items()}},
+        _STATE.shims,
     )
     directory = None if cwd is None else os.fsdecode(cwd)
     if os.sep not in argv[0]:

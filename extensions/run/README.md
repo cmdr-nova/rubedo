@@ -19,6 +19,11 @@ before applying job overrides and resolving the program. The
 [direnv extension](../direnv/README.md) uses this to refresh the environment.
 Internal jobs that call `start` directly skip these callbacks.
 
+The [Nix](../nix/README.md) and [mbx](../mbx/README.md) plugins call
+`run.register_shim` during setup. Each job resolves its
+[command shims](../../robot-docs/shims.md) on the resulting `PATH` after
+applying its own `env` overrides.
+
 [`service.gleam`](src/albedo_ext_run/service.gleam) serves job inspection and
 control routes while core owns the job book:
 

@@ -46,6 +46,8 @@ const built_in = [
   #("models", #("providers", "models.dev catalog of limits")),
   #("run", #("builtins", "start programs without a shell")),
   #("direnv", #("builtins", "load allowed .envrc files for jobs")),
+  #("nix", #("builtins", "adapt nix for jj and cache dev shells")),
+  #("mbx", #("builtins", "share cargo builds across checkouts")),
   #("files", #("builtins", "read, search and edit files")),
   #("commands", #("builtins", "slash commands, shared with python")),
   #("instructions", #("builtins", "loads AGENTS.md and friends")),
