@@ -3,6 +3,7 @@ import albedo_ext_discord/generated/sql/ledger_sql
 import albedo_ext_discord/ledger
 import albedo_ext_discord/manager
 import albedo_ext_discord/memory
+import albedo_ext_discord/port
 import albedo_ext_discord/rpc
 import albedo_ext_discord/service
 import albedo_ext_discord/transfer
@@ -30,6 +31,12 @@ import gleam/otp/supervision
 import gleam/result
 
 pub fn extension() -> extension.Extension {
+  with_worker_home(settings.home)
+}
+
+/// The sweeper must use the credentials belonging to the same store as the
+/// manager. Tests installing against a fixture supply its private home.
+pub fn with_worker_home(home: fn() -> String) -> extension.Extension {
   extension.Extension(
     "discord",
     "A Discord bot per session: whitelisted DMs and chosen channels arrive as events.",
@@ -38,7 +45,9 @@ pub fn extension() -> extension.Extension {
       extension.SettingsPlugin(settings.declaration(config.section())),
       // A question card reads and settles sets in the questions ledger.
       extension.FeaturePlugin(questions.owner()),
-      extension.StartupPlugin(fn(host) { start_manager(host, manager.new()) }),
+      extension.StartupPlugin(fn(host) {
+        start_manager(host, manager.new(), home())
+      }),
       // `token_ref` gives `token` a new meaning: a reference to a token in
       // creds.json. A build without it logs in with the reference itself, and
       // accepts an archive whose token column anyone who reads it knows, so
@@ -182,6 +191,7 @@ pub const instructions =
 fn start_manager(
   host: extension.Startup,
   gateway: manager.Manager,
+  home: String,
 ) -> Result(List(extension.Started), String) {
   let db = host.storage
   use _ <- result.try(peers.register(
@@ -198,12 +208,14 @@ fn start_manager(
         |> supervisor.restart_tolerance(intensity: 10, period: 60)
         |> supervisor.add(
           supervision.worker(fn() {
-            manager.start_with_memory(
+            manager.start_with(
               gateway,
               db,
+              home,
               host.inbox,
               host.invalidate,
               fn(session) { sdk_selection.deliverable(db, session, "discord") },
+              port.open,
               Some(hooks),
             )
           })
@@ -223,7 +235,7 @@ fn start_manager(
   // bots a session deletion cascaded.
   use _ <- result.map(
     credential_sweeper.start(db, "discord", fn() {
-      ledger.sweep_tokens(db, settings.home())
+      ledger.sweep_tokens(db, home)
     }),
   )
   plugins(gateway)

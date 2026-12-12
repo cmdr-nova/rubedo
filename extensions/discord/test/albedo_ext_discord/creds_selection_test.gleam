@@ -1076,11 +1076,17 @@ pub fn the_registered_allowed_check_never_waits_for_the_settings_lock_test() -> 
       sdk_kernel.no_events(),
     )
   let assert Ok(#(_, [])) =
-    sdk_extension.install([extension.extension()], ["discord"], [], startup)
+    sdk_extension.install(
+      [extension.with_worker_home(fn() { fix.home })],
+      ["discord"],
+      [],
+      startup,
+    )
   let assert peers.Present(gateway) =
     peers.lookup_status(registry, peers.discord_gateway())
   let held = process.new_subject()
   process.spawn(fn() {
+    // A regression would read the global defaults, not the worker home.
     settings_store.lock(
       settings.home(),
       fn() {

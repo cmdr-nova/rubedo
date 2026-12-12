@@ -171,7 +171,7 @@ pub fn start(
 }
 
 /// Starts the gateway with a consumer for approved external messages.
-pub fn start_with_memory(
+fn start_with_memory(
   manager: Manager,
   db: storage.Storage,
   inbox: input.Inbox,
