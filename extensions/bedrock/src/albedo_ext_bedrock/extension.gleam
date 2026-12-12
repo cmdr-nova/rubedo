@@ -198,6 +198,7 @@ fn resolve(
           request,
         )
       }),
+      files: None,
     ))
   })
 }

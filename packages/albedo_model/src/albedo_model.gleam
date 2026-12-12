@@ -514,6 +514,10 @@ pub type ImageData {
   InlineData(data: String)
   /// `size` is the payload's byte length; `read` returns exactly those bytes.
   StoredData(hash: String, size: Int, read: fn() -> Result(String, Nil))
+  /// A picture the provider already holds as the uploaded file `file`, sent
+  /// by reference. Albedo has no bytes for it, so only a wire that names
+  /// uploaded files (`extension.Upstream.files`) can carry it.
+  HeldData(file: String)
 }
 
 pub fn image(
@@ -621,8 +625,29 @@ pub fn stored_image(
   Ok(Image(mime_type, StoredData(hash, size, read), width, height, bytes))
 }
 
+/// A picture the provider holds as the uploaded file `file`, with the
+/// MIME type, dimensions and decoded size its upload had: the validity
+/// contract of `image` without a payload.
+pub fn held_image(
+  mime_type: String,
+  file: String,
+  width: Int,
+  height: Int,
+  bytes: Int,
+) -> Result(Image, Error) {
+  use _ <- result.try(image_error(
+    mime_type,
+    file != "" && !list.contains(clip_types, mime_type),
+    width,
+    height,
+    bytes,
+  ))
+  Ok(Image(mime_type, HeldData(file), width, height, bytes))
+}
+
 /// The SHA-256 of an image's base64 payload, the key the image store files
-/// it under, so two copies of one picture have the same identity.
+/// it under, so two copies of one picture have the same identity. A held
+/// picture's identity is its file id.
 pub fn image_identity(image: Image) -> String {
   case image.data {
     InlineData(data) ->
@@ -630,6 +655,7 @@ pub fn image_identity(image: Image) -> String {
       |> bit_array.base16_encode
       |> string.lowercase
     StoredData(hash, _, _) -> hash
+    HeldData(file) -> file
   }
 }
 
@@ -643,10 +669,12 @@ pub fn image_data(image: Image) -> ImageData {
 }
 
 /// The base64 payload's byte length, known without reading a stored payload.
+/// A held picture carries none.
 pub fn image_size(image: Image) -> Int {
   case image.data {
     InlineData(data) -> string.code_unit_size(data)
     StoredData(size: size, ..) -> size
+    HeldData(_) -> 0
   }
 }
 
@@ -984,11 +1012,13 @@ pub fn encode_value(value: Dynamic) -> Json {
 }
 
 /// A base64 image payload as a JSON string; a stored payload reads lazily.
+/// A held picture has no payload, so the request carrying it fails to send.
 pub fn base64_string(data: ImageData) -> Json {
   case data {
     StoredData(size:, read:, ..) ->
       iodata([raw("\""), stored_payload(size, read), raw("\"")])
     InlineData(data) -> json.string(data)
+    HeldData(_) -> iodata([raw("\""), unsendable(), raw("\"")])
   }
 }
 
@@ -1005,6 +1035,7 @@ pub fn data_url(mime_type: String, data: ImageData) -> Json {
         True -> iodata([prefix, raw(data), raw("\"")])
         False -> json.string("data:" <> mime_type <> ";base64," <> data)
       }
+    HeldData(_) -> iodata([prefix, unsendable(), raw("\"")])
   }
 }
 
@@ -1038,6 +1069,12 @@ fn stored_payload(size: Int, read: fn() -> Result(String, Nil)) -> Json {
       result.map(read(), bit_array.from_string)
     }),
   )
+}
+
+/// A deferred part that fails to read, which fails the request as it is
+/// written: the payload of a held picture on a wire that cannot name it.
+fn unsendable() -> Json {
+  coerce(request_body.deferred(1, fn() { Error(Nil) }))
 }
 
 // Encoded JSON is iodata on Erlang, so text and JSON pieces join as a list.

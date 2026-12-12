@@ -346,8 +346,18 @@ browser PKCE sign-in ([sign-in ownership](auth.md#sign-in)).
 
 [Claude](../extensions/claude/README.md) caches Files API uploads in
 `claude-files.json` with a daemon-wide 50 ms batch lock, generation-fenced 4xx
-purging, and inline fallback while keeping the persistent cache with its feature
-owner.
+purging, and inline fallback.
+[`sdk/anthropic_files`](../packages/albedo_sdk/src/albedo_sdk/anthropic_files.gleam)
+owns the cache and the Files API calls; each provider names its own cache file.
+The [Anthropic API](../extensions/anthropic_api/README.md) extension uses it
+when a profile sets `uploadImages`.
+
+A provider whose wire can name an uploaded file sets `Upstream.files`
+([`sdk/extension`](../packages/albedo_sdk/src/albedo_sdk/extension.gleam)), and
+only that wire may receive a picture whose data is `types.HeldData`: albedo
+holds no bytes for it, so any other wire fails to send it. The
+[proxy](../extensions/proxy/README.md#files) is the only producer and refuses
+such a request for a route without `files`.
 
 ## Related pages
 

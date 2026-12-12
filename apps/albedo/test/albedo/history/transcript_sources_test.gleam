@@ -267,7 +267,7 @@ fn lazy_bytes(input: types.Input) -> List(Result(BitArray, Nil)) {
     case types.image_data(image) {
       types.StoredData(read:, ..) ->
         read() |> result.try(bit_array.base64_decode)
-      types.InlineData(_) -> Error(Nil)
+      types.InlineData(_) | types.HeldData(_) -> Error(Nil)
     }
   })
 }

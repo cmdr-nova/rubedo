@@ -25,16 +25,24 @@ modules:
 
 ## Files API image uploads
 
-[`files.gleam`](src/albedo_ext_claude/files.gleam) uploads images with four
-linked workers and falls back inline on errors or cache contention. Cached file
-handles persist per account in `claude-files.json` (content hashes mapped to
-`id`, `bytes`, and optional `expires_at`).
+[`sdk/anthropic_files`](../../packages/albedo_sdk/src/albedo_sdk/anthropic_files.gleam)
+uploads images with four linked workers and falls back inline on errors or cache
+contention. Claude's cached file handles persist per account in
+`claude-files.json` (content hashes mapped to `id`, `bytes`, and optional
+`expires_at`). The Anthropic API extension shares the module with its own cache
+file.
 
 Short cache reads and merges take `albedo_file.with_lock`. Uploads use a single
 daemon-wide batch slot with a 50 ms `Within` wait so contention never blocks
 sends. A 4xx file error quarantines the caller process, bumps the account's
 in-memory generation before purging, and discards in-flight uploads from older
 generations.
+
+A picture whose data is `HeldData` (a file the proxy's clients uploaded) goes as
+its own file id and is never uploaded or counted. The upstream offers
+`Upstream.files`, which uploads and deletes through the profile's current
+credential, so the [proxy](../proxy/README.md#files) can pass its clients'
+uploads straight to Anthropic.
 
 See [authentication](../../robot-docs/auth.md) and
 [provider requests](../../robot-docs/provider-requests.md).

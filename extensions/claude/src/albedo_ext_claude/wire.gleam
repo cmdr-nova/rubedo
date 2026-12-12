@@ -9,7 +9,6 @@ import albedo_anthropic/stream as messages_stream
 import albedo_bytes/scalars
 import albedo_ext_claude/billing
 import albedo_ext_claude/fast as fast_mode
-import albedo_ext_claude/files
 import albedo_http/body as request_body
 import albedo_json/decoding
 import albedo_model as types
@@ -17,6 +16,7 @@ import albedo_model/cost
 import albedo_model/replay
 import albedo_model_stream.{type Reducer}
 import albedo_openai
+import albedo_sdk/anthropic_files as files
 import albedo_sdk/network_context
 import albedo_sdk/rotation
 import albedo_sdk/token_count
@@ -63,7 +63,7 @@ pub fn stream_for_mode(
       body: request_body.gzip(exchange.body),
       refusal: fn(status, body) {
         case status >= 400 && status < 500 {
-          True -> files.reject(home, owner(auth), body)
+          True -> files.reject(store(home), owner(auth), body)
           False -> Nil
         }
         refusal.http(status, body)
@@ -91,11 +91,21 @@ pub type Auth {
 }
 
 /// The credential header, shared by Messages and the Files API.
-pub fn auth_header(auth: Auth) -> #(String, String) {
+fn auth_header(auth: Auth) -> #(String, String) {
   case auth {
     Subscription(access:, ..) -> #("authorization", "Bearer " <> access)
     ApiKey(key) -> #("x-api-key", key)
   }
+}
+
+/// Where Claude's uploaded pictures are cached: `claude-files.json`.
+pub fn store(home: String) -> files.Store {
+  files.Store(home, "claude")
+}
+
+/// Anthropic's Files API, as `auth` reaches it.
+pub fn files_api(auth: Auth) -> files.Api {
+  files.Api("https://api.anthropic.com/v1/files", [auth_header(auth)])
 }
 
 /// The non-secret owner of requests and uploaded files: the OAuth account
@@ -315,7 +325,7 @@ fn messages_json(
   auth: Auth,
   request: types.Request,
 ) -> Result(List(Json), types.Error) {
-  messages_with(files.snapshot(home, owner(auth)), request)
+  messages_with(files.snapshot(store(home), owner(auth)), request)
 }
 
 fn messages_with(
@@ -446,7 +456,7 @@ pub fn count_body(
     request.model == "",
     Error(types.InvalidRequest("invalid Claude model")),
   )
-  let files = files.snapshot(home, owner(auth))
+  let files = files.snapshot(store(home), owner(auth))
   use <- bool.guard(
     list.any(request_images(request.input), fn(image) {
       result.is_ok(files.source(files, types.image_data(image)))

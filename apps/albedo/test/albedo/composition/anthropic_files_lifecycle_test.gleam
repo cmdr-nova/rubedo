@@ -6,11 +6,11 @@ import albedo/support/scratch
 import albedo/support/sdk_peer
 import albedo/support/tcp
 import albedo_clock
-import albedo_ext_claude/files
 import albedo_file
 import albedo_model as types
 import albedo_process/memo
 import albedo_protect
+import albedo_sdk/anthropic_files as files
 import gleam/bit_array
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
@@ -36,9 +36,9 @@ pub fn reader_failure_keeps_success_test() -> Nil {
   ])
   let good = image("good", fn() { Ok("eA==") })
   let bad = image("bad", fn() { panic as "reader failed" })
-  files.ensure(home, auth, "account", endpoint, request([bad, good]))
+  files.ensure(store(home), api(endpoint), "account", request([bad, good]))
   let assert Ok(body) =
-    files.source(files.snapshot(home, "account"), types.image_data(good))
+    files.source(files.snapshot(store(home), "account"), types.image_data(good))
   assert json.parse(json.to_string(body), decode.at(["file_id"], decode.string))
     == Ok("file_good")
 }
@@ -55,10 +55,9 @@ pub fn caller_death_stops_readers_test() -> Nil {
   let caller =
     process.spawn_unlinked(fn() {
       files.ensure(
-        home,
-        auth,
+        store(home),
+        api("unused"),
         "account",
-        "unused",
         request([image("blocked", read)]),
       )
     })
@@ -105,13 +104,13 @@ pub fn busy_upload_does_not_block_requests_test() -> Nil {
       ensure(home, endpoint, [
         image("cached", fn() { panic as "the cached image was read" }),
       ])
-      files.ensure(home, auth, "other", endpoint, request([]))
+      files.ensure(store(home), api(endpoint), "other", request([]))
       // Busy optional uploads return inline, without starting a reader.
       ensure(home, endpoint, [
         image("second", fn() { panic as "a busy reader started" }),
       ])
       // A sibling purge must survive the earlier batch's merge.
-      files.reject(home, "other", "file_id")
+      files.reject(store(home), "other", "file_id")
     })
   use <- albedo_protect.finally(after: fn() {
     stop(first)
@@ -159,14 +158,14 @@ fn rejection_fences_late_upload(mode: Rejection) -> Nil {
         // Loss of generation storage cannot recreate an old ticket.
         GenerationLoss ->
           memo.remove(
-            memo.new("albedo_ext_claude/files.generations", decode.dynamic),
-            json.to_string(json.array([home, "account"], json.string)),
+            memo.new("albedo_sdk/anthropic_files.generations", decode.dynamic),
+            json.to_string(json.array([home, "claude", "account"], json.string)),
           )
         FailedPurge -> {
           write(path, "unreadable JSON")
-          files.reject(home, "account", "invalid file_id")
+          files.reject(store(home), "account", "invalid file_id")
         }
-        Purge -> files.reject(home, "account", "invalid file_id")
+        Purge -> files.reject(store(home), "account", "invalid file_id")
       }
     })
   use <- albedo_protect.finally(after: fn() {
@@ -225,15 +224,17 @@ pub fn restart_expiry_and_quarantine_test() -> Nil {
       Nil
     }),
   )
-  files.reject(home, "account", "ordinary validation error")
+  files.reject(store(home), "account", "ordinary validation error")
   let assert Ok(_) = source(home, "fresh")
   // A sibling rejection must invalidate a previously read local snapshot.
   joined(
-    spawn_monitor(fn() { files.reject(home, "account", "bad file_0 handle") }),
+    spawn_monitor(fn() {
+      files.reject(store(home), "account", "bad file_0 handle")
+    }),
   )
   assert source(home, "fresh") == Error(Nil)
   assert_unknown_kept(home)
-  files.reject(home, "account", "bad file_0 handle")
+  files.reject(store(home), "account", "bad file_0 handle")
   assert source(home, "fresh") == Error(Nil)
   assert dict.has_key(cache_entries(home, "other"), "fresh")
   // Quarantine belongs to this home as well as this caller/account.
@@ -267,7 +268,7 @@ pub fn rejection_quarantines_the_caller_beyond_the_purge_test() -> Nil {
       ),
     ])
   write_cache(home, cache)
-  files.reject(home, "account", "bad file_0 handle")
+  files.reject(store(home), "account", "bad file_0 handle")
   write_cache(home, cache)
   assert source(home, "fresh") == Error(Nil)
   joined(
@@ -473,7 +474,7 @@ pub fn projection_snapshot_is_request_scoped_test() -> Nil {
       ),
     ]),
   )
-  let snapshot = files.snapshot(home, "account")
+  let snapshot = files.snapshot(store(home), "account")
   albedo_file.delete(albedo_file.join(home, cache_name))
   let data = unread_data("cached")
   // Projection uses its captured map even after the file disappears.
@@ -522,11 +523,19 @@ fn gated_read(
 }
 
 fn ensure(home: String, endpoint: String, images: List(types.Image)) -> Nil {
-  files.ensure(home, auth, "account", endpoint, request(images))
+  files.ensure(store(home), api(endpoint), "account", request(images))
 }
 
 fn source(home: String, key: String) -> Result(json.Json, Nil) {
-  files.source(files.snapshot(home, "account"), unread_data(key))
+  files.source(files.snapshot(store(home), "account"), unread_data(key))
+}
+
+fn store(home: String) -> files.Store {
+  files.Store(home, "claude")
+}
+
+fn api(endpoint: String) -> files.Api {
+  files.Api(endpoint <> "/v1/files", [auth])
 }
 
 fn with_home(run: fn(String) -> Nil) -> Nil {

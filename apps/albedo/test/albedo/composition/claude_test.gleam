@@ -953,6 +953,52 @@ pub fn claude_api_key_requests_keep_only_the_identity_test() -> Result(
     )
 }
 
+/// A picture the proxy names by its uploaded file goes as that file, and
+/// counting it is refused before any call: Anthropic's count endpoint takes
+/// no uploaded file, and there are no bytes to send in its place.
+pub fn claude_sends_a_held_picture_by_its_file_id_test() -> Nil {
+  let assert Ok(held) = types.held_image("image/png", "file_held", 2, 3, 67)
+  let request =
+    types.Request(
+      "claude-opus-5-5",
+      None,
+      [types.UserImage("look", [held])],
+      [],
+      None,
+      types.defaults,
+    )
+  let assert Ok(exchange) =
+    wire.encode(no_files_home, wire.ApiKey("sk-ant-test"), limited(request))
+  let assert Ok(value) = json.parse(sent(exchange.body), decode.dynamic)
+  let source = {
+    use kind <- decode.field("type", decode.string)
+    case kind {
+      "image" ->
+        decode.field(
+          "source",
+          decode.dict(decode.string, decode.string),
+          decode.success,
+        )
+        |> decode.map(Some)
+      _ -> decode.success(None)
+    }
+  }
+  let assert Ok([[None, Some(source)]]) =
+    decode.run(
+      value,
+      decode.at(
+        ["messages"],
+        decode.list(decode.at(["content"], decode.list(source))),
+      ),
+    )
+  assert dict.to_list(source)
+    |> list.sort(fn(a, b) { string.compare(a.0, b.0) })
+    == [#("file_id", "file_held"), #("type", "file")]
+  let assert Error(types.Unsupported(_)) =
+    wire.count_body(no_files_home, wire.ApiKey("sk-ant-test"), request)
+  Nil
+}
+
 fn billing_hash(body: String) -> String {
   billing.hash(<<body:utf8>>)
 }

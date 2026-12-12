@@ -65,6 +65,12 @@ type StoredRef {
   StoredData(hash: String, size: Int)
 }
 
+/// `{held_data, File}`, a picture only its provider holds. `load` refuses
+/// it: a held picture lives in one proxy request and is never saved.
+type HeldRef {
+  HeldData(file: String)
+}
+
 /// `{sha256, Hash}`, a payload in a fingerprint.
 type Fingerprint {
   Sha256(hash: String)
@@ -77,6 +83,7 @@ pub fn pack(image: types.Image) -> Dynamic {
   let data = case types.image_data(image) {
     types.InlineData(data) -> dynamic.string(data)
     types.StoredData(hash, size, _) -> coerce(StoredData(hash, size))
+    types.HeldData(file) -> coerce(HeldData(file))
   }
   term(mime, data, width, height, bytes, types.clip_fps(image))
 }
@@ -250,7 +257,7 @@ fn store(
   case types.image_data(image) {
     types.InlineData(data) ->
       store_inline(image, mime, width, height, bytes, data, read)
-    types.StoredData(..) -> #(image, [])
+    types.StoredData(..) | types.HeldData(_) -> #(image, [])
   }
 }
 

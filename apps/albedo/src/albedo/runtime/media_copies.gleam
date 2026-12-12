@@ -453,6 +453,7 @@ fn payload(image: types.Image) -> Result(BitArray, Nil) {
   case types.image_data(image) {
     types.InlineData(data) -> Ok(data)
     types.StoredData(read:, ..) -> read()
+    types.HeldData(_) -> Error(Nil)
   }
   |> result.try(bit_array.base64_decode)
 }

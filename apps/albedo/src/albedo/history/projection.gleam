@@ -663,7 +663,7 @@ fn encode_part(
       let #(mime, width, height, bytes) = types.image_meta(image)
       let version = case types.image_data(image) {
         types.StoredData(hash:, ..) -> "?v=" <> hash
-        types.InlineData(_) -> ""
+        types.InlineData(_) | types.HeldData(_) -> ""
       }
       #(
         json.object([

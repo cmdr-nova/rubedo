@@ -133,6 +133,7 @@ fn fake_provider() -> extension.Extension {
               resolved_effort: None,
               model_info: None,
               count: None,
+              files: None,
             )),
           )
         },

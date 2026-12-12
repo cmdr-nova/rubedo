@@ -55,6 +55,7 @@ fn source(image: types.Image) -> String {
   case types.image_data(image) {
     types.StoredData(hash, _, _) -> hash
     types.InlineData(data) -> hash(data)
+    types.HeldData(file) -> file
   }
 }
 

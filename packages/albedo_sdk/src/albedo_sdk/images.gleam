@@ -76,6 +76,7 @@ pub fn bytes(
             Error(_) -> Error(Nil)
           }
       }
+    types.HeldData(_) -> Error(Nil)
   }
 }
 

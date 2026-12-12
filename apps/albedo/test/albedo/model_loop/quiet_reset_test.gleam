@@ -171,6 +171,7 @@ fn scripted_upstream(
     resolved_effort: None,
     model_info: None,
     count: None,
+    files: None,
   )
 }
 

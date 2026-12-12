@@ -612,7 +612,28 @@ pub type Upstream {
     /// asked of its count endpoint. None when the route has none; nothing
     /// estimates one in its place.
     count: Option(fn(types.Request) -> Result(Int, types.Error)),
+    /// The provider's file store, when its wire can name an uploaded file in
+    /// a request (`types.HeldData`). None for every other route.
+    files: Option(Files),
   )
+}
+
+/// A provider's file store: a client uploads a file once, and later requests
+/// name it instead of carrying its bytes.
+pub type Files {
+  Files(
+    /// Stores `bytes` as a file with the given name and MIME type, answering
+    /// the provider's id for it.
+    upload: fn(String, String, BitArray) -> Result(String, FileFailure),
+    /// Deletes the file with this id. One the provider no longer has counts
+    /// as deleted.
+    delete: fn(String) -> Result(Nil, FileFailure),
+  )
+}
+
+/// A file call the provider refused, with its status, or could not be made.
+pub type FileFailure {
+  FileFailure(status: Option(Int), detail: String)
 }
 
 pub type OutputCeiling {
@@ -3439,6 +3460,18 @@ fn route_upstream(upstream: Upstream, route: route.Route) -> Upstream {
     },
     count: option.map(upstream.count, fn(count) {
       fn(request) { network_context.with_route(route, fn() { count(request) }) }
+    }),
+    files: option.map(upstream.files, fn(files) {
+      Files(
+        upload: fn(name, mime, bytes) {
+          network_context.with_route(route, fn() {
+            files.upload(name, mime, bytes)
+          })
+        },
+        delete: fn(id) {
+          network_context.with_route(route, fn() { files.delete(id) })
+        },
+      )
     }),
   )
 }

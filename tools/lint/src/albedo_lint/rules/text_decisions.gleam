@@ -30,7 +30,7 @@ const edges = [
   #("albedo_gemini/stream", "Google generateContent finish reasons"),
   // Provider extensions that read their own refusal bodies and finish reasons.
   #("albedo_ext_bedrock/converse_stream", "Bedrock Converse stop reasons"),
-  #("albedo_ext_claude/files", "Anthropic Files API refusal bodies"),
+  #("albedo_sdk/anthropic_files", "Anthropic Files API refusal bodies"),
   #("albedo_ext_opencode_zen/wire", "OpenCode Zen refusal bodies"),
   #("albedo_ext_perplexity/wire", "Perplexity refusal bodies"),
   // gleam_erlang reports a failed process.call only as panic text.

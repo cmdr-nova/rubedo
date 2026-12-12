@@ -48,6 +48,20 @@ pub fn media_from_base64(data: String) -> Result(types.Image, String) {
   |> result.try(construct(data, _))
 }
 
+/// The MIME type, width and height of the whole PNG, JPEG or WebP in
+/// `bytes`, within albedo's image size limit.
+pub fn picture_meta(bytes: BitArray) -> Result(#(String, Int, Int), Nil) {
+  use inspected <- result.try(albedo_image.inspect_media_bytes(
+    bytes,
+    types.max_image_bytes,
+  ))
+  case inspected {
+    albedo_image.Image(mime, width, height, _) if width > 0 && height > 0 ->
+      Ok(#(mime, width, height))
+    _ -> Error(Nil)
+  }
+}
+
 fn construct(
   data: String,
   inspected: albedo_image.Image,

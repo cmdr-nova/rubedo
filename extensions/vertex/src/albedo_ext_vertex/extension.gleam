@@ -100,6 +100,7 @@ fn resolve(
           body,
         )
       }),
+      files: None,
     ))
   })
 }

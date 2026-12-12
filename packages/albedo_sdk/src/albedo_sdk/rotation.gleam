@@ -195,6 +195,7 @@ pub fn upstream(
     None,
     None,
     None,
+    files: None,
   )
 }
 

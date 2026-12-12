@@ -151,6 +151,7 @@ fn upstream(requests: Subject(Request), run: turn.Run) -> extension.Upstream {
     resolved_effort: None,
     model_info: None,
     count: None,
+    files: None,
   )
 }
 

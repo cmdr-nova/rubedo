@@ -867,7 +867,7 @@ fn fit_image_to_edge(
             Error(_) -> #(mime, bytes)
           }
       }
-    types.InlineData(_) ->
+    types.InlineData(_) | types.HeldData(_) ->
       case renderer.fit_webp_bytes(bytes, edge) {
         Ok(#(fitted_mime, fitted_bytes, _, _, _)) -> #(
           fitted_mime,
@@ -906,7 +906,7 @@ pub fn image(
     )
     let stored_hash = case types.image_data(image) {
       types.StoredData(hash:, ..) -> Some(hash)
-      types.InlineData(_) -> None
+      types.InlineData(_) | types.HeldData(_) -> None
     }
     let cache_control = case stored_hash, requested_version {
       Some(hash), Some(version) if hash == version ->

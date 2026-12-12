@@ -5,11 +5,11 @@ import albedo_clock
 import albedo_ext_claude/accounts
 import albedo_ext_claude/catalog
 import albedo_ext_claude/fast
-import albedo_ext_claude/files
 import albedo_ext_claude/search as claude_search
 import albedo_ext_claude/wire
 import albedo_model as types
 import albedo_models_dev as models
+import albedo_sdk/anthropic_files
 import albedo_sdk/credentials
 import albedo_sdk/extension
 import albedo_sdk/key_environment.{type KeyEnvironment}
@@ -198,7 +198,35 @@ fn resolve(
       ..upstream,
       cache_marks: wire.cache_marks(auth.auth, _),
       count: Some(count(context, auth.auth, _)),
+      files: Some(held_files(context, auth.auth)),
     ),
+  )
+}
+
+/// Anthropic's Files API through the profile's current credential, for the
+/// proxy's clients to upload pictures once and name them after.
+fn held_files(
+  context: extension.ModelContext,
+  auth: wire.Auth,
+) -> extension.Files {
+  let api = fn() {
+    authenticate(context, Some(auth))
+    |> result.map(fn(connection) { wire.files_api(connection.auth) })
+    |> result.map_error(extension.FileFailure(None, _))
+  }
+  let failure = fn(failure: anthropic_files.Failure) {
+    extension.FileFailure(failure.status, failure.detail)
+  }
+  extension.Files(
+    upload: fn(name, mime, bytes) {
+      use api <- result.try(api())
+      anthropic_files.upload(api, name, mime, bytes)
+      |> result.map_error(failure)
+    },
+    delete: fn(id) {
+      use api <- result.try(api())
+      anthropic_files.delete(api, id) |> result.map_error(failure)
+    },
   )
 }
 
@@ -230,7 +258,12 @@ fn stream_connection(
   let auth = connection.auth
   let owner = wire.owner(auth)
   use _ <- result.try(validate_fast_mode(context.fast, request.model, auth))
-  files.ensure(context.home, wire.auth_header(auth), owner, endpoint, request)
+  anthropic_files.ensure(
+    wire.store(context.home),
+    wire.files_api(auth),
+    owner,
+    request,
+  )
   let refused = process.new_subject()
   let outcome =
     wire.stream_for_mode(

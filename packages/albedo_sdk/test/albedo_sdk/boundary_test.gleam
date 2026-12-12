@@ -1375,6 +1375,7 @@ pub fn count_uses_the_resolved_route_and_restores_the_callers_route_test() -> Ni
                 False -> Error(types.ConnectionError("wrong count route"))
               }
             }),
+            files: None,
           )),
         )
       },

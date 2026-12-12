@@ -361,7 +361,7 @@ pub fn media(
           let #(mime_type, _, _, bytes) = types.image_meta(image)
           Ok(Media(hash, mime_type, bytes, size, [Place(row.seq, call)]))
         }
-        types.InlineData(_) -> Error(Nil)
+        types.InlineData(_) | types.HeldData(_) -> Error(Nil)
       }
     })
   })

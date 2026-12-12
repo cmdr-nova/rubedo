@@ -50,6 +50,7 @@ fn payload(image: types.Image) -> Result(String, Nil) {
   case types.image_data(image) {
     types.InlineData(data) -> Ok(data)
     types.StoredData(read:, ..) -> read()
+    types.HeldData(_) -> Error(Nil)
   }
 }
 
