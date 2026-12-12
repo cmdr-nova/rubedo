@@ -1,5 +1,8 @@
 {
   perSystem = {mkGleamPackage, ...}: {
-    gleamProjects."extensions/hooks" = mkGleamPackage {dir = ./.;};
+    gleamProjects."extensions/hooks" = mkGleamPackage {
+      dir = ./.;
+      runtime.files = [../../python/albedo_plugins/hooks.py ../../python/albedo_plugins/hooks_runtime.py ../../python/albedo_hook_command.py];
+    };
   };
 }

@@ -17,13 +17,12 @@
       package = pkgs.callPackage ./shipment.nix {
         inherit beamPackages gleam;
         kernelPython = config.packages.albedo-kernel-python;
-        photonPython = config.packages.albedo-photon-python;
         iroh = pkgs.callPackage ../../nix/packages/iroh.nix {};
         inherit workspaceLibraries;
         hex = config.packages.workspace-hex;
         extensions = pkgs.lib.mapAttrsToList (_: project: project.package) bundled;
-        pythonPlugins = pkgs.lib.mapAttrs' (_: project: pkgs.lib.nameValuePair project.name project.pythonPlugins) bundled;
-        inherit (config.packages) chrome-headless-shell render usageCore;
+        resources = pkgs.lib.mapAttrs' (_: project: pkgs.lib.nameValuePair project.name project.runtime) bundled;
+        inherit (config.packages) render usageCore;
       };
     };
   };

@@ -1,10 +1,10 @@
 {workspace}: {
   dir,
-  pythonPlugins ? [],
+  runtime ? {},
   rebarPlugins ? [],
   package ? workspace.build dir,
   name ? (builtins.fromTOML (builtins.readFile (dir + "/gleam.toml"))).name,
   check ? true,
 }: {
-  inherit dir pythonPlugins rebarPlugins package name check;
+  inherit dir runtime rebarPlugins package name check;
 }

@@ -7,36 +7,47 @@
   workspaceLibraries,
   hex,
   kernelPython,
-  photonPython,
   iroh,
   bash,
   coreutils,
   ripgrep,
   openssh,
   makeWrapper,
-  chrome-headless-shell,
   render,
   usageCore,
   extensions,
-  pythonPlugins,
+  resources,
 }: let
   inherit (beamPackages) erlang;
-  # Only the owning extension can opt a plugin out of the shared kernel tree.
-  omittedPlugins = lib.concatLists (lib.attrValues (lib.filterAttrs (name: _: !(byName ? ${name})) pythonPlugins));
+  selected = lib.attrValues (lib.intersectAttrs byName resources);
+  files = owners: lib.fileset.unions (lib.concatMap (owner: owner.files or []) owners);
+  binaries = lib.concatMap (owner: owner.bin or []) selected;
+  environment = lib.concatMap (owner:
+    lib.concatLists (lib.mapAttrsToList (name: value: ["--set" name value]) (owner.env or {})))
+  selected;
+  # Exclude all declared assets first, then add the selected owners' union.
+  # Several extensions may use the same helper.
+  sources = lib.fileset.unions [
+    (lib.fileset.difference
+      (lib.fileset.unions [../../python ./priv])
+      (lib.fileset.unions [
+        ../../python/package.nix
+        (lib.fileset.maybeMissing ../../python/.venv)
+        ../../python/albedo_plugins
+        (files (lib.attrValues resources))
+      ]))
+    ../../python/albedo_plugins/__init__.py
+    (files selected)
+  ];
   daemonSource = lib.fileset.toSource {
     root = ../..;
     fileset = lib.fileset.unions [
-      ../../apps/albedo/gleam.toml
-      ../../apps/albedo/manifest.toml
-      ../../apps/albedo/src
-      (lib.fileset.difference
-        (lib.fileset.fileFilter (file: !file.hasExt "pyc") ../../python)
-        (lib.fileset.unions (omittedPlugins
-          ++ [
-            ../../python/package.nix
-            (lib.fileset.maybeMissing ../../python/.venv)
-          ])))
-      (lib.fileset.fileFilter (file: !file.hasExt "pyc") ../../apps/albedo/priv)
+      ./gleam.toml
+      ./manifest.toml
+      ./src
+      (lib.fileset.intersection sources (lib.fileset.unions (map
+        (path: lib.fileset.fileFilter (file: !file.hasExt "pyc") path)
+        [../../python ./priv])))
     ];
   };
   project = builtins.fromTOML (builtins.readFile ./gleam.toml);
@@ -163,8 +174,8 @@ in
           --set-default ALBEDO_BUILD $out/bin/albedo-daemon \
           --set-default ALBEDO_IROH_BIN $out/libexec/albedo/albedo-iroh \
           --set ALBEDO_KERNEL_PYTHON ${kernelPython}/bin/python3 \
-          --set ALBEDO_PHOTON_DEPS ${photonPython}/lib/python3.15/site-packages \
-          --prefix PATH : ${lib.makeBinPath [erlang kernelPython bash coreutils ripgrep render chrome-headless-shell]} \
+          ${lib.escapeShellArgs environment} \
+          --prefix PATH : ${lib.makeBinPath ([erlang kernelPython bash coreutils ripgrep render] ++ binaries)} \
           --suffix PATH : ${lib.makeBinPath [openssh]}
         runHook postInstall
       '';

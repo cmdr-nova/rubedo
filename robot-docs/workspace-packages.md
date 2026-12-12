@@ -813,14 +813,16 @@ runtime requirements from each dependency's `gleam.toml` instead of the stale
 OTP application before sealing so missing runtime applications fail the build.
 See the [package override](../docs/home-manager.md#build-with-extra-extensions).
 
-Declare Python files or directories owned exclusively by one bundled extension
-in its `pythonPlugins` list, as in
-[the Nix extension](../extensions/nix/package.nix). The
-[daemon package](../apps/albedo/package.nix) collects these declarations. The
-shipment leaves those files out of the kernel tree when the build omits the
-owning extension. Keep modules that other extensions import independently in the
-shared tree. Disabling an installed extension for one session only changes which
-plugins the kernel sets up. See
+Declare a bundled extension's Python modules, helpers and private assets in
+`runtime.files` in its `package.nix`. List a shared helper under each owner. The
+[daemon package](../apps/albedo/package.nix) includes the union of the selected
+owners' files. It excludes undeclared modules in `albedo_plugins`. Use
+[`runtime.bin`](../extensions/browser/package.nix) for programs on the daemon's
+search path and [`runtime.env`](../extensions/photon/package.nix) for
+environment variables. Keep extension libraries in their callers' runtime
+dependencies. Put direct imports used only by daemon tests in the daemon's
+development dependencies. Disabling an installed extension for one session only
+changes which plugins the kernel sets up. See
 [session composition](extensions.md#session-composition).
 
 The workspace package checks and

@@ -110,6 +110,24 @@
         albedo-app = pkgs.callPackage ./albedo-app.nix {};
       };
     checks = {
+      minimal-daemon =
+        pkgs.runCommand "albedo-minimal-daemon" {
+          daemon = daemon.override {extensions = [];};
+        } ''
+          apps="$daemon/lib/albedo"
+          priv="$apps/albedo/priv"
+          test -f "$priv/python/albedo_kernel.py"
+          test -z "$(find "$priv/python/albedo_plugins" -mindepth 1 -maxdepth 1 ! -name '__*' -print)"
+          test -z "$(find "$apps" -maxdepth 1 -name 'albedo_ext_*' -print)"
+          for app in albedo_{anthropic,gemini,jwt,lcm,models_dev,opencode,questions,rolling} aws_{event_stream,sigv4}; do
+            test ! -e "$apps/$app"
+          done
+          if grep -Eq 'chrome-headless-shell|ALBEDO_PHOTON_DEPS' "$daemon/bin/albedo-daemon"; then
+            echo "Minimal daemon references an extension's runtime" >&2
+            exit 1
+          fi
+          touch "$out"
+        '';
       go-gomod2nix-lock = goModLockCheck;
       go-lint = goLintCheck;
       go-deadcode = goDeadcodeCheck;
