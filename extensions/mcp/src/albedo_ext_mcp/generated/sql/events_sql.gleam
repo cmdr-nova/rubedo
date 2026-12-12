@@ -16,6 +16,7 @@ pub type DuePairRow {
 ///   src/albedo_ext_mcp/events/sql/hold_pending.sql
 ///   src/albedo_ext_mcp/events/sql/identity.sql
 ///   src/albedo_ext_mcp/events/sql/insert.sql
+///   src/albedo_ext_mcp/events/sql/keep_alive.sql
 ///   src/albedo_ext_mcp/events/sql/list.sql
 ///   src/albedo_ext_mcp/events/sql/owned.sql
 ///   src/albedo_ext_mcp/events/sql/polling.sql
@@ -154,7 +155,7 @@ pub fn clear_filter(
   session session: String,
 ) -> Result(List(SubscriptionRow), String) {
   albedo_sqlite.rows(
-    "UPDATE mcp_event_subscriptions SET filtered=0,filter=NULL,pending=NULL,next_at=MIN(next_at,@now) WHERE id=@id AND session=@session RETURNING id AS id,session AS session,server AS server,fingerprint AS fingerprint,name AS name,arguments AS arguments,cursor,max_age_ms,next_at,failures,status,detail,truncated,seen,seen_bytes,created_at,filtered,filter,pending",
+    "UPDATE mcp_event_subscriptions SET filtered=0,filter=NULL,pending=NULL,next_at=MIN(next_at,@now),truncated=CASE WHEN pending IS NOT NULL AND cursor IS NULL THEN 1 ELSE truncated END WHERE id=@id AND session=@session RETURNING id AS id,session AS session,server AS server,fingerprint AS fingerprint,name AS name,arguments AS arguments,cursor,max_age_ms,next_at,failures,status,detail,truncated,seen,seen_bytes,created_at,filtered,filter,pending",
     on: db,
     with: [sqlight.int(now), sqlight.text(id), sqlight.text(session)],
     expecting: subscription_row_decoder(),
@@ -268,6 +269,21 @@ pub fn insert(
   )
 }
 
+/// Generated from src/albedo_ext_mcp/events/sql/keep_alive.sql
+pub fn keep_alive(
+  db db: sqlight.Connection,
+  next_at next_at: Int,
+  id id: String,
+  session session: String,
+) -> Result(List(SubscriptionRow), String) {
+  albedo_sqlite.rows(
+    "UPDATE mcp_event_subscriptions SET next_at=@next_at WHERE id=@id AND session=@session AND status='active' RETURNING id AS id,session AS session,server AS server,fingerprint AS fingerprint,name AS name,arguments AS arguments,cursor,max_age_ms,next_at,failures,status,detail,truncated,seen,seen_bytes,created_at,filtered,filter,pending",
+    on: db,
+    with: [sqlight.int(next_at), sqlight.text(id), sqlight.text(session)],
+    expecting: subscription_row_decoder(),
+  )
+}
+
 /// Generated from src/albedo_ext_mcp/events/sql/list.sql
 pub fn list(
   db db: sqlight.Connection,
@@ -278,6 +294,20 @@ pub fn list(
     on: db,
     with: [sqlight.text(session)],
     expecting: subscription_row_decoder(),
+  )
+}
+
+/// Generated from src/albedo_ext_mcp/events/sql/mark_gap.sql
+pub fn mark_gap(
+  db db: sqlight.Connection,
+  id id: String,
+  session session: String,
+) -> Result(List(String), String) {
+  albedo_sqlite.rows(
+    "UPDATE mcp_event_subscriptions SET truncated=1 WHERE id=@id AND session=@session AND status='active' RETURNING id",
+    on: db,
+    with: [sqlight.text(id), sqlight.text(session)],
+    expecting: decode.field(0, decode.string, decode.success),
   )
 }
 

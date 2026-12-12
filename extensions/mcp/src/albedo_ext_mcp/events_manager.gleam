@@ -1,9 +1,22 @@
-//// Daemon-owned poll loops. One linked worker per (session, server) shares a
-//// transport across its subscriptions and survives session/kernel idleness.
-//// The manager reads which pairs are due once a tick and wakes their workers;
-//// a worker with nothing due waits without reading storage. The store's
-//// supervisor owner stops the manager before storage closes.
+//// Daemon-owned delivery loops. One linked worker per (session, server)
+//// shares a transport across its subscriptions and survives session/kernel
+//// idleness. The manager reads which pairs are due once a tick and wakes
+//// their workers; a worker with nothing due waits without reading storage.
+//// The store's supervisor owner stops the manager before storage closes.
+////
+//// A subscription whose event type offers push keeps one `events/stream`
+//// open, chosen again each time it opens. What the stream sends settles
+//// through the same ledger path as a polled batch, so the cursor,
+//// deduplication, filters, pauses and backoff behave alike. While a stream
+//// is healthy every message moves its subscription's next due time to when
+//// the stream would count as dead; a stream that ends or goes silent fails
+//// the subscription like a lost poll and opens again from the saved cursor
+//// once due. While a filtered subscription's batch waits for its kernel's
+//// decision, its stream stays open but unread, and what it sent meanwhile
+//// settles once the decision commits. A stream whose event type has no
+//// replay flags a gap on its subscription when it breaks.
 
+import albedo_bytes/digest
 import albedo_clock
 import albedo_ext_mcp/client
 import albedo_ext_mcp/endpoint
@@ -22,6 +35,7 @@ import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Pid, type Subject}
+import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -39,6 +53,13 @@ const claim_timeout_ms = 60_000
 /// subscriptions, so one whose subscriptions are gone closes its connection.
 const idle_ms = 60_000
 
+/// How often a worker rereads its subscriptions while a push subscription's
+/// batch waits for its filter's decision.
+const decision_ms = 1000
+
+/// The longest jitter a failed push subscription waits past its backoff.
+const max_jitter_ms = 3000
+
 /// How long the manager waits before asking a suspended session's standing
 /// again.
 const suspended_ms = 60_000
@@ -53,6 +74,12 @@ const max_network_leases = 8
 /// The error a server answers when a request's mirrored headers no longer
 /// match its `inputSchema`.
 const header_mismatch = -32_020
+
+const invalid_params = -32_602
+
+const not_found = -32_023
+
+const unsupported = -32_026
 
 type Message {
   Tick
@@ -121,6 +148,51 @@ type Context {
     pair: Pair,
     wake: Subject(Nil),
   )
+}
+
+/// A subscription's open push stream, the subscription as last read, and
+/// the monotonic time the stream counts as dead without another message.
+/// `withdrawn` says the stream was opened again after the server withdrew
+/// the subscription's event type and has delivered no occurrence since.
+type Streaming {
+  Streaming(
+    stream: events_wire.Stream,
+    sub: events_ledger.Subscription,
+    dead_at: Int,
+    withdrawn: Bool,
+  )
+}
+
+/// What became of a stream after it delivered.
+type Delivered {
+  /// It stays open.
+  Open(Streaming)
+  /// It closed, and its subscription is settled.
+  Shut
+  /// The server ended it because its event type was removed or changed in
+  /// place (NotFound or Unsupported), so the subscription is checked against
+  /// the event types the server lists now.
+  Withdrawn(Streaming, client.Failure)
+}
+
+/// What one request for a subscription got, in the mode the event types
+/// listed when it was sent give it.
+type Attempt {
+  /// A stream it opened, and the confirmation as a batch.
+  Opened(#(events_wire.Stream, events_wire.Batch))
+  /// A polled batch.
+  Polled(events_wire.Batch)
+}
+
+/// A worker's open streams, by subscription id.
+type Streams =
+  Dict(String, Streaming)
+
+/// What a worker's wait ended with.
+type Wait {
+  Woken
+  Heard(id: String, message: client.Streamed)
+  Lapsed
 }
 
 /// A worker's persistent client with the descriptors it last listed.
@@ -259,7 +331,7 @@ fn spawn_worker(state: State, pair: Pair) -> Result(Worker, Nil) {
       process.send(started, wake)
       let _completed =
         albedo_protect.attempt(fn() {
-          loop(Context(host, seams, manager, pair, wake), None)
+          loop(Context(host, seams, manager, pair, wake), None, dict.new())
         })
       Nil
     })
@@ -267,25 +339,118 @@ fn spawn_worker(state: State, pair: Pair) -> Result(Worker, Nil) {
   |> result.map(Worker(pid, _))
 }
 
-/// Poll the pair's due subscriptions, then wait for the manager's next wake,
-/// until none remain or the session is no longer polled.
-fn loop(context: Context, held: Option(Connected)) -> Nil {
+/// Poll the pair's due subscriptions and keep its push streams open, then
+/// wait for the manager's next wake or what a stream sends, until none remain
+/// or the session is no longer polled.
+fn loop(context: Context, held: Option(Connected), streams: Streams) -> Nil {
   let #(session, server) = context.pair
   case events_ledger.polling(context.host.storage, session, server) {
-    Error(_) -> rest(context, held)
-    Ok([]) -> close(held)
+    Error(_) -> rest(context, held, streams, look_again(False))
+    Ok([]) -> close_all(held, streams)
     Ok(subscriptions) ->
       case context.seams.standing(session) {
-        Polling -> rest(context, pass(context, subscriptions, held))
-        Suspended | Ended -> close(held)
+        Polling -> {
+          let #(held, streams) = pass(context, subscriptions, held, streams)
+          let deciding = list.any(subscriptions, awaits_decision(_, held))
+          rest(context, held, streams, look_again(deciding))
+        }
+        Suspended | Ended -> close_all(held, streams)
       }
   }
 }
 
-fn rest(context: Context, held: Option(Connected)) -> Nil {
-  let _woke = process.receive(context.wake, albedo_clock.delay_ms(idle_ms))
-  drain(context.wake)
-  loop(context, held)
+/// When the worker reads its subscriptions again without a wake: soon while
+/// a push subscription's batch waits for its filter, whose decision commits
+/// elsewhere and wakes nobody, so its stream is read again promptly.
+fn look_again(deciding: Bool) -> Int {
+  let wait = case deciding {
+    True -> decision_ms
+    False -> idle_ms
+  }
+  albedo_clock.monotonic_ms() + albedo_clock.delay_ms(wait)
+}
+
+/// Whether a push subscription's batch waits for its filter's decision.
+fn awaits_decision(
+  sub: events_ledger.Subscription,
+  held: Option(Connected),
+) -> Bool {
+  option.is_some(sub.pending) && pushes(held, sub)
+}
+
+/// Wait until `until` for the manager's wake or a stream's message, and
+/// settle what streams send as it arrives.
+fn rest(
+  context: Context,
+  held: Option(Connected),
+  streams: Streams,
+  until: Int,
+) -> Nil {
+  case wait(context, streams, until) {
+    Woken -> {
+      drain(context.wake)
+      loop(context, held, streams)
+    }
+    Lapsed -> loop(context, held, lapse(context, streams))
+    Heard(id, message) ->
+      case dict.get(streams, id) {
+        Error(Nil) -> rest(context, held, streams, until)
+        Ok(streaming) ->
+          heard(context, held, streams, until, id, streaming, message)
+      }
+  }
+}
+
+/// Settle one message the stream `id` sent, then wait on, or read the
+/// subscriptions again once the stream closed or its batch waits for a
+/// decision.
+fn heard(
+  context: Context,
+  held: Option(Connected),
+  streams: Streams,
+  until: Int,
+  id: String,
+  streaming: Streaming,
+  message: client.Streamed,
+) -> Nil {
+  case delivered(context, streaming, message) {
+    Open(streaming) -> {
+      let streams = dict.insert(streams, id, streaming)
+      case undecided(streaming) {
+        True -> loop(context, held, streams)
+        False -> rest(context, held, streams, until)
+      }
+    }
+    Shut -> loop(context, held, dict.delete(streams, id))
+    Withdrawn(streaming, failure) -> {
+      let streams = dict.delete(streams, id)
+      let #(held, streams) =
+        rediscover(context, held, streams, streaming, failure)
+      loop(context, held, streams)
+    }
+  }
+}
+
+fn wait(context: Context, streams: Streams, until: Int) -> Wait {
+  let reading = dict.filter(streams, fn(_, streaming) { !undecided(streaming) })
+  let deadline =
+    dict.fold(reading, until, fn(deadline, _, streaming) {
+      int.min(deadline, streaming.dead_at)
+    })
+  let selector =
+    dict.fold(
+      reading,
+      process.new_selector()
+        |> process.select_map(context.wake, fn(_) { Woken }),
+      fn(selector, id, streaming) {
+        events_wire.select(selector, streaming.stream, Heard(id, _))
+      },
+    )
+  process.selector_receive(
+    selector,
+    int.max(deadline - albedo_clock.monotonic_ms(), 0),
+  )
+  |> result.unwrap(Lapsed)
 }
 
 /// Wakes that arrived during a pass ask for one more pass, not one each.
@@ -309,43 +474,143 @@ fn close(held: Option(Connected)) -> Nil {
   }
 }
 
+/// Close the connection, which ends every stream on it.
+fn close_all(held: Option(Connected), streams: Streams) -> Nil {
+  close(held)
+  let _dropped = dropped(streams)
+  Nil
+}
+
+/// Forget the streams of a connection that closed, dropping what they sent.
+fn dropped(streams: Streams) -> Streams {
+  dict.each(streams, fn(_, streaming) { events_wire.discard(streaming.stream) })
+  dict.new()
+}
+
 fn pass(
   context: Context,
   subscriptions: List(events_ledger.Subscription),
   held: Option(Connected),
-) -> Option(Connected) {
+  streams: Streams,
+) -> #(Option(Connected), Streams) {
   let #(_, server) = context.pair
-  let due =
-    list.filter(subscriptions, fn(sub) {
-      sub.next_at <= albedo_clock.system_ms()
-    })
+  let now = albedo_clock.system_ms()
+  let streams = kept(streams, subscriptions, now)
+  let due = list.filter(subscriptions, needs_network(_, held, streams, now))
   case due {
-    [] -> held
+    [] -> #(held, streams)
     _ ->
       case context.seams.config(server) {
         Error(reason) -> {
           fail(context.host, due, client.Lost(reason))
           close(held)
-          None
+          #(None, broken(context, streams))
         }
-        Ok(config) -> poll_due(context, config, due, held)
+        Ok(config) -> serve(context, config, subscriptions, due, held, streams)
       }
   }
 }
 
-/// Poll the due subscriptions whose saved fingerprint still matches `config`.
-fn poll_due(
+/// The streams to keep, each with its subscription as just read. One whose
+/// subscription is gone, paused, or due again closes; a due one opens again
+/// from its saved cursor, as a due poll asks again.
+fn kept(
+  streams: Streams,
+  subscriptions: List(events_ledger.Subscription),
+  now: Int,
+) -> Streams {
+  dict.fold(streams, dict.new(), fn(kept, id, streaming) {
+    case list.find(subscriptions, fn(sub) { sub.id == id }) {
+      Ok(sub) if sub.next_at > now -> {
+        let streaming = Streaming(..streaming, sub:)
+        // One left unread while its filter decides cannot fall silent.
+        let silent_at = case undecided(streaming) {
+          True -> dead_at(streaming.stream)
+          False -> streaming.dead_at
+        }
+        dict.insert(kept, id, Streaming(..streaming, dead_at: silent_at))
+      }
+      _ -> {
+        events_wire.close(
+          streaming.stream,
+          "the subscription stopped streaming",
+        )
+        kept
+      }
+    }
+  })
+}
+
+/// Whether a subscription needs the network this pass: it is due, or it is a
+/// push subscription without a stream that nothing failed or held, which
+/// opens again at once.
+fn needs_network(
+  sub: events_ledger.Subscription,
+  held: Option(Connected),
+  streams: Streams,
+  now: Int,
+) -> Bool {
+  case dict.has_key(streams, sub.id), pushes(held, sub) {
+    True, _ -> False
+    False, True -> reopens(sub, now)
+    False, False -> sub.next_at <= now
+  }
+}
+
+/// Whether a push subscription without a stream opens one now: at once when
+/// nothing failed or is held, when due while a batch waits for its filter,
+/// and after its backoff and a jitter once it failed.
+fn reopens(sub: events_ledger.Subscription, now: Int) -> Bool {
+  case sub.failures, sub.pending {
+    0, None -> True
+    0, Some(_) -> sub.next_at <= now
+    _, _ -> sub.next_at + jitter_ms(sub) <= now
+  }
+}
+
+/// A wait of up to three seconds drawn from a failed subscription's random id
+/// and failure count, so the streams a server restart broke, here and in
+/// other clients, do not all come back in the same moment.
+fn jitter_ms(sub: events_ledger.Subscription) -> Int {
+  case digest.sha256(<<sub.id:utf8, sub.failures:32>>) {
+    <<spread:16, _:bits>> -> spread % max_jitter_ms
+    _ -> 0
+  }
+}
+
+/// Whether the event types `held` last listed deliver `sub` by push.
+fn pushes(held: Option(Connected), sub: events_ledger.Subscription) -> Bool {
+  case held {
+    Some(connection) -> delivery(connection, sub) == Ok(events_wire.Push)
+    None -> False
+  }
+}
+
+fn delivery(
+  connection: Connected,
+  sub: events_ledger.Subscription,
+) -> Result(events_wire.Delivery, Nil) {
+  list.find(connection.descriptors, fn(event) { event.name == sub.name })
+  |> result.try(events_wire.delivery)
+}
+
+/// Serve the subscriptions that need the network and whose saved fingerprint
+/// still matches `config`. Once connected, every push subscription without a
+/// stream that can open again does, so a new connection takes all of them.
+fn serve(
   context: Context,
   config: events_config.Config,
+  subscriptions: List(events_ledger.Subscription),
   due: List(events_ledger.Subscription),
   held: Option(Connected),
-) -> Option(Connected) {
+  streams: Streams,
+) -> #(Option(Connected), Streams) {
   let #(_, server) = context.pair
   let #(matching, stale) =
     list.partition(due, fn(sub) { sub.fingerprint == config.fingerprint })
   fail(context.host, stale, client.Invalid(events_ledger.configuration_changed))
   case matching {
-    [] -> held
+    [] -> #(held, streams)
     _ -> {
       let names = list.map(matching, fn(sub) { sub.name })
       case
@@ -353,33 +618,187 @@ fn poll_due(
           connect(context, server, config, held, names)
         })
       {
-        Error(Nil) -> held
+        Error(Nil) -> #(held, streams)
         Ok(Error(failure)) -> {
           fail(context.host, matching, failure)
-          None
+          #(None, broken(context, streams))
         }
-        Ok(Ok(connection)) -> poll_each(context, connection, matching)
+        Ok(Ok(connection)) ->
+          serve_connected(
+            context,
+            config,
+            subscriptions,
+            held,
+            streams,
+            connection,
+          )
       }
     }
   }
 }
 
-/// Poll each subscription under its own lease, so a pair with many due
-/// subscriptions or a slow server takes turns with the other pairs. What a
-/// missing lease or a lost connection leaves unpolled stays due.
-fn poll_each(
+/// Serve the subscriptions that need the network over `connection`, after
+/// forgetting the streams of a connection it replaced.
+fn serve_connected(
+  context: Context,
+  config: events_config.Config,
+  subscriptions: List(events_ledger.Subscription),
+  held: Option(Connected),
+  streams: Streams,
+  connection: Connected,
+) -> #(Option(Connected), Streams) {
+  let streams = case same_connection(held, connection) {
+    True -> streams
+    False -> broken(context, streams)
+  }
+  let now = albedo_clock.system_ms()
+  let wanted =
+    list.filter(subscriptions, fn(sub) {
+      sub.fingerprint == config.fingerprint
+      && needs_network(sub, Some(connection), streams, now)
+    })
+  serve_each(context, connection, wanted, streams)
+}
+
+fn same_connection(held: Option(Connected), connection: Connected) -> Bool {
+  case held {
+    Some(before) ->
+      endpoint.pid(before.endpoint) == endpoint.pid(connection.endpoint)
+    None -> False
+  }
+}
+
+/// Poll or open a stream for each subscription under its own lease, so a
+/// pair with many due subscriptions or a slow server takes turns with the
+/// other pairs. What a missing lease or a lost connection leaves unserved
+/// stays due.
+fn serve_each(
   context: Context,
   connection: Connected,
   subscriptions: List(events_ledger.Subscription),
-) -> Option(Connected) {
+  streams: Streams,
+) -> #(Option(Connected), Streams) {
   case subscriptions {
-    [] -> Some(connection)
+    [] -> #(Some(connection), streams)
     [sub, ..later] ->
-      case leased(context.manager, fn() { poll(context, connection, sub) }) {
-        Error(Nil) -> Some(connection)
-        Ok(None) -> None
-        Ok(Some(connection)) -> poll_each(context, connection, later)
+      case
+        leased(context.manager, fn() { serve_one(context, connection, sub) })
+      {
+        Error(Nil) -> #(Some(connection), streams)
+        Ok(#(None, _)) -> #(None, broken(context, streams))
+        Ok(#(Some(connection), opened)) ->
+          serve_each(
+            context,
+            connection,
+            later,
+            with_opened(streams, sub, opened),
+          )
       }
+  }
+}
+
+/// Open a stream for a subscription its event type delivers by push, or
+/// poll it. Returns the connection to keep using, None once it had to close,
+/// and the stream it opened.
+fn serve_one(
+  context: Context,
+  connection: Connected,
+  sub: events_ledger.Subscription,
+) -> #(Option(Connected), Option(Streaming)) {
+  let #(kept, outcome) = asked(connection, attempt(_, sub))
+  #(kept, attended(context, sub, outcome))
+}
+
+/// `streams` with the stream `sub` opened, if it did.
+fn with_opened(
+  streams: Streams,
+  sub: events_ledger.Subscription,
+  opened: Option(Streaming),
+) -> Streams {
+  case opened {
+    Some(streaming) -> dict.insert(streams, sub.id, streaming)
+    None -> streams
+  }
+}
+
+/// Serve a subscription whose stream the server ended because its event
+/// type was removed or changed in place. As the extension asks, list the
+/// event types again and subscribe against the current descriptor: a stream
+/// from the saved cursor, a poll, or a pause for a type no longer offered.
+/// A second such end before any occurrence pauses instead, so a server that
+/// keeps ending it is not followed round.
+fn rediscover(
+  context: Context,
+  held: Option(Connected),
+  streams: Streams,
+  streaming: Streaming,
+  failure: client.Failure,
+) -> #(Option(Connected), Streams) {
+  let sub = streaming.sub
+  case streaming.withdrawn, held {
+    True, _ -> {
+      fail(context.host, [sub], withdrawal(failure))
+      #(held, streams)
+    }
+    False, None -> {
+      fail(context.host, [sub], client.Lost("the MCP connection closed"))
+      #(held, streams)
+    }
+    False, Some(connection) ->
+      case
+        leased(context.manager, fn() { resubscribe(context, connection, sub) })
+      {
+        Error(Nil) -> {
+          let unleased = client.Lost("no network lease to list event types")
+          fail(context.host, [sub], unleased)
+          #(held, streams)
+        }
+        Ok(#(None, _)) -> #(None, broken(context, streams))
+        Ok(#(Some(fresh), opened)) -> {
+          let opened =
+            option.map(opened, fn(streaming) {
+              Streaming(..streaming, withdrawn: True)
+            })
+          #(Some(fresh), with_opened(streams, sub, opened))
+        }
+      }
+  }
+}
+
+/// List the event types again, then open a stream for `sub` if its type
+/// still offers push, or poll it otherwise. A refusal says the type was
+/// withdrawn.
+fn resubscribe(
+  context: Context,
+  connection: Connected,
+  sub: events_ledger.Subscription,
+) -> #(Option(Connected), Option(Streaming)) {
+  case refresh(connection) {
+    Error(failure) -> {
+      fail(context.host, [sub], failure)
+      #(None, None)
+    }
+    Ok(fresh) -> {
+      let #(kept, outcome) = asked(fresh, attempt(_, sub))
+      #(kept, attended(context, sub, result.map_error(outcome, withdrawal)))
+    }
+  }
+}
+
+/// A refusal of a subscription whose event type the server withdrew, saying
+/// so. Other failures are kept as they are.
+fn withdrawal(failure: client.Failure) -> client.Failure {
+  case failure {
+    client.Rejected(code, message) ->
+      case list.contains([invalid_params, not_found, unsupported], code) {
+        True ->
+          client.Rejected(
+            code,
+            "the event type was removed or changed in place: " <> message,
+          )
+        False -> failure
+      }
+    _ -> failure
   }
 }
 
@@ -456,30 +875,66 @@ fn refresh(connection: Connected) -> Result(Connected, client.Failure) {
   }
 }
 
-/// Poll one subscription and record the outcome. Returns the connection to
-/// keep using, or None when it had to be closed.
-fn poll(
-  context: Context,
+/// Ask for `sub` in the mode the event types `connection` lists give it: a
+/// stream when its type offers push, else a poll. `asked` calls this again
+/// after listing them again, so the retry follows the new listing.
+fn attempt(
   connection: Connected,
   sub: events_ledger.Subscription,
-) -> Option(Connected) {
-  case request(connection, sub) {
-    // The server's mirrored headers changed: list again and ask once more.
-    Error(client.Rejected(code, _) as refused) if code == header_mismatch ->
-      case refresh(connection) {
-        Ok(fresh) -> {
-          settle(context, sub, request(fresh, sub))
-          Some(fresh)
-        }
-        Error(_) -> {
-          fail(context.host, [sub], refused)
-          None
-        }
-      }
-    outcome -> {
-      settle(context, sub, outcome)
-      Some(connection)
+) -> Result(Attempt, client.Failure) {
+  case delivery(connection, sub) {
+    Ok(events_wire.Push) -> open_stream(connection, sub) |> result.map(Opened)
+    _ -> request(connection, sub) |> result.map(Polled)
+  }
+}
+
+/// Record what an attempt got: settle a polled batch or a refusal, or start
+/// the stream it opened, which is returned.
+fn attended(
+  context: Context,
+  sub: events_ledger.Subscription,
+  outcome: Result(Attempt, client.Failure),
+) -> Option(Streaming) {
+  case outcome {
+    Ok(Opened(#(stream, batch))) -> started(context, sub, stream, batch)
+    Ok(Polled(batch)) -> {
+      settle(context, sub, Ok(batch))
+      None
     }
+    Error(failure) -> {
+      settle(context, sub, Error(failure))
+      None
+    }
+  }
+}
+
+/// Ask `ask` of the connection. When the answer says the listed event types
+/// are out of date, list them again and ask once more. Returns the
+/// connection to keep using, None once it had to close, and the answer.
+fn asked(
+  connection: Connected,
+  ask: fn(Connected) -> Result(a, client.Failure),
+) -> #(Option(Connected), Result(a, client.Failure)) {
+  let outcome = ask(connection)
+  case relists(outcome) {
+    False -> #(Some(connection), outcome)
+    True ->
+      case refresh(connection) {
+        Ok(fresh) -> #(Some(fresh), ask(fresh))
+        Error(_) -> #(None, outcome)
+      }
+  }
+}
+
+/// Whether an answer says the listed event types are out of date: the
+/// mirrored headers changed (HeaderMismatch), or the event type was removed
+/// (NotFound) or changed in place (Unsupported), which the extension answers
+/// with rediscovery.
+fn relists(outcome: Result(a, client.Failure)) -> Bool {
+  case outcome {
+    Error(client.Rejected(code, _)) ->
+      list.contains([header_mismatch, not_found, unsupported], code)
+    _ -> False
   }
 }
 
@@ -487,6 +942,38 @@ fn request(
   connection: Connected,
   sub: events_ledger.Subscription,
 ) -> Result(events_wire.Batch, client.Failure) {
+  use #(descriptor, arguments) <- result.try(subscribed(connection, sub))
+  events_wire.poll(
+    connection.endpoint.client,
+    descriptor,
+    arguments,
+    sub.cursor,
+    sub.max_age_ms,
+    connection.endpoint.call_timeout,
+  )
+}
+
+fn open_stream(
+  connection: Connected,
+  sub: events_ledger.Subscription,
+) -> Result(#(events_wire.Stream, events_wire.Batch), client.Failure) {
+  use #(descriptor, arguments) <- result.try(subscribed(connection, sub))
+  events_wire.stream(
+    connection.endpoint.client,
+    descriptor,
+    arguments,
+    sub.cursor,
+    sub.max_age_ms,
+    connection.endpoint.call_timeout,
+  )
+}
+
+/// The event type a subscription names, as last listed, and its saved
+/// arguments.
+fn subscribed(
+  connection: Connected,
+  sub: events_ledger.Subscription,
+) -> Result(#(events_wire.Descriptor, Dynamic), client.Failure) {
   use descriptor <- result.try(
     list.find(connection.descriptors, fn(event) { event.name == sub.name })
     |> result.replace_error(client.Rejected(
@@ -500,14 +987,225 @@ fn request(
       "saved subscription arguments are invalid",
     )),
   )
-  events_wire.poll(
-    connection.endpoint.client,
-    descriptor,
-    arguments,
-    sub.cursor,
-    sub.max_age_ms,
-    connection.endpoint.call_timeout,
-  )
+  Ok(#(descriptor, arguments))
+}
+
+/// Settle the confirmation a stream opened with, which saves its position;
+/// a stream that cannot keep it closes again.
+fn started(
+  context: Context,
+  sub: events_ledger.Subscription,
+  stream: events_wire.Stream,
+  batch: events_wire.Batch,
+) -> Option(Streaming) {
+  let streaming = Streaming(stream, sub, dead_at(stream), False)
+  case settled(context, streaming, batch) {
+    Ok(streaming) -> Some(streaming)
+    Error(Nil) -> {
+      events_wire.close(stream, "its position could not be saved")
+      None
+    }
+  }
+}
+
+/// Settle what a stream sent, with what else it has queued up to one poll's
+/// worth of occurrences, through the path a polled batch takes. The stream
+/// stays open while each batch commits as a poll's would or waits for the
+/// subscription's filter; otherwise it closes, to open again from the saved
+/// cursor. Once the server ended it, it fails the subscription as a lost
+/// connection or a refused poll would, unless the server withdrew its event
+/// type.
+fn delivered(
+  context: Context,
+  streaming: Streaming,
+  message: client.Streamed,
+) -> Delivered {
+  let first = events_wire.take(streaming.stream, message)
+  // At most as many notices as a stream may leave unread, so one that sends
+  // as fast as it is read still commits.
+  let left = events_wire.stream_intake.notices - 1
+  let notices = queued(streaming.stream, [first], count(first), left)
+  let gathered = events_wire.gather(streaming.stream.heartbeat_ms, notices)
+  let stream =
+    events_wire.Stream(..streaming.stream, heartbeat_ms: gathered.heartbeat_ms)
+  let occurred = list.any(notices, fn(notice) { count(notice) > 0 })
+  let streaming =
+    Streaming(
+      ..streaming,
+      stream:,
+      dead_at: dead_at(stream),
+      withdrawn: streaming.withdrawn && !occurred,
+    )
+  let kept = case gathered.batch, gathered.over {
+    Some(batch), _ -> settled(context, streaming, batch)
+    None, None -> alive(context, streaming)
+    None, Some(_) -> Ok(streaming)
+  }
+  case kept, gathered.over {
+    Ok(streaming), None -> Open(streaming)
+    Ok(streaming), Some(end) -> {
+      events_wire.close(streaming.stream, "the stream ended")
+      case withdraws(end) {
+        Ok(failure) -> Withdrawn(streaming, failure)
+        Error(Nil) -> {
+          fail(context.host, [streaming.sub], ended(end))
+          lost(context, streaming)
+          Shut
+        }
+      }
+    }
+    Error(Nil), _ -> {
+      events_wire.close(streaming.stream, "its position could not be saved")
+      lost(context, streaming)
+      Shut
+    }
+  }
+}
+
+/// The server's error when it ended a stream because the event type was
+/// removed (NotFound) or changed in place (Unsupported).
+fn withdraws(end: Result(Nil, client.Failure)) -> Result(client.Failure, Nil) {
+  case end {
+    Error(client.Rejected(code, _) as failure) ->
+      case code == not_found || code == unsupported {
+        True -> Ok(failure)
+        False -> Error(Nil)
+      }
+    _ -> Error(Nil)
+  }
+}
+
+/// Why a stream that ended stops delivering: the server's error, or a close
+/// with its result, which leaves the subscription to open again after the
+/// backoff.
+fn ended(end: Result(Nil, client.Failure)) -> client.Failure {
+  case end {
+    Ok(Nil) -> client.Lost("the MCP server closed the event stream")
+    Error(failure) -> failure
+  }
+}
+
+/// `notices`, newest first, and what the stream queued behind them, oldest
+/// first: up to as many occurrences as one poll may return, `left` more
+/// notices, or the notice that ends it.
+fn queued(
+  stream: events_wire.Stream,
+  notices: List(events_wire.Notice),
+  occurrences: Int,
+  left: Int,
+) -> List(events_wire.Notice) {
+  case notices {
+    [events_wire.Over(_), ..] -> list.reverse(notices)
+    _ if occurrences >= events_wire.max_events || left <= 0 ->
+      list.reverse(notices)
+    _ ->
+      case events_wire.receive(stream, 0) {
+        Ok(message) -> {
+          let notice = events_wire.take(stream, message)
+          let occurrences = occurrences + count(notice)
+          queued(stream, [notice, ..notices], occurrences, left - 1)
+        }
+        Error(Nil) -> list.reverse(notices)
+      }
+  }
+}
+
+fn count(notice: events_wire.Notice) -> Int {
+  case notice {
+    events_wire.Occurred(..) -> 1
+    _ -> 0
+  }
+}
+
+/// Settle one batch a stream delivered, and read the subscription back.
+/// Error when the ledger did not take it as a poll's batch: it failed, or
+/// paused.
+fn settled(
+  context: Context,
+  streaming: Streaming,
+  batch: events_wire.Batch,
+) -> Result(Streaming, Nil) {
+  let sub = streaming.sub
+  case settle(context, sub, Ok(batch)) {
+    False -> Error(Nil)
+    True ->
+      case events_ledger.get(context.host.storage, sub.session, sub.id) {
+        Ok(Some(row)) -> Ok(Streaming(..streaming, sub: row))
+        _ -> Error(Nil)
+      }
+  }
+}
+
+/// Refresh the durable due time for a stream message with no event position.
+fn alive(context: Context, streaming: Streaming) -> Result(Streaming, Nil) {
+  case
+    events_ledger.keep_alive(
+      context.host.storage,
+      streaming.sub,
+      albedo_clock.system_ms()
+        + events_wire.quiet_ms(streaming.stream.heartbeat_ms),
+    )
+  {
+    Ok(row) -> Ok(Streaming(..streaming, sub: row))
+    Error(_) -> Error(Nil)
+  }
+}
+
+/// Whether a stream's subscription holds a batch its filter has not decided.
+/// The stream stays open but unread until the decision commits, so what the
+/// server sends meanwhile waits within the client's intake bounds, and a
+/// stream that outruns them breaks as any other does.
+fn undecided(streaming: Streaming) -> Bool {
+  option.is_some(streaming.sub.pending)
+}
+
+/// When a stream counts as dead if it sends nothing more.
+fn dead_at(stream: events_wire.Stream) -> Int {
+  albedo_clock.monotonic_ms()
+  + albedo_clock.delay_ms(events_wire.quiet_ms(stream.heartbeat_ms))
+}
+
+/// Close the streams silent for three heartbeat intervals, other than those
+/// left unread while a filter decides. Each fails as a lost connection
+/// would, and opens again after the backoff.
+fn lapse(context: Context, streams: Streams) -> Streams {
+  let now = albedo_clock.monotonic_ms()
+  dict.fold(streams, dict.new(), fn(kept, id, streaming) {
+    case streaming.dead_at > now || undecided(streaming) {
+      True -> dict.insert(kept, id, streaming)
+      False -> {
+        events_wire.close(
+          streaming.stream,
+          "it sent nothing for three heartbeats",
+        )
+        let silent = client.Lost("the event stream went silent")
+        fail(context.host, [streaming.sub], silent)
+        lost(context, streaming)
+        kept
+      }
+    }
+  })
+}
+
+/// Flag a gap on the subscription of a stream that broke when its event type
+/// has no replay, which its null saved cursor shows: what the server sends
+/// before the stream opens again is gone, so the next letter warns of it. A
+/// type with replay opens again from its saved cursor and misses nothing.
+fn lost(context: Context, streaming: Streaming) -> Nil {
+  case streaming.sub.cursor {
+    Some(_) -> Nil
+    None -> {
+      let _flagged = events_ledger.mark_gap(context.host.storage, streaming.sub)
+      Nil
+    }
+  }
+}
+
+/// Forget the streams of a connection that broke, flagging a gap on each
+/// that cannot replay what it missed.
+fn broken(context: Context, streams: Streams) -> Streams {
+  dict.each(streams, fn(_, streaming) { lost(context, streaming) })
+  dropped(streams)
 }
 
 /// Accept a polled batch only if the session is still polled; the poll may
@@ -516,13 +1214,16 @@ fn settle(
   context: Context,
   sub: events_ledger.Subscription,
   outcome: Result(events_wire.Batch, client.Failure),
-) -> Nil {
+) -> Bool {
   let host = context.host
   case outcome {
-    Error(failure) -> fail(host, [sub], failure)
+    Error(failure) -> {
+      fail(host, [sub], failure)
+      False
+    }
     Ok(batch) ->
       case context.seams.standing(sub.session) {
-        Suspended | Ended -> Nil
+        Suspended | Ended -> False
         Polling ->
           case
             events_ledger.accept(
@@ -533,10 +1234,16 @@ fn settle(
               batch,
             )
           {
-            Ok(events_ledger.Handled) -> Nil
-            Ok(events_ledger.Dispatch(payload)) ->
+            Ok(events_ledger.Handled) -> True
+            Ok(events_ledger.Skipped) -> False
+            Ok(events_ledger.Dispatch(payload)) -> {
               dispatch(context, sub, payload)
-            Error(reason) -> fail(host, [sub], client.Lost(reason))
+              True
+            }
+            Error(reason) -> {
+              fail(host, [sub], client.Lost(reason))
+              False
+            }
           }
       }
   }

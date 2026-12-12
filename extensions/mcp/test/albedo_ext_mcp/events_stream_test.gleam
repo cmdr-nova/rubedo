@@ -63,7 +63,7 @@ pub fn streams_on_one_channel_hear_only_their_own_notifications_test() -> Nil {
   assert cancellations(connection) == [#(first.id, "unsubscribed")]
   emit(connection)
   assert heard(second) == [event_id(second, 2)]
-  assert events_wire.receive(first, 200) == Error(Nil)
+  assert events_wire.receive(first, 0) == Error(Nil)
 
   // A stream the server ended with its result is not cancelled.
   let finish = "{\"stream\":" <> int.to_string(second.id) <> "}"

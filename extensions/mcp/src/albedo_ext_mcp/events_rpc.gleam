@@ -1,6 +1,9 @@
-//// Session-scoped Python routes for poll subscriptions. Discovery and the
-//// first null-cursor poll validate the remote contract before it is saved.
+//// Session-scoped Python routes for Events subscriptions. Discovery and a
+//// null-cursor start in the subscription's delivery mode, a poll or a
+//// confirmed stream, validate the remote contract before it is saved.
 
+import albedo_ext_mcp/client
+import albedo_ext_mcp/endpoint
 import albedo_ext_mcp/events_config
 import albedo_ext_mcp/events_ledger
 import albedo_ext_mcp/events_wire
@@ -245,36 +248,69 @@ fn subscribe(
             list.find(descriptors, fn(event) { event.name == name })
             |> result.replace_error("unknown MCP event type"),
           )
-          case list.contains(descriptor.delivery, "poll") {
-            False -> Error("this event type does not support poll delivery")
-            True -> {
-              use bootstrap <- result.try(
-                events_wire.poll(
-                  connection.client,
-                  descriptor,
-                  arguments,
-                  None,
-                  max_age_ms,
-                  connection.call_timeout,
-                )
-                |> result.map_error(events_wire.failure_text),
-              )
-              use subscription <- result.map(events_ledger.create(
-                context.storage,
-                context.session,
-                server,
-                config.fingerprint,
-                name,
-                argument_text,
-                max_age_ms,
-                bootstrap,
-                limits,
-              ))
-              encode_subscription(subscription)
-            }
-          }
+          use delivery <- result.try(
+            events_wire.delivery(descriptor)
+            |> result.replace_error(
+              "this event type offers neither push nor poll delivery",
+            ),
+          )
+          use bootstrap <- result.try(
+            bootstrap(connection, descriptor, delivery, arguments, max_age_ms)
+            |> result.map_error(events_wire.failure_text),
+          )
+          use subscription <- result.map(events_ledger.create(
+            context.storage,
+            context.session,
+            server,
+            config.fingerprint,
+            name,
+            argument_text,
+            max_age_ms,
+            bootstrap,
+            limits,
+          ))
+          json.object([
+            #("delivery", json.string(events_wire.delivery_name(delivery))),
+            ..subscription_fields(subscription)
+          ])
         },
       )
+  }
+}
+
+/// The position a new subscription starts from, read the way it is
+/// delivered: a null-cursor poll, or a stream opened from null and cancelled
+/// once confirmed. The stream's batch is due at once, so the daemon's own
+/// stream opens from that position without waiting.
+fn bootstrap(
+  connection: endpoint.Endpoint,
+  descriptor: events_wire.Descriptor,
+  delivery: events_wire.Delivery,
+  arguments: Dynamic,
+  max_age_ms: Option(Int),
+) -> Result(events_wire.Batch, client.Failure) {
+  case delivery {
+    events_wire.Poll ->
+      events_wire.poll(
+        connection.client,
+        descriptor,
+        arguments,
+        None,
+        max_age_ms,
+        connection.call_timeout,
+      )
+    events_wire.Push -> {
+      use #(stream, batch) <- result.map(events_wire.stream(
+        connection.client,
+        descriptor,
+        arguments,
+        None,
+        max_age_ms,
+        connection.call_timeout,
+      ))
+      events_wire.close(stream, "the subscription is saved")
+      events_wire.Batch(..batch, next_poll_ms: 0)
+    }
   }
 }
 
@@ -296,11 +332,18 @@ fn encode_descriptor(event: events_wire.Descriptor) -> json.Json {
 }
 
 fn encode_subscription(sub: events_ledger.Subscription) -> json.Json {
-  json.object([
+  json.object(subscription_fields(sub))
+}
+
+/// A subscription as the routes report it. Which mode delivers it is chosen
+/// each time the daemon opens it, so only `subscribe` reports one.
+fn subscription_fields(
+  sub: events_ledger.Subscription,
+) -> List(#(String, json.Json)) {
+  [
     #("id", json.string(sub.id)),
     #("server", json.string(sub.server)),
     #("name", json.string(sub.name)),
-    #("delivery", json.string("poll")),
     #(
       "arguments",
       json.parse(sub.arguments, decode.dynamic)
@@ -315,5 +358,5 @@ fn encode_subscription(sub: events_ledger.Subscription) -> json.Json {
     #("truncated", json.bool(sub.truncated)),
     #("filtered", json.bool(sub.filtered)),
     #("filter", json.nullable(sub.filter, json.string)),
-  ])
+  ]
 }

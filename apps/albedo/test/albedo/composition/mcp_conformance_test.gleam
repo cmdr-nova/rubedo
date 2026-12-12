@@ -16,6 +16,7 @@
 //// own wiring of an HTTP server, through its sign-in, stays in
 //// extensions/mcp/e2e/mcp_oauth_test.py.
 
+import albedo/generated/sql/composition/selection_sql
 import albedo/history/conversation
 import albedo/kernel/resources
 import albedo/session/command_state
@@ -38,11 +39,13 @@ import albedo_ext_mcp/events_ledger
 import albedo_ext_mcp/events_manager
 import albedo_ext_mcp/events_rpc
 import albedo_ext_mcp/events_wire
+import albedo_ext_mcp/held_requests
 import albedo_ext_mcp/resources_ledger
 import albedo_ext_mcp/resources_listing
 import albedo_ext_mcp/resources_rpc
 import albedo_model
 import albedo_ports
+import albedo_sdk/generated/sql/extension_sql
 import albedo_sdk/host
 import albedo_sdk/kernel as sdk_kernel
 import albedo_sdk/peers
@@ -1158,8 +1161,18 @@ pub fn a_legacy_server_is_never_asked_for_events_test() -> Nil {
       2000,
     )
     |> result.is_error
+  let pushed = events_wire.Descriptor(..a_poll_descriptor(), delivery: ["push"])
+  assert events_wire.stream(
+      opened,
+      pushed,
+      dynamic.properties([]),
+      None,
+      None,
+      2000,
+    )
+    |> result.is_error
   assert !list.any(seen(fake), fn(entry) {
-    method(entry) == "events/list" || method(entry) == "events/poll"
+    string.starts_with(method(entry), "events/")
   })
   client.close(opened)
   stop(fake)
@@ -1809,7 +1822,22 @@ pub fn events_manager_shares_leases_between_pairs_poll_by_poll_test() -> Nil {
 
 /// A HeaderMismatch refusal was retried with the same stale descriptor until
 /// the server happened to announce a list change.
-pub fn a_header_mismatch_lists_the_event_types_again_and_asks_once_more_test() -> Nil {
+/// A poll refused because the listed event types are out of date lists them
+/// again and asks once more: a changed mirrored header (HeaderMismatch), or a
+/// type the extension says to rediscover, removed (NotFound) or changed in
+/// place (Unsupported).
+pub fn a_poll_refused_for_stale_event_types_lists_them_again_and_asks_once_more_test() -> Nil {
+  list.each(
+    [
+      #(-32_020, "Header mismatch: Mcp-Param-Region"),
+      #(-32_023, "NotFound"),
+      #(-32_026, "Unsupported"),
+    ],
+    fn(refusal) { relisted_after(refusal.0, refusal.1) },
+  )
+}
+
+fn relisted_after(code: Int, message: String) -> Nil {
   let fake = events_fake(["--events-page-size", "5"])
   let #(db, scope) = events_store(["owner"])
   let _ = events_subscribe(scope, "owner", "owner")
@@ -1821,8 +1849,8 @@ pub fn a_header_mismatch_lists_the_event_types_again_and_asks_once_more_test() -
         #(
           "event_error",
           json.object([
-            #("code", json.int(-32_020)),
-            #("message", json.string("Header mismatch: Mcp-Param-Region")),
+            #("code", json.int(code)),
+            #("message", json.string(message)),
           ]),
         ),
       ]),
@@ -2244,4 +2272,799 @@ fn notices(db: store.Store, owner: String) -> List(#(String, String)) {
       decoder,
     )
   rows
+}
+
+// Push delivery (ext-events `beta/events/events.mdx` at c77b843, "Push-Based
+// Delivery"): one `events/stream` request held per subscription. Defects: a
+// stream request without `Mcp-Name`, its mirrored `Mcp-Param-*` header, the
+// per-request extension declaration, or the subscription's cursor; a request
+// that carries `maxEvents` or times out like an ordinary call; an occurrence
+// read before its `active`, with the wrong cursor, or routed to another
+// subscription; a refusal that loses the server's code; `terminated`, the
+// final result, or a recoverable `error` read as the wrong ending; a closed
+// stream left open on the server, or cancelled with a notification HTTP has
+// no use for. The manager: a push type polled instead; an occurrence
+// delivered twice or not at all across a reconnect; a reconnect that starts
+// from null instead of the saved cursor; a silent stream never declared dead;
+// a `terminated` Forbidden that does not pause the subscription. Intake: a
+// stream that sends faster than it is read, or one message over 256 KiB,
+// left open; a stream whose connection died waiting for its heartbeat
+// deadline. Withdrawn types: a NotFound or Unsupported end paused instead of
+// listed again, a reopen from null instead of the saved cursor, a second
+// withdrawal without an occurrence followed round again, a type no longer
+// listed not paused; a type without replay reopened from a stale cursor.
+
+/// The fake's catalogue with `email.received` offered by push and poll, its
+/// `region` argument mirrored into a header.
+fn push_catalogue(fake: Fake) -> Nil {
+  catalogue(fake, "[\"push\",\"poll\"]")
+}
+
+/// The fake's catalogue with `email.received` offered by the modes in
+/// `delivery`, a JSON array.
+fn catalogue(fake: Fake, delivery: String) -> Nil {
+  let _ = ask(fake, json.object([#("event_types", email_types(delivery))]))
+  Nil
+}
+
+/// A catalogue of `email.received` alone, offered by the modes in
+/// `delivery`, a JSON array.
+fn email_types(delivery: String) -> json.Json {
+  let descriptor =
+    "{\"name\":\"email.received\",\"description\":\"mail\",\"delivery\":"
+    <> delivery
+    <> ",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"region\":{\"type\":\"string\",\"x-mcp-header\":\"Region\"}}},\"payloadSchema\":{\"type\":\"object\"}}"
+  json.array([descriptor], dynamic_json)
+}
+
+fn emit_email(fake: Fake, id: String) -> Nil {
+  let occurrence =
+    "{\"eventId\":\""
+    <> id
+    <> "\",\"name\":\"email.received\",\"timestamp\":\"2026-11-25T15:00:00Z\",\"data\":{\"subject\":\""
+    <> id
+    <> "\"}}"
+  let _ = ask(fake, json.object([#("emit_event", event_json(occurrence))]))
+  Nil
+}
+
+fn signal(fake: Fake, signal: json.Json) -> Nil {
+  let _ = ask(fake, json.object([#("stream_signal", signal)]))
+  Nil
+}
+
+fn open_streams(fake: Fake, count: Int) -> Bool {
+  decode.run(
+    ask(fake, json.object([#("event_streams", json.int(count))])),
+    decode.bool,
+  )
+  == Ok(True)
+}
+
+/// The next notice a stream sends, waiting for it.
+fn next_notice(stream: events_wire.Stream) -> events_wire.Notice {
+  let assert Ok(message) = events_wire.receive(stream, 10_000)
+  events_wire.take(stream, message)
+}
+
+/// How many messages a stream sends before it ends, read without taking any,
+/// and how it ended, if it did.
+fn unread(
+  stream: events_wire.Stream,
+  count: Int,
+) -> #(Int, Option(Result(Dynamic, client.Failure))) {
+  case events_wire.receive(stream, 10_000) {
+    Ok(held_requests.Notified(..)) -> unread(stream, count + 1)
+    Ok(held_requests.Ended(end)) -> #(count, Some(end))
+    Error(Nil) -> #(count, None)
+  }
+}
+
+fn closed_streams(fake: Fake, count: Int) -> Bool {
+  ask(fake, json.object([#("closed_streams", json.null())]))
+  == dynamic.int(count)
+}
+
+pub fn a_push_stream_that_outruns_its_reader_is_cancelled_test() -> Nil {
+  let fake = events_fake(["--events-page-size", "5"])
+  push_catalogue(fake)
+  let opened = open(fake)
+  let assert Ok(events) = events_wire.list(opened, 5000)
+  let descriptor = event_descriptor(events, "email.received")
+  let open_one = fn() {
+    let assert Ok(#(stream, _)) =
+      events_wire.stream(opened, descriptor, json_input("{}"), None, None, 5000)
+    stream
+  }
+  let flood = fn(count, pad) {
+    let flood = [#("flood", json.int(count)), #("pad", json.int(pad))]
+    signal(fake, json.object(flood))
+  }
+  let intake = events_wire.stream_intake
+  let overrun =
+    Error(client.Lost("the MCP server sent faster than its stream was read"))
+  // More unread messages than the intake allows: the reader is handed that
+  // many, then the end, and the server sees its stream closed.
+  let stream = open_one()
+  flood(intake.notices + 50, 0)
+  assert unread(stream, 0) == #(intake.notices, Some(overrun))
+  // The server notices the close when it next writes to the stream.
+  await(
+    fn() {
+      emit_email(fake, "evt_after")
+      closed_streams(fake, 1)
+    },
+    "the stream was left open",
+    10_000,
+  )
+  // More unread bytes: 200 KB messages pass 1 MiB at the sixth.
+  let stream = open_one()
+  flood(8, 200_000)
+  assert unread(stream, 0) == #(5, Some(overrun))
+  // A message over 256 KiB breaks the stream before it is decoded.
+  let stream = open_one()
+  flood(1, 300_000)
+  let assert #(0, Some(Error(client.Lost(_)))) = unread(stream, 0)
+  client.close(opened)
+  stop(fake)
+}
+
+pub fn a_push_stream_ends_at_once_when_its_connection_dies_test() -> Nil {
+  let fake = events_fake(["--events-page-size", "5"])
+  push_catalogue(fake)
+  let opened = open(fake)
+  let assert Ok(events) = events_wire.list(opened, 5000)
+  let descriptor = event_descriptor(events, "email.received")
+  let assert Ok(#(stream, _)) =
+    events_wire.stream(opened, descriptor, json_input("{}"), None, None, 5000)
+  // A stream worker that crashes takes its linked connection with it; the
+  // stream ends then, not three 30 s heartbeats later.
+  process.kill(client.pid(opened))
+  assert events_wire.receive(stream, 1000)
+    == Ok(held_requests.Ended(Error(client.Lost("the MCP connection ended"))))
+  stop(fake)
+}
+
+pub fn a_push_stream_is_confirmed_then_delivers_occurrences_with_their_cursor_test() -> Nil {
+  let fake = events_fake(["--events-page-size", "5"])
+  push_catalogue(fake)
+  let _ = ask(fake, json.object([#("event_heartbeat_ms", json.int(200))]))
+  // A client that works for a session names it on the stream request too.
+  let assert Ok(opened) =
+    client.start_for(
+      transport(fake),
+      10_000,
+      process.self(),
+      Some(client.identity("s-1", "my session")),
+    )
+  let assert Ok(events) = events_wire.list(opened, 5000)
+  let descriptor = event_descriptor(events, "email.received")
+  assert events_wire.delivery(descriptor) == Ok(events_wire.Push)
+  let arguments = json_input("{\"region\":\"eu\"}")
+  // The wait for the confirmation bounds only that: the stream it confirms
+  // stays open past it.
+  let assert Ok(#(stream, confirmed)) =
+    events_wire.stream(opened, descriptor, arguments, None, None, 1000)
+  // A null cursor starts at the watermark, so the confirmation replays
+  // nothing and is due again once the stream would count as dead.
+  assert confirmed.events == []
+  assert confirmed.cursor == Some("cursor-0")
+  assert confirmed.truncated == False
+  assert stream.heartbeat_ms == 1000
+  assert confirmed.next_poll_ms == 3000
+  let assert [post] = requests(fake, "events/stream")
+  assert post.method_header == Some("events/stream")
+  assert post.name_header == Some("email.received")
+  assert post.version == Some(modern)
+  assert dict.get(post.params, "mcp-param-region") == Ok("eu")
+  let params = poll_params(post)
+  assert_session_named(params, "s-1", "my session")
+  assert is_null(field(params, "cursor", decode.dynamic))
+  assert field(params, "arguments", decode.dynamic) == arguments
+  assert decode.run(params, decode.at(["maxEvents"], decode.int))
+    |> result.is_error
+  let declared =
+    field(params, "_meta", decode.dynamic)
+    |> field("io.modelcontextprotocol/clientCapabilities", decode.dynamic)
+    |> field("extensions", decode.dict(decode.string, decode.dynamic))
+  assert dict.keys(declared) == [events_wire.identifier]
+  // A quiet stream sends heartbeats at the watermark, then each occurrence
+  // with the position after it.
+  let assert events_wire.Heartbeat(Some("cursor-0")) = next_notice(stream)
+  process.sleep(1500)
+  emit_email(fake, "evt_1")
+  let assert events_wire.Occurred(event, Some("cursor-1")) =
+    skip_heartbeats(stream)
+  assert event.event_id == "evt_1"
+  assert field(event.data, "subject", decode.string) == "evt_1"
+  // Closing the response is the cancellation over HTTP: no notification.
+  events_wire.close(stream, "unsubscribed")
+  await(
+    fn() {
+      ask(fake, json.object([#("closed_streams", json.null())]))
+      == dynamic.int(1)
+    },
+    "the server never saw the stream close",
+    10_000,
+  )
+  assert requests(fake, "notifications/cancelled") == []
+  client.close(opened)
+  stop(fake)
+}
+
+fn skip_heartbeats(stream: events_wire.Stream) -> events_wire.Notice {
+  case next_notice(stream) {
+    events_wire.Heartbeat(_) -> skip_heartbeats(stream)
+    notice -> notice
+  }
+}
+
+pub fn a_push_stream_reports_how_the_server_ended_it_test() -> Nil {
+  let fake = events_fake(["--events-page-size", "5"])
+  let opened = open(fake)
+  let assert Ok(events) = events_wire.list(opened, 5000)
+  // A type that only polls is refused before anything is sent.
+  let polled = event_descriptor(events, "email.received")
+  let assert Error(client.Invalid(_)) =
+    events_wire.stream(opened, polled, json_input("{}"), None, None, 5000)
+  assert requests(fake, "events/stream") == []
+  push_catalogue(fake)
+  let assert Ok(events) = events_wire.list(opened, 5000)
+  let descriptor = event_descriptor(events, "email.received")
+  // An invalid subscription is answered at once, with the server's code.
+  let unknown = events_wire.Descriptor(..descriptor, name: "gone.away")
+  assert events_wire.stream(opened, unknown, json_input("{}"), None, None, 5000)
+    == Error(client.Rejected(-32_023, "no such event type"))
+  let open_one = fn() {
+    let assert Ok(#(stream, _)) =
+      events_wire.stream(opened, descriptor, json_input("{}"), None, None, 5000)
+    stream
+  }
+  // A recoverable error keeps the stream; `terminated` ends it with the
+  // server's error.
+  let stream = open_one()
+  let error = "{\"code\":-32603,\"message\":\"UpstreamError\"}"
+  signal(
+    fake,
+    json.object([#("notifications/events/error", dynamic_json(error))]),
+  )
+  assert next_notice(stream) == events_wire.Alive
+  let forbidden = "{\"code\":-32024,\"message\":\"Forbidden\"}"
+  signal(
+    fake,
+    json.object([#("notifications/events/terminated", dynamic_json(forbidden))]),
+  )
+  assert next_notice(stream)
+    == events_wire.Over(Error(client.Rejected(-32_024, "Forbidden")))
+  // The final result is a graceful end.
+  let stream = open_one()
+  signal(fake, json.object([#("result", json.null())]))
+  assert next_notice(stream) == events_wire.Over(Ok(Nil))
+  // A cursor that fell out of the replay window opens at a fresh one, and
+  // the confirmation says history was skipped.
+  emit_email(fake, "evt_gone")
+  let _ = ask(fake, json.object([#("event_gap", json.bool(True))]))
+  let assert Ok(#(_, confirmed)) =
+    events_wire.stream(
+      opened,
+      descriptor,
+      json_input("{}"),
+      Some("cursor-0"),
+      None,
+      5000,
+    )
+  assert confirmed.truncated
+  assert confirmed.cursor == Some("cursor-1")
+  client.close(opened)
+  stop(fake)
+}
+
+/// A manager for one push subscription of `owner` on the fake.
+fn push_manager(
+  fake: Fake,
+  db: store.Store,
+  scope: storage.Storage,
+  owner: String,
+  cursor: Option(String),
+) -> #(events_ledger.Subscription, process.Pid) {
+  filtered_push_manager(fake, db, scope, owner, cursor, None)
+}
+
+/// A manager for one push subscription of `owner` on the fake. With
+/// `frames`, the subscription has a filter, and each batch its kernel would
+/// decide on is sent there.
+fn filtered_push_manager(
+  fake: Fake,
+  db: store.Store,
+  scope: storage.Storage,
+  owner: String,
+  cursor: Option(String),
+  frames: Option(Subject(json.Json)),
+) -> #(events_ledger.Subscription, process.Pid) {
+  let assert Ok(sub) =
+    events_ledger.create(
+      scope,
+      owner,
+      "fake",
+      "fingerprint",
+      "email.received",
+      "{\"region\":\"eu\"}",
+      None,
+      events_wire.Batch([], cursor, False, False, 0),
+      events_ledger.default_limits(),
+    )
+  case frames {
+    Some(_) -> {
+      let assert Ok(_) =
+        events_ledger.set_filter(scope, owner, sub.id, Some("filter"))
+      Nil
+    }
+    None -> Nil
+  }
+  set_next_at(db, owner, 0)
+  let host =
+    events_manager.Host(
+      scope,
+      inbox.extension_inbox(),
+      fn(connection, session) {
+        selection.deliverable_in(scope, connection, session, "mcp")
+      },
+      sdk_kernel.Events(post: fn(_, _, _) { Ok(Nil) }),
+    )
+  let seams =
+    events_manager.Seams(
+      fn(_) { Ok(events_config_for(fake.url)) },
+      fn(_) { events_manager.Polling },
+      fn(_, _, payload) {
+        case frames {
+          Some(frames) -> process.send(frames, payload)
+          None -> Nil
+        }
+        Ok(Nil)
+      },
+    )
+  let assert Ok(manager) = events_manager.start_with(host, seams)
+  #(sub, manager.pid)
+}
+
+fn stream_cursors(fake: Fake) -> List(Option(String)) {
+  list.map(requests(fake, "events/stream"), fn(entry) {
+    field(poll_params(entry), "cursor", decode.optional(decode.string))
+  })
+}
+
+pub fn events_manager_streams_a_push_type_and_reopens_from_the_saved_cursor_test() -> Nil {
+  let fake = events_fake(["--events-page-size", "5"])
+  push_catalogue(fake)
+  let #(db, scope) = events_store(["streamed"])
+  let #(sub, manager) =
+    push_manager(fake, db, scope, "streamed", Some("cursor-0"))
+  await(fn() { open_streams(fake, 1) }, "no stream was opened", 10_000)
+  emit_email(fake, "evt_1")
+  await(
+    fn() { list.length(notices(db, "streamed")) == 1 },
+    "a pushed occurrence did not reach the inbox",
+    10_000,
+  )
+  let assert Ok(Some(after)) = events_ledger.get(scope, "streamed", sub.id)
+  assert after.cursor == Some("cursor-1")
+  assert requests(fake, "events/poll") == []
+  // The server ends the stream: it opens again from the saved cursor, and
+  // what happened meanwhile arrives once.
+  signal(fake, json.object([#("result", json.null())]))
+  emit_email(fake, "evt_2")
+  await(
+    fn() { list.length(notices(db, "streamed")) == 2 },
+    "the reopened stream did not deliver what it missed",
+    20_000,
+  )
+  assert stream_cursors(fake) == [Some("cursor-0"), Some("cursor-1")]
+  let assert [_, #(_, missed)] = notices(db, "streamed")
+  assert string.contains(missed, "evt_2")
+  assert !string.contains(missed, "evt_1")
+  end_manager(manager)
+  assert store.close(db) == Ok(Nil)
+  stop(fake)
+}
+
+/// A batch the ledger did not take closes its stream, which opens again,
+/// rather than counting the occurrences as delivered. Here the session
+/// stopped taking MCP events after its stream opened, so the ledger skipped
+/// the batch of an event type without replay.
+pub fn events_manager_a_batch_the_ledger_did_not_take_reopens_its_stream_test() -> Nil {
+  let fake = events_fake(["--events-page-size", "5"])
+  push_catalogue(fake)
+  let _ = ask(fake, json.object([#("event_null_cursor", json.bool(True))]))
+  let #(db, scope) = events_store(["revoked"])
+  let #(sub, manager) = push_manager(fake, db, scope, "revoked", None)
+  // The stream's opening notice is settled once the due time moves out by
+  // the stream's quiet time; until then a revoked session would refuse it too.
+  await(
+    fn() {
+      case events_ledger.get(scope, "revoked", sub.id) {
+        Ok(Some(row)) -> row.next_at > albedo_clock.system_ms() + 30_000
+        _ -> False
+      }
+    },
+    "the opened stream was not settled",
+    10_000,
+  )
+  let assert Ok(_) =
+    store.writing(db, fn(connection) {
+      let _ = extension_sql.create_session_extensions(db: connection)
+      selection_sql.set_extension_enabled(
+        db: connection,
+        session: "revoked",
+        name: "mcp",
+        enabled: 0,
+      )
+    })
+  emit_email(fake, "evt_1")
+  await(
+    fn() { list.length(requests(fake, "events/stream")) >= 2 },
+    "a batch the ledger did not take left its stream open",
+    10_000,
+  )
+  assert notices(db, "revoked") == []
+  end_manager(manager)
+  assert store.close(db) == Ok(Nil)
+  stop(fake)
+}
+
+pub fn events_manager_unknown_stream_notices_refresh_liveness_test() -> Nil {
+  let fake = events_fake(["--events-page-size", "5"])
+  push_catalogue(fake)
+  let _ = ask(fake, json.object([#("event_heartbeat_ms", json.int(1000))]))
+  let #(db, scope) = events_store(["alive"])
+  let #(_, manager) = push_manager(fake, db, scope, "alive", Some("cursor-0"))
+  await(fn() { open_streams(fake, 1) }, "no stream was opened", 10_000)
+  let _ = ask(fake, json.object([#("streams_silent", json.bool(True))]))
+  // Make the stale due time observable. Only Alive notices can now keep the
+  // stream from being closed by the manager's next tick.
+  set_next_at(db, "alive", 0)
+  let notice = json.object([#("notifications/events/unknown", json.null())])
+  signal(fake, notice)
+  let deadline = albedo_clock.monotonic_ms() + 1500
+  await(
+    fn() { albedo_clock.monotonic_ms() >= deadline },
+    "first liveness interval",
+    2000,
+  )
+  signal(fake, notice)
+  let deadline = albedo_clock.monotonic_ms() + 1500
+  await(
+    fn() { albedo_clock.monotonic_ms() >= deadline },
+    "second liveness interval",
+    2000,
+  )
+  signal(fake, notice)
+  let deadline = albedo_clock.monotonic_ms() + 1500
+  await(
+    fn() { albedo_clock.monotonic_ms() >= deadline },
+    "third liveness interval",
+    2000,
+  )
+  assert list.length(requests(fake, "events/stream")) == 1
+  end_manager(manager)
+  assert store.close(db) == Ok(Nil)
+  stop(fake)
+}
+
+pub fn events_manager_reopens_a_silent_stream_and_pauses_a_terminated_one_test() -> Nil {
+  let fake = events_fake(["--events-page-size", "5"])
+  push_catalogue(fake)
+  // The smallest grant the client waits for: dead after three seconds.
+  let _ = ask(fake, json.object([#("event_heartbeat_ms", json.int(1000))]))
+  let #(db, scope) = events_store(["silent"])
+  let #(sub, manager) =
+    push_manager(fake, db, scope, "silent", Some("cursor-0"))
+  await(fn() { open_streams(fake, 1) }, "no stream was opened", 10_000)
+  let _ = ask(fake, json.object([#("streams_silent", json.bool(True))]))
+  await(
+    fn() { list.length(requests(fake, "events/stream")) >= 2 },
+    "a silent stream was never declared dead",
+    20_000,
+  )
+  let _ = ask(fake, json.object([#("streams_silent", json.bool(False))]))
+  await(fn() { open_streams(fake, 1) }, "the stream was not reopened", 10_000)
+  let forbidden = "{\"code\":-32024,\"message\":\"Forbidden\"}"
+  signal(
+    fake,
+    json.object([#("notifications/events/terminated", dynamic_json(forbidden))]),
+  )
+  await(
+    fn() {
+      case events_ledger.get(scope, "silent", sub.id) {
+        Ok(Some(paused)) -> paused.status == events_ledger.Paused
+        _ -> False
+      }
+    },
+    "a terminated subscription was not paused",
+    10_000,
+  )
+  let assert Ok(Some(paused)) = events_ledger.get(scope, "silent", sub.id)
+  assert paused.detail
+    == Some("the MCP server refused the request (-32024): Forbidden")
+  end_manager(manager)
+  assert store.close(db) == Ok(Nil)
+  stop(fake)
+}
+
+fn terminate(fake: Fake, error: String) -> Nil {
+  signal(
+    fake,
+    json.object([#("notifications/events/terminated", dynamic_json(error))]),
+  )
+}
+
+fn streams_requested(fake: Fake, count: Int) -> Bool {
+  list.length(requests(fake, "events/stream")) == count
+}
+
+fn paused(scope: storage.Storage, owner: String, id: String) -> Bool {
+  case events_ledger.get(scope, owner, id) {
+    Ok(Some(sub)) -> sub.status == events_ledger.Paused
+    _ -> False
+  }
+}
+
+pub fn events_manager_lists_again_when_the_server_withdraws_a_type_test() -> Nil {
+  let fake = events_fake(["--events-page-size", "5"])
+  push_catalogue(fake)
+  let #(db, scope) = events_store(["withdrawn"])
+  let #(sub, manager) =
+    push_manager(fake, db, scope, "withdrawn", Some("cursor-0"))
+  await(fn() { open_streams(fake, 1) }, "no stream was opened", 10_000)
+  let listed = list.length(requests(fake, "events/list"))
+  // Removed (NotFound) while the type is still listed: the event types are
+  // listed again and the stream opens again from the saved cursor, with
+  // nothing failed.
+  terminate(fake, "{\"code\":-32023,\"message\":\"NotFound\"}")
+  await(fn() { streams_requested(fake, 2) }, "it was not opened again", 10_000)
+  await(fn() { open_streams(fake, 1) }, "the stream did not open", 10_000)
+  assert list.length(requests(fake, "events/list")) > listed
+  assert stream_cursors(fake) == [Some("cursor-0"), Some("cursor-0")]
+  let assert Ok(Some(after)) = events_ledger.get(scope, "withdrawn", sub.id)
+  assert after.status == events_ledger.Active
+  assert after.failures == 0
+  // After an occurrence, a change in place (Unsupported) is followed too.
+  emit_email(fake, "evt_1")
+  await(
+    fn() { list.length(notices(db, "withdrawn")) == 1 },
+    "the reopened stream did not deliver",
+    10_000,
+  )
+  terminate(fake, "{\"code\":-32026,\"message\":\"Unsupported\"}")
+  await(fn() { streams_requested(fake, 3) }, "it was not opened again", 10_000)
+  await(fn() { open_streams(fake, 1) }, "the stream did not open", 10_000)
+  assert list.last(stream_cursors(fake)) == Ok(Some("cursor-1"))
+  // A second withdrawal with no occurrence since pauses, saying why.
+  terminate(fake, "{\"code\":-32023,\"message\":\"NotFound\"}")
+  await(
+    fn() { paused(scope, "withdrawn", sub.id) },
+    "a repeated withdrawal was followed round",
+    10_000,
+  )
+  let assert Ok(Some(stopped)) = events_ledger.get(scope, "withdrawn", sub.id)
+  assert stopped.detail
+    == Some(
+      "the MCP server refused the request (-32023): the event type was removed or changed in place: NotFound",
+    )
+  assert streams_requested(fake, 3)
+  end_manager(manager)
+  assert store.close(db) == Ok(Nil)
+  stop(fake)
+}
+
+pub fn events_manager_pauses_a_stream_whose_type_is_no_longer_listed_test() -> Nil {
+  let fake = events_fake(["--events-page-size", "5"])
+  push_catalogue(fake)
+  let #(db, scope) = events_store(["gone"])
+  let #(sub, manager) = push_manager(fake, db, scope, "gone", Some("cursor-0"))
+  await(fn() { open_streams(fake, 1) }, "no stream was opened", 10_000)
+  let _ =
+    ask(fake, json.object([#("event_types", json.preprocessed_array([]))]))
+  terminate(fake, "{\"code\":-32023,\"message\":\"NotFound\"}")
+  await(
+    fn() { paused(scope, "gone", sub.id) },
+    "a removed type was not paused",
+    10_000,
+  )
+  let assert Ok(Some(stopped)) = events_ledger.get(scope, "gone", sub.id)
+  assert stopped.detail
+    == Some(
+      "the MCP server refused the request (-32023): the event type was removed or changed in place: event type is no longer offered",
+    )
+  assert streams_requested(fake, 1)
+  assert requests(fake, "events/poll") == []
+  end_manager(manager)
+  assert store.close(db) == Ok(Nil)
+  stop(fake)
+}
+
+pub fn events_manager_reopens_a_type_without_replay_from_null_test() -> Nil {
+  let fake = events_fake(["--events-page-size", "5"])
+  catalogue(fake, "[\"push\"]")
+  let _ = ask(fake, json.object([#("event_null_cursor", json.bool(True))]))
+  let #(db, scope) = events_store(["replayless"])
+  // Saved at a position, then streamed by a server that sends null cursors.
+  let #(sub, manager) =
+    push_manager(fake, db, scope, "replayless", Some("cursor-0"))
+  await(fn() { open_streams(fake, 1) }, "no stream was opened", 10_000)
+  emit_email(fake, "evt_1")
+  await(
+    fn() { list.length(notices(db, "replayless")) == 1 },
+    "a pushed occurrence did not reach the inbox",
+    10_000,
+  )
+  let assert Ok(Some(after)) = events_ledger.get(scope, "replayless", sub.id)
+  assert after.cursor == None
+  // A null cursor is no position: it replaces the saved one, and the stream
+  // opens again from null.
+  signal(fake, json.object([#("result", json.null())]))
+  await(fn() { streams_requested(fake, 2) }, "it was not opened again", 20_000)
+  assert stream_cursors(fake) == [Some("cursor-0"), None]
+  // What the server sent before it opened again is gone, so the next letter
+  // warns of the gap.
+  await(fn() { open_streams(fake, 1) }, "the stream did not open", 10_000)
+  emit_email(fake, "evt_2")
+  await(
+    fn() { list.length(notices(db, "replayless")) == 2 },
+    "the reopened stream did not deliver",
+    10_000,
+  )
+  let assert [_, #(_, body)] = notices(db, "replayless")
+  assert string.contains(body, "occurrences may be missing")
+  end_manager(manager)
+  assert store.close(db) == Ok(Nil)
+  stop(fake)
+}
+
+/// While a filtered push subscription's batch waits for its kernel's
+/// decision, its stream stays open: an occurrence of a type without replay
+/// sent meanwhile settles once the decision commits. Defect: the stream
+/// closes for the decision and opens again from null, so that occurrence is
+/// gone without a word.
+pub fn a_filtered_stream_stays_open_while_its_batch_is_decided_test() -> Nil {
+  let fake = events_fake(["--events-page-size", "5"])
+  catalogue(fake, "[\"push\"]")
+  let _ = ask(fake, json.object([#("event_null_cursor", json.bool(True))]))
+  let #(db, scope) = events_store(["decided"])
+  let frames = process.new_subject()
+  let #(sub, manager) =
+    filtered_push_manager(fake, db, scope, "decided", None, Some(frames))
+  await(fn() { open_streams(fake, 1) }, "no stream was opened", 10_000)
+  emit_email(fake, "evt_1")
+  let assert Ok(first) = process.receive(frames, 10_000)
+  assert frame_events(first) == ["evt_1"]
+  // Sent while the kernel decides, by a server that cannot replay it.
+  emit_email(fake, "evt_2")
+  let assert Ok(_) =
+    events_ledger.decide(
+      scope,
+      inbox.extension_inbox(),
+      fn(connection, session) {
+        selection.deliverable_in(scope, connection, session, "mcp")
+      },
+      "decided",
+      sub.id,
+      frame_nonce(first),
+      ["evt_1"],
+    )
+  let assert Ok(second) = process.receive(frames, 10_000)
+  assert frame_events(second) == ["evt_2"]
+  assert streams_requested(fake, 1)
+  assert list.length(notices(db, "decided")) == 1
+  end_manager(manager)
+  assert store.close(db) == Ok(Nil)
+  stop(fake)
+}
+
+/// A request refused because the listed event types are out of date is
+/// asked again in the mode the new listing gives: a stream refused when the
+/// type now only polls is polled, and a poll refused when it now only pushes
+/// opens a stream. Defect: the retry keeps the old mode, which the client
+/// refuses itself, so a subscription that could go on is paused.
+pub fn a_request_is_asked_again_in_the_mode_listed_again_test() -> Nil {
+  list.each(
+    [
+      #(-32_026, "Unsupported", "[\"push\"]", "[\"poll\"]", "events/poll"),
+      #(
+        -32_020,
+        "Header mismatch: Mcp-Name",
+        "[\"push\"]",
+        "[\"poll\"]",
+        "events/poll",
+      ),
+      #(-32_026, "Unsupported", "[\"poll\"]", "[\"push\"]", "events/stream"),
+    ],
+    fn(change) {
+      asked_again_after(change.0, change.1, change.2, change.3, change.4)
+    },
+  )
+}
+
+fn asked_again_after(
+  code: Int,
+  message: String,
+  before: String,
+  after: String,
+  method_name: String,
+) -> Nil {
+  let fake = events_fake(["--events-page-size", "5"])
+  catalogue(fake, before)
+  let _ =
+    ask(
+      fake,
+      json.object([
+        #(
+          "event_error",
+          json.object([
+            #("code", json.int(code)),
+            #("message", json.string(message)),
+          ]),
+        ),
+        #("event_types_after", email_types(after)),
+      ]),
+    )
+  let #(db, scope) = events_store(["switched"])
+  let #(sub, manager) =
+    push_manager(fake, db, scope, "switched", Some("cursor-0"))
+  await(
+    fn() {
+      case events_ledger.get(scope, "switched", sub.id) {
+        Ok(Some(row)) -> row.next_at > 0
+        _ -> False
+      }
+    },
+    "the refused request was not settled",
+    10_000,
+  )
+  let assert Ok(Some(settled)) = events_ledger.get(scope, "switched", sub.id)
+  assert settled.status == events_ledger.Active
+  assert settled.failures == 0
+  assert list.length(requests(fake, "events/list")) == 2
+  assert list.length(requests(fake, method_name)) == 1
+  end_manager(manager)
+  assert store.close(db) == Ok(Nil)
+  stop(fake)
+}
+
+/// A held request answered 404 for its session ends the connection, as any
+/// other request's does, so its owner opens a new one instead of reusing a
+/// session the server forgot.
+pub fn a_held_request_told_its_session_is_gone_ends_the_connection_test() -> Nil {
+  let fake = fake([])
+  let opened = open(fake)
+  let down = process.monitor(client.pid(opened))
+  // The fake forgets the session at the next tools/call.
+  let _ = ask(fake, json.object([#("expire", json.null())]))
+  let heard = process.new_subject()
+  let params =
+    json.object([
+      #("name", json.string("echo")),
+      #("arguments", json.object([#("message", json.string("held"))])),
+    ])
+    |> json.to_string
+  let assert Ok(_) =
+    client.hold(
+      opened,
+      "tools/call",
+      params,
+      [],
+      [],
+      events_wire.stream_intake,
+      process.send(heard, _),
+    )
+  assert process.receive(heard, 10_000)
+    == Ok(
+      held_requests.Ended(
+        Error(client.Lost("the MCP server ended the session")),
+      ),
+    )
+  let assert Ok(Nil) =
+    process.new_selector()
+    |> process.select_specific_monitor(down, fn(_) { Nil })
+    |> process.selector_receive(10_000)
+  stop(fake)
 }

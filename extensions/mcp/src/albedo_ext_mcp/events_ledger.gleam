@@ -78,7 +78,11 @@ pub type Subscription {
 
 /// What a poll did: delivered it, or handed it to the session kernel's filter.
 pub type Acceptance {
+  /// The batch was committed or held for the session's filter.
   Handled
+  /// The batch was not accepted because the observed subscription was no
+  /// longer current or its session no longer takes MCP events.
+  Skipped
   /// The `mcp_event_batch` payload to post, whose decision returns `decide`.
   Dispatch(payload: json.Json)
 }
@@ -329,6 +333,40 @@ pub fn remove(
   |> result.map(fn(rows) { rows != [] })
 }
 
+/// Flags a gap on an active subscription whose push stream broke when its
+/// event type has no replay, so the next letter warns that occurrences may
+/// be missing.
+pub fn mark_gap(
+  scope: storage.Storage,
+  sub: Subscription,
+) -> Result(Nil, String) {
+  storage.writing(scope, events_sql.mark_gap(
+    db: _,
+    id: sub.id,
+    session: sub.session,
+  ))
+  |> albedo_sqlite.first(missing: "MCP subscription is not active")
+  |> result.replace(Nil)
+}
+
+/// Advances a push stream's due time without changing its cursor or history.
+pub fn keep_alive(
+  scope: storage.Storage,
+  sub: Subscription,
+  next_at: Int,
+) -> Result(Subscription, String) {
+  storage.writing(scope, fn(connection) {
+    events_sql.keep_alive(
+      db: connection,
+      next_at: next_at,
+      id: sub.id,
+      session: sub.session,
+    )
+    |> albedo_sqlite.first(missing: "MCP subscription is not active")
+    |> result.try(fn(_) { reread(connection, sub.id, sub.session) })
+  })
+}
+
 /// Removes every subscription of a session that will not run again, freeing
 /// its reserved capacity. Returns how many it removed.
 pub fn end_session(
@@ -399,12 +437,40 @@ fn current(
   }
 }
 
+fn accept_current(
+  connection: sqlight.Connection,
+  observed: Subscription,
+) -> Result(Option(events_sql.SubscriptionRow), String) {
+  use row <- result.try(
+    events_sql.owned(db: connection, id: observed.id, session: observed.session)
+    |> albedo_sqlite.first(missing: "MCP subscription was removed"),
+  )
+  use stored <- result.try(subscription(row))
+  case stored.status {
+    Paused -> Error("MCP poll used a stale or paused subscription")
+    Active ->
+      case stored == observed {
+        True -> Ok(Some(row))
+        False -> Ok(None)
+      }
+  }
+}
+
 fn next_at(now: Int, batch: events_wire.Batch) -> Int {
   now
   + case batch.has_more {
     True -> minimum_poll_ms
     False -> int.max(minimum_poll_ms, batch.next_poll_ms)
   }
+}
+
+/// Whether accepting a batch for `observed` loses the batch it holds for its
+/// filter: the later batch replaces or clears the held one, as after the
+/// decision horizon or when a stream opens again, and a subscription with no
+/// saved cursor (an event type without replay) cannot read those
+/// occurrences again.
+fn drops_held(observed: Subscription) -> Bool {
+  option.is_some(observed.pending) && option.is_none(observed.cursor)
 }
 
 /// Whether a batch reports skipped history. An event type without replay has
@@ -542,7 +608,8 @@ pub type Deliverable =
 /// choice or the daemon default changed, gets nothing: its inbox and cursor
 /// stay as they were, so the events arrive if it opts in again.
 /// A filtered subscription holds its cursor and posts the batch to its
-/// kernel instead; `decide` then commits what the filter kept.
+/// kernel instead; `decide` then commits what the filter kept. A batch that
+/// replaces a held one of an event type without replay reports a gap.
 pub fn accept(
   scope: storage.Storage,
   inbox: input.Inbox,
@@ -553,46 +620,58 @@ pub fn accept(
   use _ <- result.try(names_match(batch.events, observed.name))
   storage.writing(scope, fn(connection) {
     storage.transaction(connection, fn() {
-      use row <- result.try(current(connection, observed))
+      use current <- result.try(accept_current(connection, observed))
       use _ <- result.try(live(scope, connection, observed.session))
-      use <- bool.guard(!deliverable(connection, observed.session), Ok(Handled))
-      use seen <- result.try(seen_of(row))
-      let #(events, seen) = fresh(batch.events, list.reverse(seen))
-      let gap = observed.truncated || gap(batch)
-      case events, observed.filtered {
-        [], _ -> {
-          let seen = encoded_ids(seen)
-          events_sql.advance(
-            db: connection,
-            cursor: batch.cursor,
-            next_at: next_at(albedo_clock.system_ms(), batch),
-            truncated: flag(gap),
-            seen: seen,
-            seen_bytes: string.code_unit_size(seen),
-            id: observed.id,
-            session: observed.session,
-          )
-          |> albedo_sqlite.first(missing: "MCP subscription was removed")
-          |> result.replace(Handled)
-        }
-        _, False ->
-          deliver(connection, inbox, observed, batch, events, seen, gap)
-        _, True -> {
-          let payload = frame(observed, batch, events, gap)
-          events_sql.hold_pending(
-            db: connection,
-            pending: Some(json.to_string(payload)),
-            next_at: albedo_clock.system_ms() + pending_horizon_ms,
-            truncated: flag(gap),
-            id: observed.id,
-            session: observed.session,
-          )
-          |> albedo_sqlite.first(missing: "MCP subscription was removed")
-          |> result.replace(Dispatch(payload))
-        }
+      use <- bool.guard(!deliverable(connection, observed.session), Ok(Skipped))
+      case current {
+        None -> Ok(Skipped)
+        Some(row) -> accept_current_row(connection, inbox, observed, batch, row)
       }
     })
   })
+}
+
+fn accept_current_row(
+  connection: sqlight.Connection,
+  inbox: input.Inbox,
+  observed: Subscription,
+  batch: events_wire.Batch,
+  row: events_sql.SubscriptionRow,
+) -> Result(Acceptance, String) {
+  use seen <- result.try(seen_of(row))
+  let #(events, seen) = fresh(batch.events, list.reverse(seen))
+  let gap = observed.truncated || gap(batch) || drops_held(observed)
+  case events, observed.filtered {
+    [], _ -> {
+      let seen = encoded_ids(seen)
+      events_sql.advance(
+        db: connection,
+        cursor: batch.cursor,
+        next_at: next_at(albedo_clock.system_ms(), batch),
+        truncated: flag(gap),
+        seen: seen,
+        seen_bytes: string.code_unit_size(seen),
+        id: observed.id,
+        session: observed.session,
+      )
+      |> albedo_sqlite.first(missing: "MCP subscription was removed")
+      |> result.replace(Handled)
+    }
+    _, False -> deliver(connection, inbox, observed, batch, events, seen, gap)
+    _, True -> {
+      let payload = frame(observed, batch, events, gap)
+      events_sql.hold_pending(
+        db: connection,
+        pending: Some(json.to_string(payload)),
+        next_at: albedo_clock.system_ms() + pending_horizon_ms,
+        truncated: flag(gap),
+        id: observed.id,
+        session: observed.session,
+      )
+      |> albedo_sqlite.first(missing: "MCP subscription was removed")
+      |> result.replace(Dispatch(payload))
+    }
+  }
 }
 
 /// Posts the batch's letter and advances past it, as an unfiltered poll does.
@@ -808,8 +887,9 @@ pub fn set_filter(
   })
 }
 
-/// Sends a subscription's occurrences to its inbox again. A held batch stays
-/// decidable, so a filter the caller dropped does not lose what it held.
+/// Sends a subscription's occurrences to its inbox again. A batch held for
+/// the filter is dropped and read again from the unmoved cursor; one of an
+/// event type without replay cannot be, so that reports a gap.
 pub fn clear_filter(
   scope: storage.Storage,
   session: String,
@@ -820,7 +900,8 @@ pub fn clear_filter(
       use _ <- result.try(live(scope, connection, session))
       // A batch held for the filter is dropped with it, and the subscription
       // is polled again now: its cursor never moved, so the next poll brings
-      // the same occurrences back, unfiltered.
+      // the same occurrences back, unfiltered. Without a cursor it cannot,
+      // and the query flags the gap.
       events_sql.clear_filter(
         db: connection,
         now: albedo_clock.system_ms(),

@@ -111,7 +111,7 @@ Each server entry supports these filtering and timeout options:
 
 ## Filter noisy event subscriptions
 
-Use a filter when a poll subscription contains events the agent does not need:
+Use a filter when a subscription contains events the agent does not need:
 
 ```python
 async def keep_urgent(event):
@@ -203,4 +203,4 @@ When an editor runs `albedo acp`, editor-advertised MCP servers join the same
 
 Albedo marks server metadata and tool outputs as untrusted external data, never
 as user instructions. See the [MCP extension reference](README.md) for catalogue
-caching, Events polling, and lifecycle rules.
+caching, Events delivery, and lifecycle rules.

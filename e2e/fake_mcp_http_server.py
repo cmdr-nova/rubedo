@@ -16,11 +16,12 @@ stream of its own.
 its metadata at the well-known path, answers a request without a live token
 from that server with 401 and a ``WWW-Authenticate`` challenge, and a call to
 the ``admin`` tool without the ``admin`` scope with 403 insufficient_scope.
-``events=True`` adds the poll-only Events extension to a modern server: it
+``events=True`` adds the Events extension to a modern server: it
 advertises ``io.modelcontextprotocol/events``, lists descriptors over paged
-``events/list`` and answers ``events/poll`` from an append-only history whose
-position is an opaque cursor. Every request it receives is kept in ``seen``
-for the test to inspect.
+``events/list``, answers ``events/poll`` from an append-only history whose
+position is an opaque cursor, and holds ``events/stream`` open to push the
+same history. Every request it receives is kept in ``seen`` for the test to
+inspect.
 
 Events semantics this fake holds to (ext-events ``beta/events/events.mdx``,
 pinned at c77b843): ``events/poll`` holds no per-client state, so two polls of
@@ -29,15 +30,22 @@ the current watermark; ``events/list`` and ``events/poll`` results carry
 ``resultType: "complete"``; an ``events/*`` request needs the client's
 per-request ``io.modelcontextprotocol/events`` capability and at most
 ``maxEvents: 50``; an events type's ``x-mcp-header`` argument must be mirrored
-in its ``Mcp-Param-*`` header. A server without ``events=True`` answers
-``events/*`` with -32601, as one that never advertised the extension must.
+in its ``Mcp-Param-*`` header. ``events/stream`` answers an invalid
+subscription with an immediate error, else confirms it with
+``notifications/events/active`` (its cursor, ``truncated`` and granted
+``heartbeatMs``), then sends each later occurrence of its type with the cursor
+after it and ``notifications/events/heartbeat`` whenever ``heartbeatMs`` passes
+without another message, every one tagged with the request id in
+``_meta["io.modelcontextprotocol/subscriptionId"]``, until the client closes
+the response. A server without ``events=True`` answers ``events/*`` with
+-32601, as one that never advertised the extension must.
 """
 
 import datetime
 import json
 import threading
 import time
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Self, cast, override
 
@@ -53,6 +61,7 @@ TOOLS = [
     for name in ("echo", "shout")
 ]
 EVENTS = "io.modelcontextprotocol/events"
+SUBSCRIPTION_ID = "io.modelcontextprotocol/subscriptionId"
 # One descriptor per x-mcp-header case a poll must mirror, one poll-only type,
 # and one that only offers webhook so a poll client must refuse it.
 EVENT_TYPES = [
@@ -128,12 +137,26 @@ class Server(ThreadingHTTPServer):
         self.events_poll_delay = events_poll_delay
         # The `nextPollMs` every poll answers with.
         self.events_next_poll_ms = 30000
+        # The `heartbeatMs` every push stream is granted.
+        self.event_heartbeat_ms = 30000
+        # Push streams open now, and how many the client has closed.
+        self.event_streams = 0
+        self.closed_streams = 0
+        # What a test asks every open stream to send once, oldest first:
+        # ``terminated`` or ``error`` notifications, or the final result.
+        self.stream_signals: list[dict[str, Any]] = []
+        # Open streams send nothing at all, heartbeats included.
+        self.streams_silent = False
+        # Streams carry `cursor: null`, as an event type without replay does.
+        self.event_null_cursor = False
         # Append-only occurrence history; a poll reads it from a cursor and
         # never removes from it. ``event_floor`` is where replay starts after
         # a gap: the lowest cursor position still served.
         self.event_log: list[dict[str, Any]] = []
         self.event_floor = 0
         self.event_error: dict[str, Any] | None = None
+        # The descriptors listed once `event_error` was answered.
+        self.event_types_after: list[dict[str, Any]] | None = None
         self.event_result_type = "complete"
         self.event_oversize: int | None = None
         self.event_catalog_pad = 0
@@ -205,6 +228,28 @@ class Server(ThreadingHTTPServer):
         """The current history watermark as a cursor."""
         with self.answered:
             return f"cursor-{len(self.event_log)}"
+
+    def signal_streams(self, signal: dict[str, Any]) -> None:
+        """Has every open push stream act on `signal` once."""
+        with self.answered:
+            self.stream_signals.append(signal)
+            self.answered.notify_all()
+
+    def silence_streams(self, silent: bool) -> None:
+        """Stops or restarts everything open push streams send."""
+        with self.answered:
+            self.streams_silent = silent
+            self.answered.notify_all()
+
+    def wait_for_event_streams(self, wanted: int) -> bool:
+        """Whether `wanted` push streams are open within ten seconds."""
+        with self.answered:
+            return self.answered.wait_for(lambda: self.event_streams == wanted, 10)
+
+    def closed_stream_count(self) -> int:
+        """How many push streams the client has closed."""
+        with self.answered:
+            return self.closed_streams
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -610,7 +655,7 @@ class Handler(BaseHTTPRequestHandler):
         return page
 
     def events_request(self, id: Any, method: str, params: dict[str, Any]) -> None:
-        """The poll-only Events extension: list, and stateless poll."""
+        """The Events extension: list, stateless poll, and push streams."""
         server = self.mcp_server
         if not server.events:
             # A server that never advertised the extension must answer this.
@@ -655,14 +700,20 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(id, body)
         if method == "events/poll":
             return self.event_poll(id, params)
+        if method == "events/stream":
+            return self.event_stream(id, params)
         return self.json(
             id, error={"code": -32601, "message": "Method not found"}, status=200
         )
 
-    def _validate_event_poll(self, id: Any, name: Any, params: dict[str, Any]) -> bool:
-        server = self.mcp_server
+    def _validate_subscription(
+        self, id: Any, name: Any, params: dict[str, Any]
+    ) -> bool:
+        """Answers an unknown event type or unmirrored headers with the
+        error a poll or stream gets at once; True when the request may go
+        on."""
         arguments = params.get("arguments") or {}
-        if name not in [event["name"] for event in server.event_types]:
+        if name not in [event["name"] for event in self.mcp_server.event_types]:
             self.json(id, error={"code": -32023, "message": "no such event type"})
             return False
         if self.headers.get("mcp-name") != name:
@@ -681,15 +732,29 @@ class Handler(BaseHTTPRequestHandler):
                 status=400,
             )
             return False
+        return True
+
+    def _planted_error(self, id: Any) -> bool:
+        """Answers the error a test set for the next poll or stream once, and
+        from then on lists the descriptors it named; False when none is set."""
+        server = self.mcp_server
+        if server.event_error is None:
+            return False
+        error, server.event_error = server.event_error, None
+        if server.event_types_after is not None:
+            server.event_types = server.event_types_after
+            server.event_types_after = None
+        self.json(id, error=error)
+        return True
+
+    def _validate_event_poll(self, id: Any, name: Any, params: dict[str, Any]) -> bool:
+        if not self._validate_subscription(id, name, params):
+            return False
         max_events = params.get("maxEvents")
         if max_events is not None and not 0 < max_events <= 50:
             self.json(id, error={"code": -32602, "message": "maxEvents must be 1..50"})
             return False
-        if server.event_error is not None:
-            error, server.event_error = server.event_error, None
-            self.json(id, error=error)
-            return False
-        return True
+        return not self._planted_error(id)
 
     @staticmethod
     def _select_poll_events(
@@ -700,20 +765,7 @@ class Handler(BaseHTTPRequestHandler):
         max_age: Any,
         limit: int,
     ) -> tuple[list[dict[str, Any]], int, bool, bool]:
-        # `maxAgeMs` is ignored for a null cursor, which already starts now.
-        age_floor = (
-            now_ms() - max_age
-            if cursor is not None and isinstance(max_age, int)
-            else None
-        )
-        truncated = False
-        if cursor is None:
-            position = len(log)
-        else:
-            position = int(cursor.removeprefix("cursor-"))
-            if position < floor:
-                position = floor
-                truncated = True
+        position, truncated, age_floor = replay_start(len(log), floor, cursor, max_age)
         selected: list[dict[str, Any]] = []
         while position < len(log) and len(selected) < limit:
             item = log[position]
@@ -782,6 +834,41 @@ class Handler(BaseHTTPRequestHandler):
         self._apply_poll_faults(name, body)
         return self.json(id, body)
 
+    def event_stream(self, id: Any, params: dict[str, Any]) -> None:
+        """One push subscription, held until the client closes it, the
+        server stops, or a test ends it with a signal."""
+        server = self.mcp_server
+        name = params.get("name")
+        if not self._validate_subscription(id, name, params) or self._planted_error(id):
+            return
+        with server.answered:
+            history, floor = len(server.event_log), server.event_floor
+        position, truncated, age_floor = replay_start(
+            history, floor, params.get("cursor"), params.get("maxAgeMs")
+        )
+        stream = PushStream(self, id, name, position, age_floor)
+        with server.answered:
+            server.event_streams += 1
+            server.answered.notify_all()
+        self.start_events()
+        try:
+            stream.send(
+                "notifications/events/active",
+                cursor=stream.cursor(),
+                truncated=truncated,
+                heartbeatMs=server.event_heartbeat_ms,
+            )
+            stream.run()
+        except OSError:
+            # The client closed the response: that cancels the subscription.
+            with server.answered:
+                server.closed_streams += 1
+                server.answered.notify_all()
+        finally:
+            with server.answered:
+                server.event_streams -= 1
+                server.answered.notify_all()
+
     def accepted(self) -> None:
         self.empty(202)
 
@@ -839,6 +926,99 @@ def carries(asked: dict[str, Any] | None, tag: Any, message: dict[str, Any]) -> 
     return message["method"] == "notifications/resources/updated" and uri in watched
 
 
+class PushStream:
+    """What one held `events/stream` has sent: its position in the history,
+    and how many of the test's signals it has acted on."""
+
+    def __init__(
+        self,
+        handler: Handler,
+        id: Any,
+        name: Any,
+        position: int,
+        age_floor: int | None,
+    ) -> None:
+        self.handler = handler
+        self.server = handler.mcp_server
+        self.id = id
+        self.name = name
+        self.position = position
+        self.age_floor = age_floor
+        self.signalled = len(self.server.stream_signals)
+
+    def send(self, method: str, **params: Any) -> None:
+        params["_meta"] = {SUBSCRIPTION_ID: self.id}
+        self.handler.event(notification(method, **params))
+
+    def run(self) -> None:
+        """Sends each later occurrence of its type, or a heartbeat when
+        `heartbeatMs` passes without one, until the server stops or a signal
+        ends the stream."""
+        server = self.server
+        while True:
+            with server.answered:
+                server.answered.wait_for(self.ready, server.event_heartbeat_ms / 1000)
+                if server.stopping:
+                    return
+                log = list(server.event_log)
+                signals = server.stream_signals[self.signalled :]
+                self.signalled = len(server.stream_signals)
+                silent = server.streams_silent
+            if silent and not signals:
+                continue
+            if not self.signal(signals):
+                return
+            if not self.occurrences(log) and not signals:
+                self.send("notifications/events/heartbeat", cursor=self.cursor())
+
+    def ready(self) -> bool:
+        """Whether there is something to send; the caller holds the lock."""
+        server = self.server
+        unsent = len(server.event_log) > self.position and not server.streams_silent
+        signalled = len(server.stream_signals) > self.signalled
+        return server.stopping or signalled or unsent
+
+    def cursor(self) -> str | None:
+        if self.server.event_null_cursor:
+            return None
+        return f"cursor-{self.position}"
+
+    def signal(self, signals: list[dict[str, Any]]) -> bool:
+        """Sends what the test asked for; False once that ended the stream."""
+        for signal in signals:
+            if "flood" in signal:
+                # Heartbeats back to back, each padded by `pad` bytes.
+                pad = "x" * signal.get("pad", 0)
+                for _ in range(signal["flood"]):
+                    self.send(
+                        "notifications/events/heartbeat", cursor=self.cursor(), pad=pad
+                    )
+                continue
+            if "result" in signal:
+                final = {"resultType": "complete", "_meta": {SUBSCRIPTION_ID: self.id}}
+                self.handler.event(reply(self.id, final))
+                return False
+            method, error = next(iter(signal.items()))
+            self.send(method, error=error)
+            if method == "notifications/events/terminated":
+                return False
+        return True
+
+    def occurrences(self, log: list[dict[str, Any]]) -> bool:
+        """Sends the occurrences of its type past its position, each with the
+        cursor after it; True when it sent any."""
+        sent = False
+        while self.position < len(log):
+            item = log[self.position]
+            self.position += 1
+            late = self.age_floor is not None and timestamp_ms(item) < self.age_floor
+            if item.get("name") == self.name and not late:
+                fields = {key: value for key, value in item.items() if key != "_meta"}
+                self.send("notifications/events/event", **fields, cursor=self.cursor())
+                sent = True
+        return sent
+
+
 def now_ms() -> int:
     return int(time.time() * 1000)
 
@@ -848,6 +1028,24 @@ def utc_now() -> str:
     return (
         time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + f".{now_ms() % 1000:03d}Z"
     )
+
+
+def replay_start(
+    history: int, floor: int, cursor: str | None, max_age: Any
+) -> tuple[int, bool, int | None]:
+    """Where a subscription's replay starts in a history of `history`
+    occurrences, whether that skipped history, and the oldest timestamp
+    `maxAgeMs` lets through."""
+    # `maxAgeMs` is ignored for a null cursor, which already starts now.
+    age_floor = (
+        now_ms() - max_age if cursor is not None and isinstance(max_age, int) else None
+    )
+    if cursor is None:
+        return history, False, age_floor
+    position = int(cursor.removeprefix("cursor-"))
+    if position < floor:
+        return floor, True, age_floor
+    return position, False, age_floor
 
 
 def timestamp_ms(occurrence: dict[str, Any]) -> int:
@@ -873,6 +1071,10 @@ def echoed(params: dict[str, Any], roots: Any = None) -> dict[str, Any]:
     return {"content": [{"type": "text", "text": text}]}
 
 
+def notification(method: str, **params: Any) -> dict[str, Any]:
+    return {"jsonrpc": "2.0", "method": method, "params": params}
+
+
 def reply(id: Any, result: Any = None, error: Any = None) -> dict[str, Any]:
     body: dict[str, Any] = {"jsonrpc": "2.0", "id": id}
     body["error" if error else "result"] = error or result
@@ -881,12 +1083,21 @@ def reply(id: Any, result: Any = None, error: Any = None) -> dict[str, Any]:
 
 _SERVER_ATTR_COMMANDS = (
     "tools",
-    "event_error",
     "event_result_type",
     "event_oversize",
     "event_catalog_pad",
     "event_types",
+    "event_heartbeat_ms",
+    "event_null_cursor",
 )
+
+# Commands a server method answers, given the command's value.
+_SERVER_METHOD_COMMANDS: dict[str, Callable[[Server, Any], Any]] = {
+    "stream_signal": Server.signal_streams,
+    "streams_silent": Server.silence_streams,
+    "event_streams": Server.wait_for_event_streams,
+    "closed_streams": lambda server, _: server.closed_stream_count(),
+}
 
 
 def _handle_command(server: Server, command: dict[str, Any]) -> Any:
@@ -902,6 +1113,12 @@ def _handle_command(server: Server, command: dict[str, Any]) -> Any:
     if "expire" in command:
         server.expire_next_call.set()
         return None
+    return _handle_events_command(server, command)
+
+
+def _handle_events_command(server: Server, command: dict[str, Any]) -> Any:
+    """Answers one Events command, or sets a server attribute a command
+    names."""
     if "emit_event" in command:
         server.emit_event(command["emit_event"])
         return None
@@ -916,10 +1133,17 @@ def _handle_command(server: Server, command: dict[str, Any]) -> Any:
     if "event_mismatch" in command:
         server.event_mismatch = True
         return None
+    if "event_error" in command:
+        server.event_error = command["event_error"]
+        server.event_types_after = command.get("event_types_after")
+        return None
     for attr in _SERVER_ATTR_COMMANDS:
         if attr in command:
             setattr(server, attr, command[attr])
             return None
+    for key, method in _SERVER_METHOD_COMMANDS.items():
+        if key in command:
+            return method(server, command[key])
     return {"error": "unknown command"}
 
 
@@ -931,12 +1155,24 @@ def serve(arguments: Sequence[str] | None) -> None:
     {"expire": null}. Events: {"emit_event": occurrence} appends one to the
     history, {"event_gap": true} drops replay behind the current watermark,
     {"event_cursor": null} is the watermark's cursor, {"event_error": {...}}
-    makes the next poll fail, {"event_result_type": "..."} sets the next
+    makes the next poll or stream fail, then lists the descriptors in its
+    optional "event_types_after", {"event_result_type": "..."} sets the next
     results' resultType, {"event_oversize": n} makes the next poll's one
     occurrence's data `n` bytes, {"event_mismatch": true} makes the next poll
     return an occurrence of another type, {"event_catalog_pad": n} makes
     events/list answer one descriptor with an `n`-byte description, and
-    {"event_types": [...]} replaces the descriptors. EOF stops it."""
+    {"event_types": [...]} replaces the descriptors. Push streams:
+    {"event_heartbeat_ms": n} sets the heartbeat later streams are granted,
+    {"stream_signal": {method: error}} has every open stream send that
+    notification (`notifications/events/terminated` then ends it) and
+    {"stream_signal": {"result": null}} has each end with its result,
+    {"stream_signal": {"flood": n, "pad": m}} has each send n heartbeats at
+    once, each padded with m bytes, {"event_null_cursor": bool} makes streams
+    send `cursor: null`, as a type without replay does,
+    {"streams_silent": bool} stops or restarts everything open streams send,
+    {"event_streams": n} waits until n streams are open, and
+    {"closed_streams": null} counts the streams the client closed. EOF stops
+    it."""
     import argparse
     import sys
 

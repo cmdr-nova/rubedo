@@ -310,13 +310,22 @@ pub fn removed_moved_importing_and_stale_polls_cannot_post_test() -> Nil {
       )
       |> result.replace(Nil)
   }
-  assert result.is_error(ledger.accept(
-    scope,
-    inbox.extension_inbox(),
-    deliverable(scope),
-    sub,
-    batch([occurrence("a")], "bad", False),
-  ))
+  let late =
+    ledger.accept(
+      scope,
+      inbox.extension_inbox(),
+      deliverable(scope),
+      sub,
+      batch([occurrence("a")], "bad", False),
+    )
+  case mode {
+    3 -> {
+      assert late == Ok(ledger.Skipped)
+    }
+    _ -> {
+      assert result.is_error(late)
+    }
+  }
   assert bodies(db) == []
   case mode {
     0 -> {
@@ -364,7 +373,7 @@ pub fn a_session_that_revoked_its_opt_in_takes_no_batch_test() -> Nil {
       name: "mcp",
       enabled: 0,
     ))
-  let assert Ok(_) =
+  let assert Ok(ledger.Skipped) =
     ledger.accept(
       scope,
       inbox.extension_inbox(),
@@ -992,7 +1001,67 @@ pub fn a_held_batch_is_redispatched_after_its_horizon_test() -> Nil {
     )
     == Error("stale decision")
   assert current(scope).pending == Some(json.to_string(second))
+  // The replaced batch is read again from the unmoved cursor: no gap.
+  assert !current(scope).truncated
   assert store.close(db) == Ok(Nil)
+}
+
+/// A held batch of an event type without replay cannot be read again once a
+/// later batch replaces it, as when a stream opens again past the decision
+/// horizon, or once its filter is cleared, so the subscription reports the
+/// gap.
+pub fn a_dropped_held_batch_without_replay_reports_a_gap_test() -> Nil {
+  let #(db, scope) = open(":memory:")
+  create_session(db, session)
+  let replaced = held_without_replay(scope, "replaced")
+  // The reopened stream's confirmation carries no occurrences.
+  let assert Ok(ledger.Handled) =
+    ledger.accept(
+      scope,
+      inbox.extension_inbox(),
+      deliverable(scope),
+      replaced,
+      events_wire.Batch([], None, False, False, 10_000),
+    )
+  let cleared = held_without_replay(scope, "cleared")
+  let assert Ok(_) = ledger.clear_filter(scope, session, cleared.id)
+  list.each([replaced.id, cleared.id], fn(id) {
+    let assert Ok(Some(after)) = ledger.get(scope, session, id)
+    assert after.pending == None
+    assert after.truncated
+  })
+  assert store.close(db) == Ok(Nil)
+}
+
+/// A subscription to `server`'s event type without replay, holding one batch
+/// for its filter.
+fn held_without_replay(
+  scope: storage.Storage,
+  server: String,
+) -> ledger.Subscription {
+  let assert Ok(sub) =
+    ledger.create(
+      scope,
+      session,
+      server,
+      "fingerprint",
+      "changed",
+      "{}",
+      None,
+      events_wire.Batch([], None, False, False, 10_000),
+      ledger.default_limits(),
+    )
+  let assert Ok(filtered) = ledger.set_filter(scope, session, sub.id, None)
+  let assert Ok(ledger.Dispatch(_)) =
+    ledger.accept(
+      scope,
+      inbox.extension_inbox(),
+      deliverable(scope),
+      filtered,
+      events_wire.Batch([occurrence("first")], None, False, False, 10_000),
+    )
+  let assert Ok(Some(held)) = ledger.get(scope, session, sub.id)
+  held
 }
 
 /// An empty filtered poll advances the cursor without holding anything, the

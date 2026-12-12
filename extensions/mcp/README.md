@@ -150,10 +150,10 @@ holds each open subscription by its request id:
 
 ## Upstream events
 
-`"mcp"` supports poll delivery from the
+`"mcp"` supports push and poll delivery from the
 [Events beta specification](https://github.com/modelcontextprotocol/ext-events/blob/c77b84395eff0ae32f53b0516c2214fe276ed050/specification/beta/events/events.mdx)
 at revision `c77b84395eff0ae32f53b0516c2214fe276ed050` for modern `2026-07-28`
-servers advertising `io.modelcontextprotocol/events`. Push, webhook, and
+servers advertising `io.modelcontextprotocol/events`. Webhook delivery and
 editor-supplied Events servers are not supported.
 
 ```python
@@ -171,9 +171,14 @@ await mcp.events.unsubscribe(subscription.id)
 
 Prefer coarse subscriptions with server-side filters over one subscription per
 item. Albedo adds no provider-specific event filters. Choose an event type with
-`poll` delivery. The first `events/poll` with a null cursor bootstraps the
-cursor, and `mcp.events.subscribe` is Albedo's local API rather than the
-webhook-only `events/subscribe` protocol method.
+`push` or `poll` delivery; a webhook-only type is refused.
+`mcp.events.subscribe` bootstraps the cursor with a null-cursor start in the
+mode the type offers: an `events/stream` cancelled once its
+`notifications/events/active` confirms it, or the first `events/poll`. It is
+Albedo's local API rather than the webhook-only `events/subscribe` protocol
+method. Its answer names the mode it used as `delivery`; other subscription
+records leave it out, because the daemon chooses again each time it opens the
+subscription.
 
 Repeating `subscribe` with the same server, name, and arguments returns the
 existing subscription without replacing its cursor, configuration fingerprint,
@@ -182,15 +187,89 @@ or `max_age_ms`. Unsubscribe first to change those options. Failures raise
 
 [`events_rpc.gleam`](src/albedo_ext_mcp/events_rpc.gleam) handles Python RPC,
 and [`events_wire.gleam`](src/albedo_ext_mcp/events_wire.gleam) decodes
-descriptors and occurrences. The daemon polls saved subscriptions and wakes a
-session through the [inbox](../../robot-docs/inbox.md) external-event path only
-when a poll returns new occurrences, waiting for any running turn to finish.
+descriptors and occurrences. The daemon streams or polls saved subscriptions and
+wakes a session through the [inbox](../../robot-docs/inbox.md) external-event
+path only when new occurrences arrive, waiting for any running turn to finish.
 Occurrences are untrusted data, not instructions or authorization.
+
+### Push streams
+
+When an event type's descriptor lists `push`, the worker holds one
+`events/stream` per subscription instead of polling. It chooses again from the
+current `events/list` each time it opens the subscription, and polls a type that
+lists only `poll`. A request asked again after the event types were listed again
+follows the new listing, so a stream refused for a type that now only polls is
+polled, and the other way round.
+[`client.gleam`](src/albedo_ext_mcp/client.gleam) holds the request
+(`client.hold`) without a request timeout, framed and naming the session like
+any other request, and cancels it by closing the HTTP response, or with
+`notifications/cancelled` over stdio and unix sockets.
+[`held_requests.gleam`](src/albedo_ext_mcp/held_requests.gleam) hands each held
+request every notification tagged with its id in
+`_meta["io.modelcontextprotocol/subscriptionId"]` and keeps the bounds below.
+Such a notification belongs to its held request, so the list-change check that
+drops a notification naming no subscription the client holds lets it through.
+Each stream watches its connection's process, so a stream ends as soon as the
+connection does, including when a crashing HTTP stream worker takes the
+connection with it. A held request answered 404 for its session ends the
+connection, as any other request's does.
+
+The client bounds what a stream's reader may leave unread before it is cancelled
+as overrun: 256 messages, 1 MiB of them, and 256 KiB for any one, measured in
+bytes of the frames they arrived in. Over HTTP a larger SSE event breaks the
+stream before it is decoded. Over stdio and unix sockets the shared channel has
+to decode every line to route it, under the connection's 16 MiB line cap, so the
+256 KiB bound applies before the message is handed to the stream. The worker
+reports each message it takes, which makes room for the next, and settles at
+most 256 messages at a time. An overrun stream fails like a broken one, and the
+ledger's backoff governs when it opens again.
+
+What a stream sends settles through the same ledger path as a polled batch. The
+`notifications/events/active` confirmation and each heartbeat save their cursor,
+occurrences that arrive together (up to 50) commit as one batch with one inbox
+letter, and an `active` with `truncated: true` carries the gap warning. The
+stream stays open only while each batch commits as a poll's would or waits for
+the subscription's filter. Otherwise it closes and opens again from the saved
+cursor. While a filtered subscription's batch waits for the kernel's decision,
+its stream stays open but unread: what the server sends meanwhile waits within
+the bounds above, the worker rechecks every second, and once the decision
+commits it settles those messages in order. A stream left unread is not judged
+silent.
+
+Every message moves the subscription's next due time to three granted heartbeat
+intervals later, and a stream that stays silent that long counts as dead. The
+grant is kept as granted, as the extension makes it authoritative; only a grant
+under 1 second is waited for as 1 second. A stream that goes silent, breaks, or
+ends with its result fails the subscription as a lost poll does, and it opens
+again from the saved cursor after the backoff. An event type without replay
+sends `cursor: null`, so nothing it sent before the stream opens again can be
+recovered: the worker flags a gap on such a subscription when its stream breaks,
+overruns, cannot save a batch, or loses its connection, and the next letter
+carries the truncation warning.
+
+`notifications/events/terminated` fails the subscription with the server's
+error, so `Forbidden` and `InvalidParams` pause it. `NotFound` and `Unsupported`
+say the event type was removed or changed in place, so the worker lists the
+event types again and subscribes against the current descriptor: a stream from
+the saved cursor, a poll if the type now only polls, or a pause if it is no
+longer listed or the server refuses the saved subscription. A second such end
+before any occurrence pauses it, so a server that keeps ending it is not
+followed round. A poll or stream request answered with `NotFound` or
+`Unsupported` lists the event types again and asks once more, as a
+`HeaderMismatch` does.
+
+`notifications/events/error` must carry a JSON-RPC error object and only shows
+the stream is alive. A notification this client does not know is ignored for
+forward compatibility; it still counts as a message for liveness and against the
+unread bound. A malformed reserved notification or an occurrence of another type
+is an unusable answer and pauses the subscription. After a daemon restart a
+stream opens again when its subscription is due, at most three heartbeat
+intervals after its last message.
 
 ### Event filters
 
 `mcp.events.set_filter(id, filter)` runs `filter(event) -> bool` in the
-session's current Python kernel before delivery. For each nonempty poll, the
+session's current Python kernel before delivery. For each nonempty batch, the
 daemon holds the cursor, deduplication history, and batch, then posts a typed
 `mcp_event_batch` frame to that kernel. The frame carries the subscription ID, a
 nonce, cursor, replay flags, and the occurrences. `True` occurrences are
@@ -202,11 +281,14 @@ without closures. The kernel owns the callable and rebuilds it after a restart
 when the next batch arrives. If the callable cannot be rebuilt, raises, returns
 a non-boolean value, or runs for more than five minutes, the daemon reports
 `mcp_events.filter_lost`, pauses the subscription, and leaves occurrences at the
-saved cursor. `resume` polls from there again and the next batch rebuilds the
+saved cursor. `resume` delivers from there again and the next batch rebuilds the
 filter; one with no saved source has to be installed again first. `clear_filter`
-drops a held batch and polls again from its unmoved cursor without filtering. A
-held batch is replaced and redispatched after its 10-minute decision horizon;
-the old nonce is then refused as stale.
+drops a held batch and delivers again from its unmoved cursor without filtering.
+A held batch is replaced and redispatched after its 10-minute decision horizon;
+the old nonce is then refused as stale. A push stream left unread while its
+batch waits closes at that horizon and opens again. For an event type without
+replay a dropped or replaced held batch cannot be read again, so the
+subscription reports a gap and the next letter warns of it.
 
 The frame goes to the session's kernel through the `kernel_events` capability
 ([kernel](../../robot-docs/kernel.md)), which asks the session to attach one and
@@ -241,12 +323,13 @@ suspended sessions recheck once a minute. Closed children and peers have their
 subscriptions (including paused ones) removed, and a 10-minute sweep cleans up
 closed sessions whose subscriptions are never due.
 
-Every network step (open, list, and each poll) takes one of eight FIFO leases
-([`leases.gleam`](src/albedo_ext_mcp/leases.gleam)). Workers waiting a minute
-without a lease leave their poll due. Event-type list-change bursts coalesce
-into one invalidation. A poll rejected with `HeaderMismatch` (`-32020`)
-refreshes event types and retries once. `start_listeners` runs the manager under
-a `OneForOne` supervisor with
+Every network step (open, list, each poll, and each stream until its `active`
+arrives) takes one of eight FIFO leases
+([`leases.gleam`](src/albedo_ext_mcp/leases.gleam)); an open stream holds none.
+Workers waiting a minute without a lease leave their subscription due.
+Event-type list-change bursts coalesce into one invalidation. A poll or stream
+rejected with `HeaderMismatch` (`-32020`) refreshes event types and retries
+once. `start_listeners` runs the manager under a `OneForOne` supervisor with
 `supervisor.restart_tolerance(intensity: 10, period: 60)` and stops it before
 storage closes.
 
@@ -270,20 +353,23 @@ server. `resume` also refuses a stale fingerprint.
 
 `truncated: true` warns that events may have been missed. Empty polls do not
 wake the model, so `truncated` stays visible in `subscriptions()` and arrives
-with the next nonempty batch. A null cursor indicates no replay history, so
-`truncated` is ignored. `max_age_ms` limits replay on the server and can cause a
-gap. Delivery is at least once. Albedo deduplicates up to the newest 128 event
-IDs (capped at 16 KiB) per subscription.
+with the next nonempty batch. A null cursor indicates no replay history, so the
+server's `truncated` is ignored; the worker flags a gap itself when a push
+stream of such a type breaks. `max_age_ms` limits replay on the server and can
+cause a gap. Delivery is at least once. Albedo deduplicates up to the newest 128
+event IDs (capped at 16 KiB) per subscription.
 
-Event polling enforces these defaults and bounds:
+Event delivery enforces these defaults and bounds:
 
 - Per-session subscriptions default to 64 (`maxEventSubscriptionsPerSession`,
   `1..1024`), and per-daemon subscriptions default to 1,024
   (`maxEventSubscriptions`, `1..4096`). Storage enforces hard ceilings of 1,024
   per session and 4,096 per daemon on every insert, including transfers.
 - Arguments cap at 16 KiB, and polls return at most 50 events.
-- Poll responses and event catalogues cap at 256 KiB (with at most 256 event
-  types across 16 pages).
+- Poll responses, stream messages, and event catalogues cap at 256 KiB (with at
+  most 256 event types across 16 pages).
+- A stream's reader may leave at most 256 messages or 1 MiB unread; past that
+  the stream is cancelled and fails like a broken one.
 
 Poll scheduling respects `nextPollMs` above a 1-second floor, transient failures
 back off up to 5 minutes, and terminal failures pause the subscription with a
