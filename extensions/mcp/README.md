@@ -116,6 +116,36 @@ notification, and `ping` result across both 2026-07-28 and legacy revisions.
 current label through `sessions.label` when a client opens; sessionless probes
 (`check_candidate`, `probe_overlay`) omit the entry.
 
+### List changes
+
+A 2026-07-28 server reports list changes on a `subscriptions/listen`
+subscription
+([basic/patterns/subscriptions](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/subscriptions)).
+[`client.gleam`](src/albedo_ext_mcp/client.gleam) opens one when the server
+declares a list that can change, asking only for those lists
+(`toolsListChanged`, `resourcesListChanged`, `promptsListChanged`, and
+`eventsListChanged` for the Events extension).
+[`client_subscriptions.gleam`](src/albedo_ext_mcp/client_subscriptions.gleam)
+holds each open subscription by its request id:
+
+- A 2026-07-28 server stamps every notification a subscription delivers with
+  `_meta["io.modelcontextprotocol/subscriptionId"]`. One that names no
+  subscription, names something other than a request id, names a subscription
+  the client does not hold (never opened, or ended), or names one whose filter
+  did not ask for its type, is dropped. A server older than 2026-07-28 opens no
+  subscription, so its list changes, which name none, are taken.
+- `notifications/subscriptions/acknowledged` names what the server agreed to
+  send. A list it left out is logged at debug level, not failed: nothing waits
+  on a list change.
+- A listen request not acknowledged within 10 seconds is cancelled (over stdio
+  with `notifications/cancelled`, over HTTP by closing its stream), logged as a
+  warning, and asked for again after the backoff below.
+- A response to the listen request, or a server's `notifications/cancelled`
+  naming it, ends the subscription for good. A cancellation naming no request
+  the client holds is ignored. Over HTTP a stream that drops without one is
+  opened again, after a backoff of one second doubling to a minute; after nine
+  attempts in a row that heard nothing, the client stops asking.
+
 ## Upstream events
 
 `"mcp"` supports poll delivery from the

@@ -9,7 +9,8 @@
 //// handshake a stateless server never asked for, or none for a session
 //// server; a page lost; a server request during a call left unanswered; a
 //// timed-out call not cancelled, or one that poisons the next; a ping or
-//// a list change on the stream not answered or not reported; a dropped
+//// a list change on the stream not answered or not reported; a listen
+//// never acknowledged held for good; a dropped
 //// call stream not resumed from its last event id; a GET retried against
 //// a server that refused it; a session not deleted on close. The daemon's
 //// own wiring of an HTTP server, through its sign-in, stays in
@@ -575,6 +576,120 @@ pub fn a_stateless_server_is_spoken_to_without_a_handshake_test() -> Nil {
     decode.run(ask(fake, json.object([#("streams", json.null())])), decode.bool)
   let _ = ask(fake, json.object([#("push", list_changed())]))
   let assert Ok(Nil) = process.receive(changed, 10_000)
+  client.close(opened)
+  stop(fake)
+}
+
+// ---------------------------------------------------------------------------
+// `subscriptions/listen` (2026-07-28 basic/patterns/subscriptions).
+//
+// Defects these catch: a listen that asks for a list the server never
+// declared; a notification naming a subscription the client does not hold
+// still acted on; a listen the server closed with its response opened again
+// as though its stream had dropped.
+
+/// The one `subscriptions/listen` request the fake has seen, once it has.
+fn the_listen(fake: Fake) -> Dynamic {
+  await(
+    fn() { requests(fake, "subscriptions/listen") != [] },
+    "the subscription never opened",
+    10_000,
+  )
+  let assert [listen] = requests(fake, "subscriptions/listen")
+  let assert Some(message) = listen.message
+  message
+}
+
+/// A list change naming `subscription`, which the fake's stream keeps
+/// rather than stamping its own.
+fn list_changed_on(subscription: json.Json) -> json.Json {
+  json.object([
+    #("jsonrpc", json.string("2.0")),
+    #("method", json.string("notifications/tools/list_changed")),
+    #(
+      "params",
+      json.object([
+        #(
+          "_meta",
+          json.object([
+            #("io.modelcontextprotocol/subscriptionId", subscription),
+          ]),
+        ),
+      ]),
+    ),
+  ])
+}
+
+pub fn a_listen_asks_for_declared_lists_and_drops_what_it_does_not_hold_test() -> Nil {
+  let fake = fake(["--modern"])
+  let opened = open(fake)
+  let changed = watched(opened)
+  let listen = the_listen(fake)
+  // The fake declares only `tools.listChanged`.
+  assert field(
+      listen,
+      "params",
+      decode.at(["notifications"], decode.dict(decode.string, decode.bool)),
+    )
+    == dict.from_list([#("toolsListChanged", True)])
+  let assert Ok(True) =
+    decode.run(ask(fake, json.object([#("streams", json.null())])), decode.bool)
+  let _ =
+    ask(fake, json.object([#("push", list_changed_on(json.int(424_242)))]))
+  // Stamped with the stream's own subscription id, so the client takes it,
+  // after the one before it.
+  let _ = ask(fake, json.object([#("push", list_changed())]))
+  let assert Ok(Nil) = process.receive(changed, 10_000)
+  assert process.receive(changed, 500) == Error(Nil)
+  client.close(opened)
+  stop(fake)
+}
+
+pub fn a_listen_the_server_closed_is_not_opened_again_test() -> Nil {
+  let fake = fake(["--modern"])
+  let opened = open(fake)
+  let id = field(the_listen(fake), "id", decode.int)
+  let assert Ok(True) =
+    decode.run(ask(fake, json.object([#("streams", json.null())])), decode.bool)
+  let closing =
+    json.object([
+      #("jsonrpc", json.string("2.0")),
+      #("id", json.int(id)),
+      #(
+        "result",
+        json.object([
+          #("resultType", json.string("complete")),
+          #(
+            "_meta",
+            json.object([
+              #("io.modelcontextprotocol/subscriptionId", json.int(id)),
+            ]),
+          ),
+        ]),
+      ),
+    ])
+  let _ = ask(fake, json.object([#("push", closing)]))
+  // A stream that dropped is opened again after a second; a closed one is
+  // not.
+  process.sleep(1500)
+  assert list.length(requests(fake, "subscriptions/listen")) == 1
+  client.close(opened)
+  stop(fake)
+}
+
+pub fn a_listen_never_acknowledged_is_opened_again_test() -> Nil {
+  let fake = fake(["--modern", "--unacknowledged"])
+  let assert Ok(opened) = client.start(transport(fake), 10_000, process.self())
+  // Real time: the clock scale is the VM's and would speed up every test
+  // module running beside this one. Cancelled at the 10 s acknowledgement
+  // deadline, asked for again after a 1 s backoff.
+  await(
+    fn() { list.length(requests(fake, "subscriptions/listen")) >= 2 },
+    "the unacknowledged listen was never asked for again",
+    30_000,
+  )
+  // Closing its stream was the cancellation: nothing else is sent for it.
+  assert requests(fake, "notifications/cancelled") == []
   client.close(opened)
   stop(fake)
 }

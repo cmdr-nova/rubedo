@@ -521,11 +521,33 @@ pub fn evaluate_initialize(
 /// Whether the server says any of its lists can change, event types
 /// included.
 fn changes(capabilities: Dynamic) -> Bool {
-  list.any(["tools", "resources", "prompts"], fn(kind) {
-    decode.run(capabilities, decode.at([kind, "listChanged"], decode.bool))
-    == Ok(True)
-  })
-  || events_changes(capabilities)
+  list_flags(capabilities) != []
+}
+
+/// The `subscriptions/listen` filter flags for the lists the server says can
+/// change, event types included. A server sends only what its capabilities
+/// declare, so asking for the rest would only be left out of the
+/// acknowledgement.
+pub fn list_flags(capabilities: Dynamic) -> List(String) {
+  let core =
+    list.filter_map(
+      [
+        #("tools", "toolsListChanged"),
+        #("resources", "resourcesListChanged"),
+        #("prompts", "promptsListChanged"),
+      ],
+      fn(kind) {
+        let path = [kind.0, "listChanged"]
+        case decode.run(capabilities, decode.at(path, decode.bool)) {
+          Ok(True) -> Ok(kind.1)
+          _ -> Error(Nil)
+        }
+      },
+    )
+  case events_changes(capabilities) {
+    True -> list.append(core, ["eventsListChanged"])
+    False -> core
+  }
 }
 
 /// Whether the server declared that its event types can change
@@ -544,15 +566,8 @@ pub fn subscription(
   id: Int,
   session: Option(Identity),
 ) -> #(StringTree, List(#(String, String))) {
-  let filters = [
-    #("toolsListChanged", json.bool(True)),
-    #("resourcesListChanged", json.bool(True)),
-    #("promptsListChanged", json.bool(True)),
-  ]
-  let filters = case events_changes(capabilities) {
-    True -> list.append(filters, [#("eventsListChanged", json.bool(True))])
-    False -> filters
-  }
+  let filters =
+    list.map(list_flags(capabilities), fn(flag) { #(flag, json.bool(True)) })
   let params =
     json.object([#("notifications", json.object(filters))])
     |> json.to_string
@@ -582,17 +597,7 @@ pub fn evaluate_stream_end(
         True -> 0
         False -> failures + 1
       }
-      case failures > max_failures {
-        True -> StopListening
-        False -> {
-          let backoff =
-            int.min(1000 * int.bitwise_shift_left(1, failures), max_wait_ms)
-          let wait =
-            int.max(backoff, option.unwrap(retry, 0))
-            |> int.min(max_wait_ms)
-          Reconnect(last_event, failures, wait)
-        }
-      }
+      reopen(last_event, failures, retry, max_failures, max_wait_ms)
     }
   }
 }
@@ -633,6 +638,26 @@ pub fn own_stream(era: Era, web: Bool, capabilities: Dynamic) -> OwnStream {
     Legacy(_), True -> SessionStream
     Legacy(_), False -> NoStream
   }
+}
+
+/// Opens a stream again, the `failures`th attempt in a row that heard
+/// nothing, after the wait the server asked for and at least one that
+/// doubles with each such attempt; never once more than `max_failures` did.
+pub fn reopen(
+  last_event: String,
+  failures: Int,
+  retry: Option(Int),
+  max_failures: Int,
+  max_wait_ms: Int,
+) -> ListenDecision {
+  use <- bool.guard(failures > max_failures, StopListening)
+  let doublings = int.clamp(failures - 1, 0, 6)
+  let backoff =
+    int.min(1000 * int.bitwise_shift_left(1, doublings), max_wait_ms)
+  let wait =
+    int.max(backoff, option.unwrap(retry, 0))
+    |> int.min(max_wait_ms)
+  Reconnect(last_event, failures, wait)
 }
 
 /// The headers of one HTTP request: a 2025-11-25 session's id and version

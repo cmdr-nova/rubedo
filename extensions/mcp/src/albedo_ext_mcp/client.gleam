@@ -17,6 +17,7 @@ import albedo_ext_mcp/client_protocol.{
   type Channel, type Era, type Frames, Closed, Exited, Frames, Legacy, Line,
   Modern, Other,
 } as protocol
+import albedo_ext_mcp/client_subscriptions.{type Step, type Subscriptions}
 import albedo_ext_mcp/http
 import albedo_ext_mcp/jsonrpc.{type Incoming, type Rejection}
 import albedo_http/buffered
@@ -67,6 +68,11 @@ const channel_backlog = 32
 const max_listen_failures = 8
 
 const max_listen_wait_ms = 60_000
+
+/// How long a `subscriptions/listen` request waits for its acknowledgement,
+/// which a server sends before anything else on it. Once acknowledged, it
+/// stays open until either side ends it.
+const acknowledge_ms = 10_000
 
 pub type Transport {
   /// A server run as `executable arguments` with exactly `environment`.
@@ -162,9 +168,12 @@ type Message {
   Posted(worker: Pid, id: Option(Int), outcome: http.Outcome)
   /// A worker's POST was refused for want of a sign-in.
   Denied(worker: Pid, id: Option(Int), reason: String)
-  /// The server's own stream ended.
-  Listened(end: http.StreamEnd)
+  /// The stream `worker` held for the server's own messages ended.
+  Listened(worker: Pid, end: http.StreamEnd)
   Relisten
+  /// Subscription `id`, the `failures`th attempt in a row, should have been
+  /// acknowledged by now.
+  Unacknowledged(id: Int, failures: Int)
 }
 
 type Waiter {
@@ -213,7 +222,8 @@ type Handshake {
   Declined(reason: String)
 }
 
-/// The stream an HTTP server sends its own messages on.
+/// The stream an HTTP server sends its own messages on, or the wait before
+/// asking any server for its list changes again.
 type Listener {
   Silent
   Listening(worker: Pid, failures: Int)
@@ -244,6 +254,7 @@ type State {
     listener: Listener,
     /// The last event the server's stream delivered, "" before any.
     last_event: String,
+    subscriptions: Subscriptions,
     session: Option(Identity),
     owner_monitors: List(process.Monitor),
     /// POST workers carrying no request id; they end in `shut` too.
@@ -566,6 +577,7 @@ fn run(
           channel_backlog: [],
           listener: Silent,
           last_event: "",
+          subscriptions: client_subscriptions.new(),
           session:,
           owner_monitors: owner_monitors,
           anonymous_workers: [],
@@ -738,8 +750,11 @@ fn handle(state: State, message: Message) -> Result(State, String) {
       posted(retire_post(state, worker, id), id, outcome)
     // `loop` answers these itself, since one can end the connection.
     Denied(..) -> Ok(state)
-    Listened(end) -> listened(state, end)
-    Relisten -> Ok(relisten(state))
+    Listened(worker, end) -> listened(state, worker, end)
+    Relisten -> relisten(state)
+    Unacknowledged(id, failures) ->
+      client_subscriptions.overdue(state.subscriptions, id, failures)
+      |> advance(state, _)
   }
 }
 
@@ -754,10 +769,26 @@ fn apply_session(state: State, id: String) -> State {
   }
 }
 
-fn relisten(state: State) -> State {
+fn relisten(state: State) -> Result(State, String) {
   case state.listener {
-    Waiting(failures) -> listen(state, failures)
-    _ -> state
+    Waiting(failures) -> subscribe(State(..state, listener: Silent), failures)
+    _ -> Ok(state)
+  }
+}
+
+/// Holds the subscriptions `moved` leaves and carries out its steps.
+fn advance(
+  state: State,
+  moved: #(Subscriptions, List(Step)),
+) -> Result(State, String) {
+  let #(subscriptions, steps) = moved
+  list.try_fold(steps, State(..state, subscriptions:), step)
+}
+
+fn step(state: State, next: Step) -> Result(State, String) {
+  case next {
+    client_subscriptions.Cancel(id, reason) -> cancel(state, id, reason)
+    client_subscriptions.Relist(failures) -> relist(state, failures)
   }
 }
 
@@ -885,18 +916,22 @@ fn expire(state: State, id: Int) -> Result(State, String) {
       Error("the MCP server did not initialize in time")
     Ok(Pending(Caller(reply), _)), _ -> {
       process.send(reply, Error(Timeout))
-      let state = abandon(forget(state, id), id)
-      case state.era, state.link {
-        // Closing its stream was the cancellation (2026-07-28
-        // streamable-http, "Cancellation").
-        Some(Modern(_)), Web(..) -> Ok(state)
-        _, _ ->
-          notify(state, "notifications/cancelled", [
-            #("requestId", json.int(id)),
-            #("reason", json.string("timed out")),
-          ])
-      }
+      cancel(abandon(forget(state, id), id), id, "timed out")
     }
+  }
+}
+
+/// Tells the server that this client cancelled request `id`.
+fn cancel(state: State, id: Int, reason: String) -> Result(State, String) {
+  case state.era, state.link {
+    // Closing its stream was the cancellation (2026-07-28
+    // streamable-http, "Cancellation").
+    Some(Modern(_)), Web(..) -> Ok(state)
+    _, _ ->
+      notify(state, "notifications/cancelled", [
+        #("requestId", json.int(id)),
+        #("reason", json.string(reason)),
+      ])
   }
 }
 
@@ -946,6 +981,11 @@ fn line(
 }
 
 fn receive(state: State, message: Incoming) -> Result(State, String) {
+  let subscriptions = state.subscriptions
+  use <- bool.guard(
+    client_subscriptions.foreign(subscriptions, state.era, message),
+    Ok(state),
+  )
   case message {
     jsonrpc.Response(id, outcome) -> receive_response(state, id, outcome)
     jsonrpc.Request(id, "ping") ->
@@ -974,6 +1014,10 @@ fn receive(state: State, message: Incoming) -> Result(State, String) {
       Ok(notify_list_changed(state))
     jsonrpc.Notification("notifications/events/list_changed", _) ->
       Ok(notify_events_changed(state))
+    jsonrpc.Notification("notifications/subscriptions/acknowledged", params) ->
+      advance(state, client_subscriptions.acknowledged(subscriptions, params))
+    jsonrpc.Notification("notifications/cancelled", params) ->
+      advance(state, client_subscriptions.cancelled(subscriptions, params))
     // The Claude Code channel contract: a server pushes one message per
     // notification. Its params are untrusted, so only the bounded event
     // leaves this process.
@@ -989,7 +1033,9 @@ fn receive_response(
   outcome: Result(Dynamic, Rejection),
 ) -> Result(State, String) {
   case dict.get(state.pending, id) {
-    Error(Nil) -> Ok(state)
+    Error(Nil) ->
+      client_subscriptions.answered(state.subscriptions, id, outcome)
+      |> advance(state, _)
     Ok(Pending(Caller(reply), _)) -> {
       process.send(reply, completed(outcome))
       Ok(forget(state, id))
@@ -1195,25 +1241,41 @@ fn ready(state: State, era: Era, opened: Dynamic) -> Result(State, String) {
   }
   case protocol.own_stream(era, web, capabilities) {
     protocol.NoStream -> Ok(state)
-    protocol.ListChanges -> subscribe(state)
+    protocol.ListChanges -> subscribe(state, 0)
     protocol.SessionStream -> Ok(listen(state, 0))
   }
 }
 
 /// Asks a modern server for its list changes with `subscriptions/listen`
-/// (2026-07-28 basic/patterns/subscriptions). Over stdio the notifications
-/// arrive on the one channel; over HTTP a worker holds the stream.
-fn subscribe(state: State) -> Result(State, String) {
+/// (2026-07-28 basic/patterns/subscriptions), the `failures`th attempt in a
+/// row. Over stdio the notifications arrive on the one channel; over HTTP a
+/// worker holds the stream.
+fn subscribe(state: State, failures: Int) -> Result(State, String) {
   case state.link {
-    Web(..) -> Ok(listen(state, 0))
+    Web(..) -> Ok(listen(state, failures))
     Pipe(_) | Wire(_) -> {
-      let id = state.next_id
-      let state = State(..state, next_id: id + 1)
-      let #(frame, _) =
-        protocol.subscription(state.era, state.capabilities, id, state.session)
+      let #(state, frame, _) = subscription(state, failures)
       send(state, None, frame, [], 10_000)
     }
   }
+}
+
+/// Opens the list-change subscription in place of the one before it, the
+/// `failures`th attempt in a row: the state that holds it, its
+/// `subscriptions/listen` request, and that request's HTTP headers.
+fn subscription(
+  state: State,
+  failures: Int,
+) -> #(State, StringTree, List(#(String, String))) {
+  let id = state.next_id
+  let ask = Unacknowledged(id, failures)
+  albedo_clock.send_after(state.subject, acknowledge_ms, ask)
+  let #(frame, headers) =
+    protocol.subscription(state.era, state.capabilities, id, state.session)
+  let asked = protocol.list_flags(state.capabilities)
+  let subscriptions =
+    client_subscriptions.listing(state.subscriptions, id, asked)
+  #(State(..state, next_id: id + 1, subscriptions:), frame, headers)
 }
 
 /// Opens the stream an HTTP server sends its own messages on: the GET
@@ -1226,14 +1288,7 @@ fn listen(state: State, failures: Int) -> State {
       let #(how, headers, state) = case state.era {
         Some(Modern(_)) -> {
           let id = state.next_id
-          let state = State(..state, next_id: id + 1)
-          let #(frame, headers) =
-            protocol.subscription(
-              state.era,
-              state.capabilities,
-              id,
-              state.session,
-            )
+          let #(state, frame, headers) = subscription(state, failures)
           #(http.Subscribe(frame, id), headers, state)
         }
         _ -> #(http.Get(state.last_event), [], state)
@@ -1245,10 +1300,8 @@ fn listen(state: State, failures: Int) -> State {
       let worker =
         spawn_routed(fn() {
           let headers = protocol.bearer(headers, current_token(auth))
-          process.send(
-            owner,
-            Listened(http.listen(url, headers, how, in_session, sink)),
-          )
+          let end = http.listen(url, headers, how, in_session, sink)
+          process.send(owner, Listened(process.self(), end))
         })
       State(..state, listener: Listening(worker, failures))
     }
@@ -1261,20 +1314,56 @@ fn spawn_routed(run: fn() -> Nil) -> Pid {
 }
 
 /// Reconnects a stream that dropped, after the wait the server asked for
-/// and at least one that doubles with each attempt that heard nothing.
-fn listened(state: State, end: http.StreamEnd) -> Result(State, String) {
-  let failures = case state.listener {
-    Listening(_, failures) -> failures
-    _ -> 0
+/// and at least one that doubles with each attempt that heard nothing. The
+/// list-change subscription it carried ended with it.
+fn listened(
+  state: State,
+  worker: Pid,
+  end: http.StreamEnd,
+) -> Result(State, String) {
+  case state.listener {
+    Listening(current, failures) if current == worker -> {
+      let subscriptions = client_subscriptions.lists_closed(state.subscriptions)
+      protocol.evaluate_stream_end(
+        end,
+        failures,
+        max_listen_failures,
+        max_listen_wait_ms,
+      )
+      |> reconnect(State(..state, subscriptions:), _)
+    }
+    _ -> Ok(state)
   }
-  case
-    protocol.evaluate_stream_end(
-      end,
-      failures,
-      max_listen_failures,
-      max_listen_wait_ms,
-    )
-  {
+}
+
+/// Closes the list-change stream, if one is open, and asks for the list
+/// changes again after the backoff, the `failures`th attempt in a row.
+fn relist(state: State, failures: Int) -> Result(State, String) {
+  case state.listener {
+    Listening(worker, _) -> stop_worker(worker)
+    _ -> Nil
+  }
+  protocol.reopen(
+    state.last_event,
+    failures,
+    None,
+    max_listen_failures,
+    max_listen_wait_ms,
+  )
+  |> reconnect(state, _)
+}
+
+/// Stops a linked worker without ending this client with it.
+fn stop_worker(worker: Pid) -> Nil {
+  process.unlink(worker)
+  process.kill(worker)
+}
+
+fn reconnect(
+  state: State,
+  decision: protocol.ListenDecision,
+) -> Result(State, String) {
+  case decision {
     protocol.StopListening -> Ok(State(..state, listener: Silent))
     protocol.StreamSessionEnded -> Error("the MCP server ended the session")
     protocol.Reconnect(last_event, failures, wait) -> {

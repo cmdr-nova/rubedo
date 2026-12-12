@@ -103,8 +103,12 @@ class Server(ThreadingHTTPServer):
         event_list_changed: bool = True,
         events_page_size: int = 1,
         events_poll_delay: float = 0.0,
+        acknowledge: bool = True,
     ) -> None:
         super().__init__(("127.0.0.1", 0), Handler)
+        # Whether a `subscriptions/listen` stream starts with its
+        # acknowledgement, as a server must send it.
+        self.acknowledge = acknowledge
         self.oauth = oauth
         self.modern = modern
         self.get = get
@@ -334,9 +338,9 @@ class Handler(BaseHTTPRequestHandler):
                 count += 1
                 if tag is not None:
                     params = message.setdefault("params", {})
-                    params.setdefault("_meta", {})[
-                        "io.modelcontextprotocol/subscriptionId"
-                    ] = tag
+                    params.setdefault("_meta", {}).setdefault(
+                        "io.modelcontextprotocol/subscriptionId", tag
+                    )
                 try:
                     self.event(message, f"{prefix}-{count}")
                 except OSError:
@@ -493,16 +497,17 @@ class Handler(BaseHTTPRequestHandler):
             and self.mcp_server.event_list_changed
         ):
             acknowledged["eventsListChanged"] = True
-        self.event(
-            {
-                "jsonrpc": "2.0",
-                "method": "notifications/subscriptions/acknowledged",
-                "params": {
-                    "_meta": {"io.modelcontextprotocol/subscriptionId": id},
-                    "notifications": acknowledged,
-                },
-            }
-        )
+        if self.mcp_server.acknowledge:
+            self.event(
+                {
+                    "jsonrpc": "2.0",
+                    "method": "notifications/subscriptions/acknowledged",
+                    "params": {
+                        "_meta": {"io.modelcontextprotocol/subscriptionId": id},
+                        "notifications": acknowledged,
+                    },
+                }
+            )
         return self.stream(prefix="sub", tag=id)
 
     def modern(self, message: dict[str, Any]) -> None:
@@ -880,6 +885,7 @@ def serve(arguments: Sequence[str] | None) -> None:
     parser.add_argument("--no-events-list-changed", action="store_true")
     parser.add_argument("--events-page-size", type=int, default=1)
     parser.add_argument("--events-poll-delay", type=float, default=0.0)
+    parser.add_argument("--unacknowledged", action="store_true")
     options = parser.parse_args(arguments)
     server = Server(
         modern=options.modern,
@@ -890,6 +896,7 @@ def serve(arguments: Sequence[str] | None) -> None:
         event_list_changed=not options.no_events_list_changed,
         events_page_size=options.events_page_size,
         events_poll_delay=options.events_poll_delay,
+        acknowledge=not options.unacknowledged,
     ).start()
     print(json.dumps(server.url), flush=True)
     for line in sys.stdin:

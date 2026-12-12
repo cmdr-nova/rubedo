@@ -178,3 +178,22 @@ pub fn notifications_subscriptions_and_ping_results_carry_session_identity_test(
     decode.run(decoded_sub, decode.at(["params", "_meta"], decode.dynamic))
   assert_session_meta(sub_meta, item.session)
 }
+
+pub fn stream_reopen_starts_at_one_second_and_doubles_test() -> Nil {
+  protocol.reopen("", 1, None, 9, 60_000)
+  |> should_reconnect(1, 1000)
+  protocol.reopen("", 2, None, 9, 60_000)
+  |> should_reconnect(2, 2000)
+  protocol.reopen("", 9, None, 9, 60_000)
+  |> should_reconnect(9, 60_000)
+}
+
+fn should_reconnect(
+  decision: protocol.ListenDecision,
+  failures: Int,
+  wait: Int,
+) -> Nil {
+  let assert protocol.Reconnect("", got_failures, got_wait) = decision
+  assert got_failures == failures
+  assert got_wait == wait
+}

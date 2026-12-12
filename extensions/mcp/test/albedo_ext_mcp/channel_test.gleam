@@ -122,7 +122,9 @@ pub fn channel_notification_without_content_is_dropped_test() -> Nil {
 }
 
 pub fn other_notifications_still_dispatch_test() -> Nil {
-  let started = start("modern", True)
+  // An older server's list change names no subscription; a 2026-07-28
+  // server's is sent only on one the client opened.
+  let started = start("legacy", True)
   let changed = process.new_subject()
   client.on_change(started, fn() { process.send(changed, Nil) })
   let notified = listen(started)
