@@ -18,8 +18,11 @@
   render,
   usageCore,
   extensions,
+  pythonPlugins,
 }: let
   inherit (beamPackages) erlang;
+  # Only the owning extension can opt a plugin out of the shared kernel tree.
+  omittedPlugins = lib.concatLists (lib.attrValues (lib.filterAttrs (name: _: !(byName ? ${name})) pythonPlugins));
   daemonSource = lib.fileset.toSource {
     root = ../..;
     fileset = lib.fileset.unions [
@@ -28,10 +31,11 @@
       ../../apps/albedo/src
       (lib.fileset.difference
         (lib.fileset.fileFilter (file: !file.hasExt "pyc") ../../python)
-        (lib.fileset.unions [
-          ../../python/package.nix
-          (lib.fileset.maybeMissing ../../python/.venv)
-        ]))
+        (lib.fileset.unions (omittedPlugins
+          ++ [
+            ../../python/package.nix
+            (lib.fileset.maybeMissing ../../python/.venv)
+          ])))
       (lib.fileset.fileFilter (file: !file.hasExt "pyc") ../../apps/albedo/priv)
     ];
   };

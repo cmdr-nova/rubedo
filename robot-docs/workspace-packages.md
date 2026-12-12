@@ -813,6 +813,16 @@ runtime requirements from each dependency's `gleam.toml` instead of the stale
 OTP application before sealing so missing runtime applications fail the build.
 See the [package override](../docs/home-manager.md#build-with-extra-extensions).
 
+Declare Python files or directories owned exclusively by one bundled extension
+in its `pythonPlugins` list, as in
+[the Nix extension](../extensions/nix/package.nix). The
+[daemon package](../apps/albedo/package.nix) collects these declarations. The
+shipment leaves those files out of the kernel tree when the build omits the
+owning extension. Keep modules that other extensions import independently in the
+shared tree. Disabling an installed extension for one session only changes which
+plugins the kernel sets up. See
+[session composition](extensions.md#session-composition).
+
 The workspace package checks and
 [the lint and Marmot shipments](../nix/lib/gleam-tool-shipment.nix) use
 [gleam-deps.nix](../nix/packages/gleam-deps.nix) to stage locked Hex packages
