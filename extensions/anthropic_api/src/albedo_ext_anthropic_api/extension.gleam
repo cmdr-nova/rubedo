@@ -7,6 +7,7 @@ import albedo_ext_anthropic_api/wire
 import albedo_model as types
 import albedo_models_dev as models
 import albedo_openai
+import albedo_sdk/anthropic_files as files
 import albedo_sdk/extension
 import albedo_sdk/key_accounts
 import albedo_sdk/key_environment.{type KeyEnvironment}
@@ -108,24 +109,29 @@ fn resolve(
     types.ChatCompletions,
   )
   use <- bool.guard(context.fast, Error(fast_error))
-  use image_edge <- result.try(configuration.settings(
+  use images <- result.try(configuration.settings(
     context.home,
     context.profile,
-    image_decoder(),
+    images_decoder(),
   ))
   use <- bool.guard(
-    image_edge < 1,
+    images.edge < 1,
     Error("imageEdge in config.json must be a positive number of pixels"),
   )
-  let pool = pool(context.home, context.profile, context.session, context.keys)
+  let store = case images.upload {
+    True -> Some(files.Store(context.home, "anthropic-api"))
+    False -> None
+  }
+  let pool =
+    pool(context.home, context.profile, context.session, context.keys, store)
   use connection <- result.map(pool.current())
   let upstream = key_accounts.upstream(pool, connection, explain)
   extension.Upstream(
     ..upstream,
     images: types.ImageLimits(
-      int.min(image_edge, types.anthropic_images.max_edge),
+      int.min(images.edge, types.anthropic_images.max_edge),
       types.anthropic_images.max_images,
-      types.anthropic_vision,
+      types.VisionProfile(..types.anthropic_vision, uploaded: images.upload),
       [],
       False,
       types.request_clip_budget,
@@ -143,6 +149,7 @@ fn pool(
   profile: String,
   session: String,
   keys: KeyEnvironment,
+  store: Option(files.Store),
 ) -> rotation.Pool(key_accounts.Connection) {
   let account_profile =
     key_accounts.Profile(home, "anthropic-api", profile, keys)
@@ -167,7 +174,9 @@ fn pool(
       )
       Ok(albedo_openai.client(types.ChatCompletions, endpoint, key))
     },
-    wire.stream,
+    fn(client, request, on_event) {
+      wire.stream(store, client, request, on_event)
+    },
   )
 }
 
@@ -181,11 +190,23 @@ fn explain(error: types.Error) -> Option(String) {
   }
 }
 
-fn image_decoder() -> decode.Decoder(Int) {
+/// How a profile sends pictures: the longest edge it sends, and whether it
+/// uploads each one once through the gateway's Files API (`uploadImages`)
+/// and names it by file id after, as albedo's proxy and Anthropic's own API
+/// accept.
+type Images {
+  Images(edge: Int, upload: Bool)
+}
+
+fn images_decoder() -> decode.Decoder(Images) {
   use edge <- decode.optional_field(
     "imageEdge",
     None,
     decode.optional(decode.int),
   )
-  decode.success(option.unwrap(edge, types.anthropic_images.max_edge))
+  use upload <- decode.optional_field("uploadImages", False, decode.bool)
+  decode.success(Images(
+    option.unwrap(edge, types.anthropic_images.max_edge),
+    upload,
+  ))
 }

@@ -5,7 +5,7 @@
 default) connects bearer-authenticated API-key profiles to custom Anthropic
 Messages gateways. The extension follows the OpenAI-compatible provider's
 profile selection and rotation rules and does not use Claude Code OAuth, Claude
-Code identity headers, or the Anthropic Files API.
+Code identity headers.
 
 - **Requires**: `["models"]`
 - **Uses**: `[]`
@@ -26,10 +26,19 @@ model aliases (`thinking.claude_id`) to catalog facts and supported efforts
 while sending the configured alias. Fast mode returns `FastUnavailable`.
 
 `config.json` accepts a positive `imageEdge` limit capped by
-`anthropic_images.max_edge`. Budgeted thinking rejects forced tool choices
-(`any` or a named tool) before transport. Signed thinking blocks replay natively
-only when `anthropic-api.blocks` details match the model, text, and tool calls.
-Otherwise, replay falls back to portable replay.
+`anthropic_images.max_edge`, and `uploadImages: true` to upload each picture
+once through `<baseUrl>/files` (the Anthropic Files API, as albedo's
+[proxy](../proxy/README.md#files) also serves it) and send it by file id after,
+instead of inline in every request. Uploads go through
+[`sdk/anthropic_files`](../../packages/albedo_sdk/src/albedo_sdk/anthropic_files.gleam)
+with the gateway key as a bearer token and are cached per gateway and key in
+`anthropic-api-files.json`. A failed upload sends the picture inline, and a 4xx
+that names a file id purges the cache. Counting a request sends its pictures
+inline. Leave `uploadImages` off for a gateway without a Files API. Budgeted
+thinking rejects forced tool choices (`any` or a named tool) before transport.
+Signed thinking blocks replay natively only when `anthropic-api.blocks` details
+match the model, text, and tool calls. Otherwise, replay falls back to portable
+replay.
 
 See [authentication](../../robot-docs/auth.md),
 [model lists](../../robot-docs/models.md#model-lists), and

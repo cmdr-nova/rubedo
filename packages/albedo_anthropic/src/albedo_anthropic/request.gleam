@@ -118,11 +118,31 @@ pub fn fields(
   ttl: Option(Int),
   detail_tag: Option(String),
 ) -> Result(List(#(String, Json)), Error) {
+  uploaded_fields(request, ttl, detail_tag, inline)
+}
+
+/// The `source` of an image the provider already holds as an uploaded file,
+/// or `Error(Nil)` to send the image inline.
+pub type Uploaded =
+  fn(types.ImageData) -> Result(Json, Nil)
+
+/// Every image inline.
+pub fn inline(_data: types.ImageData) -> Result(Json, Nil) {
+  Error(Nil)
+}
+
+/// `fields`, with each image `uploaded` answers sent by file id.
+pub fn uploaded_fields(
+  request: Request,
+  ttl: Option(Int),
+  detail_tag: Option(String),
+  uploaded: Uploaded,
+) -> Result(List(#(String, Json)), Error) {
   use max_tokens <- result.try(types.required_output_limit(
     request,
     "Anthropic Messages",
   ))
-  prompt_fields(request, ttl, detail_tag, [
+  prompt_fields(request, ttl, detail_tag, uploaded, [
     #("max_tokens", json.int(max_tokens)),
     #("stream", json.bool(True)),
   ])
@@ -134,13 +154,14 @@ pub fn count_fields(
   request: Request,
   detail_tag: Option(String),
 ) -> Result(List(#(String, Json)), Error) {
-  prompt_fields(request, None, detail_tag, [])
+  prompt_fields(request, None, detail_tag, inline, [])
 }
 
 fn prompt_fields(
   request: Request,
   ttl: Option(Int),
   detail_tag: Option(String),
+  uploaded: Uploaded,
   generation: List(#(String, Json)),
 ) -> Result(List(#(String, Json)), Error) {
   let ttl = case request.options.cache {
@@ -167,6 +188,7 @@ fn prompt_fields(
           },
           request.model,
           detail_tag,
+          uploaded,
         )
       },
     ),
@@ -224,8 +246,14 @@ fn add(
   mark: Option(Int),
   model: String,
   detail_tag: Option(String),
+  uploaded: Uploaded,
 ) -> Result(List(Message), Error) {
-  use #(role, blocks) <- result.map(input_blocks(input, model, detail_tag))
+  use #(role, blocks) <- result.map(input_blocks(
+    input,
+    model,
+    detail_tag,
+    uploaded,
+  ))
   push(acc, role, content.mark(blocks, option.map(mark, cache_control)))
 }
 
@@ -234,7 +262,9 @@ fn input_blocks(
   input: Input,
   model: String,
   detail_tag: Option(String),
+  uploaded: Uploaded,
 ) -> Result(#(String, List(content.Block)), Error) {
+  let image_block = image_block(_, uploaded)
   case input {
     User(text) -> Ok(#("user", content.text(text)))
     Assistant(text) -> Ok(#("assistant", content.text(text)))
@@ -461,15 +491,17 @@ fn mark_last(items: List(a), mapper: fn(a, Bool) -> b) -> List(b) {
   }
 }
 
-fn image_block(image: types.Image) -> content.Block {
+fn image_block(image: types.Image, uploaded: Uploaded) -> content.Block {
   let #(mime_type, _, _, _) = types.image_meta(image)
-  content.image(
-    json.object([
-      #("type", json.string("base64")),
-      #("media_type", json.string(mime_type)),
-      #("data", types.base64_string(types.image_data(image))),
-    ]),
-  )
+  content.image(case uploaded(types.image_data(image)) {
+    Ok(source) -> source
+    Error(Nil) ->
+      json.object([
+        #("type", json.string("base64")),
+        #("media_type", json.string(mime_type)),
+        #("data", types.base64_string(types.image_data(image))),
+      ])
+  })
 }
 
 /// Builds a native tool call with the supplied wire name unchanged. Arguments

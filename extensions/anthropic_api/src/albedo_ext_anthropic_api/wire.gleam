@@ -8,13 +8,15 @@ import albedo_model as types
 import albedo_model/cost
 import albedo_openai
 import albedo_openai/catalog
+import albedo_sdk/anthropic_files as files
 import albedo_sdk/network_context
 import albedo_sdk/profiles as configuration
+import albedo_sdk/rotation
 import albedo_sdk/token_count
 import gleam/bool
 import gleam/json
 import gleam/list
-import gleam/option.{None, Some}
+import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 
@@ -39,12 +41,34 @@ fn list_controls(value: String) -> Bool {
   })
 }
 
+/// Sends `request`. With a `store`, its pictures go up through the
+/// gateway's Files API once and by file id after; a refusal that names a
+/// file id purges the cache, so the next request sends them inline.
 pub fn stream(
+  store: Option(files.Store),
   client: albedo_openai.Client,
   request: types.Request,
   on_event: fn(types.Event) -> types.Control,
 ) -> Result(types.Turn, types.Error) {
-  use exchange <- result.try(encode(client, request))
+  let uploaded = case store {
+    Some(store) -> {
+      files.ensure(store, files_api(client), owner(client), request)
+      files.source(files.snapshot(store, owner(client)), _)
+    }
+    None -> messages.inline
+  }
+  use exchange <- result.try(encode(client, request, uploaded))
+  let exchange = case store {
+    Some(store) ->
+      albedo_openai.Exchange(..exchange, refusal: fn(status, body) {
+        case status >= 400 && status < 500 {
+          True -> files.reject(store, owner(client), body)
+          False -> Nil
+        }
+        refusal.http(status, body)
+      })
+    None -> exchange
+  }
   albedo_openai.exchange(
     exchange,
     network_context.transport(),
@@ -58,9 +82,23 @@ pub fn stream(
   )
 }
 
+/// The gateway's Files API, beside its `/messages`.
+fn files_api(client: albedo_openai.Client) -> files.Api {
+  files.Api(catalog.root(client.base_url) <> "/files", [
+    #("authorization", "Bearer " <> client.api_key),
+  ])
+}
+
+/// Who owns a gateway's uploads: its root and the key's label, so two
+/// gateways or two keys never share file ids.
+fn owner(client: albedo_openai.Client) -> String {
+  catalog.root(client.base_url) <> " " <> rotation.key_label(client.api_key)
+}
+
 fn encode(
   client: albedo_openai.Client,
   request: types.Request,
+  uploaded: messages.Uploaded,
 ) -> Result(albedo_openai.Exchange, types.Error) {
   use _ <- result.try(albedo_openai.validate_client(client))
   use <- bool.guard(
@@ -69,10 +107,11 @@ fn encode(
     Error(types.InvalidRequest("Anthropic API key or baseUrl is invalid")),
   )
   use thinking_fields <- result.try(thinking.fields(request))
-  use fields <- result.try(messages.fields(
+  use fields <- result.try(messages.uploaded_fields(
     request,
     Some(cache_ttl_seconds),
     Some(blocks_detail),
+    uploaded,
   ))
   let body =
     thinking_fields
