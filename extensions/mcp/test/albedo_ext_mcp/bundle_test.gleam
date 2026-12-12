@@ -144,6 +144,9 @@ fn tools(server: String, count: Int) -> List(catalogue.Operation) {
         own,
         dynamic.properties([]),
         [],
+        None,
+        catalogue.no_annotations,
+        None,
       ),
       ..found
     ]
@@ -291,6 +294,9 @@ fn sized(server: String, lengths: List(Int)) -> List(catalogue.Operation) {
       string.repeat("d", length),
       dynamic.properties([]),
       [],
+      None,
+      catalogue.no_annotations,
+      None,
     )
   })
 }

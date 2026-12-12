@@ -3,20 +3,24 @@
 //// the first time, however many there are; an HTTP server's tool with an
 //// invalid `x-mcp-header` is left out while a stdio server keeps it without
 //// headers; a tool whose name is over 1 KiB is left out; descriptions are
-//// bounded; and a saved catalogue reads back as it was written. `catalogue.bounded` keeps the first operations of each server
+//// bounded; a tool's title (cut to 256 bytes), declared annotations and
+//// object output schema (at most 256 KiB) are kept with the spec's types and
+//// anything else left out; and a saved catalogue reads back as it was
+//// written. `catalogue.bounded` keeps the first operations of each server
 //// within the per-server and total bounds, its resource and prompt
 //// operations before its tools, and warns for each server cut.
 ////
 //// Defects: a selection that reorders or drops tools, ignores the enabled
 //// or disabled lists, refuses a large server, keeps a repeated name twice,
 //// keeps an invalid annotation over HTTP, keeps a name over 1 KiB, leaves a
-//// description unbounded or
-//// cut inside a character, a cache that does not round-trip a schema
-//// (draft-07 `id` included), or bounds that cut the wrong server, keep the
-//// wrong operations, or cut silently. The generators draw one to four
-//// servers with tool counts up to 300, names from a small pool with repeats
-//// and unicode, schemas of each kind, and operation counts around the
-//// bounds; the oracle is the rule list written out above.
+//// description unbounded or cut inside a character, metadata of the wrong
+//// type kept or the right type lost, an unbounded title or output schema, a
+//// cache that does not round-trip a schema or the metadata (draft-07 `id`
+//// included), or bounds that cut the wrong server, keep the wrong
+//// operations, or cut silently. The generators draw one to four servers
+//// with tool counts up to 300, names from a small pool with repeats and
+//// unicode, schemas of each kind, and operation counts around the bounds;
+//// the oracle is the rule list written out above.
 
 import albedo_bytes
 import albedo_ext_mcp/catalogue
@@ -40,7 +44,99 @@ type Schema {
 }
 
 type Tool {
-  Tool(name: String, description: String, schema: Schema)
+  Tool(name: String, description: String, schema: Schema, meta: Meta)
+}
+
+/// A tool's title, annotations and output schema as listed, and what the
+/// catalogue should keep of them.
+type Meta {
+  Meta(
+    fields: List(#(String, json.Json)),
+    title: option.Option(String),
+    annotations: catalogue.Annotations,
+    output: option.Option(json.Json),
+  )
+}
+
+fn meta() -> Generator(Meta) {
+  let array = json.object([#("type", json.string("array"))])
+  let declared =
+    json.object([
+      #("title", json.string("Weather")),
+      #("readOnlyHint", json.bool(True)),
+      #("destructiveHint", json.bool(False)),
+      #("idempotentHint", json.bool(True)),
+      #("openWorldHint", json.bool(False)),
+    ])
+  let long = string.repeat("é", 200)
+  qcheck.from_weighted_generators(
+    #(8, qcheck.return(Meta([], None, catalogue.no_annotations, None))),
+    [
+      #(
+        4,
+        qcheck.return(Meta(
+          [
+            #("title", json.string("Get weather")),
+            #("annotations", declared),
+            #("outputSchema", array),
+          ],
+          Some("Get weather"),
+          catalogue.Annotations(
+            Some("Weather"),
+            Some(True),
+            Some(False),
+            Some(True),
+            Some(False),
+          ),
+          Some(array),
+        )),
+      ),
+      // Wrong types are left out field by field.
+      #(
+        2,
+        qcheck.return(Meta(
+          [
+            #("title", json.int(42)),
+            #(
+              "annotations",
+              json.object([
+                #("readOnlyHint", json.string("yes")),
+                #("openWorldHint", json.bool(True)),
+                #("extra", json.int(1)),
+              ]),
+            ),
+            #("outputSchema", json.string("object")),
+          ],
+          None,
+          catalogue.Annotations(None, None, None, None, Some(True)),
+          None,
+        )),
+      ),
+      #(
+        2,
+        qcheck.return(Meta(
+          [
+            #("title", json.null()),
+            #("annotations", json.array([], json.int)),
+            #("outputSchema", json.null()),
+          ],
+          None,
+          catalogue.no_annotations,
+          None,
+        )),
+      ),
+      // A title is cut to 256 bytes, inside no character.
+      #(
+        1,
+        qcheck.return(Meta(
+          [#("title", json.string(long))],
+          Some(string.repeat("é", 128)),
+          catalogue.no_annotations,
+          None,
+        )),
+      ),
+    ],
+  )
 }
 
 type Server {
@@ -75,14 +171,15 @@ fn tool() -> Generator(Tool) {
   use long <- qcheck.bind(qcheck.bool())
   use offset <- qcheck.bind(qcheck.bounded_int(0, 3))
   use scalar <- qcheck.bind(pick(["é", "€", "😀"]))
-  use schema <- qcheck.map(
+  use schema <- qcheck.bind(
     pick([Plain, Draft07, Mirrored, Broken, Plain, Plain]),
   )
+  use meta <- qcheck.map(meta())
   let description = case long {
     True -> string.repeat("a", 4092 + offset) <> scalar <> scalar <> "\n\ttail"
     False -> "a tool"
   }
-  Tool(name, description, schema)
+  Tool(name, description, schema, meta)
 }
 
 fn server(name: String) -> Generator(Server) {
@@ -176,6 +273,7 @@ fn listed(server: Server) -> List(Dynamic) {
         #("name", json.string(tool.name)),
         #("description", json.string(tool.description)),
         #("inputSchema", schema_json(tool.schema)),
+        ..tool.meta.fields
       ]),
     )
   })
@@ -274,6 +372,9 @@ fn check_operation(server: Server, pair: #(catalogue.Operation, Tool)) -> Nil {
     _ -> Nil
   }
   assert op.schema == dynamic_of(schema_json(tool.schema))
+  assert op.title == tool.meta.title
+  assert op.annotations == tool.meta.annotations
+  assert op.output_schema == option.map(tool.meta.output, dynamic_of)
 }
 
 fn after_prefix(text: String, prefix: String) -> Result(String, Nil) {
@@ -335,6 +436,9 @@ fn numbered(server: String, size: #(Int, Bool)) -> List(catalogue.Operation) {
       "",
       dynamic.nil(),
       [],
+      None,
+      catalogue.no_annotations,
+      None,
     )
   }
   let tools =
@@ -400,6 +504,34 @@ pub fn bounds_keep_the_first_operations_and_warn_for_each_cut_test() -> Nil {
       left - list.length(operations)
     })
   Nil
+}
+
+/// An output schema is kept up to 256 KiB of JSON, as an input schema is,
+/// and left out past it. An example: encoding a schema this large in every
+/// generated catalogue would outlast the property's time.
+pub fn an_output_schema_is_kept_up_to_256_kib_test() -> Nil {
+  // `{"description":"` and `"}` around the text.
+  let schema = fn(size) {
+    json.object([#("description", json.string(string.repeat("x", size - 18)))])
+  }
+  let output = fn(size) {
+    let tool =
+      json.object([
+        #("name", json.string("big")),
+        #("inputSchema", json.object([])),
+        #("outputSchema", schema(size)),
+      ])
+    let assert Ok([operation]) =
+      catalogue.tool_operations(
+        "alpha",
+        [dynamic_of(tool)],
+        5000,
+        dynamic.nil(),
+      )
+    operation.output_schema
+  }
+  assert output(262_144) == Some(dynamic_of(schema(262_144)))
+  assert output(262_145) == None
 }
 
 /// Pages of `size` items from `items`.

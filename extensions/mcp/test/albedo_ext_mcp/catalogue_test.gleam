@@ -3,6 +3,7 @@
 //// control which atoms exist when a cache is read, or distinguish UTF-8 byte
 //// sanitisation from Unicode character sanitisation.
 
+import albedo_bytes/term
 import albedo_ext_mcp/catalogue
 import albedo_ext_mcp/param_headers
 import albedo_protect
@@ -87,7 +88,11 @@ fn legacy_v2_cache() -> Bool {
       definition,
     )
   assert parameters == schema
-  let assert [catalogue.Operation(headers:, ..)] = operations
+  let assert [catalogue.Operation(headers:, title:, annotations:, ..)] =
+    operations
+  // Saved before tool metadata existed: none, and it saves back as it was.
+  assert #(title, annotations, legacy_operation.output_schema)
+    == #(None, catalogue.no_annotations, None)
   let arguments =
     dynamic.properties([
       #(text("nested"), dynamic.properties([#(text("count"), dynamic.int(7))])),
@@ -178,6 +183,7 @@ fn fresh_node_reads_v2_cache() -> Bool {
 
 /// A catalogue that uses every key and kind the encoder writes.
 fn full_catalogue() -> #(List(catalogue.Operation), catalogue.Summary) {
+  let object = dynamic.properties([#(text("type"), text("object"))])
   let operation = fn(kind, raw, headers) {
     catalogue.Operation(
       "mcp_fresh_" <> raw,
@@ -186,14 +192,36 @@ fn full_catalogue() -> #(List(catalogue.Operation), catalogue.Summary) {
       raw,
       60_000,
       "Fresh",
-      dynamic.properties([#(text("type"), text("object"))]),
+      object,
       headers,
+      None,
+      catalogue.no_annotations,
+      None,
     )
   }
   let item = fn(name) { [catalogue.SummaryItem(name, "About " <> name)] }
+  let tool =
+    catalogue.Operation(
+      ..operation(catalogue.Tool, "tool", [#(["nested", "count"], "Count")]),
+      title: Some("Fresh tool"),
+      annotations: catalogue.Annotations(
+        title: Some("Fresh"),
+        read_only: Some(True),
+        destructive: Some(False),
+        idempotent: Some(True),
+        open_world: Some(False),
+      ),
+      // JSON null decodes to the atom `null`, which schemas use for defaults.
+      output_schema: Some(
+        dynamic.properties([
+          #(text("type"), text("object")),
+          #(text("default"), term.json_null()),
+        ]),
+      ),
+    )
   #(
     [
-      operation(catalogue.Tool, "tool", [#(["nested", "count"], "Count")]),
+      tool,
       operation(catalogue.Resource, "resource", []),
       operation(catalogue.Prompt, "prompt", []),
     ],

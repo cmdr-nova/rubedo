@@ -689,6 +689,42 @@ def test_minting_skips_a_catalogue_that_keeps_changing() -> None:
     )
 
 
+def test_tool_metadata_reaches_python_as_the_daemon_sends_it() -> None:
+    # The routes carry a tool's title, annotations and outputSchema (their
+    # JSON is tested in the mcp package); a binding that dropped or renamed
+    # them, or changed a call's structuredContent, would answer otherwise.
+    hints = {"readOnlyHint": True, "openWorldHint": False}
+    schema = {"type": "array", "items": {"type": "string"}}
+    listed = {**found("fake", "echo", 2), "title": "Echo it", "annotations": hints}
+    stub = Stub(
+        {
+            "mcp.list": page([listed]),
+            "editor_mcp.list": page([]),
+            "mcp.search": [listed],
+            "editor_mcp.search": [],
+            "mcp.describe": {
+                **listed,
+                "parameters": {"type": "object"},
+                "outputSchema": schema,
+            },
+            "mcp.call": {"content": [], "structuredContent": ["a", "b"]},
+        }
+    )
+    mcp = binding.Mcp(stub, HostError)
+    described = run(mcp.describe("fake/echo"))
+    assert [described.title, described.annotations, described.outputSchema] == [
+        "Echo it",
+        hints,
+        schema,
+    ]
+    row = run(mcp.tools(server="fake"))[0]
+    assert [row.title, row.annotations] == ["Echo it", hints]
+    hit = run(mcp.search("echo it", server="fake"))[0]
+    assert [hit.title, hit.annotations.readOnlyHint] == ["Echo it", True]
+    called = run(mcp.call("fake/echo", message="hi"))
+    assert called.structuredContent == ["a", "b"]
+
+
 NOT_FOUND = HostError("not_found", "unknown MCP operation; mcp.tools() lists them")
 CHANGED = HostError(
     "changed",

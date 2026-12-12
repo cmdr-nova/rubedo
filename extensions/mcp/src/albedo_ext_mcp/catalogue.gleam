@@ -43,8 +43,28 @@ pub type Operation {
     description: String,
     schema: Dynamic,
     headers: List(param_headers.Header),
+    /// The tool's own `title`, for display.
+    title: Option(String),
+    annotations: Annotations,
+    /// The tool's `outputSchema`: what its `structuredContent` should match.
+    output_schema: Option(Dynamic),
   )
 }
+
+/// A tool's `annotations` as its server declared them, each None when left
+/// out. They are hints from an untrusted server, never guarantees
+/// (server/tools#tool), so nothing here decides anything by them.
+pub type Annotations {
+  Annotations(
+    title: Option(String),
+    read_only: Option(Bool),
+    destructive: Option(Bool),
+    idempotent: Option(Bool),
+    open_world: Option(Bool),
+  )
+}
+
+pub const no_annotations = Annotations(None, None, None, None, None)
 
 pub type SummaryItem {
   SummaryItem(identifier: String, description: String)
@@ -323,15 +343,24 @@ fn tool_operation(
           field(tool, "description", dynamic.string("")) |> text,
           4096,
         )
-      Some(operation(
-        name,
-        Tool,
-        raw,
-        timeout,
-        description,
-        safe_schema(schema),
-        result.unwrap(headers, []),
-      ))
+      let operation =
+        operation(
+          name,
+          Tool,
+          raw,
+          timeout,
+          description,
+          safe_schema(schema),
+          result.unwrap(headers, []),
+        )
+      Some(
+        Operation(
+          ..operation,
+          title: title(field(tool, "title", dynamic.nil())),
+          annotations: annotations(tool),
+          output_schema: output_schema(name, raw, tool),
+        ),
+      )
     }
   }
 }
@@ -468,7 +497,57 @@ fn operation(
     description,
     schema,
     headers,
+    None,
+    no_annotations,
+    None,
   )
+}
+
+/// The most bytes of a title kept.
+const title_bytes = 256
+
+/// A title the server gave as a string, cut to `title_bytes`.
+fn title(value: Dynamic) -> Option(String) {
+  decode.run(value, decode.string)
+  |> result.map(scalars.take_bytes(_, title_bytes))
+  |> option.from_result
+}
+
+/// The `annotations` a tool declares with the spec's types; anything else,
+/// or a field of another type, is left out.
+fn annotations(tool: Dynamic) -> Annotations {
+  let declared = field(tool, "annotations", empty_object())
+  let hint = fn(key) {
+    decode.run(declared, decode.at([key], decode.bool)) |> option.from_result
+  }
+  Annotations(
+    title: title(field(declared, "title", dynamic.nil())),
+    read_only: hint("readOnlyHint"),
+    destructive: hint("destructiveHint"),
+    idempotent: hint("idempotentHint"),
+    open_world: hint("openWorldHint"),
+  )
+}
+
+/// A tool's `outputSchema` when it is an object within the size an input
+/// schema may have. One that is not is left out, with a warning, and its
+/// results are then not checked against it.
+fn output_schema(
+  server: String,
+  tool: String,
+  value: Dynamic,
+) -> Option(Dynamic) {
+  let declared = decode.at(["outputSchema"], decode.optional(decode.dynamic))
+  case decode.run(value, declared) {
+    Error(_) | Ok(None) -> None
+    Ok(Some(schema)) -> {
+      use <- bool.lazy_guard(when: !schema_fits(schema), return: fn() {
+        unusable_output_schema(server, tool)
+        None
+      })
+      Some(schema)
+    }
+  }
 }
 
 fn kind_name(kind: Kind) -> String {
@@ -530,11 +609,13 @@ fn fragment_bytes(bytes: BitArray, output: List(String)) -> List(String) {
 }
 
 fn safe_schema(schema: Dynamic) -> Dynamic {
-  use <- bool.guard(
-    when: is_object(schema) && encoded_size(schema) <= 262_144,
-    return: schema,
-  )
+  use <- bool.guard(when: schema_fits(schema), return: schema)
   object([#("type", dynamic.string("object"))])
+}
+
+/// Whether `schema` is an object of at most 256 KiB of JSON.
+fn schema_fits(schema: Dynamic) -> Bool {
+  is_object(schema) && encoded_size(schema) <= 262_144
 }
 
 fn resource_operation(server: String, timeout: Int) -> Operation {
@@ -785,8 +866,16 @@ fn server_line(catalogue: #(String, List(Operation), Summary)) -> String {
 /// required ones first.
 pub fn definition(operation: Operation, schemas: Bool) -> json.Json {
   let shape = case schemas {
-    True -> #("parameters", types.encode_value(operation.schema))
-    False -> #("arguments", json.array(argument_names(operation), json.string))
+    True -> [
+      #("parameters", types.encode_value(operation.schema)),
+      #(
+        "outputSchema",
+        json.nullable(operation.output_schema, types.encode_value),
+      ),
+    ]
+    False -> [
+      #("arguments", json.array(argument_names(operation), json.string)),
+    ]
   }
   json.object([
     #("name", json.string(operation.advertised)),
@@ -794,8 +883,46 @@ pub fn definition(operation: Operation, schemas: Bool) -> json.Json {
     #("kind", json.string(kind_name(operation.kind))),
     #("tool", json.string(operation.raw)),
     #("description", json.string(operation.description)),
-    shape,
+    #("title", json.nullable(display_title(operation), json.string)),
+    #("annotations", annotations_json(operation.annotations)),
+    ..shape
   ])
+}
+
+/// The title to show for an operation: the tool's own, else its
+/// annotations' (schema `Tool`: "Display name precedence order is: title,
+/// annotations.title, then name").
+fn display_title(operation: Operation) -> Option(String) {
+  option.or(operation.title, operation.annotations.title)
+}
+
+/// The annotations a server declared, under the spec's names.
+fn annotations_json(annotations: Annotations) -> json.Json {
+  annotation_fields(annotations, json.string, json.bool) |> json.object
+}
+
+/// Each declared annotation under its spec name, encoded by `string` and
+/// `bool`.
+fn annotation_fields(
+  annotations: Annotations,
+  string: fn(String) -> value,
+  bool: fn(Bool) -> value,
+) -> List(#(String, value)) {
+  let hints = [
+    #("readOnlyHint", annotations.read_only),
+    #("destructiveHint", annotations.destructive),
+    #("idempotentHint", annotations.idempotent),
+    #("openWorldHint", annotations.open_world),
+  ]
+  let declared =
+    list.filter_map(hints, fn(hint) {
+      option.map(hint.1, fn(value) { #(hint.0, bool(value)) })
+      |> option.to_result(Nil)
+    })
+  case annotations.title {
+    Some(title) -> [#("title", string(title)), ..declared]
+    None -> declared
+  }
 }
 
 /// The most bytes of one `mcp.list` reply, wrapper and cursor included. The
@@ -898,6 +1025,8 @@ pub type Found {
     kind: Kind,
     tool: String,
     description: String,
+    title: Option(String),
+    annotations: Annotations,
   )
 }
 
@@ -913,10 +1042,11 @@ const query_words = 32
 const query_bytes = 4096
 
 /// The operations sharing words with `query`, best first, at most `limit`.
-/// A query word found in the server and tool names counts 2 and one found in
-/// the server's own description counts 1; a word matches one it equals or,
-/// from three letters, begins, ignoring the case of ASCII letters. Only the
-/// first `query_words` words within the first `query_bytes` of `query` count.
+/// A query word found in the server and tool names or the title counts 2 and
+/// one found in the server's own description counts 1; a word matches one it
+/// equals or, from three letters, begins, ignoring the case of ASCII letters.
+/// Only the first `query_words` words within the first `query_bytes` of
+/// `query` count.
 pub fn search(
   operations: List(Operation),
   query: String,
@@ -939,6 +1069,8 @@ pub fn search(
           operation.kind,
           operation.raw,
           scalars.take(own, summary_chars),
+          display_title(operation),
+          operation.annotations,
         ))
     }
   })
@@ -970,12 +1102,15 @@ pub fn found_json(found: Found) -> json.Json {
     #("kind", json.string(kind_name(found.kind))),
     #("tool", json.string(found.tool)),
     #("description", json.string(found.description)),
+    #("title", json.nullable(found.title, json.string)),
+    #("annotations", annotations_json(found.annotations)),
     #("score", json.int(found.score)),
   ])
 }
 
 fn score(terms: List(Regexp), operation: Operation, own: String) -> Int {
-  let name = operation.server <> " " <> operation.raw
+  let titled = option.values([display_title(operation)])
+  let name = string.join([operation.server, operation.raw, ..titled], " ")
   list.fold(terms, 0, fn(total, term) {
     total + 2 * matched(term, name) + matched(term, own)
   })
@@ -1108,6 +1243,16 @@ fn long_tool_name(server: String) -> Nil {
   )
 }
 
+fn unusable_output_schema(server: String, tool: String) -> Nil {
+  log.warning(
+    "MCP server "
+    <> server
+    <> ": tool "
+    <> tool
+    <> " has an outputSchema that is not an object of at most 256 KiB; its results are not checked against it",
+  )
+}
+
 fn invalid_annotation(server: String, tool: String) -> Nil {
   log.warning(
     "MCP server "
@@ -1162,8 +1307,9 @@ pub fn saved(value: Option(BitArray)) -> Option(#(List(Operation), Summary)) {
   }
 }
 
-/// Every atom a version 2 cache holds: the map keys and operation kinds.
-/// `saved` calls this before safe decode, and tests hold the encoder to it.
+/// Every atom a version 2 cache holds: the map keys, the operation kinds and
+/// the JSON literals a schema holds. `saved` calls this before safe decode,
+/// and tests hold the encoder to it.
 pub fn cache_atoms() -> List(atom.Atom) {
   [
     atom.create("advertised"),
@@ -1180,6 +1326,12 @@ pub fn cache_atoms() -> List(atom.Atom) {
     atom.create("tool"),
     atom.create("resource"),
     atom.create("prompt"),
+    atom.create("title"),
+    atom.create("annotations"),
+    atom.create("output_schema"),
+    atom.create("true"),
+    atom.create("false"),
+    atom.create("null"),
   ]
 }
 
@@ -1198,6 +1350,7 @@ fn saved_operation(operation: Operation) -> Dynamic {
       dynamic.string(operation.description),
     ),
     #(atom.to_dynamic(atom.create("schema")), operation.schema),
+    ..saved_metadata(operation)
   ]
   case operation.headers {
     [] -> dynamic.properties(fields)
@@ -1217,6 +1370,28 @@ fn saved_operation(operation: Operation) -> Dynamic {
         ..fields
       ])
   }
+}
+
+/// A tool's title, annotations and output schema, each saved only when the
+/// server gave it, so an operation without them saves as before.
+fn saved_metadata(operation: Operation) -> List(#(Dynamic, Dynamic)) {
+  let title = case operation.title {
+    Some(title) -> [
+      #(atom.to_dynamic(atom.create("title")), dynamic.string(title)),
+    ]
+    None -> []
+  }
+  let annotations = case
+    annotation_fields(operation.annotations, dynamic.string, dynamic.bool)
+  {
+    [] -> []
+    fields -> [#(atom.to_dynamic(atom.create("annotations")), object(fields))]
+  }
+  let output = case operation.output_schema {
+    Some(schema) -> [#(atom.to_dynamic(atom.create("output_schema")), schema)]
+    None -> []
+  }
+  list.flatten([title, annotations, output])
 }
 
 fn saved_summary(summary: Summary) -> Dynamic {
@@ -1308,33 +1483,67 @@ fn saved_operation_decoder() -> decode.Decoder(Operation) {
       decode.success(#(path, name))
     }),
   )
-  case is_object(schema) {
-    True ->
-      decode.success(Operation(
-        advertised,
-        server,
-        kind,
-        raw,
-        timeout,
-        description,
-        schema,
-        headers,
-      ))
-    False ->
-      decode.failure(
-        Operation(
-          advertised,
-          server,
-          kind,
-          raw,
-          timeout,
-          description,
-          schema,
-          headers,
-        ),
-        "object schema",
-      )
+  use title <- decode.optional_field(
+    atom.to_dynamic(atom.create("title")),
+    None,
+    decode.map(decode.string, Some),
+  )
+  use annotations <- decode.optional_field(
+    atom.to_dynamic(atom.create("annotations")),
+    no_annotations,
+    saved_annotations_decoder(),
+  )
+  use output_schema <- decode.optional_field(
+    atom.to_dynamic(atom.create("output_schema")),
+    None,
+    decode.map(decode.dynamic, Some),
+  )
+  let operation =
+    Operation(
+      advertised,
+      server,
+      kind,
+      raw,
+      timeout,
+      description,
+      schema,
+      headers,
+      title,
+      annotations,
+      output_schema,
+    )
+  case saved_schemas(operation) {
+    True -> decode.success(operation)
+    False -> decode.failure(operation, "object schema")
   }
+}
+
+/// Whether a saved operation's schemas are objects, as discovery keeps them.
+fn saved_schemas(operation: Operation) -> Bool {
+  let output = option.map(operation.output_schema, is_object)
+  is_object(operation.schema) && option.unwrap(output, True)
+}
+
+fn saved_annotations_decoder() -> decode.Decoder(Annotations) {
+  let hint = fn(name, next) {
+    decode.optional_field(name, None, decode.map(decode.bool, Some), next)
+  }
+  use title <- decode.optional_field(
+    "title",
+    None,
+    decode.map(decode.string, Some),
+  )
+  use read_only <- hint("readOnlyHint")
+  use destructive <- hint("destructiveHint")
+  use idempotent <- hint("idempotentHint")
+  use open_world <- hint("openWorldHint")
+  decode.success(Annotations(
+    title:,
+    read_only:,
+    destructive:,
+    idempotent:,
+    open_world:,
+  ))
 }
 
 fn kind_decoder() -> decode.Decoder(Kind) {

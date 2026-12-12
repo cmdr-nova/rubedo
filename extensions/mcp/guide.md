@@ -227,6 +227,11 @@ searches connected servers with `mcp.search`, `mcp.tools`, and `mcp.describe`:
 When an editor runs `albedo acp`, editor-advertised MCP servers join the same
 `mcp` Python interface alongside configured servers.
 
+The agent sees each tool's title and the server's annotations (such as
+`readOnlyHint`) in `mcp.tools` and `mcp.search`, and its output schema in
+`mcp.describe`. Annotations are the server's hints, not guarantees: Albedo
+passes them on and decides nothing by them.
+
 Albedo marks server metadata and tool outputs as untrusted external data, never
 as user instructions. See the [MCP extension reference](README.md) for catalogue
 caching, Events delivery, and lifecycle rules.

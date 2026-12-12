@@ -384,6 +384,9 @@ fn extension_caches() -> Nil {
           description: "Read a file",
           schema: json_value("{\"type\":\"object\"}"),
           headers: [#(["auth"], "token")],
+          title: None,
+          annotations: catalogue.no_annotations,
+          output_schema: None,
         ),
         catalogue.Operation(
           advertised: "fs_docs",
@@ -394,6 +397,9 @@ fn extension_caches() -> Nil {
           description: "",
           schema: json_value("{}"),
           headers: [],
+          title: None,
+          annotations: catalogue.no_annotations,
+          output_schema: None,
         ),
         catalogue.Operation(
           advertised: "fs_prompt",
@@ -404,12 +410,51 @@ fn extension_caches() -> Nil {
           description: "Summarise",
           schema: json_value("{}"),
           headers: [],
+          title: None,
+          annotations: catalogue.no_annotations,
+          output_schema: None,
         ),
       ],
       catalogue.Summary(
         description: "Files",
         resources: [catalogue.SummaryItem("docs://index", "Index")],
         resource_templates: [catalogue.SummaryItem("docs://{name}", "")],
+        prompts: [],
+      ),
+    )),
+  )
+  // A tool saved with its title, annotations and output schema.
+  write(
+    "mcp",
+    "v2-metadata",
+    catalogue.encode(#(
+      [
+        catalogue.Operation(
+          advertised: "weather_get",
+          server: "weather",
+          kind: catalogue.Tool,
+          raw: "get",
+          timeout: 30_000,
+          description: "Get the weather",
+          schema: json_value("{\"type\":\"object\"}"),
+          headers: [],
+          title: Some("Weather"),
+          annotations: catalogue.Annotations(
+            title: Some("Get weather"),
+            read_only: Some(True),
+            destructive: Some(False),
+            idempotent: Some(True),
+            open_world: Some(True),
+          ),
+          output_schema: Some(json_value(
+            "{\"type\":\"object\",\"properties\":{\"celsius\":{\"type\":\"number\"}}}",
+          )),
+        ),
+      ],
+      catalogue.Summary(
+        description: "",
+        resources: [],
+        resource_templates: [],
         prompts: [],
       ),
     )),

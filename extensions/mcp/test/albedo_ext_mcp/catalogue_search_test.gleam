@@ -49,6 +49,9 @@ fn tool(server: String, raw: String, own: String) -> catalogue.Operation {
       <> own,
     schema: object_schema([]),
     headers: [],
+    title: None,
+    annotations: catalogue.no_annotations,
+    output_schema: None,
   )
 }
 
@@ -119,11 +122,27 @@ fn phrase() -> Generator(String) {
 fn generated_operation() -> Generator(catalogue.Operation) {
   use server <- qcheck.bind(pick(["one", "two", "alpha"]))
   use raw <- qcheck.bind(phrase())
-  use own <- qcheck.map(phrase())
-  tool(server, raw, string.replace(own, "_", " "))
+  use own <- qcheck.bind(phrase())
+  use title <- qcheck.bind(phrase())
+  use placed <- qcheck.map(pick(["none", "own", "annotations"]))
+  let operation = tool(server, raw, string.replace(own, "_", " "))
+  let title = string.replace(title, "_", " ")
+  case placed {
+    "own" -> catalogue.Operation(..operation, title: Some(title))
+    "annotations" ->
+      catalogue.Operation(
+        ..operation,
+        annotations: catalogue.Annotations(
+          ..catalogue.no_annotations,
+          title: Some(title),
+        ),
+      )
+    _ -> operation
+  }
 }
 
-/// The reference: the Python scorer's rules written out plainly.
+/// The reference: the Python scorer's rules written out plainly, with a
+/// title (the tool's own, else its annotations') scored as a name.
 fn reference(
   operations: List(catalogue.Operation),
   query: String,
@@ -132,7 +151,12 @@ fn reference(
   let terms = reference_words(query)
   operations
   |> list.map(fn(operation) {
-    let name = reference_words(operation.server <> " " <> operation.raw)
+    let title = case operation.title, operation.annotations.title {
+      Some(title), _ | None, Some(title) -> title
+      None, None -> ""
+    }
+    let name =
+      reference_words(operation.server <> " " <> operation.raw <> " " <> title)
     let own = reference_words(catalogue.own_description(operation))
     let points =
       list.fold(terms, 0, fn(total, term) {
@@ -392,4 +416,67 @@ pub fn pages_cover_the_listing_within_their_budget_test() -> Nil {
     == list.map(operations, fn(operation) {
       json.to_string(catalogue.definition(operation, False))
     })
+}
+
+fn definition(
+  operation: catalogue.Operation,
+  schemas: Bool,
+) -> Dict(String, Dynamic) {
+  let assert Ok(fields) =
+    json.parse(
+      json.to_string(catalogue.definition(operation, schemas)),
+      decode.dict(decode.string, decode.dynamic),
+    )
+  fields
+}
+
+/// A definition carries the title the schema says to display (the tool's
+/// own, else its annotations'), only the annotations the server declared
+/// under their spec names, and `outputSchema` only with the schemas.
+pub fn a_definition_shows_the_display_title_and_declared_annotations_test() -> Nil {
+  let output = object_schema([#("properties", json.object([]))])
+  let annotations =
+    catalogue.Annotations(
+      ..catalogue.no_annotations,
+      title: Some("From annotations"),
+      read_only: Some(True),
+      open_world: Some(False),
+    )
+  let plain = tool("alpha", "echo", "Echo")
+  let annotated =
+    catalogue.Operation(..plain, annotations:, output_schema: Some(output))
+  let titled = catalogue.Operation(..annotated, title: Some("Own title"))
+  let text = fn(fields, key) {
+    let assert Ok(value) = dict.get(fields, key)
+    decode.run(value, decode.optional(decode.string))
+  }
+  assert text(definition(titled, False), "title") == Ok(Some("Own title"))
+  assert text(definition(annotated, False), "title")
+    == Ok(Some("From annotations"))
+  assert text(definition(plain, False), "title") == Ok(None)
+  let assert Ok(declared) =
+    dict.get(definition(annotated, False), "annotations")
+  assert decode.run(declared, decode.dict(decode.string, decode.dynamic))
+    == Ok(
+      dict.from_list([
+        #("title", dynamic.string("From annotations")),
+        #("readOnlyHint", dynamic.bool(True)),
+        #("openWorldHint", dynamic.bool(False)),
+      ]),
+    )
+  assert !dict.has_key(definition(annotated, False), "outputSchema")
+  assert dict.get(definition(annotated, True), "outputSchema") == Ok(output)
+  let assert Ok(none) = dict.get(definition(plain, True), "outputSchema")
+  assert decode.run(none, decode.optional(decode.dynamic)) == Ok(None)
+}
+
+/// A title is searched like the server and tool names.
+pub fn a_title_scores_as_a_name_test() -> Nil {
+  let titled =
+    catalogue.Operation(
+      ..tool("slack", "post", "Post it"),
+      title: Some("Chat note"),
+    )
+  let assert [found] = catalogue.search([titled], "chat", 10)
+  assert #(found.score, found.title) == #(2, Some("Chat note"))
 }

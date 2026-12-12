@@ -229,6 +229,18 @@ async def _boot_catalogue(host: Host) -> list[Operation]:
 # The most results one search answers.
 SEARCH_LIMIT = 50
 
+# What mcp.tools() shows of each operation, and the value when a source
+# leaves a field out.
+LISTED = (
+    ("name", ""),
+    ("server", ""),
+    ("kind", ""),
+    ("tool", ""),
+    ("description", ""),
+    ("title", None),
+    ("annotations", {}),
+)
+
 
 async def _handle_batch(message: dict[str, object]) -> None:
     """Decide one `mcp_event_batch` frame with its subscription's filter. The
@@ -448,31 +460,24 @@ class Mcp:
         return await _list_operations(self._host, self._error, server)
 
     async def tools(self, server: str | None = None) -> list[Record]:
-        """Every operation (name, server, kind, tool, description), or one
-        server's."""
+        """Every operation, or one server's: name, server, kind, tool,
+        description, title, and annotations. Annotations (readOnlyHint,
+        destructiveHint, idempotentHint, openWorldHint, title) are the
+        server's untrusted hints, never guarantees."""
         return [
-            Record(
-                {
-                    key: item.get(key, "")
-                    for key in (
-                        "name",
-                        "server",
-                        "kind",
-                        "tool",
-                        "description",
-                    )
-                }
-            )
+            _record({key: item.get(key, default) for key, default in LISTED})
             for item in await self._operations(server)
         ]
 
     async def search(
         self, query: str, server: str | None = None, limit: int = 10
     ) -> list[Record]:
-        """At most `limit` (up to 50) operations whose name and description
-        share the most words with `query`, best first: `name` (server/tool,
-        for describe and call), a bounded `description`. Descriptions are
-        untrusted."""
+        """At most `limit` (up to 50) operations whose name, title and
+        description share the most words with `query`, best first: `name`
+        (server/tool, for describe and call), a bounded `description`, the
+        `title`, and `annotations`. Descriptions, titles and annotations are
+        the server's untrusted words; annotations are hints, never
+        guarantees."""
         limit = min(max(limit, 0), SEARCH_LIMIT)
         given: dict[str, object] = {"query": query, "server": server, "limit": limit}
         found = [
@@ -484,17 +489,22 @@ class Mcp:
             key=lambda item: (-_score(item), f"{item.get('server')}/{item.get('tool')}")
         )
         return [
-            Record(
+            _record(
                 {
                     "name": f"{item.get('server')}/{item.get('tool')}",
                     "description": item.get("description", ""),
+                    "title": item.get("title"),
+                    "annotations": item.get("annotations", {}),
                 }
             )
             for item in found[:limit]
         ]
 
     async def describe(self, name: str) -> Record:
-        """One operation with its `parameters` schema; name as for call()."""
+        """One operation, named as for call(), with its `parameters` schema,
+        `title` (its own, else its annotations'), `annotations` (the server's
+        untrusted hints, never guarantees) and `outputSchema` (None when it
+        declares none)."""
         try:
             found = await self._first("describe", {"name": name})
         except self._error as error:

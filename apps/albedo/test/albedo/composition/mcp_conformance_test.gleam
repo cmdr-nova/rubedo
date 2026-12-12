@@ -26,9 +26,11 @@ import albedo/transfer/moves
 import albedo/transfer/transfers
 import albedo_bytes/term
 import albedo_clock
+import albedo_ext_mcp/catalogue
 import albedo_ext_mcp/client
 import albedo_ext_mcp/client_progress
 import albedo_ext_mcp/client_subscriptions
+import albedo_ext_mcp/dispatch
 import albedo_ext_mcp/endpoint
 import albedo_ext_mcp/events_config
 import albedo_ext_mcp/events_ledger
@@ -895,6 +897,70 @@ pub fn a_known_resource_is_read_from_a_stateless_server_test() -> Nil {
   assert read_post.name_header == Some("docs://private/page")
   client.close(opened)
   stop(fake)
+}
+
+// ---------------------------------------------------------------------------
+// Tool metadata and structured results (server/tools, 2026-07-28, and the
+// same fields at 2025-06-18 and 2025-11-25).
+//
+// Defects these catch: a tool's `title`, `annotations` or `outputSchema` lost
+// or renamed between `tools/list` and the definition the routes answer; an
+// annotation of the wrong type kept; and a result's `structuredContent`
+// changed on its way back from `tools/call`: any JSON value from a
+// 2026-07-28 server, an object from an older one.
+
+const metadata_tool =
+  "[{\"name\":\"echo\",\"title\":\"Echo it\",\"description\":\"Echo back\",\"inputSchema\":{\"type\":\"object\"},\"annotations\":{\"title\":\"Echo\",\"readOnlyHint\":true,\"destructiveHint\":\"no\",\"openWorldHint\":false},\"outputSchema\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}}]"
+
+pub fn a_tools_metadata_and_structured_result_pass_through_test() -> Nil {
+  let assert Ok(config) = json.parse("{\"type\":\"http\"}", decode.dynamic)
+  list.each(
+    [
+      #(["--modern"], "[\"a\",1,null,{\"b\":[true]}]"),
+      #([], "{\"temperature\":22.5,\"conditions\":\"cloudy\"}"),
+    ],
+    fn(case_) {
+      let #(flags, structured) = case_
+      let fake = fake(list.append(flags, ["--tools", metadata_tool]))
+      let opened = open(fake)
+      let assert Ok(#([tool], _)) =
+        catalogue.discover_guarded("fake", opened, 5000, config)
+      assert tool.title == Some("Echo it")
+      assert tool.annotations
+        == catalogue.Annotations(
+          title: Some("Echo"),
+          read_only: Some(True),
+          destructive: None,
+          idempotent: None,
+          open_world: Some(False),
+        )
+      let definition =
+        json.to_string(catalogue.definition(tool, True))
+        |> json.parse(decode.dynamic)
+      let assert Ok(definition) = definition
+      assert field(definition, "title", decode.string) == "Echo it"
+      assert field(
+          definition,
+          "annotations",
+          decode.dict(decode.string, decode.dynamic),
+        )
+        |> dict_size
+        == 3
+      assert field(definition, "outputSchema", decode.dynamic)
+        == json_input("{\"type\":\"array\",\"items\":{\"type\":\"string\"}}")
+      let arguments = json_input("{\"structured\":" <> structured <> "}")
+      let reporting =
+        client_progress.Reporting(ceiling: 0, key: "", report: fn(_) { Nil })
+      let assert Ok(result) =
+        dispatch.dispatch(tool, opened, arguments, reporting)
+      let assert Ok(encoded) = dispatch.encode_result(result)
+      let assert Ok(returned) = json.parse(encoded, decode.dynamic)
+      assert field(returned, "structuredContent", decode.dynamic)
+        == json_input(structured)
+      client.close(opened)
+      stop(fake)
+    },
+  )
 }
 
 // ---------------------------------------------------------------------------

@@ -1141,14 +1141,20 @@ def progress_updates(pattern: str, token: Any, step: int) -> list[dict[str, Any]
 
 
 def echoed(params: dict[str, Any], roots: Any = None) -> dict[str, Any]:
+    """A call's echo; its `structured` argument comes back as the result's
+    `structuredContent`."""
+    arguments = params["arguments"]
     text = json.dumps(
         {
-            "echoed": params["arguments"].get("message"),
+            "echoed": arguments.get("message"),
             "tool": params["name"],
             "roots": roots,
         }
     )
-    return {"content": [{"type": "text", "text": text}]}
+    result: dict[str, Any] = {"content": [{"type": "text", "text": text}]}
+    if "structured" in arguments:
+        result["structuredContent"] = arguments["structured"]
+    return result
 
 
 def notification(method: str, **params: Any) -> dict[str, Any]:

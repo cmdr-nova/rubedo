@@ -748,15 +748,32 @@ s lookup deadline; matching takes 0.8 s.
 `x-mcp-header` annotations (HTTP skips invalid tools with a warning, while stdio
 drops header mirroring).
 
+A tool keeps its `title` (cut to 256 bytes), its `annotations` (`title`,
+`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) and its
+`outputSchema`, each only when the server gave it with the spec's type; any
+other annotation key, or a field of another type, is left out. An `outputSchema`
+that is not an object of at most 256 KiB is left out with a warning, like an
+oversized `inputSchema` is replaced. Annotations are the server's untrusted
+hints (server/tools#tool: "clients MUST consider tool annotations to be
+untrusted"), so the daemon decides nothing by them and only passes them on.
+Listings and search results give `title` (the tool's own, else its annotations',
+the schema's display precedence) and `annotations`; `describe` and
+`schemas: true` listings add `outputSchema`, null when there is none. Search
+scores title words as it does the server and tool names.
+
 `catalogue.encode` and `catalogue.saved` store version 2 external-term caches as
 atom-keyed maps through
 [`term_codec.gleam`](../../packages/albedo_bytes/src/albedo_bytes/term_codec.gleam).
 Keep the saved shape and `servers.fingerprint` encoding stable, and add any new
 cache key to `cache_atoms()` (verified by
-[`catalogue_test.gleam`](test/albedo_ext_mcp/catalogue_test.gleam)).
-[`client.gleam`](src/albedo_ext_mcp/client.gleam) runs connections through
-[`albedo_ports`](../../packages/albedo_ports/src/albedo_ports.gleam) with no
-Erlang code here, using the restricted environment in
+[`catalogue_test.gleam`](test/albedo_ext_mcp/catalogue_test.gleam)). The
+`title`, `annotations` and `output_schema` keys are written only for a tool that
+has them, so an operation without them saves as it did before they existed, and
+a cache saved before them reads with none. The first check after an upgrade
+finds the server's catalogue changed, saves it with them, and refreshes the
+session. [`client.gleam`](src/albedo_ext_mcp/client.gleam) runs connections
+through [`albedo_ports`](../../packages/albedo_ports/src/albedo_ports.gleam)
+with no Erlang code here, using the restricted environment in
 [`subprocess.gleam`](../../packages/albedo_ports/src/albedo_ports/subprocess.gleam).
 
 ## Preparation and connection ownership
@@ -799,16 +816,16 @@ newer catalogue.
 
 ## From Python
 
-`await mcp.tools(server=None)` lists operations,
-`await mcp.search(query, server=None, limit=10)` ranks them (at most 50, merged
-across the `mcp` and `editor_mcp` routes by score, then name),
-`await mcp.describe(name)` returns one schema, and
-`await mcp.call(name, arguments=None, *, on_progress=None, **kwargs)` calls an
-advertised name or `server/tool`. Once a call has run five seconds (`QUIET_S`),
-the binding prints the progress its server reports into the calling cell as
-lines labelled `[mcp progress reported by the server]`, a fifth of the call's
-age apart (one second to a minute), so an hour's call prints tens of lines.
-`on_progress=False` prints nothing, and a function receives a
+`await mcp.tools(server=None)` lists operations with each `title` and
+`annotations`, `await mcp.search(query, server=None, limit=10)` ranks them (at
+most 50, merged across the `mcp` and `editor_mcp` routes by score, then name),
+`await mcp.describe(name)` returns one with its `parameters` and `outputSchema`,
+and `await mcp.call(name, arguments=None, *, on_progress=None, **kwargs)` calls
+an advertised name or `server/tool`. Once a call has run five seconds
+(`QUIET_S`), the binding prints the progress its server reports into the calling
+cell as lines labelled `[mcp progress reported by the server]`, a fifth of the
+call's age apart (one second to a minute), so an hour's call prints tens of
+lines. `on_progress=False` prints nothing, and a function receives a
 `Record(progress, total, message)` instead, in a thread of its own
 (`_Progress.deliver`), so a slow or blocking one cannot hold up the kernel's
 loop, the call's result, or its cancellation: an update that arrives while it
